@@ -2,11 +2,15 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { beforeEach, vi } from "vite-plus/test";
 
-const { values, getItem, setItemAsync, uuidv4 } = vi.hoisted(() => {
+const { values, getItemAsync, setItemAsync, uuidv4 } = vi.hoisted(() => {
   const values = new Map<string, string>();
   return {
     values,
-    getItem: vi.fn((key: string) => values.get(key) ?? null),
+    getItemAsync: vi.fn(async (key: string) => {
+      const value = values.get(key) ?? null;
+      await Promise.resolve();
+      return value;
+    }),
     setItemAsync: vi.fn(async (key: string, value: string) => {
       values.set(key, value);
     }),
@@ -14,7 +18,7 @@ const { values, getItem, setItemAsync, uuidv4 } = vi.hoisted(() => {
   };
 });
 
-vi.mock("expo-secure-store", () => ({ getItem, setItemAsync }));
+vi.mock("expo-secure-store", () => ({ getItemAsync, setItemAsync }));
 vi.mock("expo-crypto", () => ({ randomUUID: uuidv4 }));
 
 import "../lib/uuid";
@@ -27,7 +31,7 @@ const makeStorage = MobileStorage.make().pipe(Effect.provide(MobileSecureStorage
 
 beforeEach(() => {
   values.clear();
-  getItem.mockClear();
+  getItemAsync.mockClear();
   setItemAsync.mockClear();
   uuidv4.mockReset();
   let generated = 0;

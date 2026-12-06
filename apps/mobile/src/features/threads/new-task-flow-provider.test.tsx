@@ -348,9 +348,7 @@ it("does not send a saved draft to another project after its project is removed"
   expect(screen.current.buildPendingTaskMessage(metadata)?.creation?.projectId).toBe(project.id);
 
   mocks.projects.mockReturnValue(screen.projects.filter((candidate) => candidate !== project));
-  // The project list is a mock and notifies nobody; a draft write re-renders the flow, as the
-  // live project atom would.
-  act(() => mocks.writeText(draftId, "Update the billing logic in this repository"));
+  await screen.render(true, undefined, draftId);
 
   expect(screen.snapshot(draftId).project).toEqual({
     environmentId: project.environmentId,

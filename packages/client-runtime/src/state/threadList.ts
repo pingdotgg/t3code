@@ -21,9 +21,8 @@ import {
   sortActiveThreadsByOrderKey,
   sortPinnedThreadsByOrderKey,
   sortSettledThreads,
+  type SettledThreadTimestampInput,
 } from "./threadSort.ts";
-
-export { createMemoizedTopSettledThreadSelector, selectTopSettledThreads } from "./threadSort.ts";
 
 export const THREAD_LIST_SETTLED_INITIAL_COUNT = 10;
 export const THREAD_LIST_SETTLED_PAGE_COUNT = 25;
@@ -69,6 +68,29 @@ function sortSnoozedThreads<T extends { readonly snoozedUntil?: string | null | 
       firstValidTimestampMs(left.snoozedUntil ?? null) -
       firstValidTimestampMs(right.snoozedUntil ?? null),
   );
+}
+
+/** Reuses the last sorted settled array when input elements are reference-identical. */
+export function createMemoizedSettledThreadSorter<
+  T extends SettledThreadTimestampInput & { readonly id: string },
+>(): (settled: readonly T[]) => readonly T[] {
+  let lastInput: readonly T[] = [];
+  let lastOutput: readonly T[] = [];
+  return (settled) => {
+    if (settled.length === lastInput.length) {
+      let same = true;
+      for (let index = 0; index < settled.length; index += 1) {
+        if (settled[index] !== lastInput[index]) {
+          same = false;
+          break;
+        }
+      }
+      if (same) return lastOutput;
+    }
+    lastInput = settled;
+    lastOutput = sortSettledThreads(settled);
+    return lastOutput;
+  };
 }
 
 /**
@@ -170,8 +192,6 @@ export interface PartitionThreadListInput<T extends PartitionableThread> {
   readonly isWorking?: ((thread: T) => boolean) | undefined;
   readonly inboxReturnAt?: ((thread: T) => number | undefined) | undefined;
   readonly sortSettled?: ((threads: readonly T[]) => readonly T[]) | undefined;
-  /** Skip full settled sorting when callers select top-K lazily or the settled shelf is collapsed. */
-  readonly skipSettledSort?: boolean | undefined;
   readonly overrideThread?:
     | ((
         thread: T,
@@ -248,9 +268,7 @@ export function partitionThreadList<T extends PartitionableThread>(
       : sortActiveThreadsByOrderKey(active);
   const workingThreads = sortWorkingThreadsBySend(working);
   const snoozedThreads = sortSnoozedThreads(snoozed);
-  const settledThreads = input.skipSettledSort
-    ? settled
-    : (input.sortSettled ?? sortSettledThreads)(settled);
+  const settledThreads = (input.sortSettled ?? sortSettledThreads)(settled);
   const nextSnoozeWakeAt =
     snoozedThreads.find((thread) => thread.snoozedUntil != null)?.snoozedUntil ?? null;
 
@@ -325,8 +343,6 @@ export interface DeriveThreadListShelvesInput<
   readonly settledLimit: number;
   readonly isListedSettled?: ((thread: T) => boolean) | undefined;
   readonly unloadedSettledCount?: number | undefined;
-  /** Optional bounded top-K selector when `settledThreads` was left unsorted. */
-  readonly selectTopSettled?: ((threads: readonly T[], limit: number) => readonly T[]) | undefined;
 }
 
 export interface DerivedThreadListShelves<T> {
@@ -349,44 +365,29 @@ export function deriveThreadListShelves<
       ? input.settledThreads
       : input.settledThreads.filter(input.isListedSettled);
   const settledCount = input.settledThreads.length + (input.unloadedSettledCount ?? 0);
-  let visibleSettledThreads: readonly T[];
-  let renderedSettledThreads: readonly T[];
-  let visibleSettledCount: number;
-  if (!input.settledShelfExpanded && input.selectTopSettled !== undefined) {
-    // Collapsed shelf needs no sorting across thousands of settled threads; only surface the selected row if any.
-    renderedSettledThreads = routeThreadOnly(input.settledThreads, input.parkedRouteThreadKey);
-    visibleSettledThreads = renderedSettledThreads;
-    visibleSettledCount = Math.min(listedSettledThreads.length, input.settledLimit);
-  } else {
-    const limited =
-      input.selectTopSettled !== undefined
-        ? input.selectTopSettled(listedSettledThreads, input.settledLimit)
-        : listedSettledThreads.length > input.settledLimit
-          ? listedSettledThreads.slice(0, input.settledLimit)
-          : listedSettledThreads;
-    const routeSettled =
-      input.parkedRouteThreadKey === null ||
-      limited.some(
-        (thread) =>
-          scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)) ===
-          input.parkedRouteThreadKey,
-      )
-        ? undefined
-        : input.settledThreads.find(
-            (thread) =>
-              scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)) ===
-              input.parkedRouteThreadKey,
-          );
-    const pagedSettled = routeSettled === undefined ? limited : [...limited, routeSettled];
-    visibleSettledThreads =
-      pagedSettled.length === input.settledThreads.length && input.selectTopSettled === undefined
-        ? input.settledThreads
-        : pagedSettled;
-    renderedSettledThreads = input.settledShelfExpanded
-      ? visibleSettledThreads
-      : routeThreadOnly(visibleSettledThreads, input.parkedRouteThreadKey);
-    visibleSettledCount = visibleSettledThreads.length;
-  }
+  const limited =
+    listedSettledThreads.length > input.settledLimit
+      ? listedSettledThreads.slice(0, input.settledLimit)
+      : listedSettledThreads;
+  const routeSettled =
+    input.parkedRouteThreadKey === null ||
+    limited.some(
+      (thread) =>
+        scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)) ===
+        input.parkedRouteThreadKey,
+    )
+      ? undefined
+      : input.settledThreads.find(
+          (thread) =>
+            scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)) ===
+            input.parkedRouteThreadKey,
+        );
+  const pagedSettled = routeSettled === undefined ? limited : [...limited, routeSettled];
+  const visibleSettledThreads =
+    pagedSettled.length === input.settledThreads.length ? input.settledThreads : pagedSettled;
+  const renderedSettledThreads = input.settledShelfExpanded
+    ? visibleSettledThreads
+    : routeThreadOnly(visibleSettledThreads, input.parkedRouteThreadKey);
   const visibleSnoozedThreads = input.snoozedShelfExpanded
     ? input.snoozedThreads
     : routeThreadOnly(input.snoozedThreads, input.parkedRouteThreadKey);
@@ -403,7 +404,7 @@ export function deriveThreadListShelves<
     workingCount: input.workingThreads.length,
     snoozedCount: input.snoozedThreads.length,
     settledCount,
-    hiddenSettledCount: Math.max(0, settledCount - visibleSettledCount),
+    hiddenSettledCount: Math.max(0, settledCount - visibleSettledThreads.length),
   };
 }
 

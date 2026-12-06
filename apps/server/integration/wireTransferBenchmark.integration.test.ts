@@ -289,9 +289,7 @@ const CLIENT_SERVER_CONFIG_OPT_INS = {
   providerCatalogDigests: true,
   providerStatusDeltas: true,
   modelCapabilityProfiles: true,
-} satisfies Required<
-  Omit<typeof WsSubscribeServerConfigRpc.payloadSchema.Type, "knownConfigDigest">
->;
+} satisfies Required<typeof WsSubscribeServerConfigRpc.payloadSchema.Type>;
 
 const query = (optIns: Readonly<Record<string, string>>) => new URLSearchParams(optIns).toString();
 const CLIENT_BOUNDED_QUERY = query(CLIENT_BOUNDED_OPT_INS);

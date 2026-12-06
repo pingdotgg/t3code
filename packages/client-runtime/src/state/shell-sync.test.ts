@@ -12,7 +12,6 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
-import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Scope from "effect/Scope";
@@ -23,11 +22,12 @@ import * as TestClock from "effect/testing/TestClock";
 import {
   AVAILABLE_CONNECTION_STATE,
   PrimaryConnectionTarget,
+  ConnectionTransientError,
   type PreparedConnection,
   type SupervisorConnectionState,
 } from "../connection/model.ts";
-import * as ConnectionWakeups from "../connection/wakeups.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
+import * as ConnectionWakeups from "../connection/wakeups.ts";
 import * as Persistence from "../platform/persistence.ts";
 import * as RpcSession from "../rpc/session.ts";
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
@@ -1089,6 +1089,8 @@ describe("environment shell cold start", () => {
           options?: {
             readonly relay?: boolean;
             readonly holdEarlyLoad?: boolean;
+            /** The socket opened before the descriptor read; set to cache rows from this origin. */
+            readonly skippedDescriptor?: Persistence.ShellCacheOrigin | null;
           },
         ) {
           const subscriptions = yield* Queue.unbounded<{
@@ -1097,6 +1099,8 @@ describe("environment shell cold start", () => {
           }>();
           const saved = yield* Queue.unbounded<OrchestrationV2ShellSnapshot>();
           const releaseLoad = yield* Deferred.make<void>();
+          const httpLoads = yield* Ref.make(0);
+          const cachedOrigin = options?.skippedDescriptor;
           const client = {
             [ORCHESTRATION_V2_WS_METHODS.subscribeShell]: (input: unknown) =>
               Stream.unwrap(
@@ -1124,7 +1128,7 @@ describe("environment shell cold start", () => {
                     } as unknown as PreparedConnection["target"],
                   }
                 : {}),
-              descriptor: FAMILY_DESCRIPTOR,
+              ...(cachedOrigin === undefined ? { descriptor: FAMILY_DESCRIPTOR } : {}),
             }),
           );
           const supervisorState = yield* SubscriptionRef.make(AVAILABLE_CONNECTION_STATE);
@@ -1139,7 +1143,14 @@ describe("environment shell cold start", () => {
             retryNow: Effect.void,
           } satisfies EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
           const cache = Persistence.EnvironmentCacheStore.of({
-            loadShell: () => Effect.succeedNone,
+            loadShell: () =>
+              cachedOrigin == null
+                ? Effect.succeedNone
+                : Effect.succeedSome({
+                    ...v2ShellSnapshot,
+                    snapshotSequence: CACHED_SEQUENCE,
+                    origin: cachedOrigin,
+                  }),
             saveShell: (_environmentId, snapshot) =>
               Queue.offer(saved, snapshot).pipe(Effect.asVoid),
             loadThread: () => Effect.succeedNone,
@@ -1155,9 +1166,13 @@ describe("environment shell cold start", () => {
           });
           const snapshotLoader = ShellSnapshotLoader.ShellSnapshotLoader.of({
             load: () =>
-              options?.holdEarlyLoad === true
-                ? Deferred.await(releaseLoad).pipe(Effect.as(Option.none()))
-                : Effect.succeedNone,
+              Ref.update(httpLoads, (count) => count + 1).pipe(
+                Effect.andThen(
+                  options?.holdEarlyLoad === true
+                    ? Deferred.await(releaseLoad).pipe(Effect.as(Option.none()))
+                    : Effect.succeedNone,
+                ),
+              ),
           });
           const shellState = yield* makeEnvironmentShellState().pipe(
             Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
@@ -1169,6 +1184,7 @@ describe("environment shell cold start", () => {
             saved,
             shellState,
             releaseLoad,
+            httpLoads,
             openingSession,
             supervisorState,
             client,
@@ -1317,223 +1333,51 @@ describe("environment shell cold start", () => {
         });
         yield* TestClock.adjust("1 millis");
         expect((yield* SubscriptionRef.get(cancelled.shellState)).status).toBe("live");
+
+        // 5. A socket that opened before the descriptor read resumes cached rows on the opening
+        // session. Another environment's config applies nothing and sends no HTTP request.
+        const skippedConfig = yield* Deferred.make<never>();
+        const skipped = yield* makeOpeningHarness(Deferred.await(skippedConfig) as never, {
+          skippedDescriptor: { ...CURRENT_ORIGIN, ...FAMILY_FLAGS, snapshotAt: 0 },
+        });
+        const skippedSub = yield* Queue.take(skipped.subscriptions);
+        expect(skippedSub.input).toMatchObject({ afterSequence: CACHED_SEQUENCE, ...FAMILY_FLAGS });
+        yield* Queue.offerAll(skippedSub.events, [
+          { kind: "snapshot", snapshot: { ...v2ShellSnapshot, snapshotSequence: 99 } },
+          { kind: "synchronized" },
+        ]);
+        yield* Deferred.succeed(skippedConfig, {
+          ...FAMILY_CONFIG,
+          environment: {
+            ...FAMILY_CONFIG.environment,
+            environmentId: EnvironmentId.make("environment-other"),
+          },
+        } as never);
+        yield* TestClock.adjust("500 millis");
+        expect(yield* SubscriptionRef.get(skipped.shellState)).toMatchObject({
+          status: "synchronizing",
+          snapshot: Option.some({ snapshotSequence: CACHED_SEQUENCE }),
+        });
+        expect(yield* Queue.size(skipped.saved)).toBe(0);
+        expect(yield* Ref.get(skipped.httpLoads)).toBe(0);
+
+        // With no cached rows, a failed config also sends no HTTP request to the unchecked host.
+        const configRequested = yield* Deferred.make<void>();
+        const failedConfig = yield* Deferred.make<never, ConnectionTransientError>();
+        const unchecked = yield* makeOpeningHarness(
+          Deferred.succeed(configRequested, undefined).pipe(
+            Effect.andThen(Deferred.await(failedConfig)),
+          ),
+          { skippedDescriptor: null },
+        );
+        yield* Deferred.await(configRequested);
+        yield* Deferred.fail(
+          failedConfig,
+          new ConnectionTransientError({ reason: "transport", detail: "Closed." }),
+        );
+        yield* TestClock.adjust("1 millis");
+        expect(yield* Ref.get(unchecked.httpLoads)).toBe(0);
       }),
-  );
-
-  // A connected shell whose cache answers `loadShell` only when the test says so.
-  const makeBootCursorShell = Effect.fn("test.makeBootCursorShell")(function* (options: {
-    readonly loadShell: Effect.Effect<Option.Option<Persistence.CachedShellSnapshot>>;
-    readonly bootCursor?: Persistence.BootSyncCursor;
-    readonly leaseVerified?: PubSub.PubSub<RpcSession.RpcSession>;
-    readonly wakeups?: Queue.Queue<ConnectionWakeups.ConnectionWakeup>;
-  }) {
-    yield* TestClock.setTime(NOW);
-    const subscriptions = yield* Queue.unbounded<{
-      readonly input: unknown;
-      readonly events: Queue.Queue<OrchestrationV2ShellStreamItem>;
-    }>();
-    const client = {
-      [ORCHESTRATION_V2_WS_METHODS.subscribeShell]: (input: unknown) =>
-        Stream.unwrap(
-          Effect.gen(function* () {
-            const events = yield* Queue.unbounded<OrchestrationV2ShellStreamItem>();
-            yield* Queue.offer(subscriptions, { input, events });
-            return Stream.fromQueue(events);
-          }),
-        ),
-    } as unknown as WsRpcProtocolClient;
-    const active: RpcSession.RpcSession = {
-      ...session(client),
-      initialConfig: Effect.succeed(
-        FAMILY_CONFIG,
-      ) as unknown as RpcSession.RpcSession["initialConfig"],
-    };
-    const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
-      target: TARGET,
-      state: yield* SubscriptionRef.make(AVAILABLE_CONNECTION_STATE),
-      session: yield* SubscriptionRef.make<Option.Option<RpcSession.RpcSession>>(
-        Option.some(active),
-      ),
-      prepared: yield* SubscriptionRef.make<Option.Option<PreparedConnection>>(
-        Option.some({ ...PREPARED, descriptor: FAMILY_DESCRIPTOR }),
-      ),
-      ...(options.leaseVerified === undefined
-        ? {}
-        : { leaseVerified: Stream.fromPubSub(options.leaseVerified) }),
-      connect: Effect.void,
-      disconnect: Effect.void,
-      retryNow: Effect.void,
-    });
-    const bootCursor = options.bootCursor;
-    const cache = Persistence.EnvironmentCacheStore.of({
-      loadShell: () => options.loadShell,
-      saveShell: () => Effect.void,
-      loadThread: () => Effect.succeedNone,
-      saveThread: () => Effect.void,
-      removeThread: () => Effect.void,
-      loadServerConfig: () => Effect.succeedNone,
-      saveServerConfig: () => Effect.void,
-      loadVcsRefs: () => Effect.succeedNone,
-      saveVcsRefs: () => Effect.void,
-      removeVcsRefs: () => Effect.void,
-      clearVcsRefs: () => Effect.void,
-      clear: () => Effect.void,
-      ...(bootCursor === undefined ? {} : { readBootSyncCursorSync: () => bootCursor }),
-    });
-    const wakeups = options.wakeups;
-    const shellState = yield* makeEnvironmentShellState().pipe(
-      Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
-      Effect.provideService(Persistence.EnvironmentCacheStore, cache),
-      Effect.provideService(
-        ShellSnapshotLoader.ShellSnapshotLoader,
-        ShellSnapshotLoader.ShellSnapshotLoader.of({ load: () => Effect.succeedNone }),
-      ),
-      wakeups === undefined
-        ? (effect) => effect
-        : Effect.provideService(ConnectionWakeups.ConnectionWakeups, {
-            changes: Stream.fromQueue(wakeups),
-          }),
-    );
-    return { active, shellState, subscriptions };
-  });
-
-  const BOOT_ORIGIN: Persistence.ShellCacheOrigin = {
-    ...RECENT_ORIGIN,
-    ...FAMILY_FLAGS,
-    knownProjectIdentities: "boot-identities",
-  };
-
-  it.effect("resyncs on wake only after the supervisor verifies the lease", () =>
-    Effect.gen(function* () {
-      const wakeups = yield* Queue.unbounded<ConnectionWakeups.ConnectionWakeup>();
-      const verified = yield* PubSub.unbounded<RpcSession.RpcSession>();
-      const { active, shellState, subscriptions } = yield* makeBootCursorShell({
-        loadShell: Effect.succeedNone,
-        leaseVerified: verified,
-        wakeups,
-      });
-
-      const first = yield* Queue.take(subscriptions);
-      yield* Queue.offerAll(first.events, [
-        {
-          kind: "snapshot",
-          snapshot: { ...v2ShellSnapshot, snapshotSequence: 10 },
-          projectIdentities: "proj-digest-1",
-        },
-        { kind: "synchronized" },
-      ]);
-      yield* SubscriptionRef.changes(shellState).pipe(
-        Stream.filter((state) => state.status === "live"),
-        Stream.runHead,
-      );
-
-      yield* Queue.offer(wakeups, "application-active-long");
-      yield* PubSub.publish(verified, active);
-      const resynced = yield* Queue.take(subscriptions);
-      expect(resynced.input).toMatchObject({
-        afterSequence: 10,
-        knownProjectIdentities: "proj-digest-1",
-      });
-      // The raw wakeup stays queued: nothing reads wakeups while the supervisor verifies leases.
-      expect(yield* Queue.size(wakeups)).toBe(1);
-      expect(yield* Queue.size(subscriptions)).toBe(0);
-    }),
-  );
-
-  it.effect("holds a boot-cursor delta until the cached shell hydrates, then applies it", () =>
-    Effect.gen(function* () {
-      const releaseCache = yield* Deferred.make<Option.Option<Persistence.CachedShellSnapshot>>();
-      const { shellState, subscriptions } = yield* makeBootCursorShell({
-        loadShell: Deferred.await(releaseCache),
-        bootCursor: {
-          shellSequence: CACHED_SEQUENCE,
-          origin: BOOT_ORIGIN,
-          knownProjectIdentities: "boot-identities",
-        },
-      });
-
-      const first = yield* Queue.take(subscriptions);
-      expect(first.input).toMatchObject({
-        afterSequence: CACHED_SEQUENCE,
-        knownProjectIdentities: "boot-identities",
-      });
-      yield* Queue.offerAll(first.events, [
-        {
-          kind: "thread.updated",
-          sequence: CACHED_SEQUENCE + 1,
-          location: "active",
-          thread: { ...v2ThreadShell, title: "Updated during boot" },
-        },
-        { kind: "synchronized" },
-      ]);
-      yield* Deferred.succeed(
-        releaseCache,
-        Option.some({ ...v2ShellSnapshot, snapshotSequence: CACHED_SEQUENCE, origin: BOOT_ORIGIN }),
-      );
-      const live = yield* SubscriptionRef.changes(shellState).pipe(
-        Stream.filter(
-          (state) =>
-            state.status === "live" &&
-            state.cacheHydrating === false &&
-            Option.exists(
-              state.snapshot,
-              (snapshot) =>
-                snapshot.snapshotSequence === CACHED_SEQUENCE + 1 &&
-                snapshot.threads[0]?.title === "Updated during boot",
-            ),
-        ),
-        Stream.runHead,
-      );
-      expect(Option.isSome(live)).toBe(true);
-    }),
-  );
-
-  it.effect.each([
-    { label: "missing cache", cached: Option.none<Persistence.CachedShellSnapshot>() },
-    {
-      label: "cache without origin",
-      cached: Option.some<Persistence.CachedShellSnapshot>({
-        ...v2ShellSnapshot,
-        snapshotSequence: CACHED_SEQUENCE,
-      }),
-    },
-  ])("forces a full reload when the boot cursor's cache does not match ($label)", ({ cached }) =>
-    Effect.gen(function* () {
-      const releaseCache = yield* Deferred.make<Option.Option<Persistence.CachedShellSnapshot>>();
-      const { shellState, subscriptions } = yield* makeBootCursorShell({
-        loadShell: Deferred.await(releaseCache),
-        bootCursor: { shellSequence: CACHED_SEQUENCE, origin: BOOT_ORIGIN },
-      });
-
-      const bootSub = yield* Queue.take(subscriptions);
-      expect(bootSub.input).toMatchObject({ afterSequence: CACHED_SEQUENCE });
-      // A project-only enrichment snapshot is not authoritative and must never go live alone.
-      yield* Queue.offerAll(bootSub.events, [
-        {
-          kind: "snapshot",
-          snapshot: { ...v2ShellSnapshot, threads: [] },
-          resolvedRepositoryIdentityRoots: [],
-        },
-        { kind: "synchronized" },
-      ]);
-      yield* Deferred.succeed(releaseCache, cached);
-
-      const reload = yield* Queue.take(subscriptions);
-      expect(reload.input).not.toHaveProperty("afterSequence");
-      expect((yield* SubscriptionRef.get(shellState)).status).not.toBe("live");
-
-      yield* Queue.offerAll(reload.events, [
-        { kind: "snapshot", snapshot: v2ShellSnapshot },
-        { kind: "synchronized" },
-      ]);
-      const live = yield* SubscriptionRef.changes(shellState).pipe(
-        Stream.filter((state) => state.status === "live"),
-        Stream.runHead,
-      );
-      expect(Option.getOrThrow(Option.getOrThrow(live).snapshot).threads).toEqual(
-        v2ShellSnapshot.threads,
-      );
-    }),
   );
 
   it.effect(

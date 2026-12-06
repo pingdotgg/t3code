@@ -7,6 +7,7 @@ import { mFallback, msg, type M } from "gt-i18n";
 import { resolveThreadProviderStack, type EnvironmentThreadShell } from "./models.ts";
 import { createInboxReturnTracker } from "./threadInbox.ts";
 import {
+  createMemoizedSettledThreadSorter,
   deriveThreadListShelves,
   filterVisibleThreadListThreads,
   partitionThreadList,
@@ -33,7 +34,6 @@ import {
   type SnoozePreset,
 } from "./threadSettled.ts";
 import {
-  createMemoizedTopSettledThreadSelector,
   resolveSettledThreadTimestamp,
   resolveThreadActivityTimestamp,
   sortActiveThreadsByOrderKey,
@@ -522,13 +522,10 @@ export function buildThreadListV2ListItems<P extends ThreadListPendingTask>(inpu
   readonly moveAvailability?: ReadonlyMap<string, ThreadMoveAvailability>;
   readonly shelfPreferencesLoading?: boolean;
   readonly resolve?: M;
-  /** Cap emitted rows (e.g. first paint) to avoid formatting off-screen rows before splash hides. */
-  readonly maxItems?: number;
 }): ThreadListV2ListItem<P>[] {
   const resolve = input.resolve ?? mFallback;
   const queuedThreadKeys = input.queuedThreadKeys?.size ? input.queuedThreadKeys : undefined;
-  const maxItems = input.maxItems ?? Number.POSITIVE_INFINITY;
-  const toThreadItem = (item: ThreadListV2Item): ThreadListV2ListItem<P> => {
+  const threadItems = input.items.map((item): ThreadListV2ListItem<P> => {
     const snoozeWakeLabelText =
       item.snoozed && item.thread.snoozedUntil != null && input.snoozeLabelNow !== undefined
         ? snoozeWakeLabel(item.thread.snoozedUntil, { now: input.snoozeLabelNow }, resolve)
@@ -558,36 +555,26 @@ export function buildThreadListV2ListItems<P extends ThreadListPendingTask>(inpu
       canMoveUp: move?.canMoveUp === true,
       canMoveDown: move?.canMoveDown === true,
     };
-  };
-  const result: ThreadListV2ListItem<P>[] = [];
-  const pushThreadRange = (start: number, end: number) => {
-    const limit = Math.min(end, start + Math.max(0, maxItems - result.length));
-    for (let index = start; index < limit; index += 1) {
-      result.push(toThreadItem(input.items[index]!));
-    }
-  };
-  for (let index = 0; index < input.pendingTasks.length && result.length < maxItems; index += 1) {
-    const pendingTask = input.pendingTasks[index]!;
-    result.push({
-      type: "v2-pending",
-      key: `v2-${pendingTask.key}`,
-      pendingTask,
-      showPendingDivider: index === 0,
-      showTrailingDivider: false,
-    });
-  }
+  });
+  const pendingItems = input.pendingTasks.map((pendingTask, index): ThreadListV2ListItem<P> => ({
+    type: "v2-pending",
+    key: `v2-${pendingTask.key}`,
+    pendingTask,
+    showPendingDivider: index === 0,
+    showTrailingDivider: false,
+  }));
   const workingCount = input.workingCount ?? 0;
   const workingShelfHeaderIndex = input.workingShelfHeaderIndex ?? null;
   const snoozedCount = input.snoozedCount ?? 0;
   const snoozedShelfHeaderIndex = input.snoozedShelfHeaderIndex ?? null;
   const settledCount = input.settledCount ?? 0;
   const settledShelfHeaderIndex = input.settledShelfHeaderIndex ?? null;
-  const snoozedEnd = settledShelfHeaderIndex ?? input.items.length;
+  const snoozedEnd = settledShelfHeaderIndex ?? threadItems.length;
   const workingEnd = snoozedShelfHeaderIndex ?? snoozedEnd;
   const activeEnd = workingShelfHeaderIndex ?? workingEnd;
-  pushThreadRange(0, activeEnd);
+  const result: ThreadListV2ListItem<P>[] = [...pendingItems, ...threadItems.slice(0, activeEnd)];
   const shelfDisabled = input.shelfPreferencesLoading === true;
-  if (result.length < maxItems && workingShelfHeaderIndex !== null && workingCount > 0) {
+  if (workingShelfHeaderIndex !== null && workingCount > 0) {
     result.push({
       type: "v2-working-shelf",
       key: "v2-working-shelf",
@@ -595,9 +582,9 @@ export function buildThreadListV2ListItems<P extends ThreadListPendingTask>(inpu
       expanded: input.workingShelfExpanded === true,
       disabled: shelfDisabled,
     });
-    pushThreadRange(workingShelfHeaderIndex, workingEnd);
+    result.push(...threadItems.slice(workingShelfHeaderIndex, workingEnd));
   }
-  if (result.length < maxItems && snoozedShelfHeaderIndex !== null && snoozedCount > 0) {
+  if (snoozedShelfHeaderIndex !== null && snoozedCount > 0) {
     result.push({
       type: "v2-snoozed-shelf",
       key: "v2-snoozed-shelf",
@@ -605,9 +592,9 @@ export function buildThreadListV2ListItems<P extends ThreadListPendingTask>(inpu
       expanded: input.snoozedShelfExpanded === true,
       disabled: shelfDisabled,
     });
-    pushThreadRange(snoozedShelfHeaderIndex, snoozedEnd);
+    result.push(...threadItems.slice(snoozedShelfHeaderIndex, snoozedEnd));
   }
-  if (result.length < maxItems && settledShelfHeaderIndex !== null && settledCount > 0) {
+  if (settledShelfHeaderIndex !== null && settledCount > 0) {
     result.push({
       type: "v2-settled-shelf",
       key: "v2-settled-shelf",
@@ -615,7 +602,7 @@ export function buildThreadListV2ListItems<P extends ThreadListPendingTask>(inpu
       expanded: input.settledShelfExpanded !== false,
       disabled: shelfDisabled,
     });
-    pushThreadRange(settledShelfHeaderIndex, input.items.length);
+    result.push(...threadItems.slice(settledShelfHeaderIndex));
   }
   return result.map((entry, index) => {
     if (entry.type !== "v2-thread" && entry.type !== "v2-pending") return entry;
@@ -628,10 +615,11 @@ export function buildThreadListV2ListItems<P extends ThreadListPendingTask>(inpu
   });
 }
 
-// Read from threadSort.ts: threadList.ts re-exports this module and is the entry apps import, so
-// this module runs first and nothing imported from threadList.ts may be read while it loads.
-const selectTopSettledThreadsReusingLast =
-  createMemoizedTopSettledThreadSelector<EnvironmentThreadShell>();
+// threadList.ts re-exports this module and is the entry apps import, so this module runs first:
+// nothing imported from it may be read until a function here is called.
+let sortSettledThreadsReusingLast:
+  | ReturnType<typeof createMemoizedSettledThreadSorter<EnvironmentThreadShell>>
+  | undefined;
 
 const NO_CONTENT_ONLY_KEYS: ReadonlySet<string> = new Set();
 
@@ -682,7 +670,7 @@ export function buildThreadListV2Items(input: {
     ? new Set(input.projectRefs.map((ref) => `${ref.environmentId}:${ref.projectId}`))
     : null;
   const workingShelfEnabled = input.workingShelfEnabled === true;
-  const hasSearchQuery = foldSearchQuery(input.searchQuery).length > 0;
+  sortSettledThreadsReusingLast ??= createMemoizedSettledThreadSorter<EnvironmentThreadShell>();
   const partition = partitionThreadList({
     threads: input.threads,
     now,
@@ -695,11 +683,10 @@ export function buildThreadListV2Items(input: {
     workingShelfEnabled,
     isWorking: input.isWorking,
     inboxReturnAt: input.inboxReturnAt,
-    // The shelf below takes only the rows it lists, so a full sort is for search alone.
-    skipSettledSort: !hasSearchQuery,
+    sortSettled: sortSettledThreadsReusingLast,
   });
 
-  if (hasSearchQuery) {
+  if (foldSearchQuery(input.searchQuery).length > 0) {
     // Searching lists every match by rank across shelves, as the palette and
     // the web sidebar do, then threads listed for their messages in the
     // server's order. Each row keeps its shelf's look.
@@ -772,7 +759,6 @@ export function buildThreadListV2Items(input: {
     settledLimit: input.settledLimit ?? Number.POSITIVE_INFINITY,
     isListedSettled: input.isListedSettled,
     unloadedSettledCount: input.unloadedSettledCount,
-    selectTopSettled: selectTopSettledThreadsReusingLast,
   });
 
   const items: ThreadListV2Item[] = [];

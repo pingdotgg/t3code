@@ -1,6 +1,6 @@
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it } from "vite-plus/test";
 
-import { createPostSplashGate, splashCanHide } from "./home-launch-splash";
+import { splashCanHide } from "./home-launch-splash";
 
 const launched = {
   preferencesReady: true,
@@ -22,21 +22,4 @@ it.each([
   },
 ])("the launch splash $name", ({ input, hides }) => {
   expect(splashCanHide(input)).toBe(hides);
-});
-
-it("the post-splash gate opens after its fallback delay when the splash never hides", () => {
-  vi.useFakeTimers();
-  try {
-    const gate = createPostSplashGate({ fallbackDelayMs: 500 });
-    const listener = vi.fn();
-    gate.onReady(listener);
-    vi.advanceTimersByTime(499);
-    expect(gate.isReady()).toBe(false);
-    vi.advanceTimersByTime(1);
-    expect(gate.isReady()).toBe(true);
-    expect(listener).toHaveBeenCalledTimes(1);
-    gate.dispose();
-  } finally {
-    vi.useRealTimers();
-  }
 });

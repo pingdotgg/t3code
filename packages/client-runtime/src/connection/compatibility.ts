@@ -7,7 +7,7 @@ import {
   ORCHESTRATION_PROTOCOL_VERSION,
   SETTINGS_SECRET_REFERENCES_CAPABILITY,
   type ExecutionEnvironmentDescriptor,
-} from "@t3tools/contracts/environment";
+} from "@t3tools/contracts";
 
 import { ConnectionBlockedError } from "./model.ts";
 

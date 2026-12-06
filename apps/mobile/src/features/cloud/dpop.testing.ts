@@ -14,8 +14,6 @@ function publicKeyFor(privateKey: Uint8Array) {
  * Return it from a mocked `expo` `requireNativeModule`.
  */
 export function createNodeDpopKeysModule() {
-  const dpopKeyMatchesSync = (privateKey: Uint8Array, publicKey: Uint8Array) =>
-    publicKeyFor(privateKey).equals(publicKey);
   const signDpopSync = (privateKey: Uint8Array, signingInput: Uint8Array) => {
     const publicKey = publicKeyFor(privateKey);
     const key = NodeCrypto.createPrivateKey({
@@ -34,7 +32,6 @@ export function createNodeDpopKeysModule() {
     );
   };
   return {
-    dpopKeyMatchesSync,
     signDpopSync,
     generateDpopKey: () => {
       const ecdh = NodeCrypto.createECDH("prime256v1");
@@ -47,7 +44,7 @@ export function createNodeDpopKeysModule() {
       );
     },
     dpopKeyMatches: (privateKey: Uint8Array, publicKey: Uint8Array) =>
-      Promise.resolve(dpopKeyMatchesSync(privateKey, publicKey)),
+      Promise.resolve(publicKeyFor(privateKey).equals(publicKey)),
     signDpop: (privateKey: Uint8Array, signingInput: Uint8Array) =>
       Promise.resolve(signDpopSync(privateKey, signingInput)),
   };

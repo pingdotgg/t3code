@@ -1,4 +1,5 @@
 import { expect, it } from "@effect/vitest";
+
 import { flatten, stepOf, type MobileMetrics, type PerfWindow } from "./report.ts";
 
 const frames = (from: number, count: number, gap = 1000 / 60) =>

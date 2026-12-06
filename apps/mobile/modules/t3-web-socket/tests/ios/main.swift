@@ -41,8 +41,7 @@ func hint(url: String, store: String = "credentials", key: String = "conn-1") ->
     protocols: [],
     environmentId: "env-1",
     scheme: "DPoP",
-    credential: LaunchHint.Credential(store: store, key: key),
-    bootstrapFrames: nil
+    credential: LaunchHint.Credential(store: store, key: key)
   )
 }
 

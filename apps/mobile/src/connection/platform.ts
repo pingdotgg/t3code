@@ -7,6 +7,9 @@ import {
   Wakeups,
 } from "@t3tools/client-runtime/connection";
 import { managedRelayAccountChanges, managedRelaySessionAtom } from "@t3tools/client-runtime/relay";
+import * as Clock from "effect/Clock";
+import { msg } from "gt-react-native";
+import { m } from "../i18n/messages";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -15,38 +18,16 @@ import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import Constants from "expo-constants";
 import * as Network from "expo-network";
-import { msg } from "gt-react-native";
 import { AppState } from "react-native";
 
-import { m } from "../i18n/messages";
 import { authClientMetadata } from "../lib/authClientMetadata";
 import * as Runtime from "../lib/runtime";
-import { flushBootSnapshotSync } from "../persistence/boot-snapshot";
 import * as MobileStorage from "../persistence/mobile-storage";
 import { appAtomRegistry } from "../state/atom-registry";
-import { createMobileAppStateWakeupTracker } from "./app-state-wakeups";
+import { mobileApplicationActiveWakeup } from "./app-state-wakeups";
 import * as EnvironmentOwnedDataCleanup from "./environment-owned-data-cleanup";
-import { refreshActiveLaunchHint } from "./launch-hint";
 import { createMobileNetworkState } from "./network-state";
 import * as ConnectionStorage from "./storage";
-
-// Keep gt-react-native / i18n/messages referenced only inside error-formatting branches so
-// inlineRequires never evaluates them on the happy path at cold start.
-function formatSignInRequired(): string {
-  return m(msg`Sign in to ${{ product: "T3 Connect" }} to connect this environment.`);
-}
-
-function formatRelaySessionUnavailable(): string {
-  return m(msg`The ${{ product: "T3 Connect" }} session is unavailable.`);
-}
-
-function formatDeviceIdentityLoadFailed(cause: unknown): string {
-  return m(msg`Could not load the mobile device identity: ${{ cause: String(cause) }}`);
-}
-
-function formatSshUnsupported(): string {
-  return m(msg`${{ feature: "SSH" }} environments are only available in the desktop app.`);
-}
 
 const mobileNetworkState = createMobileNetworkState({
   getNetworkState: () => Network.getNetworkStateAsync(),
@@ -85,7 +66,6 @@ const layerConnectivity = Layer.effect(
     });
   }),
 ).pipe(Layer.provide(mobileNetworkState.layerConnectivity));
-
 const networkPathChanges = mobileNetworkState.networkPathChanges;
 
 const layerWakeups = Wakeups.layer({
@@ -93,20 +73,19 @@ const layerWakeups = Wakeups.layer({
     [
       Stream.callback<"application-active-probe" | "application-active-long">((queue) =>
         Effect.acquireRelease(
-          Effect.sync(() => {
-            const tracker = createMobileAppStateWakeupTracker({
-              initialState: AppState.currentState,
-              now: () => Date.now(),
-              onBackground: () => {
-                flushBootSnapshotSync();
-                refreshActiveLaunchHint();
-              },
-              onWakeup: (wakeup) => {
-                Queue.offerUnsafe(queue, wakeup);
-              },
-            });
+          Effect.gen(function* () {
+            const nowMs = yield* Clock.currentTimeMillis;
+            let backgroundedAtMs = AppState.currentState === "background" ? nowMs : null;
             return AppState.addEventListener("change", (state) => {
-              tracker.handleAppStateChange(state);
+              if (state === "background") {
+                backgroundedAtMs = Date.now();
+                return;
+              }
+              if (state === "active") {
+                const wakeup = mobileApplicationActiveWakeup(backgroundedAtMs, Date.now());
+                if (wakeup !== null) Queue.offerUnsafe(queue, wakeup);
+                backgroundedAtMs = null;
+              }
             });
           }),
           (subscription) => Effect.sync(() => subscription.remove()),
@@ -135,7 +114,7 @@ const layerCapabilities = Layer.effectContext(
           if (session === null) {
             return yield* new ConnectionBlockedError({
               reason: "authentication",
-              detail: formatSignInRequired(),
+              detail: m(msg`Sign in to ${{ product: "T3 Connect" }} to connect this environment.`),
             });
           }
           const token = yield* session.readClerkToken().pipe(
@@ -150,7 +129,7 @@ const layerCapabilities = Layer.effectContext(
           if (token === null) {
             return yield* new ConnectionBlockedError({
               reason: "authentication",
-              detail: formatRelaySessionUnavailable(),
+              detail: m(msg`The ${{ product: "T3 Connect" }} session is unavailable.`),
             });
           }
           return token;
@@ -174,7 +153,9 @@ const layerCapabilities = Layer.effectContext(
               (cause) =>
                 new ConnectionTransientError({
                   reason: "remote-unavailable",
-                  detail: formatDeviceIdentityLoadFailed(cause),
+                  detail: m(
+                    msg`Could not load the mobile device identity: ${{ cause: String(cause) }}`,
+                  ),
                 }),
             ),
             Effect.asSome,
@@ -194,7 +175,9 @@ const layerCapabilities = Layer.effectContext(
             Effect.fail(
               new ConnectionBlockedError({
                 reason: "unsupported",
-                detail: formatSshUnsupported(),
+                detail: m(
+                  msg`${{ feature: "SSH" }} environments are only available in the desktop app.`,
+                ),
               }),
             ),
           ),
@@ -202,7 +185,9 @@ const layerCapabilities = Layer.effectContext(
             Effect.fail(
               new ConnectionBlockedError({
                 reason: "unsupported",
-                detail: formatSshUnsupported(),
+                detail: m(
+                  msg`${{ feature: "SSH" }} environments are only available in the desktop app.`,
+                ),
               }),
             ),
           ),

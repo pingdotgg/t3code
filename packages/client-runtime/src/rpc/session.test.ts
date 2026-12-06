@@ -53,6 +53,7 @@ class TestWebSocket {
   static readonly CLOSED = 3;
 
   readyState = TestWebSocket.CONNECTING;
+  upgradeStatus: number | undefined;
   readonly sent: string[] = [];
   readonly url: string;
   readonly sentChanges: Queue.Queue<void>;
@@ -200,9 +201,8 @@ const SOURCE_EVENT: ServerConfigStreamEventType = {
   },
 };
 
-const makeFactory = Effect.fn("TestRpcSessionFactory.make")(function* <R = never>(
+const makeFactory = Effect.fn("TestRpcSessionFactory.make")(function* (
   options: RpcSession.RpcSessionOptions = {},
-  deps?: Layer.Layer<R>,
 ) {
   const sentChanges = yield* Queue.unbounded<void>();
   const sockets = Object.assign([] as TestWebSocket[], { changes: yield* Queue.unbounded<void>() });
@@ -212,9 +212,7 @@ const makeFactory = Effect.fn("TestRpcSessionFactory.make")(function* <R = never
     Queue.offerUnsafe(sockets.changes, undefined);
     return socket as unknown as globalThis.WebSocket;
   });
-  const layer = RpcSession.layer(options).pipe(
-    Layer.provide(deps === undefined ? layerConstructor : Layer.mergeAll(layerConstructor, deps)),
-  );
+  const layer = RpcSession.layer(options).pipe(Layer.provide(layerConstructor));
   const factory = yield* RpcSession.RpcSessionFactory.pipe(Effect.provide(layer));
   return { factory, sockets };
 });
@@ -244,22 +242,6 @@ const awaitRequest = Effect.fn("TestRpcSessionFactory.awaitRequest")(function* (
     yield* Queue.take(socket.sentChanges);
   }
 });
-
-const sendChunk = (socket: TestWebSocket, requestId: unknown, value: unknown) =>
-  socket.serverMessage(encodeJson({ _tag: "Chunk", requestId, values: [value] }));
-
-const digestCacheWithBootCursor = (
-  cached: Option.Option<{ readonly digest: string; readonly config: ServerConfigType }>,
-) =>
-  Layer.mergeAll(
-    Layer.succeed(RpcSession.ServerConfigDigestCache, {
-      get: () => Effect.succeed(cached),
-      set: () => Effect.void,
-    }),
-    Layer.mock(Persistence.EnvironmentCacheStore)({
-      readBootSyncCursorSync: () => ({ knownConfigDigest: "v1" }),
-    }),
-  );
 
 const completeInitialConfig = Effect.fn("TestRpcSessionFactory.completeInitialConfig")(function* (
   socket: TestWebSocket,
@@ -347,6 +329,31 @@ describe("RpcSessionFactory", () => {
           });
         }
       }).pipe(Effect.scoped),
+  );
+
+  it.effect.each([
+    { label: "a header-authorized socket", socketHeaders: { authorization: "DPoP token" } },
+    { label: "a ticket socket", socketHeaders: undefined },
+  ])("reports a refused upgrade's HTTP status only for $label", ({ socketHeaders }) =>
+    Effect.gen(function* () {
+      const { factory, sockets } = yield* makeFactory();
+      const session = yield* factory.connect({
+        ...PREPARED,
+        ...(socketHeaders === undefined ? {} : { socketHeaders }),
+      });
+      const ready = yield* Effect.forkChild(Effect.flip(session.ready));
+      const socket = yield* awaitSocket(sockets);
+      socket.upgradeStatus = 401;
+      socket.close(1006, "");
+
+      expect(yield* Fiber.join(ready)).toMatchObject({
+        _tag: "ConnectionTransientError",
+        reason: "transport",
+      });
+      expect((yield* Fiber.join(ready)).httpStatus).toBe(
+        socketHeaders === undefined ? undefined : 401,
+      );
+    }).pipe(Effect.scoped),
   );
 
   it.effect("connects while a large config snapshot downloads at 4000 bytes per second", () =>
@@ -940,129 +947,6 @@ describe("RpcSessionFactory", () => {
       expect(config.keybindings).toEqual([{ command: "terminal.toggle", shortcut }]);
       expect(config.issues).toEqual([]);
       expect(config.availableEditors).toEqual(["zed"]);
-    }),
-  );
-
-  it.effect("hydrates cached ServerConfig on warm reconnect via snapshot-unchanged", () =>
-    Effect.gen(function* () {
-      const { factory, sockets } = yield* makeFactory();
-
-      const first = yield* factory.connect(PREPARED);
-      const firstReady = yield* Effect.forkChild(first.ready);
-      const firstSocket = yield* awaitSocket(sockets, 0);
-      firstSocket.open();
-      const firstReq = yield* awaitRequest(firstSocket);
-      expect(firstReq.payload).not.toHaveProperty("knownConfigDigest");
-      sendChunk(firstSocket, firstReq.id, {
-        version: 1,
-        type: "snapshot",
-        config: ENCODED_SERVER_CONFIG,
-        configDigest: "digest-v1",
-      });
-      yield* Fiber.join(firstReady);
-
-      const second = yield* factory.connect(PREPARED);
-      const secondReady = yield* Effect.forkChild(second.ready);
-      const secondSocket = yield* awaitSocket(sockets, 1);
-      secondSocket.open();
-      const secondReq = yield* awaitRequest(secondSocket);
-      expect(secondReq.payload).toMatchObject({ knownConfigDigest: "digest-v1" });
-      sendChunk(secondSocket, secondReq.id, {
-        version: 1,
-        type: "snapshot-unchanged",
-        configDigest: "digest-v1",
-        serverTime: "1970-01-01T00:05:00.000Z",
-        environment: { ...ENCODED_SERVER_CONFIG.environment, label: "Renamed host" },
-      });
-      yield* Fiber.join(secondReady);
-
-      const hydrated = yield* second.initialConfig;
-      expect(hydrated.environment.label).toBe("Renamed host");
-      expect(hydrated.serverTime).toBe("1970-01-01T00:05:00.000Z");
-      expect(hydrated.cwd).toBe(SERVER_CONFIG.cwd);
-    }),
-  );
-
-  it.effect("reuses a cold-start cached config only when its digest matches the boot cursor", () =>
-    Effect.gen(function* () {
-      const staleConfig: ServerConfigType = { ...SERVER_CONFIG, cwd: "/stale/config" };
-      const cases = [
-        { cached: Option.some({ digest: "v1", config: SERVER_CONFIG }), fallback: false },
-        { cached: Option.none(), fallback: true },
-        { cached: Option.some({ digest: "v0", config: staleConfig }), fallback: true },
-      ];
-      for (const { cached, fallback } of cases) {
-        const { factory, sockets } = yield* makeFactory({}, digestCacheWithBootCursor(cached));
-        const session = yield* factory.connect(PREPARED);
-        const ready = yield* Effect.forkChild(session.ready);
-        const socket = yield* awaitSocket(sockets);
-        socket.open();
-
-        const req = yield* awaitRequest(socket, 0);
-        expect(req.payload).toMatchObject({ knownConfigDigest: "v1" });
-        sendChunk(socket, req.id, {
-          version: 1,
-          type: "snapshot-unchanged",
-          configDigest: "v1",
-          environment: ENCODED_SERVER_CONFIG.environment,
-        });
-        if (fallback) {
-          const fallbackReq = yield* awaitRequest(socket, 1);
-          expect(fallbackReq.payload).not.toHaveProperty("knownConfigDigest");
-          sendChunk(socket, fallbackReq.id, {
-            version: 1,
-            type: "snapshot",
-            config: ENCODED_SERVER_CONFIG,
-          });
-        }
-        yield* Fiber.join(ready);
-        expect((yield* session.initialConfig).cwd).toBe(SERVER_CONFIG.cwd);
-      }
-    }),
-  );
-
-  it.effect("rejects snapshot-unchanged when environmentId mismatches", () =>
-    Effect.gen(function* () {
-      const { factory, sockets } = yield* makeFactory(
-        {},
-        digestCacheWithBootCursor(Option.some({ digest: "v1", config: SERVER_CONFIG })),
-      );
-      const session = yield* factory.connect(PREPARED);
-      const ready = yield* Effect.forkChild(Effect.flip(session.ready));
-      const socket = yield* awaitSocket(sockets);
-      socket.open();
-
-      const req = yield* awaitRequest(socket);
-      sendChunk(socket, req.id, {
-        version: 1,
-        type: "snapshot-unchanged",
-        configDigest: "v1",
-        environment: { ...ENCODED_SERVER_CONFIG.environment, environmentId: "wrong-environment" },
-      });
-      const error = yield* Fiber.join(ready);
-      expect(error).toMatchObject({ _tag: "ConnectionBlockedError", reason: "configuration" });
-    }),
-  );
-
-  it.effect("never sends the boot cursor digest without an atomic ServerConfigDigestCache", () =>
-    Effect.gen(function* () {
-      const { factory, sockets } = yield* makeFactory(
-        {},
-        Layer.mock(Persistence.EnvironmentCacheStore)({
-          readBootSyncCursorSync: () => ({ knownConfigDigest: "v1" }),
-          loadServerConfig: () => Effect.succeedSome({ ...SERVER_CONFIG, cwd: "/stale" }),
-        }),
-      );
-      const session = yield* factory.connect(PREPARED);
-      const ready = yield* Effect.forkChild(session.ready);
-      const socket = yield* awaitSocket(sockets);
-      socket.open();
-
-      const req = yield* awaitRequest(socket, 0);
-      expect(req.payload).not.toHaveProperty("knownConfigDigest");
-      sendChunk(socket, req.id, { version: 1, type: "snapshot", config: ENCODED_SERVER_CONFIG });
-      yield* Fiber.join(ready);
-      expect((yield* session.initialConfig).cwd).toBe(SERVER_CONFIG.cwd);
     }),
   );
 });

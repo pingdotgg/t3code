@@ -72,18 +72,16 @@ export function buildBoundedThreadStreamSnapshot(input: {
   readonly dedupeBodies?: boolean;
   readonly compactIds?: boolean;
 }): ThreadSnapshotStreamItem {
-  const compactTurnItems = input.compactTurnItems === true;
   const bounded = buildBoundedThreadProjection({
     snapshotSequence: input.snapshotSequence,
     projection: projectThreadProjectionForWire(input.projection),
-    compactTurnItems,
   });
   return {
     kind: "snapshot",
     snapshotSequence: input.snapshotSequence,
     ...boundedSnapshotResponseFields({
       bounded,
-      compactTurnItems,
+      compactTurnItems: input.compactTurnItems === true,
       dedupeBodies: input.dedupeBodies === true,
       compactIds: input.compactIds === true,
     }),

@@ -41,7 +41,6 @@ struct LaunchHint: Codable {
   let environmentId: String
   let scheme: String
   let credential: Credential
-  let bootstrapFrames: [String]?
 }
 
 /// The parts of the JS connection catalog (`t3code.connection-catalog.v1`) the early socket reads.

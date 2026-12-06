@@ -45,12 +45,9 @@ vi.mock("expo-secure-store", () => ({
 const nativeBuild = vi.hoisted(() => ({ sync: true }));
 vi.mock("expo", async () => {
   const { createNodeDpopKeysModule } = await import("./dpop.testing");
-  const { dpopKeyMatchesSync, signDpopSync, ...rest } = createNodeDpopKeysModule();
+  const { signDpopSync, ...rest } = createNodeDpopKeysModule();
   const dpopKeys = {
     ...rest,
-    get dpopKeyMatchesSync() {
-      return nativeBuild.sync ? dpopKeyMatchesSync : undefined;
-    },
     get signDpopSync() {
       return nativeBuild.sync ? signDpopSync : undefined;
     },

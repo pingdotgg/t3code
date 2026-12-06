@@ -1,6 +1,5 @@
 import { decodeComposerContextFragment } from "@t3tools/shared/composerContextClipboard";
 import {
-  extractMarkdownLinkUrls,
   markdownForNativeRendering,
   markdownWithFileEmbeds,
   markdownForNativeParsing,
@@ -287,31 +286,14 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
       markdown: markdownWithTextDirection(markdownWithTableBreaks(files.markdown)),
     };
   }, [props.markdown, fileEmbedLabel]);
-  // Pre-extract link URLs synchronously so link pills render at their final size on render #1
-  // instead of waiting for native onLinksChange to trigger a second layout pass.
-  const preExtractedLinkUrls = useMemo(() => extractMarkdownLinkUrls(markdown), [markdown]);
-  const [nativeLinkUrls, setNativeLinkUrls] = useState<{
-    readonly markdown: string;
-    readonly urls: ReadonlyArray<string>;
-  } | null>(null);
-  const parsedLinkUrls =
-    nativeLinkUrls !== null && nativeLinkUrls.markdown === markdown
-      ? nativeLinkUrls.urls
-      : preExtractedLinkUrls;
+  const [parsedLinkUrls, setParsedLinkUrls] = useState<ReadonlyArray<string>>([]);
   const onLinksChange = (links: MarkdownLinkOccurrence[]) => {
     const urls = [...new Set(links.map((link) => link.url))];
-    const baseline =
-      nativeLinkUrls !== null && nativeLinkUrls.markdown === markdown
-        ? nativeLinkUrls.urls
-        : preExtractedLinkUrls;
-    if (baseline.length === urls.length && baseline.every((url, index) => url === urls[index])) {
-      return;
-    }
-    const baselineSet = new Set(baseline);
-    if (urls.every((url) => baselineSet.has(url))) {
-      return;
-    }
-    setNativeLinkUrls({ markdown, urls });
+    setParsedLinkUrls((previous) =>
+      previous.length === urls.length && previous.every((url, index) => url === urls[index])
+        ? previous
+        : urls,
+    );
   };
   const textLinkRegex = useMemo(
     () => enrichedTextLinkRegex(props.skills, props.models),

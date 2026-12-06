@@ -21,11 +21,9 @@ function restoreIntlProperty(
   else delete (Intl as Partial<typeof Intl>)[key];
 }
 
-let ensurePluralRulesLocaleData: (locale: string) => void;
-
 describe("intl-polyfills", () => {
   beforeAll(async () => {
-    ({ ensurePluralRulesLocaleData } = await import("./intl-polyfills"));
+    await import("./intl-polyfills");
   });
   afterAll(() => {
     String.prototype.localeCompare = native.localeCompare;
@@ -38,7 +36,7 @@ describe("intl-polyfills", () => {
     else process.env.TZ = timeZone;
   });
 
-  it("installs DisplayNames and PluralRules via polyfill-force, with locale data loaded on demand", () => {
+  it("installs DisplayNames and PluralRules directly via polyfill-force with locale data", () => {
     const require = NodeModule.createRequire(import.meta.url);
     expect(
       Boolean(require.cache[require.resolve("@formatjs/intl-displaynames/should-polyfill")]),
@@ -49,7 +47,6 @@ describe("intl-polyfills", () => {
     expect((Intl.DisplayNames as { polyfilled?: boolean }).polyfilled).toBe(true);
     expect((Intl.PluralRules as { polyfilled?: boolean }).polyfilled).toBe(true);
     expect(new Intl.DisplayNames(["en"], { type: "language" }).of("fr")).toBe("French");
-    ensurePluralRulesLocaleData("pl");
     expect(new Intl.PluralRules("pl").select(2)).toBe("few");
   });
 
@@ -63,7 +60,6 @@ describe("intl-polyfills", () => {
   });
 
   it("keeps plural answers apart for rules that differ", () => {
-    ensurePluralRulesLocaleData("ru");
     const counts = [0, 1, 2, 5, 21];
     const ask = (rules: Intl.PluralRules) => counts.map((count) => rules.select(count));
     expect(ask(new Intl.PluralRules("en"))).toEqual(["other", "one", "other", "other", "other"]);

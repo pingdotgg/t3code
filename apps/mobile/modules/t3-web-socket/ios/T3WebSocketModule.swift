@@ -42,12 +42,7 @@ public final class T3WebSocketModule: Module {
       return self.startTask(url: url, protocols: protocols, headers: headers)
     }
 
-    // Synchronous check so JS can skip minting a DPoP proof when Swift already opened the socket.
-    Function("hasMatchingEarlySocket") { (url: String, protocols: [String], authorization: String?) -> Bool in
-      T3EarlySocket.shared.hasMatchingEarlySocket(url: url, protocols: protocols, authorization: authorization)
-    }
-
-    // Atomically claims the early socket and synchronously drains its open state and buffered frames.
+    // Hands JS the socket opened at process start when it matches, with whether it is open yet.
     Function("claimEarlyConnection") { (url: String, protocols: [String], headers: [String: String]) -> [String: Any]? in
       self.claimEarly(url: url, protocols: protocols, headers: headers)
     }
@@ -145,7 +140,7 @@ public final class T3WebSocketModule: Module {
       connections[connection.id] = connection
       return connection
     }
-    guard let snapshot = T3EarlySocket.shared.claim(
+    guard let claim = T3EarlySocket.shared.claim(
       url: url,
       protocols: protocols,
       authorization: authorization,
@@ -173,29 +168,9 @@ public final class T3WebSocketModule: Module {
       return nil
     }
     withLock {
-      if snapshot.alreadyClosed {
-        connection.finished = true
-        connections.removeValue(forKey: connection.id)
-      } else if !connection.finished {
-        connection.task = snapshot.task
-      }
+      if !connection.finished { connection.task = claim.task }
     }
-    var result: [String: Any] = [
-      "id": connection.id,
-      "alreadyOpen": snapshot.alreadyOpen,
-      "alreadyClosed": snapshot.alreadyClosed,
-      "sentBootstrapFrames": snapshot.sentBootstrapFrames,
-      "sentBootstrapFramePayloads": snapshot.sentBootstrapFramePayloads,
-      "bufferedMessages": snapshot.bufferedMessages.map(\.dictionary),
-      "bufferOverflowed": snapshot.bufferOverflowed,
-    ]
-    if let closeCode = snapshot.closeCode {
-      result["closeCode"] = closeCode
-    }
-    if let closeReason = snapshot.closeReason {
-      result["closeReason"] = closeReason
-    }
-    return result
+    return ["id": connection.id, "alreadyOpen": claim.alreadyOpen]
   }
 
   private func makeSession() -> URLSession {

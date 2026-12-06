@@ -24,6 +24,7 @@ import kotlinx.coroutines.withContext
 class T3NativeControlsModule : Module() {
   private var filePreviewPromise: Promise? = null
 
+  @Suppress("TooGenericExceptionCaught") // Clear the pending promise before rethrowing.
   override fun definition() = ModuleDefinition {
     Name("T3NativeControls")
 
@@ -50,18 +51,29 @@ class T3NativeControlsModule : Module() {
     AsyncFunction("signDpop") { key: ByteArray, input: ByteArray -> T3DpopKeys.sign(key, input) }
 
     // On the JS thread: a launch connect signs before the UI modules load.
-    Function("dpopKeyMatchesSync") { privateKey: ByteArray, publicKey: ByteArray ->
-      T3DpopKeys.matches(privateKey, publicKey)
-    }
-
     Function("signDpopSync") { key: ByteArray, input: ByteArray -> T3DpopKeys.sign(key, input) }
 
-    Function("launchURLNow") { appContext.currentActivity?.intent?.dataString }
-
-    Function("isProtectedDataAvailableSync") { true }
-
     AsyncFunction("openFile") { uri: String, mimeType: String, promise: Promise ->
-      openFilePreview(uri, mimeType, promise)
+      check(filePreviewPromise == null) { "A document viewer is already open." }
+      val activity = appContext.currentActivity ?: error("The app is not active.")
+      val file = File(URI(uri)).canonicalFile
+      require(file.isFile) { "The file is no longer available." }
+      val contentUri = FileProvider.getUriForFile(
+        activity,
+        "${activity.packageName}.FileSystemFileProvider",
+        file
+      )
+      val intent = Intent(Intent.ACTION_VIEW).apply {
+        setDataAndType(contentUri, mimeType)
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+      }
+      filePreviewPromise = promise
+      try {
+        activity.startActivityForResult(intent, 7343)
+      } catch (error: Exception) {
+        filePreviewPromise = null
+        throw error
+      }
     }
 
     // Off the shared module queue: copying a long video must not hold up other native calls.
@@ -85,7 +97,16 @@ class T3NativeControlsModule : Module() {
       appContext.currentActivity?.intent?.getStringExtra("showcasePairingUrl")
     }
 
-    Function("getShowcaseScene") { readShowcaseScene() }
+    Function("getShowcaseScene") {
+      val storedScene = appContext.reactContext
+        ?.filesDir
+        ?.resolve("t3-showcase-scene")
+        ?.takeIf { it.isFile }
+        ?.readText()
+        ?.trim()
+        ?.takeIf { it.isNotEmpty() }
+      storedScene ?: appContext.currentActivity?.intent?.getStringExtra("showcaseScene")
+    }
 
     // The palette is fixed for the whole capture, so it only ever arrives as a
     // launch extra — unlike the scene, which the runner rewrites in place.
@@ -103,41 +124,6 @@ class T3NativeControlsModule : Module() {
         ?.resolve("t3-showcase-ready")
         ?.writeText(scene)
     }
-  }
-
-  @Suppress("TooGenericExceptionCaught") // Clear the pending promise before rethrowing.
-  private fun openFilePreview(uri: String, mimeType: String, promise: Promise) {
-    check(filePreviewPromise == null) { "A document viewer is already open." }
-    val activity = appContext.currentActivity ?: error("The app is not active.")
-    val file = File(URI(uri)).canonicalFile
-    require(file.isFile) { "The file is no longer available." }
-    val contentUri = FileProvider.getUriForFile(
-      activity,
-      "${activity.packageName}.FileSystemFileProvider",
-      file
-    )
-    val intent = Intent(Intent.ACTION_VIEW).apply {
-      setDataAndType(contentUri, mimeType)
-      addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-    }
-    filePreviewPromise = promise
-    try {
-      activity.startActivityForResult(intent, 7343)
-    } catch (error: Exception) {
-      filePreviewPromise = null
-      throw error
-    }
-  }
-
-  private fun readShowcaseScene(): String? {
-    val storedScene = appContext.reactContext
-      ?.filesDir
-      ?.resolve("t3-showcase-scene")
-      ?.takeIf { it.isFile }
-      ?.readText()
-      ?.trim()
-      ?.takeIf { it.isNotEmpty() }
-    return storedScene ?: appContext.currentActivity?.intent?.getStringExtra("showcaseScene")
   }
 }
 

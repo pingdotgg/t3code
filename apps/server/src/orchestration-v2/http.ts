@@ -259,17 +259,15 @@ export const layer = HttpApiBuilder.group(
             undefined,
             args.query.deferWork === "1",
           ).pipe(traceLocalHandlerWork);
-          const compactTurnItems = args.query.compactTurnItems === "1";
           const bounded = buildBoundedThreadProjection({
             projection: snapshot.projection,
             snapshotSequence: snapshot.snapshotSequence,
-            compactTurnItems,
           });
           return {
             snapshotSequence: snapshot.snapshotSequence,
             ...boundedSnapshotResponseFields({
               bounded,
-              compactTurnItems,
+              compactTurnItems: args.query.compactTurnItems === "1",
               dedupeBodies: args.query.dedupeBodies === "1",
               compactIds: args.query.compactIds === "1",
             }),

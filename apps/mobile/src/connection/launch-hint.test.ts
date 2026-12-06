@@ -3,8 +3,8 @@ import {
   RelayConnectionTarget,
   type PreparedConnection,
 } from "@t3tools/client-runtime/connection";
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { EnvironmentId } from "@t3tools/contracts";
+import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 const { setLaunchHintMock, forgetLaunchHintMock, forgetRelayLaunchHintMock } = vi.hoisted(() => ({
   setLaunchHintMock: vi.fn(),
@@ -12,28 +12,19 @@ const { setLaunchHintMock, forgetLaunchHintMock, forgetRelayLaunchHintMock } = v
   forgetRelayLaunchHintMock: vi.fn(),
 }));
 
-let mockBootSnapshot: Record<string, unknown> | null = null;
-
 vi.mock("../native/nativeWebSocket", () => ({
   setLaunchHint: setLaunchHintMock,
   forgetLaunchHint: forgetLaunchHintMock,
   forgetRelayLaunchHint: forgetRelayLaunchHintMock,
 }));
 
-vi.mock("../persistence/boot-snapshot", () => ({
-  readBootSnapshotSync: () => mockBootSnapshot,
-}));
-
 import {
-  buildBootstrapFramesForEnvironment,
   forgetRelayLaunchHints,
   recordValidatedHeaderSocket,
-  refreshLaunchHintForEnvironment,
   resetLaunchHintStateForTests,
 } from "./launch-hint";
 
 const ENV_ID = EnvironmentId.make("env-launch-1");
-const NOW_MS = 1_750_000_000_000;
 
 function makePrepared(
   httpBaseUrl: string,
@@ -63,65 +54,10 @@ function makePrepared(
 
 describe("launch-hint", () => {
   beforeEach(() => {
-    vi.useFakeTimers();
-    vi.setSystemTime(NOW_MS);
     resetLaunchHintStateForTests();
-    mockBootSnapshot = null;
     setLaunchHintMock.mockReset();
     forgetLaunchHintMock.mockReset();
     forgetRelayLaunchHintMock.mockReset();
-  });
-
-  afterEach(() => {
-    vi.useRealTimers();
-  });
-
-  it("builds boot frames that resume from the saved cursors, and only boot:config when they are stale", () => {
-    const cursors = (snapshotAt: number) => ({
-      preferences: {
-        workspaceSelections: { threads: { environmentId: ENV_ID, threadId: "thread-42" } },
-      },
-      syncCursors: {
-        [ENV_ID]: {
-          knownConfigDigest: "sha256:abc123",
-          shellSequence: 120,
-          knownProjectIdentities: "proj-hash-1",
-          origin: {
-            serverVersion: "1.0.0",
-            databaseMigration: 42,
-            omitIdleSubagents: true,
-            omitOlderSettled: true,
-            snapshotAt,
-          },
-          activeThreadId: "thread-42",
-          threadSequence: 900,
-          threadSequences: { "thread-42": 905 },
-        },
-      },
-    });
-
-    const frames = buildBootstrapFramesForEnvironment(ENV_ID, cursors(NOW_MS - 60_000), {
-      includeActiveThread: true,
-      nowMs: NOW_MS,
-    }).map((frame) => JSON.parse(frame));
-    expect(frames.map((frame) => frame.id)).toEqual(["boot:config", "boot:shell", "boot:thread"]);
-    expect(frames[0].payload.knownConfigDigest).toBe("sha256:abc123");
-    expect(frames[1].payload).toMatchObject({
-      afterSequence: 120,
-      knownProjectIdentities: "proj-hash-1",
-      omitIdleSubagents: true,
-      omitOlderSettled: true,
-    });
-    // The per-thread cursor wins over the older single cursor.
-    expect(frames[2].payload).toMatchObject({ threadId: "thread-42", afterSequence: 905 });
-
-    // A shell cursor from an old snapshot is not resumed, and a phone launch opens no thread.
-    const stale = buildBootstrapFramesForEnvironment(
-      ENV_ID,
-      cursors(NOW_MS - 13 * 60 * 60 * 1000),
-      { includeActiveThread: false, nowMs: NOW_MS },
-    );
-    expect(stale.map((frame) => JSON.parse(frame).id)).toEqual(["boot:config"]);
   });
 
   it("writes a hint for a validated TLS socket and never for plain non-loopback HTTP", () => {
@@ -182,9 +118,5 @@ describe("launch-hint", () => {
     expect(forgetLaunchHintMock).toHaveBeenCalledWith(relayEnvId);
     expect(forgetLaunchHintMock).not.toHaveBeenCalledWith(ENV_ID);
     expect(forgetRelayLaunchHintMock).toHaveBeenCalledTimes(1);
-
-    // Refreshing the forgotten relay env does not re-write a stale hint.
-    refreshLaunchHintForEnvironment(relayEnvId);
-    expect(setLaunchHintMock).toHaveBeenCalledTimes(2);
   });
 });

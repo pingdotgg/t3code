@@ -1,4 +1,3 @@
-import { memo } from "react";
 import { useGT, useMessages } from "gt-react-native";
 import { useAtomValue } from "@effect/atom-react";
 import { AuthOrchestrationOperateScope, EnvironmentId } from "@t3tools/contracts";
@@ -25,7 +24,7 @@ import {
   type ThreadGitControlsProps,
 } from "./ThreadGitControls";
 
-export const ThreadHeader = memo(function ThreadHeader(props: {
+export function ThreadHeader(props: {
   readonly title: string;
   readonly subtitle: string;
   readonly gitControls: ThreadGitControlsProps;
@@ -102,4 +101,4 @@ export const ThreadHeader = memo(function ThreadHeader(props: {
       hideBottomBorder
     />
   );
-});
+}

@@ -1,7 +1,6 @@
 import { setManagedRelaySession } from "@t3tools/client-runtime/relay";
 import * as SecureStore from "expo-secure-store";
 
-import { markPerfProbe } from "../../connection/app-state-wakeups";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { resolveCloudPublicConfig } from "./publicConfig";
 
@@ -17,7 +16,6 @@ interface PendingClerkReaderHandoff {
 }
 
 let pendingHandoff: PendingClerkReaderHandoff | null = null;
-let restoredAccountId: string | null = null;
 
 function readSavedRelayAccountSync(): string | null {
   try {
@@ -27,11 +25,6 @@ function readSavedRelayAccountSync(): string | null {
     // A locked keychain or partial mock: Clerk activates the account once it loads.
     return null;
   }
-}
-
-/** Whether a relay session was synchronously restored at launch and is still active. */
-export function hasRestoredRelaySession(): boolean {
-  return restoredAccountId !== null;
 }
 
 /**
@@ -45,7 +38,6 @@ export function cancelRestoredRelaySessionHandoff(): void {
     pendingHandoff = null;
     resolve(readNoToken);
   }
-  restoredAccountId = null;
 }
 
 /**
@@ -62,12 +54,10 @@ export function restoreRelaySession(): boolean {
   const clerkReader = new Promise<ClerkTokenReader>((resolve) => {
     pendingHandoff = { accountId, resolve };
   });
-  restoredAccountId = accountId;
   setManagedRelaySession(appAtomRegistry, {
     accountId,
     readClerkToken: () => clerkReader.then((read) => read()),
   });
-  markPerfProbe("relay-session-active");
   return true;
 }
 
@@ -79,7 +69,6 @@ export function rememberRelayAccount(accountId: string, read: ClerkTokenReader):
     // Never hand account B's Clerk token reader to an in-flight read started for account A.
     resolve(restoredId === accountId ? read : readNoToken);
   }
-  restoredAccountId = null;
   try {
     void SecureStore.setItemAsync?.(RELAY_ACCOUNT_KEY, accountId)?.catch(() => undefined);
   } catch {

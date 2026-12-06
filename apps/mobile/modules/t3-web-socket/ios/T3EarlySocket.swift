@@ -48,25 +48,9 @@ enum T3EarlySocketEvent {
   case completed(URLSessionTask, Error?)
 }
 
-struct EarlyBufferedMessage {
-  let type: String
-  let data: String
-
-  var dictionary: [String: String] {
-    ["type": type, "data": data]
-  }
-}
-
-struct EarlyClaimSnapshot {
-  let task: URLSessionWebSocketTask?
+struct EarlyClaim {
+  let task: URLSessionWebSocketTask
   let alreadyOpen: Bool
-  let alreadyClosed: Bool
-  let closeCode: Int?
-  let closeReason: String?
-  let sentBootstrapFrames: Int
-  let sentBootstrapFramePayloads: [String]
-  let bufferedMessages: [EarlyBufferedMessage]
-  let bufferOverflowed: Bool
 }
 
 private struct PrivateJwk: Decodable {
@@ -78,7 +62,9 @@ private struct PrivateJwk: Decodable {
 }
 
 /// The RPC socket to the last used environment, opened at process start before the JS bundle
-/// evaluates. It is one attempt: JS claims it, or it closes after 10 s and JS dials as usual.
+/// evaluates. It sends nothing, so the server sends nothing before JS claims it. It is one
+/// attempt: JS claims it, or it closes (on any failure, unexpected frame, or after 10 s) and JS
+/// dials as usual.
 final class T3EarlySocket: NSObject, URLSessionWebSocketDelegate {
   static let shared = T3EarlySocket()
 
@@ -86,10 +72,6 @@ final class T3EarlySocket: NSObject, URLSessionWebSocketDelegate {
   private static let catalogKey = "t3code.connection-catalog.v1"
   private static let dpopKeyKey = "t3code.cloud.dpop-proof-key"
   private static let relayAccountKey = "t3code.cloud.relay-account"
-  private static let maxBootstrapFrames = 8
-  private static let maxBootstrapFrameBytes = 64 * 1024
-  private static let maxBufferedFrames = 512
-  private static let maxBufferedBytes = 4 * 1024 * 1024
 
   private let lock = NSLock()
   private let queue: OperationQueue = {
@@ -104,22 +86,11 @@ final class T3EarlySocket: NSObject, URLSessionWebSocketDelegate {
   private var credentialStore = ""
   private var protocols: [String] = []
   private var authorization = ""
-  private var bootstrapFrames: [String] = []
   private var outcome = "none"
   private var starting = false
   private var relayForgotten = false
   private var jsBooted = false
   private var isOpen = false
-  private var isClosed = false
-  private var closeCode: Int?
-  private var closeReason: String?
-  private var sentBootstrapFrames = 0
-  private var sentBootstrapFramePayloads: [String] = []
-  private var startedAt: TimeInterval?
-  private var openedAt: TimeInterval?
-  private var bufferedMessages: [EarlyBufferedMessage] = []
-  private var bufferedBytes = 0
-  private var bufferOverflowed = false
   private var sink: ((T3EarlySocketEvent) -> Void)?
 
   // MARK: Hint
@@ -182,7 +153,6 @@ final class T3EarlySocket: NSObject, URLSessionWebSocketDelegate {
       withLock { starting = false }
       return
     }
-    let validatedBootstrapFrames = Self.validateBootstrapFrames(hint.bootstrapFrames)
 
     let configuration = URLSessionConfiguration.default
     // Dev clients register URLProtocol classes that intercept the upgrade and drop the socket.
@@ -204,9 +174,7 @@ final class T3EarlySocket: NSObject, URLSessionWebSocketDelegate {
       self.credentialStore = hint.credential.store
       self.protocols = hint.protocols
       self.authorization = request.value(forHTTPHeaderField: "authorization") ?? ""
-      self.bootstrapFrames = validatedBootstrapFrames
       self.outcome = "pending"
-      self.startedAt = ProcessInfo.processInfo.systemUptime
       task.resume()
       receive(task)
       return true
@@ -244,36 +212,6 @@ final class T3EarlySocket: NSObject, URLSessionWebSocketDelegate {
       return false
     }
     return scheme == "wss" || (scheme == "ws" && isLoopbackHost(host))
-  }
-
-  private static func isValidBootstrapFrame(_ frame: String) -> Bool {
-    let trimmed = frame.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !trimmed.isEmpty else { return false }
-    let data = Data(frame.utf8)
-    guard data.count <= maxBootstrapFrameBytes else { return false }
-    guard
-      let object = (try? JSONSerialization.jsonObject(with: data, options: [])) as? [String: Any],
-      let frameTag = object["_tag"] as? String,
-      frameTag == "Request",
-      let id = object["id"] as? String,
-      !id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-      let rpcTag = object["tag"] as? String,
-      !rpcTag.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    else { return false }
-    return true
-  }
-
-  private static func validateBootstrapFrames(_ frames: [String]?) -> [String] {
-    guard let frames, !frames.isEmpty else { return [] }
-    var valid: [String] = []
-    valid.reserveCapacity(min(frames.count, maxBootstrapFrames))
-    for frame in frames {
-      guard valid.count < maxBootstrapFrames else { break }
-      if isValidBootstrapFrame(frame) {
-        valid.append(frame)
-      }
-    }
-    return valid
   }
 
   /// The upgrade request JS would send, or nil when the hint is unsafe or its credential is gone.
@@ -438,133 +376,44 @@ final class T3EarlySocket: NSObject, URLSessionWebSocketDelegate {
       && self.authorization == authorization
   }
 
-  /// Synchronous check so JS can skip minting a redundant DPoP proof when an authenticated
-  /// early socket for the same full target and authorization is already live or connecting.
-  func hasMatchingEarlySocket(url: String, protocols: [String], authorization: String?) -> Bool {
-    withLock {
-      guard outcome == "pending", !isClosed, !bufferOverflowed else { return false }
-      return matchesLocked(url: url, protocols: protocols, authorization: authorization)
-    }
-  }
-
-  private struct ClaimResolution {
-    let snapshot: EarlyClaimSnapshot?
-    let sessionToInvalidate: URLSession?
-  }
-
-  private struct MessageResolution {
-    let liveSink: ((T3EarlySocketEvent) -> Void)?
-    let shouldContinue: Bool
-    let taskToCancel: URLSessionWebSocketTask?
-    let sessionToInvalidate: URLSession?
-  }
-
-  private struct ReceiveFailureResolution {
-    let liveSink: ((T3EarlySocketEvent) -> Void)?
-    let taskToCancel: URLSessionWebSocketTask?
-    let sessionToInvalidate: URLSession?
-  }
-
-  private struct TerminationResolution {
-    let liveSink: ((T3EarlySocketEvent) -> Void)?
-    let sessionToInvalidate: URLSession?
-  }
-
-  /// Atomically claims the early socket, drains all buffered messages, and attaches the live
-  /// event sink under a single lock so post-claim frames stream strictly after buffered ones.
+  /// Hands the pending socket to JS when its target, protocols and authorization match. Later
+  /// events go to `sink`. Returns nil when no socket is pending or it does not match.
   func claim(
     url: String,
     protocols: [String],
     authorization: String?,
     sink: @escaping (T3EarlySocketEvent) -> Void
-  ) -> EarlyClaimSnapshot? {
-    let resolution = withLock { () -> ClaimResolution in
+  ) -> EarlyClaim? {
+    withLock { () -> EarlyClaim? in
       jsBooted = true
-      guard outcome == "pending", !bufferOverflowed else {
-        return ClaimResolution(snapshot: nil, sessionToInvalidate: nil)
-      }
-      guard matchesLocked(url: url, protocols: protocols, authorization: authorization) else {
-        // Never abandon on mismatch: another environment on the same host may still claim it.
-        return ClaimResolution(snapshot: nil, sessionToInvalidate: nil)
-      }
+      // Never give up on mismatch: another environment on the same host may still claim it.
+      guard
+        outcome == "pending",
+        let task,
+        matchesLocked(url: url, protocols: protocols, authorization: authorization)
+      else { return nil }
       outcome = "claimed"
-      self.bootstrapFrames = []
-      let drainedMessages = bufferedMessages
-      bufferedMessages = []
-      bufferedBytes = 0
-      let sentPayloads = sentBootstrapFramePayloads
-      sentBootstrapFramePayloads = []
-      let claimedTask = task
-      let snapshot = EarlyClaimSnapshot(
-        task: isClosed ? nil : claimedTask,
-        alreadyOpen: isOpen,
-        alreadyClosed: isClosed,
-        closeCode: closeCode,
-        closeReason: closeReason,
-        sentBootstrapFrames: sentBootstrapFrames,
-        sentBootstrapFramePayloads: sentPayloads,
-        bufferedMessages: drainedMessages,
-        bufferOverflowed: bufferOverflowed
-      )
-      if isClosed {
-        let existingSession = session
-        session = nil
-        task = nil
-        self.sink = nil
-        self.authorization = ""
-        return ClaimResolution(snapshot: snapshot, sessionToInvalidate: existingSession)
-      }
       self.sink = sink
-      return ClaimResolution(snapshot: snapshot, sessionToInvalidate: nil)
+      return EarlyClaim(task: task, alreadyOpen: isOpen)
     }
-    resolution.sessionToInvalidate?.finishTasksAndInvalidate()
-    return resolution.snapshot
   }
 
   func status() -> [String: Any] {
-    withLock { () -> [String: Any] in
-      let now = ProcessInfo.processInfo.systemUptime
-      var status: [String: Any] = [
-        "outcome": outcome,
-        "sentBootstrapFrames": sentBootstrapFrames,
-        "bufferOverflowed": bufferOverflowed,
-      ]
-      if let startedAt { status["startedMsAgo"] = (now - startedAt) * 1000 }
-      if let openedAt { status["openedMsAgo"] = (now - openedAt) * 1000 }
-      return status
-    }
+    withLock { () -> [String: Any] in ["outcome": outcome] }
   }
 
   /// Closes the socket when JS has not claimed it. The supervisor never hears of it.
   func giveUp(_ reason: String) {
-    let ended = withLock { () -> (URLSessionWebSocketTask?, URLSession?)? in
-      guard outcome == "pending" else { return nil }
-      outcome = reason
-      return clearResourcesLocked()
-    }
-    ended?.0?.cancel(with: .goingAway, reason: nil)
-    ended?.1?.finishTasksAndInvalidate()
+    endPending(reason) { _ in true }
   }
 
   func giveUpIfEnvironment(_ environmentId: String, reason: String) {
-    let ended = withLock { () -> (URLSessionWebSocketTask?, URLSession?)? in
-      guard outcome == "pending", self.environmentId == environmentId else { return nil }
-      outcome = reason
-      return clearResourcesLocked()
-    }
-    ended?.0?.cancel(with: .goingAway, reason: nil)
-    ended?.1?.finishTasksAndInvalidate()
+    endPending(reason) { $0.environmentId == environmentId }
   }
 
   func giveUpRelay(reason: String) {
-    let ended = withLock { () -> (URLSessionWebSocketTask?, URLSession?)? in
-      relayForgotten = true
-      guard outcome == "pending", credentialStore == "remoteDpopTokens" else { return nil }
-      outcome = reason
-      return clearResourcesLocked()
-    }
-    ended?.0?.cancel(with: .goingAway, reason: nil)
-    ended?.1?.finishTasksAndInvalidate()
+    withLock { relayForgotten = true }
+    endPending(reason) { $0.credentialStore == "remoteDpopTokens" }
   }
 
   /// Tears down any pending or claimed early socket when the Expo module is destroyed.
@@ -578,6 +427,22 @@ final class T3EarlySocket: NSObject, URLSessionWebSocketDelegate {
     ended.1?.finishTasksAndInvalidate()
   }
 
+  private func endPending(_ reason: String, when shouldEnd: (T3EarlySocket) -> Bool) {
+    let ended = withLock { () -> (URLSessionWebSocketTask?, URLSession?)? in
+      guard outcome == "pending", shouldEnd(self) else { return nil }
+      outcome = reason
+      return clearResourcesLocked()
+    }
+    ended?.0?.cancel(with: .goingAway, reason: nil)
+    ended?.1?.finishTasksAndInvalidate()
+  }
+
+  /// The outcome for a pending socket that ended on its own: a refused upgrade or a close.
+  private static func endedOutcome(_ task: URLSessionTask, isOpen: Bool) -> String {
+    let status = (task.response as? HTTPURLResponse)?.statusCode
+    return !isOpen && status != nil && status != 101 ? "refused" : "closed"
+  }
+
   private func clearResourcesLocked() -> (URLSessionWebSocketTask?, URLSession?) {
     let existingTask = task
     let existingSession = session
@@ -586,10 +451,6 @@ final class T3EarlySocket: NSObject, URLSessionWebSocketDelegate {
     sink = nil
     credentialStore = ""
     authorization = ""
-    bootstrapFrames = []
-    sentBootstrapFramePayloads = []
-    bufferedMessages = []
-    bufferedBytes = 0
     return (existingTask, existingSession)
   }
 
@@ -600,120 +461,39 @@ final class T3EarlySocket: NSObject, URLSessionWebSocketDelegate {
       guard let self else { return }
       switch result {
       case .success(let message):
-        let shouldContinue = self.handleMessage(message)
-        if shouldContinue { self.receive(task) }
+        if self.handleMessage(message) { self.receive(task) }
       case .failure(let error):
         self.handleReceiveFailure(error, task: task)
       }
     }
   }
 
+  /// Forwards a frame once claimed. A frame before the claim is unexpected, since this socket
+  /// sent nothing, and JS would never see it, so the socket closes instead.
   private func handleMessage(_ message: URLSessionWebSocketTask.Message) -> Bool {
-    let resolution = withLock { () -> MessageResolution in
-      if let sink {
-        return MessageResolution(liveSink: sink, shouldContinue: true, taskToCancel: nil, sessionToInvalidate: nil)
-      }
-      guard outcome == "pending", !isClosed, !bufferOverflowed else {
-        return MessageResolution(liveSink: nil, shouldContinue: false, taskToCancel: nil, sessionToInvalidate: nil)
-      }
-      let entry: EarlyBufferedMessage
-      let byteCount: Int
-      switch message {
-      case .string(let text):
-        entry = EarlyBufferedMessage(type: "text", data: text)
-        byteCount = text.utf8.count
-      case .data(let data):
-        entry = EarlyBufferedMessage(type: "binary", data: data.base64EncodedString())
-        byteCount = data.count
-      @unknown default:
-        return MessageResolution(liveSink: nil, shouldContinue: true, taskToCancel: nil, sessionToInvalidate: nil)
-      }
-      if bufferedMessages.count >= Self.maxBufferedFrames || bufferedBytes + byteCount > Self.maxBufferedBytes {
-        // task.receive already consumed this frame; drop the whole early socket rather than
-        // handing JS a truncated stream that would corrupt frame-part reassembly.
-        bufferOverflowed = true
-        outcome = "overflow"
-        let (existingTask, existingSession) = clearResourcesLocked()
-        return MessageResolution(
-          liveSink: nil,
-          shouldContinue: false,
-          taskToCancel: existingTask,
-          sessionToInvalidate: existingSession
-        )
-      }
-      bufferedMessages.append(entry)
-      bufferedBytes += byteCount
-      return MessageResolution(liveSink: nil, shouldContinue: true, taskToCancel: nil, sessionToInvalidate: nil)
-    }
-    if let liveSink = resolution.liveSink {
+    let liveSink = withLock { sink }
+    if let liveSink {
       liveSink(.message(message))
+      return true
     }
-    resolution.taskToCancel?.cancel(with: .goingAway, reason: nil)
-    resolution.sessionToInvalidate?.finishTasksAndInvalidate()
-    return resolution.shouldContinue
+    giveUp("closed")
+    return false
   }
 
   private func handleReceiveFailure(_ error: Error, task failedTask: URLSessionWebSocketTask) {
-    let resolution = withLock { () -> ReceiveFailureResolution in
-      if let sink {
-        return ReceiveFailureResolution(liveSink: sink, taskToCancel: nil, sessionToInvalidate: session)
-      }
-      guard outcome == "pending" else {
-        return ReceiveFailureResolution(liveSink: nil, taskToCancel: nil, sessionToInvalidate: session)
-      }
-      if !isOpen {
-        let status = (failedTask.response as? HTTPURLResponse)?.statusCode
-        outcome = status != nil && status != 101 ? "refused" : "closed"
-        let (existingTask, existingSession) = clearResourcesLocked()
-        return ReceiveFailureResolution(
-          liveSink: nil,
-          taskToCancel: existingTask ?? failedTask,
-          sessionToInvalidate: existingSession
-        )
-      }
-      isClosed = true
-      if closeCode == nil {
-        closeCode = 1006
-        closeReason = ""
-      }
-      let existingTask = task ?? failedTask
-      let existingSession = session
-      task = nil
-      session = nil
-      bootstrapFrames = []
-      return ReceiveFailureResolution(liveSink: nil, taskToCancel: existingTask, sessionToInvalidate: existingSession)
-    }
-    if let liveSink = resolution.liveSink {
+    let liveSink = withLock { sink }
+    if let liveSink {
       liveSink(.receiveFailed(failedTask, error))
-      resolution.sessionToInvalidate?.finishTasksAndInvalidate()
-    } else {
-      resolution.taskToCancel?.cancel()
-      resolution.sessionToInvalidate?.finishTasksAndInvalidate()
+      return
     }
+    let isOpen = withLock { self.isOpen }
+    giveUp(Self.endedOutcome(failedTask, isOpen: isOpen))
   }
 
   func urlSession(_ session: URLSession, webSocketTask: URLSessionWebSocketTask, didOpenWithProtocol protocol: String?) {
     let liveSink = withLock { () -> ((T3EarlySocketEvent) -> Void)? in
-      openedAt = ProcessInfo.processInfo.systemUptime
       isOpen = true
-      if let sink {
-        return sink
-      }
-      guard outcome == "pending", !isClosed, !bufferOverflowed else { return nil }
-      // Enqueue pipelined bootstrap frames while holding the lock so claim() sees the exact
-      // payloads and any post-claim JS send() cannot overtake them.
-      let frames = bootstrapFrames
-      bootstrapFrames = []
-      for frame in frames {
-        sentBootstrapFramePayloads.append(frame)
-        webSocketTask.send(.string(frame)) { [weak self] error in
-          if let error {
-            self?.handleReceiveFailure(error, task: webSocketTask)
-          }
-        }
-      }
-      sentBootstrapFrames = sentBootstrapFramePayloads.count
-      return nil
+      return sink
     }
     liveSink?(.open)
   }
@@ -724,59 +504,31 @@ final class T3EarlySocket: NSObject, URLSessionWebSocketDelegate {
     didCloseWith closeCode: URLSessionWebSocketTask.CloseCode,
     reason: Data?
   ) {
-    let resolution = withLock { () -> TerminationResolution in
-      if let sink {
-        return TerminationResolution(liveSink: sink, sessionToInvalidate: self.session)
-      }
-      guard outcome == "pending" else {
-        return TerminationResolution(liveSink: nil, sessionToInvalidate: self.session)
-      }
-      isClosed = true
-      self.closeCode = closeCode.rawValue
-      self.closeReason = reason.flatMap { String(data: $0, encoding: .utf8) } ?? ""
-      let existingSession = self.session
-      self.session = nil
-      self.task = nil
-      self.bootstrapFrames = []
-      return TerminationResolution(liveSink: nil, sessionToInvalidate: existingSession)
+    let liveSink = withLock { sink }
+    if let liveSink {
+      liveSink(.closed(closeCode, reason))
+    } else {
+      giveUp("closed")
     }
-    resolution.liveSink?(.closed(closeCode, reason))
-    resolution.sessionToInvalidate?.finishTasksAndInvalidate()
   }
 
   func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-    let resolution = withLock { () -> TerminationResolution in
-      let existingSession = self.session ?? session
-      if let sink {
-        self.session = nil
-        self.task = nil
-        self.sink = nil
-        self.authorization = ""
-        self.bootstrapFrames = []
-        return TerminationResolution(liveSink: sink, sessionToInvalidate: existingSession)
-      }
-      if outcome == "pending" {
-        if !isOpen {
-          let status = (task.response as? HTTPURLResponse)?.statusCode
-          outcome = status != nil && status != 101 ? "refused" : "closed"
-          _ = clearResourcesLocked()
-        } else {
-          isClosed = true
-          if closeCode == nil {
-            closeCode = error == nil ? 1005 : 1006
-            closeReason = ""
-          }
-          self.session = nil
-          self.task = nil
-          self.bootstrapFrames = []
-        }
-      } else {
-        _ = clearResourcesLocked()
-      }
-      return TerminationResolution(liveSink: nil, sessionToInvalidate: existingSession)
+    let claimed = withLock { () -> (((T3EarlySocketEvent) -> Void), URLSession?)? in
+      guard let sink else { return nil }
+      let existingSession = self.session
+      self.session = nil
+      self.task = nil
+      self.sink = nil
+      self.authorization = ""
+      return (sink, existingSession)
     }
-    resolution.liveSink?(.completed(task, error))
-    resolution.sessionToInvalidate?.finishTasksAndInvalidate()
+    if let claimed {
+      claimed.0(.completed(task, error))
+      claimed.1?.finishTasksAndInvalidate()
+      return
+    }
+    let isOpen = withLock { self.isOpen }
+    giveUp(Self.endedOutcome(task, isOpen: isOpen))
   }
 
   func urlSession(_ session: URLSession, didBecomeInvalidWithError error: Error?) {
@@ -785,11 +537,6 @@ final class T3EarlySocket: NSObject, URLSessionWebSocketDelegate {
         self.session = nil
         self.task = nil
         self.sink = nil
-        self.bootstrapFrames = []
-        if outcome != "pending" {
-          self.authorization = ""
-          self.sentBootstrapFramePayloads = []
-        }
       }
     }
   }

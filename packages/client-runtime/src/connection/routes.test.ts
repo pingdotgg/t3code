@@ -16,7 +16,6 @@ import {
   connectionRouteKind,
   connectionRouteLabelText,
   credentialConnectionId,
-  earlyDialRoute,
   insertRoute,
   entryWithRoutes,
   mergeLearnedRoutes,
@@ -330,11 +329,5 @@ describe("learned routes", () => {
       expect(profileOf(route)).toMatchObject({ authorization: "t3-connect" });
       expect(connectionRouteId(route.target)).not.toContain("@");
     }
-  });
-
-  it("early-dials a remembered alternate only when it proves its host", () => {
-    const lanSecond = entryWithRoutes(relayOnly, [PUBLIC, LAN, RELAY]);
-    expect(earlyDialRoute(lanSecond, "lan")).toEqual(PUBLIC);
-    expect(earlyDialRoute(lanSecond, "relay")).toEqual(RELAY);
   });
 });

@@ -58,7 +58,6 @@ import type {
   RuntimeRequestId,
   ScopedThreadRef,
   ServerConfig as T3ServerConfig,
-  ThreadId,
   UsageLimitsReport,
   RunId,
 } from "@t3tools/contracts";
@@ -156,12 +155,11 @@ import { RenderErrorBoundary, RenderFailureView } from "../../components/RenderE
 import {
   ANDROID_READING_MAX_WIDTH,
   CHAT_CONTENT_MAX_WIDTH,
-  estimateSplitDetailViewport,
   type LayoutVariant,
 } from "../../lib/layout";
 import { editPendingThreadMessage } from "../../state/edit-pending-thread-message";
 import { environmentCatalog } from "../../connection/catalog";
-import { deviceEnvironment } from "../../state/device";
+import { useThreadDevicePreviewCount } from "../../state/device";
 import { ThreadBrowserFloat } from "../browser/ThreadBrowserFloat";
 import { previewEnvironment, useThreadServerBrowserTabCount } from "../../state/preview";
 import { useHtmlRenderTheme } from "./HtmlRenderWebView";
@@ -227,7 +225,6 @@ import {
 } from "./ThreadComposer";
 import { ComposerPopoverHost } from "./ComposerPopoverHost";
 import { ThreadFeed, type ThreadFeedHistoryControls } from "./ThreadFeed";
-import { useThreadFeedLanded } from "./thread-feed-landing";
 import { WorkspaceMutationIdProvider } from "./WorkspaceMutationIdProvider";
 import { useThreadTurnSubagents } from "./ThreadAgentsSheet";
 import { ComposerQueuedEditBanner } from "./ComposerQueuedEdit";
@@ -428,19 +425,6 @@ const COMPOSER_HEIGHT_SETTLE_MS = 220;
 const NO_RUN_STOP_ATOM = Atom.make<RunStopPresentation | null>(null).pipe(
   Atom.withLabel("mobile-thread-run-stop:empty"),
 );
-const ZERO_DEVICE_PREVIEW_COUNT_ATOM = Atom.make(0).pipe(
-  Atom.withLabel("mobile-thread-device-preview-count:deferred"),
-);
-const deferredThreadDevicePreviewCountAtom = Atom.family((key: string) => {
-  const [environmentId, threadId] = JSON.parse(key) as [EnvironmentId, ThreadId];
-  return Atom.make((get) => {
-    const state = AsyncResult.getOrElse(
-      get(deviceEnvironment.state({ environmentId, input: {} })),
-      () => null,
-    );
-    return (state?.sessions ?? []).filter((session) => session.threadId === threadId).length;
-  }).pipe(Atom.withLabel(`mobile-thread-device-preview-count:${key}`));
-});
 
 // Anchors, the submitted message, follow state and pending scrolls belong to
 // one thread, so the body remounts when the thread changes.
@@ -482,16 +466,10 @@ function ThreadDetailBody(
   const openLinkedThread = useOpenLinkedThread();
   const openInspector = useOpenThreadInspector();
   const { session: voiceInputSession } = useGlobalVoiceInput();
-  const selectedThreadKey = scopedThreadKey(props.environmentId, props.selectedThread.id);
-  const feedLanded = useThreadFeedLanded(selectedThreadKey);
-  const deferredSubscriptionsReady = Boolean(props.draftMode) || feedLanded;
   const reportedModelSelection = useThreadReportedModelSelection(props.selectedThreadDetailRef);
-  const devicePreviewCount = useAtomValue(
-    deferredSubscriptionsReady && !props.draftMode
-      ? deferredThreadDevicePreviewCountAtom(
-          JSON.stringify([props.environmentId, props.selectedThread.id]),
-        )
-      : ZERO_DEVICE_PREVIEW_COUNT_ATOM,
+  const devicePreviewCount = useThreadDevicePreviewCount(
+    props.environmentId,
+    props.selectedThread.id,
   );
   const openDevicePreview = () => {
     Keyboard.dismiss();
@@ -508,9 +486,7 @@ function ThreadDetailBody(
     });
   };
   const serverBrowserEnabled =
-    deferredSubscriptionsReady &&
-    !props.draftMode &&
-    props.serverConfig?.environment.capabilities.serverBrowser === true;
+    !props.draftMode && props.serverConfig?.environment.capabilities.serverBrowser === true;
   const browserTabCount = useThreadServerBrowserTabCount({
     environmentId: props.environmentId,
     threadId: props.selectedThread.id,
@@ -557,12 +533,13 @@ function ThreadDetailBody(
       setKeyboardStateSuspect(false);
     }
   };
-  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
+  const windowHeight = useWindowDimensions().height;
   const navigationHeaderHeight = useBarOverlap();
   const [screenMetrics, setScreenMetrics] = useState<NativeLayoutMetrics | null>(null);
   const columnMetrics = useNativeColumnLayoutMetrics();
   const nativeMetrics = usesNativeWorkspaceColumns ? columnMetrics : screenMetrics;
   const controlInsets = deriveBottomControlInsets(nativeMetrics);
+  const selectedThreadKey = scopedThreadKey(props.environmentId, props.selectedThread.id);
   const childThreadInputs = useChildThreadInputs({
     environmentId: props.environmentId,
     threadId: props.selectedThread.id,
@@ -592,28 +569,25 @@ function ThreadDetailBody(
   // Aborted when the screen hides or unmounts; a hidden Activity pane keeps its state but re-runs
   // effects when shown, so each show arms a fresh scope.
   const threadScope = useRef(new AbortController());
-  const hasSidebarTabBar = useSidebarWorkspaceTabs() === "picker";
-  const composerBottomInset = useComposerBottomInset();
-  const initialComposerOverlapHeight =
-    COMPOSER_COLLAPSED_CHROME +
-    (!isProviderSubagent && (deviceType === "pad" || hasSidebarTabBar) ? 14 : 0) +
-    composerBottomInset;
-  const [composerHeight, setComposerHeight] = useState<number>(() => initialComposerOverlapHeight);
+  const [composerHeight, setComposerHeight] = useState<number | null>(null);
   // The composer animates its height and reports a layout every frame. The feed follows those
   // frames on the UI thread through onComposerLayout; this is only an estimate, so committing
   // each frame would re-render the whole screen for the length of the animation.
   const composerHeightSettle = useRef<ReturnType<typeof setTimeout> | null>(null);
   const handleComposerHeightChange = (height: number) => {
+    setComposerHeight((current) => current ?? height);
     if (composerHeightSettle.current !== null) clearTimeout(composerHeightSettle.current);
     composerHeightSettle.current = setTimeout(() => {
       composerHeightSettle.current = null;
-      setComposerHeight((current) => (Math.abs(current - height) <= 1 ? current : height));
+      setComposerHeight(height);
     }, COMPOSER_HEIGHT_SETTLE_MS);
   };
   const [anchorMessageId, setAnchorMessageId] = useState<MessageId | null>(null);
   const [isAtEnd, setIsAtEnd] = useState(true);
   const [sendingWithKeyboard, setSendingWithKeyboard] = useState(false);
   if (sendingWithKeyboard && !isKeyboardVisible) setSendingWithKeyboard(false);
+  const hasSidebarTabBar = useSidebarWorkspaceTabs() === "picker";
+  const composerBottomInset = useComposerBottomInset();
   const composerKeyboardOffset = composerBottomInset;
   const contentPresentationKind = props.contentPresentation.kind;
   const interruptThreadTurn = useAtomCommand(threadEnvironment.interruptTurn, {
@@ -1044,7 +1018,11 @@ function ThreadDetailBody(
     ) ||
     (props.historyControls?.hasMoreHistory === true &&
       props.selectedThread.latestUserMessageAt !== null);
-  const composerOverlapHeight = composerHeight;
+  const composerOverlapHeight =
+    composerHeight ??
+    COMPOSER_COLLAPSED_CHROME +
+      (!isProviderSubagent && (deviceType === "pad" || hasSidebarTabBar) ? 14 : 0) +
+      composerBottomInset;
   // The last collapse toggle; it only applies to the request it was made on.
   const [userInputToggle, setUserInputToggle] = useState<{
     readonly requestId: RuntimeRequestId;
@@ -1128,29 +1106,18 @@ function ThreadDetailBody(
     },
     [contentInsetEndAdjustment],
   );
-  const layoutVariant = props.layoutVariant ?? "compact";
-  const isSplitLayout = layoutVariant !== "compact";
   // Android lays the screen out below its opaque header and reports a zero
   // header height, so the window height overstates the room by the header.
-  const [screenHeight, setScreenHeight] = useState<number>(() => {
-    if (columnMetrics && columnMetrics.height > 0) return Math.round(columnMetrics.height);
-    return Math.round(windowHeight);
-  });
-  const [screenWidth, setScreenWidth] = useState<number>(() => {
-    if (columnMetrics && columnMetrics.width > 0) return Math.round(columnMetrics.width);
-    return estimateSplitDetailViewport({
-      windowWidth,
-      windowHeight,
-      layoutVariant,
-    }).width;
-  });
+  const [screenHeight, setScreenHeight] = useState<number | null>(null);
+  const [screenWidth, setScreenWidth] = useState<number | null>(null);
   const handleScreenLayout = (event: LayoutChangeEvent) => {
-    const height = Math.round(event.nativeEvent.layout.height);
+    setScreenHeight(event.nativeEvent.layout.height);
     const width = Math.round(event.nativeEvent.layout.width);
-    setScreenHeight((current) => (Math.abs(current - height) <= 1 ? current : height));
-    setScreenWidth((current) => (Math.abs(current - width) <= 1 ? current : width));
+    setScreenWidth((current) =>
+      current !== null && Math.abs(current - width) <= 1 ? current : width,
+    );
   };
-  const screenAreaHeight = screenHeight > 0 ? screenHeight : windowHeight;
+  const screenAreaHeight = screenHeight ?? windowHeight;
   const draftViewportHeight = screenAreaHeight - navigationHeaderHeight - liveKeyboardHeight;
   // The question card reads the keyboard frame on the UI thread, in the same frame the sticky
   // view translates, so it gets the full height while the keyboard is closed and never crosses
@@ -1315,6 +1282,8 @@ function ThreadDetailBody(
         : null,
     ),
   );
+  const layoutVariant = props.layoutVariant ?? "compact";
+  const isSplitLayout = layoutVariant !== "compact";
   const contentMaxWidth =
     Platform.OS === "android"
       ? ANDROID_READING_MAX_WIDTH
@@ -1570,9 +1539,7 @@ function ThreadDetailBody(
 
   return (
     <View className="flex-1" onLayout={handleScreenLayout}>
-      <ThreadViewEffects
-        threadRef={deferredSubscriptionsReady ? props.selectedThreadDetailRef : null}
-      />
+      <ThreadViewEffects threadRef={props.selectedThreadDetailRef} />
       {!usesNativeWorkspaceColumns ? <NativeLayoutObserver onChange={setScreenMetrics} /> : null}
       {props.draftMode ? (
         props.draftMode.content(
@@ -1844,7 +1811,7 @@ function ThreadDetailBody(
                       threadRef={props.selectedThreadDetailRef}
                       canOperateThread={props.canOperateThread}
                     />
-                    {props.draftMode || !deferredSubscriptionsReady ? null : (
+                    {props.draftMode ? null : (
                       <ThreadSideChatsRow
                         environmentId={props.environmentId}
                         threadId={props.selectedThread.id}

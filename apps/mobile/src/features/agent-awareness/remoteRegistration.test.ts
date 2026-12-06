@@ -125,6 +125,9 @@ vi.mock("expo-notifications", () => ({
   getPermissionsAsync: vi.fn(() => Promise.resolve({ granted: true })),
 }));
 
+// No database opens here; mobile-database loads expo-sqlite on import.
+vi.mock("expo-sqlite", () => ({}));
+
 vi.mock("expo-crypto", () => ({
   CryptoDigestAlgorithm: {
     SHA1: "SHA-1",
@@ -259,7 +262,6 @@ const layerPersistenceTest = Layer.merge(
         try: () => loadPreferences(),
         catch: (cause) => new MobilePreferencesLoadError({ cause }),
       }),
-      reconcileFallback: Effect.succeedNone,
       savePatch: unexpectedStorage,
       update: unexpectedStorage,
     }),

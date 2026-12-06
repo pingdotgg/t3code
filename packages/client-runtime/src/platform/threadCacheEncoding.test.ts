@@ -138,30 +138,4 @@ describe("cooperative thread cache encoding", () => {
       }
     }),
   );
-
-  it.effect(
-    "trusted thread fast-decode matches Effect Schema for full and compact caches and rejects malformed dates",
-    () =>
-      Effect.gen(function* () {
-        const decodeFullSchema = Schema.decodeUnknownEffect(
-          Schema.fromJsonString(StoredOrchestrationThreadSnapshot),
-        );
-        const projection = projectionWith(25);
-        const fullRaw = Option.getOrThrow(
-          yield* makeStoredThreadSnapshotEncoder({ format: "full" })(stored(projection)),
-        );
-        const schemaDecoded = yield* decodeFullSchema(fullRaw);
-        const fastDecoded = yield* decodeStoredThreadSnapshot(fullRaw);
-
-        expect(fastDecoded.snapshot.projection).toEqual(schemaDecoded.snapshot.projection);
-        expect(DateTime.isDateTime(fastDecoded.snapshot.projection.thread.createdAt)).toBe(true);
-        expect(DateTime.isDateTime(fastDecoded.snapshot.projection.turnItems[0]!.startedAt)).toBe(
-          true,
-        );
-
-        // Tampering with an ISO date falls back and fails cleanly instead of producing raw strings.
-        const corrupted = fullRaw.replace(DateTime.formatIso(v2Now), "not-a-valid-date");
-        expect(yield* Effect.isFailure(decodeStoredThreadSnapshot(corrupted))).toBe(true);
-      }),
-  );
 });

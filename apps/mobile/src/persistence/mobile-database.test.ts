@@ -1,52 +1,26 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import { afterEach, vi } from "vite-plus/test";
+import { vi } from "vite-plus/test";
 
 const openDatabaseSync = vi.hoisted(() => vi.fn());
-const openDatabaseAsync = vi.hoisted(() => vi.fn());
 
-vi.mock("expo-sqlite", () => ({
-  get openDatabaseSync() {
-    return openDatabaseSync.getMockImplementation() === undefined &&
-      openDatabaseSync.mock.calls.length === 0 &&
-      useAsyncOpen.value
-      ? undefined
-      : openDatabaseSync;
-  },
-  openDatabaseAsync,
-}));
-
-const useAsyncOpen = vi.hoisted(() => ({ value: false }));
+vi.mock("expo-sqlite", () => ({ openDatabaseSync }));
 
 import * as MobileDatabase from "./mobile-database";
 
-afterEach(() => {
-  useAsyncOpen.value = false;
-  MobileDatabase.resetSharedMobileDatabaseForTests();
-  openDatabaseSync.mockReset();
-  openDatabaseAsync.mockReset();
-});
-
-describe("mobile database", () => {
+describe("offline pull request cache", () => {
   const environmentId = "cached-environment" as import("@t3tools/contracts").EnvironmentId;
   const otherEnvironment = "other-environment" as import("@t3tools/contracts").EnvironmentId;
 
-  async function sqliteDatabase(userVersion = 0) {
+  async function sqliteDatabase() {
     const { DatabaseSync } = await import("node:sqlite");
     const sqlite = new DatabaseSync(":memory:");
-    sqlite.exec(`PRAGMA user_version = ${userVersion}`);
+    sqlite.exec("PRAGMA user_version = 1");
     const database = {
       execSync: (sql: string) => sqlite.exec(sql),
-      getFirstSync: (sql: string, ...args: Array<string | number>) =>
-        sqlite.prepare(sql).get(...args),
-      runSync: (sql: string, ...args: Array<string | number>) => sqlite.prepare(sql).run(...args),
-      withTransactionSync: (task: () => void) => {
-        sqlite.exec("BEGIN");
-        task();
-        sqlite.exec("COMMIT");
-      },
-      closeSync: () => sqlite.close(),
+      getFirstSync: (sql: string) => sqlite.prepare(sql).get(),
+      withTransactionSync: (run: () => void) => run(),
       runAsync: async (sql: string, ...args: Array<string | number>) =>
         sqlite.prepare(sql).run(...args),
       getFirstAsync: async (sql: string, ...args: Array<string | number>) =>
@@ -58,12 +32,12 @@ describe("mobile database", () => {
       },
     };
     openDatabaseSync.mockReturnValueOnce(database);
-    return { sqlite };
+    return sqlite;
   }
 
   it.effect("restores saved records and clears them with the environment", () =>
     Effect.gen(function* () {
-      yield* Effect.promise(() => sqliteDatabase());
+      yield* Effect.promise(sqliteDatabase);
       const database = yield* MobileDatabase.make;
       yield* database.saveCache(environmentId, "pull-request", "v1:list", 1, '{"entries":[]}');
       yield* database.saveCache(otherEnvironment, "pull-request", "v1:list", 1, "other");
@@ -80,42 +54,11 @@ describe("mobile database", () => {
     }),
   );
 
-  it.effect("migrates a version 1 database to the boot snapshot table", () =>
-    Effect.gen(function* () {
-      const { sqlite } = yield* Effect.promise(() => sqliteDatabase(1));
-      yield* MobileDatabase.make;
-      expect(
-        sqlite.prepare("SELECT name FROM sqlite_master WHERE name = 'client_boot_snapshot'").get(),
-      ).toEqual({ name: "client_boot_snapshot" });
-      expect(sqlite.prepare("PRAGMA user_version").get()).toEqual({
-        user_version: MobileDatabase.MOBILE_DATABASE_SCHEMA_VERSION,
-      });
-    }),
-  );
-
-  it.effect("closes the async handle when its migration fails", () =>
-    Effect.gen(function* () {
-      useAsyncOpen.value = true;
-      const closeAsync = vi.fn(async () => undefined);
-      openDatabaseAsync.mockResolvedValueOnce({
-        execAsync: vi.fn(async () => {
-          throw new Error("disk full");
-        }),
-        closeAsync,
-      });
-
-      const database = yield* MobileDatabase.make;
-      const error = yield* Effect.flip(database.loadPreferencesJson);
-      expect(error.operation).toBe("migrate");
-      expect(closeAsync).toHaveBeenCalledTimes(1);
-    }),
-  );
-
   it.effect(
     "trims pull-request caches by expiry, count, and UTF-8 bytes without touching other scopes",
     () =>
       Effect.gen(function* () {
-        const { sqlite } = yield* Effect.promise(() => sqliteDatabase());
+        const sqlite = yield* Effect.promise(sqliteDatabase);
         const database = yield* MobileDatabase.make;
         const now = 1_700_000_000_000;
         using _now = vi.spyOn(Date, "now").mockReturnValue(now);

@@ -17,6 +17,9 @@ vi.mock("react-native", () => ({
   Platform: { OS: "ios" },
 }));
 
+// No database opens here; mobile-database loads expo-sqlite on import.
+vi.mock("expo-sqlite", () => ({}));
+
 vi.mock("../lib/runtime", async () => {
   const Layer = await import("effect/Layer");
   return {
@@ -30,17 +33,11 @@ import { useAtomCommand } from "./use-atom-command";
 import * as MobilePreferences from "../persistence/mobile-preferences";
 
 function makePreferencesState(
-  service: Omit<
-    MobilePreferences.MobilePreferencesStore["Service"],
-    "update" | "reconcileFallback"
-  > &
-    Partial<
-      Pick<MobilePreferences.MobilePreferencesStore["Service"], "update" | "reconcileFallback">
-    >,
+  service: Omit<MobilePreferences.MobilePreferencesStore["Service"], "update"> &
+    Partial<Pick<MobilePreferences.MobilePreferencesStore["Service"], "update">>,
 ) {
   const completeService = MobilePreferences.MobilePreferencesStore.of({
     ...service,
-    reconcileFallback: service.reconcileFallback ?? Effect.succeedNone,
     update:
       service.update ??
       ((transform) =>

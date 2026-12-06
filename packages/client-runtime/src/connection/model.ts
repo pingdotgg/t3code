@@ -1,5 +1,4 @@
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ExecutionEnvironmentDescriptor } from "@t3tools/contracts/environment";
+import { EnvironmentId, type ExecutionEnvironmentDescriptor } from "@t3tools/contracts";
 import { RelayEnvironmentEndpointFailure } from "@t3tools/contracts/relay";
 import * as Schema from "effect/Schema";
 
@@ -173,7 +172,10 @@ export interface PreparedConnection {
   readonly socketHeaders?: Readonly<Record<string, string>>;
   readonly httpAuthorization: PreparedHttpAuthorization | null;
   readonly target: ConnectionTarget;
-  /** What the server said about itself while this connection was prepared. */
+  /**
+   * What the server said about itself. Missing while a socket that opened before the
+   * descriptor read waits for its first config, which then fills it.
+   */
   readonly descriptor?: ExecutionEnvironmentDescriptor;
   /** True when a cached relay DPoP token was signed locally without contacting the endpoint yet. */
   readonly fromCachedRelayToken?: boolean;

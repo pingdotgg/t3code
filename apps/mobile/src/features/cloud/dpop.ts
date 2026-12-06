@@ -14,7 +14,6 @@ import { msg } from "gt-react-native";
 import { DpopProof } from "@t3tools/client-runtime/relay";
 import { DpopPublicJwk } from "@t3tools/shared/dpopCommon";
 
-import { markPerfProbe } from "../../connection/app-state-wakeups";
 import { m } from "../../i18n/messages";
 
 export class CloudDpopError extends Schema.TaggedError<CloudDpopError>()("CloudDpopError", {
@@ -35,7 +34,6 @@ const DpopStoredKeySchema = Schema.Struct({
   ...DpopPublicJwk.fields,
   d: Schema.String,
   verified: Schema.optional(Schema.Boolean),
-  thumbprint: Schema.optional(Schema.String),
 });
 
 const DpopStoredKeyJson = Schema.fromJsonString(DpopStoredKeySchema);
@@ -199,10 +197,9 @@ interface NativeDpopKeys {
   /** ES256 over the signing input, as the raw 64-byte `r‖s` pair. */
   signDpop(privateKey: Uint8Array, signingInput: Uint8Array): Promise<Uint8Array>;
   /**
-   * Synchronous forms, so a launch connect signs in the task that starts it. A native build
-   * older than this bundle lacks them.
+   * Synchronous signing, so a launch connect signs in the task that starts it. A native build
+   * older than this bundle lacks it.
    */
-  dpopKeyMatchesSync?: (privateKey: Uint8Array, publicKey: Uint8Array) => boolean;
   signDpopSync?: (privateKey: Uint8Array, signingInput: Uint8Array) => Uint8Array;
 }
 
@@ -288,81 +285,76 @@ const invalidStoredKey = () =>
 
 const requireMatch = (ok: boolean) => (ok ? Effect.void : Effect.fail(invalidStoredKey()));
 
-/** Throws when the stored key cannot be decoded; the returned check fails when it does not match. */
+/**
+ * Starts the native match check of a key saved before keys were saved as verified. The returned
+ * effect fails when the halves do not match; once it passes, the key is saved as verified.
+ * Throws when the stored key cannot be decoded.
+ */
 const checkStoredKey = (privateJwk: DpopPrivateJwk): Effect.Effect<void, CloudDpopError> => {
   const { d, ...publicJwk } = privateJwk;
-  const privateKey = base64UrlToBytes(d);
-  const publicKey = uncompressedPublicKeyFromJwk(publicJwk);
-  const keys = nativeDpopKeys();
-  // Run legacy unverified key verification off the JS thread; verified keys skip this entirely.
-  const matches = keys.dpopKeyMatches(privateKey, publicKey);
-  // Observed here so a key that is never verified does not report an unhandled rejection.
+  const matches = nativeDpopKeys().dpopKeyMatches(
+    base64UrlToBytes(d),
+    uncompressedPublicKeyFromJwk(publicJwk),
+  );
+  // Observed here so a key that is never used does not report an unhandled rejection.
   matches.catch(() => undefined);
+  let saved = false;
   return Effect.tryPromise({ try: () => matches, catch: () => invalidStoredKey() }).pipe(
     Effect.flatMap(requireMatch),
+    Effect.tap(() => {
+      if (saved) return Effect.void;
+      saved = true;
+      return encodeDpopStoredKeyJson({ ...privateJwk, verified: true }).pipe(
+        Effect.flatMap((encoded) =>
+          Effect.sync(() => {
+            void SecureStore.setItemAsync(DPOP_PROOF_KEY_STORAGE_KEY, encoded).catch(
+              () => undefined,
+            );
+          }),
+        ),
+        Effect.ignore,
+      );
+    }),
   );
 };
 
-interface LoadedKeyPairWithMetadata {
+interface LoadedKeyPair {
   readonly keyPair: DpopProofKeyPair;
+  /** Fails when the saved key's halves do not match. A verified or new key passes at once. */
   readonly verified: Effect.Effect<void, CloudDpopError>;
-  readonly isVerified: boolean;
-  readonly cachedThumbprint: string | undefined;
-  readonly needsMetadataPersist: boolean;
 }
 
 /**
- * Loads the saved key pair or generates a new one. When the persisted entry already carries
- * `verified: true` (written after native P-256 verification or fresh generation) and valid
- * canonical coordinates, cold launch skips `dpopKeyMatchesSync` and reuses any cached thumbprint.
+ * Loads the saved key pair or generates a new one. A key saved as verified (after a match check
+ * or when generated) skips the native check, so a launch connect signs without waiting on it.
  */
 const loadOrCreateUnverifiedKeyPair = Effect.fn("dpop.loadOrCreateUnverifiedKeyPair")(
-  function* (): Effect.fn.Return<LoadedKeyPairWithMetadata, CloudDpopError> {
+  function* (): Effect.fn.Return<LoadedKeyPair, CloudDpopError> {
     const stored = yield* readStoredDpopKey();
     if (stored) {
-      const decoded = yield* decodeDpopStoredKeyJson(stored).pipe(
+      const { verified: storedVerified, ...privateJwk } = yield* decodeDpopStoredKeyJson(
+        stored,
+      ).pipe(
         Effect.mapError(lazyCloudDpopError(() => m(msg("Stored DPoP proof key is invalid.")))),
       );
-      const {
-        verified: storedVerified,
-        thumbprint: storedThumbprint,
-        ...storedPrivateJwk
-      } = decoded;
-      const { d: _d, ...publicJwk } = storedPrivateJwk;
-      const cachedThumbprint =
-        typeof storedThumbprint === "string" && storedThumbprint.length > 0
-          ? storedThumbprint
-          : undefined;
-
+      const { d: _d, ...publicJwk } = privateJwk;
+      const keyPair = { privateJwk, publicJwk };
       if (storedVerified === true) {
-        // Still validate canonical 32-byte coordinate lengths in pure JS; skips native EC math.
+        // Still checks for canonical 32-byte coordinates in JS; only the native EC math is skipped.
         yield* Effect.try({
           try: () => {
-            coordinateBytes(storedPrivateJwk.d);
+            coordinateBytes(privateJwk.d);
             uncompressedPublicKeyFromJwk(publicJwk);
           },
           catch: () => invalidStoredKey(),
         });
-        return {
-          keyPair: { privateJwk: storedPrivateJwk, publicJwk },
-          verified: Effect.void,
-          isVerified: true,
-          cachedThumbprint,
-          needsMetadataPersist: cachedThumbprint === undefined,
-        };
+        return { keyPair, verified: Effect.void };
       }
-
       const verified = yield* Effect.try({
-        try: () => checkStoredKey(storedPrivateJwk),
+        try: () => checkStoredKey(privateJwk),
         catch: () => invalidStoredKey(),
       });
-      return {
-        keyPair: { privateJwk: storedPrivateJwk, publicJwk },
-        verified,
-        isVerified: false,
-        cachedThumbprint: undefined,
-        needsMetadataPersist: true,
-      };
+      return { keyPair, verified };
     }
 
     const generated = yield* generateDpopProofKeyPair();
@@ -376,13 +368,7 @@ const loadOrCreateUnverifiedKeyPair = Effect.fn("dpop.loadOrCreateUnverifiedKeyP
       try: () => SecureStore.setItemAsync(DPOP_PROOF_KEY_STORAGE_KEY, encodedStoredKey),
       catch: lazyCloudDpopError(() => m(msg("Could not store the DPoP proof key."))),
     });
-    return {
-      keyPair: generated,
-      verified: Effect.void,
-      isVerified: true,
-      cachedThumbprint: undefined,
-      needsMetadataPersist: true,
-    };
+    return { keyPair: generated, verified: Effect.void };
   },
 );
 
@@ -393,13 +379,6 @@ export const loadOrCreateDpopProofKeyPair = Effect.fn("dpop.loadOrCreateDpopProo
     return keyPair;
   },
 );
-
-let firstProofMarked = false;
-const markFirstProof = Effect.sync(() => {
-  if (firstProofMarked) return;
-  firstProofMarked = true;
-  markPerfProbe("dpop-proof-ready");
-});
 
 const signWithNativeKey = (privateKey: Uint8Array, signingInput: Uint8Array) =>
   Effect.try({
@@ -427,72 +406,24 @@ const signWithNativeKey = (privateKey: Uint8Array, signingInput: Uint8Array) =>
               }),
           });
     }),
-    Effect.tap(markFirstProof),
   );
 
-export interface LoadedDpopProofKey {
-  readonly key: DpopProof.DpopProofKey;
-  readonly cachedThumbprint: string | undefined;
-  readonly persistMetadata: (thumbprint: string) => void;
-}
-
 /**
- * Loads the installation's DPoP proof key along with any cached JWK thumbprint and a helper to
- * persist `{ verified: true, thumbprint }` once verified so subsequent cold starts skip both
- * `dpopKeyMatchesSync` and `ExpoCrypto.digest`.
- */
-export const loadOrCreateProofKeyWithMetadata = Effect.fn("dpop.loadOrCreateProofKeyWithMetadata")(
-  function* (): Effect.fn.Return<LoadedDpopProofKey, CloudDpopError> {
-    const { keyPair, verified, isVerified, cachedThumbprint, needsMetadataPersist } =
-      yield* loadOrCreateUnverifiedKeyPair();
-    const privateKey = yield* Effect.try({
-      try: () => base64UrlToBytes(keyPair.privateJwk.d),
-      catch: lazyCloudDpopError(() => m(msg("Could not import DPoP private key."))),
-    });
-    let metadataPersisted = !needsMetadataPersist;
-    let pendingThumbprint: string | undefined = cachedThumbprint;
-
-    const persistIfVerified = (thumbprint: string) => {
-      if (metadataPersisted) return;
-      metadataPersisted = true;
-      const encoded = JSON.stringify({ ...keyPair.privateJwk, verified: true, thumbprint });
-      void SecureStore.setItemAsync(DPOP_PROOF_KEY_STORAGE_KEY, encoded).catch(() => undefined);
-    };
-
-    const key: DpopProof.DpopProofKey = {
-      publicJwk: keyPair.publicJwk,
-      sign: (signingInput) =>
-        verified.pipe(
-          Effect.mapError(
-            (cause) => new DpopProof.DpopProofError({ message: cause.message, cause }),
-          ),
-          Effect.tap(() =>
-            Effect.sync(() => {
-              if (pendingThumbprint) persistIfVerified(pendingThumbprint);
-            }),
-          ),
-          Effect.andThen(signWithNativeKey(privateKey, signingInput)),
-        ),
-    };
-
-    return {
-      key,
-      cachedThumbprint,
-      persistMetadata: (thumbprint: string) => {
-        pendingThumbprint = thumbprint;
-        if (isVerified) {
-          persistIfVerified(thumbprint);
-        }
-      },
-    };
-  },
-);
-
-/**
- * The installation's DPoP key, signing with the platform's P-256. When unverified on disk, the
- * first signature runs the saved key's match check.
+ * The installation's DPoP key, signing with the platform's P-256. A key saved before keys were
+ * saved as verified runs its match check before the first signature.
  */
 export const loadOrCreateProofKey = Effect.fn("dpop.loadOrCreateProofKey")(function* () {
-  const loaded = yield* loadOrCreateProofKeyWithMetadata();
-  return loaded.key;
+  const { keyPair, verified } = yield* loadOrCreateUnverifiedKeyPair();
+  const privateKey = yield* Effect.try({
+    try: () => base64UrlToBytes(keyPair.privateJwk.d),
+    catch: lazyCloudDpopError(() => m(msg("Could not import DPoP private key."))),
+  });
+  return {
+    publicJwk: keyPair.publicJwk,
+    sign: (signingInput) =>
+      verified.pipe(
+        Effect.mapError((cause) => new DpopProof.DpopProofError({ message: cause.message, cause })),
+        Effect.andThen(signWithNativeKey(privateKey, signingInput)),
+      ),
+  } satisfies DpopProof.DpopProofKey;
 });

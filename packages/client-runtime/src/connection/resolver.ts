@@ -1,7 +1,9 @@
 import { msg } from "gt-i18n";
 import { translatableDetail } from "../errors/translatable.ts";
-import type { AuthClientPresentationMetadata } from "@t3tools/contracts/auth";
-import type { ExecutionEnvironmentDescriptor } from "@t3tools/contracts/environment";
+import type {
+  AuthClientPresentationMetadata,
+  ExecutionEnvironmentDescriptor,
+} from "@t3tools/contracts";
 import { withRelayClientTracing } from "@t3tools/shared/relayTracing";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -51,12 +53,6 @@ import {
 import { credentialConnectionId } from "./routes.ts";
 import { fetchRemoteEnvironmentDescriptor } from "../environment/descriptor.ts";
 
-export interface PreparedConnectResult {
-  readonly prepared: PreparedConnection;
-  /** True when the HTTP descriptor check was skipped and must be validated from `ServerConfig`. */
-  readonly skipDescriptor: boolean;
-}
-
 export class ConnectionResolver extends Context.Service<
   ConnectionResolver,
   {
@@ -68,13 +64,13 @@ export class ConnectionResolver extends Context.Service<
       entry: ConnectionCatalogEntry,
     ) => Effect.Effect<PreparedConnection, ConnectionAttemptError>;
     /**
-     * Prepares an active WebSocket connect. On TLS/loopback with upgrade headers, skips
-     * `GET /.well-known/t3/environment` so the socket opens immediately and validates
-     * `environmentId` directly from `ServerConfig`.
+     * Prepares a socket that opens right after. Where the platform socket sends upgrade
+     * headers, a DPoP route on TLS or loopback skips `GET /.well-known/t3/environment` and
+     * comes back without `descriptor`: the caller checks the socket's first `ServerConfig`.
      */
     readonly prepareConnect?: (
       entry: ConnectionCatalogEntry,
-    ) => Effect.Effect<PreparedConnectResult, ConnectionAttemptError>;
+    ) => Effect.Effect<PreparedConnection, ConnectionAttemptError>;
     /**
      * Authorizes a socket without the orchestration protocol gate, for hosts
      * too old to connect normally. Only update RPCs may run over it.
@@ -316,38 +312,30 @@ export const make = Effect.gen(function* () {
       "connection.environment.id": target.environmentId,
       "connection.target.kind": target._tag,
     });
-    const authorized: Omit<PreparedConnection, "label"> & {
-      readonly label?: string;
-      readonly descriptor?: ExecutionEnvironmentDescriptor;
-      readonly skipDescriptor?: true;
-    } = yield* (() => {
-      switch (target._tag) {
-        case "PrimaryConnectionTarget":
-          return primary(target, ticket);
-        case "BearerConnectionTarget":
-          return bearer({ ...entry, target }, ticket);
-        case "RelayConnectionTarget":
-          return relay(target, ticket);
-        case "SshConnectionTarget":
-          return ssh({ ...entry, target }, ticket);
-      }
-    })();
-    const { descriptor: authorizedDescriptor, skipDescriptor, label, ...rest } = authorized;
-    if (skipDescriptor === true && !ticket) {
-      return {
-        prepared: {
-          ...rest,
-          label: label ?? target.label,
-          ...(authorizedDescriptor === undefined ? {} : { descriptor: authorizedDescriptor }),
-        } satisfies PreparedConnection,
-        descriptor: authorizedDescriptor,
-        skipDescriptor: true as const,
-      };
-    }
+    const authorized: Omit<PreparedConnection, "label"> & { readonly label?: string } =
+      yield* (() => {
+        switch (target._tag) {
+          case "PrimaryConnectionTarget":
+            return primary(target, ticket);
+          case "BearerConnectionTarget":
+            return bearer({ ...entry, target }, ticket);
+          case "RelayConnectionTarget":
+            return relay(target, ticket);
+          case "SshConnectionTarget":
+            return ssh({ ...entry, target }, ticket);
+        }
+      })();
+    return authorized;
+  });
+
+  const describe = Effect.fnUntraced(function* (
+    target: ConnectionTarget,
+    authorized: Effect.Success<ReturnType<typeof authorize>>,
+  ) {
     const descriptor =
-      authorizedDescriptor ??
+      authorized.descriptor ??
       (yield* fetchRemoteEnvironmentDescriptor({
-        httpBaseUrl: rest.httpBaseUrl,
+        httpBaseUrl: authorized.httpBaseUrl,
       }).pipe(
         Effect.mapError(mapRemoteEnvironmentError),
         Effect.provideService(HttpClient.HttpClient, httpClient),
@@ -358,49 +346,44 @@ export const make = Effect.gen(function* () {
         actual: descriptor.environmentId,
       });
     }
-    return {
-      prepared: {
-        ...rest,
-        label: label ?? descriptor.label,
-        descriptor,
-      } satisfies PreparedConnection,
-      descriptor,
-      skipDescriptor: false as const,
-    };
+    return descriptor;
   });
 
   const prepareSocket = Effect.fnUntraced(function* (
     entry: ConnectionCatalogEntry,
     ticket: boolean,
-  ): Effect.fn.Return<PreparedConnectResult, ConnectionAttemptError> {
-    const { prepared, descriptor, skipDescriptor } = yield* authorize(entry, ticket);
-    if (descriptor !== undefined) {
-      const compatibilityError = orchestrationProtocolCompatibilityError(descriptor);
-      if (compatibilityError !== null) {
-        return yield* compatibilityError;
-      }
+  ): Effect.fn.Return<PreparedConnection, ConnectionAttemptError> {
+    const authorized = yield* authorize(entry, ticket);
+    const socketUrl = appendOrchestrationProtocol(authorized.socketUrl);
+    // Only a socket with its credential in upgrade headers comes without a descriptor on
+    // purpose. The caller checks that socket's first ServerConfig instead.
+    if (authorized.descriptor === undefined && authorized.socketHeaders !== undefined) {
+      return { ...authorized, label: authorized.label ?? entry.target.label, socketUrl };
     }
-    return {
-      prepared: {
-        ...prepared,
-        socketUrl: appendOrchestrationProtocol(prepared.socketUrl),
-      },
-      skipDescriptor,
-    };
+    const descriptor = yield* describe(entry.target, authorized);
+    const compatibilityError = orchestrationProtocolCompatibilityError(descriptor);
+    if (compatibilityError !== null) {
+      return yield* compatibilityError;
+    }
+    return { ...authorized, label: authorized.label ?? descriptor.label, descriptor, socketUrl };
   });
 
   return ConnectionResolver.of({
-    prepare: Effect.fn("clientRuntime.connection.broker.prepareChecked")(function* (entry) {
-      return (yield* prepareSocket(entry, true)).prepared;
-    }),
+    prepare: Effect.fn("clientRuntime.connection.broker.prepareChecked")((entry) =>
+      prepareSocket(entry, true),
+    ),
     prepareConnect: Effect.fn("clientRuntime.connection.broker.prepare")((entry) =>
       prepareSocket(entry, false),
     ),
+    // This socket has no ticket retry, so a proxy that drops upgrade headers would end it.
     prepareForUpdate: Effect.fn("clientRuntime.connection.broker.prepareForUpdate")(
       function* (entry) {
-        // This socket has no ticket retry, so a proxy that drops upgrade headers would end it.
-        const { prepared, descriptor } = yield* authorize(entry, true);
-        return { prepared, descriptor: descriptor! };
+        const authorized = yield* authorize(entry, true);
+        const descriptor = yield* describe(entry.target, authorized);
+        return {
+          prepared: { ...authorized, label: authorized.label ?? descriptor.label },
+          descriptor,
+        };
       },
     ),
   });

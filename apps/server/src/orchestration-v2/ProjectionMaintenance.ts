@@ -9,7 +9,6 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import type * as SqlError from "effect/sql/SqlError";
 
-import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import {
   EVENT_LOG_PRUNE_MARK,
   EVENT_LOG_PRUNED_THROUGH,
@@ -90,15 +89,10 @@ type MetadataRow = {
   readonly updated_at: string;
 };
 
-export const layer: Layer.Layer<
-  ProjectionMaintenanceV2,
-  never,
-  SqlClient.SqlClient | OrchestrationEventStore.OrchestrationEventStore
-> = Layer.effect(
+export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlClient> = Layer.effect(
   ProjectionMaintenanceV2,
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
-    const orchestrationEventStore = yield* OrchestrationEventStore.OrchestrationEventStore;
 
     const writeMetadata = (name: string, sequence: number, at: DateTime.Utc) => sql`
       INSERT INTO orchestration_v2_projection_metadata (
@@ -583,7 +577,6 @@ export const layer: Layer.Layer<
           if (throughSequence > prunedThrough) {
             // Publish the boundary first so resuming clients take a snapshot, never a partial replay.
             yield* writeMetadata(EVENT_LOG_PRUNED_THROUGH, throughSequence, now);
-            yield* orchestrationEventStore.invalidatePrunedThrough;
           }
           deletedEventCount += yield* pruneEvents(throughSequence, head, betweenPages);
         }

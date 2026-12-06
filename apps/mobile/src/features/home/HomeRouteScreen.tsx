@@ -1,4 +1,3 @@
-import { useAtomValue } from "@effect/atom-react";
 import { uuidv4 } from "../../lib/uuid";
 import { ThreadUndoNotice } from "./ThreadUndoNotice";
 import { use } from "react";
@@ -13,7 +12,6 @@ import { pickableProjectGroups } from "@t3tools/client-runtime/state/project-gro
 import { useThreadSearchHistory } from "./useThreadSearchHistory";
 
 import { useProjects } from "../../state/entities";
-import { shellCachesReadAtom } from "../../state/shell";
 import {
   steadyLiveNavigationThreadShellsAtom,
   steadyNavigationThreadShellsAtom,
@@ -26,13 +24,6 @@ import {
 } from "../layout/AdaptiveWorkspaceLayout";
 import { AndroidHomeFabLayout } from "./AndroidHomeFab";
 import { HomeScreen } from "./HomeScreen";
-import {
-  bootFirstScreenForEnvironments,
-  homeFirstScreenFilterKey,
-  mergeBootFirstScreenProjects,
-  readHomeBootFirstScreenSync,
-} from "./home-boot-snapshot";
-import { useHomeFirstPaintReady } from "./home-first-paint-gate";
 import { useHomeListOptions } from "./home-list-options";
 import {
   runWhenHomeCovered,
@@ -137,63 +128,39 @@ export function HomeRouteScreen() {
   );
   const {
     options: listOptions,
-    requestedOptions,
     setSelectedEnvironmentId,
     setSelectedProjectKey,
   } = useHomeListOptions(availableEnvironmentIds);
-  const shellCachesRead = useAtomValue(shellCachesReadAtom);
-  const firstPaintReady = useHomeFirstPaintReady();
-  const requestedFilterKey = homeFirstScreenFilterKey(
-    requestedOptions.selectedEnvironmentId,
-    requestedOptions.selectedProjectKey,
-  );
-  // Hydrate Frame-1 rows synchronously from the persisted boot snapshot while SQLite shell caches
-  // are still loading so the user sees their real top threads immediately without an empty flash.
-  const rawBootFirstScreen =
-    !shellCachesRead && threads.length === 0 && searchQuery.trim().length === 0
-      ? readHomeBootFirstScreenSync(requestedFilterKey)
-      : null;
-  const bootFirstScreen = bootFirstScreenForEnvironments(
-    rawBootFirstScreen,
-    availableEnvironmentIds,
-    catalogState.isLoadingConnections,
-  );
-  const effectiveThreads = bootFirstScreen ? bootFirstScreen.threads : threads;
-  const effectiveProjects = bootFirstScreen
-    ? mergeBootFirstScreenProjects(bootFirstScreen.projects, projects)
-    : projects;
   const selectedEnvironmentId = listOptions.selectedEnvironmentId;
   const projectScopes = useMemo(
     () =>
       buildHomeProjectScopes(
         {
-          projects: effectiveProjects,
+          projects,
           environmentId: selectedEnvironmentId,
           projectGroupingMode: listOptions.projectGroupingMode,
         },
         m,
       ),
-    [listOptions.projectGroupingMode, effectiveProjects, selectedEnvironmentId, m],
+    [listOptions.projectGroupingMode, projects, selectedEnvironmentId, m],
   );
   const projectFilterOptions = useMemo(
     () =>
       pickableProjectGroups(
-        firstPaintReady
-          ? sortHomeProjectScopes({
-              scopes: projectScopes,
-              threads: effectiveThreads,
-              pendingTasks: [],
-              projectSortOrder: "updated_at",
-            })
-          : projectScopes,
+        sortHomeProjectScopes({
+          scopes: projectScopes,
+          threads,
+          pendingTasks: [],
+          projectSortOrder: "updated_at",
+        }),
       ).map((scope) => ({
         key: scope.key,
         label: scope.title,
       })),
-    [firstPaintReady, projectScopes, effectiveThreads],
+    [projectScopes, threads],
   );
   const selectedProjectKey =
-    resolveHomeProjectFilterScope(projectScopes, effectiveProjects, listOptions)?.key ?? null;
+    resolveHomeProjectFilterScope(projectScopes, projects, listOptions)?.key ?? null;
 
   if (layout.usesSplitView && !nativePrimaryColumn) {
     return (
@@ -268,17 +235,14 @@ export function HomeRouteScreen() {
             });
           }}
           onStartNewTask={startNewTask}
-          bootFirstScreen={bootFirstScreen}
           pendingTasks={pendingTasks}
-          projectFilterOptions={projectFilterOptions}
           projectGroupingMode={listOptions.projectGroupingMode}
-          projects={effectiveProjects}
-          projectScopes={projectScopes}
+          projects={projects}
           projectSortOrder={listOptions.projectSortOrder}
           searchQuery={searchQuery}
           selectedEnvironmentId={selectedEnvironmentId}
           selectedProjectKey={selectedProjectKey}
-          threads={effectiveThreads}
+          threads={threads}
           visible={visible}
           noticeClearance={noticeClearance}
         />

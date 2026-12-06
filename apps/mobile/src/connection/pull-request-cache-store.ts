@@ -2,12 +2,12 @@ import { EnvironmentQueryStore } from "@t3tools/client-runtime/state/query-persi
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
-import * as MobileDatabase from "../persistence/mobile-database-service";
+import { MobileDatabase } from "../persistence/mobile-database";
 
 export const layer = Layer.effect(
   EnvironmentQueryStore,
   Effect.gen(function* () {
-    const database = yield* MobileDatabase.MobileDatabase;
+    const database = yield* MobileDatabase;
     return {
       load: (environmentId, key) =>
         database

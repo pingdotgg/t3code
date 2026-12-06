@@ -1,3 +1,9 @@
+import { isDraftThreadRoute } from "./features/threads/thread-route-state";
+import { ComponentCatalogScreen } from "./features/development/ComponentCatalogScreen";
+import { PullRequestGuideStopScreen } from "./features/pull-requests/guide/PullRequestGuideScreen";
+import { PullRequestInlineCommentScreen } from "./features/pull-requests/PullRequestInlineCommentScreen";
+import { PullRequestDiscussionScreen } from "./features/pull-requests/PullRequestDiscussionScreen";
+import { createWorkspaceStackNavigator } from "./features/layout/createWorkspaceStackNavigator";
 import {
   createPathConfigForStaticNavigation,
   getPathFromState,
@@ -7,642 +13,158 @@ import {
 } from "@react-navigation/native";
 import { createNativeStackScreen } from "@react-navigation/native-stack";
 import { msg, T, useGT, useMessages, type Msg } from "gt-react-native";
-import { createElement, useEffect, type ComponentType, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { Platform, Pressable, ScrollView, StyleSheet, useWindowDimensions } from "react-native";
 import { useResolveClassNames } from "uniwind";
 
-import {
-  RenderErrorBoundary,
-  RenderFailureView,
-  type RenderFailureProps,
-} from "./components/RenderErrorBoundary";
 import { AppText as Text } from "./components/ui/AppText";
-import { markPerfProbe } from "./connection/app-state-wakeups";
+import { androidWorkspaceDestinationAnimation } from "./lib/android-workspace-navigation";
+import { FILE_PATH_LINK_PARAM } from "./lib/appLinking";
+import { getCompactBrandHeaderOptions } from "./features/layout/workspace/brand-header-options";
 import { WorkspaceConnectionStatusProvider } from "./features/home/WorkspaceConnectionTitle";
+import { WorkspaceRootScreen } from "./features/layout/workspace/WorkspaceRootScreen";
 import {
   recordHomeFocus,
   recordHomeTransitionEnd,
   recordHomeTransitionStart,
 } from "./features/home/home-route-visibility";
+import { AndroidWorkspaceTabsProvider } from "./features/layout/workspace/AndroidWorkspaceTabsProvider";
+import {
+  PullRequestRouteScreen,
+  PullRequestFileRouteScreen,
+} from "./features/pull-requests/PullRequestRouteScreen";
+import { PullRequestFilesSheet } from "./features/pull-requests/PullRequestFiles";
+import { PullRequestReviewSheet } from "./features/pull-requests/PullRequestReviewSheet";
+import { PullRequestReviewersScreen } from "./features/pull-requests/PullRequestReviewersScreen";
+import { PullRequestLabelsScreen } from "./features/pull-requests/PullRequestLabelsScreen";
+import { PullRequestEditScreen } from "./features/pull-requests/PullRequestEditScreen";
+import { PullRequestFilterSearchScreen } from "./features/pull-requests/PullRequestFilterSearchScreen";
+import { IssueAssigneesScreen } from "./features/issues/IssueAssigneesScreen";
+import { IssueEditScreen } from "./features/issues/IssueEditScreen";
+import { IssueLabelsScreen } from "./features/issues/IssueLabelsScreen";
+import { IssueFilterSearchScreen } from "./features/issues/IssueFilterSearchScreen";
+import { IssueRouteScreen } from "./features/issues/IssueRouteScreen";
+import {
+  RenderErrorBoundary,
+  RenderFailureView,
+  type RenderFailureProps,
+} from "./components/RenderErrorBoundary";
+import { ArchivedThreadsRouteScreen } from "./features/archive/ArchivedThreadsRouteScreen";
+import { ConnectOnboardingRouteScreen } from "./features/cloud/ConnectOnboardingRouteScreen";
+import { AttachmentFileScreen } from "./features/files/AttachmentFileScreen";
+import { ThreadFilesTreeScreen, ThreadFileScreen } from "./features/files/ThreadFilesRouteScreen";
+import { AdaptiveWorkspaceLayout } from "./features/layout/AdaptiveWorkspaceLayout";
 import {
   HardwareKeyboardCommandOverlay,
   HardwareKeyboardCommandProvider,
 } from "./features/keyboard/HardwareKeyboardCommandProvider";
-import { AdaptiveWorkspaceLayout } from "./features/layout/AdaptiveWorkspaceLayout";
-import { createWorkspaceStackNavigator } from "./features/layout/createWorkspaceStackNavigator";
-import { immersiveRoute, modalRoute, pageRoute, sheetRoute } from "./features/layout/route-options";
+import { ReviewCommentComposerSheet } from "./features/review/ReviewCommentComposerSheet";
+import { ReviewSheet } from "./features/review/ReviewSheet";
+import { ThreadTerminalRouteScreen } from "./features/terminal/ThreadTerminalRouteScreen";
+import { DevicePreviewRouteScreen } from "./features/devices/DevicePreviewRouteScreen";
+import { BrowserPreviewRouteScreen } from "./features/browser/BrowserPreviewRouteScreen";
+import { LocalPreviewRouteScreen } from "./features/browser/LocalPreviewRouteScreen";
+import { GitBranchesSheet } from "./features/threads/git/GitBranchesSheet";
+import { GitCommitSheet } from "./features/threads/git/GitCommitSheet";
+import { GitConfirmSheet } from "./features/threads/git/GitConfirmSheet";
+import { GitOverviewSheet } from "./features/threads/git/GitOverviewSheet";
+import { ThreadPullRequestsSheet } from "./features/threads/ThreadPullRequestsSheet";
+import { ThreadAgentsSheet } from "./features/threads/ThreadAgentsSheet";
+import { LinkedThreadSheet } from "./features/threads/LinkedThreadSheet";
+import { ThreadGuestShareSheet } from "./features/threads/ThreadGuestShareSheet";
+import { ThreadWorkspaceSheet } from "./features/threads/ThreadWorkspaceSheet";
+import { ThreadHandoffSheet } from "./features/threads/ThreadHandoffSheet";
+import { ThreadBackgroundWorkSheet } from "./features/threads/ThreadBackgroundWorkSheet";
+import { ThreadQueueSheet } from "./features/threads/ThreadQueueControl";
+import {
+  FullscreenThreadRouteScreen,
+  ThreadRouteScreen,
+} from "./features/threads/ThreadRouteScreen";
+import { McpAppFullscreenScreen } from "./features/threads/McpAppFullscreenScreen";
+import { ConnectionsRouteScreen } from "./features/connection/ConnectionsRouteScreen";
+import { ConnectionsNewRouteScreen } from "./features/connection/ConnectionsNewRouteScreen";
+import { AddProjectDestinationRoute } from "./features/projects/AddProjectDestinationRoute";
+import {
+  AddProjectLocalRoute,
+  ThreadWorkspaceFolderRoute,
+} from "./features/projects/AddProjectLocalRoute";
+import { AddProjectNewRoute } from "./features/projects/AddProjectNewRoute";
+import { AddProjectRepositoryRoute } from "./features/projects/AddProjectRepositoryRoute";
+import { AddProjectSourceRoute } from "./features/projects/AddProjectSourceRoute";
+import {
+  NewTaskBranchPickerRouteScreen,
+  NewTaskEnvironmentPickerRouteScreen,
+  NewTaskRepositoriesPickerRouteScreen,
+} from "./features/threads/NewTaskContextPickerScreens";
+import {
+  ExistingThreadSettingsRouteScreen,
+  NewTaskThreadSettingsRouteScreen,
+} from "./features/threads/ThreadSettingsSheet";
+import { NewTaskFlowProvider } from "./features/threads/new-task-flow-provider";
+import { newTaskFlowKey } from "./features/threads/new-task-flow-state";
+import { NewTaskRouteScreen } from "./features/threads/NewTaskRouteScreen";
+import { SettingsNavigationRouteScreen } from "./features/settings/SettingsNavigationRouteScreen";
+import { SettingsThreadRowsRouteScreen } from "./features/settings/SettingsThreadRowsRouteScreen";
+import { SettingsAppearanceRouteScreen } from "./features/settings/SettingsAppearanceRouteScreen";
+import { SettingsClientStorageRouteScreen } from "./features/settings/SettingsClientStorageRouteScreen";
+import { SettingsDiagnosticsRouteScreen } from "./features/diagnostics/SettingsDiagnosticsRouteScreen";
+import { SettingsProviderAccountsRouteScreen } from "./features/settings/SettingsProviderAccountsRouteScreen";
+import { SettingsAuthRouteScreen } from "./features/settings/SettingsAuthRouteScreen";
+import { SettingsEnvironmentDetailRouteScreen } from "./features/settings/SettingsEnvironmentDetailRouteScreen";
+import {
+  SettingsIssueTrackerRouteScreen,
+  SettingsSourceControlProviderRouteScreen,
+} from "./features/settings/SettingsSourceControlDetailRouteScreens";
+import { SettingsEnvironmentsRouteScreen } from "./features/settings/SettingsEnvironmentsRouteScreen";
+import { SettingsFollowUpRouteScreen } from "./features/settings/SettingsFollowUpRouteScreen";
+import { SettingsLanguageRouteScreen } from "./features/settings/SettingsLanguageRouteScreen";
+import {
+  SettingsEnvironmentMaintenanceRouteScreen,
+  SettingsThreadsRouteScreen,
+  SettingsWorktreesRouteScreen,
+  SettingsEnvironmentSourceControlRouteScreen,
+} from "./features/settings/SettingsServerControlsRouteScreen";
+import {
+  SettingsScheduledTasksRouteScreen,
+  SettingsScheduledTaskNewRouteScreen,
+  SettingsScheduledTaskEditRouteScreen,
+} from "./features/settings/SettingsScheduledTasksRouteScreen";
+import {
+  ScheduledTaskModelPickerRouteScreen,
+  ScheduledTaskBranchPickerRouteScreen,
+  ScheduledTaskThreadPickerRouteScreen,
+} from "./features/settings/ScheduledTaskPickerScreens";
+import { SettingsKeyboardRouteScreen } from "./features/settings/SettingsKeyboardRouteScreen";
+import { SettingsLegalRouteScreen } from "./features/settings/SettingsLegalRouteScreen";
+import { SettingsVoiceRouteScreen } from "./features/settings/SettingsVoiceRouteScreen";
+import { SettingsVoiceModelsRouteScreen } from "./features/settings/SettingsVoiceModelsRouteScreen";
+import {
+  SettingsOpenSourceLicenseRouteScreen,
+  SettingsOpenSourceLicensesRouteScreen,
+} from "./features/settings/SettingsOpenSourceLicensesRouteScreen";
+import { SettingsProjectGroupingRouteScreen } from "./features/settings/SettingsProjectGroupingRouteScreen";
+import { SettingsProjectOverviewRouteScreen } from "./features/settings/SettingsProjectOverviewRouteScreen";
+import { UsageLimitAccountScreen } from "./features/usage/UsageLimitsPooled";
+import { UsageRouteScreen } from "./features/usage/UsageRouteScreen";
+import { WorkflowRunRouteScreen } from "./features/workflows/WorkflowRunRouteScreen";
+import { WorkflowStepSheet } from "./features/workflows/WorkflowStepSheet";
+import { SettingsAboutRouteScreen } from "./features/settings/SettingsAboutRouteScreen";
+import { SettingsNotificationsRouteScreen } from "./features/settings/SettingsNotificationsRouteScreen";
+import { SettingsRouteScreen } from "./features/settings/SettingsRouteScreen";
+import { SettingsLabsRouteScreen } from "./features/settings/ThreadSettingsSections";
+import { SettingsEnvironmentFilterProvider } from "./features/settings/settings-environment-filter";
+import { openSettings, settingsOpenIn } from "./features/settings/settings-navigation";
+import { DEFAULT_SETTINGS_PAGE } from "./features/layout/workspace/workspace-tab-navigation";
 import {
   isWorkspaceOverlayRoute,
   registerPresentedRoutes,
 } from "./features/layout/workspace-overlay-routes";
-import { AndroidWorkspaceTabsProvider } from "./features/layout/workspace/AndroidWorkspaceTabsProvider";
-import { WorkspaceRootScreen } from "./features/layout/workspace/WorkspaceRootScreen";
-import { getCompactBrandHeaderOptions } from "./features/layout/workspace/brand-header-options";
-import { workspaceDetailRouter } from "./features/layout/workspace/workspace-detail-selection";
-import { DEFAULT_SETTINGS_PAGE } from "./features/layout/workspace/workspace-tab-navigation";
-import { SettingsEnvironmentFilterProvider } from "./features/settings/settings-environment-filter";
-import { openSettings, settingsOpenIn } from "./features/settings/settings-navigation";
 import { ShowcaseReadyMarker } from "./features/showcase/ShowcaseCaptureCoordinator";
-import { NewTaskFlowProvider } from "./features/threads/new-task-flow-provider";
-import { newTaskFlowKey } from "./features/threads/new-task-flow-state";
-import { isDraftThreadRoute } from "./features/threads/thread-route-state";
-import { androidWorkspaceDestinationAnimation } from "./lib/android-workspace-navigation";
-import { FILE_PATH_LINK_PARAM } from "./lib/appLinking";
+import { immersiveRoute, modalRoute, pageRoute, sheetRoute } from "./features/layout/route-options";
 import { deriveLayout } from "./lib/layout";
 import { useNativeLayoutMetrics } from "./native/native-layout-metrics";
 import { isPresentedRoute } from "./native/workspace-stack-projection";
-
-// Defers evaluating non-launch route modules until the route renders while preserving the exact
-// component type for React Navigation static param inference. Skip closure caching in __DEV__ so
-// Fast Refresh picks up updated screen exports cleanly.
-function lazyScreen<T extends ComponentType<never>>(load: () => T): T {
-  let Resolved: ComponentType<Record<string, unknown>> | null = null;
-  function LazyScreen(props: Record<string, unknown>) {
-    const Component =
-      typeof __DEV__ !== "undefined" && __DEV__
-        ? (load() as unknown as ComponentType<Record<string, unknown>>)
-        : (Resolved ??= load() as unknown as ComponentType<Record<string, unknown>>);
-    return createElement(Component, props);
-  }
-  return LazyScreen as unknown as T;
-}
-
-const ThreadRouteScreenLazy = lazyScreen(
-  () =>
-    (
-      require("./features/threads/ThreadRouteScreen") as typeof import("./features/threads/ThreadRouteScreen")
-    ).ThreadRouteScreen,
-);
-const FullscreenThreadRouteScreenLazy = lazyScreen(
-  () =>
-    (
-      require("./features/threads/ThreadRouteScreen") as typeof import("./features/threads/ThreadRouteScreen")
-    ).FullscreenThreadRouteScreen,
-);
-
-const ComponentCatalogScreenLazy = lazyScreen(
-  () =>
-    (
-      require("./features/development/ComponentCatalogScreen") as typeof import("./features/development/ComponentCatalogScreen")
-    ).ComponentCatalogScreen,
-);
-const PullRequestRouteScreenLazy = lazyScreen(
-  () =>
-    (
-      require("./features/pull-requests/PullRequestRouteScreen") as typeof import("./features/pull-requests/PullRequestRouteScreen")
-    ).PullRequestRouteScreen,
-);
-const PullRequestFileRouteScreenLazy = lazyScreen(
-  () =>
-    (
-      require("./features/pull-requests/PullRequestRouteScreen") as typeof import("./features/pull-requests/PullRequestRouteScreen")
-    ).PullRequestFileRouteScreen,
-);
-const PullRequestGuideStopScreenLazy = lazyScreen(
-  () =>
-    (
-      require("./features/pull-requests/guide/PullRequestGuideScreen") as typeof import("./features/pull-requests/guide/PullRequestGuideScreen")
-    ).PullRequestGuideStopScreen,
-);
-const PullRequestFilesSheetLazy = lazyScreen(
-  () =>
-    (
-      require("./features/pull-requests/PullRequestFiles") as typeof import("./features/pull-requests/PullRequestFiles")
-    ).PullRequestFilesSheet,
-);
-const PullRequestReviewersScreenLazy = lazyScreen(
-  () =>
-    (
-      require("./features/pull-requests/PullRequestReviewersScreen") as typeof import("./features/pull-requests/PullRequestReviewersScreen")
-    ).PullRequestReviewersScreen,
-);
-const PullRequestLabelsScreenLazy = lazyScreen(
-  () =>
-    (
-      require("./features/pull-requests/PullRequestLabelsScreen") as typeof import("./features/pull-requests/PullRequestLabelsScreen")
-    ).PullRequestLabelsScreen,
-);
-const PullRequestFilterSearchScreenLazy = lazyScreen(
-  () =>
-    (
-      require("./features/pull-requests/PullRequestFilterSearchScreen") as typeof import("./features/pull-requests/PullRequestFilterSearchScreen")
-    ).PullRequestFilterSearchScreen,
-);
-const PullRequestDiscussionScreenLazy = lazyScreen(
-  () =>
-    (
-      require("./features/pull-requests/PullRequestDiscussionScreen") as typeof import("./features/pull-requests/PullRequestDiscussionScreen")
-    ).PullRequestDiscussionScreen,
-);
-const PullRequestInlineCommentScreenLazy = lazyScreen(
-  () =>
-    (
-      require("./features/pull-requests/PullRequestInlineCommentScreen") as typeof import("./features/pull-requests/PullRequestInlineCommentScreen")
-    ).PullRequestInlineCommentScreen,
-);
-const PullRequestReviewSheetLazy = lazyScreen(
-  () =>
-    (
-      require("./features/pull-requests/PullRequestReviewSheet") as typeof import("./features/pull-requests/PullRequestReviewSheet")
-    ).PullRequestReviewSheet,
-);
-const PullRequestEditScreenLazy = lazyScreen(
-  () =>
-    (
-      require("./features/pull-requests/PullRequestEditScreen") as typeof import("./features/pull-requests/PullRequestEditScreen")
-    ).PullRequestEditScreen,
-);
-const IssueRouteScreenLazy = lazyScreen(
-  () =>
-    (
-      require("./features/issues/IssueRouteScreen") as typeof import("./features/issues/IssueRouteScreen")
-    ).IssueRouteScreen,
-);
-const IssueEditScreenLazy = lazyScreen(
-  () =>
-    (
-      require("./features/issues/IssueEditScreen") as typeof import("./features/issues/IssueEditScreen")
-    ).IssueEditScreen,
-);
-const IssueLabelsScreenLazy = lazyScreen(
-  () =>
-    (
-      require("./features/issues/IssueLabelsScreen") as typeof import("./features/issues/IssueLabelsScreen")
-    ).IssueLabelsScreen,
-);
-const IssueAssigneesScreenLazy = lazyScreen(
-  () =>
-    (
-      require("./features/issues/IssueAssigneesScreen") as typeof import("./features/issues/IssueAssigneesScreen")
-    ).IssueAssigneesScreen,
-);
-const IssueFilterSearchScreenLazy = lazyScreen(
-  () =>
-    (
-      require("./features/issues/IssueFilterSearchScreen") as typeof import("./features/issues/IssueFilterSearchScreen")
-    ).IssueFilterSearchScreen,
-);
-const NewTaskRouteScreenLazy = lazyScreen(
-  () =>
-    (
-      require("./features/threads/NewTaskRouteScreen") as typeof import("./features/threads/NewTaskRouteScreen")
-    ).NewTaskRouteScreen,
-);
-const NewTaskEnvironmentPickerRouteScreenLazy = lazyScreen(
-  () =>
-    (
-      require("./features/threads/NewTaskContextPickerScreens") as typeof import("./features/threads/NewTaskContextPickerScreens")
-    ).NewTaskEnvironmentPickerRouteScreen,
-);
-const NewTaskBranchPickerRouteScreenLazy = lazyScreen(
-  () =>
-    (
-      require("./features/threads/NewTaskContextPickerScreens") as typeof import("./features/threads/NewTaskContextPickerScreens")
-    ).NewTaskBranchPickerRouteScreen,
-);
-const NewTaskRepositoriesPickerRouteScreenLazy = lazyScreen(
-  () =>
-    (
-      require("./features/threads/NewTaskContextPickerScreens") as typeof import("./features/threads/NewTaskContextPickerScreens")
-    ).NewTaskRepositoriesPickerRouteScreen,
-);
-const AddProjectSourceRouteLazy = lazyScreen(
-  () =>
-    (
-      require("./features/projects/AddProjectSourceRoute") as typeof import("./features/projects/AddProjectSourceRoute")
-    ).AddProjectSourceRoute,
-);
-const AddProjectRepositoryRouteLazy = lazyScreen(
-  () =>
-    (
-      require("./features/projects/AddProjectRepositoryRoute") as typeof import("./features/projects/AddProjectRepositoryRoute")
-    ).AddProjectRepositoryRoute,
-);
-const AddProjectDestinationRouteLazy = lazyScreen(
-  () =>
-    (
-      require("./features/projects/AddProjectDestinationRoute") as typeof import("./features/projects/AddProjectDestinationRoute")
-    ).AddProjectDestinationRoute,
-);
-const AddProjectLocalRouteLazy = lazyScreen(
-  () =>
-    (
-      require("./features/projects/AddProjectLocalRoute") as typeof import("./features/projects/AddProjectLocalRoute")
-    ).AddProjectLocalRoute,
-);
-const ThreadWorkspaceFolderRouteLazy = lazyScreen(
-  () =>
-    (
-      require("./features/projects/AddProjectLocalRoute") as typeof import("./features/projects/AddProjectLocalRoute")
-    ).ThreadWorkspaceFolderRoute,
-);
-const AddProjectNewRouteLazy = lazyScreen(
-  () =>
-    (
-      require("./features/projects/AddProjectNewRoute") as typeof import("./features/projects/AddProjectNewRoute")
-    ).AddProjectNewRoute,
-);
-const ThreadFilesTreeScreenLazy = lazyScreen(
-  () =>
-    (
-      require("./features/files/ThreadFilesRouteScreen") as typeof import("./features/files/ThreadFilesRouteScreen")
-    ).ThreadFilesTreeScreen,
-);
-const ThreadFileScreenLazy = lazyScreen(
-  () =>
-    (
-      require("./features/files/ThreadFilesRouteScreen") as typeof import("./features/files/ThreadFilesRouteScreen")
-    ).ThreadFileScreen,
-);
-const AttachmentFileScreenLazy = lazyScreen(
-  () =>
-    (
-      require("./features/files/AttachmentFileScreen") as typeof import("./features/files/AttachmentFileScreen")
-    ).AttachmentFileScreen,
-);
-const NewTaskThreadSettingsRouteScreenLazy = lazyScreen(
-  () =>
-    (
-      require("./features/threads/ThreadSettingsSheet") as typeof import("./features/threads/ThreadSettingsSheet")
-    ).NewTaskThreadSettingsRouteScreen,
-);
-const ExistingThreadSettingsRouteScreenLazy = lazyScreen(
-  () =>
-    (
-      require("./features/threads/ThreadSettingsSheet") as typeof import("./features/threads/ThreadSettingsSheet")
-    ).ExistingThreadSettingsRouteScreen,
-);
-const ThreadTerminalRouteScreenLazy = lazyScreen(
-  () =>
-    (
-      require("./features/terminal/ThreadTerminalRouteScreen") as typeof import("./features/terminal/ThreadTerminalRouteScreen")
-    ).ThreadTerminalRouteScreen,
-);
-const DevicePreviewRouteScreenLazy = lazyScreen(
-  () =>
-    (
-      require("./features/devices/DevicePreviewRouteScreen") as typeof import("./features/devices/DevicePreviewRouteScreen")
-    ).DevicePreviewRouteScreen,
-);
-const BrowserPreviewRouteScreenLazy = lazyScreen(
-  () =>
-    (
-      require("./features/browser/BrowserPreviewRouteScreen") as typeof import("./features/browser/BrowserPreviewRouteScreen")
-    ).BrowserPreviewRouteScreen,
-);
-const LocalPreviewRouteScreenLazy = lazyScreen(
-  () =>
-    (
-      require("./features/browser/LocalPreviewRouteScreen") as typeof import("./features/browser/LocalPreviewRouteScreen")
-    ).LocalPreviewRouteScreen,
-);
-const ReviewSheetLazy = lazyScreen(
-  () =>
-    (require("./features/review/ReviewSheet") as typeof import("./features/review/ReviewSheet"))
-      .ReviewSheet,
-);
-const ReviewCommentComposerSheetLazy = lazyScreen(
-  () =>
-    (
-      require("./features/review/ReviewCommentComposerSheet") as typeof import("./features/review/ReviewCommentComposerSheet")
-    ).ReviewCommentComposerSheet,
-);
-const McpAppFullscreenScreenLazy = lazyScreen(
-  () =>
-    (
-      require("./features/threads/McpAppFullscreenScreen") as typeof import("./features/threads/McpAppFullscreenScreen")
-    ).McpAppFullscreenScreen,
-);
-const ThreadQueueSheetLazy = lazyScreen(
-  () =>
-    (
-      require("./features/threads/ThreadQueueControl") as typeof import("./features/threads/ThreadQueueControl")
-    ).ThreadQueueSheet,
-);
-const WorkflowRunRouteScreenLazy = lazyScreen(
-  () =>
-    (
-      require("./features/workflows/WorkflowRunRouteScreen") as typeof import("./features/workflows/WorkflowRunRouteScreen")
-    ).WorkflowRunRouteScreen,
-);
-const WorkflowStepSheetLazy = lazyScreen(
-  () =>
-    (
-      require("./features/workflows/WorkflowStepSheet") as typeof import("./features/workflows/WorkflowStepSheet")
-    ).WorkflowStepSheet,
-);
-const ThreadBackgroundWorkSheetLazy = lazyScreen(
-  () =>
-    (
-      require("./features/threads/ThreadBackgroundWorkSheet") as typeof import("./features/threads/ThreadBackgroundWorkSheet")
-    ).ThreadBackgroundWorkSheet,
-);
-const ThreadAgentsSheetLazy = lazyScreen(
-  () =>
-    (
-      require("./features/threads/ThreadAgentsSheet") as typeof import("./features/threads/ThreadAgentsSheet")
-    ).ThreadAgentsSheet,
-);
-const LinkedThreadSheetLazy = lazyScreen(
-  () =>
-    (
-      require("./features/threads/LinkedThreadSheet") as typeof import("./features/threads/LinkedThreadSheet")
-    ).LinkedThreadSheet,
-);
-const ThreadGuestShareSheetLazy = lazyScreen(
-  () =>
-    (
-      require("./features/threads/ThreadGuestShareSheet") as typeof import("./features/threads/ThreadGuestShareSheet")
-    ).ThreadGuestShareSheet,
-);
-const ThreadWorkspaceSheetLazy = lazyScreen(
-  () =>
-    (
-      require("./features/threads/ThreadWorkspaceSheet") as typeof import("./features/threads/ThreadWorkspaceSheet")
-    ).ThreadWorkspaceSheet,
-);
-const ThreadHandoffSheetLazy = lazyScreen(
-  () =>
-    (
-      require("./features/threads/ThreadHandoffSheet") as typeof import("./features/threads/ThreadHandoffSheet")
-    ).ThreadHandoffSheet,
-);
-const GitOverviewSheetLazy = lazyScreen(
-  () =>
-    (
-      require("./features/threads/git/GitOverviewSheet") as typeof import("./features/threads/git/GitOverviewSheet")
-    ).GitOverviewSheet,
-);
-const ThreadPullRequestsSheetLazy = lazyScreen(
-  () =>
-    (
-      require("./features/threads/ThreadPullRequestsSheet") as typeof import("./features/threads/ThreadPullRequestsSheet")
-    ).ThreadPullRequestsSheet,
-);
-const GitCommitSheetLazy = lazyScreen(
-  () =>
-    (
-      require("./features/threads/git/GitCommitSheet") as typeof import("./features/threads/git/GitCommitSheet")
-    ).GitCommitSheet,
-);
-const GitBranchesSheetLazy = lazyScreen(
-  () =>
-    (
-      require("./features/threads/git/GitBranchesSheet") as typeof import("./features/threads/git/GitBranchesSheet")
-    ).GitBranchesSheet,
-);
-const GitConfirmSheetLazy = lazyScreen(
-  () =>
-    (
-      require("./features/threads/git/GitConfirmSheet") as typeof import("./features/threads/git/GitConfirmSheet")
-    ).GitConfirmSheet,
-);
-const SettingsRouteScreenLazy = lazyScreen(
-  () =>
-    (
-      require("./features/settings/SettingsRouteScreen") as typeof import("./features/settings/SettingsRouteScreen")
-    ).SettingsRouteScreen,
-);
-const SettingsEnvironmentsRouteScreenLazy = lazyScreen(
-  () =>
-    (
-      require("./features/settings/SettingsEnvironmentsRouteScreen") as typeof import("./features/settings/SettingsEnvironmentsRouteScreen")
-    ).SettingsEnvironmentsRouteScreen,
-);
-const SettingsEnvironmentDetailRouteScreenLazy = lazyScreen(
-  () =>
-    (
-      require("./features/settings/SettingsEnvironmentDetailRouteScreen") as typeof import("./features/settings/SettingsEnvironmentDetailRouteScreen")
-    ).SettingsEnvironmentDetailRouteScreen,
-);
-const SettingsThreadsRouteScreenLazy = lazyScreen(
-  () =>
-    (
-      require("./features/settings/SettingsServerControlsRouteScreen") as typeof import("./features/settings/SettingsServerControlsRouteScreen")
-    ).SettingsThreadsRouteScreen,
-);
-const SettingsEnvironmentSourceControlRouteScreenLazy = lazyScreen(
-  () =>
-    (
-      require("./features/settings/SettingsServerControlsRouteScreen") as typeof import("./features/settings/SettingsServerControlsRouteScreen")
-    ).SettingsEnvironmentSourceControlRouteScreen,
-);
-const SettingsWorktreesRouteScreenLazy = lazyScreen(
-  () =>
-    (
-      require("./features/settings/SettingsServerControlsRouteScreen") as typeof import("./features/settings/SettingsServerControlsRouteScreen")
-    ).SettingsWorktreesRouteScreen,
-);
-const SettingsEnvironmentMaintenanceRouteScreenLazy = lazyScreen(
-  () =>
-    (
-      require("./features/settings/SettingsServerControlsRouteScreen") as typeof import("./features/settings/SettingsServerControlsRouteScreen")
-    ).SettingsEnvironmentMaintenanceRouteScreen,
-);
-const SettingsSourceControlProviderRouteScreenLazy = lazyScreen(
-  () =>
-    (
-      require("./features/settings/SettingsSourceControlDetailRouteScreens") as typeof import("./features/settings/SettingsSourceControlDetailRouteScreens")
-    ).SettingsSourceControlProviderRouteScreen,
-);
-const SettingsIssueTrackerRouteScreenLazy = lazyScreen(
-  () =>
-    (
-      require("./features/settings/SettingsSourceControlDetailRouteScreens") as typeof import("./features/settings/SettingsSourceControlDetailRouteScreens")
-    ).SettingsIssueTrackerRouteScreen,
-);
-const SettingsLabsRouteScreenLazy = lazyScreen(
-  () =>
-    (
-      require("./features/settings/ThreadSettingsSections") as typeof import("./features/settings/ThreadSettingsSections")
-    ).SettingsLabsRouteScreen,
-);
-const SettingsProviderAccountsRouteScreenLazy = lazyScreen(
-  () =>
-    (
-      require("./features/settings/SettingsProviderAccountsRouteScreen") as typeof import("./features/settings/SettingsProviderAccountsRouteScreen")
-    ).SettingsProviderAccountsRouteScreen,
-);
-const SettingsNotificationsRouteScreenLazy = lazyScreen(
-  () =>
-    (
-      require("./features/settings/SettingsNotificationsRouteScreen") as typeof import("./features/settings/SettingsNotificationsRouteScreen")
-    ).SettingsNotificationsRouteScreen,
-);
-const SettingsAboutRouteScreenLazy = lazyScreen(
-  () =>
-    (
-      require("./features/settings/SettingsAboutRouteScreen") as typeof import("./features/settings/SettingsAboutRouteScreen")
-    ).SettingsAboutRouteScreen,
-);
-const ConnectionsNewRouteScreenLazy = lazyScreen(
-  () =>
-    (
-      require("./features/connection/ConnectionsNewRouteScreen") as typeof import("./features/connection/ConnectionsNewRouteScreen")
-    ).ConnectionsNewRouteScreen,
-);
-const ArchivedThreadsRouteScreenLazy = lazyScreen(
-  () =>
-    (
-      require("./features/archive/ArchivedThreadsRouteScreen") as typeof import("./features/archive/ArchivedThreadsRouteScreen")
-    ).ArchivedThreadsRouteScreen,
-);
-const SettingsNavigationRouteScreenLazy = lazyScreen(
-  () =>
-    (
-      require("./features/settings/SettingsNavigationRouteScreen") as typeof import("./features/settings/SettingsNavigationRouteScreen")
-    ).SettingsNavigationRouteScreen,
-);
-const SettingsThreadRowsRouteScreenLazy = lazyScreen(
-  () =>
-    (
-      require("./features/settings/SettingsThreadRowsRouteScreen") as typeof import("./features/settings/SettingsThreadRowsRouteScreen")
-    ).SettingsThreadRowsRouteScreen,
-);
-const SettingsAppearanceRouteScreenLazy = lazyScreen(
-  () =>
-    (
-      require("./features/settings/SettingsAppearanceRouteScreen") as typeof import("./features/settings/SettingsAppearanceRouteScreen")
-    ).SettingsAppearanceRouteScreen,
-);
-const SettingsProjectGroupingRouteScreenLazy = lazyScreen(
-  () =>
-    (
-      require("./features/settings/SettingsProjectGroupingRouteScreen") as typeof import("./features/settings/SettingsProjectGroupingRouteScreen")
-    ).SettingsProjectGroupingRouteScreen,
-);
-const SettingsLanguageRouteScreenLazy = lazyScreen(
-  () =>
-    (
-      require("./features/settings/SettingsLanguageRouteScreen") as typeof import("./features/settings/SettingsLanguageRouteScreen")
-    ).SettingsLanguageRouteScreen,
-);
-const SettingsProjectOverviewRouteScreenLazy = lazyScreen(
-  () =>
-    (
-      require("./features/settings/SettingsProjectOverviewRouteScreen") as typeof import("./features/settings/SettingsProjectOverviewRouteScreen")
-    ).SettingsProjectOverviewRouteScreen,
-);
-const SettingsKeyboardRouteScreenLazy = lazyScreen(
-  () =>
-    (
-      require("./features/settings/SettingsKeyboardRouteScreen") as typeof import("./features/settings/SettingsKeyboardRouteScreen")
-    ).SettingsKeyboardRouteScreen,
-);
-const SettingsVoiceRouteScreenLazy = lazyScreen(
-  () =>
-    (
-      require("./features/settings/SettingsVoiceRouteScreen") as typeof import("./features/settings/SettingsVoiceRouteScreen")
-    ).SettingsVoiceRouteScreen,
-);
-const SettingsVoiceModelsRouteScreenLazy = lazyScreen(
-  () =>
-    (
-      require("./features/settings/SettingsVoiceModelsRouteScreen") as typeof import("./features/settings/SettingsVoiceModelsRouteScreen")
-    ).SettingsVoiceModelsRouteScreen,
-);
-const SettingsFollowUpRouteScreenLazy = lazyScreen(
-  () =>
-    (
-      require("./features/settings/SettingsFollowUpRouteScreen") as typeof import("./features/settings/SettingsFollowUpRouteScreen")
-    ).SettingsFollowUpRouteScreen,
-);
-const SettingsScheduledTasksRouteScreenLazy = lazyScreen(
-  () =>
-    (
-      require("./features/settings/SettingsScheduledTasksRouteScreen") as typeof import("./features/settings/SettingsScheduledTasksRouteScreen")
-    ).SettingsScheduledTasksRouteScreen,
-);
-const SettingsScheduledTaskNewRouteScreenLazy = lazyScreen(
-  () =>
-    (
-      require("./features/settings/SettingsScheduledTasksRouteScreen") as typeof import("./features/settings/SettingsScheduledTasksRouteScreen")
-    ).SettingsScheduledTaskNewRouteScreen,
-);
-const SettingsScheduledTaskEditRouteScreenLazy = lazyScreen(
-  () =>
-    (
-      require("./features/settings/SettingsScheduledTasksRouteScreen") as typeof import("./features/settings/SettingsScheduledTasksRouteScreen")
-    ).SettingsScheduledTaskEditRouteScreen,
-);
-const ScheduledTaskBranchPickerRouteScreenLazy = lazyScreen(
-  () =>
-    (
-      require("./features/settings/ScheduledTaskPickerScreens") as typeof import("./features/settings/ScheduledTaskPickerScreens")
-    ).ScheduledTaskBranchPickerRouteScreen,
-);
-const ScheduledTaskThreadPickerRouteScreenLazy = lazyScreen(
-  () =>
-    (
-      require("./features/settings/ScheduledTaskPickerScreens") as typeof import("./features/settings/ScheduledTaskPickerScreens")
-    ).ScheduledTaskThreadPickerRouteScreen,
-);
-const ScheduledTaskModelPickerRouteScreenLazy = lazyScreen(
-  () =>
-    (
-      require("./features/settings/ScheduledTaskPickerScreens") as typeof import("./features/settings/ScheduledTaskPickerScreens")
-    ).ScheduledTaskModelPickerRouteScreen,
-);
-const SettingsClientStorageRouteScreenLazy = lazyScreen(
-  () =>
-    (
-      require("./features/settings/SettingsClientStorageRouteScreen") as typeof import("./features/settings/SettingsClientStorageRouteScreen")
-    ).SettingsClientStorageRouteScreen,
-);
-const SettingsDiagnosticsRouteScreenLazy = lazyScreen(
-  () =>
-    (
-      require("./features/diagnostics/SettingsDiagnosticsRouteScreen") as typeof import("./features/diagnostics/SettingsDiagnosticsRouteScreen")
-    ).SettingsDiagnosticsRouteScreen,
-);
-const UsageLimitAccountScreenLazy = lazyScreen(
-  () =>
-    (
-      require("./features/usage/UsageLimitsPooled") as typeof import("./features/usage/UsageLimitsPooled")
-    ).UsageLimitAccountScreen,
-);
-const SettingsOpenSourceLicensesRouteScreenLazy = lazyScreen(
-  () =>
-    (
-      require("./features/settings/SettingsOpenSourceLicensesRouteScreen") as typeof import("./features/settings/SettingsOpenSourceLicensesRouteScreen")
-    ).SettingsOpenSourceLicensesRouteScreen,
-);
-const SettingsOpenSourceLicenseRouteScreenLazy = lazyScreen(
-  () =>
-    (
-      require("./features/settings/SettingsOpenSourceLicensesRouteScreen") as typeof import("./features/settings/SettingsOpenSourceLicensesRouteScreen")
-    ).SettingsOpenSourceLicenseRouteScreen,
-);
-const UsageRouteScreenLazy = lazyScreen(
-  () =>
-    (
-      require("./features/usage/UsageRouteScreen") as typeof import("./features/usage/UsageRouteScreen")
-    ).UsageRouteScreen,
-);
-const SettingsAuthRouteScreenLazy = lazyScreen(
-  () =>
-    (
-      require("./features/settings/SettingsAuthRouteScreen") as typeof import("./features/settings/SettingsAuthRouteScreen")
-    ).SettingsAuthRouteScreen,
-);
-const SettingsLegalRouteScreenLazy = lazyScreen(
-  () =>
-    (
-      require("./features/settings/SettingsLegalRouteScreen") as typeof import("./features/settings/SettingsLegalRouteScreen")
-    ).SettingsLegalRouteScreen,
-);
-const ConnectOnboardingRouteScreenLazy = lazyScreen(
-  () =>
-    (
-      require("./features/cloud/ConnectOnboardingRouteScreen") as typeof import("./features/cloud/ConnectOnboardingRouteScreen")
-    ).ConnectOnboardingRouteScreen,
-);
-const ConnectionsRouteScreenLazy = lazyScreen(
-  () =>
-    (
-      require("./features/connection/ConnectionsRouteScreen") as typeof import("./features/connection/ConnectionsRouteScreen")
-    ).ConnectionsRouteScreen,
-);
+import { workspaceDetailRouter } from "./features/layout/workspace/workspace-detail-selection";
 
 const settingsPage = () => pageRoute({ itemStyle: "standard" });
 
@@ -720,7 +242,7 @@ const SEARCH_SHEET_ROUTE = sheetRoute({ detent: 0.75, android: "card", itemStyle
 
 const SETTINGS_SCREENS = {
   Settings: createNativeStackScreen({
-    screen: SettingsRouteScreenLazy,
+    screen: SettingsRouteScreen,
     linking: "settings",
     options: {
       ...pageRoute({ itemStyle: "standard", root: true }),
@@ -728,140 +250,140 @@ const SETTINGS_SCREENS = {
     },
   }),
   SettingsEnvironments: createNativeStackScreen({
-    screen: SettingsEnvironmentsRouteScreenLazy,
+    screen: SettingsEnvironmentsRouteScreen,
     linking: "settings/environments",
     options: settingsPage(),
   }),
   SettingsEnvironmentDetail: createNativeStackScreen({
-    screen: SettingsEnvironmentDetailRouteScreenLazy,
+    screen: SettingsEnvironmentDetailRouteScreen,
     linking: "settings/environments/:environmentId",
     options: settingsPage(),
   }),
   // Old links to New threads and Agent behavior open Threads, which absorbed them.
   SettingsEnvironmentNewThreads: createNativeStackScreen({
-    screen: SettingsThreadsRouteScreenLazy,
+    screen: SettingsThreadsRouteScreen,
     linking: "settings/new-threads",
     options: settingsPage(),
   }),
   SettingsEnvironmentSourceControl: createNativeStackScreen({
-    screen: SettingsEnvironmentSourceControlRouteScreenLazy,
+    screen: SettingsEnvironmentSourceControlRouteScreen,
     linking: "settings/source-control",
     options: settingsPage(),
   }),
   SettingsSourceControlProvider: createNativeStackScreen({
-    screen: SettingsSourceControlProviderRouteScreenLazy,
+    screen: SettingsSourceControlProviderRouteScreen,
     options: settingsPage(),
   }),
   SettingsIssueTracker: createNativeStackScreen({
-    screen: SettingsIssueTrackerRouteScreenLazy,
+    screen: SettingsIssueTrackerRouteScreen,
     options: settingsPage(),
   }),
   SettingsEnvironmentAgentBehavior: createNativeStackScreen({
-    screen: SettingsThreadsRouteScreenLazy,
+    screen: SettingsThreadsRouteScreen,
     linking: "settings/agent-behavior",
     options: settingsPage(),
   }),
   SettingsWorktrees: createNativeStackScreen({
-    screen: SettingsWorktreesRouteScreenLazy,
+    screen: SettingsWorktreesRouteScreen,
     linking: "settings/worktrees",
     options: settingsPage(),
   }),
   SettingsLabs: createNativeStackScreen({
-    screen: SettingsLabsRouteScreenLazy,
+    screen: SettingsLabsRouteScreen,
     linking: "settings/labs",
     options: settingsPage(),
   }),
   SettingsProviderAccounts: createNativeStackScreen({
-    screen: SettingsProviderAccountsRouteScreenLazy,
+    screen: SettingsProviderAccountsRouteScreen,
     linking: "settings/provider-accounts",
     options: settingsPage(),
   }),
   SettingsEnvironmentMaintenance: createNativeStackScreen({
-    screen: SettingsEnvironmentMaintenanceRouteScreenLazy,
+    screen: SettingsEnvironmentMaintenanceRouteScreen,
     linking: "settings/maintenance",
     options: settingsPage(),
   }),
   SettingsNotifications: createNativeStackScreen({
-    screen: SettingsNotificationsRouteScreenLazy,
+    screen: SettingsNotificationsRouteScreen,
     linking: "settings/notifications",
     options: settingsPage(),
   }),
   SettingsThreads: createNativeStackScreen({
-    screen: SettingsThreadsRouteScreenLazy,
+    screen: SettingsThreadsRouteScreen,
     linking: "settings/thread-preferences",
     options: settingsPage(),
   }),
   SettingsAbout: createNativeStackScreen({
-    screen: SettingsAboutRouteScreenLazy,
+    screen: SettingsAboutRouteScreen,
     linking: "settings/about",
     options: settingsPage(),
   }),
   SettingsEnvironmentNew: createNativeStackScreen({
-    screen: ConnectionsNewRouteScreenLazy,
+    screen: ConnectionsNewRouteScreen,
     linking: "settings/environment-new",
     options: settingsPage(),
   }),
   SettingsArchive: createNativeStackScreen({
-    screen: ArchivedThreadsRouteScreenLazy,
+    screen: ArchivedThreadsRouteScreen,
     linking: "settings/archive",
     options: settingsPage(),
   }),
   SettingsNavigation: createNativeStackScreen({
-    screen: SettingsNavigationRouteScreenLazy,
+    screen: SettingsNavigationRouteScreen,
     linking: "settings/navigation-tabs",
     options: settingsPage(),
   }),
   SettingsThreadRows: createNativeStackScreen({
-    screen: SettingsThreadRowsRouteScreenLazy,
+    screen: SettingsThreadRowsRouteScreen,
     linking: "settings/thread-rows",
     options: settingsPage(),
   }),
   SettingsAppearance: createNativeStackScreen({
-    screen: SettingsAppearanceRouteScreenLazy,
+    screen: SettingsAppearanceRouteScreen,
     linking: "settings/appearance",
     options: settingsPage(),
   }),
   SettingsProjectGrouping: createNativeStackScreen({
-    screen: SettingsProjectGroupingRouteScreenLazy,
+    screen: SettingsProjectGroupingRouteScreen,
     linking: "settings/project-grouping",
     options: settingsPage(),
   }),
   SettingsOrganization: createNativeStackScreen({
-    screen: SettingsProjectGroupingRouteScreenLazy,
+    screen: SettingsProjectGroupingRouteScreen,
     linking: "settings/organization",
     options: settingsPage(),
   }),
   SettingsLanguage: createNativeStackScreen({
-    screen: SettingsLanguageRouteScreenLazy,
+    screen: SettingsLanguageRouteScreen,
     linking: "settings/language",
     options: settingsPage(),
   }),
   SettingsProjectOverview: createNativeStackScreen({
-    screen: SettingsProjectOverviewRouteScreenLazy,
+    screen: SettingsProjectOverviewRouteScreen,
     linking: "settings/project",
     options: settingsPage(),
   }),
   SettingsKeyboard: createNativeStackScreen({
-    screen: SettingsKeyboardRouteScreenLazy,
+    screen: SettingsKeyboardRouteScreen,
     linking: "settings/keyboard",
     options: settingsPage(),
   }),
   SettingsVoice: createNativeStackScreen({
-    screen: SettingsVoiceRouteScreenLazy,
+    screen: SettingsVoiceRouteScreen,
     linking: { path: "settings/voice", alias: ["settings/microphone"] },
     options: settingsPage(),
   }),
   SettingsVoiceModels: createNativeStackScreen({
-    screen: SettingsVoiceModelsRouteScreenLazy,
+    screen: SettingsVoiceModelsRouteScreen,
     options: SEARCH_SHEET_ROUTE,
   }),
   SettingsFollowUp: createNativeStackScreen({
-    screen: SettingsFollowUpRouteScreenLazy,
+    screen: SettingsFollowUpRouteScreen,
     linking: "settings/follow-ups",
     options: settingsPage(),
   }),
   SettingsScheduledTasks: createNativeStackScreen({
-    screen: SettingsScheduledTasksRouteScreenLazy,
+    screen: SettingsScheduledTasksRouteScreen,
     linking: "settings/scheduled-tasks",
     options: {
       ...settingsPage(),
@@ -869,64 +391,64 @@ const SETTINGS_SCREENS = {
     },
   }),
   SettingsScheduledTaskNew: createNativeStackScreen({
-    screen: SettingsScheduledTaskNewRouteScreenLazy,
+    screen: SettingsScheduledTaskNewRouteScreen,
     linking: "settings/scheduled-tasks/new",
     options: settingsPage(),
   }),
   SettingsScheduledTaskEdit: createNativeStackScreen({
-    screen: SettingsScheduledTaskEditRouteScreenLazy,
+    screen: SettingsScheduledTaskEditRouteScreen,
     options: settingsPage(),
   }),
   SettingsScheduledTaskBranch: createNativeStackScreen({
-    screen: ScheduledTaskBranchPickerRouteScreenLazy,
+    screen: ScheduledTaskBranchPickerRouteScreen,
     options: settingsPage(),
   }),
   SettingsScheduledTaskThread: createNativeStackScreen({
-    screen: ScheduledTaskThreadPickerRouteScreenLazy,
+    screen: ScheduledTaskThreadPickerRouteScreen,
     options: settingsPage(),
   }),
   SettingsScheduledTaskModel: createNativeStackScreen({
-    screen: ScheduledTaskModelPickerRouteScreenLazy,
+    screen: ScheduledTaskModelPickerRouteScreen,
     options: THREAD_SETTINGS_ROUTE,
   }),
   SettingsClientStorage: createNativeStackScreen({
-    screen: SettingsClientStorageRouteScreenLazy,
+    screen: SettingsClientStorageRouteScreen,
     linking: "settings/client-storage",
     options: settingsPage(),
   }),
   SettingsDiagnostics: createNativeStackScreen({
-    screen: SettingsDiagnosticsRouteScreenLazy,
+    screen: SettingsDiagnosticsRouteScreen,
     linking: "settings/diagnostics",
     options: settingsPage(),
   }),
   // These params snapshot the tap time, local filters, and freshly aggregated pools.
   // A linking path would round-trip them as URL query strings and preserve stale values.
   SettingsUsageAccount: createNativeStackScreen({
-    screen: UsageLimitAccountScreenLazy,
+    screen: UsageLimitAccountScreen,
     options: settingsPage(),
   }),
   SettingsOpenSourceLicenses: createNativeStackScreen({
-    screen: SettingsOpenSourceLicensesRouteScreenLazy,
+    screen: SettingsOpenSourceLicensesRouteScreen,
     linking: "settings/open-source-licenses",
     options: settingsPage(),
   }),
   SettingsOpenSourceLicense: createNativeStackScreen({
-    screen: SettingsOpenSourceLicenseRouteScreenLazy,
+    screen: SettingsOpenSourceLicenseRouteScreen,
     linking: "settings/open-source-licenses/:entryKey",
     options: settingsPage(),
   }),
   SettingsUsage: createNativeStackScreen({
-    screen: UsageRouteScreenLazy,
+    screen: UsageRouteScreen,
     linking: "settings/usage",
     options: settingsPage(),
   }),
   SettingsAuth: createNativeStackScreen({
-    screen: SettingsAuthRouteScreenLazy,
+    screen: SettingsAuthRouteScreen,
     linking: "settings/auth",
     options: { headerShown: false, presentation: "modal" },
   }),
   SettingsWaitlist: createNativeStackScreen({
-    screen: SettingsAuthRouteScreenLazy,
+    screen: SettingsAuthRouteScreen,
     linking: "settings/waitlist",
     options: { headerShown: false, presentation: "modal" },
   }),
@@ -941,7 +463,7 @@ export function workspaceLocationFromState(state: NavigationState) {
     routes.length > 0 && routes.length !== state.routes.length
       ? ({ ...state, routes, index: routes.length - 1 } as NavigationState)
       : state;
-  const path = getPathFromState(effectiveState, rootNavigationPathConfig);
+  const path = getPathFromState(effectiveState, navigationPathConfig);
   const route = effectiveState.routes[effectiveState.index];
   return {
     pathname: path.startsWith("/") ? path : `/${path}`,
@@ -951,7 +473,7 @@ export function workspaceLocationFromState(state: NavigationState) {
 }
 
 export function rootPathnameFromState(state: NavigationState): string {
-  const path = getPathFromState(state, rootNavigationPathConfig);
+  const path = getPathFromState(state, navigationPathConfig);
   return path.startsWith("/") ? path : `/${path}`;
 }
 
@@ -959,11 +481,6 @@ function RootStackLayout(props: {
   readonly children: React.ReactNode;
   readonly state: NavigationState;
 }) {
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- emits a one-time perf probe mark when the root navigator mounts
-  useEffect(() => {
-    markPerfProbe("nav-mounted");
-  }, []);
-
   const pathname = rootPathnameFromState(props.state);
   const workspaceLocation = workspaceLocationFromState(props.state);
   const settingsOpen = settingsOpenIn(
@@ -983,13 +500,9 @@ function RootStackLayout(props: {
   const routeDraftId = Array.isArray(draftParams?.draftId)
     ? draftParams.draftId[0]
     : draftParams?.draftId;
-  const hasNewTaskRoute =
-    draftRoute !== undefined ||
-    props.state.routes.some((route) => route.name.startsWith("NewTask"));
 
   return (
     <NewTaskFlowProvider
-      enabled={hasNewTaskRoute}
       active={draftRouteOnTop}
       flowKey={draftRoute === undefined ? undefined : newTaskFlowKey(draftRoute)}
       routeDraftId={routeDraftId}
@@ -1066,7 +579,7 @@ const RootStackConfig = createWorkspaceStackNavigator({
     ...(__DEV__
       ? {
           ComponentCatalog: createNativeStackScreen({
-            screen: ComponentCatalogScreenLazy,
+            screen: ComponentCatalogScreen,
             linking: "dev/components",
           }),
         }
@@ -1086,7 +599,7 @@ const RootStackConfig = createWorkspaceStackNavigator({
       },
     }),
     PullRequest: createNativeStackScreen({
-      screen: PullRequestRouteScreenLazy,
+      screen: PullRequestRouteScreen,
       linking: {
         path: "pull-requests/:environmentId/:projectId/:repository/:number",
         parse: { number: Number },
@@ -1094,273 +607,274 @@ const RootStackConfig = createWorkspaceStackNavigator({
       options: pageRoute({ duoMinimize: "never" }),
     }),
     PullRequestGuideStop: createNativeStackScreen({
-      screen: PullRequestGuideStopScreenLazy,
+      screen: PullRequestGuideStopScreen,
       options: pageRoute(),
     }),
     PullRequestFile: createNativeStackScreen({
-      screen: PullRequestFileRouteScreenLazy,
+      screen: PullRequestFileRouteScreen,
       options: pageRoute(),
     }),
     PullRequestFiles: createNativeStackScreen({
-      screen: PullRequestFilesSheetLazy,
+      screen: PullRequestFilesSheet,
       options: sheetRoute({ detent: 0.6 }),
     }),
     PullRequestReviewers: createNativeStackScreen({
-      screen: PullRequestReviewersScreenLazy,
+      screen: PullRequestReviewersScreen,
       options: sheetRoute({ detent: 0.75, itemStyle: "editor", duoMinimize: "never" }),
     }),
     PullRequestLabels: createNativeStackScreen({
-      screen: PullRequestLabelsScreenLazy,
+      screen: PullRequestLabelsScreen,
       options: SEARCH_SHEET_ROUTE,
     }),
     PullRequestFilterSearch: createNativeStackScreen({
-      screen: PullRequestFilterSearchScreenLazy,
+      screen: PullRequestFilterSearchScreen,
       options: SEARCH_SHEET_ROUTE,
     }),
     PullRequestDiscussion: createNativeStackScreen({
-      screen: PullRequestDiscussionScreenLazy,
+      screen: PullRequestDiscussionScreen,
       options: pageRoute(),
     }),
     PullRequestInlineComment: createNativeStackScreen({
-      screen: PullRequestInlineCommentScreenLazy,
+      screen: PullRequestInlineCommentScreen,
       options: sheetRoute({ detent: 0.75, android: "fullScreen" }),
     }),
     PullRequestReview: createNativeStackScreen({
-      screen: PullRequestReviewSheetLazy,
+      screen: PullRequestReviewSheet,
       options: sheetRoute({ detent: 0.75, androidFit: true }),
     }),
     PullRequestEdit: createNativeStackScreen({
-      screen: PullRequestEditScreenLazy,
+      screen: PullRequestEditScreen,
       options: sheetRoute({ detent: 0.75, androidFit: true }),
     }),
     Issue: createNativeStackScreen({
-      screen: IssueRouteScreenLazy,
+      screen: IssueRouteScreen,
       linking: "issues/:environmentId/:projectId/:tracker/:scope/:issueKey",
       options: pageRoute({ duoMinimize: "never" }),
     }),
     IssueEdit: createNativeStackScreen({
-      screen: IssueEditScreenLazy,
+      screen: IssueEditScreen,
       options: sheetRoute({ detent: 0.75, androidFit: true }),
     }),
     IssueLabels: createNativeStackScreen({
-      screen: IssueLabelsScreenLazy,
+      screen: IssueLabelsScreen,
       options: SEARCH_SHEET_ROUTE,
     }),
     IssueAssignees: createNativeStackScreen({
-      screen: IssueAssigneesScreenLazy,
+      screen: IssueAssigneesScreen,
       options: SEARCH_SHEET_ROUTE,
     }),
     IssueFilterSearch: createNativeStackScreen({
-      screen: IssueFilterSearchScreenLazy,
+      screen: IssueFilterSearchScreen,
       options: SEARCH_SHEET_ROUTE,
     }),
     Thread: createNativeStackScreen({
-      screen: ThreadRouteScreenLazy,
+      screen: ThreadRouteScreen,
       linking: { path: "threads/:environmentId?/:threadId?", alias: ["new/draft"] },
       options: pageRoute({ duoMinimize: "onScrollUp" }),
     }),
     NewTaskProject: createNativeStackScreen({
-      screen: NewTaskRouteScreenLazy,
+      screen: NewTaskRouteScreen,
       linking: { path: "new", alias: ["new/project"] },
       options: pageRoute(),
     }),
     NewTaskEnvironment: createNativeStackScreen({
       linking: "new/draft/environment",
-      screen: NewTaskEnvironmentPickerRouteScreenLazy,
+      screen: NewTaskEnvironmentPickerRouteScreen,
       options: pageRoute(),
     }),
     NewTaskBranch: createNativeStackScreen({
       linking: "new/draft/branch",
-      screen: NewTaskBranchPickerRouteScreenLazy,
+      screen: NewTaskBranchPickerRouteScreen,
       options: pageRoute(),
     }),
     NewTaskRepositories: createNativeStackScreen({
       linking: "new/draft/repositories",
-      screen: NewTaskRepositoriesPickerRouteScreenLazy,
+      screen: NewTaskRepositoriesPickerRouteScreen,
       options: pageRoute(),
     }),
     AddProject: createNativeStackScreen({
       linking: "new/add-project",
-      screen: AddProjectSourceRouteLazy,
+      screen: AddProjectSourceRoute,
+
       options: pageRoute(),
     }),
     AddProjectRepository: createNativeStackScreen({
       linking: "new/add-project/repository",
-      screen: AddProjectRepositoryRouteLazy,
+      screen: AddProjectRepositoryRoute,
       options: pageRoute(),
     }),
     AddProjectDestination: createNativeStackScreen({
       linking: "new/add-project/destination",
-      screen: AddProjectDestinationRouteLazy,
+      screen: AddProjectDestinationRoute,
       options: pageRoute(),
     }),
     AddProjectLocal: createNativeStackScreen({
       linking: "new/add-project/local",
-      screen: AddProjectLocalRouteLazy,
+      screen: AddProjectLocalRoute,
       options: pageRoute(),
     }),
     AddProjectNew: createNativeStackScreen({
       linking: "new/add-project/new",
-      screen: AddProjectNewRouteLazy,
+      screen: AddProjectNewRoute,
       options: pageRoute(),
     }),
     NewTaskFiles: createNativeStackScreen({
       linking: "new/draft/files",
-      screen: ThreadFilesTreeScreenLazy,
+      screen: ThreadFilesTreeScreen,
       options: pageRoute({ header: "solid" }),
     }),
     NewTaskFile: createNativeStackScreen({
       linking: `new/draft/files/${FILE_PATH_LINK_PARAM}`,
-      screen: ThreadFileScreenLazy,
+      screen: ThreadFileScreen,
       options: pageRoute({ header: "solid" }),
     }),
     NewTaskAttachment: createNativeStackScreen({
-      screen: AttachmentFileScreenLazy,
+      screen: AttachmentFileScreen,
       linking: "new/draft/attachments/:attachmentId",
       options: pageRoute({ header: "solid" }),
     }),
     NewTaskThreadSettings: createNativeStackScreen({
-      screen: NewTaskThreadSettingsRouteScreenLazy,
+      screen: NewTaskThreadSettingsRouteScreen,
       linking: "new/draft/settings",
       options: THREAD_SETTINGS_ROUTE,
     }),
     ThreadTerminal: createNativeStackScreen({
-      screen: ThreadTerminalRouteScreenLazy,
+      screen: ThreadTerminalRouteScreen,
       linking: `${THREAD_LINKING_PREFIX}/terminal`,
       options: pageRoute({ header: "solid" }),
     }),
     ThreadInspectorFullscreen: createNativeStackScreen({
-      screen: FullscreenThreadRouteScreenLazy,
+      screen: FullscreenThreadRouteScreen,
       options: modalRoute({ header: "glass", itemStyle: "editor", duoMinimize: "onScrollUp" }),
     }),
     ThreadDevicePreview: createNativeStackScreen({
-      screen: DevicePreviewRouteScreenLazy,
+      screen: DevicePreviewRouteScreen,
       linking: `${THREAD_LINKING_PREFIX}/devices`,
       options: immersiveRoute({ hideSystemBars: true }),
     }),
     ThreadBrowserPreview: createNativeStackScreen({
-      screen: BrowserPreviewRouteScreenLazy,
+      screen: BrowserPreviewRouteScreen,
       linking: `${THREAD_LINKING_PREFIX}/browser`,
       options: immersiveRoute({ fullWidth: true }),
     }),
     ThreadLocalPreview: createNativeStackScreen({
-      screen: LocalPreviewRouteScreenLazy,
+      screen: LocalPreviewRouteScreen,
       linking: "environments/:environmentId/local-preview",
       options: immersiveRoute({ fullWidth: true }),
     }),
     ThreadReview: createNativeStackScreen({
-      screen: ReviewSheetLazy,
+      screen: ReviewSheet,
       linking: `${THREAD_LINKING_PREFIX}/review`,
       options: pageRoute(),
     }),
     ThreadReviewComment: createNativeStackScreen({
-      screen: ReviewCommentComposerSheetLazy,
+      screen: ReviewCommentComposerSheet,
       linking: `${THREAD_LINKING_PREFIX}/review-comment`,
       options: sheetRoute({ detent: 0.55, android: "fullScreen" }),
     }),
     ThreadFiles: createNativeStackScreen({
-      screen: ThreadFilesTreeScreenLazy,
+      screen: ThreadFilesTreeScreen,
       linking: `${THREAD_LINKING_PREFIX}/files`,
       options: pageRoute(),
     }),
     ThreadFile: createNativeStackScreen({
-      screen: ThreadFileScreenLazy,
+      screen: ThreadFileScreen,
       linking: `${THREAD_LINKING_PREFIX}/files/${FILE_PATH_LINK_PARAM}`,
       options: pageRoute(),
     }),
     ThreadMcpApp: createNativeStackScreen({
-      screen: McpAppFullscreenScreenLazy,
+      screen: McpAppFullscreenScreen,
       linking: `${THREAD_LINKING_PREFIX}/apps/:itemId`,
       options: { ...modalRoute({ header: "solid" }), gestureEnabled: false },
     }),
     ThreadAttachment: createNativeStackScreen({
-      screen: AttachmentFileScreenLazy,
+      screen: AttachmentFileScreen,
       linking: `${THREAD_LINKING_PREFIX}/attachments/:attachmentId`,
       options: pageRoute({ header: "solid" }),
     }),
     ThreadSettingsSheet: createNativeStackScreen({
-      screen: ExistingThreadSettingsRouteScreenLazy,
+      screen: ExistingThreadSettingsRouteScreen,
       options: THREAD_SETTINGS_ROUTE,
     }),
     ThreadQueue: createNativeStackScreen({
-      screen: ThreadQueueSheetLazy,
+      screen: ThreadQueueSheet,
       options: sheetRoute({ detent: 0.65, androidMaxDetent: 0.95 }),
     }),
     WorkflowRun: createNativeStackScreen({
-      screen: WorkflowRunRouteScreenLazy,
+      screen: WorkflowRunRouteScreen,
       linking: { path: "workflows/:environmentId/:runId" },
       options: pageRoute(),
     }),
     WorkflowStep: createNativeStackScreen({
-      screen: WorkflowStepSheetLazy,
+      screen: WorkflowStepSheet,
       options: sheetRoute({ detent: 0.6, androidMaxDetent: 0.95 }),
     }),
     ThreadBackgroundWork: createNativeStackScreen({
-      screen: ThreadBackgroundWorkSheetLazy,
+      screen: ThreadBackgroundWorkSheet,
       options: sheetRoute({ detent: 0.5, androidMaxDetent: 0.9 }),
     }),
     ThreadAgents: createNativeStackScreen({
-      screen: ThreadAgentsSheetLazy,
+      screen: ThreadAgentsSheet,
       options: sheetRoute({ detent: 0.5, androidMaxDetent: 0.9 }),
     }),
     LinkedThread: createNativeStackScreen({
-      screen: LinkedThreadSheetLazy,
+      screen: LinkedThreadSheet,
       options: sheetRoute({ detent: 0.9, android: "fullScreen" }),
     }),
     // Maximized from the inspector, like ThreadInspectorFullscreen.
     LinkedThreadFullscreen: createNativeStackScreen({
-      screen: LinkedThreadSheetLazy,
+      screen: LinkedThreadSheet,
       options: modalRoute({ header: "glass", itemStyle: "editor", duoMinimize: "onScrollUp" }),
     }),
     ThreadGuestShare: createNativeStackScreen({
-      screen: ThreadGuestShareSheetLazy,
+      screen: ThreadGuestShareSheet,
       options: sheetRoute({ detent: 0.5 }),
     }),
     ThreadWorkspaceFolder: createNativeStackScreen({
-      screen: ThreadWorkspaceFolderRouteLazy,
+      screen: ThreadWorkspaceFolderRoute,
       options: pageRoute(),
     }),
     ThreadWorkspace: createNativeStackScreen({
-      screen: ThreadWorkspaceSheetLazy,
+      screen: ThreadWorkspaceSheet,
       options: sheetRoute({ detent: 0.62, androidMaxDetent: 0.9 }),
     }),
     ThreadHandoff: createNativeStackScreen({
-      screen: ThreadHandoffSheetLazy,
+      screen: ThreadHandoffSheet,
       options: sheetRoute({ detent: 0.5, androidMaxDetent: 0.9 }),
     }),
     GitOverview: createNativeStackScreen({
-      screen: GitOverviewSheetLazy,
+      screen: GitOverviewSheet,
       linking: `${THREAD_LINKING_PREFIX}/git`,
       options: sheetRoute({ detent: 0.55 }),
     }),
     ThreadPullRequests: createNativeStackScreen({
-      screen: ThreadPullRequestsSheetLazy,
+      screen: ThreadPullRequestsSheet,
       linking: `${THREAD_LINKING_PREFIX}/pull-requests`,
       options: sheetRoute({ detent: 0.55 }),
     }),
     GitCommit: createNativeStackScreen({
-      screen: GitCommitSheetLazy,
+      screen: GitCommitSheet,
       linking: `${THREAD_LINKING_PREFIX}/git/commit`,
       options: sheetRoute({ detent: 0.8, androidFit: true }),
     }),
     GitBranches: createNativeStackScreen({
-      screen: GitBranchesSheetLazy,
+      screen: GitBranchesSheet,
       linking: `${THREAD_LINKING_PREFIX}/git/branches`,
       options: sheetRoute({ detent: 0.55, androidFit: true }),
     }),
     GitConfirm: createNativeStackScreen({
-      screen: GitConfirmSheetLazy,
+      screen: GitConfirmSheet,
       linking: `${THREAD_LINKING_PREFIX}/git-confirm`,
       options: sheetRoute({ detent: 0.55, maxDetent: 0.7, androidFit: true }),
     }),
     ...SETTINGS_SCREENS,
     SettingsLegal: createNativeStackScreen({
-      screen: SettingsLegalRouteScreenLazy,
+      screen: SettingsLegalRouteScreen,
       linking: "settings/legal",
       options: modalRoute({ header: "solid" }),
     }),
     ConnectOnboarding: createNativeStackScreen({
-      screen: ConnectOnboardingRouteScreenLazy,
+      screen: ConnectOnboardingRouteScreen,
       linking: "connect-onboarding",
       options: sheetRoute({
         header: "solid",
@@ -1369,12 +883,12 @@ const RootStackConfig = createWorkspaceStackNavigator({
       }),
     }),
     Connections: createNativeStackScreen({
-      screen: ConnectionsRouteScreenLazy,
+      screen: ConnectionsRouteScreen,
       linking: "connections",
       options: sheetRoute({ detent: 0.55, maxDetent: 0.7, android: "card" }),
     }),
     ConnectionsNew: createNativeStackScreen({
-      screen: ConnectionsNewRouteScreenLazy,
+      screen: ConnectionsNewRouteScreen,
       linking: "connections/new",
       options: sheetRoute({ detent: 0.55, maxDetent: 0.7 }),
     }),
@@ -1468,11 +982,9 @@ export const RootStack = RootStackConfig.with(function AdaptiveRootStack({ Navig
 
 type RootStackType = typeof RootStack;
 
-// Computed once and shared by Stack helpers and App's NavigationContainer.
-export const rootNavigationPathConfig = {
-  initialRouteName: "Home",
-  screens: createPathConfigForStaticNavigation(RootStack, { initialRouteName: "Home" }) ?? {},
-} as const;
+const navigationPathConfig = {
+  screens: createPathConfigForStaticNavigation(RootStack) ?? {},
+};
 
 declare module "@react-navigation/native" {
   interface RootNavigator extends RootStackType {}

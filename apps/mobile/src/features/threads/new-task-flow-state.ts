@@ -54,27 +54,16 @@ export const newTaskFlowStateAtom = Atom.family((flowKey: string) =>
   ),
 );
 
-type NewTaskFlowUpdatedListener = (flowKey: string, state: NewTaskFlowState) => void;
-let flowUpdatedListener: NewTaskFlowUpdatedListener | null = null;
-
-export function registerNewTaskFlowUpdatedListener(
-  listener: NewTaskFlowUpdatedListener | null,
-): void {
-  flowUpdatedListener = listener;
-}
-
 export function readNewTaskFlowState(flowKey: string): NewTaskFlowState {
   return appAtomRegistry.get(flowStatesAtom)[flowKey] ?? INITIAL_NEW_TASK_FLOW_STATE;
 }
 
 export function updateNewTaskFlowState(flowKey: string, patch: Partial<NewTaskFlowState>): void {
   const flows = appAtomRegistry.get(flowStatesAtom);
-  const next = { ...(flows[flowKey] ?? INITIAL_NEW_TASK_FLOW_STATE), ...patch };
   appAtomRegistry.set(flowStatesAtom, {
     ...flows,
-    [flowKey]: next,
+    [flowKey]: { ...(flows[flowKey] ?? INITIAL_NEW_TASK_FLOW_STATE), ...patch },
   });
-  flowUpdatedListener?.(flowKey, next);
 }
 
 /**
