@@ -2643,6 +2643,7 @@ export const layer: Layer.Layer<
             handoffs: [...effectiveHandoffs, ...retryHandoff.handoffs],
             deferInline: compact || slashCommand,
             providerThread: targetThread,
+            runId: run.id,
             budget: deliveryTarget.budget,
             alreadyDeliveredItemIds: deliveryTarget.deliveredItemIds,
             ...(session.injectHistory === undefined
@@ -2745,7 +2746,12 @@ export const layer: Layer.Layer<
                         persistHandoff({
                           ...sideChatHandoff,
                           toProviderThreadId: targetThread.id,
-                          delivery: { nativeThreadId, status: "inline" as const, itemIds: [] },
+                          delivery: {
+                            nativeThreadId,
+                            status: "inline" as const,
+                            runId: run.id,
+                            itemIds: [],
+                          },
                         }),
                       ]),
                 ],

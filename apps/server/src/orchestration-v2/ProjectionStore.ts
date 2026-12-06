@@ -329,6 +329,9 @@ const decodeRollbackTargetAttempts = Schema.decodeUnknownEffect(RollbackTargetAt
 
 export interface ProjectionCheckpointRollbackContext {
   readonly rewindHandoff?: OrchestrationV2ThreadProjection["contextHandoffs"][number] | undefined;
+  readonly discardedInlineHandoffs?: ReadonlyArray<
+    OrchestrationV2ThreadProjection["contextHandoffs"][number]
+  >;
   readonly thread: OrchestrationV2AppThread;
   readonly providerThread: OrchestrationV2ProviderThread | undefined;
   readonly providerSession: OrchestrationV2ThreadProjection["providerSessions"][number] | undefined;
@@ -5000,7 +5003,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               : sql<PayloadRow>`
                 -- Megabytes on a long thread, and projectContextHandoffForWire drops them.
                 SELECT json_replace(
-                  json_remove(payload_json, '$.history', '$.delivery.omittedItemIds'),
+                  json_remove(payload_json, '$.history', '$.delivery.omittedItemIds', '$.delivery.runId'),
                   '$.delivery.itemIds', json('[]')
                 ) AS payload_json
                 FROM orchestration_v2_projection_context_handoffs AS handoff
@@ -6900,6 +6903,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               providerThread,
               checkpoint,
               scope,
+              discardedInlineHandoffs: [],
               providerSession: undefined,
               targetAttempt: undefined,
               providerTurns: [],
@@ -6976,7 +6980,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               ]);
             const targetAttempt = (yield* decodeRollbackTargetAttempts(attemptRows))[0];
             const runsToRollback = yield* decodeRows(decodeRunPayload, threadId)(runRows);
-            const [nodeRows, turnRows] = yield* Effect.all([
+            const rolledBackRunIds = runsToRollback.map((run) => run.id);
+            const [nodeRows, turnRows, discardedInlineHandoffRows] = yield* Effect.all([
               sql<PayloadRow>`SELECT payload_json FROM orchestration_v2_projection_nodes
             WHERE thread_id = ${threadId} AND ${sql.in(
               "node_id",
@@ -6989,10 +6994,28 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               OR provider_turn_id = ${targetAttempt?.providerTurnId ?? null}
               OR run_attempt_id = ${targetAttempt?.id ?? null})
             ORDER BY provider_thread_id ASC, ordinal ASC`,
+              rolledBackRunIds.length === 0
+                ? Effect.succeed<ReadonlyArray<PayloadRow>>([])
+                : sql<PayloadRow>`SELECT payload_json FROM orchestration_v2_projection_context_handoffs
+            WHERE thread_id = ${threadId}
+              AND to_provider_thread_id = ${providerThread.id}
+              AND json_extract(payload_json, '$.delivery.status') = 'inline'
+              AND (
+                json_extract(payload_json, '$.delivery.runId') IN ${sql.in(rolledBackRunIds)}
+                OR (
+                  json_extract(payload_json, '$.delivery.runId') IS NULL
+                  AND target_run_id IN ${sql.in(rolledBackRunIds)}
+                )
+              )
+            ORDER BY rowid ASC`,
             ]);
             return {
               ...context,
               rewindHandoff,
+              discardedInlineHandoffs: yield* decodeRows(
+                decodeContextHandoffPayload,
+                threadId,
+              )(discardedInlineHandoffRows),
               targetAttempt,
               runsToRollback,
               providerSession:

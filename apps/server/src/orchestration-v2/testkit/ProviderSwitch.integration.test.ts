@@ -873,6 +873,49 @@ describe("orchestration v2 provider switching", () => {
               )?.runId,
               slashRun.id,
             );
+
+            // Editing the prompt that consumed the deferred handoff rolls back to the slash run's checkpoint.
+            const slashCheckpoint = final.checkpoints.find(
+              (record) => record.appRunOrdinal === slashRun.ordinal && record.status === "ready",
+            )!;
+            yield* orchestrator.dispatch({
+              type: "checkpoint.rollback",
+              threadId,
+              commandId: CommandId.make("rewind-to-slash"),
+              checkpointId: slashCheckpoint.id,
+              scopeId: slashCheckpoint.scopeId,
+              restoreFiles: false,
+            });
+            yield* orchestrator.streamStoredEvents.pipe(
+              Stream.filter(
+                ({ event }) =>
+                  (event.type === "run.updated" &&
+                    event.payload.ordinal === final.runs.at(-1)!.ordinal &&
+                    event.payload.status === "rolled_back") ||
+                  (event.type === "thread.metadata-updated" &&
+                    event.payload.rollbackFailure != null),
+              ),
+              Stream.runHead,
+            );
+            yield* worker.drain();
+            const rewoundToSlash = yield* orchestrator.getThreadProjection(threadId);
+            assert.isUndefined(
+              rewoundToSlash.contextHandoffs.find((record) => record.id === handoff!.id)?.delivery,
+            );
+
+            yield* send("replacement destination", target);
+            yield* send("continue after replacement", target);
+            const afterReEditTurns = yield* Ref.get(capturedTurns);
+            const reEdited = afterReEditTurns.at(-2)!;
+            assert.equal(reEdited.nativeThreadId, slashTurn.nativeThreadId);
+            assert.include(reEdited.text, "replacement destination");
+            assert.lengthOf(reEdited.text.split(original), 2);
+            assert.notInclude(reEdited.text, "edited destination");
+            assert.notInclude(reEdited.text, "continue normally");
+            assert.notInclude(reEdited.text, "original destination");
+            assert.notInclude(reEdited.text, "discard later prompt");
+            assert.equal(afterReEditTurns.at(-1)!.text, "continue after replacement");
+            assert.equal(afterReEditTurns.at(-1)!.nativeThreadId, reEdited.nativeThreadId);
             return;
           }
           if (pendingEditDelivery) {

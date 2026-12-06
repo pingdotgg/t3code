@@ -517,9 +517,15 @@ export const layer: Layer.Layer<
               },
             }),
           );
-          if (rewindHandoff !== undefined) {
+          const handoffsToClear = [
+            ...(rewindHandoff === undefined ? [] : [rewindHandoff]),
+            ...(context.discardedInlineHandoffs ?? []).filter(
+              (candidate) => candidate.id !== rewindHandoff?.id,
+            ),
+          ];
+          for (const discarded of handoffsToClear) {
             // Inline history was part of the discarded prompt, even if the native session kept its id.
-            const { delivery: _discarded, ...handoff } = rewindHandoff;
+            const { delivery: _discarded, ...handoff } = discarded;
             events.push(
               yield* makeEvent({
                 type: "context-handoff.updated",
