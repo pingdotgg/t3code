@@ -75,12 +75,16 @@ import { useDeadlinePassed } from "../../lib/clock";
 import {
   BACKGROUND_WORK_STOP_RETRY_AFTER_MS,
   type BackgroundWorkStopRequest,
+  deriveRunlessWorkStartedAt,
+  deriveThreadActivityRun,
+  deriveThreadStructureRuntime,
   isBackgroundWorkStopPending,
   limitRecoveryOwnsSnooze,
   presentPendingBackgroundWork,
   presentProviderGoal,
   providerGoalControls,
 } from "@t3tools/client-runtime/state/thread-execution";
+import { resolveThreadWorkingStartedAt } from "@t3tools/client-runtime/state/models";
 import { resolveSubagentPillSegment } from "@t3tools/client-runtime/state/thread-subagents";
 import {
   formatModelSelectionEffort,
@@ -166,9 +170,11 @@ import { useHtmlRenderTheme } from "./HtmlRenderWebView";
 import type { QueuedThreadMessage } from "../../state/thread-outbox-model";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import {
+  createResponseStartLookupDriver,
   finishThreadMessageJump,
   pendingThreadMessageJump,
   subscribeThreadMessageJump,
+  type ResponseStartLookupDriver,
 } from "./threadMessageJump";
 import {
   clearThreadComposerError,
@@ -192,7 +198,12 @@ import type {
   ThreadFeedEntry,
   ThreadFeedLatestRun,
 } from "@t3tools/client-runtime/work-log/thread-feed";
-import { threadFeedEntryMatchesSource } from "@t3tools/client-runtime/work-log/thread-feed";
+import {
+  buildThreadFeed,
+  createThreadFeedCache,
+  resolveLatestResponseStart,
+  threadFeedEntryMatchesSource,
+} from "@t3tools/client-runtime/work-log/thread-feed";
 import { PendingApprovalCard } from "./PendingApprovalCard";
 import { ComposerErrorNotice } from "./ComposerErrorNotice";
 import { ManagedRuntimeModeNotice } from "./ManagedRuntimeModeNotice";
@@ -959,8 +970,108 @@ function ThreadDetailBody(
     return null;
   })();
   const showWorkingControl = floatingStatus !== null;
+  const responseStartTarget =
+    !props.draftMode && contentPresentationKind === "ready"
+      ? resolveLatestResponseStart(props.selectedThreadFeed, {
+          hasMoreHistory: props.historyControls?.hasMoreHistory === true,
+          gaps: props.historyControls?.gaps,
+          toolCallVisibility,
+          latestRun: props.activityRun,
+          activeWorkStartedAt: props.activeWorkStartedAt,
+        })
+      : ({ kind: "none" } as const);
+  const [responseStartJumpNeeded, setResponseStartJumpNeeded] = useState(false);
+  const responseStartLookupRef = useRef<ResponseStartLookupDriver | null>(null);
+  const getResponseStartLookup = () => {
+    if (responseStartLookupRef.current === null) {
+      responseStartLookupRef.current = createResponseStartLookupDriver(selectedThreadKey);
+    }
+    return responseStartLookupRef.current;
+  };
+  const loadResponseStartHistory = useAtomCommand(threadEnvironment.loadEarlierHistory, {
+    label: "load response start history",
+    reportFailure: false,
+  });
+  const jumpToResponseStart = () => {
+    if (responseStartTarget.kind === "none") return;
+    const ref = props.selectedThreadDetailRef;
+    const feedCache = createThreadFeedCache();
+    const readVisibility = () => {
+      const currentPreferences = appAtomRegistry.get(mobilePreferencesAtom);
+      return AsyncResult.isSuccess(currentPreferences)
+        ? (currentPreferences.value.toolCallVisibility ?? "showAll")
+        : "showAll";
+    };
+    const readRunActivity = (detailRef: ScopedThreadRef) => {
+      const detail = appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(detailRef));
+      const shell =
+        detail === null
+          ? appAtomRegistry.get(environmentThreadShells.threadShellAtom(detailRef))
+          : null;
+      const runtime = detail
+        ? deriveThreadStructureRuntime(detail.projection)
+        : (shell?.runtime ?? null);
+      const latestRun = detail
+        ? deriveThreadActivityRun(detail.projection)
+        : (shell?.latestRun ?? null);
+      const activeWorkStartedAt =
+        resolveThreadWorkingStartedAt({
+          latestRun,
+          runtime,
+        }) ?? (detail ? deriveRunlessWorkStartedAt(detail.projection) : null);
+      return { latestRun, activeWorkStartedAt };
+    };
+    const resolveCurrent = () => {
+      if (ref === null) return responseStartTarget;
+      const history = appAtomRegistry.get(environmentThreadDetails.historyAtom(ref));
+      const feed = buildThreadFeed(
+        appAtomRegistry.get(environmentThreadDetails.visibleTurnItemsAtom(ref)),
+        { cache: feedCache },
+      );
+      const { latestRun, activeWorkStartedAt } = readRunActivity(ref);
+      return resolveLatestResponseStart(feed, {
+        hasMoreHistory: history.hasMoreHistory,
+        gaps: history.gaps,
+        toolCallVisibility: readVisibility(),
+        latestRun,
+        activeWorkStartedAt,
+      });
+    };
+    getResponseStartLookup().start({
+      isHistoryLoading: () =>
+        ref !== null && appAtomRegistry.get(environmentThreadDetails.historyAtom(ref)).loading,
+      subscribeHistoryLoading: (onSettled) =>
+        ref === null
+          ? () => {}
+          : appAtomRegistry.subscribe(environmentThreadDetails.historyAtom(ref), (history) => {
+              if (!history.loading) onSettled();
+            }),
+      resolve: resolveCurrent,
+      loadHistory: async (gapSeamItemId, signal) => {
+        if (ref === null) return "failed";
+        const result = await loadResponseStartHistory(
+          {
+            environmentId: ref.environmentId,
+            input:
+              gapSeamItemId === null
+                ? { threadId: ref.threadId }
+                : { threadId: ref.threadId, gapSeamItemId },
+          },
+          { signal },
+        );
+        if (result._tag === "Failure") return "failed";
+        if (result.value._tag === "loaded") return "loaded";
+        if (result.value._tag === "busy") return "busy";
+        return "failed";
+      },
+    });
+  };
+  const showResponseStartButton =
+    responseStartTarget.kind === "load-history" ||
+    (responseStartTarget.kind === "ready" && responseStartJumpNeeded);
   const showFloatingStatus =
     showWorkingControl ||
+    showResponseStartButton ||
     queuedCount > 0 ||
     agentsSegment !== null ||
     devicePreviewCount > 0 ||
@@ -968,9 +1079,11 @@ function ThreadDetailBody(
   const selectedThreadFeed = props.selectedThreadFeed;
   // A palette message result opens the thread at that message: earlier
   // history loads until the message is in the feed, which then scrolls to it.
-  const jumpMessageId = useSyncExternalStore(subscribeThreadMessageJump, () =>
+  const jumpRequest = useSyncExternalStore(subscribeThreadMessageJump, () =>
     pendingThreadMessageJump(selectedThreadKey),
   );
+  const jumpMessageId = jumpRequest?.messageId ?? null;
+  const jumpRequestToken = jumpRequest?.token ?? null;
   const jumpMessageLoaded =
     jumpMessageId !== null &&
     selectedThreadFeed.some((entry) => threadFeedEntryMatchesSource(entry, jumpMessageId));
@@ -989,7 +1102,7 @@ function ThreadDetailBody(
     if (jumpMessageId === null || jumpMessageLoaded || contentPresentationKind !== "ready") return;
     if (historyForJump?.loading) return;
     if (!jumpHistoryUnloaded || historyForJump?.error !== null) {
-      finishThreadMessageJump(selectedThreadKey);
+      if (jumpRequestToken !== null) finishThreadMessageJump(selectedThreadKey, jumpRequestToken);
       return;
     }
     loadEarlierForJump();
@@ -1000,6 +1113,7 @@ function ThreadDetailBody(
     jumpHistoryUnloaded,
     jumpMessageId,
     jumpMessageLoaded,
+    jumpRequestToken,
     selectedThreadKey,
   ]);
   // A queued-run edit, question or approval owns the composer, and its send carries no fresh session.
@@ -1261,6 +1375,7 @@ function ThreadDetailBody(
     const scope = threadScope.current;
     return () => {
       scope.abort();
+      responseStartLookupRef.current?.cancel("unmount");
       if (composerHeightSettle.current !== null) clearTimeout(composerHeightSettle.current);
       finishThreadMessageJump(selectedThreadKey);
     };
@@ -1348,6 +1463,19 @@ function ThreadDetailBody(
   ) => {
     const scope = threadScope.current.signal;
     const targetThreadKey = selectedThreadKey;
+    const preSendJumpToken = pendingThreadMessageJump(targetThreadKey)?.token ?? null;
+    const preSendResponseStartAttemptId = responseStartLookupRef.current?.activeAttemptId() ?? null;
+    const cancelPreSendResponseStart = () => {
+      if (preSendResponseStartAttemptId !== null) {
+        responseStartLookupRef.current?.cancel("send", preSendResponseStartAttemptId);
+      }
+    };
+    const clearPreSendJump = () => {
+      cancelPreSendResponseStart();
+      if (preSendJumpToken !== null) {
+        finishThreadMessageJump(targetThreadKey, preSendJumpToken);
+      }
+    };
     const hasUserMessage = selectedThreadFeed.some(
       (entry) => entry.type === "message" && entry.message.role === "user",
     );
@@ -1368,10 +1496,14 @@ function ThreadDetailBody(
                 );
                 return false;
               }
-              return (await sendApprovalFeedback(feedbackTarget, text, props.onRespondToApproval))
-                ? ("responded" as const)
-                : false;
+              cancelPreSendResponseStart();
+              if (await sendApprovalFeedback(feedbackTarget, text, props.onRespondToApproval)) {
+                clearPreSendJump();
+                return "responded" as const;
+              }
+              return false;
             }
+            cancelPreSendResponseStart();
             return (
               props.respondingApprovalId === null &&
               (await declinePendingApprovals(approvalsToDecline, props.onRespondToApproval)) &&
@@ -1389,6 +1521,7 @@ function ThreadDetailBody(
         : undefined;
     let dismissingKeyboard = false;
     const messageId = await props.onSendMessage(followUp, declineBeforeDispatch, () => {
+      clearPreSendJump();
       if (
         scope.aborted ||
         Platform.OS !== "ios" ||
@@ -1402,6 +1535,7 @@ function ThreadDetailBody(
     if (messageId === null || scope.aborted) {
       return messageId;
     }
+    clearPreSendJump();
 
     clearUsageLimitsFor(targetThreadKey);
 
@@ -1500,10 +1634,16 @@ function ThreadDetailBody(
   };
 
   const handleScrollToEnd = () => {
+    responseStartLookupRef.current?.cancel("scroll-to-end");
+    finishThreadMessageJump(selectedThreadKey);
     void Haptics.selectionAsync();
     void scrollMessageToEnd({ animated: !reduceMotion, closeKeyboard: false }).catch(() => {
       freeze.set(false);
     });
+  };
+
+  const handleUserScrollDrag = () => {
+    responseStartLookupRef.current?.cancel("user-scroll");
   };
 
   const showScrollToEndButton = !props.draftMode && contentPresentationKind === "ready" && !isAtEnd;
@@ -1621,7 +1761,13 @@ function ThreadDetailBody(
                     freeze={freeze}
                     anchorMessageId={anchorMessageId}
                     jumpToMessageId={jumpMessageLoaded ? jumpMessageId : null}
-                    onJumpedToMessage={() => finishThreadMessageJump(selectedThreadKey)}
+                    jumpToMessageToken={jumpMessageLoaded ? jumpRequestToken : null}
+                    onJumpedToMessage={(token) => finishThreadMessageJump(selectedThreadKey, token)}
+                    responseStartMessageId={
+                      responseStartTarget.kind === "ready" ? responseStartTarget.messageId : null
+                    }
+                    onResponseStartJumpVisibleChange={setResponseStartJumpNeeded}
+                    onUserScrollDrag={handleUserScrollDrag}
                     contentInsetEndAdjustment={combinedContentInsetEndAdjustment}
                     keyboardOffset={composerKeyboardOffset}
                     sendingWithKeyboard={sendingWithKeyboard}
@@ -1753,6 +1899,14 @@ function ThreadDetailBody(
                     }
                     showScrollToEnd={showScrollToEndButton}
                     onScrollToEnd={handleScrollToEnd}
+                    onResponseStart={
+                      showResponseStartButton
+                        ? () => {
+                            void Haptics.selectionAsync();
+                            jumpToResponseStart();
+                          }
+                        : null
+                    }
                     agents={agentsSegment}
                     onOpenAgents={() => {
                       Keyboard.dismiss();

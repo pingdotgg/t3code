@@ -58,6 +58,8 @@ function settleWidth(next: number) {
 
 const CONTROL_OVERLAY_OFFSET = CONTROL_HEIGHT + CONTROL_GAP - COMPOSER_CAPSULE_INSET;
 export const FLOATING_WORKING_CONTROL_COVERAGE = CONTROL_OVERLAY_OFFSET + CONTROL_GAP;
+const FALLBACK_CONTROL_PILL_CLASS_NAME =
+  "h-11 w-11 border border-border bg-glass-fallback shadow-md shadow-black/10";
 
 export function FloatingWorkingControl(props: {
   readonly colorScheme: "light" | "dark";
@@ -67,6 +69,7 @@ export function FloatingWorkingControl(props: {
   readonly browserPreview: { readonly count: number; readonly onPress: () => void } | null;
   readonly showScrollToEnd: boolean;
   readonly onScrollToEnd: () => void;
+  readonly onResponseStart: (() => void) | null;
   readonly agents: SubagentPillSegment | null;
   readonly onOpenAgents: () => void;
   readonly queuedCount: number;
@@ -95,8 +98,9 @@ export function FloatingWorkingControl(props: {
   const [previewWidth, setPreviewWidth] = useState(0);
   const agents = props.agents;
   const hasAgents = agents !== null;
-  // Only reserve the scroll button's slot while it is visible.
-  const reservedWidth = props.showScrollToEnd ? CONTROL_HEIGHT + 32 : 16;
+  // Only reserve space for the scroll-to-end and response-start buttons while each is visible.
+  const reservedWidth =
+    (props.showScrollToEnd ? CONTROL_HEIGHT + 32 : 16) + (props.onResponseStart !== null ? 60 : 0);
   const availableLabelWidth = Math.max(
     0,
     Math.min(overlayWidth, windowWidth) -
@@ -158,7 +162,7 @@ export function FloatingWorkingControl(props: {
 
   // Pressing "Scroll to end" hides it, so it must act on release, not press-in: React Native's
   // responder stays on a view removed mid-touch, and the next tap (often Send) is lost.
-  if (!hasCapsule && !props.showScrollToEnd) {
+  if (!hasCapsule && !props.showScrollToEnd && props.onResponseStart === null) {
     return null;
   }
 
@@ -312,12 +316,24 @@ export function FloatingWorkingControl(props: {
   return (
     <Animated.View
       pointerEvents="box-none"
-      className="absolute left-0 right-0 z-20 items-center"
+      className="absolute left-0 right-0 z-20 flex-row items-center justify-center gap-4"
       style={[{ top: -CONTROL_OVERLAY_OFFSET }, liftStyle]}
       onLayout={(event) => setOverlayWidth(event.nativeEvent.layout.width)}
       entering={useGlass || extensionOnly || reducedMotion ? undefined : CONTROL_ENTERING}
       exiting={useGlass || extensionOnly || reducedMotion ? undefined : CONTROL_EXITING}
     >
+      {props.onResponseStart !== null ? (
+        <Animated.View style={hasCapsule ? capsuleStyle : undefined}>
+          <ControlPill
+            accessibilityLabel={gt`Jump to response start`}
+            colorScheme={props.colorScheme}
+            glass={useGlass}
+            className={useGlass ? undefined : FALLBACK_CONTROL_PILL_CLASS_NAME}
+            icon={{ ios: "chevron.up", android: "keyboard_arrow_up" }}
+            onPress={props.onResponseStart}
+          />
+        </Animated.View>
+      ) : null}
       {hasCapsule && useGlass ? (
         <UniwindGlassContainer
           spacing={GLASS_MERGE_SPACING}
@@ -368,30 +384,23 @@ export function FloatingWorkingControl(props: {
           >
             <ControlPill
               accessibilityLabel={gt`Scroll to end`}
-              className="h-11 w-11 border border-border bg-glass-fallback shadow-md shadow-black/10"
+              className={FALLBACK_CONTROL_PILL_CLASS_NAME}
               disabled={!props.showScrollToEnd}
               icon={{ ios: "chevron.down", android: "keyboard_arrow_down" }}
               onPress={props.onScrollToEnd}
             />
           </Animated.View>
         </View>
-      ) : NATIVE_LIQUID_GLASS_SUPPORTED ? (
-        <UniwindGlassView
-          colorScheme={props.colorScheme}
-          glassEffectStyle="regular"
-          isInteractive
-          className="h-11 w-11 items-center justify-center overflow-hidden rounded-full"
-        >
-          <ScrollToEndButton onPress={props.onScrollToEnd} />
-        </UniwindGlassView>
-      ) : (
+      ) : props.showScrollToEnd ? (
         <ControlPill
           accessibilityLabel={gt`Scroll to end`}
-          className="h-11 w-11 border border-border bg-glass-fallback shadow-md shadow-black/10"
+          colorScheme={props.colorScheme}
+          glass={useGlass}
+          className={useGlass ? undefined : FALLBACK_CONTROL_PILL_CLASS_NAME}
           icon={{ ios: "chevron.down", android: "keyboard_arrow_down" }}
           onPress={props.onScrollToEnd}
         />
-      )}
+      ) : null}
     </Animated.View>
   );
 }

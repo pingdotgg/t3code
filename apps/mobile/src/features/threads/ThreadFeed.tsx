@@ -287,6 +287,7 @@ import {
 import type { ThreadContentPresentation } from "./threadContentPresentation";
 import {
   resolveThreadFeedReflowAnchor,
+  shouldShowResponseStartJump,
   type ThreadFeedReflowAnchor,
   type ThreadWorkGroupScrollPosition,
 } from "./thread-feed-scroll-position";
@@ -450,7 +451,11 @@ export interface ThreadFeedProps {
   readonly anchorMessageId: MessageId | null;
   /** A message to scroll to once it is in the feed; see `onJumpedToMessage`. */
   readonly jumpToMessageId?: MessageId | null;
-  readonly onJumpedToMessage?: () => void;
+  readonly jumpToMessageToken?: number | null;
+  readonly onJumpedToMessage?: (token?: number) => void;
+  readonly responseStartMessageId?: MessageId | null;
+  readonly onResponseStartJumpVisibleChange?: (visible: boolean) => void;
+  readonly onUserScrollDrag?: () => void;
   readonly contentInsetEndAdjustment: SharedValue<number>;
   readonly keyboardOffset: number;
   readonly sendingWithKeyboard?: boolean;
@@ -3252,7 +3257,12 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const locale = useLocale();
   const m = useMessages();
   const formatMessageTime = useMessageTimeFormatter();
-  const { listRef, onIsAtEndChange, onHeaderMaterialVisibilityChange } = props;
+  const {
+    listRef,
+    onIsAtEndChange,
+    onHeaderMaterialVisibilityChange,
+    onResponseStartJumpVisibleChange,
+  } = props;
   const workflowOpening = useWorkflowOpening(props.detailRef);
   const guestShare = useThreadGuestShare(props.detailRef);
   const deviceType = useDeviceType();
@@ -3991,21 +4001,6 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   // still leave it hundreds of points short of the end; isAtEnd stays true through that.
   const settling = props.feed.length > 0 && landedListKey !== feedThreadKey;
   const landingFallback = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const reportMetrics = (ready: boolean) => {
-    const state = listRef.current?.getState();
-    if (!state) return;
-    if (
-      settling &&
-      ready &&
-      (state.distanceFromEnd <= 2 || !state.isFollowingEnd || props.jumpToMessageId)
-    ) {
-      setLandedListKey(feedThreadKey);
-    }
-    // Offset 0 before the first positioning, and the gaps while rows measure in, are not the
-    // user leaving the end; only a scroll away stops end following.
-    onIsAtEndChange?.(settling || state.isAtEnd || state.isFollowingEnd);
-  };
-  const handleMetricsChange = () => reportMetrics(loadedListKey === feedThreadKey);
   const historyAutoLoadRef = useRef<ThreadHistoryAutoLoadState>(
     INITIAL_THREAD_HISTORY_AUTO_LOAD_STATE,
   );
@@ -4053,6 +4048,53 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     guestShare,
     m,
   );
+  const responseStartJumpVisibleRef = useRef<boolean | null>(null);
+  const responseStartIndex =
+    props.responseStartMessageId != null
+      ? presentedFeed.findIndex((entry) =>
+          threadFeedEntryMatchesSource(entry, props.responseStartMessageId!),
+        )
+      : -1;
+  const reportResponseStartJumpVisibility = (visible: boolean) => {
+    if (responseStartJumpVisibleRef.current === visible) return;
+    responseStartJumpVisibleRef.current = visible;
+    onResponseStartJumpVisibleChange?.(visible);
+  };
+  const reportMetrics = (ready: boolean, scrollOffset?: number) => {
+    const state = listRef.current?.getState();
+    if (!state) return;
+    if (
+      settling &&
+      ready &&
+      (state.distanceFromEnd <= 2 || !state.isFollowingEnd || props.jumpToMessageId)
+    ) {
+      setLandedListKey(feedThreadKey);
+    }
+    // Offset 0 before the first positioning, and the gaps while rows measure in, are not the
+    // user leaving the end; only a scroll away stops end following.
+    onIsAtEndChange?.(settling || state.isAtEnd || state.isFollowingEnd);
+    if (props.responseStartMessageId == null) {
+      reportResponseStartJumpVisibility(false);
+    } else {
+      const visible =
+        !settling &&
+        shouldShowResponseStartJump({
+          rowIndex: responseStartIndex,
+          rowPosition:
+            responseStartIndex >= 0 ? state.positionAtIndex(responseStartIndex) : undefined,
+          scroll: scrollOffset ?? state.scroll,
+          scrollLength: state.scrollLength,
+          contentLength: state.contentLength,
+          headerSize: headerSizeRef.current,
+          paddingTop: FEED_PADDING_TOP,
+          topInset: anchorTopInset,
+          isAtStart: state.isAtStart,
+          isAtEnd: state.isAtEnd,
+        });
+      reportResponseStartJumpVisibility(visible);
+    }
+  };
+  const handleMetricsChange = () => reportMetrics(loadedListKey === feedThreadKey);
   const pendingFoldMessageId =
     presentedFeed.findLast((entry) => entry.type === "pending-fold")?.messageId ?? null;
   const jumpRunId =
@@ -4123,14 +4165,24 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const jumpIndex = jumpReady
     ? presentedFeed.findIndex((entry) => threadFeedEntryMatchesSource(entry, jumpToMessageId))
     : null;
-  const landJump = useEffectEvent((index: number) => {
+  const landJump = useEffectEvent((index: number, token: number | null) => {
     const list = listRef.current;
     if (!list) return;
     let cancelled = false;
     const positioning =
-      index === -1 ? undefined : list.scrollToIndex({ index, viewPosition: 0.2, animated: false });
+      index === -1
+        ? undefined
+        : list.scrollToIndex({
+            index,
+            viewPosition: 0.2,
+            viewPositionFallback: "start",
+            viewOffset: topContentInset,
+            animated: false,
+          });
     void Promise.resolve(positioning).then(() => {
-      if (!cancelled && listRef.current === list) props.onJumpedToMessage?.();
+      if (!cancelled && listRef.current === list) {
+        props.onJumpedToMessage?.(token ?? undefined);
+      }
     });
     return () => {
       cancelled = true;
@@ -4139,9 +4191,9 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   // A jump can unfold a run; keep end maintenance off until its position settles.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls the native list to the jump target after the commit that rendered its row
   useEffect(() => {
-    if (jumpIndex !== null) return landJump(jumpIndex);
+    if (jumpIndex !== null) return landJump(jumpIndex, props.jumpToMessageToken ?? null);
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Jumping to a different message whose row index is unchanged must still land the jump.
-  }, [jumpToMessageId, jumpIndex]);
+  }, [jumpToMessageId, props.jumpToMessageToken, jumpIndex]);
 
   const handleViewportLayout = (event: LayoutChangeEvent) => {
     const nextWidth = Math.round(event.nativeEvent.layout.width);
@@ -4245,7 +4297,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     reportHeaderMaterialVisibility(
       nativeEvent.contentOffset.y + (usesNativeAutomaticInsets ? barInset : 0) > 6,
     );
-    handleMetricsChange();
+    reportMetrics(loadedListKey === feedThreadKey, nativeEvent.contentOffset.y);
     if (props.historyControls !== undefined || historyAutoLoadRef.current.phase !== "idle") {
       const normalizedOffset = nativeEvent.contentOffset.y + contentTopInsetOffset;
       dispatchHistoryAutoLoad(
@@ -4272,6 +4324,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     const stops = [
       state.listen("isAtEnd", handleMetricsChange),
       state.listen("isFollowingEnd", handleMetricsChange),
+      state.listen("isAtStart", handleMetricsChange),
       state.listen("totalSize", handleTotalSizeChange),
       state.listen("footerSize", handleMetricsChange),
       state.listen("headerSize", handleHeaderSizeChange),
@@ -4926,6 +4979,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
                 cancelAnimationFrame(reflowSettleFrameRef.current);
                 reflowSettleFrameRef.current = null;
               }
+              props.onUserScrollDrag?.();
             }}
             onScrollEndDrag={() => {
               isDraggingRef.current = false;

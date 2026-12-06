@@ -1,11 +1,18 @@
+import { GlassView } from "expo-glass-effect";
 import { type ComponentProps, type ReactNode } from "react";
 import { Platform, Pressable, View } from "react-native";
+import { withUniwind } from "uniwind";
 import { cn } from "../../lib/cn";
+import { NATIVE_LIQUID_GLASS_SUPPORTED } from "../../native/native-glass";
 import { SymbolView } from "./AppSymbol";
 import { AppText as Text } from "./AppText";
 import { IconButton } from "./IconButton";
 import { Button } from "./Button";
 import { useAndroidControlSizing } from "./useAndroidControlSizing";
+
+const ControlPillGlass = withUniwind(GlassView, {
+  style: { fromClassName: "className" },
+});
 
 export function ControlPill(props: {
   readonly icon?: ComponentProps<typeof SymbolView>["name"];
@@ -14,10 +21,13 @@ export function ControlPill(props: {
   readonly accessibilityLabel?: string;
   readonly onPress?: () => void;
   readonly variant?: "circle" | "pill" | "primary" | "danger";
+  readonly glass?: boolean;
+  readonly colorScheme?: "light" | "dark";
   readonly disabled?: boolean;
   readonly className?: string;
 }) {
   const variant = props.variant ?? "circle";
+  const useGlass = Boolean(props.glass) && NATIVE_LIQUID_GLASS_SUPPORTED;
   const { smallIconSize } = useAndroidControlSizing();
 
   const iconTintClassName =
@@ -31,19 +41,26 @@ export function ControlPill(props: {
 
   const isCircle =
     variant === "circle" || variant === "danger" || (variant === "primary" && !props.label);
+  const surfaceClassName = useGlass
+    ? "bg-transparent"
+    : props.glass
+      ? "border border-border bg-glass-fallback shadow-md shadow-black/10"
+      : variant === "primary"
+        ? props.disabled
+          ? "bg-subtle-strong"
+          : "bg-primary"
+        : variant === "danger"
+          ? "bg-danger"
+          : "bg-subtle";
   const containerClassName = cn(
     isCircle
-      ? "h-[44px] w-[44px] items-center justify-center rounded-full android:h-[48px] android:w-[48px]"
+      ? props.glass
+        ? "h-11 w-11 items-center justify-center rounded-full"
+        : "h-[44px] w-[44px] items-center justify-center rounded-full android:h-[48px] android:w-[48px]"
       : variant === "primary"
         ? "h-[44px] flex-row items-center justify-center gap-2 rounded-full px-5 android:h-[48px]"
         : "h-[44px] flex-row items-center justify-center gap-2 rounded-full px-3.5 android:h-[48px]",
-    variant === "primary"
-      ? props.disabled
-        ? "bg-subtle-strong"
-        : "bg-primary"
-      : variant === "danger"
-        ? "bg-danger"
-        : "bg-subtle",
+    surfaceClassName,
     props.className,
   );
   const labelClassName = cn(
@@ -59,6 +76,7 @@ export function ControlPill(props: {
 
   if (
     Platform.OS === "android" &&
+    !props.glass &&
     (variant === "pill" || variant === "primary") &&
     props.label &&
     props.onPress &&
@@ -79,6 +97,7 @@ export function ControlPill(props: {
 
   if (
     Platform.OS === "android" &&
+    !props.glass &&
     props.accessibilityLabel &&
     props.icon &&
     !props.iconNode &&
@@ -96,7 +115,7 @@ export function ControlPill(props: {
     );
   }
 
-  return (
+  const pressable = (
     <Pressable
       accessibilityLabel={props.accessibilityLabel ?? props.label}
       accessibilityRole="button"
@@ -117,4 +136,22 @@ export function ControlPill(props: {
       {props.label ? <Text className={labelClassName}>{props.label}</Text> : null}
     </Pressable>
   );
+
+  if (useGlass) {
+    return (
+      <ControlPillGlass
+        colorScheme={props.colorScheme}
+        glassEffectStyle="regular"
+        isInteractive
+        className={cn(
+          "h-11 items-center justify-center overflow-hidden rounded-full",
+          isCircle && "w-11",
+        )}
+      >
+        {pressable}
+      </ControlPillGlass>
+    );
+  }
+
+  return pressable;
 }

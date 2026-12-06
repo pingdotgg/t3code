@@ -1,4 +1,5 @@
 import type { ThreadPendingApproval, ThreadPendingUserInput } from "../state/threadRequests.ts";
+import type { ThreadHistoryGapSeam } from "../state/threadHistoryMerge.ts";
 import { linkRequestTargetName } from "../linkRequest.ts";
 import {
   selectRetainedTurnFoldAssistantIds,
@@ -1893,6 +1894,122 @@ function startsResponse(entry: ThreadFeedEntry): boolean {
     (entry.type === "activity-group" &&
       entry.activities.some((activity) => activity.projectedItem.item.type === "notification"))
   );
+}
+
+export type LatestResponseStart =
+  | { readonly kind: "ready"; readonly messageId: MessageId }
+  | {
+      readonly kind: "load-history";
+      readonly gapSeamItemId: string | null;
+      readonly fallbackMessageId: MessageId | null;
+    }
+  | { readonly kind: "none" };
+
+export interface LatestResponseStartOptions {
+  readonly hasMoreHistory?: boolean;
+  readonly gaps?: ReadonlyArray<ThreadHistoryGapSeam>;
+  readonly toolCallVisibility?: ToolCallVisibility;
+  readonly latestRun?: ThreadFeedLatestRun | null;
+  readonly activeWorkStartedAt?: string | null;
+}
+
+function newestHistoryGap(
+  gaps: ReadonlyArray<ThreadHistoryGapSeam> | undefined,
+): ThreadHistoryGapSeam | undefined {
+  let newest: ThreadHistoryGapSeam | undefined;
+  if (!gaps) return newest;
+  for (const gap of gaps) {
+    if (newest === undefined || gap.ordinal > newest.ordinal) newest = gap;
+  }
+  return newest;
+}
+
+function hasVisibleAssistantContent(message: ThreadFeedMessage): boolean {
+  return message.text.trim().length > 0 || message.attachments.length > 0;
+}
+
+export function resolveLatestResponseStart(
+  feed: ReadonlyArray<ThreadFeedEntry>,
+  options?: LatestResponseStartOptions,
+): LatestResponseStart {
+  const newestGap = newestHistoryGap(options?.gaps);
+  const gapOrdinal = newestGap?.ordinal;
+  const zen = options?.toolCallVisibility === "zen";
+  const isWorking =
+    (options?.activeWorkStartedAt ?? null) !== null && options?.latestRun?.status !== "preparing";
+  const activeRunId = unsettledRunId(options?.latestRun ?? null);
+  const answering = isWorking && options?.latestRun?.turnEnded !== true;
+  const zenAnswerIds = zen
+    ? zenAnswerMessageIds(
+        feed,
+        0,
+        answering,
+        answering ? activeRunId : null,
+        deriveFeedFoldRetainedAssistantIds(feed),
+      )
+    : null;
+  let firstMessageId: MessageId | null = null;
+  for (let index = feed.length - 1; index >= 0; index -= 1) {
+    const entry = feed[index]!;
+    if (entry.type === "activity-group") {
+      for (
+        let activityIndex = entry.activities.length - 1;
+        activityIndex >= 0;
+        activityIndex -= 1
+      ) {
+        const activity = entry.activities[activityIndex]!;
+        if (gapOrdinal !== undefined && activity.projectedItem.item.ordinal < gapOrdinal) {
+          return {
+            kind: "load-history",
+            gapSeamItemId: newestGap!.seamItemId,
+            fallbackMessageId: firstMessageId,
+          };
+        }
+        if (activity.projectedItem.item.type === "notification") {
+          return firstMessageId === null
+            ? { kind: "none" }
+            : { kind: "ready", messageId: firstMessageId };
+        }
+      }
+      continue;
+    }
+    const endOrdinal = feedEntryHistoryEndOrdinal(entry);
+    if (gapOrdinal !== undefined && endOrdinal !== undefined && endOrdinal < gapOrdinal) {
+      return {
+        kind: "load-history",
+        gapSeamItemId: newestGap!.seamItemId,
+        fallbackMessageId: firstMessageId,
+      };
+    }
+    if (startsResponse(entry)) {
+      return firstMessageId === null
+        ? { kind: "none" }
+        : { kind: "ready", messageId: firstMessageId };
+    }
+    if (
+      entry.type === "message" &&
+      entry.message.role === "assistant" &&
+      hasVisibleAssistantContent(entry.message) &&
+      (zenAnswerIds === null || zenAnswerIds.has(entry.message.id))
+    ) {
+      firstMessageId = entry.message.id;
+    }
+  }
+  if (newestGap !== undefined) {
+    return {
+      kind: "load-history",
+      gapSeamItemId: newestGap.seamItemId,
+      fallbackMessageId: firstMessageId,
+    };
+  }
+  if (options?.hasMoreHistory === true) {
+    return {
+      kind: "load-history",
+      gapSeamItemId: null,
+      fallbackMessageId: firstMessageId,
+    };
+  }
+  return firstMessageId === null ? { kind: "none" } : { kind: "ready", messageId: firstMessageId };
 }
 
 function zenAnswerMessageIds(
