@@ -412,6 +412,7 @@ import {
   ProviderRuntimeModeLimitsResult,
   ServerSelfUpdateError,
   ServerNpmRelease,
+  ServerForkStatus,
   ServerNpmReleaseError,
   ServerNpmReleaseInput,
   ServerSelfUpdateInput,
@@ -624,6 +625,7 @@ export const WS_METHODS = {
   serverProbe: "server.probe",
   serverGetConfig: "server.getConfig",
   serverGetNpmRelease: "server.getNpmRelease",
+  serverGetForkStatus: "server.getForkStatus",
   serverRefreshProviders: "server.refreshProviders",
   toolsList: "tools.list",
   toolsAgentMcpServers: "tools.agentMcpServers",
@@ -973,6 +975,13 @@ const WsServerGetNpmReleaseRpc = Rpc.make(WS_METHODS.serverGetNpmRelease, {
   payload: ServerNpmReleaseInput,
   success: Schema.NullOr(ServerNpmRelease),
   error: Schema.Union([ServerNpmReleaseError, EnvironmentAuthorizationError]),
+});
+
+/** Null on a host that follows releases. Answering reads the fork's repository. */
+const WsServerGetForkStatusRpc = Rpc.make(WS_METHODS.serverGetForkStatus, {
+  payload: Schema.Struct({}),
+  success: Schema.NullOr(ServerForkStatus),
+  error: Schema.Union([ServerSelfUpdateError, EnvironmentAuthorizationError]),
 });
 
 const WsServerUpdateServerRpc = Rpc.make(WS_METHODS.serverUpdateServer, {
@@ -2726,6 +2735,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsProviderInstallRemoveRpc,
   WsServerUpdateServerRpc,
   WsServerGetNpmReleaseRpc,
+  WsServerGetForkStatusRpc,
   WsServerUpdateServerWithProgressRpc,
   WsServerCommitDesktopUpdateRpc,
   WsServerUpsertKeybindingRpc,

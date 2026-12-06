@@ -73,6 +73,41 @@ describe("resolveFleetTargetVersion", () => {
 });
 
 describe("collectServerUpdateTargets", () => {
+  it("moves hosts built from a fork to their fork's newest commit, never to a release", () => {
+    const built = (commit: string) => `0.0.40-fork.1700000000+${commit.repeat(40)}`;
+    const fork = (sourceKey: string, head?: string) => ({
+      fork: {
+        sourceKey,
+        label: "you/t3code",
+        branch: "main",
+        ...(head === undefined ? {} : { head: head.repeat(40) }),
+      },
+    });
+    const { targets, skipped } = collectServerUpdateTargets(
+      [
+        machine("behind", built("a"), "boot-service", fork("one", "b")),
+        machine("current", built("b"), "boot-service", fork("one", "b")),
+        // Its repository could not be read, or has not answered yet: nothing to offer.
+        machine("unread", built("a"), "boot-service", fork("unreadable")),
+        machine("unanswered", built("a"), "boot-service"),
+        // Two hosts on one fork that disagree move nowhere until they agree.
+        machine("early", built("a"), "boot-service", fork("two", "b")),
+        machine("late", built("a"), "boot-service", fork("two", "c")),
+        machine("release", "0.0.40", "boot-service"),
+      ],
+      "0.0.50",
+    );
+
+    expect(targets.map((target) => [target.serverLabel, target.targetVersion])).toEqual([
+      ["behind", `fork:${"b".repeat(40)}`],
+      ["release", "0.0.50"],
+    ]);
+    expect(skipped.map((entry) => [entry.label, entry.reason])).toEqual([
+      ["early", "its fork just changed; check again in a moment"],
+      ["late", "its fork just changed; check again in a moment"],
+    ]);
+  });
+
   it("updates remote servers that can move to the target and names every skipped one", () => {
     const { targets, skipped } = collectServerUpdateTargets(
       [

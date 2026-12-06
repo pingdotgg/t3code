@@ -21848,5 +21848,9 @@
   "15cf1e5f6faf65ee": "일치하는 음성이 없습니다.",
   "466fedece1f482ae": "모델",
   "b04d07a7e53f477b": "받아쓰기를 전사하는 OpenRouter 모델입니다.",
-  "e7099a2abf7a2773": "tts 텍스트 음성 변환 소리 내어 읽기 음성 재생 Grok OpenRouter ElevenLabs"
+  "e7099a2abf7a2773": "tts 텍스트 음성 변환 소리 내어 읽기 음성 재생 Grok OpenRouter ElevenLabs",
+  "e7e684e354f42520": "T3 Fork 홈",
+  "c0b2f6e57e5b8d18": "포크가 방금 변경됨. 잠시 후 다시 확인하세요",
+  "bce3cf36ca1bbfbb": "포크에서 빌드되어 업데이트 트랙이 없음",
+  "5415f18e3b0cfeb9": "빌드 중"
 }

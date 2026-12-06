@@ -1,12 +1,14 @@
 import { useAtomValue } from "@effect/atom-react";
 import { AVAILABLE_CONNECTION_STATE } from "@t3tools/client-runtime/connection";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
 import {
   ServerUpdateTerminalError,
   nudgeReconnectDuringUpdateRestart,
   serverUpdateStateAtom,
 } from "@t3tools/client-runtime/state/server";
 import { EnvironmentId, type ServerConfig } from "@t3tools/contracts";
+import { forkUpdateTarget, forkUpdateTargetCommit } from "@t3tools/shared/forkBuild";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -20,7 +22,7 @@ import { m } from "~/i18n/messages";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { desktopUpdateStateAtom } from "~/state/desktopUpdate";
 import { serverEnvironment } from "~/state/server";
-import { resolveVersionMismatch } from "~/versionSkew";
+import { serverRunsTarget } from "~/versionSkew";
 import type { ServerUpdateOutcome, ServerUpdateTarget } from "../ServerUpdateAction";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import {
@@ -76,10 +78,28 @@ export function settleUpdateRunMachine(
 }
 
 function runsVersion(config: ServerConfig | null, targetVersion: string): boolean {
-  return (
-    config !== null &&
-    resolveVersionMismatch(config.environment.serverVersion, targetVersion) === null
-  );
+  return config !== null && serverRunsTarget(config.environment.serverVersion, targetVersion);
+}
+
+const FORK_HEAD_TIMEOUT_MS = 15_000;
+
+/**
+ * A fork's branch can move after a failed try, and its host builds only the newest commit, so a
+ * retry asks the host for it again instead of sending the commit that was refused.
+ */
+async function withNewestForkCommit(target: ServerUpdateTarget): Promise<ServerUpdateTarget> {
+  const forkStatus = serverEnvironment.forkStatus({
+    environmentId: target.environmentId,
+    input: {},
+  });
+  // Bounded: an unreachable host never answers, and the update then fails the row at once.
+  const status = await executeAtomQuery(appAtomRegistry, forkStatus, {
+    refresh: true,
+    reportFailure: false,
+    signal: AbortSignal.timeout(FORK_HEAD_TIMEOUT_MS),
+  });
+  const head = status._tag === "Success" ? status.value?.head : undefined;
+  return head === undefined ? target : { ...target, targetVersion: forkUpdateTarget(head) };
 }
 
 export function retryFailedUpdateRunServers(
@@ -135,16 +155,29 @@ export function retryFailedUpdateRunServers(
         };
   });
   for (const { target, providerFailure } of pending) {
-    void update(target, { quiet: true }).then((outcome) =>
-      settleUpdateRunMachine(
-        target.environmentId,
-        outcome.status === "updated"
-          ? providerFailure
-          : outcome.status === "failed"
-            ? outcome.message
-            : m(msg("Could not start the update")),
-        { serverUpdated: outcome.status === "updated" },
-      ),
+    const start = (retry: ServerUpdateTarget) =>
+      update(retry, { quiet: true }).then((outcome) =>
+        settleUpdateRunMachine(
+          retry.environmentId,
+          outcome.status === "updated"
+            ? providerFailure
+            : outcome.status === "failed"
+              ? outcome.message
+              : m(msg("Could not start the update")),
+          { serverUpdated: outcome.status === "updated" },
+        ),
+      );
+    if (forkUpdateTargetCommit(target.targetVersion) === undefined) {
+      void start(target);
+      continue;
+    }
+    void withNewestForkCommit(target).then((newest) =>
+      runsVersion(
+        appAtomRegistry.get(serverEnvironment.configValueAtom(newest.environmentId)),
+        newest.targetVersion,
+      )
+        ? settleUpdateRunMachine(newest.environmentId, providerFailure, { serverUpdated: true })
+        : start(newest),
     );
   }
 }

@@ -6,8 +6,13 @@ import * as Schema from "effect/Schema";
 import { Command, GlobalFlag } from "effect/cli";
 import * as CliError from "effect/cli/CliError";
 
-import { awaitServiceLauncherStop } from "../cloud/serviceLauncherClient.ts";
+import packageJson from "../../package.json" with { type: "json" };
+import {
+  awaitServiceLauncherStop,
+  resolveServiceLauncherMode,
+} from "../cloud/serviceLauncherClient.ts";
 import * as ServerConfig from "../config.ts";
+import { homeSourceMismatch } from "../fork/ForkRuntime.ts";
 import { stopOnLauncherLoss } from "../launcherWatch.ts";
 import * as DatabaseMaintenance from "../persistence/DatabaseMaintenance.ts";
 import * as ProcessRunner from "../processRunner.ts";
@@ -35,6 +40,22 @@ const runServerCommand = Effect.fnUntraced(function* (
   const logLevel = yield* GlobalFlag.LogLevel;
   const selectAutomaticPort = yield* AutomaticPort.make.pipe(Effect.provide(ProcessRunner.layer));
   const config = yield* resolveServerConfig(flags, logLevel, { ...options, selectAutomaticPort });
+  // A service's child runs what its service selected, and a desktop app serves its own home.
+  // Any other start, such as `npx t3`, must be the kind of build this home follows.
+  const serviceChild = yield* resolveServiceLauncherMode().pipe(
+    Effect.map(({ managed }) => managed),
+    // Startup reports a broken launcher context itself.
+    Effect.orElseSucceed(() => true),
+  );
+  const desktopApp = config.mode === "desktop" && config.desktopBootstrapToken !== undefined;
+  if (!desktopApp && !serviceChild) {
+    const mismatch = yield* homeSourceMismatch(config.baseDir, packageJson.version).pipe(
+      Effect.catchTags({ ForkError: (error) => Effect.succeed(error.reason) }),
+    );
+    if (mismatch !== undefined) {
+      return yield* new CliError.UserError({ cause: mismatch, userMessage: mismatch });
+    }
+  }
   const run = Effect.raceFirst(
     runServer.pipe(Effect.provideService(ServerConfig.ServerConfig, config)),
     awaitServiceLauncherStop().pipe(Effect.andThen(Effect.interrupt)),

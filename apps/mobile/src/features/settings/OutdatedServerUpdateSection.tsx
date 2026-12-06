@@ -1,3 +1,4 @@
+import { displayVersion } from "@t3tools/shared/forkBuild";
 import { useGT, useMessages } from "gt-react-native";
 import { useAtom, useAtomValue } from "@effect/atom-react";
 import { serverUpdateFailureText } from "@t3tools/client-runtime/state/server";
@@ -58,7 +59,7 @@ export function OutdatedServerUpdateSection({
     if (busy || !release || !targetVersion) return;
     Dialog.alert(
       gt`Update ${{ environment: label }}?`,
-      gt`Install ${{ product: "T3 Code" }} ${{ version: targetVersion }}. ${{ product: "T3 Code" }} restarts on that machine and reconnects. Running threads may be interrupted.`,
+      gt`Install ${{ product: "T3 Code" }} ${{ version: displayVersion(targetVersion) }}. ${{ product: "T3 Code" }} restarts on that machine and reconnects. Running threads may be interrupted.`,
       [
         { text: gt`Cancel`, style: "cancel" },
         {
@@ -91,7 +92,7 @@ export function OutdatedServerUpdateSection({
                 : gt`Downloading update…`
             : release
               ? release.targetVersion
-                ? gt`Version ${{ version: release.targetVersion }} is available.`
+                ? gt`Version ${{ version: displayVersion(release.targetVersion) }} is available.`
                 : gt`No newer version is available yet.`
               : gt`This app needs a newer version of ${{ product: "T3 Code" }} on this machine.`}
         </Text>
@@ -114,7 +115,7 @@ export function OutdatedServerUpdateSection({
           label={
             state.status === "failed"
               ? gt`Retry update`
-              : gt`Update to ${{ version: release.targetVersion }}`
+              : gt`Update to ${{ version: displayVersion(release.targetVersion) }}`
           }
           disabled={busy}
           loading={state.status === "running"}

@@ -1,3 +1,4 @@
+import { displayVersion } from "@t3tools/shared/forkBuild";
 import { useAtomValue } from "@effect/atom-react";
 import {
   canRemoveRoute,
@@ -212,7 +213,10 @@ export function ServerUpdateSection(props: {
       }
       fromVersion = described.value.serverVersion;
     }
-    const result = await runAtomCommand(appAtomRegistry, checkEnvironmentUpdate, fromVersion);
+    const result = await runAtomCommand(appAtomRegistry, checkEnvironmentUpdate, {
+      environmentId: props.environmentId,
+      version: fromVersion,
+    });
     setBusy(null);
     if (result._tag === "Success") setCheck({ fromVersion, targetVersion: result.value });
     else setError(failureText(result, mNow));
@@ -233,7 +237,8 @@ export function ServerUpdateSection(props: {
           input: { targetVersion },
         });
     setBusy(null);
-    if (result._tag === "Success") setNotice(mNow(msg`Updated to ${{ version: targetVersion }}.`));
+    if (result._tag === "Success")
+      setNotice(mNow(msg`Updated to ${{ version: displayVersion(targetVersion) }}.`));
     else setError(failureText(result, mNow));
   };
 
@@ -249,7 +254,7 @@ export function ServerUpdateSection(props: {
         ? null
         : release.targetVersion === null
           ? m(msg("You are up to date."))
-          : m(msg`Version ${{ version: release.targetVersion }} is available.`);
+          : m(msg`Version ${{ version: displayVersion(release.targetVersion) }} is available.`);
 
   return (
     <GroupedSection title="T3 Code">
@@ -296,7 +301,7 @@ export function ServerUpdateSection(props: {
           title={
             state.status === "failed"
               ? m(msg("Retry update"))
-              : m(msg`Update to ${{ version: release.targetVersion }}`)
+              : m(msg`Update to ${{ version: displayVersion(release.targetVersion) }}`)
           }
           confirmTitle={m(
             msg("Tap again to update and restart. Running threads may be interrupted."),

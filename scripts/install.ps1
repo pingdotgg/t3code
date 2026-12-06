@@ -28,6 +28,11 @@ function Fail([string] $message) {
   exit 1
 }
 
+# `t3 fork` builds this home from its owner's repository, and a release must not run on its data.
+if (Test-Path -LiteralPath (Join-Path $t3Home "fork.json")) {
+  Fail "$t3Home is built from a fork. Run 't3 fork --reset' to go back to releases, or set T3CODE_HOME to another folder."
+}
+
 $terminal = -not [Console]::IsErrorRedirected -and $env:TERM -ne "dumb"
 $interactive = $terminal -and $Host.UI.SupportsVirtualTerminal
 if ($interactive) {

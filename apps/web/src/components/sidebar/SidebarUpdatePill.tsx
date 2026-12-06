@@ -299,6 +299,7 @@ function SidebarUpdateControl() {
   const handleAction = async () => {
     const bridge = window.desktopBridge;
     if (isInteractionDisabled) return;
+    everything.checkForks();
 
     if (confirmsEverything) {
       setIsConfirmingEverything(true);

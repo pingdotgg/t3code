@@ -120,6 +120,8 @@ interface PinnedRuntimeInstallInput {
   readonly httpClient: HttpClient.HttpClient;
   readonly releaseBaseUrl?: string | undefined;
   readonly githubToken?: string | undefined;
+  /** An archive built on this machine, as a fork build is. Nothing is downloaded or checksummed. */
+  readonly archivePath?: string | undefined;
   /** Reuse a cached runtime only while the release source still lists it, as a policy mirror does. */
   readonly requirePublishedRelease?: boolean;
   readonly onProgress?: (progress: PinnedRuntimeProgress) => void;
@@ -417,17 +419,24 @@ const downloadArchive = Effect.fn("cloud.pinned_runtime.download_archive")(funct
 const installFromArchive = Effect.fn("cloud.pinned_runtime.install_archive")(function* (
   input: PinnedRuntimeInstallInput,
   stagingDir: string,
-  archive: Uint8Array,
+  /** Downloaded bytes; undefined for `input.archivePath`, which is read in place. */
+  archive: Uint8Array | undefined,
 ) {
   const { fs, path } = input;
-  const archivePath = path.join(stagingDir, PINNED_RUNTIME_ARCHIVE_FILE);
-  yield* fs
-    .writeFile(archivePath, archive)
-    .pipe(
-      Effect.mapError(
-        (cause) => new PinnedRuntimeInstallError({ step: "writing the t3 release archive", cause }),
-      ),
-    );
+  const archivePath =
+    archive === undefined && input.archivePath !== undefined
+      ? input.archivePath
+      : path.join(stagingDir, PINNED_RUNTIME_ARCHIVE_FILE);
+  if (archive !== undefined) {
+    yield* fs
+      .writeFile(archivePath, archive)
+      .pipe(
+        Effect.mapError(
+          (cause) =>
+            new PinnedRuntimeInstallError({ step: "writing the t3 release archive", cause }),
+        ),
+      );
+  }
   input.onProgress?.({ stage: "extract" });
   const extractStep = "extracting the t3 release archive";
   // Strip the archive's stem directory so the executable lands at <versionDir>/t3.
@@ -450,7 +459,7 @@ const installFromArchive = Effect.fn("cloud.pinned_runtime.install_archive")(fun
           }),
       ),
     );
-  yield* fs.remove(archivePath, { force: true }).pipe(Effect.ignore);
+  if (archive !== undefined) yield* fs.remove(archivePath, { force: true }).pipe(Effect.ignore);
 });
 
 /** The release's archive for this machine and its checksum; fails when the release lists none. */
@@ -565,7 +574,7 @@ const installPinnedRuntime = Effect.fn("cloud.pinned_runtime.ensure_installed")(
   );
   // Downloads are buffered in memory and can take hours; staging only once they finish keeps a
   // staging directory's age a sign of abandonment for prunes in other processes.
-  const archive = yield* downloadArchive(input);
+  const archive = input.archivePath === undefined ? yield* downloadArchive(input) : undefined;
   const stagingDir = yield* fs
     .makeTempDirectory({
       directory: versionsDir,

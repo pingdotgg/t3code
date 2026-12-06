@@ -7,9 +7,16 @@ import {
   type DesktopUpdateChannel,
   type EnvironmentId,
   type ServerConfig,
+  type ServerForkStatus,
   type ServerSelfUpdateCapability,
 } from "@t3tools/contracts";
 import { cliReleaseChannelOf, desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
+import {
+  displayVersion,
+  forkBuildCommitOf,
+  forkUpdateTarget,
+  forkUpdateTargetCommit,
+} from "@t3tools/shared/forkBuild";
 import { compareSemverVersions } from "@t3tools/shared/semver";
 import { msg, plural, part } from "gt-react";
 
@@ -17,6 +24,7 @@ import { m, type MessageResolver } from "~/i18n/messages";
 import {
   resolveServerSelfUpdateCapability,
   resolveVersionMismatch,
+  serverRunsTarget,
   supportsDesktopAppUpdate,
 } from "~/versionSkew";
 import type { ServerUpdateOutcome, ServerUpdateTarget } from "../ServerUpdateAction";
@@ -37,6 +45,8 @@ export interface UpdateEverythingMachine {
   readonly hostedByThisApp: boolean;
   readonly canMaintain: boolean;
   readonly updateState: ServerUpdateState;
+  /** What a host built from a fork follows, once it answers. Absent for a release host. */
+  readonly fork?: ServerForkStatus | null;
 }
 
 export interface RestartingMachine {
@@ -104,12 +114,25 @@ export function collectServerUpdateTargets(
 } {
   const targets: ServerUpdateTarget[] = [];
   const skipped: SkippedMachine[] = [];
+  // Hosts on one fork all move to one commit. Their answers can differ for a moment after a
+  // push, and then none of them is the one to trust.
+  const forkHeads = new Map<string, Set<string>>();
+  for (const { fork } of machines) {
+    if (fork?.head === undefined) continue;
+    forkHeads.set(fork.sourceKey, (forkHeads.get(fork.sourceKey) ?? new Set()).add(fork.head));
+  }
   for (const machine of machines) {
     const config = machine.serverConfig;
     if (machine.hostedByThisApp) continue;
+    // A fork host follows its repository's newest commit, never a release.
+    const forkCommit =
+      config === null ? undefined : forkBuildCommitOf(config.environment.serverVersion);
+    const forkHead = forkCommit === undefined ? undefined : machine.fork?.head;
     if (
-      config !== null &&
-      resolveVersionMismatch(config.environment.serverVersion, targetVersion) === null
+      forkCommit !== undefined
+        ? forkHead === undefined || forkHead === forkCommit
+        : config !== null &&
+          resolveVersionMismatch(config.environment.serverVersion, targetVersion) === null
     ) {
       continue;
     }
@@ -123,7 +146,7 @@ export function collectServerUpdateTargets(
     const selfUpdate = resolveServerSelfUpdateCapability(config);
     const managedDenial = managedMachineUpdateDenial(
       config,
-      selfUpdate === "desktop-managed" ? undefined : targetVersion,
+      selfUpdate === "desktop-managed" || forkHead !== undefined ? undefined : targetVersion,
       resolve,
     );
     if (managedDenial !== undefined) {
@@ -137,6 +160,21 @@ export function collectServerUpdateTargets(
     }
     if (selfUpdate === "desktop-managed" && !desktopAppUpdate) {
       skip(resolve(UPDATE_ON_THAT_MACHINE));
+      continue;
+    }
+    if (forkHead !== undefined) {
+      if ((forkHeads.get(machine.fork?.sourceKey ?? "")?.size ?? 0) > 1) {
+        skip(resolve(msg("its fork just changed; check again in a moment")));
+        continue;
+      }
+      targets.push({
+        environmentId: machine.environmentId,
+        serverLabel: machine.label,
+        selfUpdate,
+        installation: config.environment.capabilities.serverInstallation,
+        desktopAppUpdate,
+        targetVersion: forkUpdateTarget(forkHead),
+      });
       continue;
     }
     const serverChannel = cliReleaseChannelOf(config.environment.serverVersion);
@@ -351,6 +389,10 @@ export function collectChannelSwitchTargets(
         : { targetDatabaseMigration: release.databaseMigration }),
     });
     const serverVersion = config?.environment.serverVersion;
+    if (forkBuildCommitOf(serverVersion) !== undefined) {
+      skip(resolve(msg("built from a fork, which has no update track")));
+      continue;
+    }
     const sameTrack = serverVersion !== undefined && isOnTrack(serverVersion, release.channel);
     if (
       config !== null &&
@@ -545,7 +587,7 @@ export function resolveRestoredRetry(
   if (
     current.connected &&
     config !== null &&
-    resolveVersionMismatch(config.environment.serverVersion, targetVersion) === null
+    serverRunsTarget(config.environment.serverVersion, targetVersion)
   ) {
     return "current";
   }
@@ -618,7 +660,7 @@ export function describeUpdateCapsule(
       tone: "slow",
       label: slowest.machine.label,
       slow: {
-        status: resolve(RUN_STATUS_LABELS[slowest.status]),
+        status: resolve(runStatusLabel(slowest.status, slowest.machine)),
         elapsed: formatUpdateElapsed(now - slowest.machine.startedAt, resolve),
       },
       action: null,
@@ -675,7 +717,7 @@ export function describeUpdateCapsule(
 }
 
 /** `msg()` strings: resolve them with `m` or `useMessages()` where they show. */
-export const RUN_STATUS_LABELS: Record<UpdateRunMachineStatus, string> = {
+const RUN_STATUS_LABELS: Record<UpdateRunMachineStatus, string> = {
   providers: msg("updating providers"),
   waiting: msg("waiting"),
   downloading: msg("downloading"),
@@ -683,6 +725,18 @@ export const RUN_STATUS_LABELS: Record<UpdateRunMachineStatus, string> = {
   done: msg("done"),
   failed: msg("failed"),
 };
+
+/** A fork host builds its update on its own machine, so it has nothing to download. */
+export function runStatusLabel(
+  status: UpdateRunMachineStatus,
+  machine: Pick<UpdateRunMachine, "server">,
+): string {
+  return status === "downloading" &&
+    machine.server !== null &&
+    forkUpdateTargetCommit(machine.server.targetVersion) !== undefined
+    ? msg("building")
+    : RUN_STATUS_LABELS[status];
+}
 
 export interface UpdateEverythingResult {
   readonly localVersion: string | null;
@@ -962,6 +1016,16 @@ function joinList(parts: ReadonlyArray<string>, resolve: MessageResolver): strin
   return resolve(msg`${{ items: parts.slice(0, -1).join(", ") }}, and ${{ last: parts.at(-1) }}`);
 }
 
+/** The release the servers move to, or the fork commit when every server is on a fork. */
+function serverTargetLabel(servers: ReadonlyArray<ServerUpdateTarget>): string | null {
+  const versions = servers
+    .filter((server) => server.selfUpdate !== "desktop-managed")
+    .map((server) => server.targetVersion);
+  const version =
+    versions.find((target) => forkUpdateTargetCommit(target) === undefined) ?? versions[0];
+  return version === undefined ? null : displayVersion(version);
+}
+
 /** One row per machine: this app's machines first, then servers, provider-only, and skipped. */
 export function describeUpdateEverything(
   plan: UpdateEverythingPlan,
@@ -1024,10 +1088,7 @@ export function describeUpdateEverything(
 
   return {
     summary,
-    version:
-      plan.localVersion ??
-      plan.servers.find((server) => server.selfUpdate !== "desktop-managed")?.targetVersion ??
-      null,
+    version: plan.localVersion ?? serverTargetLabel(plan.servers),
     providerCount,
     rows: Array.from(rows.values()),
   };
