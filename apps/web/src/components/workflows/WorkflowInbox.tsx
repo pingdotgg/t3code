@@ -314,6 +314,11 @@ export function WorkflowInbox({
   const [armed, setArmed] = useState<{ readonly key: string; readonly choice: string } | null>(
     null,
   );
+  const [inspected, setInspected] = useState<{
+    readonly runKey: string;
+    readonly key: string;
+  } | null>(null);
+  const [inspectorHost, setInspectorHost] = useState<HTMLDivElement | null>(null);
   const root = useRef<HTMLDivElement | null>(null);
   const listSection = useRef<HTMLElement | null>(null);
   const sidebarHost = useWorkflowSidebarHost();
@@ -731,9 +736,12 @@ export function WorkflowInbox({
       focused instanceof HTMLElement && runBox.current?.contains(focused) === true ? focused : null,
     );
   };
-  const openLink = (reference: WorkflowRunSubject, opener: HTMLButtonElement) =>
+  const openLink = (reference: WorkflowRunSubject, opener: HTMLButtonElement) => {
+    setInspected(null);
     toggleTab(referenceTab(reference), opener);
-  const openThread = (thread: WorkflowThreadTarget) =>
+  };
+  const openThread = (thread: WorkflowThreadTarget) => {
+    setInspected(null);
     toggleTab(
       {
         thread: thread.threadId,
@@ -741,6 +749,7 @@ export function WorkflowInbox({
       },
       document.activeElement instanceof HTMLElement ? document.activeElement : null,
     );
+  };
 
   // The detail rebuilds per row: keep reading focus in the next run, else return it to the list.
   const keepFocusInQueue = (next: WorkflowInboxRow | null) => {
@@ -872,8 +881,10 @@ export function WorkflowInbox({
     };
     // Esc in a sibling tab goes back to the run; in the run, back to the list.
     const back = (target: EventTarget | null) => {
-      if (target instanceof Node && viewerBox.current?.contains(target)) showRun();
-      else backToList();
+      if (target instanceof Node && viewerBox.current?.contains(target)) {
+        if (shownTab !== null) showRun();
+        else setInspected(null);
+      } else backToList();
     };
     switch (area) {
       case "outside":
@@ -950,6 +961,9 @@ export function WorkflowInbox({
         } else if (shownTab !== null) {
           event.preventDefault();
           showRun();
+        } else if (inspected !== null) {
+          event.preventDefault();
+          setInspected(null);
         }
         return;
       case "l":
@@ -1335,6 +1349,16 @@ export function WorkflowInbox({
     : sidebarHost.managed
       ? () => setOpenMobile(true)
       : () => setReading(false);
+  const currentRunKey = selected === null ? null : `${selected.environmentId}:${selected.runId}`;
+  const activeInspectedKey =
+    wide && shownTab === null && currentRunKey !== null && inspected?.runKey === currentRunKey
+      ? inspected.key
+      : null;
+  const inspectorOpen = wide && (shownTab !== null || activeInspectedKey !== null);
+  const handleInspectKey = (key: string | null) => {
+    if (key !== null && shownTab !== null) showRun();
+    setInspected(key === null || currentRunKey === null ? null : { runKey: currentRunKey, key });
+  };
   const runBody =
     runNode !== undefined ? (
       <WorkflowRunFeed
@@ -1346,6 +1370,9 @@ export function WorkflowInbox({
         links={links ?? { inApp: [], external: [] }}
         isShown={isShown}
         shownThread={shownTab !== null && "thread" in shownTab ? shownTab : null}
+        inspectedKey={wide ? activeInspectedKey : null}
+        onInspectKey={wide ? handleInspectKey : undefined}
+        inspectorHost={wide && shownTab === null ? inspectorHost : null}
         onSelect={(runId) => onOpenRun({ environmentId, runId })}
         onOpenThread={openThread}
         onOpenReference={openLink}
@@ -1404,19 +1431,9 @@ export function WorkflowInbox({
         onStop={() => void held.stop()}
       />
     );
-  const dockedSplit = wide && shownTab !== null;
-  const sibling =
+  const siblingBody =
     shownTab === null ? null : (
-      <div
-        ref={viewerBox}
-        data-workflows-inspector=""
-        className={cn(
-          "flex min-h-0 flex-col",
-          dockedSplit
-            ? "w-[420px] shrink-0 border-s border-border bg-card/25 xl:w-[460px]"
-            : "flex-1",
-        )}
-      >
+      <>
         <div
           ref={attachViewerScroll}
           role="region"
@@ -1448,14 +1465,40 @@ export function WorkflowInbox({
         {deciding && askSummary !== null ? (
           <ReturnBar ask={askSummary} runTitle={selected?.run?.title ?? null} onBack={showRun} />
         ) : null}
+      </>
+    );
+  const desktopInspector = !wide ? null : (
+    <div
+      ref={viewerBox}
+      data-workflows-inspector=""
+      aria-hidden={!inspectorOpen || undefined}
+      className={cn(
+        "flex min-h-0 shrink-0 flex-col overflow-hidden transition-[width,opacity,border-color] duration-300 ease-out motion-reduce:transition-none",
+        inspectorOpen
+          ? "w-[480px] border-s border-border bg-card/25 opacity-100 xl:w-[560px]"
+          : "pointer-events-none w-0 border-s-0 opacity-0",
+      )}
+    >
+      {siblingBody}
+      <div
+        ref={setInspectorHost}
+        hidden={shownTab !== null || activeInspectedKey === null}
+        className="flex min-h-0 flex-1 flex-col"
+      />
+    </div>
+  );
+  const mobileSibling =
+    wide || siblingBody === null ? null : (
+      <div ref={viewerBox} data-workflows-inspector="" className="flex min-h-0 flex-1 flex-col">
+        {siblingBody}
       </div>
     );
   const detailContent =
     snapshot === undefined ? null : namedMissing ? (
       notHere
     ) : selected === null ? null : (
-      <div className="flex min-h-0 min-w-0 flex-1">
-        {/* On desktop the run and its decision bar stay visible beside the docked right inspector. */}
+      <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
+        {/* Centered while scanning the run; smoothly shifts left when a record or linked item opens on the right. */}
         <div
           ref={runBox}
           hidden={!wide && shownTab !== null}
@@ -1468,15 +1511,36 @@ export function WorkflowInbox({
             aria-label={gt`The run`}
             className="min-h-0 flex-1 overflow-y-auto outline-none scrollbar-gutter-both"
           >
-            <div className="w-full max-w-[1040px]">{runBody}</div>
+            <div className="flex min-h-full w-full min-w-0">
+              <div
+                aria-hidden
+                className={cn(
+                  "min-w-0 shrink transition-[flex-grow] duration-300 ease-out motion-reduce:transition-none",
+                  inspectorOpen ? "grow-0" : "grow",
+                )}
+              />
+              <div className="w-full max-w-[860px] min-w-0 shrink-0">{runBody}</div>
+              <div aria-hidden className="min-w-0 shrink grow" />
+            </div>
           </div>
           {actionBar === null ? null : (
             <div className="shrink-0 border-t border-border bg-card/35">
-              <div className="w-full max-w-[1040px] px-7 py-3">{actionBar}</div>
+              <div className="flex w-full min-w-0">
+                <div
+                  aria-hidden
+                  className={cn(
+                    "min-w-0 shrink transition-[flex-grow] duration-300 ease-out motion-reduce:transition-none",
+                    inspectorOpen ? "grow-0" : "grow",
+                  )}
+                />
+                <div className="w-full max-w-[860px] min-w-0 shrink-0 px-6 py-3">{actionBar}</div>
+                <div aria-hidden className="min-w-0 shrink grow" />
+              </div>
             </div>
           )}
         </div>
-        {sibling}
+        {desktopInspector}
+        {mobileSibling}
       </div>
     );
 
