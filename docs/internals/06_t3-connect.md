@@ -61,6 +61,16 @@ Deployment and Clerk configuration live in the [Connect setup runbook](../operat
 - Idle tunnel reclamation deletes only tunnels whose host has registered recovery (and never
   unallocated orphans) so hosts that cannot self-heal are left alone.
 
+## Host requests
+
+`t3 connect --for <email>` lets a host wait for approval after the CLI exits. The usual device
+grant expires too soon for unattended setup and would sign the host into the account.
+
+The relay matches a verified account address and binds approval to the host key the user saw.
+The displayed code helps the user identify the machine. It grants no access. The relay consumes
+the approval once, before the normal link operation. If that attempt fails, the user must approve
+a new request. This keeps a past approval from restoring a link after the user removes it.
+
 ## T3 Chat plan cap link
 
 T3 Chat uses WorkOS rather than Clerk, so accounts link by user consent via a shared secret. T3 Chat
