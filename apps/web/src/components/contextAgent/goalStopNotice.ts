@@ -1,8 +1,12 @@
+import {
+  goalStopDeleteSentence,
+  goalStopQuestion,
+  goalStopsWithThread,
+} from "@t3tools/client-runtime/context-agent-board-presentation";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
-import { msg } from "gt-react";
 
 import { m } from "../../i18n/messages";
 import { readLocalApi } from "../../localApi";
@@ -10,53 +14,19 @@ import { readEnvironmentProviders } from "../../state/environments";
 
 type GoalThread = Pick<EnvironmentThreadShell, "environmentId" | "providerInstanceId" | "goal">;
 
-/**
- * Whether a person archiving, settling or deleting the thread stops a Goal that has not finished.
- * Only context-agent stops its Goal then (the server's ThreadClosedReactor), so a thread on any
- * other provider is never asked about.
- */
+/** Whether a person archiving, settling or deleting the thread stops a Goal that has not finished. */
 export function stopsGoal(thread: GoalThread): boolean {
-  if (thread.goal == null || thread.goal.status === "complete") return false;
   const provider = readEnvironmentProviders(thread.environmentId)?.find(
     (candidate) => candidate.instanceId === thread.providerInstanceId,
   );
-  return provider?.driver === "contextAgent";
+  return goalStopsWithThread(thread, provider?.driver);
 }
 
 /** The sentence a delete confirmation adds when the delete stops a Goal; none when it stops none. */
 export function goalStopDeleteNotice(threads: ReadonlyArray<GoalThread>): ReadonlyArray<string> {
   if (!threads.some(stopsGoal)) return [];
-  return [
-    threads.length === 1
-      ? m(msg("This also stops its Goal."))
-      : m(msg("This also stops the Goals running in these threads.")),
-  ];
+  return [goalStopDeleteSentence(threads.length, m)];
 }
-
-const question = (title: string, action: "archive" | "settle" | "delete") => {
-  switch (action) {
-    case "archive":
-      return [
-        m(msg('Archive thread "{title}"?', { title })),
-        m(
-          msg(
-            "This also stops its Goal. Unarchiving the thread later brings the thread back, but not its Goal.",
-          ),
-        ),
-      ];
-    case "settle":
-      return [
-        m(msg('Settle thread "{title}"?', { title })),
-        m(
-          msg(
-            "This also stops its Goal. Un-settling the thread later brings the thread back, but not its Goal.",
-          ),
-        ),
-      ];
-    case "delete":
-      return [m(msg('Delete thread "{title}"?', { title })), m(msg("This also stops its Goal."))];
-  }
-};
 
 /**
  * Asks before an archive, settle or delete stops the thread's Goal ({@link stopsGoal}). Resolves
@@ -69,8 +39,9 @@ export async function askBeforeStoppingGoal(
 ): Promise<AsyncResult.Failure<never, never> | null> {
   const localApi = readLocalApi();
   if (localApi === undefined) return null;
+  const question = goalStopQuestion(thread.title, action, m);
   const answer = await settlePromise(() =>
-    localApi.dialogs.confirm(question(thread.title, action).join("\n"), {
+    localApi.dialogs.confirm(`${question.title}\n${question.message}`, {
       variant: "destructive",
     }),
   );

@@ -1,11 +1,10 @@
+import {
+  boardWaitingCount,
+  cardAgentsByState,
+  cardAgentTitle,
+} from "@t3tools/client-runtime/context-agent-board-presentation";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import type {
-  ContextAgentBoardAgent,
-  ContextAgentBoardAgentRole,
-  EnvironmentId,
-  ThreadId,
-} from "@t3tools/contracts";
-import { groupBy } from "effect/Array";
+import type { ContextAgentBoardAgent, EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { useGT, useMessages } from "gt-react";
 import { SquareKanbanIcon } from "lucide-react";
 
@@ -21,22 +20,8 @@ import {
   threadRelationshipStatusLabel,
 } from "../chat/ThreadRelationshipIcon";
 import { ThreadLineageGroup } from "../chat/ThreadRelationshipsControl";
-import { CARD_AGENT_ROLE_ICONS, cardAgentTitle } from "./cardAgentPresentation";
+import { CARD_AGENT_ROLE_ICONS } from "./cardAgentPresentation";
 import { useIsContextAgentThread } from "./contextAgentThread";
-import { boardWaitingCount } from "./goalBoardPresentation";
-
-// The order rows take within a group: the agents doing a card's work first.
-const ROLE_ORDER = {
-  card: 0,
-  card_verify: 1,
-  outcome_verify: 2,
-  goal_verify: 3,
-  goal_merge: 4,
-} satisfies Record<ContextAgentBoardAgentRole, number>;
-
-const byRoleThenNewest = (left: ContextAgentBoardAgent, right: ContextAgentBoardAgent) =>
-  ROLE_ORDER[left.role] - ROLE_ORDER[right.role] ||
-  Date.parse(right.startedAt) - Date.parse(left.startedAt);
 
 const agentStatus = (agent: ContextAgentBoardAgent) => agent.status;
 
@@ -107,9 +92,7 @@ export function ThreadCardAgentsPanel(props: {
   const hasBoard = isContextAgent && data?.board != null;
   const waiting = isContextAgent ? boardWaitingCount(data) : 0;
   if (agents.length === 0 && !hasBoard) return null;
-  const { running = [], finished = [] } = groupBy(agents.toSorted(byRoleThenNewest), (agent) =>
-    agent.status === "running" ? "running" : "finished",
-  );
+  const { running, finished } = cardAgentsByState(agents);
   const renderRows = (rows: ReadonlyArray<ContextAgentBoardAgent>) =>
     rows.map((agent) => (
       <CardAgentRow
