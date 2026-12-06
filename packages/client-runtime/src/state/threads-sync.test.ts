@@ -6385,4 +6385,233 @@ describe("EnvironmentThreads", () => {
         expect(disk.projection.thread.title).toBe("Tab B at 10");
       }),
   );
+
+  it.effect(
+    "does not let a Stop repair patching another tab's newer cursor authorize a later cursor rollback",
+    () =>
+      Effect.gen(function* () {
+        const t1 = DateTime.makeUnsafe("2026-06-20T00:00:00.000Z");
+        const cmdId = TurnItemId.make("stop-repair-foreign-cursor-cmd");
+        const runningCmd = makeStopCommand(cmdId, 1, "running", t1);
+        const completedCmd = makeStopCommand(cmdId, 1, "completed", t1);
+        const makeTitled = (
+          title: string,
+          item: OrchestrationV2TurnItem,
+        ): OrchestrationV2ThreadProjection => ({
+          ...makeStopCommandProjection([item]),
+          thread: { ...BASE_PROJECTION.thread, title },
+        });
+
+        let disk: OrchestrationV2ThreadDetailSnapshot = {
+          snapshotSequence: CACHED_SNAPSHOT_SEQUENCE,
+          projection: makeTitled("Base 7", runningCmd),
+        };
+        const scope = yield* Scope.make();
+        const harness = yield* makeHarness({
+          loadCached: Effect.sync(() => Option.some(disk)),
+          getTurnItem: () => Effect.succeed({ item: completedCmd }),
+          updateThread: (_env, _threadId, update) =>
+            Effect.sync(() => {
+              const next = update(Option.some(disk));
+              if (Option.isSome(next)) disk = next.value;
+              return next;
+            }),
+        }).pipe(Effect.provideService(Scope.Scope, scope));
+
+        yield* awaitThreadState(harness.observed, (value) => value.status === "live");
+
+        // Tab B advances disk to sequence 10 with the command still running.
+        disk = {
+          snapshotSequence: 10,
+          projection: makeTitled("Tab B at 10", runningCmd),
+        };
+
+        // Tab A reconciles Stop at sequence 7 and merges the completion into Tab B's sequence 10.
+        yield* harness.reconcilePendingWork;
+        yield* TestClock.adjust("1 second");
+        expect(disk.snapshotSequence).toBe(10);
+        expect(disk.projection.thread.title).toBe("Tab B at 10");
+        expect(disk.projection.turnItems[0]?.status).toBe("completed");
+
+        // Tab A receives a delayed authoritative replacement at sequence 9 and closes.
+        yield* Queue.offer(harness.inputs, {
+          kind: "snapshot",
+          snapshotSequence: 9,
+          projection: makeTitled("Delayed 9", runningCmd),
+        });
+        yield* awaitThreadState(harness.observed, (value) => value.sequence === 9);
+        yield* Scope.close(scope, Exit.void);
+
+        expect(disk.snapshotSequence).toBe(10);
+        expect(disk.projection.thread.title).toBe("Tab B at 10");
+        expect(disk.projection.turnItems[0]?.status).toBe("completed");
+      }),
+  );
+
+  it.effect(
+    "preserves a completed Stop repair when a buffered pre-Stop replacement snapshot synchronizes afterward",
+    () =>
+      Effect.gen(function* () {
+        const t1 = DateTime.makeUnsafe("2026-06-20T00:00:00.000Z");
+        const cmdId = TurnItemId.make("buffered-replacement-stop-cmd");
+        const runningCmd = makeStopCommand(cmdId, 1, "running", t1);
+        const completedCmd = makeStopCommand(cmdId, 1, "completed", t1);
+
+        for (const flushBeforeSync of [false, true] as const) {
+          let disk: OrchestrationV2ThreadDetailSnapshot = {
+            snapshotSequence: CACHED_SNAPSHOT_SEQUENCE,
+            projection: makeStopCommandProjection([runningCmd]),
+          };
+          const scope = yield* Scope.make();
+          const harness = yield* makeHarness({
+            loadCached: Effect.sync(() => Option.some(disk)),
+            completionMarker: true,
+            getTurnItem: () => Effect.succeed({ item: completedCmd }),
+            updateThread: (_env, _threadId, update) =>
+              Effect.sync(() => {
+                const next = update(Option.some(disk));
+                if (Option.isSome(next)) disk = next.value;
+                return next;
+              }),
+          }).pipe(Effect.provideService(Scope.Scope, scope));
+
+          // Buffer a pre-Stop replacement snapshot before its synchronized marker arrives.
+          yield* Queue.offer(harness.inputs, {
+            kind: "snapshot",
+            snapshotSequence: 8,
+            projection: {
+              ...makeStopCommandProjection([runningCmd]),
+              thread: { ...BASE_PROJECTION.thread, title: "Buffered 8" },
+            },
+          });
+
+          // Stop reply arrives while the replacement snapshot is still buffered.
+          yield* harness.reconcilePendingWork;
+          if (flushBeforeSync) {
+            yield* TestClock.adjust("1 second");
+            expect(disk.projection.turnItems[0]?.status).toBe("completed");
+          }
+
+          // The synchronization marker now flushes the buffered replacement snapshot.
+          yield* Queue.offer(harness.inputs, synchronized());
+          yield* awaitThreadState(
+            harness.observed,
+            (value) => value.status === "live" && value.sequence === 8,
+          );
+
+          const live = Option.getOrThrow((yield* SubscriptionRef.get(harness.threadState)).data);
+          expect(live.thread.title).toBe("Buffered 8");
+          expect(live.turnItems[0]?.status).toBe("completed");
+          expect(live.visibleTurnItems[0]?.item.status).toBe("completed");
+
+          yield* Scope.close(scope, Exit.void);
+
+          expect(disk.snapshotSequence).toBe(8);
+          expect(disk.projection.thread.title).toBe("Buffered 8");
+          expect(disk.projection.turnItems[0]?.status).toBe("completed");
+          expect(disk.projection.visibleTurnItems[0]?.item.status).toBe("completed");
+        }
+      }),
+  );
+
+  it.effect(
+    "requires an exact invalidated snapshot match before an older incarnation can overwrite disk",
+    () =>
+      Effect.gen(function* () {
+        const t1 = DateTime.makeUnsafe("2026-06-20T00:00:00.000Z");
+        const t2 = DateTime.makeUnsafe("2026-06-21T00:00:00.000Z");
+        const makeIncarnation = (
+          title: string,
+          createdAt: DateTime.Utc,
+        ): OrchestrationV2ThreadProjection => ({
+          ...BASE_PROJECTION,
+          thread: { ...BASE_PROJECTION.thread, title, createdAt, updatedAt: createdAt },
+          updatedAt: createdAt,
+        });
+
+        let disk: OrchestrationV2ThreadDetailSnapshot = {
+          snapshotSequence: CACHED_SNAPSHOT_SEQUENCE,
+          projection: makeIncarnation("Incarnation 2 at 7", t2),
+        };
+        const scope = yield* Scope.make();
+        const harness = yield* makeHarness({
+          loadCached: Effect.sync(() => Option.some(disk)),
+          updateThread: (_env, _threadId, update) =>
+            Effect.sync(() => {
+              const next = update(Option.some(disk));
+              if (Option.isSome(next)) disk = next.value;
+              return next;
+            }),
+        }).pipe(Effect.provideService(Scope.Scope, scope));
+
+        yield* awaitThreadState(harness.observed, (value) => value.status === "live");
+
+        // Tab B advances Incarnation 2 on disk to sequence 10.
+        disk = {
+          snapshotSequence: 10,
+          projection: makeIncarnation("Incarnation 2 at 10", t2),
+        };
+
+        // Tab A receives a delayed snapshot from older Incarnation 1 (createdAt t1 < t2) at seq 9.
+        yield* Queue.offer(harness.inputs, {
+          kind: "snapshot",
+          snapshotSequence: 9,
+          projection: makeIncarnation("Delayed Incarnation 1 at 9", t1),
+        });
+        yield* awaitThreadState(harness.observed, (value) => value.sequence === 9);
+        yield* Scope.close(scope, Exit.void);
+
+        expect(disk.snapshotSequence).toBe(10);
+        expect(disk.projection.thread.title).toBe("Incarnation 2 at 10");
+        expect(DateTime.Equivalence(disk.projection.thread.createdAt, t2)).toBe(true);
+      }),
+  );
+
+  it.effect(
+    "settles Stop reconciliation even when a backward server clock correction makes completedAt/updatedAt earlier than startedAt",
+    () =>
+      Effect.gen(function* () {
+        const startedAt = DateTime.makeUnsafe("2026-06-20T12:05:00.000Z");
+        const clockAdjustedAt = DateTime.makeUnsafe("2026-06-20T12:00:00.000Z");
+        const cmdId = TurnItemId.make("clock-skew-stop-cmd");
+        const runningCmd = makeStopCommand(cmdId, 1, "running", startedAt);
+        const completedAfterClockStep: Extract<
+          OrchestrationV2TurnItem,
+          { type: "command_execution" }
+        > = {
+          ...runningCmd,
+          status: "completed",
+          completedAt: clockAdjustedAt,
+          updatedAt: clockAdjustedAt,
+          exitCode: 0,
+        };
+
+        let disk: OrchestrationV2ThreadDetailSnapshot = {
+          snapshotSequence: CACHED_SNAPSHOT_SEQUENCE,
+          projection: makeStopCommandProjection([runningCmd]),
+        };
+        const scope = yield* Scope.make();
+        const harness = yield* makeHarness({
+          loadCached: Effect.sync(() => Option.some(disk)),
+          getTurnItem: () => Effect.succeed({ item: completedAfterClockStep }),
+          updateThread: (_env, _threadId, update) =>
+            Effect.sync(() => {
+              const next = update(Option.some(disk));
+              if (Option.isSome(next)) disk = next.value;
+              return next;
+            }),
+        }).pipe(Effect.provideService(Scope.Scope, scope));
+
+        yield* awaitThreadState(harness.observed, (value) => value.status === "live");
+
+        // Repeated Stop attempts against the same execution must settle cleanly despite backward clock jump.
+        yield* harness.reconcilePendingWork;
+        yield* harness.reconcilePendingWork;
+        yield* Scope.close(scope, Exit.void);
+
+        expect(disk.projection.turnItems[0]?.status).toBe("completed");
+        expect(disk.projection.visibleTurnItems[0]?.item.status).toBe("completed");
+        expect(pendingBackgroundTurnItems(disk.projection)).toHaveLength(0);
+      }),
+  );
 });

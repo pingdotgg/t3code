@@ -674,10 +674,23 @@ describe("IndexedDB connection recovery", () => {
 
           // The next update must wait for the interrupted transaction's commit before reading disk.
           let observedSeqDuringReset: number | undefined;
-          const resetFiber = yield* cache.updateThread!(environmentId, threadId, (disk) => {
-            observedSeqDuringReset = Option.getOrUndefined(disk)?.snapshotSequence;
-            return Option.some(makeSnapshot(6, "Restored"));
-          }).pipe(Effect.forkChild);
+          const resetStarted = yield* Deferred.make<void>();
+          const resetFiber = yield* Deferred.succeed(resetStarted, undefined).pipe(
+            Effect.andThen(
+              cache.updateThread!(environmentId, threadId, (disk) => {
+                observedSeqDuringReset = Option.getOrUndefined(disk)?.snapshotSequence;
+                return Option.some(makeSnapshot(6, "Restored"));
+              }),
+            ),
+            Effect.forkChild({ startImmediately: true }),
+          );
+
+          yield* Deferred.await(resetStarted);
+          for (let i = 0; i < 4; i += 1) {
+            yield* Effect.promise(() => new Promise<void>((resolve) => queueMicrotask(resolve)));
+            yield* Effect.yieldNow;
+          }
+          expect(observedSeqDuringReset).toBeUndefined();
 
           releaseStaleComplete?.();
           yield* Fiber.join(resetFiber);

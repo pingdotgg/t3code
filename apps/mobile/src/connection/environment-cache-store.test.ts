@@ -593,4 +593,76 @@ describe("mobile SQLite environment cache store", () => {
       }
     }),
   );
+
+  it.effect("holds the thread lock until an interrupted SQLite write settles", () =>
+    Effect.gen(function* () {
+      const memory = makeDatabase();
+      let writeStartedResolve!: () => void;
+      const writeStarted = new Promise<void>((res) => {
+        writeStartedResolve = res;
+      });
+      let releaseFirstWrite!: () => void;
+      const firstWriteGate = new Promise<void>((res) => {
+        releaseFirstWrite = res;
+      });
+      let saveCalls = 0;
+      const originalSaveCache = memory.database.saveCache;
+      const delayedDatabase = {
+        ...memory.database,
+        saveCache: (
+          environmentId: EnvironmentId,
+          kind: MobileDatabase.ClientCacheKind,
+          cacheKey: string,
+          schemaVersion: number,
+          payload: string,
+        ) => {
+          saveCalls += 1;
+          if (kind === "thread" && saveCalls === 2) {
+            return Effect.promise(async () => {
+              writeStartedResolve();
+              await firstWriteGate;
+            }).pipe(
+              Effect.andThen(
+                originalSaveCache(environmentId, kind, cacheKey, schemaVersion, payload),
+              ),
+            );
+          }
+          return originalSaveCache(environmentId, kind, cacheKey, schemaVersion, payload);
+        },
+      };
+      const store = yield* make().pipe(
+        Effect.provideService(MobileDatabase.MobileDatabase, delayedDatabase),
+      );
+
+      yield* store.saveThread(ENVIRONMENT_ID, { ...THREAD_SNAPSHOT, snapshotSequence: 7 });
+
+      const staleFiber = yield* store.updateThread!(ENVIRONMENT_ID, THREAD_ID, () =>
+        Option.some({ ...THREAD_SNAPSHOT, snapshotSequence: 8 }),
+      ).pipe(Effect.forkChild);
+      yield* Effect.promise(() => writeStarted);
+
+      const interrupting = yield* Fiber.interrupt(staleFiber).pipe(
+        Effect.forkChild({ startImmediately: true }),
+      );
+      let observedBeforeReset: number | undefined;
+      const resetFiber = yield* store.updateThread!(ENVIRONMENT_ID, THREAD_ID, (disk) => {
+        observedBeforeReset = Option.getOrUndefined(disk)?.snapshotSequence;
+        return Option.some({ ...THREAD_SNAPSHOT, snapshotSequence: 6 });
+      }).pipe(Effect.forkChild({ startImmediately: true }));
+
+      for (let i = 0; i < 4; i += 1) {
+        yield* Effect.promise(() => new Promise<void>((resolve) => queueMicrotask(resolve)));
+        yield* Effect.yieldNow;
+      }
+      expect(observedBeforeReset).toBeUndefined();
+
+      releaseFirstWrite();
+      yield* Fiber.join(interrupting);
+      yield* Fiber.join(resetFiber);
+
+      expect(observedBeforeReset).toBe(8);
+      const final = Option.getOrThrow(yield* store.loadThread(ENVIRONMENT_ID, THREAD_ID));
+      expect(final.snapshotSequence).toBe(6);
+    }),
+  );
 });

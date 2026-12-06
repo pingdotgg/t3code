@@ -1,8 +1,43 @@
 import { describe, expect, it } from "@effect/vitest";
-import { EnvironmentId } from "@t3tools/contracts";
+import { Persistence } from "@t3tools/client-runtime/platform";
+import {
+  EnvironmentId,
+  ProjectId,
+  ProviderInstanceId,
+  ThreadId,
+  type OrchestrationV2ThreadDetailSnapshot,
+} from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
+import { vi } from "vite-plus/test";
 
+const filesMock = new Map<string, string>();
+let writeHook: ((path: string, contents: string) => Promise<void>) | undefined;
+
+vi.mock("../platform/native.ts", () => ({
+  t3Platform: () => ({
+    readCacheFile: async (path: string) => filesMock.get(path),
+    writeCacheFile: async (path: string, contents: string) => {
+      if (writeHook !== undefined) {
+        await writeHook(path, contents);
+      }
+      filesMock.set(path, contents);
+    },
+    removeCacheFiles: async (path: string) => {
+      filesMock.delete(path);
+    },
+    cacheFilesSize: async () => 0,
+  }),
+}));
+
+vi.mock("../ui/uikit.ts", () => ({
+  isListScrolling: () => false,
+  waitForScrollIdle: async () => undefined,
+}));
+
+import { layer as nitroCacheLayer } from "./cache.ts";
 import { createEnvironmentQueryStore, hashQueryKey } from "./queryCache.ts";
 
 describe("createEnvironmentQueryStore", () => {
@@ -67,6 +102,127 @@ describe("createEnvironmentQueryStore", () => {
         JSON.stringify({ key: "different-key", payload: "wrong" }),
       );
       expect(yield* queryStore.store.load(envA, key)).toEqual(Option.none());
+    }),
+  );
+});
+
+describe("NitroCache thread writes", () => {
+  it.effect("holds the thread lock until an interrupted native write settles", () =>
+    Effect.gen(function* () {
+      filesMock.clear();
+      writeHook = undefined;
+      const now = DateTime.makeUnsafe("2026-06-20T00:00:00.000Z");
+      const environmentId = EnvironmentId.make("env-nitro-lock");
+      const threadId = ThreadId.make("thread-nitro-lock");
+      const projectId = ProjectId.make("project-nitro-lock");
+      const providerInstanceId = ProviderInstanceId.make("codex");
+      const makeSnapshot = (
+        snapshotSequence: number,
+        title: string,
+      ): OrchestrationV2ThreadDetailSnapshot => ({
+        snapshotSequence,
+        projection: {
+          thread: {
+            id: threadId,
+            projectId,
+            title,
+            providerInstanceId,
+            modelSelection: { instanceId: providerInstanceId, model: "gpt-5.4" },
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+            activeProviderThreadId: null,
+            lineage: { rootThreadId: threadId, parentThreadId: null, relationshipToParent: null },
+            forkedFrom: null,
+            createdBy: "user",
+            creationSource: "mobile",
+            createdAt: now,
+            updatedAt: now,
+            archivedAt: null,
+            settledOverride: null,
+            settledAt: null,
+            lastVisitedAt: null,
+            deletedAt: null,
+          },
+          runs: [],
+          attempts: [],
+          nodes: [],
+          subagents: [],
+          providerSessions: [],
+          providerThreads: [],
+          providerTurns: [],
+          runtimeRequests: [],
+          messages: [],
+          plans: [],
+          turnItems: [],
+          checkpointScopes: [],
+          checkpoints: [],
+          contextHandoffs: [],
+          contextTransfers: [],
+          visibleTurnItems: [],
+          updatedAt: now,
+        },
+      });
+
+      yield* Effect.gen(function* () {
+        const store = yield* Persistence.EnvironmentCacheStore;
+        yield* store.saveThread(environmentId, makeSnapshot(7, "Base"));
+
+        let writeStartedResolve!: () => void;
+        const writeStarted = new Promise<void>((res) => {
+          writeStartedResolve = res;
+        });
+        let releaseStaleWrite!: () => void;
+        const staleWriteGate = new Promise<void>((res) => {
+          releaseStaleWrite = res;
+        });
+        let pausedOnce = false;
+        writeHook = async () => {
+          if (!pausedOnce) {
+            pausedOnce = true;
+            writeStartedResolve();
+            await staleWriteGate;
+          }
+        };
+
+        const staleFiber = yield* store.updateThread!(environmentId, threadId, () =>
+          Option.some(makeSnapshot(8, "Stale")),
+        ).pipe(Effect.forkChild);
+        yield* Effect.promise(() => writeStarted);
+
+        const interrupting = yield* Fiber.interrupt(staleFiber).pipe(
+          Effect.forkChild({ startImmediately: true }),
+        );
+        let observedBeforeReset: number | undefined;
+        const resetFiber = yield* store.updateThread!(environmentId, threadId, (disk) => {
+          observedBeforeReset = Option.getOrUndefined(disk)?.snapshotSequence;
+          return Option.some(makeSnapshot(6, "Restored"));
+        }).pipe(Effect.forkChild({ startImmediately: true }));
+
+        for (let i = 0; i < 4; i += 1) {
+          yield* Effect.promise(() => new Promise<void>((resolve) => queueMicrotask(resolve)));
+          yield* Effect.yieldNow;
+        }
+        expect(observedBeforeReset).toBeUndefined();
+
+        releaseStaleWrite();
+        yield* Fiber.join(interrupting);
+        yield* Fiber.join(resetFiber);
+
+        expect(observedBeforeReset).toBe(8);
+        const final = Option.getOrThrow(yield* store.loadThread(environmentId, threadId));
+        expect(final.snapshotSequence).toBe(6);
+        expect(final.projection.thread.title).toBe("Restored");
+      }).pipe(
+        Effect.provide(nitroCacheLayer),
+        Effect.ensuring(
+          Effect.sync(() => {
+            writeHook = undefined;
+            filesMock.clear();
+          }),
+        ),
+      );
     }),
   );
 });

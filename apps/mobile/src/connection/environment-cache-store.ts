@@ -215,7 +215,7 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* () {
       },
     ),
     loadThread: Effect.fn("MobileEnvironmentCache.loadThread")((environmentId, threadId) =>
-      loadThreadRaw(environmentId, threadId),
+      withThreadLock(environmentId, threadId, loadThreadRaw(environmentId, threadId)),
     ),
     saveThread: Effect.fn("MobileEnvironmentCache.saveThread")(function* (environmentId, snapshot) {
       const threadId = snapshot.projection.thread.id;
@@ -236,17 +236,19 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* () {
         threadId,
         Effect.suspend(() => {
           if (!isLatest()) return Effect.void;
-          return Option.match(payload, {
-            onNone: () => database.removeCache(environmentId, "thread", threadId),
-            onSome: (encoded) =>
-              database.saveCache(
-                environmentId,
-                "thread",
-                threadId,
-                COMPACT_THREAD_CACHE_SCHEMA_VERSION,
-                encoded,
-              ),
-          }).pipe(Effect.mapError(mapDatabaseError("save-thread")));
+          return Effect.uninterruptible(
+            Option.match(payload, {
+              onNone: () => database.removeCache(environmentId, "thread", threadId),
+              onSome: (encoded) =>
+                database.saveCache(
+                  environmentId,
+                  "thread",
+                  threadId,
+                  COMPACT_THREAD_CACHE_SCHEMA_VERSION,
+                  encoded,
+                ),
+            }).pipe(Effect.mapError(mapDatabaseError("save-thread"))),
+          );
         }),
       );
     }),
@@ -270,17 +272,19 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* () {
               snapshot: next.value,
             }).pipe(Effect.mapError((cause) => persistenceError("save-thread", cause)));
             if (!isLatest()) return Option.none();
-            yield* Option.match(payload, {
-              onNone: () => database.removeCache(environmentId, "thread", threadId),
-              onSome: (encoded) =>
-                database.saveCache(
-                  environmentId,
-                  "thread",
-                  threadId,
-                  COMPACT_THREAD_CACHE_SCHEMA_VERSION,
-                  encoded,
-                ),
-            }).pipe(Effect.mapError(mapDatabaseError("save-thread")));
+            yield* Effect.uninterruptible(
+              Option.match(payload, {
+                onNone: () => database.removeCache(environmentId, "thread", threadId),
+                onSome: (encoded) =>
+                  database.saveCache(
+                    environmentId,
+                    "thread",
+                    threadId,
+                    COMPACT_THREAD_CACHE_SCHEMA_VERSION,
+                    encoded,
+                  ),
+              }).pipe(Effect.mapError(mapDatabaseError("save-thread"))),
+            );
             return next;
           }),
         );
@@ -291,9 +295,11 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* () {
       return withThreadLock(
         environmentId,
         threadId,
-        database
-          .removeCache(environmentId, "thread", threadId)
-          .pipe(Effect.mapError(mapDatabaseError("remove-thread"))),
+        Effect.uninterruptible(
+          database
+            .removeCache(environmentId, "thread", threadId)
+            .pipe(Effect.mapError(mapDatabaseError("remove-thread"))),
+        ),
       );
     }),
     invalidateThreadWrites: Effect.fn("MobileEnvironmentCache.invalidateThreadWrites")(

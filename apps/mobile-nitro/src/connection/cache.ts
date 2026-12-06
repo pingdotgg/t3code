@@ -199,7 +199,7 @@ export const layer = Layer.effect(
         yield* write(paths.shell(environmentId), encoded, "save-shell");
       }),
       loadThread: Effect.fn("NitroCache.loadThread")((environmentId, threadId) =>
-        loadThreadRaw(environmentId, threadId),
+        withThreadLock(environmentId, threadId, loadThreadRaw(environmentId, threadId)),
       ),
       saveThread: Effect.fn("NitroCache.saveThread")(function* (environmentId, snapshot) {
         const threadId = snapshot.projection.thread.id;
@@ -217,10 +217,12 @@ export const layer = Layer.effect(
           threadId,
           Effect.suspend(() => {
             if (!isLatest()) return Effect.void;
-            return Option.match(encoded, {
-              onNone: () => remove(path, "save-thread"),
-              onSome: (payload) => write(path, payload, "save-thread"),
-            });
+            return Effect.uninterruptible(
+              Option.match(encoded, {
+                onNone: () => remove(path, "save-thread"),
+                onSome: (payload) => write(path, payload, "save-thread"),
+              }),
+            );
           }),
         );
       }),
@@ -245,10 +247,12 @@ export const layer = Layer.effect(
               }).pipe(Effect.mapError(persistenceError("save-thread")));
               if (!isLatest()) return Option.none();
               const path = paths.thread(environmentId, threadId);
-              yield* Option.match(encoded, {
-                onNone: () => remove(path, "save-thread"),
-                onSome: (payload) => write(path, payload, "save-thread"),
-              });
+              yield* Effect.uninterruptible(
+                Option.match(encoded, {
+                  onNone: () => remove(path, "save-thread"),
+                  onSome: (payload) => write(path, payload, "save-thread"),
+                }),
+              );
               return next;
             }),
           );
@@ -259,7 +263,7 @@ export const layer = Layer.effect(
         return withThreadLock(
           environmentId,
           threadId,
-          remove(paths.thread(environmentId, threadId), "remove-thread"),
+          Effect.uninterruptible(remove(paths.thread(environmentId, threadId), "remove-thread")),
         );
       }),
       invalidateThreadWrites: Effect.fn("NitroCache.invalidateThreadWrites")(
