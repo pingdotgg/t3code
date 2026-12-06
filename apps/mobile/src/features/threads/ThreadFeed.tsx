@@ -2259,6 +2259,7 @@ function renderFeedEntry(
         toolIcon={entry.toolIcon}
         toolSourceKey={entry.toolSourceKey}
         summaryToolIcon={entry.summaryToolIcon}
+        notificationIcon={entry.notificationIcon}
         hasFailure={entry.hasFailure}
         shimmer={entry.shimmer}
         thought={entry.thought}
