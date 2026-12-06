@@ -3484,6 +3484,81 @@ it.effect(
     }),
 );
 
+it.effect("a deferred steer that needs its own turn stays queued instead of stopping it", () =>
+  Effect.gen(function* () {
+    let skillsLoaded = false;
+    const { steered, started, events, layer, startFirstTurn, read } = yield* goalHarness(
+      "deferred-own-turn",
+      undefined,
+      ({ text }) => Effect.succeed(skillsLoaded && text.includes("$late")),
+    );
+    yield* Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const threadId = yield* startFirstTurn;
+      const turn = (yield* orchestrator.getThreadProjection(threadId)).providerTurns[0]!;
+      yield* (yield* EventSink.EventSinkV2).write({
+        events: [
+          {
+            id: EventId.make("turn-not-ready"),
+            type: "provider-turn.updated",
+            threadId,
+            occurredAt: yield* DateTime.now,
+            payload: { ...turn, status: "pending" },
+          },
+        ],
+      });
+      const park = (name: string, text: string) =>
+        orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(name),
+          threadId,
+          messageId: MessageId.make(`message:${name}`),
+          text,
+          attachments: [],
+          deliveryIntent: "steer",
+          dispatchMode: { type: "queue_after_active" },
+          createdBy: "user",
+          creationSource: "web",
+        });
+      yield* park("ordinary", "ordinary steer");
+      yield* park("skill", "run $late now");
+      const runFor = (runs: ReadonlyArray<OrchestrationV2Run>, name: string) =>
+        runs.find((run) => run.userMessageId === MessageId.make(`message:${name}`))!;
+      const parked = (yield* orchestrator.getThreadProjection(threadId)).runs;
+      assert.equal(runFor(parked, "skill").steerWhenReadyRunId, started[0]!.runId);
+      const ordinaryId = runFor(parked, "ordinary").id;
+      const skillId = runFor(parked, "skill").id;
+      const settled = yield* orchestrator.streamDomainEvents.pipe(
+        Stream.filter(
+          (event) =>
+            event.type === "run.updated" &&
+            ((event.payload.id === ordinaryId && event.payload.status === "cancelled") ||
+              (event.payload.id === skillId && event.payload.needsOwnTurn === true)),
+        ),
+        Stream.take(2),
+        Stream.runDrain,
+        Effect.forkScoped,
+      );
+
+      skillsLoaded = true;
+      yield* Queue.offer(events, { type: "provider_turn.updated", driver, providerTurn: turn });
+      yield* Fiber.join(settled);
+      yield* worker.drain();
+
+      assert.deepEqual(steered, ["ordinary steer"]);
+      assert.deepEqual(yield* read(threadId), {
+        queue: ["run $late now"],
+        started: ["first"],
+        stopRequested: false,
+      });
+      const kept = runFor((yield* orchestrator.getThreadProjection(threadId)).runs, "skill");
+      assert.isUndefined(kept.steerWhenReadyRunId);
+      assert.isTrue(kept.needsOwnTurn);
+    }).pipe(Effect.provide(layer));
+  }),
+);
+
 it.effect(
   "exposes needsOwnTurn on queued-run projections for own-turn messages and updates it on edit",
   () =>

@@ -18454,7 +18454,36 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 (left, right) =>
                   (left.queuePosition ?? left.ordinal) - (right.queuePosition ?? right.ordinal),
               );
+            const pendingMessages =
+              pending.length > 0
+                ? (yield* projectionStore.getThreadRecords(threadId, ["messages"], {
+                    messageIds: pending.map((queued) => queued.userMessageId),
+                    messageRoles: ["user"],
+                  })).messages
+                : [];
             for (const queued of pending) {
+              const message = pendingMessages.find(
+                (candidate) => candidate.id === queued.userMessageId,
+              );
+              // Delivery only joins the turn; promoting a message that needs its own turn would stop it.
+              if (
+                message !== undefined &&
+                (yield* queuedMessageNeedsOwnTurn({ activeRun: run, message }))
+              ) {
+                const { steerWhenReadyRunId: _, ...unparked } = queued;
+                yield* writeSystemEvents([
+                  {
+                    type: "run.updated",
+                    threadId,
+                    runId: queued.id,
+                    ...(queued.rootNodeId === null ? {} : { nodeId: queued.rootNodeId }),
+                    providerInstanceId: queued.providerInstanceId,
+                    occurredAt: yield* DateTime.now,
+                    payload: withQueuedRunNeedsOwnTurn(unparked, true),
+                  },
+                ]);
+                continue;
+              }
               yield* dispatchWithReceiptEffect({
                 type: "queued-message.promote-to-steer",
                 commandId: CommandId.make(
