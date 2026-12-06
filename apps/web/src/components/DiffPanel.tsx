@@ -235,8 +235,8 @@ const DiffFileHeaderSuffix = memo(function DiffFileHeaderSuffix({
       <span data-diff-copy-path className="inline-flex">
         <DiffFilePathCopyButton filePath={filePath} workspaceRoot={workspaceRoot} />
       </span>
-      {hasStat ? (
-        <DiffFileStatus error={error} truncated={truncated} retry={() => onRetry(filePath)} />
+      {hasStat && (error || truncated) ? (
+        <DiffFileStatus error={error} retry={() => onRetry(filePath)} />
       ) : null}
     </>
   );
@@ -812,6 +812,15 @@ export default function DiffPanel({
   );
 
   const isRefreshingDiff = branchDiffPreview.isPending || areFilePatchesPending;
+  const repeatedStatPaths = new Set<string>();
+  if (lazySource) {
+    const seenPaths = new Set<string>();
+    for (const file of renderableFiles) {
+      const path = resolveFileDiffPath(file);
+      if (seenPaths.has(path)) repeatedStatPaths.add(path);
+      seenPaths.add(path);
+    }
+  }
   const pathOccurrences = new Map<string, number>();
   const renderableFileEntries = buildFileDiffEntries(renderableFiles).map((entry) => {
     if (!isGitSelection) return entry;
@@ -1867,7 +1876,10 @@ export default function DiffPanel({
                           unsafeCSSExtra:
                             "[data-additions-count], [data-deletions-count] { display: none; }",
                           renderHeaderMetadata: (fileDiff: FileDiffMetadata) => {
-                            const stat = fileStats.get(resolveFileDiffPath(fileDiff));
+                            const path = resolveFileDiffPath(fileDiff);
+                            const stat = repeatedStatPaths.has(path)
+                              ? undefined
+                              : fileStats.get(path);
                             return stat ? (
                               <DiffStatLabel
                                 additions={stat.additions}

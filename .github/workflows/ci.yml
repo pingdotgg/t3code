@@ -48,6 +48,7 @@ jobs:
             /.github/actions/ci-changes/
             /*/package.json
             /*/*/package.json
+            /apps/mobile-nitro/Modules/*/package.json
             !/.repos/
           sparse-checkout-cone-mode: false
 
@@ -341,7 +342,7 @@ jobs:
         run: python3 -B .github/scripts/stage-preview-bundle.test.py
 
       - name: Test release checks
-        run: node --test .github/scripts/check-nightly-release.test.cjs .github/scripts/vercel-deployment-output.test.cjs .github/scripts/mobile-preview-comment.test.cjs .github/scripts/mobile-ios-preview-record.test.cjs .github/scripts/test-delta.test.cjs .github/scripts/workflow-credentials.test.cjs
+        run: node --test .github/scripts/asc-next-build-number.test.mjs .github/scripts/check-nightly-release.test.cjs .github/scripts/thread-transfer-report.test.cjs .github/scripts/vercel-deployment-output.test.cjs .github/scripts/workflow-credentials.test.cjs
 
       - name: Finish installing browser secret helper build libraries
         timeout-minutes: 5
@@ -356,6 +357,8 @@ jobs:
       - name: Test
         env:
           TEST_PACKAGES: ${{ needs.changes.outputs.test_packages }}
+          T3CODE_CLIENT_WIRE_BENCHMARK_REPORT_PATH: ${{ runner.temp }}/t3code-client-wire-benchmark.md
+          T3CODE_CLIENT_WIRE_BENCHMARK_RESULT_PATH: ${{ runner.temp }}/client-wire-benchmark.json
         run: |
           set -o pipefail
           filters=(--filter '!t3' --filter '!@t3tools/monorepo' --filter '!@t3tools/web')
@@ -369,6 +372,34 @@ jobs:
           for line in sys.stdin:
               sys.stdout.write(line.encode("ascii", "backslashreplace").decode("ascii"))
           '
+
+      - name: Detect client wire benchmark report
+        id: client_wire_benchmark
+        if: always()
+        run: |
+          if test -f "${{ runner.temp }}/client-wire-benchmark.json"; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Publish client wire benchmark report
+        if: always() && steps.client_wire_benchmark.outputs.present == 'true'
+        run: |
+          if test -f "${{ runner.temp }}/t3code-client-wire-benchmark.md"; then
+            tee -a "$GITHUB_STEP_SUMMARY" < "${{ runner.temp }}/t3code-client-wire-benchmark.md"
+          else
+            echo "Client wire benchmark report was not produced." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload client wire benchmark result
+        if: always() && steps.client_wire_benchmark.outputs.present == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: client-wire-benchmark-results
+          path: ${{ runner.temp }}/client-wire-benchmark.json
+          if-no-files-found: ignore
+          retention-days: 30
 
   # The web suite is the largest outside the server. In the shared Test job it
   # started last and ran alone for about 40s after everything else finished.
@@ -521,10 +552,13 @@ jobs:
           T3CODE_TRANSFER_BUDGET_REPORT_PATH: ${{ runner.temp }}/t3code-transfer-budget.md
           T3CODE_TRANSFER_BUDGET_RESULT_PATH: ${{ runner.temp }}/thread-transfer-result.json
           T3CODE_TRANSFER_BUDGET_SCENARIOS_PATH: ${{ runner.temp }}/thread-transfer-scenarios.json
+          T3CODE_WIRE_BENCHMARK_REPORT_PATH: ${{ runner.temp }}/t3code-wire-benchmark.md
+          T3CODE_WIRE_BENCHMARK_RESULT_PATH: ${{ runner.temp }}/wire-transfer-benchmark.json
         # One process per file spends ~2s starting before its tests run; one file per vCPU overlaps that.
         run: >-
           vp run test:cached -- --shard ${{ matrix.shard }}/${{ strategy.job-total }} --concurrency 4
           --uncached apps/server/integration/transferBudgetV2.integration.test.ts
+          --uncached apps/server/integration/wireTransferBenchmark.integration.test.ts
           --verify-hits 1 apps/server
 
       - name: Save Vitest module cache
@@ -565,6 +599,34 @@ jobs:
           path: |
             ${{ runner.temp }}/thread-transfer-result.json
             ${{ runner.temp }}/thread-transfer-scenarios.json
+          if-no-files-found: ignore
+          retention-days: 30
+
+      - name: Detect wire transfer benchmark report
+        id: wire_benchmark
+        if: always()
+        run: |
+          if test -f "${{ runner.temp }}/wire-transfer-benchmark.json"; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Publish wire transfer benchmark report
+        if: always() && steps.wire_benchmark.outputs.present == 'true'
+        run: |
+          if test -f "${{ runner.temp }}/t3code-wire-benchmark.md"; then
+            tee -a "$GITHUB_STEP_SUMMARY" < "${{ runner.temp }}/t3code-wire-benchmark.md"
+          else
+            echo "Wire transfer benchmark report was not produced." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload wire transfer benchmark result
+        if: always() && steps.wire_benchmark.outputs.present == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: wire-transfer-benchmark-results
+          path: ${{ runner.temp }}/wire-transfer-benchmark.json
           if-no-files-found: ignore
           retention-days: 30
 
@@ -699,11 +761,28 @@ jobs:
                 or (.value.result == "skipped"
                   and (($renamed[.key] // [.key]) | all(.[]; $gates[.] == "false"))))' > /dev/null
 
-      # thread-transfer-report.yml reads this artifact after CI, so a run whose
-      # server tests ran must have produced it.
+      # thread-transfer-report.yml reads these artifacts after CI, so a run whose
+      # server tests ran must have produced them.
       - name: Require transfer measurements
         if: needs.test_server.result == 'success' && needs.changes.outputs.test_server != 'false'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: thread-transfer-results
           path: ${{ runner.temp }}/thread-transfer
+
+      - name: Require wire benchmark measurements
+        if: needs.test_server.result == 'success' && needs.changes.outputs.test_server != 'false'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: wire-transfer-benchmark-results
+          path: ${{ runner.temp }}/wire-transfer-benchmark
+
+      - name: Require client wire measurements
+        if: >-
+          needs.test.result == 'success' &&
+          needs.changes.outputs.test != 'false' &&
+          (needs.changes.outputs.test_packages == '' || contains(needs.changes.outputs.test_packages, '@t3tools/client-runtime'))
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: client-wire-benchmark-results
+          path: ${{ runner.temp }}/client-wire-benchmark

@@ -5,12 +5,8 @@ import {
   UsageLimitSourceId,
   type ServerProvider,
 } from "@t3tools/contracts";
-import { describe, expect, it, vi } from "vite-plus/test";
-import {
-  buildSubscriptionUsageSnapshot,
-  createWidgetRefresher,
-  WIDGET_REFRESH_INTERVAL,
-} from "./subscriptionUsageSnapshot";
+import { describe, expect, it } from "vite-plus/test";
+import { buildSubscriptionUsageSnapshot } from "./subscriptionUsageSnapshot";
 
 const checkedAt = "2026-09-05T12:00:00.000Z";
 const now = Date.parse(checkedAt);
@@ -233,82 +229,5 @@ describe("subscription widget snapshots", () => {
     const snapshot = buildSubscriptionUsageSnapshot(input, deepLink);
     expect(snapshot.providers[0]?.detail).toBe("Subscription remaining");
     expect(snapshot.providers[0]?.windows[0]?.remaining).toBe(20);
-  });
-});
-
-describe("subscription widget expiry", () => {
-  const maxAgeDeadline = now + 15 * 60_000;
-  function single(resetsAt: string) {
-    return buildSubscriptionUsageSnapshot(
-      presentations([provider({ usageLimits: { checkedAt, windows: [{ ...window, resetsAt }] } })]),
-      deepLink,
-    ).providers[0];
-  }
-
-  it.each(["2026-09-05T11:50:00.000Z", checkedAt])(
-    "keeps usage whose reset at %s already happened when observed",
-    (resetsAt) => {
-      expect(single(resetsAt)).toMatchObject({
-        detail: "Subscription remaining",
-        expiresAt: maxAgeDeadline,
-        windows: [{ remaining: 60, reset: expect.stringMatching(/^Reset /) }],
-      });
-    },
-  );
-
-  it.each([
-    { resetAccount: 1, expiresAt: maxAgeDeadline, label: /^Reset / },
-    { resetAccount: 0, expiresAt: now + 2 * 60_000, label: /^Next reset / },
-  ])(
-    "compares a pooled reset with its own account's observation (account $resetAccount)",
-    ({ resetAccount, expiresAt, label }) => {
-      // Account 0 was observed at 12:00, account 1 at 12:05; the pooled reset is at 12:02.
-      const snapshot = buildSubscriptionUsageSnapshot(
-        presentations(
-          [checkedAt, "2026-09-05T12:05:00.000Z"].map((accountCheckedAt, index) =>
-            provider({
-              instanceId: ProviderInstanceId.make(`codex-${index}`),
-              auth: { status: "authenticated", email: `account-${index}@example.com` },
-              usageLimits: {
-                checkedAt: accountCheckedAt,
-                windows: [
-                  {
-                    ...window,
-                    resetsAt:
-                      index === resetAccount
-                        ? "2026-09-05T12:02:00.000Z"
-                        : "2026-09-05T13:00:00.000Z",
-                  },
-                ],
-              },
-            }),
-          ),
-        ),
-        deepLink,
-      );
-      expect(snapshot.providers[0]).toMatchObject({
-        detail: "2 accounts · pooled",
-        expiresAt,
-        windows: [{ remaining: 60, reset: expect.stringMatching(label) }],
-      });
-    },
-  );
-});
-
-describe("widget refresh probes", () => {
-  it("does not overlap a slow probe even after the refresh interval", async () => {
-    let finish!: () => void;
-    const probe = vi.fn(
-      () =>
-        new Promise<void>((resolve) => {
-          finish = resolve;
-        }),
-    );
-    const refresh = createWidgetRefresher(probe);
-    const first = refresh(["one", "one"], now);
-    await refresh(["one"], now + WIDGET_REFRESH_INTERVAL);
-    expect(probe).toHaveBeenCalledTimes(1);
-    finish();
-    await first;
   });
 });
