@@ -1,6 +1,8 @@
 import {
   EnvironmentId,
   NodeId,
+  ProviderThreadId,
+  ProviderSessionId,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   RuntimeRequestId,
   ThreadId,
@@ -25,6 +27,7 @@ import { formatInlineContextReference } from "../../lib/composerContextReference
 import { questionAttachmentDraftId } from "../../questionAttachments";
 import { makeThreadProjectionFixture } from "../../test-fixtures";
 import { usePendingThreadRequests, usePendingUserInputDraft } from "./usePendingThreadRequests";
+import { liveAnswerTargetsDisconnectedBinding } from "./composerSubmission";
 
 const threadRef = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("thread") };
 
@@ -94,6 +97,7 @@ function useProbeRequests({ environmentId, projection, loading = false, draftTar
     environmentId,
     activeThreadId: projection.thread.id,
     serverProjection: loading ? null : projection,
+    disconnected: false,
     supportsQuestionAttachments: false,
     composerDraftTarget: draftTarget ?? { environmentId, threadId: projection.thread.id },
     setComposerDraftPrompt: (target, prompt) =>
@@ -112,6 +116,38 @@ function useProbeRequests({ environmentId, projection, loading = false, draftTar
 }
 
 let requests: ReturnType<typeof useProbeRequests>;
+
+it("blocks a live answer only for the disconnected question binding", () => {
+  const projection = questionProjection(threadRef.threadId);
+  const bindingId = ProviderThreadId.make("disconnected");
+  const live = {
+    ...projection,
+    thread: { ...projection.thread, activeProviderThreadId: bindingId },
+    runtimeRequests: projection.runtimeRequests.map((request) => ({
+      ...request,
+      responseCapability: {
+        type: "live" as const,
+        providerSessionId: ProviderSessionId.make("live"),
+      },
+    })),
+  };
+  const id = live.runtimeRequests[0]!.id;
+  expect(liveAnswerTargetsDisconnectedBinding(live, id, true)).toBe(true);
+  expect(liveAnswerTargetsDisconnectedBinding(live, id, false)).toBe(false);
+  expect(
+    liveAnswerTargetsDisconnectedBinding(
+      {
+        ...live,
+        turnItems: live.turnItems.map((item) => ({
+          ...item,
+          providerThreadId: ProviderThreadId.make("other"),
+        })),
+      },
+      id,
+      true,
+    ),
+  ).toBe(false);
+});
 
 function PendingRequestsProbe(props: ProbeProps) {
   const state = useProbeRequests(props);

@@ -1,4 +1,5 @@
 import { msg } from "gt-react";
+import { liveAnswerTargetsDisconnectedBinding } from "./composerSubmission";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m } from "~/i18n/messages";
 import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
@@ -280,6 +281,7 @@ export function usePendingThreadRequests(input: {
   readonly environmentId: EnvironmentId;
   readonly activeThreadId: ThreadId | null;
   readonly serverProjection: ThreadStructure | null;
+  readonly disconnected: boolean;
   readonly supportsQuestionAttachments: boolean;
   readonly composerDraftTarget: ScopedThreadRef | DraftId;
   readonly setComposerDraftPrompt: (target: ScopedThreadRef | DraftId, prompt: string) => void;
@@ -343,6 +345,11 @@ export function usePendingThreadRequests(input: {
       ? NO_PENDING_USER_INPUTS
       : derivePendingUserInputs(pendingRequests.userInputs);
   const activePendingUserInput = pendingUserInputs[0] ?? null;
+  const answerDisconnected = liveAnswerTargetsDisconnectedBinding(
+    serverProjection,
+    activePendingUserInput?.requestId,
+    input.disconnected,
+  );
   const activePendingRequestKey = userInputDraftKey(
     environmentId,
     activeThreadId,
@@ -404,7 +411,8 @@ export function usePendingThreadRequests(input: {
     if (!activeThreadId || !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope))
       return;
     const pendingInput = pendingUserInputs.find((input) => input.requestId === requestId);
-    if (!pendingInput || pendingInput.responseCapability === "not_resumable") return;
+    if (!pendingInput || pendingInput.responseCapability === "not_resumable" || answerDisconnected)
+      return;
     const responseKey = JSON.stringify([environmentId, activeThreadId, requestId]);
     if (userInputResponsesInFlight.current.has(responseKey)) return;
     userInputResponsesInFlight.current.add(responseKey);
@@ -714,6 +722,7 @@ export function usePendingThreadRequests(input: {
 
   return {
     pendingApprovals,
+    answerDisconnected,
     pendingUserInputs,
     activePendingApproval,
     activePendingUserInput,

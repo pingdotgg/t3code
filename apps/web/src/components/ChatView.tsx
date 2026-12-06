@@ -1610,6 +1610,7 @@ export default function ChatView(props: ChatViewProps) {
   });
   const {
     pendingApprovals,
+    answerDisconnected,
     pendingUserInputs,
     activePendingApproval,
     activePendingUserInput,
@@ -1623,6 +1624,7 @@ export default function ChatView(props: ChatViewProps) {
     onAdvanceActivePendingUserInputStable,
     onPreviousActivePendingUserInputQuestion: onPreviousActivePendingUserInputQuestionStable,
   } = usePendingThreadRequests({
+    disconnected: isProviderSessionDisconnected(activeThreadShell?.runtime ?? null),
     environmentId,
     activeThreadId,
     serverProjection,
@@ -4195,6 +4197,7 @@ export default function ChatView(props: ChatViewProps) {
                                 pendingApprovals={pendingApprovals}
                                 onHeldRequestIdsChange={onHeldRequestIdsChange}
                                 pendingUserInputs={pendingUserInputs}
+                                answerDisconnected={answerDisconnected}
                                 activePendingIsResponding={activePendingIsResponding}
                                 respondingRequestIds={respondingRequestIds}
                                 runtimeMode={runtimeMode}

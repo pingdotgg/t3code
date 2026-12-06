@@ -466,6 +466,7 @@ export interface ChatComposerProps {
   pendingApprovals: PendingApproval[];
   onHeldRequestIdsChange: (requestIds: ReadonlySet<string>) => void;
   pendingUserInputs: PendingUserInput[];
+  answerDisconnected: boolean;
   activePendingIsResponding: boolean;
   respondingRequestIds: RuntimeRequestId[];
 
@@ -608,6 +609,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     pendingApprovals,
     onHeldRequestIdsChange,
     pendingUserInputs: incomingPendingUserInputs,
+    answerDisconnected,
     activePendingIsResponding: incomingPendingIsResponding,
     respondingRequestIds,
     runtimeMode,
@@ -1096,11 +1098,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     selectedModel,
     m,
   );
+  const answerBlockReason =
+    answerDisconnected && activePendingProgress?.isLastQuestion
+      ? gt`Reconnect`
+      : attachmentBlockReason;
   const sendDisabledReason =
     externalSendDisabledReason ??
     (multipleModelSelections?.length === 0 ? gt`Select at least one model.` : null) ??
     (activePendingProgress
-      ? attachmentBlockReason
+      ? answerBlockReason
       : (attachmentBlockReason ??
         runtimeModeCeilingDenial ??
         (multipleModelSelections === null ? providerSendBlockReason : null)));
@@ -1393,7 +1399,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         isLastQuestion: activePendingProgress.isLastQuestion,
         canAdvance:
           activePendingProgress.canAdvance &&
-          !attachmentBlockReason &&
+          !answerBlockReason &&
           !(questionPreparations[attachmentTargetKey] ?? 0),
         isResponding: activePendingIsResponding,
         isComplete: Boolean(activePendingResolvedAnswers),
@@ -2113,7 +2119,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     submissionTarget,
     noProviderAvailable,
     sendDisabledReason,
-    attachmentBlockReason,
+    answerBlockReason,
     environmentUnavailable: environmentUnavailable !== null,
   });
   const submitAfterPreparingImages = useSubmitAfterPreparingImages(
@@ -2127,7 +2133,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   );
   // The pending Submit button follows the answer's own blockers, matching submitComposer.
   const primaryActionSendDisabledReason =
-    (activePendingProgress ? attachmentBlockReason : sendDisabledReason) ??
+    (activePendingProgress ? answerBlockReason : sendDisabledReason) ??
     (speechInput.preparing ? gt`Preparing voice input` : null);
   const primaryActionEnvironmentUnavailable =
     environmentUnavailable !== null ||

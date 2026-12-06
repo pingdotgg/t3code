@@ -1,10 +1,30 @@
 import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@t3tools/contracts";
+import type { RuntimeRequestId } from "@t3tools/contracts";
+import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
 import { msg, plural, part } from "gt-react";
 
 import { getActiveLocale, m, type MessageResolver } from "../../i18n/messages";
 
 type ComposerSubmitEvent = { preventDefault: () => void };
+
+export function liveAnswerTargetsDisconnectedBinding(
+  projection: ThreadStructure | null,
+  requestId: RuntimeRequestId | undefined,
+  disconnected: boolean,
+) {
+  if (!disconnected || !projection || !requestId || !projection.thread.activeProviderThreadId)
+    return false;
+  const request = projection.runtimeRequests.find((candidate) => candidate.id === requestId);
+  if (request?.responseCapability.type !== "live") return false;
+  const bindingId =
+    projection.nodes.find((node) => node.id === request.nodeId)?.providerThreadId ??
+    projection.turnItems.findLast(
+      (item) => item.type === "user_input_request" && item.requestId === requestId,
+    )?.providerThreadId ??
+    projection.thread.activeProviderThreadId;
+  return bindingId === projection.thread.activeProviderThreadId;
+}
 
 type ComposerSubmissionInput = {
   prompt: string;
@@ -51,11 +71,11 @@ export function isComposerSubmissionBlocked(input: {
   submissionTarget: ComposerSubmissionInput["submissionTarget"];
   noProviderAvailable: boolean;
   sendDisabledReason: string | null;
-  attachmentBlockReason: string | null;
+  answerBlockReason: string | null;
   environmentUnavailable: boolean;
 }): boolean {
   return input.submissionTarget === "pending-user-input"
-    ? input.attachmentBlockReason !== null || input.environmentUnavailable
+    ? input.answerBlockReason !== null || input.environmentUnavailable
     : input.noProviderAvailable || input.sendDisabledReason !== null;
 }
 
