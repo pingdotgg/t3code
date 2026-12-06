@@ -2117,6 +2117,40 @@ describe("v2 run and attempt history", () => {
     expect(settledRows.find((row) => row.kind === "attempt-fold")).toMatchObject({
       deferredWorkItemIds: ["old-work-anchor"],
     });
+
+    const withStandaloneHandoffs = deriveMessagesTimelineRows({
+      ...common,
+      timelineEntries: [
+        ...timelineEntries,
+        {
+          id: "second-run-handoff-entry",
+          kind: "event" as const,
+          createdAt: "2026-01-01T00:00:05.500Z",
+          attempt: activeAttempt,
+          projectedItem: {
+            item: { type: "handoff", runId, status: "completed" },
+          } as never,
+        },
+        {
+          id: "wake-handoff-entry",
+          kind: "event" as const,
+          createdAt: "2026-01-01T00:00:07.500Z",
+          projectedItem: {
+            item: { type: "handoff", runId: null, status: "failed" },
+          } as never,
+        },
+      ],
+    });
+    expect(withStandaloneHandoffs.map((row) => row.id)).toEqual([
+      "initial-user-entry",
+      `attempt-fold:${supersededAttemptId}`,
+      "superseded-thread-created-entry",
+      "steer-user-entry",
+      "active-assistant-entry",
+    ]);
+    expect(withStandaloneHandoffs.find((row) => row.id === "initial-user-entry")).toMatchObject({
+      switchHandoff: { type: "handoff", runId },
+    });
     expect(
       settledRows
         .filter((row) => row.kind === "turn-fold")

@@ -3111,7 +3111,8 @@ export function deriveMessagesTimelineRows(
     if (
       collapsedEntryIds.has(timelineEntry.id) ||
       (timelineEntry.kind === "event" &&
-        (timelineEntry.projectedItem.item.type === "run_interrupt_request" ||
+        (timelineEntry.projectedItem.item.type === "handoff" ||
+          timelineEntry.projectedItem.item.type === "run_interrupt_request" ||
           (timelineEntry.projectedItem.item.type === "run_interrupt_result" &&
             timelineEntry.projectedItem.item.runId !== null &&
             compactionCommandRunIds.has(timelineEntry.projectedItem.item.runId) &&
@@ -3623,11 +3624,15 @@ export function deriveMessagesTimelineRows(
           ? { ...row, continuesWorkLog: true }
           : row;
       }),
+      timelineEntries,
     ),
   );
 }
 
-function attachSwitchHandoffs(rows: ReadonlyArray<MessagesTimelineRow>): MessagesTimelineRow[] {
+function attachSwitchHandoffs(
+  rows: MessagesTimelineRow[],
+  timelineEntries: ReadonlyArray<TimelineEntry>,
+): MessagesTimelineRow[] {
   const prompts = new Map<string, Extract<MessagesTimelineRow, { kind: "message" }>>();
   for (const row of rows) {
     if (
@@ -3644,23 +3649,24 @@ function attachSwitchHandoffs(rows: ReadonlyArray<MessagesTimelineRow>): Message
     string,
     NonNullable<Extract<MessagesTimelineRow, { kind: "message" }>["switchHandoff"]>
   >();
-  const moved = new Set<string>();
-  for (const row of rows) {
-    if (row.kind !== "event" || row.projectedItem.item.type !== "handoff" || row.superseded)
-      continue;
+  const supersededPrompts = new Set<string>();
+  for (const entry of timelineEntries) {
+    if (entry.kind !== "event" || entry.projectedItem.item.type !== "handoff") continue;
     const prompt = prompts.get(
-      `${row.projectedItem.sourceThreadId ?? ""}:${row.projectedItem.item.runId}`,
+      `${entry.projectedItem.sourceThreadId ?? ""}:${entry.projectedItem.item.runId}`,
     );
-    if (!prompt || handoffs.has(prompt.id)) continue;
-    handoffs.set(prompt.id, row.projectedItem.item);
-    moved.add(row.id);
+    if (!prompt) continue;
+    const isSuperseded = entry.attempt?.status === "superseded";
+    if (handoffs.has(prompt.id) && (isSuperseded || !supersededPrompts.has(prompt.id))) continue;
+    handoffs.set(prompt.id, entry.projectedItem.item);
+    if (isSuperseded) supersededPrompts.add(prompt.id);
+    else supersededPrompts.delete(prompt.id);
   }
-  return rows
-    .filter((row) => !moved.has(row.id))
-    .map((row) => {
-      const switchHandoff = handoffs.get(row.id);
-      return row.kind === "message" && switchHandoff ? { ...row, switchHandoff } : row;
-    });
+  if (handoffs.size === 0) return rows;
+  return rows.map((row) => {
+    const switchHandoff = handoffs.get(row.id);
+    return row.kind === "message" && switchHandoff ? { ...row, switchHandoff } : row;
+  });
 }
 
 /** Flags rows by their neighbours; rerun whenever rows move, so stale flags never split a group. */

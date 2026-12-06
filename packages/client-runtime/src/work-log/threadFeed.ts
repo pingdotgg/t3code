@@ -467,12 +467,6 @@ function isResumeCompactionAnswerGroup(entry: ThreadFeedActivityGroup): boolean 
   });
 }
 
-export function isContextHandoffActivityGroup(entry: ThreadFeedActivityGroup): boolean {
-  return (
-    entry.activities.length === 1 && entry.activities[0]?.projectedItem.item.type === "handoff"
-  );
-}
-
 export function isSecretRequestActivityGroup(entry: ThreadFeedActivityGroup): boolean {
   return (
     entry.activities.length === 1 &&
@@ -1099,7 +1093,6 @@ function groupAdjacentActivities(
     const isStandaloneActivity =
       entry.activity.workEntry.questionAnswer !== undefined ||
       entry.activity.projectedItem.item.type === "compaction" ||
-      entry.activity.projectedItem.item.type === "handoff" ||
       entry.activity.projectedItem.item.type === "notification" ||
       entry.activity.projectedItem.item.type === "system_notice";
     if (
@@ -1637,7 +1630,6 @@ function staysOutOfFold(entry: ThreadFeedEntry): boolean {
           activity.prominent ||
           activity.workEntry.questionAnswer !== undefined ||
           activity.projectedItem.item.type === "notification" ||
-          activity.projectedItem.item.type === "handoff" ||
           // A child still working outlives its settled launching run;
           // its group stays visible while any member is live.
           isLiveSubagentTurnItem(activity.projectedItem.item),
@@ -1711,7 +1703,6 @@ function zenKeepsActivity(activity: ThreadFeedActivity): boolean {
     activity.prominent ||
     activity.workEntry.questionAnswer !== undefined ||
     item.type === "compaction" ||
-    item.type === "handoff" ||
     item.type === "notification" ||
     (item.type === "error" && item.status !== "completed")
   );
@@ -2345,7 +2336,6 @@ function isWorkLogFeedRow(row: ThreadFeedEntry | undefined): boolean {
       row.type === "thinking" ||
       (row.type === "activity-group" &&
         !isContextCompactionActivityGroup(row) &&
-        !isContextHandoffActivityGroup(row) &&
         row.activities.every(
           (activity) =>
             !activity.prominent &&
@@ -2507,7 +2497,6 @@ function appendPresentedFeedEntry(
   }
   if (
     isContextCompactionActivityGroup(entry) ||
-    isContextHandoffActivityGroup(entry) ||
     isUserInputActivityGroup(entry) ||
     entry.activities[0]?.projectedItem.item.type === "subagent"
   ) {
@@ -2886,14 +2875,12 @@ function attachFeedSwitchHandoffs(rows: ReadonlyArray<OrchestrationV2ProjectedTu
   }
 
   const byPrompt = new Map<OrchestrationV2ProjectedTurnItem, SwitchHandoffRow>();
-  const attached = new Set<OrchestrationV2ProjectedTurnItem>();
   for (const [key, handoff] of handoffs) {
     const prompt = prompts.get(key);
     if (prompt === undefined) continue;
     byPrompt.set(prompt, handoff);
-    attached.add(handoff);
   }
-  return { byPrompt, attached };
+  return byPrompt;
 }
 
 export function buildThreadFeed(
@@ -2946,8 +2933,7 @@ export function buildThreadFeed(
     }
   }
 
-  const { byPrompt: switchHandoffs, attached: attachedHandoffs } =
-    attachFeedSwitchHandoffs(visibleTurnItems);
+  const switchHandoffs = attachFeedSwitchHandoffs(visibleTurnItems);
   const cache = options?.cache;
   const previous = cache?.feedBuild ?? null;
   let restartIndex = -1;
@@ -2991,7 +2977,7 @@ export function buildThreadFeed(
     const row = visibleTurnItems[index]!;
     const item = row.item;
     if (turnItemIsWorkspacePreparation(item) && !item.deferredWork) continue;
-    if (item.type === "todo_list" || item.type === "checkpoint" || attachedHandoffs.has(row))
+    if (item.type === "todo_list" || item.type === "checkpoint" || item.type === "handoff")
       continue;
     if (turnItemIsWithdrawnReply(item)) continue;
     if (

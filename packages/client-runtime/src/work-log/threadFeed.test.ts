@@ -266,7 +266,7 @@ it("keeps historical plan detail accessible from its paged turn item", () => {
   expect(messageFoldRunId(entries, item.id, presented)).toBe(runId);
 });
 
-it("moves a run's handoff under its prompt when the handoff arrives, leaving wake handoffs in the feed", () => {
+it("attaches a run's handoff to its prompt without emitting standalone handoff rows", () => {
   const handoff = {
     ...base("handoff", "2026-06-20T00:00:01.000Z", 0),
     type: "handoff",
@@ -284,11 +284,8 @@ it("moves a run's handoff under its prompt when the handoff arrives, leaving wak
   expect(buildThreadFeed([prompt], { cache })).toMatchObject([{ type: "message" }]);
   expect(buildThreadFeed([switchRow, prompt, wake], { cache })).toMatchObject([
     { type: "message", switchHandoff: switchRow },
-    { type: "activity-group", activities: [{ projectedItem: wake }] },
   ]);
-  expect(buildThreadFeed([switchRow], { cache })).toMatchObject([
-    { type: "activity-group", activities: [{ projectedItem: switchRow }] },
-  ]);
+  expect(buildThreadFeed([switchRow], { cache })).toEqual([]);
 });
 
 it("shows a compact command as one mobile divider before, during, and after compaction", () => {

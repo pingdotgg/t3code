@@ -324,7 +324,7 @@
     "apps/web/src/components/chat/TimelineWorkEntryRow.tsx": 3,
     "apps/web/src/components/chat/TimelineWorkGroupRows.tsx": 3,
     "apps/web/src/components/chat/UserMessageContextChips.tsx": 6,
-    "apps/web/src/components/chat/V2LifecycleRow.tsx": 4,
+    "apps/web/src/components/chat/V2LifecycleRow.tsx": 3,
     "apps/web/src/components/chat/WorkLog.tsx": 2,
     "apps/web/src/components/chat/WorkflowOpeningBlock.tsx": 1,
     "apps/web/src/components/chat/WorktreeSetupCard.tsx": 1,

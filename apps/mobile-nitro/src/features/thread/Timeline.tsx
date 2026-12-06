@@ -20,7 +20,6 @@ import {
 import {
   formatItemFullDetail,
   isContextCompactionActivityGroup,
-  isContextHandoffActivityGroup,
   type ThreadFeedActivity,
   type ThreadFeedEntry,
   type ThreadFeedWorkingWarning,
@@ -94,7 +93,6 @@ import { useMcpSignIn } from "./McpSignInSheet.tsx";
 import { ThreadGuestPendingMessage } from "./ThreadGuestShareBar.tsx";
 import {
   ThreadContextDivider,
-  ThreadHandoffRow,
   UserMessageSwitchNote,
   ThreadMovedDivider,
 } from "./ThreadHandoffRow.tsx";
@@ -1526,14 +1524,6 @@ const ActivityGroup = memo(function ActivityGroup(props: {
   if (first === undefined) return null;
   const expanded = new Set(props.row.expandedRowIds);
   const item = first.projectedItem.item;
-  if (isContextHandoffActivityGroup(entry)) {
-    return (
-      <ThreadHandoffRow
-        environmentId={threadRef.environmentId}
-        projectedItem={first.projectedItem}
-      />
-    );
-  }
   if (isAgentRequestActivityGroup(entry)) {
     return (
       <AgentRequestCard
