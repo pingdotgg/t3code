@@ -33,7 +33,7 @@ const decodeHistoryPage = Schema.decodeUnknownSync(
 );
 const decodeTurnItem = Schema.decodeUnknownEffect(OrchestrationV2TurnItem);
 
-it.effect("compacts guest SSE snapshots and history pages with ID tables on the wire", () =>
+it.effect("negotiates compact guest SSE snapshots and history pages on the wire", () =>
   Effect.scoped(
     Effect.gen(function* () {
       const shareId = GuestShareId.make("share-compact");
@@ -73,15 +73,25 @@ it.effect("compacts guest SSE snapshots and history pages with ID tables on the 
           },
         ],
       };
-      const snapshot = buildBoundedThreadStreamSnapshot({
-        snapshotSequence: 4,
-        projection,
-      });
+      const seenStreamOptions: Array<Parameters<GuestShareService["Service"]["stream"]>[1]> = [];
       const layerApp = GuestHttp.layer.pipe(
         Layer.provideMerge(
           Layer.mock(GuestShareService)({
-            stream: () =>
-              Effect.succeed(Stream.succeed<GuestStreamEvent>({ type: "thread", item: snapshot })),
+            stream: (_session, options) => {
+              seenStreamOptions.push(options);
+              return Effect.succeed(
+                Stream.succeed<GuestStreamEvent>({
+                  type: "thread",
+                  item: buildBoundedThreadStreamSnapshot({
+                    snapshotSequence: 4,
+                    projection,
+                    ...(options?.compactTurnItems === true ? { compactTurnItems: true } : {}),
+                    ...(options?.dedupeBodies === true ? { dedupeBodies: true } : {}),
+                    ...(options?.compactIds === true ? { compactIds: true } : {}),
+                  }),
+                }),
+              );
+            },
             history: () =>
               Effect.succeed({
                 snapshotSequence: 4,
@@ -99,10 +109,38 @@ it.effect("compacts guest SSE snapshots and history pages with ID tables on the 
       yield* Effect.addFinalizer(() => Effect.promise(dispose));
       const cookie = `${guestSessionCookieName(shareId)}=session-token`;
 
-      const streamResponse = yield* Effect.promise(() =>
+      // Default requests without opt-in flags stay uncompacted for older guest pages.
+      const defaultStreamResponse = yield* Effect.promise(() =>
         handler(
           new Request(
             `http://localhost${GUEST_ROUTE_PREFIX}/stream?${GUEST_SHARE_PARAM}=${shareId}`,
+            { headers: { cookie } },
+          ),
+        ),
+      );
+      assert.strictEqual(defaultStreamResponse.status, 200);
+      assert.strictEqual(
+        defaultStreamResponse.headers.get("cache-control"),
+        "no-store, no-transform",
+      );
+      const defaultSseText = yield* Effect.promise(() => defaultStreamResponse.text());
+      const defaultDataLine = defaultSseText.split("\n").find((line) => line.startsWith("data: "));
+      assert.isDefined(defaultDataLine);
+      const defaultRawEvent = JSON.parse(defaultDataLine!.slice("data: ".length)) as {
+        readonly item: { readonly ids?: ReadonlyArray<string> };
+      };
+      assert.isUndefined(defaultRawEvent.item.ids);
+      const defaultDecodedEvent = decodeGuestStreamEvent(defaultDataLine!.slice("data: ".length));
+      assert.strictEqual(defaultDecodedEvent.type, "thread");
+      if (defaultDecodedEvent.type === "thread" && defaultDecodedEvent.item.kind === "snapshot") {
+        assert.isUndefined(defaultDecodedEvent.item.turnItemsOmitLocalVisible);
+        assert.strictEqual(defaultDecodedEvent.item.projection.turnItems.length, 1);
+      }
+
+      const streamResponse = yield* Effect.promise(() =>
+        handler(
+          new Request(
+            `http://localhost${GUEST_ROUTE_PREFIX}/stream?${GUEST_SHARE_PARAM}=${shareId}&compactTurnItems=1&dedupeBodies=1&compactIds=1`,
             {
               headers: { cookie },
             },
@@ -126,11 +164,29 @@ it.effect("compacts guest SSE snapshots and history pages with ID tables on the 
         assert.strictEqual(decodedEvent.item.projection.turnItems.length, 0);
         assert.strictEqual(decodedEvent.item.projection.visibleTurnItems[0]?.item.id, turnItem.id);
       }
+      assert.deepStrictEqual(seenStreamOptions, [
+        { compactTurnItems: false, dedupeBodies: false, compactIds: false },
+        { compactTurnItems: true, dedupeBodies: true, compactIds: true },
+      ]);
+
+      const defaultHistoryResponse = yield* Effect.promise(() =>
+        handler(
+          new Request(
+            `http://localhost${GUEST_HISTORY_ROUTE}?${GUEST_SHARE_PARAM}=${shareId}&cursor=c1`,
+            { headers: { cookie } },
+          ),
+        ),
+      );
+      assert.strictEqual(defaultHistoryResponse.status, 200);
+      const defaultRawHistory = (yield* Effect.promise(() => defaultHistoryResponse.json())) as {
+        readonly ids?: ReadonlyArray<string>;
+      };
+      assert.isUndefined(defaultRawHistory.ids);
 
       const historyResponse = yield* Effect.promise(() =>
         handler(
           new Request(
-            `http://localhost${GUEST_HISTORY_ROUTE}?${GUEST_SHARE_PARAM}=${shareId}&cursor=c1`,
+            `http://localhost${GUEST_HISTORY_ROUTE}?${GUEST_SHARE_PARAM}=${shareId}&cursor=c1&compactIds=1`,
             { headers: { cookie } },
           ),
         ),

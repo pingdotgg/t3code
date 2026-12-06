@@ -6,6 +6,7 @@ import {
   OrchestrationV2ThreadStreamItem,
   OrchestrationV2TurnItem,
   type PeerLinkThreadReadError,
+  PEER_LINK_THREAD_HISTORY_ROUTE,
   PEER_LINK_THREAD_STREAM_ROUTE,
   ThreadId,
   TurnItemId,
@@ -371,11 +372,28 @@ it.effect(
         const a = yield* makeLaptop;
         yield* linkTo(a.links, b, "read-only");
 
-        const received = yield* Queue.unbounded<OrchestrationV2ThreadStreamItem>();
-        const subscription = yield* a.relay.subscribe(input).pipe(
-          Stream.runForEach((item) => Queue.offer(received, item)),
+        // Default subscription without client opt-ins keeps turnItems/bodies expanded while
+        // still using peer-to-peer compactIds (expanded transparently by PeerThreadRelay).
+        const defaultReceived = yield* Queue.unbounded<OrchestrationV2ThreadStreamItem>();
+        const defaultSub = yield* a.relay.subscribe(input).pipe(
+          Stream.runForEach((item) => Queue.offer(defaultReceived, item)),
           Effect.forkScoped,
         );
+        const defaultFirst = yield* Queue.take(defaultReceived);
+        expect(defaultFirst.kind).toBe("snapshot");
+        if (defaultFirst.kind === "snapshot") {
+          expect(defaultFirst.turnItemsOmitLocalVisible).toBeUndefined();
+          expect(defaultFirst.projection.turnItems).toHaveLength(1);
+        }
+        yield* Fiber.interrupt(defaultSub);
+
+        const received = yield* Queue.unbounded<OrchestrationV2ThreadStreamItem>();
+        const subscription = yield* a.relay
+          .subscribe({ ...input, acceptCompactTurnItems: true, acceptDedupedBodies: true })
+          .pipe(
+            Stream.runForEach((item) => Queue.offer(received, item)),
+            Effect.forkScoped,
+          );
 
         const first = yield* Queue.take(received);
         expect(first.kind).toBe("snapshot");
@@ -402,11 +420,16 @@ it.effect(
         expect(page.items[0]?.item.id).toBe(turnItem.id);
 
         const urls = yield* Ref.get(seenUrls);
-        const streamUrl = urls.find((url) => url.startsWith(PEER_LINK_THREAD_STREAM_ROUTE));
+        const streamUrls = urls.filter((url) => url.startsWith(PEER_LINK_THREAD_STREAM_ROUTE));
+        const defaultStreamUrl = streamUrls[0];
+        const compactStreamUrl = streamUrls[1];
         const historyUrl = urls.find((url) => url.startsWith(PEER_LINK_THREAD_HISTORY_ROUTE));
-        expect(streamUrl).toContain("compactTurnItems=1");
-        expect(streamUrl).toContain("dedupeBodies=1");
-        expect(streamUrl).toContain("compactIds=1");
+        expect(defaultStreamUrl).not.toContain("compactTurnItems=1");
+        expect(defaultStreamUrl).not.toContain("dedupeBodies=1");
+        expect(defaultStreamUrl).toContain("compactIds=1");
+        expect(compactStreamUrl).toContain("compactTurnItems=1");
+        expect(compactStreamUrl).toContain("dedupeBodies=1");
+        expect(compactStreamUrl).toContain("compactIds=1");
         expect(historyUrl).toContain("compactIds=1");
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
