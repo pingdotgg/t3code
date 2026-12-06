@@ -702,14 +702,19 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
     const verifySessionRead = Effect.fn("AcpRegistryDriver.verifySessionRead")(function* (
       id: string,
       directory?: string,
-      trackDiscovery = true,
+      source: "reconnect" | "probe" = "reconnect",
     ) {
       const cwd = confirmedAuthentication.sessionDirectory(id, directory) ?? host.paths.cwd;
-      const record = yield* confirmedAuthentication.beginVerification(id, cwd, trackDiscovery);
+      const record = yield* confirmedAuthentication.beginVerification(
+        id,
+        cwd,
+        source === "reconnect",
+      );
       return yield* makeAcpRegistryManagementRuntime({
         ...identity,
         settings: effectiveConfig,
-        environment: processEnvironment,
+        environment:
+          source === "probe" ? providerProbeEnvironment(processEnvironment) : processEnvironment,
         cwd,
         terminalAuthentication,
         sessionExtraRoots,
@@ -907,7 +912,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
       );
       let verifiedAnotherSession = false;
       for (const session of viewed.slice(1)) {
-        const readable = yield* verifySessionRead(session.nativeId, session.cwd, false).pipe(
+        const readable = yield* verifySessionRead(session.nativeId, session.cwd, "probe").pipe(
           Effect.orElseSucceed(() => false),
         );
         yield* publishRead(session.nativeId, readable);

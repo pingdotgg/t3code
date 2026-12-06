@@ -960,6 +960,7 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
           Stream.runHead,
           Effect.forkScoped({ startImmediately: true }),
         );
+        yield* fs.writeFileString(credential + ".probe", "");
         yield* instance.snapshot.refresh.pipe(Effect.provideService(ExplicitProviderRefresh, true));
         const reads = yield* changes.pipe(Stream.take(viewed.length), Stream.runCollect);
         expect(reads.map((read) => read.nativeId).sort()).toEqual(
@@ -967,6 +968,9 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
         );
         expect(reads[0]?.isSessionAccessDenied("excluded")).toBe(true);
         const restricted = Option.getOrThrow(yield* Fiber.join(denied));
+        expect((yield* fs.readFileString(credential + ".probe")).trim().split("\n")).toEqual(
+          viewed.map(() => "1"),
+        );
         expect(restricted.auth.status).not.toBe("unauthenticated");
         expect(restricted).toMatchObject({
           version: "1.5.9",
