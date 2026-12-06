@@ -1800,6 +1800,7 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
   steering?: { readonly agentVersion: string; readonly holdsFirstPrompt: boolean },
   options?: {
     readonly profileDirectory?: string;
+    readonly initialNativeThreadId?: string;
     readonly initialToolCalls?: ReadonlyArray<EffectAcpSchema.SessionUpdate>;
     readonly skipInitialReply?: boolean;
     readonly skipInitialUsage?: boolean;
@@ -2071,6 +2072,9 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
   const session = yield* adapter.openSession({
     threadId,
     providerSessionId: ProviderSessionId.make("provider-session-antigravity-wake"),
+    ...(options?.initialNativeThreadId === undefined
+      ? {}
+      : { initialNativeThreadId: options.initialNativeThreadId }),
     modelSelection,
     runtimePolicy,
   });
@@ -2094,7 +2098,7 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
     runtimePolicy,
   });
   const now = yield* DateTime.now;
-  const startTurn = (ordinal: number, continuation: boolean) =>
+  const startTurn = (ordinal: number, continuation: boolean, text = "chart the throughput") =>
     session.startTurn({
       appThread: {
         createdBy: "user",
@@ -2131,7 +2135,7 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
           ? { createdBy: "agent" as const, creationSource: "provider" as const }
           : { createdBy: "user" as const, creationSource: "web" as const }),
         messageId: MessageId.make(`message-antigravity-wake-${ordinal}`),
-        text: "chart the throughput",
+        text,
         attachments: [],
       },
       modelSelection,
@@ -3424,6 +3428,404 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
           "continuation must clear a detached pre-ownership 502 once the handed-off steer watcher observes its own USER_INPUT",
         );
       }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "carries uncommitted Turn 1 prompt counts across an ordinary Turn 2 into a later steer",
+    () =>
+      Effect.gen(function* () {
+        const { profileDirectory, appendStatusSteps } = yield* makeStatusStepAppender(
+          "t3-agy-ordinary-turn2-carryover-",
+        );
+        const turn2PromptReached = yield* Deferred.make<void>();
+        const opened = yield* openSessionWithRunningCommand(
+          { WaitMsBeforeAsync: 10000 },
+          undefined,
+          { agentVersion: "1.5.11", holdsFirstPrompt: false },
+          {
+            profileDirectory,
+            onSteerPrompt: ({ attempt }) =>
+              attempt === 1
+                ? Deferred.succeed(turn2PromptReached, undefined).pipe(Effect.andThen(Effect.never))
+                : Effect.never,
+          },
+        );
+        yield* opened.startTurn(1, false, "Prompt 1");
+        yield* opened.throughPromptSettled;
+        yield* Queue.take(opened.promptSettledWithBackgroundWork);
+        // Turn 1 completes cleanly BEFORE SQLite commits Prompt 1's USER_INPUT.
+        yield* opened.send({
+          sessionUpdate: "tool_call_update",
+          ...opened.command,
+          status: "completed",
+          rawOutput: { output: "Done.", exit_code: 0 },
+        });
+        yield* opened.send(opened.usage);
+        yield* TestClock.adjust("3 seconds");
+        const turn1Done = yield* opened.until((event) => event.type === "turn.terminal");
+        const turn1Terminal = turn1Done.at(-1);
+        assert.equal(turn1Terminal?.type === "turn.terminal" && turn1Terminal.status, "completed");
+        // Ordinary Turn 2 attaches while Prompt 1's USER_INPUT is still uncommitted.
+        yield* opened.startTurn(2, false, "Prompt 2");
+        const turn2Started = yield* opened.until((event) => event.type === "provider_turn.updated");
+        const turn2Id = turn2Started.flatMap((event) =>
+          event.type === "provider_turn.updated" ? [event.providerTurn.id] : [],
+        )[0]!;
+        yield* Deferred.await(turn2PromptReached);
+        // Prompt 1 commits before Steer C captures its baseline, while Prompt 2 is still uncommitted.
+        appendStatusSteps([
+          [14, 3, Buffer.from("Prompt 1")],
+          [15, 3, Buffer.from("Prompt 1 finished.")],
+        ]);
+        yield* opened.session.steerTurn({
+          threadId: ThreadId.make("thread-antigravity-wake"),
+          runId: RunId.make("run-antigravity-wake-2"),
+          providerThread: opened.providerThread,
+          providerTurnId: turn2Id,
+          message: {
+            messageId: MessageId.make("message-antigravity-ordinary-turn2-steer-c"),
+            text: "Unanswered Steer C",
+            attachments: [],
+            createdBy: "user",
+            creationSource: "web",
+          },
+        });
+        // Only Prompt 2's delayed USER_INPUT + DONE planner response commit; Steer C hangs.
+        appendStatusSteps([
+          [14, 3, Buffer.from("Prompt 2")],
+          [15, 3, Buffer.from("Prompt 2 finished.")],
+        ]);
+        yield* TestClock.adjust("16 minutes");
+        const turn2Done = yield* opened.until((event) => event.type === "turn.terminal");
+        const turn2Terminal = turn2Done.at(-1);
+        assert.equal(
+          turn2Terminal?.type === "turn.terminal" && turn2Terminal.status,
+          "failed",
+          "Steer C after an ordinary Turn 2 must not falsely complete from Prompt 2's delayed USER_INPUT",
+        );
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "preserves uncommitted prompt counts across a soft interrupt into a continuation steer",
+    () =>
+      Effect.gen(function* () {
+        const { profileDirectory, appendStatusSteps } = yield* makeStatusStepAppender(
+          "t3-agy-soft-interrupt-anchor-",
+        );
+        const opened = yield* openSessionWithRunningCommand(
+          { WaitMsBeforeAsync: 10000 },
+          undefined,
+          { agentVersion: "1.5.11", holdsFirstPrompt: false },
+          {
+            profileDirectory,
+            onSteerPrompt: () => Effect.never,
+          },
+        );
+        yield* opened.startTurn(1, false, "Prompt 1");
+        const settled = yield* opened.throughPromptSettled;
+        yield* Queue.take(opened.promptSettledWithBackgroundWork);
+        const turn1Id = settled.flatMap((event) =>
+          event.type === "provider_turn.updated" ? [event.providerTurn.id] : [],
+        )[0]!;
+        // Soft-interrupt Turn 1 before SQLite commits Prompt 1's USER_INPUT.
+        yield* opened.session.interruptTurn({
+          providerThread: opened.providerThread,
+          providerTurnId: turn1Id,
+        });
+        const turn1Done = yield* opened.until((event) => event.type === "turn.terminal");
+        const turn1Terminal = turn1Done.at(-1);
+        assert.equal(
+          turn1Terminal?.type === "turn.terminal" && turn1Terminal.status,
+          "interrupted",
+        );
+        // Detached wake starts Continuation Turn 2; Steer B hangs before Prompt 1 commits.
+        yield* opened.send({
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "Background wake update." },
+        });
+        yield* opened.startTurn(2, true);
+        const turn2Started = yield* opened.until((event) => event.type === "provider_turn.updated");
+        const turn2Id = turn2Started.flatMap((event) =>
+          event.type === "provider_turn.updated" ? [event.providerTurn.id] : [],
+        )[0]!;
+        yield* opened.session.steerTurn({
+          threadId: ThreadId.make("thread-antigravity-wake"),
+          runId: RunId.make("run-antigravity-wake-2"),
+          providerThread: opened.providerThread,
+          providerTurnId: turn2Id,
+          message: {
+            messageId: MessageId.make("message-antigravity-soft-interrupt-steer-b"),
+            text: "Unanswered continuation steer after soft interrupt",
+            attachments: [],
+            createdBy: "user",
+            creationSource: "web",
+          },
+        });
+        // Only Turn 1's delayed USER_INPUT + DONE planner response commit; Steer B never answers.
+        appendStatusSteps([
+          [14, 3, Buffer.from("Prompt 1")],
+          [15, 3, Buffer.from("Prompt 1 finished.")],
+        ]);
+        yield* TestClock.adjust("16 minutes");
+        const turn2Done = yield* opened.until((event) => event.type === "turn.terminal");
+        const turn2Terminal = turn2Done.at(-1);
+        assert.equal(
+          turn2Terminal?.type === "turn.terminal" && turn2Terminal.status,
+          "failed",
+          "soft interrupt must preserve uncommitted prompt counts so a continuation steer cannot complete from Turn 1's delayed USER_INPUT",
+        );
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "anchors a resumed session before Turn 1 so a locked Turn 1 still protects a later steer",
+    () =>
+      Effect.gen(function* () {
+        const { profileDirectory, dbPath, appendStatusSteps } = yield* makeStatusStepAppender(
+          "t3-agy-resumed-pre-dispatch-anchor-",
+        );
+        // Historical steps already in SQLite before resuming the session.
+        appendStatusSteps([
+          [14, 3, Buffer.from("Please continue with the other changes.")],
+          [15, 3, Buffer.from("Earlier session reply.")],
+        ]);
+        const opened = yield* openSessionWithRunningCommand(
+          {},
+          undefined,
+          { agentVersion: "1.5.11", holdsFirstPrompt: true },
+          {
+            profileDirectory,
+            initialNativeThreadId: "mock-session-1",
+            initialToolCalls: [],
+            skipInitialReply: true,
+            skipInitialUsage: true,
+            onSteerPrompt: () => Effect.never,
+          },
+        );
+        // Lock SQLite exclusively while Turn 1 captures its own baseline after resume.
+        const lockConn = new NodeSqlite.DatabaseSync(dbPath);
+        try {
+          lockConn.exec("BEGIN EXCLUSIVE");
+          yield* opened.startTurn(1, false, "continue");
+        } finally {
+          try {
+            lockConn.exec("ROLLBACK");
+          } finally {
+            lockConn.close();
+          }
+        }
+        yield* opened.send({
+          sessionUpdate: "agent_thought_chunk",
+          content: { type: "text", text: "Resumed Turn 1 thinking." },
+        });
+        const beforeSteer = yield* opened.until(
+          (event) => event.type === "turn_item.updated" && event.turnItem.type === "reasoning",
+        );
+        const providerTurnId = beforeSteer.flatMap((event) =>
+          event.type === "provider_turn.updated" ? [event.providerTurn.id] : [],
+        )[0]!;
+        yield* opened.session.steerTurn({
+          threadId: ThreadId.make("thread-antigravity-wake"),
+          runId: RunId.make("run-antigravity-wake-1"),
+          providerThread: opened.providerThread,
+          providerTurnId,
+          message: {
+            messageId: MessageId.make("message-antigravity-resumed-steer-b"),
+            text: "Unanswered steer B on resumed session",
+            attachments: [],
+            createdBy: "user",
+            creationSource: "web",
+          },
+        });
+        // Only Turn 1's delayed USER_INPUT ("continue") + DONE planner response commit; Steer B hangs.
+        appendStatusSteps([
+          [14, 3, Buffer.from("continue")],
+          [15, 3, Buffer.from("Turn 1 finished.")],
+        ]);
+        yield* TestClock.adjust("16 minutes");
+        const turnDone = yield* opened.until((event) => event.type === "turn.terminal");
+        const terminal = turnDone.at(-1);
+        assert.equal(
+          terminal?.type === "turn.terminal" && terminal.status,
+          "failed",
+          "resumed session pre-dispatch anchor must keep Steer B from completing on locked Turn 1's delayed USER_INPUT",
+        );
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect("bounds ordinary Turn 2 errors and refusals to Turn 2's own USER_INPUT", () =>
+    Effect.gen(function* () {
+      const { profileDirectory, appendStatusSteps } = yield* makeStatusStepAppender(
+        "t3-agy-ordinary-turn2-ownership-",
+      );
+      const badGateway = Buffer.from(
+        "Agent execution terminated due to error.\u0012agent executor error: HTTP 502 Bad Gateway",
+      );
+      const quotaError = Buffer.from(
+        "Agent execution terminated due to error.\u0012You have exhausted your capacity on this model. Your quota will reset after 4m42s. STATUS_QUOTA_ERROR",
+      );
+      const turn2Reached = yield* Deferred.make<void>();
+      const turn2Release = yield* Deferred.make<EffectAcpSchema.PromptResponse>();
+      const turn3Reached = yield* Deferred.make<void>();
+      const turn3Release = yield* Deferred.make<EffectAcpSchema.PromptResponse>();
+      const opened = yield* openSessionWithRunningCommand(
+        { WaitMsBeforeAsync: 10000 },
+        undefined,
+        { agentVersion: "1.5.11", holdsFirstPrompt: false },
+        {
+          profileDirectory,
+          onSteerPrompt: ({ attempt, send }) =>
+            Effect.gen(function* () {
+              if (attempt === 1) {
+                yield* Deferred.succeed(turn2Reached, undefined);
+                const result = yield* Deferred.await(turn2Release);
+                yield* send({
+                  sessionUpdate: "agent_message_chunk",
+                  content: { type: "text", text: "Turn 2 answered cleanly." },
+                });
+                yield* send({ sessionUpdate: "usage_update", used: 9000, size: 1048576 });
+                return result;
+              }
+              yield* Deferred.succeed(turn3Reached, undefined);
+              return yield* Deferred.await(turn3Release);
+            }),
+        },
+      );
+      yield* opened.startTurn(1, false, "Prompt 1");
+      yield* opened.throughPromptSettled;
+      yield* Queue.take(opened.promptSettledWithBackgroundWork);
+      appendStatusSteps([
+        [14, 3, Buffer.from("Prompt 1")],
+        [15, 3, Buffer.from("Turn 1 done.")],
+      ]);
+      yield* opened.send({
+        sessionUpdate: "tool_call_update",
+        ...opened.command,
+        status: "completed",
+        rawOutput: { output: "Done.", exit_code: 0 },
+      });
+      yield* opened.send(opened.usage);
+      yield* TestClock.adjust("3 seconds");
+      const turn1Done = yield* opened.until((event) => event.type === "turn.terminal");
+      const turn1Terminal = turn1Done.at(-1);
+      assert.equal(turn1Terminal?.type === "turn.terminal" && turn1Terminal.status, "completed");
+
+      // Ordinary Turn 2: late Turn 1 502 lands after Turn 2's baseline, before Turn 2's USER_INPUT.
+      yield* opened.startTurn(2, false, "Prompt 2");
+      yield* Deferred.await(turn2Reached);
+      appendStatusSteps([
+        [17, 3, badGateway],
+        [14, 3, Buffer.from("Prompt 2")],
+        [15, 3, Buffer.from("Turn 2 answered cleanly.")],
+      ]);
+      yield* Deferred.succeed(turn2Release, { stopReason: "end_turn" });
+      const turn2Done = yield* opened.until((event) => event.type === "turn.terminal");
+      const turn2Terminal = turn2Done.at(-1);
+      assert.equal(
+        turn2Terminal?.type === "turn.terminal" && turn2Terminal.status,
+        "completed",
+        "a late Turn 1 502 committed before Turn 2's USER_INPUT must not fail Turn 2",
+      );
+
+      // Ordinary Turn 3: late Turn 2 quota error lands after Turn 3's baseline before Turn 3's USER_INPUT.
+      yield* opened.startTurn(3, false, "Prompt 3");
+      yield* Deferred.await(turn3Reached);
+      appendStatusSteps([[17, 3, quotaError]]);
+      yield* Deferred.succeed(turn3Release, { stopReason: "refusal" });
+      const turn3Done = yield* opened.until((event) => event.type === "turn.terminal");
+      const turn3Terminal = turn3Done.at(-1);
+      assert.equal(turn3Terminal?.type, "turn.terminal");
+      if (turn3Terminal?.type === "turn.terminal") {
+        assert.equal(turn3Terminal.status, "failed");
+        assert.equal(turn3Terminal.failure?.class, "usage_limit");
+        assert.equal(turn3Terminal.failure?.code, "QUOTA_EXHAUSTED");
+        assert.equal(
+          turn3Terminal.failure?.resetAt ?? null,
+          null,
+          "a Turn 3 refusal before Turn 3's USER_INPUT must not borrow a prior turn's 429 resetAt",
+        );
+      }
+    }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect("retains steer ownership when a soft interrupt captures a pre-ownership 502", () =>
+    Effect.gen(function* () {
+      const { profileDirectory, appendStatusSteps } = yield* makeStatusStepAppender(
+        "t3-agy-soft-interrupt-pre-ownership-502-",
+      );
+      const badGateway = Buffer.from(
+        "Agent execution terminated due to error.\u0012agent executor error: HTTP 502 Bad Gateway",
+      );
+      const opened = yield* openSessionWithRunningCommand(
+        { WaitMsBeforeAsync: 10000 },
+        undefined,
+        { agentVersion: "1.5.11", holdsFirstPrompt: false },
+        {
+          profileDirectory,
+          onSteerPrompt: () => Effect.succeed({ stopReason: "end_turn" as const }),
+        },
+      );
+      yield* opened.startTurn(1, false, "initial prompt");
+      const settled = yield* opened.throughPromptSettled;
+      yield* Queue.take(opened.promptSettledWithBackgroundWork);
+      const turn1Id = settled.flatMap((event) =>
+        event.type === "provider_turn.updated" ? [event.providerTurn.id] : [],
+      )[0]!;
+      appendStatusSteps([
+        [14, 3, Buffer.from("initial prompt")],
+        [15, 3, Buffer.from("Started daemon.")],
+      ]);
+      yield* opened.session.steerTurn({
+        threadId: ThreadId.make("thread-antigravity-wake"),
+        runId: RunId.make("run-antigravity-wake-1"),
+        providerThread: opened.providerThread,
+        providerTurnId: turn1Id,
+        message: {
+          messageId: MessageId.make("message-antigravity-soft-interrupt-502-steer"),
+          text: "Steer B before soft interrupt",
+          attachments: [],
+          createdBy: "user",
+          creationSource: "web",
+        },
+      });
+      yield* Queue.take(opened.promptSettledWithBackgroundWork);
+      // Predecessor 502 lands before Steer B's USER_INPUT; soft interrupt captures it as tentative
+      // while replacing postSettleOutcomeCheck with a fresh baseline.
+      appendStatusSteps([[17, 3, badGateway]]);
+      yield* opened.session.interruptTurn({
+        providerThread: opened.providerThread,
+        providerTurnId: turn1Id,
+      });
+      const turn1Done = yield* opened.until((event) => event.type === "turn.terminal");
+      const turn1Terminal = turn1Done.at(-1);
+      assert.equal(turn1Terminal?.type === "turn.terminal" && turn1Terminal.status, "interrupted");
+      // Steer B's USER_INPUT and clean detached follow-up commit; Continuation Turn 2 completes cleanly.
+      appendStatusSteps([
+        [14, 3, Buffer.from("Steer B before soft interrupt")],
+        [15, 3, Buffer.from("Clean detached reply.")],
+      ]);
+      yield* opened.send({
+        sessionUpdate: "tool_call_update",
+        ...opened.command,
+        status: "completed",
+        rawOutput: { output: "Daemon ready.", exit_code: 0 },
+      });
+      yield* opened.send({
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text: "Clean detached reply." },
+      });
+      yield* opened.send(opened.usage);
+      yield* opened.startTurn(2, true);
+      yield* TestClock.adjust("3 seconds");
+      const turn2Done = yield* opened.until((event) => event.type === "turn.terminal");
+      const turn2Terminal = turn2Done.at(-1);
+      assert.equal(
+        turn2Terminal?.type === "turn.terminal" && turn2Terminal.status,
+        "completed",
+        "continuation must clear a soft-interrupt tentative 502 once the original steer watcher observes its own USER_INPUT",
+      );
+    }).pipe(Effect.provide(layerSession)),
   );
 
   it.effect(

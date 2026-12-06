@@ -11,6 +11,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type * as EffectAcpSchema from "effect-acp/compat";
 
+import { protoFields } from "./AntigravityChildWork.ts";
 import { antigravityManagedPath, antigravityProfileRoot } from "./AntigravityProfilePaths.ts";
 
 // CORTEX_STEP_TYPE_ERROR_MESSAGE in the native trajectory.
@@ -23,8 +24,12 @@ const USER_INPUT_STEP_TYPE = 14;
 const DONE_STEP_STATUS = 3;
 // The harness error text leads the payload; a Go stack trace follows it.
 const MAX_ERROR_PAYLOAD_BYTES = 16_384;
-// Bounded slice of a USER_INPUT payload used only to reconcile unanchored prompts on resumed sessions.
-const MAX_USER_INPUT_MATCH_BYTES = 131_072;
+// Bounded payload size decoded in JS when reconciling unanchored prompts on double-locked resumed sessions.
+const MAX_USER_INPUT_MATCH_BYTES = 1024 * 1024;
+const HUGE_USER_INPUT_EDGE_BYTES = 4_096;
+const utf8StrictDecoder = new TextDecoder("utf-8", { fatal: true });
+const utf8LossyDecoder = new TextDecoder();
+const utf8Encoder = new TextEncoder();
 // The Go harness's rendering of a Google API error, as the agent's api_errors.py reads it.
 // Status is a gRPC code, or an HTTP status line such as "502 Bad Gateway". A message
 // stops at the next error, so each start scans its own span and the match stays linear.
@@ -159,6 +164,106 @@ const parseStep = (
   };
 };
 
+const isPlainTextBytes = (bytes: Uint8Array): boolean => {
+  for (let i = 0; i < bytes.length; i += 1) {
+    const byte = bytes[i]!;
+    if (byte < 0x20 && byte !== 0x09 && byte !== 0x0a && byte !== 0x0d) {
+      return false;
+    }
+  }
+  return true;
+};
+
+const extractUserInputCandidateStrings = (payload: Uint8Array): Array<string> => {
+  if (isPlainTextBytes(payload)) {
+    const raw = utf8LossyDecoder.decode(payload).trim();
+    return raw.length > 0 ? [raw] : [];
+  }
+  const candidates: Array<string> = [];
+  const visit = (bytes: Uint8Array, depth: number): boolean => {
+    if (isPlainTextBytes(bytes)) return false;
+    let fields: ReadonlyArray<readonly [number, Uint8Array]>;
+    try {
+      fields = protoFields(bytes);
+    } catch {
+      return false;
+    }
+    if (fields.length === 0) return false;
+    for (const [, value] of fields) {
+      if (value.length === 0) continue;
+      if (depth < 4 && !isPlainTextBytes(value) && visit(value, depth + 1)) {
+        continue;
+      }
+      try {
+        const decoded = utf8StrictDecoder.decode(value).trim();
+        if (decoded.length > 0) {
+          candidates.push(decoded);
+        }
+      } catch {
+        // Ignore non-UTF-8 binary fields such as embedded attachments.
+      }
+    }
+    return true;
+  };
+  if (!visit(payload, 0) || candidates.length === 0) {
+    const raw = utf8LossyDecoder.decode(payload).trim();
+    if (raw.length > 0) {
+      candidates.push(raw);
+    }
+  }
+  return candidates;
+};
+
+const matchesUserInputCandidate = (candidate: string, expected: string): boolean => {
+  if (candidate === expected) return true;
+  // T3 may prepend instructions or app context before the user's message inside one text block.
+  if (
+    (candidate.startsWith("<t3_code_instructions>") || candidate.startsWith("<t3_app_context>")) &&
+    candidate.endsWith(`\n\n${expected}`)
+  ) {
+    return true;
+  }
+  return false;
+};
+
+const matchesUnanchoredUserInputRow = (
+  database: NodeSqlite.DatabaseSync,
+  row: Record<string, unknown> | undefined,
+  expectedRaw: string,
+): boolean => {
+  const expected = expectedRaw.trim();
+  if (expected.length === 0 || typeof row?.idx !== "number") return false;
+  if (typeof row.payload === "string") {
+    return matchesUserInputCandidate(row.payload.trim(), expected);
+  }
+  if (row.payload instanceof Uint8Array) {
+    return extractUserInputCandidateStrings(row.payload).some((candidate) =>
+      matchesUserInputCandidate(candidate, expected),
+    );
+  }
+  // Payloads exceeding MAX_USER_INPUT_MATCH_BYTES stay in SQLite; match exact bytes or both 4 KiB
+  // edges for oversized prompts without truncating the expected text to its prefix.
+  const expectedBytes = utf8Encoder.encode(expected);
+  const size = typeof row.size === "number" ? row.size : 0;
+  if (size < expectedBytes.length) return false;
+  if (expectedBytes.length <= HUGE_USER_INPUT_EDGE_BYTES * 2) {
+    const exact = database
+      .prepare(
+        "SELECT (length(CAST(step_payload AS BLOB)) = ? AND CAST(step_payload AS BLOB) = ?) AS matched FROM steps WHERE idx = ?",
+      )
+      .get(expectedBytes.length, expectedBytes, row.idx);
+    return exact?.matched === 1;
+  }
+  const head = expectedBytes.subarray(0, HUGE_USER_INPUT_EDGE_BYTES);
+  const tail = expectedBytes.subarray(expectedBytes.length - HUGE_USER_INPUT_EDGE_BYTES);
+  const huge = database
+    .prepare(
+      "SELECT (instr(CAST(step_payload AS BLOB), ?) > 0 AND instr(CAST(step_payload AS BLOB), ?) > 0) AS matched FROM steps WHERE idx = ?",
+    )
+    .get(head, tail, row.idx);
+  return huge?.matched === 1;
+};
+
 // The final step is the current prompt's own; whether the model answered spans the whole turn.
 const inspectStepsAfter =
   (
@@ -171,6 +276,7 @@ const inspectStepsAfter =
     requireUserInputBeforeComplete?: boolean,
     boundErrorToOwnUserInput?: boolean,
     ownUserInputOffset = 0,
+    completionUserInputOffset = ownUserInputOffset,
   ) =>
   (database: NodeSqlite.DatabaseSync): StepInspection | undefined => {
     const hasStatus =
@@ -202,22 +308,31 @@ const inspectStepsAfter =
             maxExclusiveIndex,
           );
     if (typeof newestRow?.idx !== "number" || typeof newestRow?.type !== "number") return undefined;
-    const ownUserInputRow =
-      requireUserInputBeforeComplete === true || boundErrorToOwnUserInput === true
-        ? maxExclusiveIndex === undefined
+    const selectUserInputAtOffset = (offset: number) => {
+      const row =
+        maxExclusiveIndex === undefined
           ? database
               .prepare(
                 "SELECT idx FROM steps WHERE idx > ? AND step_type = ? ORDER BY idx ASC LIMIT 1 OFFSET ?",
               )
-              .get(startIndex, USER_INPUT_STEP_TYPE, ownUserInputOffset)
+              .get(startIndex, USER_INPUT_STEP_TYPE, offset)
           : database
               .prepare(
                 "SELECT idx FROM steps WHERE idx > ? AND idx < ? AND step_type = ? ORDER BY idx ASC LIMIT 1 OFFSET ?",
               )
-              .get(startIndex, maxExclusiveIndex, USER_INPUT_STEP_TYPE, ownUserInputOffset)
-        : undefined;
+              .get(startIndex, maxExclusiveIndex, USER_INPUT_STEP_TYPE, offset);
+      return typeof row?.idx === "number" ? row.idx : undefined;
+    };
     const ownUserInputIndex =
-      typeof ownUserInputRow?.idx === "number" ? ownUserInputRow.idx : undefined;
+      requireUserInputBeforeComplete === true || boundErrorToOwnUserInput === true
+        ? selectUserInputAtOffset(ownUserInputOffset)
+        : undefined;
+    const completionUserInputIndex =
+      requireUserInputBeforeComplete !== true
+        ? undefined
+        : completionUserInputOffset === ownUserInputOffset
+          ? ownUserInputIndex
+          : selectUserInputAtOffset(completionUserInputOffset);
     const baseErrorLowerBound =
       ignoreErrorAtOrBefore === undefined
         ? startIndex
@@ -273,9 +388,9 @@ const inspectStepsAfter =
     const completionLowerBound =
       requireUserInputBeforeComplete !== true
         ? progressLowerBound
-        : ownUserInputIndex === undefined
+        : completionUserInputIndex === undefined
           ? undefined
-          : Math.max(progressLowerBound, ownUserInputIndex);
+          : Math.max(progressLowerBound, completionUserInputIndex);
     const hasPlannerResponseAfterBound =
       completionLowerBound === undefined
         ? false
@@ -473,6 +588,7 @@ type PromptOutcomeCheck = ((
 ) => Effect.Effect<ReturnType<typeof turnFailure> | "completed" | "inconclusive">) & {
   readonly baselineUnavailable?: boolean;
   readonly remainingUnanchoredPriorPromptCount?: number;
+  readonly outstandingPriorPromptCount?: number;
   readonly hasUserInputSinceBaseline?: () => Effect.Effect<boolean>;
   readonly ownUserInputIndex?: (userInputOffsetDelta?: number) => Effect.Effect<number | undefined>;
 };
@@ -647,38 +763,28 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
           }
           const recentRows = database
             .prepare(
-              `SELECT CASE
-                 WHEN length(step_payload) <= ? THEN step_payload
-                 ELSE substr(step_payload, length(step_payload) - ?)
-               END AS payload
+              `SELECT idx, length(CAST(step_payload AS BLOB)) AS size,
+                 CASE WHEN length(CAST(step_payload AS BLOB)) <= ? THEN step_payload END AS payload
                FROM steps WHERE idx <= ? AND step_type = ? ORDER BY idx DESC LIMIT ?`,
             )
             .all(
               MAX_USER_INPUT_MATCH_BYTES,
-              MAX_USER_INPUT_MATCH_BYTES - 1,
               currentStartIndex,
               USER_INPUT_STEP_TYPE,
               unanchoredPriorPromptTexts.length,
-            );
-          const decoder = new TextDecoder();
-          const recentTexts = recentRows
-            .reverse()
-            .map((row) =>
-              typeof row?.payload === "string"
-                ? row.payload
-                : row?.payload instanceof Uint8Array
-                  ? decoder.decode(row.payload)
-                  : "",
-            );
+            )
+            .reverse();
           let matchedUnanchored = 0;
-          const maxCandidate = Math.min(recentTexts.length, unanchoredPriorPromptTexts.length);
+          const maxCandidate = Math.min(recentRows.length, unanchoredPriorPromptTexts.length);
           for (let count = maxCandidate; count >= 1; count -= 1) {
             let allMatched = true;
             for (let i = 0; i < count; i += 1) {
-              const needle = unanchoredPriorPromptTexts[i]!.trim();
               if (
-                needle.length === 0 ||
-                !recentTexts[recentTexts.length - count + i]!.includes(needle)
+                !matchesUnanchoredUserInputRow(
+                  database,
+                  recentRows[recentRows.length - count + i],
+                  unanchoredPriorPromptTexts[i]!,
+                )
               ) {
                 allMatched = false;
                 break;
@@ -720,6 +826,11 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
   const ownUserInputOffset = hasCountAnchor
     ? Math.max(0, priorPromptCount + unanchoredPriorPromptCount - committedPriorUserInputs)
     : remainingUnanchoredPriorPromptCount;
+  // Without a trusted pre-dispatch log anchor, text matches can still collide with an identical
+  // historical prompt, so keep completion ownership conservative while avoiding false 502 shifts.
+  const completionUserInputOffset = hasCountAnchor
+    ? ownUserInputOffset
+    : unanchoredPriorPromptCount;
   const baseTurnStartIndex = matchedTurnBaseline ? turnBaseline.startIndex : startIndex;
   const turnStartIndex =
     matchedTurnBaseline &&
@@ -748,19 +859,16 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
           afterLookup.file.info.ino === before.identity.ino));
     return { afterLookup, sameFile } as const;
   });
-  const effectiveUserInputOffset = (userInputOffsetDelta?: number): number =>
-    ownUserInputOffset +
+  const effectiveUserInputOffset = (baseOffset: number, userInputOffsetDelta?: number): number =>
+    baseOffset +
     (typeof userInputOffsetDelta === "number" &&
     Number.isInteger(userInputOffsetDelta) &&
     userInputOffsetDelta > 0
       ? userInputOffsetDelta
       : 0);
-  const ownUserInputIndex = Effect.fn("AntigravityTurnOutcome.ownUserInputIndex")(function* (
-    userInputOffsetDelta?: number,
-  ) {
+  const readUserInputIndexAtOffset = Effect.fnUntraced(function* (offset: number) {
     const { afterLookup, sameFile } = yield* lookupManagedLogAfter();
     if (!sameFile || afterLookup._tag !== "managed") return undefined;
-    const offset = effectiveUserInputOffset(userInputOffsetDelta);
     return yield* readSteps(afterLookup.file.path, (database) => {
       const row = database
         .prepare(
@@ -770,9 +878,16 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
       return typeof row?.idx === "number" ? row.idx : undefined;
     }).pipe(Effect.orElseSucceed(() => undefined));
   });
+  const ownUserInputIndex = Effect.fn("AntigravityTurnOutcome.ownUserInputIndex")(function* (
+    userInputOffsetDelta?: number,
+  ) {
+    return yield* readUserInputIndexAtOffset(
+      effectiveUserInputOffset(ownUserInputOffset, userInputOffsetDelta),
+    );
+  });
   const hasUserInputSinceBaseline = Effect.fn("AntigravityTurnOutcome.hasUserInputSinceBaseline")(
     function* () {
-      return (yield* ownUserInputIndex()) !== undefined;
+      return (yield* readUserInputIndexAtOffset(completionUserInputOffset)) !== undefined;
     },
   );
   const check: PromptOutcomeCheck = Object.assign(
@@ -836,7 +951,8 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
                 options?.requireUserInputUpperBound,
                 options?.requireUserInputBeforeComplete,
                 options?.boundErrorToOwnUserInput,
-                effectiveUserInputOffset(options?.userInputOffsetDelta),
+                effectiveUserInputOffset(ownUserInputOffset, options?.userInputOffsetDelta),
+                effectiveUserInputOffset(completionUserInputOffset, options?.userInputOffsetDelta),
               ),
             ).pipe(
               Effect.map((inspection) => ({ _tag: "ok" as const, inspection })),
@@ -884,6 +1000,7 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
     {
       hasUserInputSinceBaseline,
       ownUserInputIndex,
+      ...(hasCountAnchor ? { outstandingPriorPromptCount: ownUserInputOffset } : {}),
       ...(unanchoredPriorPromptTexts !== undefined && !hasCountAnchor
         ? { remainingUnanchoredPriorPromptCount }
         : {}),

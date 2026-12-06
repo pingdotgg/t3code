@@ -1375,14 +1375,119 @@ describe("watchAntigravityPromptOutcome", () => {
         [USER_INPUT, 3, Buffer.from("Resumed Steer B")],
         [PLANNER_RESPONSE, 3, reply],
       ]);
-      assert.isTrue(yield* resumedAfterCommit.hasUserInputSinceBaseline!());
-      assert.equal(
+      // Exact text match drops error-ownership offset to 0 so a clean steer ignores a prior 502,
+      // while completion ownership stays conservative without a trusted pre-dispatch log anchor.
+      assert.isDefined(yield* resumedAfterCommit.ownUserInputIndex!());
+      assert.isUndefined(
+        yield* resumedAfterCommit({ stopReason: "end_turn" }, { boundErrorToOwnUserInput: true }),
+      );
+      assert.isFalse(yield* resumedAfterCommit.hasUserInputSinceBaseline!());
+      assert.isUndefined(
         yield* resumedAfterCommit(
           { stopReason: "end_turn" },
           { retired: true, requireUserInputBeforeComplete: true, boundErrorToOwnUserInput: true },
         ),
-        "completed",
       );
+      // Substring overlap with a historical prompt ("Please continue with the other changes." vs
+      // "continue") must never treat the unanchored prompt as committed, while an oversized >128 KiB
+      // committed prompt must still match without prefix/tail truncation.
+      const resumedEdgeSessionId = "d21a8874-1c56-48ef-a0de-119b4c9e2002";
+      const resumedEdgeDbPath = path.join(conversations, `${resumedEdgeSessionId}.db`);
+      const writeResumedEdgeSteps = (
+        steps: ReadonlyArray<readonly [number, number, Uint8Array]>,
+      ) => {
+        const database = new NodeSqlite.DatabaseSync(resumedEdgeDbPath);
+        try {
+          database.exec(
+            "CREATE TABLE IF NOT EXISTS steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, step_payload BLOB)",
+          );
+          const nextRow = database
+            .prepare("SELECT coalesce(max(idx), -1) + 1 AS next FROM steps")
+            .get();
+          let nextIdx = typeof nextRow?.next === "number" ? nextRow.next : 0;
+          const insert = database.prepare("INSERT INTO steps VALUES (?, ?, ?, ?)");
+          for (const [type, status, payload] of steps) {
+            insert.run(nextIdx++, type, status, payload);
+          }
+        } finally {
+          database.close();
+        }
+      };
+      writeResumedEdgeSteps([
+        [USER_INPUT, 3, Buffer.from("Please continue with the other changes.")],
+      ]);
+      const substringCheck = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+        undefined,
+        {
+          unanchoredPriorPromptCount: 1,
+          unanchoredPriorPromptTexts: ["continue"],
+        },
+      );
+      assert.equal(substringCheck.remainingUnanchoredPriorPromptCount, 1);
+      writeResumedEdgeSteps([
+        [USER_INPUT, 3, Buffer.from("continue")],
+        [PLANNER_RESPONSE, 3, reply],
+      ]);
+      assert.isUndefined(yield* substringCheck.ownUserInputIndex!());
+      assert.isFalse(yield* substringCheck.hasUserInputSinceBaseline!());
+      const hugePromptText = `prefix-${"a".repeat(160_000)}-suffix`;
+      writeResumedEdgeSteps([[USER_INPUT, 3, Buffer.from(hugePromptText)]]);
+      const hugeCommittedCheck = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+        undefined,
+        {
+          unanchoredPriorPromptCount: 1,
+          unanchoredPriorPromptTexts: [hugePromptText],
+        },
+      );
+      assert.equal(hugeCommittedCheck.remainingUnanchoredPriorPromptCount, 0);
+      writeResumedEdgeSteps([
+        [ERROR_MESSAGE, 3, BAD_GATEWAY_ERROR],
+        [USER_INPUT, 3, Buffer.from("Clean steer after huge prompt")],
+        [PLANNER_RESPONSE, 3, reply],
+      ]);
+      assert.isDefined(yield* hugeCommittedCheck.ownUserInputIndex!());
+      assert.isUndefined(
+        yield* hugeCommittedCheck({ stopReason: "end_turn" }, { boundErrorToOwnUserInput: true }),
+      );
+      assert.isFalse(yield* hugeCommittedCheck.hasUserInputSinceBaseline!());
+
+      // Ordinary prompts with boundErrorToOwnUserInput ignore late prior-turn 502/429 steps once
+      // their own USER_INPUT commits (and never inherit prior 429 metadata on refusal), while
+      // genuine pre-USER_INPUT end_turn errors still fail.
+      const ordinaryBoundCheck = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+      );
+      writeResumedEdgeSteps([[ERROR_MESSAGE, 3, STATUS_QUOTA_ERROR]]);
+      const preInputRefusal = yield* ordinaryBoundCheck(
+        { stopReason: "refusal" },
+        { boundErrorToOwnUserInput: true },
+      );
+      assert.equal(failureOf(preInputRefusal)?.failure.code, "QUOTA_EXHAUSTED");
+      assert.isUndefined(failureOf(preInputRefusal)?.failure.resetAt);
+      assert.equal(
+        failureOf(
+          yield* ordinaryBoundCheck({ stopReason: "end_turn" }, { boundErrorToOwnUserInput: true }),
+        )?.failure.code,
+        "RESOURCE_EXHAUSTED",
+      );
+      writeResumedEdgeSteps([
+        [USER_INPUT, 3, Buffer.from("Turn 2 own input")],
+        [PLANNER_RESPONSE, 3, reply],
+      ]);
+      assert.isUndefined(
+        yield* ordinaryBoundCheck({ stopReason: "end_turn" }, { boundErrorToOwnUserInput: true }),
+      );
+      const postInputRefusal = yield* ordinaryBoundCheck(
+        { stopReason: "refusal" },
+        { boundErrorToOwnUserInput: true },
+      );
+      assert.equal(failureOf(postInputRefusal)?.failure.code, "QUOTA_EXHAUSTED");
+      assert.isUndefined(failureOf(postInputRefusal)?.failure.resetAt);
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 });
