@@ -1264,9 +1264,9 @@ final class ComposeTab: UIView, UITabBarDelegate {
     let action: WorkspaceComposeAction.Action = (
       title, systemImage, { [onPress] in onPress.callAndForget(()) }
     )
-    let wasNil = WorkspaceComposeAction.action == nil
+    let previous = WorkspaceComposeAction.action
     WorkspaceComposeAction.action = action
-    if wasNil {
+    if previous?.title != title || previous?.systemImage != systemImage {
       NotificationCenter.default.post(name: WorkspaceComposeAction.changed, object: nil)
     }
   }
