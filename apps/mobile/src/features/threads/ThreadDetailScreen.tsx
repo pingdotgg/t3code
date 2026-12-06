@@ -75,12 +75,16 @@ import { useDeadlinePassed } from "../../lib/clock";
 import {
   BACKGROUND_WORK_STOP_RETRY_AFTER_MS,
   type BackgroundWorkStopRequest,
+  deriveRunlessWorkStartedAt,
+  deriveThreadActivityRun,
+  deriveThreadStructureRuntime,
   isBackgroundWorkStopPending,
   limitRecoveryOwnsSnooze,
   presentPendingBackgroundWork,
   presentProviderGoal,
   providerGoalControls,
 } from "@t3tools/client-runtime/state/thread-execution";
+import { resolveThreadWorkingStartedAt } from "@t3tools/client-runtime/state/models";
 import { resolveSubagentPillSegment } from "@t3tools/client-runtime/state/thread-subagents";
 import {
   formatModelSelectionEffort,
@@ -991,14 +995,31 @@ function ThreadDetailBody(
   const jumpToResponseStart = () => {
     if (responseStartTarget.kind === "none") return;
     const ref = props.selectedThreadDetailRef;
-    const latestRun = props.activityRun;
-    const activeWorkStartedAt = props.activeWorkStartedAt;
     const feedCache = createThreadFeedCache();
     const readVisibility = () => {
       const currentPreferences = appAtomRegistry.get(mobilePreferencesAtom);
       return AsyncResult.isSuccess(currentPreferences)
         ? (currentPreferences.value.toolCallVisibility ?? "showAll")
         : "showAll";
+    };
+    const readRunActivity = (detailRef: ScopedThreadRef) => {
+      const detail = appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(detailRef));
+      const shell =
+        detail === null
+          ? appAtomRegistry.get(environmentThreadShells.threadShellAtom(detailRef))
+          : null;
+      const runtime = detail
+        ? deriveThreadStructureRuntime(detail.projection)
+        : (shell?.runtime ?? null);
+      const latestRun = detail
+        ? deriveThreadActivityRun(detail.projection)
+        : (shell?.latestRun ?? null);
+      const activeWorkStartedAt =
+        resolveThreadWorkingStartedAt({
+          latestRun,
+          runtime,
+        }) ?? (detail ? deriveRunlessWorkStartedAt(detail.projection) : null);
+      return { latestRun, activeWorkStartedAt };
     };
     const resolveCurrent = () => {
       if (ref === null) return responseStartTarget;
@@ -1007,6 +1028,7 @@ function ThreadDetailBody(
         appAtomRegistry.get(environmentThreadDetails.visibleTurnItemsAtom(ref)),
         { cache: feedCache },
       );
+      const { latestRun, activeWorkStartedAt } = readRunActivity(ref);
       return resolveLatestResponseStart(feed, {
         hasMoreHistory: history.hasMoreHistory,
         gaps: history.gaps,

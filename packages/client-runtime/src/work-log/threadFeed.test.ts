@@ -2765,6 +2765,20 @@ describe("resolveLatestResponseStart", () => {
         activeWorkStartedAt: activeRun.startedAt,
       }),
     ).toEqual({ kind: "none" });
+    expect(
+      resolveLatestResponseStart(inProgressFeed, {
+        toolCallVisibility: "zen",
+        latestRun: {
+          ...activeRun,
+          status: "interrupted",
+          completedAt: "2026-06-20T00:00:02.000Z",
+        },
+        activeWorkStartedAt: null,
+      }),
+    ).toEqual({
+      kind: "ready",
+      messageId: MessageId.make("assistant-progress"),
+    });
 
     const truncatedZen = buildThreadFeed([
       projected(makeMessage("assistant-progress", "assistant", 1), 1),
