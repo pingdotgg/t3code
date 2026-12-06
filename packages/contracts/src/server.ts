@@ -1089,8 +1089,25 @@ export class ServerNpmReleaseError extends Schema.TaggedError<ServerNpmReleaseEr
   }
 }
 
+/** How a server updates: `boot-service` installs itself; the others only say why it cannot. */
+export const ServerUpdater = Schema.Literals(["boot-service", "desktop-managed", "unsupported"]);
+export type ServerUpdater = typeof ServerUpdater.Type;
+
+export const ServerUpdateStatus = Schema.Struct({
+  currentVersion: TrimmedNonEmptyString,
+  /** Newest published stable release; null when none was found or the check failed. */
+  latestVersion: Schema.NullOr(TrimmedNonEmptyString),
+  updateAvailable: Schema.Boolean,
+  updater: ServerUpdater,
+  /** Set unless `updater` is `boot-service`: why, and how to update by hand. */
+  updaterReason: Schema.optionalKey(TrimmedNonEmptyString),
+  /** Set when the release check failed. */
+  checkError: Schema.optionalKey(TrimmedNonEmptyString),
+});
+export type ServerUpdateStatus = typeof ServerUpdateStatus.Type;
+
 export const ServerSelfUpdateInput = Schema.Struct({
-  /** Exact npm version, never a dist-tag, so server and client agree on the request. */
+  /** Exact release version, such as `latestVersion` from `server.getUpdateStatus`. */
   targetVersion: TrimmedNonEmptyString,
   /** Desktop-managed hosts move their app to this update track first. Sent only for a track switch. */
   channel: Schema.optionalKey(DesktopUpdateChannelSchema),

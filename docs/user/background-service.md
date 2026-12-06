@@ -18,7 +18,7 @@ Install the `l3` CLI first ([Command line](./install.md#command-line)), then run
 | Remove service, launcher, and downloads | `l3 uninstall` (keeps `~/.l3/userdata` and `service.env`) |
 
 - Pairing codes are never written to logs; run `l3 pair` or `l3 up` on the host to connect a device.
-- `l3 update` asks before restarting (pass `--yes` in scripts). Pin a version with `l3 update 0.0.42` or downgrade with `--allow-downgrade`.
+- `l3 update` asks before restarting (pass `--yes` in scripts). It installs the newest release and never downgrades; on hosts other than Linux x64, update manually.
 
 ## Local network access
 

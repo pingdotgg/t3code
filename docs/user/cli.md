@@ -20,7 +20,7 @@ See [Install L3 Code](./install.md#command-line) for installation.
 | Command                       | Description                                                                                                                                         |
 | ----------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `l3 service`                  | Manage the background service (`install`, `status`, `restart`, `uninstall`, `protect [--undo]`). See [Background service](./background-service.md). |
-| `l3 update [version]`         | Update `l3` and the service (`--allow-downgrade`, `--yes`).                                                                                         |
+| `l3 update`                   | Update `l3` and the service to the newest release (`--yes`). Linux x64 only.                                                                        |
 | `l3 install` / `l3 uninstall` | Install or remove the `l3` launcher and background service (keeps `~/.l3/userdata`).                                                                |
 
 ## Threads, projects, and workflows

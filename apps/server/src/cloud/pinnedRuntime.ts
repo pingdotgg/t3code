@@ -19,6 +19,7 @@ import {
   cliArchiveTarCommand,
   cliReleaseAssetUrl,
   cliReleaseChannelOf,
+  CLI_RELEASES_PAGE_URL,
   cliReleaseIndexPageUrl,
   type CliArchivePlatformKey,
   parseChecksums,
@@ -507,6 +508,24 @@ export const isUnpublishedRelease = (error: unknown): error is PinnedRuntimeInst
     (error.step.startsWith("downloading the l3 release") &&
       HttpClientError.isHttpClientError(error.cause) &&
       error.cause.response?.status === 404));
+
+/** Why a downloaded release could not be installed, failing closed with a manual fallback. */
+export function pinnedRuntimeFailureReason(
+  error: PinnedRuntimeInstallError,
+  targetVersion: string,
+): string {
+  const unpublished: boolean = isUnpublishedRelease(error as unknown);
+  if (unpublished) {
+    return `Release v${targetVersion} has no Linux x64 archive or no SHA256SUMS entry for it, so l3 was left unchanged. Update manually from ${CLI_RELEASES_PAGE_URL}.`;
+  }
+  const failure = [
+    error.httpStatus === undefined ? undefined : `HTTP ${error.httpStatus}`,
+    error.downloadHost === undefined ? undefined : `from ${error.downloadHost}`,
+  ]
+    .filter((part) => part !== undefined)
+    .join(" ");
+  return `Could not install l3@${targetVersion} while ${error.step}${failure ? ` (${failure})` : ""}, so l3 was left unchanged.`;
+}
 
 const installPinnedRuntime = Effect.fn("cloud.pinned_runtime.ensure_installed")(function* (
   input: PinnedRuntimeInstallInput,

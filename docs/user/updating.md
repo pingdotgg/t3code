@@ -25,10 +25,14 @@ Click the **Update** button at the bottom of the sidebar (web or desktop) to upd
 
 ## Update a connected server manually
 
-| Situation                           | Action                                                                                                |
-| ----------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| Background service / desktop server | Click **Update server** in **Settings → Environments** (desktop hosts relaunch automatically).        |
-| Installed `l3` CLI                  | Run `l3 update <version>` on the host (then `l3 service restart` if you declined the restart prompt). |
+| Situation                           | Action                                                                                         |
+| ----------------------------------- | ---------------------------------------------------------------------------------------------- |
+| Background service / desktop server | Click **Update server** in **Settings → Environments** (desktop hosts relaunch automatically). |
+| Installed `l3` CLI                  | Run `l3 update` on the host (then `l3 service restart` if you declined the restart prompt).    |
+
+## Update a headless install
+
+On a Linux x64 machine installed with the install script, run `l3 update`. It installs the newest release from [GitHub Releases](https://github.com/luinbytes/l3code/releases) after checking its `SHA256SUMS`, and never moves to an older version. If a background service is running, it asks before restarting it; pass `--yes` to restart without asking. On other platforms, download the new release yourself.
 
 ## Update providers
 
