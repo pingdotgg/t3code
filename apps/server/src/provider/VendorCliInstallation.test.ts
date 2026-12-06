@@ -101,7 +101,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("VendorCliInsta
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 
-  it.live("fails with the script's last output, without URL credentials or queries", () =>
+  it.live("fails with the exit code and none of the script's output", () =>
     Effect.gen(function* () {
       const { service, env, finished } = yield* makeHarness(
         `echo "Downloading https://downloads.example/cli?token=hunter2"\necho "Proxy http://alice:hunter3@proxy.example:8080 refused"\necho "Unsupported platform" >&2\nexit 3\n`,
@@ -109,11 +109,8 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("VendorCliInsta
       const started = yield* service.start({ driver: "codex", env });
       const done = yield* finished("codex", started.operationId);
       assert.strictEqual(done.phase, "failed");
-      assert.include(done.message, "exit code 3");
-      assert.include(done.message, "https://downloads.example/cli");
-      assert.include(done.message, "Unsupported platform");
-      assert.notInclude(done.message, "hunter2");
-      assert.include(done.message, "Proxy http://proxy.example:8080 refused");
+      // Every subscriber sees this message, so it names the CLI and the exit code only.
+      assert.strictEqual(done.message, "The Codex installer failed (exit code 3).");
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 

@@ -87,8 +87,6 @@ const DISPLAY_NAMES: Record<VendorCliInstallDriver, string> = {
 };
 const SCRIPT_TIMEOUT = "15 minutes";
 const VERSION_TIMEOUT = "30 seconds";
-const OUTPUT_TAIL_CHARS = 4_096;
-const FAILURE_OUTPUT_CHARS = 200;
 const VERSION_PATTERN = /\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?/u;
 
 const isTerminal = (state: ProviderInstallState) =>
@@ -105,24 +103,6 @@ const sameEnvironment = (left: NodeJS.ProcessEnv, right: NodeJS.ProcessEnv) => {
   const keys = Object.keys(left);
   return keys.length === Object.keys(right).length && keys.every((key) => left[key] === right[key]);
 };
-
-/** The script's last lines, without color codes, URL credentials or queries, short enough for a status line. */
-function installerOutputSummary(output: string): string {
-  const lines = output
-    .replace(/\u001b(?:\[[0-?]*[ -/]*[@-~]|\][^\u0007\u001b]*(?:\u0007|\u001b\\)?)/gu, "")
-    .replace(/([a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/giu, "$1")
-    .replace(/(https?:\/\/[^\s?#]+)[?#]\S*/gu, "$1")
-    .split(/\r?\n|\r/u)
-    .map((line) => line.trim())
-    .filter((line) => line.length > 0);
-  let summary = "";
-  for (const line of lines.toReversed()) {
-    const next = summary ? `${line} ${summary}` : line;
-    if (next.length > FAILURE_OUTPUT_CHARS) break;
-    summary = next;
-  }
-  return summary || (lines.at(-1)?.slice(-FAILURE_OUTPUT_CHARS) ?? "");
-}
 
 export interface VendorCliInstallationOptions {
   /** The program that runs a vendor command. Tests replace it; the server runs the vendor's script. */
@@ -247,14 +227,16 @@ export const make = Effect.fn("VendorCliInstallation.make")(function* (
     } satisfies VendorCliExecutable;
   });
 
-  /** Runs the vendor script to the end and returns its exit code and the last part of its output. */
+  /**
+   * Runs the vendor script to the end and returns its exit code. The script's output is read and
+   * dropped: install status reaches every subscriber, so it never carries script text.
+   */
   const runScript = Effect.fn("VendorCliInstallation.runScript")(function* (
     driver: VendorCliInstallDriver,
     env: NodeJS.ProcessEnv,
   ) {
     const script = scriptCommand(driver, platform);
-    let tail = "";
-    const exitCode = yield* Effect.gen(function* () {
+    return yield* Effect.gen(function* () {
       const child = yield* spawner.spawn(
         ChildProcess.make(script.command, script.args, {
           env,
@@ -266,16 +248,7 @@ export const make = Effect.fn("VendorCliInstallation.make")(function* (
           forceKillAfter: "5 seconds",
         }),
       );
-      yield* child.all.pipe(
-        Stream.decodeText(),
-        Stream.runForEach((text) =>
-          Effect.sync(() => {
-            tail = `${tail}${text}`.slice(-OUTPUT_TAIL_CHARS);
-          }),
-        ),
-        Effect.ignore,
-        Effect.forkScoped,
-      );
+      yield* child.all.pipe(Stream.runDrain, Effect.ignore, Effect.forkScoped);
       return Number(yield* child.exitCode);
     }).pipe(
       Effect.scoped,
@@ -301,7 +274,6 @@ export const make = Effect.fn("VendorCliInstallation.make")(function* (
             ),
       ),
     );
-    return { exitCode, output: tail };
   });
 
   const start = Effect.fn("VendorCliInstallation.start")(function* (input: VendorCliInstallInput) {
@@ -417,18 +389,11 @@ export const make = Effect.fn("VendorCliInstallation.make")(function* (
           const scriptFailure =
             script._tag === "Failure"
               ? script.failure
-              : script.success.exitCode !== 0
+              : script.success !== 0
                 ? failure(
                     driver,
                     "install",
-                    [
-                      `The ${name} installer failed (exit code ${script.success.exitCode}).`,
-                      installerOutputSummary(script.success.output),
-                    ]
-                      .filter(Boolean)
-                      .join(" "),
-                    // The full tail stays internal; the message carries only a scrubbed summary.
-                    script.success.output,
+                    `The ${name} installer failed (exit code ${script.success}).`,
                   )
                 : undefined;
           if (scriptFailure === undefined) {
