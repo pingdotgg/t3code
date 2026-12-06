@@ -9117,33 +9117,44 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               fallbackErrorDetail: "git failed to move the checkout onto the pull request head",
             },
           );
+        // Moves only the branch HEAD named under the lock, and only from the expected commit.
+        const moveRef = (from: string, to: string) =>
+          executeGit(
+            "GitVcsDriver.refreshCheckedOutBranch.moveRef",
+            input.cwd,
+            [
+              "update-ref",
+              "-m",
+              `refresh: moving to ${to}`,
+              ...(headRef === null ? ["--no-deref", "HEAD"] : [headRef]),
+              to,
+              from,
+            ],
+            { fallbackErrorDetail: "git failed to move the branch onto the pull request head" },
+          );
         // Uninterruptible so a cancelled refresh cannot leave the files, branch and index apart.
         yield* Effect.uninterruptible(
           Effect.gen(function* () {
             yield* checkout(headCommit, input.targetCommit);
-            // Moves only the branch HEAD named under the lock, and only from the commit just checked.
-            yield* executeGit(
-              "GitVcsDriver.refreshCheckedOutBranch.moveRef",
-              input.cwd,
-              [
-                "update-ref",
-                "-m",
-                `refresh: moving to ${input.targetCommit}`,
-                ...(headRef === null ? ["--no-deref", "HEAD"] : [headRef]),
-                input.targetCommit,
-                headCommit,
-              ],
-              { fallbackErrorDetail: "git failed to move the branch onto the pull request head" },
-            ).pipe(
+            yield* moveRef(headCommit, input.targetCommit).pipe(
               Effect.tapError(() => checkout(input.targetCommit, headCommit).pipe(Effect.ignore)),
             );
+            // Windows refuses the rename while another process holds the index without delete
+            // sharing; the old index then stays, so put the branch and files back to match it.
             yield* Effect.try({
               try: () => {
                 NodeFS.renameSync(lockPath, indexPath);
                 lockHeld = false;
               },
               catch: lockFailed,
-            });
+            }).pipe(
+              Effect.tapError(() =>
+                moveRef(input.targetCommit, headCommit).pipe(
+                  Effect.andThen(checkout(input.targetCommit, headCommit)),
+                  Effect.ignore,
+                ),
+              ),
+            );
           }),
         );
         return { headCommit: input.targetCommit, moved: true, onTarget: true };
