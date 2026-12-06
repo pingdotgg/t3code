@@ -442,10 +442,9 @@ export function createReadAloudController(
     readonly settings: ReadAloudSettings;
     readonly words: ReadAloudWords;
   } | null = null;
-  // Counts requests and stops, so a start still waiting for its words knows a newer one took over.
+  // Counts starts and user stops, so a start still waiting for its words knows it was superseded.
   let requests = 0;
-  const stop = () => {
-    requests++;
+  const release = () => {
     reading = null;
     stopFollowing();
     active?.abort();
@@ -457,6 +456,10 @@ export function createReadAloudController(
     if (playback) dispose(playback);
     playback = null;
     publish({ id: null, status: "idle" });
+  };
+  const stop = () => {
+    requests++;
+    release();
   };
   /**
    * Reads `markdown` aloud from the top, or from the first block that ends after markdown offset
@@ -488,7 +491,7 @@ export function createReadAloudController(
           : readAloudBlockFrom(speech, from)?.spokenStart;
     // Nothing is read after `from`, such as in a skipped closing code block: keep reading.
     if (offset === undefined) return;
-    stop();
+    release();
     if (settings.provider === "off") return;
     reading = { id, markdown, settings, words };
     // Environments make speech picked up mid-sentence from the sentence's start, for context.
@@ -549,10 +552,10 @@ export function createReadAloudController(
         dispose(next);
         playback = null;
       }
-      if (active === owner) stop();
+      if (active === owner) release();
     } catch (error) {
       if (active !== owner) return;
-      stop();
+      release();
       publish({
         id,
         status: "error",
@@ -613,7 +616,7 @@ export function createReadAloudController(
         }
       } catch {
         if (active === owner) {
-          stop();
+          release();
           publish({ id, status: "error", error: resolve(msg("Could not resume speech.")) });
         }
       }
