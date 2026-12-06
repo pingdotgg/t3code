@@ -613,10 +613,32 @@ export const checkContextAgentProviderStatus = Effect.fn("checkContextAgentProvi
   },
 );
 
+const decodeRefusal = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ error: Schema.String })),
+);
+
 /**
- * Settles the engine's conversation when its thread is archived or deleted: its Goal stops, and
- * the conversation is archived. An archive keeps the conversation's memory; the engine's delete
- * would erase it, so a deleted thread is archived there too.
+ * The app's refusals of a Goal stop that leave no Goal running: the conversation has none, its Goal
+ * already ended (stopped by an earlier close, too), or the app does not have the conversation.
+ */
+const isNothingToStop = Schema.is(
+  Schema.Literals(["goal_missing", "goal_terminal", "session_not_found"]),
+);
+
+/** The app answered a Goal stop with neither the stop nor a reason no Goal runs. */
+class ContextAgentGoalNotStopped extends Schema.TaggedError<ContextAgentGoalNotStopped>()(
+  "ContextAgentGoalNotStopped",
+  { status: Schema.Number, refusal: Schema.NullOr(Schema.String) },
+) {
+  override get message(): string {
+    return `The context-agent app did not stop the conversation's Goal (${this.status}${this.refusal === null ? "" : ` ${this.refusal}`}).`;
+  }
+}
+
+/**
+ * Settles the engine's conversation when its thread is archived or deleted: its Goal stops, then the
+ * conversation is archived (the engine's delete would erase its memory). A stop the app did not take
+ * fails before the archive; a Goal already ended, or none, counts as stopped, so retries are safe.
  */
 export const postContextAgentSessionClosed = Effect.fn("contextAgent.postSessionClosed")(function* (
   httpClient: HttpClient.HttpClient,
@@ -631,10 +653,19 @@ export const postContextAgentSessionClosed = Effect.fn("contextAgent.postSession
             `${normalizeAppUrl(appUrl)}/api/sessions/${encodeURIComponent(sessionId)}`,
           ).pipe(HttpClientRequest.bodyJsonUnsafe(body)),
         )
-        .pipe(Effect.flatMap((response) => response.text)),
+        .pipe(
+          Effect.flatMap((response) =>
+            Effect.map(response.text, (text) => ({ status: response.status, text })),
+          ),
+        ),
     ).pipe(Effect.timeout(REQUEST_TIMEOUT));
-  // Refused when the conversation has no Goal to stop; the archive goes ahead either way.
-  yield* post({ _tag: "Control", workflowAction: "stop" }).pipe(Effect.ignore);
+  const stop = yield* post({ _tag: "Control", workflowAction: "stop" });
+  if (stop.status < 200 || stop.status >= 300) {
+    const refusal = Option.getOrNull(Option.map(decodeRefusal(stop.text), ({ error }) => error));
+    if (refusal === null || !isNothingToStop(refusal)) {
+      return yield* new ContextAgentGoalNotStopped({ status: stop.status, refusal });
+    }
+  }
   yield* post({ _tag: "Archive", archived: true });
 });
 

@@ -183,14 +183,16 @@ export function makeContextAgentAcpAdapterFlavor(
     // The engine's Goal outlives the prompt that set it; the bridge reports how it stands.
     supportsNativeGoals: Effect.succeed(true),
     readGoal: contextAgentReportedGoal,
-    // An archived or deleted thread stops the engine's Goal and archives its conversation.
+    // An archived or deleted thread stops the engine's Goal and archives its conversation. The
+    // session closes either way; the server's ThreadClosedReactor tries a failed close again.
     onThreadClosed: ({ sessionId }) =>
       postContextAgentSessionClosed(options.httpClient, options.settings.appUrl, sessionId).pipe(
         Effect.mapError(
           (cause) =>
             new EffectAcpErrors.AcpRequestError({
               code: -32603,
-              errorMessage: "The context-agent app did not archive the conversation.",
+              errorMessage:
+                "The context-agent app did not stop the conversation's Goal and archive the conversation.",
               cause,
             }),
         ),
