@@ -483,8 +483,8 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
   /**
    * Pull request listings put the most recently updated first, so a new one can sit behind any
    * number of older ones updated since. One is never updated before it was created. A page merges
-   * repositories each listed on its own, so one exhausted repository's old row says nothing of the
-   * others: read on until a whole page was last updated before the mark.
+   * repositories each listed on its own, so read on until every repository on the page has a row
+   * last updated before the mark, and every one opened since has been read.
    */
   const pullRequestsUpdatedSince = Effect.fnUntraced(function* (
     trigger: { readonly project: string; readonly query?: string | undefined },
@@ -501,10 +501,14 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         cursors,
       });
       read.push(...page.entries);
-      const newest = Math.max(
-        ...page.entries.map((entry) => millisOf(entry.updatedAt) ?? Number.POSITIVE_INFINITY),
-      );
-      cursors = page.entries.length === 0 || newest < sinceMillis ? undefined : page.cursors;
+      const oldestByRepository = new Map<string, number>();
+      for (const entry of page.entries) {
+        const key = `${entry.host}\n${entry.repository}`;
+        const updated = millisOf(entry.updatedAt) ?? Number.POSITIVE_INFINITY;
+        oldestByRepository.set(key, Math.min(oldestByRepository.get(key) ?? updated, updated));
+      }
+      const readOn = [...oldestByRepository.values()].some((oldest) => oldest >= sinceMillis);
+      cursors = readOn ? page.cursors : undefined;
     } while (cursors !== undefined);
     return read;
   });
