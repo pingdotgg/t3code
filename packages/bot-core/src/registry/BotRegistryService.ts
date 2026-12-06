@@ -158,6 +158,8 @@ interface BotProfileRow {
   readonly avatar_cover_color: string;
   readonly avatar_face_color: string;
   readonly model_selection_json: string | null;
+  readonly loop_model_selection_json?: string | null;
+  readonly coder_model_selection_json?: string | null;
   readonly app_access_json?: string | null;
   readonly workspace_path: string;
   readonly section_id: string | null;
@@ -210,6 +212,14 @@ const decodeProfileRow = Effect.fnUntraced(function* (row: BotProfileRow) {
     row.model_selection_json === null
       ? null
       : yield* decodeModelSelectionJson(row.model_selection_json);
+  const loopModelSelection =
+    row.loop_model_selection_json == null
+      ? null
+      : yield* decodeModelSelectionJson(row.loop_model_selection_json);
+  const coderModelSelection =
+    row.coder_model_selection_json == null
+      ? null
+      : yield* decodeModelSelectionJson(row.coder_model_selection_json);
   const appAccess =
     row.app_access_json == null
       ? DEFAULT_BOT_APP_ACCESS
@@ -225,6 +235,8 @@ const decodeProfileRow = Effect.fnUntraced(function* (row: BotProfileRow) {
       faceColor: row.avatar_face_color,
     },
     modelSelection,
+    loopModelSelection,
+    coderModelSelection,
     appAccess,
     workspacePath: row.workspace_path,
     sectionId: row.section_id,
@@ -393,6 +405,10 @@ const make = Effect.gen(function* () {
       yield* ensureWorkspace(workspacePath);
       const modelSelection = input.modelSelection ?? null;
       const modelSelectionJson = yield* encodeModelSelection(modelSelection);
+      const loopModelSelection = input.loopModelSelection ?? null;
+      const loopModelSelectionJson = yield* encodeModelSelection(loopModelSelection);
+      const coderModelSelection = input.coderModelSelection ?? null;
+      const coderModelSelectionJson = yield* encodeModelSelection(coderModelSelection);
       const appAccess = normalizeBotAppAccess(input.appAccess);
       const appAccessJson = yield* encodeAppAccessJson(appAccess);
       const bot = yield* sql.withTransaction(
@@ -409,6 +425,8 @@ const make = Effect.gen(function* () {
             instructions: input.instructions ?? "",
             avatar: input.avatar ?? { shape: "circle", coverColor: "blue", faceColor: "white" },
             modelSelection,
+            loopModelSelection,
+            coderModelSelection,
             appAccess,
             workspacePath,
             sectionId: input.sectionId ?? null,
@@ -423,12 +441,14 @@ const make = Effect.gen(function* () {
           yield* sql`
           INSERT INTO bot_profiles (
             id, name, description, instructions, avatar_shape, avatar_cover_color,
-            avatar_face_color, model_selection_json, app_access_json, workspace_path, section_id,
+            avatar_face_color, model_selection_json, loop_model_selection_json,
+            coder_model_selection_json, app_access_json, workspace_path, section_id,
             is_primary, pinned_at, hidden, unread, created_at, updated_at, deleted_at
           ) VALUES (
             ${next.id}, ${next.name}, ${next.description}, ${next.instructions},
             ${next.avatar.shape}, ${next.avatar.coverColor}, ${next.avatar.faceColor},
-            ${modelSelectionJson}, ${appAccessJson}, ${next.workspacePath}, ${next.sectionId},
+            ${modelSelectionJson}, ${loopModelSelectionJson}, ${coderModelSelectionJson},
+            ${appAccessJson}, ${next.workspacePath}, ${next.sectionId},
             ${next.isPrimary ? 1 : 0}, ${next.pinnedAt}, ${next.hidden ? 1 : 0},
             ${next.unread ? 1 : 0}, ${next.createdAt}, ${next.updatedAt}, ${next.deletedAt}
           )
@@ -453,6 +473,16 @@ const make = Effect.gen(function* () {
           const modelSelection =
             input.modelSelection === undefined ? existing.modelSelection : input.modelSelection;
           const modelSelectionJson = yield* encodeModelSelection(modelSelection);
+          const loopModelSelection =
+            input.loopModelSelection === undefined
+              ? (existing.loopModelSelection ?? null)
+              : input.loopModelSelection;
+          const loopModelSelectionJson = yield* encodeModelSelection(loopModelSelection);
+          const coderModelSelection =
+            input.coderModelSelection === undefined
+              ? (existing.coderModelSelection ?? null)
+              : input.coderModelSelection;
+          const coderModelSelectionJson = yield* encodeModelSelection(coderModelSelection);
           const appAccess =
             input.appAccess === undefined
               ? normalizeBotAppAccess(existing.appAccess)
@@ -465,6 +495,8 @@ const make = Effect.gen(function* () {
             instructions: input.instructions ?? existing.instructions,
             avatar: input.avatar ?? existing.avatar,
             modelSelection,
+            loopModelSelection,
+            coderModelSelection,
             appAccess,
             sectionId: input.sectionId === undefined ? existing.sectionId : input.sectionId,
             updatedAt: now,
@@ -478,6 +510,8 @@ const make = Effect.gen(function* () {
             avatar_cover_color = ${next.avatar.coverColor},
             avatar_face_color = ${next.avatar.faceColor},
             model_selection_json = ${modelSelectionJson},
+            loop_model_selection_json = ${loopModelSelectionJson},
+            coder_model_selection_json = ${coderModelSelectionJson},
             app_access_json = ${appAccessJson},
             section_id = ${next.sectionId},
             updated_at = ${next.updatedAt}
@@ -757,6 +791,15 @@ const make = Effect.gen(function* () {
 });
 
 export const layer = Layer.effect(BotRegistryService, make);
+
+export const resolveBotRoleModelSelection = (
+  bot: BotProfile,
+  role: "chat" | "loop" | "coder",
+): BotProfile["modelSelection"] => {
+  if (role === "loop") return bot.loopModelSelection ?? bot.modelSelection;
+  if (role === "coder") return bot.coderModelSelection ?? bot.modelSelection;
+  return bot.modelSelection;
+};
 
 export const buildBotSystemNote = (
   bot: BotProfile,

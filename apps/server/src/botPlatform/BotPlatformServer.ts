@@ -46,12 +46,14 @@ const BOT_SESSION_ALLOWED_DRIVERS: ReadonlySet<string> = new Set([
   "claudeAgent",
   "antigravity",
   "pi",
+  "acpRegistry",
 ]);
 
 const BOT_SESSION_DRIVER_RANK: Readonly<Record<string, number>> = {
   claudeAgent: 0,
   antigravity: 1,
   pi: 2,
+  acpRegistry: 3,
 };
 
 const FALLBACK_BOT_MODEL_SELECTION: ModelSelection = {
@@ -72,7 +74,7 @@ const isEnabledBotModelSelection = (
 /**
  * Resolves the model selection for a new bot session. Prefers the active thread's current model
  * (when the user switched models in the composer), then the bot profile's saved model, then the
- * highest-ranked enabled bot engine (Claude Code -> Antigravity -> Pi, never Codex).
+ * highest-ranked enabled bot engine (Claude Code -> Antigravity -> Pi -> local ACP harness, never Codex).
  */
 export const resolveBotSessionModelSelection = (
   preferred: ModelSelection | null,
@@ -121,7 +123,7 @@ export const resolveBotSessionModelSelection = (
     return {
       ok: false,
       detail:
-        "No bot engine (Claude Code, Antigravity, or Pi) is enabled in Settings. Enable one to start a session.",
+        "No bot engine (Claude Code, Antigravity, Pi, or a local ACP harness) is enabled in Settings. Enable one to start a session.",
     };
   }
   return { ok: true, modelSelection: FALLBACK_BOT_MODEL_SELECTION };

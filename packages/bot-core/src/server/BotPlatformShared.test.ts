@@ -21,7 +21,7 @@ const bot: BotProfile = {
   deletedAt: null,
 };
 
-const build = (engine: "claude" | "antigravity") =>
+const build = (engine: "claude" | "antigravity" | "pi" | "acp") =>
   buildBotSessionIsolationConfig({
     bot,
     threadId: "thread-a" as ThreadId,
@@ -51,6 +51,22 @@ describe("buildBotSessionIsolationConfig", () => {
   it("builds an antigravity isolation config with strict mcp config", () => {
     const config = build("antigravity");
     assert.strictEqual(config.engine, "antigravity");
+    assert.strictEqual(config.botId, bot.id);
+    assert.strictEqual(config.threadId, "thread-a" as ThreadId);
+    assert.deepEqual(config.environment, {});
+    assert.strictEqual(config.strictMcpConfig, true);
+    assert.deepEqual(config.settingSources, []);
+    assert.include(config.systemPromptAppend, "Test Bot");
+    assert.include(config.systemPromptAppend, "Be helpful.");
+    assert.strictEqual(config.mcpServer.name, "t3-bot-platform");
+    assert.strictEqual(config.mcpServer.type, "http");
+    assert.strictEqual(config.mcpServer.url, "http://127.0.0.1:3360/bot/mcp");
+    assert.match(config.mcpServer.headers.authorization ?? "", /^Bearer /);
+  });
+
+  it("builds an acp isolation config pointing strictly at /bot/mcp", () => {
+    const config = build("acp");
+    assert.strictEqual(config.engine, "acp");
     assert.strictEqual(config.botId, bot.id);
     assert.strictEqual(config.threadId, "thread-a" as ThreadId);
     assert.deepEqual(config.environment, {});

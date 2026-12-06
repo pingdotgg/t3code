@@ -347,4 +347,77 @@ describe("BotPlatform server integration", () => {
     );
     assert.isFalse(onlyCodexEnabled.ok);
   });
+
+  it("accepts local ACP harnesses, ranks them last, and still rejects Codex", () => {
+    const provider = (
+      instanceId: string,
+      driver: ServerProvider["driver"],
+      enabled: boolean,
+      modelSlug: string,
+    ): ServerProvider => ({
+      instanceId: ProviderInstanceId.make(instanceId),
+      driver,
+      displayName: instanceId,
+      enabled,
+      installed: true,
+      version: "1.0.0",
+      status: "ready",
+      auth: { status: "authenticated" },
+      checkedAt: "2026-12-06T00:00:00.000Z",
+      models: [{ slug: modelSlug, name: modelSlug, isCustom: false, capabilities: null }],
+      slashCommands: [],
+      skills: [],
+    });
+
+    const acpOnly = resolveBotSessionModelSelection(null, [
+      provider("acpRegistry", ProviderDriverKind.make("acpRegistry"), true, "local-operator"),
+    ]);
+    assert.isTrue(acpOnly.ok);
+    if (acpOnly.ok) {
+      assert.strictEqual(acpOnly.modelSelection.instanceId, "acpRegistry");
+      assert.strictEqual(acpOnly.modelSelection.model, "local-operator");
+    }
+
+    const allEnabled = resolveBotSessionModelSelection(null, [
+      provider("acpRegistry", ProviderDriverKind.make("acpRegistry"), true, "local-operator"),
+      provider("pi", ProviderDriverKind.make("pi"), true, "hpc/qwen4-35b-a3b"),
+      provider("antigravity", ProviderDriverKind.make("antigravity"), true, "neon-pro"),
+      provider("claudeAgent", ProviderDriverKind.make("claudeAgent"), true, "claude-opus-5-5"),
+    ]);
+    assert.isTrue(allEnabled.ok);
+    if (allEnabled.ok) {
+      assert.strictEqual(allEnabled.modelSelection.instanceId, "claudeAgent");
+    }
+
+    const noClaude = resolveBotSessionModelSelection(null, [
+      provider("acpRegistry", ProviderDriverKind.make("acpRegistry"), true, "local-operator"),
+      provider("pi", ProviderDriverKind.make("pi"), true, "hpc/qwen4-35b-a3b"),
+      provider("antigravity", ProviderDriverKind.make("antigravity"), true, "neon-pro"),
+    ]);
+    assert.isTrue(noClaude.ok);
+    if (noClaude.ok) {
+      assert.strictEqual(noClaude.modelSelection.instanceId, "antigravity");
+    }
+
+    const piAndAcp = resolveBotSessionModelSelection(null, [
+      provider("acpRegistry", ProviderDriverKind.make("acpRegistry"), true, "local-operator"),
+      provider("pi", ProviderDriverKind.make("pi"), true, "hpc/qwen4-35b-a3b"),
+    ]);
+    assert.isTrue(piAndAcp.ok);
+    if (piAndAcp.ok) {
+      assert.strictEqual(piAndAcp.modelSelection.instanceId, "pi");
+    }
+
+    const preferredAcp = resolveBotSessionModelSelection(
+      { instanceId: ProviderInstanceId.make("acpRegistry"), model: "local-operator" },
+      [provider("acpRegistry", ProviderDriverKind.make("acpRegistry"), true, "local-operator")],
+    );
+    assert.isTrue(preferredAcp.ok);
+
+    const preferredCodex = resolveBotSessionModelSelection(
+      { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+      [provider("codex", ProviderDriverKind.make("codex"), true, "gpt-5.4")],
+    );
+    assert.isFalse(preferredCodex.ok);
+  });
 });

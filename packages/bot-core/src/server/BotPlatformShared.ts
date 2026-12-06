@@ -134,7 +134,7 @@ export const loadBotMcpMasterSecret = Effect.fn("BotPlatform.loadMasterSecret")(
   return secret.replaceAll("-", "");
 });
 
-export type BotExecutionEngine = "claude" | "antigravity" | "pi";
+export type BotExecutionEngine = "claude" | "antigravity" | "pi" | "acp";
 
 export interface BotSessionIsolationConfig {
   readonly engine: BotExecutionEngine;

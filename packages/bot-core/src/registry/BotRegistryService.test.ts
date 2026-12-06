@@ -2,7 +2,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { BotId, ProjectId } from "@t3tools/contracts";
+import { BotId, ProjectId, ProviderInstanceId, type ModelSelection } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -191,6 +191,141 @@ describe("BotRegistryService", () => {
       }),
     ),
   );
+
+  it.effect("persists, updates, and clears role-based model selections", () =>
+    withTempServices(
+      Effect.gen(function* () {
+        const registry = yield* BotRegistryService.BotRegistryService;
+        const chat: ModelSelection = {
+          instanceId: ProviderInstanceId.make("claudeAgent"),
+          model: "claude-haiku-5-5",
+        };
+        const loop: ModelSelection = {
+          instanceId: ProviderInstanceId.make("pi"),
+          model: "hpc-deepseek/deepseek-v4.1-flash",
+        };
+        const coder: ModelSelection = {
+          instanceId: ProviderInstanceId.make("acpRegistry"),
+          model: "local-operator",
+        };
+
+        const created = (yield* registry.createBot({
+          name: "Routed",
+          modelSelection: chat,
+          loopModelSelection: loop,
+          coderModelSelection: coder,
+        })).bot;
+        assert.deepStrictEqual(created.modelSelection, chat);
+        assert.deepStrictEqual(created.loopModelSelection, loop);
+        assert.deepStrictEqual(created.coderModelSelection, coder);
+
+        let fetched = yield* registry.getBot(created.id);
+        assert.deepStrictEqual(fetched.loopModelSelection, loop);
+        assert.deepStrictEqual(fetched.coderModelSelection, coder);
+        assert.deepStrictEqual(
+          (yield* registry.listBots()).bots.find((bot) => bot.id === created.id)
+            ?.loopModelSelection,
+          loop,
+        );
+
+        const renamed = (yield* registry.updateBot({ botId: created.id, name: "Routed2" })).bot;
+        assert.deepStrictEqual(renamed.loopModelSelection, loop);
+        assert.deepStrictEqual(renamed.coderModelSelection, coder);
+
+        const cleared = (yield* registry.updateBot({
+          botId: created.id,
+          loopModelSelection: null,
+          coderModelSelection: null,
+        })).bot;
+        assert.strictEqual(cleared.loopModelSelection, null);
+        assert.strictEqual(cleared.coderModelSelection, null);
+        assert.deepStrictEqual(cleared.modelSelection, chat);
+        fetched = yield* registry.getBot(created.id);
+        assert.strictEqual(fetched.loopModelSelection, null);
+        assert.strictEqual(fetched.coderModelSelection, null);
+      }),
+    ),
+  );
+
+  it.effect("migrates legacy bot_profiles tables without role model columns", () =>
+    withTempServices(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const registry = yield* BotRegistryService.BotRegistryService;
+        yield* sql`DROP TABLE bot_profiles`;
+        yield* sql`
+          CREATE TABLE bot_profiles (
+            id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            description TEXT NOT NULL,
+            instructions TEXT NOT NULL,
+            avatar_shape TEXT NOT NULL,
+            avatar_cover_color TEXT NOT NULL,
+            avatar_face_color TEXT NOT NULL,
+            model_selection_json TEXT,
+            workspace_path TEXT NOT NULL,
+            section_id TEXT REFERENCES bot_sections(id) ON DELETE SET NULL,
+            is_primary INTEGER NOT NULL CHECK (is_primary IN (0, 1)),
+            pinned_at TEXT,
+            hidden INTEGER NOT NULL CHECK (hidden IN (0, 1)),
+            unread INTEGER NOT NULL CHECK (unread IN (0, 1)),
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            deleted_at TEXT
+          )
+        `;
+        yield* ensureBotRegistrySchema();
+        const columns = yield* sql<{ readonly name: string }>`PRAGMA table_info(bot_profiles)`;
+        const names = columns.map((column) => column.name);
+        assert.include(names, "loop_model_selection_json");
+        assert.include(names, "coder_model_selection_json");
+        assert.include(names, "app_access_json");
+
+        const bot = (yield* registry.createBot({ name: "Migrated" })).bot;
+        assert.strictEqual(bot.loopModelSelection, null);
+        assert.strictEqual(bot.coderModelSelection, null);
+        assert.strictEqual((yield* registry.getBot(bot.id)).loopModelSelection, null);
+      }),
+    ),
+  );
+
+  it("resolves role-based model selections with fallback to the default model", () => {
+    const chat: ModelSelection = {
+      instanceId: ProviderInstanceId.make("claudeAgent"),
+      model: "claude-haiku-5-5",
+    };
+    const loop: ModelSelection = {
+      instanceId: ProviderInstanceId.make("pi"),
+      model: "hpc/qwen4-35b-a3b",
+    };
+    const base = {
+      id: BotId.make("bot-roles"),
+      name: "Routed",
+      description: "",
+      instructions: "",
+      avatar: { shape: "circle", coverColor: "blue", faceColor: "white" },
+      modelSelection: chat,
+      workspacePath: "/userdata/bot-workspaces/bot-roles",
+      sectionId: null,
+      isPrimary: true,
+      pinnedAt: null,
+      hidden: false,
+      unread: false,
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+      deletedAt: null,
+    } as const;
+    const withoutRoles = BotRegistryService.resolveBotRoleModelSelection;
+    assert.strictEqual(withoutRoles(base, "chat"), chat);
+    assert.strictEqual(withoutRoles(base, "loop"), chat);
+    assert.strictEqual(withoutRoles(base, "coder"), chat);
+    const withLoop = { ...base, loopModelSelection: loop };
+    assert.strictEqual(BotRegistryService.resolveBotRoleModelSelection(withLoop, "loop"), loop);
+    assert.strictEqual(BotRegistryService.resolveBotRoleModelSelection(withLoop, "coder"), chat);
+    assert.strictEqual(BotRegistryService.resolveBotRoleModelSelection(withLoop, "chat"), chat);
+    const withNullLoop = { ...base, loopModelSelection: null };
+    assert.strictEqual(BotRegistryService.resolveBotRoleModelSelection(withNullLoop, "loop"), chat);
+  });
 
   it("builds a deterministic prefix-cache-safe system note", () => {
     const bot = {
