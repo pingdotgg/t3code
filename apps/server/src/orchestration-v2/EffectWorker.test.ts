@@ -34,6 +34,10 @@ import { REIMPORTED_HISTORY_ROLLBACK_MESSAGE } from "./importedThreadHistory.ts"
 import * as CheckpointService from "./CheckpointService.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EffectWorker from "./EffectWorker.ts";
+import {
+  OrchestratorCommandIdConflictError,
+  OrchestratorCommandPreviouslyRejectedError,
+} from "./Orchestrator.ts";
 import * as ProjectionMaintenance from "./ProjectionMaintenance.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as RunFinalizationService from "./RunFinalizationService.ts";
@@ -955,5 +959,128 @@ it.effect.each([
 
       assert.equal(yield* Ref.get(rollbackCalls), expectedRollbackCalls);
       assert.deepEqual(yield* Ref.get(recordedMessages), [expectedMessage]);
+    }),
+);
+
+it.effect(
+  "allocates fresh checkpoint.rollback.fail command IDs on receipt rejection or conflict so later thread effects unblock",
+  () =>
+    Effect.gen(function* () {
+      const rollbackCommandId = CommandId.make("cmd:rollback-poisoned-receipt");
+      const blockedThreadId = ThreadId.make("thread:rollback-poisoned-receipt");
+      const seenCommands = yield* Ref.make<
+        ReadonlyArray<{ readonly commandId: CommandId; readonly requestId: CommandId }>
+      >([]);
+      const events = yield* Ref.make<ReadonlyArray<string>>([]);
+      const executorLayer = layerExecutorFor({
+        events,
+        rollback: (input) =>
+          Effect.fail(
+            new CheckpointRollbackService.CheckpointRollbackExecutionError({
+              reason: "rollback-partially-applied",
+              threadId: input.threadId,
+              providerThreadId: input.providerThreadId,
+              checkpointId: input.checkpointId,
+            }),
+          ),
+        threads: {
+          dispatch: (command) =>
+            Effect.gen(function* () {
+              if (command.type !== "checkpoint.rollback.fail") {
+                return { sequence: 1, storedEvents: [] };
+              }
+              const next = yield* Ref.updateAndGet(seenCommands, (current) => [
+                ...current,
+                { commandId: command.commandId, requestId: command.requestId },
+              ]);
+              // Poison attempts 0..3 with alternating rejected & conflict receipt errors so recovery spans
+              // both in-place bumps and a durable recording-failure worker retry (dispatchAttempt = 4).
+              if (next.length <= 4) {
+                return yield* next.length % 2 === 1
+                  ? new OrchestratorCommandPreviouslyRejectedError({
+                      commandId: command.commandId,
+                      commandType: command.type,
+                      detail: "Previously rejected.",
+                    })
+                  : new OrchestratorCommandIdConflictError({
+                      commandId: command.commandId,
+                      commandType: command.type,
+                      receiptThreadId: ThreadId.make("thread:other"),
+                      commandThreadId: command.threadId,
+                    });
+              }
+              return { sequence: 1, storedEvents: [] };
+            }),
+        },
+      });
+      const testLayer = Layer.mergeAll(
+        EffectOutbox.layer,
+        EffectWorker.layerWithOptions({ maxAttempts: 5 }).pipe(
+          Layer.provide(Layer.merge(EffectOutbox.layer, executorLayer)),
+        ),
+      ).pipe(Layer.provide(SqlitePersistence.layerMemory));
+
+      yield* Effect.gen(function* () {
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const rollbackEffectId = "effect:rollback-poisoned-receipt";
+        const followupEffectId = "effect:followup-after-poisoned-receipt";
+        yield* outbox.enqueue([
+          {
+            id: rollbackEffectId,
+            commandId: rollbackCommandId,
+            threadId: blockedThreadId,
+            request: {
+              type: "provider-thread.rollback",
+              providerThreadId,
+              checkpointId: rollbackCheckpointId,
+              scopeId: rollbackScopeId,
+              restoreFiles: true,
+              progress: { stage: "pending" },
+            },
+          },
+          {
+            id: followupEffectId,
+            commandId: CommandId.make("cmd:followup-after-poisoned-receipt"),
+            threadId: blockedThreadId,
+            request: { type: "provider-session.detach", providerSessionId: oldSessionId },
+          },
+        ]);
+
+        // Attempt 1 hits 4 poisoned IDs (0..3), persists dispatchAttempt=4, then Attempt 2 succeeds on :4 and unblocks detach.
+        yield* worker.drain();
+        const mid = Option.getOrUndefined(yield* outbox.get(rollbackEffectId));
+        assert.equal(mid?.status, "pending");
+        assert.equal(
+          mid?.request.type === "provider-thread.rollback" &&
+            mid.request.progress?.stage === "recording-failure"
+            ? mid.request.progress.dispatchAttempt
+            : undefined,
+          4,
+        );
+        assert.deepEqual(yield* Ref.get(events), []);
+
+        yield* TestClock.adjust("5 seconds");
+        yield* worker.drain();
+
+        const settledRollback = Option.getOrUndefined(yield* outbox.get(rollbackEffectId));
+        const settledFollowup = Option.getOrUndefined(yield* outbox.get(followupEffectId));
+        assert.equal(settledRollback?.status, "succeeded");
+        assert.equal(settledFollowup?.status, "succeeded");
+        assert.deepEqual(yield* Ref.get(events), ["detach"]);
+      }).pipe(Effect.provide(testLayer));
+
+      const commands = yield* Ref.get(seenCommands);
+      assert.deepEqual(
+        commands.map((entry) => entry.commandId),
+        [
+          CommandId.make(`${rollbackCommandId}:rollback-failed`),
+          CommandId.make(`${rollbackCommandId}:rollback-failed:1`),
+          CommandId.make(`${rollbackCommandId}:rollback-failed:2`),
+          CommandId.make(`${rollbackCommandId}:rollback-failed:3`),
+          CommandId.make(`${rollbackCommandId}:rollback-failed:4`),
+        ],
+      );
+      assert.isTrue(commands.every((entry) => entry.requestId === rollbackCommandId));
     }),
 );

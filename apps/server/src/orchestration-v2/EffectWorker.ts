@@ -1,4 +1,4 @@
-import { CommandId, type RunId } from "@t3tools/contracts";
+import { CommandId, NonNegativeInt, type RunId } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -25,6 +25,10 @@ import * as EffectOutbox from "./EffectOutbox.ts";
 import * as ProjectionMaintenance from "./ProjectionMaintenance.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as CheckpointRollbackService from "./CheckpointRollbackService.ts";
+import {
+  OrchestratorCommandIdConflictError,
+  OrchestratorCommandPreviouslyRejectedError,
+} from "./Orchestrator.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as ProviderTurnControlService from "./ProviderTurnControlService.ts";
 import * as ProviderTurnStartService from "./ProviderTurnStartService.ts";
@@ -35,6 +39,10 @@ import * as ServerSettings from "../serverSettings.ts";
 import { continueRestartedRun } from "./RestartContinuation.ts";
 
 const isProviderTurnControlError = Schema.is(ProviderTurnControlService.ProviderTurnControlError);
+const isOrchestratorCommandPreviouslyRejectedError = Schema.is(
+  OrchestratorCommandPreviouslyRejectedError,
+);
+const isOrchestratorCommandIdConflictError = Schema.is(OrchestratorCommandIdConflictError);
 
 export class OrchestrationEffectExecutionError extends Schema.TaggedError<OrchestrationEffectExecutionError>()(
   "OrchestrationEffectExecutionError",
@@ -52,6 +60,7 @@ class RollbackFailureNoticePendingError extends Schema.TaggedError<RollbackFailu
   {
     message: Schema.String,
     terminalStatus: Schema.Literals(["succeeded", "failed"]),
+    dispatchAttempt: Schema.optional(NonNegativeInt),
     cause: Schema.optional(Schema.Defect()),
   },
 ) {}
@@ -601,43 +610,63 @@ export const layerExecutor: Layer.Layer<
           }
           case "provider-thread.rollback": {
             const request = effect.request;
-            const recordRollbackFailure = (
+            // Runs inside OrchestrationEffectExecutorV2.execute's span.
+            const recordRollbackFailure = Effect.fnUntraced(function* (
               message: string,
               terminalStatus: "succeeded" | "failed",
               retryCount: number,
-            ) => {
-              const dispatchFailure = Effect.suspend(() =>
-                threads.dispatch({
-                  type: "checkpoint.rollback.fail",
-                  commandId: CommandId.make(`${effect.commandId}:rollback-failed`),
-                  threadId: effect.threadId,
-                  requestId: effect.commandId,
+              initialDispatchAttempt = 0,
+            ) {
+              let dispatchAttempt = initialDispatchAttempt;
+              let remainingRetries = retryCount;
+              let receiptRejectionsHandled = 0;
+              while (true) {
+                const commandId = CommandId.make(
+                  dispatchAttempt === 0
+                    ? `${effect.commandId}:rollback-failed`
+                    : `${effect.commandId}:rollback-failed:${dispatchAttempt}`,
+                );
+                const exit = yield* Effect.exit(
+                  threads.dispatch({
+                    type: "checkpoint.rollback.fail",
+                    commandId,
+                    threadId: effect.threadId,
+                    requestId: effect.commandId,
+                    message,
+                  }),
+                );
+                if (Exit.isSuccess(exit)) return;
+                if (Cause.hasInterruptsOnly(exit.cause)) {
+                  return yield* Effect.failCause(exit.cause);
+                }
+                const error = Option.getOrUndefined(Cause.findErrorOption(exit.cause));
+                if (
+                  isOrchestratorCommandPreviouslyRejectedError(error) ||
+                  isOrchestratorCommandIdConflictError(error)
+                ) {
+                  dispatchAttempt += 1;
+                  // Allocate a fresh internal commandId when an earlier receipt is poisoned;
+                  // cap in-place bumps so a conflict storm still yields to outbox backoff.
+                  if (receiptRejectionsHandled < 3) {
+                    receiptRejectionsHandled += 1;
+                    continue;
+                  }
+                } else if (remainingRetries > 0) {
+                  remainingRetries -= 1;
+                  continue;
+                }
+                return yield* new RollbackFailureNoticePendingError({
                   message,
-                }),
-              );
-              return (
-                retryCount > 0
-                  ? Effect.retry(dispatchFailure, { times: retryCount })
-                  : dispatchFailure
-              ).pipe(
-                Effect.catchCauseIf(
-                  (recordCause) => !Cause.hasInterruptsOnly(recordCause),
-                  (recordCause) =>
-                    Effect.fail(
-                      new RollbackFailureNoticePendingError({
-                        message,
-                        terminalStatus,
-                        cause: Cause.squash(recordCause),
-                      }),
-                    ),
-                ),
-                Effect.asVoid,
-              );
-            };
+                  terminalStatus,
+                  ...(dispatchAttempt === 0 ? {} : { dispatchAttempt }),
+                  cause: Cause.squash(exit.cause),
+                });
+              }
+            });
 
             if (request.progress?.stage === "recording-failure") {
-              const { message, terminalStatus } = request.progress;
-              return recordRollbackFailure(message, terminalStatus, 2).pipe(
+              const { message, terminalStatus, dispatchAttempt } = request.progress;
+              return recordRollbackFailure(message, terminalStatus, 2, dispatchAttempt ?? 0).pipe(
                 Effect.andThen(
                   terminalStatus === "succeeded"
                     ? Effect.void
@@ -669,9 +698,11 @@ export const layerExecutor: Layer.Layer<
                 scopeId: request.scopeId,
                 requestId: effect.commandId,
                 effectId: effect.id,
+                attemptCount: effect.attemptCount,
                 ...(request.restoreFiles === undefined
                   ? {}
                   : { restoreFiles: request.restoreFiles }),
+                ...(request.progress === undefined ? {} : { claimedProgress: request.progress }),
               })
               .pipe(
                 Effect.catchCauseIf(
@@ -1117,6 +1148,10 @@ export const layerWithOptions = (
                     stage: "recording-failure",
                     message: pendingRollbackFailure.value.message,
                     terminalStatus: pendingRollbackFailure.value.terminalStatus,
+                    ...(pendingRollbackFailure.value.dispatchAttempt === undefined ||
+                    pendingRollbackFailure.value.dispatchAttempt === 0
+                      ? {}
+                      : { dispatchAttempt: pendingRollbackFailure.value.dispatchAttempt }),
                   },
                 }
               : undefined;

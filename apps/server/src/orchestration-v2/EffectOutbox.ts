@@ -41,6 +41,9 @@ const RollbackVerifiedCreationV2 = Schema.Struct({
 
 export const RollbackProgressV2 = Schema.Union([
   Schema.Struct({
+    stage: Schema.Literal("pending"),
+  }),
+  Schema.Struct({
     stage: Schema.Literal("mutating-provider"),
     verifiedCreation: Schema.NullOr(RollbackVerifiedCreationV2),
   }),
@@ -71,9 +74,15 @@ export const RollbackProgressV2 = Schema.Union([
     stage: Schema.Literal("recording-failure"),
     message: Schema.String,
     terminalStatus: Schema.Literals(["succeeded", "failed"]),
+    dispatchAttempt: Schema.optional(NonNegativeInt),
   }),
 ]);
 export type RollbackProgressV2 = typeof RollbackProgressV2.Type;
+
+export interface RollbackProgressStateV2 {
+  readonly progress: RollbackProgressV2 | undefined;
+  readonly previouslyAttempted: boolean;
+}
 
 export const OrchestrationEffectRequestV2 = Schema.Union([
   Schema.Struct({
@@ -282,7 +291,7 @@ export interface EffectOutboxV2Shape {
   readonly getRollbackProgress: (input: {
     readonly effectId?: string;
     readonly requestId: CommandId;
-  }) => Effect.Effect<Option.Option<RollbackProgressV2>, EffectOutboxError>;
+  }) => Effect.Effect<Option.Option<RollbackProgressStateV2>, EffectOutboxError>;
   readonly setRollbackProgress: (input: {
     readonly effectId?: string;
     readonly requestId: CommandId;
@@ -601,7 +610,13 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
           if (row === undefined) return Option.none();
           const effect = yield* rowToEffect(row);
           if (effect.request.type !== "provider-thread.rollback") return Option.none();
-          return Option.fromNullishOr(effect.request.progress);
+          const previouslyAttempted =
+            (row.status === "running" && row.attempt_count > 1) ||
+            (row.status !== "running" && row.attempt_count > 0);
+          return Option.some({
+            progress: effect.request.progress,
+            previouslyAttempted,
+          });
         },
         (effect, { effectId }) =>
           effect.pipe(

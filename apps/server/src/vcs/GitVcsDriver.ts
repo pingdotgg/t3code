@@ -2401,237 +2401,272 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
 
     restoreCheckpoint: Effect.fn("GitVcsDriver.checkpoints.restoreCheckpoint")(function* (input) {
       const operation = "GitVcsDriver.checkpoints.restoreCheckpoint";
+      let workspaceMayHaveChanged = false;
 
-      let commitOid = yield* resolveCheckpointCommit(input.cwd, input.checkpointRef);
+      return yield* Effect.gen(function* () {
+        let commitOid = yield* resolveCheckpointCommit(input.cwd, input.checkpointRef);
 
-      if (!commitOid && input.fallbackToHead === true) {
-        commitOid = yield* resolveHeadCommit(input.cwd);
-      }
+        if (!commitOid && input.fallbackToHead === true) {
+          commitOid = yield* resolveHeadCommit(input.cwd);
+        }
 
-      if (!commitOid) {
-        return false;
-      }
-      // Folders with checkpoints of their own are another restore's to change.
-      const scope = [".", ...excludedPathspecs(input.excludePaths)];
+        if (!commitOid) {
+          return false;
+        }
+        // Folders with checkpoints of their own are another restore's to change.
+        const scope = [".", ...excludedPathspecs(input.excludePaths)];
 
-      const tracked = yield* execute({
-        operation,
-        cwd: input.cwd,
-        args: ["ls-files", "--cached", `--with-tree=${commitOid}`, "-z", "--", ...scope],
-      });
-      const sparseConfig =
-        tracked.stdout.length > 0
-          ? yield* execute({
-              operation,
-              cwd: input.cwd,
-              args: ["config", "--bool", "core.sparseCheckout"],
-              allowNonZeroExit: true,
-            })
-          : null;
-      const sparseCheckout = sparseConfig?.stdout.trim() === "true";
-      // Restoring away the last tracked file can remove a nested workspace directory.
-      const recreateWorkspace = fileSystem.makeDirectory(input.cwd, { recursive: true }).pipe(
-        Effect.mapError(
-          (cause) =>
-            new VcsProcessExitError({
-              operation,
-              command: "git restore",
-              cwd: input.cwd,
-              exitCode: 0,
-              detail: `Could not recreate the checkpoint workspace: ${cause.message}`,
-            }),
-        ),
-      );
-      const resetIndex = Effect.gen(function* () {
-        // On Windows clean can remove './' and exit 0.
-        yield* recreateWorkspace;
-        yield* execute({
+        const tracked = yield* execute({
           operation,
           cwd: input.cwd,
-          args: [...longPaths, "reset", "--quiet", "--", ...scope],
+          args: ["ls-files", "--cached", `--with-tree=${commitOid}`, "-z", "--", ...scope],
         });
-      });
-      let mutationStarted = false;
-      const onSpawn = () => {
-        mutationStarted = true;
-      };
-      // Queued commands preserve user staging; spawned children stop before this scope resets it.
-      yield* Effect.addFinalizer((exit) =>
-        mutationStarted && Exit.hasInterrupts(exit) ? resetIndex.pipe(Effect.ignore) : Effect.void,
-      );
-      // An empty index and checkpoint have nothing for git restore's pathspec to match.
-      if (tracked.stdout.length > 0) {
-        const restore = [...longPaths, "restore", "--source", commitOid, "--worktree", "--staged"];
-        // restore leaves skip-worktree paths alone. Outside a sparse checkout every such bit was
-        // set by hand and capture recorded the file, so override them all.
-        yield* execute({
+        const sparseConfig =
+          tracked.stdout.length > 0
+            ? yield* execute({
+                operation,
+                cwd: input.cwd,
+                args: ["config", "--bool", "core.sparseCheckout"],
+                allowNonZeroExit: true,
+              })
+            : null;
+        const sparseCheckout = sparseConfig?.stdout.trim() === "true";
+        // Restoring away the last tracked file can remove a nested workspace directory.
+        const recreateWorkspace = fileSystem.makeDirectory(input.cwd, { recursive: true }).pipe(
+          Effect.mapError(
+            (cause) =>
+              new VcsProcessExitError({
+                operation,
+                command: "git restore",
+                cwd: input.cwd,
+                exitCode: 0,
+                detail: `Could not recreate the checkpoint workspace: ${cause.message}`,
+              }),
+          ),
+        );
+        const resetIndex = Effect.gen(function* () {
+          // On Windows clean can remove './' and exit 0.
+          yield* recreateWorkspace;
+          yield* execute({
+            operation,
+            cwd: input.cwd,
+            args: [...longPaths, "reset", "--quiet", "--", ...scope],
+          });
+        });
+        let mutationStarted = false;
+        const onSpawn = () => {
+          mutationStarted = true;
+        };
+        // Queued commands preserve user staging; spawned children stop before this scope resets it.
+        yield* Effect.addFinalizer((exit) =>
+          mutationStarted && Exit.hasInterrupts(exit)
+            ? resetIndex.pipe(Effect.ignore)
+            : Effect.void,
+        );
+        // An empty index and checkpoint have nothing for git restore's pathspec to match.
+        if (tracked.stdout.length > 0) {
+          const restore = [
+            ...longPaths,
+            "restore",
+            "--source",
+            commitOid,
+            "--worktree",
+            "--staged",
+          ];
+          // restore leaves skip-worktree paths alone. Outside a sparse checkout every such bit was
+          // set by hand and capture recorded the file, so override them all.
+          yield* execute({
+            operation,
+            cwd: input.cwd,
+            args: [
+              ...restore,
+              ...(sparseCheckout ? [] : ["--ignore-skip-worktree-bits"]),
+              "--",
+              ...scope,
+            ],
+            onSpawn,
+          }).pipe(
+            Effect.tapError((error) =>
+              Effect.sync(() => {
+                // git restore --staged acquires index.lock before writing worktree files.
+                const failedBeforeWorkspaceWrite =
+                  error._tag === "VcsProcessSpawnError" ||
+                  (error._tag === "VcsProcessExitError" &&
+                    error.detail === VcsProcess.GIT_INDEX_LOCKED_DETAIL);
+                if (!failedBeforeWorkspaceWrite) {
+                  workspaceMayHaveChanged = true;
+                }
+              }),
+            ),
+          );
+          workspaceMayHaveChanged = true;
+          if (sparseCheckout) {
+            // Sparse exclusions stay excluded; only skip-worktree paths the rules select are manual.
+            const manual = yield* Effect.gen(function* () {
+              const skipped: string[] = [];
+              let recordStart = true;
+              let keep = false;
+              let record: Uint8Array[] = [];
+              yield* vcsProcess.run({
+                operation,
+                command: "git",
+                cwd: input.cwd,
+                args: ["ls-files", "--full-name", "--sparse", "-v", "-z", "--", ...scope],
+                maxOutputBytes: 4_096,
+                outputMode: "truncate",
+                // The index can be huge; keep only the "S "/"s " records of the NUL-delimited list.
+                onStdoutChunk: (chunk) => {
+                  let start = 0;
+                  while (start < chunk.length) {
+                    const end = chunk.indexOf(0, start);
+                    if (recordStart) {
+                      keep = chunk[start] === 83 || chunk[start] === 115;
+                      record = [];
+                    }
+                    if (keep) {
+                      record.push(Buffer.from(chunk.subarray(start, end === -1 ? undefined : end)));
+                      if (end !== -1) {
+                        const entry = Buffer.concat(record).subarray(2);
+                        record = [];
+                        // Sparse directory entries are exclusions; stdin cannot carry non-UTF-8.
+                        if (entry.at(-1) !== 47 && NodeBuffer.isUtf8(entry))
+                          skipped.push(entry.toString("utf8"));
+                      }
+                    }
+                    recordStart = end !== -1;
+                    if (!recordStart) break;
+                    start = end + 1;
+                  }
+                },
+              });
+              if (skipped.length === 0) return skipped;
+              const stdin = skipped.join("\0") + "\0";
+              // check-rules echoes a subset of its input, so the input size bounds its output.
+              const rules = yield* execute({
+                operation,
+                cwd: input.cwd,
+                args: ["sparse-checkout", "check-rules", "-z"],
+                stdin,
+                maxOutputBytes: Buffer.byteLength(stdin),
+                outputMode: "error",
+              });
+              return rules.stdout.split("\0").filter((entry) => entry.length > 0);
+            }).pipe(
+              // A Git without ls-files --sparse or check-rules keeps the plain restore's result.
+              Effect.orElseSucceed((): string[] => []),
+            );
+            if (manual.length > 0) {
+              yield* execute({
+                operation,
+                cwd: input.cwd,
+                args: [
+                  ...restore,
+                  "--ignore-skip-worktree-bits",
+                  "--pathspec-from-file=-",
+                  "--pathspec-file-nul",
+                ],
+                stdin: manual.map((entry) => `:(top,literal)${entry}\0`).join(""),
+              });
+            }
+          }
+        }
+        workspaceMayHaveChanged = true;
+        yield* recreateWorkspace;
+        const clean = execute({
           operation,
           cwd: input.cwd,
-          args: [
-            ...restore,
-            ...(sparseCheckout ? [] : ["--ignore-skip-worktree-bits"]),
-            "--",
-            ...scope,
-          ],
+          args: [...longPaths, "clean", "-fd", "--", ...scope],
+          env: { LC_ALL: "C" },
+          allowNonZeroExit: true,
           onSpawn,
         });
-        if (sparseCheckout) {
-          // Sparse exclusions stay excluded; only skip-worktree paths the rules select are manual.
-          const manual = yield* Effect.gen(function* () {
-            const skipped: string[] = [];
-            let recordStart = true;
-            let keep = false;
-            let record: Uint8Array[] = [];
-            yield* vcsProcess.run({
+        let cleaned = yield* clean;
+        // Removing a new .gitignore exposes the files it hid; clean again until nothing is left.
+        for (
+          let pass = 1;
+          pass < 4 && cleaned.exitCode === 0 && /^Removing /m.test(cleaned.stdout);
+          pass++
+        ) {
+          yield* recreateWorkspace;
+          cleaned = yield* clean;
+        }
+        if (cleaned.exitCode === 0 && /^Removing /m.test(cleaned.stdout)) {
+          yield* recreateWorkspace;
+          const remaining = yield* execute({
+            operation,
+            cwd: input.cwd,
+            args: [...longPaths, "clean", "-dn", "--", ...scope],
+            env: { LC_ALL: "C" },
+          });
+          if (/^Would remove /m.test(remaining.stdout)) {
+            yield* resetIndex;
+            return yield* new VcsProcessExitError({
               operation,
-              command: "git",
+              command: "git clean",
               cwd: input.cwd,
-              args: ["ls-files", "--full-name", "--sparse", "-v", "-z", "--", ...scope],
-              maxOutputBytes: 4_096,
-              outputMode: "truncate",
-              // The index can be huge; keep only the "S "/"s " records of the NUL-delimited list.
-              onStdoutChunk: (chunk) => {
-                let start = 0;
-                while (start < chunk.length) {
-                  const end = chunk.indexOf(0, start);
-                  if (recordStart) {
-                    keep = chunk[start] === 83 || chunk[start] === 115;
-                    record = [];
-                  }
-                  if (keep) {
-                    record.push(Buffer.from(chunk.subarray(start, end === -1 ? undefined : end)));
-                    if (end !== -1) {
-                      const entry = Buffer.concat(record).subarray(2);
-                      record = [];
-                      // Sparse directory entries are exclusions; stdin cannot carry non-UTF-8.
-                      if (entry.at(-1) !== 47 && NodeBuffer.isUtf8(entry))
-                        skipped.push(entry.toString("utf8"));
-                    }
-                  }
-                  recordStart = end !== -1;
-                  if (!recordStart) break;
-                  start = end + 1;
-                }
-              },
-            });
-            if (skipped.length === 0) return skipped;
-            const stdin = skipped.join("\0") + "\0";
-            // check-rules echoes a subset of its input, so the input size bounds its output.
-            const rules = yield* execute({
-              operation,
-              cwd: input.cwd,
-              args: ["sparse-checkout", "check-rules", "-z"],
-              stdin,
-              maxOutputBytes: Buffer.byteLength(stdin),
-              outputMode: "error",
-            });
-            return rules.stdout.split("\0").filter((entry) => entry.length > 0);
-          }).pipe(
-            // A Git without ls-files --sparse or check-rules keeps the plain restore's result.
-            Effect.orElseSucceed((): string[] => []),
-          );
-          if (manual.length > 0) {
-            yield* execute({
-              operation,
-              cwd: input.cwd,
-              args: [
-                ...restore,
-                "--ignore-skip-worktree-bits",
-                "--pathspec-from-file=-",
-                "--pathspec-file-nul",
-              ],
-              stdin: manual.map((entry) => `:(top,literal)${entry}\0`).join(""),
+              exitCode: 0,
+              detail: "Could not clean the checkpoint workspace: untracked files remain.",
             });
           }
         }
-      }
-      yield* recreateWorkspace;
-      const clean = execute({
-        operation,
-        cwd: input.cwd,
-        args: [...longPaths, "clean", "-fd", "--", ...scope],
-        env: { LC_ALL: "C" },
-        allowNonZeroExit: true,
-        onSpawn,
-      });
-      let cleaned = yield* clean;
-      // Removing a new .gitignore exposes the files it hid; clean again until nothing is left.
-      for (
-        let pass = 1;
-        pass < 4 && cleaned.exitCode === 0 && /^Removing /m.test(cleaned.stdout);
-        pass++
-      ) {
-        yield* recreateWorkspace;
-        cleaned = yield* clean;
-      }
-      if (cleaned.exitCode === 0 && /^Removing /m.test(cleaned.stdout)) {
-        yield* recreateWorkspace;
-        const remaining = yield* execute({
-          operation,
-          cwd: input.cwd,
-          args: [...longPaths, "clean", "-dn", "--", ...scope],
-          env: { LC_ALL: "C" },
-        });
-        if (/^Would remove /m.test(remaining.stdout)) {
-          yield* resetIndex;
-          return yield* new VcsProcessExitError({
-            operation,
-            command: "git clean",
-            cwd: input.cwd,
-            exitCode: 0,
-            detail: "Could not clean the checkpoint workspace: untracked files remain.",
-          });
+        if (cleaned.exitCode !== 0) {
+          // Git can remove every child, then fail trying to remove './' itself.
+          const emptiedWorkspace =
+            cleaned.exitCode === 1 &&
+            /^warning: failed to remove \.\/: [^\n]+$/.test(cleaned.stderr.trim()) &&
+            (yield* fileSystem.readDirectory(input.cwd).pipe(
+              Effect.map((entries) => entries.length === 0),
+              Effect.orElseSucceed(() => false),
+            ));
+          if (!emptiedWorkspace) {
+            yield* resetIndex;
+            return yield* new VcsProcessExitError({
+              operation,
+              command: "git clean",
+              cwd: input.cwd,
+              exitCode: cleaned.exitCode,
+              detail: cleaned.stderr.trim() || "Could not clean the checkpoint workspace.",
+            });
+          }
         }
-      }
-      if (cleaned.exitCode !== 0) {
-        // Git can remove every child, then fail trying to remove './' itself.
-        const emptiedWorkspace =
-          cleaned.exitCode === 1 &&
-          /^warning: failed to remove \.\/: [^\n]+$/.test(cleaned.stderr.trim()) &&
-          (yield* fileSystem.readDirectory(input.cwd).pipe(
-            Effect.map((entries) => entries.length === 0),
-            Effect.orElseSucceed(() => false),
-          ));
-        if (!emptiedWorkspace) {
-          yield* resetIndex;
-          return yield* new VcsProcessExitError({
-            operation,
-            command: "git clean",
-            cwd: input.cwd,
-            exitCode: cleaned.exitCode,
-            detail: cleaned.stderr.trim() || "Could not clean the checkpoint workspace.",
-          });
-        }
-      }
-      yield* resetIndex;
+        yield* resetIndex;
 
-      // A submodule without this ref was not captured, and restoring it to HEAD would lose edits.
-      // The root is already restored, so a failing submodule must not hide that from the caller.
-      yield* listSubmodules(input.cwd).pipe(
-        Effect.flatMap((submodules) =>
-          Effect.forEach(
-            submodules,
-            (cwd) =>
-              checkpoints
-                .restoreCheckpoint({
-                  cwd,
-                  checkpointRef: input.checkpointRef,
-                  fallbackToHead: false,
-                })
-                .pipe(
-                  Effect.catch((cause) =>
-                    Effect.logWarning("submodule checkpoint restore failed", { cwd, cause }),
+        // A submodule without this ref was not captured, and restoring it to HEAD would lose edits.
+        // The root is already restored, so a failing submodule must not hide that from the caller.
+        yield* listSubmodules(input.cwd).pipe(
+          Effect.flatMap((submodules) =>
+            Effect.forEach(
+              submodules,
+              (cwd) =>
+                checkpoints
+                  .restoreCheckpoint({
+                    cwd,
+                    checkpointRef: input.checkpointRef,
+                    fallbackToHead: false,
+                  })
+                  .pipe(
+                    Effect.catch((cause) =>
+                      Effect.logWarning("submodule checkpoint restore failed", { cwd, cause }),
+                    ),
                   ),
-                ),
-            { discard: true },
+              { discard: true },
+            ),
           ),
-        ),
-        Effect.catch((cause) =>
-          Effect.logWarning("submodule checkpoint restore failed", { cwd: input.cwd, cause }),
+          Effect.catch((cause) =>
+            Effect.logWarning("submodule checkpoint restore failed", { cwd: input.cwd, cause }),
+          ),
+        );
+
+        return true;
+      }).pipe(
+        Effect.tapError(() =>
+          workspaceMayHaveChanged
+            ? Effect.void
+            : Effect.sync(() => {
+                input.onConfirmedWorkspaceUnchanged?.();
+              }),
         ),
       );
-
-      return true;
     }, Effect.scoped),
 
     diffCheckpoints: Effect.fn("GitVcsDriver.checkpoints.diffCheckpoints")(function* (input) {

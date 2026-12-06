@@ -12,7 +12,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import * as Cache from "effect/Cache";
-import type * as Cause from "effect/Cause";
+import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
@@ -87,6 +87,8 @@ export class CheckpointRestoreError extends Schema.TaggedError<CheckpointRestore
     scopeId: CheckpointScopeId,
     checkpointId: CheckpointId,
     cause: Schema.Defect(),
+    /** True only when no workspace files changed or compensation fully restored pre-rewind state. */
+    workspaceUnchanged: Schema.optional(Schema.Boolean),
   },
 ) {
   override get message(): string {
@@ -881,7 +883,7 @@ export const layer: Layer.Layer<
     const restore: CheckpointServiceV2Shape["restore"] = Effect.fn("CheckpointService.restore")(
       function* (input) {
         type Target = (typeof input.targets)[number];
-        const failed = (target: Target, cause: unknown) =>
+        const failed = (target: Target, cause: unknown, workspaceUnchanged?: boolean) =>
           isCheckpointRestoreError(cause)
             ? Effect.succeed(cause)
             : Effect.map(
@@ -890,94 +892,171 @@ export const layer: Layer.Layer<
                   ordinalWithinScope: target.checkpoint.ordinalWithinScope,
                 }),
                 (checkpointId) =>
-                  new CheckpointRestoreError({ scopeId: target.scope.id, checkpointId, cause }),
+                  new CheckpointRestoreError({
+                    scopeId: target.scope.id,
+                    checkpointId,
+                    cause,
+                    ...(workspaceUnchanged === undefined ? {} : { workspaceUnchanged }),
+                  }),
               );
         for (const target of input.targets) {
           if (target.checkpoint.status !== "ready") {
             return yield* Effect.flip(
-              failed(target, `Checkpoint status is ${target.checkpoint.status}.`),
+              failed(target, `Checkpoint status is ${target.checkpoint.status}.`, true),
             );
           }
           const exists = yield* checkpointStore
             .hasCheckpointRef({ cwd: target.scope.cwd, checkpointRef: target.checkpoint.ref })
-            .pipe(Effect.catch((cause) => Effect.flip(failed(target, cause))));
-          if (!exists) return yield* Effect.flip(failed(target, "Checkpoint ref is unavailable."));
+            .pipe(Effect.catch((cause) => Effect.flip(failed(target, cause, true))));
+          if (!exists) {
+            return yield* Effect.flip(failed(target, "Checkpoint ref is unavailable.", true));
+          }
         }
         const nested = yield* resolveNestedScopePaths(input.scopes);
-        const snapshots: Array<Omit<CheckpointStore.RestoreCheckpointInput, "fallbackToHead">> = [];
+        const snapshots: Array<{
+          readonly snapshot: Omit<
+            CheckpointStore.RestoreCheckpointInput,
+            "fallbackToHead" | "onConfirmedWorkspaceUnchanged"
+          >;
+          readonly createdByThisRestore: boolean;
+          modified: boolean;
+        }> = [];
         // A snapshot that could not be put back is the only copy of the folder's pre-rewind state.
         const unrecovered = new Set<string>();
-        yield* Effect.forEach(
-          input.targets,
-          (target) =>
-            withWorkspaceLock(
-              target.scope.cwd,
-              Effect.gen(function* () {
-                const excludePaths = nested.get(target.scope.id);
-                const folder = {
-                  cwd: target.scope.cwd,
-                  ...(excludePaths === undefined ? {} : { excludePaths }),
-                };
-                const preRewindRef = yield* scopeRef(target.scope.id, "pre-rewind").pipe(
-                  Effect.provideService(Digest.Digest, crypto),
-                );
-                // One an earlier failed rewind left is still the only copy of how the folder was.
-                const kept = yield* checkpointStore.hasCheckpointRef({
-                  cwd: target.scope.cwd,
-                  checkpointRef: preRewindRef,
-                });
-                if (!kept) {
-                  yield* checkpointStore.captureCheckpoint({
-                    ...folder,
-                    checkpointRef: preRewindRef,
-                  });
-                }
-                snapshots.push({ ...folder, checkpointRef: preRewindRef });
-                // What this process knew of the folder no longer holds.
-                repositoryStates.delete(target.scope.id);
-                const restored = yield* checkpointStore.restoreCheckpoint({
-                  ...folder,
-                  checkpointRef: target.checkpoint.ref,
-                  fallbackToHead: false,
-                });
-                if (!restored) return yield* Effect.fail("Checkpoint ref is unavailable.");
+        let restoreSucceeded = false;
+        const compensate = Effect.gen(function* () {
+          let compensatedCleanly = true;
+          for (const entry of snapshots.toReversed()) {
+            if (!entry.modified) continue;
+            // A pre-rewind ref kept from an earlier failed rewind does not capture this attempt's state.
+            if (!entry.createdByThisRestore) {
+              compensatedCleanly = false;
+            }
+            const restored = yield* withWorkspaceLock(
+              entry.snapshot.cwd,
+              checkpointStore.restoreCheckpoint(entry.snapshot),
+            ).pipe(
+              Effect.catchCause((cause) => {
+                unrecovered.add(entry.snapshot.checkpointRef);
+                compensatedCleanly = false;
+                return Effect.logWarning("A failed rewind left a folder partly restored", {
+                  cwd: entry.snapshot.cwd,
+                  preRewindRef: entry.snapshot.checkpointRef,
+                  cause,
+                }).pipe(Effect.as(false));
               }),
-            ).pipe(Effect.catch((cause) => Effect.flip(failed(target, cause)))),
-          { discard: true },
-        ).pipe(
-          Effect.onError(() =>
-            Effect.forEach(
-              snapshots.toReversed(),
-              (snapshot) =>
-                withWorkspaceLock(snapshot.cwd, checkpointStore.restoreCheckpoint(snapshot)).pipe(
-                  Effect.catchCause((cause) => {
-                    unrecovered.add(snapshot.checkpointRef);
-                    return Effect.logWarning("A failed rewind left a folder partly restored", {
-                      cwd: snapshot.cwd,
-                      preRewindRef: snapshot.checkpointRef,
-                      cause,
-                    });
-                  }),
-                ),
-              { discard: true },
+            );
+            if (!restored) {
+              unrecovered.add(entry.snapshot.checkpointRef);
+              compensatedCleanly = false;
+            }
+          }
+          return compensatedCleanly;
+        });
+        const cleanupSnapshots = Effect.suspend(() =>
+          Effect.forEach(
+            snapshots.filter(
+              (entry) =>
+                (restoreSucceeded || entry.createdByThisRestore) &&
+                !unrecovered.has(entry.snapshot.checkpointRef),
             ),
-          ),
-          Effect.ensuring(
-            Effect.suspend(() =>
-              Effect.forEach(
-                snapshots.filter((snapshot) => !unrecovered.has(snapshot.checkpointRef)),
-                (snapshot) =>
-                  checkpointStore
-                    .deleteCheckpointRefs({
-                      cwd: snapshot.cwd,
-                      checkpointRefs: [snapshot.checkpointRef],
-                    })
-                    .pipe(Effect.ignore),
-                { discard: true },
-              ),
-            ),
+            (entry) =>
+              checkpointStore
+                .deleteCheckpointRefs({
+                  cwd: entry.snapshot.cwd,
+                  checkpointRefs: [entry.snapshot.checkpointRef],
+                })
+                .pipe(Effect.ignore),
+            { discard: true },
           ),
         );
+        yield* Effect.uninterruptibleMask((restoreInterruptibility) =>
+          Effect.gen(function* () {
+            const exit = yield* Effect.exit(
+              restoreInterruptibility(
+                Effect.forEach(
+                  input.targets,
+                  (target) =>
+                    withWorkspaceLock(
+                      target.scope.cwd,
+                      Effect.gen(function* () {
+                        const excludePaths = nested.get(target.scope.id);
+                        const folder = {
+                          cwd: target.scope.cwd,
+                          ...(excludePaths === undefined ? {} : { excludePaths }),
+                        };
+                        const preRewindRef = yield* scopeRef(target.scope.id, "pre-rewind").pipe(
+                          Effect.provideService(Digest.Digest, crypto),
+                        );
+                        // One an earlier failed rewind left is still the only copy of how the folder was.
+                        const kept = yield* checkpointStore.hasCheckpointRef({
+                          cwd: target.scope.cwd,
+                          checkpointRef: preRewindRef,
+                        });
+                        if (!kept) {
+                          yield* checkpointStore.captureCheckpoint({
+                            ...folder,
+                            checkpointRef: preRewindRef,
+                          });
+                        }
+                        const entry = {
+                          snapshot: { ...folder, checkpointRef: preRewindRef },
+                          createdByThisRestore: !kept,
+                          modified: false,
+                        };
+                        snapshots.push(entry);
+                        // What this process knew of the folder no longer holds.
+                        repositoryStates.delete(target.scope.id);
+                        let targetConfirmedUnchanged = false;
+                        entry.modified = true;
+                        const restored = yield* checkpointStore
+                          .restoreCheckpoint({
+                            ...folder,
+                            checkpointRef: target.checkpoint.ref,
+                            fallbackToHead: false,
+                            onConfirmedWorkspaceUnchanged: () => {
+                              targetConfirmedUnchanged = true;
+                            },
+                          })
+                          .pipe(
+                            Effect.tapError(() =>
+                              Effect.sync(() => {
+                                if (targetConfirmedUnchanged) {
+                                  entry.modified = false;
+                                }
+                              }),
+                            ),
+                          );
+                        if (!restored) {
+                          entry.modified = false;
+                          return yield* Effect.fail("Checkpoint ref is unavailable.");
+                        }
+                      }),
+                    ).pipe(Effect.catch((cause) => Effect.flip(failed(target, cause, false)))),
+                  { discard: true },
+                ),
+              ),
+            );
+            if (Exit.isSuccess(exit)) {
+              restoreSucceeded = true;
+              return;
+            }
+            const workspaceUnchanged = yield* compensate;
+            if (Cause.hasInterruptsOnly(exit.cause)) {
+              return yield* Effect.failCause(exit.cause);
+            }
+            const failure = Option.getOrUndefined(Cause.findErrorOption(exit.cause));
+            if (failure !== undefined && isCheckpointRestoreError(failure)) {
+              return yield* new CheckpointRestoreError({
+                scopeId: failure.scopeId,
+                checkpointId: failure.checkpointId,
+                cause: failure.cause,
+                workspaceUnchanged,
+              });
+            }
+            return yield* Effect.failCause(exit.cause);
+          }),
+        ).pipe(Effect.ensuring(cleanupSnapshots));
       },
     );
 

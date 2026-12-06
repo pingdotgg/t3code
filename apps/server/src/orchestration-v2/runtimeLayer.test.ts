@@ -1900,6 +1900,32 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
           firstCommandId,
         );
 
+        // Switching providers while rollback A is unsettled is also rejected so resume cannot lose the target.
+        const switchErr = yield* orchestrator
+          .dispatch({
+            type: "provider.switch",
+            commandId: CommandId.make("concurrent-rollback-provider-switch"),
+            threadId,
+            modelSelection: { instanceId: claudeInstanceId, model: "claude-sonnet-4-6" },
+          })
+          .pipe(Effect.flip);
+        assert.instanceOf(switchErr, Orchestrator.OrchestratorDispatchError);
+        assert.match(String(switchErr.cause), /rollback is in progress/);
+        const modelSwitchErr = yield* orchestrator
+          .dispatch({
+            type: "thread.model-selection.set",
+            commandId: CommandId.make("concurrent-rollback-model-switch"),
+            threadId,
+            modelSelection: { instanceId: claudeInstanceId, model: "claude-sonnet-4-6" },
+          })
+          .pipe(Effect.flip);
+        assert.instanceOf(modelSwitchErr, Orchestrator.OrchestratorDispatchError);
+        assert.match(String(modelSwitchErr.cause), /rollback is in progress/);
+        assert.equal(
+          (yield* orchestrator.getThreadProjection(threadId)).thread.modelSelection.instanceId,
+          modelSelection.instanceId,
+        );
+
         yield* Deferred.succeed(releaseRewind, undefined);
         yield* Fiber.join(workerFiber);
 

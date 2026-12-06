@@ -53,7 +53,7 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProjectionMaintenance from "./ProjectionMaintenance.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
-import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
 import { layerNoTaskFolders } from "./ProviderTurnStartService.testkit.ts";
@@ -1090,15 +1090,34 @@ it.layer(layerProjections)("rollback history reads", (it) => {
       readonly moveToProjectId?: ProjectId;
       readonly failVerifyOnCalls?: ReadonlyArray<number>;
       readonly failWriteOnCalls?: ReadonlyArray<number>;
+      readonly failGetContextOnCalls?: ReadonlyArray<number>;
+      readonly failGetProgressOnCalls?: ReadonlyArray<number>;
+      readonly omitRun?: boolean;
+      readonly runStatus?: "completed" | "rolled_back";
+      readonly openSession?: (
+        attempt: number,
+      ) => Effect.Effect<void, ProviderWorkspaceMissingError>;
+      readonly rollbackThread?: (
+        attempt: number,
+        input: Parameters<ProviderAdapter.ProviderAdapterV2SessionRuntime["rollbackThread"]>[0],
+      ) => Effect.Effect<
+        ProviderAdapter.ProviderAdapterV2ThreadSnapshot,
+        ProviderAdapter.ProviderAdapterV2Error
+      >;
       readonly restore?: (
         attempt: number,
         scopeId: CheckpointScopeId,
         checkpointId: CheckpointId,
       ) => Effect.Effect<void, CheckpointService.CheckpointRestoreError>;
-      readonly onAfterRestore?: (threadId: ThreadId) => Effect.Effect<void>;
+      readonly onAfterRestore?: (info: {
+        readonly threadId: ThreadId;
+        readonly createdPayloadJson: string;
+        readonly requestId: CommandId;
+      }) => Effect.Effect<void>;
       readonly rollbackFailure?: { readonly requestId: CommandId; readonly message: string };
       readonly requestId?: CommandId;
       readonly initialProgress?: EffectOutbox.RollbackProgressV2;
+      readonly legacyUnstamped?: boolean;
     },
   ) {
     const sql = yield* SqlClient.SqlClient;
@@ -1206,7 +1225,9 @@ it.layer(layerProjections)("rollback history reads", (it) => {
           checkpointId: checkpoint0,
           scopeId,
           restoreFiles: true,
-          ...(options?.initialProgress === undefined ? {} : { progress: options.initialProgress }),
+          ...(options?.legacyUnstamped === true
+            ? {}
+            : { progress: options?.initialProgress ?? { stage: "pending" } }),
         },
       },
     ]);
@@ -1310,26 +1331,28 @@ it.layer(layerProjections)("rollback history reads", (it) => {
         createdAt: now,
       },
     });
-    yield* apply({
-      type: "run.created",
-      payload: {
-        id: runId,
-        threadId,
-        ordinal: 1,
-        providerInstanceId,
-        modelSelection: { instanceId: providerInstanceId, model: "test" },
-        providerThreadId,
-        userMessageId: MessageId.make(`msg:${sessionKey}`),
-        rootNodeId: nodeId,
-        activeAttemptId: attemptId,
-        status: "completed",
-        requestedAt: now,
-        startedAt: now,
-        completedAt: now,
-        checkpointId: checkpoint1,
-        contextHandoffId: null,
-      },
-    });
+    if (options?.omitRun !== true) {
+      yield* apply({
+        type: "run.created",
+        payload: {
+          id: runId,
+          threadId,
+          ordinal: 1,
+          providerInstanceId,
+          modelSelection: { instanceId: providerInstanceId, model: "test" },
+          providerThreadId,
+          userMessageId: MessageId.make(`msg:${sessionKey}`),
+          rootNodeId: nodeId,
+          activeAttemptId: attemptId,
+          status: options?.runStatus ?? "completed",
+          requestedAt: now,
+          startedAt: now,
+          completedAt: now,
+          checkpointId: checkpoint1,
+          contextHandoffId: null,
+        },
+      });
+    }
     yield* apply({
       type: "run-attempt.updated",
       runId,
@@ -1401,10 +1424,46 @@ it.layer(layerProjections)("rollback history reads", (it) => {
     let restores = 0;
     let verifyCalls = 0;
     let writeCalls = 0;
+    let getContextCalls = 0;
+    let getProgressCalls = 0;
     const failVerifyCalls = new Set(options?.failVerifyOnCalls ?? []);
     const failWriteCalls = new Set(options?.failWriteOnCalls ?? []);
+    const failGetContextCalls = new Set(options?.failGetContextOnCalls ?? []);
+    const failGetProgressCalls = new Set(options?.failGetProgressOnCalls ?? []);
+    const outboxService: EffectOutbox.EffectOutboxV2Shape = {
+      ...outbox,
+      getRollbackProgress: (progressInput) =>
+        Effect.suspend(() => {
+          getProgressCalls += 1;
+          if (failGetProgressCalls.has(getProgressCalls)) {
+            return Effect.fail(
+              new EffectOutbox.EffectOutboxError({
+                operation: "get-rollback-progress",
+                ...(progressInput.effectId === undefined
+                  ? {}
+                  : { effectId: progressInput.effectId }),
+                cause: new Error(`simulated SQLITE_BUSY on progress ${getProgressCalls}`),
+              }),
+            );
+          }
+          return outbox.getRollbackProgress(progressInput);
+        }),
+    };
     const projectionService: ProjectionStore.ProjectionStoreV2Shape = {
       ...store,
+      getCheckpointRollbackContext: (targetThreadId, target) =>
+        Effect.suspend(() => {
+          getContextCalls += 1;
+          if (failGetContextCalls.has(getContextCalls)) {
+            return Effect.fail(
+              new ProjectionStore.ProjectionStoreReadError({
+                threadId: targetThreadId,
+                cause: new Error(`simulated SQLITE_BUSY on context ${getContextCalls}`),
+              }),
+            );
+          }
+          return store.getCheckpointRollbackContext(targetThreadId, target);
+        }),
       verifyImportedThreadRollbackHistory: (verifyInput) =>
         Effect.suspend(() => {
           verifyCalls += 1;
@@ -1424,7 +1483,7 @@ it.layer(layerProjections)("rollback history reads", (it) => {
         Layer.provide(
           Layer.mergeAll(
             ThreadCommandExecutor.layer,
-            Layer.succeed(EffectOutbox.EffectOutboxV2, outbox),
+            Layer.succeed(EffectOutbox.EffectOutboxV2, outboxService),
             Layer.succeed(ProjectionStore.ProjectionStoreV2, projectionService),
             IdAllocator.layer,
             Layer.mock(EventSink.EventSinkV2)({
@@ -1466,28 +1525,35 @@ it.layer(layerProjections)("rollback history reads", (it) => {
                 }),
             }),
             Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
-              open: () => {
-                opens += 1;
-                return Effect.succeed({
-                  rollbackThread: (
-                    rollbackInput: Parameters<
-                      ProviderAdapter.ProviderAdapterV2SessionRuntime["rollbackThread"]
-                    >[0],
-                  ) => {
-                    rewinds += 1;
-                    return Effect.succeed({
-                      providerThread: {
-                        ...rollbackInput.providerThread,
-                        nativeThreadRef: {
-                          driver,
-                          nativeId: `rewound:${sessionKey}:${rewinds}`,
-                          strength: "strong" as const,
+              open: () =>
+                Effect.gen(function* () {
+                  opens += 1;
+                  if (options?.openSession !== undefined) {
+                    yield* options.openSession(opens);
+                  }
+                  return {
+                    rollbackThread: (
+                      rollbackInput: Parameters<
+                        ProviderAdapter.ProviderAdapterV2SessionRuntime["rollbackThread"]
+                      >[0],
+                    ) => {
+                      rewinds += 1;
+                      if (options?.rollbackThread !== undefined) {
+                        return options.rollbackThread(rewinds, rollbackInput);
+                      }
+                      return Effect.succeed({
+                        providerThread: {
+                          ...rollbackInput.providerThread,
+                          nativeThreadRef: {
+                            driver,
+                            nativeId: `rewound:${sessionKey}:${rewinds}`,
+                            strength: "strong" as const,
+                          },
                         },
-                      },
-                    });
-                  },
-                } as unknown as ProviderAdapter.ProviderAdapterV2SessionRuntime);
-              },
+                      });
+                    },
+                  } as unknown as ProviderAdapter.ProviderAdapterV2SessionRuntime;
+                }),
             }),
             Layer.mock(CheckpointService.CheckpointServiceV2)({
               restore: () =>
@@ -1497,7 +1563,7 @@ it.layer(layerProjections)("rollback history reads", (it) => {
                     yield* options.restore(restores, scopeId, checkpoint0);
                   }
                   if (options?.onAfterRestore !== undefined) {
-                    yield* options.onAfterRestore(threadId);
+                    yield* options.onAfterRestore({ threadId, createdPayloadJson, requestId });
                   }
                 }),
               deleteStaleRefs: () => Effect.void,
@@ -1507,7 +1573,13 @@ it.layer(layerProjections)("rollback history reads", (it) => {
         ),
       );
     // Rebuilds CheckpointRollbackService on every call to simulate restart / fresh instance.
-    const runRollback = (restoreFiles: boolean) =>
+    const runRollback = (
+      restoreFiles: boolean,
+      runOptions?: {
+        readonly attemptCount?: number;
+        readonly claimedProgress?: EffectOutbox.RollbackProgressV2;
+      },
+    ) =>
       CheckpointRollbackService.CheckpointRollbackServiceV2.pipe(
         Effect.flatMap((service) =>
           service.execute({
@@ -1518,18 +1590,28 @@ it.layer(layerProjections)("rollback history reads", (it) => {
             restoreFiles,
             requestId,
             effectId,
+            ...(runOptions?.attemptCount === undefined
+              ? {}
+              : { attemptCount: runOptions.attemptCount }),
+            ...(runOptions?.claimedProgress === undefined
+              ? {}
+              : { claimedProgress: runOptions.claimedProgress }),
           }),
         ),
         Effect.provide(Layer.orDie(makeRollbackLayer())),
       );
     return {
       threadId,
+      providerThreadId,
+      providerSessionId,
       runId,
       requestId,
       effectId,
       latestSeq,
       createdPayloadJson,
+      now,
       nowIso,
+      threadPayload,
       runRollback,
       mutations: () => ({ opens, rewinds, restores }),
     };
@@ -1759,30 +1841,51 @@ it.layer(layerProjections)("rollback history reads", (it) => {
 
         // 3. Creation identity changing after external mutation aborts as partially applied and never re-runs on replay.
         const changedId = ThreadId.make(`import:${providerInstanceId}:changed-creation`);
+        const newCreationEventId = makeVerifiedReimportCreationEventId(
+          changedId,
+          EventId.make("evt-reimported-mid-rollback"),
+        );
         let mutatedCreation = false;
         const changedCreation = yield* setupImportedRollback(
           "changed-creation",
           [originalImportCreationEventId(changedId)],
           {
-            onAfterRestore: (targetThreadId) =>
+            onAfterRestore: ({ threadId: targetThreadId, createdPayloadJson, requestId }) =>
               mutatedCreation
                 ? Effect.void
                 : Effect.gen(function* () {
                     mutatedCreation = true;
                     const nowIso = DateTime.formatIso(yield* DateTime.now);
-                    yield* sql`
+                    const inserted = yield* sql<{ readonly sequence: number }>`
                       INSERT INTO orchestration_events (
                         event_id, application_event_version, aggregate_kind, stream_id, stream_version,
                         event_type, occurred_at, command_id, causation_event_id, correlation_id,
                         actor_kind, payload_json, metadata_json
                       )
                       VALUES (
-                        ${makeVerifiedReimportCreationEventId(targetThreadId, EventId.make("evt-reimported-mid-rollback"))},
+                        ${newCreationEventId},
                         2, 'thread', ${targetThreadId}, 99,
                         'thread.created', ${nowIso}, NULL, NULL, NULL,
-                        'system', '{}', '{}'
+                        'system', ${createdPayloadJson}, '{}'
                       )
+                      RETURNING sequence
                     `;
+                    const newSeq = inserted[0]!.sequence;
+                    // Advance receipt sequence so verifyImportedThreadRollbackHistory returns a valid,
+                    // non-null, different creation identity and exercises the identity comparison directly.
+                    yield* sql`
+                      UPDATE orchestration_command_receipts
+                      SET result_sequence = ${newSeq}
+                      WHERE command_id = ${requestId}
+                    `;
+                    const secondVerification = yield* store.verifyImportedThreadRollbackHistory({
+                      threadId: targetThreadId,
+                      historyOrigin: "v1_import",
+                      requestId,
+                    });
+                    assert.isNotNull(secondVerification);
+                    assert.equal(secondVerification.creationEventId, newCreationEventId);
+                    assert.equal(secondVerification.creationSequence, newSeq);
                   }).pipe(Effect.orDie),
           },
         );
@@ -1819,6 +1922,7 @@ it.layer(layerProjections)("rollback history reads", (it) => {
                   scopeId,
                   checkpointId,
                   cause: "Checkpoint ref is unavailable.",
+                  workspaceUnchanged: true,
                 }),
               ),
           },
@@ -1834,7 +1938,7 @@ it.layer(layerProjections)("rollback history reads", (it) => {
         assert.equal(replayedPartialErr.reason, "rollback-partially-applied");
         assert.deepEqual(missingRef.mutations(), { opens: 1, rewinds: 1, restores: 1 });
 
-        // 2. Transient Git index lock after provider rewind retries ONLY file restore without repeating provider rewind.
+        // 2. Confirmed-unchanged Git index lock after provider rewind retries ONLY file restore without repeating provider rewind.
         const lockedId = ThreadId.make(`import:${providerInstanceId}:index-lock-after-rewind`);
         const indexLocked = yield* setupImportedRollback(
           "index-lock-after-rewind",
@@ -1846,6 +1950,7 @@ it.layer(layerProjections)("rollback history reads", (it) => {
                     new CheckpointService.CheckpointRestoreError({
                       scopeId,
                       checkpointId,
+                      workspaceUnchanged: true,
                       cause: new VcsProcessExitError({
                         operation: "GitVcsDriverCore.restoreCheckpoint",
                         command: "git",
@@ -1874,6 +1979,405 @@ it.layer(layerProjections)("rollback history reads", (it) => {
           (yield* store.getRun(indexLocked.threadId, indexLocked.runId))?.status,
           "rolled_back",
         );
+
+        // 3. Late Git index lock with failed compensation (workspaceUnchanged: false) aborts without repeating restore.
+        const lateLockId = ThreadId.make(`import:${providerInstanceId}:late-index-lock`);
+        const lateLock = yield* setupImportedRollback(
+          "late-index-lock",
+          [originalImportCreationEventId(lateLockId)],
+          {
+            restore: (_attempt, scopeId, checkpointId) =>
+              Effect.fail(
+                new CheckpointService.CheckpointRestoreError({
+                  scopeId,
+                  checkpointId,
+                  workspaceUnchanged: false,
+                  cause: new VcsProcessExitError({
+                    operation: "GitVcsDriver.checkpoints.restoreCheckpoint",
+                    command: "git",
+                    cwd: "/synthetic-worktrees/import-late-index-lock",
+                    exitCode: 128,
+                    detail: GIT_INDEX_LOCKED_DETAIL,
+                    failureKind: "command-failed",
+                  }),
+                }),
+              ),
+          },
+        );
+        assert.equal(
+          (yield* Effect.flip(lateLock.runRollback(true))).reason,
+          "rollback-partially-applied",
+        );
+        assert.deepEqual(lateLock.mutations(), { opens: 1, rewinds: 1, restores: 1 });
+        assert.equal(
+          (yield* Effect.flip(lateLock.runRollback(true))).reason,
+          "rollback-partially-applied",
+        );
+        assert.deepEqual(lateLock.mutations(), { opens: 1, rewinds: 1, restores: 1 });
+
+        // 4. File-only rollback (zero provider rewinds) retries only on confirmed-unchanged lock and aborts otherwise.
+        const fileOnlyFailId = ThreadId.make(`import:${providerInstanceId}:file-only-fail`);
+        const fileOnlyFail = yield* setupImportedRollback(
+          "file-only-fail",
+          [originalImportCreationEventId(fileOnlyFailId)],
+          {
+            omitRun: true,
+            restore: (_attempt, scopeId, checkpointId) =>
+              Effect.fail(
+                new CheckpointService.CheckpointRestoreError({
+                  scopeId,
+                  checkpointId,
+                  workspaceUnchanged: false,
+                  cause: new Error("simulated partial restore failure"),
+                }),
+              ),
+          },
+        );
+        assert.equal(
+          (yield* Effect.flip(fileOnlyFail.runRollback(true))).reason,
+          "rollback-partially-applied",
+        );
+        assert.deepEqual(fileOnlyFail.mutations(), { opens: 1, rewinds: 0, restores: 1 });
+        assert.equal(
+          (yield* Effect.flip(fileOnlyFail.runRollback(true))).reason,
+          "rollback-partially-applied",
+        );
+        assert.deepEqual(fileOnlyFail.mutations(), { opens: 1, rewinds: 0, restores: 1 });
+
+        const fileOnlyLockId = ThreadId.make(`import:${providerInstanceId}:file-only-lock`);
+        const fileOnlyLock = yield* setupImportedRollback(
+          "file-only-lock",
+          [originalImportCreationEventId(fileOnlyLockId)],
+          {
+            omitRun: true,
+            restore: (attempt, scopeId, checkpointId) =>
+              attempt === 1
+                ? Effect.fail(
+                    new CheckpointService.CheckpointRestoreError({
+                      scopeId,
+                      checkpointId,
+                      workspaceUnchanged: true,
+                      cause: new VcsProcessExitError({
+                        operation: "GitVcsDriver.checkpoints.restoreCheckpoint",
+                        command: "git",
+                        cwd: "/synthetic-worktrees/import-file-only-lock",
+                        exitCode: 128,
+                        detail: GIT_INDEX_LOCKED_DETAIL,
+                        failureKind: "command-failed",
+                      }),
+                    }),
+                  )
+                : Effect.void,
+          },
+        );
+        const fileOnlyLockErr = yield* Effect.flip(fileOnlyLock.runRollback(true));
+        assert.equal(fileOnlyLockErr.reason, "unexpected-failure");
+        assert.equal(
+          CheckpointRollbackService.rollbackFailureClientMessage(fileOnlyLockErr),
+          GIT_INDEX_LOCKED_DETAIL,
+        );
+        yield* fileOnlyLock.runRollback(true);
+        assert.deepEqual(fileOnlyLock.mutations(), { opens: 2, rewinds: 0, restores: 2 });
+        assert.equal(
+          (yield* store.getThread(fileOnlyLock.threadId)).rollbackCompletedRequestId,
+          fileOnlyLock.requestId,
+        );
+      }),
+  );
+
+  it.effect(
+    "aborts resumed rollbacks without restoring files or falsely completing when the active provider switched",
+    () =>
+      Effect.gen(function* () {
+        const store = yield* ProjectionStore.ProjectionStoreV2;
+        const providerInstanceId = ProviderInstanceId.make("codex");
+        const switchedInstanceId = ProviderInstanceId.make("claude");
+
+        const switchThreadProvider = (fixture: {
+          readonly threadId: ThreadId;
+          readonly threadPayload: {
+            readonly [key: string]: unknown;
+            readonly id: ThreadId;
+            readonly projectId: ProjectId;
+          };
+          readonly now: DateTime.Utc;
+        }) =>
+          store.apply({
+            id: EventId.make(`evt-switch:${fixture.threadId}`),
+            type: "thread.provider-switched",
+            threadId: fixture.threadId,
+            providerInstanceId: switchedInstanceId,
+            occurredAt: fixture.now,
+            payload: {
+              ...fixture.threadPayload,
+              providerInstanceId: switchedInstanceId,
+              modelSelection: { instanceId: switchedInstanceId, model: "claude-sonnet-4-6" },
+            },
+          } as OrchestrationV2DomainEvent);
+
+        // 1. Resuming ready-to-commit after provider switch must abort without writing rollbackCompletedRequestId.
+        const readySwitchId = ThreadId.make(`import:${providerInstanceId}:switch-ready-commit`);
+        const readySwitch = yield* setupImportedRollback(
+          "switch-ready-commit",
+          [originalImportCreationEventId(readySwitchId)],
+          { failWriteOnCalls: [1, 2, 3] },
+        );
+        assert.equal(
+          (yield* Effect.flip(readySwitch.runRollback(true))).reason,
+          "rollback-commit-failed",
+        );
+        assert.deepEqual(readySwitch.mutations(), { opens: 1, rewinds: 1, restores: 1 });
+        yield* switchThreadProvider(readySwitch);
+
+        assert.equal(
+          (yield* Effect.flip(readySwitch.runRollback(true))).reason,
+          "rollback-partially-applied",
+        );
+        assert.deepEqual(readySwitch.mutations(), { opens: 1, rewinds: 1, restores: 1 });
+        assert.isUndefined(
+          (yield* store.getThread(readySwitch.threadId)).rollbackCompletedRequestId,
+        );
+        assert.equal(
+          (yield* store.getRun(readySwitch.threadId, readySwitch.runId))?.status,
+          "completed",
+        );
+
+        // 2. Resuming provider-rewound after provider switch must abort BEFORE restoring files.
+        const rewoundSwitchId = ThreadId.make(
+          `import:${providerInstanceId}:switch-provider-rewound`,
+        );
+        const rewoundSwitch = yield* setupImportedRollback(
+          "switch-provider-rewound",
+          [originalImportCreationEventId(rewoundSwitchId)],
+          {
+            restore: (attempt, scopeId, checkpointId) =>
+              attempt === 1
+                ? Effect.fail(
+                    new CheckpointService.CheckpointRestoreError({
+                      scopeId,
+                      checkpointId,
+                      workspaceUnchanged: true,
+                      cause: new VcsProcessExitError({
+                        operation: "GitVcsDriver.checkpoints.restoreCheckpoint",
+                        command: "git",
+                        cwd: "/synthetic-worktrees/import-switch-provider-rewound",
+                        exitCode: 128,
+                        detail: GIT_INDEX_LOCKED_DETAIL,
+                        failureKind: "command-failed",
+                      }),
+                    }),
+                  )
+                : Effect.void,
+          },
+        );
+        assert.equal(
+          (yield* Effect.flip(rewoundSwitch.runRollback(true))).reason,
+          "rollback-commit-failed",
+        );
+        assert.deepEqual(rewoundSwitch.mutations(), { opens: 1, rewinds: 1, restores: 1 });
+        yield* switchThreadProvider(rewoundSwitch);
+
+        assert.equal(
+          (yield* Effect.flip(rewoundSwitch.runRollback(true))).reason,
+          "rollback-partially-applied",
+        );
+        // Must not issue a second file restore or mark rollbackCompletedRequestId.
+        assert.deepEqual(rewoundSwitch.mutations(), { opens: 1, rewinds: 1, restores: 1 });
+        assert.isUndefined(
+          (yield* store.getThread(rewoundSwitch.threadId)).rollbackCompletedRequestId,
+        );
+        assert.equal(
+          (yield* store.getRun(rewoundSwitch.threadId, rewoundSwitch.runId))?.status,
+          "completed",
+        );
+      }),
+  );
+
+  it.effect(
+    "treats previously attempted legacy rollback outbox rows as uncertain while executing unclaimed legacy rows normally",
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        const store = yield* ProjectionStore.ProjectionStoreV2;
+        const providerInstanceId = ProviderInstanceId.make("codex");
+        // Earlier tests in this shared layer enqueue rows without claiming them via claimNext.
+        yield* sql`DELETE FROM orchestration_v2_effect_outbox`;
+
+        // 1. Legacy row already attempted before upgrade (e.g. crashed after committing rolled_back without rollbackCompletedRequestId).
+        const attemptedId = ThreadId.make(`import:${providerInstanceId}:legacy-attempted`);
+        const attempted = yield* setupImportedRollback(
+          "legacy-attempted",
+          [originalImportCreationEventId(attemptedId)],
+          { legacyUnstamped: true, runStatus: "rolled_back" },
+        );
+        const firstClaim = Option.getOrUndefined(
+          yield* outbox.claimNext({ workerId: "old-server" }),
+        );
+        assert.isDefined(firstClaim);
+        assert.equal(firstClaim.id, attempted.effectId);
+        yield* outbox.reconcileAfterProcessLoss;
+        const secondClaim = Option.getOrUndefined(
+          yield* outbox.claimNext({ workerId: "new-server" }),
+        );
+        assert.isDefined(secondClaim);
+        assert.equal(secondClaim.attemptCount, 2);
+
+        const err = yield* Effect.flip(
+          attempted.runRollback(true, { attemptCount: secondClaim.attemptCount }),
+        );
+        assert.equal(err.reason, "rollback-partially-applied");
+        assert.deepEqual(attempted.mutations(), { opens: 0, rewinds: 0, restores: 0 });
+        assert.isTrue(yield* outbox.succeed({ effectId: secondClaim.id, workerId: "new-server" }));
+
+        // 2. Unclaimed legacy row (first claim, attemptCount === 1) executes normally and commits.
+        const unclaimedId = ThreadId.make(`import:${providerInstanceId}:legacy-unclaimed`);
+        const unclaimed = yield* setupImportedRollback(
+          "legacy-unclaimed",
+          [originalImportCreationEventId(unclaimedId)],
+          { legacyUnstamped: true },
+        );
+        const claim = Option.getOrUndefined(yield* outbox.claimNext({ workerId: "new-server" }));
+        assert.isDefined(claim);
+        assert.equal(claim.id, unclaimed.effectId);
+        assert.equal(claim.attemptCount, 1);
+
+        yield* unclaimed.runRollback(true, { attemptCount: claim.attemptCount });
+        assert.deepEqual(unclaimed.mutations(), { opens: 1, rewinds: 1, restores: 1 });
+        assert.equal(
+          (yield* store.getThread(unclaimed.threadId)).rollbackCompletedRequestId,
+          unclaimed.requestId,
+        );
+        assert.isTrue(yield* outbox.succeed({ effectId: claim.id, workerId: "new-server" }));
+      }),
+  );
+
+  it.effect(
+    "does not repeat provider rewind after an ambiguous provider error while keeping pre-invocation failures retryable",
+    () =>
+      Effect.gen(function* () {
+        const store = yield* ProjectionStore.ProjectionStoreV2;
+        const providerInstanceId = ProviderInstanceId.make("codex");
+        const driver = ProviderDriverKind.make("codex");
+
+        // 1. Failure inside session.rollbackThread leaves mutating-provider/aborted-after-mutation and never rewinds twice.
+        const ambiguousId = ThreadId.make(`import:${providerInstanceId}:ambiguous-provider-err`);
+        const ambiguous = yield* setupImportedRollback(
+          "ambiguous-provider-err",
+          [originalImportCreationEventId(ambiguousId)],
+          {
+            rollbackThread: () =>
+              Effect.fail(
+                new ProviderAdapter.ProviderAdapterProtocolError({
+                  driver,
+                  detail: "Post-fork session update failed after remote mutation.",
+                }),
+              ),
+          },
+        );
+        const firstErr = yield* Effect.flip(ambiguous.runRollback(true));
+        assert.equal(firstErr.reason, "rollback-partially-applied");
+        assert.equal(
+          CheckpointRollbackService.rollbackFailureClientMessage(firstErr),
+          CheckpointRollbackService.PARTIAL_ROLLBACK_RECORDING_FAILED_MESSAGE,
+        );
+        assert.deepEqual(ambiguous.mutations(), { opens: 1, rewinds: 1, restores: 0 });
+        const replayErr = yield* Effect.flip(ambiguous.runRollback(true));
+        assert.equal(replayErr.reason, "rollback-partially-applied");
+        assert.deepEqual(ambiguous.mutations(), { opens: 1, rewinds: 1, restores: 0 });
+
+        // 2. Failure before session.rollbackThread (e.g. session open) stays retryable and succeeds on retry.
+        const preflightId = ThreadId.make(`import:${providerInstanceId}:preflight-open-err`);
+        const preflight = yield* setupImportedRollback(
+          "preflight-open-err",
+          [originalImportCreationEventId(preflightId)],
+          {
+            openSession: (attempt) =>
+              attempt === 1
+                ? Effect.fail(
+                    new ProviderWorkspaceMissingError({
+                      threadId: preflightId,
+                      cwd: "/synthetic-worktrees/import-preflight-open-err",
+                    }),
+                  )
+                : Effect.void,
+          },
+        );
+        const openErr = yield* Effect.flip(preflight.runRollback(true));
+        assert.equal(openErr.reason, "unexpected-failure");
+        assert.deepEqual(preflight.mutations(), { opens: 1, rewinds: 0, restores: 0 });
+        yield* preflight.runRollback(true);
+        assert.deepEqual(preflight.mutations(), { opens: 2, rewinds: 1, restores: 1 });
+        assert.equal(
+          (yield* store.getThread(preflight.threadId)).rollbackCompletedRequestId,
+          preflight.requestId,
+        );
+      }),
+  );
+
+  it.effect(
+    "preserves rollback-commit-failed when resumed projection or progress reads fail after provider rewind",
+    () =>
+      Effect.gen(function* () {
+        const providerInstanceId = ProviderInstanceId.make("codex");
+        const driver = ProviderDriverKind.make("codex");
+        const rewoundThreadId = ThreadId.make(`import:${providerInstanceId}:resumed-read-fail`);
+        const snapshotProviderThread = {
+          id: ProviderThreadId.make("pt:resumed-read-fail"),
+          driver,
+          providerInstanceId,
+          providerSessionId: ProviderSessionId.make("ps:resumed-read-fail"),
+          appThreadId: rewoundThreadId,
+          ownerNodeId: null,
+          nativeThreadRef: {
+            driver,
+            nativeId: "rewound:resumed-read-fail:1",
+            strength: "strong" as const,
+          },
+          nativeConversationHeadRef: null,
+          status: "idle" as const,
+          firstRunOrdinal: 1,
+          lastRunOrdinal: 1,
+          handoffIds: [],
+          forkedFrom: null,
+          createdAt: yield* DateTime.now,
+          updatedAt: yield* DateTime.now,
+        };
+        const claimedProgress: EffectOutbox.RollbackProgressV2 = {
+          stage: "provider-rewound",
+          verifiedCreation: null,
+          snapshotProviderThread,
+          unrestorableLabels: [],
+        };
+        const resumedReadFail = yield* setupImportedRollback(
+          "resumed-read-fail",
+          [originalImportCreationEventId(rewoundThreadId)],
+          {
+            initialProgress: claimedProgress,
+            // Exhaust getCheckpointRollbackContext retries on both resumed attempts and fail outbox reload on attempt 2.
+            failGetContextOnCalls: [1, 2, 3, 4, 5, 6],
+            failGetProgressOnCalls: [2],
+          },
+        );
+
+        const err1 = yield* Effect.flip(resumedReadFail.runRollback(true));
+        assert.equal(err1.reason, "rollback-commit-failed");
+        assert.equal(
+          CheckpointRollbackService.rollbackFailureClientMessage(err1),
+          CheckpointRollbackService.PARTIAL_ROLLBACK_RECORDING_FAILED_MESSAGE,
+        );
+        assert.deepEqual(resumedReadFail.mutations(), { opens: 0, rewinds: 0, restores: 0 });
+
+        // Even when reloading progress from the outbox fails, claimedProgress preserves rollback-commit-failed.
+        const err2 = yield* Effect.flip(
+          resumedReadFail.runRollback(true, { attemptCount: 2, claimedProgress }),
+        );
+        assert.equal(err2.reason, "rollback-commit-failed");
+        assert.equal(
+          CheckpointRollbackService.rollbackFailureClientMessage(err2),
+          CheckpointRollbackService.PARTIAL_ROLLBACK_RECORDING_FAILED_MESSAGE,
+        );
+        assert.deepEqual(resumedReadFail.mutations(), { opens: 0, rewinds: 0, restores: 0 });
       }),
   );
 });

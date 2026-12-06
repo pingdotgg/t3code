@@ -36,6 +36,8 @@ export interface RestoreCheckpointInput {
   readonly fallbackToHead?: boolean;
   /** Folders below `cwd` the restore leaves as they are, as in a capture. */
   readonly excludePaths?: ReadonlyArray<string>;
+  /** Called only when a typed failure occurred before any workspace file could change. */
+  readonly onConfirmedWorkspaceUnchanged?: () => void;
 }
 
 export interface DiffCheckpointsInput {
@@ -90,7 +92,7 @@ export class CheckpointStore extends Context.Service<
     ) => Effect.Effect<void, CheckpointStoreError>;
 
     readonly hasCheckpointRef: (
-      input: Omit<RestoreCheckpointInput, "fallbackToHead">,
+      input: Omit<RestoreCheckpointInput, "fallbackToHead" | "onConfirmedWorkspaceUnchanged">,
     ) => Effect.Effect<boolean, CheckpointStoreError>;
 
     readonly copyCheckpointRef: VcsCheckpointOps["copyCheckpointRef"];
@@ -180,7 +182,9 @@ export const make = Effect.gen(function* () {
   const restoreCheckpoint: CheckpointStore["Service"]["restoreCheckpoint"] = Effect.fn(
     "restoreCheckpoint",
   )(function* (input) {
-    const checkpoints = yield* resolveCheckpoints(input.cwd);
+    const checkpoints = yield* resolveCheckpoints(input.cwd).pipe(
+      Effect.tapError(() => Effect.sync(() => input.onConfirmedWorkspaceUnchanged?.())),
+    );
     return yield* checkpoints.restoreCheckpoint(input);
   });
 

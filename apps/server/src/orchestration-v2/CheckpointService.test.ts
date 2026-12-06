@@ -2,12 +2,15 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
+  CheckpointId,
+  CheckpointRef,
   CheckpointScopeId,
   NodeId,
   ProjectId,
   ProviderThreadId,
   RunId,
   ThreadId,
+  type OrchestrationV2Checkpoint,
   type OrchestrationV2CheckpointScope,
   VcsProcessExitError,
   VcsProcessTimeoutError,
@@ -24,6 +27,7 @@ import * as Ref from "effect/Ref";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
+import { GIT_INDEX_LOCKED_DETAIL } from "../vcs/VcsProcess.ts";
 import * as CheckpointService from "./CheckpointService.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
@@ -496,4 +500,117 @@ it.effect("copies the baseline of a repository whose uncommitted work a turn lef
       ]);
     }).pipe(Effect.provide(layerTest));
   }),
+);
+
+it.effect(
+  "sets workspaceUnchanged on CheckpointRestoreError only when untouched or fully compensated",
+  () =>
+    Effect.gen(function* () {
+      const scope: OrchestrationV2CheckpointScope = {
+        id: CheckpointScopeId.make("checkpoint-scope:restore-safety"),
+        threadId: ThreadId.make("thread:restore-safety"),
+        runId: RunId.make("run:restore-safety:1"),
+        nodeId: NodeId.make("node:restore-safety:1"),
+        parentScopeId: null,
+        providerThreadId: ProviderThreadId.make("provider-thread:restore-safety"),
+        kind: "root_run",
+        ordinalWithinParent: 0,
+        advancesAppRunCount: true,
+        cwd: "/tmp/t3-checkpoint-restore-safety",
+        createdAt: DateTime.makeUnsafe("2026-07-28T00:00:00.000Z"),
+      };
+      const targetRef = CheckpointRef.make("refs/t3/checkpoints/restore-safety/0");
+      const checkpoint: OrchestrationV2Checkpoint = {
+        id: CheckpointId.make("checkpoint:restore-safety:0"),
+        threadId: scope.threadId,
+        scopeId: scope.id,
+        runId: null,
+        nodeId: scope.nodeId,
+        parentCheckpointId: null,
+        ordinalWithinScope: 0,
+        appRunOrdinal: null,
+        ref: targetRef,
+        status: "ready",
+        files: [],
+        capturedAt: scope.createdAt,
+      };
+      const lockError = new VcsProcessExitError({
+        operation: "GitVcsDriver.checkpoints.restoreCheckpoint",
+        command: "git",
+        cwd: scope.cwd,
+        exitCode: 128,
+        detail: GIT_INDEX_LOCKED_DETAIL,
+        failureKind: "command-failed",
+      });
+
+      const runScenario = (
+        mode: "early-lock" | "late-lock-uncompensated" | "late-lock-compensated",
+      ) =>
+        Effect.gen(function* () {
+          const restoreCalls: string[] = [];
+          const deletedRefs: string[] = [];
+          const layerTest = CheckpointService.layer.pipe(
+            Layer.provide(
+              Layer.mergeAll(
+                IdAllocator.layer,
+                layerNoTrackedFolders,
+                Layer.mock(CheckpointStore.CheckpointStore)({
+                  hasCheckpointRef: ({ checkpointRef }) =>
+                    Effect.succeed(checkpointRef === targetRef),
+                  captureCheckpoint: () => Effect.succeed(null),
+                  restoreCheckpoint: (input) => {
+                    restoreCalls.push(input.checkpointRef);
+                    if (input.checkpointRef === targetRef) {
+                      if (mode === "early-lock") {
+                        input.onConfirmedWorkspaceUnchanged?.();
+                      }
+                      return Effect.fail(lockError);
+                    }
+                    return mode === "late-lock-uncompensated"
+                      ? Effect.fail(lockError)
+                      : Effect.succeed(true);
+                  },
+                  deleteCheckpointRefs: ({ checkpointRefs }) =>
+                    Effect.sync(() => {
+                      deletedRefs.push(...checkpointRefs);
+                    }),
+                }),
+              ),
+            ),
+            Layer.provideMerge(NodeCrypto.layer),
+          );
+          const error = yield* Effect.gen(function* () {
+            const checkpoints = yield* CheckpointService.CheckpointServiceV2;
+            return yield* checkpoints
+              .restore({ targets: [{ scope, checkpoint }], scopes: [scope] })
+              .pipe(Effect.flip);
+          }).pipe(Effect.provide(layerTest));
+          return { error, restoreCalls, deletedRefs };
+        });
+
+      const early = yield* runScenario("early-lock");
+      assert.equal(early.error._tag, "CheckpointRestoreError");
+      if (early.error._tag === "CheckpointRestoreError") {
+        assert.isTrue(early.error.workspaceUnchanged);
+      }
+      assert.deepEqual(early.restoreCalls, [targetRef]);
+      assert.equal(early.deletedRefs.length, 1);
+
+      const uncompensated = yield* runScenario("late-lock-uncompensated");
+      assert.equal(uncompensated.error._tag, "CheckpointRestoreError");
+      if (uncompensated.error._tag === "CheckpointRestoreError") {
+        assert.isFalse(uncompensated.error.workspaceUnchanged);
+      }
+      assert.equal(uncompensated.restoreCalls.length, 2);
+      // Pre-rewind ref must be retained when compensation fails.
+      assert.deepEqual(uncompensated.deletedRefs, []);
+
+      const compensated = yield* runScenario("late-lock-compensated");
+      assert.equal(compensated.error._tag, "CheckpointRestoreError");
+      if (compensated.error._tag === "CheckpointRestoreError") {
+        assert.isTrue(compensated.error.workspaceUnchanged);
+      }
+      assert.equal(compensated.restoreCalls.length, 2);
+      assert.equal(compensated.deletedRefs.length, 1);
+    }),
 );

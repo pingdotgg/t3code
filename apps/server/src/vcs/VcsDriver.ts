@@ -56,6 +56,8 @@ export interface VcsRestoreCheckpointInput {
   readonly fallbackToHead?: boolean;
   /** Folders below `cwd` the restore leaves as they are, as in a capture. */
   readonly excludePaths?: ReadonlyArray<string>;
+  /** Called only when a typed failure occurred before any workspace file could change. */
+  readonly onConfirmedWorkspaceUnchanged?: () => void;
 }
 
 export const CHECKPOINT_DIFF_MAX_OUTPUT_BYTES = 10_000_000;
@@ -105,7 +107,7 @@ export interface VcsCheckpointOps {
     input: VcsCaptureHeadCheckpointInput,
   ) => Effect.Effect<void, VcsError>;
   readonly hasCheckpointRef: (
-    input: Omit<VcsRestoreCheckpointInput, "fallbackToHead">,
+    input: Omit<VcsRestoreCheckpointInput, "fallbackToHead" | "onConfirmedWorkspaceUnchanged">,
   ) => Effect.Effect<boolean, VcsError>;
   /**
    * Names `fromCheckpointRef`'s commit `toCheckpointRef` too, keeping an existing one. False, copying

@@ -2174,3 +2174,85 @@ it.effect("GitVcsDriver meters each git command once under its operation", () =>
     Effect.provideService(Metric.MetricRegistry, new Map()),
   ),
 );
+
+it.live(
+  "reports workspace unchanged only when restoreCheckpoint fails before modifying workspace files",
+  () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const realVcsProcess = yield* VcsProcess.VcsProcess;
+      const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-git-restore-lock-" });
+      const checkpointRef = CheckpointRef.make("refs/t3/checkpoints/lock-check");
+      let failResetWithLock = false;
+      const driver = yield* GitVcsDriver.makeVcsDriverShape().pipe(
+        Effect.provideService(VcsProcess.VcsProcess, {
+          run: (input) =>
+            failResetWithLock && input.args.includes("reset")
+              ? Effect.fail(
+                  new VcsProcessExitError({
+                    operation: input.operation,
+                    command: input.command,
+                    cwd: input.cwd,
+                    exitCode: 128,
+                    detail: VcsProcess.GIT_INDEX_LOCKED_DETAIL,
+                    failureKind: "command-failed",
+                  }),
+                )
+              : realVcsProcess.run(input),
+        }),
+      );
+      const git = (...args: ReadonlyArray<string>) =>
+        driver.execute({ operation: "test.git", cwd, args });
+
+      yield* git("init", "-b", "main");
+      yield* git("config", "user.email", "test@example.com");
+      yield* git("config", "user.name", "Test");
+      yield* fileSystem.writeFileString(path.join(cwd, "tracked.txt"), "v1\n");
+      yield* git("add", "tracked.txt");
+      yield* git("commit", "-m", "initial");
+      yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
+
+      yield* fileSystem.writeFileString(path.join(cwd, "tracked.txt"), "v2\n");
+      const lockFile = path.join(cwd, ".git", "index.lock");
+      yield* fileSystem.writeFileString(lockFile, "");
+
+      let earlyUnchanged = false;
+      const earlyErr = yield* driver.checkpoints
+        .restoreCheckpoint({
+          cwd,
+          checkpointRef,
+          fallbackToHead: false,
+          onConfirmedWorkspaceUnchanged: () => {
+            earlyUnchanged = true;
+          },
+        })
+        .pipe(Effect.flip);
+      assert.strictEqual(earlyErr._tag, "VcsProcessExitError");
+      if (earlyErr._tag === "VcsProcessExitError") {
+        assert.strictEqual(earlyErr.detail, VcsProcess.GIT_INDEX_LOCKED_DETAIL);
+      }
+      assert.isTrue(earlyUnchanged);
+      assert.strictEqual(yield* fileSystem.readFileString(path.join(cwd, "tracked.txt")), "v2\n");
+
+      yield* fileSystem.remove(lockFile);
+      failResetWithLock = true;
+      let lateUnchanged = false;
+      const lateErr = yield* driver.checkpoints
+        .restoreCheckpoint({
+          cwd,
+          checkpointRef,
+          fallbackToHead: false,
+          onConfirmedWorkspaceUnchanged: () => {
+            lateUnchanged = true;
+          },
+        })
+        .pipe(Effect.flip);
+      assert.strictEqual(lateErr._tag, "VcsProcessExitError");
+      if (lateErr._tag === "VcsProcessExitError") {
+        assert.strictEqual(lateErr.detail, VcsProcess.GIT_INDEX_LOCKED_DETAIL);
+      }
+      assert.isFalse(lateUnchanged);
+      assert.strictEqual(yield* fileSystem.readFileString(path.join(cwd, "tracked.txt")), "v1\n");
+    }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);

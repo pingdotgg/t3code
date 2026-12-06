@@ -32,6 +32,7 @@ import {
   isDeliveredProviderTurn,
   isOrchestrationV2WorkActive,
   isProviderNativeSubagentThread,
+  isQueuedProviderThreadPlaceholder,
   MessageId,
   type NodeId,
   type ModelSelection,
@@ -2978,6 +2979,25 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         followsCurrent &&
         activeProviderThread !== undefined &&
         activeProviderThread.providerInstanceId !== queuedRun.providerInstanceId;
+      const switchesProviderOrThread =
+        switchFromActiveProvider ||
+        projection.thread.providerInstanceId !== queuedRun.providerInstanceId ||
+        projection.thread.modelSelection.instanceId !== queuedRun.providerInstanceId ||
+        (projection.thread.activeProviderThreadId !== null &&
+          queuedProviderThread.id !== projection.thread.activeProviderThreadId);
+      const rollbackPendingCommit =
+        projection.thread.rollbackRequestId !== undefined ||
+        (projection.thread.rollbackCompletedRequestId === undefined &&
+          projection.thread.rollbackFailure == null);
+      if (
+        switchesProviderOrThread &&
+        rollbackPendingCommit &&
+        (yield* effectOutbox
+          .hasUnsettledRollback(threadId)
+          .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause }))))
+      ) {
+        return false;
+      }
       // Another provider is handed what ran since it last saw the thread, so a provider switch
       // reads the whole history before planning the handoff.
       if (
@@ -16004,6 +16024,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             providerThreadId: providerThread.id,
             checkpointId: targetCheckpoint.id,
             scopeId: targetScope.id,
+            progress: { stage: "pending" },
           },
         } satisfies PendingOrchestrationEffectV2,
       ]);
@@ -17656,6 +17677,65 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     } satisfies OrchestratorV2DispatchResult;
   });
 
+  const refuseProviderSwitchDuringUnsettledRollback = Effect.fn(
+    "Orchestrator.refuseProviderSwitchDuringUnsettledRollback",
+  )(function* (command: DispatchCommand, plannedEvents: ReadonlyArray<OrchestrationV2DomainEvent>) {
+    if (command.type === "checkpoint.rollback" || command.type === "checkpoint.rollback.fail") {
+      return;
+    }
+    const threadId = commandThreadId(command);
+    const hasProviderSwitchEvent = plannedEvents.some(
+      (event) => event.threadId === threadId && event.type === "thread.provider-switched",
+    );
+    const providerThreadUpdates = plannedEvents.filter(
+      (
+        event,
+      ): event is Extract<
+        OrchestrationV2DomainEvent,
+        { readonly type: "provider-thread.updated" }
+      > =>
+        event.type === "provider-thread.updated" &&
+        event.threadId === threadId &&
+        event.payload.appThreadId === threadId &&
+        !isQueuedProviderThreadPlaceholder(event.payload),
+    );
+    if (!hasProviderSwitchEvent && providerThreadUpdates.length === 0) return;
+    const rollbackInProgress = yield* effectOutbox
+      .hasUnsettledRollback(threadId)
+      .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
+    if (!rollbackInProgress) return;
+    const currentThread = yield* projectionStore.getThread(threadId).pipe(
+      Effect.catchTags({ ProjectionStoreThreadNotFoundError: () => Effect.succeed(null) }),
+      Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })),
+    );
+    if (currentThread === null) return;
+    // Once commit or failure notice cleared rollbackRequestId, only post-commit ref cleanup remains.
+    const rollbackPendingCommit =
+      currentThread.rollbackRequestId !== undefined ||
+      (currentThread.rollbackCompletedRequestId === undefined &&
+        currentThread.rollbackFailure == null);
+    if (!rollbackPendingCommit) return;
+    if (hasProviderSwitchEvent) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "Cannot switch providers while a rollback is in progress for this thread.",
+      });
+    }
+    if (
+      currentThread.activeProviderThreadId !== null &&
+      providerThreadUpdates.some(
+        (event) => event.payload.id !== currentThread.activeProviderThreadId,
+      )
+    ) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "Cannot switch providers while a rollback is in progress for this thread.",
+      });
+    }
+  });
+
   /**
    * `cascadeIds` are the live threads a command cascades to, read under their locks: side chats and
    * subagents for a delete, side chats for an archive or unarchive.
@@ -17719,6 +17799,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
     const plan = yield* dispatchOnce(command, cascadeIds, pendingRestartStop).pipe(
       Effect.tap((planned) => refuseAboveRuntimeModeCeiling(command, planned.events)),
+      Effect.tap((planned) => refuseProviderSwitchDuringUnsettledRollback(command, planned.events)),
       Effect.filterOrFail(
         (planned) =>
           planned.events.length > 0 ||
