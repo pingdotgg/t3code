@@ -1176,8 +1176,14 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
             return applied;
           }
           if (reloadResult._tag === "missing") {
-            yield* applyLock.withPermits(1)(setDeleted());
-            return { _tag: "noop" } as const;
+            return yield* applyLock.withPermits(1)(
+              Effect.gen(function* () {
+                const latest = yield* SubscriptionRef.get(state);
+                if (!isCurrent(latest)) return staleResult(latest);
+                yield* setDeleted();
+                return { _tag: "noop" } as const;
+              }),
+            );
           }
           yield* Ref.set(forceSnapshot, true);
           yield* Queue.offer(resubscribes, undefined);

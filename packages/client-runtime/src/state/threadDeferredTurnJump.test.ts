@@ -9,6 +9,7 @@ import {
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2ProjectedTurnItem,
   type OrchestrationV2ThreadProjection,
+  type OrchestrationV2ThreadStreamItem,
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
@@ -1012,5 +1013,156 @@ describe("EnvironmentThreadState.loadEarlier deferredTurn resolution", () => {
           }).pipe(Effect.provide(layer));
         }),
       ),
+  );
+
+  it.effect("ignores a stale downgrade-reload 404 after a newer snapshot replaced the thread", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const run1 = RunId.make("run-stale-404-1");
+        const dtAnchor = makeCommandItem("item-s404-anchor", run1, 1, {
+          cursor: "cursor-s404-dt",
+          itemCount: 2,
+          lastOrdinal: 2,
+          deferredTurn: true,
+        });
+        const finalItem = makeAssistantItem("item-s404-final", "msg-s404-final", run1, 3, "Done.");
+        const initialProjection: OrchestrationV2ThreadProjection = {
+          ...v2Projection,
+          messages: [makeMessage("msg-s404-final", run1, "Done.")],
+          turnItems: [dtAnchor, finalItem],
+          visibleTurnItems: projectRows([dtAnchor, finalItem]),
+        };
+        const restoredItem = makeAssistantItem(
+          "item-s404-restored",
+          "msg-s404-restored",
+          run1,
+          4,
+          "Restored.",
+        );
+        const restoredProjection: OrchestrationV2ThreadProjection = {
+          ...v2Projection,
+          messages: [makeMessage("msg-s404-restored", run1, "Restored.")],
+          turnItems: [restoredItem],
+          visibleTurnItems: projectRows([restoredItem]),
+        };
+
+        // Older server ignores `dt` and omits `deferredTurn`, which starts the reload.
+        const fetchFn = (() =>
+          Promise.resolve(
+            Response.json(
+              encodeHistoryPageJson({
+                snapshotSequence: 50,
+                items: projectRows([makeCommandItem("item-s404-anchor", run1, 1)]),
+                nextCursor: null,
+                hasMoreHistory: false,
+              }),
+            ),
+          )) satisfies typeof fetch;
+
+        const liveItems = yield* Queue.unbounded<OrchestrationV2ThreadStreamItem>();
+        const rpcSession = {
+          client: {
+            [ORCHESTRATION_V2_WS_METHODS.subscribeThread]: () =>
+              Stream.concat(
+                Stream.make({ kind: "synchronized" as const, sequence: 50 }),
+                Stream.fromQueue(liveItems),
+              ),
+          },
+          initialConfig: Effect.succeed({}),
+          ready: Effect.void,
+          probe: Effect.void,
+          inboundFrames: Effect.succeed(0),
+          awaitingReply: Effect.succeed(false),
+          closed: Effect.never,
+        } as unknown as RpcSession.RpcSession;
+
+        const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
+          target: TARGET,
+          state: yield* SubscriptionRef.make(CONNECTED_STATE),
+          session: yield* SubscriptionRef.make(Option.some(rpcSession)),
+          prepared: yield* SubscriptionRef.make<Option.Option<PreparedConnection>>(
+            Option.some(PREPARED),
+          ),
+          connect: Effect.void,
+          disconnect: Effect.void,
+          retryNow: Effect.void,
+        });
+
+        const reloadStarted = yield* Deferred.make<void>();
+        const releaseReload = yield* Deferred.make<void>();
+        const snapshotLoader = ThreadSnapshotLoader.ThreadSnapshotLoader.of({
+          load: (_prepared, _threadId, options) =>
+            options?.deferTurns === false
+              ? Deferred.succeed(reloadStarted, undefined).pipe(
+                  Effect.andThen(Deferred.await(releaseReload)),
+                  Effect.as({ _tag: "missing" as const }),
+                )
+              : Effect.succeed({
+                  _tag: "present" as const,
+                  snapshot: { snapshotSequence: 50, projection: initialProjection },
+                  history: {
+                    historyCursor: null,
+                    hasMoreHistory: false,
+                    latestLocalTurnOrdinal: 3,
+                  },
+                }),
+        });
+
+        let removedThreads = 0;
+        const cacheStore = Persistence.EnvironmentCacheStore.of({
+          ...cacheStoreStub,
+          removeThread: () =>
+            Effect.sync(() => {
+              removedThreads += 1;
+            }),
+        });
+
+        const layer = Layer.mergeAll(
+          Layer.succeed(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+          Layer.succeed(Persistence.EnvironmentCacheStore, cacheStore),
+          Layer.succeed(ThreadSnapshotLoader.ThreadSnapshotLoader, snapshotLoader),
+          ThreadHistoryController.layer,
+          RpcHttp.layerRemoteHttpClient(fetchFn),
+        );
+
+        return yield* Effect.gen(function* () {
+          const stateRef = yield* makeEnvironmentThreadState(v2ThreadId);
+          const controller = yield* ThreadHistoryController.ThreadHistoryController;
+
+          yield* Stream.runHead(
+            Stream.filter(SubscriptionRef.changes(stateRef), (next) => Option.isSome(next.data)),
+          );
+
+          const expand = yield* controller
+            .loadEarlier(TARGET.environmentId, v2ThreadId, undefined, "item-s404-anchor")
+            .pipe(Effect.forkScoped);
+          yield* Deferred.await(reloadStarted);
+
+          // A newer snapshot replaces the thread while the downgrade reload is in flight.
+          yield* Queue.offer(liveItems, {
+            kind: "snapshot",
+            snapshotSequence: 51,
+            projection: restoredProjection,
+          });
+          yield* Stream.runHead(
+            Stream.filter(SubscriptionRef.changes(stateRef), (next) =>
+              Option.exists(next.data, (thread) =>
+                thread.turnItems.some((item) => item.id === restoredItem.id),
+              ),
+            ),
+          );
+
+          yield* Deferred.succeed(releaseReload, undefined);
+          expect(yield* Fiber.join(expand)).toEqual({ _tag: "noop" });
+
+          const after = yield* SubscriptionRef.get(stateRef);
+          expect(after.status).not.toBe("deleted");
+          expect(Option.getOrThrow(after.data).turnItems.map((item) => String(item.id))).toEqual([
+            "item-s404-restored",
+          ]);
+          expect(removedThreads).toBe(0);
+        }).pipe(Effect.provide(layer));
+      }),
+    ),
   );
 });
