@@ -28,7 +28,7 @@ final class OutputParts: UIView {
                 lines += 1
                 newline = i
             }
-            guard lines >= 2048 || i + 1 - start >= 64 * 1024 else { continue }
+            guard lines >= 2048 || i + 1 - start >= 128 * 1024 else { continue }
             let split = newline >= (start + i) / 2 ? newline : i
             start = NSMaxRange(string.rangeOfComposedCharacterSequence(at: split))
             if start < string.length { starts.append(start) }
