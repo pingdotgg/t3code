@@ -80,11 +80,13 @@ export function AppBar(props: AppBarProps) {
   );
   const listBeside = layout.usesSplitView && props.onBackToList !== undefined && !threadBelow;
   const rootBack =
-    !layout.usesSplitView && props.onBackToList && navigation?.canGoBack() === false
-      ? props.onBackToList
-      : props.guardBack && props.onBack
-        ? props.onBack
-        : null;
+    ownsInspectorBar && props.onBack
+      ? props.onBack
+      : !layout.usesSplitView && props.onBackToList && navigation?.canGoBack() === false
+        ? props.onBackToList
+        : props.guardBack && props.onBack
+          ? props.onBack
+          : null;
   const compose =
     layout.usesSplitView && !(usesNativeWorkspaceColumns && isDuoDevice(deviceType))
       ? props.onCompose

@@ -11,7 +11,14 @@ import {
   deriveAvailableRevertTurnCounts,
   deriveThreadPendingBackgroundTasks,
   snapshotComposerSend,
+  resolveProactiveSubagentsOfferRevision,
 } from "./ChatView.logic";
+import {
+  deriveProactiveSubagentsKey,
+  reconcileProjectedSubagent,
+} from "./chat/threadSubagentsPanel.logic";
+import { NodeId } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import { resolveThreadErrorBanner } from "./ChatView.logic";
 import { ProviderDriverKind, type ServerProvider } from "@t3tools/contracts";
 import { deriveProviderInstanceEntries } from "../providerInstances";
@@ -875,5 +882,146 @@ describe("snapshotComposerSend", () => {
     const fragment = '    if ready:\n        print("go")';
     expect(snapshotComposerSend(contents(`\n  \n${fragment}\n\n`)).messageText).toBe(fragment);
     expect(snapshotComposerSend(contents("  one line  ")).messageText).toBe("one line");
+  });
+});
+
+describe("resolveProactiveSubagentsOfferRevision", () => {
+  it("keeps the observed revision on initial load, idle hydration with an active sibling, or an open panel, and refreshes when a new active subagent spawns while closed", () => {
+    expect(
+      resolveProactiveSubagentsOfferRevision({
+        previousSubagentsKey: undefined,
+        nextSubagentsKey: "agent-1",
+        activeSubagentsKey: "agent-1",
+        panelIsOpen: false,
+        observedUserActionRevision: 1,
+        currentUserActionRevision: 2,
+      }),
+    ).toBe(1);
+    expect(
+      resolveProactiveSubagentsOfferRevision({
+        previousSubagentsKey: "agent-1,agent-2",
+        nextSubagentsKey: "agent-1,agent-2,thread:grandchild-1",
+        activeSubagentsKey: "agent-1",
+        panelIsOpen: false,
+        observedUserActionRevision: 1,
+        currentUserActionRevision: 2,
+      }),
+    ).toBe(1);
+    expect(
+      resolveProactiveSubagentsOfferRevision({
+        previousSubagentsKey: "agent-1",
+        nextSubagentsKey: "agent-1,agent-2",
+        activeSubagentsKey: "agent-1,agent-2",
+        panelIsOpen: true,
+        observedUserActionRevision: 1,
+        currentUserActionRevision: 2,
+      }),
+    ).toBe(1);
+    expect(
+      resolveProactiveSubagentsOfferRevision({
+        previousSubagentsKey: "agent-1",
+        nextSubagentsKey: "agent-1,agent-2",
+        activeSubagentsKey: "agent-1,agent-2",
+        panelIsOpen: false,
+        observedUserActionRevision: 1,
+        currentUserActionRevision: 2,
+      }),
+    ).toBe(2);
+  });
+});
+
+describe("deriveProactiveSubagentsKey", () => {
+  it("excludes workflow member threads and idle omitted descendants while tracking active nested children", () => {
+    const workflowId = NodeId.make("wf-1");
+    const memberThreadId = ThreadId.make("member-1");
+    const idleGrandchildId = ThreadId.make("grandchild-idle");
+    const activeGrandchildId = ThreadId.make("grandchild-active");
+
+    expect(
+      deriveProactiveSubagentsKey({
+        subagents: [
+          {
+            id: workflowId,
+            childThreadId: null,
+            status: "running",
+            workflow: {
+              name: "Review",
+              phases: [],
+              agents: [
+                {
+                  index: 0,
+                  label: "Auditor",
+                  state: "running",
+                  childThreadId: memberThreadId,
+                },
+              ],
+            },
+          },
+        ],
+        childSubagentShells: [
+          { id: memberThreadId, status: "running", activityRunStatus: "running" },
+          { id: idleGrandchildId, status: "completed", activityRunStatus: null },
+        ],
+      }),
+    ).toEqual({
+      key: "wf-1",
+      activeKey: "wf-1",
+    });
+
+    expect(
+      deriveProactiveSubagentsKey({
+        subagents: [
+          {
+            id: workflowId,
+            childThreadId: null,
+            status: "running",
+            workflow: undefined,
+          },
+        ],
+        childSubagentShells: [
+          { id: activeGrandchildId, status: "running", activityRunStatus: "running" },
+        ],
+      }),
+    ).toEqual({
+      key: "thread:grandchild-active,wf-1",
+      activeKey: "thread:grandchild-active,wf-1",
+    });
+  });
+});
+
+describe("reconcileProjectedSubagent", () => {
+  const settledAgent = {
+    id: "agent-1",
+    title: "Metrics Reviewer",
+    model: "gemini-4-neon",
+    status: "completed" as const,
+    progress: null,
+    result: "All metrics verified",
+    error: null,
+    startedAt: "2026-03-29T00:00:01.000Z",
+    completedAt: "2026-03-29T00:00:10.000Z",
+    updatedAt: "2026-03-29T00:00:10.000Z",
+  };
+
+  it("preserves projected result when the same run finishes slightly after agent.completedAt", () => {
+    const reconciled = reconcileProjectedSubagent(settledAgent, {
+      status: "completed",
+      latestRunRequestedAt: DateTime.makeUnsafe("2026-03-29T00:00:00.000Z"),
+      latestRunStartedAt: DateTime.makeUnsafe("2026-03-29T00:00:01.000Z"),
+      latestRunCompletedAt: DateTime.makeUnsafe("2026-03-29T00:00:10.500Z"),
+    });
+    expect(reconciled).toBe(settledAgent);
+  });
+
+  it("reconciles to a follow-up run queued before agent.completedAt that started afterward", () => {
+    const reconciled = reconcileProjectedSubagent(settledAgent, {
+      status: "completed",
+      latestRunRequestedAt: DateTime.makeUnsafe("2026-03-29T00:00:09.000Z"),
+      latestRunStartedAt: DateTime.makeUnsafe("2026-03-29T00:00:12.000Z"),
+      latestRunCompletedAt: DateTime.makeUnsafe("2026-03-29T00:00:20.000Z"),
+    });
+    expect(reconciled?.startedAt).toBe("2026-03-29T00:00:12.000Z");
+    expect(reconciled?.completedAt).toBe("2026-03-29T00:00:20.000Z");
+    expect(reconciled?.result).toBeNull();
   });
 });
