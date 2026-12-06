@@ -55,7 +55,7 @@ export function SettingsRow(props: {
         onPress={onPress}
         className={cn("rounded-2xl", selected && "bg-thread-selected")}
       >
-        <ListRowLayout {...content} />
+        <ListRowLayout {...content} tone={selected ? "selected" : "default"} />
       </RowPressable>
     );
   }

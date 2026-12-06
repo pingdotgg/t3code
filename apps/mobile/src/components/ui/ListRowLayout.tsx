@@ -27,9 +27,26 @@ export function ListRowLayout({
   disabled,
   accessory,
   tone = "default",
-}: ListRowContentProps & { readonly accessory?: ReactNode; readonly tone?: "default" | "danger" }) {
+}: ListRowContentProps & {
+  readonly accessory?: ReactNode;
+  readonly tone?: "default" | "danger" | "selected";
+}) {
   const { fontScale } = useWindowDimensions();
   const stackDetail = fontScale >= 1.5;
+  const iconTintClassName =
+    tone === "danger"
+      ? "accent-danger-foreground"
+      : tone === "selected"
+        ? "accent-thread-selected-foreground"
+        : "accent-icon";
+  const labelClassName =
+    tone === "danger"
+      ? "text-danger-foreground"
+      : tone === "selected"
+        ? "text-thread-selected-foreground"
+        : "text-foreground";
+  const mutedClassName =
+    tone === "selected" ? "text-thread-selected-foreground-muted" : "text-foreground-muted";
   return (
     <View
       className={cn(
@@ -43,7 +60,7 @@ export function ListRowLayout({
           <SymbolView
             name={icon}
             size={Platform.OS === "android" ? 24 : 22}
-            tintColorClassName={tone === "danger" ? "accent-danger-foreground" : "accent-icon"}
+            tintColorClassName={iconTintClassName}
             type="monochrome"
             weight="regular"
           />
@@ -52,20 +69,17 @@ export function ListRowLayout({
         <View className="size-6 items-center justify-center">{leading}</View>
       ) : null}
       <View className="min-w-0 flex-1 gap-1">
-        <AppText
-          textRole="body"
-          className={tone === "danger" ? "text-danger-foreground" : "text-foreground"}
-        >
+        <AppText textRole="body" className={labelClassName}>
           {label}
         </AppText>
         {description ? (
-          <AppText textRole="footnote" className="text-foreground-muted">
+          <AppText textRole="footnote" className={mutedClassName}>
             {description}
           </AppText>
         ) : null}
         {meta}
         {detail && stackDetail ? (
-          <AppText textRole="footnote" className="text-foreground-muted">
+          <AppText textRole="footnote" className={mutedClassName}>
             {detail}
           </AppText>
         ) : null}
@@ -73,7 +87,7 @@ export function ListRowLayout({
       {detail && !stackDetail ? (
         <AppText
           textRole="footnote"
-          className="max-w-[40%] shrink text-right text-foreground-muted"
+          className={cn("max-w-[40%] shrink text-right", mutedClassName)}
           numberOfLines={1}
           ellipsizeMode="middle"
         >
