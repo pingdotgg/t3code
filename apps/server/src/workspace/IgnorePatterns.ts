@@ -74,9 +74,6 @@ function parseLine(rawLine: string): Pattern | undefined {
 
   const chars = globBytes(line);
   const tokens: Token[] = anchored ? [] : [{ type: "folders" }];
-  // A `[` that never closes leaves every later `[` unclosed too, so one failed scan settles them
-  // all; rescanning the suffix for each would make `[[[[…` quadratic.
-  let classesClose = true;
   for (let index = 0; index < chars.length; index += 1) {
     const char = chars[index]!;
     if (char === "*" && chars[index + 1] === "*" && (index === 0 || chars[index - 1] === "/")) {
@@ -97,12 +94,10 @@ function parseLine(rawLine: string): Pattern | undefined {
     if (char === "*") tokens.push({ type: "star" });
     else if (char === "?") tokens.push({ type: "one" });
     else if (char === "[") {
-      const parsed = classesClose ? parseClass(chars, index) : undefined;
-      if (!parsed) classesClose = false;
-      if (parsed) {
-        tokens.push(parsed.token);
-        index = parsed.end;
-      } else tokens.push({ type: "char", char });
+      const parsed = parseClass(chars, index);
+      if (!parsed) return undefined;
+      tokens.push(parsed.token);
+      index = parsed.end;
     } else if (char === "\\" && index + 1 < chars.length) {
       tokens.push({ type: "char", char: chars[++index]! });
     } else tokens.push({ type: "char", char });

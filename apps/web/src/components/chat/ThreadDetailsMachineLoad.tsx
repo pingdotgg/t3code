@@ -2,17 +2,35 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   type EnvironmentId,
   type HostPressureLevel,
+  type HostResourcesSnapshot,
   worstHostPressureLevel,
 } from "@t3tools/contracts";
+import { AsyncResult, Atom } from "effect/reactivity";
 import { useGT, plural, part } from "gt-react";
-import { useState } from "react";
+import { use, useState, useSyncExternalStore } from "react";
 
 import { formatBytes } from "../../lib/formatBytes";
-import { useServerConfigs } from "../../state/entities";
-import { environmentPresentations } from "../../state/presentation";
+import { environmentHostPressureAtom, environmentPresentations } from "../../state/presentation";
 import { serverEnvironment } from "../../state/server";
+import { HiddenThreadContext } from "./backgroundThread";
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
 import { UsageRow, type UsageTone } from "./ThreadDetailsUsage";
+
+const IDLE_HOST_RESOURCES_ATOM = Atom.make(
+  AsyncResult.initial<HostResourcesSnapshot, never>(),
+).pipe(Atom.withLabel("thread-details:machine-load:idle"));
+
+function subscribeDocumentVisibility(onStoreChange: () => void): () => void {
+  if (typeof document === "undefined") return () => {};
+  document.addEventListener("visibilitychange", onStoreChange);
+  return () => document.removeEventListener("visibilitychange", onStoreChange);
+}
+
+function readDocumentVisible(): boolean {
+  return typeof document === "undefined" || document.visibilityState !== "hidden";
+}
+
+const readServerDocumentVisible = () => true;
 
 const toneOf = (level: HostPressureLevel | undefined): UsageTone =>
   level === "severe" ? "error" : level === "elevated" ? "warning" : null;
@@ -26,8 +44,21 @@ export function ThreadDetailsMachineLoad({
   readonly environmentId: EnvironmentId;
 }) {
   const gt = useGT();
-  const result = useAtomValue(serverEnvironment.liveHostResources({ environmentId, input: {} }));
-  const pressure = useServerConfigs().get(environmentId)?.hostPressure;
+  const hiddenThread = use(HiddenThreadContext);
+  const documentVisible = useSyncExternalStore(
+    subscribeDocumentVisibility,
+    readDocumentVisible,
+    readServerDocumentVisible,
+  );
+  const pollingActive = !hiddenThread && documentVisible;
+  const result = useAtomValue(
+    pollingActive
+      ? serverEnvironment.liveHostResources({ environmentId, input: {} })
+      : IDLE_HOST_RESOURCES_ATOM,
+  );
+  const pressure = useAtomValue(environmentHostPressureAtom, (pressures) =>
+    pressures.get(environmentId),
+  );
   const connected = useAtomValue(
     environmentPresentations.presentationsAtom,
     (presentations) => presentations.get(environmentId)?.connection.phase === "connected",
@@ -52,6 +83,7 @@ export function ThreadDetailsMachineLoad({
       headingId="thread-details-machine-load-heading"
       title={gt`Machine load`}
       showHeading={false}
+      data-thread-details-compact-rows
     >
       <div className="grid grid-cols-[auto_minmax(3rem,1fr)_auto] gap-x-3 text-xs">
         <UsageRow

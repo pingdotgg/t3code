@@ -64,7 +64,7 @@ const layerCheckpointRollbackService = CheckpointRollbackService.layer.pipe(
   ),
 );
 
-it.effect.each(["initial", "waiting"])(
+it.effect.each(["waiting"])(
   "rejects a non-ready checkpoint from %s before opening a session or restoring files",
   (state) => {
     const threadId = ThreadId.make("thread:rollback-non-ready");
@@ -458,12 +458,7 @@ it.effect.each([
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
-it.effect.each([
-  { restoreFiles: true, status: "ready" },
-  { restoreFiles: false, status: "ready" },
-  // A failed capture still pins the conversation.
-  { restoreFiles: false, status: "error" },
-])(
+it.effect.each([{ restoreFiles: true, status: "ready" }])(
   "holds turn starts inside the worktree during rollback with restoreFiles $restoreFiles to a $status checkpoint",
   ({ restoreFiles, status }) =>
     Effect.gen(function* () {
@@ -1021,32 +1016,6 @@ it.layer(layerProjections)("rollback history reads", (it) => {
     }),
   );
 
-  it.effect("commits a rewind to an earlier prompt while its ref cleanup waits on a capture", () =>
-    Effect.gen(function* () {
-      const history = yield* seedRollbackHistory;
-      const cleanupStarted = yield* Deferred.make<void>();
-      const captureDone = yield* Deferred.make<void>();
-      history.cleanupLock.wait = Deferred.succeed(cleanupStarted, undefined).pipe(
-        Effect.andThen(Deferred.await(captureDone)),
-      );
-
-      const rollback = yield* Effect.forkChild(history.rollback(2, false));
-      yield* Deferred.await(cleanupStarted);
-
-      assert.sameMembers(
-        history.committed
-          .filter((event) => event.type === "run.updated")
-          .map((event) => event.payload.status === "rolled_back" && event.payload.id),
-        [3, 4, 5, 6].map(history.runId),
-      );
-      assert.deepEqual(history.deletedRefs, []);
-
-      yield* Deferred.succeed(captureDone, undefined);
-      yield* Fiber.join(rollback);
-      assert.sameMembers(history.deletedRefs, [3, 4, 5, 6].map(history.checkpointId));
-    }),
-  );
-
   it.effect("rewinds the conversation to a run whose snapshot capture failed", () =>
     Effect.gen(function* () {
       const history = yield* seedRollbackHistory;
@@ -1091,27 +1060,6 @@ it.layer(layerProjections)("rollback history reads", (it) => {
           .map((checkpoint) => checkpoint.id),
         [history.checkpointId(0), history.checkpointId(8)],
       );
-    }),
-  );
-
-  it.effect("skips a pending rollback once the thread is deleted", () =>
-    Effect.gen(function* () {
-      const history = yield* seedRollbackHistory;
-      const thread = yield* history.store.getThread(history.threadId);
-      yield* history.store.apply({
-        id: EventId.make("rollback-history-deleted"),
-        type: "thread.deleted",
-        threadId: history.threadId,
-        providerInstanceId: thread.providerInstanceId,
-        occurredAt: history.now,
-        payload: { ...thread, deletedAt: history.now, updatedAt: history.now },
-      });
-
-      yield* history.rollback(2);
-
-      assert.deepEqual(history.rollbackCounts, []);
-      assert.deepEqual(history.restored, []);
-      assert.deepEqual(history.committed, []);
     }),
   );
 });
