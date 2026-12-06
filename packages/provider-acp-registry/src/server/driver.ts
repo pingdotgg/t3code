@@ -867,9 +867,11 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
         modelsFromModelSelect: boolean,
       ) => Effect.Effect<void>,
     ) {
-      const viewed = yield* host.viewedNativeSessions?.(instanceId) ?? Effect.succeed([]);
+      const recovering = new Set(yield* confirmedAuthentication.recoverySessionIds);
+      const viewed = (yield* host.viewedNativeSessions?.(instanceId) ?? Effect.succeed([])).filter(
+        (session) => !recovering.has(session.nativeId),
+      );
       for (const session of viewed.slice(1)) {
-        if ((yield* confirmedAuthentication.recoverySessionIds).length > 0) break;
         yield* verifySessionRead(session.nativeId, session.cwd).pipe(Effect.ignore);
         if (
           confirmedAuthentication.isSessionAccessDenied(session.nativeId) &&
@@ -878,7 +880,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
           yield* runtimeCoordinator.value.publishSessionAccessChange(instanceId, session.nativeId);
         }
       }
-      if (yield* confirmedAuthentication.usePassiveStatusCheck) {
+      if (!viewed.length && (yield* confirmedAuthentication.usePassiveStatusCheck)) {
         const initialized = yield* makeAcpRegistryManagementRuntime({
           ...readinessInput,
           cwd: host.paths.cwd,

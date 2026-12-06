@@ -114,7 +114,9 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ACP sign-in conf
         });
       const first = yield* restart("revoked", "before");
       const stale = yield* first.beginVerification("original");
+      yield* first.guardSessionAccess("prior", Effect.void, "/worktrees/prior", true);
       yield* first.guardSessionAccess("original", Effect.void, "/worktrees/original", true);
+      assert.isUndefined(first.sessionDirectory("prior"));
       assert.equal(yield* first.recoveredSession, "original");
       assert.isTrue(yield* stale(false));
       yield* first

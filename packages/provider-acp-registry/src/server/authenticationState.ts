@@ -134,6 +134,9 @@ export const makeAcpRegistryAuthenticationState = Effect.fn("makeAcpRegistryAuth
     );
     let replacedRecoveringAgent =
       recovering.size === 0 && (saved?.recoveringSessions?.length ?? 0) > 0;
+    for (const id of directories.keys()) {
+      if (id !== recoveredSessionId && !recovering.has(id)) directories.delete(id);
+    }
     const lock = yield* Semaphore.make(1);
     const persist = (authenticated: boolean) =>
       writeFileStringAtomically({
@@ -196,6 +199,12 @@ export const makeAcpRegistryAuthenticationState = Effect.fn("makeAcpRegistryAuth
               } else if (readable) {
                 denied.delete(id);
                 recovering.delete(id);
+                if (
+                  recoveredSessionId &&
+                  recoveredSessionId !== id &&
+                  !recovering.has(recoveredSessionId)
+                )
+                  directories.delete(recoveredSessionId);
                 recoveredSessionId = id;
                 removedDiscoverySession = false;
               } else {
