@@ -58,21 +58,16 @@ export function useActiveRowReveal(
       mountRevealOwed.current = false;
       return undefined;
     }
-    // The closed narrow sheet keeps rows mounted but hidden, and opening it does not
-    // re-render them, so wait for the row to get a box before spending the reveal.
-    if (row.getClientRects().length === 0) {
-      const stopWaiting = observeResize(row, () => {
-        if (row.getClientRects().length === 0) return;
-        stopWaiting();
-        revealRow(row, rowKey);
-      });
-      return stopWaiting;
-    }
-    completeSidebarRouteReveal(reveal);
-    mountRevealOwed.current = false;
-    // Keyboard activation can come from a focused row scrolled out of view.
-    row.scrollIntoView({ block: "nearest" });
-    return undefined;
+    // ResizeObserver runs after layout and before paint, avoiding a forced layout mid-commit
+    // while also waiting for rows hidden in the closed narrow sheet to get a box.
+    const stopWaiting = observeResize(row, ([entry]) => {
+      if (!entry || (entry.contentRect.width === 0 && entry.contentRect.height === 0)) return;
+      stopWaiting();
+      completeSidebarRouteReveal(reveal);
+      mountRevealOwed.current = false;
+      row.scrollIntoView({ block: "nearest" });
+    });
+    return stopWaiting;
   };
   return revealRow;
 }
