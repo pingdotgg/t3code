@@ -5,10 +5,14 @@ import type {
 } from "@t3tools/contracts";
 import { boundedSnapshotProjection } from "@t3tools/shared/orchestrationV2BoundedSnapshot";
 
-import { applyOrchestrationV2ProjectionEvent } from "./orchestrationV2Projection.ts";
+import {
+  applyOrchestrationV2ProjectionEvent,
+  applyOrchestrationV2ThreadTextDelta,
+} from "./orchestrationV2Projection.ts";
 import {
   mergeOlderHistoryIntoProjection,
   mergeOlderSubagentsIntoProjection,
+  mergeRestoredHistoryMessagesIntoProjection,
 } from "./threadHistoryMerge.ts";
 
 /**
@@ -54,6 +58,19 @@ export function applyThreadStreamItem(
   }
   if (item.kind === "synchronized" || item.sequence <= state.sequence) return state;
   if (item.kind === "unknown-event") return { ...state, sequence: item.sequence };
+  if (item.kind === "text-delta") {
+    const projection = applyOrchestrationV2ThreadTextDelta(
+      state.projection,
+      item,
+      state.partial === null ? undefined : { partialTimeline: true, ...state.partial },
+    );
+    if (projection === null) return state;
+    return {
+      ...state,
+      projection,
+      sequence: item.sequence,
+    };
+  }
   const projection =
     applyOrchestrationV2ProjectionEvent(
       state.projection,
@@ -82,13 +99,26 @@ export function applyThreadHistoryPage(
   page: OrchestrationV2ThreadHistoryPage,
 ): ThreadStreamState {
   // A snapshot since the request replaced the thread and its cursor.
-  if (state.projection === null || state.historyCursor !== cursor) return state;
+  if (state.historyCursor !== cursor) return state;
+  return prependThreadHistory(state, page, page.hasMoreHistory ? page.nextCursor : null);
+}
+
+/** Adds older timeline rows and their subagent records, with the cursor that follows them. */
+export function prependThreadHistory(
+  state: ThreadStreamState,
+  history: Pick<OrchestrationV2ThreadHistoryPage, "items" | "subagents">,
+  nextCursor: string | null,
+): ThreadStreamState {
+  if (state.projection === null) return state;
   return {
     ...state,
-    projection: mergeOlderSubagentsIntoProjection(
-      mergeOlderHistoryIntoProjection(state.projection, page.items),
-      page.subagents,
+    projection: mergeRestoredHistoryMessagesIntoProjection(
+      mergeOlderSubagentsIntoProjection(
+        mergeOlderHistoryIntoProjection(state.projection, history.items),
+        history.subagents,
+      ),
+      history.items,
     ),
-    historyCursor: page.hasMoreHistory ? page.nextCursor : null,
+    historyCursor: nextCursor,
   };
 }

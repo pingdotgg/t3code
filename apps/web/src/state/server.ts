@@ -23,18 +23,19 @@ import { AsyncResult, Atom } from "effect/reactivity";
 
 import { isConnectedWithConfig } from "../components/settings/scopedSettings";
 import { environmentCatalog } from "../connection/catalog";
-import { connectionAtomRuntime } from "../connection/runtime";
+import {
+  connectionAtomRuntime,
+  WEB_SERVER_CONFIG_SUBSCRIPTION_OPTIONS,
+} from "../connection/runtime";
 import { environmentAtomList } from "./environmentAtomList";
 import { primaryEnvironmentIdAtom, localEnvironmentIdAtom } from "./primaryEnvironment";
 import { environmentSession } from "./session";
 import { reuseProvidersIgnoringCheckedAt } from "./serverProviders.logic";
 
-// Subscribe to every environment's themes; primary can change without reconnecting or updating the subscription.
 export const serverEnvironment = createServerEnvironmentAtoms(connectionAtomRuntime, {
   initialConfigValueAtom: environmentSession.initialConfigValueAtom,
-  environmentThemes: true,
-  usageLimitSources: true,
-  usageLimitsCommand: true,
+  ...WEB_SERVER_CONFIG_SUBSCRIPTION_OPTIONS,
+  omitRefreshedProviders: true,
 });
 export const environmentUpdateStatesAtom = environmentAtomList(
   "web-environment-update-states",
@@ -74,7 +75,8 @@ const primaryServerStateAtom = Atom.make((get): PrimaryServerState => {
 
   return {
     config: get(serverEnvironment.configValueAtom(environmentId)),
-    latestEvent: configProjection?.latestEvent ?? null,
+    // A cached snapshot can carry keybinding issues the user fixed while the app was closed.
+    latestEvent: configProjection?.source === "live" ? configProjection.latestEvent : null,
     welcome,
   };
 }).pipe(Atom.withLabel("web-primary-server-state"));
@@ -82,6 +84,14 @@ const primaryServerStateAtom = Atom.make((get): PrimaryServerState => {
 export const primaryServerConfigAtom = Atom.make(
   (get): ServerConfig | null => get(primaryServerStateAtom).config,
 ).pipe(Atom.withLabel("web-primary-server-config"));
+
+// The config cache can outlive the session and predate an opt-out.
+export const primaryRelayTracingAllowedAtom = Atom.make((get): boolean | null => {
+  const environmentId = get(primaryEnvironmentIdAtom);
+  const config =
+    environmentId === null ? null : get(environmentSession.initialConfigValueAtom(environmentId));
+  return config === null ? null : config.observability.relayTracingAllowed !== false;
+}).pipe(Atom.withLabel("web-primary-relay-tracing-allowed"));
 
 export const primaryServerConfigEventAtom = Atom.make(
   (get): ServerConfigStreamEvent | null => get(primaryServerStateAtom).latestEvent,
@@ -198,4 +208,50 @@ export const providersIgnoringCheckedAtAtom = Atom.family((environmentId: Enviro
       get(serverEnvironment.providersValueAtom(environmentId)) ?? EMPTY_SERVER_PROVIDERS,
     ),
   ).pipe(Atom.withLabel(`web-providers-ignoring-checked-at:${environmentId}`)),
+);
+
+export function latestProviderCheckedAt(
+  providers: ReadonlyArray<Pick<ServerProvider, "checkedAt">>,
+): string | null {
+  if (providers.length === 0) return null;
+  return providers.reduce(
+    (latest, provider) => (provider.checkedAt > latest ? provider.checkedAt : latest),
+    providers[0]!.checkedAt,
+  );
+}
+
+export const providerManualRefreshStampAtom = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make<{
+    readonly refreshedAt: string;
+    readonly serverCheckedAt: string | null;
+  } | null>(null).pipe(
+    Atom.keepAlive,
+    Atom.withLabel(`web-provider-manual-refresh-stamp:${environmentId}`),
+  ),
+);
+
+export function createProviderLastCheckedAtAtom(
+  providersAtom: Atom.Atom<ReadonlyArray<Pick<ServerProvider, "checkedAt">> | null>,
+  manualRefreshStampAtom: Atom.Atom<{
+    readonly refreshedAt: string;
+    readonly serverCheckedAt: string | null;
+  } | null>,
+) {
+  return Atom.make((get): string | null => {
+    const serverCheckedAt = latestProviderCheckedAt(get(providersAtom) ?? EMPTY_SERVER_PROVIDERS);
+    if (serverCheckedAt === null) return null;
+    const manualRefresh = get(manualRefreshStampAtom);
+    return manualRefresh !== null &&
+      manualRefresh.serverCheckedAt === serverCheckedAt &&
+      manualRefresh.refreshedAt > serverCheckedAt
+      ? manualRefresh.refreshedAt
+      : serverCheckedAt;
+  });
+}
+
+export const providerLastCheckedAtAtom = Atom.family((environmentId: EnvironmentId) =>
+  createProviderLastCheckedAtAtom(
+    serverEnvironment.providersValueAtom(environmentId),
+    providerManualRefreshStampAtom(environmentId),
+  ).pipe(Atom.withLabel(`web-provider-last-checked-at:${environmentId}`)),
 );

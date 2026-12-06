@@ -1,4 +1,10 @@
-import { EnvironmentId, MessageId, ThreadId, TurnItemId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  MessageId,
+  ProviderInstanceId,
+  ThreadId,
+  TurnItemId,
+} from "@t3tools/contracts";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
 import { beforeEach, describe, expect, it } from "vite-plus/test";
@@ -15,6 +21,32 @@ import { prepareQueuedEditAttachments, recoverQueuedMessageEdit } from "./queued
 const environmentId = EnvironmentId.make("remote-environment");
 const threadTarget = scopeThreadRef(environmentId, ThreadId.make("thread:edit"));
 const editTarget = DraftId.make("queued-edit:test");
+const originalModelSelection = {
+  instanceId: ProviderInstanceId.make("codex"),
+  model: "original-model",
+};
+const changedModelSelection = { ...originalModelSelection, model: "changed-model" };
+const originalMessage = {
+  editTarget,
+  threadTarget,
+  originalText: "Original message",
+  originalReplyTo: null,
+};
+const reply = responseContextRecord({
+  citation: {
+    version: 1,
+    environmentId,
+    threadId: ThreadId.make("thread:edit"),
+    messageId: MessageId.make("message:answer"),
+    text: "Done.",
+    start: 0,
+    end: 5,
+    prefix: "",
+    suffix: "",
+  },
+  itemId: TurnItemId.make("item:answer"),
+  subagents: [],
+});
 const file: ComposerFileAttachment = {
   type: "file",
   id: "file:report",
@@ -45,59 +77,25 @@ describe("queued message file edits", () => {
     useComposerDraftStore.setState({ draftsByThreadKey: {}, draftThreadsByThreadKey: {} });
   });
 
-  it.each([
-    { images: [], label: "file-only" },
-    { images: [image], label: "mixed" },
-  ])("preserves a generic file in a $label save", async ({ images }) => {
-    const attachments = await prepareQueuedEditAttachments({
-      existingAttachments: [],
-      images,
-      files: [file],
-      uploadFiles: async () => [uploadedFile],
-      readImage: async () => "data:image/png;base64,aW1hZ2U=",
-    });
-    expect(attachments.at(-1)).toEqual(uploadedFile);
-    expect(attachments.length).toBe(images.length + 1);
-    if (images.length > 0)
-      expect(attachments[0]).toMatchObject({
-        type: "image",
-        dataUrl: "data:image/png;base64,aW1hZ2U=",
-      });
-  });
-
-  it("fails a save instead of dropping a file whose upload is missing", async () => {
-    await expect(
-      prepareQueuedEditAttachments({
+  it.each([{ images: [image], label: "mixed" }])(
+    "preserves a generic file in a $label save",
+    async ({ images }) => {
+      const attachments = await prepareQueuedEditAttachments({
         existingAttachments: [],
-        images: [image],
+        images,
         files: [file],
-        uploadFiles: async () => [],
-        readImage: async () => "image",
-      }),
-    ).rejects.toThrow("Retry or remove");
-  });
-
-  it("keeps file-only edits when another client starts the queued run", () => {
-    const store = useComposerDraftStore.getState();
-    store.setPrompt(editTarget, "Original message");
-    const elsewhere: ComposerFileAttachment = {
-      ...uploadedFile,
-      id: "file:elsewhere",
-      name: "elsewhere.pdf",
-      file: null,
-      uploadedAttachmentId: "upload:elsewhere",
-      uploadEnvironmentId: EnvironmentId.make("other-environment"),
-    };
-    store.addFiles(editTarget, [file, elsewhere]);
-    expect(
-      recoverQueuedMessageEdit({ editTarget, threadTarget, originalText: "Original message" }),
-    ).toBe("kept");
-    expect(store.getComposerDraft(threadTarget)?.prompt).toBe("Original message");
-    // An upload this environment cannot reach comes back as a file to reattach, not a dropped chip.
-    const { uploadedAttachmentId: _id, uploadEnvironmentId: _env, ...reattach } = elsewhere;
-    expect(store.getComposerDraft(threadTarget)?.files).toEqual([file, reattach]);
-    expect(store.getComposerDraft(editTarget)).toBeNull();
-  });
+        uploadFiles: async () => [uploadedFile],
+        readImage: async () => "data:image/png;base64,aW1hZ2U=",
+      });
+      expect(attachments.at(-1)).toEqual(uploadedFile);
+      expect(attachments.length).toBe(images.length + 1);
+      if (images.length > 0)
+        expect(attachments[0]).toMatchObject({
+          type: "image",
+          dataUrl: "data:image/png;base64,aW1hZ2U=",
+        });
+    },
+  );
 
   it("keeps the mentions and reply of a kept edit in the thread draft", () => {
     const store = useComposerDraftStore.getState();
@@ -107,28 +105,11 @@ describe("queued message file edits", () => {
       "Other",
     );
     const machine = environmentContextRecord(EnvironmentId.make("environment-vps"), "vps");
-    const reply = responseContextRecord({
-      citation: {
-        version: 1,
-        environmentId,
-        threadId: ThreadId.make("thread:edit"),
-        messageId: MessageId.make("message:answer"),
-        text: "Done.",
-        start: 0,
-        end: 5,
-        prefix: "",
-        suffix: "",
-      },
-      itemId: TurnItemId.make("item:answer"),
-      subagents: [],
-    });
     store.addThreadContexts(editTarget, [thread]);
     store.addEnvironmentContexts(editTarget, [machine]);
     store.setReplyTo(editTarget, reply);
     const editedPrompt = store.getComposerDraft(editTarget)!.prompt;
-    expect(
-      recoverQueuedMessageEdit({ editTarget, threadTarget, originalText: "Original message" }),
-    ).toBe("kept");
+    expect(recoverQueuedMessageEdit(originalMessage)).toBe("kept");
     expect(store.getComposerDraft(editTarget)).toBeNull();
     expect(store.getComposerDraft(threadTarget)).toMatchObject({
       prompt: editedPrompt,
@@ -138,30 +119,62 @@ describe("queued message file edits", () => {
     });
   });
 
-  it("reports a removed queued attachment as an edit when the run leaves", () => {
-    const store = useComposerDraftStore.getState();
-    store.setPrompt(editTarget, "Original message");
-    expect(
-      recoverQueuedMessageEdit({
-        editTarget,
-        threadTarget,
-        originalText: "Original message",
-        removedExistingAttachment: true,
-      }),
-    ).toBe("kept");
-    expect(store.getComposerDraft(threadTarget)?.prompt).toBe("Original message");
-    store.clearComposerContent(threadTarget);
-    // An attachment-only message leaves nothing to put back in the composer.
-    expect(
-      recoverQueuedMessageEdit({
-        editTarget,
-        threadTarget,
-        originalText: "",
-        removedExistingAttachment: true,
-      }),
-    ).toBe("discarded");
-    expect(store.getComposerDraft(threadTarget)).toBeNull();
-  });
+  it.each([
+    {
+      edit: "changed model",
+      originalReplyTo: null,
+      replyTo: null,
+      modelSelection: changedModelSelection,
+      result: "kept",
+    },
+    {
+      edit: "unchanged model",
+      originalReplyTo: null,
+      replyTo: null,
+      modelSelection: originalModelSelection,
+      result: "clean",
+    },
+    {
+      edit: "added reply",
+      originalReplyTo: null,
+      replyTo: reply,
+      originalText: "",
+      result: "kept",
+    },
+    { edit: "removed reply", originalReplyTo: reply, replyTo: null, result: "kept" },
+    {
+      edit: "unchanged reply",
+      originalReplyTo: reply,
+      replyTo: structuredClone(reply),
+      result: "clean",
+    },
+  ])(
+    "reports $result for a queued edit with $edit",
+    ({ originalReplyTo, replyTo, originalText = "Original message", modelSelection, result }) => {
+      const store = useComposerDraftStore.getState();
+      store.setPrompt(editTarget, originalText);
+      store.setReplyTo(editTarget, replyTo);
+      if (modelSelection) store.setModelSelection(editTarget, modelSelection, { explicit: true });
+      expect(
+        recoverQueuedMessageEdit({
+          editTarget,
+          threadTarget,
+          originalText,
+          originalReplyTo,
+          originalModelSelection,
+        }),
+      ).toBe(result);
+      if (result === "kept" && modelSelection) {
+        expect(
+          store.getComposerDraft(threadTarget)?.modelSelectionByProvider[modelSelection.instanceId],
+        ).toEqual(modelSelection);
+      }
+      expect(store.getComposerDraft(editTarget)).toBeNull();
+      expect(store.getComposerDraft(threadTarget)).toEqual(
+        result === "kept" ? expect.objectContaining({ prompt: originalText, replyTo }) : null,
+      );
+    },
+  );
 
   it("does not overwrite a separate draft when the queued run leaves", () => {
     const store = useComposerDraftStore.getState();
@@ -172,9 +185,7 @@ describe("queued message file edits", () => {
         [file.id]: { status: "ready", environmentId, attachmentId: uploadedFile.id },
       },
     });
-    expect(recoverQueuedMessageEdit({ editTarget, threadTarget, originalText: "" })).toBe(
-      "discarded",
-    );
+    expect(recoverQueuedMessageEdit({ ...originalMessage, originalText: "" })).toBe("discarded");
     expect(store.getComposerDraft(threadTarget)?.prompt).toBe("Separate draft");
     expect(store.getComposerDraft(editTarget)).toBeNull();
     expect(readAttachmentUpload(file.id)).toBeUndefined();

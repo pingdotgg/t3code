@@ -1,5 +1,5 @@
 import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 
 import {
   type LinkedPrompt,
@@ -9,15 +9,14 @@ import {
   PROMPT_LINK_MAX_PROMPT_LENGTH,
   type PromptLinkError,
   type PromptLinkResult,
+  type PromptLinkSourceControl,
 } from "./promptLinks.ts";
 
-function promptLinkErrorMessage(error: PromptLinkError, resolve: MFunctionType): string {
+function promptLinkErrorMessage(error: PromptLinkError, resolve: M): string {
   switch (error) {
     case "prompt-too-long":
       return resolve(
-        msg("This prompt is longer than {maxLength} characters, so T3 Code did not open it.", {
-          maxLength: PROMPT_LINK_MAX_PROMPT_LENGTH.toLocaleString("en-US"),
-        }),
+        msg`This prompt is longer than ${{ maxLength: PROMPT_LINK_MAX_PROMPT_LENGTH.toLocaleString("en-US") }} characters, so T3 Code did not open it.`,
       );
     case "prompt-only-hidden":
       return resolve(
@@ -37,15 +36,18 @@ function promptLinkErrorMessage(error: PromptLinkError, resolve: MFunctionType):
 /** @public */
 export function parseNewThreadLink(
   search: string,
-  resolve: MFunctionType = mFallback,
+  sourceControl: PromptLinkSourceControl,
+  resolve: M = mFallback,
 ): PromptLinkResult<NewThreadLink> {
-  return parseNewThreadLinkWith(search, (error) => promptLinkErrorMessage(error, resolve));
+  return parseNewThreadLinkWith(search, sourceControl, (error) =>
+    promptLinkErrorMessage(error, resolve),
+  );
 }
 
 /** @public */
 export function parseThreadLinkPrompt(
   search: string,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): PromptLinkResult<LinkedPrompt | null> {
   return parseThreadLinkPromptWith(search, (error) => promptLinkErrorMessage(error, resolve));
 }

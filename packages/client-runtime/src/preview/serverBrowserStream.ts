@@ -6,7 +6,7 @@ import {
   type PreviewViewportSetting,
 } from "@t3tools/contracts";
 import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 
 export const PREVIEW_STREAM_BASE_PATH = "/api/preview-stream";
 
@@ -22,15 +22,17 @@ export interface PreviewStreamControl {
   readonly controller: "agent" | "you" | "another-viewer" | "unclaimed";
   readonly generation: number;
   readonly dialog: null | {
+    readonly dialogId?: string;
     readonly type: string;
     readonly message: string;
     readonly defaultValue: string;
+    readonly authChallengeId?: string;
   };
 }
 
 export const previewStreamControlLabel = (
   control: PreviewStreamControl | null,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): string =>
   !control
     ? resolve(msg("Connecting..."))
@@ -42,9 +44,7 @@ export const previewStreamControlLabel = (
           ? resolve(msg("Agent has control"))
           : control.controller === "another-viewer"
             ? resolve(msg("Another viewer has control"))
-            : resolve(
-                msg("Watching", { $context: "preview stream status, viewing without control" }),
-              );
+            : resolve(msg({ context: "preview stream status, viewing without control" })`Watching`);
 
 const isPreviewStreamDialog = (value: unknown): value is PreviewStreamControl["dialog"] =>
   value === null ||
@@ -54,13 +54,22 @@ const isPreviewStreamDialog = (value: unknown): value is PreviewStreamControl["d
     "message" in value &&
     typeof value.message === "string" &&
     "defaultValue" in value &&
-    typeof value.defaultValue === "string");
+    typeof value.defaultValue === "string" &&
+    (!("dialogId" in value) || typeof value.dialogId === "string") &&
+    (!("authChallengeId" in value) || typeof value.authChallengeId === "string"));
 
 /** Coordinates are page CSS px. */
 export type PreviewStreamInput =
   | { readonly type: "takeControl" }
   | { readonly type: "releaseControl" }
-  | { readonly type: "dialog"; readonly accept: boolean; readonly promptText?: string }
+  | {
+      readonly type: "dialog";
+      readonly accept: boolean;
+      readonly promptText?: string;
+      readonly authChallengeId?: string | undefined;
+      readonly username?: string;
+      readonly password?: string;
+    }
   | { readonly type: "viewport"; readonly setting: PreviewViewportSetting }
   | {
       readonly type: "mouse";
@@ -98,7 +107,8 @@ export type PreviewStreamInput =
   | { readonly type: "history"; readonly delta: -1 | 1 }
   | { readonly type: "reload"; readonly ignoreCache?: boolean }
   | { readonly type: "stopLoading" }
-  | { readonly type: "probe"; readonly x: number; readonly y: number };
+  | { readonly type: "probe"; readonly x: number; readonly y: number }
+  | { readonly type: "selectMenu"; readonly id: string; readonly index: number };
 
 export interface PreviewStreamDownload {
   readonly fileName: string;
@@ -155,6 +165,27 @@ export const previewStreamDownloadUrl = (
     target.access,
   );
 
+/** A native select the controller pressed; answer with a `selectMenu` input. Box in page CSS px. */
+export interface PreviewStreamSelectMenu {
+  readonly id: string;
+  readonly options: ReadonlyArray<{ readonly label: string; readonly disabled: boolean }>;
+  readonly selectedIndex: number;
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+const isSelectMenuOptions = (value: unknown): value is PreviewStreamSelectMenu["options"] =>
+  Array.isArray(value) &&
+  value.every(
+    (option) =>
+      typeof option === "object" &&
+      option !== null &&
+      typeof option.label === "string" &&
+      typeof option.disabled === "boolean",
+  );
+
 export interface PreviewStreamProbe {
   readonly x: number;
   readonly y: number;
@@ -188,6 +219,8 @@ export interface PreviewStreamTarget {
   readonly maxHeight: number;
   /** Passive viewers reduce their own access, including automatic control grants. */
   readonly interactive?: boolean;
+  /** Starts with frame streaming paused while keeping viewer presence attached. */
+  readonly paused?: boolean;
 }
 
 export interface PreviewStreamEvents {
@@ -200,6 +233,8 @@ export interface PreviewStreamEvents {
   readonly onDownload?: (download: PreviewStreamDownload) => void;
   readonly onPopup?: (tabId: string) => void;
   readonly onFileChooser?: (chooser: PreviewStreamFileChooser | null) => void;
+  /** `null` when the page withdraws the menu or the connection that offered it ends. */
+  readonly onSelectMenu?: (menu: PreviewStreamSelectMenu | null) => void;
   readonly onConnectedChange: (connected: boolean) => void;
   /** The upgrade was refused; refresh access and start a new client. */
   readonly onUnauthorized: () => void;
@@ -209,28 +244,38 @@ export interface PreviewStreamEvents {
 
 export interface PreviewStreamClient {
   readonly send: (input: PreviewStreamInput) => boolean;
+  readonly setPaused: (paused: boolean) => void;
   readonly stop: () => void;
 }
 
 const ACK_MESSAGE = JSON.stringify({ type: "ack" });
+const PAUSE_MESSAGE = JSON.stringify({ type: "pause" });
+const RESUME_MESSAGE = JSON.stringify({ type: "resume" });
 export function createPreviewStreamClient(
   target: PreviewStreamTarget,
   events: PreviewStreamEvents,
 ): PreviewStreamClient {
-  const query = new URLSearchParams({
-    threadId: target.threadId,
-    tabId: target.tabId,
-    maxWidth: String(Math.max(1, Math.round(target.maxWidth))),
-    maxHeight: String(Math.max(1, Math.round(target.maxHeight))),
-  });
-  if (target.interactive === false) query.set("interactive", "false");
-  const url = withDeviceHubQuery(`${target.access.wsBase}/ws?${query.toString()}`, target.access);
+  let paused = target.paused === true;
+  const streamUrl = () => {
+    const query = new URLSearchParams({
+      threadId: target.threadId,
+      tabId: target.tabId,
+      maxWidth: String(Math.max(1, Math.round(target.maxWidth))),
+      maxHeight: String(Math.max(1, Math.round(target.maxHeight))),
+    });
+    if (target.interactive === false) query.set("interactive", "false");
+    if (paused) query.set("paused", "true");
+    return withDeviceHubQuery(`${target.access.wsBase}/ws?${query.toString()}`, target.access);
+  };
   let stopped = false;
   let socket: WebSocket | null = null;
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
   let failures = 0;
   let control: PreviewStreamControl | null = null;
   let fileChooser: string | null = null;
+  let selectMenu: string | null = null;
+  // Older servers ignore pause; their latest frame paints on resume so an idle page is not stale.
+  let pausedFrame: ArrayBuffer | null = null;
 
   // The server re-offers a picker still open, under a new id, when this viewer reattaches.
   const withdrawFileChooser = () => {
@@ -238,16 +283,25 @@ export function createPreviewStreamClient(
     fileChooser = null;
     events.onFileChooser?.(null);
   };
+  // A menu's answer only reaches the server session that offered it.
+  const withdrawSelectMenu = () => {
+    if (selectMenu === null) return;
+    selectMenu = null;
+    events.onSelectMenu?.(null);
+  };
 
   const connect = () => {
     if (stopped) return;
-    const ws = new WebSocket(url);
+    const connectedPaused = paused;
+    const ws = new WebSocket(streamUrl());
     ws.binaryType = "arraybuffer";
     socket = ws;
     let opened = false;
+    let hostSetup: PreviewStreamHostSetup | null = null;
     ws.addEventListener("open", () => {
       if (socket !== ws) return;
       opened = true;
+      if (paused !== connectedPaused) ws.send(paused ? PAUSE_MESSAGE : RESUME_MESSAGE);
       events.onConnectedChange(true);
     });
     ws.addEventListener("message", (event) => {
@@ -255,7 +309,10 @@ export function createPreviewStreamClient(
       if (event.data instanceof ArrayBuffer) {
         failures = 0;
         ws.send(ACK_MESSAGE);
-        events.onFrame(event.data);
+        // An empty message is the server timing the link by its ack.
+        if (event.data.byteLength === 0) return;
+        if (paused) pausedFrame = event.data;
+        else events.onFrame(event.data);
         return;
       }
       if (typeof event.data !== "string") return;
@@ -286,8 +343,12 @@ export function createPreviewStreamClient(
         phase,
         sequence,
         tabId,
+        options,
+        selectedIndex,
       } = message as Record<string, unknown>;
-      if (
+      if (type === "hostSetup") {
+        hostSetup = decodeHostSetup(event.data);
+      } else if (
         type === "fileChooser" &&
         typeof id === "string" &&
         typeof multiple === "boolean" &&
@@ -300,6 +361,20 @@ export function createPreviewStreamClient(
           uploadUrl: previewStreamUploadUrl(target, id),
           credentials: target.access.credentials,
         });
+      } else if (
+        type === "selectMenu" &&
+        typeof id === "string" &&
+        isSelectMenuOptions(options) &&
+        typeof selectedIndex === "number" &&
+        typeof x === "number" &&
+        typeof y === "number" &&
+        typeof width === "number" &&
+        typeof height === "number"
+      ) {
+        selectMenu = id;
+        events.onSelectMenu?.({ id, options, selectedIndex, x, y, width, height });
+      } else if (type === "selectMenuClosed" && typeof id === "string") {
+        if (selectMenu === id) withdrawSelectMenu();
       } else if (type === "fileChooserClosed" && typeof id === "string") {
         if (fileChooser !== id) return;
         fileChooser = null;
@@ -361,7 +436,9 @@ export function createPreviewStreamClient(
       if (socket !== ws) return;
       socket = null;
       control = null;
+      pausedFrame = null;
       withdrawFileChooser();
+      withdrawSelectMenu();
       if (opened) events.onConnectedChange(false);
       if (stopped) return;
       if (event.code === 4404) {
@@ -371,7 +448,7 @@ export function createPreviewStreamClient(
       }
       if (event.code === PREVIEW_STREAM_HOST_SETUP_CLOSE_CODE) {
         stopped = true;
-        events.onHostSetup?.(decodeHostSetup(event.reason));
+        events.onHostSetup?.(hostSetup ?? decodeHostSetup(event.reason));
         return;
       }
       // Rejected upgrades surface as 1006 before open for both cookies and tickets.
@@ -395,13 +472,25 @@ export function createPreviewStreamClient(
       socket.send(JSON.stringify(input));
       return true;
     },
+    setPaused: (nextPaused) => {
+      if (stopped || paused === nextPaused) return;
+      paused = nextPaused;
+      if (socket?.readyState === WebSocket.OPEN) {
+        socket.send(nextPaused ? PAUSE_MESSAGE : RESUME_MESSAGE);
+      }
+      const frame = pausedFrame;
+      pausedFrame = null;
+      if (!nextPaused && frame) events.onFrame(frame);
+    },
     stop: () => {
       stopped = true;
       if (retryTimer !== null) clearTimeout(retryTimer);
       const ws = socket;
       socket = null;
       control = null;
+      pausedFrame = null;
       withdrawFileChooser();
+      withdrawSelectMenu();
       ws?.close();
     },
   };
@@ -473,7 +562,7 @@ const decodeHostSetup = (reason: string): PreviewStreamHostSetup => {
 
 export const previewStreamHostSetupMessage = (
   setup: PreviewStreamHostSetup,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ) =>
   setup.need === "sandbox"
     ? resolve(
