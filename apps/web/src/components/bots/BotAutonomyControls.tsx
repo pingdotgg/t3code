@@ -1,10 +1,11 @@
-import type {
-  BotAutonomyLevel,
-  BotAutonomyPolicy,
-  BotAutonomyPolicySetInput,
-  BotTrackedWorker,
-  BotTrackedWorkerState,
-  BotTrigger,
+import {
+  DEFAULT_BOT_PROTECTED_DOMAINS,
+  type BotAutonomyLevel,
+  type BotAutonomyPolicy,
+  type BotAutonomyPolicySetInput,
+  type BotTrackedWorker,
+  type BotTrackedWorkerState,
+  type BotTrigger,
 } from "@t3tools/contracts";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { ChevronDownIcon, ChevronRightIcon, LockIcon, PlusIcon, XIcon } from "lucide-react";
@@ -26,6 +27,9 @@ import { Toggle, ToggleGroup } from "../ui/toggle-group";
 const MAX_RUNS_PER_DAY_CAP = 500;
 const MAX_PROTECTED_DOMAIN_CHARS = 64;
 const MAX_VISIBLE_WORKERS = 4;
+const DEFAULT_PROTECTED_DOMAIN_SET = new Set(
+  DEFAULT_BOT_PROTECTED_DOMAINS.map((domain) => domain.trim().toLowerCase()),
+);
 
 const LEVEL_OPTIONS: ReadonlyArray<{
   readonly value: BotAutonomyLevel;
@@ -337,24 +341,32 @@ export function BotAutonomyControls({
               <T>Actions touching these domains always require manual approval.</T>
             </p>
             <div className="flex flex-wrap gap-1.5" data-slot="bot-protected-domains">
-              {policy.protectedDomains.map((domain) => (
-                <span
-                  key={domain}
-                  className="inline-flex max-w-full items-center gap-1 rounded-sm border border-warning/32 bg-warning/8 py-0.5 ps-2 pe-1 text-xs text-warning-foreground"
-                >
-                  <span className="truncate font-mono text-2xs">{domain}</span>
-                  {!disabled ? (
-                    <Button
-                      size="icon-tiny"
-                      variant="ghost-muted"
-                      aria-label={gt("Remove {domain} from protected domains", { domain })}
-                      onClick={() => removeProtectedDomain(domain)}
-                    >
-                      <XIcon />
-                    </Button>
-                  ) : null}
-                </span>
-              ))}
+              {policy.protectedDomains.map((domain) => {
+                const isBaselineProtected = DEFAULT_PROTECTED_DOMAIN_SET.has(
+                  domain.trim().toLowerCase(),
+                );
+                return (
+                  <span
+                    key={domain}
+                    className={`inline-flex max-w-full items-center gap-1 rounded-sm border border-warning/32 bg-warning/8 py-0.5 ps-2 text-xs text-warning-foreground ${isBaselineProtected ? "pe-2" : "pe-1"}`}
+                  >
+                    {isBaselineProtected ? (
+                      <LockIcon className="size-2.5 shrink-0 opacity-75" aria-hidden />
+                    ) : null}
+                    <span className="truncate font-mono text-2xs">{domain}</span>
+                    {!disabled && !isBaselineProtected ? (
+                      <Button
+                        size="icon-tiny"
+                        variant="ghost-muted"
+                        aria-label={gt("Remove {domain} from protected domains", { domain })}
+                        onClick={() => removeProtectedDomain(domain)}
+                      >
+                        <XIcon />
+                      </Button>
+                    ) : null}
+                  </span>
+                );
+              })}
             </div>
             {addingDomain && !disabled ? (
               <form

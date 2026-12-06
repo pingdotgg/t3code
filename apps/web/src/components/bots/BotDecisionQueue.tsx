@@ -1,7 +1,9 @@
+import { selectPendingBotDecisions } from "@t3tools/client-runtime/state/bot-platform-cockpit";
 import type { BotDecision, BotDecisionId, BotDecisionResolveInput } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
 import { useState } from "react";
 
+import { useNowMinute } from "~/hooks/useNowMinute";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { BotDecisionCard } from "./BotDecisionCard";
 
@@ -37,9 +39,11 @@ export function BotDecisionQueue({
   defaultFilter = "pending",
 }: BotDecisionQueueProps) {
   const gt = useGT();
+  const nowMinute = useNowMinute();
+  const nowMs = Date.parse(`${nowMinute}:00.000Z`);
   const [filter, setFilter] = useState<BotDecisionQueueFilter>(defaultFilter);
 
-  const pendingDecisions = decisions.filter((decision) => decision.state === "pending");
+  const pendingDecisions = selectPendingBotDecisions(decisions, nowMs);
   const recentDecisions = decisions
     .filter((decision) => decision.state !== "pending")
     .toSorted((left, right) => timestampForSort(right) - timestampForSort(left));

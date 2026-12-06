@@ -13346,5 +13346,7 @@
   "27d76249d09eb69f": "Review-Leitfaden bereit",
   "faa3bb26abb39c93": "Review-Leitfaden fehlgeschlagen",
   "b7df38b7d8792d78": "Leitfaden öffnen",
-  "9e91e9a77b664e4e": "Review-Leitfaden konnte nicht gestartet werden"
+  "9e91e9a77b664e4e": "Review-Leitfaden konnte nicht gestartet werden",
+  "60439afb39b163ab": "Schleifenlauf gestartet",
+  "01e8fe355e239ca1": "{name} führt diesen Auslöser im Hintergrund aus."
 }

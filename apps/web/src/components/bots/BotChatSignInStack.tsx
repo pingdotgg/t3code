@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { selectLiveBotSignInCards } from "@t3tools/client-runtime/state/bot-platform";
+import { selectPendingBotDecisions } from "@t3tools/client-runtime/state/bot-platform-cockpit";
 import type {
   BotDecisionId,
   BotDecisionResolveInput,
@@ -8,6 +9,7 @@ import type {
 } from "@t3tools/contracts";
 import { useState } from "react";
 
+import { useNowMinute } from "~/hooks/useNowMinute";
 import { botPlatformEnvironment } from "~/state/botPlatform";
 import { useEnvironmentQuery } from "~/state/query";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -29,6 +31,8 @@ export function BotChatSignInStack({
   readonly threadId: ThreadId;
 }) {
   const [busyDecisionId, setBusyDecisionId] = useState<BotDecisionId | null>(null);
+  const nowMinute = useNowMinute();
+  const nowMs = Date.parse(`${nowMinute}:00.000Z`);
   const match = useBotSessionForThread(environmentId, threadId);
   const canSignIn = useAtomValue(botPlatformEnvironment.signInOpen.permissionAtom(environmentId));
   const canResolveDecision = useAtomValue(
@@ -57,9 +61,8 @@ export function BotChatSignInStack({
   const cards = canSignIn ? selectLiveBotSignInCards(list.data?.cards ?? [], threadId) : [];
   const isActiveSession = match !== null && match.session.endedAt === null;
   const pendingDecisions = canResolveDecision
-    ? (decisionsList.data?.decisions ?? []).filter(
-        (decision) =>
-          decision.state === "pending" && (isActiveSession || decision.threadId === threadId),
+    ? selectPendingBotDecisions(decisionsList.data?.decisions ?? [], nowMs).filter(
+        (decision) => isActiveSession || decision.threadId === threadId,
       )
     : [];
 
@@ -76,7 +79,7 @@ export function BotChatSignInStack({
 
   return (
     <div
-      className="pointer-events-auto mx-auto flex w-full max-w-lg flex-col gap-2 px-4 pt-3"
+      className="pointer-events-auto mx-auto flex max-h-[46vh] w-full max-w-lg flex-col gap-2 overflow-y-auto px-4 pt-3 pb-1"
       data-slot="bot-chat-sign-in-stack"
     >
       {cards.map((card) => (

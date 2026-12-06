@@ -157,7 +157,13 @@ function ConnectedBotCockpit({
       ...(result._tag === "Success" ? { payload: { status: result.value.run.status } } : {}),
     });
     if (result._tag !== "Success") return;
-    if (result.value.run.status === "skipped_cooldown") {
+    if (result.value.run.status === "started") {
+      toastManager.add({
+        type: "info",
+        title: gt("Loop run started"),
+        description: gt("{name} is running this trigger in the background.", { name: bot.name }),
+      });
+    } else if (result.value.run.status === "skipped_cooldown") {
       toastManager.add({
         type: "info",
         title: gt("Trigger is cooling down"),

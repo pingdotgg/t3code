@@ -1,3 +1,4 @@
+import { selectPendingBotDecisions } from "@t3tools/client-runtime/state/bot-platform-cockpit";
 import type {
   BotCockpitAppSnapshot,
   BotCockpitAssetSummary,
@@ -12,6 +13,7 @@ import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { ChevronDownIcon, ChevronRightIcon, LayoutDashboardIcon, PlusIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
+import { useNowMinute } from "~/hooks/useNowMinute";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
@@ -45,7 +47,13 @@ const UPDATED_BY_LABELS: Readonly<Record<BotStateUpdatedBy, string>> = {
 };
 
 const BUILD_COCKPIT_PROMPT =
-  'Build a clean, minimal Living Cockpit in app/index.html inside your workspace. Listen for window "message" events with type "t3bot:state" (which provides botId, versionHash, state, and decisions), post { type: "t3bot:ready" } on load, and use { type: "t3bot:sendPrompt", prompt } or { type: "t3bot:resolveDecision", decisionId, resolution } for interactive actions.';
+  'Build a clean, minimal Living Cockpit in app/index.html inside your workspace. Listen for window "message" events with type "t3bot:state" (which provides botId, versionHash, state, and decisions), post { type: "t3bot:ready" } on load, and use { type: "t3bot:sendPrompt", prompt } or { type: "t3bot:triggerRun", triggerId } for interactive actions. Decisions are always approved from the host UI.';
+
+function formatShortVersionHash(versionHash: string | null | undefined): string | null {
+  if (!versionHash) return null;
+  const bare = versionHash.replace(/^sha256:/i, "").trim();
+  return bare.length > 0 ? bare.slice(0, 8) : null;
+}
 
 function formatStateValue(valueJson: string): string {
   const trimmed = valueJson.trim();
@@ -107,23 +115,26 @@ function BotCockpitStateTable({
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {entries.map((entry) => (
-                  <TableRow key={entry.key}>
-                    <TableCell>
-                      <span className="font-mono text-xs text-foreground">{entry.key}</span>
-                    </TableCell>
-                    <TableCell>
-                      <span className="block max-w-md truncate font-mono text-xs text-muted-foreground">
-                        {formatStateValue(entry.valueJson)}
-                      </span>
-                    </TableCell>
-                    <TableCell>
-                      <Badge variant="outline" size="sm">
-                        {m(UPDATED_BY_LABELS[entry.updatedBy])}
-                      </Badge>
-                    </TableCell>
-                  </TableRow>
-                ))}
+                {entries.map((entry) => {
+                  const formattedValue = formatStateValue(entry.valueJson);
+                  return (
+                    <TableRow key={entry.key}>
+                      <TableCell>
+                        <span className="font-mono text-xs text-foreground">{entry.key}</span>
+                      </TableCell>
+                      <TableCell className="w-full max-w-0 whitespace-normal">
+                        <span className="block break-all font-mono text-xs text-muted-foreground">
+                          {formattedValue}
+                        </span>
+                      </TableCell>
+                      <TableCell className="whitespace-nowrap">
+                        <Badge variant="outline" size="sm">
+                          {m(UPDATED_BY_LABELS[entry.updatedBy])}
+                        </Badge>
+                      </TableCell>
+                    </TableRow>
+                  );
+                })}
               </TableBody>
             </Table>
           </div>
@@ -183,15 +194,17 @@ export function BotCockpitPanel({
   protectedDomains,
 }: BotCockpitPanelProps) {
   const gt = useGT();
+  const nowMinute = useNowMinute();
+  const nowMs = Date.parse(`${nowMinute}:00.000Z`);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const lastActionAtRef = useRef(0);
   const [view, setView] = useState<CockpitViewMode>("cockpit");
-  const [decisionsExpanded, setDecisionsExpanded] = useState(true);
+  const [decisionsExpanded, setDecisionsExpanded] = useState(false);
 
   const hasApp = Boolean(snapshot?.hasApp && snapshot.entryHtml);
   const activeView: CockpitViewMode = hasApp ? view : "cockpit";
-  const pendingDecisions = decisions.filter((decision) => decision.state === "pending");
-  const shortHash = snapshot?.versionHash ? snapshot.versionHash.slice(0, 7) : null;
+  const pendingDecisions = selectPendingBotDecisions(decisions, nowMs);
+  const shortHash = formatShortVersionHash(snapshot?.versionHash);
   const stateMessage =
     hasApp && snapshot !== null ? buildCockpitStateMessage(snapshot, decisions) : null;
   const hardenedSrcDoc =
