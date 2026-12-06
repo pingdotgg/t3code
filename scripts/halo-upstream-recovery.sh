@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-base="$(git rev-parse refs/remotes/origin/columbus/main)"
+base="$(git rev-parse "refs/remotes/origin/$HALO_BASE_BRANCH")"
 upstream="$(git rev-parse refs/remotes/upstream/main)"
 api="repos/$GH_REPO"
 context='Halo upstream sync state'
@@ -55,7 +55,7 @@ retry_runner_failure() {
   fi
 }
 
-prs="$(gh api --paginate "$api/pulls?state=open&base=columbus%2Fmain" |
+prs="$(gh api --method GET --paginate "$api/pulls" -f state=open -f base="$HALO_BASE_BRANCH" |
   jq -sc --arg repo "$GH_REPO" '
     [.[][] | select(.head.repo.full_name == $repo and
       (.head.ref | startswith("halo/upstream-sync/") or startswith("halo/upstream-resolution/")))]')"

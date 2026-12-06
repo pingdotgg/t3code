@@ -24,6 +24,7 @@ concurrency:
 
 env:
   GH_REPO: ColumbusLabs/halo
+  HALO_BASE_BRANCH: ${{ github.event.repository.default_branch }}
 
 jobs:
   sync:
@@ -31,7 +32,8 @@ jobs:
     if: >-
       github.repository == 'ColumbusLabs/halo' &&
       toJSON(github.event.repository.private) == 'false' &&
-      github.ref == 'refs/heads/columbus/main' &&
+      github.ref_type == 'branch' &&
+      github.ref_name == github.event.repository.default_branch &&
       (github.event_name == 'workflow_dispatch' ||
         (vars.HALO_SYNC_APP_CLIENT_ID != '' && vars.HALO_SYNC_BOT_ID != ''))
     runs-on: ubuntu-24.04
@@ -49,7 +51,7 @@ jobs:
           cd "$RUNNER_TEMP/halo-upstream.git"
           git remote add origin "$GITHUB_SERVER_URL/ColumbusLabs/halo.git"
           git remote add upstream "$GITHUB_SERVER_URL/pingdotgg/t3code.git"
-          git fetch --no-tags --filter=blob:none origin refs/heads/columbus/main:refs/remotes/origin/columbus/main
+          git fetch --no-tags --filter=blob:none origin "refs/heads/$HALO_BASE_BRANCH:refs/remotes/origin/$HALO_BASE_BRANCH"
           git fetch --no-tags --filter=blob:none upstream refs/heads/main:refs/remotes/upstream/main
           # Read only trusted default-branch scripts. Upstream is handled as Git objects.
           for script in halo-upstream-sync.sh halo-upstream-recovery.sh halo-upstream-merge-catalog.mjs; do
@@ -79,7 +81,7 @@ jobs:
           EXPECTED: ${{ steps.prepare.outputs.expected }}
         run: |
           cd "$RUNNER_TEMP/halo-upstream.git"
-          current_base="$(git ls-remote origin refs/heads/columbus/main | cut -f1)"
+          current_base="$(git ls-remote origin "refs/heads/$HALO_BASE_BRANCH" | cut -f1)"
           if [[ "$current_base" != "$BASE" ]]; then
             echo "Halo advanced while the merge was prepared. The next sync will use the new base."
             exit 0
@@ -100,5 +102,5 @@ jobs:
           fi
           body="$RUNNER_TEMP/halo-upstream-pr.md"
           [[ -s "$body" ]] || printf 'Merge T3 Code upstream %s into Halo at %s.\n' "$UPSTREAM" "$BASE" > "$body"
-          gh pr create --base columbus/main --head "$BRANCH" \
+          gh pr create --base "$HALO_BASE_BRANCH" --head "$BRANCH" \
             --title "chore(sync): merge T3 Code ${UPSTREAM:0:12}" --body-file "$body" >> "$GITHUB_STEP_SUMMARY"
