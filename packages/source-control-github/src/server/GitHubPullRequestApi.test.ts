@@ -3118,6 +3118,44 @@ layer("GitHubPullRequestApi.layer", (it) => {
     }),
   );
 
+  it.effect("reads viewed state past the 500th file of a large pull request", () =>
+    Effect.gen(function* () {
+      // GitHub serves up to 3,000 changed files; this one has 591, six pages of 100.
+      const pages = 6;
+      const page = (index: number) =>
+        Effect.succeed(
+          output(
+            encodeJson({
+              data: {
+                repository: {
+                  pullRequest: {
+                    files: {
+                      pageInfo: { hasNextPage: index < pages - 1, endCursor: `cursor-${index}` },
+                      nodes: [{ path: `src/file${index}.ts`, viewerViewedState: "VIEWED" }],
+                    },
+                  },
+                },
+              },
+            }),
+          ),
+        );
+      for (let index = 0; index < pages; index++) {
+        mockedExecute.mockReturnValueOnce(page(index));
+      }
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+
+      const viewed = yield* cli.getPullRequestFilesViewed({
+        cwd: "/w",
+        repository: "acme/web",
+        host: "github.com",
+        number: 7,
+      });
+
+      assert.isFalse(viewed.truncated);
+      expect(viewed.files.map((file) => file.path)).toContain("src/file5.ts");
+    }),
+  );
+
   it.effect("does not remember a node id lookup that failed", () =>
     Effect.gen(function* () {
       mockedExecute
