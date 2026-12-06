@@ -607,3 +607,58 @@ it("/side sends the draft's attachments and context, and keeps them when it does
     ]),
   );
 });
+
+it("Ctrl+Enter sends the first queued message with inline shortcut keycaps", async () => {
+  const history = threadWithHistory("ctrl-enter-send-now", 3);
+  const [active, first, second] = history.runs;
+  const thread = {
+    ...history,
+    runs: [
+      { ...active!, status: "starting" as const, startedAt: null, completedAt: null },
+      ...[first!, second!].map((run) => ({
+        ...run,
+        status: "queued" as const,
+        startedAt: null,
+        completedAt: null,
+      })),
+    ],
+    items: history.items.filter((item) => item.type === "user_message"),
+  };
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    followUpBehavior: "steer",
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    router: false,
+  });
+
+  const sendNowButtons = page.getByRole("button", { name: "Send now", exact: true });
+  await expect.element(sendNowButtons.first()).toBeEnabled();
+  const firstKbds = Array.from(
+    sendNowButtons.first().element().querySelectorAll('[data-slot="kbd"]'),
+    (node) => node.textContent,
+  );
+  expect(firstKbds).toHaveLength(2);
+  expect(firstKbds[1]).toBe("\u21b5");
+
+  await page.getByTestId("composer-editor").click();
+  await userEvent.keyboard("{Control>}{Enter}{/Control}");
+
+  await vi.waitFor(() => {
+    expect(
+      dispatchedCommands().filter((command) => command.type === "queued-message.promote-to-steer"),
+    ).toEqual([
+      expect.objectContaining({
+        threadId: thread.id,
+        queuedRunId: first!.id,
+        targetRunId: active!.id,
+      }),
+    ]);
+  });
+});

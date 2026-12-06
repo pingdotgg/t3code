@@ -495,6 +495,84 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
     }).pipe(Effect.provide(layerKeybindings())),
   );
 
+  it.effect(
+    "backfills Ctrl+Enter for thread.steerQueuedMessage after composer Mod+Enter defaults and before trailing custom rules",
+    () =>
+      Effect.gen(function* () {
+        const { keybindingsConfigPath } = yield* ServerConfig.ServerConfig;
+        const steerDefault = {
+          key: "mod+shift+enter",
+          command: "thread.steerQueuedMessage",
+          when: "!terminalFocus",
+        } as const;
+        const sendAlternateDefault = {
+          key: "mod+enter",
+          command: "composer.sendAlternate",
+          when: "composerFocus && turnRunning",
+        } as const;
+        const sendBackgroundDefault = {
+          key: "mod+enter",
+          command: "composer.sendBackground",
+          when: "composerFocus && draftThreadRoute",
+        } as const;
+        const trailingCustom = {
+          key: "ctrl+enter",
+          command: "script.custom-enter.run",
+        } as const;
+        const existingWithoutCtrlEnter = SharedKeybindings.DEFAULT_KEYBINDINGS.filter(
+          (rule) => !(rule.command === "thread.steerQueuedMessage" && rule.key === "ctrl+enter"),
+        );
+        yield* writeKeybindingsConfig(keybindingsConfigPath, [
+          ...existingWithoutCtrlEnter,
+          trailingCustom,
+        ]);
+
+        const keybindings = yield* Keybindings.Keybindings;
+        yield* keybindings.syncDefaultKeybindingsOnStartup;
+
+        const persisted = yield* readKeybindingsConfig(keybindingsConfigPath);
+        const ctrlEnterIndex = persisted.findIndex(
+          (rule) => rule.command === "thread.steerQueuedMessage" && rule.key === "ctrl+enter",
+        );
+        const steerDefaultIndex = persisted.findIndex(
+          (rule) =>
+            rule.command === steerDefault.command &&
+            rule.key === steerDefault.key &&
+            rule.when === steerDefault.when,
+        );
+        const sendAlternateIndex = persisted.findIndex(
+          (rule) =>
+            rule.command === sendAlternateDefault.command &&
+            rule.key === sendAlternateDefault.key &&
+            rule.when === sendAlternateDefault.when,
+        );
+        const sendBackgroundIndex = persisted.findIndex(
+          (rule) =>
+            rule.command === sendBackgroundDefault.command &&
+            rule.key === sendBackgroundDefault.key &&
+            rule.when === sendBackgroundDefault.when,
+        );
+        const trailingCustomIndex = persisted.findIndex(
+          (rule) => rule.command === trailingCustom.command,
+        );
+        assert.isAbove(ctrlEnterIndex, steerDefaultIndex);
+        assert.isAbove(ctrlEnterIndex, sendAlternateIndex);
+        assert.isAbove(ctrlEnterIndex, sendBackgroundIndex);
+        assert.isBelow(ctrlEnterIndex, trailingCustomIndex);
+
+        // Removing the backfilled rule stays removed on subsequent startups.
+        const addedRule = persisted[ctrlEnterIndex]!;
+        yield* keybindings.removeKeybindingRule(addedRule);
+        yield* keybindings.syncDefaultKeybindingsOnStartup;
+        const afterRemove = yield* readKeybindingsConfig(keybindingsConfigPath);
+        assert.isFalse(
+          afterRemove.some(
+            (rule) => rule.command === "thread.steerQueuedMessage" && rule.key === "ctrl+enter",
+          ),
+        );
+      }).pipe(Effect.provide(layerKeybindings())),
+  );
+
   it.effect("refuses to overwrite malformed keybindings config", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

@@ -12,6 +12,7 @@ import {
   type ResolvedKeybindingsConfig,
 } from "@t3tools/contracts";
 import {
+  effectiveShortcutsForCommand,
   formatShortcutLabel,
   isRichTextBoldShortcut,
   isSidebarToggleShortcut,
@@ -564,6 +565,66 @@ describe("composer and pull request shortcuts", () => {
       }
     },
   );
+
+  it("binds Ctrl+Enter to send the first queued message without breaking alternate send while typing", () => {
+    const ctrlEnter = event({ key: "Enter", ctrlKey: true });
+
+    for (const composerFocus of [false, true]) {
+      for (const composerEmpty of [false, true]) {
+        assert.strictEqual(
+          resolveShortcutCommand(ctrlEnter, DEFAULT_RESOLVED_KEYBINDINGS, {
+            platform: "MacIntel",
+            context: { composerFocus, composerEmpty, turnRunning: true },
+          }),
+          "thread.steerQueuedMessage",
+        );
+      }
+    }
+    assert.isNull(
+      resolveShortcutCommand(ctrlEnter, DEFAULT_RESOLVED_KEYBINDINGS, {
+        platform: "MacIntel",
+        context: { terminalFocus: true, composerEmpty: true },
+      }),
+    );
+
+    for (const platform of ["Win32", "Linux"]) {
+      assert.strictEqual(
+        resolveShortcutCommand(ctrlEnter, DEFAULT_RESOLVED_KEYBINDINGS, {
+          platform,
+          context: { composerFocus: false, composerEmpty: false, turnRunning: true },
+        }),
+        "thread.steerQueuedMessage",
+      );
+      assert.strictEqual(
+        resolveShortcutCommand(ctrlEnter, DEFAULT_RESOLVED_KEYBINDINGS, {
+          platform,
+          context: { composerFocus: true, composerEmpty: true, turnRunning: true },
+        }),
+        "thread.steerQueuedMessage",
+      );
+      assert.strictEqual(
+        resolveShortcutCommand(ctrlEnter, DEFAULT_RESOLVED_KEYBINDINGS, {
+          platform,
+          context: { composerFocus: true, composerEmpty: false, turnRunning: true },
+        }),
+        "composer.sendAlternate",
+      );
+    }
+
+    for (const platform of ["MacIntel", "Win32", "Linux"]) {
+      const shortcuts = effectiveShortcutsForCommand(
+        DEFAULT_RESOLVED_KEYBINDINGS,
+        "thread.steerQueuedMessage",
+        { platform, context: { terminalFocus: false } },
+      );
+      assert.deepStrictEqual(
+        shortcuts.map((shortcut) => formatShortcutLabel(shortcut, platform)),
+        platform === "MacIntel"
+          ? ["\u2303Enter", "\u21e7\u2318Enter"]
+          : ["Ctrl+Enter", "Ctrl+Shift+Enter"],
+      );
+    }
+  });
 
   const altEffortBindings = compileResolvedKeybindingsConfig([
     { key: "mod+alt+e", command: "composer.effort", when: "!terminalFocus" },

@@ -101,6 +101,7 @@ function isSameKeybindingRule(left: KeybindingRule, right: KeybindingRule): bool
 const LATE_DEFAULT_KEYBINDINGS: ReadonlyArray<{
   readonly id: string;
   readonly alongside: KeybindingRule;
+  readonly after?: ReadonlyArray<KeybindingRule>;
   readonly rule: KeybindingRule;
 }> = [
   {
@@ -114,6 +115,31 @@ const LATE_DEFAULT_KEYBINDINGS: ReadonlyArray<{
       key: "mod+enter",
       command: "composer.sendBackground",
       when: "composerFocus && draftThreadRoute",
+    },
+  },
+  {
+    id: "thread.steerQueuedMessage:ctrl+enter",
+    alongside: {
+      key: "mod+shift+enter",
+      command: "thread.steerQueuedMessage",
+      when: "!terminalFocus",
+    },
+    after: [
+      {
+        key: "mod+enter",
+        command: "composer.sendAlternate",
+        when: "composerFocus && turnRunning",
+      },
+      {
+        key: "mod+enter",
+        command: "composer.sendBackground",
+        when: "composerFocus && draftThreadRoute",
+      },
+    ],
+    rule: {
+      key: "ctrl+enter",
+      command: "thread.steerQueuedMessage",
+      when: "!terminalFocus && (isMac || !composerFocus || composerEmpty)",
     },
   },
 ];
@@ -531,7 +557,11 @@ const make = Effect.gen(function* () {
         }
         missingDefaults.push(defaultRule);
       }
-      for (const { alongside, rule } of pendingLateDefaults) {
+      const insertedLateDefaults: Array<{
+        readonly rule: KeybindingRule;
+        readonly anchors: ReadonlyArray<KeybindingRule>;
+      }> = [];
+      for (const { alongside, after, rule } of pendingLateDefaults) {
         if (
           customConfig.some((entry) => isSameKeybindingRule(entry, alongside)) &&
           !customConfig.some(
@@ -540,7 +570,11 @@ const make = Effect.gen(function* () {
               isSameKeybindingRule(entry, { ...rule, when: "false" }),
           )
         ) {
-          missingDefaults.push(rule);
+          if (after !== undefined) {
+            insertedLateDefaults.push({ rule, anchors: [alongside, ...after] });
+          } else {
+            missingDefaults.push(rule);
+          }
         }
       }
       for (const conflict of shortcutConflictWarnings) {
@@ -553,7 +587,7 @@ const make = Effect.gen(function* () {
           reason: "shortcut context already used by existing rule",
         });
       }
-      if (missingDefaults.length > 0) {
+      if (missingDefaults.length > 0 || insertedLateDefaults.length > 0) {
         const matchingDefaults = Array.filterMap(DEFAULT_KEYBINDINGS, (defaultRule) =>
           customConfig.some((entry) => isSameKeybindingRule(entry, defaultRule))
             ? Result.succeed(defaultRule.command)
@@ -569,8 +603,13 @@ const make = Effect.gen(function* () {
 
       // Put defaults before persisted rules so custom shortcuts win overlapping conditions.
       const availableSlots = Math.max(0, MAX_KEYBINDINGS_COUNT - customConfig.length);
-      const defaultsToAppend = missingDefaults.slice(0, availableSlots);
-      const skippedDefaults = missingDefaults.slice(availableSlots);
+      const defaultsToPrepend = missingDefaults.slice(0, availableSlots);
+      const remainingSlots = Math.max(0, availableSlots - defaultsToPrepend.length);
+      const lateDefaultsToInsert = insertedLateDefaults.slice(0, remainingSlots);
+      const skippedDefaults = [
+        ...missingDefaults.slice(defaultsToPrepend.length),
+        ...insertedLateDefaults.slice(lateDefaultsToInsert.length).map((entry) => entry.rule),
+      ];
       if (skippedDefaults.length > 0) {
         yield* Effect.logWarning("skipping default keybinding backfill at max entries", {
           path: keybindingsConfigPath,
@@ -578,8 +617,19 @@ const make = Effect.gen(function* () {
           commands: skippedDefaults.map((rule) => rule.command),
         });
       }
-      if (defaultsToAppend.length > 0) {
-        yield* writeConfigAtomically([...defaultsToAppend, ...customConfig]);
+      if (defaultsToPrepend.length > 0 || lateDefaultsToInsert.length > 0) {
+        const nextConfig: KeybindingRule[] = [...defaultsToPrepend, ...customConfig];
+        for (const { rule, anchors } of lateDefaultsToInsert) {
+          let insertIndex = -1;
+          for (let index = 0; index < nextConfig.length; index += 1) {
+            const entry = nextConfig[index];
+            if (entry && anchors.some((anchor) => isSameKeybindingRule(entry, anchor))) {
+              insertIndex = index;
+            }
+          }
+          nextConfig.splice(insertIndex + 1, 0, rule);
+        }
+        yield* writeConfigAtomically(nextConfig);
       }
       const settledLateDefaults = pendingLateDefaults.filter(
         (late) => !skippedDefaults.includes(late.rule),

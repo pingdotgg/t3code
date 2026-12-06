@@ -199,3 +199,51 @@ it("keeps the send shortcut without sending while editing the first queued messa
   });
   expect(state.commandCalls).toBe(1);
 });
+
+it("shows inline shortcut keycaps only on the first queued message Send now button", async () => {
+  setup();
+  const firstRunId = RunId.make("run:first");
+  const secondRunId = RunId.make("run:second");
+  state.workflow = {
+    activeRun: { id: "run:active" },
+    canPromoteToSteer: true,
+    queuedRuns: [
+      {
+        run: { id: firstRunId, userMessageId: "message:first" },
+        text: "First follow up",
+        attachments: [],
+        stopBlocksPromotion: false,
+      },
+      {
+        run: { id: secondRunId, userMessageId: "message:second" },
+        text: "Second follow up",
+        attachments: [],
+        stopBlocksPromotion: false,
+      },
+    ],
+  };
+  await using screen = await renderQueue({
+    steerShortcut: {
+      key: "enter",
+      metaKey: false,
+      ctrlKey: true,
+      shiftKey: false,
+      altKey: false,
+      modKey: false,
+    },
+  });
+
+  const buttons = page.getByRole("button", { name: "Send now", exact: true });
+  await expect.element(buttons).toHaveLength(2);
+  const firstKbds = Array.from(
+    buttons.nth(0).element().querySelectorAll('[data-slot="kbd"]'),
+    (node) => node.textContent,
+  );
+  const secondKbds = buttons.nth(1).element().querySelectorAll('[data-slot="kbd"]');
+  expect(firstKbds).toHaveLength(2);
+  expect(firstKbds[1]).toBe("\u21b5");
+  expect(secondKbds).toHaveLength(0);
+
+  await screen.rerender(<QueuedRunsControl {...baseProps} steerShortcut={null} />);
+  expect(buttons.nth(0).element().querySelectorAll('[data-slot="kbd"]')).toHaveLength(0);
+});
