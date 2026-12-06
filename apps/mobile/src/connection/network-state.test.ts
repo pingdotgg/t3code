@@ -171,6 +171,7 @@ describe("createMobileNetworkState", () => {
       expect(fake.readCalls).toBe(3);
       fake.reads[2]!.resolve({ isConnected: true, type: CELLULAR });
       expect(yield* Fiber.join(afterSettleFiber)).toBe("online");
+      expect(fake.activeAppStateListeners).toBe(0);
     }),
   );
 
@@ -209,6 +210,7 @@ describe("createMobileNetworkState", () => {
       expect(fake.readCalls).toBe(4);
       fake.reads[2]!.resolve({ isConnected: false, type: NONE });
       expect(yield* Fiber.join(afterSyncThrowFiber)).toBe("offline");
+      expect(fake.activeAppStateListeners).toBe(0);
     }),
   );
 
@@ -349,11 +351,20 @@ describe("createMobileNetworkState", () => {
       );
 
       expect(fake.networkSubscriptionsAdded).toBe(1);
-      expect(fake.appStateSubscriptionsAdded).toBe(0);
+      expect(fake.appStateSubscriptionsAdded).toBe(1);
+      expect(fake.activeAppStateListeners).toBe(1);
+      expect(fake.readCalls).toBe(1);
+
+      fake.emitAppState("active");
       expect(fake.readCalls).toBe(1);
 
       fake.reads[0]!.resolve({ isConnected: true, type: WIFI });
       yield* Effect.promise(() => fake.reads[0]!.promise.then(() => undefined));
+      expect(fake.activeAppStateListeners).toBe(0);
+      expect(fake.appStateSubscriptionsRemoved).toBe(1);
+
+      fake.emitAppState("active");
+      expect(fake.readCalls).toBe(1);
 
       fake.emitNetworkState({ isConnected: true, type: WIFI });
       fake.emitNetworkState({ isConnected: false, type: NONE });
@@ -367,6 +378,79 @@ describe("createMobileNetworkState", () => {
       expect(fake.activeNetworkListeners).toBe(0);
       expect(fake.networkSubscriptionsRemoved).toBe(1);
     }),
+  );
+
+  it.effect(
+    "invalidates pre-background reads for path-only and subscriberless callers without foreground reads",
+    () =>
+      Effect.gen(function* () {
+        const fake = makeFakeNetworkAdapter();
+        const mobileNetwork = createMobileNetworkState(fake.adapter);
+
+        const connectivity = yield* Connectivity.Connectivity.pipe(
+          Effect.provide(mobileNetwork.layerConnectivity),
+        );
+
+        const pathSub = yield* collectStream(mobileNetwork.networkPathChanges);
+        expect(fake.readCalls).toBe(1);
+        expect(fake.activeAppStateListeners).toBe(1);
+
+        fake.emitAppState("background");
+        expect(fake.activeAppStateListeners).toBe(0);
+
+        fake.emitAppState("active");
+        expect(fake.readCalls).toBe(1);
+
+        const foregroundStatusFiber = yield* connectivity.status.pipe(
+          Effect.forkChild({ startImmediately: true }),
+        );
+        expect(fake.readCalls).toBe(2);
+        expect(fake.activeAppStateListeners).toBe(1);
+
+        fake.reads[1]!.resolve({ isConnected: false, type: NONE });
+        expect(yield* Fiber.join(foregroundStatusFiber)).toBe("offline");
+        expect(fake.activeAppStateListeners).toBe(0);
+
+        fake.reads[0]!.resolve({ isConnected: true, type: WIFI });
+        yield* Effect.promise(() => fake.reads[0]!.promise.then(() => undefined));
+
+        fake.emitNetworkState({ isConnected: true, type: CELLULAR });
+        expect(yield* Queue.size(pathSub.queue)).toBe(0);
+
+        fake.emitNetworkState({ isConnected: true, type: WIFI });
+        expect(yield* Queue.take(pathSub.queue)).toBe("network-changed");
+
+        yield* pathSub.close;
+        expect(fake.activeNetworkListeners).toBe(0);
+        expect(fake.activeAppStateListeners).toBe(0);
+
+        const preBackgroundFiber = yield* connectivity.status.pipe(
+          Effect.forkChild({ startImmediately: true }),
+        );
+        expect(fake.readCalls).toBe(3);
+        expect(fake.activeAppStateListeners).toBe(1);
+
+        fake.emitAppState("background");
+        expect(fake.activeAppStateListeners).toBe(0);
+
+        fake.emitAppState("active");
+        expect(fake.readCalls).toBe(3);
+
+        const postForegroundFiber = yield* connectivity.status.pipe(
+          Effect.forkChild({ startImmediately: true }),
+        );
+        expect(fake.readCalls).toBe(4);
+        expect(fake.activeAppStateListeners).toBe(1);
+
+        fake.reads[3]!.resolve({ isConnected: false, type: NONE });
+        expect(yield* Fiber.join(postForegroundFiber)).toBe("offline");
+        expect(fake.activeAppStateListeners).toBe(0);
+
+        fake.reads[2]!.resolve({ isConnected: true, type: WIFI });
+        expect(yield* Fiber.join(preBackgroundFiber)).toBe("offline");
+        expect(fake.activeNetworkListeners).toBe(0);
+        expect(fake.activeAppStateListeners).toBe(0);
+      }),
   );
 
   it.effect("prevents a stale seed read from overwriting a newer live path event", () =>
@@ -425,6 +509,13 @@ describe("createMobileNetworkState", () => {
       expect(fake.readCalls).toBe(2);
       yield* secondStatus.close;
 
+      // AppState stays attached until the in-flight read settles so backgrounding can invalidate it.
+      expect(fake.activeAppStateListeners).toBe(1);
+      expect(fake.activeNetworkListeners).toBe(1);
+
+      fake.reads[1]!.resolve({ isConnected: true, type: WIFI });
+      yield* Effect.promise(() => fake.reads[1]!.promise.then(() => undefined));
+
       expect(fake.activeAppStateListeners).toBe(0);
       expect(fake.appStateSubscriptionsRemoved).toBe(1);
       expect(fake.activeNetworkListeners).toBe(1);
@@ -433,14 +524,21 @@ describe("createMobileNetworkState", () => {
       expect(fake.activeAppStateListeners).toBe(1);
       expect(fake.appStateSubscriptionsAdded).toBe(2);
 
-      fake.reads[1]!.resolve({ isConnected: true, type: WIFI });
-      yield* Effect.promise(() => fake.reads[1]!.promise.then(() => undefined));
+      fake.emitAppState("active");
+      expect(fake.readCalls).toBe(3);
+      yield* reattachedStatus.close;
+
+      const finalStatus = yield* collectStream(connectivity.changes);
+      expect(fake.activeAppStateListeners).toBe(1);
+
+      fake.reads[2]!.resolve({ isConnected: true, type: WIFI });
+      yield* Effect.promise(() => fake.reads[2]!.promise.then(() => undefined));
 
       fake.emitNetworkState({ isConnected: true, type: CELLULAR });
-      expect(yield* Queue.take(reattachedStatus.queue)).toBe("online");
+      expect(yield* Queue.take(finalStatus.queue)).toBe("online");
       expect(yield* Queue.take(pathSub.queue)).toBe("network-changed");
 
-      yield* reattachedStatus.close;
+      yield* finalStatus.close;
       yield* pathSub.close;
       expect(fake.activeNetworkListeners).toBe(0);
       expect(fake.activeAppStateListeners).toBe(0);
