@@ -224,6 +224,28 @@ it("paints the block and the repeated word being read aloud, and clears them on 
   expect(painted("t3-read-aloud-block")).toEqual([]);
 });
 
+it("highlights the word being read after a shortcut symbol read as its key names", async () => {
+  const markdown = "Press ⌘K and pick a file, and a menu opens.";
+  await using _screen = await render(
+    <div ref={readAloudHighlightRoot("reply")}>
+      <ChatMarkdown cwd={undefined} text={markdown} />
+    </div>,
+  );
+  const reading = readAloudController.start("reply", markdown, {
+    ...DEFAULT_READ_ALOUD_SETTINGS,
+    provider: "system",
+  });
+  await vi.waitFor(() => expect(readAloudController.getSnapshot().status).toBe("playing"));
+  const spoken = readAloudText(markdown, true);
+  const and = spoken.indexOf(" and ") + 1;
+  await act(() => readAloudWords.emit({ start: and, end: and + 3 }));
+  const [word] = CSS.highlights.get("t3-read-aloud-word") ?? [];
+  expect(String(word)).toBe("and");
+  expect(word && (word as Range).startOffset).toBe("Press ⌘K ".length);
+  readAloudController.stop();
+  await reading;
+});
+
 it("reads from a clicked block or a selected point only while that reply is read", async () => {
   const markdown =
     "Intro.\n\nSecond **part** here.\n\n- First item\n- Second item\n\n```sh\nls\n```\n\n| Step | Result |\n| --- | --- |\n| Read | 1 file |\n| Edit | 12 passed |";
