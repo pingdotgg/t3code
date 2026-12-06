@@ -24,6 +24,7 @@ import {
 import {
   getSettingsSearchTargetScope,
   getThreadAutoSettlementSearchAvailability,
+  getPullRequestWatchOwnPostsSearchAvailability,
   isSettingsSearchScopeAvailable,
   movedSettingsPath,
 } from "../components/settings/settingsSearch";
@@ -52,22 +53,27 @@ function SettingsScopeBoundary({ pathname, children }: { pathname: string; child
   const m = useMessages();
   const hash = useLocation({ select: (location) => location.hash });
   const searchTarget = getSettingsSearchTargetScope(hash);
-  const autoSettlementAvailability = searchTarget?.requiresThreadAutoSettlement
-    ? getThreadAutoSettlementSearchAvailability(environments, scope)
-    : null;
+  const targetAvailability = searchTarget?.pullRequestWatchOwnPostsOnly
+    ? getPullRequestWatchOwnPostsSearchAvailability(environments, {
+        ...scope,
+        connectedEnvironments,
+      })
+    : searchTarget?.requiresThreadAutoSettlement
+      ? getThreadAutoSettlementSearchAvailability(environments, scope)
+      : null;
   if (
     scope.kind !== "unavailable" &&
     searchTarget &&
-    autoSettlementAvailability &&
-    !autoSettlementAvailability.isTargetAvailable
+    targetAvailability &&
+    !targetAvailability.isTargetAvailable
   ) {
     return (
       <SettingsScopeNotice
         target="environment"
         targetId={hash}
-        eligibleEnvironmentIds={autoSettlementAvailability.eligibleEnvironmentIds}
+        eligibleEnvironmentIds={targetAvailability.eligibleEnvironmentIds}
       >
-        {autoSettlementAvailability.eligibleEnvironmentIds.length > 0
+        {targetAvailability.eligibleEnvironmentIds.length > 0
           ? gt("{title} requires a supporting environment. Choose one to continue.", {
               title: m(searchTarget.title),
             })

@@ -139,6 +139,50 @@ function strictSecretReferencePaths(
 }
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings", (it) => {
+  it.effect("keeps both own-post settings and their activation times across restart", () =>
+    Effect.gen(function* () {
+      const service = yield* ServerSettingsModule.ServerSettingsService;
+      const initial = yield* service.getSettings;
+      assert.isFalse(initial.pullRequestWatchOwnPostsInOwnedRepos);
+      assert.isFalse(initial.pullRequestWatchOwnPostsEverywhere);
+
+      const owned = yield* service.updateSettings({ pullRequestWatchOwnPostsInOwnedRepos: true });
+      yield* TestClock.adjust("1 second");
+      const both = yield* service.updateSettings({ pullRequestWatchOwnPostsEverywhere: true });
+      assert.equal(
+        both.pullRequestWatchOwnPostsSince?.ownedRepos,
+        owned.pullRequestWatchOwnPostsSince?.ownedRepos,
+      );
+      assert.equal(both.pullRequestWatchOwnPostsSince?.everywhere, 1_000);
+
+      yield* TestClock.adjust("1 second");
+      yield* Effect.gen(function* () {
+        const reopened = yield* ServerSettingsModule.ServerSettingsService;
+        const loaded = yield* reopened.getSettings;
+        assert.isTrue(loaded.pullRequestWatchOwnPostsInOwnedRepos);
+        assert.isTrue(loaded.pullRequestWatchOwnPostsEverywhere);
+        assert.deepEqual(loaded.pullRequestWatchOwnPostsSince, both.pullRequestWatchOwnPostsSince);
+        const restored = yield* reopened.updateSettings({
+          pullRequestWatchOwnPostsEverywhere: false,
+        });
+        assert.isTrue(restored.pullRequestWatchOwnPostsInOwnedRepos);
+        assert.isFalse(restored.pullRequestWatchOwnPostsEverywhere);
+        assert.deepEqual(
+          restored.pullRequestWatchOwnPostsSince,
+          owned.pullRequestWatchOwnPostsSince,
+        );
+      }).pipe(
+        Effect.provide(
+          Layer.fresh(
+            ServerSettingsModule.layer.pipe(
+              Layer.provide(ServerSecretStore.layer),
+              Layer.provide(ManagedPolicy.layerTest()),
+            ),
+          ),
+        ),
+      );
+    }).pipe(Effect.provide(layerServerSettings())),
+  );
   it.effect("serializes concurrent model preference edits without cancelling duplicate adds", () =>
     Effect.gen(function* () {
       const service = yield* ServerSettingsModule.ServerSettingsService;

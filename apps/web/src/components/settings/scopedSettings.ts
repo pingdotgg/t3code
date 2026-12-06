@@ -3,6 +3,7 @@ import {
   ClientSettingsSchema,
   type ClientSettingsPatch,
   type EnvironmentId,
+  type ExecutionEnvironmentCapabilities,
   globalIdleCompaction,
   idleCompactionPatch,
   isNullableProjectSettingsOverride,
@@ -40,7 +41,27 @@ interface ScopedSettingsEnvironment {
   readonly connection: { readonly phase: EnvironmentConnectionPhase };
   readonly serverConfig: {
     readonly settings: ServerSettings;
+    readonly environment?: {
+      readonly capabilities: Partial<ExecutionEnvironmentCapabilities>;
+    };
   } | null;
+}
+
+export function supportsPullRequestWatchOwnPosts(
+  environments: readonly {
+    readonly serverConfig: Pick<
+      NonNullable<ScopedSettingsEnvironment["serverConfig"]>,
+      "environment"
+    > | null;
+  }[],
+) {
+  return (
+    environments.length > 0 &&
+    environments.every(
+      (environment) =>
+        environment.serverConfig?.environment?.capabilities.pullRequestWatchOwnPosts === true,
+    )
+  );
 }
 
 const SERVER_KEYS = new Set<string>(Object.keys(ServerSettings.fields));
@@ -56,7 +77,9 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 }
 
 export function isConnectedWithConfig(
-  environment: Pick<ScopedSettingsEnvironment, "connection" | "serverConfig">,
+  environment: Pick<ScopedSettingsEnvironment, "connection"> & {
+    readonly serverConfig: object | null;
+  },
 ) {
   return environment.connection.phase === "connected" && environment.serverConfig !== null;
 }
@@ -312,8 +335,14 @@ export function planScopedSettingsPatch(
   const clientPatch = Object.fromEntries(
     refusesClientKeys ? [] : Object.entries(patch).filter(([key]) => clientKeys.includes(key)),
   ) as ClientSettingsPatch;
+  const unsupportedOwnPosts =
+    serverKeys.some(
+      (key) =>
+        key === "pullRequestWatchOwnPostsInOwnedRepos" ||
+        key === "pullRequestWatchOwnPostsEverywhere",
+    ) && !supportsPullRequestWatchOwnPosts(connectedEnvironments);
   const serverWrites: ScopedServerWrite[] =
-    serverKeys.length === 0
+    unsupportedOwnPosts || serverKeys.length === 0
       ? []
       : isProjectScope
         ? unscopableKeys.length > 0
@@ -399,8 +428,9 @@ export function planScopedSettingsPatch(
           : [];
   const hasClientWrite = Object.keys(clientPatch).length > 0;
   const hasWrite = hasClientWrite || serverWrites.length > 0;
-  const unavailableReason =
-    hasWrite || Object.keys(patch).length === 0
+  const unavailableReason = unsupportedOwnPosts
+    ? m(msg("This environment does not support this setting. Update T3 Code on it."))
+    : hasWrite || Object.keys(patch).length === 0
       ? null
       : scope.kind === "unavailable"
         ? scope.message

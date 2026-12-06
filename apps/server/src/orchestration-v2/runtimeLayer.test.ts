@@ -1,5 +1,9 @@
 import { PullRequestProviderError } from "@t3tools/source-control-core/server/PullRequestProvider";
-import { PullRequestUnavailableError, SourceControlProviderKind } from "@t3tools/contracts";
+import {
+  ServerSettingsError,
+  PullRequestUnavailableError,
+  SourceControlProviderKind,
+} from "@t3tools/contracts";
 import { limitRecoveryCommand } from "./UsageLimitRecoveryWorker.ts";
 import { createOrchestrationV2TurnItemVisibility } from "@t3tools/shared/orchestrationV2Timeline";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
@@ -66,6 +70,7 @@ import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore
 import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as McpSessionRegistryTestkit from "../mcp/McpSessionRegistry.testkit.ts";
 import * as ModelManifest from "../provider/ModelManifest.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
@@ -367,7 +372,7 @@ const layerTest = Layer.mergeAll(
   Layer.provideMerge(SqlitePersistence.layerMemory),
   Layer.provide(layerCheckpointStoreTest),
   Layer.provide(layerServerConfig),
-  Layer.provide(ServerSettings.layerTest()),
+  Layer.provideMerge(ServerSettings.layerTest()),
   Layer.provide(layerTestProviderInstanceRegistry),
   Layer.provide(layerGitWorkflowTest),
   Layer.provide(layerProjectServiceTest),
@@ -7098,6 +7103,8 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
 
   it.effect.each([
     "single page",
+    "same account",
+    "settings recovery",
     "paginated",
     "page failure",
     "repeated cursor",
@@ -7107,6 +7114,9 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
   ])("wakes a watched thread once: %s", (mode) =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const ownPosts = mode === "same account" || mode === "settings recovery";
+      const singlePage = mode === "single page" || ownPosts;
       const threadId = ThreadId.make(`runtime-pull-request-watch-wake-${mode}`);
       const projectId = ProjectId.make(`pr-watch-wake-project-${mode}`);
       yield* seedProject({
@@ -7155,7 +7165,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       const remark: PullRequestComment = {
         id: "review-1",
         kind: "review-comment",
-        author: { login: "reviewer", name: null, avatarUrl: null },
+        author: { login: ownPosts ? "agent-user" : "reviewer", name: null, avatarUrl: null },
         body: "One more thing.",
         createdAt: "2999-01-01T00:00:03.000Z",
         url: null,
@@ -7179,41 +7189,78 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         body: "Twelfth reply.",
         createdAt: "2999-01-01T00:00:02.000Z",
       };
-      const incomplete = mode !== "single page" && mode !== "paginated" && mode !== "hidden reply";
+      const incomplete = !singlePage && mode !== "paginated" && mode !== "hidden reply";
+      const settings = yield* ServerSettings.ServerSettingsService;
+      const historical = {
+        ...remark,
+        id: "historical",
+        body: "Historical own post.",
+        createdAt: DateTime.formatIso(
+          DateTime.makeUnsafe(Date.parse(initialWatch!.startedAt) + 1_000),
+        ),
+      };
+      const automated: PullRequestComment = {
+        ...remark,
+        id: "automated",
+        kind: "review",
+        body: "Automated review.",
+        path: null,
+      };
+      const manual: PullRequestComment = { ...remark, body: "Manual inline review." };
+      let ownRemarks = [historical, automated, manual];
+      if (ownPosts) {
+        yield* TestClock.adjust("2 seconds");
+        yield* settings.updateSettings({ pullRequestWatchOwnPostsEverywhere: true });
+      }
       let recovering = false;
+      let settingsUnavailable = mode === "settings recovery";
       let pagesRead = 0;
-      const reactor = yield* PullRequestWatchReactor.make.pipe(
+      const makeReactor = PullRequestWatchReactor.make.pipe(
         Effect.provide(
           Layer.mergeAll(
             NodeServices.layer,
             NodeCrypto.layer,
+            Layer.succeed(ServerSettings.ServerSettingsService, {
+              ...settings,
+              getTrustedSettings: Effect.suspend(() =>
+                settingsUnavailable
+                  ? Effect.fail(
+                      new ServerSettingsError({
+                        settingsPath: "/settings.json",
+                        operation: "read-file",
+                        cause: "Temporarily unavailable",
+                      }),
+                    )
+                  : settings.getSettings,
+              ),
+            }),
             Layer.mock(PullRequestService.PullRequestService)({
               detail: () => Effect.succeed(detail),
               activity: () =>
                 Effect.succeed({
-                  comments:
-                    mode === "single page"
+                  comments: ownPosts
+                    ? ownRemarks
+                    : singlePage
                       ? [remark]
                       : [...firstTen, { ...remark, kind: "issue-comment" }],
-                  commentCount: mode === "single page" ? 1 : 13,
-                  commentsTruncated: mode !== "single page",
+                  commentCount: ownPosts ? ownRemarks.length : singlePage ? 1 : 13,
+                  commentsTruncated: !singlePage,
                   reviewThreadsTruncated: mode === "thread list truncated" && !recovering,
-                  reviewThreads:
-                    mode === "single page"
-                      ? []
-                      : [
-                          {
-                            id: "review-thread",
-                            path: "src/index.ts",
-                            line: 1,
-                            side: "right",
-                            isResolved: false,
-                            isOutdated: false,
-                            comments: firstTen,
-                            commentCount: mode === "hidden reply" ? 13 : 12,
-                            nextCommentsCursor: "after-10",
-                          },
-                        ],
+                  reviewThreads: singlePage
+                    ? []
+                    : [
+                        {
+                          id: "review-thread",
+                          path: "src/index.ts",
+                          line: 1,
+                          side: "right",
+                          isResolved: false,
+                          isOutdated: false,
+                          comments: firstTen,
+                          commentCount: mode === "hidden reply" ? 13 : 12,
+                          nextCommentsCursor: "after-10",
+                        },
+                      ],
                   commits: [],
                 }),
               threadComments: (input) => {
@@ -7247,6 +7294,18 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           ),
         ),
       );
+      const reactor = yield* makeReactor;
+      if (settingsUnavailable) {
+        yield* reactor.sweep;
+        yield* worker.drain();
+        const held = (yield* orchestrator.getThreadShell(threadId))?.pullRequests?.[0]?.watch;
+        assert.equal(held?.remarksThrough, initialWatch?.remarksThrough);
+        assert.deepEqual(
+          (yield* orchestrator.getThreadRecords(threadId, ["messages"])).messages,
+          [],
+        );
+        settingsUnavailable = false;
+      }
       if (incomplete) {
         yield* reactor.sweep;
         const held = (yield* orchestrator.getThreadShell(threadId))?.pullRequests?.[0]?.watch;
@@ -7259,6 +7318,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         recovering = true;
       }
       yield* reactor.sweep;
+      yield* worker.drain();
       const pagesBefore = pagesRead;
       yield* reactor.sweep;
       assert.equal(pagesRead, pagesBefore);
@@ -7270,7 +7330,12 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         ),
         ["#7: new comments"],
       );
-      if (mode !== "single page") {
+      if (ownPosts) {
+        const wake = messages.at(-1)?.text ?? "";
+        assert.include(wake, "Automated review.");
+        assert.include(wake, "Manual inline review.");
+        assert.notInclude(wake, "Historical own post.");
+      } else if (!singlePage) {
         const wake = messages.at(-1);
         assert.include(wake?.text ?? "", "3 new comments");
         assert.include(wake?.text ?? "", "Eleventh reply.");
@@ -7278,15 +7343,246 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       }
       const watch = (yield* orchestrator.getThreadShell(threadId))?.pullRequests?.[0]?.watch;
       assert.equal(watch?.remarksThrough, remark.createdAt);
-      assert.deepEqual(watch?.remarkIds, [remark.id]);
+      assert.deepEqual(watch?.remarkIds, ownPosts ? [automated.id, manual.id] : [remark.id]);
       assert.deepEqual(
         { headSha: watch?.headSha, failedChecks: watch?.failedChecks, wakes: watch?.wakes },
         { headSha: "abc1234def", failedChecks: ["lint"], wakes: 1 },
       );
+      if (ownPosts) {
+        const restarted = yield* makeReactor;
+        yield* restarted.sweep;
+        yield* worker.drain();
+        yield* orchestrator.dispatch({
+          type: "thread.pull-request.watch",
+          commandId: CommandId.make(`pr-watch-wake-stop-own-${mode}`),
+          threadId,
+          ...key,
+          watching: false,
+        });
+        ownRemarks = [
+          ...ownRemarks,
+          { ...remark, id: "after-stop", createdAt: "2999-01-01T00:00:04.000Z" },
+        ];
+        yield* (yield* makeReactor).sweep;
+        yield* worker.drain();
+        const stopped = yield* orchestrator.getThreadRecords(threadId, ["messages"]);
+        assert.deepEqual(stopped.messages, messages);
+        assert.isUndefined(
+          (yield* orchestrator.getThreadShell(threadId))?.pullRequests?.[0]?.watch,
+        );
+        yield* settings.updateSettings({ pullRequestWatchOwnPostsEverywhere: false });
+      }
     }),
   );
 
-  const createWatchedThread = Effect.fnUntraced(function* (name: string, reopened = false) {
+  const pullRequestOwnPostConsumptionModes = [
+    "suppression",
+    "rewatch",
+    "malformed settings",
+    "third-party only",
+    "historical before cursor",
+    "historical delivered",
+    "historical suppressed",
+    "non-GitHub",
+  ] as const;
+  it.effect.each(pullRequestOwnPostConsumptionModes)(
+    "retains own-post consumption across %s",
+    (mode) =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const { threadId, key, watch } = yield* createWatchedThread(`own-post-consumption-${mode}`);
+        const settingsLayer = ServerSettings.layer.pipe(
+          Layer.provide(ServerSecretStore.layer),
+          Layer.provide(ManagedPolicy.layerTest()),
+          Layer.provide(SqlitePersistence.layerMemory),
+          Layer.provideMerge(
+            ServerConfig.layerTest(process.cwd(), { prefix: "own-post-settings-" }),
+          ),
+          Layer.provideMerge(NodeServices.layer),
+          Layer.provide(NodeCrypto.layer),
+        );
+        const settingsContext = yield* Layer.build(settingsLayer);
+        const settings = yield* ServerSettings.ServerSettingsService.pipe(
+          Effect.provide(settingsContext),
+        );
+        const config = yield* ServerConfig.ServerConfig.pipe(Effect.provide(settingsContext));
+        const fs = yield* FileSystem.FileSystem.pipe(Effect.provide(NodeServices.layer));
+        const at = DateTime.formatIso(
+          DateTime.makeUnsafe(Math.floor(Date.parse(watch.startedAt) / 1000) * 1000),
+        );
+        const own: PullRequestComment = {
+          id: "own",
+          kind: "issue-comment",
+          author: { login: "agent-user", name: null, avatarUrl: null },
+          body: "Own post",
+          createdAt: at,
+          url: null,
+          path: null,
+          reviewState: null,
+        };
+        let comments: PullRequestComment[] = [];
+        const detail = {
+          ...watchedPullRequestDetail({
+            projectId: ProjectId.make("own-post-project"),
+            number: 7,
+            at,
+          }),
+          checks: [],
+        };
+        if (mode === "non-GitHub") detail.provider = SourceControlProviderKind.make("gitlab");
+        const makeReactor = PullRequestWatchReactor.make.pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              NodeServices.layer,
+              NodeCrypto.layer,
+              Layer.succeed(ServerSettings.ServerSettingsService, settings),
+              Layer.mock(PullRequestService.PullRequestService)({
+                detail: () => Effect.succeed(detail),
+                activity: () =>
+                  Effect.succeed({
+                    comments,
+                    commentCount: comments.length,
+                    commentsTruncated: false,
+                    reviewThreads: [],
+                    commits: [],
+                  }),
+              }),
+            ),
+          ),
+        );
+        yield* (yield* makeReactor).sweep;
+        if (mode !== "suppression" && mode !== "historical suppressed") {
+          yield* settings.updateSettings({ pullRequestWatchOwnPostsEverywhere: true });
+        }
+        comments = [own];
+        if (mode.startsWith("historical")) {
+          if (mode === "historical before cursor") {
+            comments = [
+              { ...own, createdAt: DateTime.formatIso(DateTime.makeUnsafe(Date.parse(at) - 2000)) },
+            ];
+          } else {
+            yield* (yield* makeReactor).sweep;
+            yield* worker.drain();
+          }
+          comments.push({
+            ...own,
+            id: "third-party",
+            body: "Third-party feedback",
+            author: { ...own.author!, login: "reviewer" },
+            createdAt: DateTime.formatIso(DateTime.makeUnsafe(Date.parse(at) + 2000)),
+          });
+          yield* fs.writeFileString(config.settingsPath, "{malformed");
+          yield* Effect.exit(settings.updateSettings({}));
+          yield* (yield* makeReactor).sweep;
+          yield* worker.drain();
+          const { messages } = yield* orchestrator.getThreadRecords(threadId, ["messages"]);
+          assert.isTrue(messages.some((message) => message.text.includes("Third-party feedback")));
+          return;
+        }
+        if (mode === "third-party only" || mode === "non-GitHub") {
+          comments = [
+            {
+              ...own,
+              id: "third-party",
+              body: "Third-party feedback",
+              author: { ...own.author!, login: "reviewer" },
+              createdAt: DateTime.formatIso(DateTime.makeUnsafe(Date.parse(at) + 2000)),
+            },
+          ];
+          if (mode === "non-GitHub") comments.push(own);
+          yield* fs.writeFileString(config.settingsPath, "{malformed");
+          yield* Effect.exit(settings.updateSettings({}));
+          yield* (yield* makeReactor).sweep;
+          yield* worker.drain();
+          const { messages } = yield* orchestrator.getThreadRecords(threadId, ["messages"]);
+          assert.include(messages.at(-1)?.text ?? "", "Third-party feedback");
+          return;
+        }
+        if (mode === "malformed settings") {
+          comments.push({
+            ...own,
+            id: "other",
+            body: "Third-party feedback",
+            author: { ...own.author!, login: "reviewer" },
+            createdAt: DateTime.formatIso(DateTime.makeUnsafe(Date.parse(at) + 4000)),
+          });
+          yield* TestClock.adjust("2 seconds");
+          const later = yield* createWatchedThread(
+            "own-post-later-watch",
+            false,
+            ProjectId.make(`${threadId}-project`),
+          );
+          const reactor = yield* makeReactor;
+          const valid = yield* fs.readFileString(config.settingsPath);
+          yield* fs.writeFileString(config.settingsPath, "{malformed");
+          yield* Effect.exit(settings.updateSettings({}));
+          yield* reactor.sweep;
+          yield* worker.drain();
+          assert.equal(
+            (yield* orchestrator.getThreadShell(threadId))?.pullRequests?.[0]?.watch
+              ?.remarksThrough,
+            watch.remarksThrough,
+          );
+          assert.deepEqual(
+            (yield* orchestrator.getThreadRecords(threadId, ["messages"])).messages,
+            [],
+          );
+          const laterMessages = (yield* orchestrator.getThreadRecords(later.threadId, ["messages"]))
+            .messages;
+          assert.lengthOf(laterMessages, 1);
+          assert.notInclude(laterMessages[0]!.text, "Own post");
+          assert.include(laterMessages[0]!.text, "reviewer");
+          yield* fs.writeFileString(config.settingsPath, valid);
+          yield* settings.updateSettings({});
+          yield* reactor.sweep;
+          yield* worker.drain();
+          const { messages } = yield* orchestrator.getThreadRecords(threadId, ["messages"]);
+          assert.lengthOf(messages, 1);
+          assert.include(messages.at(-1)?.text ?? "", "Own post");
+          assert.deepEqual(
+            (yield* orchestrator.getThreadRecords(later.threadId, ["messages"])).messages,
+            laterMessages,
+          );
+          return;
+        }
+        yield* (yield* makeReactor).sweep;
+        yield* worker.drain();
+        const consumed = (yield* orchestrator.getThreadShell(threadId))?.pullRequests?.[0]?.watch;
+        if (mode === "suppression") {
+          assert.deepEqual(consumed?.suppressedRemarks, [{ id: own.id, at }]);
+          yield* settings.updateSettings({ pullRequestWatchOwnPostsEverywhere: true });
+          yield* (yield* makeReactor).sweep;
+          yield* worker.drain();
+          assert.deepEqual(
+            (yield* orchestrator.getThreadRecords(threadId, ["messages"])).messages,
+            [],
+          );
+        } else {
+          assert.include(consumed?.remarkIds ?? [], own.id);
+        }
+        yield* TestClock.adjust("1 millis");
+        for (const watching of [false, true]) {
+          yield* orchestrator.dispatch({
+            type: "thread.pull-request.watch",
+            commandId: CommandId.make(`${threadId}-toggle-${watching}`),
+            threadId,
+            ...key,
+            watching,
+          });
+        }
+        yield* (yield* makeReactor).sweep;
+        yield* worker.drain();
+        const { messages } = yield* orchestrator.getThreadRecords(threadId, ["messages"]);
+        assert.lengthOf(messages, mode === "suppression" ? 0 : 1);
+      }),
+  );
+
+  const createWatchedThread = Effect.fnUntraced(function* (
+    name: string,
+    reopened = false,
+    projectId = ProjectId.make(`pr-wake-${name}-project`),
+  ) {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
     const threadId = ThreadId.make(`pr-wake-${name}`);
     yield* orchestrator.dispatch({
@@ -7295,7 +7591,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       creationSource: "web",
       commandId: CommandId.make(`${threadId}-create`),
       threadId,
-      projectId: ProjectId.make(`${threadId}-project`),
+      projectId,
       title: "Watch wake",
       modelSelection,
       runtimeMode: "full-access",

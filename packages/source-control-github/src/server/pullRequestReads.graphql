@@ -62,6 +62,9 @@ query PullRequestCore(
   $mergeQueue: Boolean!
 ) {
   repository(owner: $owner, name: $name) {
+    owner {
+      login
+    }
     mergeCommitAllowed
     squashMergeAllowed
     rebaseMergeAllowed

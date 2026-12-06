@@ -990,3 +990,22 @@ describe("model selection patches at project scope", () => {
     ).toEqual({ ...saved, options });
   });
 });
+
+it("rejects own-post writes when any selected server lacks the capability", () => {
+  const capable = {
+    ...laptop,
+    serverConfig: {
+      ...laptop.serverConfig!,
+      environment: { capabilities: { pullRequestWatchOwnPosts: true } },
+    },
+  };
+  for (const key of [
+    "pullRequestWatchOwnPostsInOwnedRepos",
+    "pullRequestWatchOwnPostsEverywhere",
+  ] as const) {
+    expect(planScopedSettingsPatch(all, [capable, server], { [key]: true }).serverWrites).toEqual(
+      [],
+    );
+    expect(planScopedSettingsPatch(all, [capable], { [key]: true }).serverWrites).toHaveLength(1);
+  }
+});

@@ -1959,6 +1959,9 @@ export const make = Effect.gen(function* () {
               : { headRepositoryNameWithOwner: changeRequest.headRepositoryNameWithOwner }),
             ...(changeRequest.headSha ? { headSha: changeRequest.headSha } : {}),
             baseBranch: changeRequest.baseBranch,
+            ...(changeRequest.baseRepositoryUserOwnerLogin === undefined
+              ? {}
+              : { baseRepositoryUserOwnerLogin: changeRequest.baseRepositoryUserOwnerLogin }),
             createdAt: changeRequest.createdAt,
             updatedAt: changeRequest.updatedAt,
             observedAt,

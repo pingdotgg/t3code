@@ -1,3 +1,4 @@
+import { supportsPullRequestWatchOwnPosts } from "./scopedSettings";
 import { useMessages } from "gt-react";
 import { hasFeatureFlag } from "@t3tools/client-runtime/state/server";
 import { AuthEnvironmentMaintainScope } from "@t3tools/contracts";
@@ -83,6 +84,11 @@ export function useAvailableSettingsSearchItems() {
     managedTunnelActive,
     hasPeerLinkHost,
     hasFastWorktreeCheckoutEnvironment,
+    hasPullRequestWatchOwnPostsEnvironment: environments.some(
+      (environment) =>
+        environment.connection.phase === "connected" &&
+        supportsPullRequestWatchOwnPosts([environment]),
+    ),
     hasTextGeneratorsEnvironment,
     hasPrimaryEnvironment: primaryEnvironmentId !== null,
     hasSecretProvidersEnvironment,
