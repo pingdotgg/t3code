@@ -262,6 +262,14 @@ describe("applyShellStreamEvents", () => {
     });
     expect(noopPatched).toBe(tracked);
 
+    const withSubagents = applyShellStreamThreadPatch(tracked, { runningSubagentCount: 2 });
+    expect(withSubagents.runningSubagentCount).toBe(2);
+    expect(applyShellStreamThreadPatch(withSubagents, { runningSubagentCount: 2 })).toBe(
+      withSubagents,
+    );
+    const zeroSubagents = applyShellStreamThreadPatch(withSubagents, { runningSubagentCount: 0 });
+    expect(zeroSubagents.runningSubagentCount).toBe(0);
+
     const mixed: Array<ShellStreamEvent> = [
       { kind: "cursor", sequence: 6 },
       {

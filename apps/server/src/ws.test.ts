@@ -934,10 +934,12 @@ it.effect(
 );
 
 // Shell updates batch through `Stream.groupedWithin`, whose window needs real time to close.
-it.live.each(["events", "changes", "live"] as const)(
+it.live.each(["events", "changes", "live", "live-compact-deltas"] as const)(
   "a nested child that wakes after filtered events reaches its root on the client (%s)",
   (mode) =>
     Effect.gen(function* () {
+      const compactDeltas = mode === "live-compact-deltas";
+      const isLiveWake = mode === "live" || compactDeltas;
       const store = yield* OrchestrationEventStore.OrchestrationEventStore;
       const sql = yield* SqlClient.SqlClient;
       const now = "2026-12-05T00:00:00.000Z";
@@ -1018,7 +1020,7 @@ it.live.each(["events", "changes", "live"] as const)(
       const cursor = yield* insert(root.id);
       const filtered = mode === "changes" ? 1_100 : 10;
       for (let index = 0; index < filtered; index++) yield* insert(child.id, true);
-      let wake = mode === "live" ? 0 : yield* work("Working");
+      let wake = isLiveWake ? 0 : yield* work("Working");
       const highWater = yield* store.latestApplicationSequence;
       yield* publish(0);
 
@@ -1028,12 +1030,13 @@ it.live.each(["events", "changes", "live"] as const)(
         requestCompletionMarker: true,
         omitIdleSubagents: true,
         omitOlderSettled: true,
+        ...(compactDeltas ? { compactShell: true, compactIds: true, acceptShellDeltas: true } : {}),
       }).pipe(
         Effect.flatMap((stream) =>
           stream.pipe(
             Stream.tap((item) =>
               Effect.gen(function* () {
-                if (mode === "live" && item.kind === "synchronized") {
+                if (isLiveWake && item.kind === "synchronized") {
                   wake = yield* work("Working");
                   yield* publish(highWater);
                 } else if (
@@ -1128,16 +1131,41 @@ it.live.each(["events", "changes", "live"] as const)(
         listed = byId.get(listed.lineage.parentThreadId);
       }
       assert.equal(listed?.id, root.id);
+      assert.equal(byId.get(child.id)?.title, "Still working");
       // One snapshot carries the chain; the child's next update goes out alone.
       const kinds = items.map((item) =>
-        item.kind === "thread.updated" ? `${item.thread.id}@${item.sequence}` : item.kind,
+        item.kind === "thread.updated"
+          ? `${item.thread.id}@${item.sequence}`
+          : item.kind === "thread.patched"
+            ? `patch:${item.threadId}@${item.sequence}`
+            : item.kind,
       );
       assert.deepEqual(
         kinds,
-        mode === "live"
-          ? ["synchronized", "snapshot", `${child.id}@${again}`]
-          : ["snapshot", "synchronized", `${child.id}@${again}`],
+        compactDeltas
+          ? ["synchronized", "snapshot", `patch:${child.id}@${again}`]
+          : isLiveWake
+            ? ["synchronized", "snapshot", `${child.id}@${again}`]
+            : ["snapshot", "synchronized", `${child.id}@${again}`],
       );
+      if (compactDeltas) {
+        const syncItem = items[0];
+        const snapItem = items[1];
+        const patchItem = items[2];
+        assert.deepEqual(syncItem, { kind: "synchronized", throughSequence: highWater });
+        assert.isTrue(
+          snapItem?.kind === "snapshot" &&
+            snapItem.compactShell === true &&
+            snapItem.idTable === true,
+        );
+        assert.deepEqual(patchItem, {
+          kind: "thread.patched",
+          sequence: again,
+          location: "active",
+          threadId: child.id,
+          patch: { title: "Still working" },
+        });
+      }
     }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
 );
 

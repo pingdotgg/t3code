@@ -498,4 +498,55 @@ describe("compact shell wire codec", () => {
     badIdsWire.ids[0] = 999;
     expect(() => decodeHttp(badIdsWire)).toThrow();
   });
+
+  it("preserves runningSubagentCount (omitted, explicit 0, and > 0) in compact snapshots and sparse patches", () => {
+    const omitted = makeFullThreadShell("thread:subagents-omitted");
+    const explicitZero = makeFullThreadShell("thread:subagents-zero", {
+      runningSubagentCount: 0,
+    });
+    const active = makeFullThreadShell("thread:subagents-active", {
+      runningSubagentCount: 3,
+    });
+    const snapshot: OrchestrationV2ShellHttpSnapshot = {
+      schemaVersion: 1,
+      snapshotSequence: 9,
+      projects: [makeProjectShell(projectA)],
+      threads: [omitted, explicitZero, active],
+      archivedThreads: [],
+    };
+
+    const wire = JSON.parse(
+      JSON.stringify(encodeHttp({ ...snapshot, compactShell: true, idTable: true })),
+    ) as { readonly threads: ReadonlyArray<Record<string, unknown>> };
+    expect("runningSubagentCount" in wire.threads[0]!).toBe(false);
+    expect(wire.threads[1]?.runningSubagentCount).toBe(0);
+    expect(wire.threads[2]?.runningSubagentCount).toBe(3);
+
+    const decoded = decodeHttp(wire);
+    expect(decoded.threads[0]?.runningSubagentCount).toBeUndefined();
+    expect(decoded.threads[1]?.runningSubagentCount).toBe(0);
+    expect(decoded.threads[2]?.runningSubagentCount).toBe(3);
+    expect(decoded).toEqual(snapshot);
+
+    expect(decodePatch({ runningSubagentCount: 2 })).toEqual({ runningSubagentCount: 2 });
+    expect(decodePatch({ runningSubagentCount: 0 })).toEqual({ runningSubagentCount: 0 });
+
+    const patched: OrchestrationV2ShellStreamItem = {
+      kind: "thread.patched",
+      sequence: 10,
+      location: "active",
+      threadId: active.id,
+      patch: { runningSubagentCount: 0 },
+    };
+    expect(decodeStreamItem(JSON.parse(JSON.stringify(encodeStreamItem(patched))))).toEqual(
+      patched,
+    );
+    const syncMarker: OrchestrationV2ShellStreamItem = {
+      kind: "synchronized",
+      throughSequence: 12,
+    };
+    expect(decodeStreamItem(JSON.parse(JSON.stringify(encodeStreamItem(syncMarker))))).toEqual(
+      syncMarker,
+    );
+  });
 });

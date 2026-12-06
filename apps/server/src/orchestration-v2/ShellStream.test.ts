@@ -1135,4 +1135,154 @@ describe("diffThreadShell and applyShellStreamWireOptions", () => {
         expect(legacyItems).toEqual(legacyInput);
       }),
   );
+
+  it.effect(
+    "patches runningSubagentCount transitions and falls back to full compact thread.updated when cleared",
+    () =>
+      Effect.gen(function* () {
+        const base = fullShell("subagent-parent");
+        const withTwo = fullShell("subagent-parent", {
+          runningSubagentCount: 2,
+          updatedAt: at(1_000),
+        });
+        const withZero = fullShell("subagent-parent", {
+          runningSubagentCount: 0,
+          updatedAt: at(2_000),
+        });
+        const cleared = fullShell("subagent-parent", { updatedAt: at(3_000) });
+
+        expect(diffThreadShell(base, withTwo)).toEqual({
+          runningSubagentCount: 2,
+          updatedAt: at(1_000),
+        });
+        expect(diffThreadShell(withTwo, withZero)).toEqual({
+          runningSubagentCount: 0,
+          updatedAt: at(2_000),
+        });
+        expect(diffThreadShell(withZero, cleared)).toBeNull();
+
+        const emitted = yield* runWithOptions(
+          [
+            {
+              kind: "snapshot",
+              snapshot: { ...emptyShellSnapshot, snapshotSequence: 1, threads: [base] },
+            },
+            { kind: "thread.updated", sequence: 2, location: "active", thread: withTwo },
+            { kind: "thread.updated", sequence: 3, location: "active", thread: withZero },
+            { kind: "thread.updated", sequence: 4, location: "active", thread: cleared },
+          ],
+          { compactShell: true, compactIds: true, acceptShellDeltas: true },
+        );
+
+        expect(emitted).toEqual([
+          {
+            kind: "snapshot",
+            snapshot: { ...emptyShellSnapshot, snapshotSequence: 1, threads: [base] },
+            compactShell: true,
+            idTable: true,
+          },
+          {
+            kind: "thread.patched",
+            sequence: 2,
+            location: "active",
+            threadId: base.id,
+            patch: { runningSubagentCount: 2, updatedAt: at(1_000) },
+          },
+          {
+            kind: "thread.patched",
+            sequence: 3,
+            location: "active",
+            threadId: base.id,
+            patch: { runningSubagentCount: 0, updatedAt: at(2_000) },
+          },
+          {
+            kind: "thread.updated",
+            sequence: 4,
+            location: "active",
+            thread: cleared,
+            compactShell: true,
+          },
+        ]);
+      }),
+  );
+
+  it.effect(
+    "guardShellChains reload snapshots get compacted and seed sparse thread.patched deltas for waking children",
+    () =>
+      Effect.gen(function* () {
+        const root = fullShell("root");
+        const middle = fullShell("middle", {
+          lineage: {
+            parentThreadId: root.id,
+            relationshipToParent: "subagent",
+            rootThreadId: root.id,
+          },
+        });
+        const wakingChild = fullShell("leaf", {
+          status: "running",
+          activityRunStatus: "running",
+          lineage: {
+            parentThreadId: middle.id,
+            relationshipToParent: "subagent",
+            rootThreadId: root.id,
+          },
+        });
+        const nextChild = fullShell("leaf", {
+          status: "running",
+          activityRunStatus: "running",
+          title: "Leaf progress",
+          updatedAt: at(2_000),
+          lineage: wakingChild.lineage,
+        });
+
+        const guarded = Stream.fromIterable<OrchestrationV2ShellStreamItem>([
+          {
+            kind: "snapshot",
+            snapshot: { ...emptyShellSnapshot, snapshotSequence: 1, threads: [root] },
+          },
+          { kind: "thread.updated", sequence: 2, location: "active", thread: wakingChild },
+          { kind: "thread.updated", sequence: 3, location: "active", thread: nextChild },
+        ]).pipe(
+          guardShellChains(
+            Effect.succeed({
+              ...emptyShellSnapshot,
+              snapshotSequence: 2,
+              threads: [root, middle, wakingChild],
+            }),
+          ),
+        );
+
+        const emitted = yield* applyShellStreamWireOptions(guarded, {
+          compactShell: true,
+          compactIds: true,
+          acceptShellDeltas: true,
+        }).pipe(Stream.runCollect);
+
+        expect(emitted).toEqual([
+          {
+            kind: "snapshot",
+            snapshot: { ...emptyShellSnapshot, snapshotSequence: 1, threads: [root] },
+            compactShell: true,
+            idTable: true,
+          },
+          {
+            kind: "snapshot",
+            snapshot: {
+              ...emptyShellSnapshot,
+              snapshotSequence: 2,
+              threads: [root, middle, wakingChild],
+            },
+            compactShell: true,
+            idTable: true,
+          },
+          {
+            kind: "thread.patched",
+            sequence: 3,
+            location: "active",
+            threadId: wakingChild.id,
+            patch: { title: "Leaf progress", updatedAt: at(2_000) },
+          },
+        ]);
+      }),
+  );
 });

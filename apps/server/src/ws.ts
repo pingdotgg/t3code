@@ -1586,7 +1586,7 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
           )
         : stream;
     const deduped = (
-      input.acceptShellDeltas === true ? guarded : guarded.pipe(skipUnchangedThreadShells)
+      input.acceptShellDeltas === true ? guarded : skipUnchangedThreadShells(guarded)
     ).pipe(dedupeShellEnrichment);
     return applyShellStreamWireOptions(deduped, {
       compactShell: input.compactShell === true,

@@ -944,91 +944,104 @@ export function applyShellStreamWireOptions<E, R>(
   const compactIds = options.compactIds === true;
   const acceptShellDeltas = options.acceptShellDeltas === true;
   if (!compactShell && !compactIds && !acceptShellDeltas) return stream;
-  return Stream.suspend(() => {
-    const lastSent = new Map<OrchestrationV2ThreadShell["id"], TrackedShellEntry>();
-    return stream.pipe(
-      Stream.mapEffect((item) =>
-        Effect.map(Clock.currentTimeMillis, (now): OrchestrationV2ShellStreamItem | null => {
-          switch (item.kind) {
-            case "snapshot": {
-              if (acceptShellDeltas && item.resolvedRepositoryIdentityRoots === undefined) {
-                lastSent.clear();
-                for (const thread of item.snapshot.threads) {
-                  rememberSentThread(lastSent, thread, now);
+  // Transform per chunk so rechunked replay+synchronized batches stay in one RPC frame.
+  return stream.pipe(
+    Stream.mapAccumArrayEffect(
+      () => new Map<OrchestrationV2ThreadShell["id"], TrackedShellEntry>(),
+      (lastSent, items) =>
+        Effect.map(Clock.currentTimeMillis, (now) => {
+          const sent: Array<OrchestrationV2ShellStreamItem> = [];
+          for (const item of items) {
+            switch (item.kind) {
+              case "snapshot": {
+                if (acceptShellDeltas && item.resolvedRepositoryIdentityRoots === undefined) {
+                  lastSent.clear();
+                  for (const thread of item.snapshot.threads) {
+                    rememberSentThread(lastSent, thread, now);
+                  }
                 }
+                sent.push({
+                  ...item,
+                  ...(compactShell ? { compactShell: true as const } : {}),
+                  ...(compactIds ? { idTable: true as const } : {}),
+                });
+                break;
               }
-              return {
-                ...item,
-                ...(compactShell ? { compactShell: true as const } : {}),
-                ...(compactIds ? { idTable: true as const } : {}),
-              };
+              case "project.updated":
+                sent.push(compactShell ? { ...item, compactShell: true as const } : item);
+                break;
+              case "thread.removed":
+                lastSent.delete(item.threadId);
+                sent.push(item);
+                break;
+              case "thread.updated": {
+                const acknowledgesCommand =
+                  "acknowledgesCommand" in item &&
+                  (item as { readonly acknowledgesCommand?: true }).acknowledgesCommand === true;
+                const fullItem = {
+                  kind: "thread.updated" as const,
+                  sequence: item.sequence,
+                  location: item.location,
+                  thread: item.thread,
+                  ...(compactShell ? { compactShell: true as const } : {}),
+                };
+                if (item.location !== "active") {
+                  lastSent.delete(item.thread.id);
+                  sent.push(fullItem);
+                  break;
+                }
+                if (!acceptShellDeltas) {
+                  sent.push(fullItem);
+                  break;
+                }
+                const previous = lastSent.get(item.thread.id);
+                if (previous !== undefined) {
+                  if (
+                    !acknowledgesCommand &&
+                    now - previous.sentAt < UNCHANGED_THREAD_SHELL_RESEND_MS &&
+                    sameThreadShell(
+                      { ...item.thread, updatedAt: previous.thread.updatedAt },
+                      previous.thread,
+                    )
+                  ) {
+                    break;
+                  }
+                  const patch = diffThreadShell(previous.thread, item.thread);
+                  if (patch !== null) {
+                    rememberSentThread(lastSent, item.thread, now);
+                    sent.push(
+                      Object.keys(patch).length === 0
+                        ? { kind: "cursor" as const, sequence: item.sequence }
+                        : {
+                            kind: "thread.patched" as const,
+                            sequence: item.sequence,
+                            location: item.location,
+                            threadId: item.thread.id,
+                            patch,
+                          },
+                    );
+                    break;
+                  }
+                }
+                rememberSentThread(lastSent, item.thread, now);
+                sent.push(fullItem);
+                break;
+              }
+              default:
+                sent.push(item);
+                break;
             }
-            case "project.updated":
-              return compactShell ? { ...item, compactShell: true as const } : item;
-            case "thread.removed":
-              lastSent.delete(item.threadId);
-              return item;
-            case "thread.updated": {
-              const acknowledgesCommand =
-                "acknowledgesCommand" in item &&
-                (item as { readonly acknowledgesCommand?: true }).acknowledgesCommand === true;
-              const fullItem = {
-                kind: "thread.updated" as const,
-                sequence: item.sequence,
-                location: item.location,
-                thread: item.thread,
-                ...(compactShell ? { compactShell: true as const } : {}),
-              };
-              if (item.location !== "active") {
-                lastSent.delete(item.thread.id);
-                return fullItem;
-              }
-              if (!acceptShellDeltas) {
-                return fullItem;
-              }
-              const previous = lastSent.get(item.thread.id);
-              if (previous !== undefined) {
-                if (
-                  !acknowledgesCommand &&
-                  now - previous.sentAt < UNCHANGED_THREAD_SHELL_RESEND_MS &&
-                  sameThreadShell(
-                    { ...item.thread, updatedAt: previous.thread.updatedAt },
-                    previous.thread,
-                  )
-                ) {
-                  return null;
-                }
-                const patch = diffThreadShell(previous.thread, item.thread);
-                if (patch !== null) {
-                  rememberSentThread(lastSent, item.thread, now);
-                  return Object.keys(patch).length === 0
-                    ? { kind: "cursor" as const, sequence: item.sequence }
-                    : {
-                        kind: "thread.patched" as const,
-                        sequence: item.sequence,
-                        location: item.location,
-                        threadId: item.thread.id,
-                        patch,
-                      };
-                }
-              }
-              rememberSentThread(lastSent, item.thread, now);
-              return fullItem;
-            }
-            default:
-              return item;
           }
+          return [lastSent, sent] as const;
         }),
-      ),
-      Stream.filter((item): item is OrchestrationV2ShellStreamItem => item !== null),
-    );
-  });
+    ),
+  );
 }
 
 /** Resend unchanged shells after UNCHANGED_THREAD_SHELL_RESEND_MS so skipped deltas cannot leave resume cursors behind. */
-export function skipUnchangedThreadShells<A extends OrchestrationV2ShellStreamItem, E, R>(
-  stream: Stream.Stream<A, E, R>,
-): Stream.Stream<A, E, R> {
+export function skipUnchangedThreadShells<E, R>(
+  stream: Stream.Stream<OrchestrationV2ShellStreamItem, E, R>,
+): Stream.Stream<OrchestrationV2ShellStreamItem, E, R> {
   return Stream.suspend(() => {
     const lastSent = new Map<
       OrchestrationV2ThreadShell["id"],
