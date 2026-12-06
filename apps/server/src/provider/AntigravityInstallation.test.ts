@@ -429,6 +429,45 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
       }),
   );
 
+  it.effect(
+    "retries failed manifest checks after one minute and rechecks on model manifest change",
+    () =>
+      Effect.gen(function* () {
+        let manifestBroken = true;
+        let manifestUpdatedAt = "2026-12-01T00:00:00.000Z";
+        const { installation, requests } = yield* makeHarness({
+          native: true,
+          archive: Buffer.from(serverContents),
+          platform: "win32",
+          nativeManifest: (manifest) => (manifestBroken ? {} : manifest),
+          manifest: Effect.sync(() => ({
+            ...ModelManifest.BUNDLED_MODEL_MANIFEST,
+            updatedAt: manifestUpdatedAt,
+          })),
+        });
+
+        yield* installation.checkForUpdate;
+        expect(requests).toHaveLength(1);
+        expect(yield* installation.latestVersion).toBeNull();
+
+        yield* installation.checkForUpdate;
+        expect(requests).toHaveLength(1);
+
+        manifestBroken = false;
+        yield* TestClock.adjust("1 minute");
+        yield* installation.checkForUpdate;
+        expect(requests).toHaveLength(2);
+        expect(yield* installation.latestVersion).toBe("1.5.7");
+
+        yield* installation.checkForUpdate;
+        expect(requests).toHaveLength(2);
+
+        manifestUpdatedAt = "2026-12-02T00:00:00.000Z";
+        yield* installation.checkForUpdate;
+        expect(requests).toHaveLength(3);
+      }),
+  );
+
   it.effect("keeps withdrawn native releases from activating or launching", () =>
     Effect.gen(function* () {
       let withdrawn = false;

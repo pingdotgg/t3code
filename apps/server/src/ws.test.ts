@@ -3148,6 +3148,214 @@ it.effect(
 );
 
 it.effect(
+  "server.refreshProviders updatesOnly skips session model discovery and full refresh isolates per-instance model failures",
+  () =>
+    Effect.gen(function* () {
+      const failedId = ProviderInstanceId.make("antigravity-signed-out");
+      const okId = ProviderInstanceId.make("antigravity-ok");
+      const makeAntigravitySnapshot = (instanceId: ProviderInstanceId): ServerProvider => ({
+        instanceId,
+        driver: ProviderDriverKind.make("antigravity"),
+        enabled: true,
+        installed: true,
+        version: "1.5.18",
+        status: "ready",
+        auth: { status: "unknown" },
+        checkedAt: "2026-10-25T00:00:00.000Z",
+        models: [],
+        slashCommands: [],
+        skills: [],
+      });
+      const registryProviders: ReadonlyArray<ServerProvider> = [
+        makeAntigravitySnapshot(failedId),
+        makeAntigravitySnapshot(okId),
+      ];
+      let invalidations = 0;
+      let fullRefreshes = 0;
+      let usageRefreshes = 0;
+      const refreshedInstances: Array<ProviderInstanceId> = [];
+      const modelRefreshes: Array<ProviderInstanceId> = [];
+      const exits = yield* Queue.unbounded<Exit.Exit<unknown, unknown>>();
+
+      const services = Layer.mergeAll(
+        layerUnusedConfigRpcServices,
+        Layer.mock(ExternalLauncher.ExternalLauncher)({
+          resolveAvailableEditors: () => Effect.succeed([]),
+          resolveSettledAvailableEditors: () => Effect.succeed([]),
+          resolveFileManagerRevealKind: () => Effect.undefined,
+          resolveSettledFileManagerRevealKind: () => Effect.undefined,
+        }),
+        Layer.mock(ProjectService.ProjectService)({
+          workspaceScanDirectory: (cwd) => Effect.succeed(cwd),
+        }),
+        Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({
+          resolveTargets: () => Effect.succeed([]),
+          resolveSettledTargets: () => Effect.succeed([]),
+        }),
+        Layer.mock(DirectEndpoints.DirectEndpoints)({
+          resolve: () => Effect.succeed([]),
+          resolveAvailable: () => Effect.succeed([]),
+        }),
+        Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+          scratchRoot: Effect.succeedNone,
+          namedProjectsRoot: process.cwd(),
+        }),
+        Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
+        Layer.mock(ServerEnvironment.ServerEnvironment)({
+          getDescriptor: Effect.succeed({
+            environmentId: EnvironmentId.make("refresh-test"),
+            label: "Refresh test",
+            platform: { os: "linux", arch: "x64" },
+            serverVersion: "0.0.0",
+            capabilities: { repositoryIdentity: false },
+          }),
+        }),
+        Layer.mock(ProviderRegistry.ProviderRegistry)({
+          getProviders: Effect.succeed(registryProviders),
+          invalidateModelCaches: () =>
+            Effect.sync(() => {
+              invalidations += 1;
+            }),
+          refresh: () =>
+            Effect.sync(() => {
+              fullRefreshes += 1;
+              return registryProviders;
+            }),
+          refreshInstance: (instanceId) =>
+            Effect.sync(() => {
+              refreshedInstances.push(instanceId);
+              return registryProviders;
+            }),
+        }),
+        Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({
+          listInstances: Effect.succeed([
+            {
+              instanceId: failedId,
+              refreshModels: () =>
+                Effect.sync(() => {
+                  modelRefreshes.push(failedId);
+                }).pipe(
+                  Effect.andThen(
+                    Effect.fail({
+                      _tag: "ProviderDriverError",
+                      driver: ProviderDriverKind.make("antigravity"),
+                      instanceId: failedId,
+                      detail:
+                        "Sign in to Antigravity in provider settings before refreshing models.",
+                    }),
+                  ),
+                ),
+            } as never,
+            {
+              instanceId: okId,
+              refreshModels: () =>
+                Effect.sync(() => {
+                  modelRefreshes.push(okId);
+                }),
+            } as never,
+          ]),
+        }),
+        Layer.mock(UsageLimitSources.UsageLimitSources)({
+          current: Effect.succeed([]),
+          streamChanges: Stream.make([]),
+          refresh: Effect.sync(() => {
+            usageRefreshes += 1;
+          }),
+        }),
+        Layer.mock(EnvironmentAuth.EnvironmentAuth)({
+          getDescriptor: () =>
+            Effect.succeed({
+              policy: "loopback-browser",
+              bootstrapMethods: [],
+              sessionMethods: ["browser-session-cookie"],
+              sessionCookieName: "refresh-test-session",
+            }),
+        }),
+      );
+
+      const server = yield* RpcServer.makeNoSerialization(
+        RpcGroup.make(WsServerRefreshProvidersRpc),
+        {
+          ...WS_RPC_SERVER_OPTIONS,
+          onFromServer: (response) =>
+            response._tag === "Exit" ? Queue.offer(exits, response.exit) : Effect.void,
+        },
+      ).pipe(
+        Effect.provide(
+          layerWsRpc(
+            {
+              sessionId: AuthSessionId.make("refresh-test"),
+              subject: "refresh-test",
+              method: "browser-session-cookie",
+              scopes: [AuthOrchestrationReadScope],
+            },
+            {},
+            yield* ServerBrowser.ServerBrowser,
+            () => Effect.void,
+            { secretReferences: true },
+          ).pipe(Layer.provide(services)),
+        ),
+      );
+
+      yield* server.write(0, {
+        _tag: "Request",
+        id: RpcMessage.RequestId("updates-only"),
+        tag: WS_METHODS.serverRefreshProviders,
+        payload: { refreshModels: true, updatesOnly: true },
+        headers: Headers.empty,
+      });
+      const updatesOnlyExit = yield* Queue.take(exits);
+      if (!Exit.isSuccess(updatesOnlyExit)) {
+        return yield* Effect.die("Expected updatesOnly refresh to succeed");
+      }
+      assert.deepEqual(updatesOnlyExit.value, { providers: [] });
+      assert.equal(invalidations, 1);
+      assert.equal(fullRefreshes, 1);
+      assert.equal(usageRefreshes, 0);
+      assert.deepEqual(modelRefreshes, []);
+
+      yield* server.write(0, {
+        _tag: "Request",
+        id: RpcMessage.RequestId("full-refresh"),
+        tag: WS_METHODS.serverRefreshProviders,
+        payload: { refreshModels: true },
+        headers: Headers.empty,
+      });
+      const fullExit = yield* Queue.take(exits);
+      assert.isTrue(Exit.isSuccess(fullExit));
+      assert.equal(invalidations, 2);
+      assert.equal(fullRefreshes, 2);
+      assert.equal(usageRefreshes, 1);
+      assert.deepEqual(modelRefreshes, [failedId, okId]);
+      assert.deepEqual(refreshedInstances, [okId]);
+
+      yield* server.write(0, {
+        _tag: "Request",
+        id: RpcMessage.RequestId("targeted-refresh"),
+        tag: WS_METHODS.serverRefreshProviders,
+        payload: { instanceId: failedId, refreshModels: true },
+        headers: Headers.empty,
+      });
+      const targetedExit = yield* Queue.take(exits);
+      if (!Exit.isFailure(targetedExit)) {
+        return yield* Effect.die("Expected targeted refresh to fail");
+      }
+      assert.include(
+        String(Cause.squash(targetedExit.cause)),
+        "Sign in to Antigravity in provider settings before refreshing models.",
+      );
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          Layer.fresh(layerConfigSources),
+          Layer.mock(PreviewAutomationBroker.PreviewAutomationBroker)({}),
+          Layer.mock(ServerBrowser.ServerBrowser)({}),
+        ),
+      ),
+    ),
+);
+
+it.effect(
   "worktree requests run a project's layout commands only for a session that may run commands",
   () =>
     Effect.gen(function* () {

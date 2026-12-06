@@ -11,17 +11,20 @@ import {
   type ServerProviderUsageLimits,
 } from "@t3tools/contracts";
 import { createModelCapabilities } from "@t3tools/shared/model";
+import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
+import * as Exit from "effect/Exit";
 import * as FiberHandle from "effect/FiberHandle";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import type * as EffectAcpErrors from "effect-acp/errors";
@@ -219,6 +222,8 @@ interface AntigravityProviderOptions {
   readonly probeUsage?: Effect.Effect<ServerProviderUsageLimits>;
   readonly clearUsage?: Effect.Effect<void>;
   readonly resolveMaintenance?: Effect.Effect<ProviderMaintenanceCapabilities>;
+  /** Bounded update check awaited by explicit refreshes before publishing the snapshot. */
+  readonly refreshAdvisory?: Effect.Effect<void>;
   /** Republishes the snapshot when something `stampIdentity` reads besides the draft changes. */
   readonly snapshotInputChanges?: Stream.Stream<unknown>;
   readonly canInstall?: boolean;
@@ -475,17 +480,49 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     haveSettingsChanged: () => false,
     initialSnapshot: () => getSnapshot,
     checkProvider: checkProvider(),
-    enrichSnapshot: ({ publishSnapshot }) =>
-      Stream.merge(
-        SubscriptionRef.changes(metadata),
-        Stream.mapEffect(options.snapshotInputChanges ?? Stream.empty, () =>
-          SubscriptionRef.get(metadata),
-        ),
-      ).pipe(
-        Stream.runForEach((state) =>
-          options.stampIdentity(state.draft).pipe(Effect.flatMap(publishSnapshot)),
-        ),
-      ),
+    awaitEnrichmentOnRefresh: true,
+    enrichSnapshot: Effect.fn("AntigravityProvider.enrichSnapshot")(function* ({
+      publishSnapshot,
+      signalEnriched,
+    }) {
+      const initialMetadata = yield* SubscriptionRef.get(metadata);
+      let advisoryReady = false;
+      const publishing = Semaphore.makeUnsafe(1);
+      const publishDraft = (draft: ServerProviderDraft) =>
+        publishing.withPermit(options.stampIdentity(draft).pipe(Effect.flatMap(publishSnapshot)));
+      const publishCurrent = () =>
+        SubscriptionRef.get(metadata).pipe(Effect.flatMap((state) => publishDraft(state.draft)));
+      yield* Effect.all(
+        [
+          (options.refreshAdvisory ?? Effect.void).pipe(
+            Effect.onExit((exit) =>
+              Exit.hasInterrupts(exit)
+                ? Effect.void
+                : Effect.suspend(() => {
+                    advisoryReady = true;
+                    return publishCurrent().pipe(Effect.andThen(signalEnriched));
+                  }),
+            ),
+            Effect.catchCause((cause) =>
+              Cause.hasInterruptsOnly(cause)
+                ? Effect.interrupt
+                : Effect.logWarning("Antigravity update check failed during enrichment", {
+                    cause: Cause.pretty(cause),
+                  }),
+            ),
+          ),
+          Stream.merge(
+            SubscriptionRef.changes(metadata).pipe(
+              Stream.filter((state) => advisoryReady || state !== initialMetadata),
+            ),
+            Stream.mapEffect(options.snapshotInputChanges ?? Stream.empty, () =>
+              SubscriptionRef.get(metadata),
+            ).pipe(Stream.filter(() => advisoryReady)),
+          ).pipe(Stream.runForEach((state) => publishDraft(state.draft))),
+        ],
+        { concurrency: "unbounded", discard: true },
+      );
+    }),
   });
   yield* Deferred.succeed(republish, managed.refresh);
 

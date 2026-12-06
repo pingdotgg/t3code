@@ -3192,6 +3192,17 @@ export const layerWsRpc = (
               );
               return { providers: [] };
             }
+            if (input.updatesOnly === true) {
+              yield* providerRegistry.invalidateModelCaches({
+                instanceId: input.instanceId,
+                cwd: input.cwd,
+                fresh: input.fresh,
+              });
+              yield* input.instanceId !== undefined
+                ? providerRegistry.refreshInstance(input.instanceId)
+                : providerRegistry.refresh();
+              return { providers: [] };
+            }
             if (input.refreshModels) {
               yield* providerRegistry.invalidateModelCaches({
                 instanceId: input.instanceId,
@@ -3232,6 +3243,22 @@ export const layerWsRpc = (
                   )
                 )
                   continue;
+                if (input.instanceId === undefined) {
+                  // An environment-wide refresh must not abort on one signed-out or broken instance.
+                  const refreshed = yield* instance.refreshModels().pipe(
+                    Effect.as(true),
+                    Effect.catch((error) =>
+                      Effect.logWarning("provider model refresh failed during full refresh", {
+                        instanceId: instance.instanceId,
+                        detail: error.detail,
+                      }).pipe(Effect.as(false)),
+                    ),
+                  );
+                  if (refreshed) {
+                    providers = yield* providerRegistry.refreshInstance(instance.instanceId);
+                  }
+                  continue;
+                }
                 yield* instance.refreshModels().pipe(
                   Effect.mapError(
                     (error) =>
