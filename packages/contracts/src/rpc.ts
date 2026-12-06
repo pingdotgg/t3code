@@ -401,6 +401,7 @@ import {
   ServerSelfUpdateInput,
   ServerSelfUpdateProgressEvent,
   ServerSelfUpdateResult,
+  ServerUpdateStatus,
   ServerTraceDiagnosticsResult,
   ServerProcessDiagnosticsResult,
   ServerProcessResourceHistoryInput,
@@ -605,6 +606,7 @@ export const WS_METHODS = {
   serverProbe: "server.probe",
   serverGetConfig: "server.getConfig",
   serverGetNpmRelease: "server.getNpmRelease",
+  serverGetUpdateStatus: "server.getUpdateStatus",
   serverRefreshProviders: "server.refreshProviders",
   toolsList: "tools.list",
   serverGetProviderRuntimeModeLimits: "server.getProviderRuntimeModeLimits",
@@ -952,6 +954,12 @@ const WsServerGetNpmReleaseRpc = Rpc.make(WS_METHODS.serverGetNpmRelease, {
   payload: ServerNpmReleaseInput,
   success: Schema.NullOr(ServerNpmRelease),
   error: Schema.Union([ServerNpmReleaseError, EnvironmentAuthorizationError]),
+});
+
+const WsServerGetUpdateStatusRpc = Rpc.make(WS_METHODS.serverGetUpdateStatus, {
+  payload: Schema.Struct({}),
+  success: ServerUpdateStatus,
+  error: EnvironmentAuthorizationError,
 });
 
 const WsServerUpdateServerRpc = Rpc.make(WS_METHODS.serverUpdateServer, {
@@ -2644,6 +2652,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsProviderInstallRemoveRpc,
   WsServerUpdateServerRpc,
   WsServerGetNpmReleaseRpc,
+  WsServerGetUpdateStatusRpc,
   WsServerUpdateServerWithProgressRpc,
   WsServerCommitDesktopUpdateRpc,
   WsServerUpsertKeybindingRpc,

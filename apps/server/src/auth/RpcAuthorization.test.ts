@@ -168,6 +168,50 @@ describe("RPC scope middleware", () => {
   );
 });
 
+it.effect("lets readers check for server updates but only maintainers start one", () =>
+  Effect.gen(function* () {
+    const tested = [WS_METHODS.serverGetUpdateStatus, WS_METHODS.serverUpdateServer] as const;
+    const group = ServedWsRpcGroup.omit(
+      ...[...ServedWsRpcGroup.requests.keys()].filter(
+        (tag): tag is Exclude<keyof typeof RPC_REQUIRED_SCOPES, (typeof tested)[number]> =>
+          !(tested as ReadonlyArray<string>).includes(tag),
+      ),
+    );
+    const status = {
+      currentVersion: "1.0.0",
+      latestVersion: "1.1.0",
+      updateAvailable: true,
+      updater: "boot-service",
+    } as const;
+    const updates: Array<string> = [];
+    const client = yield* RpcTest.makeClient(group).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          group.toLayerHandler(WS_METHODS.serverGetUpdateStatus, () => Effect.succeed(status)),
+          group.toLayerHandler(WS_METHODS.serverUpdateServer, (input) =>
+            Effect.sync(() => updates.push(input.targetVersion)).pipe(
+              Effect.as({ targetVersion: input.targetVersion, method: "boot-service" as const }),
+            ),
+          ),
+          RpcAuthorization.layer([AuthOrchestrationReadScope, AuthOrchestrationOperateScope]),
+        ),
+      ),
+    );
+
+    expect(yield* client[WS_METHODS.serverGetUpdateStatus]({})).toEqual(status);
+    expect(
+      yield* client[WS_METHODS.serverUpdateServer]({ targetVersion: "1.1.0" }).pipe(Effect.flip),
+    ).toMatchObject({
+      _tag: "EnvironmentAuthorizationError",
+      requiredPermission: AuthEnvironmentMaintainScope,
+    });
+    expect(updates).toEqual([]);
+    expect(requiredScopeForRpcMethod(WS_METHODS.serverUpdateServerWithProgress)).toBe(
+      AuthEnvironmentMaintainScope,
+    );
+  }),
+);
+
 it.effect("allows issue reads but requires a source-control grant before commenting", () =>
   Effect.gen(function* () {
     const tested = [WS_METHODS.issuesList, WS_METHODS.issuesComment] as const;

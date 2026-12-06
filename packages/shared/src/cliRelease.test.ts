@@ -5,7 +5,8 @@ import {
   cliArchiveFileName,
   cliArchiveTarCommand,
   cliReleaseAssetUrl,
-  newestCliReleaseVersion,
+  cliSelfUpdateUnsupportedReason,
+  latestStableCliReleaseVersion,
   parseChecksums,
 } from "./cliRelease.ts";
 
@@ -42,21 +43,29 @@ describe("cliRelease", () => {
     expect(cliArchiveTarCommand("win32", {})).toBe("C:\\Windows\\System32\\tar.exe");
   });
 
-  it("picks the newest non-draft release on the requested channel", () => {
+  it("picks the newest stable release, skipping drafts, prereleases and older versions", () => {
     const releases = [
-      { tag_name: "v1.2.4-preview.20260912.9", draft: true },
-      { tag_name: "v1.2.4-preview.20260912.8" },
+      { tag_name: "v1.3.0", draft: true },
+      { tag_name: "v1.2.9", prerelease: true },
       { tag_name: "v1.2.4-nightly.20260912.7" },
       { tag_name: "desktop-preview" },
       { tag_name: "v1.2.3" },
-      { tag_name: "v1.2.3-nightly.20260911.2" },
+      { tag_name: "v1.10.0" },
+      { tag_name: "v1.2.10" },
     ];
-    expect(newestCliReleaseVersion(releases, "preview")).toBe("1.2.4-preview.20260912.8");
-    expect(newestCliReleaseVersion(releases, "preview", { includeDrafts: true })).toBe(
-      "1.2.4-preview.20260912.9",
-    );
-    expect(newestCliReleaseVersion(releases, "nightly")).toBe("1.2.4-nightly.20260912.7");
-    expect(newestCliReleaseVersion(releases, "stable")).toBe("1.2.3");
-    expect(newestCliReleaseVersion([{ tag_name: "v1.2.3" }], "preview")).toBeUndefined();
+    expect(latestStableCliReleaseVersion(releases)).toBe("1.10.0");
+    expect(latestStableCliReleaseVersion(releases.slice(0, 4))).toBeUndefined();
+    expect(latestStableCliReleaseVersion([])).toBeUndefined();
+  });
+
+  it("self-updates only Linux x64 and tells other hosts to update manually", () => {
+    expect(cliSelfUpdateUnsupportedReason("linux", "x64")).toBeUndefined();
+    for (const [platform, arch] of [
+      ["linux", "arm64"],
+      ["darwin", "arm64"],
+      ["win32", "x64"],
+    ] as const) {
+      expect(cliSelfUpdateUnsupportedReason(platform, arch)).toContain("Update it manually");
+    }
   });
 });

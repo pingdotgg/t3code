@@ -62,6 +62,18 @@ export class ServiceLauncherClientError extends Schema.TaggedError<ServiceLaunch
   }
 }
 
+export class ServiceLauncherRejectedError extends Schema.TaggedError<ServiceLauncherRejectedError>()(
+  "ServiceLauncherRejectedError",
+  {
+    targetVersion: Schema.String,
+    reason: Schema.String,
+  },
+) {
+  override get message(): string {
+    return this.reason;
+  }
+}
+
 interface ServiceLauncherProcess {
   readonly connected: boolean;
   readonly send: (
@@ -104,6 +116,10 @@ export class ServiceLauncherClient extends Context.Service<
     /** The supervising launcher's protocol. A remote update never replaces the launcher,
         so it can be older than this runtime's own. */
     readonly protocol: SupportedLauncherProtocol | undefined;
+    readonly requestUpdate: (input: {
+      readonly targetVersion: string;
+      readonly dbPath: string;
+    }) => Effect.Effect<string, ServiceLauncherClientError | ServiceLauncherRejectedError>;
     /** Owned `l3` launchers move to the new runtime only when this start commits the trial. */
     readonly prepareTrial: (input: {
       readonly baseDir: string;
@@ -372,6 +388,25 @@ export const make = Effect.fn("cloud.service_launcher_client.make")(function* (o
       }),
     );
 
+  const requestUpdate = (input: { readonly targetVersion: string; readonly dbPath: string }) =>
+    exchange(
+      { type: "request-update", ...input },
+      (reply) => reply.type === "update-accepted" || reply.type === "update-rejected",
+    ).pipe(
+      Effect.flatMap((reply) =>
+        reply.type === "update-accepted"
+          ? Effect.succeed(reply.updateId)
+          : reply.type === "update-rejected"
+            ? Effect.fail(
+                new ServiceLauncherRejectedError({
+                  targetVersion: input.targetVersion,
+                  reason: reply.reason,
+                }),
+              )
+            : Effect.die("service launcher returned an impossible update response"),
+      ),
+    );
+
   const pending = context?.update?.status === "pending" ? context.update : undefined;
   const outcome =
     context?.update === undefined || context.update.status === "pending"
@@ -411,6 +446,7 @@ export const make = Effect.fn("cloud.service_launcher_client.make")(function* (o
   return ServiceLauncherClient.of({
     managed,
     protocol: context?.protocol,
+    requestUpdate,
     prepareTrial,
   });
 });

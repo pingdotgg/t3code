@@ -1,3 +1,5 @@
+import { compareSemverVersions } from "./semver.ts";
+
 export const CLI_RELEASE_REPOSITORY = "luinbytes/l3code";
 export const CLI_RELEASE_CHECKSUMS_FILE = "SHA256SUMS";
 export const CLI_RELEASE_BASE_URL_ENV = "L3CODE_RELEASE_BASE_URL";
@@ -87,20 +89,38 @@ export function cliReleaseIndexPageUrl(page: number): string {
   return `https://api.github.com/repos/${CLI_RELEASE_REPOSITORY}/releases?per_page=100&page=${page}`;
 }
 
-/** Draft assets are not publicly downloadable; include them only when authenticated. */
-export function newestCliReleaseVersion(
+/**
+ * The newest stable release a `l3 update` may install. Drafts, GitHub prereleases and
+ * channel-suffixed tags never qualify, so the index order does not matter.
+ */
+export function latestStableCliReleaseVersion(
   releases: ReadonlyArray<{
     readonly tag_name: string;
     readonly draft?: boolean | undefined;
+    readonly prerelease?: boolean | undefined;
   }>,
-  channel: CliReleaseChannel,
-  options?: { readonly includeDrafts?: boolean },
 ): string | undefined {
+  let newest: string | undefined;
   for (const release of releases) {
-    if (release.draft && options?.includeDrafts !== true) continue;
-    const version = /^v(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$/.exec(release.tag_name)?.[1];
-    if (version === undefined) continue;
-    if (cliReleaseChannelOf(version) === channel) return version;
+    if (release.draft === true || release.prerelease === true) continue;
+    const version = /^v(\d+\.\d+\.\d+)$/.exec(release.tag_name)?.[1];
+    if (
+      version !== undefined &&
+      (newest === undefined || compareSemverVersions(version, newest) > 0)
+    ) {
+      newest = version;
+    }
   }
-  return undefined;
+  return newest;
+}
+
+export const CLI_RELEASES_PAGE_URL = `https://github.com/${CLI_RELEASE_REPOSITORY}/releases`;
+
+/** release.yml publishes only a Linux x64 archive, so other hosts update by hand. */
+export function cliSelfUpdateUnsupportedReason(
+  platform: NodeJS.Platform,
+  arch: string,
+): string | undefined {
+  if (platform === "linux" && arch === "x64") return undefined;
+  return `L3 Code publishes self-updates for Linux x64 only, so this ${platform}-${arch} install cannot update itself. Update it manually from ${CLI_RELEASES_PAGE_URL}.`;
 }
