@@ -51,30 +51,35 @@ type LayoutInput = Parameters<typeof buildThreadListV2Items>[0];
 
 const EMPTY_ENVIRONMENT_IDS: ReadonlySet<EnvironmentId> = new Set();
 
-function reorderableSectionKey(
+function reorderableSectionMask(
   ordered: ReadonlyArray<LayoutInput["threads"][number]>,
   reorderableEnvironmentIds: ReadonlySet<EnvironmentId>,
 ): string {
   if (ordered.length < 2) return "";
-  const ids = new Set<EnvironmentId>();
+  let mask = "";
+  let hasReorderable = false;
   for (const thread of ordered) {
     if (reorderableEnvironmentIds.has(thread.environmentId)) {
-      ids.add(thread.environmentId);
+      mask += "1";
+      hasReorderable = true;
+    } else {
+      mask += "0";
     }
   }
-  if (ids.size === 0) return "";
-  return [...ids].sort().join("\n");
+  return hasReorderable ? mask : "";
 }
 
-function reorderableEnvironmentIdsForKey(
+function reorderableEnvironmentIdsForMask(
   ordered: ReadonlyArray<LayoutInput["threads"][number]>,
-  key: string,
+  mask: string,
 ): ReadonlySet<EnvironmentId> {
-  if (key.length === 0) return EMPTY_ENVIRONMENT_IDS;
-  const allowed = new Set(key.split("\n"));
+  if (mask.length === 0) return EMPTY_ENVIRONMENT_IDS;
   const ids = new Set<EnvironmentId>();
-  for (const thread of ordered) {
-    if (allowed.has(thread.environmentId)) ids.add(thread.environmentId);
+  for (let index = 0; index < ordered.length; index += 1) {
+    const thread = ordered[index];
+    if (thread !== undefined && mask[index] === "1") {
+      ids.add(thread.environmentId);
+    }
   }
   return ids;
 }
@@ -169,20 +174,20 @@ export function useThreadListV2(input: {
       workingShelfEnabled,
     ],
   );
-  const pinnedReorderKey =
+  const pinnedReorderMask =
     input.pendingOrder != null
       ? ""
-      : reorderableSectionKey(orderedReorderSections.pinned, input.pinReorderEnvironmentIds);
-  const activeReorderKey =
+      : reorderableSectionMask(orderedReorderSections.pinned, input.pinReorderEnvironmentIds);
+  const activeReorderMask =
     input.pendingOrder != null || workingShelfEnabled
       ? ""
-      : reorderableSectionKey(orderedReorderSections.active, input.activeReorderEnvironmentIds);
+      : reorderableSectionMask(orderedReorderSections.active, input.activeReorderEnvironmentIds);
   // Compute move availability per section; per-row planning is quadratic.
   const moveAvailability = useMemo(() => {
     const sectionAvailability = (
       section: "pinned" | "active",
       ordered: ReadonlyArray<LayoutInput["threads"][number]>,
-      reorderKey: string,
+      reorderMask: string,
     ) =>
       ordered.length === 0
         ? []
@@ -190,21 +195,21 @@ export function useThreadListV2(input: {
             allThreads: threads,
             section,
             pendingOrder: input.pendingOrder,
-            reorderableEnvironmentIds: reorderableEnvironmentIdsForKey(ordered, reorderKey),
+            reorderableEnvironmentIds: reorderableEnvironmentIdsForMask(ordered, reorderMask),
             ordered,
           });
     return new Map([
-      ...sectionAvailability("pinned", orderedReorderSections.pinned, pinnedReorderKey),
+      ...sectionAvailability("pinned", orderedReorderSections.pinned, pinnedReorderMask),
       ...(workingShelfEnabled
         ? []
-        : sectionAvailability("active", orderedReorderSections.active, activeReorderKey)),
+        : sectionAvailability("active", orderedReorderSections.active, activeReorderMask)),
     ]);
   }, [
     threads,
     input.pendingOrder,
     orderedReorderSections,
-    pinnedReorderKey,
-    activeReorderKey,
+    pinnedReorderMask,
+    activeReorderMask,
     workingShelfEnabled,
   ]);
   // Older settled threads load in pages; the shelf lists them only as far as they are loaded.
