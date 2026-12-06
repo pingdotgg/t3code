@@ -141,21 +141,35 @@ describe("extractKeybindingOverrides", () => {
     expect(mergeWithDefaultKeybindings(overflowExtracted)).toEqual(overflowResolved);
   });
 
-  it("preserves precedence under composerRequiresModifier when default steer rule is reordered", () => {
+  it("preserves precedence under composerRequiresModifier when default steer rules are reordered", () => {
+    const defaultSteerRules = DEFAULT_KEYBINDINGS.filter(
+      (rule) => rule.command === "thread.steerQueuedMessage",
+    );
+    expect(defaultSteerRules.map((rule) => rule.key)).toEqual(["mod+shift+enter", "ctrl+enter"]);
+
     const reorderedSteer = mergeWithDefaultKeybindings(
-      compileResolvedKeybindingsConfig([
-        { key: "mod+shift+enter", command: "thread.steerQueuedMessage", when: "!terminalFocus" },
-      ]),
+      compileResolvedKeybindingsConfig(defaultSteerRules),
     );
     const extracted = extractKeybindingOverrides(reorderedSteer);
 
-    // Stripping the identical steer rule back to [] would restore default order, where
-    // `composer.sendAlternate` / `composer.sendBackground` transform to `mod+shift+enter` later.
+    // Stripping the identical steer rules back to [] would restore default order, where
+    // `composer.sendAlternate` / `composer.sendBackground` / `composer.sendAndNextThread`
+    // transform to `mod+shift+enter` later.
     expect(extracted).toBe(reorderedSteer);
     const roundTripped = mergeWithDefaultKeybindings(extracted);
     expect(roundTripped).toEqual(reorderedSteer);
-    const steerIndex = roundTripped.findIndex(
-      (rule) => rule.command === "thread.steerQueuedMessage",
+    const modShiftSteerIndex = roundTripped.findIndex(
+      (rule) =>
+        rule.command === "thread.steerQueuedMessage" &&
+        rule.shortcut.modKey &&
+        rule.shortcut.shiftKey,
+    );
+    const ctrlEnterSteerIndex = roundTripped.findIndex(
+      (rule) =>
+        rule.command === "thread.steerQueuedMessage" &&
+        rule.shortcut.ctrlKey &&
+        !rule.shortcut.modKey &&
+        !rule.shortcut.shiftKey,
     );
     const sendAltIndex = roundTripped.findIndex(
       (rule) => rule.command === "composer.sendAlternate",
@@ -166,9 +180,45 @@ describe("extractKeybindingOverrides", () => {
     const sendNextIndex = roundTripped.findIndex(
       (rule) => rule.command === "composer.sendAndNextThread",
     );
-    expect(steerIndex).toBeGreaterThan(sendAltIndex);
-    expect(steerIndex).toBeGreaterThan(sendBgIndex);
-    expect(steerIndex).toBeGreaterThan(sendNextIndex);
+    expect(modShiftSteerIndex).toBeGreaterThan(sendAltIndex);
+    expect(modShiftSteerIndex).toBeGreaterThan(sendBgIndex);
+    expect(modShiftSteerIndex).toBeGreaterThan(sendNextIndex);
+    expect(ctrlEnterSteerIndex).toBeGreaterThan(modShiftSteerIndex);
+
+    // Moving default `ctrl+enter` steer before `composer.send*` (including startup late-default
+    // backfill order) must fall back so non-Mac `composerRequiresModifier: false` precedence holds.
+    const defaultCtrlEnterSteer = defaultSteerRules.find((rule) => rule.key === "ctrl+enter")!;
+    const migratedCtrlEnterSteer = compileResolvedKeybindingsConfig([
+      defaultCtrlEnterSteer,
+      ...DEFAULT_KEYBINDINGS.filter((rule) => rule !== defaultCtrlEnterSteer),
+    ]);
+    expect(extractKeybindingOverrides(migratedCtrlEnterSteer)).toBe(migratedCtrlEnterSteer);
+
+    const defaultWithoutCtrlEnterSteer = DEFAULT_KEYBINDINGS.filter(
+      (rule) => rule !== defaultCtrlEnterSteer,
+    );
+    const defaultModShiftSteerIndex = defaultWithoutCtrlEnterSteer.findIndex(
+      (rule) => rule.command === "thread.steerQueuedMessage",
+    );
+    const ctrlEnterBeforeSend = compileResolvedKeybindingsConfig([
+      ...defaultWithoutCtrlEnterSteer.slice(0, defaultModShiftSteerIndex + 1),
+      defaultCtrlEnterSteer,
+      ...defaultWithoutCtrlEnterSteer.slice(defaultModShiftSteerIndex + 1),
+    ]);
+    expect(extractKeybindingOverrides(ctrlEnterBeforeSend)).toBe(ctrlEnterBeforeSend);
+
+    // Re-declaring `composer.sendAlternate` after default `ctrl+enter` steer must also fall back
+    // because `mod+enter` collides with `ctrl+enter` on non-Mac when `composerRequiresModifier` is false.
+    const sendAltAfterCtrlEnterSteer = mergeWithDefaultKeybindings(
+      compileResolvedKeybindingsConfig([
+        {
+          key: "mod+enter",
+          command: "composer.sendAlternate",
+          when: "composerFocus && turnRunning",
+        },
+      ]),
+    );
+    expect(extractKeybindingOverrides(sendAltAfterCtrlEnterSteer)).toBe(sendAltAfterCtrlEnterSteer);
 
     // `composer.sendAndNextThread` transforms `mod+enter` -> `mod+shift+enter` when
     // `composerRequiresModifier` is true and stays `mod+enter` when false.
@@ -199,16 +249,28 @@ describe("extractKeybindingOverrides", () => {
       sendNextAfterShiftedOverride,
     );
 
-    // Even alongside an unrelated override, reordered steer must still trigger fallback.
+    // Even alongside an unrelated override, reordered default steer rules must still trigger fallback.
     const reorderedSteerWithOtherOverride = mergeWithDefaultKeybindings(
       compileResolvedKeybindingsConfig([
         { key: "mod+alt+y", command: "terminal.toggle" },
-        { key: "mod+shift+enter", command: "thread.steerQueuedMessage", when: "!terminalFocus" },
+        ...defaultSteerRules,
       ]),
     );
     expect(extractKeybindingOverrides(reorderedSteerWithOtherOverride)).toBe(
       reorderedSteerWithOtherOverride,
     );
+
+    // Re-declaring only `mod+shift+enter` drops the `ctrl+enter` default, so it compacts to a single
+    // override whose merge preserves the reordered `mod+shift+enter` precedence and omits `ctrl+enter`.
+    const singleModShiftSteer = mergeWithDefaultKeybindings(
+      compileResolvedKeybindingsConfig([
+        { key: "mod+shift+enter", command: "thread.steerQueuedMessage", when: "!terminalFocus" },
+      ]),
+    );
+    const compactSingleModShiftSteer = extractKeybindingOverrides(singleModShiftSteer);
+    expect(compactSingleModShiftSteer).toHaveLength(1);
+    expect(compactSingleModShiftSteer[0]?.command).toBe("thread.steerQueuedMessage");
+    expect(mergeWithDefaultKeybindings(compactSingleModShiftSteer)).toEqual(singleModShiftSteer);
 
     // A custom steer shortcut still compacts to a single override while preserving both modes.
     const customSteer = mergeWithDefaultKeybindings(

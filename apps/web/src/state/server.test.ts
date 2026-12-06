@@ -170,13 +170,14 @@ describe("createShortcutKeybindingsAtom", () => {
       ),
     ).toBe("chat.new");
 
-    // Re-declaring default `thread.steerQueuedMessage` after `composer.sendAlternate` preserves
-    // `Mod+Shift+Enter` steer precedence under `composerRequiresModifier: true`.
+    // Re-declaring default `thread.steerQueuedMessage` rules after `composer.sendAlternate` preserves
+    // both `Mod+Shift+Enter` and `Ctrl+Enter` steer precedence under `composerRequiresModifier`.
     const reorderedSteerFull = compileResolvedKeybindingsConfig([
       ...DEFAULT_KEYBINDINGS.filter((rule) => rule.command !== "thread.steerQueuedMessage"),
-      { key: "mod+shift+enter", command: "thread.steerQueuedMessage", when: "!terminalFocus" },
+      ...DEFAULT_KEYBINDINGS.filter((rule) => rule.command === "thread.steerQueuedMessage"),
     ]);
     const extractedSteer = extractKeybindingOverrides(reorderedSteerFull);
+    expect(extractedSteer).toBe(reorderedSteerFull);
     const withReorderedSteer = makeHarness({
       primaryEnvironmentId: PRIMARY,
       primaryConfig: {
@@ -210,6 +211,44 @@ describe("createShortcutKeybindingsAtom", () => {
             },
           ),
         ).toBe("thread.steerQueuedMessage");
+        expect(
+          resolveShortcutCommand(
+            { key: "Enter", metaKey: false, ctrlKey: true, shiftKey: false, altKey: false },
+            withReorderedSteer.keybindings(),
+            {
+              platform,
+              context: {
+                composerFocus: true,
+                editableFocus: true,
+                composerEmpty: true,
+                turnRunning: true,
+                composerRequiresModifier,
+              },
+            },
+          ),
+        ).toBe("thread.steerQueuedMessage");
+        expect(
+          resolveShortcutCommand(
+            { key: "Enter", metaKey: false, ctrlKey: true, shiftKey: false, altKey: false },
+            withReorderedSteer.keybindings(),
+            {
+              platform,
+              context: {
+                composerFocus: true,
+                editableFocus: true,
+                composerEmpty: false,
+                turnRunning: true,
+                composerRequiresModifier,
+              },
+            },
+          ),
+        ).toBe(
+          platform === "MacIntel"
+            ? "thread.steerQueuedMessage"
+            : composerRequiresModifier
+              ? null
+              : "composer.sendAlternate",
+        );
         expect(
           resolveShortcutCommand(
             { key: "Enter", ...modifier, shiftKey: composerRequiresModifier, altKey: false },
