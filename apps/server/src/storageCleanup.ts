@@ -608,20 +608,28 @@ const make = Effect.gen(function* () {
       // Publication a surviving repository proves. An in-tree remote is removed with the worktree,
       // so follow its own remotes instead of counting its refs.
       const publishedRefs = Effect.fn("storageCleanup.nestedRepositoryPublishedRefs")(
-        function* (repositoryPath: string, depth: number, visited: ReadonlySet<string>) {
+        function* (
+          repositoryPath: string,
+          depth: number,
+          visited: ReadonlySet<string>,
+        ): Effect.fn.Return<ReadonlyArray<string>> {
           if (depth > 3) return [];
           const key = pathKey(repositoryPath);
           if (visited.has(key)) return [];
           const nextVisited = new Set(visited).add(key);
           const published: string[] = [];
-          for (const { configured } of yield* repositoryRemotes(repositoryPath)) {
-            const url = yield* readableLocalRemote(repositoryPath, [], configured);
+          for (const { configured } of yield* repositoryRemotes(repositoryPath).pipe(
+            Effect.orElseSucceed(() => []),
+          )) {
+            const url = yield* readableLocalRemote(repositoryPath, [], configured).pipe(
+              Effect.orElseSucceed(() => undefined),
+            );
             if (url === undefined) continue;
             const real = yield* fs.realPath(url).pipe(Effect.orElseSucceed(() => url));
             published.push(
               ...(removedWithWorktree(real)
                 ? yield* publishedRefs(real, depth + 1, nextVisited)
-                : yield* remoteRefs(repositoryPath, url)),
+                : yield* remoteRefs(repositoryPath, url).pipe(Effect.orElseSucceed(() => []))),
             );
           }
           return published;
@@ -649,7 +657,7 @@ const make = Effect.gen(function* () {
         });
       });
       const unpushedCommits = Effect.fnUntraced(function* (gitDir: string[]) {
-        const published = yield* publishedRefs(target, 0, new Set());
+        const published = [...(yield* publishedRefs(target, 0, new Set()))];
         const remotes = yield* git.execute({
           operation: "StorageCleanup.nestedRepositoryRemotes",
           cwd: target,
