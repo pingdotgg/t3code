@@ -1,4 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
+import type { ContextAgentGoalBoard } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -10,6 +11,9 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import { makeContextAgentBoardFeeds } from "./boardFeed.ts";
+import recordedBoard from "./fixtures/board.json" with { type: "json" };
+import recordedKanban from "./fixtures/kanban.json" with { type: "json" };
+import recordedSession from "./fixtures/session.json" with { type: "json" };
 
 const SESSION = "session-1";
 const target = { appUrl: "http://engine.test/", sessionId: SESSION };
@@ -27,6 +31,61 @@ const agent = (id: string, status: string, board: object | null) => ({
 });
 const cardAgent = (status: string) =>
   agent("card-c1-g1", status, { goalInstanceId: "goal-1", cardId: "c1", role: "card" });
+
+/** A Plan step as the board reads it, with the fields a card always has. */
+const planCard = (card: {
+  readonly id: string;
+  readonly title: string;
+  readonly status: string;
+  readonly hold?: object;
+  readonly approval?: object;
+}) => ({
+  description: "",
+  dependsOn: [],
+  acceptanceCriteria: [],
+  ruleRefs: [],
+  outcomes: [],
+  evidence: [],
+  ...card,
+});
+
+const goalArtifact = (statement: string, status = "active") => ({
+  version: 1,
+  statement,
+  outcomes: [],
+  constraints: [],
+  nonGoals: [],
+  assumptions: [],
+  openQuestions: [],
+  status,
+  updatedAt: "2026-12-06T10:00:00.000Z",
+});
+
+/** The board part the default app answers: one card in progress, the Goal running. */
+const parserBoard: ContextAgentGoalBoard = {
+  goal: { statement: "Ship the parser", status: "active" },
+  running: true,
+  paused: false,
+  loop: "healthy",
+  plannerStalled: false,
+  targetBranch: null,
+  merge: null,
+  outcomes: [],
+  cards: [
+    {
+      id: "c1",
+      number: 1,
+      title: "Write the parser",
+      status: "in_progress",
+      held: false,
+      approval: null,
+      outcomes: [],
+      dependsOn: [],
+      failures: 0,
+      stop: null,
+    },
+  ],
+};
 
 const taskMessage = {
   id: "u1",
@@ -60,13 +119,25 @@ const makeEngine = Effect.gen(function* () {
     known: true,
     /** The card agent's conversation, as its transcript page answers it. */
     messages: [taskMessage] as ReadonlyArray<object>,
+    /** What the board, kanban and conversation reads answer. */
+    board: {
+      plan: { version: 1, status: "executing", summary: "Parse it" },
+      cards: [{ card: planCard({ id: "c1", title: "Write the parser", status: "in_progress" }) }],
+      outcomes: [],
+      history: [],
+      pendingChanges: [],
+    } as object,
+    kanban: { active: true, goalInstanceId: "goal-1", cards: [] } as object,
+    session: { workflow: { phase: "running", goal: goalArtifact("Ship the parser") } } as object,
   };
   const reads = yield* Ref.make<Record<string, number>>({});
   const streams = yield* Queue.unbounded<EventStream>();
   const encoder = new TextEncoder();
   const client = HttpClient.make((request) =>
     Effect.gen(function* () {
-      const path = new URL(request.url).pathname.replace(`/api/sessions/${SESSION}/`, "");
+      // The conversation's own read is counted as `session`.
+      const path =
+        new URL(request.url).pathname.replace(`/api/sessions/${SESSION}`, "").slice(1) || "session";
       yield* Ref.update(reads, (counts) => ({ ...counts, [path]: (counts[path] ?? 0) + 1 }));
       if (path === "events") {
         const cancelled = Deferred.makeUnsafe<void>();
@@ -92,10 +163,12 @@ const makeEngine = Effect.gen(function* () {
       switch (path) {
         case "subagents":
           return answer(state.agents);
+        case "session":
+          return answer(state.session);
         case "kanban":
-          return answer({ active: true, goalInstanceId: "goal-1", cards: [] });
+          return answer(state.kanban);
         case "board":
-          return answer({ cards: [{ card: { id: "c1", title: "Write the parser" } }] });
+          return answer(state.board);
         case "subagents/card-c1-g1":
           return answer({
             subagent: state.agents[0],
@@ -156,6 +229,7 @@ describe("context-agent board feed", () => {
             endedAt: null,
           },
         ],
+        board: parserBoard,
       });
       assert.deepEqual(yield* Queue.take(second), opened);
 
@@ -177,6 +251,7 @@ describe("context-agent board feed", () => {
         subagents: 3,
         kanban: 2,
         board: 2,
+        session: 2,
       });
       yield* Scope.close(scope, Exit.void);
     }),
@@ -206,6 +281,7 @@ describe("context-agent board feed", () => {
         subagents: 2,
         kanban: 2,
         board: 2,
+        session: 2,
       });
 
       // One viewer leaving keeps the stream for the other.
@@ -269,6 +345,7 @@ describe("context-agent board feed", () => {
         subagents: 1,
         kanban: 1,
         board: 2,
+        session: 1,
         "subagents/card-c1-g1": 2,
       });
       yield* Scope.close(scope, Exit.void);
@@ -286,6 +363,233 @@ describe("context-agent board feed", () => {
       );
       (yield* Queue.take(engine.streams)).send(ready);
       assert.isNull(yield* Queue.take(seen));
+      yield* Scope.close(scope, Exit.void);
+    }),
+  );
+
+  it.effect("builds the Goal board from the app's recorded board, kanban and Goal", () =>
+    Effect.gen(function* () {
+      const engine = yield* makeEngine;
+      engine.state.board = recordedBoard;
+      engine.state.kanban = recordedKanban;
+      engine.state.session = recordedSession;
+      const feeds = yield* makeContextAgentBoardFeeds(engine.client, options);
+      const scope = yield* Scope.make();
+      const seen = yield* watch(feeds.subscribe(target), scope);
+      (yield* Queue.take(engine.streams)).send(ready);
+      const board = (yield* Queue.take(seen))?.board;
+      if (board == null) return assert.fail("the board was not read");
+
+      assert.strictEqual(board.goal?.status, "active");
+      assert.match(board.goal?.statement ?? "", /^shadcn→ui-sdk 전환 2단계/);
+      assert.deepEqual(
+        {
+          running: board.running,
+          paused: board.paused,
+          loop: board.loop,
+          plannerStalled: board.plannerStalled,
+          targetBranch: board.targetBranch,
+          merge: board.merge,
+        },
+        {
+          running: true,
+          paused: false,
+          loop: "healthy",
+          plannerStalled: false,
+          targetBranch: "main",
+          merge: null,
+        },
+      );
+      assert.deepEqual(
+        board.outcomes.map((outcome) => [outcome.id, outcome.state, outcome.summary]),
+        [
+          ["o1", "in_progress", null],
+          ["o2", "in_progress", null],
+          ["o3", "in_progress", null],
+          ["o4", "in_progress", null],
+        ],
+      );
+      // Numbers are the Plan's order, as the engine's `/board` command counts them.
+      assert.deepEqual(
+        board.cards.map((card) => [card.number, card.id, card.status, card.failures]),
+        [
+          [1, "card-field-tests", "done", 0],
+          [2, "s0", "done", 0],
+          [3, "s1", "done", 0],
+          [4, "s3", "done", 0],
+          [5, "s5", "done", 0],
+          [6, "s6", "human_decision", 3],
+          [7, "s7", "backlog", 0],
+          [8, "card-c0a6b45c", "done", 0],
+          [9, "card-e9d863fc", "done", 0],
+          [10, "card-31f77b2a", "done", 0],
+          [11, "card-8b19f9c6", "done", 0],
+          [12, "card-1cd9f793", "done", 0],
+          [13, "sheet-redo", "done", 0],
+          [14, "s10", "done", 0],
+        ],
+      );
+      assert.deepEqual(board.cards[5], {
+        id: "s6",
+        number: 6,
+        title: "커맨드·콤보 교체 — command(cmdk 제거)·combobox",
+        status: "human_decision",
+        held: false,
+        approval: null,
+        outcomes: ["o1", "o2", "o3", "o4"],
+        dependsOn: ["s0", "s1", "card-8b19f9c6", "card-1cd9f793", "sheet-redo"],
+        failures: 3,
+        stop: { reason: "repeated_failure", failure: "agent", note: null },
+      });
+      // The checker's own words come along, cut short.
+      const regressed = board.cards[2]?.stop;
+      assert.strictEqual(regressed?.reason, "upstream_regressed");
+      assert.match(regressed?.note ?? "", /^Two things must be fixed in the card's own files\./);
+      assert.strictEqual(regressed?.note?.length, 800);
+      assert.isTrue(regressed?.note?.endsWith("…"));
+      // The cards' long tasks stay behind: the snapshot is under a third of what the app answered.
+      assert.isBelow(JSON.stringify(board).length, JSON.stringify(recordedBoard).length / 3);
+      yield* Scope.close(scope, Exit.void);
+    }),
+  );
+
+  it.effect("reads holds, approvals, the merge and a stopped loop, and skips unknown cards", () =>
+    Effect.gen(function* () {
+      const engine = yield* makeEngine;
+      engine.state.board = {
+        plan: { version: 3, status: "executing", summary: "Parse it" },
+        cards: [
+          {
+            card: planCard({
+              id: "a",
+              title: "Write the lexer",
+              status: "backlog",
+              hold: { by: { _tag: "User" }, at: "2026-12-06T10:00:00.000Z" },
+            }),
+          },
+          { card: planCard({ id: "b", title: "A newer column", status: "archived" }) },
+          {
+            card: planCard({
+              id: "c",
+              title: "Rewrite billing",
+              status: "backlog",
+              approval: {
+                requestedBy: { _tag: "Orchestrator", runId: "run-1" },
+                at: "2026-12-06T10:00:00.000Z",
+                review: { decision: "block", reason: "It touches billing." },
+              },
+            }),
+          },
+        ],
+        outcomes: [
+          { id: "O1", text: "The parser ships", status: { _tag: "Met", summary: "Tests pass." } },
+          { id: "O2", text: "A newer state", status: { _tag: "Rechecking" } },
+        ],
+        history: [],
+        pendingChanges: [],
+      };
+      engine.state.kanban = {
+        active: true,
+        goalInstanceId: "goal-1",
+        mode: "worktree",
+        goalChange: null,
+        cards: [
+          {
+            cardId: "a",
+            status: "backlog",
+            reason: { _tag: "MergeConflict", files: ["src/lexer.ts", "src/token.ts"] },
+            failures: 1,
+            replans: 0,
+            conflictRounds: 1,
+          },
+        ],
+        schedule: {
+          targetBranch: "main",
+          dependsOn: [],
+          waitingOn: [],
+          merge: { _tag: "PullRequestCreated", url: "https://forge.test/pr/7" },
+          upstreamPending: false,
+          otherGoals: [],
+        },
+        loop: { _tag: "Exhausted", error: "KanbanStorageFailed" },
+        plannerStalled: true,
+        goalPaused: true,
+        unjudgedOutcomes: [],
+      };
+      const feeds = yield* makeContextAgentBoardFeeds(engine.client, options);
+      const scope = yield* Scope.make();
+      const seen = yield* watch(feeds.subscribe(target), scope);
+      (yield* Queue.take(engine.streams)).send(ready);
+      const board = (yield* Queue.take(seen))?.board;
+
+      assert.deepEqual(board?.cards, [
+        {
+          id: "a",
+          number: 1,
+          title: "Write the lexer",
+          status: "backlog",
+          held: true,
+          approval: null,
+          outcomes: [],
+          dependsOn: [],
+          failures: 1,
+          stop: { reason: "merge_conflict", failure: null, note: "src/lexer.ts, src/token.ts" },
+        },
+        {
+          id: "c",
+          number: 3,
+          title: "Rewrite billing",
+          status: "backlog",
+          held: false,
+          approval: { review: { decision: "block", reason: "It touches billing." } },
+          outcomes: [],
+          dependsOn: [],
+          failures: 0,
+          stop: null,
+        },
+      ]);
+      assert.deepEqual(board?.outcomes, [
+        { id: "O1", text: "The parser ships", state: "met", summary: "Tests pass." },
+      ]);
+      assert.deepEqual(board?.merge, {
+        state: "pull_request_created",
+        url: "https://forge.test/pr/7",
+        note: null,
+      });
+      assert.strictEqual(board?.loop, "stopped");
+      assert.isTrue(board?.paused);
+      assert.isTrue(board?.plannerStalled);
+      yield* Scope.close(scope, Exit.void);
+    }),
+  );
+
+  it.effect("has no board in Chat mode without a Plan, and none running without a loop", () =>
+    Effect.gen(function* () {
+      const engine = yield* makeEngine;
+      engine.state.board = { plan: null, cards: [], outcomes: [], history: [], pendingChanges: [] };
+      engine.state.kanban = { active: false };
+      engine.state.session = { workflow: { phase: "chat", goal: goalArtifact("Old Goal") } };
+      const feeds = yield* makeContextAgentBoardFeeds(engine.client, options);
+      const scope = yield* Scope.make();
+      const seen = yield* watch(feeds.subscribe(target), scope);
+      const stream = yield* Queue.take(engine.streams);
+      stream.send(ready);
+      assert.isNull((yield* Queue.take(seen))?.board);
+
+      // A Goal being shaped has a board before it has cards.
+      engine.state.session = { workflow: { phase: "shaping", goal: goalArtifact("New Goal") } };
+      stream.send(changed("run-state"));
+      assert.deepEqual((yield* Queue.take(seen))?.board, {
+        goal: { statement: "New Goal", status: "active" },
+        running: false,
+        paused: false,
+        loop: "healthy",
+        plannerStalled: false,
+        targetBranch: null,
+        merge: null,
+        outcomes: [],
+        cards: [],
+      });
       yield* Scope.close(scope, Exit.void);
     }),
   );

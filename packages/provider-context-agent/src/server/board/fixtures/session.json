@@ -1,0 +1,31 @@
+{
+  "workflow": {
+    "phase": "running",
+    "goal": {
+      "version": 2,
+      "statement": "shadcn→ui-sdk 전환 2단계: apps/agent/app/components/ui의 1:1 대응 22개 컴포넌트(button·input·textarea·switch·select·combobox·command·dialog·alert-dialog·dropdown-menu·tabs·tooltip·hover-card·popover·collapsible·toggle·field·label·separator·scroll-area·progress·sheet)를 @ui-sdk/react 배포 컴포넌트로 교체해, 그 22개 파일에서 @shadcn/react와 @base-ui/react 의존을 완전히 없앤다. dropdown-menu→Menu, sheet→Drawer처럼 이름만 다른 대응을 포함한다. 공개 API는 변경 가능하되 변경마다 docs/decisions.md에 날짜와 함께 기록하고 사용자에게 보고한다. 최종 목표는 저장소 전체에서 shadcn과 Base UI를 제거하는 것이며, 이 Goal은 그 다음 단계다.",
+      "outcomes": [
+        {
+          "id": "o1",
+          "text": "22개 컴포넌트(button·input·textarea·switch·select·combobox·command·dialog·alert-dialog·dropdown-menu·tabs·tooltip·hover-card·popover·collapsible·toggle·field·label·separator·scroll-area·progress·sheet) 파일 각각이 @ui-sdk/react 배포 컴포넌트를 사용하고 @shadcn/react·@base-ui/react import가 0건이다"
+        },
+        {
+          "id": "o2",
+          "text": "바뀐 공개 API가 docs/decisions.md에 날짜와 함께 기록되고 호출부가 새 API에 맞춰 갱신돼 있다"
+        },
+        {
+          "id": "o3",
+          "text": "교체 대상 컴포넌트의 기존 동작(variant·data-* 계약 등 README Invariants)이 타입으로 확인되지 않는 동작에 한해 behavior 테스트로 확인된다"
+        },
+        {
+          "id": "o4",
+          "text": "pnpm typecheck, apps/agent에서 vp check, apps/agent의 UI 컴포넌트 테스트가 통과한다. 샌드박스가 127.0.0.1 listen()을 차단해 사전 실패하는 server 테스트 4개(launch-project·serve·dev-hmr-api-recovery·dev-process)는 환경 차단으로 제외한다(CI/로컬에서 별도 확인)"
+        }
+      ],
+      "status": "active",
+      "updatedAt": "2026-12-05T18:12:39.474Z"
+    },
+    "plan": null,
+    "ledger": []
+  }
+}

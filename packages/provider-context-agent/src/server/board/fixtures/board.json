@@ -1,0 +1,412 @@
+{
+  "plan": {
+    "version": 19,
+    "status": "executing",
+    "summary": "1:1 대응 22개 컴포넌트를 @ui-sdk/react 배포 컴포넌트로 교체해 대상 파일에서 @shadcn/react·@base-ui/react 의존을 없앤다(command는 cmdk 제거 포함). 의존 순서를 지킨다: button·input·textarea·label·separator(리프) → field(label·separator 의존)·dialog 계열(button 의존) → combobox·command(button·dialog 의존). 비대상 소비자(input-group·sidebar·toggle-group·trace·button-group·item·attachment·code-block)가 쓰는 export 시그니처는 유지하고, 파일 스코프를 카드별로 분리해 병렬 실행한다. s7에서 README·decisions 정합성과 전체 검증을 확인한다."
+  },
+  "cards": [
+    {
+      "card": {
+        "id": "card-field-tests",
+        "title": "field behavior 테스트 — field.tsx 테스트 추가",
+        "description": "field 카드 재플랜(2026-12-05) 2/2 — 선행 카드(card-31f77b2a)가 교체한 field.tsx에 대해 타입으로 확인되지 않는 동작(variant·data-slot 계약, 라벨-컨트롤 연결, 에러 표시 등 README Invariants)만 behavior 테스트로 추가한다. 컨텍스트 절약(엄격): (1) field.tsx는 현재 상태만 읽고 문서를 다시 읽지 않는다 — 필요한 정보는 구현 코드에 있다. (2) 테스트 파일 하나만 추가하고 그 외 파일은 만지지 않는다. (3) 기존 테스트 스타일은 필요한 부분만 참고. 검증은 cd apps/agent && vp test와 pnpm typecheck. 워크트리에서 lint 시작이 'Unknown plugin: effecttsgo'로 실패하면 목록의 effect-tsgo 우회 명령 사용.",
+        "dependsOn": ["card-31f77b2a"],
+        "acceptanceCriteria": [
+          "field의 타입으로 확인되지 않는 동작에 대한 behavior 테스트가 존재하고 cd apps/agent && vp test에서 통과한다",
+          "field.tsx의 구현은 테스트 추가 외 변경되지 않는다",
+          "pnpm typecheck이 통과한다"
+        ],
+        "ruleRefs": ["workflow.plan.testing@1"],
+        "outcomes": ["o3"],
+        "status": "done",
+        "evidence": []
+      },
+      "lastChange": {
+        "author": {
+          "_tag": "Orchestrator",
+          "runId": "kanban:ae92f007-a594-4573-a41e-df4e9342685b"
+        },
+        "at": "2026-12-05T13:32:18.650Z"
+      }
+    },
+    {
+      "card": {
+        "id": "s0",
+        "title": "2단계 지침 갱신 — AGENTS.md·decisions.md",
+        "description": "apps/agent/AGENTS.md의 UI 지침(12행 'UI는 기본적으로 shadcn 흐름을 유지…', 16행 범위 설명)을 이 Goal의 2단계 범위(1:1 대응 22개를 @ui-sdk/react 배포 컴포넌트로 교체, 대상 파일에서 @shadcn/react·@base-ui/react 제거)로 갱신한다. docs/decisions.md에 2단계 개시 결정을 날짜와 함께 기록한다. 대상 컴포넌트 파일은 건드리지 않는다.",
+        "dependsOn": [],
+        "acceptanceCriteria": [
+          "apps/agent/AGENTS.md의 UI 지침이 1:1 대응 22개의 @ui-sdk/react 교체를 2단계 범위로 명시한다",
+          "docs/decisions.md에 2단계 개시 결정이 날짜와 함께 기록돼 있다",
+          "apps/agent/app/components/ui의 컴포넌트 파일은 수정되지 않는다"
+        ],
+        "ruleRefs": ["workflow.plan.documentation@1"],
+        "outcomes": ["o1", "o2"],
+        "status": "done",
+        "evidence": []
+      },
+      "lastChange": null
+    },
+    {
+      "card": {
+        "id": "s1",
+        "title": "리프 컴포넌트 교체 — button·input·textarea·label·separator",
+        "description": "5개 파일을 @ui-sdk/react 배포 컴포넌트로 교체한다: button→@ui-sdk/react/button, input→…/input, textarea→…/textarea, label→…/label, separator→…/separator. 먼저 node_modules/@ui-sdk/react의 버전별 문서(0.1.0-beta.23)와 .agents/skills/ui-sdk 스킬을 읽는다. 비대상 소비자가 쓰는 export 시그니처를 유지한다: input-group→Button·Input·Textarea, button-group·item·sidebar→Separator, attachment·code-block·sidebar→Button. 유지가 불가능해 API를 바꾸면 decisions.md에 날짜와 함께 기록하고 비대상 소비자가 깨지지 않게 호환 래퍼로 해소한다(비대상 파일은 수정 금지). README Invariants의 variant·data-slot 계약을 유지하고, 타입으로 확인되지 않는 동작만 behavior 테스트로 추가한다. 스타일은 app.css 토큰·README 치환 표 클래스(임의값 금지). 새 줄에 커밋 ratchet 규칙(no-let·no-switch·no-throw·no-unknown-type 등)이 적용된다. 검증은 프로젝트 명령 목록 사용(vp check가 'Unknown plugin: effecttsgo'로 실패하는 워크트리에서는 목록의 effect-tsgo 우회 명령 사용).",
+        "dependsOn": ["s0"],
+        "acceptanceCriteria": [
+          "button·input·textarea·label·separator 5개 파일이 @ui-sdk/react 배포 컴포넌트를 사용하고 @shadcn/react·@base-ui/react import가 0건이다",
+          "비대상 소비자(input-group·button-group·item·sidebar·attachment·code-block)가 쓰는 export 시그니처가 유지돼 그 파일들이 수정 없이 컴파일된다",
+          "공개 API를 바꿨으면 docs/decisions.md에 날짜와 함께 기록돼 있고, 바꾸지 않았으면 기록을 추가하지 않는다",
+          "타입으로 확인되지 않는 동작(variant·data-*)의 behavior 테스트가 추가돼 cd apps/agent && vp test에서 통과한다",
+          "pnpm typecheck이 통과한다"
+        ],
+        "ruleRefs": ["workflow.plan.testing@1", "workflow.plan.documentation@1"],
+        "outcomes": ["o1", "o2", "o3", "o4"],
+        "status": "done",
+        "evidence": []
+      },
+      "lastChange": null
+    },
+    {
+      "card": {
+        "id": "s3",
+        "title": "오버레이·전이 컴포넌트 교체 — popover·tooltip·hover-card·collapsible·tabs",
+        "description": "5개 파일을 @ui-sdk/react 배포 컴포넌트로 교체한다: popover→…/popover, tooltip→…/tooltip, hover-card→…/hover-card(base-ui preview-card 기반을 ui-sdk hover-card로), collapsible→…/collapsible, tabs→…/tabs. 비대상 소비자 시그니처 유지: sidebar→Tooltip·TooltipContent·TooltipTrigger, trace→Collapsible·CollapsibleContent·CollapsibleTrigger. 공통 규칙은 s1과 같다.",
+        "dependsOn": ["s0"],
+        "acceptanceCriteria": [
+          "popover·tooltip·hover-card·collapsible·tabs 5개 파일이 @ui-sdk/react 배포 컴포넌트를 사용하고 @shadcn/react·@base-ui/react import가 0건이다",
+          "tooltip의 export 시그니처가 유지된다(sidebar가 소비), collapsible의 export 시그니처가 유지된다(trace가 소비)",
+          "공개 API 변경은 docs/decisions.md에 날짜와 함께 기록돼 있다",
+          "타입으로 확인되지 않는 동작의 behavior 테스트가 cd apps/agent && vp test에서 통과하고 pnpm typecheck이 통과한다"
+        ],
+        "ruleRefs": ["workflow.plan.testing@1", "workflow.plan.documentation@1"],
+        "outcomes": ["o1", "o2", "o3", "o4"],
+        "status": "done",
+        "evidence": []
+      },
+      "lastChange": null
+    },
+    {
+      "card": {
+        "id": "s5",
+        "title": "메뉴·선택 컴포넌트 교체 — dropdown-menu(→Menu)·select",
+        "description": "2개 파일을 @ui-sdk/react 배포 컴포넌트로 교체한다: dropdown-menu→…/menu(이름만 다른 1:1 대응, base-ui Menu 기반이라 구조가 유사), select→…/select. 두 파일은 다른 대상 컴포넌트를 import하지 않아 독립적이다. 대상 외 소비자를 grep으로 확인해 시그니처를 유지하고, 메뉴 아이템·체크·서브메뉴와 select의 listbox 동작은 README Invariants대로 유지한다. 공통 규칙은 s1과 같다.",
+        "dependsOn": ["s0"],
+        "acceptanceCriteria": [
+          "dropdown-menu.tsx와 select.tsx가 @ui-sdk/react 배포 컴포넌트를 사용하고 @shadcn/react·@base-ui/react import가 0건이다",
+          "공개 API 변경은 docs/decisions.md에 날짜와 함께 기록되고 호출부가 갱신돼 있다",
+          "타입으로 확인되지 않는 동작의 behavior 테스트가 cd apps/agent && vp test에서 통과하고 pnpm typecheck이 통과한다"
+        ],
+        "ruleRefs": ["workflow.plan.testing@1", "workflow.plan.documentation@1"],
+        "outcomes": ["o1", "o2", "o3", "o4"],
+        "status": "done",
+        "evidence": []
+      },
+      "lastChange": null
+    },
+    {
+      "card": {
+        "id": "s6",
+        "title": "커맨드·콤보 교체 — command(cmdk 제거)·combobox",
+        "description": "2개 파일을 @ui-sdk/react 배포 컴포넌트로 교체한다: command→…/command(cmdk 기반 구현을 ui-sdk Command로 대체해 cmdk import도 0건으로 만든다), combobox→…/combobox. command는 dialog(s4 결과)와 input-group(비대상)을 import하므로 s4 이후에 실행되고 dialog의 새 API에 맞춰 갱신한다. combobox는 button(s1 결과)과 input-group(비대상)을 import하므로 input-group의 기존 API를 그대로 사용한다(수정 금지). variant(default/composer) 등 README Invariants를 유지한다. 공통 규칙은 s1과 같다.",
+        "dependsOn": ["s0", "s1", "card-8b19f9c6", "card-1cd9f793", "sheet-redo"],
+        "acceptanceCriteria": [
+          "command.tsx와 combobox.tsx가 @ui-sdk/react 배포 컴포넌트를 사용하고 @shadcn/react·@base-ui/react·cmdk import가 0건이다",
+          "command.tsx가 s4에서 교체된 dialog의 새 API에 맞춰 갱신된다",
+          "input-group.tsx(비대상)는 수정되지 않고 그 API를 그대로 사용한다",
+          "공개 API 변경은 docs/decisions.md에 날짜와 함께 기록되고 호출부가 갱신돼 있다",
+          "타입으로 확인되지 않는 동작의 behavior 테스트가 cd apps/agent && vp test에서 통과하고 pnpm typecheck이 통과한다"
+        ],
+        "ruleRefs": ["workflow.plan.testing@1", "workflow.plan.documentation@1"],
+        "outcomes": ["o1", "o2", "o3", "o4"],
+        "status": "human_decision",
+        "evidence": []
+      },
+      "lastChange": {
+        "author": {
+          "_tag": "Orchestrator",
+          "runId": "kanban:ae92f007-a594-4573-a41e-df4e9342685b"
+        },
+        "at": "2026-12-06T06:39:44.551Z"
+      }
+    },
+    {
+      "card": {
+        "id": "s7",
+        "title": "통합·회귀 — 문서 정합성·전체 검증",
+        "description": "모든 카드의 결과를 취합 정리한다: (1) grep으로 22개 파일 전체에서 @shadcn/react·@base-ui/react import 0건을 확인하고 잔존이 있으면 이 카드에서만 해당 파일을 수정해 제거한다. (2) README.md가 바뀐 계약(variant·data-* 변화)을 반영하는지 확인·보완한다(README는 이 카드에서만 일괄 갱신 — 카드 간 충돌 회피). (3) docs/decisions.md에 날짜 기록된 API 변경을 취합해 요약 섹션을 남긴다(사용자 보고 근거). (4) 전체 검증: pnpm typecheck, cd apps/agent && vp test(UI 테스트 전체+신규), cd apps/agent && vp check — server 테스트 4개(launch-project·serve·dev-hmr-api-recovery·dev-process)는 127.0.0.1 listen() 샌드박스 차단으로 제외(CI/로컬 별도 확인).",
+        "dependsOn": [
+          "s1",
+          "card-c0a6b45c",
+          "card-e9d863fc",
+          "card-31f77b2a",
+          "s3",
+          "card-8b19f9c6",
+          "card-1cd9f793",
+          "sheet-redo",
+          "s5",
+          "s6",
+          "s10"
+        ],
+        "acceptanceCriteria": [
+          "22개 대상 파일에서 @shadcn/react와 @base-ui/react import가 0건이다(grep으로 확인)",
+          "README.md가 이번 전환의 계약 변화를 반영해 정합하다",
+          "docs/decisions.md에 이번 Goal의 API 변경이 날짜와 함께 취합 요약돼 있다",
+          "pnpm typecheck, cd apps/agent && vp test, cd apps/agent && vp check가 통과한다(server 테스트 4개 launch-project·serve·dev-hmr-api-recovery·dev-process는 127.0.0.1 listen() 샌드박스 차단으로 제외)"
+        ],
+        "ruleRefs": ["workflow.plan.testing@1", "workflow.plan.documentation@1"],
+        "outcomes": ["o1", "o2", "o3", "o4"],
+        "status": "backlog",
+        "evidence": []
+      },
+      "lastChange": {
+        "author": {
+          "_tag": "Orchestrator",
+          "runId": "01a24756-75cd-72ec-b79d-cd7481d1b2a1",
+          "toolCallId": "call_83a571da5ca84a3aa2c5631c"
+        },
+        "at": "2026-12-05T17:53:39.654Z"
+      }
+    },
+    {
+      "card": {
+        "id": "card-c0a6b45c",
+        "title": "폼·표시 교체 1 — switch·toggle·progress",
+        "description": "s2 분할(컨텍스트 한도 초과 3회 대응, 2026-12-05) — 원 s2의 switch·toggle·progress 몫. 3개 파일을 @ui-sdk/react 배포 컴포넌트로 교체한다: switch→…/switch, toggle→…/toggle, progress→…/progress. 먼저 node_modules/@ui-sdk/react 버전별 문서(0.1.0-beta.23)와 .agents/skills/ui-sdk 스킬에서 이 3개 컴포넌트 부분만 읽는다(문서 전체 일괄 읽기 금지 — 컨텍스트 절약). toggle은 toggle-group(비대상)이 toggleVariants를 import하므로 그 export 시그니처를 유지한다. README Invariants의 variant·data-slot 계약을 유지하고, 타입으로 확인되지 않는 동작만 behavior 테스트로 추가한다. 스타일은 app.css 토큰·README 치환 표 클래스(임의값 금지), 새 줄에 ratchet 규칙 적용, 비대상 파일 수정 금지. 공개 API를 바꾸면 docs/decisions.md 끝에 날짜와 함께 덧붙인다. 검증은 프로젝트 명령 목록 사용(vp check가 'Unknown plugin: effecttsgo'로 실패하면 목록의 effect-tsgo 우회 명령 사용).",
+        "dependsOn": ["s0", "s1", "s0", "s1"],
+        "acceptanceCriteria": [
+          "switch·toggle·progress 3개 파일이 @ui-sdk/react 배포 컴포넌트를 사용하고 @shadcn/react·@base-ui/react import가 0건이다",
+          "toggle.tsx의 toggleVariants export 시그니처가 유지된다(toggle-group이 소비)",
+          "공개 API 변경은 docs/decisions.md에 날짜와 함께 기록돼 있다(변경이 없으면 기록을 추가하지 않는다)",
+          "타입으로 확인되지 않는 동작의 behavior 테스트가 cd apps/agent && vp test에서 통과하고 pnpm typecheck이 통과한다"
+        ],
+        "ruleRefs": [],
+        "outcomes": ["o1", "o2", "o3", "o4"],
+        "risk": "low",
+        "status": "done",
+        "evidence": []
+      },
+      "lastChange": {
+        "author": {
+          "_tag": "Orchestrator",
+          "runId": "kanban:ae92f007-a594-4573-a41e-df4e9342685b"
+        },
+        "at": "2026-12-05T09:29:38.283Z"
+      }
+    },
+    {
+      "card": {
+        "id": "card-e9d863fc",
+        "title": "폼·표시 교체 2 — scroll-area",
+        "description": "s2 분할(컨텍스트 한도 초과 3회 대응, 2026-12-05) — 원 s2의 scroll-area 몫. scroll-area.tsx를 @ui-sdk/react/scroll-area로 교체한다. 골 6b885f3c에서 message-scroller가 @ui-sdk/react/scroll-area(stickToEnd·controller·ScrollAreaScrollToEnd)를 직접 쓴 선례가 있어 설치된 패키지의 실제 API가 검증돼 있다 — node_modules/@ui-sdk/react의 scroll-area 문서 부분과 message-scroller.tsx의 사용례를 먼저 읽는다(문서 전체 일괄 읽기 금지). scroll-area.tsx의 기존 export 소비자를 grep으로 확인해 시그니처를 유지한다(비대상 파일 수정 금지). README Invariants 계약 유지, 타입으로 확인되지 않는 동작만 behavior 테스트, app.css 토큰 클래스(임의값 금지), ratchet 규칙, 공개 API 변경 시 decisions.md 끝에 기록. 검증은 프로젝트 명령 목록 사용(effecttsgo 우회 포함).",
+        "dependsOn": ["s0", "s1", "s0", "s1"],
+        "acceptanceCriteria": [
+          "scroll-area.tsx가 @ui-sdk/react 배포 컴포넌트를 사용하고 @shadcn/react·@base-ui/react import가 0건이다",
+          "scroll-area export의 기존 소비자(grep으로 확인)가 수정 없이 컴파일된다",
+          "공개 API 변경은 docs/decisions.md에 날짜와 함께 기록돼 있다(변경이 없으면 기록을 추가하지 않는다)",
+          "타입으로 확인되지 않는 동작의 behavior 테스트가 cd apps/agent && vp test에서 통과하고 pnpm typecheck이 통과한다"
+        ],
+        "ruleRefs": [],
+        "outcomes": ["o1", "o2", "o3", "o4"],
+        "risk": "low",
+        "status": "done",
+        "evidence": []
+      },
+      "lastChange": {
+        "author": {
+          "_tag": "Orchestrator",
+          "runId": "kanban:ae92f007-a594-4573-a41e-df4e9342685b"
+        },
+        "at": "2026-12-05T08:05:07.607Z"
+      }
+    },
+    {
+      "card": {
+        "id": "card-31f77b2a",
+        "title": "field 교체 본체 — field.tsx (테스트 별도)",
+        "description": "field 카드 재플랜(컨텍스트 한도 초과 3회 대응, 2026-12-05) — behavior 테스트는 후속 카드(card-field-tests)로 분리됐으므로 이 카드는 테스트를 쓰지 않는다. 컨텍스트 절약(엄격): (1) 읽는 것은 field.tsx·node_modules/@ui-sdk/react 0.1.0-beta.23 field 문서의 field 부분만·label·separator의 새 export 시그니처(grep 결과 일부)뿐이다. (2) node_modules 문서를 find/ls로 훑지 말고 field.tsx의 import 문이 참고하는 부분만 연다. (3) README Invariants 중 field 관련 문단만 본다. (4) 스킬 문서(.agents/skills/ui-sdk)는 읽지 않는다 — s1 결과물이 선례다. 교체: FieldSet·FieldLegend 같은 레이아웃 파트는 자작 유지하고 상호작용 파트(Field·FieldLabel·FieldDescription·FieldError 등)를 ui-sdk Field로 대체한다 — 어떤 파트를 대체했는지 카드 보고에 명시. field export의 기존 소비자를 grep으로 확인해 시그니처를 유지하거나(비대상 파일 수정 금지) 호환을 확보한다. README Invariants 계약 유지, app.css 토큰 클래스(임의값 금지), 새 줄에 ratchet 규칙 적용, 공개 API 변경 시 decisions.md 끝에 날짜와 함께 기록. 검증은 pnpm typecheck + 프로젝트 명령 목록(effecttsgo 우회 포함).",
+        "dependsOn": ["s0", "s1", "s0", "s1"],
+        "acceptanceCriteria": [
+          "field.tsx가 @ui-sdk/react 배포 컴포넌트를 사용하고 @shadcn/react·@base-ui/react import가 0건이다",
+          "field.tsx가 s1에서 교체된 label·separator의 새 API에 맞춰 갱신돼 컴파일된다",
+          "field의 기존 소비자(grep으로 확인)가 수정 없이 컴파일되거나 호출부가 새 API에 맞춰 갱신된다",
+          "공개 API 변경은 docs/decisions.md에 날짜와 함께 기록돼 있다(변경이 없으면 기록을 추가하지 않는다)",
+          "pnpm typecheck이 통과한다"
+        ],
+        "ruleRefs": [],
+        "outcomes": ["o1", "o2", "o3", "o4"],
+        "risk": "medium",
+        "status": "done",
+        "evidence": []
+      },
+      "lastChange": {
+        "author": {
+          "_tag": "Orchestrator",
+          "runId": "kanban:ae92f007-a594-4573-a41e-df4e9342685b"
+        },
+        "at": "2026-12-05T13:26:24.200Z"
+      }
+    },
+    {
+      "card": {
+        "id": "card-8b19f9c6",
+        "title": "다이얼로그 계열 교체 1 — dialog",
+        "description": "s4 분할(컨텍스트 한도 초과 3회 대응, 2026-12-05) — 원 s4의 dialog 몫. dialog.tsx를 @ui-sdk/react/dialog로 교체한다. 먼저 node_modules/@ui-sdk/react 버전별 문서(0.1.0-beta.23)의 dialog 부분과 .agents/skills/ui-sdk 스킬에서 dialog 관련 부분만 읽는다(문서 전체 일괄 읽기 금지 — 컨텍스트 절약, s2·s4 원카드가 컨텍스트 초과로 반복 실패함). dialog export의 기존 소비자를 grep으로 확인해 시그니처를 유지한다(command(s6)이 이 파일의 새 API에 맞춰 갱신될 예정이므로 s6에 영향을 줄 API 변경은 decisions.md에 명확히 기록). README Invariants의 data-slot 계약 유지, 타입으로 확인되지 않는 동작만 behavior 테스트, app.css 토큰 클래스(임의값 금지), 새 줄에 ratchet 규칙 적용, 비대상 파일 수정 금지. 공개 API 변경은 decisions.md 끝에 날짜와 함께 덧붙인다. 검증은 프로젝트 명령 목록 사용(vp check가 'Unknown plugin: effecttsgo'로 실패하면 목록의 effect-tsgo 우회 명령 사용).",
+        "dependsOn": ["s0", "s1", "s0", "s1"],
+        "acceptanceCriteria": [
+          "dialog.tsx가 @ui-sdk/react 배포 컴포넌트를 사용하고 @shadcn/react·@base-ui/react import가 0건이다",
+          "dialog export의 기존 소비자(grep으로 확인, command 포함)가 수정 없이 컴파일된다",
+          "공개 API 변경은 docs/decisions.md에 날짜와 함께 기록돼 있다(변경이 없으면 기록을 추가하지 않는다)",
+          "타입으로 확인되지 않는 동작의 behavior 테스트가 cd apps/agent && vp test에서 통과하고 pnpm typecheck이 통과한다"
+        ],
+        "ruleRefs": [],
+        "outcomes": ["o1", "o2", "o3", "o4"],
+        "risk": "medium",
+        "status": "done",
+        "evidence": []
+      },
+      "lastChange": {
+        "author": {
+          "_tag": "Orchestrator",
+          "runId": "kanban:ae92f007-a594-4573-a41e-df4e9342685b"
+        },
+        "at": "2026-12-05T13:08:28.499Z"
+      }
+    },
+    {
+      "card": {
+        "id": "card-1cd9f793",
+        "title": "다이얼로그 계열 교체 2 — alert-dialog",
+        "description": "s4 분할(컨텍스트 한도 초과 3회 대응, 2026-12-05) — 원 s4의 alert-dialog 몫. alert-dialog.tsx를 @ui-sdk/react/alert-dialog로 교체한다. 먼저 node_modules/@ui-sdk/react 버전별 문서(0.1.0-beta.23)의 alert-dialog 부분만 읽는다(문서 전체 일괄 읽기 금지 — 컨텍스트 절약). alert-dialog의 confirm/cancel 계약(AlertDialogClose value 등)은 README Invariants대로 유지한다. alert-dialog export의 기존 소비자를 grep으로 확인해 시그니처를 유지한다(비대상 파일 수정 금지). README Invariants의 data-slot 계약 유지, 타입으로 확인되지 않는 동작만 behavior 테스트, app.css 토큰 클래스(임의값 금지), 새 줄에 ratchet 규칙 적용. 공개 API 변경은 decisions.md 끝에 날짜와 함께 덧붙인다. 검증은 프로젝트 명령 목록 사용(effecttsgo 우회 포함).",
+        "dependsOn": ["s0", "s1", "s0", "s1"],
+        "acceptanceCriteria": [
+          "alert-dialog.tsx가 @ui-sdk/react 배포 컴포넌트를 사용하고 @shadcn/react·@base-ui/react import가 0건이다",
+          "alert-dialog의 confirm/cancel 계약(AlertDialogClose value 등)이 README Invariants대로 유지된다",
+          "alert-dialog export의 기존 소비자(grep으로 확인)가 수정 없이 컴파일된다",
+          "공개 API 변경은 docs/decisions.md에 날짜와 함께 기록돼 있다(변경이 없으면 기록을 추가하지 않는다)",
+          "타입으로 확인되지 않는 동작의 behavior 테스트가 cd apps/agent && vp test에서 통과하고 pnpm typecheck이 통과한다"
+        ],
+        "ruleRefs": [],
+        "outcomes": ["o1", "o2", "o3", "o4"],
+        "risk": "medium",
+        "status": "done",
+        "evidence": []
+      },
+      "lastChange": {
+        "author": {
+          "_tag": "Orchestrator",
+          "runId": "kanban:ae92f007-a594-4573-a41e-df4e9342685b"
+        },
+        "at": "2026-12-05T09:57:05.110Z"
+      }
+    },
+    {
+      "card": {
+        "id": "sheet-redo",
+        "title": "sheet(→Drawer) 교체 — 사용처 호환 범위(기준 축소)",
+        "description": "사용자 결정(2026-12-06 '사용처 호환')에 따라 검증 항목을 사용처 범위로 축소한다. 실제 사용처: sidebar.tsx:237·work-trace-panel.tsx:632·entry/index.tsx:865·decision-inbox.tsx:76이 전부 제어형 <Sheet open onOpenChange> + SheetContent(side)·SheetHeader·SheetTitle·SheetDescription만 import·사용(SheetTrigger·SheetClose·SheetOverlay·SheetFooter·SheetPortal은 호출부 0건), project-board.browser.tsx:186이 [data-slot=sheet-content] 질의. 구현: Sheet는 open 상태 컨텍스트 제공자, SheetContent가 ui-sdk Drawer 루트를 렌더링하고 side prop을 소비, 렌더되는 요소에 data-slot 유지. 호출부 0건 export는 제거 가능(제거 시 decisions.md에 날짜 기록). 첫 동작으로 sheet.tsx를 실제 편집할 것 — 파일을 고치지 않고 끝내면 반려. ratchet 규칙(새 줄)·app.css 토큰 클래스(임의값 금지) 준수. node_modules/@ui-sdk/react 0.1.0-beta.23 문서는 drawer 부분만 최소 확인(전체 일괄 읽기 금지).",
+        "dependsOn": ["s0", "s1"],
+        "acceptanceCriteria": [
+          "sheet.tsx가 @ui-sdk/react 배포 컴포넌트를 사용하고 @shadcn/react·@base-ui/react import가 0건이다",
+          "사용처 4파일(sidebar·work-trace-panel·entry/index·decision-inbox)이 소비하는 Sheet·SheetContent·SheetHeader·SheetTitle·SheetDescription 계약(제어형 open·onOpenChange, SheetContent side prop, 렌더 요소의 data-slot)이 유지되고 project-board.browser.tsx의 sheet-content 슬롯 질의가 동작한다",
+          "제어형 오픈 behavior 테스트(open 시 sheet-content 렌더·close 후 0건)가 cd apps/agent && vp test에서 통과하고 pnpm typecheck이 통과한다",
+          "공개 API 변경(사용처 0건 export 제거·SheetPortal props 등)은 docs/decisions.md에 날짜와 함께 기록돼 있다(변경이 없으면 기록을 추가하지 않는다)"
+        ],
+        "ruleRefs": ["workflow.plan.testing@1", "workflow.plan.documentation@1"],
+        "outcomes": ["o1", "o2", "o3", "o4"],
+        "status": "done",
+        "evidence": []
+      },
+      "lastChange": {
+        "author": {
+          "_tag": "Orchestrator",
+          "runId": "kanban:ae92f007-a594-4573-a41e-df4e9342685b"
+        },
+        "at": "2026-12-05T18:26:56.955Z"
+      }
+    },
+    {
+      "card": {
+        "id": "s10",
+        "title": "s1 회귀 수정 — dom-globals ratchet·리프 render prop 처리",
+        "description": "s1 상회 병합 회귀 수정(2026-12-05): 다른 Goal이 main에 병합된 뒤 s1(리프 5개 교체) 재검증에서 두 가지가 발견됐다. (1) s1이 추가한 apps/agent/app/components/ui/dom-globals.ts:59의 `if (!(\"MutationObserver\" in globalThis))`가 enforce 규칙 no-key-in-check 위반 — \"key\" in obj 검사 없이 재작성한다(예: globalThis.MutationObserver === undefined 비교, 가드 동작은 동일하게). (2) button·input·textarea·label·separator 래퍼가 자기 render=를 {...rest} 뒤에 놓아 호출자의 render prop을 조용히 버린다(구 Base UI Button은 존중, 현재 호출부는 render를 안 쓰지만 타입은 여전히 받음) — 호출자 render와 data-slot 오버라이드를 조합해 API를 유지하거나 render를 props 타입에서 제거하고, 변경 시 docs/decisions.md에 날짜와 함께 기록한다. 이 파일들의 나머지 구현(리프 교체·leaf-primitives 테스트)은 검증 통과 상태로 유지하고, 카드 파일 외 수정 금지. 컨텍스트 절약: dom-globals.ts와 5개 래퍼의 render 관련 줄만 읽고, ui-sdk 문서는 render 조합에 필요한 부분만 연다. 검증은 ratchet check(카드 커밋 기준)·pnpm typecheck·cd apps/agent && vp test(leaf-primitives 포함)·effect-tsgo 우회 vp check(해당 파일 오류 0건). 워크트리에서 vp check가 'Unknown plugin: effecttsgo'로 실패하면 목록의 우회 명령 사용.",
+        "dependsOn": ["s1"],
+        "acceptanceCriteria": [
+          "dom-globals.ts의 MutationObserver 존재 가드가 \"key\" in obj 형태 없이 재작성돼 ratchet check에서 해당 줄의 finding이 0건이다",
+          "button·input·textarea·label·separator 래퍼가 호출자의 render prop을 조용히 버리지 않는다 — 호출자 render와 data-slot 오버라이드를 조합하거나 render를 props 타입에서 제거한다",
+          "render 관련 공개 API 변화가 있으면 docs/decisions.md에 날짜와 함께 기록돼 있다(조합으로 API를 유지하면 기록을 추가하지 않는다)",
+          "5개 리프 파일이 계속 @ui-sdk/react만 사용하고 @shadcn/react·@base-ui/react import가 0건이다",
+          "pnpm typecheck과 cd apps/agent && vp test의 leaf-primitives 테스트가 통과한다"
+        ],
+        "ruleRefs": ["workflow.plan.testing@1", "workflow.plan.documentation@1"],
+        "outcomes": ["o1", "o2", "o4"],
+        "status": "done",
+        "evidence": []
+      },
+      "lastChange": {
+        "author": {
+          "_tag": "Orchestrator",
+          "runId": "kanban:ae92f007-a594-4573-a41e-df4e9342685b"
+        },
+        "at": "2026-12-05T10:17:21.039Z"
+      }
+    }
+  ],
+  "outcomes": [
+    {
+      "id": "o1",
+      "text": "22개 컴포넌트(button·input·textarea·switch·select·combobox·command·dialog·alert-dialog·dropdown-menu·tabs·tooltip·hover-card·popover·collapsible·toggle·field·label·separator·scroll-area·progress·sheet) 파일 각각이 @ui-sdk/react 배포 컴포넌트를 사용하고 @shadcn/react·@base-ui/react import가 0건이다",
+      "status": {
+        "_tag": "InProgress",
+        "pending": ["s6", "s7"]
+      }
+    },
+    {
+      "id": "o2",
+      "text": "바뀐 공개 API가 docs/decisions.md에 날짜와 함께 기록되고 호출부가 새 API에 맞춰 갱신돼 있다",
+      "status": {
+        "_tag": "InProgress",
+        "pending": ["s6", "s7"]
+      }
+    },
+    {
+      "id": "o3",
+      "text": "교체 대상 컴포넌트의 기존 동작(variant·data-* 계약 등 README Invariants)이 타입으로 확인되지 않는 동작에 한해 behavior 테스트로 확인된다",
+      "status": {
+        "_tag": "InProgress",
+        "pending": ["s6", "s7"]
+      }
+    },
+    {
+      "id": "o4",
+      "text": "pnpm typecheck, apps/agent에서 vp check, apps/agent의 UI 컴포넌트 테스트가 통과한다. 샌드박스가 127.0.0.1 listen()을 차단해 사전 실패하는 server 테스트 4개(launch-project·serve·dev-hmr-api-recovery·dev-process)는 환경 차단으로 제외한다(CI/로컬에서 별도 확인)",
+      "status": {
+        "_tag": "InProgress",
+        "pending": ["s6", "s7"]
+      }
+    }
+  ],
+  "history": [
+    {
+      "revisionId": 3439,
+      "at": "2026-12-06T06:39:44.551Z",
+      "author": {
+        "_tag": "Orchestrator",
+        "runId": "kanban:ae92f007-a594-4573-a41e-df4e9342685b"
+      },
+      "detail": "card s6 waits for a decision: RetryExhausted",
+      "cardIds": ["s6"]
+    },
+    {
+      "revisionId": 3438,
+      "at": "2026-12-06T06:39:43.270Z",
+      "author": {
+        "_tag": "Orchestrator",
+        "runId": "kanban:ae92f007-a594-4573-a41e-df4e9342685b"
+      },
+      "detail": "card s6 assigned",
+      "cardIds": ["s6"]
+    }
+  ],
+  "pendingChanges": []
+}
