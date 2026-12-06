@@ -35,14 +35,26 @@ export function resolveThreadDetailsLimits(
   const report = collectProviderUsageLimits(provider.instanceId, providers, sources, now, model);
   // Only this instance's data: the report keeps one instance per login, and any other entry may be
   // a different login or workspace, so fall back to the instance's own snapshot.
-  const own =
-    report?.accounts.find((entry) => entry.instanceId === provider.instanceId)?.limits ??
-    provider.usageLimits;
+  const routed = report?.accounts.find((entry) => entry.instanceId === provider.instanceId)?.limits;
+  const own = routed ?? provider.usageLimits;
   if (!own) return null;
   const hubs = instanceHubs(provider, sources);
-  if (limitsNotice(own) === null || hubs.length === 0) return { kind: "instance", limits: own };
+  // A report without this instance means its hub doesn't route to the local login, so the
+  // snapshot's limits belong to another account.
+  if (hubs.length === 0 || (routed !== undefined && limitsNotice(routed) === null)) {
+    return { kind: "instance", limits: own };
+  }
   // An instance sent to a hub reads no limits of its own; its hub pools the accounts it spends.
-  return hubPool(provider.driver, model, providers, hubs, now) ?? { kind: "instance", limits: own };
+  return (
+    hubPool(provider.driver, model, providers, hubs, now) ?? {
+      kind: "instance",
+      limits: routed ?? {
+        checkedAt: own.checkedAt,
+        windows: [],
+        unavailable: { reason: "probeFailed" },
+      },
+    }
+  );
 }
 
 export function resolveThreadHttpQuotas(
