@@ -566,12 +566,18 @@ export const layer: Layer.Layer<
       const checkpointRef = yield* scopeRef(input.scope.id, "ordinal/warmup").pipe(
         Effect.provideService(Digest.Digest, crypto),
       );
+      const { timeouts } = yield* Cache.get(captureTimeouts, cwd);
       yield* captureWorkspaceCheckpoint({
         cwd,
         checkpointRef,
         stagingTimeoutMs: BACKOFF_PROBE_STAGING_TIMEOUT_MS,
         ...(input.excludePaths === undefined ? {} : { excludePaths: input.excludePaths }),
       }).pipe(
+        // A capture claims the kept index before staging, so a baseline cut off by its 5-second
+        // budget would discard it. Baselines stay skipped until a post-turn capture lands with it.
+        Effect.tap(() =>
+          Cache.set(captureTimeouts, cwd, { ...INITIAL_CAPTURE_TIMEOUT_STATE, timeouts }),
+        ),
         Effect.catch((cause) =>
           Effect.logWarning("orchestration V2 checkpoint index warm-up failed", {
             scopeId: input.scope.id,

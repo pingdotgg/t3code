@@ -622,6 +622,10 @@ it.effect(
         yield* Deferred.succeed(releaseWarmup, undefined);
         yield* Deferred.await(warmupRefDeleted);
 
+        // The next turn's baseline still skips, so its short budget cannot discard the warmed index.
+        yield* checkpoints.captureBaseline({ scope: rootScope, ordinalWithinScope: 6 });
+        assert.strictEqual(yield* Ref.get(rootCaptures), 3);
+
         // The warmed index lets the next capture finish within the default budget.
         assert.strictEqual((yield* captureTurn(7)).status, "ready");
         assert.strictEqual(yield* Ref.get(rootCaptures), 4);
