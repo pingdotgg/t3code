@@ -144,6 +144,25 @@ export function resolveMessageDispatchIntent(
     : mode;
 }
 
+export function matchesPendingAgentCompactionRun(
+  thread: OrchestrationV2ThreadProjection["thread"],
+  run: OrchestrationV2Run,
+) {
+  const pending = thread.pendingAgentCompaction;
+  return (
+    pending?.stage === "compacting" &&
+    pending.providerThreadId === thread.activeProviderThreadId &&
+    pending.providerInstanceId === thread.providerInstanceId &&
+    run.providerThreadId === pending.providerThreadId &&
+    run.providerInstanceId === pending.providerInstanceId &&
+    (run.agentCompactionPhase === "continue"
+      ? run.id === pending.continuationRunId
+      : run.agentCompactionPhase === "compact" &&
+        run.id === pending.compactionRunId &&
+        !pending.continuationRunId)
+  );
+}
+
 /** A run that still owns the thread's provider turn. */
 export function isActiveRun(run: OrchestrationV2Run): boolean {
   return (

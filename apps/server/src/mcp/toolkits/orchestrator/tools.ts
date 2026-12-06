@@ -1,4 +1,6 @@
 import {
+  ThreadCompactInput,
+  ThreadCompactResult,
   OrchestratorMcpCapabilitiesInput,
   OrchestratorMcpCapabilitiesResult,
   OrchestrationV2StopWorkflowInput,
@@ -145,6 +147,16 @@ const WorkflowStopTool = Tool.make("t3_workflow_stop", {
 })
   .annotate(Tool.Title, "Stop a workflow")
   .annotate(Tool.Destructive, true);
+
+const ThreadCompactTool = Tool.make("t3_thread_compact", {
+  description:
+    "Request compaction after this turn. If accepted, end the turn. Pass continuationPrompt to resume work.",
+  parameters: ThreadCompactInput,
+  success: ThreadCompactResult,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies,
+}).annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
 const BackgroundWaitTool = Tool.make("t3_background_wait", {
   description:
@@ -388,6 +400,7 @@ export const OrchestratorToolkit = Toolkit.make(
   TaskCancelTool,
   WorkflowStopTool,
   BackgroundWaitTool,
+  ThreadCompactTool,
   ScheduleTaskTool,
   ListScheduledTasksTool,
   DeleteScheduledTaskTool,

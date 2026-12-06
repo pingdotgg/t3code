@@ -47,6 +47,40 @@ import { ProviderOptionSelection, ProviderOptionSelectionValue } from "./model.t
 import { ModelSelection } from "./modelSelection.ts";
 import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
 
+export const ThreadCompactInput = Schema.Struct({
+  continuationPrompt: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(4_000))),
+});
+export type ThreadCompactInput = typeof ThreadCompactInput.Type;
+const compactionMode = Schema.Literals(["end_of_turn", "continue"]);
+export const ThreadCompactResult = Schema.Union([
+  Schema.Struct({
+    accepted: Schema.Literal(true),
+    mode: compactionMode,
+    alreadyPending: Schema.optional(Schema.Boolean),
+    instruction: Schema.String,
+    usedTokens: Schema.optional(NonNegativeInt),
+    maxTokens: Schema.optional(NonNegativeInt),
+    fillPercent: Schema.optional(NonNegativeInt),
+  }),
+  Schema.Struct({
+    accepted: Schema.Literal(false),
+    mode: compactionMode,
+    blockedReason: Schema.Literals([
+      "native_subagent",
+      "no_active_run",
+      "slash_command_continuation",
+      "active_subagent",
+      "compaction_in_progress",
+      "continuation_limit",
+      "request_superseded",
+      "compaction_unsupported",
+      "pending_structured_output",
+      "human_message_queued",
+    ]),
+  }),
+]);
+export type ThreadCompactResult = typeof ThreadCompactResult.Type;
+
 const OrchestratorMcpPrompt = TrimmedNonEmptyString.check(Schema.isMaxLength(120_000));
 const OrchestratorMcpTitle = TrimmedNonEmptyString.check(Schema.isMaxLength(512));
 export const OrchestratorMcpClientRequestId = TrimmedNonEmptyString.check(Schema.isMaxLength(256))

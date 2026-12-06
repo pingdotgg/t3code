@@ -2,6 +2,7 @@ import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
   CommandId,
+  isDeliveredProviderTurn,
   isOrchestrationV2WorkActive,
   latestProviderTurnForAttempt,
   MessageId,
@@ -19,7 +20,7 @@ import type {
 } from "./ProjectionStore.ts";
 
 import * as ServerSettings from "../serverSettings.ts";
-import { isNativeMaintenanceCommand } from "./CommandPolicy.ts";
+import { isNativeMaintenanceCommand, matchesPendingAgentCompactionRun } from "./CommandPolicy.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import {
   type BackgroundWorkLossCause,
@@ -191,7 +192,17 @@ export function restartContinuationRun(
         : latest,
     undefined,
   );
-  if (!run) return;
+  if (
+    !run ||
+    run.agentCompactionPhase === "compact" ||
+    (run.agentCompactionPhase === "continue" &&
+      (run.status !== "completed" || projection.thread.pendingAgentCompaction !== undefined) &&
+      !matchesPendingAgentCompactionRun(projection.thread, run) &&
+      !projection.providerTurns.some(
+        (turn) => turn.runAttemptId === run.activeAttemptId && isDeliveredProviderTurn(turn),
+      ))
+  )
+    return;
   const preparedContinuation =
     run.status === "starting" && run.restartContinuationOfRunId !== undefined;
   const settled = run.status === "completed" || run.status === "waiting";

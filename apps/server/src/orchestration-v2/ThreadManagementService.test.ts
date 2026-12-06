@@ -526,6 +526,9 @@ it.effect("waitForThread can wait past an ended run for the thread's delegated w
     const wakeRunId = RunId.make("run:thread-management:wait-delegated:wake");
     const subscribed = yield* Deferred.make<void>();
     const events = yield* Queue.unbounded<OrchestrationV2StoredEvent>();
+    const subscribedToDrop = yield* Deferred.make<void>();
+    const dropped = yield* Queue.unbounded<OrchestrationV2StoredEvent>();
+    let pendingContinuation = false;
     const at = (seconds: number) => DateTime.makeUnsafe(seconds * 1_000);
     const run = (id: RunId, ordinal: number, status: OrchestrationV2Run["status"], end: number) =>
       ({
@@ -546,14 +549,22 @@ it.effect("waitForThread can wait past an ended run for the thread's delegated w
         Layer.mock(Orchestrator.OrchestratorV2)({
           getThreadEventSequence: () => Effect.succeed(0),
           restartContinuationPending: () => Effect.succeed(false),
-          delegatedTaskResultPending: () => Effect.succeed(false),
+          delegatedTaskResultPending: () => Effect.succeed(pendingContinuation),
           streamStoredEventsFrom: (input) =>
             input?.eventType === "subagent.updated"
               ? Stream.fromEffect(Deferred.succeed(subscribed, undefined)).pipe(
                   Stream.drain,
                   Stream.concat(Stream.fromQueue(events)),
                 )
-              : Stream.never,
+              : input?.eventType === "thread.metadata-updated"
+                ? Stream.fromEffect(
+                    Effect.suspend(() =>
+                      pendingContinuation
+                        ? Deferred.succeed(subscribedToDrop, undefined)
+                        : Effect.void,
+                    ),
+                  ).pipe(Stream.drain, Stream.concat(Stream.fromQueue(dropped)))
+                : Stream.never,
           getThreadRecords: () =>
             Effect.sync(
               () =>
@@ -602,6 +613,23 @@ it.effect("waitForThread can wait past an ended run for the thread's delegated w
       timedOut: false,
       run: { id: runId, status: "completed" },
       resultRun: { id: wakeRunId, status: "completed" },
+    });
+    pendingContinuation = true;
+    const waiting = yield* service
+      .waitForThread({
+        projectId,
+        threadId,
+        runId,
+        untilDelegatedWorkSettled: true,
+        timeoutMs: 60000,
+      })
+      .pipe(Effect.forkChild);
+    yield* Deferred.await(subscribedToDrop);
+    pendingContinuation = false;
+    yield* Queue.offer(dropped, stored(2, { type: "thread.metadata-updated", payload: {} }));
+    expect(yield* Fiber.join(waiting)).toMatchObject({
+      timedOut: false,
+      resultRun: { id: wakeRunId },
     });
   }),
 );

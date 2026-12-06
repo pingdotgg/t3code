@@ -104,6 +104,8 @@ export const layer: Layer.Layer<ThreadForkServiceV2> = Layer.succeed(
       const {
         delegatedFrom: _delegatedFrom,
         workflowRun: _workflowRun,
+        pendingAgentCompaction: _compaction,
+        agentCompactionContinuations: _count,
         handoff: _handoff,
         ...inherited
       } = input.sourceProjection.thread;
