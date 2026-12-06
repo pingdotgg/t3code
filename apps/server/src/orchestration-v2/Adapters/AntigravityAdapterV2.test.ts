@@ -2961,6 +2961,104 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
         }).pipe(Effect.provide(layerIngest)),
     );
 
+    // agy can take a steer sent during a blocking tool call into the reply already open and answer
+    // it there, with no usage_update between the steer and its answer (#49784).
+    it.effect("marks a steer read before the reply that answers it inside the open reply", () =>
+      Effect.gen(function* () {
+        const opened = yield* openSessionWithRunningCommand(
+          {},
+          undefined,
+          { agentVersion: "1.5.23", holdsFirstPrompt: true },
+          { initialToolCalls: [], skipInitialReply: true, skipInitialUsage: true },
+        );
+        const { session, providerThread, usage, send, startTurn, until } = opened;
+        const steerId = MessageId.make("message-antigravity-in-reply-steer");
+
+        yield* startTurn(1, false);
+        yield* send({
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "Waiting on the workers." },
+        });
+        yield* send(usage);
+        yield* send({
+          sessionUpdate: "tool_call",
+          toolCallId: "call_wait",
+          kind: "execute",
+          title: "sleep 45",
+          rawInput: { CommandLine: "sleep 45" },
+          status: "in_progress",
+        });
+        const beforeSteer = yield* until(
+          (event) => event.type === "turn_item.updated" && event.turnItem.type !== "user_message",
+        );
+        const providerTurnId = beforeSteer.flatMap((event) =>
+          event.type === "provider_turn.updated" ? [event.providerTurn.id] : [],
+        )[0]!;
+
+        yield* session.steerTurn({
+          threadId: ThreadId.make("thread-antigravity-wake"),
+          runId: RunId.make("run-antigravity-wake-1"),
+          providerThread,
+          providerTurnId,
+          message: makeSteerMessage(steerId, "Also schedule a watchdog"),
+        });
+        yield* send({
+          sessionUpdate: "tool_call_update",
+          toolCallId: "call_wait",
+          status: "completed",
+        });
+        yield* send({
+          sessionUpdate: "agent_thought_chunk",
+          content: { type: "text", text: "The user wants a watchdog." },
+        });
+        yield* send({
+          sessionUpdate: "tool_call",
+          toolCallId: "call_schedule",
+          kind: "execute",
+          title: "schedule watchdog",
+          rawInput: { CommandLine: "schedule watchdog" },
+          status: "completed",
+        });
+        const answer = "Scheduled a 20-minute watchdog in this thread.";
+        yield* send({
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: answer },
+        });
+        yield* send(usage);
+        yield* send({
+          sessionUpdate: "tool_call",
+          toolCallId: "call_wait_again",
+          kind: "execute",
+          title: "sleep 45",
+          rawInput: { CommandLine: "sleep 45" },
+          status: "completed",
+        });
+        yield* send(usage);
+        yield* opened.releaseSteer;
+        const afterSteer = yield* until((event) => event.type === "turn.terminal");
+
+        const steerRead = afterSteer.findIndex(
+          (event) =>
+            event.type === "steer.updated" &&
+            event.messageId === steerId &&
+            event.status === "completed",
+        );
+        const answerShown = afterSteer.findIndex(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.type === "assistant_message" &&
+            event.turnItem.text.includes(answer),
+        );
+        assert.notEqual(steerRead, -1, "the steer must be marked read");
+        assert.notEqual(answerShown, -1, "the answer must be shown");
+        assert.isBelow(
+          steerRead,
+          answerShown,
+          "the steer must be marked read before the reply that answers it",
+        );
+      }).pipe(Effect.provide(layerIngest)),
+    );
+
     it.effect.each([
       {
         label: "settles an absorbed steer in place",
