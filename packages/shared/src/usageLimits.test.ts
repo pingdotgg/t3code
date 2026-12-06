@@ -884,6 +884,76 @@ describe("pooled account columns", () => {
     expect.soft(cursor?.windows.map((row) => row.remainingPercent)).toEqual([60, 0, 80]);
     expect(accounts).toEqual(snapshot);
   });
+
+  it("groups Antigravity windows by model family with 5-hour before weekly", () => {
+    const antigravity = ProviderDriverKind.make("antigravity");
+    const interleaved = [
+      {
+        id: "gemini-weekly",
+        kind: "weekly" as const,
+        label: "Gemini Models · Weekly",
+        usedPercent: 55,
+        windowDurationMins: 10_080,
+      },
+      {
+        id: "3p-5h",
+        kind: "session" as const,
+        label: "Claude and GPT models · 5-hour",
+        usedPercent: 10,
+        windowDurationMins: 300,
+      },
+      {
+        id: "gemini-5h",
+        kind: "session" as const,
+        label: "Gemini Models · 5-hour",
+        usedPercent: 80,
+        windowDurationMins: 300,
+      },
+      {
+        id: "3p-weekly",
+        kind: "weekly" as const,
+        label: "Claude and GPT models · Weekly",
+        usedPercent: 25,
+        windowDurationMins: 10_080,
+      },
+    ];
+    const [pool] = collectLimitPools(
+      [
+        {
+          key: "antigravity:a@example.com",
+          driver: antigravity,
+          displayName: "Antigravity",
+          email: "a@example.com",
+          plan: undefined,
+          accentColor: undefined,
+          environments: [{ environmentId: EnvironmentId.make("env-a"), label: "Laptop" }],
+          sourceLabel: null,
+          redeem: null,
+          limits: { checkedAt: "2026-09-03T11:00:00.000Z", windows: interleaved },
+        },
+      ],
+      now,
+    );
+    expect(pool?.windows.map((row) => row.id)).toEqual([
+      "gemini-5h",
+      "gemini-weekly",
+      "3p-5h",
+      "3p-weekly",
+    ]);
+
+    const agyInstance = provider({
+      driver: antigravity,
+      instanceId: ProviderInstanceId.make("antigravity"),
+      usageLimits: { checkedAt: "2026-09-03T11:00:00.000Z", windows: interleaved },
+    });
+    const report = collectProviderUsageLimits(agyInstance.instanceId, [agyInstance], [], now);
+    expect(report?.accounts[0]?.limits.windows.map((row) => row.id)).toEqual([
+      "gemini-5h",
+      "gemini-weekly",
+      "3p-5h",
+      "3p-weekly",
+    ]);
+  });
 });
 
 describe("/usage-limits", () => {

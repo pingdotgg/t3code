@@ -1,10 +1,12 @@
-import type {
-  AntigravitySettings,
-  ServerProviderUsageLimits,
-  ServerProviderUsageWindow,
+import {
+  ProviderDriverKind,
+  type AntigravitySettings,
+  type ServerProviderUsageLimits,
+  type ServerProviderUsageWindow,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { compareSemverVersions } from "@t3tools/shared/semver";
+import { sortUsageWindows } from "@t3tools/shared/usageLimits";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -19,7 +21,6 @@ import { collectUint8StreamText } from "@t3tools/provider-core/server/collectStr
 import {
   clampPercent,
   makeUnavailableUsageLimits,
-  makeUsageLimits,
 } from "@t3tools/provider-core/server/usageLimits";
 
 import {
@@ -103,7 +104,7 @@ function antigravityUsageOutputToLimits(
     }
   }
   return windows.length > 0
-    ? makeUsageLimits({ checkedAt, windows })
+    ? { checkedAt, windows: sortUsageWindows(ProviderDriverKind.make("antigravity"), windows) }
     : makeUnavailableUsageLimits({
         checkedAt,
         reason: "probeFailed",
