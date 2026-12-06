@@ -12,6 +12,7 @@ import {
 } from "@t3tools/shared/usageFormat";
 import { formatRelativeHourShort } from "@t3tools/shared/usageFormatCopy";
 import { cn } from "~/lib/utils";
+import { formatCustomHourShort } from "./usageCustomWindow.logic";
 import { PROVIDER_ORDER, PROVIDER_PRESENTATION } from "./usageProviders";
 import { observeResize } from "~/lib/observeResize";
 
@@ -33,6 +34,7 @@ interface UsageProviderChartProps {
   readonly metric: UsageChartMetric;
   readonly referenceTime: string | undefined;
   readonly resolution: "day" | "hour";
+  readonly exactHourly?: boolean;
   readonly timeZone: string;
   readonly hour12: boolean;
 }
@@ -198,6 +200,10 @@ function valueToY(value: number, max: number) {
   return max === 0 ? VIEW_HEIGHT : VIEW_HEIGHT - (value / max) * (VIEW_HEIGHT - PLOT_TOP);
 }
 
+function pointX(index: number, count: number) {
+  return count <= 1 ? VIEW_WIDTH / 2 : (index * VIEW_WIDTH) / (count - 1);
+}
+
 function buildChart(
   periods: readonly string[],
   byPeriod: ReadonlyMap<string, DailyTotals | HourlyTotals>,
@@ -208,27 +214,24 @@ function buildChart(
   const columns = buildPeriodColumns(periods, byPeriod, metric);
   // Labels show whole tokens or whole cents, so finer steps would repeat a label.
   const scale = chartScale(columns, loadingProviders, metric === "tokens" ? 1 : 0.01);
-  const stepX = periods.length < 2 ? 0 : VIEW_WIDTH / (periods.length - 1);
   const paths = providers.map((provider) => {
     const slot = PROVIDER_ORDER.indexOf(provider);
-    const line = curvePath(
-      smoothCurve(
-        columns.map((column, periodIndex) => ({
-          x: periodIndex * stepX,
-          y: valueToY(column.bands[slot]?.value ?? 0, scale.max),
-        })),
-      ),
-    );
+    const points = columns.map((column, periodIndex) => ({
+      x: pointX(periodIndex, periods.length),
+      y: valueToY(column.bands[slot]?.value ?? 0, scale.max),
+    }));
+    const line = curvePath(smoothCurve(points));
     return {
       provider,
       loading: loadingProviders.has(provider),
       total: columns.reduce((sum, column) => sum + (column.bands[slot]?.value ?? 0), 0),
       line,
       area: areaPath(line),
+      point: points.length === 1 ? (points[0] ?? null) : null,
     };
   });
 
-  return { columns, scale, stepX, paths: paths.toSorted((a, b) => b.total - a.total) };
+  return { columns, scale, paths: paths.toSorted((a, b) => b.total - a.total) };
 }
 
 function UsageChartTooltip({
@@ -295,7 +298,6 @@ function UsageChartTooltip({
 function UsageChartPlot({
   periods,
   columns,
-  stepX,
   providers,
   loadingProviders,
   format,
@@ -304,7 +306,6 @@ function UsageChartPlot({
 }: {
   readonly periods: readonly string[];
   readonly columns: readonly DayColumn[];
-  readonly stepX: number;
   readonly providers: readonly UsageProviderKind[];
   readonly loadingProviders: ReadonlySet<UsageProviderKind>;
   readonly format: (value: number) => string;
@@ -391,8 +392,8 @@ function UsageChartPlot({
         {children}
         {hoverIndex === null ? null : (
           <line
-            x1={hoverIndex * stepX}
-            x2={hoverIndex * stepX}
+            x1={pointX(hoverIndex, periods.length)}
+            x2={pointX(hoverIndex, periods.length)}
             y1={PLOT_TOP}
             y2={VIEW_HEIGHT}
             stroke="currentColor"
@@ -427,6 +428,7 @@ export function UsageProviderChart({
   metric,
   referenceTime,
   resolution,
+  exactHourly = false,
   timeZone,
   hour12,
 }: UsageProviderChartProps) {
@@ -438,7 +440,7 @@ export function UsageProviderChart({
   const byPeriod = new Map(
     totals.map((entry) => ["hourStart" in entry ? entry.hourStart : entry.day, entry]),
   );
-  const { columns, scale, paths, stepX } = buildChart(
+  const { columns, scale, paths } = buildChart(
     periods,
     byPeriod,
     metric,
@@ -453,10 +455,12 @@ export function UsageProviderChart({
     metric === "tokens" ? formatTokens(value, locale) : formatUsd(value, locale);
   const formatPeriod = (period: string) =>
     resolution === "hour"
-      ? formatHourShort(period, timeZone, hour12, locale)
+      ? exactHourly
+        ? formatCustomHourShort(period, timeZone, hour12, locale)
+        : formatHourShort(period, timeZone, hour12, locale)
       : formatDayShort(period, locale);
   const formatTooltipPeriod = (period: string) =>
-    resolution === "hour" && referenceTime !== undefined
+    resolution === "hour" && !exactHourly && referenceTime !== undefined
       ? formatRelativeHourShort(period, referenceTime, timeZone, hour12, m, locale)
       : formatPeriod(period);
 
@@ -480,7 +484,6 @@ export function UsageProviderChart({
         <UsageChartPlot
           periods={periods}
           columns={columns}
-          stepX={stepX}
           providers={providers}
           loadingProviders={loadingProviders}
           format={format}
@@ -523,6 +526,22 @@ export function UsageProviderChart({
               vectorEffect="non-scaling-stroke"
             />
           ))}
+          {paths.map(({ provider, loading, point }) =>
+            point === null ? null : (
+              <line
+                key={`${provider}-point`}
+                x1={point.x}
+                x2={point.x}
+                y1={point.y}
+                y2={point.y}
+                className={seriesClassName(loading)}
+                stroke={PROVIDER_PRESENTATION[provider].color}
+                strokeWidth={8}
+                strokeLinecap="round"
+                vectorEffect="non-scaling-stroke"
+              />
+            ),
+          )}
         </UsageChartPlot>
       </div>
 
@@ -530,14 +549,16 @@ export function UsageProviderChart({
         aria-hidden
         className="flex justify-between pl-16 text-3xs text-muted-foreground uppercase"
       >
-        <span>{periods[0] === undefined ? "" : formatPeriod(periods[0])}</span>
         <span>
-          {periods[Math.floor(periods.length / 2)] === undefined
+          {periods.length <= 1 || periods[0] === undefined ? "" : formatPeriod(periods[0])}
+        </span>
+        <span>
+          {periods.length === 2 || periods[Math.floor(periods.length / 2)] === undefined
             ? ""
             : formatPeriod(periods[Math.floor(periods.length / 2)] ?? "")}
         </span>
         <span>
-          {periods[periods.length - 1] === undefined
+          {periods.length <= 1 || periods[periods.length - 1] === undefined
             ? ""
             : formatPeriod(periods[periods.length - 1] ?? "")}
         </span>

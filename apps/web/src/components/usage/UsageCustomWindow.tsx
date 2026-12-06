@@ -1,0 +1,234 @@
+import { MAX_CUSTOM_USAGE_WINDOW_MS } from "@t3tools/contracts";
+import { T, msg, useGT, useMessages } from "gt-react";
+import { PencilIcon, XIcon } from "lucide-react";
+import { useRef, useState } from "react";
+import { flushSync } from "react-dom";
+
+import { useFormattingLocale } from "../../i18n/I18nProvider";
+import { cn } from "../../lib/utils";
+import { Button } from "../ui/button";
+import { Calendar } from "../ui/calendar";
+import { Input } from "../ui/input";
+import { Popover, PopoverClose, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popover";
+import {
+  cachedFormatter,
+  customUsageBoundsError,
+  localDay,
+  localUsageInstant,
+  localUsageTime,
+  type CustomUsageBounds,
+} from "./usageCustomWindow.logic";
+
+type Endpoint = "start" | "end";
+type Draft = Readonly<Record<Endpoint, { readonly day?: Date; readonly time: string }>>;
+
+const EMPTY_ENDPOINT = { time: "00:00" };
+const FIRST_MONTH = new Date(2000, 0, 1);
+const ERROR_MESSAGES = {
+  invalidTime: msg("Enter a valid local time."),
+  future: msg("Dates and times must be at or before now."),
+  order: msg("End must be after start."),
+  duration: (days: number) => msg`Choose a window of at most ${{ days }} days.`,
+};
+
+function draftEndpoint(instant: string | undefined) {
+  if (instant === undefined) return EMPTY_ENDPOINT;
+  const day = new Date(instant);
+  if (Number.isNaN(day.getTime())) return EMPTY_ENDPOINT;
+  return { day, time: localUsageTime(day) };
+}
+
+export function UsageCustomWindow({
+  bounds,
+  onSave,
+}: {
+  readonly bounds: CustomUsageBounds | undefined;
+  readonly onSave: (bounds: CustomUsageBounds) => void;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const locale = useFormattingLocale();
+  const label = gt`Custom`;
+  const [open, setOpen] = useState(false);
+  const [draft, setDraft] = useState<Draft>({ start: EMPTY_ENDPOINT, end: EMPTY_ENDPOINT });
+  const [editing, setEditing] = useState<Endpoint>("start");
+  const [month, setMonth] = useState(() => new Date());
+  const [now, setNow] = useState(() => new Date());
+  const initialFocus = useRef<HTMLButtonElement>(null);
+  const startTimeRef = useRef<HTMLInputElement>(null);
+  const endTimeRef = useRef<HTMLInputElement>(null);
+
+  const start = draft.start.day && localUsageInstant(draft.start.day, draft.start.time);
+  const end = draft.end.day && localUsageInstant(draft.end.day, draft.end.time);
+  const nextBounds =
+    start && end ? { sinceTime: start.toISOString(), untilTime: end.toISOString() } : undefined;
+  const error =
+    start === null || end === null
+      ? "invalidTime"
+      : nextBounds && customUsageBoundsError(nextBounds, now.getTime());
+  const status = error
+    ? m(
+        error === "duration"
+          ? ERROR_MESSAGES.duration(MAX_CUSTOM_USAGE_WINDOW_MS / (24 * 60 * 60 * 1_000))
+          : ERROR_MESSAGES[error],
+      )
+    : nextBounds
+      ? gt`Local time`
+      : editing === "start"
+        ? gt`Choose a start date.`
+        : gt`Choose an end date.`;
+
+  function changeOpen(nextOpen: boolean) {
+    if (nextOpen) {
+      const today = new Date();
+      const start = draftEndpoint(bounds?.sinceTime);
+      const end = draftEndpoint(bounds?.untilTime);
+      setDraft({ start, end });
+      setEditing("start");
+      setMonth("day" in start ? start.day : today);
+      setNow(today);
+    }
+    setOpen(nextOpen);
+  }
+
+  function selectDay(day: Date) {
+    const targetRef = editing === "start" ? startTimeRef : endTimeRef;
+    flushSync(() => {
+      setNow(new Date());
+      if (editing === "start") {
+        setDraft({
+          start: { day, time: draft.start.time },
+          end:
+            draft.end.day && localDay(draft.end.day) < localDay(day) ? EMPTY_ENDPOINT : draft.end,
+        });
+        setEditing("end");
+      } else {
+        setDraft({ ...draft, end: { day, time: draft.end.time } });
+      }
+    });
+    targetRef.current?.focus();
+  }
+
+  const selected = draft.start.day ?? draft.end.day;
+  return (
+    <Popover open={open} onOpenChange={changeOpen}>
+      <PopoverTrigger
+        aria-label={label}
+        aria-pressed={bounds !== undefined}
+        data-pressed={bounds !== undefined ? "" : undefined}
+        title={label}
+        render={<Button variant="ghost" size="compact" />}
+      >
+        <span className="hidden @4xl/usage-header:inline">{label}</span>
+        <PencilIcon aria-hidden className="@4xl/usage-header:hidden" />
+      </PopoverTrigger>
+      <PopoverPopup align="end" width="md" padding="compact" initialFocus={initialFocus}>
+        <div className="flex items-center justify-between gap-2">
+          <PopoverTitle>{label}</PopoverTitle>
+          <PopoverClose aria-label={gt`Close`} render={<Button size="icon-xs" variant="ghost" />}>
+            <XIcon aria-hidden />
+          </PopoverClose>
+        </div>
+        <div className="mt-2 grid grid-cols-2 gap-2">
+          {(["start", "end"] as const).map((endpoint) => {
+            const { day, time } = draft[endpoint];
+            const dateLabel = day
+              ? day.toLocaleDateString(locale, { month: "short", day: "numeric", year: "numeric" })
+              : gt`Select date`;
+            const instant = endpoint === "start" ? start : end;
+            return (
+              <div key={endpoint} className="grid min-w-0 gap-1">
+                <Button
+                  ref={endpoint === "start" ? initialFocus : undefined}
+                  variant="outline"
+                  size="sm-multiline"
+                  aria-pressed={editing === endpoint}
+                  data-pressed={editing === endpoint ? "" : undefined}
+                  onClick={() => {
+                    setEditing(endpoint);
+                    if (day) setMonth(day);
+                  }}
+                >
+                  <span className="flex min-w-0 flex-col">
+                    <span>{endpoint === "start" ? gt`Start date` : gt`End date`}</span>
+                    <span className="text-xs font-normal text-muted-foreground">{dateLabel}</span>
+                  </span>
+                </Button>
+                <Input
+                  ref={endpoint === "start" ? startTimeRef : endTimeRef}
+                  nativeInput
+                  size="compact"
+                  type="time"
+                  aria-label={endpoint === "start" ? gt`Start time` : gt`End time`}
+                  aria-invalid={instant === null || (instant !== undefined && instant > now)}
+                  value={time}
+                  disabled={day === undefined}
+                  onChange={(event) => {
+                    setDraft({ ...draft, [endpoint]: { day, time: event.target.value } });
+                    setNow(new Date());
+                  }}
+                />
+              </div>
+            );
+          })}
+        </div>
+        <Calendar
+          className="mx-auto mt-2"
+          mode="range"
+          captionLayout="dropdown"
+          month={month}
+          onMonthChange={setMonth}
+          startMonth={FIRST_MONTH}
+          endMonth={now}
+          today={now}
+          disabled={[
+            { after: now },
+            ...(editing === "end" && draft.start.day ? [{ before: draft.start.day }] : []),
+          ]}
+          selected={selected ? { from: selected, to: draft.end.day ?? selected } : undefined}
+          onSelect={(_, day) => selectDay(day)}
+          labels={{
+            labelMonthDropdown: () => gt`Month`,
+            labelYearDropdown: () => gt`Year`,
+            labelPrevious: () => gt`Previous month`,
+            labelNext: () => gt`Next month`,
+            labelWeekday: (date) => cachedFormatter(locale, { weekday: "long" }).format(date),
+            labelDayButton: (date, modifiers) => {
+              const dateLabel = cachedFormatter(locale, { dateStyle: "full" }).format(date);
+              const label = modifiers.today ? gt`Today, ${{ date: dateLabel }}` : dateLabel;
+              return modifiers.selected ? gt`${{ label }}, selected` : label;
+            },
+          }}
+        />
+        <div className="mt-2 flex items-center gap-2 border-t border-border pt-2">
+          <span
+            role="status"
+            className={cn(
+              "me-auto text-xs",
+              error ? "text-destructive-foreground" : "text-muted-foreground",
+            )}
+          >
+            {status}
+          </span>
+          <PopoverClose render={<Button variant="ghost" size="sm" />}>
+            <T>Cancel</T>
+          </PopoverClose>
+          <Button
+            size="sm"
+            disabled={!nextBounds || Boolean(error)}
+            onClick={() => {
+              if (!nextBounds) return;
+              const saveNow = new Date();
+              setNow(saveNow);
+              if (customUsageBoundsError(nextBounds, saveNow.getTime())) return;
+              onSave(nextBounds);
+              setOpen(false);
+            }}
+          >
+            <T>Save</T>
+          </Button>
+        </div>
+      </PopoverPopup>
+    </Popover>
+  );
+}
