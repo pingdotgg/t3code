@@ -89,71 +89,47 @@ describe("renderCliShim", () => {
     expect(closedStdin.status).toBe(3);
   });
 
-  // Wrappers like AppImageLauncher's binfmt-bypass fork the AppImage runtime as a child inside
-  // the mounter session, and callers with SIGHUP ignored (daemons, nohup, desktop subprocesses)
-  // prevent SIGHUP from terminating the runtime (which already inherits SIGTERM=SIG_IGN).
-  it.each([
-    {
-      name: "child process in the mounter session when wrapper exits on SIGHUP",
-      wrapperScript: (root: string, runtime: string) =>
-        [
-          "#!/bin/sh",
-          '[ "$1" = --appimage-mount ] || exit 9',
-          `exec '${process.execPath}' -e 'const fs = require("node:fs"), cp = require("node:child_process"); fs.writeFileSync(process.argv[1], String(process.pid)); const c = cp.spawn(process.argv[2], [], { stdio: "inherit" }); process.on("SIGHUP", () => process.exit(0)); c.on("exit", () => process.exit(0));' '${root}/wrapper.pid' '${runtime}'`,
-          "",
-        ].join("\n"),
-      runtimeScript: (root: string, image: string) =>
-        [
-          "#!/bin/sh",
-          `exec '${process.execPath}' -e 'const fs = require("node:fs"); fs.writeFileSync(process.argv[1], String(process.pid)); process.on("SIGHUP", () => process.exit(0)); console.log(process.argv[2]); setInterval(() => {}, 1000);' '${root}/runtime.pid' '${image}'`,
-          "",
-        ].join("\n"),
-    },
-    {
-      name: "binfmt-bypass-style wrapper and child ignoring SIGHUP and SIGTERM",
-      wrapperScript: (root: string, runtime: string) =>
-        [
-          "#!/bin/sh",
-          '[ "$1" = --appimage-mount ] || exit 9',
-          `echo $$ >'${root}/wrapper.pid'`,
-          `'${runtime}' &`,
-          "child=$!",
-          `trap 'kill -HUP "$child" 2>/dev/null' HUP`,
-          'while kill -0 "$child" 2>/dev/null; do wait "$child" 2>/dev/null; done',
-          "",
-        ].join("\n"),
-      runtimeScript: (root: string, image: string) =>
-        [
-          "#!/bin/sh",
-          "trap '' HUP TERM",
-          `echo $$ >'${root}/runtime.pid'`,
-          `echo '${image}'`,
-          "while :; do sleep 60; done",
-          "",
-        ].join("\n"),
-    },
-  ])("tears down $name on exit", ({ wrapperScript, runtimeScript }) => {
-    if (!hasSetsid) return;
+  // AppImageLauncher's binfmt-bypass runs the runtime as a child, and a caller that ignores HUP
+  // leaves both ignoring it on top of the TERM the shim ignores.
+  it.skipIf(!hasSetsid)("tears down the whole mounter session on exit", () => {
     const root = tempRoot();
     const image = NodePath.join(root, "image");
     writeExecutable(NodePath.join(image, "t3code"), REPORTER);
     const runtime = NodePath.join(root, "runtime");
-    writeExecutable(runtime, runtimeScript(root, image));
+    writeExecutable(
+      runtime,
+      [
+        "#!/bin/sh",
+        "trap '' HUP TERM",
+        `echo $$ >'${root}/runtime.pid'`,
+        `echo '${image}'`,
+        "while :; do sleep 60; done",
+        "",
+      ].join("\n"),
+    );
     const appImage = NodePath.join(root, "T3 Code.AppImage");
-    writeExecutable(appImage, wrapperScript(root, runtime));
+    writeExecutable(
+      appImage,
+      [
+        "#!/bin/sh",
+        '[ "$1" = --appimage-mount ] || exit 9',
+        "trap '' HUP",
+        `echo $$ >'${root}/wrapper.pid'`,
+        `'${runtime}' &`,
+        "wait",
+        "",
+      ].join("\n"),
+    );
     const shim = writeShim(root, { kind: "appimage", appImage, executableName: "t3code" });
-    let wrapperPid: number | undefined;
-    let runtimePid: number | undefined;
+    const pids: Array<number> = [];
     try {
-      const result = run(shim, ["--version"]);
-      expect(result.status).toBe(3);
-      wrapperPid = Number(NodeFS.readFileSync(NodePath.join(root, "wrapper.pid"), "utf8").trim());
-      runtimePid = Number(NodeFS.readFileSync(NodePath.join(root, "runtime.pid"), "utf8").trim());
-      expect(isAlive(wrapperPid)).toBe(false);
-      expect(isAlive(runtimePid)).toBe(false);
+      expect(run(shim, ["--version"]).status).toBe(3);
+      for (const name of ["wrapper.pid", "runtime.pid"]) {
+        pids.push(Number(NodeFS.readFileSync(NodePath.join(root, name), "utf8")));
+      }
+      expect(pids.filter(isAlive)).toEqual([]);
     } finally {
-      for (const pid of [wrapperPid ? -wrapperPid : undefined, wrapperPid, runtimePid]) {
-        if (pid === undefined) continue;
+      for (const pid of pids) {
         try {
           process.kill(pid, "SIGKILL");
         } catch {}

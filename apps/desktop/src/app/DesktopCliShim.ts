@@ -99,27 +99,20 @@ export const renderCliShim = (input: {
     "mounter=$!",
     "mount=",
     // It unmounts itself on TERM, which it now ignores, so the trap unmounts it. Lazily, like the
-    // runtime: the server's own children may still be exiting. Signal the whole mounter process
-    // group (wrappers like AppImageLauncher's binfmt-bypass fork the runtime as a child inside the
-    // session) and fall back to SIGKILL when SIGHUP is ignored (e.g. callers with SIGHUP=SIG_IGN).
+    // runtime: the server's own children may still be exiting. Wrappers such as AppImageLauncher's
+    // binfmt-bypass run the runtime as a child in the session, and a caller that ignores HUP passes
+    // that on, so HUP goes to the whole group and KILL follows when it is not enough.
     "cleanup() {",
     "  trap '' INT TERM HUP",
     '  if [ -n "$mounter" ]; then',
     '    [ -z "$mount" ] || fusermount3 -uz "$mount" 2>/dev/null || fusermount -uz "$mount" 2>/dev/null',
-    '    kill -HUP -"$mounter" 2>/dev/null || kill -HUP "$mounter" 2>/dev/null',
+    '    kill -HUP -"$mounter" 2>/dev/null',
     "    i=0",
-    '    while [ "$i" -lt 6 ] && { kill -0 -"$mounter" 2>/dev/null || kill -0 "$mounter" 2>/dev/null; }; do',
-    "      LC_ALL=C sleep 0.05 2>/dev/null || sleep 1",
+    '    while [ "$i" -lt 20 ] && kill -0 -"$mounter" 2>/dev/null; do',
+    '      [ "$i" -ne 6 ] || kill -KILL -"$mounter" 2>/dev/null',
+    "      sleep 0.05",
     "      i=$((i + 1))",
     "    done",
-    '    if [ "$i" -ge 6 ]; then',
-    '      kill -KILL -"$mounter" 2>/dev/null || kill -KILL "$mounter" 2>/dev/null',
-    '      wait "$mounter" 2>/dev/null',
-    '      while [ "$i" -lt 26 ] && kill -0 -"$mounter" 2>/dev/null; do',
-    "        LC_ALL=C sleep 0.05 2>/dev/null || sleep 1",
-    "        i=$((i + 1))",
-    "      done",
-    "    fi",
     "  fi",
     '  rm -rf "$work"',
     "}",
