@@ -3661,20 +3661,35 @@ it.effect(
           (run) => run.userMessageId === MessageId.make("message:skill"),
         )!;
 
-        yield* orchestrator.dispatch({
+        // A subscribed client only sees the edit through its run.updated event.
+        const publishedRun = (
+          result: Orchestrator.OrchestratorV2DispatchResult,
+          runId: OrchestrationV2Run["id"],
+        ) =>
+          result.storedEvents.flatMap(({ event }) =>
+            event.type === "run.updated" && event.payload.id === runId ? [event.payload] : [],
+          );
+        const toSkill = yield* orchestrator.dispatch({
           type: "queued-run.edit",
           commandId: CommandId.make("edit-to-skill"),
           threadId,
           runId: ordinaryRun.id,
           text: "now run $aso",
         });
-        yield* orchestrator.dispatch({
+        assert.deepEqual(
+          publishedRun(toSkill, ordinaryRun.id).map((run) => run.needsOwnTurn),
+          [true],
+        );
+        const toOrdinary = yield* orchestrator.dispatch({
           type: "queued-run.edit",
           commandId: CommandId.make("edit-to-ordinary"),
           threadId,
           runId: skillRun.id,
           text: "plain follow up",
         });
+        const reclassified = publishedRun(toOrdinary, skillRun.id);
+        assert.lengthOf(reclassified, 1);
+        assert.notProperty(reclassified[0]!, "needsOwnTurn");
 
         assert.deepEqual(
           ownTurnByMessage((yield* orchestrator.getThreadProjection(threadId)).runs),
