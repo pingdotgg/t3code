@@ -1171,30 +1171,37 @@ const make = Effect.gen(function* () {
         ["runs", "messages", "subagents", "providerThreads"],
         { messageRoles: ["user"], monitorNotificationsOnly: true },
       );
-      // A run's work is its own tasks and the wakes they lead to, not a message sent to the thread
-      // after it: a follow-up queued behind would otherwise hold it until the whole queue drains.
-      const laterRunIds = all.runs.flatMap((run) =>
-        input.runId !== undefined &&
-        run.ordinal > selectedRun.ordinal &&
-        run.restartContinuationOfRunId === undefined
-          ? [run.id]
-          : [],
-      );
-      const sent = new Set(
-        laterRunIds.length === 0
+      // A run's work is its own tasks and the wakes they lead to, not what a message sent to the
+      // thread after it started: that would hold it until the whole queue drains. A later run
+      // counts when it continues a counted run or received a counted run's task results; one a
+      // send or another run's results started does not. Notification wakes name no run and count.
+      const laterRuns = all.runs
+        .filter((run) => input.runId !== undefined && run.ordinal > selectedRun.ordinal)
+        .toSorted((a, b) => a.ordinal - b.ordinal);
+      const laterMessages =
+        laterRuns.length === 0
           ? []
           : (yield* getProjectThreadRecords(input, ["messages"], {
               messageRoles: ["user"],
-              messageRunIds: laterRunIds,
-            })).messages.flatMap((message) =>
-              message.runId !== null &&
-              message.notification === undefined &&
-              message.delegatedCompletion === undefined
-                ? [message.runId]
-                : [],
-            ),
-      );
-      const kept = (runId: RunId | null | undefined) => runId == null || !sent.has(runId);
+              messageRunIds: laterRuns.map((run) => run.id),
+            })).messages;
+      const dropped = new Set<RunId>();
+      for (const run of laterRuns) {
+        if (run.restartContinuationOfRunId !== undefined) {
+          if (dropped.has(run.restartContinuationOfRunId)) dropped.add(run.id);
+          continue;
+        }
+        const own = laterMessages.filter((message) => message.runId === run.id);
+        const wakes = own.flatMap((message) =>
+          message.delegatedCompletion === undefined
+            ? []
+            : [message.delegatedCompletion.parentRunId],
+        );
+        if (wakes.some((parentRunId) => !dropped.has(parentRunId))) continue;
+        if (wakes.length > 0 || own.some((message) => message.notification === undefined))
+          dropped.add(run.id);
+      }
+      const kept = (runId: RunId | null | undefined) => runId == null || !dropped.has(runId);
       const records = {
         ...all,
         runs: all.runs.filter((run) => kept(run.id)),
@@ -1215,9 +1222,9 @@ const make = Effect.gen(function* () {
       }
       if (progress.state !== "result_available" || progress.resultRun === undefined)
         return undefined;
-      // The thread-wide check would count the sends left out above.
+      // The thread-wide check would count the runs left out above.
       const pending =
-        sent.size === 0
+        dropped.size === 0
           ? yield* orchestrator
               .delegatedTaskResultPending(input.threadId)
               .pipe(Effect.mapError(loadError))
