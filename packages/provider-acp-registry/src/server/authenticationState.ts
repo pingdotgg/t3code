@@ -17,6 +17,7 @@ const decodeState = Schema.decodeUnknownEffect(
   Schema.fromJsonString(
     Schema.Struct({
       binding: Schema.String,
+      agent: Schema.optionalKey(Schema.String),
       authenticated: Schema.Boolean,
       deniedSessions: Schema.optionalKey(Schema.Array(Schema.String)),
       recoveringSessions: Schema.optionalKey(Schema.Array(Schema.String)),
@@ -93,15 +94,26 @@ export const makeAcpRegistryAuthenticationState = Effect.fn("makeAcpRegistryAuth
       Effect.flatMap(decodeState),
       Effect.orElseSucceed(() => undefined),
     );
+    const agent = yield* hash([
+      input.settings.source,
+      input.settings.agentId,
+      input.settings.commandPath,
+      input.settings.distribution,
+    ]);
     const confirmed = yield* Ref.make(saved?.binding === binding && saved.authenticated);
     let denied = new Set(saved?.binding === binding ? saved.deniedSessions : []);
-    const recovering = new Set(saved?.recoveringSessions ?? saved?.deniedSessions);
+    const recovering = new Set(
+      saved?.binding === binding || saved?.agent === agent
+        ? (saved.recoveringSessions ?? saved.deniedSessions)
+        : [],
+    );
     const lock = yield* Semaphore.make(1);
     const persist = (authenticated: boolean) =>
       writeFileStringAtomically({
         filePath,
         contents: JSON.stringify({
           binding,
+          agent,
           authenticated,
           deniedSessions: [...denied],
           recoveringSessions: [...recovering],

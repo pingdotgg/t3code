@@ -7787,11 +7787,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     );
     const activeProviderInstanceId = activeBinding?.providerInstanceId;
     if (
-      command.freshContext !== true &&
       activeBinding?.nativeThreadRef?.nativeId &&
-      latestExecutedRun(projection.runs)?.status === "failed" &&
-      activeProviderInstanceId ===
-        (command.modelSelection ?? projection.thread.modelSelection).instanceId
+      latestExecutedRun(projection.runs)?.status === "failed"
     ) {
       const adapter = yield* providerAdapters
         .get(activeBinding.providerInstanceId)

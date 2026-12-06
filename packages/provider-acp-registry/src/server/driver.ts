@@ -848,7 +848,11 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
             setup: {
               ...base.setup,
               canInstall: false,
-              canAuthenticate: (initialized.value.authMethods?.length ?? 0) > 0,
+              canAuthenticate:
+                AcpRegistryAuth.usableAcpAuthMethods(
+                  initialized.value.authMethods,
+                  terminalAuthentication,
+                ).length > 0,
             },
             nativeSessions: {
               ...nativeSessionCapabilities(initialized.value),

@@ -77,6 +77,15 @@ type Runtime = Pick<
   "initialize" | "authenticate" | "start" | "listSessions" | "handleElicitation" | "logout"
 >;
 
+export function usableAcpAuthMethods(
+  methods: ReadonlyArray<AcpSchema.AuthMethod> | undefined,
+  terminal: boolean,
+) {
+  return normalizeAcpRegistryAuthMethods(methods)
+    .filter((method) => method.id.length <= 128 && (method.type !== "terminal" || terminal))
+    .slice(0, 32);
+}
+
 export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (options: {
   readonly instanceId: ProviderInstanceId;
   readonly settings: AcpRegistrySettings;
@@ -170,17 +179,14 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
             failure("methods", "Could not discover this agent's sign-in methods.", cause),
           ),
         );
-      const advertised = normalizeAcpRegistryAuthMethods(initialized.authMethods)
-        .filter(
-          (method) => method.id.length <= 128 && (method.type !== "terminal" || Option.isSome(pty)),
-        )
-        .slice(0, 32)
-        .map((method) => ({
+      const advertised = usableAcpAuthMethods(initialized.authMethods, Option.isSome(pty)).map(
+        (method) => ({
           id: method.id,
           name: method.name,
           description: method.description,
           type: method.type === "env_var" ? ("credentials" as const) : method.type,
-        }));
+        }),
+      );
       knownMethods = { version: inspected.version, methods: advertised };
       return advertised;
     }),

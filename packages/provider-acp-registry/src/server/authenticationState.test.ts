@@ -104,11 +104,11 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ACP sign-in conf
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const cacheDir = yield* fs.makeTempDirectoryScoped();
-      const restart = (credential: string, ambient: string) =>
+      const restart = (credential: string, ambient: string, agentId = settings.agentId) =>
         makeAcpRegistryAuthenticationState({
           cacheDir,
           instanceId: ProviderInstanceId.make("workspace"),
-          settings,
+          settings: { ...settings, agentId },
           environment: [{ name: "ACCESS_KEY", value: credential, sensitive: true }],
           processEnvironment: { ACCESS_KEY: credential, OTHER_TOKEN: ambient },
         });
@@ -130,6 +130,9 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ACP sign-in conf
         yield* Effect.isSuccess(unchanged.guardSessionAccess("original", Effect.void)),
       );
       const changed = yield* restart("replacement", "after");
+      assert.isTrue(yield* changed.isRecovering);
+      const other = yield* restart("replacement", "after", "other-agent");
+      assert.isFalse(yield* other.isRecovering);
       assert.isTrue(yield* Effect.isSuccess(changed.guardSessionAccess("original", Effect.void)));
     }),
   );

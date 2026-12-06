@@ -656,7 +656,11 @@ describe("orchestration v2 provider switching", () => {
           worktreePath: null,
           importedNativeThread: { ref: { driver, nativeId: "existing", strength: "strong" } },
         });
-        const send = (text: string, attachments: ReadonlyArray<ChatAttachment>) =>
+        const send = (
+          text: string,
+          attachments: ReadonlyArray<ChatAttachment>,
+          freshContext = false,
+        ) =>
           orchestrator.dispatch({
             type: "message.dispatch",
             threadId,
@@ -665,6 +669,7 @@ describe("orchestration v2 provider switching", () => {
             createdBy: "user",
             creationSource: "web",
             text,
+            freshContext,
             attachments,
             modelSelection,
             dispatchMode: { type: "start_immediately" },
@@ -682,6 +687,7 @@ describe("orchestration v2 provider switching", () => {
         assert.equal(denied.runs.at(-1)?.status, "failed");
         accessDenied = true;
         assert.isFalse(yield* Effect.isSuccess(send("Still disconnected", [])));
+        assert.isFalse(yield* Effect.isSuccess(send("Clear and send", [], true)));
         const blocked = yield* waitForIdle(threadId);
         assert.equal(blocked.runs.length, denied.runs.length);
         assert.equal(blocked.messages.length, denied.messages.length);
