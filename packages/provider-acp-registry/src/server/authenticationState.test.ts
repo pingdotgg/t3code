@@ -7,6 +7,7 @@ import { AcpRegistrySettings } from "../settings.ts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Schema from "effect/Schema";
+import { AcpRequestError } from "effect-acp/errors";
 
 import { makeAcpRegistryAuthenticationState } from "./authenticationState.ts";
 
@@ -96,6 +97,45 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ACP sign-in conf
       }
       const restored = yield* makeAcpRegistryAuthenticationState(input);
       assert.isFalse(yield* restored.get);
+    }),
+  );
+
+  it.effect("restores denied sessions on restart until the effective workspace token changes", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const cacheDir = yield* fs.makeTempDirectoryScoped();
+      const restart = (token: string, commandArgs: string[]) =>
+        makeAcpRegistryAuthenticationState({
+          cacheDir,
+          instanceId: ProviderInstanceId.make("workspace"),
+          settings: { ...settings, source: "local", commandArgs },
+          environment: [],
+          processEnvironment: { CONCORD_TOKEN: token },
+        });
+      for (const commandArgs of [[], ["--token=explicit"]]) {
+        const first = yield* restart("revoked", commandArgs);
+        yield* first
+          .guardSessionAccess(
+            "original",
+            Effect.fail(
+              new AcpRequestError({
+                method: "session/load",
+                code: -32000,
+                errorMessage: "Revoked",
+              }),
+            ),
+          )
+          .pipe(Effect.ignore);
+        const unchanged = yield* restart("revoked", commandArgs);
+        assert.isFalse(
+          yield* Effect.isSuccess(unchanged.guardSessionAccess("original", Effect.void)),
+        );
+        const changed = yield* restart("replacement", commandArgs);
+        assert.equal(
+          yield* Effect.isSuccess(changed.guardSessionAccess("original", Effect.void)),
+          commandArgs.length === 0,
+        );
+      }
     }),
   );
 });
