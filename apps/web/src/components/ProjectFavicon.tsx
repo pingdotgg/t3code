@@ -15,13 +15,17 @@ import { cn } from "~/lib/utils";
 
 // All lucide icons load as one chunk, only once a project uses a lucide override.
 const LucideProjectIcon = lazy(() =>
-  import("../lib/lucideIconByName").then(({ lucideIconByName }) => ({
-    default: function LucideProjectIcon(props: { name: string; className: string }) {
-      return createElement(lucideIconByName(props.name) ?? FolderCodeIcon, {
-        className: props.className,
-      });
-    },
-  })),
+  import("../lib/lucideIconByName")
+    .then(({ lucideIconByName }) => lucideIconByName)
+    // The icon is optional: if its chunk still fails after the one reload, show the folder icon.
+    .catch(() => (_name: string) => undefined)
+    .then((iconByName) => ({
+      default: function LucideProjectIcon(props: { name: string; className: string }) {
+        return createElement(iconByName(props.name) ?? FolderCodeIcon, {
+          className: props.className,
+        });
+      },
+    })),
 );
 
 function DynamicProjectIconFallback() {
