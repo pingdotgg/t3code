@@ -165,6 +165,7 @@ const TASK_WAKE_EVENTS = [
   { thread: "child", eventType: "runtime-request.updated" },
 ] as const;
 const SECRET_REQUEST_POLL_INTERVAL_MS = 500;
+const SECRET_REQUEST_STEER_DELIVERY_WAIT_MS = 500;
 const MAX_LISTED_TASKS = 10;
 const DEFAULT_THREAD_LIST_LIMIT = 10;
 const DEFAULT_THREAD_READ_LIMIT = 10;
@@ -2882,23 +2883,30 @@ const make = Effect.gen(function* () {
                   ),
                 );
               const item = projection.turnItems.find((candidate) => candidate.id === turnItemId);
-              if (item?.type === "secret_request" && item.secretStatus !== "pending") {
-                return item.secretStatus;
-              }
               const current = projection.runs.find((candidate) => candidate.id === runId);
+              if (item?.type === "secret_request" && item.secretStatus !== "pending") {
+                return {
+                  status: item.secretStatus,
+                  awaitSteer:
+                    item.secretStatus === "cancelled" &&
+                    current !== undefined &&
+                    !ThreadManagementService.isTerminalRunStatus(current.status) &&
+                    current.rootNodeId === nodeId,
+                };
+              }
               if (
                 current === undefined ||
                 ThreadManagementService.isTerminalRunStatus(current.status)
               ) {
                 yield* record("cancelled");
-                return "cancelled" as const;
+                return { status: "cancelled" as const, awaitSteer: false };
               }
               // A steering restart replaced the run's root, so this request belonged to
               // the superseded attempt: its card can never be answered into that attempt,
               // and the call must stop blocking the agent's turn.
               if (current.rootNodeId !== nodeId) {
                 yield* record("cancelled");
-                return "cancelled" as const;
+                return { status: "cancelled" as const, awaitSteer: false };
               }
               yield* Effect.sleep(Duration.millis(SECRET_REQUEST_POLL_INTERVAL_MS));
             }
@@ -2914,8 +2922,15 @@ const make = Effect.gen(function* () {
           ),
         (_, exit) => (Exit.isSuccess(exit) && Option.isSome(exit.value) ? Effect.void : closeCard),
       );
+      if (Option.isSome(answered) && answered.value.awaitSteer) {
+        // Let an in-flight steer reach the provider before this tool returns so the agent
+        // reads it with the cancelled result; bounded so steers waiting on tool return cannot stall.
+        yield* threadManagement
+          .awaitActiveSteerDelivery(threadId)
+          .pipe(Effect.timeoutOption(Duration.millis(SECRET_REQUEST_STEER_DELIVERY_WAIT_MS)));
+      }
       const status = Option.isSome(answered)
-        ? answered.value
+        ? answered.value.status
         : yield* threadManagement
             .getThreadRecords(threadId, ["turnItems"], {
               turnItemTypes: ["secret_request"],

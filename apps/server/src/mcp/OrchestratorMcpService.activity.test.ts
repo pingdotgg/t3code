@@ -14,6 +14,7 @@ import {
   TurnItemId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -1186,6 +1187,7 @@ it("requestSecret returns the unsaved note for a declined, cancelled or timed-ou
             getThreadShell: () =>
               Effect.sync(() => projection().thread as unknown as OrchestrationV2ThreadShell),
             dispatch: (command) => Effect.sync(() => void dispatched.push(command) as never),
+            awaitActiveSteerDelivery: () => Effect.void,
           } satisfies Partial<ThreadManagementService.ThreadManagementService["Service"]>),
           ServerSettings.layerTest(),
           Layer.mock(ProviderRegistry.ProviderRegistry)({
@@ -1318,6 +1320,97 @@ it("requestSecret cancels its card when a steering restart supersedes the reques
     expect(records.map((command) => command.secretStatus)).toEqual(["pending", "cancelled"]);
     expect(records.every((command) => command.nodeId === originalRoot)).toBe(true);
   }).pipe(Effect.provide(layer), Effect.runPromise);
+});
+
+it("requestSecret waits for active steer delivery when a steer cancels its card, bounded against stalling", async () => {
+  for (const mode of ["delivered", "stalled"] as const) {
+    await Effect.gen(function* () {
+      const steerEntered = yield* Deferred.make<void>();
+      const releaseSteer = yield* Deferred.make<void>();
+      const dispatched: Array<{
+        readonly type: string;
+        readonly turnItemId?: TurnItemId;
+        readonly secretStatus?: string;
+      }> = [];
+      const projection = () => {
+        const card = dispatched.find((command) => command.type === "secret_request.record");
+        return {
+          thread: baseThread({
+            threadId: parentThreadId,
+            title: "Parent",
+            instanceId: parentInstanceId,
+            model: "gpt-5.4",
+          }),
+          runs: [
+            { ...makeRun({ id: activeRunId, ordinal: 1, status: "running" }), rootNodeId: taskId },
+          ],
+          visibleTurnItems: [],
+          turnItems:
+            card === undefined
+              ? []
+              : [{ type: "secret_request", id: card.turnItemId, secretStatus: "cancelled" }],
+          providerTurns: [],
+          runtimeRequests: [],
+          messages: [],
+          contextTransfers: [],
+          subagents: [],
+          updatedAt: now,
+        } as unknown as OrchestrationV2ThreadProjection;
+      };
+      const layer = layerOrchestratorService.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            Layer.mock(ThreadManagementService.ThreadManagementService)({
+              getThreadRecords: () => Effect.sync(projection),
+              getThreadShell: () =>
+                Effect.sync(() => projection().thread as unknown as OrchestrationV2ThreadShell),
+              dispatch: (command) => Effect.sync(() => void dispatched.push(command) as never),
+              awaitActiveSteerDelivery: () =>
+                Deferred.succeed(steerEntered, undefined).pipe(
+                  Effect.andThen(Deferred.await(releaseSteer)),
+                ),
+            } satisfies Partial<ThreadManagementService.ThreadManagementService["Service"]>),
+            ServerSettings.layerTest(),
+            Layer.mock(ProviderRegistry.ProviderRegistry)({
+              getProviders: Effect.succeed([]),
+            } satisfies Partial<ProviderRegistry.ProviderRegistry["Service"]>),
+            Layer.mock(ProjectService.ProjectService)({}),
+            Layer.mock(SecretRequests.SecretRequests)({}),
+            Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+            Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+            Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({}),
+            NodeCrypto.layer,
+          ),
+        ),
+      );
+      const result = yield* Effect.gen(function* () {
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        const done = yield* Deferred.make<void>();
+        const request = yield* service
+          .requestSecret(makeScope(), {
+            label: "Dreamehome app login",
+            reason: "To connect Dreamehome.",
+            timeoutMs: 60_000,
+          })
+          .pipe(
+            Effect.tap(() => Deferred.succeed(done, undefined)),
+            Effect.forkChild({ startImmediately: true }),
+          );
+        yield* Deferred.await(steerEntered);
+        expect(yield* Deferred.isDone(done)).toBe(false);
+        if (mode === "delivered") {
+          yield* Deferred.succeed(releaseSteer, undefined);
+        } else {
+          yield* TestClock.adjust("1 second");
+        }
+        return yield* Fiber.join(request);
+      }).pipe(Effect.provide(Layer.merge(layer, TestClock.layer())));
+      expect(result).toEqual({
+        status: "cancelled",
+        note: SECRET_REQUEST_UNSAVED_NOTE.cancelled,
+      });
+    }).pipe(Effect.runPromise);
+  }
 });
 
 it("requestSecret delivers a fields card as one file per field", async () => {
