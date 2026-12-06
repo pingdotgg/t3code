@@ -17,6 +17,8 @@ import { antigravityManagedPath, antigravityProfileRoot } from "./AntigravityPro
 const ERROR_STEP_TYPE = 17;
 // CORTEX_STEP_TYPE_PLANNER_RESPONSE: the model answered within this turn.
 const PLANNER_RESPONSE_STEP_TYPE = 15;
+// CORTEX_STEP_TYPE_USER_INPUT: marks the start of a user prompt, bounding prior wakes.
+const USER_INPUT_STEP_TYPE = 14;
 // CORTEX_STEP_STATUS_DONE.
 const DONE_STEP_STATUS = 3;
 // The harness error text leads the payload; a Go stack trace follows it.
@@ -147,18 +149,34 @@ const inspectStepsAfter =
     turnStartIndex: number,
     ignoreErrorAtOrBefore?: number,
     ignoreTurnEvidenceAtOrBefore?: number,
+    stopBeforeUserInputAfterIndex?: number,
   ) =>
   (database: NodeSqlite.DatabaseSync): StepInspection | undefined => {
     const hasStatus =
       database.prepare("SELECT 1 FROM pragma_table_info('steps') WHERE name = 'status'").get() !==
       undefined;
+    const nextUserInputRow =
+      stopBeforeUserInputAfterIndex === undefined
+        ? undefined
+        : database
+            .prepare("SELECT min(idx) AS idx FROM steps WHERE idx > ? AND step_type = ?")
+            .get(stopBeforeUserInputAfterIndex, USER_INPUT_STEP_TYPE);
+    const maxExclusiveIndex =
+      typeof nextUserInputRow?.idx === "number" ? nextUserInputRow.idx : undefined;
     const selectStep = (whereClause: string) =>
       database.prepare(
         `SELECT idx, step_type AS type, ${hasStatus ? "status" : "NULL"} AS status,
            substr(step_payload, 1, ?) AS payload
          FROM steps WHERE ${whereClause} ORDER BY idx DESC LIMIT 1`,
       );
-    const newestRow = selectStep("idx > ?").get(MAX_ERROR_PAYLOAD_BYTES, startIndex);
+    const newestRow =
+      maxExclusiveIndex === undefined
+        ? selectStep("idx > ?").get(MAX_ERROR_PAYLOAD_BYTES, startIndex)
+        : selectStep("idx > ? AND idx < ?").get(
+            MAX_ERROR_PAYLOAD_BYTES,
+            startIndex,
+            maxExclusiveIndex,
+          );
     if (typeof newestRow?.idx !== "number" || typeof newestRow?.type !== "number") return undefined;
     const errorLowerBound =
       ignoreErrorAtOrBefore === undefined
@@ -171,11 +189,18 @@ const inspectStepsAfter =
     const errorRow =
       newestRow.type === ERROR_STEP_TYPE && newestRow.idx > errorLowerBound
         ? newestRow
-        : selectStep("idx > ? AND step_type = ?").get(
-            MAX_ERROR_PAYLOAD_BYTES,
-            errorLowerBound,
-            ERROR_STEP_TYPE,
-          );
+        : maxExclusiveIndex === undefined
+          ? selectStep("idx > ? AND step_type = ?").get(
+              MAX_ERROR_PAYLOAD_BYTES,
+              errorLowerBound,
+              ERROR_STEP_TYPE,
+            )
+          : selectStep("idx > ? AND idx < ? AND step_type = ?").get(
+              MAX_ERROR_PAYLOAD_BYTES,
+              errorLowerBound,
+              maxExclusiveIndex,
+              ERROR_STEP_TYPE,
+            );
     const reachedModelBefore = (stepIndex: number) =>
       database
         .prepare("SELECT 1 FROM steps WHERE idx > ? AND idx < ? AND step_type = ? LIMIT 1")
@@ -198,9 +223,13 @@ const inspectStepsAfter =
       errorStep ??
       (newest.type === ERROR_STEP_TYPE && newest.index <= errorLowerBound ? undefined : newest);
     const hasPlannerResponseAfterBound =
-      database
-        .prepare("SELECT 1 FROM steps WHERE idx > ? AND step_type = ? LIMIT 1")
-        .get(errorLowerBound, PLANNER_RESPONSE_STEP_TYPE) !== undefined;
+      (maxExclusiveIndex === undefined
+        ? database
+            .prepare("SELECT 1 FROM steps WHERE idx > ? AND step_type = ? LIMIT 1")
+            .get(errorLowerBound, PLANNER_RESPONSE_STEP_TYPE)
+        : database
+            .prepare("SELECT 1 FROM steps WHERE idx > ? AND idx < ? AND step_type = ? LIMIT 1")
+            .get(errorLowerBound, maxExclusiveIndex, PLANNER_RESPONSE_STEP_TYPE)) !== undefined;
     return { newest, selected, hasPlannerResponseAfterBound };
   };
 
@@ -365,6 +394,8 @@ type PromptOutcomeCheck = ((
     readonly reportProgress?: boolean;
     readonly ignoreErrorAtOrBefore?: number;
     readonly ignoreTurnEvidenceAtOrBefore?: number;
+    readonly stopBeforeUserInputAfter?: () => unknown;
+    readonly onStepBound?: (stepIndex: number) => void;
   },
 ) => Effect.Effect<ReturnType<typeof turnFailure> | "completed" | "inconclusive">) & {
   readonly baselineUnavailable?: boolean;
@@ -468,6 +499,8 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
       readonly reportProgress?: boolean;
       readonly ignoreErrorAtOrBefore?: number;
       readonly ignoreTurnEvidenceAtOrBefore?: number;
+      readonly stopBeforeUserInputAfter?: () => unknown;
+      readonly onStepBound?: (stepIndex: number) => void;
     },
   ) {
     // The same file as before the prompt, or one this prompt created, still unlinked.
@@ -487,6 +520,28 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
       (before.identity === undefined ||
         (afterLookup.file.info.dev === before.identity.dev &&
           afterLookup.file.info.ino === before.identity.ino));
+    const rawUpperBound = options?.stopBeforeUserInputAfter?.();
+    const unwrappedUpperBound =
+      typeof rawUpperBound === "function" &&
+      "baseCheck" in rawUpperBound &&
+      typeof rawUpperBound.baseCheck === "function"
+        ? rawUpperBound.baseCheck
+        : rawUpperBound;
+    const upperBoundBaseline =
+      unwrappedUpperBound !== null &&
+      (typeof unwrappedUpperBound === "object" || typeof unwrappedUpperBound === "function")
+        ? promptBaselines.get(unwrappedUpperBound)
+        : undefined;
+    const stopBeforeUserInputAfterIndex =
+      sameFile &&
+      upperBoundBaseline !== undefined &&
+      upperBoundBaseline.root === before.root &&
+      upperBoundBaseline.sessionId === sessionId &&
+      (upperBoundBaseline.identity === undefined ||
+        (afterLookup.file.info.dev === upperBoundBaseline.identity.dev &&
+          afterLookup.file.info.ino === upperBoundBaseline.identity.ino))
+        ? upperBoundBaseline.startIndex
+        : undefined;
     const readOutcome:
       | { readonly _tag: "ok"; readonly inspection: StepInspection | undefined }
       | { readonly _tag: "unreadable" } = sameFile
@@ -497,6 +552,7 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
             turnStartIndex,
             options?.ignoreErrorAtOrBefore,
             options?.ignoreTurnEvidenceAtOrBefore,
+            stopBeforeUserInputAfterIndex,
           ),
         ).pipe(
           Effect.map((inspection) => ({ _tag: "ok" as const, inspection })),
@@ -509,6 +565,9 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
         ? { _tag: "ok" as const, inspection: undefined }
         : { _tag: "unreadable" as const };
     const inspection = readOutcome._tag === "ok" ? readOutcome.inspection : undefined;
+    if (inspection !== undefined) {
+      options?.onStepBound?.(inspection.newest.index);
+    }
     // A retired prompt's check runs long after the error, so a relative delay has no anchor.
     const retired = options?.retired === true;
     const now = retired ? undefined : yield* DateTime.now;

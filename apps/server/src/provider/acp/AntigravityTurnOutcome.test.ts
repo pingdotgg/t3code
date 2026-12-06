@@ -660,6 +660,74 @@ describe("watchAntigravityPromptOutcome", () => {
       assert.equal(earlyNotFound?.failure.code, "NOT_FOUND");
       assert.equal(earlyNotFound?.failure.retryable, false);
       assert.isUndefined(earlyNotFound?.resumeWith);
+      // Bounding a delayed wake check before the next user prompt keeps wake and user errors
+      // separate and reports the wake's final step bound on success without crossing USER_INPUT.
+      const delayedWakeCheck = yield* watchAntigravityPromptOutcome(profileDirectory, sessionId);
+      const userTurnCheck = yield* watchAntigravityPromptOutcome(profileDirectory, sessionId);
+      const wakeErrorStepIdx = nextIndex;
+      appendSteps([[ERROR_MESSAGE, BAD_GATEWAY_ERROR]]);
+      const userInputStepIdx = nextIndex;
+      const userErrorStepIdx = userInputStepIdx + 1;
+      appendSteps([
+        [USER_INPUT, input],
+        [ERROR_MESSAGE, INVALID_ARGUMENT_ERROR],
+      ]);
+      let delayedWakeStepBound: number | undefined = undefined;
+      const delayedWakeOutcome = yield* delayedWakeCheck(
+        { stopReason: "end_turn" },
+        {
+          stopBeforeUserInputAfter: () => userTurnCheck,
+          onStepBound: (idx) => {
+            delayedWakeStepBound = idx;
+          },
+        },
+      );
+      assert.equal(delayedWakeStepBound, wakeErrorStepIdx);
+      assert.equal(failureOf(delayedWakeOutcome)?.failure.code, "502 Bad Gateway");
+      assert.equal(
+        delayedWakeOutcome !== undefined &&
+          delayedWakeOutcome !== "completed" &&
+          delayedWakeOutcome !== "inconclusive"
+          ? delayedWakeOutcome.evidenceId
+          : undefined,
+        wakeErrorStepIdx,
+      );
+      const userTurnOutcome = yield* userTurnCheck(
+        { stopReason: "end_turn" },
+        { ignoreErrorAtOrBefore: wakeErrorStepIdx },
+      );
+      assert.equal(failureOf(userTurnOutcome)?.failure.code, "INVALID_ARGUMENT");
+      assert.equal(
+        userTurnOutcome !== undefined &&
+          userTurnOutcome !== "completed" &&
+          userTurnOutcome !== "inconclusive"
+          ? userTurnOutcome.evidenceId
+          : undefined,
+        userErrorStepIdx,
+      );
+      const cleanWakeCheck = yield* watchAntigravityPromptOutcome(profileDirectory, sessionId);
+      const nextUserCheck = yield* watchAntigravityPromptOutcome(profileDirectory, sessionId);
+      const cleanWakeStepIdx = nextIndex;
+      appendSteps([[PLANNER_RESPONSE, reply]]);
+      appendSteps([
+        [USER_INPUT, input],
+        [PLANNER_RESPONSE, reply],
+      ]);
+      let cleanWakeStepBound: number | undefined = undefined;
+      assert.equal(
+        yield* cleanWakeCheck(
+          { stopReason: "end_turn" },
+          {
+            reportProgress: true,
+            stopBeforeUserInputAfter: () => nextUserCheck,
+            onStepBound: (idx) => {
+              cleanWakeStepBound = idx;
+            },
+          },
+        ),
+        "completed",
+      );
+      assert.equal(cleanWakeStepBound, cleanWakeStepIdx);
       // The agent maps the SDK's QUOTA_EXHAUSTED stop reason to `refusal`.
       const refusal = yield* rawTurn([], { stopReason: "refusal" });
       assert.isUndefined(refusal?.evidenceId);
