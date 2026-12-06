@@ -328,7 +328,12 @@ export function ConnectionEnvironmentRow(props: {
   const label = entry.target.label;
   const displayUrl = connectionCatalogDisplayUrl(entry) ?? "";
   const relay = hasRelayRoute(entry);
-  const [urlInput, setUrlInput] = useState(displayUrl);
+  const urlScope = `${environmentId}\0${displayUrl}`;
+  const [urlDraft, setUrlDraft] = useState<{
+    readonly scope: string;
+    readonly value: string;
+  } | null>(null);
+  const urlInput = urlDraft?.scope === urlScope ? urlDraft.value : displayUrl;
   const status = useConnectionStatus(presentation);
   const connection = presentation.connection;
   const statusLabel =
@@ -348,6 +353,9 @@ export function ConnectionEnvironmentRow(props: {
       httpBaseUrl: urlInput.trim(),
     });
     if (result._tag === "Success") {
+      setUrlDraft((current) =>
+        current?.scope === urlScope && current.value === urlInput ? null : current,
+      );
       props.onToggle();
       return;
     }
@@ -473,10 +481,11 @@ export function ConnectionEnvironmentRow(props: {
             </Text>
           ) : (
             <FormField
+              key={urlScope}
               label="URL"
               placeholder="192.168.1.100:8080"
-              defaultValue={displayUrl}
-              onChange={setUrlInput}
+              defaultValue={urlInput}
+              onChange={(value) => setUrlDraft({ scope: urlScope, value })}
             />
           )}
           <View layout={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
