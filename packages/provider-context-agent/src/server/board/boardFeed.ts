@@ -1,18 +1,21 @@
 /**
- * One event stream per context-agent conversation, shared by all its viewers. A change refetches
- * only the reads its topic can affect, after a short wait that gathers a burst, and viewers get a
- * snapshot only when it differs from the last one.
+ * One event stream per context-agent conversation, shared by all its viewers: of its board, and of
+ * each of its agents' conversations. A change refetches only the reads its topic can affect, after
+ * a short wait that gathers a burst, and viewers get a snapshot only when it differs from the last
+ * one.
  */
 import type {
   ContextAgentBoardAgent,
   ContextAgentBoardSnapshot,
   ContextAgentBoardUpdate,
+  ContextAgentCardAgentUpdate,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
+import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as RcMap from "effect/RcMap";
 import * as Ref from "effect/Ref";
@@ -25,9 +28,11 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest";
 
 import { normalizeAppUrl } from "../status.ts";
 import {
+  type EngineAgentTranscript,
   type EngineBoardAgent,
   type EngineRead,
   readActiveGoal,
+  readAgentTranscript,
   readBoardAgents,
   readCardTitles,
 } from "./engineBoard.ts";
@@ -46,11 +51,20 @@ export interface ContextAgentBoardTarget {
   readonly sessionId: string;
 }
 
+/** One agent's conversation on a board, and how many of its newest messages a view shows. */
+export interface ContextAgentCardAgentTarget extends ContextAgentBoardTarget {
+  readonly subagentId: string;
+  readonly limit: number;
+}
+
 export interface ContextAgentBoardFeedOptions {
   readonly debounce?: Duration.Input;
   readonly reconnectDelay?: Duration.Input;
   readonly idleTimeToLive?: Duration.Input;
 }
+
+/** Every topic changed: the stream opened, and anything may have changed while none was open. */
+const ALL_TOPICS = "all";
 
 /** The reads a board is built from. */
 type BoardPart = "agents" | "goal" | "cards";
@@ -61,10 +75,28 @@ const ALL_PARTS: ReadonlyArray<BoardPart> = ["agents", "goal", "cards"];
  * topics nothing here reads, such as relayed approvals, refetch nothing.
  */
 const TOPIC_PARTS: Readonly<Record<string, ReadonlyArray<BoardPart>>> = {
-  all: ALL_PARTS,
+  [ALL_TOPICS]: ALL_PARTS,
   subagents: ["agents"],
   "run-state": ["goal", "cards"],
 };
+
+/** The reads one agent's view is built from. */
+type AgentPart = "transcript" | "cards";
+const ALL_AGENT_PARTS: ReadonlyArray<AgentPart> = ["transcript", "cards"];
+
+/**
+ * An agent's conversation changes as it saves steps (`subagent-progress`) and as it ends
+ * (`subagents`); its card's title changes with the board.
+ */
+const AGENT_TOPIC_PARTS: Readonly<Record<string, ReadonlyArray<AgentPart>>> = {
+  [ALL_TOPICS]: ALL_AGENT_PARTS,
+  subagents: ["transcript"],
+  "subagent-progress": ["transcript"],
+  "run-state": ["cards"],
+};
+
+const partsOf = <P>(table: Readonly<Record<string, ReadonlyArray<P>>>, topic: string) =>
+  Object.hasOwn(table, topic) ? (table[topic] ?? []) : [];
 
 const SessionChanged = Schema.fromJsonString(
   Schema.Struct({ scope: Schema.Literal("session"), topic: Schema.String }),
@@ -72,28 +104,27 @@ const SessionChanged = Schema.fromJsonString(
 const decodeSessionChanged = Schema.decodeUnknownOption(SessionChanged);
 
 /**
- * Reads a conversation's invalidation stream a line at a time; where a frame ends, the reads it
- * may have changed. `ready` opens every stream and changes them all: the board may have changed
- * while no stream was open.
+ * Reads a conversation's invalidation stream a line at a time; where a frame ends, the topic it
+ * changed. `ready` opens every stream and changes them all: the board may have changed while no
+ * stream was open.
  */
 function sessionChangeReader() {
   let event = "";
   let data = "";
-  return (line: string): ReadonlyArray<BoardPart> => {
+  return (line: string): ReadonlyArray<string> => {
     if (line === "") {
-      const parts =
+      const topics =
         event === "ready"
-          ? ALL_PARTS
+          ? [ALL_TOPICS]
           : event === "changed"
             ? Option.match(decodeSessionChanged(data), {
                 onNone: () => [],
-                onSome: ({ topic }) =>
-                  Object.hasOwn(TOPIC_PARTS, topic) ? (TOPIC_PARTS[topic] ?? []) : [],
+                onSome: ({ topic }) => [topic],
               })
             : [];
       event = "";
       data = "";
-      return parts;
+      return topics;
     }
     if (line.startsWith(":")) return [];
     const colon = line.indexOf(":");
@@ -105,18 +136,26 @@ function sessionChangeReader() {
   };
 }
 
+/** A read the app did not answer keeps the last answer. */
+const latestRead = <A>(previous: EngineRead<A>, next: EngineRead<A>): EngineRead<A> =>
+  next._tag === "unread" ? previous : next;
+
+const UNREAD: EngineRead<never> = { _tag: "unread" };
+
 interface BoardReads {
   readonly agents: EngineRead<ReadonlyArray<EngineBoardAgent>>;
   readonly goal: EngineRead<string | null>;
   readonly cards: EngineRead<ReadonlyMap<string, string>>;
 }
 
-const UNREAD: EngineRead<never> = { _tag: "unread" };
 const UNREAD_BOARD: BoardReads = { agents: UNREAD, goal: UNREAD, cards: UNREAD };
 
-/** A read the app did not answer keeps the last answer. */
-const latestRead = <A>(previous: EngineRead<A>, next: EngineRead<A>): EngineRead<A> =>
-  next._tag === "unread" ? previous : next;
+interface AgentReads {
+  readonly transcript: EngineRead<EngineAgentTranscript | null>;
+  readonly cards: EngineRead<ReadonlyMap<string, string>>;
+}
+
+const UNREAD_AGENT: AgentReads = { transcript: UNREAD, cards: UNREAD };
 
 const isoTime = (millis: number) => DateTime.formatIso(DateTime.makeUnsafe(millis));
 
@@ -163,11 +202,35 @@ function boardSnapshot(
   } satisfies ContextAgentBoardSnapshot);
 }
 
+/**
+ * One agent's view: null once the app does not know the conversation or the agent, or the agent
+ * is not the board's; none until its conversation was read.
+ */
+function agentSnapshot(
+  sessionId: string,
+  reads: AgentReads,
+): Option.Option<ContextAgentCardAgentUpdate> {
+  if (reads.transcript._tag === "unknownSession" || reads.cards._tag === "unknownSession") {
+    return Option.some(null);
+  }
+  if (reads.transcript._tag !== "read") return Option.none();
+  const transcript = reads.transcript.value;
+  if (transcript === null) return Option.some(null);
+  const titles = reads.cards._tag === "read" ? reads.cards.value : new Map<string, string>();
+  return Option.some({
+    sessionId,
+    agent: toBoardAgent(transcript.agent, titles),
+    messages: transcript.messages,
+    hasOlder: transcript.hasOlder,
+  });
+}
+
 /** Reads the conversation's change stream and reconnects after it ends; it never fails. */
 const followSessionChanges = (
   httpClient: HttpClient.HttpClient,
   target: ContextAgentBoardTarget,
-  onChange: (parts: ReadonlyArray<BoardPart>) => Effect.Effect<void>,
+  onChange: (topics: ReadonlyArray<string>) => Effect.Effect<void>,
+  onEnd: Effect.Effect<void>,
   reconnectDelay: Duration.Input,
 ): Effect.Effect<never> => {
   const connection = Effect.gen(function* () {
@@ -188,96 +251,225 @@ const followSessionChanges = (
     Effect.provideService(HttpClient.TracerDisabledWhen, () => true),
     Effect.scoped,
     Effect.ignore,
+    Effect.ensuring(onEnd),
   );
   return Effect.forever(connection.pipe(Effect.andThen(Effect.sleep(reconnectDelay))));
 };
 
-/** One conversation's board, kept current while its scope is open. */
-const followBoard = Effect.fn("ContextAgentBoardFeeds.follow")(function* (
+/**
+ * One conversation's stream of changed topics, shared by its board and its agents' views.
+ * `connected` says whether the stream is open now: a view that starts while it is, missed its
+ * `ready`, and reads everything once by itself.
+ */
+interface SessionChanges {
+  readonly topics: PubSub.PubSub<ReadonlyArray<string>>;
+  readonly connected: Ref.Ref<boolean>;
+}
+
+const followSession = Effect.fn("ContextAgentBoardFeeds.followSession")(function* (
   httpClient: HttpClient.HttpClient,
   target: ContextAgentBoardTarget,
   options: ContextAgentBoardFeedOptions,
-): Effect.fn.Return<
-  SubscriptionRef.SubscriptionRef<Option.Option<ContextAgentBoardUpdate>>,
-  never,
-  Scope.Scope
-> {
-  const latest = yield* SubscriptionRef.make(Option.none<ContextAgentBoardUpdate>());
-  const reads = yield* Ref.make(UNREAD_BOARD);
-  const stale = yield* Ref.make<ReadonlySet<BoardPart>>(new Set());
-  // One pending wake is enough: the refresh it starts reads every stale part.
-  const wake = yield* Queue.sliding<void>(1);
-  const read = <A>(part: BoardPart, parts: ReadonlySet<BoardPart>, fetch: Effect.Effect<A>) =>
-    parts.has(part) ? fetch : Effect.succeed(UNREAD);
-
-  const refresh = Effect.gen(function* () {
-    yield* Effect.sleep(options.debounce ?? DEBOUNCE);
-    const parts = yield* Ref.getAndSet(stale, new Set());
-    if (parts.size === 0) return;
-    const { appUrl, sessionId } = target;
-    const fetched = yield* Effect.all(
-      {
-        agents: read("agents", parts, readBoardAgents(httpClient, appUrl, sessionId)),
-        goal: read("goal", parts, readActiveGoal(httpClient, appUrl, sessionId)),
-        cards: read("cards", parts, readCardTitles(httpClient, appUrl, sessionId)),
-      },
-      { concurrency: "unbounded" },
-    );
-    const next = yield* Ref.updateAndGet(reads, (previous) => ({
-      agents: latestRead(previous.agents, fetched.agents),
-      goal: latestRead(previous.goal, fetched.goal),
-      cards: latestRead(previous.cards, fetched.cards),
-    }));
-    const snapshot = boardSnapshot(sessionId, next);
-    const current = yield* SubscriptionRef.get(latest);
-    if (Option.isNone(snapshot) || Equal.equals(current, snapshot)) return;
-    yield* SubscriptionRef.set(latest, snapshot);
-  });
-  yield* Effect.forever(Effect.andThen(Queue.take(wake), refresh)).pipe(Effect.forkScoped);
-
-  const markStale = (parts: ReadonlyArray<BoardPart>) =>
-    parts.length === 0
-      ? Effect.void
-      : Ref.update(stale, (current) => new Set([...current, ...parts])).pipe(
-          Effect.andThen(Queue.offer(wake, undefined)),
-          Effect.asVoid,
-        );
+): Effect.fn.Return<SessionChanges, never, Scope.Scope> {
+  const topics = yield* PubSub.unbounded<ReadonlyArray<string>>();
+  const connected = yield* Ref.make(false);
   yield* followSessionChanges(
     httpClient,
     target,
-    markStale,
+    (changed) =>
+      Effect.andThen(
+        Effect.when(Ref.set(connected, true), Effect.succeed(changed.includes(ALL_TOPICS))),
+        PubSub.publish(topics, changed),
+      ),
+    Ref.set(connected, false),
     options.reconnectDelay ?? RECONNECT_DELAY,
   ).pipe(Effect.forkScoped);
-  return latest;
+  return { topics, connected };
 });
+
+/**
+ * Keeps `latest` current while its scope is open: each change of `changes` marks the parts its
+ * topics touch stale, and a refresh after a short wait reads every stale part once and stores the
+ * snapshot `build` makes, when it changed.
+ */
+const followParts = <P, R, U>(view: {
+  readonly parts: (topic: string) => ReadonlyArray<P>;
+  readonly empty: R;
+  readonly read: (stale: ReadonlySet<P>) => Effect.Effect<(previous: R) => R>;
+  readonly build: (reads: R) => Option.Option<U>;
+}) =>
+  Effect.fn("ContextAgentBoardFeeds.followParts")(function* (
+    changes: SessionChanges,
+    options: ContextAgentBoardFeedOptions,
+  ): Effect.fn.Return<SubscriptionRef.SubscriptionRef<Option.Option<U>>, never, Scope.Scope> {
+    const latest = yield* SubscriptionRef.make(Option.none<U>());
+    const reads = yield* Ref.make(view.empty);
+    const stale = yield* Ref.make<ReadonlySet<P>>(new Set());
+    // One pending wake is enough: the refresh it starts reads every stale part.
+    const wake = yield* Queue.sliding<void>(1);
+
+    const refresh = Effect.gen(function* () {
+      yield* Effect.sleep(options.debounce ?? DEBOUNCE);
+      const parts = yield* Ref.getAndSet(stale, new Set());
+      if (parts.size === 0) return;
+      const next = yield* Effect.flatMap(view.read(parts), (merge) =>
+        Ref.updateAndGet(reads, merge),
+      );
+      const snapshot = view.build(next);
+      const current = yield* SubscriptionRef.get(latest);
+      if (Option.isNone(snapshot) || Equal.equals(current, snapshot)) return;
+      yield* SubscriptionRef.set(latest, snapshot);
+    });
+    yield* Effect.forever(Effect.andThen(Queue.take(wake), refresh)).pipe(Effect.forkScoped);
+
+    const markStale = (parts: ReadonlyArray<P>) =>
+      parts.length === 0
+        ? Effect.void
+        : Ref.update(stale, (current) => new Set([...current, ...parts])).pipe(
+            Effect.andThen(Queue.offer(wake, undefined)),
+            Effect.asVoid,
+          );
+    const subscription = yield* PubSub.subscribe(changes.topics);
+    yield* Stream.fromSubscription(subscription).pipe(
+      Stream.runForEach((topics) => markStale(topics.flatMap(view.parts))),
+      Effect.forkScoped,
+    );
+    // The stream opened before this view did: its `ready` went by.
+    yield* Effect.when(markStale(view.parts(ALL_TOPICS)), Ref.get(changes.connected));
+    return latest;
+  });
+
+const read = <P, A>(part: P, parts: ReadonlySet<P>, fetch: Effect.Effect<EngineRead<A>>) =>
+  parts.has(part) ? fetch : Effect.succeed<EngineRead<A>>(UNREAD);
 
 export interface ContextAgentBoardFeeds {
   /** The conversation's board, now and after each change; null when the app does not know it. */
   readonly subscribe: (target: ContextAgentBoardTarget) => Stream.Stream<ContextAgentBoardUpdate>;
+  /**
+   * One board agent's newest messages, now and as it works; null when the app does not know the
+   * conversation or the agent.
+   */
+  readonly subscribeAgent: (
+    target: ContextAgentCardAgentTarget,
+  ) => Stream.Stream<ContextAgentCardAgentUpdate>;
 }
 
-/** Board feeds shared by every viewer of a conversation; each closes when its last viewer leaves. */
+const latestValues = <U>(latest: SubscriptionRef.SubscriptionRef<Option.Option<U>>) =>
+  SubscriptionRef.changes(latest).pipe(
+    Stream.filter(Option.isSome),
+    Stream.map((update) => update.value),
+  );
+
+/**
+ * Board and agent feeds shared by every viewer of a conversation; each closes when its last viewer
+ * leaves, and the conversation's event stream when its last feed does.
+ */
 export const makeContextAgentBoardFeeds = Effect.fn("makeContextAgentBoardFeeds")(function* (
   httpClient: HttpClient.HttpClient,
   options: ContextAgentBoardFeedOptions = {},
 ) {
-  const feeds = yield* RcMap.make({
-    lookup: (target: ContextAgentBoardTarget) => followBoard(httpClient, target, options),
-    idleTimeToLive: options.idleTimeToLive ?? IDLE_TIME_TO_LIVE,
+  const idleTimeToLive = options.idleTimeToLive ?? IDLE_TIME_TO_LIVE;
+  const sessions = yield* RcMap.make({
+    lookup: (target: ContextAgentBoardTarget) => followSession(httpClient, target, options),
+    idleTimeToLive,
+  });
+  const boards = yield* RcMap.make({
+    lookup: (target: ContextAgentBoardTarget) =>
+      Effect.flatMap(RcMap.get(sessions, target), (changes) =>
+        followParts({
+          parts: (topic) => partsOf(TOPIC_PARTS, topic),
+          empty: UNREAD_BOARD,
+          read: (parts) =>
+            Effect.map(
+              Effect.all(
+                {
+                  agents: read(
+                    "agents",
+                    parts,
+                    readBoardAgents(httpClient, target.appUrl, target.sessionId),
+                  ),
+                  goal: read(
+                    "goal",
+                    parts,
+                    readActiveGoal(httpClient, target.appUrl, target.sessionId),
+                  ),
+                  cards: read(
+                    "cards",
+                    parts,
+                    readCardTitles(httpClient, target.appUrl, target.sessionId),
+                  ),
+                },
+                { concurrency: "unbounded" },
+              ),
+              (fetched) =>
+                (previous: BoardReads): BoardReads => ({
+                  agents: latestRead(previous.agents, fetched.agents),
+                  goal: latestRead(previous.goal, fetched.goal),
+                  cards: latestRead(previous.cards, fetched.cards),
+                }),
+            ),
+          build: (reads) => boardSnapshot(target.sessionId, reads),
+        })(changes, options),
+      ),
+    idleTimeToLive,
+  });
+  const agents = yield* RcMap.make({
+    lookup: (target: ContextAgentCardAgentTarget) =>
+      Effect.flatMap(
+        RcMap.get(sessions, { appUrl: target.appUrl, sessionId: target.sessionId }),
+        (changes) =>
+          followParts({
+            parts: (topic) => partsOf(AGENT_TOPIC_PARTS, topic),
+            empty: UNREAD_AGENT,
+            read: (parts) =>
+              Effect.map(
+                Effect.all(
+                  {
+                    transcript: read(
+                      "transcript",
+                      parts,
+                      readAgentTranscript(httpClient, target.appUrl, target.sessionId, target),
+                    ),
+                    cards: read(
+                      "cards",
+                      parts,
+                      readCardTitles(httpClient, target.appUrl, target.sessionId),
+                    ),
+                  },
+                  { concurrency: "unbounded" },
+                ),
+                (fetched) =>
+                  (previous: AgentReads): AgentReads => ({
+                    transcript: latestRead(previous.transcript, fetched.transcript),
+                    cards: latestRead(previous.cards, fetched.cards),
+                  }),
+              ),
+            build: (reads) => agentSnapshot(target.sessionId, reads),
+          })(changes, options),
+      ),
+    idleTimeToLive,
   });
   return {
     subscribe: (target) =>
       Stream.unwrap(
         Effect.map(
-          RcMap.get(feeds, {
+          RcMap.get(boards, {
             appUrl: normalizeAppUrl(target.appUrl),
             sessionId: target.sessionId,
           }),
-          (latest) =>
-            SubscriptionRef.changes(latest).pipe(
-              Stream.filter(Option.isSome),
-              Stream.map((update) => update.value),
-            ),
+          latestValues,
+        ),
+      ),
+    subscribeAgent: (target) =>
+      Stream.unwrap(
+        Effect.map(
+          RcMap.get(agents, {
+            appUrl: normalizeAppUrl(target.appUrl),
+            sessionId: target.sessionId,
+            subagentId: target.subagentId,
+            limit: target.limit,
+          }),
+          latestValues,
         ),
       ),
   } satisfies ContextAgentBoardFeeds;

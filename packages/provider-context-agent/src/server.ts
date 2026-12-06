@@ -4,4 +4,6 @@ export {
   makeContextAgentBoardFeeds,
   type ContextAgentBoardFeeds,
   type ContextAgentBoardTarget,
+  type ContextAgentCardAgentTarget,
 } from "./server/board/boardFeed.ts";
+export { sendAgentMessage } from "./server/board/engineBoard.ts";
