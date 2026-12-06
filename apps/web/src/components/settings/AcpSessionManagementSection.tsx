@@ -275,7 +275,10 @@ function InstanceSessionManagement(
         reportFailure(m(msg("Could not open a thread")), owner);
         return;
       }
-      recordOwnership(session.sessionId, owner.value);
+      recordOwnership(session.sessionId, {
+        importedThreadId: owner.value.importedThreadId,
+        nativeHistoryPending: owner.value.nativeHistoryPending === true,
+      });
       if (owner.value.importedThreadId === null || owner.value.nativeHistoryPending) {
         toastManager.add({ type: "error", title: m(msg("Could not open a thread")) });
       } else {
