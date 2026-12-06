@@ -954,8 +954,19 @@ describe("environment query lifecycle", () => {
       expect(executions).toBe(2);
 
       const remount = registry.mount(harness.atom);
-      yield* Effect.addFinalizer(() => Effect.sync(remount));
       expect(yield* read).toBe(3);
+
+      // Unmount until cache idle TTL expires, mutate trigger while cold, then remount: must run once, not twice.
+      remount();
+      yield* Effect.promise(() => Promise.resolve().then(() => Promise.resolve()));
+      vi.advanceTimersByTime(65_000);
+      registry.set(trigger, 1);
+      expect(executions).toBe(3);
+
+      const coldRemount = registry.mount(harness.atom);
+      yield* Effect.addFinalizer(() => Effect.sync(coldRemount));
+      expect(yield* read).toBe(4);
+      expect(executions).toBe(4);
     }),
   );
 

@@ -2253,9 +2253,27 @@ describe("derived server query triggers", () => {
         unmountGateway();
         yield* Effect.promise(() => Promise.resolve().then(() => Promise.resolve()));
         const remountGateway = registry.mount(gatewayAtom);
-        yield* Effect.addFinalizer(() => Effect.sync(remountGateway));
         yield* AtomRegistry.getResult(registry, gatewayAtom, { suspendOnWaiting: true });
         expect(gatewayCalls).toBe(2);
+
+        // Changing a relevant field while unmounted stays silent until remount, then refetches once.
+        remountGateway();
+        yield* Effect.promise(() => Promise.resolve().then(() => Promise.resolve()));
+        registry.set(configAtom, {
+          ...baseConfig,
+          settings: {
+            ...baseConfig.settings,
+            disabledSkills: ["skill-a"],
+            mcpGatewayEnabled: false,
+          },
+        } as unknown as ServerConfig);
+        yield* Effect.yieldNow;
+        expect(gatewayCalls).toBe(2);
+
+        const remountAfterChange = registry.mount(gatewayAtom);
+        yield* Effect.addFinalizer(() => Effect.sync(remountAfterChange));
+        yield* AtomRegistry.getResult(registry, gatewayAtom, { suspendOnWaiting: true });
+        expect(gatewayCalls).toBe(3);
       }),
     ),
   );

@@ -1,4 +1,4 @@
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { type AtomCommandResult, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { AuthPreviewOperateScope, type EnvironmentId } from "@t3tools/contracts";
 import type { ClientSettings } from "@t3tools/contracts/settings";
 import { Atom } from "effect/reactivity";
@@ -42,8 +42,9 @@ const reportTargetsAtom = Atom.make((get) => {
  */
 export function startBrowserProfileReporting(): () => void {
   const reported: ReportedProfiles = new Map();
+  let disposed = false;
   const report = () => {
-    if (!getClientSettingsHydratedSnapshot()) return;
+    if (disposed || !getClientSettingsHydratedSnapshot()) return;
     const settings = getClientSettings();
     const input: ProfileReport = {
       profiles: settings.browserProfiles,
@@ -51,14 +52,14 @@ export function startBrowserProfileReporting(): () => void {
       recordingFrameRate: settings.browserRecordingFrameRate,
     };
     const targets = appAtomRegistry.get(reportTargetsAtom);
-    for (const environmentId of takeDueProfileReports(reported, targets, input)) {
-      void runAtomCommand(
+    void dispatchDueProfileReports(reported, targets, input, (environmentId, reportInput) =>
+      runAtomCommand(
         appAtomRegistry,
         previewEnvironment.reportProfiles,
-        { environmentId, input },
+        { environmentId, input: reportInput },
         { reportFailure: false },
-      );
-    }
+      ),
+    );
   };
   const unsubscribes = [
     appAtomRegistry.subscribe(reportTargetsAtom, report),
@@ -67,14 +68,22 @@ export function startBrowserProfileReporting(): () => void {
   ];
   report();
   return () => {
+    disposed = true;
     for (const unsubscribe of unsubscribes) unsubscribe();
   };
 }
 
-export type ReportedProfiles = Map<
-  EnvironmentId,
-  { readonly sessionGeneration: number; readonly input: ProfileReport }
->;
+export interface ReportedProfileEntry {
+  readonly sessionGeneration: number;
+  readonly input: ProfileReport;
+}
+
+export type ReportedProfiles = Map<EnvironmentId, ReportedProfileEntry>;
+
+export interface DueProfileReport {
+  readonly environmentId: EnvironmentId;
+  readonly entry: ReportedProfileEntry;
+}
 
 /**
  * Returns the targets that need `input` reported and records them in `reported`. An
@@ -85,19 +94,46 @@ export function takeDueProfileReports(
   reported: ReportedProfiles,
   targets: ReadonlyMap<EnvironmentId, number>,
   input: ProfileReport,
-): EnvironmentId[] {
+): DueProfileReport[] {
   for (const environmentId of reported.keys()) {
     if (!targets.has(environmentId)) reported.delete(environmentId);
   }
-  const due: EnvironmentId[] = [];
+  const due: DueProfileReport[] = [];
   for (const [environmentId, sessionGeneration] of targets) {
     const last = reported.get(environmentId);
     if (last && last.sessionGeneration === sessionGeneration && sameReportInput(last.input, input))
       continue;
-    reported.set(environmentId, { sessionGeneration, input });
-    due.push(environmentId);
+    const entry: ReportedProfileEntry = { sessionGeneration, input };
+    reported.set(environmentId, entry);
+    due.push({ environmentId, entry });
   }
   return due;
+}
+
+/** Dispatches due profile reports and clears failed entries only if no newer report superseded them. */
+export function dispatchDueProfileReports(
+  reported: ReportedProfiles,
+  targets: ReadonlyMap<EnvironmentId, number>,
+  input: ProfileReport,
+  send: (
+    environmentId: EnvironmentId,
+    input: ProfileReport,
+  ) => Promise<AtomCommandResult<unknown, unknown>>,
+): Promise<void>[] {
+  return takeDueProfileReports(reported, targets, input).map(({ environmentId, entry }) =>
+    send(environmentId, input).then(
+      (result) => {
+        if (result._tag !== "Success" && reported.get(environmentId) === entry) {
+          reported.delete(environmentId);
+        }
+      },
+      () => {
+        if (reported.get(environmentId) === entry) {
+          reported.delete(environmentId);
+        }
+      },
+    ),
+  );
 }
 
 function sameReportInput(left: ProfileReport, right: ProfileReport): boolean {

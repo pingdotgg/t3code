@@ -1812,6 +1812,7 @@ it.effect.each([
   "direct-pending",
   "direct-cached",
   "direct-settled",
+  "direct-fresher-lan",
   "direct-failed",
   "direct-interrupted",
 ] as const)(
@@ -1837,10 +1838,13 @@ it.effect.each([
       const omitKeybindings = discovery === "omit-keybindings";
       const direct = discovery.startsWith("direct-");
       const bound = [{ kind: "lan" as const, httpBaseUrl: "http://192.168.1.10:3773/" }];
-      const endpoints = [
+      const fresherBound = [
         ...bound,
-        { kind: "tailnet" as const, httpBaseUrl: "https://test.ts.net/" },
+        { kind: "lan" as const, httpBaseUrl: "http://192.168.1.20:3773/" },
       ];
+      const tailnet = { kind: "tailnet" as const, httpBaseUrl: "https://test.ts.net/" };
+      const endpoints = [...bound, tailnet];
+      const mergedEndpoints = [...fresherBound, tailnet];
       const directStarted = yield* Deferred.make<void>();
       const finishDirect = yield* Deferred.make<void>();
       const directStopped = yield* Deferred.make<void>();
@@ -1883,12 +1887,21 @@ it.effect.each([
             ).pipe(Effect.as(targets)),
         }),
         Layer.mock(DirectEndpoints.DirectEndpoints)({
-          resolveAvailable: () => Effect.succeed(discovery === "direct-cached" ? endpoints : bound),
+          resolveAvailable: () =>
+            Effect.succeed(
+              discovery === "direct-cached"
+                ? endpoints
+                : discovery === "direct-fresher-lan"
+                  ? fresherBound
+                  : bound,
+            ),
           resolve: () =>
             direct
               ? Deferred.succeed(directStarted, undefined).pipe(
                   Effect.andThen(
-                    discovery === "direct-cached" || discovery === "direct-settled"
+                    discovery === "direct-cached" ||
+                      discovery === "direct-settled" ||
+                      discovery === "direct-fresher-lan"
                       ? Effect.void
                       : Deferred.await(finishDirect),
                   ),
@@ -1986,7 +1999,11 @@ it.effect.each([
       );
       assert.deepEqual(
         snapshot.config.directEndpoints,
-        discovery === "direct-cached" || discovery === "direct-settled" ? endpoints : bound,
+        discovery === "direct-fresher-lan"
+          ? mergedEndpoints
+          : discovery === "direct-cached" || discovery === "direct-settled"
+            ? endpoints
+            : bound,
       );
       assert.isFalse(snapshot.config.settings.defaultAutoPull);
       assert.deepEqual(snapshot.config.keybindings, omitKeybindings ? [] : initialKeybindings);
