@@ -5911,6 +5911,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             return yield* new ProjectionStoreThreadNotFoundError({ threadId });
           }
           const thread = yield* decodeThreadPayload(threadRows[0].payload_json);
+          // Start with active runs so an idle thread never scans its message history.
+          const runMessages = sql`
+            FROM orchestration_v2_projection_runs AS message_run
+            CROSS JOIN orchestration_v2_projection_messages AS message
+              INDEXED BY orchestration_v2_projection_messages_run_idx ON message.run_id = message_run.run_id
+            WHERE message_run.thread_id = ${threadId}
+              AND message_run.status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
+              AND message.thread_id = ${threadId}
+          `;
           // One worker round trip and one SQLite snapshot; decisions still read after the prior commit.
           const queries = {
             runs: sql<PayloadRow>`
@@ -6144,18 +6153,21 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               WHERE thread_id = ${threadId} AND status = 'pending'
               ORDER BY created_at ASC, runtime_request_id ASC
             `,
-            // CROSS JOIN keeps empty run cohorts out of message history; the run index bounds each lookup.
+            // Either record can finish first. Include the finished one while its counterpart is open.
             messages: sql<PayloadRow>`
-              SELECT message.payload_json FROM orchestration_v2_projection_runs AS message_run
-              CROSS JOIN orchestration_v2_projection_messages AS message
-                INDEXED BY orchestration_v2_projection_messages_run_idx ON message.run_id = message_run.run_id
-              WHERE message_run.thread_id = ${threadId}
-                AND message_run.status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
-                AND message.thread_id = ${threadId} AND message.streaming = 1
+              SELECT message.payload_json ${runMessages}
+                AND (message.streaming = 1 OR (message.message_id, message.run_id) IN (
+                  SELECT json_extract(item.payload_json, '$.messageId'), item.run_id
+                  FROM orchestration_v2_projection_turn_items AS item
+                  WHERE item.thread_id = ${threadId} AND item.type = 'assistant_message'
+                    AND item.status IN ('pending', 'running', 'waiting')
+                    AND json_valid(item.payload_json)
+                ))
               ORDER BY message.created_at ASC, message.message_id ASC
             `,
             turnItems: sql<PayloadRow>`
-              SELECT item.payload_json FROM orchestration_v2_projection_turn_items AS item
+              SELECT item.payload_json, item.ordinal, item.turn_item_id
+              FROM orchestration_v2_projection_turn_items AS item
               WHERE item.thread_id = ${threadId}
                 AND item.status IN ('pending', 'running', 'waiting')
                 AND (
@@ -6183,7 +6195,20 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     )
                   )
                 )
-              ORDER BY item.ordinal ASC, item.turn_item_id ASC
+              UNION ALL
+              SELECT item.payload_json, item.ordinal, item.turn_item_id
+              FROM (
+                SELECT message.message_id, message.run_id ${runMessages}
+                  AND message.role = 'assistant' AND message.streaming = 1
+              ) AS reply
+              CROSS JOIN orchestration_v2_projection_turn_items AS item
+                INDEXED BY orchestration_v2_projection_turn_items_message_ordinal_idx
+              WHERE item.thread_id = ${threadId} AND item.run_id = reply.run_id
+                AND item.type IN ('user_message', 'assistant_message') AND json_valid(item.payload_json)
+                AND item.type = 'assistant_message' AND item.status = 'completed'
+                -- Drop TEXT affinity so SQLite seeks both keys of the JSON expression index.
+                AND json_extract(item.payload_json, '$.messageId') = +reply.message_id
+              ORDER BY ordinal ASC, turn_item_id ASC
             `,
           };
           const sections = Object.entries(queries).map(
