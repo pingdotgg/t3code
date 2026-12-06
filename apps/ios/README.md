@@ -25,7 +25,7 @@ If your session expires and you sign in to a different account, the app asks bef
 
 With two or more machines enabled, **All machines** combines their threads and search results. Compose groups projects and drafts by machine. Tap the list title to see one machine. Choose **All machines** to return. You can pin, snooze, settle or archive threads from the combined list. Changing the list leaves other connections open.
 
-On an unfolded Duo or a wide iPad, open a chat. In **All machines**, tap the split icon beside another thread. You can also hold a thread and choose **Open beside**, or press Shift-Command-O to search. The two chats can use different machines. Check the machine name beside Send.
+On an unfolded Duo or a wide iPad, open a chat. In the thread list or **All machines**, tap the split icon beside another thread. You can also hold a thread and choose **Open beside**, or press Shift-Command-O to search. The two chats can use different machines. Check the machine name beside Send.
 
 Bend the Duo like a book to put a chat on each side of the hinge. Turn it upright to type below the fold. You can use the full width of each pane to type. In short landscape windows the controls share the text row. On the outside display, one chat fills the screen. The row below the title shows the other machine, chat and status. Tap to switch, or hold to read the full title. In short windows and when typing below the hinge, the switch moves into the title bar. Tap the chat title for thread actions and workspace tools. You can also swipe down on the second chat’s title bar to return to the first.
 

@@ -117,6 +117,8 @@ extension WorkspaceController {
     }
 
     func openBeside(_ destination: ThreadDestination, on machine: WorkspaceController) {
+        // An existing pair can have its first chat covered by the thread list.
+        if hasChatPair { revealChat() }
         var target = destination
         target.linked = true
         if machine === self { openThread(target) }

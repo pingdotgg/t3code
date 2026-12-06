@@ -48,7 +48,7 @@ final class SidebarViewController: UITableViewController, UISearchBarDelegate {
         }
     }
     var onArchiveChange: ((Set<String>) -> Void)?
-    var besideAction: ((ThreadSummary) -> UIAction?)?
+    weak var owner: WorkspaceController?
     var onSelectThread: ((ThreadSummary) -> Void)?
     var onSelectMessage: ((ThreadSummary, String) -> Void)?
     var onTagVisibilityChange: (() -> Void)?
@@ -107,7 +107,7 @@ final class SidebarViewController: UITableViewController, UISearchBarDelegate {
         let cell = table.dequeueReusableCell(withIdentifier: "row", for: path) as! SidebarCell
         switch row {
         case .thread(let id):
-            if let label = list.labels[id] { cell.show(label) }
+            showThread(id, in: cell)
         case .group(let group):
             let count = list.counts[group] ?? 0
             let name = list.name(for: group)
@@ -158,6 +158,7 @@ final class SidebarViewController: UITableViewController, UISearchBarDelegate {
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         visible = true
+        updateBesideButtons()
         updateToolbar(animated: animated)
         refresh()
     }
@@ -688,6 +689,38 @@ private final class SidebarSource: UITableViewDiffableDataSource<Int, SidebarLis
 }
 
 extension SidebarViewController {
+    private func showThread(_ id: String, in cell: SidebarCell, onlyIfChanged: Bool = false) {
+        let enabled = !selecting && owner.map { $0.canOpenBeside(id, on: $0) } == true
+        guard !onlyIfChanged || cell.showsOpenBeside != enabled, let label = list.labels[id] else { return }
+        if enabled {
+            cell.setOpenBeside { [weak self] in
+                guard let self, !selecting, let owner, owner.canOpenBeside(id, on: owner),
+                      let thread = list.threads[id] else { return false }
+                search.resignFirstResponder()
+                owner.openBeside(.init(id: id, search: searchTarget(for: thread)), on: owner)
+                return true
+            }
+        } else {
+            cell.setOpenBeside(nil)
+        }
+        cell.show(label, inlineTime: enabled)
+    }
+
+    func updateBesideButtons() {
+        guard isViewLoaded else { return }
+        for case let cell as SidebarCell in tableView.visibleCells {
+            if let path = tableView.indexPath(for: cell), case .thread(let id) = source.itemIdentifier(for: path) {
+                showThread(id, in: cell, onlyIfChanged: true)
+            }
+        }
+    }
+
+    override func tableView(_ tableView: UITableView, willDisplay cell: UITableViewCell, forRowAt path: IndexPath) {
+        if let cell = cell as? SidebarCell, case .thread(let id) = source.itemIdentifier(for: path) {
+            showThread(id, in: cell, onlyIfChanged: true)
+        }
+    }
+
     private func thread(at path: IndexPath) -> ThreadSummary? {
         guard case .thread(let id) = source.itemIdentifier(for: path) else { return nil }
         return list.threads[id]
@@ -703,7 +736,9 @@ extension SidebarViewController {
 
     private func menu(for thread: ThreadSummary) -> UIMenu {
         var items: [UIMenuElement] = []
-        if let beside = besideAction?(thread) { items.append(beside) }
+        if let owner, let beside = owner.besideAction(for: owner, thread: thread, search: searchTarget(for: thread)) {
+            items.append(beside)
+        }
         let project = shell?.projects.first { $0.id == thread.projectId }
         if canWrite, let project, project.raw["archivedAt"] == .null {
             items.append(UIAction(title: String(localized: "New thread in project"), image: UIImage(systemName: "square.and.pencil")) { [weak self] _ in
@@ -829,6 +864,7 @@ extension SidebarViewController {
     private func beginSelection(initial: IndexPath? = nil) {
         guard canWrite, !selecting else { return }
         selecting = true
+        updateBesideButtons()
         updateToolbar()
         search.resignFirstResponder()
         search.isUserInteractionEnabled = false
@@ -853,6 +889,7 @@ extension SidebarViewController {
     private func endSelection() {
         guard selecting else { return }
         selecting = false
+        updateBesideButtons()
         search.isUserInteractionEnabled = true
         for path in tableView.indexPathsForSelectedRows ?? [] { tableView.deselectRow(at: path, animated: false) }
         tableView.setEditing(false, animated: true)

@@ -127,6 +127,8 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
 
     var showingSecond: Bool { hasChatPair && !canShowBesideChat && lastUsed == .second }
     private func displayColumns() {
+        if let inbox { inbox.viewIfLoaded?.setNeedsLayout() }
+        else { sidebar.updateBesideButtons() }
         guard let columns else { return }
         let wide = canShowBesideChat
         if wide || !hasChatPair { returnSwipe.view?.removeGestureRecognizer(returnSwipe) }
@@ -437,10 +439,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
     }
 
     private func wireSidebar() {
-        sidebar.besideAction = { [weak self] thread in
-            guard let self else { return nil }
-            return besideAction(for: self, thread: thread, search: sidebar.searchTarget(for: thread))
-        }
+        sidebar.owner = self
         sidebar.onTagVisibilityChange = { [weak self] in
             self?.palette?.dismiss(animated: true)
             self?.restoreIfNeeded()
@@ -520,6 +519,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         }
         empty.contentUnavailableConfiguration = config
         detailNavigation.setViewControllers([empty], animated: false)
+        sidebar.updateBesideButtons()
         if isViewLoaded, !(parent is MachinePane) { show(.primary) }
     }
 
@@ -661,6 +661,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         guard !stopped else { return }
         if id == nil { sessions?.cancelPairRestore() }
         sidebar.select(threadID: id)
+        sidebar.updateBesideButtons()
         sessions?.changed(self)
         if let id, let thread = chat?.thread, thread.id == id {
             HomeShortcuts.update(environment: environment, thread: thread)

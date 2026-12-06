@@ -198,6 +198,7 @@ final class AccountsViewController: UITableViewController {
                            (String(localized: "Shared items"), "tray")]
             content.text = options[path.row].0
             content.image = UIImage(systemName: options[path.row].1)
+            if path.row == 2 { content.secondaryText = DeviceReport.app }
         case .server:
             let options = [(String(localized: "Server settings"), "server.rack"),
                            (String(localized: "Workflows"), "arrow.triangle.branch"),

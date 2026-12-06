@@ -33,6 +33,7 @@ private extension SidebarList.State {
 final class SidebarCell: UITableViewCell {
     private let timestamp = UILabel()
     private var openBeside: (() -> Bool)?
+    var showsOpenBeside: Bool { openBeside != nil }
 
     override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
         super.init(style: style, reuseIdentifier: reuseIdentifier)
@@ -120,7 +121,7 @@ final class SidebarCell: UITableViewCell {
         content.imageProperties.reservedLayoutSize = CGSize(width: 20, height: 0)
         content.imageToTextPadding = 10
         contentConfiguration = content
-        accessoryView = nil
+        setOpenBeside(nil)
         accessibilityLabel = content.text
         accessibilityHint = collapsed ? String(localized: "Expand") : String(localized: "Collapse")
         accessibilityTraits = [.button, .header]
@@ -133,7 +134,7 @@ final class SidebarCell: UITableViewCell {
         content.image = UIImage(systemName: symbol)
         content.imageProperties.tintColor = color
         contentConfiguration = content
-        accessoryView = nil
+        setOpenBeside(nil)
         accessibilityLabel = title
         accessibilityHint = nil
         accessibilityTraits = .button
