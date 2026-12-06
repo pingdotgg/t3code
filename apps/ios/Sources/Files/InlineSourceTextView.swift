@@ -116,10 +116,14 @@ final class InlineSourceTextView: AccessibleTextView, FindText {
         reading = nil
         followedInsertion = nil
         selectedRange = result
+        revealPosition(at: result.location)
+    }
+
+    private func revealPosition(at offset: Int) {
         repairedViewport = false
-        // A distant match can have the same estimated rectangle as a visible line.
+        // A distant paragraph can have the same estimated rectangle as a visible line.
         if let layout = textLayoutManager, let content = layout.textContentManager,
-           let location = content.location(content.documentRange.location, offsetBy: result.location),
+           let location = content.location(content.documentRange.location, offsetBy: offset),
            let visible = layout.textViewportLayoutController.viewportRange, !visible.contains(location) {
             layout.textViewportLayoutController.relocateViewport(to: location)
         }
@@ -200,7 +204,11 @@ final class InlineSourceTextView: AccessibleTextView, FindText {
         guard NSMaxRange(range) <= textStorage.length else { return }
         let caret = NSRange(location: range.location, length: 0)
         selectedRange = caret
-        scrollRangeToVisible(caret)
+        // TextKit can revise line heights after the marker fades. Keep the linked
+        // insertion point until the reader scrolls or selects something else.
+        reading = nil
+        followedInsertion = (caret, false, bounds.inset(by: adjustedContentInset).height / 3)
+        revealPosition(at: caret.location)
         var end = range.location
         textStorage.mutableString.getLineStart(nil, end: nil, contentsEnd: &end, for: caret)
         let marker = UIView()
@@ -226,7 +234,7 @@ final class InlineSourceTextView: AccessibleTextView, FindText {
 
     // If the reader scrolled away from an empty caret, start editing where they are reading.
     var editingSelection: NSRange {
-        guard selectedRange.length == 0, highlight?.start != selectedRange.location,
+        guard selectedRange.length == 0, followedInsertion?.range != selectedRange,
               let caret = selectedTextRange?.start, !bounds.intersects(caretRect(for: caret)),
               let visible = closestPosition(to: CGPoint(x: textContainerInset.left, y: bounds.minY + 12)) else {
             return selectedRange
@@ -391,7 +399,7 @@ final class InlineSourceTextView: AccessibleTextView, FindText {
         }
         // Closing the Duo resigns keyboard focus. Keep the edited or manually
         // chosen line through the resize even when the keyboard stays down.
-        guard isEditable, isFirstResponder || followedInsertion != nil,
+        guard (isEditable && isFirstResponder) || followedInsertion != nil,
               bounds.height > 0, var caret = insertion else {
             caretWasVisible = false
             return
