@@ -6,6 +6,7 @@ import { pickableProjectGroups } from "@t3tools/client-runtime/state/project-gro
 import {
   useAppearancePreferences,
   useAndroidFloatingTabs,
+  useAndroidRoundedScreenCorners,
 } from "../settings/appearance/AppearancePreferencesProvider";
 import type {
   EnvironmentProject,
@@ -156,6 +157,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   const rowLayout = useThreadRowLayout();
   const messages = useMessages();
   const floatingTabsEnabled = useAndroidFloatingTabs();
+  const roundedScreenCorners = useAndroidRoundedScreenCorners();
   const { themeVariables: materialTheme } = useAppearancePreferences();
   const drawerColor = materialTheme["--color-drawer"];
 
@@ -819,8 +821,8 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
           marginHorizontal: 4,
           paddingBottom: insets.bottom,
           backgroundColor: drawerColor,
-          borderTopLeftRadius: 28,
-          borderTopRightRadius: 28,
+          borderTopLeftRadius: roundedScreenCorners ? 28 : 0,
+          borderTopRightRadius: roundedScreenCorners ? 28 : 0,
           overflow: "hidden",
         }}
       >

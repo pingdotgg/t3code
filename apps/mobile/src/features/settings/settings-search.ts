@@ -46,6 +46,8 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`work log`,
     msg({ context: "settings search keyword" })`zen`,
     msg({ context: "settings search keyword" })`final answers only`,
+    msg({ context: "settings search keyword" })`rounded corners`,
+    msg({ context: "settings search keyword" })`screen corners`,
   ],
   SettingsThreadRows: [
     msg({ context: "settings search keyword" })`thread list`,

@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { Platform, View, type LayoutChangeEvent } from "react-native";
 
 import { useAdaptiveWorkspaceLayout } from "../../features/layout/adaptive-workspace-context";
+import { useAndroidRoundedScreenCorners } from "../../features/settings/appearance/AppearancePreferencesProvider";
 
 const SURFACE_CLASS_NAMES = {
   sheet: "bg-sheet-solid",
@@ -11,8 +12,8 @@ const SURFACE_CLASS_NAMES = {
 } as const;
 
 /**
- * The body below a screen's AppBar. On Android it is the rounded card every pane and sheet
- * draws under its bar; a screen picks only the card's surface.
+ * The body below a screen's AppBar. On Android it draws the pane card under its bar, with
+ * optional top rounding controlled by Appearance settings; a screen picks only its surface.
  */
 export function ScreenContent({
   children,
@@ -29,6 +30,7 @@ export function ScreenContent({
   readonly onLayout?: (event: LayoutChangeEvent) => void;
 }) {
   const { layout } = useAdaptiveWorkspaceLayout();
+  const roundedCorners = useAndroidRoundedScreenCorners();
   if (Platform.OS !== "android") {
     return onLayout ? (
       <View className="flex-1" onLayout={onLayout}>
@@ -42,7 +44,7 @@ export function ScreenContent({
   return (
     <View className={fitToContents ? "shrink bg-header" : "flex-1 bg-header"}>
       <View
-        className={`overflow-hidden rounded-t-[28px] ${SURFACE_CLASS_NAMES[surface]}`}
+        className={`overflow-hidden ${roundedCorners ? "rounded-t-[28px] " : ""}${SURFACE_CLASS_NAMES[surface]}`}
         collapsable={false}
         onLayout={onLayout}
         style={{

@@ -13630,5 +13630,10 @@
   "3f48a92617b7e6ce": "Angeheftet",
   "f505b62311ba6476": "Andere Umgebungen",
   "3b4b7b3a42fdd919": [["title"], " loslösen"],
-  "d026e4c5624bd14c": [["title"], " anheften"]
+  "d026e4c5624bd14c": [["title"], " anheften"],
+  "b863ca0ba63872f9": "abgerundete Ecken",
+  "db04474b85f55aab": "Bildschirmecken",
+  "a8e23ceefa5099d8": "Layout",
+  "954683e025b9a809": "Abgerundete Bildschirmecken",
+  "8035d4b3335fe8af": "Rundet die oberen Ecken der Ansichten unter der Kopfleiste ab."
 }
