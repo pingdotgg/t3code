@@ -120,11 +120,10 @@ export function restoreTurnItemBodies(
         item.filesOmitted === true ? source.checkpointFiles(item.checkpointId) : undefined;
       if (files === undefined) return item;
       if (files.length === 0 && (item.filesTotal?.count ?? 0) > 0) return item;
-      if (item.filesTotal !== undefined && files.length >= item.filesTotal.count) {
-        const { filesOmitted: _filesOmitted, filesTotal: _filesTotal, ...rest } = item;
-        return { ...rest, files };
+      if (item.filesTotal !== undefined && files.length < item.filesTotal.count) {
+        return { ...item, files };
       }
-      const { filesOmitted: _filesOmitted, ...rest } = item;
+      const { filesOmitted: _filesOmitted, filesTotal: _filesTotal, ...rest } = item;
       return { ...rest, files };
     }
     case "subagent":

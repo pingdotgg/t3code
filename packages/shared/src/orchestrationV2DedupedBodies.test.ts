@@ -219,7 +219,7 @@ describe("deduped snapshot bodies", () => {
     });
   });
 
-  it("preserves filesOmitted against empty checkpoint records and strips filesTotal only when restored files are complete", () => {
+  it("preserves filesOmitted on empty or partial checkpoint restores and strips markers only when complete", () => {
     const emptySource = {
       messageText: () => undefined,
       checkpointFiles: () => [],
@@ -256,7 +256,7 @@ describe("deduped snapshot bodies", () => {
     expect(cappedRestored).toMatchObject({
       files: cappedSource.checkpointFiles(),
       filesTotal: { count: 2, additions: 10, deletions: 3 },
+      filesOmitted: true,
     });
-    expect("filesOmitted" in cappedRestored).toBe(false);
   });
 });

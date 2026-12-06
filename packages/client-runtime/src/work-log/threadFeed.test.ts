@@ -2881,11 +2881,13 @@ describe("createWorkRowCopyCoordinator", () => {
       fetchedItem: null,
       isRead: false,
       onCopy,
-      fetchTurnItem: async () => deferredA.promise,
+      fetchTurnItem: () => deferredA.promise,
     });
 
-    // Resolve A's fetch before B starts, then start B synchronously before A's microtasks run.
+    // Let resolveWorkRowCopyText format A's text before B starts, while B still runs ahead of the
+    // coordinator's clipboard continuation so the final generation/abort guard is exercised.
     deferredA.resolve(fullA);
+    await Promise.resolve();
     const copyB = coordinator.copy({
       row: rowBSync,
       fetchedItem: null,
@@ -2965,9 +2967,10 @@ describe("createWorkRowCopyCoordinator", () => {
       fetchedItem: null,
       isRead: false,
       onCopy: commitCopy,
-      fetchTurnItem: async () => deferredQueued.promise,
+      fetchTurnItem: () => deferredQueued.promise,
     });
     deferredQueued.resolve(fullA);
+    await Promise.resolve();
     copyOtherClipboardAction("https://app.t3.codes/thread/123");
     await pendingQueued;
     expect(commitCopy).not.toHaveBeenCalled();

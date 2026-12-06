@@ -460,4 +460,40 @@ describe("compacted item detail fetch predicates", () => {
     expect(turnItemNeedsDetailFetch(omittedCheckpoint)).toBe(true);
     expect(turnItemNeedsDetailFetch(fullCheckpoint)).toBe(false);
   });
+
+  it("marks childless subagents with omitted prompt or result as expandable", () => {
+    const childlessSubagent: Extract<OrchestrationV2TurnItem, { type: "subagent" }> = {
+      ...baseFields,
+      id: TurnItemId.make("subagent-childless"),
+      type: "subagent",
+      subagentId: NodeId.make("node:sub-childless"),
+      origin: "app_owned",
+      driver: ProviderDriverKind.make("codex"),
+      providerInstanceId: ProviderInstanceId.make("codex"),
+      childThreadId: null,
+      prompt: "Do the task",
+      result: "Done",
+    };
+
+    expect(turnItemHasDetail(childlessSubagent)).toBe(false);
+    expect(turnItemHasDetail({ ...childlessSubagent, prompt: "", promptOmitted: true })).toBe(true);
+    expect(
+      turnItemHasDetail({ ...childlessSubagent, result: "Preview…", resultOmitted: true }),
+    ).toBe(true);
+    expect(
+      turnItemHasDetail({
+        ...childlessSubagent,
+        prompt: "",
+        promptOmitted: true,
+        result: "Preview…",
+        resultOmitted: true,
+      }),
+    ).toBe(true);
+    expect(
+      turnItemHasDetail({
+        ...childlessSubagent,
+        childThreadId: ThreadId.make("child-thread"),
+      }),
+    ).toBe(true);
+  });
 });

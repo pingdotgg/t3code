@@ -682,7 +682,9 @@ export function turnItemHasDetail(item: OrchestrationV2TurnItem): boolean {
     case "todo_list":
       return item.steps.length > 0;
     case "subagent":
-      return item.childThreadId !== null;
+      return (
+        item.childThreadId !== null || item.promptOmitted === true || item.resultOmitted === true
+      );
     default:
       return false;
   }
