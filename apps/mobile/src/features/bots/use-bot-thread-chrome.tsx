@@ -44,6 +44,7 @@ export function useBotThreadChrome(input: {
     setStartingSession(true);
     const failure = await conversation.startSession(context.environmentId, context.bot, {
       replace: true,
+      currentThreadId: context.session.threadId,
     });
     setStartingSession(false);
     if (failure !== null) alert(gt("Couldn't start a new session"), failure);

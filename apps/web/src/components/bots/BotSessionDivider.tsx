@@ -19,23 +19,35 @@ function BotSessionDividerBlock({
   readonly environmentId: EnvironmentId;
   readonly bot: BotProfile;
   readonly session: BotSession;
-  readonly previousSession: BotSession;
+  readonly previousSession: BotSession | null;
   readonly showFreshNote: boolean;
 }) {
   const gt = useGT();
   const nowMs = Date.parse(`${useNowMinute()}:00.000Z`);
   const { openThread } = useOpenBotConversation();
   const startedLabel = formatRelativeTimeLabel(session.startedAt, nowMs);
+  const linkPrevious =
+    previousSession !== null && previousSession.threadId !== session.threadId
+      ? previousSession
+      : null;
 
   return (
     <div className="flex w-full flex-col items-center gap-2 py-2" data-slot="bot-session-divider">
       <div className="w-full">
         <TimelineSystemDivider
           label={gt("New session")}
-          detail={gt("{time} · Previous session", { time: startedLabel })}
+          detail={
+            linkPrevious !== null
+              ? gt("{time} · Previous session", { time: startedLabel })
+              : startedLabel
+          }
           icon={PlusIcon}
-          actionLabel={gt("Open previous session")}
-          onAction={() => void openThread(environmentId, previousSession.threadId)}
+          {...(linkPrevious !== null
+            ? {
+                actionLabel: gt("Open previous session"),
+                onAction: () => void openThread(environmentId, linkPrevious.threadId),
+              }
+            : {})}
         />
       </div>
       {showFreshNote ? (
@@ -51,8 +63,8 @@ function BotSessionDividerBlock({
 }
 
 /**
- * Shown at the top of a bot's message list when the session started after an earlier session,
- * marking the clean context boundary and linking back to the previous session.
+ * Shown at the top of a bot's message list when the session lives in a separate thread from an
+ * earlier session (legacy multi-thread sessions).
  */
 export function BotSessionTimelineHeader({
   environmentId,
@@ -62,7 +74,12 @@ export function BotSessionTimelineHeader({
   readonly threadId: ThreadId;
 }) {
   const match = useBotSessionForThread(environmentId, threadId);
-  if (match === null || match.session.kind !== "main" || match.previousSession === null) {
+  if (
+    match === null ||
+    match.session.kind !== "main" ||
+    match.previousSession === null ||
+    match.previousSession.threadId === match.session.threadId
+  ) {
     return null;
   }
   return (
@@ -74,6 +91,42 @@ export function BotSessionTimelineHeader({
           session={match.session}
           previousSession={match.previousSession}
           showFreshNote={match.session.endedAt === null}
+        />
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Shown immediately at the bottom of a bot's continuous timeline right after clicking "New session",
+ * before the first message of the new session is sent (at which point the message itself renders
+ * the permanent in-timeline FreshSessionRow divider).
+ */
+export function BotSessionPendingFooter({
+  environmentId,
+  threadId,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+}) {
+  const match = useBotSessionForThread(environmentId, threadId);
+  if (
+    match === null ||
+    match.session.kind !== "main" ||
+    match.session.endedAt !== null ||
+    match.session.pendingFreshContext !== true
+  ) {
+    return null;
+  }
+  return (
+    <div className="messages-timeline-row-frame">
+      <div className="chat-content-lane pt-2">
+        <BotSessionDividerBlock
+          environmentId={environmentId}
+          bot={match.bot}
+          session={match.session}
+          previousSession={null}
+          showFreshNote
         />
       </div>
     </div>
@@ -98,7 +151,7 @@ export function BotSessionEmptyState({
   if (match === null) return <>{fallback}</>;
   const { bot, session, previousSession } = match;
 
-  if (previousSession !== null) {
+  if (previousSession !== null || session.pendingFreshContext === true) {
     return (
       <div className="w-full max-w-xl px-4">
         <BotSessionDividerBlock

@@ -58,6 +58,7 @@ export const layerBotPlatformCore = Layer.unwrap(
     const layerPlatformHooks = layerHooks.pipe(
       Layer.provide(layerDomain),
       Layer.provide(layerPlatformConfig),
+      Layer.provide(layerEventBus),
     );
     return Layer.mergeAll(layerPlatformConfig, layerEventBus, layerDomain, layerPlatformHooks);
   }),

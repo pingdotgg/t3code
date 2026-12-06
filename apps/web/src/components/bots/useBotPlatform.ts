@@ -58,7 +58,14 @@ export function useBotSessionForThread(environmentId: EnvironmentId, threadId: T
   const sessions = useBotSessions(environmentId);
   const bots = useBotList(environmentId);
   const allSessions = sessions.data?.sessions ?? [];
-  const session = allSessions.find((candidate) => candidate.threadId === threadId);
+  const matching = allSessions
+    .filter((candidate) => candidate.threadId === threadId)
+    .toSorted(
+      (left, right) =>
+        Number(left.endedAt !== null) - Number(right.endedAt !== null) ||
+        right.startedAt.localeCompare(left.startedAt),
+    );
+  const session = matching[0];
   if (session === undefined) return null;
   const bot = bots.data?.bots.find((candidate) => candidate.id === session.botId);
   if (bot === undefined || bot.deletedAt !== null) return null;
@@ -92,7 +99,11 @@ export function useOpenBotConversation() {
   const startSession = async (
     environmentId: EnvironmentId,
     botId: BotId,
-    options?: { readonly botName?: string; readonly silent?: boolean },
+    options?: {
+      readonly botName?: string;
+      readonly silent?: boolean;
+      readonly currentThreadId?: ThreadId;
+    },
   ) => {
     const started = await startNewSession({ environmentId, input: { botId } });
     if (started._tag !== "Success") {
@@ -106,7 +117,9 @@ export function useOpenBotConversation() {
       }
       return false;
     }
-    await openThread(environmentId, started.value.session.threadId);
+    if (started.value.session.threadId !== options?.currentThreadId) {
+      await openThread(environmentId, started.value.session.threadId);
+    }
     if (options?.silent !== true) {
       toastManager.add({
         type: "success",

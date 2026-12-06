@@ -62,6 +62,9 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
+// BEGIN LILBOT-HOOK: bot-fresh-session
+import { BotPlatformHooks } from "@t3tools/bot-core/server/BotPlatformShared";
+// END LILBOT-HOOK
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -651,6 +654,9 @@ const make = Effect.gen(function* () {
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const receipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
   const worktreeRestore = yield* ThreadWorktreeRestore;
+  // BEGIN LILBOT-HOOK: bot-fresh-session
+  const botPlatformHooksOption = yield* Effect.serviceOption(BotPlatformHooks);
+  // END LILBOT-HOOK
 
   const assertProviderInstanceEnabled: ThreadManagementServiceShape["assertProviderInstanceEnabled"] =
     (input) =>
@@ -920,9 +926,18 @@ const make = Effect.gen(function* () {
       });
     }
     const steerableRun = latestSteerableRun(target);
+    // BEGIN LILBOT-HOOK: bot-fresh-session
+    const botFreshContext =
+      input.freshContext === true || Option.isNone(botPlatformHooksOption)
+        ? false
+        : yield* botPlatformHooksOption.value
+            .consumePendingFreshContext(input.threadId)
+            .pipe(Effect.orElseSucceed(() => false));
+    const effectiveFreshContext = input.freshContext === true || botFreshContext;
+    // END LILBOT-HOOK
     // A fresh send, or one that asks for a result, never joins a running turn.
     const mode =
-      (input.freshContext || input.outputSchema !== undefined) &&
+      (effectiveFreshContext || input.outputSchema !== undefined) &&
       (input.mode === "steer" || input.mode === "restart")
         ? "queue"
         : input.mode;
@@ -982,7 +997,7 @@ const make = Effect.gen(function* () {
       text: input.text,
       attachments: input.attachments,
       ...(input.modelSelection === undefined ? {} : { modelSelection: input.modelSelection }),
-      ...(input.freshContext ? { freshContext: true } : {}),
+      ...(effectiveFreshContext ? { freshContext: true } : {}),
       ...(input.outputSchema === undefined ? {} : { outputSchema: input.outputSchema }),
       dispatchMode,
       ...(mode === "auto" ? { deliveryIntent: "auto" } : {}),

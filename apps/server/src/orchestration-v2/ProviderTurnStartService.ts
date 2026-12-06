@@ -2383,6 +2383,11 @@ export const layer: Layer.Layer<
             ...(sideChatContext === "" || sideChatHandoff === undefined ? [] : [sideChatHandoff]),
           ];
           // BEGIN LILBOT-HOOK: turn-memory-context
+          if (run.freshContext === true && Option.isSome(botPlatformHooksOption)) {
+            yield* botPlatformHooksOption.value
+              .markContextReset(turnInput.threadId)
+              .pipe(Effect.ignore);
+          }
           const botMemoryContext =
             compact || slashCommand || Option.isNone(botPlatformHooksOption)
               ? null

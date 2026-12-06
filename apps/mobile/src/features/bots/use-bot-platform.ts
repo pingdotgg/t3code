@@ -76,7 +76,14 @@ export function useBotThread(
   threadId: string | null,
 ): BotThreadContext | null {
   const sessions = useBotSessionIndex(threadId === null ? null : environmentId);
-  const session = sessions.find((candidate) => candidate.threadId === threadId) ?? null;
+  const matching = sessions
+    .filter((candidate) => candidate.threadId === threadId)
+    .sort(
+      (left, right) =>
+        Number(left.endedAt !== null) - Number(right.endedAt !== null) ||
+        right.startedAt.localeCompare(left.startedAt),
+    );
+  const session = matching[0] ?? null;
   const { bots } = useBotRoster(session === null ? null : environmentId);
   const bot =
     session === null ? null : (bots.find((candidate) => candidate.id === session.botId) ?? null);
@@ -119,11 +126,13 @@ export function useOpenBotConversation() {
   const startSession = async (
     environmentId: EnvironmentId,
     bot: BotProfile,
-    options: { readonly replace: boolean },
+    options: { readonly replace: boolean; readonly currentThreadId?: string },
   ): Promise<string | null> => {
     const started = await startNewSession({ environmentId, input: { botId: bot.id } });
     if (started._tag !== "Success") return botCommandError(started, m);
-    openThread(environmentId, started.value.session, options.replace);
+    if (started.value.session.threadId !== options.currentThreadId) {
+      openThread(environmentId, started.value.session, options.replace);
+    }
     return null;
   };
   const open = async (environmentId: EnvironmentId, bot: BotProfile): Promise<string | null> => {

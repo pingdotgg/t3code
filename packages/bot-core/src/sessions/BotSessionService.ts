@@ -87,6 +87,8 @@ export interface BotStartNewSessionServiceInput {
   readonly botId: BotId;
   readonly threadId: ThreadId;
   readonly title?: string | undefined;
+  /** True when rotating in place on an existing thread so the next turn starts a fresh provider context. */
+  readonly markPendingFreshContext?: boolean | undefined;
 }
 
 export interface BotAttachSideSessionInput {
@@ -127,6 +129,9 @@ export class BotSessionService extends Context.Service<
     readonly getSessionByThreadId: (
       threadId: ThreadId,
     ) => Effect.Effect<Option.Option<BotSession>, BotSessionError>;
+    readonly consumePendingFreshContext: (
+      threadId: ThreadId,
+    ) => Effect.Effect<boolean, BotSessionError>;
     readonly listSessions: (
       input: BotListSessionsInput,
     ) => Effect.Effect<BotListSessionsResult, BotSessionError>;
@@ -149,6 +154,7 @@ interface BotSessionRow {
   readonly started_at: string;
   readonly ended_at: string | null;
   readonly end_reason: string | null;
+  readonly pending_fresh_context?: number | null;
 }
 
 interface BotSearchRow extends BotSessionRow {
@@ -182,6 +188,7 @@ const decodeSessionRow = Effect.fnUntraced(function* (row: BotSessionRow) {
     startedAt: row.started_at,
     endedAt: row.ended_at,
     endReason: row.end_reason,
+    ...(row.pending_fresh_context === 1 ? { pendingFreshContext: true } : {}),
   });
 });
 
@@ -233,11 +240,12 @@ const make = Effect.gen(function* () {
   const insertSession = Effect.fnUntraced(function* (session: BotSession) {
     yield* sql`
       INSERT INTO bot_sessions (
-        id, bot_id, thread_id, kind, project_id, title, started_at, ended_at, end_reason
+        id, bot_id, thread_id, kind, project_id, title, started_at, ended_at, end_reason,
+        pending_fresh_context
       ) VALUES (
         ${session.id}, ${session.botId}, ${session.threadId}, ${session.kind},
         ${session.projectId}, ${session.title}, ${session.startedAt}, ${session.endedAt},
-        ${session.endReason}
+        ${session.endReason}, ${session.pendingFreshContext === true ? 1 : 0}
       )
     `;
     return session;
@@ -287,13 +295,14 @@ const make = Effect.gen(function* () {
           if (activeRow !== undefined) {
             yield* sql`
             UPDATE bot_sessions
-            SET ended_at = ${now}, end_reason = 'new_session'
+            SET ended_at = ${now}, end_reason = 'new_session', pending_fresh_context = 0
             WHERE id = ${activeRow.id}
           `;
             endedSession = yield* decodeSessionRow({
               ...activeRow,
               ended_at: now,
               end_reason: "new_session",
+              pending_fresh_context: 0,
             });
           }
           const session: BotSession = {
@@ -306,6 +315,7 @@ const make = Effect.gen(function* () {
             startedAt: now,
             endedAt: null,
             endReason: null,
+            ...(input.markPendingFreshContext === true ? { pendingFreshContext: true } : {}),
           };
           yield* insertSession(session);
           return { session, endedSession };
@@ -370,7 +380,10 @@ const make = Effect.gen(function* () {
   )(
     function* (threadId: ThreadId) {
       const rows = yield* sql<BotSessionRow>`
-      SELECT * FROM bot_sessions WHERE thread_id = ${threadId} LIMIT 1
+      SELECT * FROM bot_sessions
+      WHERE thread_id = ${threadId}
+      ORDER BY (ended_at IS NULL) DESC, started_at DESC, id DESC
+      LIMIT 1
     `;
       const row = rows[0];
       return row === undefined
@@ -379,6 +392,31 @@ const make = Effect.gen(function* () {
     },
     (effect, threadId) => effect.pipe(mapStorageErrors("getSessionByThreadId", threadId)),
   );
+
+  const consumePendingFreshContext: BotSessionService["Service"]["consumePendingFreshContext"] =
+    Effect.fn("BotSessionService.consumePendingFreshContext")(
+      function* (threadId: ThreadId) {
+        return yield* sql.withTransaction(
+          Effect.gen(function* () {
+            const rows = yield* sql<{ readonly id: string }>`
+              SELECT id FROM bot_sessions
+              WHERE thread_id = ${threadId} AND ended_at IS NULL AND pending_fresh_context = 1
+              ORDER BY started_at DESC, id DESC
+              LIMIT 1
+            `;
+            const row = rows[0];
+            if (row === undefined) return false;
+            yield* sql`
+              UPDATE bot_sessions
+              SET pending_fresh_context = 0
+              WHERE id = ${row.id}
+            `;
+            return true;
+          }),
+        );
+      },
+      (effect, threadId) => effect.pipe(mapStorageErrors("consumePendingFreshContext", threadId)),
+    );
 
   const listSessions: BotSessionService["Service"]["listSessions"] = Effect.fn(
     "BotSessionService.listSessions",
@@ -497,6 +535,7 @@ const make = Effect.gen(function* () {
     attachSideSession,
     registerReviewSession,
     getSessionByThreadId,
+    consumePendingFreshContext,
     listSessions,
     indexHistoryTurn,
     searchHistory,

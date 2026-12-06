@@ -193,6 +193,9 @@ export class BotPlatformHooks extends Context.Service<
       BotPlatformHooksError
     >;
     readonly markContextReset: (threadId: ThreadId) => Effect.Effect<void, BotPlatformHooksError>;
+    readonly consumePendingFreshContext: (
+      threadId: ThreadId,
+    ) => Effect.Effect<boolean, BotPlatformHooksError>;
     readonly recordCompletedTurn: (input: {
       readonly threadId: ThreadId;
       readonly turnId: TurnId;
@@ -212,6 +215,7 @@ export const layerHooks = Layer.effect(
     const memory = yield* BotMemoryServiceModule.BotMemoryService;
     const reviewer = yield* BotMemoryReviewerModule.BotMemoryReviewer;
     const connections = yield* BotMcpConnectionsServiceModule.BotMcpConnectionsService;
+    const eventsOption = yield* Effect.serviceOption(BotPlatformEventBus);
     const config = yield* BotPlatformConfig;
     const masterSecret = yield* loadBotMcpMasterSecret(config.stateDir);
 
@@ -305,6 +309,15 @@ export const layerHooks = Layer.effect(
       turnMemoryContext,
       markContextReset: Effect.fn("BotPlatformHooks.markContextReset")((threadId: ThreadId) =>
         memory.markContextReset(threadId),
+      ),
+      consumePendingFreshContext: Effect.fn("BotPlatformHooks.consumePendingFreshContext")(
+        function* (threadId: ThreadId) {
+          const consumed = yield* sessions.consumePendingFreshContext(threadId);
+          if (consumed && Option.isSome(eventsOption)) {
+            yield* eventsOption.value.publish({ type: "botsChanged" });
+          }
+          return consumed;
+        },
       ),
       recordCompletedTurn,
     });

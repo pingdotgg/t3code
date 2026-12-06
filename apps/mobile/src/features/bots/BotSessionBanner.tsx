@@ -29,7 +29,7 @@ export function BotSessionBanner(props: {
   if (context === null || context.session.kind !== "main") return null;
   const index = context.mainSessions.findIndex((session) => session.id === context.session.id);
   const previous = index > 0 ? context.mainSessions[index - 1] : undefined;
-  if (previous === undefined) return null;
+  if (previous === undefined || previous.threadId === context.session.threadId) return null;
   return (
     <ThreadContextDivider label={gt("New session")} icon="plus.bubble" iconColor={iconColor}>
       <Text className="text-xs text-foreground-muted">·</Text>
@@ -127,6 +127,7 @@ export function BotThreadSignInCards(props: {
   readonly threadId: string;
 }) {
   const gt = useGT();
+  const iconColor = useResolveClassNames("text-icon-subtle").color ?? "gray";
   const context = useBotThread(props.environmentId, props.threadId);
   const [dismissed, setDismissed] = useState<ReadonlySet<string>>(() => new Set());
   const list = useEnvironmentQuery(
@@ -148,26 +149,50 @@ export function BotThreadSignInCards(props: {
           input: { botId: context.bot.id },
         }),
   );
-  if (context === null || list.data === null) return null;
+  if (context === null) return null;
+  const showPendingFreshDivider =
+    context.session.kind === "main" &&
+    context.session.endedAt === null &&
+    context.session.pendingFreshContext === true;
   const liveCards = selectLiveBotSignInCards(
     cardList.data?.cards ?? [],
     ThreadId.make(props.threadId),
   );
   const liveCardFor = (connectionId: string) =>
     liveCards.find((card) => card.connectionId === connectionId) ?? null;
-  const pending = buildBotConnectionRows({
-    connections: list.data.connections,
-    switches: list.data.switches,
-    botId: context.bot.id,
-  }).filter(
-    (row) =>
-      (liveCardFor(row.connection.id) !== null ||
-        (row.enabled && (row.needsSignIn || row.expired))) &&
-      !dismissed.has(row.connection.id),
-  );
-  if (pending.length === 0) return null;
+  const pending =
+    list.data === null
+      ? []
+      : buildBotConnectionRows({
+          connections: list.data.connections,
+          switches: list.data.switches,
+          botId: context.bot.id,
+        }).filter(
+          (row) =>
+            (liveCardFor(row.connection.id) !== null ||
+              (row.enabled && (row.needsSignIn || row.expired))) &&
+            !dismissed.has(row.connection.id),
+        );
+  if (pending.length === 0 && !showPendingFreshDivider) return null;
   return (
     <View className="mb-3 gap-3">
+      {showPendingFreshDivider ? (
+        <View className="items-center gap-1.5 py-1">
+          <View className="w-full">
+            <ThreadContextDivider
+              label={gt("New session")}
+              icon="plus.bubble"
+              iconColor={iconColor}
+            />
+          </View>
+          <Text className="px-4 text-center text-xs leading-normal text-foreground-muted">
+            {gt(
+              "{name} starts fresh from here. Memory and searchable history from earlier sessions stay available.",
+              { name: context.bot.name },
+            )}
+          </Text>
+        </View>
+      ) : null}
       {pending.map((row) => (
         <View key={row.connection.id} className="gap-1.5">
           <BotSignInCard

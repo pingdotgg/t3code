@@ -66,15 +66,69 @@ export const ensureBotRegistrySchema = Effect.fn("BotRegistry.ensureSchema")(fun
     CREATE TABLE IF NOT EXISTS bot_sessions (
       id TEXT PRIMARY KEY,
       bot_id TEXT NOT NULL REFERENCES bot_profiles(id),
-      thread_id TEXT NOT NULL UNIQUE,
+      thread_id TEXT NOT NULL,
       kind TEXT NOT NULL CHECK (kind IN ('main', 'side', 'review')),
       project_id TEXT,
       title TEXT,
       started_at TEXT NOT NULL,
       ended_at TEXT,
-      end_reason TEXT CHECK (end_reason IN ('new_session', 'archived', 'deleted'))
+      end_reason TEXT CHECK (end_reason IN ('new_session', 'archived', 'deleted')),
+      pending_fresh_context INTEGER NOT NULL DEFAULT 0 CHECK (pending_fresh_context IN (0, 1))
     )
   `;
+  // Older databases enforced UNIQUE on `bot_sessions.thread_id`, which forced every New session
+  // onto a separate thread. Rebuild the table in place so sequential sessions can share one thread.
+  const sessionTableDdl = yield* sql<{ readonly sql: string | null }>`
+    SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'bot_sessions'
+  `;
+  const existingSessionSql = sessionTableDdl[0]?.sql ?? "";
+  if (/thread_id\s+TEXT\s+NOT\s+NULL\s+UNIQUE/i.test(existingSessionSql)) {
+    const fkRows = yield* sql<{ readonly foreign_keys: number }>`PRAGMA foreign_keys`;
+    const hadForeignKeys = (fkRows[0]?.foreign_keys ?? 0) === 1;
+    if (hadForeignKeys) {
+      yield* sql`PRAGMA foreign_keys = OFF`;
+    }
+    yield* sql
+      .withTransaction(
+        Effect.gen(function* () {
+          yield* sql`
+            CREATE TABLE bot_sessions_v2 (
+              id TEXT PRIMARY KEY,
+              bot_id TEXT NOT NULL REFERENCES bot_profiles(id),
+              thread_id TEXT NOT NULL,
+              kind TEXT NOT NULL CHECK (kind IN ('main', 'side', 'review')),
+              project_id TEXT,
+              title TEXT,
+              started_at TEXT NOT NULL,
+              ended_at TEXT,
+              end_reason TEXT CHECK (end_reason IN ('new_session', 'archived', 'deleted')),
+              pending_fresh_context INTEGER NOT NULL DEFAULT 0 CHECK (pending_fresh_context IN (0, 1))
+            )
+          `;
+          yield* sql`
+            INSERT INTO bot_sessions_v2 (
+              id, bot_id, thread_id, kind, project_id, title, started_at, ended_at, end_reason,
+              pending_fresh_context
+            )
+            SELECT
+              id, bot_id, thread_id, kind, project_id, title, started_at, ended_at, end_reason, 0
+            FROM bot_sessions
+          `;
+          yield* sql`DROP TABLE bot_sessions`;
+          yield* sql`ALTER TABLE bot_sessions_v2 RENAME TO bot_sessions`;
+        }),
+      )
+      .pipe(
+        Effect.ensuring(
+          hadForeignKeys ? sql`PRAGMA foreign_keys = ON`.pipe(Effect.ignore) : Effect.void,
+        ),
+      );
+  } else {
+    const sessionColumns = yield* sql<{ readonly name: string }>`PRAGMA table_info(bot_sessions)`;
+    if (!sessionColumns.some((column) => column.name === "pending_fresh_context")) {
+      yield* sql`ALTER TABLE bot_sessions ADD COLUMN pending_fresh_context INTEGER NOT NULL DEFAULT 0`;
+    }
+  }
   yield* sql`
     CREATE INDEX IF NOT EXISTS bot_sessions_bot_kind_started
     ON bot_sessions(bot_id, kind, started_at)

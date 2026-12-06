@@ -65,6 +65,46 @@ describe("BotSessionService", () => {
     ),
   );
 
+  it.effect(
+    "supports multiple sequential sessions sharing one threadId with pendingFreshContext",
+    () =>
+      withTempServices(
+        Effect.gen(function* () {
+          const registry = yield* BotRegistryService.BotRegistryService;
+          const sessions = yield* BotSessionService.BotSessionService;
+          const bot = (yield* registry.createBot({ name: "InPlace" })).bot;
+          const sharedThread = ThreadId.make("thread-shared-main");
+
+          const first = yield* sessions.startNewSession({
+            botId: bot.id,
+            threadId: sharedThread,
+          });
+          assert.isUndefined(first.session.pendingFreshContext);
+          assert.isFalse(yield* sessions.consumePendingFreshContext(sharedThread));
+
+          const second = yield* sessions.startNewSession({
+            botId: bot.id,
+            threadId: sharedThread,
+            markPendingFreshContext: true,
+          });
+          assert.notStrictEqual(second.session.id, first.session.id);
+          assert.strictEqual(second.endedSession?.id, first.session.id);
+          assert.strictEqual(second.session.threadId, sharedThread);
+          assert.strictEqual(second.session.pendingFreshContext, true);
+
+          const resolved = yield* sessions.getSessionByThreadId(sharedThread);
+          assert.isTrue(Option.isSome(resolved));
+          assert.strictEqual(Option.getOrThrow(resolved).id, second.session.id);
+          assert.strictEqual(Option.getOrThrow(resolved).pendingFreshContext, true);
+
+          assert.isTrue(yield* sessions.consumePendingFreshContext(sharedThread));
+          assert.isFalse(yield* sessions.consumePendingFreshContext(sharedThread));
+          const afterConsume = yield* sessions.getSessionByThreadId(sharedThread);
+          assert.isUndefined(Option.getOrThrow(afterConsume).pendingFreshContext);
+        }),
+      ),
+  );
+
   it.effect("resolves side and review sessions by thread id while default lists hide reviews", () =>
     withTempServices(
       Effect.gen(function* () {

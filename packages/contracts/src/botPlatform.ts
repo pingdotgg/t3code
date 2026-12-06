@@ -146,6 +146,7 @@ export const BotSession = Schema.Struct({
   startedAt: IsoDateTime,
   endedAt: Schema.NullOr(IsoDateTime),
   endReason: Schema.NullOr(BotSessionEndReason),
+  pendingFreshContext: Schema.optional(Schema.Boolean),
 });
 export type BotSession = typeof BotSession.Type;
 

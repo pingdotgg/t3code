@@ -303,6 +303,7 @@ export const layer = Layer.effect(
     const mcpSessionsOption = yield* Effect.serviceOption(McpSessionRegistry.McpSessionRegistry);
     const config = yield* ServerConfig.ServerConfig;
     const random = yield* SecureRandom.SecureRandom;
+    const serverScope = yield* Effect.scope;
     const nowIso = DateTime.formatIso(yield* DateTime.now);
 
     yield* connections.expireStaleCards(nowIso).pipe(
@@ -375,6 +376,48 @@ export const layer = Layer.effect(
         mapRpcError(
           Effect.gen(function* () {
             const bot = yield* registry.getBot(input.botId);
+            const conversation = yield* sessions.getMainConversation({ botId: input.botId });
+            const existingMain =
+              conversation.sessions.find((s) => s.id === conversation.activeSessionId) ??
+              conversation.sessions.at(-1);
+            const existingLiveThread =
+              existingMain !== undefined && threadProjectionsOption._tag === "Some"
+                ? yield* threadProjectionsOption.value
+                    .findThread(existingMain.threadId)
+                    .pipe(Effect.orElseSucceed(() => null))
+                : null;
+
+            // Fast in-place path: keep one continuous thread, rotate to a new bot_sessions row in
+            // SQLite, arm freshContext for the next turn, and run memory review in the background.
+            if (
+              existingMain !== undefined &&
+              existingLiveThread !== null &&
+              existingLiveThread.deletedAt === null
+            ) {
+              if (existingMain.endedAt === null && existingMain.pendingFreshContext === true) {
+                return { session: existingMain, endedSession: null };
+              }
+              const result = yield* sessions.startNewSession({
+                botId: input.botId,
+                threadId: existingMain.threadId,
+                title: input.title,
+                markPendingFreshContext: true,
+              });
+              yield* memory
+                .markContextReset(existingMain.threadId)
+                .pipe(Effect.ignoreCause({ log: true }));
+              if (result.endedSession !== null) {
+                yield* reviewer
+                  .triggerImmediateReview({
+                    botId: input.botId,
+                    threadId: result.endedSession.threadId,
+                  })
+                  .pipe(Effect.ignoreCause({ log: true }), Effect.forkIn(serverScope));
+              }
+              yield* botsChanged;
+              return result;
+            }
+
             if (projectsOption._tag !== "Some") {
               return yield* new BotPlatformError({ detail: "Project service is unavailable." });
             }
@@ -397,26 +440,7 @@ export const layer = Layer.effect(
                     Effect.orElseSucceed(() => [] as ReadonlyArray<ServerProvider>),
                   )
                 : [];
-            const activeThreadModel: ModelSelection | null =
-              threadProjectionsOption._tag === "Some"
-                ? yield* sessions.getMainConversation({ botId: input.botId }).pipe(
-                    Effect.flatMap((conversation) => {
-                      const active = conversation.sessions.find(
-                        (session) => session.id === conversation.activeSessionId,
-                      );
-                      if (active === undefined) return Effect.succeed(null);
-                      return threadProjectionsOption.value
-                        .findThread(active.threadId)
-                        .pipe(Effect.map((thread) => thread?.modelSelection ?? null));
-                    }),
-                    Effect.orElseSucceed(() => null),
-                  )
-                : null;
-            const resolvedModel = resolveBotSessionModelSelection(
-              bot.modelSelection,
-              snapshots,
-              activeThreadModel,
-            );
+            const resolvedModel = resolveBotSessionModelSelection(bot.modelSelection, snapshots);
             if (!resolvedModel.ok) {
               return yield* new BotPlatformError({ detail: resolvedModel.detail });
             }
@@ -478,7 +502,7 @@ export const layer = Layer.effect(
                   botId: input.botId,
                   threadId: result.endedSession.threadId,
                 })
-                .pipe(Effect.ignoreCause({ log: true }));
+                .pipe(Effect.ignoreCause({ log: true }), Effect.forkIn(serverScope));
             }
             yield* botsChanged;
             return result;

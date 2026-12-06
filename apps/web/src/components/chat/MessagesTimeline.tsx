@@ -106,7 +106,11 @@ import { type TimestampFormat } from "@t3tools/contracts/settings";
 import { type HandoffTimelineRun } from "./V2LifecycleRow";
 import { TimelineSystemDivider } from "./TimelineSystemDivider";
 // BEGIN LILBOT-HOOK: bot-session-divider
-import { BotSessionEmptyState, BotSessionTimelineHeader } from "../bots/BotSessionDivider";
+import {
+  BotSessionEmptyState,
+  BotSessionPendingFooter,
+  BotSessionTimelineHeader,
+} from "../bots/BotSessionDivider";
 // END LILBOT-HOOK
 
 import { forwardWheelToTimeline } from "./timelineMinimapWheel";
@@ -1447,6 +1451,14 @@ const ConversationTimeline = memo(function ConversationTimeline({
       onGrow={onFooterGrow}
     >
       {footer}
+      {/* BEGIN LILBOT-HOOK: bot-session-divider */}
+      {citationThreadRef !== null ? (
+        <BotSessionPendingFooter
+          environmentId={citationThreadRef.environmentId}
+          threadId={citationThreadRef.threadId}
+        />
+      ) : null}
+      {/* END LILBOT-HOOK */}
       {unmatchedPendingApprovals.length > 0 ? (
         <TimelineRowCtx value={sharedState}>
           <div className="messages-timeline-row-frame">
