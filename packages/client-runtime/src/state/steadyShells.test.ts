@@ -54,6 +54,16 @@ const asking = (row: Thread): Thread => ({
     createdAt: v2ThreadShell.updatedAt,
   },
 });
+/** A running subagent of `parent`. Its requests roll up through `parent` to the listed row. */
+const subagent = (id: string, parent: string): Thread => ({
+  ...thread(id),
+  activityRunStatus: "running",
+  lineage: {
+    rootThreadId: ThreadId.make(parent),
+    parentThreadId: ThreadId.make(parent),
+    relationshipToParent: "subagent",
+  },
+});
 type Phase = "connecting" | "synchronizing" | "disconnected" | "offline" | "live";
 /**
  * `connecting`: the socket is opening, so the shell shows its cache. `synchronizing`: the
@@ -227,20 +237,29 @@ describe("stepSteadyShells", () => {
     );
     // The app returns. A answers with a request on x, y removed and a new chat, while B's
     // socket reads live and has not answered. C replays a request that later events can answer.
-    const liveA = rows(4, [asking(x), z]);
+    // A subagent under x also asks through an idle subagent the server sends only now, which
+    // shows so the request reaches x.
+    const middle = subagent("middle", "x");
+    const liveA = rows(4, [asking(x), z, middle, asking(subagent("grandchild", "middle"))]);
     const a = shell(A, liveA, "live", 0, 0, 1);
     const c = shell(C, rows(5, [asking(thread("c"))]), "synchronizing");
     state = stepSteadyShells(state, [a, shell(B, cachedB, "live"), c], 1_000, signals(1));
-    expect(shown(state, A)?.threads).toEqual([asking(x)]);
+    expect(shown(state, A)?.threads).toEqual([
+      asking(x),
+      middle,
+      asking(subagent("grandchild", "middle")),
+    ]);
     expect(shown(state, C)).toBe(cachedC);
     state = stepSteadyShells(state, [a, shell(B, cachedB, "live"), c], 1_000 + WINDOW, signals(1));
     expect(shown(state, A)).toBe(liveA);
 
-    // B brings a request and a new chat after the update, still without an answer.
-    const liveB = rows(6, [asking(thread("b")), thread("new")]);
+    // B brings a request, a new chat, and a new chat whose subagent asks after the update, still
+    // without an answer.
+    const asks = [thread("parent"), asking(subagent("child", "parent"))];
+    const liveB = rows(6, [asking(thread("b")), thread("new"), ...asks]);
     const b = shell(B, liveB, "live");
     state = stepSteadyShells(state, [a, b, c], 5_000, signals(1));
-    expect(shown(state, B)?.threads).toEqual([asking(thread("b"))]);
+    expect(shown(state, B)?.threads).toEqual([asking(thread("b")), ...asks]);
     state = stepSteadyShells(state, [a, b, c], 1_000 + WINDOW + TRAILING, signals(1));
     expect(shown(state, B)).toBe(liveB);
     expect(shown(state, C)).toBe(cachedC);

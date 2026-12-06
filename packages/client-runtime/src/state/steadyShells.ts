@@ -12,7 +12,7 @@ import { type EnvironmentCatalogState, enabledEnvironmentIds } from "./connectio
 import { shellRuntime, threadRuntimeIsActive } from "./models.ts";
 import { sameData } from "./sameData.ts";
 import type { EnvironmentShellState, EnvironmentShellStatus } from "./shell.ts";
-import { sameQuietThread } from "./threadShell.ts";
+import { pendingSubagentRequestsByThread, sameQuietThread } from "./threadShell.ts";
 
 /**
  * How long fresh rows wait for environments that are still catching up. Each environment gets
@@ -84,7 +84,7 @@ interface HeldRows {
 }
 
 interface HeldRow {
-  /** Null for a new thread, which stays out of the list. */
+  /** Null for a new thread, which stays out of the list unless a request rolls up through it. */
   readonly shown: ThreadShell | null;
   readonly live: ThreadShell;
 }
@@ -160,8 +160,8 @@ function asksUser(shown: ThreadShell | undefined, live: ThreadShell): boolean {
 
 /**
  * Holds the rows that `live` changed or added since `shown`. Rows that ask the user for
- * something, or did, show at once, and so do removals (an archive removes a row) and changes a
- * list row does not show.
+ * something, or did, show at once, and so do removals (an archive removes a row), changes a
+ * list row does not show, and new parents that a subagent's request rolls up through.
  */
 function holdChangedRows(
   shown: OrchestrationV2ShellSnapshot | null,
@@ -229,10 +229,17 @@ function showHeldRows(
   if (live === null) return { shown: live, held: null };
   const threads = new Map<ThreadId, HeldRow>();
   const rows: Array<ThreadShell> = [];
+  let rolledUp: ReadonlyMap<ThreadId, unknown> | undefined;
   for (const thread of live.threads) {
     const hold = held.get(thread.id);
-    // A full snapshot, such as a socket's after a reload, replaces every object.
-    if (hold === undefined || (hold.live !== thread && !sameData(hold.live, thread))) {
+    if (
+      hold === undefined ||
+      // A full snapshot, such as a socket's after a reload, replaces every object.
+      (hold.live !== thread && !sameData(hold.live, thread)) ||
+      // A held new parent would cut the walk from a subagent's request to its listed row.
+      (hold.shown === null &&
+        (rolledUp ??= pendingSubagentRequestsByThread(live.threads)).has(thread.id))
+    ) {
       rows.push(thread);
       continue;
     }
