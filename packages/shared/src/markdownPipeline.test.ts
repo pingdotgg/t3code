@@ -10,8 +10,10 @@ import {
   CHAT_MARKDOWN_REMARK_PLUGINS,
   CHAT_MARKDOWN_REMARK_PLUGINS_WITH_BREAKS,
   CHAT_USER_MARKDOWN_REMARK_PLUGINS,
+  chatMarkdownImageSources,
   remarkAssistantInsights,
 } from "./markdownPipeline.ts";
+import { unwrapMarkdownCarouselBlocks } from "./markdownCarousel.ts";
 
 it.each([["default", CHAT_MARKDOWN_REMARK_PLUGINS]] as const)(
   "preserves bare URL boundaries (%s)",
@@ -699,3 +701,52 @@ it.each([["default", CHAT_MARKDOWN_REMARK_PLUGINS]] as const)(
     expect(links(`\`\`\`\n${path}\n\`\`\``)).toEqual([]);
   },
 );
+
+it("unwraps Antigravity carousel code blocks into Markdown images and slides", () => {
+  const carousel = [
+    "### Comparison",
+    "",
+    "````carousel",
+    "![Before](/abs/before.png)",
+    "<!-- slide -->",
+    "![After](/abs/after.png)",
+    "<!-- slide -->",
+    "```python",
+    "# <!-- slide -->",
+    "print('ok')",
+    "```",
+    "````",
+  ].join("\n");
+
+  expect(chatMarkdownImageSources(carousel)).toEqual(["/abs/before.png", "/abs/after.png"]);
+
+  const unwrapped = unwrapMarkdownCarouselBlocks(carousel);
+  expect(unwrapped).toContain("![Before](/abs/before.png)");
+  expect(unwrapped).toContain("![After](/abs/after.png)");
+  expect(unwrapped).toContain("```python\n# <!-- slide -->\nprint('ok')\n```");
+  expect(unwrapped).not.toContain("````carousel");
+
+  // Streaming unclosed carousel with an image also unwraps cleanly.
+  expect(unwrapMarkdownCarouselBlocks("````carousel\n![Live](/abs/live.png)\n")).toBe(
+    "![Live](/abs/live.png)\n",
+  );
+
+  // Carousel syntax inside an outer code block (e.g. docs) stays literal.
+  const documented = "`````markdown\n````carousel\n![Doc](/abs/doc.png)\n````\n`````";
+  expect(unwrapMarkdownCarouselBlocks(documented)).toBe(documented);
+  expect(chatMarkdownImageSources(documented)).toEqual([]);
+
+  // A carousel fence without slide separators or images stays a code block.
+  const plainCode = "```carousel\nconst items = [1, 2];\n```";
+  expect(unwrapMarkdownCarouselBlocks(plainCode)).toBe(plainCode);
+
+  // User messages keep carousel fences literal.
+  const userProcessor = unified()
+    .use(remarkParse)
+    .use(CHAT_MARKDOWN_REMARK_PLUGINS)
+    .use(CHAT_USER_MARKDOWN_REMARK_PLUGINS);
+  const userTree = userProcessor.runSync(userProcessor.parse(carousel), carousel) as Root;
+  expect(userTree.children.some((node) => node.type === "code" && node.lang === "carousel")).toBe(
+    true,
+  );
+});

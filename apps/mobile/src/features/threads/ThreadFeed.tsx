@@ -125,6 +125,7 @@ import {
   renderCodexInlineDirectivesAsMarkdown,
   splitCodexArtifactTemplateMarkdown,
 } from "@t3tools/shared/codexMarkdownDirectives";
+import { unwrapMarkdownCarouselBlocks } from "@t3tools/shared/markdownCarousel";
 import { CHAT_LIST_ANCHOR_OFFSET, resolveChatListAnchoredEndSpace } from "@t3tools/shared/chatList";
 import { imageMimeType } from "@t3tools/shared/image";
 import { videoMimeType } from "@t3tools/shared/video";
@@ -1558,8 +1559,10 @@ function AssistantMarkdownBlocks(props: {
       return (
         <SelectableMarkdownText
           key={`markdown:${offset}`}
-          markdown={renderCodexInlineDirectivesAsMarkdown(
-            withReferenceDefinitions(segment.markdown, definitions),
+          markdown={unwrapMarkdownCarouselBlocks(
+            renderCodexInlineDirectivesAsMarkdown(
+              withReferenceDefinitions(segment.markdown, definitions),
+            ),
           )}
           skills={props.skills}
           models={props.models}

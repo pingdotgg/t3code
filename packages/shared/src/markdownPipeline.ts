@@ -11,9 +11,11 @@ import remarkGfm from "remark-gfm";
 import remarkCjkFriendly from "remark-cjk-friendly";
 import remarkCjkFriendlyGfmStrikethrough from "remark-cjk-friendly-gfm-strikethrough";
 import { remarkGithubAlerts } from "./markdownGithubAlerts.ts";
+import { isCarouselFenceLanguage, unwrapCarouselSlideBody } from "./markdownCarousel.ts";
 import { remarkNormalizeListItemIndentation } from "./markdownListIndentation.ts";
 import { remarkKeepOrderedListNumbers } from "./markdownOrderedListNumbers.ts";
 import {
+  keepsLeadingWhitespace,
   remarkEnableLeadingWhitespace,
   remarkKeepLeadingWhitespace,
 } from "./markdownLeadingWhitespace.ts";
@@ -121,6 +123,7 @@ export const CHAT_MARKDOWN_REMARK_PLUGINS: PluggableList = [
   remarkEndAutolinksAtScriptPunctuation,
   remarkKeepAutolinkSuffixes,
   remarkKeepWindowsPaths,
+  remarkUnwrapCarouselBlocks,
   remarkGithubAlerts,
   remarkKeepOrderedListNumbers,
   remarkNormalizeListItemIndentation,
@@ -140,6 +143,7 @@ export const CHAT_MARKDOWN_REMARK_PLUGINS_WITH_BREAKS: PluggableList = [
   remarkKeepAutolinkSuffixes,
   remarkKeepLeadingWhitespace,
   remarkKeepWindowsPaths,
+  remarkUnwrapCarouselBlocks,
   remarkGithubAlerts,
   remarkKeepOrderedListNumbers,
   remarkNormalizeListItemIndentation,
@@ -368,6 +372,44 @@ function remarkKeepAutolinkSuffixes(): Transformer<Root> {
     visit(tree);
   };
 }
+function stripAstPositions(node: Root | RootContent | PhrasingContent) {
+  delete node.position;
+  if ("children" in node) node.children.forEach(stripAstPositions);
+}
+
+/**
+ * Antigravity emits desktop-only `carousel` fenced code blocks separated by `<!-- slide -->`.
+ * Unwrap them into standard Markdown so embedded local images and nested code blocks render.
+ */
+function remarkUnwrapCarouselBlocks(this: Processor) {
+  return (tree: Root) => {
+    if (keepsLeadingWhitespace(this)) return;
+    const visit = (node: Root | RootContent, inCarousel: boolean) => {
+      if (!("children" in node)) return;
+      const children = node.children as RootContent[];
+      for (let index = 0; index < children.length; index++) {
+        const child = children[index]!;
+        if (
+          !inCarousel &&
+          child.type === "code" &&
+          isCarouselFenceLanguage(child.lang, child.meta)
+        ) {
+          const body = unwrapCarouselSlideBody(child.value);
+          if (body !== null) {
+            const parsed = this.parse(body) as Root;
+            parsed.children.forEach(stripAstPositions);
+            children.splice(index, 1, ...parsed.children);
+            index += parsed.children.length - 1;
+            continue;
+          }
+        }
+        visit(child, inCarousel);
+      }
+    };
+    visit(tree, false);
+  };
+}
+
 function remarkLinkAbsoluteFilePaths(): Transformer<Root> {
   return (tree) => {
     // Raw `<a>` tags are sibling html nodes, so text inside one is not under a link node.
