@@ -14,7 +14,7 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
 import { cn } from "../../lib/cn";
-import { useEnvironments } from "../../state/environments";
+import { useEnvironmentPresentation } from "../../state/presentation";
 import { useConnectLinkedEnvironment } from "../../state/linkedThread";
 import { threadHandoffEnvironment, useCanMoveThreads } from "../../state/threadHandoff";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -85,14 +85,15 @@ export function ThreadHandoffCard({ thread }: { readonly thread: EnvironmentThre
   const canAdopt = useAtomValue(
     threadHandoffEnvironment.adopt.permissionAtom(thread.environmentId),
   );
-  const { presentationById } = useEnvironments();
   const [cancelling, setCancelling] = useState(false);
   const [dismissed, setDismissed] = useState<string | null>(null);
   const handoff = thread.handoff;
   const moved = handoff?.state === "departed" ? handoff : null;
   const movedId = moved?.handoffId;
-  const connectedThere =
-    moved !== null && presentationById.get(moved.environmentId)?.connection.phase === "connected";
+  const { presentation: movedPresentation } = useEnvironmentPresentation(
+    moved?.environmentId ?? null,
+  );
+  const connectedThere = moved !== null && movedPresentation?.connection.phase === "connected";
   const connection = useConnectLinkedEnvironment({
     viaEnvironmentId: thread.environmentId,
     environmentId: moved?.environmentId ?? thread.environmentId,
@@ -146,7 +147,7 @@ export function ThreadHandoffCard({ thread }: { readonly thread: EnvironmentThre
 
   const openThere = () => {
     if (handoff.state !== "departed") return;
-    if (presentationById.get(handoff.environmentId)?.connection.phase === "connected") {
+    if (connectedThere) {
       openThread({ environmentId: handoff.environmentId, threadId: handoff.threadId });
       return;
     }

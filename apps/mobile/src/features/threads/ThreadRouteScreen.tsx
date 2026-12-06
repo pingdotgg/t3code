@@ -1,4 +1,5 @@
 import * as Dialog from "../../components/ui/Dialog";
+import { type EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useRememberThreadProject } from "./useRememberThreadProject";
 import { useOpenPullRequest } from "../../native/useOpenPullRequest";
@@ -14,11 +15,13 @@ import {
   useRoute,
   type StaticScreenProps,
 } from "@react-navigation/native";
+import { useAtomValue } from "@effect/atom-react";
 import {
   createContext,
   use,
   useEffect,
   useEffectEvent,
+  useMemo,
   useRef,
   useState,
   type ComponentProps,
@@ -26,6 +29,7 @@ import {
 } from "react";
 import { useGT, useMessages } from "gt-react-native";
 import * as Option from "effect/Option";
+import { Atom } from "effect/reactivity";
 import {
   AuthOrchestrationOperateScope,
   AuthTerminalOperateScope,
@@ -45,7 +49,7 @@ import {
   resolveProjectScripts,
 } from "@t3tools/shared/projectScripts";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
-import { useConnectionsReady } from "../../state/workspace";
+import { useConnectionsReady, workspaceConnections } from "../../state/workspace";
 import { useEnvironmentShellReadiness, useShellRemovedThread } from "../../state/shell";
 import { restoredNewTaskDraftKey } from "../../state/new-task-draft-key";
 import { clearPendingThreadCreationOutcome } from "../../state/pending-thread-creation";
@@ -68,11 +72,9 @@ import { useThreadShell } from "../../state/entities";
 import { NATIVE_LIQUID_GLASS_SUPPORTED } from "../../native/native-glass";
 import { connectionTone } from "../connection/connectionTone";
 import { runtimeConnectionErrorText } from "../connection/environmentStatusText";
-import {
-  useRemoteConnections,
-  useRemoteConnectionStatus,
-  useRemoteEnvironmentRuntime,
-} from "../../state/use-remote-environment-registry";
+import { useRetryEnvironment } from "../connection/useRetryEnvironment";
+import { useEnvironmentPresentation } from "../../state/presentation";
+import { useRemoteEnvironmentRuntime } from "../../state/use-remote-environment-registry";
 import { useKnownTerminalSessions } from "../../state/use-terminal-session";
 import { uuidv4 } from "../../lib/uuid";
 import {
@@ -109,7 +111,7 @@ import { resolveProjectDisplayTitle } from "@t3tools/client-runtime/state/projec
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { resolveLatestMergeBackRun } from "@t3tools/client-runtime/state/thread-workflows";
 import { threadEnvironment } from "../../state/threads";
-import { threadErrorText } from "@t3tools/client-runtime/state/threads";
+import { threadErrorText, type ThreadHistoryGapSeam } from "@t3tools/client-runtime/state/threads";
 import { workspacePreparationRetryRunIds } from "@t3tools/client-runtime/state/turn-item-presentation";
 import { useProjects } from "../../state/entities";
 import { useMobileProjectGroupingSettings } from "../../state/project-grouping";
@@ -159,6 +161,13 @@ function firstRouteParam(value: string | string[] | undefined): string | null {
 
 const RECONNECT_ERROR_DELAY_MS = 5_000;
 const UNREACHABLE_WAIT_SETTLE_MS = 1_000;
+const FALLBACK_CONNECTION_PHASE_ATOM: Atom.Atom<EnvironmentConnectionPhase> =
+  Atom.make<EnvironmentConnectionPhase>("available");
+const WORKSPACE_CONNECTION_PHASE_ATOM: Atom.Atom<EnvironmentConnectionPhase> = Atom.map(
+  workspaceConnections.stateAtom,
+  (state) => state.connectionState,
+);
+const EMPTY_HISTORY_GAPS: ReadonlyArray<ThreadHistoryGapSeam> = [];
 
 // The inspector pane's bar belongs to ThreadInspectorHeader; the fallback must not draw its own.
 const InspectorHeaderShownContext = createContext(false);
@@ -453,22 +462,23 @@ function LiveThreadRouteController(props: ThreadRouteScreenProps) {
   const gt = useGT();
   useAndroidWorkspaceBack();
   const connectionsReady = useConnectionsReady();
-  const { connectedEnvironments, connectionState } = useRemoteConnectionStatus();
   const { selectedThread, selectedThreadListed } = useThreadSelection();
   const params = props.route.params ?? {};
   const environmentIdRaw = firstRouteParam(params.environmentId);
   const threadIdRaw = firstRouteParam(params.threadId);
   const environmentId = environmentIdRaw ? EnvironmentId.make(environmentIdRaw) : null;
-  const routeEnvironment = connectedEnvironments.find(
-    (environment) => environment.environmentId === environmentId,
+  const { presentation: routeEnvironmentPresentation } = useEnvironmentPresentation(environmentId);
+  const fallbackConnectionState = useAtomValue(
+    environmentId === null ? WORKSPACE_CONNECTION_PHASE_ATOM : FALLBACK_CONNECTION_PHASE_ATOM,
   );
   const routeEnvironmentRuntime = useRemoteEnvironmentRuntime(environmentId);
   const routeEnvironmentShellState = useEnvironmentShellReadiness(environmentId);
-  const { onReconnectEnvironment } = useRemoteConnections();
+  const onReconnectEnvironment = useRetryEnvironment();
   const navigation = useNavigation();
   const routeName = useRoute().name;
   const routeConnectionState =
-    routeEnvironmentRuntime?.connectionState ?? (environmentId ? "available" : connectionState);
+    routeEnvironmentRuntime?.connectionState ??
+    (environmentId ? "available" : fallbackConnectionState);
   const routeThreadKey =
     environmentId !== null && threadIdRaw !== null
       ? scopedThreadKey(environmentId, ThreadId.make(threadIdRaw))
@@ -521,7 +531,8 @@ function LiveThreadRouteController(props: ThreadRouteScreenProps) {
   const attemptWait = routeThreadShown
     ? null
     : threadRouteConnectionWait({
-        environmentActive: routeEnvironmentRuntime !== null && routeEnvironment?.isEnabled === true,
+        environmentActive:
+          routeEnvironmentRuntime !== null && routeEnvironmentPresentation?.entry.enabled === true,
         connectionState: routeConnectionState,
         detailStatus: selectedThreadDetailState.status,
       });
@@ -610,7 +621,7 @@ function LiveThreadRouteController(props: ThreadRouteScreenProps) {
   if (connectionWait === "unreachable" || (connectionWait === "connecting" && waitedBefore)) {
     return withInspectorHeader(
       <ThreadConnectionWaitScreen
-        environment={routeEnvironment?.environmentLabel ?? environmentId}
+        environment={routeEnvironmentPresentation?.entry.target.label ?? environmentId}
         connecting={connectionWait === "connecting"}
         onRetry={() => onReconnectEnvironment(environmentId)}
         onOpenConnections={() => {
@@ -639,10 +650,10 @@ function LiveThreadRouteController(props: ThreadRouteScreenProps) {
     <ThreadUnavailableScreen
       reason={threadUnavailableReason({
         environmentRegistered: routeEnvironmentRuntime !== null,
-        environmentEnabled: routeEnvironment?.isEnabled !== false,
+        environmentEnabled: routeEnvironmentPresentation?.entry.enabled !== false,
         connectionState: routeConnectionState,
       })}
-      environment={routeEnvironment?.environmentLabel ?? environmentId}
+      environment={routeEnvironmentPresentation?.entry.target.label ?? environmentId}
       onReconnect={() => onReconnectEnvironment(environmentId)}
       onOpenConnections={() => {
         void navigation.navigate("Connections");
@@ -681,8 +692,16 @@ function ThreadRouteContent(
   const gt = useGT();
   const m = useMessages();
   const { layout, showInspector, toggleAuxiliaryPane } = useAdaptiveWorkspaceLayout();
-  const { connectionState } = useRemoteConnectionStatus();
-  const { onReconnectEnvironment } = useRemoteConnections();
+  const params = props.route.params ?? {};
+  const environmentIdRaw = firstRouteParam(params.environmentId);
+  const environmentId = environmentIdRaw ? EnvironmentId.make(environmentIdRaw) : null;
+  const threadId = firstRouteParam(params.threadId);
+  const routeThreadIdentity =
+    environmentIdRaw !== null && threadId !== null ? `${environmentIdRaw}:${threadId}` : null;
+  const fallbackConnectionState = useAtomValue(
+    environmentId === null ? WORKSPACE_CONNECTION_PHASE_ATOM : FALLBACK_CONNECTION_PHASE_ATOM,
+  );
+  const onReconnectEnvironment = useRetryEnvironment();
   const {
     selectedThread,
     selectedThreadCreation,
@@ -754,40 +773,59 @@ function ThreadRouteContent(
     label: "load earlier thread history",
     reportFailure: false,
   });
-  const historyControls = (() => {
-    const history = selectedThreadDetailState.history;
-    if (!selectedThread) {
+  const history = selectedThreadDetailState.history;
+  const historyGaps = history.gaps ?? EMPTY_HISTORY_GAPS;
+  const historyError = history.error === null ? null : threadErrorText(history.error, m);
+  const hasSelectedThread = selectedThread !== null;
+  const handleLoadHistoryGap = useStableCallback((gapSeamItemId: string) =>
+    selectedThread
+      ? loadEarlierHistory({
+          environmentId: selectedThread.environmentId,
+          input: { threadId: selectedThread.id, gapSeamItemId },
+        })
+      : Promise.resolve(),
+  );
+  const handleLoadEarlierHistory = useStableCallback(() => {
+    if (!selectedThread) return;
+    void loadEarlierHistory({
+      environmentId: selectedThread.environmentId,
+      input: { threadId: selectedThread.id },
+    });
+  });
+  const handleLoadHistoryThrough = useStableCallback((throughEntryId: string) => {
+    if (!selectedThread) return;
+    void loadEarlierHistory({
+      environmentId: selectedThread.environmentId,
+      // The feed draws gaps, so a message far back loads as the page around it.
+      input: { threadId: selectedThread.id, throughEntryId, detach: true },
+    });
+  });
+  const historyControls = useMemo(() => {
+    if (!hasSelectedThread) {
       return undefined;
     }
-    const gaps = history.gaps ?? [];
-    if (!history.hasMoreHistory && history.error === null && gaps.length === 0) {
+    if (!history.hasMoreHistory && historyError === null && historyGaps.length === 0) {
       return undefined;
     }
     return {
       hasMoreHistory: history.hasMoreHistory,
       loading: history.loading,
-      error: history.error === null ? null : threadErrorText(history.error, m),
-      gaps,
-      onLoadGap: (gapSeamItemId: string) =>
-        loadEarlierHistory({
-          environmentId: selectedThread.environmentId,
-          input: { threadId: selectedThread.id, gapSeamItemId },
-        }),
-      onLoadEarlier: () => {
-        void loadEarlierHistory({
-          environmentId: selectedThread.environmentId,
-          input: { threadId: selectedThread.id },
-        });
-      },
-      onLoadThrough: (throughEntryId: string) => {
-        void loadEarlierHistory({
-          environmentId: selectedThread.environmentId,
-          // The feed draws gaps, so a message far back loads as the page around it.
-          input: { threadId: selectedThread.id, throughEntryId, detach: true },
-        });
-      },
+      error: historyError,
+      gaps: historyGaps,
+      onLoadGap: handleLoadHistoryGap,
+      onLoadEarlier: handleLoadEarlierHistory,
+      onLoadThrough: handleLoadHistoryThrough,
     };
-  })();
+  }, [
+    hasSelectedThread,
+    history.hasMoreHistory,
+    history.loading,
+    historyError,
+    historyGaps,
+    handleLoadHistoryGap,
+    handleLoadEarlierHistory,
+    handleLoadHistoryThrough,
+  ]);
   const navigation = useNavigation();
   const selectDetail = useSelectWorkspaceDetail();
   const openPullRequest = useOpenPullRequest();
@@ -822,12 +860,6 @@ function ThreadRouteContent(
       params: { environmentId: selectedThread.environmentId, threadId: mergeBackTargetThreadId },
     });
   };
-  const params = props.route.params ?? {};
-  const environmentIdRaw = firstRouteParam(params.environmentId);
-  const environmentId = environmentIdRaw ? EnvironmentId.make(environmentIdRaw) : null;
-  const threadId = firstRouteParam(params.threadId);
-  const routeThreadIdentity =
-    environmentIdRaw !== null && threadId !== null ? `${environmentIdRaw}:${threadId}` : null;
   // The chosen mode survives thread switches; "route" only applies while the route
   // supplies an inspector, which is also the default whenever it does.
   const [chosenInspectorMode, setChosenInspectorMode] = useState<ThreadInspectorMode | null>(null);
@@ -851,7 +883,8 @@ function ThreadRouteContent(
   }, [previewTarget]);
   const routeEnvironmentRuntime = useRemoteEnvironmentRuntime(environmentId);
   const routeConnectionState =
-    routeEnvironmentRuntime?.connectionState ?? (environmentId ? "available" : connectionState);
+    routeEnvironmentRuntime?.connectionState ??
+    (environmentId ? "available" : fallbackConnectionState);
   const routeConnectionError = routeEnvironmentRuntime
     ? runtimeConnectionErrorText(routeEnvironmentRuntime, m)
     : null;
