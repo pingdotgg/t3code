@@ -69,7 +69,7 @@ it("switches to Workflows inside the same mounted sidebar without moving T3 Code
   const switcher = () => document.querySelector<HTMLElement>("[data-sidebar-mode-switch]")!;
   await expect.poll(() => switcher().getAttribute("aria-label")).toBe("Workspace: Threads");
   expect(switcher().textContent).toContain("Code");
-  expect(switcher().textContent).not.toContain("Workflows");
+  expect(switcher().querySelector('[data-workspace-scope-icon="threads"]')).not.toBeNull();
 
   const threadsSwitch = box(switcher());
   expect(sidebarEl.getBoundingClientRect().width).toBeGreaterThan(0);

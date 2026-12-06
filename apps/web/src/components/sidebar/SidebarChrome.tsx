@@ -145,7 +145,7 @@ export function SidebarBrandWidthProbe({
     >
       <div className="ml-[var(--workspace-titlebar-content-left)] flex items-center gap-1">
         {workflowsEnabled ? (
-          <span className="-ml-1 inline-flex items-center gap-1 px-1">
+          <span className="-ml-1.5 inline-flex items-center gap-1.5 px-1.5">
             <SidebarBrandMark
               onBackdrop={false}
               scopeIcon={<WorkflowIcon className="size-3.5 shrink-0" />}
@@ -233,12 +233,12 @@ function SidebarBrandMark({
   scopeIcon?: ReactNode;
 }) {
   return (
-    <span className="inline-flex min-w-0 items-center gap-1 text-sm font-medium tracking-tight">
-      <span className="inline-flex shrink-0 items-baseline gap-1">
+    <span className="inline-flex min-w-0 items-center gap-1.5 text-sm font-medium tracking-tight">
+      <span className="inline-flex shrink-0 items-center gap-1">
         <T3Wordmark aria-label="T3" className="h-[1cap] w-auto shrink-0" />
         <span
           className={cn(
-            "shrink-0 [text-box:trim-both_cap_alphabetic] supports-[text-box:trim-both_cap_alphabetic]:py-1",
+            "shrink-0 leading-none [text-box:trim-both_cap_alphabetic]",
             onBackdrop ? "text-white/70" : "text-muted-foreground",
           )}
         >
@@ -249,13 +249,14 @@ function SidebarBrandMark({
       {scopeIcon === undefined ? null : (
         <span
           className={cn(
-            "inline-flex shrink-0 items-center gap-1",
+            "inline-flex shrink-0 items-center gap-1.5",
             onBackdrop ? "text-white/80" : "text-muted-foreground",
           )}
         >
-          <span aria-hidden className="text-xs opacity-45">
-            /
-          </span>
+          <span
+            aria-hidden
+            className={cn("h-3 w-px shrink-0", onBackdrop ? "bg-white/25" : "bg-border")}
+          />
           {scopeIcon}
         </span>
       )}
@@ -287,10 +288,9 @@ function SidebarUtilityItem({
 }
 
 /**
- * Quiet top-left workspace dropdown in the `T3 Code` brand slot. Keeps `T3 Code` intact on Threads,
- * appends `/ <icon>` when another workspace is active so macOS Electron titlebars never clip,
- * carries no notification badges, and scales to additional workspaces (such as Bots) as one menu
- * row each.
+ * Quiet top-left workspace dropdown in the `T3 Code` brand slot. Keeps `T3 Code` intact and shows
+ * the active workspace's icon beside a subtle divider so Threads, Workflows, and future workspaces
+ * share one constant compact footprint across web and macOS Electron.
  */
 export function SidebarModeSwitch({ onBackdrop = false }: { readonly onBackdrop?: boolean }) {
   const gt = useGT();
@@ -302,7 +302,13 @@ export function SidebarModeSwitch({ onBackdrop = false }: { readonly onBackdrop?
   const activeMode = onWorkflows ? "workflows" : "threads";
   const scopeIcon = onWorkflows ? (
     <WorkflowIcon aria-hidden data-workspace-scope-icon="workflows" className="size-3.5 shrink-0" />
-  ) : undefined;
+  ) : (
+    <MessagesSquareIcon
+      aria-hidden
+      data-workspace-scope-icon="threads"
+      className="size-3.5 shrink-0"
+    />
+  );
   const choose = (mode: "threads" | "workflows") => {
     if (mode === activeMode) return;
     if (mode === "workflows") void navigate({ to: "/workflows" });
@@ -317,7 +323,7 @@ export function SidebarModeSwitch({ onBackdrop = false }: { readonly onBackdrop?
             data-sidebar-mode-switch=""
             aria-label={onWorkflows ? gt`Workspace: Workflows` : gt`Workspace: Threads`}
             className={cn(
-              "group/brand relative z-10 ml-1 flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-md px-1 outline-hidden ring-ring transition-colors [-webkit-app-region:no-drag] focus-visible:ring-2 focus-visible:ring-inset md:ml-[calc(var(--workspace-titlebar-content-left)-4px)]",
+              "group/brand relative z-10 ml-1 flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-md px-1.5 outline-hidden ring-ring transition-colors [-webkit-app-region:no-drag] focus-visible:ring-2 focus-visible:ring-inset md:ml-[calc(var(--workspace-titlebar-content-left)-6px)]",
               onBackdrop
                 ? "text-white hover:bg-white/10 data-popup-open:bg-white/10"
                 : "text-foreground hover:bg-sidebar-row-hover data-popup-open:bg-sidebar-row-hover",
@@ -325,10 +331,7 @@ export function SidebarModeSwitch({ onBackdrop = false }: { readonly onBackdrop?
           />
         }
       >
-        <SidebarBrandMark
-          onBackdrop={onBackdrop}
-          {...(scopeIcon === undefined ? {} : { scopeIcon })}
-        />
+        <SidebarBrandMark onBackdrop={onBackdrop} scopeIcon={scopeIcon} />
         <ChevronDownIcon
           aria-hidden
           className={cn(
