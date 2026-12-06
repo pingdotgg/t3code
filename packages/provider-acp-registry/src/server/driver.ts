@@ -978,27 +978,29 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
             ...(existingSessionId && recordProbeRead
               ? {
                   existingSessionId,
-                  onSessionRead: Effect.fnUntraced(function* (error) {
-                    if (error === undefined || isAcpSessionAccessDenied(error)) {
-                      const readable = yield* recordProbeRead(error === undefined);
-                      if (
-                        (readable ||
-                          confirmedAuthentication.isSessionAccessDenied(existingSessionId)) &&
-                        Option.isSome(accessChanges)
-                      )
-                        yield* PubSub.publish(accessChanges.value, {
-                          instanceId,
-                          nativeId: existingSessionId,
-                          isSessionAccessDenied: confirmedAuthentication.isSessionAccessDenied,
-                        });
-                    } else if (
-                      error._tag === "AcpRequestError" &&
-                      error.code === -32002 &&
-                      (error.method === "session/load" || error.method === "session/resume")
-                    ) {
-                      yield* recordProbeRead("missing");
-                    }
-                  }),
+                  onSessionRead: Effect.fn("AcpRegistryDriver.recordSessionProbe")(
+                    function* (error) {
+                      if (error === undefined || isAcpSessionAccessDenied(error)) {
+                        const readable = yield* recordProbeRead(error === undefined);
+                        if (
+                          (readable ||
+                            confirmedAuthentication.isSessionAccessDenied(existingSessionId)) &&
+                          Option.isSome(accessChanges)
+                        )
+                          yield* PubSub.publish(accessChanges.value, {
+                            instanceId,
+                            nativeId: existingSessionId,
+                            isSessionAccessDenied: confirmedAuthentication.isSessionAccessDenied,
+                          });
+                      } else if (
+                        error._tag === "AcpRequestError" &&
+                        error.code === -32002 &&
+                        (error.method === "session/load" || error.method === "session/resume")
+                      ) {
+                        yield* recordProbeRead("missing");
+                      }
+                    },
+                  ),
                 }
               : {}),
           }).pipe(

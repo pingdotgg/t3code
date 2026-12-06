@@ -13,7 +13,7 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
-import { ProviderHost } from "@t3tools/provider-core/server/ProviderHost";
+import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as ProviderSessionAccessChanges from "@t3tools/provider-core/server/ProviderSessionAccessChanges";
 import * as PubSub from "effect/PubSub";
 import * as PtyAdapter from "@t3tools/shared/PtyAdapter";
@@ -894,7 +894,7 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
         const credential = path.join(cwd, "credential");
         yield* fs.writeFileString(agent, fakeAgentSource);
         yield* fs.writeFileString(credential, "valid");
-        const host = yield* ProviderHost;
+        const host = yield* ProviderHost.ProviderHost;
         const changes = Stream.fromSubscription(
           yield* PubSub.subscribe(yield* ProviderSessionAccessChanges.ProviderSessionAccessChanges),
         );
@@ -905,7 +905,7 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
           { command: process.execPath, args: [agent, path.join(cwd, "models"), credential] },
           "1.0.0",
         ).pipe(
-          Effect.provideService(ProviderHost, {
+          Effect.provideService(ProviderHost.ProviderHost, {
             ...host,
             viewedNativeSessions: () => Effect.succeed(viewed),
           }),
