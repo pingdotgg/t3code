@@ -78,7 +78,7 @@ const clientLaunchHarness = (input: {
       refreshWorkspaceSnapshot: () => Effect.succeed(input.providers ?? []),
     }),
     ServerSettings.layerTest({
-      fallbackModelSelection: input.fallbackModel ?? null,
+      fallbackModelSelections: input.fallbackModel ? [input.fallbackModel] : [],
       ...(input.defaultRuntimeMode === undefined
         ? {}
         : { defaultRuntimeMode: input.defaultRuntimeMode }),

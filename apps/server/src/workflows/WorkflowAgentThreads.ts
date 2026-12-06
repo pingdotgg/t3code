@@ -218,7 +218,7 @@ const make = Effect.gen(function* () {
         input.model === undefined
           ? (resolveNewThreadModelSelection({
               defaultSelection: defaults.defaultModelSelection,
-              fallbackSelection: defaults.fallbackModelSelection,
+              fallbackSelections: defaults.fallbackModelSelections,
               providers: yield* providers.getProviders,
               settings: defaults,
               projectId,
