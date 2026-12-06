@@ -13,6 +13,10 @@ import { useAtomValue } from "@effect/atom-react";
 import { AsyncResult } from "effect/reactivity";
 import type { ComponentProps } from "react";
 import { View } from "react-native";
+import Animated, { FadeInDown, ReduceMotion, ZoomIn } from "react-native-reanimated";
+import { useNavigation } from "@react-navigation/native";
+import { SymbolView } from "../../components/ui/AppSymbol";
+import { EmptyState } from "../../components/ui/EmptyState";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts";
@@ -37,6 +41,26 @@ import {
 export function SettingsLabsRouteScreen() {
   const gt = useGT();
   const insets = useSafeAreaInsets();
+  const { environments } = useEnvironments();
+  const connected = environments.filter(
+    (environment) => environment.connection.phase === "connected" && environment.serverConfig,
+  );
+  const hasBetas = connected.some((environment) => {
+    const capabilities = environment.serverConfig?.environment.capabilities;
+    return (
+      capabilities?.peerLinks === true ||
+      capabilities?.fastWorktreeCheckout === true ||
+      capabilities?.agentFeedback === true
+    );
+  });
+
+  if (!hasBetas) {
+    return (
+      <SettingsScreen title={gt`Labs`}>
+        <LabsEmptyState connected={connected.length > 0} />
+      </SettingsScreen>
+    );
+  }
 
   return (
     <SettingsScreen title={gt`Labs`}>
@@ -64,6 +88,46 @@ export function SettingsLabsRouteScreen() {
         <AgentFeedbackSection />
       </ScrollView>
     </SettingsScreen>
+  );
+}
+
+function LabsEmptyState(props: { readonly connected: boolean }) {
+  const gt = useGT();
+  const navigation = useNavigation();
+  return (
+    <View className="flex-1 items-center justify-center px-10 pb-16">
+      <Animated.View
+        entering={ZoomIn.springify().damping(14).reduceMotion(ReduceMotion.System)}
+        className="size-20 items-center justify-center rounded-[26px] border border-border bg-card"
+      >
+        <SymbolView
+          name="flask"
+          size={38}
+          tintColorClassName="accent-icon-subtle"
+          type="hierarchical"
+        />
+      </Animated.View>
+      <Animated.View
+        entering={FadeInDown.delay(120).duration(260).reduceMotion(ReduceMotion.System)}
+        className="w-full max-w-[360px]"
+      >
+        <EmptyState
+          variant="plain"
+          title={props.connected ? gt`No betas to try` : gt`No environment connected`}
+          detail={
+            props.connected
+              ? gt`Your connected environments have no betas right now. Updating T3 Code on a machine can add new ones.`
+              : gt`Connect an environment to try its betas.`
+          }
+          {...(props.connected
+            ? {}
+            : {
+                actionLabel: gt`Environments`,
+                onAction: () => navigation.navigate("SettingsEnvironments"),
+              })}
+        />
+      </Animated.View>
+    </View>
   );
 }
 

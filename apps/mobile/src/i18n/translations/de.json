@@ -13615,5 +13615,7 @@
   "92ec6fee3f2afee1": "Melde dich bei T3 Connect an, bevor du einen Rechner hinzufügst oder ablehnst.",
   "53d86c6c1d6bd54c": "Füge ihn nur hinzu, wenn der Rechner diesen Code anzeigt.",
   "ed5a32eddd489a9d": "Warten auf die Verbindung des Rechners",
-  "60886391b6fa0380": "Der Schlüssel dieser Anfrage passt nicht. Lehne sie ab."
+  "60886391b6fa0380": "Der Schlüssel dieser Anfrage passt nicht. Lehne sie ab.",
+  "601dfaa7c397cef6": "Keine Betas verfügbar",
+  "6db733883d9545a8": "Deine verbundenen Umgebungen bieten gerade keine Betas an. Ein Update von T3 Code auf einem Rechner kann neue hinzufügen."
 }
