@@ -34,6 +34,7 @@ export interface IcalWorklogEventInput {
 }
 
 export interface IcalFeedGenerationOptions {
+  // Only environments owned by the caller may retain legacy UIDs.
   readonly localEnvironmentIds?: ReadonlyArray<string> | undefined;
   readonly calendarName?: string | undefined;
   readonly prodId?: string | undefined;
@@ -192,7 +193,7 @@ function encodeUidComponent(value: string): string {
   return encoded;
 }
 
-// Preserve imported identities; generated UIDs use a domain no legacy ID can produce.
+// Peer availability must never change UID ownership. Only local events compete for legacy IDs.
 function resolveUids(
   events: ReadonlyArray<IcalWorklogEventInput>,
   localEnvironmentIds: ReadonlyArray<string>,
@@ -203,31 +204,35 @@ function resolveUids(
   const local = new Set(localEnvironmentIds);
   const groups = new Map<string, Array<number>>();
   for (const [index, event] of events.entries()) {
-    if (event.environmentId === undefined) continue;
+    if (event.environmentId !== undefined && !local.has(event.environmentId)) {
+      uids[index] =
+        encodeUidComponent(event.id) +
+        ":env:" +
+        encodeUidComponent(event.environmentId) +
+        "@env." +
+        uidDomain;
+      continue;
+    }
     const id = ids[index]!;
     const group = groups.get(id);
     if (group) group.push(index);
     else groups.set(id, [index]);
   }
   for (const indices of groups.values()) {
-    if (new Set(indices.map((i) => events[i]!.environmentId)).size < 2) continue;
+    if (indices.length < 2) continue;
     indices.sort((a, b) => {
-      const envA = events[a]!.environmentId!;
-      const envB = events[b]!.environmentId!;
+      const envA = events[a]!.environmentId ?? "";
+      const envB = events[b]!.environmentId ?? "";
       const idA = events[a]!.id;
       const idB = events[b]!.id;
-      return (
-        Number(local.has(envB)) - Number(local.has(envA)) ||
-        (envA < envB ? -1 : envA > envB ? 1 : 0) ||
-        (idA < idB ? -1 : idA > idB ? 1 : 0)
-      );
+      return (envA < envB ? -1 : envA > envB ? 1 : 0) || (idA < idB ? -1 : idA > idB ? 1 : 0);
     });
     for (const index of indices.slice(1)) {
       const event = events[index]!;
       uids[index] =
         encodeUidComponent(event.id) +
         ":env:" +
-        encodeUidComponent(event.environmentId!) +
+        encodeUidComponent(event.environmentId ?? "") +
         "@env." +
         uidDomain;
     }

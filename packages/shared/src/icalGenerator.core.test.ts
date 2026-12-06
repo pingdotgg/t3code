@@ -44,7 +44,7 @@ describe("icalGenerator.core", () => {
       "SUMMARY:[cx] Peer": "0077006c002d00720075006e002d0078002f0079:env:0062@env.t3.codes",
     };
     for (const rows of [winningEvents, winningEvents.toReversed()]) {
-      for (const localEnvironmentIds of [[], ["a"]]) {
+      for (const localEnvironmentIds of [["a"]]) {
         const feed = generateWorklogIcalFeed(rows, { localEnvironmentIds }).replace(/\r\n /g, "");
         const identities = Object.fromEntries(
           feed
@@ -60,7 +60,7 @@ describe("icalGenerator.core", () => {
     }
   });
 
-  it("preserves legacy UIDs and scopes only colliding environments, preferring local entries", () => {
+  it("scopes every remote UID independently of the responding environments", () => {
     const event = {
       id: "shared",
       provider: "codex",
@@ -73,32 +73,25 @@ describe("icalGenerator.core", () => {
       { ...event, environmentId: "env-z" },
       { ...event, id: "unique", environmentId: "env-b" },
     ];
-    const uids = (text: string) => text.replace(/\r\n /g, "").match(/^UID:.*$/gm);
-    const reserved = { ...event, id: "shared:env:0065006e0076002d007a", environmentId: "env-c" };
-    const withoutReserved = uids(generateWorklogIcalFeed(events))!;
-    const withReserved = uids(generateWorklogIcalFeed([...events, reserved]))!;
-    expect(new Set(withReserved).size).toBe(4);
-    expect(withReserved).toContain("UID:shared:env:0065006e0076002d007a@t3.codes");
-    expect(withReserved.slice(0, events.length)).toEqual(withoutReserved);
-    expect(withReserved).toContain(
-      "UID:007300680061007200650064:env:0065006e0076002d007a@env.t3.codes",
-    );
-    const local = generateWorklogIcalFeed(events, { localEnvironmentIds: ["env-z"] });
-    expect(uids(local)).toEqual([
-      "UID:007300680061007200650064:env:0065006e0076002d0061@env.t3.codes",
-      "UID:shared@t3.codes",
-      "UID:unique@t3.codes",
-    ]);
-    const remote = generateWorklogIcalFeed(events);
-    expect(uids(remote)).toEqual([
-      "UID:shared@t3.codes",
-      "UID:007300680061007200650064:env:0065006e0076002d007a@env.t3.codes",
-      "UID:unique@t3.codes",
-    ]);
-    expect(uids(generateWorklogIcalFeed(events.toReversed()))?.toSorted()).toEqual(
-      uids(remote)?.toSorted(),
-    );
-    expect(uids(generateWorklogIcalFeed([events[1]!]))).toEqual(["UID:shared@t3.codes"]);
+    const uids = (rows: typeof events, localEnvironmentIds: string[] = []) =>
+      generateWorklogIcalFeed(rows, { localEnvironmentIds })
+        .replace(/\r\n /g, "")
+        .match(/^UID:.*$/gm)!;
+    const initial = uids(events);
+    expect(initial.every((uid) => uid.endsWith("@env.t3.codes"))).toBe(true);
+    expect(new Set(initial).size).toBe(3);
+    for (const row of events) {
+      expect(uids([row])).toEqual([initial[events.indexOf(row)]]);
+    }
+    expect(uids(events.toReversed()).toSorted()).toEqual(initial.toSorted());
+    expect(uids(events, ["env-z"])).toEqual([initial[0], "UID:shared@t3.codes", initial[2]]);
+    expect(uids([events[1]!], ["env-z"])).toEqual(["UID:shared@t3.codes"]);
+    // Legacy callers with no environment identity also retain their existing UID.
+    expect(generateWorklogIcalFeed([event])).toContain("UID:shared@t3.codes");
+    const reserved = { ...event, id: "shared:env:0065006e0076002d007a", environmentId: "env-z" };
+    const withLocal = uids([...events, reserved], ["env-z"]);
+    expect(new Set(withLocal).size).toBe(4);
+    expect(withLocal.slice(0, events.length)).toEqual(uids(events, ["env-z"]));
   });
 
   it("escapes backslashes, semicolons, commas, and newlines per RFC 5545", () => {

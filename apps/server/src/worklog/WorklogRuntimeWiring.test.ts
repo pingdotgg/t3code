@@ -151,18 +151,26 @@ describe("WorklogRuntimeWiring", () => {
     ),
   );
 
-  it.effect.each(["query", "subscription"] as const)(
+  it.effect.each(["query", "subscription", "subscription with local"] as const)(
     "merges linked environments' entries for %s, skipping a peer that does not answer",
     (operation) => {
+      let linuxUnavailable = false;
       const calls: Array<{ readonly environmentId: string; readonly arguments: unknown }> = [];
       const call: PeerMcpClient.PeerMcpClient["Service"]["call"] = (input) => {
         calls.push({ environmentId: input.environmentId, arguments: input.arguments });
         assert.strictEqual(input.tool, WorklogRuntimeWiring.WORKLOG_PEER_TOOL);
-        return input.environmentId !== "env-down"
+        return input.environmentId !== "env-down" &&
+          !(linuxUnavailable && input.environmentId === "env-linux")
           ? Effect.succeed({
               entries: [
-                peerEntry("shared-1", "2026-11-22T09:00:00.000Z", "2026-11-22T09:30:00.000Z"),
-                peerEntry("shared-1", "2026-11-22T09:00:00.000Z", "2026-11-22T10:00:00.000Z"),
+                {
+                  ...peerEntry("shared-1", "2026-11-22T09:00:00.000Z", "2026-11-22T09:30:00.000Z"),
+                  title: TrimmedNonEmptyString.make(input.environmentId),
+                },
+                {
+                  ...peerEntry("shared-1", "2026-11-22T09:00:00.000Z", "2026-11-22T10:00:00.000Z"),
+                  title: TrimmedNonEmptyString.make(input.environmentId),
+                },
               ],
             })
           : Effect.die("peer unreachable");
@@ -171,26 +179,57 @@ describe("WorklogRuntimeWiring", () => {
         yield* Migration110Worklog;
         const service = yield* WorklogService;
 
-        if (operation === "subscription") {
+        if (operation !== "query") {
+          const hasLocal = operation === "subscription with local";
+          if (hasLocal) {
+            const store = yield* WorklogStore;
+            yield* store.upsertEntries([
+              {
+                ...peerEntry("shared-1", "2026-11-22T09:00:00.000Z", "2026-11-22T10:00:00.000Z"),
+                sourceKey: "local",
+                title: "Local run",
+              },
+            ]);
+          }
           yield* service.createIcalFeed({
             name: "Peers",
             rawToken: "peers",
             gapToleranceMinutes: 0,
             filter: {
               environmentIds: [
+                EnvironmentId.make("env-local"),
                 EnvironmentId.make("env-mac"),
                 EnvironmentId.make("env-linux"),
                 EnvironmentId.make("env-down"),
               ],
             },
           });
-          const rendered = yield* service.renderIcalFeedByToken("peers");
-          const uids = rendered.icsText.match(/^UID:.*$/gm) ?? [];
-          assert.strictEqual(uids.length, 2);
-          assert.strictEqual(new Set(uids).size, 2);
-          assert.include(rendered.icsText, "UID:shared-1@t3.codes\r\n");
-          const repeated = yield* service.renderIcalFeedByToken("peers");
-          assert.strictEqual(repeated.icsText, rendered.icsText);
+          const identities = (ics: string) =>
+            Object.fromEntries(
+              ics
+                .replace(/\r\n[ \t]/g, "")
+                .split("BEGIN:VEVENT\r\n")
+                .slice(1)
+                .map((event) => [
+                  event.match(/^SUMMARY:(.*)\r$/m)![1],
+                  event.match(/^UID:(.*)\r$/m)![1],
+                ]),
+            );
+          const initial = identities((yield* service.renderIcalFeedByToken("peers")).icsText);
+          assert.strictEqual(Object.keys(initial).length, hasLocal ? 3 : 2);
+          assert.strictEqual(new Set(Object.values(initial)).size, hasLocal ? 3 : 2);
+          if (hasLocal) assert.strictEqual(initial["[cl] Local run"], "shared-1@t3.codes");
+          linuxUnavailable = true;
+          const unavailable = identities((yield* service.renderIcalFeedByToken("peers")).icsText);
+          assert.deepStrictEqual(
+            unavailable,
+            Object.fromEntries(
+              Object.entries(initial).filter(([summary]) => summary !== "[cl] env-linux"),
+            ),
+          );
+          linuxUnavailable = false;
+          const recovered = identities((yield* service.renderIcalFeedByToken("peers")).icsText);
+          assert.deepStrictEqual(recovered, initial);
           return;
         }
 
