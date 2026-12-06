@@ -1,6 +1,6 @@
 import type { ProviderInstanceId } from "@t3tools/contracts";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
-import type { ProviderUsageScan } from "@t3tools/provider-core/server/usage";
+import type { ProviderUsageScan, UsageRecord } from "@t3tools/provider-core/server/usage";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Clock from "effect/Clock";
@@ -319,6 +319,8 @@ const make = Effect.gen(function* () {
         credentialKeys.set(apiKey, yield* credentialKeyFor(apiKey));
       }
       let remoteSources: ReadonlyArray<ProviderUsageScan> = [];
+      // Watermarks come from the remote records actually returned, so a dropped source never hides local runs.
+      const remoteRecordsByCredential = new Map<string, ReadonlyArray<UsageRecord>>();
       if (uniqueApiKeys.length > 0) {
         const sources: ReadonlyArray<ProviderUsageScan | null> = yield* Effect.forEach(
           uniqueApiKeys,
@@ -346,6 +348,16 @@ const make = Effect.gen(function* () {
           }
         }
         remoteSources = [...byAccount.values()];
+        uniqueApiKeys.forEach((apiKey, index) => {
+          const source = sources[index];
+          if (source === null || source === undefined) return;
+          const kept = byAccount.get(source.dir);
+          if (kept?.files == null) return;
+          remoteRecordsByCredential.set(
+            credentialKeys.get(apiKey)!,
+            kept.files.flatMap((file) => file.records),
+          );
+        });
       }
 
       // Scope per-model and overall remote watermarks to the instances sharing each projects dir.
@@ -369,9 +381,7 @@ const make = Effect.gen(function* () {
         const byModel = new Map<string, number>();
         let overallMs: number | undefined;
         for (const credentialKey of keys) {
-          const cache = caches.get(credentialKey);
-          if (cache === undefined) continue;
-          for (const record of cache.records) {
+          for (const record of remoteRecordsByCredential.get(credentialKey) ?? []) {
             if (overallMs === undefined || record.timestampMs > overallMs) {
               overallMs = record.timestampMs;
             }

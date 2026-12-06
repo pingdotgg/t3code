@@ -229,6 +229,24 @@ export const makeCursorLocalSdkUsageReader = Effect.gen(function* () {
     return (yield* isSymbolicLink(target)) ? ("SymbolicLink" as const) : info;
   });
 
+  const mergeWatermarks = (
+    left: CursorRemoteWatermark | undefined,
+    right: CursorRemoteWatermark,
+  ): CursorRemoteWatermark => {
+    if (left === undefined) return right;
+    const byModel = new Map(left.byModel);
+    for (const [model, ms] of right.byModel) {
+      byModel.set(model, Math.max(byModel.get(model) ?? ms, ms));
+    }
+    const overallMs =
+      left.overallMs === undefined
+        ? right.overallMs
+        : right.overallMs === undefined
+          ? left.overallMs
+          : Math.max(left.overallMs, right.overallMs);
+    return { byModel, overallMs };
+  };
+
   const openPath = (dbPath: string): string =>
     platform === "win32" && dbPath.length > WINDOWS_MAX_PATH_WITH_SIDEKICK
       ? path.toNamespacedPath(path.resolve(dbPath))
@@ -376,7 +394,14 @@ export const makeCursorLocalSdkUsageReader = Effect.gen(function* () {
     const readSinceMs = Math.min(windowStartMs, retentionCutoffMs);
     const nowMs = yield* Clock.currentTimeMillis;
     const scans: ProviderUsageScan[] = [];
-    const seenRoots = new Set<string>();
+    // Aliased projects dirs share one store, so their remote watermarks must merge, not shadow.
+    const watermarksByRoot = new Map<string, CursorRemoteWatermark>();
+    for (const { projectsDir, watermark } of targets) {
+      const dir = yield* fileSystem
+        .realPath(projectsDir)
+        .pipe(Effect.orElseSucceed(() => projectsDir));
+      watermarksByRoot.set(dir, mergeWatermarks(watermarksByRoot.get(dir), watermark));
+    }
 
     const filterRuns = (
       runs: readonly LocalCursorRunEntry[],
@@ -423,11 +448,7 @@ export const makeCursorLocalSdkUsageReader = Effect.gen(function* () {
       };
     };
 
-    for (const { projectsDir: rawDir, watermark } of targets) {
-      const dir = yield* fileSystem.realPath(rawDir).pipe(Effect.orElseSucceed(() => rawDir));
-      if (seenRoots.has(dir)) continue;
-      seenRoots.add(dir);
-
+    for (const [dir, watermark] of watermarksByRoot) {
       const cachedRoot = rootCache.get(dir);
       if (
         !fromMemory &&
@@ -474,15 +495,17 @@ export const makeCursorLocalSdkUsageReader = Effect.gen(function* () {
       if (failed) {
         rootCache.delete(dir);
       } else {
-        const samePaths =
-          cachedRoot !== undefined &&
-          cachedRoot.dbPaths.length === discovered.dbPaths.length &&
-          cachedRoot.dbPaths.every((entry, index) => entry === discovered.dbPaths[index]);
+        // A root covers only as far back as its narrowest database snapshot.
+        let coveredSinceMs = Number.NEGATIVE_INFINITY;
+        for (const dbPath of discovered.dbPaths) {
+          coveredSinceMs = Math.max(
+            coveredSinceMs,
+            dbCache.get(dbPath)?.coveredSinceMs ?? readSinceMs,
+          );
+        }
         rootCache.set(dir, {
           scannedAtMs: nowMs,
-          coveredSinceMs: samePaths
-            ? Math.min(cachedRoot.coveredSinceMs, readSinceMs)
-            : readSinceMs,
+          coveredSinceMs: Number.isFinite(coveredSinceMs) ? coveredSinceMs : readSinceMs,
           dbPaths: discovered.dbPaths,
         });
       }
