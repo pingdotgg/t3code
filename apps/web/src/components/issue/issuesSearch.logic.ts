@@ -75,6 +75,23 @@ const projectKey = (project: { readonly id: ProjectId; readonly environmentId: E
 export const issueProjectKeys = (pairs: IssuesSearch["hideProjects"]): ReadonlySet<string> =>
   new Set((pairs ?? []).map((pair) => JSON.stringify(pair)));
 
+// A switched-off environment keeps the config it last sent, so its issue support says nothing.
+export const issueCapableEnvironments = <
+  Environment extends {
+    readonly entry: { readonly enabled: boolean };
+    readonly serverConfig?: {
+      readonly environment: { readonly capabilities: { readonly issues?: boolean } };
+    } | null;
+  },
+>(
+  environments: ReadonlyArray<Environment>,
+): ReadonlyArray<Environment> =>
+  environments.filter(
+    (environment) =>
+      environment.entry.enabled &&
+      environment.serverConfig?.environment.capabilities.issues === true,
+  );
+
 /**
  * Each environment leaves out its hidden projects, named from the saved pairs so a listing sent
  * before the project list loads still leaves them out. One with every project hidden is not read.

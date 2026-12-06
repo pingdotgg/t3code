@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import { EnvironmentId, ProjectId } from "@t3tools/contracts";
 
-import { issueListTargets } from "./issuesSearch.logic";
+import { issueCapableEnvironments, issueListTargets } from "./issuesSearch.logic";
 
 describe("issueListTargets", () => {
   it("leaves hidden projects out and skips an environment with every project hidden", () => {
@@ -30,5 +30,20 @@ describe("issueListTargets", () => {
       { environmentId: laptop, input },
       { environmentId: vps, input },
     ]);
+  });
+});
+
+describe("issueCapableEnvironments", () => {
+  it("leaves out an environment switched off in Settings", () => {
+    const issues = (enabled: boolean, supported: boolean) => ({
+      entry: { enabled },
+      serverConfig: { environment: { capabilities: { issues: supported } } },
+    });
+    const on = issues(true, true);
+    const switchedOff = issues(false, true);
+    const unsupported = issues(true, false);
+    expect(
+      issueCapableEnvironments([on, switchedOff, unsupported, { ...on, serverConfig: null }]),
+    ).toEqual([on]);
   });
 });
