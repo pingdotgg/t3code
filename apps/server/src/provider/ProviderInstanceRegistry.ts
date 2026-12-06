@@ -90,6 +90,18 @@ const withoutPresentation = ({
 const runtimeEqual = (a: ProviderInstanceConfig, b: ProviderInstanceConfig): boolean =>
   Equal.equals(withoutPresentation(a), withoutPresentation(b));
 
+// A deferred replacement keeps the runtime settings it runs for comparison, and takes labels and
+// the usage access grant at once.
+const withPresentationOf = (
+  runtime: ProviderInstanceConfig,
+  { displayName, accentColor, usageAccess }: ProviderInstanceConfig,
+): ProviderInstanceConfig => ({
+  ...withoutPresentation(runtime),
+  ...(displayName === undefined ? {} : { displayName }),
+  ...(accentColor === undefined ? {} : { accentColor }),
+  ...(usageAccess === undefined ? {} : { usageAccess }),
+});
+
 // Drivers stamp the presentation they were created with into every snapshot, so a renamed
 // instance kept live restamps what it reports.
 const withLivePresentation = (
@@ -583,14 +595,18 @@ const makeReconcile = <R>(input: {
       const previousOrder = [...previousEntries.keys()];
       const nextOrder: Array<ProviderInstanceId> = [];
 
-      for (const [rawInstanceId, entry] of nextRaw) {
+      for (const [rawInstanceId, configured] of nextRaw) {
         const instanceId = ProviderInstanceId.make(rawInstanceId);
         nextOrder.push(instanceId);
 
         const existing = previousEntries.get(instanceId);
+        // Until it is replaced, a deferred instance is compared by the runtime settings it runs.
+        const entry =
+          existing !== undefined && deferredIds.has(instanceId)
+            ? withPresentationOf(existing.entry, configured)
+            : configured;
         if (existing !== undefined && !replacedIds.has(instanceId)) {
-          // Its entry stays the one it runs, so every reconcile until then defers it again.
-          if (deferredIds.has(instanceId) || entryEqual(existing.entry, entry)) {
+          if (entryEqual(existing.entry, entry)) {
             builtEntries.set(instanceId, existing);
           } else {
             existing.setPresentation(entry);

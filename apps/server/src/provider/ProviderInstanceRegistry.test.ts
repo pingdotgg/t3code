@@ -919,6 +919,7 @@ describe("ProviderInstanceRegistry secret environment", () => {
     Effect.gen(function* () {
       let creates = 0;
       let closes = 0;
+      const usageAccess: Array<Effect.Effect<boolean>> = [];
       const driver: AnyProviderDriver = {
         driverKind,
         metadata: { displayName: "Fake" },
@@ -929,12 +930,24 @@ describe("ProviderInstanceRegistry secret environment", () => {
             Effect.as({
               instanceId: input.instanceId,
               enabled: input.enabled,
+              displayName: input.displayName,
+              snapshot: { refresh: Effect.void },
               orchestrationAdapter: { openSession: () => Effect.succeed({}) },
             } as unknown as ProviderInstance),
-            Effect.tap(() => Effect.sync(() => creates++)),
+            Effect.tap(() =>
+              Effect.sync(() => {
+                creates++;
+                usageAccess.push(input.usageAccess ?? Effect.succeed(false));
+              }),
+            ),
           ),
       };
-      const entry = (config: unknown, enabled = true) => ({ driver: driverKind, enabled, config });
+      const entry = (config: unknown, enabled = true) => ({
+        driver: driverKind,
+        enabled,
+        config,
+        usageAccess: "allowed" as const,
+      });
       const { registry, mutator } = yield* makeProviderInstanceRegistry({
         drivers: [driver],
         configMap: { [instanceId]: entry({ flag: "a" }) },
@@ -960,6 +973,15 @@ describe("ProviderInstanceRegistry secret environment", () => {
       expect(retired.pollUnsafe()).toBeUndefined();
       expect([creates, closes]).toEqual([1, 0]);
       expect(yield* adapterOf).toBe(first);
+
+      // The grant and the label are read live, so they do not wait for the running turns.
+      expect(yield* usageAccess[0]!).toBe(true);
+      yield* mutator.reconcile({
+        [instanceId]: { ...entry({ flag: "c" }), usageAccess: "denied", displayName: "Renamed" },
+      });
+      expect(yield* usageAccess[0]!).toBe(false);
+      expect((yield* registry.getInstance(instanceId))!.displayName).toBe("Renamed");
+      expect([creates, closes]).toEqual([1, 0]);
       const replaced = yield* first.replaced!.pipe(Effect.forkChild({ startImmediately: true }));
       expect(replaced.pollUnsafe()).toBeUndefined();
 
@@ -967,6 +989,7 @@ describe("ProviderInstanceRegistry secret environment", () => {
       expect(yield* Fiber.join(replaced)).toBe(true);
       yield* Fiber.join(retired);
       expect([creates, closes]).toEqual([2, 1]);
+      expect(yield* usageAccess[1]!).toBe(false);
       const second = yield* adapterOf;
       expect(second).not.toBe(first);
       expect(yield* second.replaced!).toBe(false);
