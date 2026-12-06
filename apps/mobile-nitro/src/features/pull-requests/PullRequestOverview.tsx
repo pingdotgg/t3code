@@ -1175,7 +1175,7 @@ export function PullRequestOverviewLoading(props: {
                   : summary.checksState === "failing"
                     ? m(msg("Checks failing"))
                     : summary.checksState === "pending"
-                      ? m(msg("Checks running"))
+                      ? m(msg("Checks pending"))
                       : m(msg({ context: "CI checks row" })`Checks`)
               }
               icon={

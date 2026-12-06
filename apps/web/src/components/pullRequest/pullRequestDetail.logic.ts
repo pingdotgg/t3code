@@ -1,3 +1,4 @@
+import { countQueuedAndRunningChecks } from "@t3tools/client-runtime/pull-request-checks";
 import {
   parsePullRequestAnchor,
   pullRequestAnchorMatchesUrl,
@@ -338,12 +339,15 @@ export function describePullRequestChecks(
   const failed = checks.filter(
     (check) => check.status === "failure" || check.status === "cancelled",
   ).length;
-  const pending = checks.filter((check) => check.status === "pending").length;
+  const { queued, running } = countQueuedAndRunningChecks(checks);
   const actionRequired = checks.filter((check) => check.status === "action-required").length;
   const passed = checks.filter((check) => check.status === "success").length;
   const parts: string[] = [];
   const total = checks.length;
-  if (pending > 0) parts.push(resolve(msg`${{ pending }} of ${{ total }} running`));
+  if (queued > 0) parts.push(resolve(msg`${{ queued }} of ${{ total }} queued`));
+  if (running > 0) {
+    parts.push(resolve(msg`${{ pending: running }} of ${{ total }} running`));
+  }
   if (actionRequired > 0) {
     parts.push(resolve(msg`${{ actionRequired }} of ${{ total }} awaiting action`));
   }

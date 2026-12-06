@@ -24666,5 +24666,9 @@
   "15cf1e5f6faf65ee": "Żaden głos nie pasuje.",
   "466fedece1f482ae": "Model",
   "b04d07a7e53f477b": "Model OpenRouter, który transkrybuje Twoje dyktowanie.",
-  "e7099a2abf7a2773": "tts text to speech synteza mowy czytanie na głos czytaj mów głos odtwarzanie Grok OpenRouter ElevenLabs"
+  "e7099a2abf7a2773": "tts text to speech synteza mowy czytanie na głos czytaj mów głos odtwarzanie Grok OpenRouter ElevenLabs",
+  "017bc5badf1cf28e": [["queued"], " z ", ["total"], " w kolejce"],
+  "a6e002475b3f291c": "W kolejce",
+  "8a868a425257955f": [["queued"], " w kolejce · ", ["running"], " w toku"],
+  "52139c135ff3c4ea": [["queued"], " w kolejce"]
 }

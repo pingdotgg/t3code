@@ -2,14 +2,16 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
+import * as Result from "effect/Result";
 import { SourceControlProviderKind, type PullRequestReaction } from "@t3tools/contracts";
 
 import * as GitHubRequestPolicy from "./GitHubRequestPolicy.ts";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import * as GitHubPullRequestApi from "./GitHubPullRequestApi.ts";
-import type {
-  GitHubPullRequestCore,
-  GitHubPullRequestSearchItem,
+import {
+  decodeUnfinishedWorkflowRunsJson,
+  type GitHubPullRequestCore,
+  type GitHubPullRequestSearchItem,
 } from "./gitHubPullRequestJson.ts";
 import { gitHubViewerPermissions, make } from "./GitHubPullRequestProvider.ts";
 import type { GitHubReviewThreadComments } from "./gitHubPullRequestJson.ts";
@@ -437,8 +439,15 @@ it.effect("adds unstarted same-repository workflow runs as pending, not as appro
       {
         name: "CI",
         status: "pending",
+        queued: true,
         description: "This workflow run has not finished.",
         url: "https://github.com/acme/web/actions/runs/202",
+      },
+      {
+        name: "Build",
+        status: "pending",
+        description: "This workflow run has not finished.",
+        url: "https://github.com/acme/web/actions/runs/203",
       },
     ]);
   }).pipe(
@@ -449,20 +458,34 @@ it.effect("adds unstarted same-repository workflow runs as pending, not as appro
           Effect.succeed({ ...openDetail, isCrossRepository: false, checks: sameRepositoryChecks }),
         // Run 201 is represented by its running job; run 202 is queued before any job exists.
         listUnfinishedWorkflowRuns: () =>
-          Effect.succeed([
-            {
-              pullRequestNumbers: [],
-              id: 201,
-              name: "Lint",
-              url: "https://github.com/acme/web/actions/runs/201",
-            },
-            {
-              pullRequestNumbers: [],
-              id: 202,
-              name: "CI",
-              url: "https://github.com/acme/web/actions/runs/202",
-            },
-          ]),
+          Effect.succeed(
+            Result.getOrThrow(
+              decodeUnfinishedWorkflowRunsJson(
+                JSON.stringify({
+                  workflow_runs: [
+                    {
+                      id: 201,
+                      name: "Lint",
+                      status: "in_progress",
+                      html_url: "https://github.com/acme/web/actions/runs/201",
+                    },
+                    {
+                      id: 202,
+                      name: "CI",
+                      status: "queued",
+                      html_url: "https://github.com/acme/web/actions/runs/202",
+                    },
+                    {
+                      id: 203,
+                      name: "Build",
+                      status: "in_progress",
+                      html_url: "https://github.com/acme/web/actions/runs/203",
+                    },
+                  ],
+                }),
+              ),
+            ),
+          ),
         listWorkflowRunsRequiringApproval: () => Effect.succeed([]),
         getViewerAccess: () =>
           Effect.succeed({

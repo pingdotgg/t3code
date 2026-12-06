@@ -21848,5 +21848,9 @@
   "15cf1e5f6faf65ee": "일치하는 음성이 없습니다.",
   "466fedece1f482ae": "모델",
   "b04d07a7e53f477b": "받아쓰기를 전사하는 OpenRouter 모델입니다.",
-  "e7099a2abf7a2773": "tts 텍스트 음성 변환 소리 내어 읽기 음성 재생 Grok OpenRouter ElevenLabs"
+  "e7099a2abf7a2773": "tts 텍스트 음성 변환 소리 내어 읽기 음성 재생 Grok OpenRouter ElevenLabs",
+  "017bc5badf1cf28e": [["total"], "개 중 ", ["queued"], "개 대기 중"],
+  "a6e002475b3f291c": "대기열에 있음",
+  "8a868a425257955f": [["queued"], "개 대기 중 · ", ["running"], "개 실행 중"],
+  "52139c135ff3c4ea": [["queued"], "개 대기 중"]
 }

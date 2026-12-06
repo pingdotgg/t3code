@@ -13558,5 +13558,9 @@
     ]
   ],
   "172bd168010e1783": "Ingen talmodell matchar.",
-  "15cf1e5f6faf65ee": "Ingen röst matchar."
+  "15cf1e5f6faf65ee": "Ingen röst matchar.",
+  "15ef136b211cf917": "I kö",
+  "8a868a425257955f": [["queued"], " i kö · ", ["running"], " körs"],
+  "52139c135ff3c4ea": [["queued"], " i kö"],
+  "1a546fffa5482545": "Kontroller i kö"
 }

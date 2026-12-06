@@ -14755,5 +14755,9 @@
     ]
   ],
   "172bd168010e1783": "Żaden model mowy nie pasuje.",
-  "15cf1e5f6faf65ee": "Żaden głos nie pasuje."
+  "15cf1e5f6faf65ee": "Żaden głos nie pasuje.",
+  "15ef136b211cf917": "W kolejce",
+  "8a868a425257955f": [["queued"], " w kolejce · ", ["running"], " w toku"],
+  "52139c135ff3c4ea": [["queued"], " w kolejce"],
+  "1a546fffa5482545": "Kontrole w kolejce"
 }

@@ -23136,5 +23136,9 @@
   "15cf1e5f6faf65ee": "Aucune voix ne correspond.",
   "466fedece1f482ae": "Modèle",
   "b04d07a7e53f477b": "Le modèle OpenRouter qui transcrit votre dictée.",
-  "e7099a2abf7a2773": "tts synthèse vocale parler lecture à voix haute voix lecture Grok OpenRouter ElevenLabs"
+  "e7099a2abf7a2773": "tts synthèse vocale parler lecture à voix haute voix lecture Grok OpenRouter ElevenLabs",
+  "017bc5badf1cf28e": [["queued"], " sur ", ["total"], " en attente"],
+  "a6e002475b3f291c": "En file d’attente",
+  "8a868a425257955f": [["queued"], " en attente · ", ["running"], " en cours"],
+  "52139c135ff3c4ea": [["queued"], " en attente"]
 }
