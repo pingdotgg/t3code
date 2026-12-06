@@ -17,7 +17,9 @@ import { type ComponentRef, useRef, useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
+import { SurfaceFrame } from "../../components/ui/SurfaceFrame";
 import type { PendingApproval } from "@t3tools/client-runtime/work-log/thread-feed";
+import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 
 export interface PendingApprovalCardProps {
   readonly canOperateThread: boolean;
@@ -32,6 +34,7 @@ export interface PendingApprovalCardProps {
 export function PendingApprovalCard(props: PendingApprovalCardProps) {
   const gt = useGT();
   const m = useMessages();
+  const { surfaceTokens } = useAppearancePreferences();
   const options: ReadonlyArray<ProviderApprovalOption> = props.approval.options ?? [
     { decision: "accept", label: gt`Allow once` },
     { decision: "acceptForSession", label: gt`Allow session` },
@@ -49,7 +52,7 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
   const detail =
     !pushHooks && props.approval.detail ? approvalTextParts(props.approval.detail) : null;
   return (
-    <View className="gap-2.5 rounded-[20px] border border-border bg-card-alt p-4">
+    <SurfaceFrame tokens={surfaceTokens.panel} borderRadius={20} contentClassName="gap-2.5 p-4">
       <Text className="font-t3-semibold text-base text-foreground">
         <T>Approval needed</T>
       </Text>
@@ -166,7 +169,7 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
           <T>This connection cannot respond to approvals.</T>
         </Text>
       ) : null}
-    </View>
+    </SurfaceFrame>
   );
 }
 

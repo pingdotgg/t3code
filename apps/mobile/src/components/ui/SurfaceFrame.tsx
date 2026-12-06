@@ -1,20 +1,37 @@
 import type { ReactNode } from "react";
-import { StyleSheet, View, type StyleProp, type ViewStyle } from "react-native";
+import {
+  StyleSheet,
+  View,
+  type BoxShadowValue,
+  type StyleProp,
+  type ViewStyle,
+} from "react-native";
 import {
   formatLinearGradientCss,
   type SurfaceShadowToken,
   type SurfaceTokens,
 } from "@t3tools/shared/mobileSurfaceStyle";
 
-export function surfaceShadowStyle(shadow: SurfaceShadowToken | null): ViewStyle | undefined {
-  if (shadow === null) return undefined;
-  return {
-    shadowColor: shadow.color,
-    shadowOffset: { width: 0, height: shadow.offsetY },
-    shadowOpacity: shadow.opacity,
-    shadowRadius: shadow.radius,
-    elevation: shadow.elevation,
-  };
+export function surfaceShadowStyle(
+  input: Pick<SurfaceTokens, "shadow" | "shadows"> | SurfaceShadowToken | null,
+): ViewStyle | undefined {
+  if (input === null) return undefined;
+  const layers: ReadonlyArray<SurfaceShadowToken> =
+    "offsetY" in input
+      ? [input]
+      : input.shadows && input.shadows.length > 0
+        ? input.shadows
+        : input.shadow
+          ? [input.shadow]
+          : [];
+  if (layers.length === 0) return undefined;
+  const boxShadow: ReadonlyArray<BoxShadowValue> = layers.map((shadow) => ({
+    offsetX: 0,
+    offsetY: shadow.offsetY,
+    blurRadius: shadow.radius,
+    color: shadow.cssColor,
+  }));
+  return { boxShadow };
 }
 
 export function surfaceFillBackgroundImage(tokens: SurfaceTokens): string | undefined {
@@ -29,8 +46,8 @@ export function surfaceRimBackgroundImage(tokens: SurfaceTokens): string | undef
 }
 
 /**
- * Renders a surface with its style's drop shadow, 1px vertical gradient rim, vertical fill
- * gradient, and optional inset top specular edge. Uses plain Views so Android keeps CSS gradients.
+ * Renders a surface with its style's drop shadow, 1px vertical gradient rim, and vertical fill
+ * gradient. Uses plain Views so Android keeps CSS gradients.
  */
 export function SurfaceFrame(props: {
   readonly tokens: SurfaceTokens;
@@ -40,7 +57,7 @@ export function SurfaceFrame(props: {
   readonly contentClassName?: string;
   readonly style?: StyleProp<ViewStyle>;
   readonly contentStyle?: StyleProp<ViewStyle>;
-  readonly children: ReactNode;
+  readonly children?: ReactNode;
 }) {
   const { tokens, borderRadius } = props;
   const rimWidth = props.rimWidth ?? 1;
@@ -48,8 +65,10 @@ export function SurfaceFrame(props: {
   const hasSolidBorder = !hasGradientRim && tokens.borderColor !== "transparent";
   const rimGradient = surfaceRimBackgroundImage(tokens);
   const fillGradient = surfaceFillBackgroundImage(tokens);
-  const shadow = surfaceShadowStyle(tokens.shadow);
+  const shadow = surfaceShadowStyle(tokens);
   const innerRadius = hasGradientRim ? Math.max(0, borderRadius - rimWidth) : borderRadius;
+  const outerCurve = borderRadius > 0 && borderRadius < 999 ? ("continuous" as const) : undefined;
+  const innerCurve = innerRadius > 0 && innerRadius < 999 ? ("continuous" as const) : undefined;
 
   const face = (
     <View
@@ -57,12 +76,13 @@ export function SurfaceFrame(props: {
       style={[
         {
           borderRadius: innerRadius,
+          ...(innerCurve ? { borderCurve: innerCurve } : {}),
           overflow: "hidden",
           backgroundColor: tokens.backgroundColor,
           ...(fillGradient ? { experimental_backgroundImage: fillGradient } : {}),
           ...(hasSolidBorder
             ? {
-                borderWidth: StyleSheet.hairlineWidth,
+                borderWidth: StyleSheet?.hairlineWidth ?? 1,
                 borderColor: tokens.borderColor,
               }
             : {}),
@@ -71,19 +91,6 @@ export function SurfaceFrame(props: {
       ]}
     >
       {props.children}
-      {tokens.topHighlightColor ? (
-        <View
-          pointerEvents="none"
-          style={{
-            position: "absolute",
-            top: 0,
-            left: 0,
-            right: 0,
-            height: StyleSheet.hairlineWidth,
-            backgroundColor: tokens.topHighlightColor,
-          }}
-        />
-      ) : null}
     </View>
   );
 
@@ -92,8 +99,7 @@ export function SurfaceFrame(props: {
       <View
         className={props.className}
         style={[
-          { borderRadius },
-          shadow ? { backgroundColor: tokens.backgroundColor } : undefined,
+          { borderRadius, ...(outerCurve ? { borderCurve: outerCurve } : {}) },
           shadow,
           props.style,
         ]}
@@ -106,15 +112,19 @@ export function SurfaceFrame(props: {
   return (
     <View
       className={props.className}
-      style={[{ borderRadius, backgroundColor: tokens.backgroundColor }, shadow, props.style]}
+      style={[
+        { borderRadius, ...(outerCurve ? { borderCurve: outerCurve } : {}) },
+        shadow,
+        props.style,
+      ]}
     >
       <View
         style={{
           borderRadius,
+          ...(outerCurve ? { borderCurve: outerCurve } : {}),
           padding: rimWidth,
-          ...(rimGradient
-            ? { experimental_backgroundImage: rimGradient }
-            : { backgroundColor: tokens.borderColor }),
+          backgroundColor: rimGradient ? tokens.backgroundColor : tokens.borderColor,
+          ...(rimGradient ? { experimental_backgroundImage: rimGradient } : {}),
         }}
       >
         {face}

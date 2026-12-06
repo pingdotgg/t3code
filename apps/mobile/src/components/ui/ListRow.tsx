@@ -1,8 +1,10 @@
+import { use } from "react";
 import { Platform, View } from "react-native";
 
 import { useResolveClassNames } from "uniwind";
 import { SymbolView } from "./AppSymbol";
 import { ListRowLayout, type ListRowContentProps } from "./ListRowLayout";
+import { ListSectionSurfaceContext } from "./ListSection";
 import { RadioIndicator } from "./RadioIndicator";
 import { RowPressable } from "./RowPressable";
 
@@ -13,6 +15,7 @@ export function ListRow(
     readonly selected?: boolean;
   },
 ) {
+  const insideSurfaceSection = use(ListSectionSurfaceContext);
   const rippleStyle = useResolveClassNames("bg-subtle-strong");
   return (
     <RowPressable
@@ -26,7 +29,7 @@ export function ListRow(
       onPress={props.onPress}
       android_ripple={{ color: rippleStyle.backgroundColor }}
       unstable_pressDelay={Platform.OS === "android" ? 50 : undefined}
-      className="bg-grouped-card"
+      className={insideSurfaceSection ? undefined : "bg-grouped-card"}
     >
       <ListRowLayout
         {...props}

@@ -379,7 +379,7 @@ export function ComposerSendPillSlot({
         />
       ) : props.icon ? (
         <View
-          className={fadeIcon ? "opacity-36" : undefined}
+          style={fadeIcon ? { opacity: 0.58 } : undefined}
           needsOffscreenAlphaCompositing={fadeIcon}
         >
           <SymbolView

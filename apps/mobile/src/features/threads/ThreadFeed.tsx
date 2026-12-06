@@ -1763,7 +1763,7 @@ function ThreadAutomationMessageRow(props: {
   readonly timestampLabel: string;
   readonly expanded: boolean;
   readonly onToggle: () => void;
-  readonly bubbleColor: ColorValue;
+  readonly bubbleSurface: ReturnType<typeof useAppearancePreferences>["surfaceTokens"]["bubble"];
   readonly bubbleMaxWidth: number | "85%";
   readonly contentMaxWidth: number;
   readonly iconSubtleColor: ColorValue;
@@ -1785,10 +1785,11 @@ function ThreadAutomationMessageRow(props: {
 
   return (
     <View className="mb-2 items-end">
-      <View
-        className="min-w-0 rounded-[20px]"
+      <SurfaceFrame
+        tokens={props.bubbleSurface}
+        borderRadius={20}
+        className="min-w-0"
         style={{
-          backgroundColor: props.bubbleColor,
           maxWidth: props.bubbleMaxWidth,
           ...(props.expanded ? { width: props.bubbleMaxWidth } : null),
         }}
@@ -1843,7 +1844,7 @@ function ThreadAutomationMessageRow(props: {
             </MarkdownImageAvailableWidthContext>
           </View>
         ) : null}
-      </View>
+      </SurfaceFrame>
       {props.expanded ? (
         <View className="mt-1 flex-row items-center justify-end gap-2 pr-0.5">
           {props.scheduledTaskId ? (
@@ -2414,7 +2415,7 @@ function renderFeedEntry(
             timestampLabel={props.formatMessageTime(message.createdAt)}
             expanded={props.expandedWorkRows[rowId] ?? false}
             onToggle={() => props.onToggleWorkRow(rowId, entry.id)}
-            bubbleColor={userBubbleColor}
+            bubbleSurface={props.userBubbleSurface}
             bubbleMaxWidth={props.duoColumns ? "85%" : props.userBubbleMaxWidth}
             contentMaxWidth={props.userBubbleMaxWidth - USER_BUBBLE_HORIZONTAL_PADDING * 2}
             iconSubtleColor={iconSubtleColor}

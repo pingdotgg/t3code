@@ -204,7 +204,7 @@ export function ComposerSurface(props: {
   const hasSolidBorder = !hasGradientRim && composer.borderColor !== "transparent";
   const rimGradient = surfaceRimBackgroundImage(composer);
   const fillGradient = surfaceFillBackgroundImage(composer);
-  const shadowStyle = surfaceShadowStyle(composer.shadow);
+  const shadowStyle = surfaceShadowStyle(composer);
   const animatedInnerShapeStyle = useAnimatedStyle(() => ({
     borderRadius: Math.max(0, animatedBorderRadius.value - (hasGradientRim ? 1 : 0)),
     ...(borderCurve ? { borderCurve } : {}),
@@ -213,14 +213,7 @@ export function ComposerSurface(props: {
   // Keep the background's clip in sync with the changing composer shape.
   // Plain Views hold CSS gradients so Reanimated Animated.View never drops them on Android.
   return (
-    <Animated.View
-      layout={layoutTransition}
-      style={[
-        animatedShapeStyle,
-        shadowStyle ? { backgroundColor: composer.backgroundColor } : undefined,
-        shadowStyle,
-      ]}
-    >
+    <Animated.View layout={layoutTransition} style={[animatedShapeStyle, shadowStyle]}>
       <Animated.View
         layout={layoutTransition}
         style={[
@@ -268,19 +261,6 @@ export function ComposerSurface(props: {
               },
             ]}
           />
-          {composer.topHighlightColor ? (
-            <View
-              pointerEvents="none"
-              style={{
-                position: "absolute",
-                top: 0,
-                left: 0,
-                right: 0,
-                height: StyleSheet.hairlineWidth,
-                backgroundColor: composer.topHighlightColor,
-              }}
-            />
-          ) : null}
           <Animated.View
             collapsable={false}
             className={props.tone === "warning" ? "bg-warning" : undefined}

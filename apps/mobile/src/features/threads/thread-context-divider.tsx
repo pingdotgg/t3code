@@ -159,9 +159,20 @@ export function ThreadStatusLine(props: {
         disabled={action.disabled}
         onPress={action.onPress}
         hitSlop={6}
-        className={`shrink-0 rounded-full bg-subtle px-2.5 py-1 active:opacity-70 ${action.disabled ? "opacity-50" : ""}`}
+        className={action.disabled ? "shrink-0 opacity-50" : "shrink-0 active:opacity-75"}
       >
-        <Text className="font-t3-medium text-xs text-foreground-secondary">{action.label}</Text>
+        <SurfaceFrame
+          tokens={surfaceTokens.raised}
+          borderRadius={999}
+          contentClassName="px-2.5 py-1"
+        >
+          <Text
+            className="font-t3-medium text-xs"
+            style={{ color: surfaceTokens.raisedForegroundColor }}
+          >
+            {action.label}
+          </Text>
+        </SurfaceFrame>
       </Pressable>
     </SurfaceFrame>
   );
