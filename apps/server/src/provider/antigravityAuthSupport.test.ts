@@ -386,6 +386,34 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
     ),
   );
 
+  it.effect(
+    "runs the browser helper through a version-manager node shim that writes to stderr first",
+    () =>
+      Effect.gen(function* () {
+        if ((yield* HostProcess.Platform) === "win32") return;
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const directory = yield* fs.makeTempDirectoryScoped();
+        const shimDirectory = path.join(directory, "shims");
+        yield* fs.makeDirectory(shimDirectory);
+        const shim = path.join(shimDirectory, "node");
+        // mise shims print warnings like this before handing off to the real node.
+        yield* fs.writeFileString(
+          shim,
+          `#!/bin/sh\necho "mise WARN  Failed to resolve tool version list for basecamp" >&2\nexec "${process.execPath}" "$@"\n`,
+        );
+        yield* fs.chmod(shim, 0o755);
+        const profile = yield* prepareAntigravityProfile({
+          profileDirectory: path.join(directory, "profile"),
+          baseEnv: { PATH: `${shimDirectory}:/usr/bin:/bin` },
+        });
+        expect(yield* fs.exists(profile.acpDirectory)).toBe(true);
+      }).pipe(
+        Effect.provideService(HostProcess.IsExecutable, true),
+        Effect.provideService(HostProcess.ExecutablePath, "/packaged/t3"),
+      ),
+  );
+
   it.effect("preflights the no-browser helper and creates private directories only", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
