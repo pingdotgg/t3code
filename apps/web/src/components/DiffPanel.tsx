@@ -421,7 +421,7 @@ export default function DiffPanel({
     savedGitRepository ?? (threadFolderIsRepo ? null : (gitRepositories[0] ?? null));
   const gitCwd = gitRepositoryResolving ? null : (gitRepository?.cwd ?? activeCwd);
   const isGitRepo = threadFolderIsRepo || gitRepository !== null;
-  // A reverted turn keeps its checkpoint row, marked stale; the server has no diff for it.
+  // A revert keeps the checkpoint rows of the turns it discarded, marked stale.
   const turnDiffSummaries = useThreadCheckpointSummaries(routeThreadRef).filter(
     (summary) => summary.status !== "stale",
   );
