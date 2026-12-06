@@ -371,10 +371,6 @@ const localMessageEntriesCache = new WeakMap<
   Extract<RawThreadFeedEntry, { readonly type: "message" }>
 >();
 const activityGroupsCache = new WeakMap<ThreadFeedActivity, ThreadFeedActivityGroup>();
-const failedActivityGroupsCache = new WeakMap<
-  ThreadFeedActivityGroup,
-  ReadonlyArray<ThreadFeedActivityGroup>
->();
 const presentedActivityGroupsCache = new WeakMap<
   ThreadFeedActivityGroup,
   {
@@ -1378,7 +1374,6 @@ function deriveThreadFeedRunFolds(
   feed: ReadonlyArray<ThreadFeedEntry>,
   latestRun: ThreadFeedLatestRun | null,
   runlessWorkActive: boolean,
-  failedRunIds: ReadonlySet<RunId>,
   resolve: M,
   retainedAnswerIds: ReadonlySet<string>,
 ): ReadonlyMap<string, ThreadFeedRunFold> {
@@ -1398,11 +1393,6 @@ function deriveThreadFeedRunFolds(
       (runlessWorkActive && runId === runlessKey) ||
       // A stopped run stays itemized only until a newer run starts.
       (stopped && (latestRun === null || latestRun.runId === runId)) ||
-      failedRunIds.has(runId) ||
-      (group.runless &&
-        hasItem(
-          (item) => item.type === "error" && item.status === "failed" && item.parentItemId === null,
-        )) ||
       feedRunGroupIsStreaming(group)
     ) {
       continue;
@@ -1905,7 +1895,6 @@ export function deriveThreadFeedPresentation(
   const sourceFeed = retainedFeed.map((entry, index) =>
     settleSupersededReasoning(entry, index === retainedFeed.length - 1),
   );
-  const failedRunIds = failedFeedRunIds(sourceFeed, latestRun);
   const activeTailGroup = sourceFeed.at(-1);
   // A bare `/compact` turn is the compaction itself: its compaction row stands in for the prompt
   // and the live activity row. An answered "compact before continuing?" question folds into the
@@ -1933,7 +1922,6 @@ export function deriveThreadFeedPresentation(
         sourceFeed,
         latestRun,
         isWorking && runlessWorkActive,
-        failedRunIds,
         resolve,
         new Set([...finalAnswerIds(sourceFeed), ...foldRetainedAssistantIds]),
       );
@@ -2034,28 +2022,6 @@ export function deriveThreadFeedPresentation(
       continue;
     }
     if (!collapsedEntryIds.has(entry.id)) {
-      if (
-        entry.type === "activity-group" &&
-        entry.runId !== null &&
-        failedRunIds.has(entry.runId)
-      ) {
-        let rows = failedActivityGroupsCache.get(entry);
-        if (!rows) {
-          rows =
-            entry.activities.length === 1
-              ? [entry]
-              : entry.activities.map((activity) => ({
-                  type: "activity-group" as const,
-                  id: activity.id,
-                  createdAt: activity.createdAt,
-                  runId: activity.runId,
-                  activities: [activity],
-                }));
-          failedActivityGroupsCache.set(entry, rows);
-        }
-        result.push(...rows);
-        continue;
-      }
       appendPresentedFeedEntry(
         result,
         entry,

@@ -917,7 +917,7 @@ describe("deriveMessagesTimelineRows", () => {
       "fold:Worked for 8s",
       "assistant:launch-answer",
       "user:resume",
-      "work",
+      "fold:Worked for 8s",
       "work",
       "assistant:resume-answer",
     ]);
@@ -3007,6 +3007,8 @@ it("keeps the working header in place across worktree setup handoff", () => {
 describe("failed turn transcript", () => {
   it.each([
     { position: "historical", failureClass: "provider_error" },
+    { position: "latest", failureClass: "provider_error" },
+    { position: "historical", failureClass: "usage_limit" },
     { position: "latest", failureClass: "usage_limit" },
   ] as const)(
     "keeps $position $failureClass failures visible with preceding work grouped appropriately",
@@ -3113,16 +3115,14 @@ describe("failed turn transcript", () => {
         turnDiffSummaries: [],
         supportsConversationRollback: false,
       });
-      expect(rows.some((row) => row.kind === "turn-fold" || row.kind === "attempt-fold")).toBe(
-        false,
-      );
+      expect(rows.find((row) => row.kind === "turn-fold")).toMatchObject({
+        runId,
+        expanded: false,
+      });
+      expect(rows.some((row) => row.kind === "attempt-fold")).toBe(false);
       const work = rows.flatMap((row) => (row.kind === "work" ? row.groupedEntries : []));
-      expect(rows.find((row) => row.kind === "work-toggle")).toEqual(
-        isLatest ? expect.objectContaining({ hiddenCount: 3, expanded: false }) : undefined,
-      );
-      expect(work.map((entry) => entry.id)).toEqual(
-        isLatest ? ["failure"] : ["command", "failure"],
-      );
+      expect(rows.find((row) => row.kind === "work-toggle")).toBeUndefined();
+      expect(work.map((entry) => entry.id)).toEqual(["failure"]);
       expect(work.at(-1)?.detail).toBe("The provider stopped this turn.\nRetry later.");
       expect(work.at(-1)?.createdAt).toBe("2026-09-20T12:00:00.000Z");
       if (isLatest) {
@@ -3138,14 +3138,14 @@ describe("failed turn transcript", () => {
             startedAt: DateTime.formatIso(at),
             completedAt: DateTime.formatIso(at),
           },
-          usageLimitRunId: runId,
           isWorking: false,
           turnDiffSummaries: [],
           supportsConversationRollback: false,
         });
-        expect(noticeRows.find((row) => row.kind === "work-toggle")).toEqual(
-          expect.objectContaining({ hiddenCount: 3, expanded: false }),
-        );
+        expect(noticeRows.find((row) => row.kind === "turn-fold")).toMatchObject({
+          runId,
+          expanded: false,
+        });
         return;
       }
       const entriesWithoutTools = deriveTimelineEntriesFromVisibleTurnItems({

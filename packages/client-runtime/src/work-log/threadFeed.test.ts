@@ -2088,7 +2088,7 @@ it("stops stranded thinking after a steer and follows the next thought or tool",
 });
 
 it.each(["provider_error", "usage_limit"] as const)(
-  "keeps a historical %s failure and preceding work visible without disclosures",
+  "keeps a historical %s failure visible while preceding work can collapse",
   (failureClass) => {
     const at = "2026-06-20T00:00:03.000Z";
     const error: OrchestrationV2TurnItem = {
@@ -2125,18 +2125,28 @@ it.each(["provider_error", "usage_limit"] as const)(
       new Set(),
     );
     for (const entry of feed) {
-      expect(whileWorking.find((row) => row.id === entry.id)).toBe(entry);
+      expect(whileWorking.find((row) => row.id === entry.id)).toEqual(entry);
     }
-    expect(feed.some((entry) => entry.type === "run-fold" || entry.type === "work-toggle")).toBe(
-      false,
-    );
+    expect(feed.find((entry) => entry.type === "run-fold")).toMatchObject({
+      runId,
+      expanded: false,
+    });
     const activities = feed.flatMap((entry) =>
       entry.type === "activity-group" ? entry.activities : [],
     );
-    expect(activities.map((activity) => activity.projectedItem.item.id)).toEqual([
-      "command",
-      "failure",
-    ]);
+    expect(activities.map((activity) => activity.projectedItem.item.id)).toEqual(["failure"]);
+    const expanded = deriveThreadFeedPresentation(
+      sourceFeed,
+      { runId, status: "failed", startedAt: at, completedAt: at },
+      new Set([runId]),
+    );
+    expect(
+      expanded.flatMap((entry) =>
+        entry.type === "activity-group"
+          ? entry.activities.map((activity) => activity.projectedItem.item.id)
+          : [],
+      ),
+    ).toEqual(["command", "failure"]);
     expect(activities.at(-1)).toMatchObject({
       detail: error.failure.message,
       createdAt: at,
