@@ -240,12 +240,18 @@ export function projectEnvironmentConnectionSummary(
       ? {}
       : { i18nConnectionError: environment.connection.i18nError }),
     connectionErrorTraceId: environment.connection.traceId,
-    isExpectedOffline:
-      environment.serverConfig?.environment.alwaysOn === false &&
-      (environment.connection.phase === "connecting" ||
-        (environment.connection.phase === "reconnecting" &&
-          environment.connection.awaitingApproval !== true)),
+    isExpectedOffline: isExpectedOffline(environment),
   };
+}
+
+/** See `EnvironmentConnectionSummary.isExpectedOffline`. */
+export function isExpectedOffline(environment: EnvironmentPresentation): boolean {
+  return (
+    environment.serverConfig?.environment.alwaysOn === false &&
+    (environment.connection.phase === "connecting" ||
+      (environment.connection.phase === "reconnecting" &&
+        environment.connection.awaitingApproval !== true))
+  );
 }
 
 export function createEnvironmentSummaryAtoms(input: {

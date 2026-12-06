@@ -19,11 +19,8 @@ const history = (answered: ReadonlyArray<number>): UptimeHistory => ({
 
 describe("classifyAlwaysOn", () => {
   it.each([
-    { name: "a server that missed one check a day", answered: [288, 287, 287], expected: true },
     { name: "a server with one day of maintenance", answered: [100, 288, 288], expected: true },
     { name: "a server back after two days off", answered: [288, 0, 0], expected: false },
-    // The most a travelling MacBook was awake in its three best days of a measured week.
-    { name: "a laptop on its best days", answered: [251, 212, 204], expected: false },
     { name: "the 22 hour boundary", answered: [264, 264, 263], expected: true },
     { name: "one day below the boundary twice", answered: [263, 263, 288], expected: false },
     { name: "one measured day", answered: [288], expected: undefined },

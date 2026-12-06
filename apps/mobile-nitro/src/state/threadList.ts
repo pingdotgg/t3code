@@ -95,6 +95,7 @@ export const threadShellSyncAtom = Atom.make((get) => {
 const environmentShellSummaryAtom = createEnvironmentShellSummaryAtom({
   catalogValueAtom: environmentCatalog.catalogValueAtom,
   shellStateValueAtom: environmentShell.stateValueAtom,
+  presentationAtom: environmentPresentations.presentationAtom,
 });
 
 // A disconnected environment's retries also leave its shell synchronizing.
