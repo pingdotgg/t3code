@@ -505,7 +505,7 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
     url: String,
     mimeType: String,
     name: String,
-    toastMessage: String,
+    messages: MediaSaveMessages,
   ): Promise<Unit> =
     Promise.async {
       if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
@@ -573,9 +573,9 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
           throw it
         }
       }
-      if (toastMessage.isNotBlank()) {
+      if (messages.saved.isNotBlank()) {
         mainHandler.post {
-          Toast.makeText(context, toastMessage, Toast.LENGTH_SHORT).show()
+          Toast.makeText(context, messages.saved, Toast.LENGTH_SHORT).show()
         }
       }
     }
@@ -921,10 +921,15 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
       }
     }
 
-  override fun previewCacheFiles(paths: Array<String>, names: Array<String>, index: Double) {
+  override fun previewCacheFiles(
+    paths: Array<String>,
+    names: Array<String>,
+    index: Double,
+    labels: CacheFilePreviewLabels,
+  ) {
     mainHandler.post {
       val activity = runCatching { AndroidHost.activity }.getOrNull() ?: return@post
-      CacheFilePreviewer.show(activity, paths, names, index.toInt())
+      CacheFilePreviewer.show(activity, paths, names, index.toInt(), labels)
     }
   }
 

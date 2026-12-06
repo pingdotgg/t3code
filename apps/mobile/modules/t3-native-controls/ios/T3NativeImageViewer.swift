@@ -1,6 +1,19 @@
+import ExpoModulesCore
 import ImageIO
 import Photos
 import UIKit
+
+struct T3ImageViewerLabels: Record {
+  @Field var loadFailed = ""
+  @Field var retry = ""
+  @Field var save = ""
+  @Field var saved = ""
+  @Field var saveFailed = ""
+  @Field var photosAccessDenied = ""
+  @Field var photosSaveFailed = ""
+  @Field var ok = ""
+  @Field var counters: [String] = []
+}
 
 /// Full-screen image gallery modelled on Messages. It opens at once from the tapped thumbnail's
 /// own pixels and sharpens when the original arrives, so a slow or failed load never holds it back.
@@ -35,12 +48,14 @@ final class T3NativeImageViewer: NSObject {
     super.init()
   }
 
-  func present(urls: [URL?], titles: [String], selectedIndex: Int, from presenter: UIViewController) {
+  func present(
+    urls: [URL?], titles: [String], labels: T3ImageViewerLabels, selectedIndex: Int, from presenter: UIViewController
+  ) {
     self.urls = urls
     self.titles = titles
     files = Array(repeating: nil, count: urls.count)
     currentIndex = selectedIndex
-    let viewer = T3ImageViewerController(titles: titles, selectedIndex: selectedIndex)
+    let viewer = T3ImageViewerController(titles: titles, labels: labels, selectedIndex: selectedIndex)
     viewer.sourceView = { [weak self] index in self?.sourceView(index) }
     viewer.fileForPage = { [weak self] index in self?.file(at: index) }
     viewer.onRetry = { [weak self] index in self?.load(index, retry: true) }
@@ -281,9 +296,11 @@ private final class T3ImageViewerPage: UIView, UIScrollViewDelegate {
   private var laidOutSize = CGSize.zero
   private(set) var isFull = false
   var onRetry: (() -> Void)?
+  private let labels: T3ImageViewerLabels
 
-  override init(frame: CGRect) {
-    super.init(frame: frame)
+  init(labels: T3ImageViewerLabels) {
+    self.labels = labels
+    super.init(frame: .zero)
     scroll.delegate = self
     scroll.showsVerticalScrollIndicator = false
     scroll.showsHorizontalScrollIndicator = false
@@ -312,14 +329,14 @@ private final class T3ImageViewerPage: UIView, UIScrollViewDelegate {
     icon.tintColor = UIColor(white: 1, alpha: 0.8)
     icon.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: 28, weight: .regular)
     let label = UILabel()
-    label.text = "This image could not be loaded."
+    label.text = labels.loadFailed
     label.textColor = UIColor(white: 1, alpha: 0.8)
     label.font = .preferredFont(forTextStyle: .subheadline)
     label.adjustsFontForContentSizeCategory = true
     label.textAlignment = .center
     label.numberOfLines = 0
     var configuration = UIButton.Configuration.gray()
-    configuration.title = "Try Again"
+    configuration.title = labels.retry
     configuration.cornerStyle = .capsule
     configuration.baseForegroundColor = .white
     configuration.baseBackgroundColor = UIColor(white: 1, alpha: 0.18)
@@ -479,6 +496,7 @@ final class T3ImageViewerController: UIViewController, UIScrollViewDelegate, UIG
   var onDismissed: () -> Void = {}
 
   private let titles: [String]
+  private let labels: T3ImageViewerLabels
   private var currentIndex: Int
   private let backdrop = UIView()
   private let pager = UIScrollView()
@@ -497,14 +515,15 @@ final class T3ImageViewerController: UIViewController, UIScrollViewDelegate, UIG
   private var laidOutSize = CGSize.zero
   private var isLayingOut = false
   private lazy var saveItem = UIBarButtonItem(
-    title: "Save to Photos", image: UIImage(systemName: "square.and.arrow.down"),
+    title: labels.save, image: UIImage(systemName: "square.and.arrow.down"),
     primaryAction: UIAction { [weak self] _ in self?.save() })
   private lazy var shareItem = UIBarButtonItem(
     systemItem: .action, primaryAction: UIAction { [weak self] _ in self?.share() })
   private static let pageGap: CGFloat = 20
 
-  init(titles: [String], selectedIndex: Int) {
+  init(titles: [String], labels: T3ImageViewerLabels, selectedIndex: Int) {
     self.titles = titles
+    self.labels = labels
     currentIndex = selectedIndex
     super.init(nibName: nil, bundle: nil)
   }
@@ -532,7 +551,7 @@ final class T3ImageViewerController: UIViewController, UIScrollViewDelegate, UIG
     pager.isHidden = true
     view.addSubview(pager)
     for index in titles.indices {
-      let page = T3ImageViewerPage()
+      let page = T3ImageViewerPage(labels: labels)
       page.imageView.accessibilityLabel = titles[index]
       page.onRetry = { [weak self] in self?.onRetry(index) }
       page.scroll.panGestureRecognizer.require(toFail: dismissPan)
@@ -586,7 +605,7 @@ final class T3ImageViewerController: UIViewController, UIScrollViewDelegate, UIG
   private func updateTitle() {
     updateActions()
     let title = titles[safe: currentIndex]
-    let counter = titles.count > 1 ? "\(currentIndex + 1) of \(titles.count)" : nil
+    let counter = titles.count > 1 ? labels.counters[safe: currentIndex] : nil
     navigationItem.title = title
     if #available(iOS 26.0, *) { navigationItem.subtitle = counter }
     titleLabel.text = title
@@ -870,7 +889,7 @@ final class T3ImageViewerController: UIViewController, UIScrollViewDelegate, UIG
     PHPhotoLibrary.requestAuthorization(for: .addOnly) { [weak self] status in
       guard status == .authorized || status == .limited else {
         cleanUp()
-        DispatchQueue.main.async { self?.showSaveError("Allow T3 Code to add photos in Settings.") }
+        DispatchQueue.main.async { self?.showSaveError(self?.labels.photosAccessDenied ?? "") }
         return
       }
       PHPhotoLibrary.shared().performChanges({
@@ -885,7 +904,7 @@ final class T3ImageViewerController: UIViewController, UIScrollViewDelegate, UIG
           if saved {
             self?.confirmSaved()
           } else {
-            self?.showSaveError(error?.localizedDescription ?? "Photos could not save this image.")
+            self?.showSaveError(error?.localizedDescription ?? self?.labels.photosSaveFailed ?? "")
           }
         }
       })
@@ -894,7 +913,7 @@ final class T3ImageViewerController: UIViewController, UIScrollViewDelegate, UIG
 
   private func confirmSaved() {
     UINotificationFeedbackGenerator().notificationOccurred(.success)
-    UIAccessibility.post(notification: .announcement, argument: "Saved to Photos")
+    UIAccessibility.post(notification: .announcement, argument: labels.saved)
     saveItem.image = UIImage(systemName: "checkmark")
     DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
       self?.saveItem.image = UIImage(systemName: "square.and.arrow.down")
@@ -902,8 +921,8 @@ final class T3ImageViewerController: UIViewController, UIScrollViewDelegate, UIG
   }
 
   private func showSaveError(_ message: String) {
-    let alert = UIAlertController(title: "Could not save image", message: message, preferredStyle: .alert)
-    alert.addAction(UIAlertAction(title: "OK", style: .default))
+    let alert = UIAlertController(title: labels.saveFailed, message: message, preferredStyle: .alert)
+    alert.addAction(UIAlertAction(title: labels.ok, style: .default))
     present(alert, animated: true)
   }
 
