@@ -93,6 +93,7 @@ export const NativeImageJob = Schema.Struct({
 export const JobStatus = Schema.Struct({
   kind: Schema.String,
   status: Schema.String,
+  sessionID: Schema.optionalKey(Schema.String),
   childSessionID: Schema.optionalKey(Schema.String),
 });
 
