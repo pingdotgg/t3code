@@ -9,7 +9,10 @@ const state = vi.hoisted(() => ({ shell: null as unknown }));
 vi.mock(import("../ChatView"), () => ({
   default: (() => <input aria-label="Side chat message" />) as never,
 }));
-vi.mock(import("../ThreadRouteView"), () => ({ useOpenThreadFamily: () => {} }) as never);
+vi.mock(
+  import("../ThreadRouteView"),
+  () => ({ useOpenThreadFamily: () => {}, useThreadLoadFailure: () => null }) as never,
+);
 vi.mock(import("~/state/session"), async (original) => ({
   ...(await original()),
   useEnvironmentScope: () => true,
