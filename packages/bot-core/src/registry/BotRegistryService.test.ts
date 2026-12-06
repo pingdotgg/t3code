@@ -357,4 +357,39 @@ describe("BotRegistryService", () => {
     assert.notInclude(first, "OtherBot");
     assert.operator(first.split(/\s+/).length, "<", 280);
   });
+
+  it.effect("serializes concurrent legacy schema migrations without duplicate-column races", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`
+        CREATE TABLE bot_profiles (
+          id TEXT PRIMARY KEY,
+          name TEXT NOT NULL,
+          description TEXT NOT NULL,
+          instructions TEXT NOT NULL,
+          avatar_shape TEXT NOT NULL,
+          avatar_cover_color TEXT NOT NULL,
+          avatar_face_color TEXT NOT NULL,
+          model_selection_json TEXT,
+          workspace_path TEXT NOT NULL,
+          section_id TEXT,
+          is_primary INTEGER NOT NULL CHECK (is_primary IN (0, 1)),
+          pinned_at TEXT,
+          hidden INTEGER NOT NULL CHECK (hidden IN (0, 1)),
+          unread INTEGER NOT NULL CHECK (unread IN (0, 1)),
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          deleted_at TEXT
+        )
+      `;
+      yield* Effect.all([ensureBotRegistrySchema(), ensureBotRegistrySchema()], {
+        concurrency: "unbounded",
+      });
+      const columns = yield* sql<{ readonly name: string }>`PRAGMA table_info(bot_profiles)`;
+      const names = new Set(columns.map((c) => c.name));
+      assert.isTrue(names.has("app_access_json"));
+      assert.isTrue(names.has("loop_model_selection_json"));
+      assert.isTrue(names.has("coder_model_selection_json"));
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
 });
