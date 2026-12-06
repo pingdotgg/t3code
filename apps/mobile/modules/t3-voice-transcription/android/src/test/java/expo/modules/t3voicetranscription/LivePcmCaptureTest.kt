@@ -213,7 +213,9 @@ class LivePcmCaptureTest {
     }
   }
 
-  @Test fun abortingWhileBlockingReadReturnsZeroDoesNotReportMicrophoneError() = runBlocking(Dispatchers.IO) {
+  @Test fun abortDuringBlockingReadDoesNotReportMicrophoneError() = runBlocking(
+    Dispatchers.IO
+  ) {
     val enteredRead = CountDownLatch(1)
     val unblocked = CountDownLatch(1)
     val source = object : PcmCaptureSource {
@@ -257,7 +259,7 @@ class LivePcmCaptureTest {
     }
   }
 
-  @Test fun fallsBackToBasicModeWithoutLosingLiveAudioWhenAdvancedFailsWithAiCoreLimits() = runTest {
+  @Test fun basicFallbackReplaysAllLiveAudio() = runTest {
     val source = Source()
     val outputs = mapOf(
       SpeechRecognizerOptions.Mode.MODE_ADVANCED to Output(),
@@ -292,7 +294,12 @@ class LivePcmCaptureTest {
                       emit(SpeechRecognizerResponse.ErrorResponse(aiCoreError))
                     } else {
                       output.ended.await()
-                      emit(SpeechRecognizerResponse.FinalTextResponse("Recovered on basic.", emptyList()))
+                      emit(
+                        SpeechRecognizerResponse.FinalTextResponse(
+                          "Recovered on basic.",
+                          emptyList()
+                        )
+                      )
                       emit(SpeechRecognizerResponse.CompletedResponse)
                     }
                   }

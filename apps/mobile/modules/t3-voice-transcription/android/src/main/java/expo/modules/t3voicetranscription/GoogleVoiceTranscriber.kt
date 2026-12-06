@@ -67,7 +67,7 @@ internal suspend fun prepareGoogleVoiceTranscription(
   )
 }
 
-internal suspend fun prepareModel(client: GoogleSpeechClient): Boolean = try {
+private suspend fun prepareModel(client: GoogleSpeechClient): Boolean = try {
   val status = client.checkStatus()
   if (status == FeatureStatus.UNAVAILABLE) {
     false
@@ -142,6 +142,21 @@ internal suspend fun transcribeWithModeFallback(
   }
   runMode(SpeechRecognizerOptions.Mode.MODE_BASIC)
 }
+
+internal suspend fun transcribeWithBasicFallback(
+  context: Context,
+  locale: Locale,
+  mode: Int,
+  run: suspend (MlKitSpeechClient) -> String
+): String = transcribeWithModeFallback(
+  mode = mode,
+  runMode = { activeMode -> MlKitSpeechClient(context, locale, activeMode).use { run(it) } },
+  prepareFallback = {
+    MlKitSpeechClient(context, locale, SpeechRecognizerOptions.Mode.MODE_BASIC).use {
+      prepareModel(it)
+    }
+  }
+)
 
 internal suspend fun collectGoogleVoiceTranscript(
   responses: Flow<SpeechRecognizerResponse>

@@ -38,6 +38,7 @@ internal class LivePcmCapture(
   val progress: StateFlow<CaptureProgress> = _progress
 
   @Volatile private var stopping = false
+
   @Volatile private var aborted = false
   private var sourceStopped = false
   private var sourceReleased = false
