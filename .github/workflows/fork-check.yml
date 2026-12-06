@@ -1,13 +1,13 @@
-# The gate for pull requests into placement-profiles, fork-kit's sync PRs
+# The gate for pull requests into main, fork-kit's sync PRs
 # included: the checks fork-nightly.yml runs before it builds a release.
 # Upstream's ci.yml runs on Blacksmith runners this fork does not have.
 name: Fork check
 
 on:
   pull_request:
-    branches: [placement-profiles]
+    branches: [main]
   push:
-    branches: [placement-profiles]
+    branches: [main]
   workflow_dispatch:
 
 permissions:
