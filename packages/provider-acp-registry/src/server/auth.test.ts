@@ -10,7 +10,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import type * as AcpSchema from "effect-acp/compat";
-import { AcpRequestError } from "effect-acp/errors";
+import { AcpRequestError, AcpTransportError } from "effect-acp/errors";
 
 import * as PtyAdapter from "@t3tools/shared/PtyAdapter";
 import { makeAcpRegistryAuth } from "./auth.ts";
@@ -60,12 +60,12 @@ const catalog: AcpRegistrySupport.AcpRegistryCatalog["Service"] = {
 
 const makeHarness = (
   method: AcpSchema.AuthMethod,
-  failVerification: boolean | "transient" = false,
+  failVerification: boolean | "transient" | "timeout" = false,
   settings = decodeSettings({ agentId: "test-agent" }),
   providerInstanceId = instanceId,
   authenticateError?: AcpRequestError,
   recoverySessionId?: string,
-  canList = true,
+  canList: boolean | "denied" = true,
 ) =>
   Effect.gen(function* () {
     const verify = yield* Deferred.make<void>();
@@ -98,6 +98,7 @@ const makeHarness = (
       makeRuntime: () =>
         Effect.gen(function* () {
           const id = ++runtimes;
+          let retired = false;
           yield* Effect.addFinalizer(() =>
             Effect.sync(() => {
               closed.push(id);
@@ -124,8 +125,14 @@ const makeHarness = (
               cwd === `/worktrees/${nativeId}` &&
               (nativeId === recoverySessionId || nativeId === "other")
                 ? Deferred.await(verify).pipe(
-                    Effect.andThen(
-                      failVerification
+                    Effect.andThen((): Effect.Effect<void, AcpTransportError | AcpRequestError> => {
+                      if (failVerification === "timeout") {
+                        retired = true;
+                        return Effect.fail(
+                          new AcpTransportError({ detail: "Read timed out", cause: undefined }),
+                        );
+                      }
+                      return failVerification
                         ? Effect.fail(
                             new AcpRequestError({
                               method: "session/load",
@@ -133,8 +140,8 @@ const makeHarness = (
                               errorMessage: "https://private.example/?token=test",
                             }),
                           )
-                        : Effect.void,
-                    ),
+                        : Effect.void;
+                    }),
                   )
                 : Effect.fail(
                     new AcpRequestError({
@@ -143,7 +150,16 @@ const makeHarness = (
                       errorMessage: nativeId === "restricted" ? "Read denied" : "Missing session",
                     }),
                   ),
-            listSessions: () => Deferred.await(verify).pipe(Effect.as({ sessions: [] })),
+            listSessions: () =>
+              retired || canList === "denied"
+                ? Effect.fail(
+                    new AcpRequestError({
+                      method: "session/list",
+                      code: -32000,
+                      errorMessage: "Listing unavailable",
+                    }),
+                  )
+                : Deferred.await(verify).pipe(Effect.as({ sessions: [] })),
             handleElicitation: (handler) =>
               Effect.sync(() => {
                 elicitation = handler;
@@ -425,6 +441,8 @@ it.effect.each([
   { canList: false, failure: true },
   { canList: true, failure: true },
   { canList: true, failure: "transient" },
+  { canList: true, failure: "timeout" },
+  { canList: "denied", failure: "transient" },
 ] as const)(
   "checks workspace sign-in independently of failed reads (listing: $canList, failure: $failure)",
   ({ canList, failure }) =>
@@ -448,14 +466,18 @@ it.effect.each([
       h.exit(0);
       yield* h.phase("verifying");
       yield* Deferred.succeed(h.verify, undefined);
-      if (canList) {
+      if (canList === true) {
         yield* h.phase("succeeded");
         assert.deepEqual(h.changed, [true]);
-      } else
+      } else {
         assert.equal(
           (yield* h.phase("failed")).message,
-          "The provider could not reopen the conversation after sign-in.",
+          canList === "denied"
+            ? "The provider could not list sessions after sign-in."
+            : "The provider could not reopen the conversation after sign-in.",
         );
+        assert.deepEqual(h.changed, []);
+      }
       assert.deepEqual(verified, []);
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );

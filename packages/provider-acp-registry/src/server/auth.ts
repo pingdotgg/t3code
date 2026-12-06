@@ -370,6 +370,9 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
         ) {
           const ids = yield* options.recoverySessionIds ?? Effect.succeed([]);
           const { canList, canLoad, canResume } = nativeSessionCapabilities(response);
+          const listing = canList
+            ? yield* Effect.result(session.listSessions().pipe(Effect.asVoid))
+            : undefined;
           if (ids.length > 0 && (!canList || canLoad || canResume)) {
             let lastFailure: EffectAcpErrors.AcpError | undefined;
             let verified = false;
@@ -395,22 +398,17 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
               }
             }
             if (verified) return;
-            if (!canList)
+            if (!listing)
               return yield* sessionVerificationFailure(
                 "The provider could not reopen the conversation after sign-in.",
                 lastFailure,
               );
           }
-          if (canList) {
-            yield* session
-              .listSessions()
-              .pipe(
-                Effect.mapError((cause) =>
-                  sessionVerificationFailure(
-                    "The provider could not list sessions after sign-in.",
-                    cause,
-                  ),
-                ),
+          if (listing) {
+            if (listing._tag === "Failure")
+              return yield* sessionVerificationFailure(
+                "The provider could not list sessions after sign-in.",
+                listing.failure,
               );
             return;
           }
