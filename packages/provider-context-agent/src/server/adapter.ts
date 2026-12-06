@@ -43,6 +43,7 @@ import {
   CONTEXT_AGENT_EFFORT_CONFIG_ID,
   contextAgentModeForPolicy,
   contextAgentReportedGoal,
+  contextAgentSteersWithPrompt,
   makeContextAgentAcpRuntime,
 } from "./acpSupport.ts";
 import {
@@ -211,6 +212,8 @@ function makeContextAgentAcpAdapterFlavor(
     // The engine starts runs by itself (the board calls the planner, a notification wakes the
     // conversation) and the bridge sends them outside a prompt; each shows as a turn of its own.
     enablePostSettleContinuation: true,
+    // A message sent while a turn runs goes into the engine's running run.
+    steersWithPrompt: contextAgentSteersWithPrompt,
     applyModelSelection: ({ startResult, modelSelection }) =>
       applyContextAgentModelSelection(options, startResult.sessionId, modelSelection),
     // The app takes a conversation's model over HTTP, so a thread switches models in session

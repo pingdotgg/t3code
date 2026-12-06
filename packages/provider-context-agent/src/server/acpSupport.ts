@@ -125,6 +125,21 @@ export function contextAgentReportedGoal(
   return Option.isSome(reported) ? reported.value["context-agent"].goal : undefined;
 }
 
+const BridgeSteering = Schema.Struct({
+  "context-agent": Schema.Struct({ steersWithPrompt: Schema.Literal(true) }),
+});
+const decodeBridgeSteering = Schema.decodeUnknownOption(BridgeSteering);
+
+/**
+ * Whether the bridge steers a running turn with another `session/prompt`: the app puts the new
+ * message into the running run. The bridge says so at initialize, under
+ * `agentCapabilities._meta["context-agent"].steersWithPrompt`; an older bridge refuses such a
+ * prompt instead.
+ */
+export const contextAgentSteersWithPrompt = (
+  initializeResult: EffectAcpSchema.InitializeResponse,
+): boolean => Option.isSome(decodeBridgeSteering(initializeResult.agentCapabilities?._meta));
+
 /** context-agent answers a cancelled prompt only when the next prompt arrives. */
 export const CONTEXT_AGENT_ACP_CANCEL_BEHAVIOR = "wait-for-prompt" as const;
 

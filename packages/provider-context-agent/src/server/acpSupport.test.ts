@@ -3,7 +3,11 @@ import type * as EffectAcpSchema from "effect-acp/compat";
 
 import { ProviderAdapterV2RuntimePolicy } from "@t3tools/provider-core/server/ProviderAdapter";
 
-import { contextAgentModeForPolicy, contextAgentReportedGoal } from "./acpSupport.ts";
+import {
+  contextAgentModeForPolicy,
+  contextAgentReportedGoal,
+  contextAgentSteersWithPrompt,
+} from "./acpSupport.ts";
 
 const policy = (runtimeMode: ProviderAdapterV2RuntimePolicy["runtimeMode"]) =>
   ProviderAdapterV2RuntimePolicy.make({ runtimeMode, interactionMode: "default", cwd: "/work" });
@@ -60,5 +64,22 @@ describe("context-agent goal reports", () => {
         update: { sessionUpdate: "usage_update", used: 1, size: 2 },
       }),
     );
+  });
+});
+
+describe("context-agent prompt steering", () => {
+  const initialize = (meta: Record<string, unknown> | undefined) =>
+    ({
+      protocolVersion: 1,
+      agentCapabilities: meta === undefined ? {} : { _meta: meta },
+    }) as EffectAcpSchema.InitializeResponse;
+
+  it("steers only when the bridge says it does", () => {
+    assert.isTrue(
+      contextAgentSteersWithPrompt(initialize({ "context-agent": { steersWithPrompt: true } })),
+    );
+    // An older bridge refuses a prompt sent while one runs.
+    assert.isFalse(contextAgentSteersWithPrompt(initialize(undefined)));
+    assert.isFalse(contextAgentSteersWithPrompt(initialize({ "context-agent": {} })));
   });
 });
