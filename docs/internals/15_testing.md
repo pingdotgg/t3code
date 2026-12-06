@@ -32,6 +32,7 @@ Rules for writing tests, and for asking for them in review.
   - `rerender` needs a fresh element on every call.
   - No lifecycle hooks and no module-level mutable state. Shared mock state that `vi.mock` factories read is reset by a `setup()` call at the top of the test.
   - `router` is on by default. Pass `router: false` only with a one-line comment saying why.
+  - A component whose layout or keyboard depends on its pane renders with `renderInSplitPane` from `apps/web/test/splitPane.tsx`: it loads `index.css`, sizes the window and panes (one narrow pane, or several split), and gives each pane its `LayoutPaneContext`. A bare `render` has no styles, the runner's default window and one focused pane, so overflow and cross-pane focus bugs pass there.
 
   ```tsx
   it("saves on Enter", async () => {
