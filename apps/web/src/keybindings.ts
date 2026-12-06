@@ -13,13 +13,12 @@ import {
 } from "@t3tools/contracts";
 import {
   duplicateSymbolLetterKey,
-  KEYBINDING_WHEN_ALIASES,
-  parseKeybindingWhenExpression,
   isMacPlatform,
   matchesKeybindingShortcut,
   matchesKeybindingShortcutModifiers,
   normalizeEventKey,
   resolveEventKeys,
+  resolveShortcutForComposerModifier,
   type ShortcutEventLike as SharedShortcutEventLike,
   type ShortcutModifierStateLike,
   type ShortcutKeyboardLayoutMap,
@@ -98,22 +97,12 @@ function resolveContext(options: ShortcutMatchOptions | undefined): ShortcutMatc
   };
 }
 
-const keybindingWhenAliases = new Map(
-  [...KEYBINDING_WHEN_ALIASES].map(([name, expression]) => [
-    name,
-    parseKeybindingWhenExpression(expression),
-  ]),
-);
-
 function evaluateWhenNode(node: KeybindingWhenNode, context: ShortcutMatchContext): boolean {
   switch (node.type) {
-    case "identifier": {
-      const alias = keybindingWhenAliases.get(node.name);
-      if (alias) return evaluateWhenNode(alias, context);
+    case "identifier":
       if (node.name === "true") return true;
       if (node.name === "false") return false;
       return Object.hasOwn(context, node.name) && Boolean(context[node.name]);
-    }
     case "not":
       return !evaluateWhenNode(node.node, context);
     case "and":
@@ -151,23 +140,7 @@ export function shortcutForContext(
   binding: ResolvedKeybindingRule,
   context: Partial<ShortcutMatchContext>,
 ) {
-  const shortcut = binding.shortcut;
-  // Resolve persisted Mod+Enter against send preference without rewriting saved shortcuts.
-  if (
-    context.composerRequiresModifier &&
-    (binding.command === "composer.sendAlternate" ||
-      binding.command === "composer.sendBackground" ||
-      binding.command === "composer.sendAndNextThread") &&
-    shortcut.key === "enter" &&
-    shortcut.modKey &&
-    !shortcut.metaKey &&
-    !shortcut.ctrlKey &&
-    !shortcut.altKey &&
-    !shortcut.shiftKey
-  ) {
-    return { ...shortcut, shiftKey: true };
-  }
-  return shortcut;
+  return resolveShortcutForComposerModifier(binding, Boolean(context.composerRequiresModifier));
 }
 
 export function effectiveShortcutsForCommand(

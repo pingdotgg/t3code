@@ -5,11 +5,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
-import {
-  compactKeybindingsForWire,
-  compileResolvedKeybindingsConfig,
-  DEFAULT_RESOLVED_KEYBINDINGS,
-} from "@t3tools/shared/keybindings";
+import { compileResolvedKeybindingsConfig } from "@t3tools/shared/keybindings";
 import * as atomCommands from "../../state/use-atom-command";
 
 vi.mock(import("../../state/session"), async (original) => ({
@@ -30,13 +26,8 @@ vi.mock(import("./SettingsScopeContext"), async (original) => ({
       environmentId: "env",
       label: "Build workstation",
       serverConfig: {
-        keybindings: compactKeybindingsForWire([
-          ...DEFAULT_RESOLVED_KEYBINDINGS.filter(
-            (rule) => rule.command !== "composer.sendBackground",
-          ),
-          ...compileResolvedKeybindingsConfig([
-            { command: "composer.sendBackground", key: "mod+alt+enter", when: "false" },
-          ]),
+        keybindings: compileResolvedKeybindingsConfig([
+          { command: "composer.sendBackground", key: "mod+alt+enter", when: "false" },
         ]),
         keybindingsConfigPath: null,
         availableEditors: [],
@@ -119,7 +110,7 @@ it("re-enables Save when a When editor closes on an expression it could not pars
   await expect.element(screen.getByRole("button", { name: "Save" })).toBeEnabled();
 });
 
-it("expands compacted when aliases in the visual editor so individual conditions can be removed and saved", async () => {
+it("edits individual right-panel when conditions in the visual editor and saves them", async () => {
   const mutate = vi.fn(async () => ({ _tag: "Success", value: [] }));
   await vi.mocked(atomCommands.useAtomCommand).withImplementation(
     () => mutate as never,

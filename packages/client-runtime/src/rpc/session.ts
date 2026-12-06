@@ -1,11 +1,15 @@
 import { msg } from "gt-i18n";
 import { translatableDetail } from "../errors/translatable.ts";
 import {
+  applyServerProviderDeltas,
+  SERVER_SETTINGS_DEFAULTS_DIGEST,
   type ServerConfig,
   type ServerConfigStreamEvent,
+  type ServerProvider,
   WsSubscribeServerConfigRpc,
   WS_METHODS,
 } from "@t3tools/contracts";
+import { KEYBINDINGS_DEFAULTS_DIGEST } from "@t3tools/shared/keybindings";
 import {
   DEFAULT_SOCKET_ACK_WINDOW,
   joinSocketFrameParts,
@@ -172,6 +176,8 @@ export interface RpcSession {
 
 export interface RpcSessionOptions {
   readonly omitKeybindings?: boolean;
+  readonly keybindingsOverridesOnly?: boolean;
+  readonly sparseSettings?: boolean;
   readonly environmentThemes?: boolean;
   readonly usageLimitSources?: boolean;
   readonly hostPressure?: boolean;
@@ -180,7 +186,6 @@ export interface RpcSessionOptions {
   readonly providerCatalogDigests?: boolean;
   readonly providerStatusDeltas?: boolean;
   readonly modelCapabilityProfiles?: boolean;
-  readonly compactKeybindingWhen?: boolean;
   readonly pingInterval?: Duration.Input;
   readonly onInitialConfig?: () => void;
 }
@@ -300,8 +305,12 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
   options: RpcSessionOptions = {},
 ) {
   const webSocketConstructor = yield* Socket.WebSocketConstructor;
+  const keybindingsOverridesOnly =
+    options.omitKeybindings !== true && options.keybindingsOverridesOnly === true;
   const serverConfigInput: ServerConfigSubscriptionInput = {
     ...(options.omitKeybindings === true ? { omitKeybindings: true } : {}),
+    ...(keybindingsOverridesOnly ? { keybindingsOverridesOnly: true } : {}),
+    ...(options.sparseSettings === true ? { sparseSettings: true } : {}),
     ...(options.environmentThemes === true ? { environmentThemes: true } : {}),
     ...(options.usageLimitSources === true ? { usageLimitSources: true } : {}),
     ...(options.hostPressure === true ? { hostPressure: true } : {}),
@@ -310,17 +319,31 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
     ...(options.providerCatalogDigests === true ? { providerCatalogDigests: true } : {}),
     ...(options.providerStatusDeltas === true ? { providerStatusDeltas: true } : {}),
     ...(options.modelCapabilityProfiles === true ? { modelCapabilityProfiles: true } : {}),
-    ...(options.compactKeybindingWhen === true ? { compactKeybindingWhen: true } : {}),
   };
   // Config state merges the snapshots it fetches back in, so no subscriber needs them broadcast.
-  const onDemandSnapshots = (input: ServerConfigSubscriptionInput) => ({
+  const withWireSubscriptionDefaults = (input: ServerConfigSubscriptionInput) => ({
     ...input,
     workspaceSnapshotsOnDemand: true,
+    ...(input.omitKeybindings !== true &&
+    input.keybindingsOverridesOnly === true &&
+    input.keybindingsDefaultsDigest === undefined
+      ? { keybindingsDefaultsDigest: KEYBINDINGS_DEFAULTS_DIGEST }
+      : {}),
+    ...(input.sparseSettings === true && input.settingsDefaultsDigest === undefined
+      ? { settingsDefaultsDigest: SERVER_SETTINGS_DEFAULTS_DIGEST }
+      : {}),
   });
   const pingInterval =
     options.pingInterval === undefined
       ? DEFAULT_PING_INTERVAL
       : Duration.fromInputUnsafe(options.pingInterval);
+  const withoutDeltaOptions = (
+    input: ServerConfigSubscriptionInput,
+  ): ServerConfigSubscriptionInput => {
+    const { providerStatusDeltas: _deltas, ...rest } = input;
+    return rest;
+  };
+  const sessionWireSubscriptionInput = withWireSubscriptionDefaults(serverConfigInput);
 
   const connect = Effect.fnUntraced(function* (connection: PreparedConnection) {
     const via = connection.target._tag === "RelayConnectionTarget" ? "relay" : "direct";
@@ -520,12 +543,77 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
     // An interrupt while the session is not closing came from the server; it ends the subscription.
     let closingSession = false;
     const configRequestedAtMs = yield* Clock.currentTimeMillis;
-    const serverConfigSource = protocolClient[WS_METHODS.subscribeServerConfig](
-      onDemandSnapshots(serverConfigInput),
-    ).pipe(
-      Stream.runForEach((wireEvent) =>
+    const openResolvedServerConfigStream = (
+      input: ServerConfigSubscriptionInput,
+    ): ServerConfigSubscription => {
+      // Expand compact snapshots, keybindings, profiles, and settings first, then resolve
+      // provider deltas against this stream's wire lists alone so fetched catalogs never leak
+      // back in and missing lists recover once on the same socket without delta flags.
+      const subscribeOnce = (
+        requestInput: ServerConfigSubscriptionInput,
+        canFallbackToFull: boolean,
+      ): ServerConfigSubscription =>
+        Stream.unwrap(
+          Effect.sync(() => {
+            let wireProviders: ReadonlyArray<ServerProvider> = [];
+            let wireSettings: ServerConfig["settings"] | undefined;
+            let needsFullFallback = false;
+            const resolved = protocolClient[WS_METHODS.subscribeServerConfig](
+              withWireSubscriptionDefaults(requestInput),
+            ).pipe(
+              Stream.map((wireEvent): ServerConfigStreamEvent | null => {
+                const expanded = expandServerConfigStreamEvent(
+                  wireEvent,
+                  wireSettings === undefined ? undefined : { settings: wireSettings },
+                );
+                if (expanded.type === "snapshot") {
+                  wireProviders = expanded.config.providers;
+                  wireSettings = expanded.config.settings;
+                  return expanded;
+                }
+                if (expanded.type === "settingsUpdated") {
+                  wireSettings = expanded.payload.settings;
+                  return expanded;
+                }
+                if (expanded.type === "providerStatuses") {
+                  wireProviders = expanded.payload.providers;
+                  return expanded;
+                }
+                if (expanded.type === "providerStatusDeltas") {
+                  const rebuilt = applyServerProviderDeltas(
+                    wireProviders,
+                    expanded.payload.providers,
+                  );
+                  if (canFallbackToFull && rebuilt.length < expanded.payload.providers.length) {
+                    needsFullFallback = true;
+                    return null;
+                  }
+                  wireProviders = rebuilt;
+                  return {
+                    version: 1,
+                    type: "providerStatuses",
+                    payload: { providers: rebuilt },
+                  };
+                }
+                return expanded;
+              }),
+              Stream.takeWhile((event): event is ServerConfigStreamEvent => event !== null),
+            );
+            return Stream.concat(
+              resolved,
+              Stream.suspend(() =>
+                needsFullFallback
+                  ? subscribeOnce(withoutDeltaOptions(requestInput), false)
+                  : Stream.empty,
+              ),
+            );
+          }),
+        );
+      return subscribeOnce(input, input.providerStatusDeltas === true);
+    };
+    const serverConfigSource = openResolvedServerConfigStream(serverConfigInput).pipe(
+      Stream.runForEach((event) =>
         Effect.gen(function* () {
-          const event = expandServerConfigStreamEvent(wireEvent);
           const isInitialConfig =
             event.type === "snapshot" && !Deferred.isDoneUnsafe(initialConfigDeferred);
           if (isInitialConfig) {
@@ -713,16 +801,18 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
           }),
       ),
     );
-    const subscribeServerConfig = (input: ServerConfigSubscriptionInput = serverConfigInput) =>
-      Stream.unwrap(
+    const subscribeServerConfig = (input: ServerConfigSubscriptionInput = serverConfigInput) => {
+      const wireInput = withWireSubscriptionDefaults(input);
+      return Stream.unwrap(
         validatedInitialConfig.pipe(
           Effect.as(
-            Equal.equals(input, serverConfigInput)
+            Equal.equals(wireInput, sessionWireSubscriptionInput)
               ? serverConfigEvents
-              : protocolClient[WS_METHODS.subscribeServerConfig](onDemandSnapshots(input)),
+              : openResolvedServerConfigStream(input),
           ),
         ),
       );
+    };
     const probe = initialConfig.pipe(
       Effect.flatMap(() =>
         Effect.gen(function* () {

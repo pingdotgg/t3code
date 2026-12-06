@@ -1,12 +1,13 @@
 import {
-  worstHostPressureLevel,
   applyServerProviderDeltas,
+  applyServerSettingsWirePatch,
   expandCompactServerConfig,
   expandProviderModelCapabilities,
+  worstHostPressureLevel,
   type ServerConfig,
   type ServerConfigStreamEvent,
 } from "@t3tools/contracts";
-import { expandKeybindingsFromWire } from "@t3tools/shared/keybindings";
+import { mergeWithDefaultKeybindings } from "@t3tools/shared/keybindings";
 import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
 
@@ -106,34 +107,34 @@ function withHeldProviderCatalogs(
   });
 }
 
-function expandConfigKeybindings(config: ServerConfig): ServerConfig {
-  if (!Array.isArray(config.keybindings)) return config;
-  const keybindings = expandKeybindingsFromWire(config.keybindings);
-  return keybindings === config.keybindings ? config : { ...config, keybindings };
-}
-
-/** Puts model option descriptors and aliased keybinding `whenAst` trees back on stream events. */
+/** Expands compact snapshots, keybinding overrides, capability profiles, and settings patches. */
 export function expandServerConfigStreamEvent(
   event: ServerConfigStreamEvent,
+  currentConfig?: Pick<ServerConfig, "settings">,
 ): ServerConfigStreamEvent {
   switch (event.type) {
-    case "snapshot": {
-      const config = expandConfigKeybindings(event.config);
-      return config === event.config ? event : { ...event, config };
-    }
-    case "compactSnapshot":
+    case "compactSnapshot": {
+      const expanded = expandCompactServerConfig(event.config);
       return {
         version: 1,
         type: "snapshot",
-        config: expandConfigKeybindings(expandCompactServerConfig(event.config)),
+        config:
+          event.config.keybindingsOverridesOnly === true
+            ? { ...expanded, keybindings: mergeWithDefaultKeybindings(expanded.keybindings) }
+            : expanded,
       };
-    case "keybindingsUpdated": {
-      if (!Array.isArray(event.payload.keybindings)) return event;
-      const keybindings = expandKeybindingsFromWire(event.payload.keybindings);
-      return keybindings === event.payload.keybindings
-        ? event
-        : { ...event, payload: { ...event.payload, keybindings } };
     }
+    case "keybindingsUpdated":
+      return event.payload.overridesOnly === true
+        ? {
+            version: 1,
+            type: "keybindingsUpdated",
+            payload: {
+              keybindings: mergeWithDefaultKeybindings(event.payload.keybindings),
+              issues: event.payload.issues,
+            },
+          }
+        : event;
     case "providerStatuses": {
       const { providers, modelCapabilityProfiles: profiles } = event.payload;
       return profiles === undefined
@@ -152,6 +153,16 @@ export function expandServerConfigStreamEvent(
             payload: { providers: expandProviderModelCapabilities(providers, profiles) },
           };
     }
+    case "settingsPatched":
+      return currentConfig === undefined
+        ? event
+        : {
+            version: 1,
+            type: "settingsUpdated",
+            payload: {
+              settings: applyServerSettingsWirePatch(currentConfig.settings, event.payload),
+            },
+          };
     default:
       return event;
   }
@@ -159,8 +170,9 @@ export function expandServerConfigStreamEvent(
 
 export function applyServerConfigProjection(
   current: Option.Option<ServerConfigProjection>,
-  event: ServerConfigStreamEvent,
+  rawEvent: ServerConfigStreamEvent,
 ): Option.Option<ServerConfigProjection> {
+  const event = expandServerConfigStreamEvent(rawEvent, Option.getOrUndefined(current)?.config);
   switch (event.type) {
     case "snapshot": {
       // Wire snapshots never contain published themes. Keep the previous set
@@ -198,7 +210,7 @@ export function applyServerConfigProjection(
       return Option.map(current, (projection) => ({
         config: {
           ...projection.config,
-          keybindings: event.payload.keybindings,
+          keybindings: reuseUnchanged(projection.config.keybindings, event.payload.keybindings),
           issues: event.payload.issues,
         },
         latestEvent: event,
@@ -270,8 +282,9 @@ export function applyServerConfigProjection(
         latestEvent: event,
         source: "live",
       }));
-    // Callers expand it into a `snapshot` first.
+    // Callers expand compact wire events first.
     case "compactSnapshot":
+    case "settingsPatched":
       return current;
   }
 }

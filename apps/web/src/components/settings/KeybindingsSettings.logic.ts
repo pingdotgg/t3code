@@ -10,7 +10,6 @@ import {
 import {
   DEFAULT_RESOLVED_KEYBINDINGS,
   duplicateSymbolLetterKey,
-  expandKeybindingWhenNode,
   parseKeybindingShortcut,
   parseKeybindingWhenExpression,
   US_SHIFTED_TO_UNSHIFTED_KEYS,
@@ -123,7 +122,7 @@ function formatWhenNode(node: KeybindingWhenNode): string {
 
 export function whenAstToExpression(node: KeybindingWhenNode | undefined): string {
   if (!node) return "";
-  return formatWhenNode(expandKeybindingWhenNode(node));
+  return formatWhenNode(node);
 }
 
 export function whenNodeRemoveLabel(
@@ -443,18 +442,17 @@ function collectWhenIdentifiersFromNode(
   identifiers: Set<string>,
 ): void {
   if (!node) return;
-  const expanded = expandKeybindingWhenNode(node);
-  switch (expanded.type) {
+  switch (node.type) {
     case "identifier":
-      identifiers.add(expanded.name);
+      identifiers.add(node.name);
       return;
     case "not":
-      collectWhenIdentifiersFromNode(expanded.node, identifiers);
+      collectWhenIdentifiersFromNode(node.node, identifiers);
       return;
     case "and":
     case "or":
-      collectWhenIdentifiersFromNode(expanded.left, identifiers);
-      collectWhenIdentifiersFromNode(expanded.right, identifiers);
+      collectWhenIdentifiersFromNode(node.left, identifiers);
+      collectWhenIdentifiersFromNode(node.right, identifiers);
       return;
   }
 }

@@ -35,7 +35,6 @@ import {
   type ServerUpsertKeybindingInput,
 } from "@t3tools/contracts";
 import {
-  expandKeybindingWhenNode,
   mergeWithDefaultKeybindings,
   parseKeybindingWhenExpression,
 } from "@t3tools/shared/keybindings";
@@ -732,7 +731,7 @@ type KeybindingRowDraftState = {
 function createKeybindingRowDraft(row: KeybindingRow): KeybindingRowDraftState {
   return {
     keyDraft: row.key,
-    whenDraft: row.binding.whenAst ? expandKeybindingWhenNode(row.binding.whenAst) : undefined,
+    whenDraft: row.binding.whenAst,
     isRecording: false,
     isWhenDraftValid: true,
   };

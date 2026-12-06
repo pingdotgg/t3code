@@ -1,10 +1,8 @@
 import { assert, describe, expect, it } from "vite-plus/test";
 import { type ResolvedKeybindingsConfig } from "@t3tools/contracts";
 import {
-  compactKeybindingsForWire,
   compileResolvedKeybindingsConfig,
   DEFAULT_RESOLVED_KEYBINDINGS,
-  KEYBINDING_WHEN_ALIASES,
   parseKeybindingShortcut,
 } from "@t3tools/shared/keybindings";
 import { resolveShortcutCommand } from "../../keybindings";
@@ -285,23 +283,11 @@ describe("KeybindingsSettings.logic", () => {
     ).toEqual(["Chat: New Local"]);
   });
 
-  it("expands wire-compacted when aliases and recognizes rightPanelFocus without leaking aliases", () => {
+  it("recognizes rightPanelFocus and formats default right-panel and jump when expressions", () => {
     const options = buildWhenVariableOptions();
     expect(options).toContain("rightPanelFocus");
-    for (const [alias, expression] of KEYBINDING_WHEN_ALIASES) {
-      expect(options).not.toContain(alias);
-      expect(whenAstToExpression({ type: "identifier", name: alias })).toBe(expression);
-    }
 
-    const defaultRows = buildKeybindingRows(
-      compactKeybindingsForWire(DEFAULT_RESOLVED_KEYBINDINGS),
-      "MacIntel",
-    );
-    for (const [alias] of KEYBINDING_WHEN_ALIASES) {
-      expect(defaultRows.some((row) => row.when === alias || row.defaultWhen === alias)).toBe(
-        false,
-      );
-    }
+    const defaultRows = buildKeybindingRows(DEFAULT_RESOLVED_KEYBINDINGS, "MacIntel");
     expect(
       defaultRows.find((row) => row.command === "thread.jump.1" && row.key === "mod+1")?.when,
     ).toBe("!modelPickerOpen && isDesktop");
