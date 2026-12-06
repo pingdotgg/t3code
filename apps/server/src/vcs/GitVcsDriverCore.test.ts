@@ -2893,8 +2893,40 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         }),
     );
 
+    // A driver that runs `race.current.before` right before `git diff --patch` starts and
+    // `race.current.after` right after it exits, so a test can change the repo only while Git
+    // reads a patch.
+    const makePatchRaceDriver = Effect.fnUntraced(function* () {
+      const race: {
+        current:
+          | { readonly before: Effect.Effect<void>; readonly after: Effect.Effect<void> }
+          | undefined;
+      } = { current: undefined };
+      const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const spawner = ChildProcessSpawner.make((command) =>
+        Effect.gen(function* () {
+          const hooks =
+            ChildProcess.isStandardCommand(command) && command.args.includes("--patch")
+              ? race.current
+              : undefined;
+          if (hooks === undefined) return yield* delegate.spawn(command);
+          yield* hooks.before;
+          const handle = yield* delegate.spawn(command);
+          return ChildProcessSpawner.makeHandle({
+            ...handle,
+            exitCode: handle.exitCode.pipe(Effect.tap(() => hooks.after)),
+          });
+        }),
+      );
+      const driver = yield* makeGitVcsDriverCore().pipe(
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        Effect.provide(layerServerConfig),
+      );
+      return { driver, race };
+    });
+
     it.effect(
-      "omits a file read's fingerprint when content or attributes change only while Git reads the patch",
+      "omits a file read's fingerprint when content, mode, or attributes change only while Git reads the patch",
       () =>
         Effect.gen(function* () {
           const cwd = yield* makeTmpDir();
@@ -2902,74 +2934,115 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           yield* writeTextFile(cwd, "a.txt", "base\n");
           yield* git(cwd, ["add", "a.txt"]);
           yield* git(cwd, ["commit", "-m", "Add a"]);
+          const commitSha = yield* git(cwd, ["rev-parse", "HEAD"]);
           yield* writeTextFile(cwd, "a.txt", "AAA\n");
           const fileSystem = yield* FileSystem.FileSystem;
           const write = (relativePath: string, contents: string) =>
             fileSystem
               .writeFileString(NodePath.join(cwd, relativePath), contents)
               .pipe(Effect.orDie);
-          // Runs right before `git diff --patch` starts and right after it exits.
-          let aroundPatch:
-            | { readonly before: Effect.Effect<void>; readonly after: Effect.Effect<void> }
-            | undefined;
-          const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
-          const spawner = ChildProcessSpawner.make((command) =>
-            Effect.gen(function* () {
-              const hooks =
-                ChildProcess.isStandardCommand(command) && command.args.includes("--patch")
-                  ? aroundPatch
-                  : undefined;
-              if (hooks === undefined) return yield* delegate.spawn(command);
-              yield* hooks.before;
-              const handle = yield* delegate.spawn(command);
-              return ChildProcessSpawner.makeHandle({
-                ...handle,
-                exitCode: handle.exitCode.pipe(Effect.tap(() => hooks.after)),
-              });
-            }),
-          );
-          const driver = yield* makeGitVcsDriverCore().pipe(
-            Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-            Effect.provide(layerServerConfig),
-          );
-          const readPatch = () =>
-            driver.getReviewDiffPreview({
-              cwd,
-              includeFileFingerprints: true,
-              file: {
-                sourceKind: "working-tree",
-                path: "a.txt",
-                previousPath: null,
-                changeType: "change",
-              },
-            });
-          const preview = yield* driver.getReviewDiffPreview({
-            cwd,
-            sourceKind: "working-tree",
-            metadataOnly: true,
-            includeFileFingerprints: true,
-          });
-          const fingerprint = preview.sources[0]!.files?.find(
-            (file) => file.path === "a.txt",
-          )?.fingerprint;
+          const { driver, race } = yield* makePatchRaceDriver();
+          const readPreview = (commit?: string) =>
+            driver
+              .getReviewDiffPreview({
+                cwd,
+                ...(commit === undefined
+                  ? { sourceKind: "working-tree" as const }
+                  : { commitSha: commit }),
+                metadataOnly: true,
+                includeFileFingerprints: true,
+              })
+              .pipe(
+                Effect.map(
+                  (preview) =>
+                    preview.sources[0]!.files?.find((file) => file.path === "a.txt")?.fingerprint,
+                ),
+              );
+          const readPatch = (commit?: string) =>
+            driver
+              .getReviewDiffPreview({
+                cwd,
+                includeFileFingerprints: true,
+                ...(commit === undefined
+                  ? {
+                      file: {
+                        sourceKind: "working-tree" as const,
+                        path: "a.txt",
+                        previousPath: null,
+                        changeType: "change" as const,
+                      },
+                    }
+                  : {
+                      commitSha: commit,
+                      file: { sourceKind: "commit" as const, path: "a.txt", previousPath: null },
+                    }),
+              })
+              .pipe(
+                Effect.map((result) => ({
+                  diff: result.sources[0]!.diff,
+                  fingerprint: result.sources[0]!.files?.[0]?.fingerprint,
+                })),
+              );
+          const fingerprint = yield* readPreview();
           assert.isDefined(fingerprint);
-          assert.equal((yield* readPatch()).sources[0]!.files?.[0]?.fingerprint, fingerprint);
+          assert.equal((yield* readPatch()).fingerprint, fingerprint);
 
           // A -> B -> A: the stats before and after the patch both hash AAA, but Git diffed BBB.
-          aroundPatch = { before: write("a.txt", "BBB\n"), after: write("a.txt", "AAA\n") };
+          race.current = { before: write("a.txt", "BBB\n"), after: write("a.txt", "AAA\n") };
           const swapped = yield* readPatch();
-          assert.include(swapped.sources[0]!.diff, "+BBB");
-          assert.isUndefined(swapped.sources[0]!.files?.[0]?.fingerprint);
+          assert.include(swapped.diff, "+BBB");
+          assert.isUndefined(swapped.fingerprint);
+
+          // Both blobs' OIDs start with 3db7d758, so only whole OIDs tell them apart.
+          yield* writeTextFile(cwd, "a.txt", "variant008655\n");
+          const variantFingerprint = yield* readPreview();
+          race.current = undefined;
+          assert.equal((yield* readPatch()).fingerprint, variantFingerprint);
+          race.current = {
+            before: write("a.txt", "variant015094\n"),
+            after: write("a.txt", "variant008655\n"),
+          };
+          const collided = yield* readPatch();
+          assert.include(collided.diff, "+variant015094");
+          assert.isUndefined(collided.fingerprint);
+
+          // A mode change only while Git reads the patch leaves the same blobs on both sides. The
+          // test setup turns off `core.filemode`, so Git takes the worktree mode from the index.
+          const gitDriver = yield* GitVcsDriver.GitVcsDriver;
+          const baseBlob = yield* git(cwd, ["rev-parse", "HEAD:a.txt"]);
+          const setMode = (mode: string) =>
+            git(cwd, ["update-index", "--cacheinfo", `${mode},${baseBlob},a.txt`]).pipe(
+              Effect.provideService(GitVcsDriver.GitVcsDriver, gitDriver),
+              Effect.orDie,
+              Effect.asVoid,
+            );
+          race.current = { before: setMode("100755"), after: setMode("100644") };
+          const executable = yield* readPatch();
+          assert.include(executable.diff, "new mode 100755");
+          assert.isUndefined(executable.fingerprint);
 
           // An attribute added before Git reads the patch makes it binary; it is removed only
           // after the request, so the stat after the patch must read attributes again.
-          aroundPatch = { before: write(".gitattributes", "a.txt -diff\n"), after: Effect.void };
+          yield* writeTextFile(cwd, "a.txt", "AAA\n");
+          race.current = { before: write(".gitattributes", "a.txt -diff\n"), after: Effect.void };
           const binary = yield* readPatch();
-          aroundPatch = undefined;
+          race.current = undefined;
           yield* fileSystem.remove(NodePath.join(cwd, ".gitattributes"));
-          assert.include(binary.sources[0]!.diff, "Binary files");
-          assert.isUndefined(binary.sources[0]!.files?.[0]?.fingerprint);
-          assert.equal((yield* readPatch()).sources[0]!.files?.[0]?.fingerprint, fingerprint);
+          assert.include(binary.diff, "Binary files");
+          assert.isUndefined(binary.fingerprint);
+          assert.equal((yield* readPatch()).fingerprint, fingerprint);
+
+          // Commit reads too: attributes can change what Git diffs between two fixed commits.
+          const commitFingerprint = yield* readPreview(commitSha);
+          assert.isDefined(commitFingerprint);
+          assert.equal((yield* readPatch(commitSha)).fingerprint, commitFingerprint);
+          race.current = { before: write(".gitattributes", "a.txt -diff\n"), after: Effect.void };
+          const binaryCommit = yield* readPatch(commitSha);
+          race.current = undefined;
+          yield* fileSystem.remove(NodePath.join(cwd, ".gitattributes"));
+          assert.include(binaryCommit.diff, "Binary files");
+          assert.isUndefined(binaryCommit.fingerprint);
+          assert.equal((yield* readPatch(commitSha)).fingerprint, commitFingerprint);
         }),
     );
 
@@ -2988,7 +3061,11 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         yield* git(cwd, ["update-index", "--cacheinfo", `100644,${crlfBlob},a.txt`]);
         yield* writeTextFile(cwd, "a.txt", "line1\r\nline2\r\nline3\r\n");
         yield* writeTextFile(cwd, "new.txt", "new\r\n");
-        const driver = yield* GitVcsDriver.GitVcsDriver;
+        yield* writeTextFile(cwd, "lf.txt", "lf\n");
+        const fileSystem = yield* FileSystem.FileSystem;
+        const write = (contents: string) =>
+          fileSystem.writeFileString(NodePath.join(cwd, "a.txt"), contents).pipe(Effect.orDie);
+        const { driver, race } = yield* makePatchRaceDriver();
         const read = Effect.fnUntraced(function* (filePath: string) {
           const preview = yield* driver.getReviewDiffPreview({
             cwd,
@@ -3008,17 +3085,38 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
               ...(stat?.changeType ? { changeType: stat.changeType } : {}),
             },
           });
-          // Tracked and untracked files carry the same fingerprint in the preview and file read.
-          assert.equal(patch.sources[0]!.files?.[0]?.fingerprint, stat?.fingerprint);
-          return { fingerprint: stat?.fingerprint, diff: patch.sources[0]!.diff };
+          return {
+            fingerprint: stat?.fingerprint,
+            patchFingerprint: patch.sources[0]!.files?.[0]?.fingerprint,
+            diff: patch.sources[0]!.diff,
+          };
         });
         const staged = yield* read("a.txt");
         const untracked = yield* read("new.txt");
+        // Bytes the path's filters leave alone keep their fingerprint in a file read.
+        const lf = yield* read("lf.txt");
+        assert.equal(lf.patchFingerprint, lf.fingerprint);
+        // Git's CRLF conversion also reads the index entry, which the patch confirmation cannot
+        // reproduce, so a file read of bytes the filters would convert carries no fingerprint.
+        assert.isUndefined(staged.patchFingerprint);
+        assert.isUndefined(untracked.patchFingerprint);
+        // CRLF swapped for LF only while Git reads the patch cannot keep a stale fingerprint.
+        race.current = {
+          before: write("line1\nline2\nline3\n"),
+          after: write("line1\r\nline2\r\nline3\r\n"),
+        };
+        const swapped = yield* read("a.txt");
+        race.current = undefined;
+        assert.notInclude(swapped.diff, "-line1");
+        assert.isUndefined(swapped.patchFingerprint);
+        assert.equal(swapped.fingerprint, staged.fingerprint);
+
         yield* git(cwd, ["restore", "--staged", "a.txt"]);
         const restored = yield* read("a.txt");
         assert.include(staged.diff, "-line1");
         assert.notInclude(restored.diff, "-line1");
         assert.notEqual(restored.fingerprint, staged.fingerprint);
+        assert.isUndefined(restored.patchFingerprint);
         assert.equal((yield* read("new.txt")).fingerprint, untracked.fingerprint);
       }),
     );

@@ -6352,10 +6352,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     type HashedContent = { readonly hash: string; readonly bytes: Uint8Array };
     const workingTreeHashCache = new Map<string, Deferred.Deferred<HashedContent | null>>();
     const symlinkTargetHashCache = new Map<string, Deferred.Deferred<HashedContent | null>>();
-    // What a single-file read's fingerprints hashed, so the patch's `index` line can confirm
-    // that Git diffed the same content.
+    // What a single-file read's fingerprints hashed, so the patch's header can confirm that Git
+    // diffed the same blobs and modes.
     type FingerprintedContent = {
-      readonly oldOid: string;
+      readonly meta: ParsedReviewRawMeta;
       readonly binary: boolean;
       // A blob OID from `--raw`, or hashed worktree bytes (`path` null: a raw symlink target).
       readonly newContent: string | { readonly bytes: Uint8Array; readonly path: string | null };
@@ -6800,13 +6800,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         const withFingerprint = (
           file: ReviewDiffFileStat,
           fingerprint: string,
-          oldOid: string,
           newContent: FingerprintedContent["newContent"],
         ): ReviewDiffFileStat => {
           const next = { ...file, fingerprint };
-          if (input.file !== undefined) {
+          const meta = parsed.rawByPath.get(file.path);
+          if (input.file !== undefined && meta !== undefined) {
             fingerprintedContent.set(next, {
-              oldOid,
+              meta,
               binary: parsed.binaryPaths.has(file.path),
               newContent,
             });
@@ -6845,7 +6845,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                   _tag: "resolved" as const,
                   file,
                   oldTag,
-                  oldOid: meta.oldOid,
                   contentTag: meta.newOid.slice(0, 16),
                   newContent: meta.newOid,
                   status: meta.status,
@@ -6879,7 +6878,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                       _tag: "resolved" as const,
                       file,
                       oldTag,
-                      oldOid: meta.oldOid,
                       contentTag: `link-${target.hash}`,
                       newContent: { bytes: target.bytes, path: null },
                       status: meta.status,
@@ -6891,7 +6889,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                   _tag: "cached" as const,
                   file,
                   oldTag,
-                  oldOid: meta.oldOid,
                   status: meta.status,
                   fullPath,
                   deferred: cached,
@@ -6903,7 +6900,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                 _tag: "stat" as const,
                 file,
                 oldTag,
-                oldOid: meta.oldOid,
                 status: meta.status,
                 fullPath,
                 info,
@@ -7004,7 +7000,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               file: withFingerprint(
                 entry.file,
                 formatFingerprint(entry.oldTag, entry.contentTag, conversionHash, entry.status),
-                entry.oldOid,
                 entry.newContent,
               ),
             };
@@ -7018,7 +7013,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               _tag: "cached" as const,
               file: entry.file,
               oldTag: entry.oldTag,
-              oldOid: entry.oldOid,
               status: entry.status,
               fullPath: entry.fullPath,
               conversionHash,
@@ -7041,7 +7035,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             _tag: "hash" as const,
             file: entry.file,
             oldTag: entry.oldTag,
-            oldOid: entry.oldOid,
             status: entry.status,
             fullPath: entry.fullPath,
             conversionHash,
@@ -7083,7 +7076,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                         entry.conversionHash,
                         entry.status,
                       ),
-                      entry.oldOid,
                       { bytes: content.bytes, path: entry.file.path },
                     ),
               ),
@@ -7107,6 +7099,117 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         );
       },
     );
+    // Stats print full OIDs (`--no-abbrev`) and so do fingerprinted file-read patches, so the
+    // confirmation below compares whole OIDs, never prefixes.
+    const patchArgs =
+      input.file !== undefined && input.includeFileFingerprints
+        ? ["--patch", "--full-index"]
+        : ["--patch"];
+    // Whether a patch section diffed exactly the blobs and modes a fingerprint hashed. Git prints
+    // them in the section header, which a pure rename without a mode change omits.
+    const patchShowsContent = Effect.fnUntraced(function* (
+      content: FingerprintedContent | undefined,
+      section: string | undefined,
+      env: NodeJS.ProcessEnv | undefined,
+    ) {
+      if (content === undefined || section === undefined) return false;
+      const { meta } = content;
+      let oids: readonly [string, string] | null = null;
+      let modes: [string | null, string | null] = [null, null];
+      let binary = false;
+      let hunks = false;
+      for (const line of section.split("\n")) {
+        if (line.startsWith("@@")) {
+          hunks = true;
+          break;
+        }
+        const index = /^index ([0-9a-f]+)\.\.([0-9a-f]+)(?: ([0-7]+))?$/.exec(line);
+        const mode = /^(old|new|new file|deleted file) mode ([0-7]+)$/.exec(line);
+        if (index !== null) {
+          oids = [index[1]!, index[2]!];
+          if (index[3] !== undefined) modes = [index[3], index[3]];
+        } else if (mode !== null) {
+          if (mode[1] === "old") modes[0] = mode[2]!;
+          else if (mode[1] === "new") modes[1] = mode[2]!;
+          else modes = mode[1] === "new file" ? ["000000", mode[2]!] : [mode[2]!, "000000"];
+        } else if (/^Binary files .* differ$/.test(line)) binary = true;
+      }
+      if (binary !== content.binary || (oids === null && hunks)) return false;
+      // No mode in the header: Git saw the same mode on both sides.
+      const [oldMode, newMode] =
+        modes[0] === null && modes[1] === null ? [meta.oldMode, meta.oldMode] : modes;
+      if (oldMode !== meta.oldMode || newMode !== meta.newMode) return false;
+      const [oldOid, newOid] = oids ?? [meta.oldOid, meta.oldOid];
+      if (oldOid !== meta.oldOid) return false;
+      if (typeof content.newContent === "string") return newOid === content.newContent;
+      const { bytes, path: filterPath } = content.newContent;
+      // Git's CRLF handling also reads the index entry, which `hash-object` never does. Only bytes
+      // that hash the same with and without the path's filters leave no conversion to guess.
+      const hashes = yield* Effect.forEach(
+        filterPath === null ? [[]] : [[`--path=${filterPath}`], []],
+        (flags) =>
+          executeGit(
+            "GitVcsDriver.getReviewDiffPreview.hashObject",
+            cwd,
+            ["hash-object", ...flags, "--stdin"],
+            { stdin: bytes, env, allowNonZeroExit: true, maxOutputBytes: 1024 },
+          ).pipe(
+            Effect.map((result) => (result.exitCode === 0 ? result.stdout.trim() : "")),
+            Effect.orElseSucceed(() => ""),
+          ),
+        { concurrency: "unbounded" },
+      );
+      return hashes.every((hash) => hash === newOid);
+    });
+    // A file read's patch reads the repo again after its stat. Keep a fingerprint only when the
+    // patch's header shows Git diffed the hashed content and a stat after the patch, with nothing
+    // cached, still agrees, so clients re-read the rest.
+    const confirmFingerprints = Effect.fnUntraced(function* <E, R>(
+      files: ReadonlyArray<ReviewDiffFileStat>,
+      patch: string,
+      restat: Effect.Effect<ReadonlyArray<ReviewDiffFileStat>, E, R>,
+      env?: NodeJS.ProcessEnv,
+    ) {
+      if (files.every((file) => file.fingerprint === undefined)) return [...files];
+      workingTreeHashCache.clear();
+      symlinkTargetHashCache.clear();
+      pathAttributes.clear();
+      indexEntries.clear();
+      conversionConfigDeferred = undefined;
+      // `--patch` prints one `diff --git` section per numstat record, in the same order.
+      const sections = patch
+        .split(/^(?=diff --git )/m)
+        .filter((section) => section.startsWith("diff --git "));
+      const [after, shownByPatch] = yield* Effect.all(
+        [
+          restat,
+          Effect.forEach(
+            files,
+            (file, index) =>
+              patchShowsContent(
+                fingerprintedContent.get(file),
+                sections.length === files.length ? sections[index] : undefined,
+                env,
+              ),
+            { concurrency: "unbounded" },
+          ),
+        ],
+        { concurrency: 2 },
+      );
+      return files.map((file, index) => {
+        const confirmed =
+          shownByPatch[index] === true &&
+          after.some(
+            (next) =>
+              next.path === file.path &&
+              next.previousPath === file.previousPath &&
+              next.fingerprint === file.fingerprint,
+          );
+        if (confirmed) return file;
+        const { fingerprint: _stale, ...unverified } = file;
+        return unverified;
+      });
+    });
     if (input.commitSha !== undefined || input.file?.sourceKind === "commit") {
       if (!input.commitSha || (input.file && input.file.sourceKind !== "commit")) {
         return yield* reviewCommitError(cwd, "Selected commit request is invalid.");
@@ -7117,24 +7220,43 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         ...REVIEW_DIFF_ARGS,
         ...(input.ignoreWhitespace ? ["--ignore-all-space"] : []),
       ];
-      const stat = yield* executeGit(
+      const readCommitStats = executeGit(
         "GitVcsDriver.getReviewDiffPreview.commitStat",
         cwd,
-        [...diffArgs, "--raw", "--numstat", "-z", commit.parent, commit.sha, "--", ...pathArgs],
+        [
+          ...diffArgs,
+          "--raw",
+          "--no-abbrev",
+          "--numstat",
+          "-z",
+          commit.parent,
+          commit.sha,
+          "--",
+          ...pathArgs,
+        ],
         { maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES },
+      ).pipe(
+        Effect.flatMap((stat) =>
+          attachFileFingerprints(parseReviewNumstatWithMeta(stat.stdout), {
+            comparesWorktree: false,
+          }),
+        ),
       );
-      const files = yield* attachFileFingerprints(parseReviewNumstatWithMeta(stat.stdout), {
-        comparesWorktree: false,
-      });
+      const stats = yield* readCommitStats;
       const patch =
         input.metadataOnly && !input.file
           ? { stdout: "", stdoutTruncated: false }
           : yield* executeGit(
               "GitVcsDriver.getReviewDiffPreview.commitPatch",
               cwd,
-              [...diffArgs, "--patch", commit.parent, commit.sha, "--", ...pathArgs],
+              [...diffArgs, ...patchArgs, commit.parent, commit.sha, "--", ...pathArgs],
               { maxOutputBytes: patchLimit, appendTruncationMarker: true },
             );
+      // Attributes and config can still change what Git diffs between two fixed commits.
+      const files =
+        input.file === undefined
+          ? stats
+          : yield* confirmFingerprints(stats, patch.stdout, readCommitStats);
       const diffHash = yield* hashDiff(patch.stdout, files);
       return {
         cwd: input.cwd,
@@ -7174,7 +7296,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       ref: string,
       env?: NodeJS.ProcessEnv,
     ) {
-      const args = [...diffArgs, "--raw", "--numstat", "-z"];
+      const args = [...diffArgs, "--raw", "--no-abbrev", "--numstat", "-z"];
       const result = yield* executeGit(
         "GitVcsDriver.getReviewDiffPreview.stat",
         cwd,
@@ -7228,51 +7350,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           file.changeType !== undefined &&
           file.changeType !== "deleted",
       ) === true;
-    const sameOid = (left: string, right: string) =>
-      left.length > 0 && right.length > 0 && (left.startsWith(right) || right.startsWith(left));
-    // Whether a patch section diffed the content a fingerprint hashed. Git prints the blob OIDs it
-    // diffed (abbreviated) in the `index` line, which a pure rename or mode change omits.
-    const patchShowsContent = Effect.fnUntraced(function* (
-      content: FingerprintedContent | undefined,
-      section: string | undefined,
-      env: NodeJS.ProcessEnv | undefined,
-    ) {
-      if (content === undefined || section === undefined) return false;
-      let oids: readonly [string, string] | null = null;
-      let binary = false;
-      let hunks = false;
-      for (const line of section.split("\n")) {
-        if (line.startsWith("@@")) {
-          hunks = true;
-          break;
-        }
-        const match = /^index ([0-9a-f]+)\.\.([0-9a-f]+)(?: [0-7]+)?$/.exec(line);
-        if (match !== null) oids = [match[1]!, match[2]!];
-        else if (/^Binary files .* differ$/.test(line)) binary = true;
-      }
-      if (binary !== content.binary || (oids === null && hunks)) return false;
-      const [oldOid, newOid] = oids ?? [content.oldOid, content.oldOid];
-      if (!sameOid(oldOid, content.oldOid)) return false;
-      if (typeof content.newContent === "string") return sameOid(newOid, content.newContent);
-      const { bytes, path: filterPath } = content.newContent;
-      // `hash-object --path` converts like Git's diff but never reads the index, so it misses Git
-      // keeping CRLF for an index entry that already has CRLF; the unconverted hash covers that.
-      const hashes = yield* Effect.forEach(
-        filterPath === null ? [[]] : [[`--path=${filterPath}`], []],
-        (flags) =>
-          executeGit(
-            "GitVcsDriver.getReviewDiffPreview.hashObject",
-            cwd,
-            ["hash-object", ...flags, "--stdin"],
-            { stdin: bytes, env, allowNonZeroExit: true, maxOutputBytes: 1024 },
-          ).pipe(
-            Effect.map((result) => (result.exitCode === 0 ? result.stdout.trim() : "")),
-            Effect.orElseSucceed(() => ""),
-          ),
-        { concurrency: "unbounded" },
-      );
-      return hashes.some((hash) => sameOid(hash, newOid));
-    });
     const readTrackedDiff = Effect.fn("GitVcsDriver.getReviewDiffPreview.tracked")(function* (
       ref: string | null,
       env?: NodeJS.ProcessEnv,
@@ -7289,53 +7366,16 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       const patch = yield* executeGit(
         "GitVcsDriver.getReviewDiffPreview.patch",
         cwd,
-        [...diffArgs, "--patch", stat.ref, "--", ...pathArgs],
+        [...diffArgs, ...patchArgs, stat.ref, "--", ...pathArgs],
         { maxOutputBytes: patchLimit, appendTruncationMarker: true, env },
       );
-      if (input.file === undefined || stat.files.every((file) => file.fingerprint === undefined)) {
-        return { ...patch, files: stat.files };
-      }
-      // The patch reads the worktree again after the stat hashed it. Keep a fingerprint only when
-      // the patch's `index` line shows Git diffed the hashed content and a stat after the patch,
-      // with nothing cached, still agrees, so clients re-read the rest.
-      workingTreeHashCache.clear();
-      symlinkTargetHashCache.clear();
-      pathAttributes.clear();
-      indexEntries.clear();
-      conversionConfigDeferred = undefined;
-      // `--patch` prints one `diff --git` section per numstat record, in the same order.
-      const sections = patch.stdout
-        .split(/^(?=diff --git )/m)
-        .filter((section) => section.startsWith("diff --git "));
-      const [after, shownByPatch] = yield* Effect.all(
-        [
-          readStats(stat.ref, env),
-          Effect.forEach(
-            stat.files,
-            (file, index) =>
-              patchShowsContent(
-                fingerprintedContent.get(file),
-                sections.length === stat.files.length ? sections[index] : undefined,
-                env,
-              ),
-            { concurrency: "unbounded" },
-          ),
-        ],
-        { concurrency: 2 },
+      if (input.file === undefined) return { ...patch, files: stat.files };
+      const files = yield* confirmFingerprints(
+        stat.files,
+        patch.stdout,
+        readStats(stat.ref, env).pipe(Effect.map((next) => next.files)),
+        env,
       );
-      const files = stat.files.map((file, index) => {
-        const confirmed =
-          shownByPatch[index] === true &&
-          after.files.some(
-            (next) =>
-              next.path === file.path &&
-              next.previousPath === file.previousPath &&
-              next.fingerprint === file.fingerprint,
-          );
-        if (confirmed) return file;
-        const { fingerprint: _stale, ...unverified } = file;
-        return unverified;
-      });
       return { ...patch, files };
     });
     const [dirtyTrackedResult, baseResult, completionUnchanged] = yield* Effect.gen(function* () {
