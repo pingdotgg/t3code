@@ -1,4 +1,4 @@
-import { resolveManagedCodexHomeLayout } from "./CodexManagedHome.ts";
+import { MANAGED_CODEX_MODEL_PROVIDER, resolveManagedCodexHomeLayout } from "./CodexManagedHome.ts";
 import { CodexSettings, ProviderSetupError, type ProviderInstanceId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -20,11 +20,13 @@ export interface CodexEffectiveRuntime {
   readonly revision: string;
 }
 const decodeSettings = Schema.decodeSync(CodexSettings);
-const managedCodexLaunchArgs = (command: string, args: ReadonlyArray<string>) =>
+const managedCodexLaunchArgs = (command: string, args: ReadonlyArray<string>, sqliteHome: string) =>
   [
-    'model_provider="openai_token_sharing"',
+    `model_provider=${JSON.stringify(MANAGED_CODEX_MODEL_PROVIDER)}`,
     // Codex persists this provider ID in rollouts and needs it unchanged to resume.
-    `model_providers.openai_token_sharing={name="OpenAI Token Sharing",base_url="https://api.openai.com/v1",model_catalog_url="https://api.openai.com/v1/models",wire_api="responses",requires_openai_auth=false,supports_websockets=false,auth={command=${JSON.stringify(command)},args=${JSON.stringify(args)},timeout_ms=${COMMAND_TIMEOUT_MS},refresh_interval_ms=${TOKEN_REFRESH_INTERVAL_MS}}}`,
+    `model_providers.${MANAGED_CODEX_MODEL_PROVIDER}={name="OpenAI Token Sharing",base_url="https://api.openai.com/v1",model_catalog_url="https://api.openai.com/v1/models",wire_api="responses",requires_openai_auth=false,supports_websockets=false,auth={command=${JSON.stringify(command)},args=${JSON.stringify(args)},timeout_ms=${COMMAND_TIMEOUT_MS},refresh_interval_ms=${TOKEN_REFRESH_INTERVAL_MS}}}`,
+    // Keep managed thread SQLite state out of ~/.codex even if shared config.toml sets sqlite_home.
+    `sqlite_home=${JSON.stringify(sqliteHome)}`,
     "features.api_key_model_discovery=true",
     "features.multi_agent=false",
     "features.multi_agent_v2=false",
@@ -120,6 +122,7 @@ export const makeCodexManagedRuntime = Effect.fn("makeCodexManagedRuntime")(func
     const environment: NodeJS.ProcessEnv = {
       ...options.environment,
       CODEX_HOME: homePath,
+      CODEX_SQLITE_HOME: homePath,
     };
     delete environment.ACCESS_TOKEN;
     delete environment.T3CODE_CODEX_LAUNCH_ARGS;
@@ -131,7 +134,7 @@ export const makeCodexManagedRuntime = Effect.fn("makeCodexManagedRuntime")(func
         setupMode: "managed",
         binaryPath: executable.executablePath,
         homePath,
-        launchArgs: managedCodexLaunchArgs(invocation.command, authArgs),
+        launchArgs: managedCodexLaunchArgs(invocation.command, authArgs, homePath),
       }),
       environment,
       revision: profileKey,

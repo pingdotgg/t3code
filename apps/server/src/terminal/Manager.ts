@@ -83,6 +83,7 @@ import {
   mergeProviderInstanceEnvironment,
   withVendorCliInstallPath,
 } from "@t3tools/provider-core/server/instanceEnvironment";
+import { resolveManagedCodexHomeLayout } from "../provider/CodexManagedHome.ts";
 import { resolveCodexHomeLayout } from "../provider/Drivers/CodexHomeLayout.ts";
 import { makeClaudeEnvironment } from "../provider/Drivers/ClaudeHome.ts";
 import type { deriveProviderInstanceConfigMap } from "../provider/ProviderInstanceRegistryHydration.ts";
@@ -1998,6 +1999,7 @@ export const resolveProviderInstanceTerminalEnvironment = Effect.fn(
   readonly deriveProviderInstanceConfigMap: typeof deriveProviderInstanceConfigMap;
   readonly serverSettings: ServerSettings.ServerSettingsService["Service"];
   readonly path: Path.Path;
+  readonly stateDir?: string | undefined;
   readonly rawProviderInstanceId: string;
   readonly env: Record<string, string> | undefined;
 }) {
@@ -2016,11 +2018,25 @@ export const resolveProviderInstanceTerminalEnvironment = Effect.fn(
     const config = decodeCodexSettings(instance.config ?? {});
     if (Option.isSome(config)) {
       vendorCli = config.value.setupMode !== "managed";
-      const layout = yield* resolveCodexHomeLayout(config.value).pipe(
-        Effect.provideService(Path.Path, input.path),
-      );
-      if (layout.effectiveHomePath)
-        resolved = { ...resolved, CODEX_HOME: layout.effectiveHomePath };
+      const layout =
+        config.value.setupMode === "managed" && input.stateDir !== undefined
+          ? yield* resolveManagedCodexHomeLayout(
+              input.stateDir,
+              providerInstanceId,
+              config.value,
+            ).pipe(Effect.provideService(Path.Path, input.path))
+          : yield* resolveCodexHomeLayout(config.value).pipe(
+              Effect.provideService(Path.Path, input.path),
+            );
+      if (layout.effectiveHomePath) {
+        resolved = {
+          ...resolved,
+          CODEX_HOME: layout.effectiveHomePath,
+          ...(layout.mode === "configOverlay"
+            ? { CODEX_SQLITE_HOME: layout.effectiveHomePath }
+            : {}),
+        };
+      }
     }
   } else if (instance.driver === "claudeAgent") {
     vendorCli = true;
@@ -2060,7 +2076,8 @@ export const resolveProviderInstanceTerminalEnvironment = Effect.fn(
 export const make = Effect.fn("TerminalManager.make")(function* (
   deriveConfigMap: typeof deriveProviderInstanceConfigMap,
 ) {
-  const { terminalLogsDir, providerStatusCacheDir, baseDir } = yield* ServerConfig.ServerConfig;
+  const { terminalLogsDir, providerStatusCacheDir, baseDir, stateDir } =
+    yield* ServerConfig.ServerConfig;
   const ptyAdapter = yield* PtyAdapter.PtyAdapter;
   const portDiscovery = yield* PortScanner.PortDiscovery;
   const nativeTelemetry = yield* NativeTelemetryClient.NativeTelemetryClient;
@@ -2073,6 +2090,7 @@ export const make = Effect.fn("TerminalManager.make")(function* (
       deriveProviderInstanceConfigMap: deriveConfigMap,
       serverSettings,
       path,
+      stateDir,
       rawProviderInstanceId,
       env,
     }),

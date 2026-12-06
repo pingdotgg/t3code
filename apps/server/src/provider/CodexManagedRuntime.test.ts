@@ -35,7 +35,7 @@ it.live.each(
     (["primary", "additional"] as const).map((account) => ({ source, account })),
   ),
 )(
-  "$source Codex $account account shares home state without routing owned tokens through ambient CLI overrides",
+  "$source Codex $account account shares config while isolating managed sessions and owned tokens",
   ({ source, account }) =>
     Effect.gen(function* () {
       const instanceId = ProviderInstanceId.make(
@@ -119,29 +119,29 @@ it.live.each(
           assert.strictEqual(effective.config.binaryPath, executable.executablePath);
           assert.notStrictEqual(effective.config.homePath, ambient.CODEX_HOME);
           assert.equal(runtime.homeLayout.sharedHomePath, sharedHome);
-          if (account === "primary") {
-            assert.equal(effective.config.homePath, sharedHome);
-            assert.equal(runtime.homeLayout.mode, "direct");
-          } else {
-            assert.include(effective.config.homePath, instanceId);
-            assert.include(effective.config.homePath, "userdata/providers/codex");
-            assert.equal(runtime.homeLayout.mode, "authOverlay");
-            assert.equal(
-              yield* fs.readLink(path.join(effective.config.homePath, "sessions")),
-              path.join(sharedHome, "sessions"),
-            );
-            assert.equal(
-              yield* fs.readLink(path.join(effective.config.homePath, "config.toml")),
-              path.join(sharedHome, "config.toml"),
-            );
-            assert.isFalse(yield* fs.exists(path.join(effective.config.homePath, "auth.json")));
-          }
+          assert.include(effective.config.homePath, instanceId);
+          assert.include(effective.config.homePath, "userdata/providers/codex");
+          assert.equal(runtime.homeLayout.mode, "configOverlay");
+          assert.notEqual(runtime.homeLayout.continuationKey, `codex:home:${sharedHome}`);
+          assert.equal(effective.environment.CODEX_SQLITE_HOME, effective.config.homePath);
+          assert.equal(
+            yield* fs.readLink(path.join(effective.config.homePath, "config.toml")),
+            path.join(sharedHome, "config.toml"),
+          );
+          assert.equal(
+            yield* fs.readLink(path.join(effective.config.homePath, "skills")),
+            path.join(sharedHome, "skills"),
+          );
+          assert.isFalse(yield* fs.exists(path.join(effective.config.homePath, "sessions")));
+          assert.isFalse(yield* fs.exists(path.join(sharedHome, "sessions")));
+          assert.isFalse(yield* fs.exists(path.join(effective.config.homePath, "auth.json")));
           assert.isUndefined(effective.environment.ACCESS_TOKEN);
           assert.isUndefined(effective.environment.OPENAI_API_KEY);
           assert.isUndefined(effective.environment.OPENAI_BASE_URL);
           assert.isUndefined(effective.environment.T3CODE_CODEX_LAUNCH_ARGS);
           const args = codexAppServerArgs(effective.config.launchArgs);
           assert.include(args, 'model_provider="openai_token_sharing"');
+          assert.include(args, `sqlite_home=${JSON.stringify(effective.config.homePath)}`);
           const provider = args.find((arg) =>
             arg.startsWith("model_providers.openai_token_sharing="),
           )!;

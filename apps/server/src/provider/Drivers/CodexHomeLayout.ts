@@ -1,3 +1,5 @@
+// @effect-diagnostics-next-line nodeBuiltinImport:off - Effect's symlink has no type argument, and Windows needs a junction to link without elevation.
+import * as NodeFSP from "node:fs/promises";
 import { ProviderDriverKind, type CodexSettings } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -9,10 +11,15 @@ import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
 export interface CodexHomeLayout {
-  readonly mode: "direct" | "authOverlay";
+  readonly mode: "direct" | "authOverlay" | "configOverlay";
   readonly sharedHomePath: string;
   readonly effectiveHomePath: string | undefined;
   readonly continuationKey: string;
+}
+
+export interface ResolveCodexHomeLayoutOptions {
+  readonly mode?: "authOverlay" | "configOverlay";
+  readonly modelProvider?: string;
 }
 
 const KNOWN_SHARED_DIRECTORIES = [
@@ -28,6 +35,30 @@ const KNOWN_SHARED_DIRECTORIES = [
   "mcp-oauth-locks",
   "thread-writer-locks",
 ] as const;
+
+// Managed ChatGPT sessions persist a T3-only model_provider that external Codex clients cannot
+// continue, so configOverlay links user config/extensions while keeping sessions and SQLite local.
+const CONFIG_OVERLAY_SHARED_DIRECTORIES = ["skills", "plugins", "mcp-oauth-locks"] as const;
+const CONFIG_OVERLAY_OPTIONAL_SHARED_ENTRIES = new Set([
+  "config.toml",
+  "AGENTS.md",
+  "AGENTS.override.md",
+  "instructions.md",
+  "hooks",
+  "hooks.json",
+  "rules",
+  "prompts",
+  "requirements.toml",
+  "environments.toml",
+]);
+const CONFIG_OVERLAY_PROFILE_CONFIG_PATTERN = /^[^.]+\.config\.toml$/;
+
+function isConfigOverlaySharedEntry(entryName: string): boolean {
+  return (
+    CONFIG_OVERLAY_OPTIONAL_SHARED_ENTRIES.has(entryName) ||
+    CONFIG_OVERLAY_PROFILE_CONFIG_PATTERN.test(entryName)
+  );
+}
 
 // auth.lock guards the shadow home's private auth.json.
 const PRIVATE_ENTRY_NAMES = new Set(["auth.json", "auth.lock", "models_cache.json"]);
@@ -55,6 +86,7 @@ function resolveHomePath(path: Path.Path, home: string, value: string | undefine
 
 export const resolveCodexHomeLayout = Effect.fn("resolveCodexHomeLayout")(function* (
   config: CodexSettings,
+  options?: ResolveCodexHomeLayoutOptions,
 ): Effect.fn.Return<CodexHomeLayout, never, Path.Path> {
   const path = yield* Path.Path;
   const home = yield* HostProcess.HomeDirectory;
@@ -70,11 +102,17 @@ export const resolveCodexHomeLayout = Effect.fn("resolveCodexHomeLayout")(functi
   }
 
   const effectiveHomePath = path.resolve(expandHomePath(shadowHomePath, home));
+  const mode = options?.mode ?? "authOverlay";
+  const continuationBase =
+    mode === "configOverlay" ? `codex:home:${effectiveHomePath}` : `codex:home:${sharedHomePath}`;
+  const continuationKey = options?.modelProvider
+    ? `${continuationBase}:provider:${options.modelProvider}`
+    : continuationBase;
   return {
-    mode: "authOverlay",
+    mode,
     sharedHomePath,
     effectiveHomePath,
-    continuationKey: `codex:home:${sharedHomePath}`,
+    continuationKey,
   };
 });
 
@@ -242,13 +280,64 @@ const removePrivateSymlink = Effect.fn("CodexHomeLayout.removePrivateSymlink")(f
   }
 });
 
+function isPermissionDeniedError(error: PlatformError.PlatformError): boolean {
+  if (error.reason._tag === "PermissionDenied") return true;
+  const cause = error.reason.cause;
+  return (
+    typeof cause === "object" &&
+    cause !== null &&
+    "code" in cause &&
+    (cause.code === "EPERM" || cause.code === "EACCES")
+  );
+}
+
+const samePath = (platform: NodeJS.Platform, left: string, right: string) =>
+  platform === "win32" ? left.toLowerCase() === right.toLowerCase() : left === right;
+
+const removeStaleSharedSymlink = Effect.fn("CodexHomeLayout.removeStaleSharedSymlink")(
+  function* (input: {
+    readonly fileSystem: FileSystem.FileSystem;
+    readonly sharedHomePath: string;
+    readonly effectiveHomePath: string;
+    readonly entryName: string;
+    readonly removePrivate: boolean;
+  }): Effect.fn.Return<void, CodexShadowHomeError, Path.Path> {
+    const path = yield* Path.Path;
+    const platform = yield* HostProcess.Platform;
+    const linkPath = path.join(input.effectiveHomePath, input.entryName);
+    const state = yield* readLinkState({
+      ...input,
+      linkPath,
+    });
+    if (state._tag !== "Symlink") return;
+    const resolvedTarget = path.resolve(path.dirname(linkPath), state.target);
+    const expectedSharedTarget = path.resolve(input.sharedHomePath, input.entryName);
+    if (!input.removePrivate && !samePath(platform, resolvedTarget, expectedSharedTarget)) return;
+    yield* input.fileSystem.remove(linkPath).pipe(
+      Effect.catchTags({
+        PlatformError: (cause) =>
+          new CodexShadowHomeFileSystemError({
+            sharedHomePath: input.sharedHomePath,
+            effectiveHomePath: input.effectiveHomePath,
+            operation: "remove",
+            path: linkPath,
+            entryName: input.entryName,
+            cause,
+          }),
+      }),
+    );
+  },
+);
+
 const ensureSymlink = Effect.fn("CodexHomeLayout.ensureSymlink")(function* (input: {
   readonly fileSystem: FileSystem.FileSystem;
   readonly sharedHomePath: string;
   readonly effectiveHomePath: string;
   readonly entryName: string;
+  readonly mode: "authOverlay" | "configOverlay";
 }): Effect.fn.Return<void, CodexShadowHomeError, Path.Path> {
   const path = yield* Path.Path;
+  const platform = yield* HostProcess.Platform;
   const target = path.join(input.sharedHomePath, input.entryName);
   const link = path.join(input.effectiveHomePath, input.entryName);
   const state = yield* readLinkState({
@@ -256,20 +345,51 @@ const ensureSymlink = Effect.fn("CodexHomeLayout.ensureSymlink")(function* (inpu
     linkPath: link,
   });
 
-  const createLink = input.fileSystem.symlink(target, link).pipe(
-    Effect.catchTags({
-      PlatformError: (cause) =>
-        new CodexShadowHomeFileSystemError({
-          sharedHomePath: input.sharedHomePath,
-          effectiveHomePath: input.effectiveHomePath,
-          operation: "symlink",
-          path: link,
-          targetPath: target,
-          entryName: input.entryName,
-          cause,
-        }),
-    }),
-  );
+  const symlinkError = (cause: unknown) =>
+    new CodexShadowHomeFileSystemError({
+      sharedHomePath: input.sharedHomePath,
+      effectiveHomePath: input.effectiveHomePath,
+      operation: "symlink",
+      path: link,
+      targetPath: target,
+      entryName: input.entryName,
+      cause,
+    });
+
+  const createLink: Effect.Effect<void, CodexShadowHomeError> = input.fileSystem
+    .symlink(target, link)
+    .pipe(
+      Effect.catchTags({
+        PlatformError: (cause) => {
+          if (
+            input.mode === "configOverlay" &&
+            platform === "win32" &&
+            isPermissionDeniedError(cause)
+          ) {
+            return input.fileSystem.stat(target).pipe(
+              Effect.flatMap((info) =>
+                info.type === "Directory"
+                  ? Effect.tryPromise({
+                      try: () => NodeFSP.symlink(target, link, "junction"),
+                      catch: symlinkError,
+                    })
+                  : Effect.logDebug(
+                      "Skipped linking shared Codex config file without symlink privileges.",
+                      { link, target },
+                    ),
+              ),
+              Effect.catch(() =>
+                Effect.logDebug(
+                  "Skipped linking shared Codex config entry without symlink privileges.",
+                  { link, target },
+                ),
+              ),
+            );
+          }
+          return Effect.fail(symlinkError(cause));
+        },
+      }),
+    );
 
   if (state._tag === "NotSymlink") {
     if (!REPLACEABLE_SHARED_RUNTIME_ENTRIES.has(input.entryName)) {
@@ -373,7 +493,7 @@ const ensureShadowAuthIsPrivate = Effect.fn("CodexHomeLayout.ensureShadowAuthIsP
 export const materializeCodexShadowHome = Effect.fn("materializeCodexShadowHome")(function* (
   layout: CodexHomeLayout,
 ) {
-  if (layout.mode !== "authOverlay") return;
+  if (layout.mode === "direct") return;
   const effectiveHomePath = layout.effectiveHomePath;
   if (!effectiveHomePath) return;
   if (layout.sharedHomePath === effectiveHomePath) {
@@ -385,6 +505,7 @@ export const materializeCodexShadowHome = Effect.fn("materializeCodexShadowHome"
 
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  const mode = layout.mode;
 
   const makeDirectory = (directoryPath: string) =>
     fileSystem.makeDirectory(directoryPath, { recursive: true }).pipe(
@@ -400,11 +521,14 @@ export const materializeCodexShadowHome = Effect.fn("materializeCodexShadowHome"
       }),
     );
 
+  const sharedDirectories =
+    mode === "configOverlay" ? CONFIG_OVERLAY_SHARED_DIRECTORIES : KNOWN_SHARED_DIRECTORIES;
+
   yield* Effect.all(
     [
       makeDirectory(layout.sharedHomePath),
       makeDirectory(effectiveHomePath),
-      ...KNOWN_SHARED_DIRECTORIES.map((directory) =>
+      ...sharedDirectories.map((directory) =>
         makeDirectory(path.join(layout.sharedHomePath, directory)),
       ),
     ],
@@ -429,24 +553,41 @@ export const materializeCodexShadowHome = Effect.fn("materializeCodexShadowHome"
     [readDirectoryEntries(layout.sharedHomePath), readDirectoryEntries(effectiveHomePath)],
     { concurrency: "unbounded" },
   );
-  const entries = new Set<string>(KNOWN_SHARED_DIRECTORIES);
+  const entries = new Set<string>(sharedDirectories);
   for (const entryName of sharedEntryNames) {
-    if (!isPrivateEntryName(entryName) && !SHADOW_LOCAL_ENTRY_NAMES.has(entryName)) {
+    if (mode === "configOverlay") {
+      if (isConfigOverlaySharedEntry(entryName)) {
+        entries.add(entryName);
+      }
+    } else if (!isPrivateEntryName(entryName) && !SHADOW_LOCAL_ENTRY_NAMES.has(entryName)) {
       entries.add(entryName);
     }
   }
 
   yield* Effect.forEach(
     shadowEntryNames,
-    (entryName) =>
-      entryName !== "auth.json" && isPrivateEntryName(entryName)
+    (entryName) => {
+      if (entryName === "auth.json") return Effect.void;
+      if (mode === "configOverlay") {
+        return entries.has(entryName)
+          ? Effect.void
+          : removeStaleSharedSymlink({
+              fileSystem,
+              sharedHomePath: layout.sharedHomePath,
+              effectiveHomePath,
+              entryName,
+              removePrivate: isPrivateEntryName(entryName),
+            });
+      }
+      return isPrivateEntryName(entryName)
         ? removePrivateSymlink({
             fileSystem,
             sharedHomePath: layout.sharedHomePath,
             effectiveHomePath,
             entryName,
           })
-        : Effect.void,
+        : Effect.void;
+    },
     { discard: true },
   );
 
@@ -461,6 +602,7 @@ export const materializeCodexShadowHome = Effect.fn("materializeCodexShadowHome"
         sharedHomePath: layout.sharedHomePath,
         effectiveHomePath,
         entryName,
+        mode,
       });
     },
     { discard: true },

@@ -39,6 +39,7 @@ import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProviderSessionRuntime from "../persistence/ProviderSessionRuntime.ts";
+import { resolveManagedCodexHomeLayout } from "../provider/CodexManagedHome.ts";
 import { resolveCodexHomeLayout } from "../provider/Drivers/CodexHomeLayout.ts";
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
@@ -1992,17 +1993,26 @@ export const make = Effect.gen(function* () {
         } else {
           const config = decodeCodexSettings(instance.config ?? {});
           if (Option.isNone(config)) continue;
-          const codexHome = environmentHome("CODEX_HOME");
-          const codexSettings =
-            config.value.homePath.trim().length === 0 &&
-            config.value.shadowHomePath.trim().length === 0 &&
-            codexHome?.trim()
-              ? { ...config.value, homePath: codexHome }
-              : config.value;
-          const layout = yield* resolveCodexHomeLayout(codexSettings).pipe(
-            Effect.provideService(Path.Path, path),
-          );
-          homePath = layout.sharedHomePath;
+          if (config.value.setupMode === "managed") {
+            const layout = yield* resolveManagedCodexHomeLayout(
+              serverConfig.stateDir,
+              instanceId,
+              config.value,
+            ).pipe(Effect.provideService(Path.Path, path));
+            homePath = layout.effectiveHomePath ?? layout.sharedHomePath;
+          } else {
+            const codexHome = environmentHome("CODEX_HOME");
+            const codexSettings =
+              config.value.homePath.trim().length === 0 &&
+              config.value.shadowHomePath.trim().length === 0 &&
+              codexHome?.trim()
+                ? { ...config.value, homePath: codexHome }
+                : config.value;
+            const layout = yield* resolveCodexHomeLayout(codexSettings).pipe(
+              Effect.provideService(Path.Path, path),
+            );
+            homePath = layout.sharedHomePath;
+          }
         }
 
         const homeKey = `${source}\0${yield* directoryIdentity(homePath)}`;

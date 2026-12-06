@@ -12,7 +12,9 @@ import {
 } from "@t3tools/provider-core/server/usage";
 import type { UsageTokenTotals } from "@t3tools/contracts";
 
+import * as ServerConfig from "../../config.ts";
 import * as CodexUsageHistory from "../../usage/CodexUsageHistory.ts";
+import { resolveManagedCodexHomeLayout } from "../CodexManagedHome.ts";
 import { resolveCodexHomeLayout } from "./CodexHomeLayout.ts";
 
 const TokenCount = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
@@ -525,7 +527,7 @@ export const codexUsageFormat: TranscriptUsageFormat<CodexScanState> = {
 
 export const codexUsageReader: ProviderUsageReader<
   CodexSettings,
-  Path.Path | CodexUsageHistory.CodexUsageHistory
+  Path.Path | CodexUsageHistory.CodexUsageHistory | ServerConfig.ServerConfig
 > = {
   kind: "transcripts",
   provider: "codex",
@@ -557,12 +559,32 @@ export const codexUsageReader: ProviderUsageReader<
     }
     return speeds;
   }),
-  directories: Effect.fn("codexUsageReader.directories")(function* ({ config, environment }) {
+  directories: Effect.fn("codexUsageReader.directories")(function* ({
+    instanceId,
+    config,
+    environment,
+  }) {
     if (config === undefined) return [];
     const path = yield* Path.Path;
+    if (config.setupMode === "managed") {
+      const serverConfig = yield* ServerConfig.ServerConfig;
+      const layout = yield* resolveManagedCodexHomeLayout(
+        serverConfig.stateDir,
+        instanceId,
+        config,
+      );
+      const managedSessionsDir = path.resolve(
+        layout.effectiveHomePath ?? layout.sharedHomePath,
+        "sessions",
+      );
+      const sharedSessionsDir = path.resolve(layout.sharedHomePath, "sessions");
+      return managedSessionsDir === sharedSessionsDir
+        ? [{ dir: managedSessionsDir }]
+        : [{ dir: managedSessionsDir }, { dir: sharedSessionsDir }];
+    }
     const environmentHome = environment.CODEX_HOME?.trim();
     const layout = yield* resolveCodexHomeLayout(
-      config.setupMode !== "managed" && !config.homePath.trim() && environmentHome
+      !config.homePath.trim() && environmentHome
         ? { ...config, homePath: environmentHome }
         : config,
     );

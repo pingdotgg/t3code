@@ -62,6 +62,30 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
         });
       }),
     );
+
+    it.effect("scopes configOverlay continuation to the isolated home and provider", () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const sharedHome = yield* makeTempDir("t3code-codex-shared-");
+        const shadowRoot = yield* makeTempDir("t3code-codex-shadow-root-");
+        const shadowHome = path.join(shadowRoot, "shadow");
+
+        const layout = yield* resolveCodexHomeLayout(
+          decodeCodexSettings({
+            homePath: sharedHome,
+            shadowHomePath: shadowHome,
+          }),
+          { mode: "configOverlay", modelProvider: "openai_token_sharing" },
+        );
+
+        expect(layout).toMatchObject({
+          mode: "configOverlay",
+          sharedHomePath: sharedHome,
+          effectiveHomePath: shadowHome,
+          continuationKey: `codex:home:${shadowHome}:provider:openai_token_sharing`,
+        });
+      }),
+    );
   });
 
   describe("materializeCodexShadowHome", () => {
@@ -253,6 +277,89 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
           });
           expect(error.message).toBe(
             `Cannot create Codex shadow home entry 'config.toml' because '${path.join(shadowHome, "config.toml")}' already exists and is not a symlink.`,
+          );
+        }),
+    );
+
+    it.effect.skipIf(!symlinksSupported)(
+      "configOverlay shares user config while isolating sessions and detaching legacy session symlinks",
+      () =>
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const sharedHome = yield* makeTempDir("t3code-codex-shared-");
+          const shadowRoot = yield* makeTempDir("t3code-codex-shadow-root-");
+          const shadowHome = path.join(shadowRoot, "shadow");
+
+          yield* writeTextFile(path.join(sharedHome, "config.toml"), 'model = "gpt-5.4"\n');
+          yield* writeTextFile(path.join(sharedHome, "AGENTS.md"), "# Shared rules\n");
+          yield* writeTextFile(
+            path.join(sharedHome, "sessions", "2026", "12", "06", "rollout-shared.jsonl"),
+            "{}\n",
+          );
+          yield* writeTextFile(path.join(sharedHome, "state_5.sqlite"), "shared-db");
+          yield* writeTextFile(path.join(sharedHome, "session_index.jsonl"), "{}\n");
+          yield* writeTextFile(path.join(sharedHome, "auth.json"), '{"shared":true}\n');
+
+          // Simulate a pre-upgrade managed shadow home with symlinks into ~/.codex session state.
+          yield* fileSystem.makeDirectory(shadowHome, { recursive: true });
+          yield* fileSystem.symlink(
+            path.join(sharedHome, "sessions"),
+            path.join(shadowHome, "sessions"),
+          );
+          yield* fileSystem.symlink(
+            path.join(sharedHome, "state_5.sqlite"),
+            path.join(shadowHome, "state_5.sqlite"),
+          );
+          yield* fileSystem.symlink(
+            path.join(sharedHome, "session_index.jsonl"),
+            path.join(shadowHome, "session_index.jsonl"),
+          );
+          yield* writeTextFile(path.join(shadowHome, "local-note.txt"), "keep-local");
+
+          const layout = yield* resolveCodexHomeLayout(
+            decodeCodexSettings({
+              homePath: sharedHome,
+              shadowHomePath: shadowHome,
+            }),
+            { mode: "configOverlay", modelProvider: "openai_token_sharing" },
+          );
+
+          yield* materializeCodexShadowHome(layout);
+
+          expect(yield* fileSystem.readLink(path.join(shadowHome, "config.toml"))).toBe(
+            path.join(sharedHome, "config.toml"),
+          );
+          expect(yield* fileSystem.readLink(path.join(shadowHome, "AGENTS.md"))).toBe(
+            path.join(sharedHome, "AGENTS.md"),
+          );
+          expect(yield* fileSystem.readLink(path.join(shadowHome, "skills"))).toBe(
+            path.join(sharedHome, "skills"),
+          );
+          expect(yield* fileSystem.readLink(path.join(shadowHome, "plugins"))).toBe(
+            path.join(sharedHome, "plugins"),
+          );
+          expect(yield* fileSystem.readLink(path.join(shadowHome, "mcp-oauth-locks"))).toBe(
+            path.join(sharedHome, "mcp-oauth-locks"),
+          );
+
+          // Session and SQLite symlinks were removed without deleting shared targets.
+          expect(yield* fileSystem.exists(path.join(shadowHome, "sessions"))).toBe(false);
+          expect(yield* fileSystem.exists(path.join(shadowHome, "state_5.sqlite"))).toBe(false);
+          expect(yield* fileSystem.exists(path.join(shadowHome, "session_index.jsonl"))).toBe(
+            false,
+          );
+          expect(yield* fileSystem.exists(path.join(shadowHome, "auth.json"))).toBe(false);
+          expect(
+            yield* fileSystem.exists(
+              path.join(sharedHome, "sessions", "2026", "12", "06", "rollout-shared.jsonl"),
+            ),
+          ).toBe(true);
+          expect(yield* fileSystem.readFileString(path.join(sharedHome, "state_5.sqlite"))).toBe(
+            "shared-db",
+          );
+          expect(yield* fileSystem.readFileString(path.join(shadowHome, "local-note.txt"))).toBe(
+            "keep-local",
           );
         }),
     );

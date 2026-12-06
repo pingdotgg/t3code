@@ -134,6 +134,7 @@ import {
   describeMcpElicitation,
   toMcpElicitationResponse,
 } from "../../provider/CodexMcpElicitation.ts";
+import { resolveManagedCodexHomeLayout } from "../../provider/CodexManagedHome.ts";
 import {
   codexHomeLaunchArgs,
   materializeCodexShadowHome,
@@ -2194,7 +2195,10 @@ export const createCodexAdapterV2 = Effect.fn("CodexAdapterV2.createCodexAdapter
   const idAllocator = yield* IdAllocator.IdAllocatorV2;
   const portDiscovery = yield* PortScanner.PortDiscovery;
   const serverConfig = yield* ServerConfig;
-  const homeLayout = yield* resolveCodexHomeLayout(config);
+  const homeLayout =
+    config.setupMode === "managed"
+      ? yield* resolveManagedCodexHomeLayout(serverConfig.stateDir, instanceId, config)
+      : yield* resolveCodexHomeLayout(config);
 
   yield* materializeCodexShadowHome(homeLayout).pipe(
     Effect.mapError(
