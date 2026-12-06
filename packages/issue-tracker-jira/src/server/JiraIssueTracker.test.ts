@@ -158,6 +158,38 @@ describe("JiraIssueTracker", () => {
     }),
   );
 
+  it.effect("distinguishes an HTML sign-in failure from a Jira API credential rejection", () =>
+    Effect.gen(function* () {
+      const { tracker } = fakeJira({
+        "GET /rest/api/3/myself": ({ url }) =>
+          url === "https://jira.example.test"
+            ? new Response("<html><title>Unauthorized (401)</title></html>", {
+                status: 401,
+                headers: { "content-type": "text/html;charset=UTF-8" },
+              })
+            : Response.json({ errorMessages: ["Unauthorized"] }, { status: 401 }),
+        "GET /rest/api/3/project/search": () => ({ values: [] }),
+      });
+      const api = yield* tracker;
+      const probe = (site: string) =>
+        api
+          .probeCredential({
+            token: "tok_new",
+            fields: { site, email: "dev@example.test" },
+          })
+          .pipe(Effect.flip);
+      expect(yield* probe("https://jira.example.test")).toMatchObject({
+        reason: "unauthenticated",
+        detail:
+          "Jira returned an HTML authentication error (HTTP 401). Check your Jira Cloud site URL and any sign-in proxy in front of it.",
+      });
+      expect(yield* probe("acme")).toMatchObject({
+        reason: "unauthenticated",
+        detail: "Jira rejected the email or API token.",
+      });
+    }),
+  );
+
   it.effect("lists a project's issues with every filter in the query", () =>
     Effect.gen(function* () {
       const { tracker } = fakeJira({
