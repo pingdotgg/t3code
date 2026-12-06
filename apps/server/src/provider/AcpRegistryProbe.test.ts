@@ -9,6 +9,9 @@ import { ProviderInstanceId } from "@t3tools/contracts";
 import { AcpRegistrySettings } from "@t3tools/provider-acp-registry/settings";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Deferred from "effect/Deferred";
+import * as Fiber from "effect/Fiber";
+import * as TestClock from "effect/testing/TestClock";
 import * as FileSystem from "effect/FileSystem";
 import * as Schema from "effect/Schema";
 import * as EffectAcpErrors from "effect-acp/errors";
@@ -314,6 +317,56 @@ describe("ACP Registry probe", () => {
       Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
     );
   });
+
+  it.effect("keeps reconnect available when listing stalls after a denied read", () =>
+    Effect.gen(function* () {
+      const denied = yield* Deferred.make<void>();
+      const agent = `
+        require("node:readline").createInterface({input: process.stdin}).on("line", line => {
+          const {id, method} = JSON.parse(line);
+          if (id === undefined || method === "session/list") return;
+          const response = method === "initialize"
+            ? {result:{protocolVersion:1,agentCapabilities:{loadSession:true,sessionCapabilities:{list:{}}}}}
+            : {error:{code:-32000,message:"Denied"}};
+          console.log(JSON.stringify({jsonrpc:"2.0",id,...response}));
+        });
+      `;
+      const probe = yield* probeAcpRegistryConfiguration({
+        instanceId,
+        settings: decodeSettings({ agentId: "mock-agent" }),
+        cwd: process.cwd(),
+        environment: {},
+        existingSessionId: "original",
+        onSessionRead: (error) =>
+          error?._tag === "AcpRequestError" && error.code === -32000
+            ? Deferred.succeed(denied, undefined).pipe(Effect.asVoid)
+            : Effect.void,
+      }).pipe(
+        Effect.provide(
+          Layer.mock(AcpRegistrySupport.AcpRegistryCatalog)({
+            resolve: () =>
+              Effect.succeed({
+                distribution: "local" as const,
+                spawn: { command: process.execPath, args: ["-e", agent] },
+              }),
+          }),
+        ),
+        Effect.result,
+        Effect.forkChild,
+      );
+      yield* Deferred.await(denied);
+      yield* TestClock.adjust("1 minute");
+      const result = yield* Fiber.join(probe);
+      expect(result).toMatchObject({
+        _tag: "Failure",
+        failure: {
+          reason: "probe_failed",
+          message: expect.stringContaining("list sessions"),
+          nativeSessions: { canList: true, canLoad: true },
+        },
+      });
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
 
   it.live.each(["temporary", "recovered", "cannot delete"] as const)(
     "reads models and only attempts cleanup for a temporary session: %s",

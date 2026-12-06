@@ -383,6 +383,20 @@ export function nativeSessionCapabilities(initialized: EffectAcpSchema.Initializ
   };
 }
 
+function probeCapabilities(initialized: EffectAcpSchema.InitializeResponse | undefined) {
+  if (!initialized) return {};
+  const capabilities = initialized.agentCapabilities;
+  return {
+    ...reportedAgentVersion(initialized),
+    nativeSessions: {
+      ...nativeSessionCapabilities(initialized),
+      ...(capabilities?.sessionCapabilities?.delete != null ? { canDelete: true } : {}),
+    },
+    canLogout: capabilities?.auth?.logout != null,
+    configurableProviders: capabilities?.providers != null,
+  };
+}
+
 export function acpRegistryProbeFailure(
   error: EffectAcpErrors.AcpError,
   {
@@ -396,7 +410,7 @@ export function acpRegistryProbeFailure(
     authAction?: AcpRegistryUrlAuthAction | undefined;
     initialized?: EffectAcpSchema.InitializeResponse | undefined;
     canReadSessions?: boolean;
-    operation?: "create" | "reopen";
+    operation?: "create" | "reopen" | "list";
   } = {},
 ): AcpRegistryOperationError {
   const detail = error._tag === "AcpTransportError" && error.detail ? error.detail : error.message;
@@ -408,25 +422,15 @@ export function acpRegistryProbeFailure(
     reason: authenticationFailed ? "authentication_failed" : "probe_failed",
     message: authenticationFailed
       ? "The ACP agent could not complete authentication."
-      : operation === "reopen"
-        ? "The ACP agent could not reopen the conversation."
-        : "The ACP agent could not create a test session.",
+      : operation === "list"
+        ? "The ACP agent could not list sessions."
+        : operation === "reopen"
+          ? "The ACP agent could not reopen the conversation."
+          : "The ACP agent could not create a test session.",
     cause: error,
     ...(authMethods.length > 0 ? { authMethods } : {}),
     ...(authAction === undefined ? {} : { authAction }),
-    ...(initialized === undefined
-      ? {}
-      : {
-          ...reportedAgentVersion(initialized),
-          nativeSessions: {
-            ...nativeSessionCapabilities(initialized),
-            ...(initialized.agentCapabilities?.sessionCapabilities?.delete != null
-              ? { canDelete: true }
-              : {}),
-          },
-          canLogout: initialized.agentCapabilities?.auth?.logout != null,
-          configurableProviders: initialized.agentCapabilities?.providers != null,
-        }),
+    ...probeCapabilities(initialized),
   });
 }
 
@@ -579,6 +583,11 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
       .resolve(input.settings, input.cwd, input.environment)
       .pipe(Effect.mapError(AcpRegistrySupport.toAcpRegistryOperationError));
 
+    const initialization = yield* Ref.make<EffectAcpSchema.InitializeResponse | undefined>(
+      undefined,
+    );
+    const authActionRef = yield* Ref.make<AcpRegistryUrlAuthAction | undefined>(undefined);
+    let listing = false;
     const openSession = Effect.gen(function* () {
       const spawn = input.existingSessionId
         ? resolved.spawn
@@ -592,10 +601,6 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
                 }),
             ),
           );
-      const initialization = yield* Ref.make<EffectAcpSchema.InitializeResponse | undefined>(
-        undefined,
-      );
-      const authActionRef = yield* Ref.make<AcpRegistryUrlAuthAction | undefined>(undefined);
       const runtimeCoordinator = yield* Effect.serviceOption(
         AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator,
       );
@@ -698,13 +703,12 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
         yield* input.onSessionRead(Result.isFailure(startResult) ? startResult.failure : undefined);
       if (Result.isFailure(startResult)) {
         const initialized = yield* Ref.get(initialization);
-        const read =
+        listing =
           !input.verifiedAnotherSession &&
           startResult.failure._tag === "AcpRequestError" &&
           startResult.failure.code === -32000 &&
-          initialized?.agentCapabilities?.sessionCapabilities?.list != null
-            ? yield* Effect.result(runtime.listSessions())
-            : undefined;
+          initialized?.agentCapabilities?.sessionCapabilities?.list != null;
+        const read = listing ? yield* Effect.result(runtime.listSessions()) : undefined;
         return yield* acpRegistryProbeFailure(
           read && Result.isFailure(read) ? read.failure : startResult.failure,
           {
@@ -714,7 +718,12 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
             canReadSessions:
               input.verifiedAnotherSession === true ||
               (read !== undefined && Result.isSuccess(read)),
-            operation: input.existingSessionId ? "reopen" : "create",
+            operation:
+              read && Result.isFailure(read)
+                ? "list"
+                : input.existingSessionId
+                  ? "reopen"
+                  : "create",
           },
         );
       }
@@ -763,13 +772,17 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
     }).pipe(
       Effect.timeoutOrElse({
         duration: probeTimeoutMs,
-        orElse: () =>
-          Effect.fail(
-            new AcpRegistryOperationError({
-              reason: "probe_failed",
-              message: `The ACP agent did not ${input.existingSessionId ? "reopen the conversation" : "create a test session"} within ${probeTimeoutMs / 1_000} seconds. Agent startup may be slow; this check retries on the next provider refresh.`,
-            }),
-          ),
+        orElse: Effect.fn("AcpRegistryProbe.timeout")(function* () {
+          const initialized = yield* Ref.get(initialization);
+          const authAction = yield* Ref.get(authActionRef);
+          return yield* new AcpRegistryOperationError({
+            reason: "probe_failed",
+            message: `The ACP agent did not ${listing ? "list sessions" : input.existingSessionId ? "reopen the conversation" : "create a test session"} within ${probeTimeoutMs / 1_000} seconds. Agent startup may be slow; this check retries on the next provider refresh.`,
+            ...probeCapabilities(initialized),
+            authMethods: normalizeAcpRegistryAuthMethods(initialized?.authMethods, resolved.spawn),
+            ...(authAction ? { authAction } : {}),
+          });
+        }),
       }),
     );
     return yield* Effect.gen(function* () {
