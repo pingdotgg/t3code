@@ -295,22 +295,23 @@ export function useWelcomeSetup({
     }
     setInstalls((current) => withEntry(current, instanceId, result.value));
     let seen = false;
-    const outcome = await waitForQuerySettled({
-      registry: appAtomRegistry,
-      atom: installAtom(instanceId),
-      settle: (current) => {
-        // Start can answer with a finished state, when there was nothing to run.
-        if (!isInstallRunning(result.value)) return installOutcome(result.value, null);
-        if (current?.operationId === result.value.operationId) {
-          seen = true;
-          return installOutcome(result.value, current);
-        }
-        // Antigravity's stream goes back to its managed runtime once this operation ends, so the
-        // end itself can be missed. The agent's status then says if the CLI is there.
-        return seen ? true : undefined;
-      },
-      signal,
-    });
+    // Start can answer with a finished state, when there was nothing to run.
+    const outcome = !isInstallRunning(result.value)
+      ? installOutcome(result.value, null)
+      : await waitForQuerySettled({
+          registry: appAtomRegistry,
+          atom: installAtom(instanceId),
+          settle: (current) => {
+            if (current?.operationId === result.value.operationId) {
+              seen = true;
+              return installOutcome(result.value, current);
+            }
+            // Antigravity's stream goes back to its managed runtime once this operation ends, so the
+            // end itself can be missed. The agent's status then says if the CLI is there.
+            return seen ? true : undefined;
+          },
+          signal,
+        });
     // A finished install leaves the row to the agent's status; a failed one keeps its message.
     if (outcome === true) setInstalls((current) => withEntry(current, instanceId, undefined));
     return outcome === true;
