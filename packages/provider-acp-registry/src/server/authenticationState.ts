@@ -98,6 +98,7 @@ export const makeAcpRegistryAuthenticationState = Effect.fn("makeAcpRegistryAuth
       input.settings.source,
       input.settings.agentId,
       input.settings.commandPath,
+      input.settings.source === "local" ? input.settings.commandArgs : [],
       input.settings.distribution,
     ]);
     const confirmed = yield* Ref.make(saved?.binding === binding && saved.authenticated);
@@ -107,6 +108,8 @@ export const makeAcpRegistryAuthenticationState = Effect.fn("makeAcpRegistryAuth
         ? (saved.recoveringSessions ?? saved.deniedSessions)
         : [],
     );
+    let replacedRecoveringAgent =
+      recovering.size === 0 && (saved?.recoveringSessions?.length ?? 0) > 0;
     const lock = yield* Semaphore.make(1);
     const persist = (authenticated: boolean) =>
       writeFileStringAtomically({
@@ -135,7 +138,11 @@ export const makeAcpRegistryAuthenticationState = Effect.fn("makeAcpRegistryAuth
     );
     return {
       get: Ref.get(confirmed),
-      isRecovering: Effect.sync(() => recovering.size > 0),
+      usePassiveStatusCheck: Effect.sync(() => {
+        const passive = recovering.size > 0 || replacedRecoveringAgent;
+        replacedRecoveringAgent = false;
+        return passive;
+      }),
       isSessionAccessDenied: (nativeThreadId: string) => denied.has(nativeThreadId),
       guardSessionAccess: <A, R>(
         id: string | undefined,

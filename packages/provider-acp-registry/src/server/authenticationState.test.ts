@@ -104,11 +104,11 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ACP sign-in conf
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const cacheDir = yield* fs.makeTempDirectoryScoped();
-      const restart = (credential: string, ambient: string, agentId = settings.agentId) =>
+      const restart = (credential: string, ambient: string, script = "agent-a.js") =>
         makeAcpRegistryAuthenticationState({
           cacheDir,
           instanceId: ProviderInstanceId.make("workspace"),
-          settings: { ...settings, agentId },
+          settings: { ...settings, source: "local", commandPath: "node", commandArgs: [script] },
           environment: [{ name: "ACCESS_KEY", value: credential, sensitive: true }],
           processEnvironment: { ACCESS_KEY: credential, OTHER_TOKEN: ambient },
         });
@@ -130,9 +130,11 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ACP sign-in conf
         yield* Effect.isSuccess(unchanged.guardSessionAccess("original", Effect.void)),
       );
       const changed = yield* restart("replacement", "after");
-      assert.isTrue(yield* changed.isRecovering);
-      const other = yield* restart("replacement", "after", "other-agent");
-      assert.isFalse(yield* other.isRecovering);
+      assert.isTrue(yield* changed.usePassiveStatusCheck);
+      assert.isTrue(yield* changed.usePassiveStatusCheck);
+      const other = yield* restart("replacement", "after", "agent-b.js");
+      assert.isTrue(yield* other.usePassiveStatusCheck);
+      assert.isFalse(yield* other.usePassiveStatusCheck);
       assert.isTrue(yield* Effect.isSuccess(changed.guardSessionAccess("original", Effect.void)));
     }),
   );

@@ -827,7 +827,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
         modelsFromModelSelect: boolean,
       ) => Effect.Effect<void>,
     ) {
-      if (yield* confirmedAuthentication.isRecovering) {
+      if (yield* confirmedAuthentication.usePassiveStatusCheck) {
         const initialized = yield* makeAcpRegistryManagementRuntime({
           ...readinessInput,
           cwd: host.paths.cwd,
