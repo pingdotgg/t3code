@@ -108,8 +108,10 @@ type GroupMember = Pick<
 >;
 
 function pullRequestIdentity(thread: GroupMember) {
-  const current = resolveThreadCurrentPullRequestLink(thread.pullRequests);
-  if (current) return threadPullRequestKeyOf(current);
+  // Every link counts: a row with a second pull request shows a badge its sibling does not.
+  if (resolveThreadCurrentPullRequestLink(thread.pullRequests)) {
+    return (thread.pullRequests ?? []).map(threadPullRequestKeyOf).sort().join("\n");
+  }
   const legacy = thread.linkedPullRequest ?? thread.branchPullRequest;
   return legacy ? threadPullRequestKeyOf(legacyThreadPullRequestKey(legacy)) : null;
 }
