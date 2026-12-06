@@ -72,6 +72,11 @@ jobs:
       - name: Build server and web client
         run: vp run --filter t3 build
 
+      # Upstream's release hands the client between jobs through upload-artifact,
+      # which drops hidden folders, so stock archives have no client/.well-known.
+      - name: Match the stock client contents
+        run: rm -rf apps/server/dist/client/.well-known
+
       - name: Apply web client branding
         run: node scripts/apply-web-brand-assets.ts "${{ steps.meta.outputs.brand }}" apps/server/dist/client
 
