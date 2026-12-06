@@ -378,12 +378,18 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
           if (ids.length > 0 && (!canList || canLoad || canResume)) {
             let lastFailure: EffectAcpErrors.AcpError | undefined;
             let verified = false;
+            let reader: Runtime | undefined = session;
             for (const id of ids) {
+              if (!reader) {
+                const replacement = yield* Effect.result(makeRuntime(resolved.spawn));
+                if (replacement._tag === "Failure") break;
+                reader = replacement.success;
+              }
               const record = options.beginVerification
                 ? yield* options.beginVerification(id)
                 : undefined;
               const read = yield* Effect.result(
-                session.verifyReadAccess(id, options.sessionDirectory?.(id)),
+                reader.verifyReadAccess(id, options.sessionDirectory?.(id)),
               );
               if (read._tag === "Success") {
                 if (record && !(yield* record(true))) continue;
@@ -392,7 +398,10 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
                 continue;
               }
               lastFailure = read.failure;
-              if (!isAcpRequestError(lastFailure)) break;
+              if (!isAcpRequestError(lastFailure)) {
+                reader = undefined;
+                continue;
+              }
               if (lastFailure.code === -32002) {
                 yield* record?.("missing") ?? Effect.void;
               } else if (lastFailure.code === -32000) {

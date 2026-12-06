@@ -61,7 +61,7 @@ const catalog: AcpRegistrySupport.AcpRegistryCatalog["Service"] = {
 
 const makeHarness = (
   method: AcpSchema.AuthMethod,
-  failVerification: boolean | "transient" | "timeout" = false,
+  failVerification: boolean | "transient" | "timeout" | "first read times out" = false,
   settings = decodeSettings({ agentId: "test-agent" }),
   providerInstanceId = instanceId,
   authenticateError?: AcpRequestError,
@@ -127,13 +127,18 @@ const makeHarness = (
               (nativeId === recoverySessionId || nativeId === "other")
                 ? Deferred.await(verify).pipe(
                     Effect.andThen((): Effect.Effect<void, AcpTransportError | AcpRequestError> => {
-                      if (failVerification === "timeout") {
+                      if (
+                        retired ||
+                        failVerification === "timeout" ||
+                        (failVerification === "first read times out" &&
+                          nativeId === recoverySessionId)
+                      ) {
                         retired = true;
                         return Effect.fail(
                           new AcpTransportError({ detail: "Read timed out", cause: undefined }),
                         );
                       }
-                      return failVerification
+                      return failVerification && failVerification !== "first read times out"
                         ? Effect.fail(
                             new AcpRequestError({
                               method: "session/load",
@@ -447,6 +452,7 @@ it.effect.each([
   { canList: true, failure: true },
   { canList: true, failure: "transient" },
   { canList: true, failure: "timeout" },
+  { canList: true, failure: "first read times out" },
   { canList: "denied", failure: "transient" },
 ] as const)(
   "checks workspace sign-in independently of failed reads (listing: $canList, failure: $failure)",
@@ -483,7 +489,7 @@ it.effect.each([
         );
         assert.deepEqual(h.changed, []);
       }
-      assert.deepEqual(verified, []);
+      assert.deepEqual(verified, failure === "first read times out" ? ["other"] : []);
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
