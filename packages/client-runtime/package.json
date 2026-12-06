@@ -223,6 +223,10 @@
       "types": "./src/state/botPlatform.ts",
       "default": "./src/state/botPlatform.ts"
     },
+    "./state/bot-platform-cockpit": {
+      "types": "./src/state/botPlatformCockpit.ts",
+      "default": "./src/state/botPlatformCockpit.ts"
+    },
     "./state/assets": {
       "types": "./src/state/assets.ts",
       "default": "./src/state/assets.ts"
