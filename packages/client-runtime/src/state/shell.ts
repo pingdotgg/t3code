@@ -525,7 +525,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
     let receivedAuthoritativeSnapshot = false;
     let snapshotRequired = false;
     let deltas: Array<ShellStreamEvent> = [];
-    let removedInBatch: Set<ThreadId> | undefined;
+    let updatedActiveThreadIds: Set<ThreadId> | undefined;
     const receivedAtMs = yield* Clock.currentTimeMillis;
     const flushDeltas = () => {
       if (deltas.length > 0 && Option.isSome(next.snapshot)) {
@@ -537,10 +537,15 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
             case "thread.removed":
               removedAt ??= new Map(next.removedAt);
               removedAt.set(delta.threadId, delta.sequence);
-              removedInBatch ??= new Set();
-              removedInBatch.add(delta.threadId);
+              updatedActiveThreadIds?.delete(delta.threadId);
               break;
             case "thread.updated":
+              if (delta.location === "active") {
+                updatedActiveThreadIds ??= new Set();
+                updatedActiveThreadIds.add(delta.thread.id);
+              } else {
+                updatedActiveThreadIds?.delete(delta.thread.id);
+              }
               // Replayed catch-up deltas may predate a backward host clock correction.
               if (!waiting) {
                 observeServerTime(
@@ -618,7 +623,10 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
           ? undefined
           : { resolvedRepositoryIdentityRoots: item.resolvedRepositoryIdentityRoots },
       );
-      if (authoritative) receivedAuthoritativeSnapshot = true;
+      if (authoritative) {
+        receivedAuthoritativeSnapshot = true;
+        updatedActiveThreadIds = undefined;
+      }
       const generation = authoritative ? ++lastShellGeneration : next.generation;
       // An early HTTP load may publish before a socket claims it. In that case the
       // synchronization marker identifies the replacement session once it catches up.
@@ -684,17 +692,17 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
     }
     yield* SubscriptionRef.set(state, next);
     if (next.snapshot !== initial.snapshot && Option.isSome(next.snapshot)) {
-      if (hasWatchedShellThreads(supervisor)) {
+      if (
+        (receivedAuthoritativeSnapshot ||
+          (updatedActiveThreadIds !== undefined && updatedActiveThreadIds.size > 0)) &&
+        hasWatchedShellThreads(supervisor)
+      ) {
         const nextThreads = next.snapshot.value.threads;
-        const previousThreads = Option.getOrUndefined(initial.snapshot)?.threads;
-        notifyShellThreadsAppeared(supervisor, (threadId) => {
-          if (!nextThreads.some((thread) => thread.id === threadId)) return false;
-          if (removedInBatch?.has(threadId) === true) return true;
-          return (
-            previousThreads !== undefined &&
-            !previousThreads.some((thread) => thread.id === threadId)
-          );
-        });
+        notifyShellThreadsAppeared(supervisor, (threadId) =>
+          receivedAuthoritativeSnapshot
+            ? nextThreads.some((thread) => thread.id === threadId)
+            : updatedActiveThreadIds?.has(threadId) === true,
+        );
       }
       yield* Queue.offer(persistence, next.snapshot.value);
     }

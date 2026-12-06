@@ -356,17 +356,25 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   }
   let persistGeneration = 0;
   const persistence = yield* Queue.sliding<PendingPersist>(1);
-  let queuedSnapshot = Option.getOrUndefined(cached);
-  let savedSnapshot = queuedSnapshot;
+  let queuedPersist: PendingPersist | undefined = Option.match(cached, {
+    onNone: () => undefined,
+    onSome: (snapshot) => ({ generation: persistGeneration, snapshot }),
+  });
+  let savedSnapshot = queuedPersist?.snapshot;
   const invalidatePendingPersistence = Effect.sync(() => {
     persistGeneration += 1;
-    queuedSnapshot = undefined;
+    queuedPersist = undefined;
     savedSnapshot = undefined;
   }).pipe(Effect.andThen(Queue.clear(persistence)), Effect.asVoid);
-  const queuePersist = (snapshot: OrchestrationV2ThreadDetailSnapshot) =>
+  const queuePersist = (
+    snapshot: OrchestrationV2ThreadDetailSnapshot,
+    generation = persistGeneration,
+  ) =>
     Effect.suspend(() => {
-      queuedSnapshot = snapshot;
-      return Queue.offer(persistence, { generation: persistGeneration, snapshot });
+      if (generation !== persistGeneration) return Effect.void;
+      const pending: PendingPersist = { generation, snapshot };
+      queuedPersist = pending;
+      return Queue.offer(persistence, pending).pipe(Effect.asVoid);
     });
 
   const persist = Effect.fn("EnvironmentThreadState.persist")(function* (
@@ -418,6 +426,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
 
   yield* Effect.addFinalizer(() =>
     Effect.suspend(() => {
+      const generation = persistGeneration;
       const { state: current, sequence: snapshotSequence } = committed;
       return Option.match(current.data, {
         onNone: () => Effect.void,
@@ -430,11 +439,14 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
                   current.history,
                   committed.acceptsBoundedSnapshots === true,
                 ),
+                generation,
               )
             : // The consumer may still be waiting out its delay; an expanded thread queues
               // only cache repairs, which must survive leaving the thread.
-              queuedSnapshot !== undefined && queuedSnapshot !== savedSnapshot
-              ? persist(queuedSnapshot)
+              queuedPersist !== undefined &&
+                queuedPersist.generation === generation &&
+                queuedPersist.snapshot !== savedSnapshot
+              ? persist(queuedPersist.snapshot, queuedPersist.generation)
               : Effect.void,
       });
     }),
@@ -547,21 +559,85 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   let recheckingConfirmedDeletion = false;
   let allowSocketRecheck = false;
   let reloadQueuedForAttempt = false;
+  let restorationGeneration = 0;
+  let activeRestorationGeneration: number | undefined;
+  let dispatchedRestorationGeneration: number | undefined;
   let lastSession: unknown;
-  const beginDeletedRestoration = () => {
+  let unregisterShellAppearance: (() => void) | undefined;
+  const shellReappearanceSignals = yield* Queue.sliding<void>(1);
+  const setParkedDeleted = (parked: boolean) => {
+    const shouldPark = parked && (resumeCache === undefined || resumeCache.owner === owner);
+    parkedDeleted = shouldPark;
+    if (shouldPark) {
+      if (unregisterShellAppearance !== undefined) return;
+      unregisterShellAppearance = onShellThreadAppeared(supervisor, threadId, () => {
+        Queue.offerUnsafe(shellReappearanceSignals, undefined);
+      });
+      return;
+    }
+    const unsubscribe = unregisterShellAppearance;
+    unregisterShellAppearance = undefined;
+    unsubscribe?.();
+  };
+  yield* Effect.addFinalizer(() => Effect.sync(() => setParkedDeleted(false)));
+  const beginDeletedRestoration = (): number | undefined => {
     if ((resumeCache !== undefined && resumeCache.owner !== owner) || reloadQueuedForAttempt) {
-      return false;
+      return undefined;
     }
     reloadQueuedForAttempt = true;
     httpMisses = 0;
     restoringDeleted = true;
-    parkedDeleted = false;
-    confirmedDeletionRecovery = false;
+    setParkedDeleted(false);
     recheckingConfirmedDeletion = false;
     allowSocketRecheck = false;
+    const generation = ++restorationGeneration;
+    activeRestorationGeneration = generation;
     if (resumeCache?.owner === owner) resumeCache.snapshot = undefined;
-    return true;
+    return generation;
   };
+  const parkDeleted = Effect.fnUntraced(function* () {
+    yield* applyLock.withPermits(1)(
+      Effect.gen(function* () {
+        restoringDeleted = false;
+        recheckingConfirmedDeletion = false;
+        allowSocketRecheck = false;
+        reloadQueuedForAttempt = false;
+        activeRestorationGeneration = undefined;
+        restorationGeneration += 1;
+        yield* Ref.set(awaitingCompletion, false);
+        const sequence = yield* SubscriptionRef.get(lastSequence);
+        const current = yield* SubscriptionRef.get(state);
+        const nextState: EnvironmentThreadState =
+          current.status === "deleted" &&
+          Option.isNone(current.data) &&
+          Option.isNone(current.error) &&
+          current.sequence === sequence
+            ? current
+            : {
+                data: Option.none(),
+                status: "deleted",
+                error: Option.none(),
+                history: EMPTY_THREAD_HISTORY_META,
+                sequence,
+              };
+        if (nextState !== current) {
+          yield* SubscriptionRef.set(state, nextState);
+        }
+        if (confirmedDeletionRecovery) {
+          committed = {
+            state: nextState,
+            sequence: nextState.sequence,
+            acceptsBoundedSnapshots: yield* Ref.get(acceptsBoundedSocketSnapshots),
+            persisted: false,
+          };
+          if (resumeCache?.owner === owner) resumeCache.snapshot = undefined;
+        } else {
+          yield* remember;
+        }
+        setParkedDeleted(true);
+      }),
+    );
+  });
   const isConfirmedDeletedFailure = (cause: Cause.Cause<unknown>): boolean =>
     Cause.hasFails(cause) &&
     cause.reasons.some(
@@ -574,7 +650,10 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   const setDeleted = Effect.fn("EnvironmentThreadState.setDeleted")(function* () {
     confirmedDeletionRecovery = false;
     restoringDeleted = false;
-    parkedDeleted = false;
+    reloadQueuedForAttempt = false;
+    activeRestorationGeneration = undefined;
+    restorationGeneration += 1;
+    setParkedDeleted(false);
     recheckingConfirmedDeletion = false;
     allowSocketRecheck = false;
     yield* Ref.set(awaitingCompletion, false);
@@ -634,14 +713,24 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     if (sequence === appliedSequence) return;
     const currentBefore = yield* SubscriptionRef.get(state);
     if (currentBefore.status === "deleted") {
+      const deletedAgain = fresh.some(
+        (item) => item.event.type === "thread.deleted" && item.event.threadId === threadId,
+      );
+      if (deletedAgain) {
+        httpMisses = 0;
+        yield* SubscriptionRef.set(lastSequence, sequence);
+        yield* setDeleted();
+        return;
+      }
       // A reimported thread reuses this id while the subscription is open. Queue one fresh
       // snapshot reload without advancing the cursor past ignored creation/follow-up events.
       const recreated = fresh.some(
         (item) => item.event.type === "thread.created" && item.event.threadId === threadId,
       );
       if (recreated) {
-        if (beginDeletedRestoration()) {
-          yield* Queue.offer(resubscribes, undefined);
+        const generation = beginDeletedRestoration();
+        if (generation !== undefined) {
+          yield* Queue.offer(resubscribes, { kind: "restoration", generation });
         }
         return;
       }
@@ -777,11 +866,14 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     if (item.kind === "snapshot") {
       confirmedDeletionRecovery = false;
       restoringDeleted = false;
-      parkedDeleted = false;
+      reloadQueuedForAttempt = false;
+      activeRestorationGeneration = undefined;
+      setParkedDeleted(false);
       recheckingConfirmedDeletion = false;
       allowSocketRecheck = false;
       httpMisses = 0;
       yield* Ref.set(forceSnapshot, false);
+      yield* invalidatePendingPersistence;
       yield* SubscriptionRef.set(lastSequence, item.snapshotSequence);
       const hasProgressiveHistory =
         item.historyCursor !== undefined ||
@@ -805,14 +897,6 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   // replays them). Both run under applyLock: each batch lands wholly before or after an attempt.
   let attempt: unknown;
   let catchUp: OrchestrationV2ThreadStreamItem[] = [];
-  const startAttempt = applyLock.withPermits(1)(
-    Effect.sync(() => {
-      attempt = undefined;
-      catchUp = [];
-      reloadQueuedForAttempt = false;
-      parkedDeleted = false;
-    }),
-  );
   // Keep this per-batch streaming path untraced for the same reason as applyEventsLocked.
   const receiveItems = Effect.fnUntraced(function* (
     received: ReadonlyArray<readonly [input: unknown, item: OrchestrationV2ThreadStreamItem]>,
@@ -1075,6 +1159,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   // inferring status from what a snapshot omits, and settles only those items.
   const reconcilePendingWork = Effect.fn("EnvironmentThreadState.reconcilePendingWork")(
     function* () {
+      const generation = persistGeneration;
       const current = yield* SubscriptionRef.get(state);
       if (current.status === "deleted" || Option.isNone(current.data)) return;
       const pending = pendingBackgroundTurnItems(current.data.value);
@@ -1097,6 +1182,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       );
       yield* applyLock.withPermits(1)(
         Effect.gen(function* () {
+          if (generation !== persistGeneration) return;
           const latest = yield* SubscriptionRef.get(state);
           if (latest.status === "deleted" || Option.isNone(latest.data)) return;
           const thread = settleTurnItems(threadId, latest.data.value, settled);
@@ -1118,15 +1204,20 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           }
           if (latestItems.size === 0) return;
           const saved =
-            queuedSnapshot ??
-            Option.getOrUndefined(
-              yield* cache
-                .loadThread(environmentId, threadId)
-                .pipe(Effect.orElseSucceed(() => Option.none())),
-            );
-          if (saved === undefined) return;
+            queuedPersist?.generation === generation
+              ? queuedPersist.snapshot
+              : generation === 0
+                ? Option.getOrUndefined(
+                    yield* cache
+                      .loadThread(environmentId, threadId)
+                      .pipe(Effect.orElseSucceed(() => Option.none())),
+                  )
+                : undefined;
+          if (saved === undefined || generation !== persistGeneration) return;
           const projection = settleTurnItems(threadId, saved.projection, latestItems);
-          if (projection !== saved.projection) yield* queuePersist({ ...saved, projection });
+          if (projection !== saved.projection) {
+            yield* queuePersist({ ...saved, projection }, generation);
+          }
         }),
       );
     },
@@ -1169,41 +1260,37 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     onSome: (service) =>
       service.changes.pipe(
         Stream.filterEffect((reason) => {
-          if (ConnectionWakeups.shouldResubscribeAfterWakeup(reason)) {
-            return Effect.succeed(true);
-          }
-          if (!ConnectionWakeups.shouldRecheckDeletedAfterWakeup(reason)) {
+          const forceResubscribe = ConnectionWakeups.shouldResubscribeAfterWakeup(reason);
+          if (!forceResubscribe && !ConnectionWakeups.shouldRecheckDeletedAfterWakeup(reason)) {
             return Effect.succeed(false);
           }
-          return SubscriptionRef.get(state).pipe(
-            Effect.map((current) => current.status === "deleted" && parkedDeleted),
+          return applyLock.withPermits(1)(
+            Effect.gen(function* () {
+              if (!forceResubscribe) {
+                const current = yield* SubscriptionRef.get(state);
+                if (current.status !== "deleted" || !parkedDeleted) return false;
+              }
+              setParkedDeleted(false);
+              dispatchedRestorationGeneration = undefined;
+              recheckingConfirmedDeletion = false;
+              allowSocketRecheck = true;
+              return true;
+            }),
           );
         }),
-        Stream.tap(() =>
-          Effect.sync(() => {
-            parkedDeleted = false;
-            recheckingConfirmedDeletion = false;
-            allowSocketRecheck = true;
-          }),
-        ),
       ),
   });
 
-  const shellReappearances = Stream.callback<void>((queue) =>
-    Effect.acquireRelease(
-      Effect.sync(() =>
-        onShellThreadAppeared(supervisor, threadId, () => {
-          Queue.offerUnsafe(queue, undefined);
-        }),
-      ),
-      (unsubscribe) => Effect.sync(unsubscribe),
-    ).pipe(Effect.asVoid),
-  ).pipe(
+  const shellReappearances = Stream.fromQueue(shellReappearanceSignals).pipe(
     Stream.filterEffect(() =>
       applyLock.withPermits(1)(
         Effect.gen(function* () {
           const current = yield* SubscriptionRef.get(state);
-          return current.status === "deleted" && beginDeletedRestoration();
+          if (current.status !== "deleted" || !parkedDeleted) return false;
+          const generation = beginDeletedRestoration();
+          if (generation === undefined) return false;
+          dispatchedRestorationGeneration = generation;
+          return true;
         }),
       ),
     ),
@@ -1224,7 +1311,10 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     );
   });
   // A stream defect parks the subscription until something resubscribes it.
-  const resubscribes = yield* Queue.unbounded<void>();
+  type ResubscribeSignal =
+    | { readonly kind: "retry" }
+    | { readonly kind: "restoration"; readonly generation: number };
+  const resubscribes = yield* Queue.unbounded<ResubscribeSignal>();
   // A resumed replay that dies (an event this client cannot decode) dies the same
   // way from the same cursor, so later attempts reload the full snapshot until one applies.
   const resuming = yield* Ref.make(false);
@@ -1239,7 +1329,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     if (yield* Ref.get(resumingLive)) return;
     yield* SubscriptionRef.update(state, (current) =>
       current.status === "deleted"
-        ? restoringDeleted
+        ? restoringDeleted && !confirmedDeletionRecovery
           ? { ...current, status: "synchronizing" as const, error: Option.none() }
           : Option.isSome(current.error)
             ? { ...current, error: Option.none() }
@@ -1263,13 +1353,33 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     subscribeDynamicWithInput(
       ORCHESTRATION_V2_WS_METHODS.subscribeThread,
       Effect.fn("EnvironmentThreadState.makeSubscribeInput")(function* (session) {
-        yield* startAttempt;
-        if (lastSession !== undefined && session !== lastSession) {
-          parkedDeleted = false;
-          recheckingConfirmedDeletion = false;
-          allowSocketRecheck = true;
+        const cancelledRestoration = yield* applyLock.withPermits(1)(
+          Effect.sync(() => {
+            const sessionChanged = lastSession !== undefined && session !== lastSession;
+            const cancelled =
+              !sessionChanged &&
+              dispatchedRestorationGeneration !== undefined &&
+              dispatchedRestorationGeneration !== activeRestorationGeneration;
+            dispatchedRestorationGeneration = undefined;
+            attempt = undefined;
+            catchUp = [];
+            reloadQueuedForAttempt = false;
+            if (cancelled) {
+              setParkedDeleted(true);
+              return true;
+            }
+            setParkedDeleted(false);
+            if (sessionChanged) {
+              recheckingConfirmedDeletion = false;
+              allowSocketRecheck = true;
+            }
+            lastSession = session;
+            return false;
+          }),
+        );
+        if (cancelledRestoration) {
+          return yield* Effect.never;
         }
-        lastSession = session;
         let current = yield* SubscriptionRef.get(state);
         // Imports can restore a deleted thread under its id. Check once per attempt
         // for an event-confirmed deletion, distinct from a cold open that got a 404.
@@ -1323,7 +1433,10 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
                 Effect.gen(function* () {
                   confirmedDeletionRecovery = false;
                   restoringDeleted = false;
-                  parkedDeleted = false;
+                  reloadQueuedForAttempt = false;
+                  activeRestorationGeneration = undefined;
+                  setParkedDeleted(false);
+                  yield* invalidatePendingPersistence;
                   yield* SubscriptionRef.set(lastSequence, httpResult.snapshot.snapshotSequence);
                   const history: ThreadHistoryMeta =
                     httpResult.history !== undefined
@@ -1337,10 +1450,8 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
               break;
             }
             case "missing": {
-              if (recheckDeletion) {
-                recheckingConfirmedDeletion = false;
-                allowSocketRecheck = false;
-                parkedDeleted = true;
+              if (recheckDeletion || restoringDeleted || confirmedDeletionRecovery) {
+                yield* parkDeleted();
                 return yield* Effect.never;
               }
               if ((yield* SubscriptionRef.get(state)).status !== "deleted") yield* setDeleted();
@@ -1349,13 +1460,13 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
               yield* Effect.sleep(
                 subscriptionRetryDelay(THREAD_SUBSCRIPTION_RETRY_DELAY, httpMisses++),
               );
-              yield* Queue.offer(resubscribes, undefined);
+              yield* Queue.offer(resubscribes, { kind: "retry" });
               return yield* Effect.never;
             }
             case "unavailable": {
               if (recheckDeletion) {
                 if (!allowSocketRecheck) {
-                  parkedDeleted = true;
+                  yield* parkDeleted();
                   return yield* Effect.never;
                 }
                 allowSocketRecheck = false;
@@ -1394,17 +1505,17 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         onDefect: Effect.fn("EnvironmentThreadState.onDefect")(function* (cause) {
           if (yield* failedSocketOnlyOpen) {
             yield* Ref.set(socketOnlyOpen, false);
-            return yield* Queue.offer(resubscribes, undefined);
+            return yield* Queue.offer(resubscribes, { kind: "retry" });
           }
           if (!Cause.hasDies(cause)) {
             return yield* setStreamError(THREAD_SYNC_ERROR);
           }
           yield* Ref.set(forceSnapshot, true);
           if (yield* Ref.getAndSet(resuming, false)) {
-            return yield* Queue.offer(resubscribes, undefined);
+            return yield* Queue.offer(resubscribes, { kind: "retry" });
           }
           yield* backOffAfterDefect;
-          yield* Queue.offer(resubscribes, undefined);
+          yield* Queue.offer(resubscribes, { kind: "retry" });
         }),
         onExpectedFailure: Effect.fn("EnvironmentThreadState.onExpectedFailure")(function* (cause) {
           if (isConfirmedDeletedFailure(cause)) {
@@ -1428,6 +1539,8 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
                 };
                 confirmedDeletionRecovery = true;
                 restoringDeleted = false;
+                reloadQueuedForAttempt = false;
+                activeRestorationGeneration = undefined;
                 yield* SubscriptionRef.set(state, nextState);
                 committed = {
                   state: nextState,
@@ -1443,13 +1556,13 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
                 if (!recheckingConfirmedDeletion) {
                   recheckingConfirmedDeletion = true;
                   allowSocketRecheck = true;
-                  parkedDeleted = false;
+                  setParkedDeleted(false);
                   httpMisses = 0;
-                  yield* Queue.offer(resubscribes, undefined);
+                  yield* Queue.offer(resubscribes, { kind: "retry" });
                 } else {
                   recheckingConfirmedDeletion = false;
                   allowSocketRecheck = false;
-                  parkedDeleted = true;
+                  setParkedDeleted(true);
                 }
               }),
             );
@@ -1462,8 +1575,25 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         resubscribe: Stream.mergeAll(
           [
             foregroundResubscriptions.pipe(Stream.as(undefined)),
-            shellReappearances,
-            Stream.fromQueue(resubscribes),
+            shellReappearances.pipe(Stream.as(undefined)),
+            Stream.fromQueue(resubscribes).pipe(
+              Stream.filterEffect((signal) =>
+                applyLock.withPermits(1)(
+                  Effect.sync(() => {
+                    if (signal.kind !== "restoration") {
+                      dispatchedRestorationGeneration = undefined;
+                      return true;
+                    }
+                    if (signal.generation !== activeRestorationGeneration) {
+                      return false;
+                    }
+                    dispatchedRestorationGeneration = signal.generation;
+                    return true;
+                  }),
+                ),
+              ),
+              Stream.as(undefined),
+            ),
           ],
           { concurrency: "unbounded" },
         ),

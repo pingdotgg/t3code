@@ -24,11 +24,14 @@ export function onShellThreadAppeared(
     byThread.set(threadId, listeners);
   }
   listeners.add(listener);
+  let active = true;
   return () => {
+    if (!active) return;
+    active = false;
     listeners.delete(listener);
     if (listeners.size === 0) {
       byThread.delete(threadId);
-      if (byThread.size === 0) {
+      if (byThread.size === 0 && listenersBySupervisor.get(supervisor) === byThread) {
         listenersBySupervisor.delete(supervisor);
       }
     }
@@ -48,10 +51,14 @@ export function notifyShellThreadsAppeared(
 ): void {
   const byThread = listenersBySupervisor.get(supervisor);
   if (byThread === undefined || byThread.size === 0) return;
+  const toNotify: Listener[] = [];
   for (const [threadId, listeners] of byThread) {
     if (!hasThread(threadId)) continue;
     for (const listener of listeners) {
-      listener();
+      toNotify.push(listener);
     }
+  }
+  for (const listener of toNotify) {
+    listener();
   }
 }

@@ -63,6 +63,7 @@ import {
 } from "./orchestrationV2TestFixtures.ts";
 import { makeEnvironmentShellState } from "./shell.ts";
 import * as ShellSnapshotLoader from "./shellSnapshotHttp.ts";
+import { hasWatchedShellThreads } from "./shellThreadPresence.ts";
 import { onThreadRequestsResolved, type ThreadRequestsResolved } from "./threadRequests.ts";
 import { MAX_AUTO_CONTINUE_HISTORY_PAGES } from "./threadHistoryMerge.ts";
 import * as ThreadHistoryController from "./threadHistoryController.ts";
@@ -345,6 +346,7 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
   );
 
   return {
+    supervisor,
     threadState,
     shellState,
     shellInputs,
@@ -2357,25 +2359,37 @@ describe("EnvironmentThreads", () => {
           ...BASE_PROJECTION,
           thread: { ...BASE_PROJECTION.thread, title: "Restored import" },
         };
+        const confirmedDeletedError = new OrchestrationV2GetThreadProjectionError({
+          threadId: THREAD_ID,
+          message: "Deleted on host",
+          confirmedDeleted: true,
+        });
         const occurredAt = DateTime.makeUnsafe("2026-06-20T02:00:00.000Z");
-        const loaderStarted = yield* Deferred.make<void>();
-        const releaseLoader = yield* Deferred.make<void>();
+        const firstLoadStarted = yield* Deferred.make<void>();
+        const releaseFirstLoad = yield* Deferred.make<void>();
+        const recoveryLoadStarted = yield* Deferred.make<void>();
+        const releaseRecoveryLoad = yield* Deferred.make<void>();
         const restoredSequence = CACHED_SNAPSHOT_SEQUENCE + 2;
         let streamAttempt = 0;
-        const attempt2Queue = yield* Queue.unbounded<OrchestrationV2ThreadStreamItem | Error>();
+        const attempt3Queue = yield* Queue.unbounded<OrchestrationV2ThreadStreamItem | Error>();
         const harness = yield* makeHarness({
           cached: BASE_PROJECTION,
-          loadHttpSnapshot: () =>
-            Deferred.succeed(loaderStarted, undefined).pipe(
-              Effect.andThen(Deferred.await(releaseLoader)),
-              Effect.as({
-                _tag: "present" as const,
-                snapshot: {
-                  snapshotSequence: restoredSequence,
-                  projection: restoredProjection,
-                },
-              }),
-            ),
+          loadHttpSnapshot: (call) =>
+            call === 1
+              ? Deferred.succeed(firstLoadStarted, undefined).pipe(
+                  Effect.andThen(Deferred.await(releaseFirstLoad)),
+                  Effect.as({ _tag: "unavailable" as const }),
+                )
+              : Deferred.succeed(recoveryLoadStarted, undefined).pipe(
+                  Effect.andThen(Deferred.await(releaseRecoveryLoad)),
+                  Effect.as({
+                    _tag: "present" as const,
+                    snapshot: {
+                      snapshotSequence: restoredSequence,
+                      projection: restoredProjection,
+                    },
+                  }),
+                ),
           streamFor: (count) => {
             streamAttempt = count;
             if (count === 1) {
@@ -2396,9 +2410,12 @@ describe("EnvironmentThreads", () => {
                 titleUpdated("Pinned after restore", CACHED_SNAPSHOT_SEQUENCE + 3),
               );
             }
+            if (count === 2) {
+              return Stream.fail(confirmedDeletedError);
+            }
             return Stream.concat(
               Stream.make(synchronized()),
-              Stream.fromQueue(attempt2Queue).pipe(
+              Stream.fromQueue(attempt3Queue).pipe(
                 Stream.mapEffect((item) =>
                   item instanceof Error ? Effect.fail(item) : Effect.succeed(item),
                 ),
@@ -2407,13 +2424,21 @@ describe("EnvironmentThreads", () => {
           },
         });
 
-        yield* Deferred.await(loaderStarted);
+        yield* Deferred.await(firstLoadStarted);
         const beforeReload = yield* SubscriptionRef.get(harness.threadState);
         expect(beforeReload.sequence).toBe(CACHED_SNAPSHOT_SEQUENCE + 1);
         expect(Option.isNone(beforeReload.data)).toBe(true);
 
-        yield* Deferred.succeed(releaseLoader, undefined);
-        yield* awaitSubscriptionCount(harness, 2);
+        // Expose the private lastSequence cursor via confirmedDeleted before allowing recovery.
+        yield* Deferred.succeed(releaseFirstLoad, undefined);
+        yield* Deferred.await(recoveryLoadStarted);
+        const afterFailedReload = yield* SubscriptionRef.get(harness.threadState);
+        expect(afterFailedReload.status).toBe("deleted");
+        expect(afterFailedReload.sequence).toBe(CACHED_SNAPSHOT_SEQUENCE + 1);
+        expect(Option.isNone(afterFailedReload.data)).toBe(true);
+
+        yield* Deferred.succeed(releaseRecoveryLoad, undefined);
+        yield* awaitSubscriptionCount(harness, 3);
         const restored = yield* awaitThreadState(
           harness.observed,
           (value) =>
@@ -2421,14 +2446,14 @@ describe("EnvironmentThreads", () => {
             Option.isSome(value.data) &&
             value.data.value.thread.title === "Restored import",
         );
-        expect(streamAttempt).toBe(2);
-        expect(yield* SubscriptionRef.get(harness.loaderCalls)).toBe(1);
+        expect(streamAttempt).toBe(3);
+        expect(yield* SubscriptionRef.get(harness.loaderCalls)).toBe(2);
         expect(yield* Ref.get(harness.lastSubscribeAfterSequence)).toBe(restoredSequence);
         expect(restored.sequence).toBe(restoredSequence);
         expect(Option.isNone(restored.error)).toBe(true);
 
         yield* Queue.offer(
-          attempt2Queue,
+          attempt3Queue,
           titleUpdated("Pinned after restore", CACHED_SNAPSHOT_SEQUENCE + 3),
         );
         const replayed = yield* awaitThreadState(
@@ -2834,6 +2859,511 @@ describe("EnvironmentThreads", () => {
         expect(Option.isNone(restored.error)).toBe(true);
         expect(yield* SubscriptionRef.get(harness.loaderCalls)).toBe(2);
         expect(yield* SubscriptionRef.get(harness.subscriptionCount)).toBe(2);
+        expect(hasWatchedShellThreads(harness.supervisor)).toBe(false);
       }),
+  );
+
+  it.effect.each(["first-snapshot", "coalesced-update"] as const)(
+    "reloads a parked confirmedDeleted thread via %s without watching healthy details",
+    (mode) =>
+      Effect.gen(function* () {
+        const restoredTitle =
+          mode === "first-snapshot" ? "Restored via first snapshot" : "Restored via coalesced";
+        const restoredProjection: OrchestrationV2ThreadProjection = {
+          ...BASE_PROJECTION,
+          thread: { ...BASE_PROJECTION.thread, title: restoredTitle },
+        };
+        const confirmedDeletedError = new OrchestrationV2GetThreadProjectionError({
+          threadId: THREAD_ID,
+          message: "Deleted on host",
+          confirmedDeleted: true,
+        });
+        let httpResult: ThreadSnapshotLoadResult = { _tag: "missing" };
+        const harness = yield* makeHarness({
+          cached: BASE_PROJECTION,
+          withShell: true,
+          loadHttpSnapshot: () => Effect.sync(() => httpResult),
+          streamFor: (count) =>
+            count === 1
+              ? Stream.fail(confirmedDeletedError)
+              : Stream.concat(Stream.make(synchronized()), Stream.never),
+        });
+
+        if (mode === "coalesced-update") {
+          yield* Queue.offerAll(harness.shellInputs, [
+            {
+              kind: "snapshot",
+              snapshot: { ...v2ShellSnapshot, snapshotSequence: CACHED_SNAPSHOT_SEQUENCE },
+            },
+            { kind: "synchronized" },
+          ]);
+          yield* SubscriptionRef.changes(harness.shellState!).pipe(
+            Stream.filter(
+              (shell) =>
+                shell.status === "live" &&
+                Option.exists(shell.snapshot, (snap) =>
+                  snap.threads.some((thread) => thread.id === THREAD_ID),
+                ),
+            ),
+            Stream.runHead,
+          );
+        }
+
+        yield* awaitThreadState(harness.observed, (value) => value.status === "deleted");
+        yield* awaitLoaderCalls(harness, 1);
+        yield* TestClock.adjust("5 seconds");
+        expect(yield* SubscriptionRef.get(harness.loaderCalls)).toBe(1);
+        expect(yield* SubscriptionRef.get(harness.subscriptionCount)).toBe(1);
+        expect(hasWatchedShellThreads(harness.supervisor)).toBe(true);
+
+        if (mode === "coalesced-update") {
+          // Unrelated updates and metadata-only enrichments do not wake a parked thread.
+          const otherThreadId = ThreadId.make("thread:other");
+          yield* Queue.offerAll(harness.shellInputs, [
+            {
+              kind: "thread.updated",
+              sequence: CACHED_SNAPSHOT_SEQUENCE + 1,
+              location: "active",
+              thread: { ...v2ThreadShell, id: otherThreadId, title: "Unrelated" },
+            },
+            {
+              kind: "snapshot",
+              snapshot: { ...v2ShellSnapshot, snapshotSequence: CACHED_SNAPSHOT_SEQUENCE + 1 },
+              resolvedRepositoryIdentityRoots: [v2ShellSnapshot.projects[0]!.workspaceRoot],
+            },
+          ]);
+          yield* SubscriptionRef.changes(harness.shellState!).pipe(
+            Stream.filter((shell) =>
+              Option.exists(shell.snapshot, (snap) =>
+                snap.threads.some((thread) => thread.id === otherThreadId),
+              ),
+            ),
+            Stream.runHead,
+          );
+          yield* TestClock.adjust("5 seconds");
+          expect(yield* SubscriptionRef.get(harness.loaderCalls)).toBe(1);
+        }
+
+        httpResult = {
+          _tag: "present",
+          snapshot: {
+            snapshotSequence: CACHED_SNAPSHOT_SEQUENCE + 2,
+            projection: restoredProjection,
+          },
+        };
+        if (mode === "first-snapshot") {
+          yield* Queue.offerAll(harness.shellInputs, [
+            {
+              kind: "snapshot",
+              snapshot: {
+                ...v2ShellSnapshot,
+                snapshotSequence: CACHED_SNAPSHOT_SEQUENCE + 2,
+                threads: [{ ...v2ThreadShell, title: restoredTitle }],
+              },
+            },
+            { kind: "synchronized" },
+          ]);
+        } else {
+          yield* Queue.offer(harness.shellInputs, {
+            kind: "thread.updated",
+            sequence: CACHED_SNAPSHOT_SEQUENCE + 2,
+            location: "active",
+            thread: { ...v2ThreadShell, title: restoredTitle },
+          });
+        }
+
+        const restored = yield* awaitThreadState(
+          harness.observed,
+          (value) =>
+            value.status === "live" &&
+            Option.isSome(value.data) &&
+            value.data.value.thread.title === restoredTitle,
+        );
+        expect(Option.isNone(restored.error)).toBe(true);
+        expect(yield* SubscriptionRef.get(harness.loaderCalls)).toBe(2);
+        expect(yield* SubscriptionRef.get(harness.subscriptionCount)).toBe(2);
+        expect(hasWatchedShellThreads(harness.supervisor)).toBe(false);
+      }),
+  );
+
+  it.effect(
+    "preserves non-destructive confirmedDeletionRecovery when a shell-triggered reload misses HTTP",
+    () =>
+      Effect.gen(function* () {
+        const announced: ThreadRequestsResolved[] = [];
+        yield* Effect.acquireRelease(
+          Effect.sync(() => onThreadRequestsResolved((event) => announced.push(event))),
+          (unsubscribe) => Effect.sync(unsubscribe),
+        );
+        const restoredProjection: OrchestrationV2ThreadProjection = {
+          ...BASE_PROJECTION,
+          thread: { ...BASE_PROJECTION.thread, title: "Restored later" },
+        };
+        const confirmedDeletedError = new OrchestrationV2GetThreadProjectionError({
+          threadId: THREAD_ID,
+          message: "Deleted on host",
+          confirmedDeleted: true,
+        });
+        let httpResult: ThreadSnapshotLoadResult = { _tag: "missing" };
+        const harness = yield* makeHarness({
+          socketSnapshots: true,
+          withShell: true,
+          loadHttpSnapshot: () => Effect.sync(() => httpResult),
+          streamFor: (count) =>
+            count === 1
+              ? Stream.fail(confirmedDeletedError)
+              : Stream.concat(Stream.make(synchronized()), Stream.never),
+        });
+
+        yield* awaitThreadState(harness.observed, (value) => value.status === "deleted");
+        yield* awaitLoaderCalls(harness, 1);
+        yield* TestClock.adjust("5 seconds");
+        expect(yield* SubscriptionRef.get(harness.loaderCalls)).toBe(1);
+        expect(yield* SubscriptionRef.get(harness.subscriptionCount)).toBe(1);
+
+        // Delayed shell snapshot arrives while HTTP still misses: rechecks once and re-parks
+        // without pruning shared cache or announcing empty requests.
+        yield* Queue.offerAll(harness.shellInputs, [
+          {
+            kind: "snapshot",
+            snapshot: { ...v2ShellSnapshot, snapshotSequence: CACHED_SNAPSHOT_SEQUENCE },
+          },
+          { kind: "synchronized" },
+        ]);
+        yield* awaitLoaderCalls(harness, 2);
+        yield* TestClock.adjust("30 seconds");
+
+        expect(yield* SubscriptionRef.get(harness.loaderCalls)).toBe(2);
+        expect(yield* SubscriptionRef.get(harness.subscriptionCount)).toBe(1);
+        expect(yield* Ref.get(harness.removedThreads)).toEqual([]);
+        expect(announced).toEqual([]);
+        expect((yield* SubscriptionRef.get(harness.threadState)).status).toBe("deleted");
+        expect(hasWatchedShellThreads(harness.supervisor)).toBe(true);
+
+        // A later fresh shell update still recovers once HTTP returns the restored thread.
+        httpResult = {
+          _tag: "present",
+          snapshot: {
+            snapshotSequence: CACHED_SNAPSHOT_SEQUENCE + 2,
+            projection: restoredProjection,
+          },
+        };
+        yield* Queue.offer(harness.shellInputs, {
+          kind: "thread.updated",
+          sequence: CACHED_SNAPSHOT_SEQUENCE + 2,
+          location: "active",
+          thread: { ...v2ThreadShell, title: "Restored later" },
+        });
+        const restored = yield* awaitThreadState(
+          harness.observed,
+          (value) =>
+            value.status === "live" &&
+            Option.isSome(value.data) &&
+            value.data.value.thread.title === "Restored later",
+        );
+        expect(Option.isNone(restored.error)).toBe(true);
+        expect(yield* SubscriptionRef.get(harness.loaderCalls)).toBe(3);
+        expect(yield* SubscriptionRef.get(harness.subscriptionCount)).toBe(2);
+        expect(hasWatchedShellThreads(harness.supervisor)).toBe(false);
+      }),
+  );
+
+  it.effect(
+    "cancels queued restoration, advances deletion cursor, and parks on deleted -> created -> deleted",
+    () =>
+      Effect.gen(function* () {
+        const occurredAt = DateTime.makeUnsafe("2026-06-20T02:00:00.000Z");
+        const confirmedDeletedError = new OrchestrationV2GetThreadProjectionError({
+          threadId: THREAD_ID,
+          message: "Deleted on host",
+          confirmedDeleted: true,
+        });
+        const harness = yield* makeHarness({
+          cached: BASE_PROJECTION,
+          httpSnapshot: { _tag: "unavailable" },
+          streamFor: (count) =>
+            count === 1
+              ? Stream.concat(
+                  Stream.make(
+                    synchronized(),
+                    deleted(CACHED_SNAPSHOT_SEQUENCE + 1),
+                    {
+                      kind: "event",
+                      sequence: CACHED_SNAPSHOT_SEQUENCE + 2,
+                      event: {
+                        id: EventId.make("event-recreated-then-deleted"),
+                        type: "thread.created",
+                        threadId: THREAD_ID,
+                        occurredAt,
+                        payload: BASE_PROJECTION.thread,
+                      },
+                    },
+                    deleted(CACHED_SNAPSHOT_SEQUENCE + 3),
+                  ),
+                  Stream.never,
+                )
+              : Stream.fail(confirmedDeletedError),
+        });
+
+        const secondDeletion = yield* awaitThreadState(
+          harness.observed,
+          (value) => value.status === "deleted" && value.sequence === CACHED_SNAPSHOT_SEQUENCE + 3,
+        );
+        expect(Option.isNone(secondDeletion.data)).toBe(true);
+        yield* TestClock.adjust("30 seconds");
+        expect(yield* SubscriptionRef.get(harness.loaderCalls)).toBe(0);
+        expect(yield* SubscriptionRef.get(harness.subscriptionCount)).toBe(1);
+
+        // Confirm private lastSequence also advanced to 10 via a replacement session recheck.
+        yield* harness.replaceSession;
+        yield* awaitSubscriptionCount(harness, 2);
+        yield* TestClock.adjust("5 seconds");
+        const parked = yield* SubscriptionRef.get(harness.threadState);
+        expect(parked.status).toBe("deleted");
+        expect(parked.sequence).toBe(CACHED_SNAPSHOT_SEQUENCE + 3);
+        expect(yield* SubscriptionRef.get(harness.subscriptionCount)).toBe(2);
+        expect(hasWatchedShellThreads(harness.supervisor)).toBe(true);
+      }),
+  );
+
+  it.effect.each(["running", "expanded-running"] as const)(
+    "drops late reconcilePendingWork and expanded-history cache repairs from before deletion (%s)",
+    (mode) =>
+      Effect.gen(function* () {
+        const scope = yield* Scope.make();
+        const at = DateTime.makeUnsafe("2026-06-20T00:00:00.000Z");
+        const pendingCommand = (
+          status: "running" | "completed",
+        ): Extract<OrchestrationV2TurnItem, { type: "command_execution" }> => ({
+          id: TurnItemId.make("stale-bg-command"),
+          threadId: THREAD_ID,
+          runId: null,
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 1,
+          status,
+          title: null,
+          startedAt: at,
+          completedAt: status === "completed" ? at : null,
+          updatedAt: at,
+          type: "command_execution",
+          input: "sleep 10",
+          output: "",
+          ...(status === "completed" ? { exitCode: 0 } : {}),
+        });
+        const runningItem = pendingCommand("running");
+        const cachedWithPending: OrchestrationV2ThreadProjection = {
+          ...BASE_PROJECTION,
+          turnItems: [runningItem],
+          visibleTurnItems: [
+            {
+              position: 0,
+              visibility: "local",
+              sourceThreadId: THREAD_ID,
+              sourceItemId: runningItem.id,
+              item: runningItem,
+            },
+          ],
+        };
+        const restoredRunning: OrchestrationV2ThreadProjection = {
+          ...BASE_PROJECTION,
+          thread: { ...BASE_PROJECTION.thread, title: "Restored running" },
+          runs: [
+            {
+              id: RunId.make("run-restored-reconcile"),
+              threadId: THREAD_ID,
+              ordinal: 1,
+              providerInstanceId: BASE_PROJECTION.thread.providerInstanceId,
+              modelSelection: BASE_PROJECTION.thread.modelSelection,
+              providerThreadId: null,
+              userMessageId: MessageId.make("message-restored-reconcile"),
+              rootNodeId: null,
+              activeAttemptId: null,
+              status: "running",
+              requestedAt: v2Now,
+              startedAt: v2Now,
+              completedAt: null,
+              checkpointId: null,
+              contextHandoffId: null,
+            },
+          ],
+        };
+        const asked = yield* Deferred.make<void>();
+        const releaseAnswer = yield* Deferred.make<OrchestrationV2TurnItem>();
+        const attempt1Queue = yield* Queue.unbounded<OrchestrationV2ThreadStreamItem | Error>();
+        const harness = yield* makeHarness({
+          cached: cachedWithPending,
+          cachedHistory: { historyCursor: "older-7", hasMoreHistory: true },
+          httpSnapshot: {
+            _tag: "present",
+            snapshot: {
+              snapshotSequence: 9,
+              projection: restoredRunning,
+            },
+            ...(mode === "expanded-running"
+              ? {
+                  history: {
+                    historyCursor: "older-9",
+                    hasMoreHistory: true,
+                    latestLocalTurnOrdinal: 2,
+                  },
+                }
+              : {}),
+          },
+          historyHttpClient: HttpClient.make((request) =>
+            Effect.succeed(
+              HttpClientResponse.fromWeb(
+                request,
+                Response.json({
+                  snapshotSequence: 9,
+                  items: [],
+                  subagents: [],
+                  nextCursor: null,
+                  hasMoreHistory: false,
+                }),
+              ),
+            ),
+          ),
+          getTurnItem: () =>
+            Deferred.succeed(asked, undefined).pipe(
+              Effect.andThen(Deferred.await(releaseAnswer)),
+              Effect.map((item) => ({ item })),
+            ),
+          streamFor: (count) =>
+            count === 1
+              ? Stream.concat(
+                  Stream.make(synchronized()),
+                  Stream.fromQueue(attempt1Queue).pipe(
+                    Stream.mapEffect((item) =>
+                      item instanceof Error ? Effect.fail(item) : Effect.succeed(item),
+                    ),
+                  ),
+                )
+              : Stream.concat(Stream.make(synchronized()), Stream.never),
+        }).pipe(Effect.provideService(Scope.Scope, scope));
+
+        yield* awaitThreadState(harness.observed, (value) => value.status === "live");
+        const reconciling = yield* harness.reconcilePendingWork.pipe(Effect.forkChild);
+        yield* Deferred.await(asked);
+
+        yield* Queue.offer(
+          attempt1Queue,
+          new OrchestrationV2GetThreadProjectionError({
+            threadId: THREAD_ID,
+            message: "Deleted on host",
+            confirmedDeleted: true,
+          }),
+        );
+        const restored = yield* awaitThreadState(
+          harness.observed,
+          (value) =>
+            value.status === "live" &&
+            Option.isSome(value.data) &&
+            value.data.value.thread.title === "Restored running",
+        );
+        expect(restored.sequence).toBe(9);
+
+        if (mode === "expanded-running") {
+          expect(yield* harness.loadEarlier()).toEqual({ _tag: "loaded" });
+          expect((yield* SubscriptionRef.get(harness.threadState)).history.expanded).toBe(true);
+        }
+
+        yield* Deferred.succeed(releaseAnswer, pendingCommand("completed"));
+        yield* Fiber.join(reconciling);
+
+        if (mode === "running") {
+          yield* TestClock.adjust("500 millis");
+          yield* TestClock.adjust("10 seconds");
+          expect(yield* Ref.get(harness.savedThreads)).toEqual([]);
+
+          yield* Scope.close(scope, Exit.void);
+          const saved = yield* Ref.get(harness.savedThreads);
+          expect(saved).toHaveLength(1);
+          expect(saved[0]?.snapshotSequence).toBe(9);
+          expect(saved[0]?.projection.thread.title).toBe("Restored running");
+        } else {
+          // Close before the 500ms timer so the expanded-history finalizer runs directly.
+          yield* Scope.close(scope, Exit.void);
+          expect(yield* Ref.get(harness.savedThreads)).toEqual([]);
+        }
+      }),
+  );
+
+  it.effect("flushes same-generation expanded-history cache repair in finalizer on unmount", () =>
+    Effect.gen(function* () {
+      const scope = yield* Scope.make();
+      const at = DateTime.makeUnsafe("2026-06-20T00:00:00.000Z");
+      const pendingCommand = (
+        status: "running" | "completed",
+      ): Extract<OrchestrationV2TurnItem, { type: "command_execution" }> => ({
+        id: TurnItemId.make("expanded-bg-command"),
+        threadId: THREAD_ID,
+        runId: null,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 1,
+        status,
+        title: null,
+        startedAt: at,
+        completedAt: status === "completed" ? at : null,
+        updatedAt: at,
+        type: "command_execution",
+        input: "sleep 10",
+        output: "",
+        ...(status === "completed" ? { exitCode: 0 } : {}),
+      });
+      const runningItem = pendingCommand("running");
+      const cachedWithPending: OrchestrationV2ThreadProjection = {
+        ...BASE_PROJECTION,
+        turnItems: [runningItem],
+        visibleTurnItems: [
+          {
+            position: 0,
+            visibility: "local",
+            sourceThreadId: THREAD_ID,
+            sourceItemId: runningItem.id,
+            item: runningItem,
+          },
+        ],
+      };
+      const harness = yield* makeHarness({
+        cached: cachedWithPending,
+        cachedHistory: { historyCursor: "older", hasMoreHistory: true },
+        historyHttpClient: HttpClient.make((request) =>
+          Effect.succeed(
+            HttpClientResponse.fromWeb(
+              request,
+              Response.json({
+                snapshotSequence: CACHED_SNAPSHOT_SEQUENCE,
+                items: [],
+                subagents: [],
+                nextCursor: null,
+                hasMoreHistory: false,
+              }),
+            ),
+          ),
+        ),
+        getTurnItem: () => Effect.succeed({ item: pendingCommand("completed") }),
+      }).pipe(Effect.provideService(Scope.Scope, scope));
+
+      yield* awaitThreadState(harness.observed, (value) => value.status === "live");
+      expect(yield* harness.loadEarlier()).toEqual({ _tag: "loaded" });
+      expect((yield* SubscriptionRef.get(harness.threadState)).history.expanded).toBe(true);
+
+      yield* harness.reconcilePendingWork;
+      // Unmount before the 500ms cache persistence delay elapses.
+      yield* Scope.close(scope, Exit.void);
+
+      const saved = yield* Ref.get(harness.savedThreads);
+      expect(saved).toHaveLength(1);
+      expect(saved[0]?.snapshotSequence).toBe(CACHED_SNAPSHOT_SEQUENCE);
+      expect(saved[0]?.projection.turnItems[0]?.status).toBe("completed");
+    }),
   );
 });
