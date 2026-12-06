@@ -61,15 +61,29 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
   "t3 up with T3 Connect",
   (it) => {
     it.effect.each([
-      { label: "no link", prior: null, events: ["link", "restart", "unlink", "restart"] },
-    ])("a failed restart after --connect undoes it, then restarts: $label before", (input) =>
+      {
+        label: "restart fails",
+        prior: null,
+        env: "T3CODE_LAN=false\n",
+        writable: true,
+        events: ["link", "restart", "unlink", "restart"],
+      },
+      {
+        label: "service.env is read-only on an older install",
+        prior: null,
+        env: "",
+        writable: false,
+        events: ["link", "unlink"],
+      },
+    ])("a failed setup after --connect restores the previous link: $label", (input) =>
       Effect.gen(function* () {
         events.length = 0;
         link.desired = input.prior !== null;
         link.mode = input.prior ?? "managed";
         const fs = yield* FileSystem.FileSystem;
         const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-up-connect-test-" });
-        yield* fs.writeFileString(`${baseDir}/service.env`, "T3CODE_LAN=false\n");
+        yield* fs.writeFileString(`${baseDir}/service.env`, input.env);
+        if (!input.writable) yield* fs.chmod(`${baseDir}/service.env`, 0o444);
         const status = {
           supported: true,
           installed: true,
@@ -107,17 +121,18 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
             ),
           ),
           Effect.exit,
+          Effect.ensuring(fs.chmod(`${baseDir}/service.env`, 0o644).pipe(Effect.orDie)),
         );
 
         expect(exit._tag).toBe("Failure");
-        // Any unlink comes before the restart on the old settings.
-        expect(events).toEqual(input.events);
         expect(link).toEqual(
           input.prior === null
             ? { desired: false, mode: "managed" }
             : { desired: true, mode: input.prior },
         );
-        expect(yield* fs.readFileString(`${baseDir}/service.env`)).toBe("T3CODE_LAN=false\n");
+        // Any unlink comes before the restart on the old settings.
+        expect(events).toEqual(input.events);
+        expect(yield* fs.readFileString(`${baseDir}/service.env`)).toBe(input.env);
       }),
     );
   },
