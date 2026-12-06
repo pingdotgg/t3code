@@ -129,7 +129,7 @@ export function UsageModelDialog({
               <UsageShareBar
                 label={gt`Tokens by type`}
                 segments={tokenTypeSegments(model.tokens)}
-                format={(value: number) => formatTokens(value, locale)}
+                format={(value) => formatTokens(value, locale)}
               />
               {usage.speedCost.fast + usage.speedCost.ultrafast > 0 ? (
                 <UsageShareBar

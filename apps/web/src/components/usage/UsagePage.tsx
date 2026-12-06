@@ -891,7 +891,7 @@ function UsageOverview({
             <UsageShareBar
               label={gt`Tokens by type`}
               segments={tokenTypeSegments(merged)}
-              format={(value: number) => formatTokens(value, locale)}
+              format={(value) => formatTokens(value, locale)}
             />
           ) : (
             <>
