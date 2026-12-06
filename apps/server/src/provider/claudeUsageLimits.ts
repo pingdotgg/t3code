@@ -201,7 +201,12 @@ export function claudeRateLimitEventToUpdate(
   );
   const windows: ServerProviderUsageWindow[] = [];
   for (const [type, entry] of Object.entries(unified ?? {})) {
-    const window = streamedWindow(type, entry.utilization, entry.resetsAt, names);
+    const window = streamedWindow(
+      type,
+      entry.utilization,
+      entry.resetsAt ?? (type === info.rateLimitType ? info.resetsAt : undefined),
+      names,
+    );
     if (window) windows.push(window);
   }
   // Older CLIs stream only the top-level bucket, and only past a warning threshold.
