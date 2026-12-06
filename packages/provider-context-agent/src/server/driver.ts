@@ -4,10 +4,10 @@
  *
  * @module provider-context-agent/server/driver
  */
-import { TextGenerationError } from "@t3tools/contracts";
 import { ContextAgentSettings } from "../settings.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as HttpClient from "effect/http/HttpClient";
@@ -36,7 +36,7 @@ import {
   makeProviderSnapshotSettingsSource,
   type ProviderSnapshotSettings,
 } from "@t3tools/provider-core/server/snapshotSettings";
-import type { ProviderTextGeneration } from "@t3tools/provider-core/server/textGeneration";
+import { makeContextAgentTextGeneration } from "./textGeneration.ts";
 
 const decodeContextAgentSettings = Schema.decodeSync(ContextAgentSettings);
 
@@ -44,25 +44,6 @@ const MAINTENANCE = makeManualOnlyProviderMaintenanceCapabilities({
   provider: CONTEXT_AGENT_DRIVER_KIND,
   packageName: null,
 });
-
-// See `supportsTextGeneration` in status.ts.
-const unsupportedTextGeneration: ProviderTextGeneration = (() => {
-  const unsupported = (operation: string) =>
-    Effect.fail(
-      new TextGenerationError({
-        operation,
-        detail: "context-agent does not provide application text generation.",
-      }),
-    );
-  return {
-    generateCommitMessage: () => unsupported("generateCommitMessage"),
-    generatePrContent: () => unsupported("generatePrContent"),
-    generateBranchName: () => unsupported("generateBranchName"),
-    generateThreadTitle: () => unsupported("generateThreadTitle"),
-    generateReviewGuide: () => unsupported("generateReviewGuide"),
-    generateTranscriptionPostProcessing: () => unsupported("generateTranscriptionPostProcessing"),
-  };
-})();
 
 export type ContextAgentDriverEnv =
   | ContextAgentAdapterV2DriverEnv
@@ -86,6 +67,8 @@ export const ContextAgentDriver: ProviderDriver<ContextAgentSettings, ContextAge
     config,
   }) {
     const httpClient = yield* HttpClient.HttpClient;
+    const host = yield* ProviderHost.ProviderHost;
+    const fileSystem = yield* FileSystem.FileSystem;
     const continuationIdentity = defaultProviderContinuationIdentity({
       driverKind: CONTEXT_AGENT_DRIVER_KIND,
       instanceId,
@@ -176,7 +159,13 @@ export const ContextAgentDriver: ProviderDriver<ContextAgentSettings, ContextAge
       enabled,
       snapshot,
       orchestrationAdapter,
-      textGeneration: unsupportedTextGeneration,
+      textGeneration: makeContextAgentTextGeneration({
+        settings: effectiveConfig,
+        httpClient,
+        engineCatalog: () => Ref.get(engineCatalog),
+        resolveAttachmentPath: host.resolveAttachmentPath,
+        fileSystem,
+      }),
     } satisfies ProviderInstance;
   }),
 };
