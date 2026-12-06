@@ -557,5 +557,14 @@ describe("linkedPullRequestRepositories, filterAndSortPullRequestListLines, and 
       filterLinkedIssues(issues, { repository: "github.com/pingdotgg/t3code" }).map((i) => i.key),
     ).toEqual(["48210"]);
     expect(filterLinkedIssues(issues, { state: "open" })).toEqual([]);
+    const repositories = linkedPullRequestRepositories([link(1)], issues);
+    expect(repositories.map(({ key, count }) => ({ key, count }))).toEqual([
+      { key: "linear.app/infra", count: 1 },
+      { key: "github.com/pingdotgg/t3code", count: 2 },
+    ]);
+    for (const repository of repositories) {
+      expect(filterLinkedIssues(issues, { repository: repository.key })).toHaveLength(1);
+    }
+    expect(linkedPullRequestRepositories([], issues)).toHaveLength(2);
   });
 });

@@ -20,6 +20,7 @@ import { ScreenContent } from "../../components/ui/ScreenContent";
 import { SearchField } from "../../components/ui/SearchField";
 import { SheetHeader } from "../../components/ui/SheetHeader";
 import { useOpenPullRequest } from "../../native/useOpenPullRequest";
+import { T3KeyboardCommands } from "../../native/T3KeyboardCommands";
 import { useThreadSelection } from "../../state/use-thread-selection";
 import { ListFilterMenu } from "../layout/workspace/ListFilterMenu";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
@@ -302,7 +303,14 @@ export function ThreadPullRequestsSheet(
             : undefined
         }
       />
-      <ScreenContent>{content}</ScreenContent>
+      <ScreenContent>
+        <T3KeyboardCommands
+          enabledCommands={query.length > 0 ? ["clearSearch"] : []}
+          onCommand={() => setQuery("")}
+        >
+          {content}
+        </T3KeyboardCommands>
+      </ScreenContent>
     </View>
   );
 }

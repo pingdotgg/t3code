@@ -35,9 +35,11 @@ class T3KeyboardCommandsView(
   }
 
   private fun commandFor(event: KeyEvent): String? {
-    if (event.action != KeyEvent.ACTION_DOWN || event.repeatCount != 0 || !event.isCtrlPressed) {
+    if (event.action != KeyEvent.ACTION_DOWN || event.repeatCount != 0) {
       return null
     }
+    if (event.keyCode == KeyEvent.KEYCODE_ESCAPE && event.hasNoModifiers()) return "clearSearch"
+    if (!event.isCtrlPressed) return null
     return when {
       event.keyCode == KeyEvent.KEYCODE_C && event.isShiftPressed && !event.isAltPressed ->
         "copyThreadReference"

@@ -610,9 +610,9 @@ export function makeThreadPullRequests(
 
   function linkedPullRequestRepositories(
     links: ReadonlyArray<ThreadPullRequestLink>,
+    issues: ReadonlyArray<ThreadIssueLink> = [],
   ): ReadonlyArray<LinkedPullRequestRepositoryOption> {
     const visible = visibleThreadPullRequests(links);
-    if (visible.length === 0) return [];
     const seenPullRequests = new Set<string>();
     const byKey = new Map<
       string,
@@ -643,6 +643,26 @@ export function makeThreadPullRequests(
           host: normalized.host,
           repository: normalized.repository,
           displayRepository: link.repository.trim() || normalized.repository,
+          count: 1,
+        });
+      }
+    }
+    for (const issue of issues) {
+      const host = issue.host.trim().toLowerCase();
+      const repository = issue.scope.trim().toLowerCase();
+      const key = `${host}/${repository}`;
+      const hosts = hostsByRepo.get(repository) ?? new Set<string>();
+      hosts.add(host);
+      hostsByRepo.set(repository, hosts);
+      const existing = byKey.get(key);
+      if (existing !== undefined) {
+        existing.count += 1;
+      } else {
+        byKey.set(key, {
+          key,
+          host,
+          repository,
+          displayRepository: issue.scope.trim(),
           count: 1,
         });
       }

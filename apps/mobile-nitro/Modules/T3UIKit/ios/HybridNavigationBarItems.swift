@@ -586,6 +586,7 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
       if item.searchController === searchController {
         item.searchController = nil
       }
+      searchController?.searchBar.text = nil
       clearBottomSearchToolbar(for: controller)
     }
 

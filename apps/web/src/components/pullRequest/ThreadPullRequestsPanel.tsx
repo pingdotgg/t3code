@@ -565,7 +565,7 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
     if ((summary?.state ?? link.snapshot?.state ?? "open") === "open") openCount += 1;
   }
 
-  const repositories = linkedPullRequestRepositories(rawLinks);
+  const repositories = linkedPullRequestRepositories(rawLinks, issues);
   const chains = resolveThreadPullRequestChains(rawLinks);
   const lines = filterAndSortPullRequestListLines(chains, {
     query,
@@ -726,7 +726,7 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
                 </InputGroupAddon>
               ) : null}
             </InputGroup>
-            {linkCount > 0 ? (
+            {totalCount > 0 ? (
               <>
                 <Menu>
                   <MenuTrigger

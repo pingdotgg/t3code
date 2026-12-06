@@ -25,7 +25,7 @@ public final class T3KeyboardCommandsView: ExpoView {
   public override var inputView: UIView? { shortcutInputView }
 
   public override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
-    if action == #selector(openCommandPalette) || action == #selector(paletteNext) || action == #selector(palettePrevious) || action == #selector(paletteDismiss),
+    if action == #selector(openCommandPalette) || action == #selector(paletteNext) || action == #selector(palettePrevious) || action == #selector(paletteDismiss) || action == #selector(clearSearch),
        let input = window?.t3FirstResponder as? UITextInput,
        input.markedTextRange != nil {
       return false
@@ -44,6 +44,7 @@ public final class T3KeyboardCommandsView: ExpoView {
       enabledCommand("paletteNext", input: UIKeyCommand.inputDownArrow, modifiers: [], action: #selector(paletteNext), title: "Next Result"),
       enabledCommand("palettePrevious", input: UIKeyCommand.inputUpArrow, modifiers: [], action: #selector(palettePrevious), title: "Previous Result"),
       enabledCommand("paletteDismiss", input: UIKeyCommand.inputEscape, modifiers: [], action: #selector(paletteDismiss), title: "Close Command Palette"),
+      enabledCommand("clearSearch", input: UIKeyCommand.inputEscape, modifiers: [], action: #selector(clearSearch), title: "Clear Search"),
       enabledCommand("back", input: "[", modifiers: .command, action: #selector(goBack), title: "Back"),
       enabledCommand("files", input: "f", modifiers: [.command, .shift], action: #selector(openFiles), title: "Open Files"),
       enabledCommand("terminal", input: "t", modifiers: [.command, .shift], action: #selector(openTerminal), title: "Open Terminal"),
@@ -151,6 +152,7 @@ public final class T3KeyboardCommandsView: ExpoView {
     emit("thread.jump.\(input)")
   }
   @objc private func focusSearch() { emit("focusSearch") }
+  @objc private func clearSearch() { emit("clearSearch") }
   @objc private func goBack() { emit("back") }
   @objc private func openFiles() { emit("files") }
   @objc private func openTerminal() { emit("terminal") }
