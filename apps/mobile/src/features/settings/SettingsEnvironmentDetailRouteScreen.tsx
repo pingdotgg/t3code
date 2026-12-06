@@ -11,10 +11,7 @@ import {
   type ServerProvider,
 } from "@t3tools/contracts";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import {
-  resolveProviderInstanceDisplayName,
-  shouldShowInstanceBadge,
-} from "@t3tools/client-runtime/state/provider-instance-display";
+import { resolveProviderInstanceDisplayName } from "@t3tools/client-runtime/state/provider-instance-display";
 import { managedUpdatesDenial } from "@t3tools/client-runtime/contract-labels";
 import { sessionPermissionsUnavailableMessage } from "@t3tools/shared/authScopeOptions";
 import * as Cause from "effect/Cause";
@@ -27,7 +24,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { m } from "../../i18n/messages";
 
 import { AppText as Text } from "../../components/ui/AppText";
-import { ProviderIcon, ProviderInstanceIcon } from "../../components/ProviderIcon";
+import { ProviderIcon } from "../../components/ProviderIcon";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { environmentPresentations } from "../../state/presentation";
@@ -116,20 +113,6 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
   const supportUrl = managedPolicy?.supportUrl;
   // The server refuses checks and installs; say so instead of offering them.
   const updatesDenial = managedUpdatesDenial(managedPolicy, messages);
-  const providerBadgeEntries =
-    config?.providers.map((candidate) => {
-      const rawConfig = config.settings.providerInstances[candidate.instanceId]?.config;
-      const instanceConfig =
-        rawConfig !== null && typeof rawConfig === "object"
-          ? (rawConfig as Readonly<Record<string, unknown>>)
-          : null;
-      const agentId = instanceConfig?.source === "local" ? undefined : instanceConfig?.agentId;
-      return {
-        ...candidate,
-        driverKind: candidate.driver,
-        acpRegistryAgentId: typeof agentId === "string" ? agentId.trim() || undefined : undefined,
-      };
-    }) ?? [];
 
   async function run(label: string, action: () => Promise<void>) {
     if (pendingRef.current) return;
@@ -389,99 +372,83 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                       });
                     }}
                   />
-                  {providerBadgeEntries
+                  {config.providers
                     .filter((provider) => provider.enabled)
-                    .map((provider) => {
-                      const providerName = resolveProviderInstanceDisplayName(provider);
-                      const showBadge = shouldShowInstanceBadge(provider, providerBadgeEntries);
-                      return (
-                        <View key={provider.instanceId}>
-                          <View className="gap-1 p-4">
-                            <View className="flex-row items-center gap-2">
-                              {showBadge ? (
-                                <ProviderInstanceIcon
-                                  provider={provider.driver}
-                                  iconUrl={provider.iconUrl}
-                                  displayName={providerName}
-                                  accentColor={provider.accentColor}
-                                  showBadge
-                                  surfaceClassName="border-grouped-card"
-                                  size={18}
-                                />
-                              ) : (
-                                <ProviderIcon
-                                  provider={provider.driver}
-                                  iconUrl={provider.iconUrl}
-                                  size={18}
-                                />
-                              )}
-                              <Text className="min-w-0 flex-1 text-base font-t3-medium text-foreground">
-                                {providerName}
-                              </Text>
-                            </View>
-                            <Text className="text-sm text-foreground-muted">
-                              {provider.versionAdvisory?.latestVersion
-                                ? gt`${{
-                                    version: provider.installed
-                                      ? (provider.version ?? gt`Version unknown`)
-                                      : gt`Not installed`,
-                                  }} · Latest ${{ latest: provider.versionAdvisory.latestVersion }}`
-                                : provider.installed
-                                  ? (provider.version ?? gt`Version unknown`)
-                                  : gt`Not installed`}
-                            </Text>
-                            {provider.updateState && provider.updateState.status !== "idle" ? (
-                              <Text
-                                selectable
-                                className={
-                                  provider.updateState.status === "failed"
-                                    ? "text-sm text-danger-foreground"
-                                    : "text-sm text-foreground-muted"
-                                }
-                              >
-                                {provider.updateState.message ??
-                                  {
-                                    queued: gt`Update queued`,
-                                    running: gt`Update running`,
-                                    succeeded: gt`Update succeeded`,
-                                    failed: gt`Update failed`,
-                                    unchanged: gt`Update unchanged`,
-                                  }[provider.updateState.status]}
-                              </Text>
-                            ) : null}
-                            {provider.compatibilityAdvisory?.message ? (
-                              <Text selectable className="text-sm text-foreground-muted">
-                                {provider.compatibilityAdvisory.message}
-                              </Text>
-                            ) : null}
-                            {provider.unavailableReason || provider.message ? (
-                              <Text selectable className="text-sm text-foreground-muted">
-                                {provider.unavailableReason ?? provider.message}
-                              </Text>
-                            ) : null}
-                            {provider.versionAdvisory?.status === "behind_latest" &&
-                            !provider.versionAdvisory.canUpdate ? (
-                              <Text className="text-sm text-foreground-muted">
-                                <T>Update this provider on the environment's machine.</T>
-                              </Text>
-                            ) : null}
-                          </View>
-                          {canUpdateEnvironmentProvider(provider) ? (
-                            <SettingsActionRow
-                              icon="arrow.up.circle"
-                              label={gt`Update ${{ provider: providerName }}`}
-                              disabled={
-                                providerUpdateBlocked ||
-                                updatingProviders.has(provider.instanceId) ||
-                                !canManageProviders
-                              }
-                              loading={updatingProviders.has(provider.instanceId)}
-                              onPress={() => requestProviderUpdate(provider)}
+                    .map((provider) => (
+                      <View key={provider.instanceId}>
+                        <View className="gap-1 p-4">
+                          <View className="flex-row items-center gap-2">
+                            <ProviderIcon
+                              provider={provider.driver}
+                              iconUrl={provider.iconUrl}
+                              size={18}
                             />
+                            <Text className="min-w-0 flex-1 text-base font-t3-medium text-foreground">
+                              {resolveProviderInstanceDisplayName(provider)}
+                            </Text>
+                          </View>
+                          <Text className="text-sm text-foreground-muted">
+                            {provider.versionAdvisory?.latestVersion
+                              ? gt`${{
+                                  version: provider.installed
+                                    ? (provider.version ?? gt`Version unknown`)
+                                    : gt`Not installed`,
+                                }} · Latest ${{ latest: provider.versionAdvisory.latestVersion }}`
+                              : provider.installed
+                                ? (provider.version ?? gt`Version unknown`)
+                                : gt`Not installed`}
+                          </Text>
+                          {provider.updateState && provider.updateState.status !== "idle" ? (
+                            <Text
+                              selectable
+                              className={
+                                provider.updateState.status === "failed"
+                                  ? "text-sm text-danger-foreground"
+                                  : "text-sm text-foreground-muted"
+                              }
+                            >
+                              {provider.updateState.message ??
+                                {
+                                  queued: gt`Update queued`,
+                                  running: gt`Update running`,
+                                  succeeded: gt`Update succeeded`,
+                                  failed: gt`Update failed`,
+                                  unchanged: gt`Update unchanged`,
+                                }[provider.updateState.status]}
+                            </Text>
+                          ) : null}
+                          {provider.compatibilityAdvisory?.message ? (
+                            <Text selectable className="text-sm text-foreground-muted">
+                              {provider.compatibilityAdvisory.message}
+                            </Text>
+                          ) : null}
+                          {provider.unavailableReason || provider.message ? (
+                            <Text selectable className="text-sm text-foreground-muted">
+                              {provider.unavailableReason ?? provider.message}
+                            </Text>
+                          ) : null}
+                          {provider.versionAdvisory?.status === "behind_latest" &&
+                          !provider.versionAdvisory.canUpdate ? (
+                            <Text className="text-sm text-foreground-muted">
+                              <T>Update this provider on the environment's machine.</T>
+                            </Text>
                           ) : null}
                         </View>
-                      );
-                    })}
+                        {canUpdateEnvironmentProvider(provider) ? (
+                          <SettingsActionRow
+                            icon="arrow.up.circle"
+                            label={gt`Update ${{ provider: resolveProviderInstanceDisplayName(provider) }}`}
+                            disabled={
+                              providerUpdateBlocked ||
+                              updatingProviders.has(provider.instanceId) ||
+                              !canManageProviders
+                            }
+                            loading={updatingProviders.has(provider.instanceId)}
+                            onPress={() => requestProviderUpdate(provider)}
+                          />
+                        ) : null}
+                      </View>
+                    ))}
                 </SettingsSection>
               </>
             ) : null}
