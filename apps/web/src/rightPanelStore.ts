@@ -1202,8 +1202,9 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
       keepFile: (ref, relativePath) =>
         set((state) => {
           const threadKey = scopedThreadKey(ref);
+          const surfaceId = `file:${relativePath}` as const;
           const existing = state.byThreadKey[threadKey]?.surfaces.find(
-            (surface) => surface.kind === "file" && surface.relativePath === relativePath,
+            (surface) => surface.id === surfaceId && surface.kind === "file",
           );
           if (existing?.kind !== "file" || existing.tabMode !== "preview") return state;
           return automaticUpdate(state, threadKey, (current) => ({

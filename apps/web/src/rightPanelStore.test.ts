@@ -504,6 +504,27 @@ describe("rightPanelStore", () => {
     expect(useClosedViewStore.getState().entries).toEqual([]);
   });
 
+  it("keeps a workspace file preview when an attachment shares its name", () => {
+    const store = useRightPanelStore.getState();
+    const state = () =>
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
+    store.openAttachment(refA, {
+      type: "file",
+      id: "att-readme",
+      name: "README.md",
+      mimeType: "text/markdown",
+      sizeBytes: 12,
+    });
+    store.openFile(refA, "README.md", undefined, "preview");
+    store.keepFile(refA, "README.md");
+    store.openFile(refA, "src/other.ts", undefined, "preview");
+    expect(state().surfaces.map((surface) => surface.id)).toEqual([
+      "attachment:att-readme",
+      "file:README.md",
+      "file:src/other.ts",
+    ]);
+  });
+
   it("updates line reveal requests when reopening a file surface", () => {
     useRightPanelStore.getState().openFile(refA, "src/index.ts", 42);
     const requestId = () => {

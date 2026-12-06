@@ -1140,7 +1140,7 @@ function RightPanelTab(
             <button
               type="button"
               onDoubleClick={(event) => {
-                if (!event.shiftKey && surface.kind === "file") {
+                if (!event.shiftKey && surface.kind === "file" && surface.tabMode === "preview") {
                   props.onKeepFile?.(surface.relativePath);
                 }
                 if (!event.shiftKey && surface.kind === "device" && props.canRename) {
