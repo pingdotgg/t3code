@@ -228,10 +228,9 @@ async function importAttachment(
       }
     }
   }
-  const connection = appAtomRegistry.get(
-    environmentSession.preparedConnectionValueAtom(environmentId),
-  );
-  if (Option.isNone(connection)) throw new Error(m(msg("Reconnect to the source environment")));
+  const connectionAtom = environmentSession.preparedConnectionValueAtom(environmentId);
+  if (Option.isNone(appAtomRegistry.get(connectionAtom)))
+    throw new Error(m(msg("Reconnect to the source environment")));
   const result = await executeAtomQuery(
     appAtomRegistry,
     assetEnvironment.createUrl({
@@ -244,6 +243,9 @@ async function importAttachment(
   );
   if (result._tag === "Failure") throw squashAtomCommandFailure(result);
   checkAborted(signal);
+  // A route can change while the query runs; resolve against the connection now current.
+  const connection = appAtomRegistry.get(connectionAtom);
+  if (Option.isNone(connection)) throw new Error(m(msg("Reconnect to the source environment")));
   const url = resolveAssetUrl(connection.value.httpBaseUrl, result.value.relativeUrl);
   if (!url) throw new Error(m(msg("Attachment URL unavailable")));
   const temporary = await downloadAttachmentForPreview({
