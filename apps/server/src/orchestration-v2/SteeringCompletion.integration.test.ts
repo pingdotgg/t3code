@@ -3860,6 +3860,27 @@ it.effect(
         const prepAfter = yield* orchestrator.getThreadProjection(prepThreadId);
         assert.equal(prepAfter.runs.find((run) => run.id === prepRun.id)?.status, "preparing");
         assert.equal(prepAfter.runs.find((run) => run.id === secondCmd.id)?.queuePosition, 1);
+
+        // The launch binds the worktree before its setup script runs; the run is still preparing.
+        yield* orchestrator.dispatch({
+          type: "thread.metadata.update",
+          commandId: CommandId.make("prep-bind-worktree"),
+          threadId: prepThreadId,
+          worktreePath: "/tmp/worktree-prep-command",
+        });
+        const blockedDuringSetup = yield* orchestrator
+          .dispatch({
+            type: "queued-message.promote-to-steer",
+            commandId: CommandId.make("promote-prep-second-setup"),
+            threadId: prepThreadId,
+            queuedRunId: secondCmd.id,
+            targetRunId: prepRun.id,
+          })
+          .pipe(Effect.flip);
+        assert.include(String(blockedDuringSetup.cause), "workspace to finish preparing");
+        const prepSetup = yield* orchestrator.getThreadProjection(prepThreadId);
+        assert.equal(prepSetup.thread.worktreePath, "/tmp/worktree-prep-command");
+        assert.equal(prepSetup.runs.find((run) => run.id === prepRun.id)?.status, "preparing");
       }).pipe(Effect.provide(layer));
     }),
 );

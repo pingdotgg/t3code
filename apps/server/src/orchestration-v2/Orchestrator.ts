@@ -13077,10 +13077,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const targetCanInterrupt = targetTurns === undefined || targetTurns.supportsInterrupt;
       const targetIsMaintenance =
         targetMessage !== undefined && isNativeMaintenanceCommand(targetMessage);
+      // A worktree launch binds its path before the setup script runs, so the whole preparing phase counts.
       const targetPreparingWorktree =
-        target?.status === "preparing" &&
-        projection.thread.worktreePath === null &&
-        target.workspacePreparation?.type === "worktree";
+        target?.status === "preparing" && target.workspacePreparation?.type === "worktree";
       const stopAlreadyReached =
         target !== undefined && (yield* stopReachedRun(command, command.threadId, target.id));
       // A /goal that only shows the goal, or clears or pauses one that isn't active, leaves the turn running.
