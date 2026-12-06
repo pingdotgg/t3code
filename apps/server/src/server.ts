@@ -206,6 +206,7 @@ import * as CloudHttp from "./cloud/http.ts";
 import * as GuestHttp from "./guest/http.ts";
 import * as LinkThreadHttp from "./peer/linkThreadHttp.ts";
 import * as CloudLink from "./cloud/CloudLink.ts";
+import * as HostEnrollment from "./cloud/HostEnrollment.ts";
 import * as ConnectReachability from "./cloud/ConnectReachability.ts";
 import { pendingServiceUpdateExists } from "./cloud/updateHandoff.ts";
 import * as RelayTracing from "./cloud/relayTracing.ts";
@@ -1313,6 +1314,43 @@ const layerMakeServer = Layer.unwrap(
                 ),
               ),
             }).pipe(Effect.forkScoped);
+            // A machine set up with `t3 connect --for` links here once someone approves it. After
+            // that, the normal link flow owns the tunnel, here and on every later startup.
+            if (hasCloudPublicConfig) {
+              const registerAfterLink = cloudLink.registerManagedTunnelRecovery(localOrigin).pipe(
+                Effect.flatMap((registration) =>
+                  registration.status === "recovery_required"
+                    ? endpointRuntime.requestRecovery(registration.config)
+                    : Effect.void,
+                ),
+                Effect.catchCause((cause) =>
+                  Cause.hasInterrupts(cause)
+                    ? Effect.interrupt
+                    : Effect.logWarning("Failed to register T3 Connect managed tunnel recovery", {
+                        cause,
+                      }),
+                ),
+              );
+              yield* HostEnrollment.runHostEnrollment((record, challenge) =>
+                cloudLink
+                  .linkFromHostRequest(localOrigin, {
+                    relayUrl: record.relayUrl,
+                    requestId: record.requestId,
+                    challenge,
+                  })
+                  .pipe(
+                    // A failed install can still leave a usable link; let registration recover it.
+                    Effect.tapError(() => registerAfterLink),
+                    Effect.tap((linked) =>
+                      linked
+                        ? Effect.logInfo("T3 Connect host request linked").pipe(
+                            Effect.andThen(registerAfterLink),
+                          )
+                        : Effect.void,
+                    ),
+                  ),
+              ).pipe(Effect.forkScoped);
+            }
             const wantsCliLink = hasCloudPublicConfig
               ? yield* CloudCliState.readCliDesiredCloudLink.pipe(
                   Effect.catch((cause) =>

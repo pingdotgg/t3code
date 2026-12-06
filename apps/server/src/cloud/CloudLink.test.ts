@@ -8,7 +8,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
-import { HttpClient, HttpServer } from "effect/http";
+import { HttpClient, HttpClientResponse, HttpServer } from "effect/http";
 import * as NetAddress from "effect/net/NetAddress";
 import * as NodePlatformCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -24,6 +24,7 @@ import * as CloudLink from "./CloudLink.ts";
 import * as ConnectReachability from "./ConnectReachability.ts";
 import * as ManagedEndpointRuntime from "./ManagedEndpointRuntime.ts";
 import {
+  CLOUD_HOST_REQUEST_SECRET,
   CLOUD_LINKED_USER_ID,
   CLOUD_MINT_PUBLIC_KEY,
   HOLD_WEBHOOKS_WHILE_OFFLINE_SECRET,
@@ -52,10 +53,13 @@ const withService = <A, E>(
       readonly started: () => void;
       readonly released: Promise<void>;
     };
+    readonly onHttpRequest?: (url: string, stored: Map<string, Uint8Array>) => Response;
   },
   body: (input: {
     readonly preferences: { readonly update: CloudLink.CloudLink["Service"]["updatePreferences"] };
     readonly mintCredential: CloudLink.CloudLink["Service"]["mintCredential"];
+    readonly unlink: CloudLink.CloudLink["Service"]["unlink"];
+    readonly linkFromHostRequest: CloudLink.CloudLink["Service"]["linkFromHostRequest"];
     readonly stored: Map<string, Uint8Array>;
     readonly relayCalls: Array<boolean>;
     readonly connectCredentialRequests: Array<
@@ -114,12 +118,23 @@ const withService = <A, E>(
               )
             : Effect.sync(() => void stored.set(name, value)),
         create: (name, value) => Effect.sync(() => void stored.set(name, value)),
+        remove: (name) => Effect.sync(() => void stored.delete(name)),
       }),
       Layer.mock(ServerEnvironment.ServerEnvironment)({
         getEnvironmentId: Effect.succeed(EnvironmentId.make("environment-1")),
+        getDescriptor: Effect.succeed({
+          environmentId: EnvironmentId.make("environment-1"),
+          label: "test-host",
+          platform: { os: "linux", arch: "x64" },
+          serverVersion: "0.0.0",
+          capabilities: { repositoryIdentity: false },
+        }),
       }),
       Layer.mock(AgentAwarenessRelay.AgentAwarenessRelay)({ requestCatchUp: () => Effect.void }),
-      Layer.mock(ManagedEndpointRuntime.CloudManagedEndpointRuntime)({}),
+      Layer.mock(ManagedEndpointRuntime.CloudManagedEndpointRuntime)({
+        withLinkStateLock: (effect) => effect,
+        applyConfig: () => Effect.succeed({ state: "idle" } as never),
+      }),
       ManagedPolicy.layerTest(),
       Layer.mock(ConnectReachability.ConnectReachability)({
         latest: Effect.succeedNone,
@@ -138,7 +153,13 @@ const withService = <A, E>(
       Layer.mock(ServerConfig.ServerConfig)({} as ServerConfig.ServerConfig["Service"]),
       Layer.succeed(
         HttpClient.HttpClient,
-        HttpClient.make(() => Effect.die("unused")),
+        HttpClient.make((request) =>
+          options.onHttpRequest
+            ? Effect.succeed(
+                HttpClientResponse.fromWeb(request, options.onHttpRequest(request.url, stored)),
+              )
+            : Effect.die("unused"),
+        ),
       ),
       NodeServices.layer,
       NodePlatformCrypto.layer,
@@ -148,6 +169,8 @@ const withService = <A, E>(
       return yield* body({
         preferences: { update: link.updatePreferences },
         mintCredential: link.mintCredential,
+        unlink: link.unlink,
+        linkFromHostRequest: link.linkFromHostRequest,
         stored,
         relayCalls,
         connectCredentialRequests,
@@ -294,3 +317,83 @@ it.effect("unlinks on startup and refuses to link when the policy turns Connect 
     );
   }),
 );
+
+it.effect("clears and cancels pending host enrollment on unlink and skips stale host links", () => {
+  const seenUrls: Array<string> = [];
+  return withService(
+    {
+      onHttpRequest: (url, stored) => {
+        seenUrls.push(url);
+        if (url.endsWith("/link")) {
+          // Simulate CLI `t3 connect unlink` removing the request while `/link` is in flight.
+          stored.delete(CLOUD_HOST_REQUEST_SECRET);
+          return Response.json({
+            ok: true,
+            environmentId: "environment-1",
+            cloudUserId: "cloud-user-2",
+            endpoint: {
+              httpBaseUrl: "http://127.0.0.1:3773",
+              wsBaseUrl: "ws://127.0.0.1:3773",
+              providerKind: "manual",
+            },
+            endpointRuntime: null,
+            relayIssuer: "https://relay.test",
+            environmentCredential: "t3env_new_credential",
+            cloudMintPublicKey: cloudMintKeys.publicKey,
+          });
+        }
+        return Response.json({
+          requestId: "hr_pending_1",
+          status: "cancelled",
+          expiresAt: "2026-12-12T00:00:00.000Z",
+          challenge: null,
+        });
+      },
+    },
+    ({ unlink, linkFromHostRequest, stored }) =>
+      Effect.gen(function* () {
+        const makeRecord = (requestId: string) =>
+          encode(
+            JSON.stringify({
+              requestId,
+              relayUrl: "https://relay.test",
+              hostKeyThumbprint: "thumbprint",
+              maskedAddress: "t***@example.com",
+              status: "approved",
+              expiresAt: "2026-12-12T00:00:00.000Z",
+              lastError: null,
+            }),
+          );
+        stored.set(CLOUD_HOST_REQUEST_SECRET, makeRecord("hr_pending_1"));
+        yield* unlink();
+        assert.isFalse(stored.has(CLOUD_HOST_REQUEST_SECRET));
+        assert.deepEqual(seenUrls, ["https://relay.test/v1/host-requests/hr_pending_1/cancel"]);
+
+        // An in-flight host enrollment step that lost the race to unlink must not contact the relay.
+        assert.isFalse(
+          yield* linkFromHostRequest("http://127.0.0.1:3773", {
+            relayUrl: "https://relay.test",
+            requestId: "hr_pending_1",
+            challenge: "stale-challenge",
+          }),
+        );
+        assert.deepEqual(seenUrls, ["https://relay.test/v1/host-requests/hr_pending_1/cancel"]);
+
+        // If unlink removes the request while `/link` is in flight, local credentials must not be installed.
+        stored.set(CLOUD_HOST_REQUEST_SECRET, makeRecord("hr_pending_2"));
+        assert.isFalse(
+          yield* linkFromHostRequest("http://127.0.0.1:3773", {
+            relayUrl: "https://relay.test",
+            requestId: "hr_pending_2",
+            challenge: "in-flight-challenge",
+          }),
+        );
+        assert.deepEqual(seenUrls, [
+          "https://relay.test/v1/host-requests/hr_pending_1/cancel",
+          "https://relay.test/v1/host-requests/hr_pending_2/link",
+        ]);
+        assert.isFalse(stored.has(CLOUD_LINKED_USER_ID));
+        assert.isFalse(stored.has(RELAY_ENVIRONMENT_CREDENTIAL_SECRET));
+      }),
+  );
+});
