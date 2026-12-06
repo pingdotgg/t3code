@@ -20,7 +20,8 @@ type CommandHandler = (args: string) => Promise<void>;
 interface SkillCommand {
   readonly name: string;
   readonly source: string;
-  readonly sourceInfo: { readonly path: string };
+  readonly sourceInfo?: { readonly path: string };
+  readonly path?: string;
 }
 
 type InputHook = (
@@ -731,7 +732,7 @@ describe("Pi skill references", () => {
       await NodeFSP.writeFile(beta, "BETA_INSTRUCTIONS");
       const hook = await loadInputHook([
         { name: "skill:alpha", source: "skill", sourceInfo: { path: alpha } },
-        { name: "skill:beta", source: "skill", sourceInfo: { path: beta } },
+        { name: "skill:beta", source: "skill", path: beta },
       ]);
       const text =
         "Please use the $alpha philosophy, then $beta and $alpha\n```ts\n  const x = 1;\n```";

@@ -281,7 +281,8 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
       const command = commands.find((candidate) => candidate.name === "skill:" + name);
       if (command === undefined) continue;
       seen.add(name);
-      const path = command.sourceInfo.path;
+      // Pi nests the path in sourceInfo; oh-my-pi exposes it directly.
+      const path = command.sourceInfo?.path ?? command.path;
       try {
         const body = stripFrontmatter(await NodeFSP.readFile(path, "utf8")).trim();
         blocks.push(
