@@ -132,8 +132,9 @@ describe("welcomeSetupStep", () => {
     expect(step({ ...signedOut, setup: CAN_SET_UP }, managed)).toBe("turnOn");
     // Policy holds the mode: Settings signs in the ChatGPT account, never Welcome.
     expect(step({ ...signedOut, setup: CAN_SET_UP }, managed, true)).toBe("done");
-    // A ChatGPT account that is signed in stays as it is.
+    // A ChatGPT account that is signed in stays as it is, even when its check failed.
     expect(step({}, managed)).toBe("done");
+    expect(step({ status: "warning", setup: CAN_SET_UP }, managed)).toBe("done");
     // Still being checked: it can turn out signed in, so nothing moves it yet.
     expect(
       step({ installed: false, status: "warning", auth: { status: "unknown" } }, managed),

@@ -132,13 +132,15 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
 
   // Google's script first, so `agy` lands on PATH like a manual install; the managed runtime
   // when the script fails or its CLI cannot run here. Clients see one operation either way.
-  // A managed runtime that is already there keeps its own updates and reinstalls.
+  // A managed runtime that is already there keeps its own updates and reinstalls, and a compatible
+  // `agy` already on PATH means the user asked for the managed runtime (the script would stop there).
   const antigravityRoute = (env: NodeJS.ProcessEnv): InstallRoute => {
     const managed = managedRoute(antigravityInstallation);
+    const compatiblePath = antigravityInstallation.resolveCompatiblePath(env);
     const vendorStart = vendorInstallation.start({
       driver: "antigravity",
       env,
-      verify: antigravityInstallation.resolveCompatiblePath(env).pipe(
+      verify: compatiblePath.pipe(
         Effect.mapError(
           (cause) =>
             new VendorCliInstallation.VendorCliInstallationError({
@@ -167,11 +169,14 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
         vendorInstallation.state("antigravity"),
         antigravityInstallation.state,
       ]).pipe(
-        Effect.flatMap(([vendor, runtime]) =>
-          runtime.canRemove && (vendor.phase === "idle" || isTerminal(vendor))
-            ? managed.start
-            : vendorStart,
-        ),
+        Effect.flatMap(([vendor, runtime]) => {
+          if (vendor.phase !== "idle" && !isTerminal(vendor)) return vendorStart;
+          if (runtime.canRemove) return managed.start;
+          return compatiblePath.pipe(
+            Effect.orElseSucceed(() => null),
+            Effect.flatMap((executable) => (executable === null ? vendorStart : managed.start)),
+          );
+        }),
       ),
       // The vendor service refuses only ids it does not own (running or current).
       cancel: (operationId) =>

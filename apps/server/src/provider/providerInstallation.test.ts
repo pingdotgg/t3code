@@ -65,6 +65,8 @@ const makeHarness = Effect.fn("providerInstallation.test.makeHarness")(function*
     installStates?: ReadonlyArray<ProviderInstallState>;
     /** A managed Antigravity runtime is on disk. */
     managedRuntime?: boolean;
+    /** A compatible `agy` resolves on PATH. */
+    agyOnPath?: boolean;
     /** Operation ids the vendor service owns. */
     vendorOperations?: ReadonlyArray<string>;
     /** The vendor service's current phase. */
@@ -159,6 +161,17 @@ const makeHarness = Effect.fn("providerInstallation.test.makeHarness")(function*
           return state;
         }),
       state: Effect.succeed({ ...state, canRemove: input.managedRuntime ?? false }),
+      resolveCompatiblePath: () =>
+        Effect.succeed(
+          input.agyOnPath
+            ? {
+                executablePath: "/usr/local/bin/agy",
+                source: "path" as const,
+                version: "1.0.0",
+                managedVersionDirectory: null,
+              }
+            : null,
+        ),
       // Ends after its last state is handled, so `observed` marks the end of the service's watch.
       changes: Stream.fromIterable(input.installStates ?? [state]).pipe(
         Stream.ensuring(Deferred.succeed(observed, undefined)),
@@ -279,13 +292,16 @@ describe("provider installation routing", () => {
       vendorPhase: "downloading",
       expected: "vendor-start:antigravity",
     },
+    // Settings' Install managed runtime next to a compatible `agy` on PATH, which the script would keep.
+    { kind: "antigravity", config: {}, agyOnPath: true, expected: "start" },
   ] as const)(
     "installs $kind with $config through $expected",
-    ({ kind, config, managedRuntime, vendorPhase, expected }) =>
+    ({ kind, config, managedRuntime, agyOnPath, vendorPhase, expected }) =>
       Effect.gen(function* () {
         const id = ProviderInstanceId.make(kind);
         const harness = yield* makeHarness({
           managedRuntime: managedRuntime === true,
+          agyOnPath: agyOnPath === true,
           vendorPhase,
           instance: instance(ProviderDriverKind.make(kind), id),
           settings: {

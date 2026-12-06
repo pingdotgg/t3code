@@ -48,9 +48,11 @@ export function welcomeSetupStep(
   const state = welcomeAgentState(provider, settings);
   if (state === "disabled") return "turnOn";
   if (state === "checking") return "wait";
-  // A ChatGPT account instance that is not ready moves to the CLI unless policy holds its mode.
+  // A ChatGPT account instance that is not ready and not signed in moves to the CLI unless policy
+  // holds its mode. A signed-in one whose check failed keeps its mode for Settings to fix.
   const managed =
     state !== "ready" &&
+    provider.auth.status !== "authenticated" &&
     readCodexSetupMode(settings?.providerInstances[provider.instanceId]?.config) === "managed";
   if (managed && !setupModeLocked) return "turnOn";
   if (isBrokenVersion(provider)) return "done";

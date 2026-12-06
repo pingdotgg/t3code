@@ -150,12 +150,14 @@ describe("Claude Code sign-in", () => {
 
   it.live("cancel stops the CLI", () =>
     Effect.gen(function* () {
-      const { fs, dir, controller, waiting } = yield* makeHarness();
+      const { fs, dir, controller, waiting, changes } = yield* makeHarness();
       yield* controller.start(owner, Effect.void, "claudeai", undefined, "client");
       const prompt = yield* waiting;
       const pid = Number((yield* fs.readFileString(`${dir}/pid`)).trim());
       assert.strictEqual((yield* controller.cancel(owner, prompt.flowId!)).phase, "cancelled");
       assert.throws(() => process.kill(pid, 0));
+      // The stopped CLI may have saved an account, so the provider re-probes.
+      assert.strictEqual(changes(), 1);
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 

@@ -411,6 +411,33 @@ it("signs in to Claude Code with a pasted code, opening claude.ai only when aske
   expect(state.openExternal).toHaveBeenCalledOnce();
 });
 
+it("moves on to the code once the link the shell could not open is copied, and not before", async () => {
+  setup([agent("claudeAgent", "Claude Code", signedOut), agent("codex", "Codex")]);
+  signInsStartWith({ claudeAgent: claudeBrowser(true) });
+  state.openExternal.mockRejectedValue(new Error("No browser."));
+  await using _screen = await mountWelcome();
+  using writeText = vi
+    .spyOn(navigator.clipboard, "writeText")
+    .mockRejectedValueOnce(new Error("Denied."));
+  using copyFailed = vi.spyOn(console, "error").mockImplementation(() => {});
+
+  await click("Set up Claude Code");
+  await vi.waitFor(() => expect(pageText()).toContain("This opens claude.ai in a new tab."));
+  await click("Open claude.ai");
+  await vi.waitFor(() => expect(pageText()).toContain("Could not open the sign-in page."));
+  await click("Copy link");
+  await vi.waitFor(() => expect(copyFailed).toHaveBeenCalled());
+  expect(document.querySelector('input[aria-label="Code from claude.ai"]')).toBeNull();
+
+  writeText.mockResolvedValue(undefined);
+  await click("Copy link");
+  await vi.waitFor(() => screenInput("Code from claude.ai"));
+  expect(writeText).toHaveBeenLastCalledWith("https://claude.ai/oauth/authorize?code=true");
+  // The row still says what to do with the copied link.
+  expect(pageText()).toContain("Copy the link and open it in your browser.");
+  expect(pageText()).not.toContain("claude.ai opened");
+});
+
 it("opens the next agent once one is ready: a device code for Codex", async () => {
   setup([
     agent("claudeAgent", "Claude Code", signedOut),
@@ -575,6 +602,7 @@ it("shows why an install could not start, and never treats or stops another inst
 
 it("leaves the install step when Antigravity's install stream goes back to its managed runtime", async () => {
   setup([agent("antigravity", "Antigravity", notInstalled), agent("claudeAgent", "Claude Code")]);
+  signInsStartWith({});
   await using _screen = await mountWelcome();
 
   await click("Set up Antigravity");
@@ -584,10 +612,21 @@ it("leaves the install step when Antigravity's install stream goes back to its m
   await act(async () => setInstall("antigravity", install({ operationId: null, phase: "idle" })));
   await vi.waitFor(() => expect(state.refreshProviders).toHaveBeenCalled());
   expect(pageText()).not.toContain("Installing");
+  expect(state.startProviderAuth).not.toHaveBeenCalled();
+  await act(async () =>
+    setProviders([
+      agent("antigravity", "Antigravity", signedOut),
+      agent("claudeAgent", "Claude Code"),
+    ]),
+  );
+  // The sign-in step is current: it starts by itself.
+  await vi.waitFor(() =>
+    expect(state.startProviderAuth.mock.calls[0]?.[0].input.instanceId).toBe("antigravity"),
+  );
 });
 
 it("keeps a sign-in handed to a terminal from starting again by itself", async () => {
-  setup([agent("claudeAgent", "Claude Code", signedOut), agent("codex", "Codex")]);
+  setup([agent("claudeAgent", "Claude Code", signedOut), agent("codex", "Codex", signedOut)]);
   // Welcome reopens while a sign-in it started earlier still runs.
   setAuth("claudeAgent", signIn("claudeAgent", claudeBrowser(true)));
   await using _screen = await mountWelcome();
@@ -604,6 +643,10 @@ it("keeps a sign-in handed to a terminal from starting again by itself", async (
   await vi.waitFor(() => expect(pageText()).toContain("Sign-in stopped."));
   expect(state.startProviderAuth).not.toHaveBeenCalled();
   button("Start again");
+  // Set up all queues Codex behind it; Claude Code's sign-in still waits for a click.
+  await click("Set up all");
+  expect(pageText()).toContain("Sign-in stopped.");
+  expect(state.startProviderAuth).not.toHaveBeenCalled();
 });
 
 it("offers Set up again for a finished agent whose status changes, keeping the open one", async () => {
