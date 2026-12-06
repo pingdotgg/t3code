@@ -10,6 +10,7 @@ export function FileTagChipContent(props: {
   theme: "light" | "dark";
   environmentId?: EnvironmentId | null | undefined;
   cwd?: string | undefined;
+  knownFile?: boolean | undefined;
 }) {
   return (
     <>
@@ -18,6 +19,7 @@ export function FileTagChipContent(props: {
           path={props.path}
           environmentId={props.environmentId}
           cwd={props.cwd}
+          knownFile={props.knownFile}
           theme={props.theme}
         />
       )}

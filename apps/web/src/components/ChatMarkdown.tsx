@@ -530,21 +530,79 @@ function blockFileLinkSources(
   return { hrefs, spans };
 }
 
+interface ResolvedFileLinkSources {
+  readonly markdownFileLinkMetaByHref: Map<string, MarkdownFileLinkMeta>;
+  readonly inlineCodeFileLinkMetaByText: Map<string, MarkdownFileLinkMeta>;
+  readonly fileLinkParentSuffixByPath: Map<string, string>;
+}
+
 // Links and code spans never cross blocks: a streamed reply rescans only its open last block.
 const MAX_CACHED_BLOCK_CHARS = 2_000_000;
+const MAX_CACHED_FINISHED_MESSAGES = 512;
 const finishedBlockFileLinkSources = new Map<string, BlockFileLinkSources>();
 let cachedBlockChars = 0;
+const finishedMessageFileLinkSources = new Map<string, ResolvedFileLinkSources>();
+let cachedFinishedMessageChars = 0;
 
-function fileLinkSourcesKey(
+function resolveFinishedFileLinkSources(
   text: string,
   cwd: string | undefined,
   imageBaseDir: string | undefined,
-  streamingBlocks: ReadonlyArray<string> | null,
-): string {
-  if (!streamingBlocks) {
-    const { hrefs, spans } = blockFileLinkSources(text, cwd, imageBaseDir);
-    return JSON.stringify([[...new Set(hrefs)], [...new Set(spans)]]);
+): ResolvedFileLinkSources {
+  const cacheKey = `${cwd ?? ""}\u0000${imageBaseDir ?? ""}\u0000${text}`;
+  const cached = finishedMessageFileLinkSources.get(cacheKey);
+  if (cached !== undefined) {
+    finishedMessageFileLinkSources.delete(cacheKey);
+    finishedMessageFileLinkSources.set(cacheKey, cached);
+    return cached;
   }
+  const markdownFileLinkMetaByHref = new Map<string, MarkdownFileLinkMeta>();
+  for (const rawHref of extractMarkdownLinkHrefs(renderCodexInlineDirectivesAsMarkdown(text))) {
+    if (parseComposerContextHref(rawHref)) continue;
+    const href = normalizeMarkdownLinkHrefKey(
+      encodeMarkdownLinkBoundaryWhitespace(decodeMarkdownLinkEscapes(rawHref), false),
+    );
+    if (markdownFileLinkMetaByHref.has(href)) continue;
+    const meta = resolveMarkdownFileLinkMeta(href, cwd, imageBaseDir ?? cwd);
+    if (meta) markdownFileLinkMetaByHref.set(href, meta);
+  }
+  const inlineCodeFileLinkMetaByText = new Map<string, MarkdownFileLinkMeta>();
+  for (const span of extractInlineCodeSpans(text)) {
+    if (inlineCodeFileLinkMetaByText.has(span)) continue;
+    const meta = resolveInlineCodeFileLinkMeta(span, cwd, imageBaseDir ?? cwd);
+    if (meta) inlineCodeFileLinkMetaByText.set(span, meta);
+  }
+  const fileLinkParentSuffixByPath = buildFileLinkParentSuffixByPath([
+    ...[...markdownFileLinkMetaByHref.values()].map((meta) => meta.filePath),
+    ...[...inlineCodeFileLinkMetaByText.values()].map((meta) => meta.filePath),
+  ]);
+  const resolved: ResolvedFileLinkSources = {
+    markdownFileLinkMetaByHref,
+    inlineCodeFileLinkMetaByText,
+    fileLinkParentSuffixByPath,
+  };
+  if (cacheKey.length <= MAX_CACHED_BLOCK_CHARS) {
+    while (
+      finishedMessageFileLinkSources.size >= MAX_CACHED_FINISHED_MESSAGES ||
+      (finishedMessageFileLinkSources.size > 0 &&
+        cachedFinishedMessageChars + cacheKey.length > MAX_CACHED_BLOCK_CHARS)
+    ) {
+      const oldest = finishedMessageFileLinkSources.keys().next().value;
+      if (oldest === undefined) break;
+      finishedMessageFileLinkSources.delete(oldest);
+      cachedFinishedMessageChars -= oldest.length;
+    }
+    finishedMessageFileLinkSources.set(cacheKey, resolved);
+    cachedFinishedMessageChars += cacheKey.length;
+  }
+  return resolved;
+}
+
+function fileLinkSourcesKey(
+  cwd: string | undefined,
+  imageBaseDir: string | undefined,
+  streamingBlocks: ReadonlyArray<string>,
+): string {
   const config = `${cwd ?? ""}\u0000${imageBaseDir ?? ""}\u0000`;
   const hrefs = new Set<string>();
   const spans = new Set<string>();
@@ -837,9 +895,13 @@ function useChatMarkdownState(
   // Keyed by the file links found, not the text, so streamed text that adds none keeps the
   // renderer context, and every block reading it, unchanged.
   // A template literal marks the key as a string, so the compiler memoizes the maps on its value.
-  const fileLinksKey = `${fileLinkSourcesKey(text, cwd, imageBaseDir, isStreaming ? (streamingBlocks ?? splitMarkdownBlocks(text) ?? [text]) : null)}`;
+  const streamingFileLinksKey = isStreaming
+    ? `${fileLinkSourcesKey(cwd, imageBaseDir, streamingBlocks ?? splitMarkdownBlocks(text) ?? [text])}`
+    : null;
   const { markdownFileLinkMetaByHref, inlineCodeFileLinkMetaByText, fileLinkParentSuffixByPath } =
-    resolveFileLinkSources(fileLinksKey, cwd, imageBaseDir);
+    streamingFileLinksKey === null
+      ? resolveFinishedFileLinkSources(text, cwd, imageBaseDir)
+      : resolveFileLinkSources(streamingFileLinksKey, cwd, imageBaseDir);
   const resolveThreadPullRequest = (
     href: string,
   ): (ThreadPullRequestKey & { readonly url: string }) | null => {
