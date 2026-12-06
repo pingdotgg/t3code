@@ -411,7 +411,8 @@ export class UsageAggregator {
   readonly #buckets = new Map<string, MutableBucket>();
   readonly #seen = new Map<string, Contribution>();
   readonly #toDay: (timestampMs: number) => string | null;
-  readonly #hourlyWindow: { readonly sinceTimeMs: number; readonly untilTimeMs: number } | null;
+  readonly #exactWindow: { readonly sinceTimeMs: number; readonly untilTimeMs: number } | null;
+  readonly #isHourly: boolean;
   readonly #options: AggregateOptions;
   #lastBucket: {
     readonly day: string;
@@ -427,16 +428,15 @@ export class UsageAggregator {
   constructor(options: AggregateOptions) {
     this.#options = options;
     this.#toDay = makeDayFormatter(options.timeZone);
-    if (options.resolution === "hour") {
-      if (options.sinceTimeMs === undefined || options.untilTimeMs === undefined) {
-        throw new Error("Hourly usage aggregation requires exact time bounds");
-      }
-      this.#hourlyWindow = {
-        sinceTimeMs: options.sinceTimeMs,
-        untilTimeMs: options.untilTimeMs,
-      };
+    this.#isHourly = options.resolution === "hour";
+    const { sinceTimeMs, untilTimeMs } = options;
+    if (sinceTimeMs !== undefined && untilTimeMs !== undefined) {
+      this.#exactWindow = { sinceTimeMs, untilTimeMs };
     } else {
-      this.#hourlyWindow = null;
+      if (this.#isHourly || sinceTimeMs !== undefined || untilTimeMs !== undefined) {
+        throw new Error("Usage aggregation requires both exact time bounds");
+      }
+      this.#exactWindow = null;
     }
   }
 
@@ -471,7 +471,7 @@ export class UsageAggregator {
 
   addPreAggregated(entry: PreAggregatedDayBucket, sourcePath?: string): boolean {
     if (
-      this.#hourlyWindow !== null ||
+      this.#exactWindow !== null ||
       entry.day < this.#options.sinceDay ||
       entry.day > this.#options.untilDay
     ) {
@@ -512,9 +512,9 @@ export class UsageAggregator {
 
   #placeInWindow(record: UsageRecord, source: string): MutableBucket | null {
     if (
-      this.#hourlyWindow !== null &&
-      (record.timestampMs < this.#hourlyWindow.sinceTimeMs ||
-        record.timestampMs >= this.#hourlyWindow.untilTimeMs)
+      this.#exactWindow !== null &&
+      (record.timestampMs < this.#exactWindow.sinceTimeMs ||
+        record.timestampMs >= this.#exactWindow.untilTimeMs)
     ) {
       return null;
     }
@@ -522,16 +522,15 @@ export class UsageAggregator {
     const day = this.#toDay(record.timestampMs);
     if (
       day === null ||
-      (this.#hourlyWindow === null &&
-        (day < this.#options.sinceDay || day > this.#options.untilDay))
+      (this.#exactWindow === null && (day < this.#options.sinceDay || day > this.#options.untilDay))
     ) {
       return null;
     }
 
     const hourIndex =
-      this.#hourlyWindow === null
+      !this.#isHourly || this.#exactWindow === null
         ? -1
-        : Math.floor((record.timestampMs - this.#hourlyWindow.sinceTimeMs) / HOUR_MS);
+        : Math.floor((record.timestampMs - this.#exactWindow.sinceTimeMs) / HOUR_MS);
     return this.#bucketFor(day, hourIndex, record.provider, record.model, source);
   }
 
@@ -570,9 +569,11 @@ export class UsageAggregator {
     ) {
       return last.bucket;
     }
-    const window = this.#hourlyWindow;
+    const window = this.#exactWindow;
     const hourStart =
-      window === null ? "" : new Date(window.sinceTimeMs + hourIndex * HOUR_MS).toISOString();
+      !this.#isHourly || window === null
+        ? ""
+        : new Date(window.sinceTimeMs + hourIndex * HOUR_MS).toISOString();
     const key = `${day}\u0000${hourStart}\u0000${provider}\u0000${model}\u0000${source}`;
     let bucket = this.#buckets.get(key);
     if (bucket === undefined) {
