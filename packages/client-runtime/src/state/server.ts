@@ -70,6 +70,7 @@ import { safeErrorLogAttributes } from "../errors/safeLog.ts";
 import * as Persistence from "../platform/persistence.ts";
 import { runCachePersistence } from "./cachePersistence.ts";
 import { persistQuery, type QueryPersistence } from "./queryPersistence.ts";
+import { sameData } from "./sameData.ts";
 import { workflowRunRefreshKey } from "../workflows.ts";
 import {
   currentSession,
@@ -1744,18 +1745,55 @@ export function createServerEnvironmentAtoms<R, E>(
       Atom.withLabel(`environment-data:server:providers:${environmentId}`),
     ),
   );
-  // Changes whenever what the tool list reads does: settings or the providers' skill scans.
+  // Changes only when what `tools.list` reads does: MCP/skill settings or providers' skill scans.
   const toolsListInputs = Atom.family((environmentId: EnvironmentId) =>
-    Atom.make((get) => [
-      get(settingsValueAtom(environmentId)),
-      get(providersValueAtom(environmentId)),
-    ]),
+    Atom.make((get) => {
+      const settings = get(settingsValueAtom(environmentId));
+      const providers = get(providersValueAtom(environmentId));
+      return {
+        mcpServers: settings?.mcpServers ?? null,
+        disabledSkills: settings?.disabledSkills ?? null,
+        projectToolOverrides:
+          settings === null
+            ? null
+            : Object.fromEntries(
+                Object.entries(settings.projectSettingsOverrides).flatMap(([projectId, override]) =>
+                  override.mcpServers === undefined && override.disabledSkills === undefined
+                    ? []
+                    : [
+                        [
+                          projectId,
+                          {
+                            mcpServers: override.mcpServers,
+                            disabledSkills: override.disabledSkills,
+                          },
+                        ],
+                      ],
+                ),
+              ),
+        providers:
+          providers?.map((provider) => ({
+            instanceId: provider.instanceId,
+            enabled: provider.enabled,
+            skills: provider.skills,
+            workspaceSnapshots: provider.workspaceSnapshots?.map((snapshot) => ({
+              cwd: snapshot.cwd,
+              skills: snapshot.skills,
+            })),
+          })) ?? null,
+      };
+    }).pipe(Atom.withEquality(sameData)),
   );
   const mcpGatewayInputs = Atom.family((environmentId: EnvironmentId) =>
-    Atom.make((get) => [
-      get(settingsValueAtom(environmentId)),
-      get(mcpGatewayRevision(environmentId)),
-    ]),
+    Atom.make((get) => {
+      const settings = get(settingsValueAtom(environmentId));
+      return {
+        enabled: settings?.mcpGatewayEnabled ?? false,
+        mcpServers: settings?.mcpServers ?? null,
+        secretProviders: settings?.secretProviders ?? null,
+        revision: get(mcpGatewayRevision(environmentId)),
+      };
+    }).pipe(Atom.withEquality(sameData)),
   );
   // Only which servers sit at which addresses, and sign-ins, change an icon; other settings don't.
   const mcpServerIconInputs = Atom.family((environmentId: EnvironmentId) =>

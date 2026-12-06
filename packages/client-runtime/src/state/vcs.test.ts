@@ -6,6 +6,7 @@ import {
   type VcsListRefsInput,
   type VcsListRefsResult,
   type VcsStatusResult,
+  type VcsStatusStreamEvent,
   type ServerConfig,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
@@ -561,6 +562,213 @@ describe("cached VCS refs", () => {
 
       expect(refs).toEqual([CACHED_REFS, LIVE_REFS]);
     }),
+  );
+});
+
+describe("shared VCS status streams", () => {
+  it.effect(
+    "hands off between local-only and full status streams with at most one live subscription",
+    () =>
+      Effect.gen(function* () {
+        const subscriptions: Array<{ readonly cwd: string; readonly includeRemote?: boolean }> = [];
+        let liveStreams = 0;
+        let maxLiveStreams = 0;
+        const fullEvents = yield* Queue.unbounded<VcsStatusStreamEvent>();
+        const localEvents = yield* Queue.unbounded<VcsStatusStreamEvent>();
+        const client = {
+          [WS_METHODS.subscribeVcsStatus]: (input: {
+            readonly cwd: string;
+            readonly includeRemote?: boolean;
+          }) =>
+            Stream.unwrap(
+              Effect.sync(() => {
+                subscriptions.push(input);
+                liveStreams += 1;
+                maxLiveStreams = Math.max(maxLiveStreams, liveStreams);
+                return (
+                  input.includeRemote === false
+                    ? Stream.fromQueue(localEvents)
+                    : Stream.fromQueue(fullEvents)
+                ).pipe(
+                  Stream.ensuring(
+                    Effect.sync(() => {
+                      liveStreams -= 1;
+                    }),
+                  ),
+                );
+              }),
+            ),
+        } as unknown as WsRpcProtocolClient;
+        const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
+          target: TARGET,
+          state: yield* SubscriptionRef.make(CONNECTED_CONNECTION_STATE),
+          session: yield* SubscriptionRef.make(Option.some(session(client))),
+          prepared: yield* SubscriptionRef.make(Option.none<PreparedConnection>()),
+          connect: Effect.void,
+          disconnect: Effect.void,
+          retryNow: Effect.void,
+        } satisfies EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
+        const followStream: EnvironmentRegistry.EnvironmentRegistry["Service"]["followStream"] = (
+          _environmentId,
+          stream,
+        ) => Stream.provideService(stream, EnvironmentSupervisor.EnvironmentSupervisor, supervisor);
+        const environmentRegistry = EnvironmentRegistry.EnvironmentRegistry.of({
+          followStream,
+        } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
+        const runtime = Atom.runtime(
+          Layer.merge(
+            Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environmentRegistry),
+            Layer.succeed(Persistence.EnvironmentCacheStore, cacheWithRefs(Option.none())),
+          ),
+        );
+        const atoms = createVcsEnvironmentAtoms(runtime);
+        const registry = yield* Effect.acquireRelease(
+          Effect.sync(() =>
+            AtomRegistry.make({
+              scheduleTask: (task) => {
+                let cancelled = false;
+                queueMicrotask(() => {
+                  if (!cancelled) task();
+                });
+                return () => {
+                  cancelled = true;
+                };
+              },
+            }),
+          ),
+          (registry) => Effect.sync(() => registry.dispose()),
+        );
+        const fullAtom = atoms.status({
+          environmentId: TARGET.environmentId,
+          input: { cwd: "/repo" },
+        });
+        const explicitFullAtom = atoms.status({
+          environmentId: TARGET.environmentId,
+          input: { cwd: "/repo", includeRemote: true },
+        });
+        const localAtom = atoms.status({
+          environmentId: TARGET.environmentId,
+          input: { cwd: "/repo", includeRemote: false },
+        });
+        expect(explicitFullAtom).toBe(fullAtom);
+
+        const waitForStatus = (
+          atom: typeof localAtom,
+          predicate: (value: VcsStatusResult) => boolean,
+        ) =>
+          Effect.callback<VcsStatusResult>((resume) => {
+            const current = registry.get(atom);
+            if (AsyncResult.isSuccess(current) && predicate(current.value)) {
+              return resume(Effect.succeed(current.value));
+            }
+            const cancel = registry.subscribe(atom, (result) => {
+              if (AsyncResult.isSuccess(result) && predicate(result.value)) {
+                cancel();
+                resume(Effect.succeed(result.value));
+              }
+            });
+            return Effect.sync(cancel);
+          });
+
+        const localSnapshot = (refName: string) => ({
+          isRepo: true,
+          hasPrimaryRemote: true,
+          isDefaultRef: false,
+          refName,
+          hasWorkingTreeChanges: false,
+          workingTree: { files: [], insertions: 0, deletions: 0 },
+          revision: 0,
+        });
+
+        // 1. Repository row mounts first: starts a single local-only stream.
+        const unmountLocal = registry.mount(localAtom);
+        yield* Effect.addFinalizer(() => Effect.sync(unmountLocal));
+        yield* Queue.offer(localEvents, {
+          _tag: "snapshot",
+          local: localSnapshot("feature/row"),
+          remote: null,
+        });
+        expect(
+          yield* waitForStatus(localAtom, (value) => value.refName === "feature/row"),
+        ).toMatchObject({ refName: "feature/row", aheadCount: 0 });
+        expect(subscriptions).toEqual([{ cwd: "/repo", includeRemote: false }]);
+        expect(liveStreams).toBe(1);
+
+        // 2. Git actions opens: upgrades to full, immediately cancels the local stream, and keeps the cached value.
+        const unmountFull = registry.mount(fullAtom);
+        expect(AsyncResult.isSuccess(registry.get(fullAtom))).toBe(true);
+        yield* Queue.offer(fullEvents, {
+          _tag: "snapshot",
+          local: localSnapshot("feature/full"),
+          remote: { hasUpstream: true, aheadCount: 3, behindCount: 1, pr: null },
+        });
+        expect(
+          yield* waitForStatus(fullAtom, (value) => value.refName === "feature/full"),
+        ).toMatchObject({ refName: "feature/full", aheadCount: 3 });
+        expect(
+          yield* waitForStatus(localAtom, (value) => value.refName === "feature/full"),
+        ).toMatchObject({ refName: "feature/full", aheadCount: 3 });
+        expect(subscriptions).toEqual([{ cwd: "/repo", includeRemote: false }, { cwd: "/repo" }]);
+        expect(liveStreams).toBe(1);
+        expect(maxLiveStreams).toBe(1);
+
+        // 3. Git actions closes: downgrades back to local, immediately cancels the full stream, and retains the last value.
+        unmountFull();
+        yield* Effect.promise(() =>
+          Promise.resolve()
+            .then(() => Promise.resolve())
+            .then(() => Promise.resolve()),
+        );
+        expect(AsyncResult.isSuccess(registry.get(localAtom))).toBe(true);
+        yield* Queue.offer(localEvents, {
+          _tag: "snapshot",
+          local: localSnapshot("feature/local-only"),
+          remote: null,
+        });
+        expect(
+          yield* waitForStatus(localAtom, (value) => value.refName === "feature/local-only"),
+        ).toMatchObject({ refName: "feature/local-only", aheadCount: 0 });
+        expect(subscriptions).toEqual([
+          { cwd: "/repo", includeRemote: false },
+          { cwd: "/repo" },
+          { cwd: "/repo", includeRemote: false },
+        ]);
+        expect(liveStreams).toBe(1);
+        expect(maxLiveStreams).toBe(1);
+
+        // 4. Re-open full, then close full and local in the same turn: no trailing local-only RPC opens.
+        const unmountFullAgain = registry.mount(fullAtom);
+        yield* Queue.offer(fullEvents, {
+          _tag: "snapshot",
+          local: localSnapshot("feature/full-again"),
+          remote: { hasUpstream: true, aheadCount: 1, behindCount: 0, pr: null },
+        });
+        expect(
+          yield* waitForStatus(fullAtom, (value) => value.refName === "feature/full-again"),
+        ).toMatchObject({ refName: "feature/full-again", aheadCount: 1 });
+        expect(subscriptions).toEqual([
+          { cwd: "/repo", includeRemote: false },
+          { cwd: "/repo" },
+          { cwd: "/repo", includeRemote: false },
+          { cwd: "/repo" },
+        ]);
+
+        unmountFullAgain();
+        unmountLocal();
+        yield* Effect.promise(() =>
+          Promise.resolve()
+            .then(() => Promise.resolve())
+            .then(() => Promise.resolve()),
+        );
+        expect(subscriptions).toEqual([
+          { cwd: "/repo", includeRemote: false },
+          { cwd: "/repo" },
+          { cwd: "/repo", includeRemote: false },
+          { cwd: "/repo" },
+        ]);
+        expect(liveStreams).toBe(1);
+        expect(maxLiveStreams).toBe(1);
+      }),
   );
 });
 
