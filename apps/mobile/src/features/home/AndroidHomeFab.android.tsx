@@ -26,6 +26,7 @@ import {
   floatingTabsMetrics,
 } from "../layout/workspace/floating-workspace-tabs";
 import { useEnabledNavigationTabs } from "../layout/workspace/navigation-tabs";
+import { useSoftKeyboardShowing } from "../keyboard/useSoftKeyboardShowing";
 import {
   useAppearancePreferences,
   useAndroidFloatingTabs,
@@ -48,6 +49,7 @@ export function AndroidHomeFabLayout(props: ComponentProps<typeof SharedAndroidH
     ? floatingTabsMetrics(enabledTabs.length + 1, scale, fabSize, barWidth).height
     : fabSize;
   const workspace = useWorkspaceTabControls();
+  const keyboardVisible = useSoftKeyboardShowing();
   const scrollState = useRef({ anchor: 0, expanded: true });
   const onScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
     const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
@@ -62,7 +64,7 @@ export function AndroidHomeFabLayout(props: ComponentProps<typeof SharedAndroidH
 
   const active = !props.disabled;
   const fabActive = active && (!props.sidebar || floatingTabsEnabled) && state.hasConnections;
-  const showFab = fabActive && floatingWidth !== null;
+  const showFab = fabActive && !keyboardVisible && floatingWidth !== null;
   const fabPosition = androidHomeFabPosition(insets.bottom, props.sidebar);
   const bottomClearance = floatingTabsEnabled
     ? insets.bottom + FLOATING_TABS.bottom + FLOATING_TABS.edge + size

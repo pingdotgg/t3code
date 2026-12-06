@@ -71,10 +71,8 @@ export function useSectionHeaderCompose() {
 }
 
 export function WorkspaceSectionToolbar({
-  onNewTask,
   showCompose = true,
 }: {
-  readonly onNewTask: () => void;
   readonly showCompose?: boolean;
 }) {
   const sidebarTabs = useSidebarWorkspaceTabs();
@@ -87,7 +85,7 @@ export function WorkspaceSectionToolbar({
             identifier="workspace-compose"
             accessibilityLabel={compose.label}
             icon="square.and.pencil"
-            onPress={onNewTask}
+            onPress={compose.onPress}
             separateBackground
           />
         </Toolbar>

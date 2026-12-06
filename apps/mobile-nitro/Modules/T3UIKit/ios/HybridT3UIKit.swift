@@ -838,7 +838,7 @@ private final class WorkspaceTabBar: UITabBar {
 
 /// apps/mobile's T3SidebarTabBarView / WorkspaceTabDock: a real native UITabBar (genuine iOS 26
 /// Liquid Glass chrome, lensing, and sizing) with a separate .glass() compose circle beside it
-/// on compact phone Chats, and full-sidebar width without compose on iPad Split View.
+/// on compact phone tabs, and full-sidebar width without compose on iPad Split View.
 @MainActor
 final class ComposeTab: UIView, UITabBarDelegate {
   static let splitLayoutChanged = Notification.Name("T3SplitDisplayModeChanged")
@@ -880,6 +880,14 @@ final class ComposeTab: UIView, UITabBarDelegate {
 
   static var isDuoDevice: Bool {
     UIDevice.current.userInterfaceIdiom != .pad && hasHinge
+  }
+
+  static var showsFloatingCompose: Bool {
+    if let current, let shows = current.appliedShowsCompose {
+      return shows
+    }
+    return !hasVerticalRail() && !isDuoDevice
+      && rootTraitCollection()?.horizontalSizeClass != .regular
   }
 
   static func rootTraitCollection() -> UITraitCollection? {
@@ -1220,6 +1228,7 @@ final class ComposeTab: UIView, UITabBarDelegate {
     let sidebarWidth = sidebarPlacement?.width
     let isCompact = sidebarWidth == nil
     let showsCompose = isCompact && !Self.isDuoDevice
+    let showsComposeChanged = appliedShowsCompose != showsCompose
     appliedSidebarWidth = sidebarWidth
     appliedShowsCompose = showsCompose
 
@@ -1262,6 +1271,8 @@ final class ComposeTab: UIView, UITabBarDelegate {
     WorkspaceComposeAction.action = action
     if wasNil {
       NotificationCenter.default.post(name: WorkspaceComposeAction.changed, object: nil)
+    } else if showsComposeChanged {
+      NotificationCenter.default.post(name: Self.chromePostureChanged, object: nil)
     }
   }
 

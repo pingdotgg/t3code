@@ -10,7 +10,8 @@ export function floatingTabsComposePosition(bottomInset: number, size: number, p
   return paneWidth === undefined
     ? ({ right: FLOATING_TABS.edge, bottom } as const)
     : ({
-        left: Math.max(FLOATING_TABS.edge, paneWidth - FLOATING_TABS.edge - size),
+        left: 0,
+        width: Math.max(56, size, paneWidth - FLOATING_TABS.edge),
         bottom,
       } as const);
 }
