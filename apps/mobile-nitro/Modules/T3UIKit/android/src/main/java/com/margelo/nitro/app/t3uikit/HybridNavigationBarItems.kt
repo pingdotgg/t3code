@@ -699,11 +699,12 @@ private constructor(
     buttonMenu?.dismiss()
 
     val menu = toolbar.menu
-    detachSearchListeners(toolbar)
-    if (searchPlaceholder == null && toolbar.hasExpandedActionView()) {
+    // Collapse before clearing/detaching so an active SearchView reports the reset to JS.
+    if (toolbar.hasExpandedActionView()) {
       toolbar.collapseActionView()
     }
     menu.clear()
+    detachSearchListeners()
 
     val searchText = searchPlaceholder
     if (searchText != null) {
@@ -828,6 +829,14 @@ private constructor(
     }
   }
 
+  private fun shouldClearOnDetach(v: View, hostingToolbar: Toolbar?): Boolean {
+    val toolbar = configuredToolbar?.get()
+    return v.parent == null ||
+      hostingToolbar == null ||
+      !hostingToolbar.isAttachedToWindow ||
+      (configuredToolbar != null && toolbar !== hostingToolbar)
+  }
+
   init {
     AndroidHost.register(this)
     nativeState.bind(this)
@@ -848,15 +857,16 @@ private constructor(
           buttonMenu = null
           wasShown = false
           val hostingToolbar = findHostingToolbar()
-          val toolbar = configuredToolbar?.get()
           // Popped screens keep child parent links while detaching their Toolbar from the window.
-          if (
-            v.parent == null ||
-              hostingToolbar == null ||
-              !hostingToolbar.isAttachedToWindow ||
-              (configuredToolbar != null && toolbar !== hostingToolbar)
-          ) {
+          if (hostingToolbar == null || shouldClearOnDetach(v, hostingToolbar)) {
             clearToolbar()
+          } else {
+            // ViewGroup dispatches detach before clearing mParent; re-check once removal finishes.
+            hostingToolbar.post {
+              if (!v.isAttachedToWindow && shouldClearOnDetach(v, findHostingToolbar())) {
+                clearToolbar()
+              }
+            }
           }
         }
       },
