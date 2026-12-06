@@ -102,6 +102,33 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerSecretStor
     }).pipe(Effect.provide(layerServerSecretStore())),
   );
 
+  it.effect("opens an already private secrets directory on a read-only file system", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const { secretsDir } = yield* ServerConfig.ServerConfig;
+      yield* fileSystem.makeDirectory(secretsDir, { recursive: true });
+      yield* fileSystem.chmod(secretsDir, 0o700);
+      const readOnlyFileSystem = Layer.succeed(FileSystem.FileSystem, {
+        ...fileSystem,
+        chmod: (path) =>
+          PlatformError.systemError({
+            _tag: "Unknown",
+            module: "FileSystem",
+            method: "chmod",
+            pathOrDescriptor: String(path),
+            description: "EROFS: read-only file system",
+          }),
+      } satisfies FileSystem.FileSystem);
+
+      const secret = yield* Effect.gen(function* () {
+        const secretStore = yield* ServerSecretStore.ServerSecretStore;
+        return yield* secretStore.get("session-signing-key");
+      }).pipe(Effect.provide(Layer.provide(ServerSecretStore.layer, readOnlyFileSystem)));
+
+      assert.isTrue(Option.isNone(secret));
+    }).pipe(Effect.provide(layerServerConfig())),
+  );
+
   it.effect("returns the persisted secret when concurrent creators race", () =>
     Effect.gen(function* () {
       const secretStore = yield* ServerSecretStore.ServerSecretStore;
