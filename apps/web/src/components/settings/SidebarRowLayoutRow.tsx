@@ -699,6 +699,8 @@ function PreviewSidebar(props: { layout: SidebarRowLayout }) {
   const machines = useEnvironmentMachines();
   const providerEntries = useAtomValue(sidebarProviderEntriesAtom);
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
+  const boringSidebarEnabled = useClientSettings((settings) => settings.boringSidebarEnabled);
+  const folderRowsMultiline = useClientSettings((settings) => settings.boringSidebarMultilineRows);
   const spansEnvironments = projectGroupsSpanEnvironments(useSidebarProjectGroups());
   const [several, setSeveral] = useState<boolean | null>(null);
   const [seed, setSeed] = useState<number | null>(null);
@@ -718,6 +720,14 @@ function PreviewSidebar(props: { layout: SidebarRowLayout }) {
   // With several machines, some sample threads run on a second one.
   const showsEnvironments = several ?? spansEnvironments;
   const { layout } = props;
+  const activeRowVariant = boringSidebarEnabled
+    ? folderRowsMultiline
+      ? "folder-multiline"
+      : "folder"
+    : "card";
+  const orderedThreads = boringSidebarEnabled
+    ? [...threads.filter((sample) => sample.pinned), ...threads.filter((sample) => !sample.pinned)]
+    : threads;
   const localLabel =
     environments.find((environment) => environment.environmentId === environmentId)?.label ?? null;
   return (
@@ -760,7 +770,7 @@ function PreviewSidebar(props: { layout: SidebarRowLayout }) {
               any row control (Settle, Snooze, a pull request link) can act on a sample thread. */}
           <ul
             role="presentation"
-            className="flex flex-col p-1"
+            className="flex flex-col gap-px p-1"
             onClickCapture={(event) => {
               event.preventDefault();
               event.stopPropagation();
@@ -777,12 +787,12 @@ function PreviewSidebar(props: { layout: SidebarRowLayout }) {
               event.stopPropagation();
             }}
           >
-            {threads.map((sample) => (
+            {orderedThreads.map((sample) => (
               <SidebarThreadRow
                 key={sample.thread.id}
                 preview
                 thread={sample.thread}
-                variant="card"
+                variant={sample.pinned ? "card" : activeRowVariant}
                 layout={layout}
                 variantAction="settle"
                 settlementSupported
