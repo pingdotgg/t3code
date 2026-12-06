@@ -148,6 +148,9 @@ const runInteractiveSession = (input: {
       resume(Effect.fail(new TriageAgentSpawnError({ command: input.command, cause }))),
     );
     child.once("exit", (code, signal) => resume(Effect.succeed(code ?? (signal === null ? 0 : 1))));
+    return Effect.sync(() => {
+      if (child.exitCode === null && child.signalCode === null) child.kill();
+    });
   });
 
 const describeTriageFiles = (session: {
