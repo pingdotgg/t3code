@@ -27,6 +27,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import { replayAndBufferProjectedLiveEvents } from "../orchestration-v2/LiveStreamBudget.ts";
+import { makeShellChangeLog, type ShellChanges } from "../orchestration-v2/ShellChangeLog.ts";
 
 import {
   toPersistenceDecodeError,
@@ -108,7 +109,13 @@ export class OrchestrationEventStore extends Context.Service<
       readonly skipUnknownEventTypes?: boolean;
     }) => Stream.Stream<ApplicationStoredEvent, OrchestrationEventStoreError>;
 
-    /** Publish only after the surrounding event/projection transaction commits. */
+    /**
+     * The projects and threads changed after a shell cursor, from this process's log of committed
+     * events; undefined when that log cannot vouch for the cursor.
+     */
+    readonly shellChangesAfter: (afterSequence: number) => Effect.Effect<ShellChanges | undefined>;
+
+    /** Publish only after the surrounding event/projection transaction commits, in sequence order. */
     readonly publishCommitted: (
       events: ReadonlyArray<ApplicationStoredEvent>,
     ) => Effect.Effect<void>;
@@ -304,6 +311,7 @@ function toPersistenceSqlOrDecodeError(sqlOperation: string, decodeOperation: st
 const makeEventStore = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const committedEvents = yield* PubSub.unbounded<ApplicationStoredEvent>();
+  const shellChanges = makeShellChangeLog();
   const promptHints = new Map<string, number>();
   const restoredPayloadJson = sql`CASE
     WHEN orchestration_events.event_type IN ('subagent.updated', 'turn-item.updated')
@@ -784,7 +792,14 @@ const makeEventStore = Effect.gen(function* () {
     latestApplicationSequence,
     prunedThroughSequence,
     readApplicationEvents: catchUpApplicationEvents,
-    publishCommitted: (events) => PubSub.publishAll(committedEvents, events).pipe(Effect.asVoid),
+    shellChangesAfter: (afterSequence) =>
+      Effect.sync(() => shellChanges.changesAfter(afterSequence)),
+    // Record first, so no cursor a live subscriber reaches is past the log's head.
+    publishCommitted: (events) =>
+      Effect.sync(() => shellChanges.record(events)).pipe(
+        Effect.andThen(PubSub.publishAll(committedEvents, events)),
+        Effect.asVoid,
+      ),
     streamApplicationEvents,
     streamProjectedApplicationEvents,
   } satisfies OrchestrationEventStore["Service"];

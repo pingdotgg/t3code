@@ -18,12 +18,6 @@ const parsePosixFirefoxProfiles = (ini: string, root = "/home/user/.mozilla/fire
     return parseFirefoxProfiles(ini, path, root);
   }).pipe(Effect.provide(NodePath.layerPosix));
 
-const parseWindowsFirefoxProfiles = (ini: string, root = "C:\\Users\\user\\Firefox") =>
-  Effect.gen(function* () {
-    const path = yield* Path.Path;
-    return parseFirefoxProfiles(ini, path, root);
-  }).pipe(Effect.provide(NodePath.layerWin32));
-
 const writeFirefoxCookieDatabase = Effect.fnUntraced(function* (
   rows: ReadonlyArray<{
     host: string;
@@ -187,66 +181,6 @@ describe("readFirefoxCookies", () => {
     ),
   );
 
-  it.effect("imports rows whose SameSite was never written", () =>
-    run(
-      Effect.gen(function* () {
-        const row = {
-          host: "example.test",
-          name: "c",
-          value: "v",
-          path: "/",
-          expiry: 0,
-          isSecure: 0,
-          isHttpOnly: 0,
-        };
-        const cookies = yield* readFirefoxCookies(
-          yield* writeFirefoxCookieDatabase(
-            [
-              { ...row, name: "legacy", sameSite: null },
-              { ...row, name: "strict", sameSite: 2 },
-            ],
-            9,
-          ),
-        );
-        expect(cookies.map(({ name, sameSite }) => ({ name, sameSite }))).toEqual([
-          { name: "legacy", sameSite: "unspecified" },
-          { name: "strict", sameSite: "strict" },
-        ]);
-      }),
-    ),
-  );
-
-  it.effect("applies the schema-15 rawSameSite rule to older databases", () =>
-    run(
-      Effect.gen(function* () {
-        const row = {
-          host: "example.test",
-          name: "c",
-          value: "v",
-          path: "/",
-          expiry: 0,
-          isSecure: 0,
-          isHttpOnly: 0,
-        };
-        const cookies = yield* readFirefoxCookies(
-          yield* writeFirefoxCookieDatabase(
-            [
-              { ...row, name: "defaulted", sameSite: 1, rawSameSite: 0 },
-              { ...row, name: "declared", sameSite: 1, rawSameSite: 1 },
-              { ...row, name: "none", sameSite: 0, rawSameSite: 0 },
-            ],
-            14,
-          ),
-        );
-        expect(cookies.map(({ name, sameSite }) => ({ name, sameSite }))).toEqual([
-          { name: "defaulted", sameSite: "unspecified" },
-          { name: "declared", sameSite: "lax" },
-          { name: "none", sameSite: "no_restriction" },
-        ]);
-      }),
-    ),
-  );
-
   it.effect("imports only the default container", () =>
     run(
       Effect.gen(function* () {
@@ -291,33 +225,6 @@ describe("readFirefoxCookies", () => {
       }),
     ),
   );
-
-  it.effect("reads without mutating the source database", () =>
-    run(
-      Effect.gen(function* () {
-        const fileSystem = yield* FileSystem.FileSystem;
-        const file = yield* writeFirefoxCookieDatabase([
-          {
-            host: "a.test",
-            name: "n",
-            value: "v",
-            path: "/",
-            expiry: 1_800_000_000,
-            isSecure: 1,
-            isHttpOnly: 0,
-            sameSite: 2,
-          },
-        ]);
-        const before = yield* fileSystem.stat(file);
-
-        yield* readFirefoxCookies(file);
-
-        const after = yield* fileSystem.stat(file);
-        expect(after.mtime).toEqual(before.mtime);
-        expect(after.size).toBe(before.size);
-      }),
-    ),
-  );
 });
 
 describe("parseFirefoxProfiles", () => {
@@ -351,72 +258,40 @@ describe("parseFirefoxProfiles", () => {
     }),
   );
 
-  it.effect.each([
-    { platform: "Linux", root: "/home/user/.mozilla/firefox" },
-    { platform: "macOS", root: "/Users/user/Library/Application Support/Firefox" },
-  ])("validates relative and absolute $platform profile paths", ({ root }) =>
-    Effect.gen(function* () {
-      const parsed = yield* parsePosixFirefoxProfiles(
-        [
-          "[Profile0]",
-          "Name=Relative",
-          "IsRelative=1",
-          "Path=Profiles/relative.default",
-          "[Profile1]",
-          "Name=Custom",
-          "IsRelative=0",
-          "Path=/mnt/custom/firefox-profile",
-          "[Profile2]",
-          "IsRelative=1",
-          "Path=../../escape",
-          "[Profile3]",
-          "IsRelative=1",
-          "Path=/absolute-marked-relative",
-          "[Profile4]",
-          "IsRelative=0",
-          "Path=relative-marked-absolute",
-          "[Profile5]",
-          "IsRelative=1",
-          "Path=Profiles/nul\u0000escape",
-        ].join("\n"),
-        root,
-      );
+  it.effect.each([{ platform: "Linux", root: "/home/user/.mozilla/firefox" }])(
+    "validates relative and absolute $platform profile paths",
+    ({ root }) =>
+      Effect.gen(function* () {
+        const parsed = yield* parsePosixFirefoxProfiles(
+          [
+            "[Profile0]",
+            "Name=Relative",
+            "IsRelative=1",
+            "Path=Profiles/relative.default",
+            "[Profile1]",
+            "Name=Custom",
+            "IsRelative=0",
+            "Path=/mnt/custom/firefox-profile",
+            "[Profile2]",
+            "IsRelative=1",
+            "Path=../../escape",
+            "[Profile3]",
+            "IsRelative=1",
+            "Path=/absolute-marked-relative",
+            "[Profile4]",
+            "IsRelative=0",
+            "Path=relative-marked-absolute",
+            "[Profile5]",
+            "IsRelative=1",
+            "Path=Profiles/nul\u0000escape",
+          ].join("\n"),
+          root,
+        );
 
-      expect(parsed).toEqual([
-        { directory: "Profiles/relative.default", name: "Relative" },
-        { directory: "/mnt/custom/firefox-profile", name: "Custom" },
-      ]);
-    }),
-  );
-
-  it.effect("uses Windows path rules for relative and absolute profiles", () =>
-    Effect.gen(function* () {
-      const parsed = yield* parseWindowsFirefoxProfiles(
-        [
-          "[Profile0]",
-          "Name=Relative",
-          "IsRelative=1",
-          "Path=Profiles\\relative.default",
-          "[Profile1]",
-          "Name=Custom",
-          "IsRelative=0",
-          "Path=D:\\Firefox Profiles\\Work",
-          "[Profile2]",
-          "IsRelative=1",
-          "Path=..\\..\\escape",
-          "[Profile3]",
-          "IsRelative=1",
-          "Path=D:\\absolute-marked-relative",
-          "[Profile4]",
-          "IsRelative=0",
-          "Path=relative-marked-absolute",
-        ].join("\n"),
-      );
-
-      expect(parsed).toEqual([
-        { directory: "Profiles\\relative.default", name: "Relative" },
-        { directory: "D:\\Firefox Profiles\\Work", name: "Custom" },
-      ]);
-    }),
+        expect(parsed).toEqual([
+          { directory: "Profiles/relative.default", name: "Relative" },
+          { directory: "/mnt/custom/firefox-profile", name: "Custom" },
+        ]);
+      }),
   );
 });

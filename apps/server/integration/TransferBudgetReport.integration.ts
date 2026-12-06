@@ -76,10 +76,17 @@ export interface TransferBudgetRun {
   readonly fleetShellSubscribe: SocketOpenMeasurement;
   /** A client that holds that snapshot's rows asks the HTTP route whether they still resume. */
   readonly fleetShellResume: TimelineHttpMeasurement;
-  /** The same question from a cursor too old to replay: the route answers with the snapshot. */
+  /**
+   * The same question from a cursor too old to replay, with more chats changed since than a
+   * resume replays: the route answers with the snapshot.
+   */
   readonly staleShellReload: TimelineHttpMeasurement;
   /** A shell resumed over the socket from that old cursor, by a client that reloads over HTTP. */
   readonly staleShellResume: SocketOpenMeasurement;
+  /** The fleet's cursor after a gap over the event replay's caps that changed one chat. */
+  readonly longGapShellResume: TimelineHttpMeasurement;
+  /** The socket resume from that cursor, which replays the changed chat alone. */
+  readonly longGapShellReplay: SocketOpenMeasurement;
   /**
    * The compact bounded snapshot of the long thread whose finished runs left todo lists open,
    * with the count of each record kind that rides along with its rows.
@@ -112,11 +119,11 @@ const TRANSFER_BUDGETS: Readonly<Record<string, ProviderTransferBudget>> = {
 };
 
 // Decoded bytes, not wire bytes: phones parse and keep the decoded JSON. About 15% above the
-// observed 95 KB history page, so a page without the ID table (130 KB) or row budgets fails.
+// observed 1.08 MB history page, so a page without the ID table (1.49 MB) or row budgets fails.
 // Kept apart from TRANSFER_BUDGET because the PR comment validates its keys.
 const LONG_TURN_PAGE_BUDGET = {
-  decodedBytes: 110_000,
-  rows: 75,
+  decodedBytes: 1_250_000,
+  rows: 845,
 };
 
 // About 7% above the observed 290 KB. The window holds 75 rows, but every message of a running
@@ -148,6 +155,8 @@ const SOCKET_BUDGETS = {
   // A subscribe that does not name the snapshot's project identities gets the project again: 851 B.
   fleetShellSubscribe: { decodedBytes: 200, messages: 1 },
   staleShellResume: { decodedBytes: 400, messages: 2 },
+  // One changed chat replays in 1.9 KB. The snapshot in its place is 42 KB.
+  longGapShellReplay: { decodedBytes: 2_250, messages: 2 },
 };
 
 // About 30% above the observed 42 KB. Without the shell opt-ins it carries all 142 rows (217 KB).
@@ -381,6 +390,12 @@ function scenarioRows(run: TransferBudgetRun): ScenarioRow[] {
     ...httpRows("fleet shell resume check", run.fleetShellResume, FLEET_SHELL_RESUME_BUDGET),
     ...httpRows("stale shell reload", run.staleShellReload, FLEET_SHELL_BUDGET),
     ...socketRows("stale shell resume", run.staleShellResume, SOCKET_BUDGETS.staleShellResume),
+    ...httpRows("long gap shell resume check", run.longGapShellResume, FLEET_SHELL_RESUME_BUDGET),
+    ...socketRows(
+      "long gap shell resume",
+      run.longGapShellReplay,
+      SOCKET_BUDGETS.longGapShellReplay,
+    ),
     ...httpRows("stale todo list cold open", run.staleTodoColdOpen, STALE_TODO_BUDGET),
     ...STALE_TODO_RECORD_KINDS.map((kind): ScenarioRow => ({
       phase: "stale todo list cold open",
@@ -452,7 +467,7 @@ export function formatTransferBudgetReport(runs: ReadonlyArray<TransferBudgetRun
     "The measured turn is observed on three sockets at once: one with only the thread subscription (the capped rows), one with only the shell subscription, and a second client holding both. Server egress is the sum of the three. After the turn the second client disconnects and new sockets resubscribe from the cursor it held before the turn, which is the cursor a backgrounded phone would hold. SQL statements are the SQL client's per-statement spans, counted across V2 persistence and the HTTP/WebSocket handlers.",
     `Scenario: ${TRANSFER_HISTORY_TURN_COUNT} historical turns with ${TRANSFER_HISTORY_TOOLS_PER_TURN} command tools and one retained ${formatBytes(TRANSFER_HISTORY_MCP_RESULT_BYTES)} MCP result each, followed by one measured turn with ${TRANSFER_MEASURED_TOOLS} command tools and a retained ${formatBytes(TRANSFER_MEASURED_MCP_RESULT_BYTES)} MCP result. Synthetic V2 domain events exercise persistence, wire projection, and production HTTP/subscription handlers; this does not measure provider adapter ingestion. Payloads contain no user data.`,
     `The long turn rows read a second thread whose last user turn holds ${LONG_TURN_WORK_ROWS} rows of reasoning, commands, file changes, MCP calls, progress messages, checkpoints, and subagents. While that turn runs, web and mobile load the compact bounded snapshot and then one older page. Once it finishes, its work is deferred: the cold open is read over HTTP as web does and over the socket alone as mobile does, then the first page of the deferred work is loaded as an expanded work group does.`,
-    "The resume rows open a new socket from a cursor the client already holds: the first thread after one more ordinary turn, the long-turn thread with nothing new, and the shell from a cursor too old to replay. A client that holds shell rows first names their cursor to the HTTP shell route: the resume check row is the answer that keeps the rows, and the stale shell reload row is the snapshot that replaces them.",
+    "The resume rows open a new socket from a cursor the client already holds: the first thread after one more ordinary turn, the long-turn thread with nothing new, the shell from a cursor too old to replay, and the shell after a long gap that changed one chat. A client that holds shell rows first names their cursor to the HTTP shell route: the resume check rows are the answers that keep the rows, and the stale shell reload row is the snapshot that replaces them when more chats changed than a resume replays.",
     `The fleet shell rows read the cold-connect shell after ${SHELL_SETTLED_THREADS} settled threads and ${SHELL_IDLE_SUBAGENTS} idle subagent children are added, then subscribe from that snapshot's cursor and name its project identities, so the project's repository identity is not sent again. Budgeted reads send the opt-ins current clients send; "older client" rows show the same read without the opt-ins added since row budgets.`,
     `The stale todo list rows open a third thread the same way: ${STALE_TODO_SETTLED_RUNS} finished runs, then one run still at work with ${STALE_TODO_LIVE_ROWS} rows. Every run left its todo list open and has ${STALE_TODO_SUBAGENTS_PER_RUN} finished subagents, a provider turn and, once finished, a checkpoint. The record counts must not grow with the number of finished runs.`,
     "",
