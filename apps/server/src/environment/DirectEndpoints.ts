@@ -7,6 +7,7 @@ import {
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -255,3 +256,25 @@ export const make = Effect.gen(function* () {
 });
 
 export const layer = Layer.effect(DirectEndpoints, make);
+
+/**
+ * Starts one full discovery in the caller's scope for a config subscription.
+ * `initial` feeds the first snapshot: the settled result, else whichever of it
+ * and a fresh bound scan ends first. `settled` delivers the full result later.
+ */
+export const startDiscovery = Effect.fn("DirectEndpoints.startDiscovery")(function* (
+  service: DirectEndpoints["Service"],
+) {
+  const discovery = yield* Effect.forkScoped(
+    service.resolve().pipe(Effect.catchCause(() => service.resolveAvailable())),
+    { startImmediately: true },
+  );
+  return {
+    initial: Effect.suspend(() => {
+      const settled = discovery.pollUnsafe();
+      if (settled?._tag === "Success") return Effect.succeed(settled.value);
+      return Effect.race(Fiber.join(discovery), service.resolveAvailable());
+    }),
+    settled: Fiber.join(discovery),
+  };
+});
