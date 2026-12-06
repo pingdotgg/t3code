@@ -1510,10 +1510,11 @@ export function createServerEnvironmentAtoms<R, E>(
                   const selfUpdateMethod = currentConfig?.environment.capabilities.serverSelfUpdate;
                   // Desktop preparation needs its terminal commit token. A fork host reports
                   // progress for the minutes it builds, long before any restart, so a stream
-                  // lost there says nothing about a handoff.
+                  // lost there says nothing about a handoff until the build is installing.
                   const accepted =
                     receivedProgress &&
-                    forkUpdateTargetCommit(targetVersion) === undefined &&
+                    (forkUpdateTargetCommit(targetVersion) === undefined ||
+                      currentStage === "installing") &&
                     (selfUpdateMethod === "boot-service" || selfUpdateMethod === "respawn")
                       ? { targetVersion, method: selfUpdateMethod }
                       : undefined;

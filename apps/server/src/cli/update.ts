@@ -451,10 +451,12 @@ export const runForkUpdate = Effect.fn("cli.update.run_fork")(function* (input: 
   readonly assumeYes: boolean;
   readonly commit?: string;
 }) {
+  const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const platform = yield* HostProcess.Platform;
   const runner = yield* ProcessRunner.ProcessRunner;
   const policy = yield* ManagedPolicy.ManagedPolicy;
+  const service = yield* BootService.BootService;
   const forkRuntime = yield* ForkRuntime.ForkRuntime;
   const failed = (error: { readonly reason: string }) =>
     new CliUpdateError({ reason: error.reason, cause: error });
@@ -483,8 +485,23 @@ export const runForkUpdate = Effect.fn("cli.update.run_fork")(function* (input: 
     version: currentVersion,
     paths: pinnedRuntimePaths(path, input.baseDir, currentVersion, platform),
   };
+  // This t3 can come from another T3 home, whose runtime store this home does not share.
+  const currentIsHere =
+    currentCommit === commit &&
+    (yield* fs.exists(current.paths.entryPath).pipe(Effect.orElseSucceed(() => false)));
+  // What a build must be newer than: the newest fork build this home already runs.
+  const status = yield* service.status.pipe(Effect.option);
+  const serviceVersion = Option.flatMapNullishOr(status, (value) =>
+    value.installed && value.otherBaseDir === undefined ? value.installedVersion : undefined,
+  );
+  const installedFork = [currentVersion, ...Option.toArray(serviceVersion)]
+    .filter(isForkBuildVersion)
+    .toSorted(compareExactServiceVersions)
+    .at(-1);
+  // Leaving releases for a fork is a change of source, not of version order.
+  const allowDowngrade = input.allowDowngrade || installedFork === undefined;
   const build = yield* (
-    currentCommit === commit
+    currentIsHere
       ? // A service on a later commit may have migrated the database past this build.
         validate(current).pipe(
           Effect.as(current),
@@ -501,8 +518,7 @@ export const runForkUpdate = Effect.fn("cli.update.run_fork")(function* (input: 
           .prepare({
             source: input.source,
             commit,
-            newerThan:
-              currentCommit === undefined || input.allowDowngrade ? undefined : currentVersion,
+            newerThan: allowDowngrade ? undefined : installedFork,
             onStage: (stage) => progress.status(FORK_BUILD_STAGE_LABELS[stage]),
             validate,
           })
@@ -517,8 +533,7 @@ export const runForkUpdate = Effect.fn("cli.update.run_fork")(function* (input: 
     baseDir: input.baseDir,
     logsDir: input.logsDir,
     serverRuntimeStatePath: input.serverRuntimeStatePath,
-    // Leaving releases for a fork is a change of source, not of version order.
-    allowDowngrade: input.allowDowngrade || currentCommit === undefined,
+    allowDowngrade,
     assumeYes: input.assumeYes,
     progress,
     targetVersion: build.version,

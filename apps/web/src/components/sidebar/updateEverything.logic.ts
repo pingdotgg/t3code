@@ -117,8 +117,10 @@ export function collectServerUpdateTargets(
   // Hosts on one fork all move to one commit. Their answers can differ for a moment after a
   // push, and then none of them is the one to trust.
   const forkHeads = new Map<string, Set<string>>();
-  for (const { fork } of machines) {
-    if (fork?.head === undefined) continue;
+  for (const machine of machines) {
+    const { fork } = machine;
+    // A host that is offline keeps the answer it gave before the push.
+    if (fork?.head === undefined || unavailableReason(machine, resolve) !== null) continue;
     forkHeads.set(fork.sourceKey, (forkHeads.get(fork.sourceKey) ?? new Set()).add(fork.head));
   }
   for (const machine of machines) {
@@ -1021,8 +1023,10 @@ function serverTargetLabel(servers: ReadonlyArray<ServerUpdateTarget>): string |
   const versions = servers
     .filter((server) => server.selfUpdate !== "desktop-managed")
     .map((server) => server.targetVersion);
+  // Two forks in one fleet move to two commits, and then no one label is true.
   const version =
-    versions.find((target) => forkUpdateTargetCommit(target) === undefined) ?? versions[0];
+    versions.find((target) => forkUpdateTargetCommit(target) === undefined) ??
+    (new Set(versions).size === 1 ? versions[0] : undefined);
   return version === undefined ? null : displayVersion(version);
 }
 

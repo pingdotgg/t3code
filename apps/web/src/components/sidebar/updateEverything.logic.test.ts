@@ -87,6 +87,8 @@ describe("collectServerUpdateTargets", () => {
       [
         machine("behind", built("a"), "boot-service", fork("one", "b")),
         machine("current", built("b"), "boot-service", fork("one", "b")),
+        // An offline host still holds the answer from before the push; it blocks no one.
+        machine("offline", built("a"), "boot-service", { ...fork("one", "a"), connected: false }),
         // Its repository could not be read, or has not answered yet: nothing to offer.
         machine("unread", built("a"), "boot-service", fork("unreadable")),
         machine("unanswered", built("a"), "boot-service"),
