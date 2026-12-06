@@ -61,7 +61,7 @@ export function EffortPillSlider(props: {
       onAccessibilityAction={(event) =>
         stepBy(event.nativeEvent.actionName === "increment" ? 1 : -1)
       }
-      className="rounded-full bg-subtle-strong"
+      className="rounded-full bg-grouped-card"
       style={{ height: TRACK_HEIGHT }}
       onLayout={(event) => setWidth(event.nativeEvent.layout.width)}
       onStartShouldSetResponder={() => true}

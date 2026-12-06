@@ -21,6 +21,7 @@ const EFFORT_LABELS: Readonly<Record<string, string>> = {
   high: msg("High", { $context: "reasoning effort level" }),
   xhigh: msg("Extra high", { $context: "reasoning effort level" }),
   max: msg("Max", { $context: "reasoning effort level" }),
+  ultra: msg("Ultra", { $context: "reasoning effort level" }),
 };
 
 export function resolveReasoningChoiceLabel(
