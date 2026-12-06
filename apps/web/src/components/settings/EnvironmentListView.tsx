@@ -329,7 +329,8 @@ export function FleetColumns({
     ["ram", gt({ context: "column: memory in use" })`Memory`, SHOWN.ram],
     ["disk", gt({ context: "column: disk space in use" })`Disk`, SHOWN.disk],
     ["up", gt({ context: "column: time since the machine started" })`Uptime`, SHOWN.up],
-    ["threads", gt`Threads`, "flex justify-center"],
+    // Counts line up on the right edge, under the group totals. The arrow sits before the label.
+    ["threads", gt`Threads`, "flex flex-row-reverse"],
   ];
   return (
     <div
@@ -543,7 +544,7 @@ export function FleetRow({
           {live?.uptimeSeconds === undefined ? dash : uptimeLabel(live.uptimeSeconds, gt)}
         </span>
       </span>
-      <span className="flex min-w-0 items-baseline justify-center gap-1 text-muted-foreground">
+      <span className="flex min-w-0 items-baseline justify-end gap-1 text-muted-foreground">
         {item.threads === null ? (
           dash
         ) : (
