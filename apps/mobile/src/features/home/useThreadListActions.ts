@@ -246,8 +246,15 @@ function confirmThreadDeletion(
 export function useThreadListActions(): {
   readonly archiveThread: (thread: EnvironmentThreadShell) => Promise<boolean>;
   readonly confirmDeleteThread: (thread: EnvironmentThreadShell) => void;
-  readonly settleThread: (thread: EnvironmentThreadShell) => Promise<boolean>;
-  readonly snoozeThread: (thread: EnvironmentThreadShell, snoozedUntil: string) => Promise<boolean>;
+  readonly settleThread: (
+    thread: EnvironmentThreadShell,
+    onStarted?: () => void,
+  ) => Promise<boolean>;
+  readonly snoozeThread: (
+    thread: EnvironmentThreadShell,
+    snoozedUntil: string,
+    onStarted?: () => void,
+  ) => Promise<boolean>;
   readonly unsnoozeThread: (thread: EnvironmentThreadShell) => Promise<boolean>;
   readonly unsettleThread: (thread: EnvironmentThreadShell) => Promise<boolean>;
   readonly pinThread: (thread: EnvironmentThreadShell) => Promise<boolean>;
@@ -363,7 +370,7 @@ export function useThreadListActions(): {
         }
       },
     });
-  const settleThread = async (thread: EnvironmentThreadShell) => {
+  const settleThread = async (thread: EnvironmentThreadShell, onStarted?: () => void) => {
     const key = scopedThreadKey(thread.environmentId, thread.id);
     const plan = ThreadUndo.planThreadUndo("settle", thread);
     let claim: ReturnType<typeof ThreadUndo.begin> | undefined;
@@ -371,6 +378,7 @@ export function useThreadListActions(): {
       ThreadUndo.invalidate("pin", key);
       ThreadUndo.invalidate("snooze", key);
       claim = ThreadUndo.begin("settle", key);
+      onStarted?.();
     });
     if (claim) {
       if (succeeded) offerUndo(thread, "Settled", claim, plan);
@@ -378,7 +386,11 @@ export function useThreadListActions(): {
     }
     return succeeded;
   };
-  const snoozeThread = async (thread: EnvironmentThreadShell, snoozedUntil: string) => {
+  const snoozeThread = async (
+    thread: EnvironmentThreadShell,
+    snoozedUntil: string,
+    onStarted?: () => void,
+  ) => {
     if (!checkThreadOperationPermission(thread, m(msg("Could not snooze thread")), true)) {
       return false;
     }
@@ -415,6 +427,7 @@ export function useThreadListActions(): {
 
       selectionHaptic();
       const claim = ThreadUndo.begin("snooze", key);
+      onStarted?.();
       const result = await withThreadDismissal(
         key,
         () =>
@@ -857,11 +870,12 @@ export function useThreadListActions(): {
     confirmDeleteThread: useStableCallback((thread: EnvironmentThreadShell) =>
       confirmDeleteThread(liveThread(thread)),
     ),
-    settleThread: useStableCallback((thread: EnvironmentThreadShell) =>
-      settleThread(liveThread(thread)),
+    settleThread: useStableCallback((thread: EnvironmentThreadShell, onStarted?: () => void) =>
+      settleThread(liveThread(thread), onStarted),
     ),
-    snoozeThread: useStableCallback((thread: EnvironmentThreadShell, snoozedUntil: string) =>
-      snoozeThread(liveThread(thread), snoozedUntil),
+    snoozeThread: useStableCallback(
+      (thread: EnvironmentThreadShell, snoozedUntil: string, onStarted?: () => void) =>
+        snoozeThread(liveThread(thread), snoozedUntil, onStarted),
     ),
     unsnoozeThread: useStableCallback((thread: EnvironmentThreadShell) =>
       unsnoozeThread(liveThread(thread)),

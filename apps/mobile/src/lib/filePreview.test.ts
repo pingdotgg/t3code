@@ -113,6 +113,7 @@ vi.mock("../components/ui/Button", () => ({
 }));
 vi.mock("expo", () => ({
   requireNativeModule: () => ({ is24HourFormat: () => true }),
+  requireOptionalNativeModule: () => null,
   useEvent: (_player: unknown, _event: unknown, initial: unknown) => initial,
   useReleasingSharedObjectWithLifecycle: (
     lifecycle: {
@@ -301,6 +302,7 @@ vi.mock("../features/settings/appearance/AppearancePreferencesProvider", () => (
     fontFamilies: { regular: "System", medium: "System", bold: "System" },
     monoFontFamily: "ui-monospace",
   }),
+  useAndroidFloatingTabs: () => false,
 }));
 vi.mock("./useUniwindTheme", () => ({
   useUniwindTheme: () => new Proxy({}, { get: () => "#000000" }),
@@ -313,6 +315,17 @@ vi.mock("./uuid", () => ({}));
 vi.mock("../features/threads/thread-context-divider", () => ({}));
 vi.mock("../features/threads/thread-handoff-row", () => ({ ThreadModelSwitchDivider: () => null }));
 vi.mock("../features/threads/ThreadGuestShareBar", () => ({ useThreadGuestShare: () => null }));
+vi.mock("../features/home/ThreadUndoNotice", () => ({ ThreadUndoNotice: () => null }));
+vi.mock("../features/layout/adaptive-workspace-context", () => ({
+  useWorkspacePaneState: () => ({ panes: { primarySidebarVisible: false } }),
+}));
+vi.mock("../components/PullActionWheel", () => ({
+  PullActionWheel: () => null,
+  usePullActionWheel: () => ({ wheel: null }),
+}));
+vi.mock("../components/PullActionComposeWheel", () => ({ PullActionComposeWheel: () => null }));
+vi.mock("../components/PullActionGlassWheel", () => ({ PullActionGlassWheel: () => null }));
+vi.mock("../components/PullActionOneUiWheel", () => ({ PullActionOneUiWheel: () => null }));
 vi.mock("../features/threads/SecretRequestCard", () => ({}));
 vi.mock("../features/threads/LinkRequestCard", () => ({ LinkRequestCard: () => null }));
 vi.mock("../features/threads/worktree-setup-card", () => ({}));
