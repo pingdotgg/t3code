@@ -162,8 +162,11 @@ final class FilesTests: XCTestCase {
         draft.text = "try again"
         XCTAssertTrue(draft.keepBackup(host.bytes, repairing: false))
         XCTAssertTrue(draft.keepBackup(Data([0xff]), repairing: true))
+        let firstExport = try XCTUnwrap(draft.backupExports.last).filename(for: "main.swift")
         let damaged = Data([0xef, 0xbb, 0xbf, 0xf0])
         XCTAssertTrue(draft.keepBackup(damaged, repairing: true))
+        let nextExport = try XCTUnwrap(draft.backupExports.last).filename(for: "main.swift")
+        XCTAssertNotEqual(firstExport, nextExport)
         XCTAssertFalse(draft.keepBackup(damaged, repairing: true))
         try await FileEdits(root: root).save(draft, for: key)
         let recovered = try await FileEdits(root: root).read(key)

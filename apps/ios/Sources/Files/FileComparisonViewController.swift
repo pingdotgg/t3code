@@ -1,3 +1,4 @@
+import CryptoKit
 import UIKit
 
 struct FileBackup: Equatable, Sendable {
@@ -12,7 +13,9 @@ struct FileBackup: Equatable, Sendable {
         let ext = text ? name.pathExtension : "damaged"
         var stem = text ? name.deletingPathExtension : name as String
         if stem.hasPrefix(".") { stem = "File " + stem }
-        let marker = label.map { " (\($0))" } ?? ""
+        // Exporting a later repair into the same folder must not suggest the old copy’s name.
+        let version = SHA256.hash(data: bytes).prefix(5).map { String(format: "%02x", $0) }.joined()
+        let marker = label.map { " (\($0) \(version))" } ?? " (\(version))"
         let suffix = marker + "." + (ext.isEmpty || ext.utf8.count > 100 ? "txt" : ext)
         return (stem.utf8.count + suffix.utf8.count > 255 ? "File" : stem) + suffix
     }
