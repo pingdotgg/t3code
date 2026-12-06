@@ -4,7 +4,8 @@ const LINE_ENDING = /[\r\n]+$/u;
 const FENCE_OPEN = /^( {0,3})(`{3,}(?![^`]*`)|~{3,})([\s\S]*)$/;
 const CAROUSEL_FENCE_HINT = /^[ \t]{0,3}(?:`{3,}|~{3,})[ \t]*carousel[ \t]*$/im;
 const SLIDE_SEPARATOR = /^[ \t]*<!--\s*slide\s*-->[ \t]*$/i;
-const MARKDOWN_IMAGE = /!\[[^\r\n]*\](?:\([^\r\n]+\)|\[[^\r\n]*\])|<img\b/i;
+// Only detects that an image is present; the real parse comes later. Bounded so long lines stay linear.
+const MARKDOWN_IMAGE = /!\[[^\]\r\n]*\][([]|<img\b/i;
 
 interface OpenFence {
   readonly char: string;
