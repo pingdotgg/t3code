@@ -35,7 +35,11 @@ export function useConnectionDiagnosis(
     () => AVAILABLE_CONNECTION_STATE,
   );
   const updateState = useAtomValue(serverEnvironment.updateStateAtom(environmentId));
-  const updatingServer = presentation?.entry.enabled === true && updateState.status === "running";
+  // Restarts reset the supervisor's failure on every retry, so its diagnosis would flicker.
+  const updatingServer =
+    presentation?.entry.enabled === true &&
+    updateState.status === "running" &&
+    presentation.connection.phase !== "connected";
   if (presentation === null || !presentation.entry.enabled || updatingServer) {
     return { diagnosis: null, state, updatingServer };
   }
