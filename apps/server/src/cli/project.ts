@@ -1,4 +1,5 @@
 import {
+  AgentSessionImportResult,
   AuthStandardClientScopes,
   CommandId,
   EnvironmentHttpCommonError,
@@ -40,6 +41,12 @@ import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import { discoverFolders, mergeProjectFolders } from "../workspace/WorkspaceFolders.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import { type CliAuthLocationFlags, projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
+import {
+  listAllProjects,
+  reportThreadErrors,
+  ThreadUsageError,
+  withThreadTools,
+} from "./thread.ts";
 import * as RunningServer from "./runningServer.ts";
 
 type ProjectMutationTarget = {
@@ -642,7 +649,51 @@ const projectRenameCommand = Command.make("rename", {
   ),
 );
 
+const projectImportSessionsCommand = Command.make("import-sessions", {
+  ...projectLocationFlags,
+  project: Argument.String("project").pipe(
+    Argument.withDescription("Project id or workspace root whose sessions to import."),
+  ),
+}).pipe(
+  Command.withDescription(
+    "Import this machine's recent provider sessions (Claude Code, Codex and others) from a project's folder into threads, as the app's import does. Needs the server running; already imported sessions are skipped.",
+  ),
+  Command.withHandler(({ baseDir, project }) =>
+    withThreadTools(
+      { baseDir, json: true },
+      Effect.fn("cli.project.importSessions")(function* (tools) {
+        const path = yield* Path.Path;
+        const home = yield* HostProcess.HomeDirectory;
+        const wanted = normalizeProjectPathForComparison(
+          path.resolve(expandHomePath(project, home)),
+        );
+        const target = (yield* listAllProjects(tools)).find(
+          (candidate) =>
+            candidate.id === project ||
+            normalizeProjectPathForComparison(candidate.workspaceRoot) === wanted,
+        );
+        if (target === undefined) {
+          return yield* new ThreadUsageError({ detail: `No project ${project} on this machine.` });
+        }
+        const result = yield* tools.call(
+          "t3_project_import_sessions",
+          { projectId: target.id },
+          AgentSessionImportResult,
+        );
+        yield* Console.log(
+          `Imported ${result.importedCount} sessions into ${target.title}, skipped ${result.skippedCount}.`,
+        );
+      }),
+    ).pipe(reportThreadErrors),
+  ),
+);
+
 export const projectCommand = Command.make("project").pipe(
   Command.withDescription("Manage projects."),
-  Command.withSubcommands([projectAddCommand, projectRemoveCommand, projectRenameCommand]),
+  Command.withSubcommands([
+    projectAddCommand,
+    projectRemoveCommand,
+    projectRenameCommand,
+    projectImportSessionsCommand,
+  ]),
 );

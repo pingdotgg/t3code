@@ -1,5 +1,6 @@
 import { McpAttachmentInput } from "../attachment/input.ts";
 import {
+  AgentSessionImportResult,
   clampedPositiveInt,
   NonNegativeInt,
   ModelSelection,
@@ -36,6 +37,7 @@ import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Schema from "effect/Schema";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
+import * as AgentSessionImporter from "../../../project/AgentSessionImporter.ts";
 import * as ProjectService from "../../../project/ProjectService.ts";
 import * as ProjectCloneTracker from "../../../project/ProjectCloneTracker.ts";
 import * as ManagedProjectFolders from "../../../project/ManagedProjectFolders.ts";
@@ -132,6 +134,20 @@ const ProjectCloneTool = Tool.make("t3_project_clone", {
 })
   .annotate(Tool.Destructive, true)
   .annotate(Tool.OpenWorld, true);
+const ProjectImportSessionsTool = Tool.make("t3_project_import_sessions", {
+  ...shared,
+  description:
+    "Import this machine's recent provider sessions (Claude Code, Codex and others) whose folder is the project's into threads, as the app's import does. Already imported sessions are skipped.",
+  parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    projectId: ProjectId,
+  }),
+  success: AgentSessionImportResult,
+  dependencies: [...shared.dependencies, AgentSessionImporter.AgentSessionImporter],
+})
+  .annotate(Tool.Idempotent, true)
+  // `t3 project import-sessions` drives it; agents run that command rather than carry the tool.
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromThreads);
 const ThreadLaunchTool = Tool.make("t3_thread_launch", {
   ...shared,
   description:
@@ -223,6 +239,7 @@ export const ProjectToolkit = Toolkit.make(
   ProjectListTool,
   ProjectReadTool,
   ProjectCreateTool,
+  ProjectImportSessionsTool,
   ProjectUpdateTool,
   ProjectDeleteTool,
   ProjectCloneTool,
