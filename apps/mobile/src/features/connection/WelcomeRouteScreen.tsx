@@ -4,7 +4,6 @@ import { Pressable, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { CompactBrandTitle } from "../../components/CompactBrandTitle";
-import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { openSettings } from "../settings/settings-navigation";
 import { T3ConnectComputerPicker } from "./T3ConnectComputerPicker";
@@ -12,6 +11,9 @@ import { T3ConnectComputerPicker } from "./T3ConnectComputerPicker";
 /**
  * The full-screen first run: sign in, pick a computer, land in its threads. Launch opens it
  * for an app with no environment, and Home's empty state opens it again.
+ *
+ * It has no close control: the app is of no use until a computer is connected. It ends when a
+ * computer is live, or through "Connect locally instead".
  */
 export function WelcomeRouteScreen() {
   const gt = useGT();
@@ -25,23 +27,9 @@ export function WelcomeRouteScreen() {
       className="flex-1 bg-screen"
       style={{ paddingTop: insets.top, paddingBottom: Math.max(insets.bottom, 12) }}
     >
-      {/* The brand sits where Home's header has it, so closing reads as one surface. */}
-      <View className="h-[44px] flex-row items-center justify-between pl-[16px] pr-[15px]">
+      {/* The brand sits where Home's header has it, so leaving reads as one surface. */}
+      <View className="h-[44px] flex-row items-center pl-[16px]">
         <CompactBrandTitle accessibilityLabel="T3 Code" />
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={gt`Close`}
-          hitSlop={8}
-          onPress={() => navigation.goBack()}
-          className="size-[34px] items-center justify-center rounded-full bg-grouped-card active:opacity-70"
-        >
-          <SymbolView
-            name="xmark"
-            size={12}
-            weight="bold"
-            tintColorClassName="accent-foreground-muted"
-          />
-        </Pressable>
       </View>
       <ScrollView
         showsVerticalScrollIndicator={false}

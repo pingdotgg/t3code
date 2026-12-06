@@ -878,7 +878,7 @@ const RootStackConfig = createWorkspaceStackNavigator({
       screen: WelcomeRouteScreen,
       linking: "welcome",
       // It opens with no animation so a launch never shows Home first, then fades out when it
-      // closes. Closing is its own button, so a swipe can't drop a sign-in.
+      // closes. It has no swipe to close: it ends when a computer is connected.
       options: { ...modalRoute(), gestureEnabled: false, animation: "none" },
       listeners: ({ navigation }) => ({
         transitionEnd: ({ data }) => {
