@@ -186,6 +186,46 @@ it.layer(layerTest)("CursorDriver", (it) => {
       }),
   );
 
+  it.effect("reads no usage limits from Cursor's dashboard until usage access is allowed", () =>
+    Effect.gen(function* () {
+      const requested: Array<string> = [];
+      const client = HttpClient.make((request) => {
+        requested.push(request.url);
+        return Effect.succeed(
+          HttpClientResponse.fromWeb(
+            request,
+            Response.json(
+              request.url.endsWith("/v1/me")
+                ? {
+                    apiKeyName: "T3 Code",
+                    createdAt: "2026-01-01T00:00:00.000Z",
+                    userEmail: "cursor@example.com",
+                  }
+                : request.url.endsWith("/v1/models")
+                  ? { items: [{ id: "auto", displayName: "Auto" }] }
+                  : { accessToken: "dashboard-token", planUsage: { totalPercentUsed: 12 } },
+            ),
+          ),
+        );
+      });
+      const instance = yield* CursorDriver.create({
+        instanceId: ProviderInstanceId.make("cursor-usage-denied"),
+        displayName: undefined,
+        enabled: true,
+        usageAccess: Effect.succeed(false),
+        environment: [{ name: "CURSOR_API_KEY", value: "test-api-key", sensitive: true }],
+        config: CursorDriver.defaultConfig(),
+      }).pipe(Effect.provideService(HttpClient.HttpClient, client));
+
+      const snapshot = yield* instance.snapshot.refresh;
+      yield* instance.snapshot.refreshUsage ?? Effect.void;
+
+      expect(snapshot.auth.status).toBe("authenticated");
+      expect(requested.filter((url) => url.startsWith("https://api2.cursor.sh"))).toEqual([]);
+      expect((yield* instance.snapshot.getSnapshot).usageLimits?.needsUsageAccess).toBe(true);
+    }),
+  );
+
   it.effect("budgets handoffs for the SDK model across catalog refreshes and option changes", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
