@@ -30,6 +30,35 @@ it("finds the markdown a tap on a rendered block or quote reads from", () => {
   expect(readAloudTapSource(markdown, shown, { text: "Not shown", index: 0 })).toBeNull();
 });
 
+it("uses the tapped block offset for identical list-item text", () => {
+  const markdown = "- Repeat\n- Repeat\n\n  | Header |\n  | --- |\n  | Cell |";
+  const text = "Repeat\nRepeat\nHeader\nCell";
+  const shown = {
+    text,
+    blocks: [
+      { start: 0, end: 6, kind: "text" as const },
+      { start: 7, end: 13, kind: "text" as const },
+      { start: 14, end: text.length, kind: "table" as const },
+    ],
+  };
+  expect(readAloudTapSource(markdown, shown, { text: "Repeat", index: 1, blockStart: 7 })).toEqual({
+    from: markdown.lastIndexOf("Repeat"),
+    word: true,
+  });
+  expect(readAloudTapSource(markdown, shown, { text: "Repeat", index: 1, blockStart: -1 })).toEqual(
+    {
+      from: markdown.indexOf("Repeat"),
+      word: true,
+    },
+  );
+  expect(
+    readAloudTapSource(markdown, shown, { text: "Repeat", index: 1, blockStart: 14 }),
+  ).toBeNull();
+  expect(
+    readAloudTapSource(markdown, shown, { text: "Repeat", index: 6, blockStart: 7 }),
+  ).toBeNull();
+});
+
 it("finds the markdown a selection reads from, in the block it was made in", () => {
   expect(readAloudSelectionSource(markdown, shown, { text: "here.", start: 6 })).toBe(
     markdown.indexOf("here"),

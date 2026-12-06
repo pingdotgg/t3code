@@ -828,7 +828,7 @@ static void T3UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL fo
   if (_streaming || _pacedMarkdown != nil || _needsRender) {
     return NO;
   }
-  NSString *updated = toggleTaskListItemAtIndex(_markdown, index, checked);
+  NSString *updated = toggleTaskListItemAtIndexWithFlags(_markdown, index, checked, _flags, YES);
   if ([updated isEqualToString:_markdown]) {
     return NO;
   }

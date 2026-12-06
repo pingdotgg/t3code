@@ -9,7 +9,21 @@ import type { RenderedTextChangeEvent, TextPressEvent } from "react-native-enric
  * Where `text`, at `index` of one of the view's blocks, sits in the whole text the view shows.
  * Taps and selections report places in the block they are in, which is found first.
  */
-function shownOffset(shown: RenderedTextChangeEvent, text: string, index: number) {
+function shownOffset(
+  shown: RenderedTextChangeEvent,
+  text: string,
+  index: number,
+  blockStart?: number,
+) {
+  if (blockStart !== undefined && blockStart >= 0) {
+    const block = shown.blocks.find((entry) => entry.start === blockStart);
+    return block &&
+      shown.text.slice(block.start, block.end) === text &&
+      index >= 0 &&
+      index < text.length
+      ? block.start + index
+      : null;
+  }
   const block = shown.blocks.find((entry) => shown.text.slice(entry.start, entry.end) === text);
   const start = block ? block.start : shown.text.indexOf(text);
   return start === -1 ? null : start + index;
@@ -26,7 +40,7 @@ export function readAloudTapSource(
   options: ReadAloudShownOptions = {},
 ) {
   if (!tap.text) return null;
-  const at = shownOffset(shown, tap.text, tap.index);
+  const at = shownOffset(shown, tap.text, tap.index, tap.blockStart);
   return at === null ? null : readAloudTapAtShown(markdown, shown.text, at, options);
 }
 
