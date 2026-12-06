@@ -91,7 +91,7 @@ export function ThreadMovedDivider(props: {
         iconColor={props.iconColor}
         label={from !== undefined && arrives === null ? gt`Thread moved from` : gt`Thread moved`}
       >
-        <View className="flex-row flex-wrap items-center justify-center gap-1.5">
+        <View className="flex-row flex-wrap items-center gap-1.5">
           {from === undefined ? (
             <Text className="text-xs text-foreground-muted">{gt`from another machine`}</Text>
           ) : (
@@ -197,7 +197,7 @@ export function ThreadHandoffDivider(props: {
       iconColor={props.iconColor}
       failed={props.failed}
     >
-      <View className="flex-row flex-wrap items-center justify-center gap-1.5">
+      <View className="flex-row flex-wrap items-center gap-1.5">
         {endpoints.from.map((endpoint, index) => (
           <View
             key={`${endpoint.instanceId}:${endpoint.model ?? ""}`}

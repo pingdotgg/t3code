@@ -110,7 +110,6 @@ export function V2LifecycleRow(props: {
           detail={runStopReasonLabel(item.message, m)}
           icon={CircleStopIcon}
           wrapDetail
-          placement="turn"
         />
         {props.onRetryWorkspacePreparation ? (
           <div className="flex justify-center pb-2">
@@ -892,7 +891,7 @@ function HandoffRow(props: {
       icon={ArrowRightLeftIcon}
       tone={props.failed ? "danger" : "neutral"}
       detail={
-        <span className="inline-flex min-w-0 flex-wrap items-center justify-center gap-1.5">
+        <span className="inline-flex min-w-0 flex-wrap items-center gap-1.5">
           {fromEndpoints.map((endpoint, index) => (
             <span
               key={`${endpoint.instanceId}:${endpoint.model ?? ""}`}
@@ -1005,7 +1004,7 @@ export function ThreadMoveRow(props: {
       // A read-only view has no environment of its own to name as the destination.
       label={from !== null && arrives === null ? gt`Thread moved from` : gt`Thread moved`}
       detail={
-        <span className="inline-flex min-w-0 flex-wrap items-center justify-center gap-1.5 text-muted-foreground">
+        <span className="inline-flex min-w-0 flex-wrap items-center gap-1.5 text-muted-foreground">
           {from === null ? gt`from another machine` : endpoint(from)}
           {arrives !== null ? (
             <>

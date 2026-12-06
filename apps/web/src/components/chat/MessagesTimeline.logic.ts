@@ -1156,6 +1156,17 @@ function timelineEntryIsCompaction(entry: TimelineEntry): boolean {
   return entry.kind === "work" && entry.entry.sourceActivityKind === "context-compaction";
 }
 
+function compactionHasStopRow(
+  prompt: TimelineEntry | undefined,
+  entries: ReadonlyArray<TimelineEntry>,
+) {
+  return (
+    prompt?.kind === "message" &&
+    isCompactionCommandMessage(prompt.message) &&
+    entries.some(timelineEntryIsCompaction)
+  );
+}
+
 function responseBoundaryRunId(entry: TimelineEntry): RunId | null {
   if (entry.kind === "message") return entry.message.runId ?? null;
   if (entry.kind === "work") return entry.entry.runId ?? null;
@@ -1616,6 +1627,10 @@ function deriveMainTurnFolds(input: {
     if (group.hasStreamingMessage) {
       continue;
     }
+    const hasCompactionStop = compactionHasStopRow(
+      input.timelineEntries[promptIndexByRunId.get(runId) ?? -1],
+      group.entries,
+    );
     const hiddenEntryIds = new Set<string>();
     const terminalEntryIndex = group.terminalEntry
       ? group.entries.findIndex((entry) => entry.id === group.terminalEntry?.id)
@@ -1624,6 +1639,13 @@ function deriveMainTurnFolds(input: {
     const visibleCompactionId = group.entries.findLast(timelineEntryIsCompaction)?.id;
     for (const [index, entry] of group.entries.entries()) {
       if (entry.id === group.terminalEntry?.id) {
+        continue;
+      }
+      if (
+        hasCompactionStop &&
+        entry.kind === "event" &&
+        entry.projectedItem.item.type === "run_interrupt_result"
+      ) {
         continue;
       }
       const isCompaction = timelineEntryIsCompaction(entry);
@@ -1889,12 +1911,10 @@ function deriveTurnFolds(input: {
       continue;
     }
     const failed = input.failedRunIds.has(runId) || runlessFailedKeys.has(runId);
-    const prompt = input.timelineEntries[promptIndexByRunId.get(runId) ?? -1];
-    const compactionHasStopRow =
-      prompt?.kind === "message" &&
-      isCompactionCommandMessage(prompt.message) &&
-      idleCompactionOf(prompt.message) !== undefined &&
-      group.entries.some(timelineEntryIsCompaction);
+    const hasCompactionStop = compactionHasStopRow(
+      input.timelineEntries[promptIndexByRunId.get(runId) ?? -1],
+      group.entries,
+    );
     const hiddenEntryIds = new Set<string>();
     const endingEntryIds = new Set<string>();
     let failureMessage: string | null = null;
@@ -1934,7 +1954,7 @@ function deriveTurnFolds(input: {
       const isCompaction = timelineEntryIsCompaction(entry);
       const isInterruptResult =
         entry.kind === "event" && entry.projectedItem.item.type === "run_interrupt_result";
-      if (isInterruptResult && compactionHasStopRow) continue;
+      if (isInterruptResult && hasCompactionStop) continue;
       const isFoldableTrailingActivity =
         isInterruptResult ||
         (entry.kind === "work" &&
@@ -2764,6 +2784,7 @@ export function deriveMessagesTimelineRows(
   // and working indicator, from the moment the turn starts. Likewise an answered "compact before
   // continuing?" question folds into the compaction it asked for.
   const compactionRuns = new Map<RunId, OrchestrationV2IdleCompaction | undefined>();
+  const compactionCommandRunIds = new Set<RunId>();
   const compactedRunIds = new Set<RunId>();
   const pendingResumeCompactionAgeByRunId = new Map<RunId, string>();
   const resumeCompactionAgeByEntryId = new Map<string, string>();
@@ -2773,6 +2794,7 @@ export function deriveMessagesTimelineRows(
       entry.message.runId !== null &&
       isCompactionCommandMessage(entry.message)
     ) {
+      compactionCommandRunIds.add(entry.message.runId);
       const reason = idleCompactionOf(entry.message);
       if (reason !== undefined) compactionRuns.set(entry.message.runId, reason);
     } else if (entry.kind === "work" && entry.entry.runId) {
@@ -2967,7 +2989,7 @@ export function deriveMessagesTimelineRows(
         (timelineEntry.projectedItem.item.type === "run_interrupt_request" ||
           (timelineEntry.projectedItem.item.type === "run_interrupt_result" &&
             timelineEntry.projectedItem.item.runId !== null &&
-            compactionRuns.has(timelineEntry.projectedItem.item.runId) &&
+            compactionCommandRunIds.has(timelineEntry.projectedItem.item.runId) &&
             compactedRunIds.has(timelineEntry.projectedItem.item.runId))))
     ) {
       continue;

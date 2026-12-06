@@ -56,7 +56,6 @@ function handoffEndpointsAtom(
   });
 }
 
-/** Shared horizontal rule divider with optional icon, label, and detail row. */
 export function ThreadContextDivider(props: {
   readonly label: string;
   readonly icon?: string;
@@ -69,24 +68,38 @@ export function ThreadContextDivider(props: {
   return (
     <View
       layout={{
-        gap: 4,
-        paddingLeft: 16,
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 6,
+        paddingLeft: 20,
         paddingRight: 16,
-        paddingTop: 8,
-        paddingBottom: 8,
+        paddingTop: 4,
+        paddingBottom: 4,
       }}
     >
-      <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-        <View layout={{ flex: 1, height: 1 }} style={{ background: theme.border }} />
-        {props.icon === undefined ? null : <Icon name={props.icon} size={12} color={color} />}
-        <Text fontSize={12} color={color} numberOfLines={2} layout={{ flexShrink: 1 }}>
+      {props.icon === undefined ? null : (
+        <View layout={{ width: 20 }}>
+          <Icon
+            name={props.icon}
+            size={13}
+            color={props.failed ? theme.danger : theme.iconSubtle}
+          />
+        </View>
+      )}
+      <View
+        layout={{ flex: 1, flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6 }}
+      >
+        <Text
+          fontSize={12}
+          fontWeight="medium"
+          color={color}
+          numberOfLines={2}
+          layout={{ flexShrink: 1 }}
+        >
           {props.label}
         </Text>
-        <View layout={{ flex: 1, height: 1 }} style={{ background: theme.border }} />
+        {props.children}
       </View>
-      {props.children === undefined ? null : (
-        <View layout={{ alignItems: "center" }}>{props.children}</View>
-      )}
     </View>
   );
 }

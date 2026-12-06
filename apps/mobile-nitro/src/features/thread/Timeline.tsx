@@ -85,6 +85,7 @@ import { TimelineMcpApp } from "./McpApp.tsx";
 import { useMcpSignIn } from "./McpSignInSheet.tsx";
 import { ThreadGuestPendingMessage } from "./ThreadGuestShareBar.tsx";
 import {
+  ThreadContextDivider,
   ThreadHandoffRow,
   ThreadModelSwitchDivider,
   ThreadMovedDivider,
@@ -1205,39 +1206,6 @@ function Subagents(props: {
   );
 }
 
-function ContextDivider(props: {
-  readonly label: string;
-  readonly failed: boolean;
-  readonly active: boolean;
-}) {
-  const theme = useTheme();
-  const color = props.failed ? theme.danger : props.active ? theme.working : theme.muted;
-  return (
-    <View
-      layout={{
-        flexDirection: "row",
-        alignItems: "center",
-        gap: 8,
-        paddingLeft: 16,
-        paddingRight: 16,
-        paddingTop: 8,
-        paddingBottom: 8,
-      }}
-    >
-      <View layout={{ flex: 1, height: 1 }} style={{ background: theme.border }} />
-      <Icon
-        name={props.failed ? "exclamationmark.circle" : "arrow.down.right.and.arrow.up.left"}
-        size={12}
-        color={color}
-      />
-      <Text fontSize={12} color={color} numberOfLines={2} layout={{ flexShrink: 1 }}>
-        {props.label}
-      </Text>
-      <View layout={{ flex: 1, height: 1 }} style={{ background: theme.border }} />
-    </View>
-  );
-}
-
 const ActivityGroup = memo(function ActivityGroup(props: {
   readonly row: TimelineRow;
   readonly entry: Extract<ThreadFeedEntry, { type: "activity-group" }>;
@@ -1279,13 +1247,16 @@ const ActivityGroup = memo(function ActivityGroup(props: {
     const failure =
       item.type === "compaction" && item.status === "failed" ? item.summary?.trim() : undefined;
     return (
-      <ContextDivider
+      <ThreadContextDivider
         label={
           failure
             ? `${first.summary} · ${failure}`
             : props.row.compactionActive
               ? m(msg("Compacting context"))
               : first.summary
+        }
+        icon={
+          item.status === "failed" ? "exclamationmark.circle" : "arrow.down.right.and.arrow.up.left"
         }
         failed={item.status === "failed"}
         active={props.row.compactionActive}
