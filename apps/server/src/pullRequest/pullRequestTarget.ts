@@ -97,6 +97,8 @@ export const resolveTarget = Effect.fn("PullRequestsToolkit.resolveTarget")(func
       if (
         url === null ||
         (url.protocol !== "https:" && url.protocol !== "http:") ||
+        // A public forge's change request URLs all parse, so anything else there is not one.
+        sourceControlDefinitions.findByPublicHost(url.hostname) !== undefined ||
         input.repository === undefined ||
         input.number === undefined
       ) {

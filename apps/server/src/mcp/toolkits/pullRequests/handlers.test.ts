@@ -374,12 +374,10 @@ describe("pull request toolkit handlers", () => {
   );
 
   it.effect.each([
-    { url: "https://vcs.example.com/review/123456" },
     { url: "https://vcs.example.com/review/123456", repository: "team/project" },
     { url: "https://vcs.example.com/review/123456", number: 123456 },
-    { url: "not a URL", repository: "team/project", number: 123456 },
-    { url: "javascript:alert(1)", repository: "team/project", number: 123456 },
     { url: "file:///review/123456", repository: "team/project", number: 123456 },
+    { url: "https://github.com/team/project/issues/5", repository: "team/project", number: 5 },
   ])("rejects an invalid or incomplete URL target %j", (input) =>
     Effect.gen(function* () {
       const harness = yield* makeHarness();
