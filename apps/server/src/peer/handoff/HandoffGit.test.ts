@@ -1465,6 +1465,46 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
     ),
   );
 
+  it.effect("leaves out what a remote not named origin has, and fetches the base from it", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const handoff = yield* HandoffGit.HandoffGit;
+        const { laptop, box, outDir, root, origin } = yield* repos;
+        // Both checkouts cloned with `git clone --origin gitlab`.
+        yield* sh(laptop, ["remote", "rename", "origin", "gitlab"]);
+        yield* sh(box, ["remote", "rename", "origin", "gitlab"]);
+        // A branch published after the box cloned; the laptop is clean and 0 ahead of it.
+        yield* sh(laptop, ["checkout", "--quiet", "-b", "fix/login"]);
+        yield* fileSystem.writeFileString(path.join(laptop, "pushed.ts"), "export const p = 1;\n");
+        yield* sh(laptop, ["add", "."]);
+        yield* sh(laptop, ["commit", "--quiet", "-m", "pushed"]);
+        yield* sh(laptop, ["push", "--quiet", "-u", "gitlab", "fix/login"]);
+        const published = yield* sh(laptop, ["rev-parse", "HEAD"]);
+
+        const packed = yield* handoff.pack({ cwd: laptop, handoffId: "gitlab", outDir });
+        // Published history stays out: the bundle builds on the commit the remote has.
+        const header =
+          (yield* fileSystem.readFileString(packed.bundlePath, "latin1")).split("\n\n")[0] ?? "";
+        assert.isTrue(header.split("\n").some((line) => line.startsWith(`-${published}`)));
+        assert.equal(packed.baseRemoteUrl, origin);
+
+        const applied = yield* handoff.apply({
+          repoRoot: box,
+          worktreePath: path.join(root, "box-worktree"),
+          handoffId: "gitlab",
+          bundlePath: packed.bundlePath,
+          branch: packed.branch,
+          tip: packed.tip,
+          snapshot: packed.snapshot,
+        });
+        assert.equal(applied.branch, "fix/login");
+        assert.isTrue(yield* fileSystem.exists(path.join(root, "box-worktree", "pushed.ts")));
+      }),
+    ),
+  );
+
   it.effect("carries deleting every tracked file in a SHA-256 repository", () =>
     Effect.scoped(
       Effect.gen(function* () {
