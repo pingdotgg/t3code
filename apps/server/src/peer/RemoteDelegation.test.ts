@@ -157,6 +157,8 @@ interface BoxThread {
   readonly queueOpen: Ref.Ref<boolean>;
   /** Completed when a wait until delegated work settles stays open only for that queued run. */
   readonly heldByQueue: Deferred.Deferred<void>;
+  /** The queued run started there; one wait on it then ends without it, as a timed-out wait does. */
+  readonly queuedStarted: Deferred.Deferred<void>;
   /** Runs as the launch there is answered, before the laptop hears back. */
   readonly afterLaunch: Ref.Ref<Effect.Effect<void>>;
   /** Once set, the box's thread calls go to this real orchestration. */
@@ -204,6 +206,7 @@ const makeBoxThread = Effect.gen(function* () {
     sent: yield* Ref.make<ReadonlyArray<string>>([]),
     queueOpen: yield* Ref.make(false),
     heldByQueue: yield* Deferred.make<void>(),
+    queuedStarted: yield* Deferred.make<void>(),
     afterLaunch: yield* Ref.make<Effect.Effect<void>>(Effect.void),
     real: yield* Ref.make<ThreadManagement.ThreadManagementService["Service"] | null>(null),
   } satisfies BoxThread;
@@ -329,6 +332,7 @@ const boxToolkitLayer = (thread: BoxThread) => {
         threads === null ? fake : real(threads),
       ),
     );
+  let queuedStartSeen = false;
   const mocked = {
     getThreadShell: shellOf,
     getProjectThreadRecords: (input) => projectionOf(input.threadId),
@@ -349,7 +353,16 @@ const boxToolkitLayer = (thread: BoxThread) => {
           });
         }
         // The queued run's own task stays open while the follow-up ahead of it settles.
-        if (input.runId === boxQueuedRunId) return yield* Effect.never;
+        if (input.runId === boxQueuedRunId) {
+          yield* Deferred.await(thread.queuedStarted);
+          if (queuedStartSeen) return yield* Effect.never;
+          queuedStartSeen = true;
+          return {
+            threadId: input.threadId,
+            run: { id: boxQueuedRunId, status: "running" } as OrchestrationV2Run,
+            timedOut: true,
+          };
+        }
         if (input.runId === boxLaterRunId) {
           const laterDone = yield* Deferred.await(thread.laterFinished).pipe(
             Effect.timeoutOption(input.timeoutMs),
@@ -2346,6 +2359,37 @@ it.effect("a follow-up queued there is pending here until its run starts there",
       const { a, queued } = yield* followUpsBehindEachOther;
       const tasks = (yield* a.orchestrator.getThreadProjection(parentThreadId)).subagents;
       expect(tasks.find((task) => task.id === queued)?.status).toBe("pending");
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("a follow-up queued there runs here once its run starts there", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { thread, a, queued } = yield* followUpsBehindEachOther;
+      yield* Deferred.succeed(thread.queuedStarted, undefined);
+      const started = yield* a.orchestrator
+        .streamStoredEventsFrom({
+          threadId: parentThreadId,
+          afterSequence: 0,
+          eventType: "subagent.updated",
+        })
+        .pipe(
+          Stream.filter(
+            (stored) =>
+              stored.event.type === "subagent.updated" &&
+              stored.event.payload.id === queued &&
+              stored.event.payload.status === "running",
+          ),
+          Stream.runHead,
+        );
+      expect(Option.isSome(started)).toBe(true);
+      const projection = yield* a.orchestrator.getThreadProjection(parentThreadId);
+      expect(projection.nodes.find((node) => node.id === queued)?.status).toBe("running");
+      expect(
+        projection.turnItems.find((item) => item.type === "subagent" && item.subagentId === queued)
+          ?.status,
+      ).toBe("running");
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
