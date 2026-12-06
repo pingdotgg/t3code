@@ -216,7 +216,7 @@ if (require.main === module) {
   const [, , inputDir, outputDir, channel, version, migration, distribution = "all"] = process.argv;
   if (!inputDir || !outputDir || !channel || !version || !/^\d+$/.test(migration)) {
     console.error(
-      "Usage: fork-release-assets.cjs <input-dir> <output-dir> <channel> <version> <database-migration> [all|windows|cli]",
+      "Usage: fork-release-assets.cjs <input-dir> <output-dir> <channel> <version> <database-migration> [all|windows|windows-mac-arm64|cli]",
     );
     process.exitCode = 1;
   } else {

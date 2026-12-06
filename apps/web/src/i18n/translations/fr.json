@@ -13137,7 +13137,8 @@
   "6e84ecf5a4e51f07": "{count, plural, one {Au moins {count} fil} other {Au moins {count} fils}}",
   "035b0115bf807d00": "Monter",
   "2b6c4d8b81e325b5": "Descendre",
-  "63c9c5d51a923eee": "Toutes les conversations",
+  "74cfa668bc7b6047": "Afficher plus",
+  "32f5640d4605b627": "Afficher moins",
   "a7133a04c11b724c": "Toutes les conversations dans {project}",
   "8e96e844c031d3e0": "Plugin",
   "4532ebb7ce1d3257": "Aucune mention correspondante."

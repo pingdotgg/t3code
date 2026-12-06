@@ -7,6 +7,7 @@ import {
   type SidebarProjectDropAssignment,
 } from "../sidebarMetaProject.logic";
 import {
+  isOlderSettledThreadShell,
   SHELL_RECENT_SETTLED_PER_PROJECT,
   type EnvironmentId,
   MetaProjectId,
@@ -67,6 +68,7 @@ import {
   parseScopedThreadKey,
   scopeProjectRef,
   scopeThreadRef,
+  scopedProjectKey,
   scopedThreadKey,
 } from "@t3tools/client-runtime/environment";
 import {
@@ -85,6 +87,7 @@ import {
   CalendarClockIcon,
   CheckIcon,
   ChevronDownIcon,
+  ChevronUpIcon,
   FolderIcon,
   HistoryIcon,
   ListFilterIcon,
@@ -185,6 +188,7 @@ import {
   readProjectThreadCount,
   useOlderSettledShelf,
   useOlderSettledShelfGrowth,
+  useProjectConversationShelves,
   useProjectRecentDelegatedThreads,
 } from "../state/olderSettledShelf";
 import { useThreadSearch } from "../state/queries";
@@ -387,6 +391,7 @@ const EMPTY_DRAFT_IDS: readonly DraftId[] = [];
 
 const SETTLED_TAIL_INITIAL_COUNT = 10;
 const SETTLED_TAIL_PAGE_COUNT = 25;
+const PROJECT_CONVERSATION_PAGE_COUNT = 5;
 const SETTLED_SHELF_EXPANDED_KEY = "t3code:sidebar:settled-expanded";
 const SNOOZED_SHELF_EXPANDED_KEY = "t3code:sidebar:snoozed-expanded";
 const WORKING_SHELF_EXPANDED_KEY = "t3code:sidebar:working-expanded";
@@ -525,6 +530,9 @@ function useSidebarThreads(input: {
   // Shared with the old per-project sidebar, so folders keep their open state.
   const projectExpandedById = useUiStateStore((store) => store.projectExpandedById);
   const setProjectExpanded = useUiStateStore((store) => store.setProjectExpanded);
+  const [projectConversationCounts, setProjectConversationCounts] = useState(
+    new Map<string, number>(),
+  );
   const [settledTail, setSettledTail] = useState({
     scopeKey: projectScopeKey,
     count: SETTLED_TAIL_INITIAL_COUNT,
@@ -601,47 +609,112 @@ function useSidebarThreads(input: {
   const settledThreadKeys = new Set(settledThreads.map(threadShellKey));
   const hasOlderSettledThreads = ({ environmentId, projectId }: ScopedProjectRef) =>
     (olderSettledShelf.environments.get(environmentId)?.older?.counts.get(projectId) ?? 0) > 0;
+  const loadedOlderByProject = new Map<string, number>();
+  if (folderGroups !== null) {
+    for (const thread of partition.visibleThreads) {
+      const older = olderSettledShelf.environments.get(thread.environmentId)?.older;
+      if (!older || !isOlderSettledThreadShell(thread.source, older.beforeMs)) continue;
+      const key = scopedProjectKey(thread);
+      loadedOlderByProject.set(key, (loadedOlderByProject.get(key) ?? 0) + 1);
+    }
+  }
+  const hasUnloadedOlder = (ref: ScopedProjectRef) =>
+    (olderSettledShelf.environments.get(ref.environmentId)?.older?.counts.get(ref.projectId) ?? 0) >
+    (loadedOlderByProject.get(scopedProjectKey(ref)) ?? 0);
+  const folderCandidates = groupSidebarThreadsByProject(
+    folderGroups ?? [],
+    folderGroups === null ? EMPTY_THREADS : [...activeThreads, ...settledThreads],
+    (group) => keepEmpty(group) || group.memberProjectRefs.some(hasOlderSettledThreads),
+  ).map((folder) => {
+    const collapsed = !resolveProjectExpanded(
+      projectExpandedById,
+      sidebarFolderExpansionKeys(folder.group),
+    );
+    const extraCount = collapsed
+      ? 0
+      : (projectConversationCounts.get(folder.group.projectKey) ?? 0);
+    return {
+      ...folder,
+      collapsed,
+      extraCount,
+      visibleCount: SHELL_RECENT_SETTLED_PER_PROJECT + extraCount,
+      settledThreads: folder.threads.filter((thread) =>
+        settledThreadKeys.has(threadShellKey(thread)),
+      ),
+    };
+  });
+  const projectConversationShelves = useProjectConversationShelves(
+    folderCandidates.flatMap((folder) =>
+      folder.extraCount === 0
+        ? []
+        : [
+            {
+              key: folder.group.projectKey,
+              members: folder.group.memberProjectRefs,
+              settledThreads: folder.settledThreads,
+              visibleCount: folder.visibleCount,
+            },
+          ],
+    ),
+  );
   const projectFolders =
     folderGroups === null
       ? null
-      : groupSidebarThreadsByProject(
-          folderGroups,
-          [...activeThreads, ...settledThreads],
-          (group) => keepEmpty(group) || group.memberProjectRefs.some(hasOlderSettledThreads),
-        ).map((folder) => {
-          const collapsed = !resolveProjectExpanded(
-            projectExpandedById,
-            sidebarFolderExpansionKeys(folder.group),
-          );
-          const recentThreads: EnvironmentThreadShell[] = [];
+      : folderCandidates.map((folder) => {
+          const shelf = projectConversationShelves.get(folder.group.projectKey);
+          const visibleThreads: EnvironmentThreadShell[] = [];
           const activeKeys: string[] = [];
-          const keepOpenSettled =
-            routeRowThreadKey !== null &&
-            settledThreadKeys.has(routeRowThreadKey) &&
-            folder.threads.some((thread) => threadShellKey(thread) === routeRowThreadKey);
-          let remainingSettled = SHELL_RECENT_SETTLED_PER_PROJECT - Number(keepOpenSettled);
+          const keepOpenSettled = folder.settledThreads.some(
+            (thread) => threadShellKey(thread) === routeRowThreadKey,
+          );
+          let remainingRecent = SHELL_RECENT_SETTLED_PER_PROJECT - Number(keepOpenSettled);
+          let remainingSettled = folder.visibleCount - Number(keepOpenSettled);
           for (const thread of folder.threads) {
             const key = threadShellKey(thread);
             if (settledThreadKeys.has(key)) {
               if (key !== routeRowThreadKey) {
-                if (remainingSettled === 0) continue;
+                if (
+                  remainingSettled === 0 ||
+                  (remainingRecent <= 0 && shelf !== undefined && !shelf.isListed(thread))
+                )
+                  continue;
+                remainingRecent -= 1;
                 remainingSettled -= 1;
               }
             } else {
               activeKeys.push(key);
             }
-            recentThreads.push(thread);
+            visibleThreads.push(thread);
           }
+          const hasMoreConversations =
+            folder.settledThreads.length > folder.visibleCount ||
+            (shelf?.hasOlderPages ?? folder.group.memberProjectRefs.some(hasUnloadedOlder)) ||
+            shelf?.loading === true ||
+            shelf?.failed === true;
           return {
             group: folder.group,
-            collapsed,
-            sortableKeys: collapsed || activeKeys.length < 2 ? [] : activeKeys,
-            threads: collapsed ? routeThreadOnly(recentThreads, routeRowThreadKey) : recentThreads,
-            hiddenThreads: collapsed
-              ? recentThreads.filter((thread) => threadShellKey(thread) !== routeRowThreadKey)
+            collapsed: folder.collapsed,
+            sortableKeys: folder.collapsed || activeKeys.length < 2 ? [] : activeKeys,
+            threads: folder.collapsed
+              ? routeThreadOnly(visibleThreads, routeRowThreadKey)
+              : visibleThreads,
+            hiddenThreads: folder.collapsed
+              ? visibleThreads.filter((thread) => threadShellKey(thread) !== routeRowThreadKey)
               : EMPTY_THREADS,
+            hasMoreConversations,
+            canResetConversations: folder.extraCount > 0,
+            historyLoading: shelf?.loading ?? false,
+            historyFailed: shelf?.failed ?? false,
           };
         });
+  const resetProjectConversations = (projectKey: string) => {
+    setProjectConversationCounts((current) => {
+      if (!current.has(projectKey)) return current;
+      const next = new Map(current);
+      next.delete(projectKey);
+      return next;
+    });
+  };
   const orderedThreads = [
     ...pinnedThreads,
     ...(projectFolders === null
@@ -688,9 +761,25 @@ function useSidebarThreads(input: {
     workingShelfExpanded,
     toggleWorkingShelf: () => setWorkingShelfExpanded((value) => !value),
     projectFolders,
+    resetProjectConversations,
+    showMoreProjectConversations: (projectKey: string) => {
+      const shelf = projectConversationShelves.get(projectKey);
+      if (shelf?.loading) return;
+      if (shelf?.failed) {
+        shelf.retry();
+        return;
+      }
+      setProjectConversationCounts((current) => {
+        const next = new Map(current);
+        next.set(projectKey, (current.get(projectKey) ?? 0) + PROJECT_CONVERSATION_PAGE_COUNT);
+        return next;
+      });
+    },
     toggleProjectFolder: (group: SidebarProjectSnapshot) => {
       const keys = sidebarFolderExpansionKeys(group);
-      setProjectExpanded(keys, !resolveProjectExpanded(projectExpandedById, keys));
+      const expanded = resolveProjectExpanded(projectExpandedById, keys);
+      if (expanded) resetProjectConversations(group.projectKey);
+      setProjectExpanded(keys, !expanded);
     },
     renderedSettledThreads,
     visibleSnoozedThreads,
@@ -1756,6 +1845,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     workingShelfExpanded,
     toggleWorkingShelf,
     projectFolders,
+    resetProjectConversations,
+    showMoreProjectConversations,
     toggleProjectFolder,
     renderedSettledThreads,
     visibleSnoozedThreads,
@@ -4172,21 +4263,38 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 )}
                               </SortableContext>,
                             );
-                            if (!folder.collapsed) {
+                            if (
+                              !folder.collapsed &&
+                              (folder.hasMoreConversations || folder.canResetConversations)
+                            ) {
+                              const HistoryChevronIcon = folder.hasMoreConversations
+                                ? ChevronDownIcon
+                                : ChevronUpIcon;
+                              const onHistoryClick = folder.hasMoreConversations
+                                ? showMoreProjectConversations
+                                : resetProjectConversations;
                               items.push(
                                 <li key={`${folderRow}:history`} className="list-none">
                                   <button
                                     type="button"
                                     data-sidebar-row={`${folderRow}:history`}
                                     data-sidebar-parent={folderRow}
-                                    aria-label={gt("All conversations in {project}", {
-                                      project: folder.group.displayName,
-                                    })}
-                                    className="flex h-8 w-full cursor-pointer items-center gap-2 rounded-md pe-2.5 ps-9 text-left text-xs text-sidebar-muted-foreground outline-none hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                                    onClick={() => setHistoryProjectKey(folder.group.projectKey)}
+                                    aria-disabled={folder.historyLoading}
+                                    className="flex h-8 w-full cursor-pointer items-center gap-2 rounded-md pe-2.5 ps-9 text-left text-xs text-sidebar-muted-foreground outline-none hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring aria-disabled:cursor-default"
+                                    onClick={() => onHistoryClick(folder.group.projectKey)}
                                   >
-                                    <HistoryIcon aria-hidden className="size-3.5 shrink-0" />
-                                    {gt("All conversations")}
+                                    <HistoryChevronIcon aria-hidden className="size-3.5 shrink-0" />
+                                    {folder.historyLoading
+                                      ? gt("Loading")
+                                      : folder.historyFailed
+                                        ? gt("Could not load older threads. Retry")
+                                        : folder.hasMoreConversations
+                                          ? gt("Show more", {
+                                              $context: "older conversations in a project folder",
+                                            })
+                                          : gt("Show less", {
+                                              $context: "older conversations in a project folder",
+                                            })}
                                   </button>
                                 </li>,
                               );

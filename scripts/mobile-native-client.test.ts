@@ -7,10 +7,9 @@ import * as Path from "effect/Path";
 
 import {
   androidSdk,
-  buildRunTitle,
   NativeClientError,
   prebuildAndroid,
-  remoteBuildState,
+  resolveSource,
 } from "./mobile-native-client.ts";
 
 const caches = [".gradle/history", "app/.cxx/object"];
@@ -91,63 +90,34 @@ it.layer(NodeServices.layer)("androidSdk", (it) => {
   );
 });
 
-it("finds a Blacksmith build by its run title and reads its state", () => {
-  const fingerprint = "a".repeat(40);
-  const title = buildRunTitle("android", "x86_64", fingerprint);
-  assert.strictEqual(title, `Dev client android x86_64 ${fingerprint}`);
-  assert.strictEqual(buildRunTitle("ios", null, fingerprint), `Dev client ios ${fingerprint}`);
-  const run = (
-    createdAt: string,
-    status: string,
-    conclusion: string | null,
-    displayTitle = title,
-  ) => ({
-    displayTitle,
-    status,
-    conclusion,
-    createdAt,
-  });
-  const since = Date.parse("2026-11-09T12:00:00Z");
-  assert.strictEqual(remoteBuildState([], title, since), "none");
-  // Another client's run, and a run from before this wait, say nothing about this build.
-  assert.strictEqual(
-    remoteBuildState(
-      [
-        run(
-          "2026-11-09T12:05:00Z",
-          "in_progress",
-          null,
-          buildRunTitle("android", "arm64-v8a", fingerprint),
-        ),
-        run("2026-11-09T11:00:00Z", "completed", "failure"),
-      ],
-      title,
-      since,
-    ),
-    "none",
-  );
-  assert.strictEqual(
-    remoteBuildState([run("2026-11-09T12:01:00Z", "queued", null)], title, since),
-    "running",
-  );
-  assert.strictEqual(
-    remoteBuildState([run("2026-11-09T12:01:00Z", "completed", "success")], title, since),
-    "succeeded",
-  );
-  // The newest run decides: a retry that is running outranks the failure before it.
-  assert.strictEqual(
-    remoteBuildState(
-      [
-        run("2026-11-09T12:01:00Z", "completed", "failure"),
-        run("2026-11-09T12:09:00Z", "in_progress", null),
-      ],
-      title,
-      since,
-    ),
-    "running",
-  );
-  assert.strictEqual(
-    remoteBuildState([run("2026-11-09T12:01:00Z", "completed", "cancelled")], title, since),
-    "failed",
-  );
-});
+it.effect("resolves the client from the first source that has it, building here last", () =>
+  Effect.gen(function* () {
+    const resolve = Effect.fn(function* (hits: { local: boolean; shared: boolean }) {
+      const calls: Array<string> = [];
+      const step = (name: string, hit: boolean) =>
+        Effect.sync(() => {
+          calls.push(name);
+          return hit;
+        });
+      const source = yield* resolveSource({
+        local: step("local", hits.local),
+        shared: step("shared", hits.shared),
+        build: Effect.sync(() => void calls.push("build")),
+      });
+      return { source, calls };
+    });
+
+    assert.deepStrictEqual(yield* resolve({ local: true, shared: true }), {
+      source: "local",
+      calls: ["local"],
+    });
+    assert.deepStrictEqual(yield* resolve({ local: false, shared: true }), {
+      source: "remote",
+      calls: ["local", "shared"],
+    });
+    assert.deepStrictEqual(yield* resolve({ local: false, shared: false }), {
+      source: "build",
+      calls: ["local", "shared", "build"],
+    });
+  }),
+);

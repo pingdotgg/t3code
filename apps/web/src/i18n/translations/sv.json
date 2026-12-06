@@ -13144,7 +13144,8 @@
   "6e84ecf5a4e51f07": "{count, plural, one {Minst {count} tråd} other {Minst {count} trådar}}",
   "035b0115bf807d00": "Flytta upp",
   "2b6c4d8b81e325b5": "Flytta ned",
-  "63c9c5d51a923eee": "Alla konversationer",
+  "74cfa668bc7b6047": "Visa mer",
+  "32f5640d4605b627": "Visa mindre",
   "a7133a04c11b724c": "Alla konversationer i {project}",
   "8e96e844c031d3e0": "Insticksprogram",
   "4532ebb7ce1d3257": "Inga matchande omnämnanden."
