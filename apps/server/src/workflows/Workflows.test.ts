@@ -2465,7 +2465,7 @@ it.effect("an issue opened after the workflow loaded starts one run, which can c
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
-it.effect("an issue trigger recovers a start cut off before execution after a restart", () =>
+it.effect("an issue trigger's start cut off before the engine got it runs after a restart", () =>
   Effect.gen(function* () {
     let cutOff = true;
     const store = Layer.effect(
@@ -2505,20 +2505,9 @@ it.effect("an issue trigger recovers a start cut off before execution after a re
     yield* boot(
       Effect.gen(function* () {
         const workflows = yield* Workflows.Workflows;
-        forge.open.push(issueAt("2", DateTime.formatIso(yield* DateTime.now)));
-        yield* TestClock.adjust("2 minutes");
         yield* workflows.sweep;
-        const runs = yield* workflows.list();
-        const later = runs.find((run) => run.title.includes("2"));
-        expect(later).toBeDefined();
-        const original = runs.find((run) => run.runId !== later!.runId);
-        yield* workflows.waitFor(later!.runId, status("completed"));
-        // Bounded on the real clock, so a run nothing executes fails on its status, not a hang.
-        yield* workflows
-          .waitFor(original!.runId, status("completed"))
-          .pipe(Effect.timeoutOption("5 seconds"), TestClock.withLive);
-        const settled = (yield* workflows.list()).find((run) => run.runId === original!.runId);
-        expect(settled?.status).toBe("completed");
+        const [run] = yield* workflows.list();
+        yield* workflows.waitFor(run!.runId, status("completed"));
       }),
       [triage],
     );

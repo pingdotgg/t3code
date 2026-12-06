@@ -791,8 +791,14 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     // No result may be a start cut off before the engine got it: once a process is enough,
     // but a dispatch that failed is tried again by the next sweep.
     if (Option.isNone(result) && !dispatched.has(row.run_id)) {
+      // A cancel since the sweep read this row interrupted nothing the engine had: not started,
+      // or stopped again if the cancel lands while it is handed over.
+      const ended = Effect.map(store.run(row.run_id), (now) => now?.ended_at !== null);
+      if (yield* ended) return;
       yield* dispatch(row);
       dispatched.add(row.run_id);
+      if (yield* ended) yield* withEngine(engine.interrupt(row.run_id));
+      return;
     }
     if (Option.isNone(result) || result.value._tag !== "Suspended") return;
     if (result.value.failed !== true) return;
