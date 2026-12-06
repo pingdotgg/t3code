@@ -1,5 +1,6 @@
 import {
   DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER,
+  PLACEMENT_INSTANCE_ID,
   ProjectId,
   ProviderDriverKind,
   type ModelSelection,
@@ -460,6 +461,10 @@ const PREFLIGHT_PRIMARY_STATES = [
   "ready",
   "pending",
   "exhausted",
+  "in a profile",
+  "exhausted, in a profile",
+  "exhausted, in a profile, fallback disabled for project",
+  "cannot generate text, in a profile",
   "not installed",
   "not installed, fallback disabled for project",
   "not installed, fallback model cannot generate text",
@@ -481,6 +486,10 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
       instanceId: primary,
       model: "chat-model",
       options: [{ id: "effort", value: "high" }],
+    };
+    const profileSecond = {
+      instanceId: fallback,
+      model: "profile-second",
     };
     const threadDefault = {
       instanceId: fallback,
@@ -514,7 +523,7 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
         ...(primaryState === "signed out, fallback failed" && instanceId === fallback
           ? { status: "error", auth: { status: "unknown" } }
           : {}),
-        ...(primaryState === "cannot generate text" && instanceId === primary
+        ...(primaryState.startsWith("cannot generate text") && instanceId === primary
           ? { supportsTextGeneration: false }
           : {}),
         ...(primaryState === "model cannot generate text" && instanceId === primary
@@ -548,7 +557,7 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
         ...(primaryState.startsWith("disabled") && instanceId === primary
           ? { enabled: false, status: "disabled" }
           : {}),
-        ...(primaryState === "exhausted" && instanceId === primary
+        ...(primaryState.startsWith("exhausted") && instanceId === primary
           ? {
               usageLimits: {
                 checkedAt: "1970-01-01T00:00:00Z",
@@ -595,6 +604,18 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
               },
             },
             defaultModelSelection: threadDefault,
+            placementProfiles: {
+              work: {
+                label: "Work",
+                entries:
+                  primaryState === "cannot generate text, in a profile"
+                    ? [
+                        { selection, enabled: true },
+                        { selection: profileSecond, enabled: true },
+                      ]
+                    : [{ selection, enabled: true }],
+              },
+            },
             ...(primaryState.endsWith("fallback disabled for project")
               ? {
                   projectSettingsOverrides: {
@@ -619,30 +640,41 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
         modelSelection:
           primaryState === "disabled, thread default model cannot generate text"
             ? threadDefault
-            : selection,
+            : primaryState.includes("in a profile")
+              ? { instanceId: PLACEMENT_INSTANCE_ID, model: "work" }
+              : selection,
         projectId,
       })
       .pipe(Effect.exit);
-    if (primaryState === "disabled, fallback disabled for project") {
+    if (
+      primaryState === "disabled, fallback disabled for project" ||
+      primaryState === "exhausted, in a profile, fallback disabled for project"
+    ) {
       expect(Exit.isFailure(generated)).toBe(true);
+      if (Exit.isFailure(generated)) {
+        expect(String(generated.cause)).toContain("No text generation provider is available.");
+      }
       expect(calls).toEqual([]);
       return;
     }
     expect(generated).toEqual(Exit.succeed({ title: "Generated title" }));
     expect(calls).toEqual([
       primaryState === "ready" ||
+      primaryState === "in a profile" ||
       primaryState === "pending" ||
       primaryState === "not installed, fallback disabled for project" ||
       primaryState === "signed out, fallback failed"
         ? selection
-        : primaryState === "not installed, fallback model cannot generate text" ||
-            primaryState === "disabled, thread default model cannot generate text"
-          ? {
-              instanceId: fallback,
-              model:
-                DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER[ProviderDriverKind.make("claudeAgent")],
-            }
-          : threadDefault,
+        : primaryState === "cannot generate text, in a profile"
+          ? profileSecond
+          : primaryState === "not installed, fallback model cannot generate text" ||
+              primaryState === "disabled, thread default model cannot generate text"
+            ? {
+                instanceId: fallback,
+                model:
+                  DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER[ProviderDriverKind.make("claudeAgent")],
+              }
+            : threadDefault,
     ]);
   }),
 );

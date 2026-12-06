@@ -6,6 +6,7 @@ import {
   defaultInstanceIdForDriver,
   globalIdleCompaction,
   type IdleCompactionMode,
+  isPlacementPick,
   isProviderAvailable,
   isUnconfiguredDefaultInstanceEnabled,
   resolveProjectProviderInstanceEnabled,
@@ -45,10 +46,19 @@ const decodeServerObservabilitySettingsJson = Schema.decodeUnknownOption(
   ServerObservabilitySettingsJson,
 );
 
+/** A pick of a placement profile, which runs on one of the profile's accounts when text is generated. */
+export function isPlacementProfilePick(
+  settings: Pick<ServerSettings, "placementProfiles">,
+  selection: ModelSelection,
+): boolean {
+  return isPlacementPick(selection) && Object.hasOwn(settings.placementProfiles, selection.model);
+}
+
 export function isModelSelectionProviderEnabled(
   settings: ServerSettings,
   selection: ModelSelection,
 ): boolean {
+  if (isPlacementPick(selection)) return isPlacementProfilePick(settings, selection);
   const generator = textGeneratorForSelection(settings, selection.instanceId);
   if (generator !== undefined) return generator.enabled;
   const instanceConfig = Object.hasOwn(settings.providerInstances, selection.instanceId)
@@ -141,8 +151,10 @@ export function resolveSourceControlWriterModelSelection(
 ): ModelSelection {
   const selection = settings.sourceControlWriterModelSelection;
   return selection &&
-    resolveTextGenerationSelectionEnabled(settings, projectId, selection.instanceId) &&
-    isTextGenerationTargetUsable(settings, providers, selection.instanceId)
+    (isPlacementPick(selection)
+      ? isPlacementProfilePick(settings, selection)
+      : resolveTextGenerationSelectionEnabled(settings, projectId, selection.instanceId) &&
+        isTextGenerationTargetUsable(settings, providers, selection.instanceId))
     ? selection
     : settings.textGenerationModelSelection;
 }
@@ -155,9 +167,11 @@ export function resolveReviewGuideModelSelection(
   const selection = settings.reviewGuideModelSelection;
   // Text generators cannot investigate a checkout, so they never write review guides.
   return selection &&
-    textGeneratorForSelection(settings, selection.instanceId) === undefined &&
-    resolveProjectProviderInstanceEnabled(settings, projectId, selection.instanceId) &&
-    isTextGenerationTargetUsable(settings, providers, selection.instanceId)
+    (isPlacementPick(selection)
+      ? isPlacementProfilePick(settings, selection)
+      : textGeneratorForSelection(settings, selection.instanceId) === undefined &&
+        resolveProjectProviderInstanceEnabled(settings, projectId, selection.instanceId) &&
+        isTextGenerationTargetUsable(settings, providers, selection.instanceId))
     ? selection
     : resolveSourceControlWriterModelSelection(settings, providers, projectId);
 }
@@ -169,8 +183,10 @@ export function resolveSpeechPostProcessingModelSelection(
 ): ModelSelection {
   const selection = settings.speechPostProcessingModelSelection;
   return selection &&
-    isModelSelectionProviderEnabled(settings, selection) &&
-    isTextGenerationTargetUsable(settings, providers, selection.instanceId)
+    (isPlacementPick(selection)
+      ? isPlacementProfilePick(settings, selection)
+      : isModelSelectionProviderEnabled(settings, selection) &&
+        isTextGenerationTargetUsable(settings, providers, selection.instanceId))
     ? selection
     : settings.textGenerationModelSelection;
 }

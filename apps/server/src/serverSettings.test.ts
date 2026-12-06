@@ -486,6 +486,20 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       ).pipe(Effect.provide(layerServerSettings())),
   );
 
+  it.effect("keeps a placement profile as the text generation model while the profile exists", () =>
+    Effect.gen(function* () {
+      const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
+      const profilePick = { instanceId: PLACEMENT_INSTANCE_ID, model: "work" };
+      const kept = yield* serverSettings.updateSettings({
+        placementProfiles: { work: { label: "Work", entries: [] } },
+        textGenerationModelSelection: profilePick,
+      });
+      assert.deepEqual(kept.textGenerationModelSelection, profilePick);
+      const removed = yield* serverSettings.updateSettings({ placementProfiles: {} });
+      assert.notEqual(removed.textGenerationModelSelection.instanceId, PLACEMENT_INSTANCE_ID);
+    }).pipe(Effect.provide(layerServerSettings())),
+  );
+
   it.effect("skips explicitly disabled default instances when choosing a fallback", () =>
     Effect.gen(function* () {
       const serverSettings = yield* ServerSettingsModule.ServerSettingsService;

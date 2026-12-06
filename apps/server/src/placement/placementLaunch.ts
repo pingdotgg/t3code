@@ -1,4 +1,5 @@
-import type { ProjectId, ServerProvider, ServerSettings } from "@t3tools/contracts";
+import type { ModelSelection, ProjectId, ServerProvider, ServerSettings } from "@t3tools/contracts";
+import { placementAcceptsNewWork } from "@t3tools/shared/placement";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 
@@ -26,6 +27,7 @@ export const launchSelection = Effect.fn("placement.launchSelection")(function* 
   readonly settings: ServerSettings;
   readonly providers: ReadonlyArray<ServerProvider>;
   readonly projectId?: ProjectId | null;
+  readonly accepts?: (selection: ModelSelection) => boolean;
 }) {
   const book = yield* PlacementBookRef;
   const decision = decideProfile(book, {
@@ -35,7 +37,13 @@ export const launchSelection = Effect.fn("placement.launchSelection")(function* 
     now: DateTime.toEpochMillis(yield* DateTime.now),
     ...(input.projectId === undefined ? {} : { projectId: input.projectId }),
   });
-  return decision?.next ?? null;
+  if (decision === null) return null;
+  if (input.accepts === undefined) return decision.next;
+  return (
+    decision.ranked.find(
+      (entry) => placementAcceptsNewWork(entry) && input.accepts!(entry.selection),
+    )?.selection ?? null
+  );
 });
 
 /** What `orchestrator_capabilities` reports about placement. */

@@ -528,7 +528,7 @@ describe("placement provider", () => {
       instanceId: PLACEMENT_INSTANCE_ID,
       displayName: "Profiles",
       status: "ready",
-      models: [{ slug: "coding", name: "Coding", supportsTextGeneration: false }],
+      models: [{ slug: "coding", name: "Coding", supportsTextGeneration: true }],
     });
   });
 

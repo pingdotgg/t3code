@@ -3,6 +3,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import type { ModelSelection, ProjectId, ProviderInstanceId } from "@t3tools/contracts";
 import {
+  isPlacementPick,
   isProviderAvailable,
   isProviderTextGenerationCapable,
   resolveProjectProviderInstanceEnabled,
@@ -14,6 +15,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import type { ProviderTextGeneration } from "@t3tools/provider-core/server/textGeneration";
 import { TextGenerationError } from "@t3tools/contracts";
 
+import { launchSelection } from "../placement/placementLaunch.ts";
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
@@ -86,6 +88,46 @@ export const make = Effect.gen(function* () {
       modelSelection: ModelSelection,
     ) => Effect.Effect<A, TextGenerationError>,
   ) {
+    const readSettings = serverSettings.getSettings.pipe(
+      Effect.mapError(
+        (cause) =>
+          new TextGenerationError({
+            operation,
+            detail: "Could not read fallback model settings.",
+            cause,
+          }),
+      ),
+    );
+    const readSnapshots = registry.listInstances.pipe(
+      Effect.flatMap((instances) =>
+        Effect.forEach(instances, (instance) => instance.snapshot.getSnapshot),
+      ),
+    );
+    let cachedSettings: Effect.Success<typeof readSettings> | undefined;
+    let cachedSnapshots: Effect.Success<typeof readSnapshots> | undefined;
+    // A profile runs on its highest-ranked eligible account; none left falls back below.
+    if (isPlacementPick(selection)) {
+      cachedSettings = yield* readSettings;
+      const snapshots = (cachedSnapshots = yield* readSnapshots);
+      selection =
+        (yield* launchSelection({
+          profileId: selection.model,
+          settings: cachedSettings,
+          providers: snapshots,
+          projectId: projectId ?? null,
+          accepts: (candidate) => {
+            const provider = snapshots.find((item) => item.instanceId === candidate.instanceId);
+            return (
+              provider !== undefined &&
+              isProviderTextGenerationCapable(provider) &&
+              provider.models.find((model) => model.slug === candidate.model)
+                ?.supportsTextGeneration !== false &&
+              (operation !== "generateReviewGuide" || INVESTIGATING_DRIVERS.has(provider.driver))
+            );
+          },
+        })) ?? selection;
+    }
+    const profileFull = isPlacementPick(selection);
     const textGenerator = yield* textGenerators.runner(selection.instanceId);
     // A review guide reaches a text generator only through a fallback; it needs an agent instead.
     const textGeneratorId = selection.instanceId;
@@ -97,16 +139,13 @@ export const make = Effect.gen(function* () {
         selection,
       );
     }
-    const snapshots = yield* registry.listInstances.pipe(
-      Effect.flatMap((instances) =>
-        Effect.forEach(instances, (instance) => instance.snapshot.getSnapshot),
-      ),
-    );
+    const snapshots = cachedSnapshots ?? (yield* readSnapshots);
     const now = DateTime.toEpochMillis(yield* DateTime.now);
     const selected = snapshots.find((provider) => provider.instanceId === selection.instanceId);
     const selectedDisabled = selected?.enabled === false;
     // Only a failed probe counts: a pending one is also not installed yet.
     const unusable =
+      profileFull ||
       textGeneratorCannotRun ||
       selectedDisabled ||
       (selected?.enabled === true &&
@@ -116,16 +155,7 @@ export const make = Effect.gen(function* () {
           (selected.status === "error" &&
             (!selected.installed || selected.auth.status === "unauthenticated"))));
     if (unusable || exhaustedUsageWindow(selected, now, selection.model)) {
-      const settings = yield* serverSettings.getSettings.pipe(
-        Effect.mapError(
-          (cause) =>
-            new TextGenerationError({
-              operation,
-              detail: "Could not read fallback model settings.",
-              cause,
-            }),
-        ),
-      );
+      const settings = cachedSettings ?? (yield* readSettings);
       const rejected = selection;
       const fallbackWhere = (sameInstance: boolean) =>
         fallbackTextGenerationModelSelection(
@@ -157,6 +187,15 @@ export const make = Effect.gen(function* () {
         operation,
         detail:
           "Review guides need a coding agent that can read the checkout. None is ready. Pick Codex or Claude as the review guide model in Settings → Source control & issues.",
+      });
+    }
+    if (isPlacementPick(selection)) {
+      return yield* new TextGenerationError({
+        operation,
+        detail:
+          operation === "generateReviewGuide"
+            ? "Review guides need a coding agent that can read the checkout. None is ready. Pick Codex or Claude as the review guide model in Settings → Source control & issues."
+            : "No text generation provider is available. Enable a provider that can generate text in Settings → Providers.",
       });
     }
     if (selectedDisabled && selection.instanceId === selected.instanceId) {
