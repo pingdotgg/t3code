@@ -1059,6 +1059,22 @@ async function resolveAntigravityInvokeRecord(
   }
 }
 
+interface SubagentTranscript {
+  readonly entries: ReadonlyArray<AcpSubagentTranscriptEntry>;
+  readonly model?: string | undefined;
+}
+
+/** agy names the model a session ran only on its `PLANNER_RESPONSE` transcript steps. */
+function latestPlannerModel(contents: string): string | undefined {
+  const lines = contents.split("\n");
+  for (let index = lines.length - 1; index >= 0; index -= 1) {
+    const step = Option.getOrUndefined(decodeTranscriptLine(lines[index]!));
+    const model = step?.type === "PLANNER_RESPONSE" ? step.model?.trim() : undefined;
+    if (model) return model;
+  }
+  return undefined;
+}
+
 /**
  * Reads standard timeline entries (thinking, typed tool calls, messages, errors) from the native
  * Antigravity child transcript(s) launched by a subagent call. Fails closed to an empty array.
@@ -1072,13 +1088,13 @@ export const readAntigravitySubagentTranscript = Effect.fn("readAntigravitySubag
     readonly launch: BatchLaunch;
     readonly siblings: ReadonlyArray<BatchLaunch & { readonly nativeTaskId: string }>;
     readonly finalize?: boolean | undefined;
-  }): Effect.fn.Return<ReadonlyArray<AcpSubagentTranscriptEntry>> {
-    if (!NATIVE_ID.test(input.rootSessionId)) return [];
-    const read = async (): Promise<ReadonlyArray<AcpSubagentTranscriptEntry>> => {
+  }): Effect.fn.Return<SubagentTranscript> {
+    if (!NATIVE_ID.test(input.rootSessionId)) return { entries: [] };
+    const read = async (): Promise<SubagentTranscript> => {
       const profileRoot = await antigravityProfileRoot(input.profileDirectory);
-      if (profileRoot === undefined) return [];
+      if (profileRoot === undefined) return { entries: [] };
       const record = await resolveAntigravityInvokeRecord(profileRoot, input);
-      if (record === undefined) return [];
+      if (record === undefined) return { entries: [] };
       const { launches, children } = record;
       const byteCap = Math.min(
         TRANSCRIPT_BYTE_CAP,
@@ -1090,23 +1106,28 @@ export const readAntigravitySubagentTranscript = Effect.fn("readAntigravitySubag
           const raw = await readChildTranscriptRaw(profileRoot, child, byteCap).catch(
             () => undefined,
           );
-          if (raw === undefined || raw.contents.length === 0) return [];
+          if (raw === undefined || raw.contents.length === 0)
+            return { entries: [], model: undefined };
           const launch = launches[index];
           // Prefix even a lone child, so its item ids hold when a sibling appears later.
-          return transcriptToSubagentEntries(raw.contents, {
+          const entries = transcriptToSubagentEntries(raw.contents, {
             prompt: launch?.prompt ?? input.launch.prompt,
             childPrefix: `${child.conversationId}:`,
             childLabel: multiChild ? launch?.role || child.conversationId : undefined,
             finalize: input.finalize,
           }).map((entry) => ({ ...entry, childKey: child.conversationId }));
+          return { entries, model: latestPlannerModel(raw.contents) };
         }),
       );
-      if (!multiChild) return perChild.flat();
+      // A batch's children share one subagent record, so it names a model only when they agree.
+      const models = new Set(perChild.flatMap((child) => child.model ?? []));
+      const model = models.size === 1 ? [...models][0] : undefined;
+      if (!multiChild) return { entries: perChild.flatMap((child) => child.entries), model };
       // Undated entries inherit their child's previous timestamp so the comparator stays total.
-      return perChild
-        .flatMap((entries) => {
+      const entries = perChild
+        .flatMap((child) => {
           let lastMs = 0;
-          return entries.map((entry) => {
+          return child.entries.map((entry) => {
             lastMs =
               entry.createdAt === undefined ? lastMs : DateTime.toEpochMillis(entry.createdAt);
             return { entry, ms: lastMs };
@@ -1115,11 +1136,12 @@ export const readAntigravitySubagentTranscript = Effect.fn("readAntigravitySubag
         .map((keyed, position) => ({ ...keyed, position }))
         .sort((left, right) => left.ms - right.ms || left.position - right.position)
         .map(({ entry }) => entry);
+      return { entries, model };
     };
     return yield* Effect.tryPromise({
       try: read,
       catch: (cause) => new AntigravityChildWorkReadError({ cause }),
-    }).pipe(Effect.orElseSucceed((): ReadonlyArray<AcpSubagentTranscriptEntry> => []));
+    }).pipe(Effect.orElseSucceed((): SubagentTranscript => ({ entries: [] })));
   },
 );
 

@@ -30,6 +30,7 @@ import { previewAnnotationStyles } from "./AnnotationStyles.generated.ts";
 import { pageWorld } from "./PageWorldBridge.ts";
 import { pickElementAtPoint } from "./PickTarget.ts";
 import { installPinchZoom, MAX_PAGE_ZOOM } from "./PinchZoom.ts";
+import { withoutPreviewAssetToken } from "./PreviewAssetUrl.ts";
 import { installRecordingCursor } from "./RecordingCursor.ts";
 import { createSvg } from "./SvgIcon.ts";
 import { DEFAULT_RECORDING_INPUT_OPTIONS } from "./RecordingInput.ts";
@@ -453,6 +454,11 @@ const pageString = (source: unknown, key: string): string | null => {
   const value = pageField(source, key);
   return typeof value === "string" ? value : null;
 };
+// Script URLs, computed `url(...)` values and markup can hold an opened file's asset address.
+const pageText = (source: unknown, key: string): string | null => {
+  const value = pageString(source, key);
+  return value === null ? null : withoutPreviewAssetToken(value, location.origin);
+};
 const pageNumber = (source: unknown, key: string): number | null => {
   const value = pageField(source, key);
   return typeof value === "number" && Number.isFinite(value) ? value : null;
@@ -460,7 +466,7 @@ const pageNumber = (source: unknown, key: string): number | null => {
 
 const toStackFrame = (frame: unknown): PickedElementStackFrame => ({
   functionName: pageString(frame, "functionName"),
-  fileName: pageString(frame, "fileName"),
+  fileName: pageText(frame, "fileName"),
   lineNumber: pageNumber(frame, "lineNumber"),
   columnNumber: pageNumber(frame, "columnNumber"),
 });
@@ -481,7 +487,7 @@ const HTML_PREVIEW_MAX_CHARS = 500;
 /** Preserve the tag, HTML, and crop rect when React context lookup fails or stalls. */
 async function captureElement(element: Element): Promise<PickedElementPayload> {
   const base = {
-    pageUrl: location.href,
+    pageUrl: withoutPreviewAssetToken(location.href, location.origin),
     pageTitle: document.title?.trim() || null,
     tagName: element.tagName.toLowerCase(),
     pickedAt: new Date().toISOString(),
@@ -496,16 +502,16 @@ async function captureElement(element: Element): Promise<PickedElementPayload> {
       const stack = Array.isArray(frames) ? frames.map(toStackFrame) : [];
       return {
         ...base,
-        selector: pageString(context, "selector"),
-        htmlPreview: pageString(context, "htmlPreview") ?? "",
+        selector: pageText(context, "selector"),
+        htmlPreview: pageText(context, "htmlPreview") ?? "",
         componentName: pageString(context, "componentName"),
         source: stack[0] ?? null,
         stack,
-        styles: pageString(context, "styles") ?? "",
+        styles: pageText(context, "styles") ?? "",
       };
     }
   } catch {}
-  const html = element.outerHTML;
+  const html = withoutPreviewAssetToken(element.outerHTML, location.origin);
   const before = html.charCodeAt(HTML_PREVIEW_MAX_CHARS - 1);
   const after = html.charCodeAt(HTML_PREVIEW_MAX_CHARS);
   const splitPair = before >= 0xd800 && before <= 0xdbff && after >= 0xdc00 && after <= 0xdfff;
@@ -1906,7 +1912,7 @@ function startAnnotation(
         if (finished) return;
         const annotation: PreviewAnnotationPayload = {
           id: nextId("annotation"),
-          pageUrl: location.href,
+          pageUrl: withoutPreviewAssetToken(location.href, location.origin),
           pageTitle: document.title?.trim() || null,
           comment: submittedComment,
           elements,
