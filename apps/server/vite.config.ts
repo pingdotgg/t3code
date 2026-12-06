@@ -120,9 +120,16 @@ export default mergeConfig(
             : ["src/bin.ts", "src/claude-history-worker.ts"],
         outDir: packBootstrap ? "dist-exe" : packExecutable ? cliAssetDir : "dist",
         sourcemap: !packExecutable,
+        // V8 keeps every loaded module's source resident.
+        minify: true,
         clean: true,
-        // The SEA bootstrap can only resolve built-ins; bin.ts serves the CLI chunks from assets.
-        ...(packBootstrap ? { outputOptions: { codeSplitting: false } } : {}),
+        outputOptions: {
+          // One non-ASCII character makes V8 store a chunk's whole source as UTF-16.
+          charset: "ascii",
+          keepNames: true,
+          // The SEA bootstrap can only resolve built-ins; bin.ts serves the CLI chunks from assets.
+          ...(packBootstrap ? { codeSplitting: false } : {}),
+        },
         ...(packMode === "1"
           ? {
               exe: {

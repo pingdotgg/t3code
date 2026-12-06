@@ -173,6 +173,24 @@ it("leaves rendered formulas out of the cues a renderer searches its text for", 
   expect(readAloudPosition(plain, tex, tex + 3)?.word.cue).toEqual({ text: "$i$", occurrence: 0 });
 });
 
+it("leaves key and emoji names out of the cues, since renderers show the symbols", () => {
+  const markdown = "Press ⌘K and pick a file, and a menu opens.";
+  const speech = readAloudSpeech(markdown, true);
+  const and = speech.text.indexOf(" and ") + 1;
+  // The paragraph shows "⌘K", not "Command K", so this is its first "and".
+  expect(readAloudPosition(speech, and, and + 3)?.word.cue).toEqual({ text: "and", occurrence: 0 });
+  const command = speech.text.indexOf("Command");
+  expect(readAloudPosition(speech, command, command + 7)?.word.cue).toBeNull();
+  const party = readAloudSpeech("🎉 A party for all!", true, {
+    emoji: (emoji) => (emoji === "🎉" ? "party popper" : undefined),
+  });
+  const word = party.text.lastIndexOf("party");
+  expect(readAloudPosition(party, word, word + 5)?.word.cue).toEqual({
+    text: "party",
+    occurrence: 0,
+  });
+});
+
 it("places words spoken for a block formula, which shows no text a renderer can search", () => {
   const markdown = "Euler wrote:\n\n$$\ne^{i\\pi} + 1 = 0\n$$\n\nAnd that was that.";
   const math = () => "e to the i pi plus one equals zero";
