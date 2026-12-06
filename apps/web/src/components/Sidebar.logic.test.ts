@@ -213,8 +213,8 @@ describe("resolveThreadStatusPill", () => {
       ...queued,
       runtime: { ...queued.runtime, activeRunId: RunId.make("run-active") },
     };
-    expect(resolveSidebarThreadStatus(queued)).toBe("queued");
-    expect(resolveSidebarThreadStatus(behindActiveRun)).toBe("working");
+    expect(resolveThreadListStatus(queued)).toBe("queued");
+    expect(resolveThreadListStatus(behindActiveRun)).toBe("working");
     expect(resolveThreadStatusPill({ thread: queued })).toMatchObject({
       label: "Queued",
       pulse: false,

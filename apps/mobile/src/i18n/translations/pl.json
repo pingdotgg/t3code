@@ -15731,5 +15731,85 @@
   "bbe587776ce9ef4f": "Couldn't load teams",
   "c28130820438d2c2": ["Could not link ", ["issue"]],
   "73186cd41aeecc56": "Snapshot taken when attached; later edits in Linear are not included.",
-  "e7fa4b36cd271dda": "Auto balance"
+  "e7fa4b36cd271dda": "Auto balance",
+  "e4e28c517cf1d4c2": "Holds new turns while memory is critically low and starts them one at a time while the host is busy.",
+  "f2cb766e2d55b749": "host capacity",
+  "66fdea0446b7d3d0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " turn waiting"],
+        "other": [["count"], " turns waiting"]
+      }
+    ],
+    " · ",
+    ["running"],
+    "/",
+    ["max"],
+    " running"
+  ],
+  "ad461deedf57cba7": "Pace new turns by host load",
+  "fcc33dabec2335ed": "Start now",
+  "30f41c93c9685968": "Queued",
+  "9cee7c0cadf0390f": "Waiting for a free slot",
+  "37858d5238ee6966": [["environment"], ": ", ["status"]],
+  "704cbb9bff536463": "limit running turns",
+  "defb0388a3fc96e7": "Waiting for the host: memory is critically low",
+  "8d6b47ec9ca990aa": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " turn waiting"],
+        "other": [["count"], " turns waiting"]
+      }
+    ],
+    " · ",
+    ["running"],
+    " running"
+  ],
+  "2856bd8cfd46cdec": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " turn waiting"],
+        "other": [["count"], " turns waiting"]
+      }
+    ]
+  ],
+  "d9dd4fa852bcc548": "Starting turns one at a time while the host is busy",
+  "2babc78ba287574b": [["running"], " running · ", ["waiting"], " waiting"],
+  "3cbe2c0085e80233": "Start now",
+  "b6f4d6bdc8b20709": "Maximum running turns",
+  "ab1b76fec5caef69": ["Waiting for a free slot (", ["running"], "/", ["max"], " running)"],
+  "e0c314f08b01696d": "maximum running turns",
+  "fd2e587af3e6074f": "Further turns wait until a running one finishes. Running turns are never paused.",
+  "6882a996f86c1b0f": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["and ", ["count"], " more"]
+      }
+    ]
+  ],
+  "e70e488b400ecb48": "Limit running turns",
+  "aa0b0f6686698c7f": "Host capacity",
+  "bd590b2ae12decb2": "Maximum running turns",
+  "bb888bd0d817240b": "pace new turns",
+  "e5a415ec6e6134ad": "Queued",
+  "e3ba282534580e98": "host load",
+  "f7462280eb0958cf": ["Start now, queued message ", ["number"]],
+  "cafa73502ce09dbd": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " turn"],
+        "other": [["count"], " turns"]
+      }
+    ]
+  ]
 }

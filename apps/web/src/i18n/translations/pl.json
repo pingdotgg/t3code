@@ -25496,5 +25496,63 @@
   "52526cf71920963d": "Potencjalnie zawieszone",
   "9dc1096e4d9e3481": "Ustawienia potoków",
   "fe1c5f37f12a4942": "Wstrzymuje przed tym krokiem",
-  "bbe03127134cfe8f": "Wyślij uwagi…"
+  "bbe03127134cfe8f": "Wyślij uwagi…",
+  "e4e28c517cf1d4c2": "Holds new turns while memory is critically low and starts them one at a time while the host is busy.",
+  "66fdea0446b7d3d0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " turn waiting"],
+        "other": [["count"], " turns waiting"]
+      }
+    ],
+    " · ",
+    ["running"],
+    "/",
+    ["max"],
+    " running"
+  ],
+  "b429d5d1680cba1b": "Start one now from its thread.",
+  "9cee7c0cadf0390f": "Waiting for a free slot",
+  "3cbe2c0085e80233": "Start now",
+  "ab1b76fec5caef69": ["Waiting for a free slot (", ["running"], "/", ["max"], " running)"],
+  "48d2a7f5ef1c224e": "host capacity memory cpu busy throttle admission queue",
+  "fd2e587af3e6074f": "Further turns wait until a running one finishes. Running turns are never paused.",
+  "aa0b0f6686698c7f": "Host capacity",
+  "bd590b2ae12decb2": "Maximum running turns",
+  "6929d0e8bd340366": "host capacity concurrent parallel agents maximum cap queue waiting",
+  "14782389558c1286": "Queued",
+  "35790b6951dd1e35": "host capacity concurrent parallel agents cap number",
+  "63bd3f1fc9341e05": [["reason"], ". Start one now from its thread."],
+  "ad461deedf57cba7": "Pace new turns by host load",
+  "37858d5238ee6966": [["environment"], ": ", ["status"]],
+  "5fd3e9d8430ef53c": "Queued",
+  "defb0388a3fc96e7": "Waiting for the host: memory is critically low",
+  "8d6b47ec9ca990aa": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " turn waiting"],
+        "other": [["count"], " turns waiting"]
+      }
+    ],
+    " · ",
+    ["running"],
+    " running"
+  ],
+  "2856bd8cfd46cdec": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " turn waiting"],
+        "other": [["count"], " turns waiting"]
+      }
+    ]
+  ],
+  "d9dd4fa852bcc548": "Starting turns one at a time while the host is busy",
+  "2babc78ba287574b": [["running"], " running · ", ["waiting"], " waiting"],
+  "e70e488b400ecb48": "Limit running turns"
 }

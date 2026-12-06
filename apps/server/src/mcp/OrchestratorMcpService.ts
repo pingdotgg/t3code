@@ -2414,8 +2414,8 @@ const make = Effect.gen(function* () {
       childRunId: childRun?.id ?? null,
       childNodeId: task.id,
       status,
-      workState: status === "queued" \&\& workState === "working" ? "queued" : workState,
-      ...(status === "queued" \&\& childRun?.admissionWait !== undefined
+      workState: status === "queued" && workState === "working" ? "queued" : workState,
+      ...(status === "queued" && childRun?.admissionWait !== undefined
         ? { admissionWait: childRun.admissionWait }
         : {}),
       hasPendingChildRuns: hasPendingChildRuns(childControls, childRun),
