@@ -338,7 +338,11 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
   const republish = yield* Deferred.make<Effect.Effect<ServerProvider>>();
   const applyUsageLimits = yield* Deferred.make<ManagedServerProvider["applyUsageLimits"]>();
   const scope = yield* Effect.scope;
-  const usageAccess = options.usageAccess ?? Effect.succeed(false);
+  // API-key and Agent Platform sign-ins have no quota: the probe reports them unsupported
+  // without reading a sign-in, so they never ask for access.
+  const usageAccess = usesCredentials
+    ? Effect.succeed(true)
+    : (options.usageAccess ?? Effect.succeed(false));
   let lastUsageReadAt: number | undefined;
   const refreshUsage = Effect.fn("AntigravityProvider.refreshUsage")(function* (throttled = false) {
     if (!options.probeUsage || (yield* PublishingUsage)) return;
@@ -716,7 +720,9 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       // The registry runs this when usage access changes. A revoked grant needs no health check.
       refreshUsage: usageAccess.pipe(
         Effect.flatMap((allowed) =>
-          allowed || !options.probeUsage || !settings.enabled ? managed.refreshUsage : denyUsage,
+          allowed || !options.probeUsage || !settings.enabled
+            ? (managed.refreshUsage ?? Effect.void)
+            : denyUsage,
         ),
       ),
     },

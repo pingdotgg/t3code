@@ -1358,6 +1358,22 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
     }),
   );
 
+  it.effect.skipIf(windowsHost)("keeps API-key limits unsupported without asking for access", () =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness({
+        config: { authMethod: "gemini-api-key", apiKey: "test-key" },
+        usageAccess: Effect.succeed(false),
+        signedIn: true,
+        usageVersion: "1.5.22",
+      });
+      const snapshot = yield* usageLimitsMatching(h);
+      expect(snapshot.usageLimits?.unavailable?.reason).toBe("unsupported");
+      expect(snapshot.usageLimits?.needsUsageAccess).toBeUndefined();
+      expect(h.launches.filter((launch) => launch.args[0] === "usage")).toEqual([]);
+      yield* h.assertClosed;
+    }),
+  );
+
   it.effect.skipIf(windowsHost)("stops reading usage as soon as usage access is denied", () =>
     Effect.gen(function* () {
       let allowed = true;
