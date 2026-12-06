@@ -66,7 +66,7 @@ const makeHarness = (
   providerInstanceId = instanceId,
   authenticateError?: AcpRequestError,
   recoverySessionId?: string,
-  canList: boolean | "denied" | "stalled" = true,
+  canList: boolean | "denied" | "stalled" | "closed" = true,
 ) =>
   Effect.gen(function* () {
     const verify = yield* Deferred.make<void>();
@@ -89,7 +89,11 @@ const makeHarness = (
       cwd: "/workspace",
       environment: { PATH: "/tools", OVERRIDE: "base" },
       recoverySessionIds: Effect.succeed(
-        recoverySessionId ? ["deleted", recoverySessionId, "restricted", "other"] : [],
+        recoverySessionId
+          ? canList === "closed"
+            ? [recoverySessionId]
+            : ["deleted", recoverySessionId, "restricted", "other"]
+          : [],
       ),
       sessionDirectory: (id) => `/worktrees/${id}`,
       onChanged: (value) =>
@@ -156,8 +160,14 @@ const makeHarness = (
                       errorMessage: nativeId === "restricted" ? "Read denied" : "Missing session",
                     }),
                   ),
-            listSessions: () =>
-              retired || canList === "denied"
+            listSessions: () => {
+              if (canList === "closed") {
+                retired = true;
+                return Effect.fail(
+                  new AcpTransportError({ detail: "Listing connection closed", cause: undefined }),
+                );
+              }
+              return retired || canList === "denied"
                 ? Effect.fail(
                     new AcpRequestError({
                       method: "session/list",
@@ -167,7 +177,8 @@ const makeHarness = (
                   )
                 : canList === "stalled"
                   ? Effect.never
-                  : Deferred.await(verify).pipe(Effect.as({ sessions: [] })),
+                  : Deferred.await(verify).pipe(Effect.as({ sessions: [] }));
+            },
             handleElicitation: (handler) =>
               Effect.sync(() => {
                 elicitation = handler;
@@ -454,6 +465,7 @@ it.effect.each([
   { canList: true, failure: "timeout" },
   { canList: true, failure: "first read times out" },
   { canList: "denied", failure: "transient" },
+  { canList: "closed", failure: false },
 ] as const)(
   "checks workspace sign-in independently of failed reads (listing: $canList, failure: $failure)",
   ({ canList, failure }) =>
@@ -477,7 +489,7 @@ it.effect.each([
       h.exit(0);
       yield* h.phase("verifying");
       yield* Deferred.succeed(h.verify, undefined);
-      if (canList === true) {
+      if (canList === true || canList === "closed") {
         yield* h.phase("succeeded");
         assert.deepEqual(h.changed, [true]);
       } else {
@@ -489,7 +501,10 @@ it.effect.each([
         );
         assert.deepEqual(h.changed, []);
       }
-      assert.deepEqual(verified, failure === "first read times out" ? ["other"] : []);
+      assert.deepEqual(
+        verified,
+        canList === "closed" ? ["original"] : failure === "first read times out" ? ["other"] : [],
+      );
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 

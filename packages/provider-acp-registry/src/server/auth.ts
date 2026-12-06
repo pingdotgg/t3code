@@ -378,7 +378,12 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
           if (ids.length > 0 && (!canList || canLoad || canResume)) {
             let lastFailure: EffectAcpErrors.AcpError | undefined;
             let verified = false;
-            let reader: Runtime | undefined = session;
+            let reader: Runtime | undefined =
+              listing?._tag === "Failure" &&
+              listing.failure._tag !== "TimeoutError" &&
+              !isAcpRequestError(listing.failure)
+                ? undefined
+                : session;
             for (const id of ids) {
               if (!reader) {
                 const replacement = yield* Effect.result(makeRuntime(resolved.spawn));
