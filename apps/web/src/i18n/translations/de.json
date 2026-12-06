@@ -13404,5 +13404,10 @@
   "17d9e63a30770f55": "Pull Request geöffnet",
   "e04603e96e0f8eae": "Unklar, ob der Pull Request geöffnet wurde",
   "b1791e501f1ef7d9": "Der Pull Request konnte nicht geöffnet werden",
-  "4b2ca1de1484ca1a": "Der Merge wurde gestoppt"
+  "4b2ca1de1484ca1a": "Der Merge wurde gestoppt",
+  "5fd14c718ccd0396": "Dadurch wird auch sein Ziel gestoppt.",
+  "1b69f8d4066d6eca": "Dadurch werden auch die Ziele gestoppt, die in diesen Threads laufen.",
+  "c0a749001a10a448": "Dadurch wird auch sein Ziel gestoppt. Wenn du den Thread später aus dem Archiv holst, kommt der Thread zurück, aber nicht sein Ziel.",
+  "4161c01076d4b39d": "Thread „{title}“ erledigen?",
+  "87148dc0311799c7": "Dadurch wird auch sein Ziel gestoppt. Wenn du „Erledigt“ später aufhebst, kommt der Thread zurück, aber nicht sein Ziel."
 }

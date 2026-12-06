@@ -13404,5 +13404,10 @@
   "17d9e63a30770f55": "Pull request ouverte",
   "e04603e96e0f8eae": "On ne sait pas si la pull request a été ouverte",
   "b1791e501f1ef7d9": "La pull request n’a pas pu être ouverte",
-  "4b2ca1de1484ca1a": "La fusion s’est arrêtée"
+  "4b2ca1de1484ca1a": "La fusion s’est arrêtée",
+  "5fd14c718ccd0396": "Cela arrête aussi son objectif.",
+  "1b69f8d4066d6eca": "Cela arrête aussi les objectifs en cours dans ces fils.",
+  "c0a749001a10a448": "Cela arrête aussi son objectif. Si vous désarchivez le fil plus tard, le fil revient, mais pas son objectif.",
+  "4161c01076d4b39d": "Clore le fil « {title} » ?",
+  "87148dc0311799c7": "Cela arrête aussi son objectif. Si vous rouvrez le fil plus tard, le fil revient, mais pas son objectif."
 }

@@ -13404,5 +13404,10 @@
   "17d9e63a30770f55": "Pull request aberto",
   "e04603e96e0f8eae": "Não se sabe se o pull request foi aberto",
   "b1791e501f1ef7d9": "Não foi possível abrir o pull request",
-  "4b2ca1de1484ca1a": "O merge parou"
+  "4b2ca1de1484ca1a": "O merge parou",
+  "5fd14c718ccd0396": "Isso também interrompe o objetivo dela.",
+  "1b69f8d4066d6eca": "Isso também interrompe os objetivos em execução nessas threads.",
+  "c0a749001a10a448": "Isso também interrompe o objetivo dela. Desarquivar a thread depois traz a thread de volta, mas não o objetivo.",
+  "4161c01076d4b39d": "Concluir a thread \"{title}\"?",
+  "87148dc0311799c7": "Isso também interrompe o objetivo dela. Reabrir a thread depois traz a thread de volta, mas não o objetivo."
 }

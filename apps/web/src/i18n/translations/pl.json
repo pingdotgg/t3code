@@ -13412,5 +13412,10 @@
   "17d9e63a30770f55": "Pull request otwarty",
   "e04603e96e0f8eae": "Nie wiadomo, czy pull request został otwarty",
   "b1791e501f1ef7d9": "Nie udało się otworzyć pull requestu",
-  "4b2ca1de1484ca1a": "Scalanie zostało zatrzymane"
+  "4b2ca1de1484ca1a": "Scalanie zostało zatrzymane",
+  "5fd14c718ccd0396": "To zatrzyma również jego cel.",
+  "1b69f8d4066d6eca": "To zatrzyma również cele działające w tych wątkach.",
+  "c0a749001a10a448": "To zatrzyma również jego cel. Późniejsze przywrócenie wątku z archiwum przywróci wątek, ale nie jego cel.",
+  "4161c01076d4b39d": "Dokończyć wątek „{title}”?",
+  "87148dc0311799c7": "To zatrzyma również jego cel. Późniejsze cofnięcie dokończenia przywróci wątek, ale nie jego cel."
 }

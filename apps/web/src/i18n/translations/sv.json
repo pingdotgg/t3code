@@ -13411,5 +13411,10 @@
   "17d9e63a30770f55": "Pull request öppnad",
   "e04603e96e0f8eae": "Oklart om pull requesten öppnades",
   "b1791e501f1ef7d9": "Pull requesten kunde inte öppnas",
-  "4b2ca1de1484ca1a": "Sammanslagningen stoppades"
+  "4b2ca1de1484ca1a": "Sammanslagningen stoppades",
+  "5fd14c718ccd0396": "Det här stoppar också dess mål.",
+  "1b69f8d4066d6eca": "Det här stoppar också de mål som körs i de här trådarna.",
+  "c0a749001a10a448": "Det här stoppar också dess mål. Om du avarkiverar tråden senare kommer tråden tillbaka, men inte dess mål.",
+  "4161c01076d4b39d": "Markera tråden ”{title}” som klar?",
+  "87148dc0311799c7": "Det här stoppar också dess mål. Om du markerar tråden som ej klar senare kommer tråden tillbaka, men inte dess mål."
 }
