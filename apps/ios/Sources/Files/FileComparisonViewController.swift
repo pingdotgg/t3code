@@ -1,6 +1,18 @@
 import CryptoKit
 import UIKit
 
+@MainActor private func exportCopies(_ files: [(String, Data)], from page: UIViewController) {
+    let identity = (page as? FileComparisonViewController)?.fileIdentity
+    page.navigationItem.prompt = identity
+    page.performAction {
+        try await OutputActions(page).save(files) { message in
+            guard page.navigationController?.topViewController === page else { return }
+            page.navigationItem.prompt = [message, identity].compactMap { $0 }.joined(separator: " · ")
+            UIAccessibility.post(notification: .announcement, argument: message)
+        }
+    }
+}
+
 struct FileBackup: Equatable, Sendable {
     let title: String
     let label: String?
@@ -32,7 +44,7 @@ struct FileBackup: Equatable, Sendable {
     }
 
     @MainActor func export(path: String, from page: UIViewController) {
-        page.performAction { try await OutputActions(page).save([(filename(for: path), bytes)]) }
+        exportCopies([(filename(for: path), bytes)], from: page)
     }
 }
 
@@ -50,8 +62,11 @@ extension FileEdits.Draft {
         if let repairBackup {
             copies.append(.init(title: String(localized: "Save latest repair backup to Files"), label: "repair backup", bytes: repairBackup))
         }
-        for bytes in (previousBackups ?? []).reversed() {
-            copies.append(.init(title: String(localized: "Save earlier backup to Files"), label: "earlier backup", bytes: bytes))
+        for (index, bytes) in (previousBackups ?? []).enumerated().reversed() {
+            let title = String(data: bytes, encoding: .utf8) == nil
+                ? String(localized: "Save earlier damaged backup \(index + 1) to Files")
+                : String(localized: "Save earlier text backup \(index + 1) to Files")
+            copies.append(.init(title: title, label: "earlier backup", bytes: bytes))
         }
         return copies
     }
@@ -64,21 +79,20 @@ extension FileEdits.Draft {
     @MainActor func exportDraft(path: String, from page: UIViewController, recovering: Bool = false) {
         let copy = draftExport
         let name = recovering || backup != nil ? copy.filename(for: path) : path
-        page.performAction { try await OutputActions(page).save([(name, copy.bytes)]) }
+        exportCopies([(name, copy.bytes)], from: page)
     }
 
     @MainActor func exportAll(path: String, damage: DamagedFile? = nil, from page: UIViewController) {
         let draft = draftExport
         let copies = damage.map(repairExports) ?? backupExports
         let distinct = [draft] + copies.filter { $0.bytes != draft.bytes }
-        page.performAction {
-            try await OutputActions(page).save(distinct.map { ($0.filename(for: path), $0.bytes) })
-        }
+        exportCopies(distinct.map { ($0.filename(for: path), $0.bytes) }, from: page)
     }
 }
 
 final class FileComparisonViewController: UITableViewController {
     private typealias Choice = FileComparison.Choice
+    fileprivate lazy var fileIdentity = navigationItem.prompt
 
     private enum Row: Sendable, Equatable {
         case instructions, damage, result, exportAll

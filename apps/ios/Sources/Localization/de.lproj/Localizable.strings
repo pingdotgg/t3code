@@ -506,6 +506,7 @@
 "Expanded" = "Ausgeklappt";
 "Expected" = "Erwartet";
 "Expires %@" = "Läuft am %@ ab";
+"Export cancelled" = "Export abgebrochen";
 "External sites are blocked." = "Externe Websites sind gesperrt.";
 "Failed" = "Fehlgeschlagen";
 "Failing" = "Fehlgeschlagen";
@@ -523,6 +524,8 @@
 "File change" = "Dateiänderung";
 "File path" = "Dateipfad";
 "Files" = "Dateien";
+"Files confirmed %lld of %lld" = "„Dateien“ hat %lld von %lld bestätigt";
+"Files did not confirm the export" = "„Dateien“ hat den Export nicht bestätigt";
 "Files to commit" = "Dateien für den Commit";
 "Filter" = "Filtern";
 "Filter and organize threads" = "Threads filtern und sortieren";
@@ -1100,7 +1103,8 @@
 "Save current view…" = "Aktuelle Ansicht speichern…";
 "Save damaged file to Files" = "Beschädigte Datei in „Dateien“ sichern";
 "Save draft" = "Entwurf speichern";
-"Save earlier backup to Files" = "Früheres Backup in „Dateien“ sichern";
+"Save earlier damaged backup %lld to Files" = "Früheres Backup %lld der beschädigten Datei in „Dateien“ sichern";
+"Save earlier text backup %lld to Files" = "Früheres Text-Backup %lld in „Dateien“ sichern";
 "Save files from %@?" = "Dateien von %@ speichern?";
 "Save first backup to Files" = "Erstes Backup in „Dateien“ sichern";
 "Save latest repair backup to Files" = "Letztes Backup vor der Reparatur in „Dateien“ sichern";
@@ -1195,6 +1199,7 @@
 "Show Preview" = "Vorschau anzeigen";
 "Show replies" = "Antworten anzeigen";
 "Show skipped" = "Übersprungene anzeigen";
+"Show search and replacement" = "Suchtext und Ersatztext anzeigen";
 "Show search text" = "Suchtext anzeigen";
 "Show Source" = "Quelltext anzeigen";
 "Show the full range" = "Gesamten Zeitraum anzeigen";

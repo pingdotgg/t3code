@@ -28,7 +28,7 @@ final class ThreadTools: WorkspaceColumn, UINavigationControllerDelegate {
     override func viewDidLoad() {
         super.viewDidLoad()
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (tools: ThreadTools, _) in
-            if let page = tools.topViewController { tools.updateMachineSubtitle(page.navigationItem) }
+            if let page = tools.topViewController { tools.updateMachineSubtitle(page) }
         }
         for name in [UITextView.textDidBeginEditingNotification, UITextField.textDidBeginEditingNotification] {
             NotificationCenter.default.addObserver(self, selector: #selector(beganTyping(_:)), name: name, object: nil)
@@ -143,10 +143,11 @@ final class ThreadTools: WorkspaceColumn, UINavigationControllerDelegate {
         workspace.placeSheet(page, leading: source.map(workspace.toolsUseLeadingColumn) ?? false)
     }
 
-    private func updateMachineSubtitle(_ item: UINavigationItem) {
+    private func updateMachineSubtitle(_ page: UIViewController) {
         if #available(iOS 26, *), let workspace {
             let machine = machineName(for: workspace.environment)
-            item.setMachineSubtitle(machine, in: machine)
+            let folder = (page as? SourceFileViewController)?.folderName
+            page.navigationItem.setMachineSubtitle(machine, in: folder.map { "\(machine) · \($0)" } ?? machine)
         }
     }
 
@@ -154,7 +155,7 @@ final class ThreadTools: WorkspaceColumn, UINavigationControllerDelegate {
         let item = page.navigationItem
         // A floating search field can intercept taps on the tool switcher.
         item.preferredSearchBarPlacement = .stacked
-        updateMachineSubtitle(item)
+        updateMachineSubtitle(page)
         #if canImport(UIKit, _version: 9127.0.85)
         if #available(iOS 27.1, *) {
             item.navigationBarMinimization.minimizationBehavior = .never

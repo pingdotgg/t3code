@@ -69,6 +69,7 @@
 "Every %@" = "Every %@";
 "Exit code %lld" = "Exit code %lld";
 "Expires %@" = "Expires %@";
+"Files confirmed %lld of %lld" = "Files confirmed %lld of %lld";
 "First line %lld. Tap the last line." = "First line %lld. Tap the last line.";
 "Future messages will use %@. Uncommitted files stay in their current folder." = "Future messages will use %@. Uncommitted files stay in their current folder.";
 "Go to thread %lld" = "Go to thread %lld";
@@ -119,6 +120,8 @@
 "Revoke access for %@?" = "Revoke access for %@?";
 "Running %@" = "Running %@";
 "Running threads that use this account on %@ will stop. Their history will stay available." = "Running threads that use this account on %@ will stop. Their history will stay available.";
+"Save earlier damaged backup %lld to Files" = "Save earlier damaged backup %lld to Files";
+"Save earlier text backup %lld to Files" = "Save earlier text backup %lld to Files";
 "Save files from %@?" = "Save files from %@?";
 "Saved %@" = "Saved %@";
 "Select at least %lld" = "Select at least %lld";

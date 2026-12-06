@@ -506,6 +506,7 @@
 "Expanded" = "펼침";
 "Expected" = "기대한 동작";
 "Expires %@" = "%@에 만료";
+"Export cancelled" = "내보내기를 취소했습니다";
 "External sites are blocked." = "외부 사이트 접속이 차단되어 있습니다.";
 "Failed" = "실패";
 "Failing" = "실패";
@@ -523,6 +524,8 @@
 "File change" = "파일 변경";
 "File path" = "파일 경로";
 "Files" = "파일";
+"Files confirmed %lld of %lld" = "파일 앱에서 %2$lld개 중 %1$lld개를 확인했습니다";
+"Files did not confirm the export" = "파일 앱에서 내보내기를 확인하지 못했습니다";
 "Files to commit" = "커밋할 파일";
 "Filter" = "필터";
 "Filter and organize threads" = "스레드 필터링 및 정리";
@@ -1100,7 +1103,8 @@
 "Save current view…" = "현재 보기 저장…";
 "Save damaged file to Files" = "손상된 파일을 파일 앱에 저장";
 "Save draft" = "초안 저장";
-"Save earlier backup to Files" = "이전 백업을 파일 앱에 저장";
+"Save earlier damaged backup %lld to Files" = "손상된 파일의 이전 백업 %lld번을 파일 앱에 저장";
+"Save earlier text backup %lld to Files" = "이전 텍스트 백업 %lld번을 파일 앱에 저장";
 "Save files from %@?" = "%@에서 받은 파일을 저장할까요?";
 "Save first backup to Files" = "첫 백업을 파일 앱에 저장";
 "Save latest repair backup to Files" = "복구 전 최신 백업을 파일 앱에 저장";
@@ -1195,6 +1199,7 @@
 "Show Preview" = "미리 보기 표시";
 "Show replies" = "답글 표시";
 "Show skipped" = "건너뛴 항목 표시";
+"Show search and replacement" = "검색어와 바꿀 내용 표시";
 "Show search text" = "검색어 표시";
 "Show Source" = "소스 표시";
 "Show the full range" = "전체 기간 보기";

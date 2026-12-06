@@ -2,9 +2,13 @@ import UIKit
 
 @MainActor
 final class OutputActions: NSObject, UIDocumentPickerDelegate, UIAdaptivePresentationControllerDelegate {
+    private enum Decision {
+        case allow, picked(Int), cancel
+    }
+
     private weak var presenter: UIViewController?
     private weak var prompt: UIViewController?
-    private var decision: CheckedContinuation<Bool, Never>?
+    private var decision: CheckedContinuation<Decision, Never>?
 
     init(_ presenter: UIViewController) {
         self.presenter = presenter
@@ -12,50 +16,55 @@ final class OutputActions: NSObject, UIDocumentPickerDelegate, UIAdaptivePresent
 
     func cancel() {
         prompt?.dismiss(animated: false)
-        finish(false)
+        finish(.cancel)
     }
 
-    private func finish(_ allowed: Bool) {
+    private func finish(_ result: Decision) {
+        let controller = prompt
         prompt = nil
-        let pending = decision
+        var pending = decision
         decision = nil
-        pending?.resume(returning: allowed)
+        func resume() {
+            pending?.resume(returning: result)
+            pending = nil
+        }
+        // The next action can present another sheet or announce the export.
+        // UIKit can call completion even if it declines to queue the animation.
+        if let controller, controller.isBeingDismissed,
+           controller.transitionCoordinator?.animate(alongsideTransition: nil, completion: { _ in resume() }) == true {
+            return
+        }
+        resume()
     }
 
-    private func present(_ controller: UIViewController) async throws {
+    private func present(_ controller: UIViewController) async throws -> Decision {
         try Task.checkCancellation()
         guard let presenter, presenter.viewIfLoaded?.window != nil, presenter.presentedViewController == nil,
             !presenter.isBeingDismissed, decision == nil
         else { throw CancellationError() }
-        let allowed = await withCheckedContinuation { continuation in
+        let result: Decision = await withCheckedContinuation { continuation in
             decision = continuation
             prompt = controller
             presenter.present(controller, animated: true)
             controller.presentationController?.delegate = self
         }
-        guard allowed else { throw CancellationError() }
+        // The system holds both delegates weakly, including for one-off exports.
+        withExtendedLifetime(self) {}
         try Task.checkCancellation()
+        return result
     }
 
     func confirm(_ title: String, detail: String, action: String = String(localized: "Allow")) async throws {
         let alert = UIAlertController(title: title, message: detail, preferredStyle: .alert)
         alert.addAction(
             UIAlertAction(title: String(localized: "Cancel"), style: .cancel) { [weak self, weak alert] _ in
-                if self?.prompt === alert { self?.finish(false) }
+                if let alert, self?.prompt === alert { self?.finish(.cancel) }
             })
         alert.addAction(
             UIAlertAction(title: action, style: .default) { [weak self, weak alert] _ in
-                guard let self, let alert, prompt === alert else { return }
-                // A file picker may need to present immediately after this decision.
-                if let transition = alert.transitionCoordinator, alert.isBeingDismissed {
-                    transition.animate(alongsideTransition: nil) { [weak self] _ in
-                        if self?.prompt === alert { self?.finish(true) }
-                    }
-                } else {
-                    finish(true)
-                }
+                if let alert, self?.prompt === alert { self?.finish(.allow) }
             })
-        try await present(alert)
+        guard case .allow = try await present(alert) else { throw CancellationError() }
     }
 
     func open(_ url: URL) async throws {
@@ -66,15 +75,25 @@ final class OutputActions: NSObject, UIDocumentPickerDelegate, UIAdaptivePresent
         guard await UIApplication.shared.open(url) else { throw URLError(.unsupportedURL) }
     }
 
-    func save(_ files: [(String, Data)]) async throws {
+    func save(_ files: [(String, Data)], report: ((String) -> Void)? = nil) async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(
             UUID().uuidString, isDirectory: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         let urls = try await Self.write(files, to: directory)
         let picker = UIDocumentPickerViewController(forExporting: urls, asCopy: true)
         (presenter?.navigationController as? ThreadTools)?.placeSheet(picker)
+        if report != nil { picker.sheetPresentationController?.sourceView = presenter?.viewIfLoaded }
         picker.delegate = self
-        try await present(picker)
+        switch try await present(picker) {
+        case .picked(let count) where count > 0:
+            report?(String(localized: "Files confirmed \(count) of \(files.count)"))
+        case .cancel:
+            report?(String(localized: "Export cancelled"))
+            throw CancellationError()
+        default:
+            report?(String(localized: "Files did not confirm the export"))
+            throw CancellationError()
+        }
     }
 
     @concurrent private static func write(_ files: [(String, Data)], to directory: URL) async throws -> [URL] {
@@ -88,14 +107,14 @@ final class OutputActions: NSObject, UIDocumentPickerDelegate, UIAdaptivePresent
     }
 
     func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
-        if controller === prompt { finish(!urls.isEmpty) }
+        if controller === prompt { finish(.picked(urls.count)) }
     }
 
     func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
-        if controller === prompt { finish(false) }
+        if controller === prompt { finish(.cancel) }
     }
 
     func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
-        if presentationController.presentedViewController === prompt { finish(false) }
+        if presentationController.presentedViewController === prompt { finish(.cancel) }
     }
 }

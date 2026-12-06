@@ -167,6 +167,8 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
     private var localFailure = false
     private var saving = false
     private lazy var saveButton = UIBarButtonItem(barButtonSystemItem: .save, target: self, action: #selector(save))
+    private lazy var undoButton = UIBarButtonItem(barButtonSystemItem: .undo, target: self, action: #selector(undoEdit))
+    private lazy var redoButton = UIBarButtonItem(barButtonSystemItem: .redo, target: self, action: #selector(redoEdit))
     private lazy var copiesButton = UIBarButtonItem(title: String(localized: "Copies"), primaryAction: reviewCopies)
     private lazy var copyButton = UIBarButtonItem(primaryAction: copyAll)
     var editingFilePath: String? { edit == nil ? nil : path }
@@ -255,6 +257,10 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
                                                name: ReadingSizes.didChange, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(flushEdits),
                                                name: UIApplication.didEnterBackgroundNotification, object: nil)
+        // Replace All registers its undo after the text change. Keyboard shortcuts can also change either stack.
+        for name in [Notification.Name.NSUndoManagerDidCloseUndoGroup, .NSUndoManagerDidUndoChange, .NSUndoManagerDidRedoChange] {
+            NotificationCenter.default.addObserver(self, selector: #selector(historyChanged(_:)), name: name, object: nil)
+        }
         if !resumeEdit { read() }
     }
 
@@ -291,6 +297,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        placeHistoryButtons()
         text.updateKeyboard()
         let available = floor(text.bounds.width - text.textContainerInset.left - text.textContainerInset.right - 10)
         if available > 0, width != available {
@@ -351,8 +358,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         AttachmentPreview.presentWorkspaceFile(path, files: files, from: self)
     }
 
-    // The cover shares its navigation bar with the clock. Keep the primary
-    // action visible and put secondary actions in the file title menu.
+    // Keep Save or Copies pinned even when the clock shares the navigation bar.
     private func setFileAction(_ action: UIBarButtonItem?) {
         navigationItem.pinnedTrailingGroup = action.map {
             UIBarButtonItemGroup(barButtonItems: [$0], representativeItem: nil)
@@ -371,6 +377,10 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         files.cwd.split(whereSeparator: { $0 == "/" || $0 == "\\" }).last.map(String.init) ?? files.cwd
     }
 
+    var folderName: String {
+        displayPath.split(whereSeparator: { $0 == "/" || $0 == "\\" }).dropLast().last.map(String.init) ?? checkoutName
+    }
+
     private var fileIdentity: String { "\(machine) · \(checkoutName)/\(displayPath)" }
 
     private func fileMenu(_ actions: [UIMenuElement]) -> UIMenu {
@@ -384,6 +394,15 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         var items = [copy] + actions + [copyRoot]
         if let close = navigationItem.leftBarButtonItem, close.isHidden, let action = close.primaryAction {
             items.insert(action, at: 0)
+        }
+        if edit != nil, text.isEditable, let undo = text.undoManager {
+            let back = UIAction(title: undo.undoMenuItemTitle, image: UIImage(systemName: "arrow.uturn.backward"),
+                                attributes: undo.canUndo ? [] : .disabled) { [weak self] _ in self?.undoEdit() }
+            let forward = UIAction(title: undo.redoMenuItemTitle, image: UIImage(systemName: "arrow.uturn.forward"),
+                                   attributes: undo.canRedo ? [] : .disabled) { [weak self] _ in self?.redoEdit() }
+            let history = UIMenu(options: .displayInline, children: [back, forward])
+            history.preferredElementSize = .medium
+            items.insert(history, at: 0)
         }
         return UIMenu(title: "\(machine) · \(checkoutName)", children: items)
     }
@@ -667,12 +686,6 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
                 [weak self] _ in self?.search.open(replacing: true)
             })
         }
-        if let undo = text.undoManager, canEditDraft {
-            actions.append(UIAction(title: undo.undoMenuItemTitle, image: UIImage(systemName: "arrow.uturn.backward"),
-                                    attributes: undo.canUndo ? [] : .disabled) { [weak undo] _ in undo?.undo() })
-            actions.append(UIAction(title: undo.redoMenuItemTitle, image: UIImage(systemName: "arrow.uturn.forward"),
-                                    attributes: undo.canRedo ? [] : .disabled) { [weak undo] _ in undo?.redo() })
-        }
         if canEditDraft || hasSavedCopies { actions.append(copyAll) }
         if edit.backup != nil {
             actions.append(UIAction(title: String(localized: "Save all copies to Files"),
@@ -852,6 +865,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
 
     func textViewDidChange(_ textView: UITextView) {
         guard edit != nil, !saving else { return }
+        if navigationItem.prompt != nil { navigationItem.prompt = nil }
         text.revealInsertionOnLayout()
         restoredPosition = nil
         if dismissNoticeOnEdit { hideNotice() }
@@ -922,6 +936,38 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         BackgroundSave.run("Save file edits") { await writing.value }
     }
 
+    // Always target the file, even while the replacement field has the keyboard.
+    @objc private func undoEdit() {
+        guard edit != nil, !saving, text.isEditable, let undo = text.undoManager, undo.canUndo else { return }
+        undo.undo()
+    }
+
+    @objc private func redoEdit() {
+        guard edit != nil, !saving, text.isEditable, let undo = text.undoManager, undo.canRedo else { return }
+        undo.redo()
+    }
+
+    private func placeHistoryButtons() {
+        let show = edit != nil && canEditDraft && view.bounds.width >= 560
+        let visible = !navigationItem.trailingItemGroups.isEmpty
+        guard show != visible else { return }
+        navigationItem.trailingItemGroups = show
+            ? [UIBarButtonItemGroup(barButtonItems: [undoButton, redoButton], representativeItem: nil)] : []
+        updateHistoryButtons()
+    }
+
+    @objc private func historyChanged(_ note: Notification) {
+        guard edit != nil, note.object as? UndoManager === text.undoManager else { return }
+        updateHistoryButtons()
+    }
+
+    private func updateHistoryButtons() {
+        guard !navigationItem.trailingItemGroups.isEmpty else { return }
+        let undo = text.isEditable && !saving ? text.undoManager : nil
+        undoButton.isEnabled = undo?.canUndo == true
+        redoButton.isEnabled = undo?.canRedo == true
+    }
+
     private func updateControls() {
         guard edit != nil else { return }
         let button = hasSavedCopies ? copiesButton : canEditDraft ? saveButton : copyButton
@@ -934,6 +980,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
             search.updateEditing()
             notifyEditorChanged()
         }
+        updateHistoryButtons()
     }
 
     private func done() {
@@ -959,6 +1006,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         text.isEditable = false
         Self.editors.remove(self)
         edit = nil
+        navigationItem.trailingItemGroups = []
         restoredPosition = nil
         hideNotice()
         saving = false
@@ -1016,7 +1064,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         let warning = draft.backup == nil ? nil
             : String(localized: "Discarding this draft also deletes its recovery copies on this device. Export any copies you want to keep first.")
         confirm(draft, from: self, question: String(localized: "Discard changes?"), warning: warning,
-                action: String(localized: "Discard"), discarding: true) { $0.finish(nil) }
+                action: String(localized: "Discard"), intent: .discard) { $0.finish(nil) }
     }
 
     private func confirmRepair(_ damage: DamagedFile, draft: FileEdits.Draft, from page: FileComparisonViewController) {
@@ -1063,7 +1111,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         guard let draft = edit, let document, hasSavedCopies else { return }
         let warning = String(localized: "The app checks the server again. If it still has your draft, the app deletes the recovery copies on this device. Export any copies you want to keep first.")
         confirm(draft, from: self, question: String(localized: "The server already has your draft."),
-                warning: warning, action: String(localized: "Delete Recovery Copies")) {
+                warning: warning, action: String(localized: "Delete Recovery Copies"), intent: .deleteCopies) {
             $0.saveDraft(confirmation: .deleteCopies(document.bytes))
         }
     }
@@ -1085,7 +1133,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
     private func confirmSpace(_ draft: FileEdits.Draft, from source: UIViewController, damage: DamagedFile? = nil) {
         let action = String(localized: "Delete earlier backups")
         let warning = String(localized: "There is no room for another backup. Export the copies you need before you delete the earlier backups. The first backup, the latest text and repair backups and your draft will stay on this device.")
-        confirm(draft, from: source, question: action, warning: warning, action: action, damage: damage) {
+        confirm(draft, from: source, question: action, warning: warning, action: action, damage: damage, intent: .deleteCopies) {
             $0.deleteEarlierBackups()
         }
     }
@@ -1107,10 +1155,12 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         }
     }
 
+    private enum ConfirmationIntent { case write, discard, deleteCopies }
+
     // A system alert can appear over the other chat on Duo. Keep this choice
     // on the file stack so each Files export returns to the same list.
     private func confirm(_ draft: FileEdits.Draft, from source: UIViewController, question: String, warning: String?,
-                         action: String, damage: DamagedFile? = nil, discarding: Bool = false,
+                         action: String, damage: DamagedFile? = nil, intent: ConfirmationIntent = .write,
                          proceed: @escaping (SourceFileViewController) -> Void) {
         guard let navigationController, navigationController.topViewController === source,
               source.viewIfLoaded?.window != nil, stillEditing(draft) else { return }
@@ -1118,17 +1168,18 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         page.title = title
         var rows = [SettingsList.Row(question, detail: destination, symbol: "exclamationmark.triangle")]
         if let warning { rows.append(.init(warning)) }
-        let cancel = discarding ? String(localized: "Keep Editing") : String(localized: "Cancel")
+        let cancel = intent == .discard ? String(localized: "Keep Editing") : String(localized: "Cancel")
         rows.append(.init(cancel, color: .systemBlue) { [weak page] in
             guard let page, page.navigationController?.topViewController === page else { return }
             page.navigationController?.popViewController(animated: true)
         })
-        rows.append(.init(action, color: .systemRed) { [weak self, weak page] in
+        let decision = SettingsList.Row(action, color: .systemRed) { [weak self, weak page] in
             guard let self, let page, let navigation = self.navigationController, navigation.topViewController === page,
                   page.viewIfLoaded?.window != nil, stillEditing(draft) else { return }
             navigation.popToViewController(self, animated: false)
             proceed(self)
-        })
+        }
+        if intent == .write { rows.append(decision) }
         let copies = damage.map(draft.repairExports) ?? draft.backupExports
         if !copies.isEmpty {
             rows.append(.init(String(localized: "Save all copies to Files"), symbol: "square.and.arrow.down",
@@ -1150,6 +1201,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
             guard let self, let page, page.navigationController?.topViewController === page, stillEditing(draft) else { return }
             draft.exportDraft(path: path, from: page, recovering: damage != nil)
         })
+        if intent != .write { rows.append(decision) }
         page.sections = [.init(nil, rows)]
         navigationController.pushViewController(page, animated: true)
     }

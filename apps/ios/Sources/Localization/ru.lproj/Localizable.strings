@@ -506,6 +506,7 @@
 "Expanded" = "Развёрнуты";
 "Expected" = "Ожидалось";
 "Expires %@" = "Истекает %@";
+"Export cancelled" = "Экспорт отменён";
 "External sites are blocked." = "Доступ к внешним сайтам заблокирован.";
 "Failed" = "Ошибка";
 "Failing" = "Не пройдены";
@@ -523,6 +524,8 @@
 "File change" = "Изменение файла";
 "File path" = "Путь к файлу";
 "Files" = "Файлы";
+"Files confirmed %lld of %lld" = "Приложение «Файлы» подтвердило %lld из %lld";
+"Files did not confirm the export" = "Приложение «Файлы» не подтвердило экспорт";
 "Files to commit" = "Файлы для коммита";
 "Filter" = "Фильтр";
 "Filter and organize threads" = "Фильтр и сортировка тредов";
@@ -1100,7 +1103,8 @@
 "Save current view…" = "Сохранить текущее представление…";
 "Save damaged file to Files" = "Сохранить повреждённый файл в «Файлы»";
 "Save draft" = "Сохранить черновик";
-"Save earlier backup to Files" = "Сохранить предыдущую копию в «Файлы»";
+"Save earlier damaged backup %lld to Files" = "Сохранить предыдущую копию № %lld повреждённого файла в «Файлы»";
+"Save earlier text backup %lld to Files" = "Сохранить предыдущую копию текста № %lld в «Файлы»";
 "Save files from %@?" = "Сохранить файлы с сервера %@?";
 "Save first backup to Files" = "Сохранить первую копию в «Файлы»";
 "Save latest repair backup to Files" = "Сохранить последнюю копию до исправления в «Файлы»";
@@ -1195,6 +1199,7 @@
 "Show Preview" = "Показать предпросмотр";
 "Show replies" = "Показать ответы";
 "Show skipped" = "Показать пропущенные";
+"Show search and replacement" = "Показать текст поиска и замены";
 "Show search text" = "Показать текст поиска";
 "Show Source" = "Показать исходник";
 "Show the full range" = "Показать весь период";

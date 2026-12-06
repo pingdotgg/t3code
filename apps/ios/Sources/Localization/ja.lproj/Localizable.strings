@@ -506,6 +506,7 @@
 "Expanded" = "展開";
 "Expected" = "期待した動作";
 "Expires %@" = "%@ に期限切れ";
+"Export cancelled" = "書き出しをキャンセルしました";
 "External sites are blocked." = "外部サイトへの接続はブロックされています。";
 "Failed" = "失敗";
 "Failing" = "失敗";
@@ -523,6 +524,8 @@
 "File change" = "ファイルの変更";
 "File path" = "ファイルパス";
 "Files" = "ファイル";
+"Files confirmed %lld of %lld" = "「ファイル」で%2$lld件中%1$lld件を確認しました";
+"Files did not confirm the export" = "「ファイル」で書き出しを確認できませんでした";
 "Files to commit" = "コミットするファイル";
 "Filter" = "フィルター";
 "Filter and organize threads" = "スレッドの絞り込みと整理";
@@ -1100,7 +1103,8 @@
 "Save current view…" = "現在のビューを保存…";
 "Save damaged file to Files" = "破損したファイルを「ファイル」に保存";
 "Save draft" = "下書きを保存";
-"Save earlier backup to Files" = "以前のバックアップを「ファイル」に保存";
+"Save earlier damaged backup %lld to Files" = "破損したファイルの以前のバックアップ %lld を「ファイル」に保存";
+"Save earlier text backup %lld to Files" = "以前のテキストのバックアップ %lld を「ファイル」に保存";
 "Save files from %@?" = "%@ からのファイルを保存しますか？";
 "Save first backup to Files" = "最初のバックアップを「ファイル」に保存";
 "Save latest repair backup to Files" = "直近の修復前に作成したバックアップを「ファイル」に保存";
@@ -1195,6 +1199,7 @@
 "Show Preview" = "プレビューを表示";
 "Show replies" = "返信を表示";
 "Show skipped" = "スキップした項目を表示";
+"Show search and replacement" = "検索文字列と置き換え後のテキストを表示";
 "Show search text" = "検索文字列を表示";
 "Show Source" = "ソースを表示";
 "Show the full range" = "期間全体を表示";

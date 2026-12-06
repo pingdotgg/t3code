@@ -506,6 +506,7 @@
 "Expanded" = "Expandidos";
 "Expected" = "Resultado esperado";
 "Expires %@" = "Caduca el %@";
+"Export cancelled" = "Exportación cancelada";
 "External sites are blocked." = "Los sitios externos están bloqueados.";
 "Failed" = "Falló";
 "Failing" = "Con fallos";
@@ -523,6 +524,8 @@
 "File change" = "Cambio de archivo";
 "File path" = "Ruta del archivo";
 "Files" = "Archivos";
+"Files confirmed %lld of %lld" = "Archivos confirmó %lld de %lld";
+"Files did not confirm the export" = "Archivos no confirmó la exportación";
 "Files to commit" = "Archivos del commit";
 "Filter" = "Filtro";
 "Filter and organize threads" = "Filtrar y organizar hilos";
@@ -1100,7 +1103,8 @@
 "Save current view…" = "Guardar vista actual…";
 "Save damaged file to Files" = "Guardar archivo dañado en Archivos";
 "Save draft" = "Guardar borrador";
-"Save earlier backup to Files" = "Guardar una copia anterior en Archivos";
+"Save earlier damaged backup %lld to Files" = "Guardar la copia anterior %lld del archivo dañado en Archivos";
+"Save earlier text backup %lld to Files" = "Guardar la copia anterior %lld del texto en Archivos";
 "Save files from %@?" = "¿Guardar archivos de %@?";
 "Save first backup to Files" = "Guardar la primera copia en Archivos";
 "Save latest repair backup to Files" = "Guardar la última copia previa a la reparación en Archivos";
@@ -1195,6 +1199,7 @@
 "Show Preview" = "Mostrar vista previa";
 "Show replies" = "Mostrar respuestas";
 "Show skipped" = "Mostrar omitidos";
+"Show search and replacement" = "Mostrar el texto de búsqueda y el de reemplazo";
 "Show search text" = "Mostrar el texto de búsqueda";
 "Show Source" = "Mostrar el código fuente";
 "Show the full range" = "Mostrar todo el periodo";

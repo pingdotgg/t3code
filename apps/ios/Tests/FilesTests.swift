@@ -176,6 +176,16 @@ final class FilesTests: XCTestCase {
         XCTAssertEqual(Set(copies.map { $0.filename(for: "main.swift") }).count, 4)
         XCTAssertEqual(recovered?.text, "try again")
         XCTAssertTrue(recovered?.matches(host.text) == true)
+
+        for number in 1...7 {
+            XCTAssertTrue(try draft.keepBackup(Data("host \(number)".utf8), repairing: false))
+        }
+        let full = draft.backupExports
+        XCTAssertEqual(full.count, 11)
+        XCTAssertThrowsError(try draft.keepBackup(Data([0xfe]), repairing: true)) {
+            XCTAssertTrue($0 is FileEdits.BackupLimitReached)
+        }
+        XCTAssertEqual(draft.backupExports, full)
     }
 
     func testRepairUsesTheOriginalBytesEvenWhenThePreviewMatchesTheDraft() throws {

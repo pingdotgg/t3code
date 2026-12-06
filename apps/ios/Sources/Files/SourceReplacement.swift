@@ -25,6 +25,10 @@ final class SourceReplacement: UIStackView {
     let field = UITextField()
     private let single = UIButton(type: .system)
     private let all = UIButton(type: .system)
+    private let replaceTitle = String(localized: "Replace")
+    private let showTitle = String(localized: "Show Match")
+    private let allTitle = String(localized: "Replace All")
+    private(set) var minimumWidth: CGFloat = 0
 
     init(replace: @escaping () -> Void, replaceAll: @escaping () -> Void) {
         super.init(frame: .zero)
@@ -46,23 +50,39 @@ final class SourceReplacement: UIStackView {
         addArrangedSubview(field)
         single.addAction(UIAction { _ in replace() }, for: .touchUpInside)
         addArrangedSubview(single)
-        all.setTitle(String(localized: "Replace All"), for: .normal)
+        all.setTitle(allTitle, for: .normal)
         all.addAction(UIAction { _ in replaceAll() }, for: .touchUpInside)
         addArrangedSubview(all)
+        addInteraction(UILargeContentViewerInteraction())
         for button in [single, all] {
+            button.showsLargeContentViewer = true
             button.titleLabel?.numberOfLines = 2
             button.titleLabel?.lineBreakMode = .byWordWrapping
             button.titleLabel?.textAlignment = .center
             button.widthAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
         }
-        single.widthAnchor.constraint(equalTo: all.widthAnchor).isActive = true
+        // The border and native Clear button take about 42 points while editing.
+        let fieldWidth: CGFloat = 124
+        field.widthAnchor.constraint(greaterThanOrEqualToConstant: fieldWidth).isActive = true
         field.widthAnchor.constraint(greaterThanOrEqualTo: widthAnchor, multiplier: 0.4).isActive = true
+
+        // Keep both actions still when Show Match appears. On the cover they can wrap to two lines.
+        let font = all.titleLabel?.font ?? .systemFont(ofSize: 15)
+        func width(_ text: String) -> CGFloat { ceil((text as NSString).size(withAttributes: [.font: font]).width) }
+        let titles = [replaceTitle, showTitle, allTitle]
+        let words = titles.flatMap { $0.split(separator: " ") }
+        let widest = words.map { width(String($0)) }.max() ?? 0
+        minimumWidth = fieldWidth + 2 * (spacing + max(44, widest))
+        single.widthAnchor.constraint(equalTo: all.widthAnchor).isActive = true
+        let preferred = single.widthAnchor.constraint(equalToConstant: titles.map(width).max() ?? 44)
+        preferred.priority = .defaultHigh + 1
+        preferred.isActive = true
     }
 
     required init(coder: NSCoder) { fatalError() }
 
     func enable(_ count: Int, showFirst: Bool) {
-        single.setTitle(showFirst && count > 0 ? String(localized: "Show Match") : String(localized: "Replace"), for: .normal)
+        single.setTitle(showFirst && count > 0 ? showTitle : replaceTitle, for: .normal)
         single.isEnabled = count > 0 && field.markedTextRange == nil
         all.isEnabled = single.isEnabled
     }
@@ -71,7 +91,7 @@ final class SourceReplacement: UIStackView {
     func confirm(in owner: SourceFileViewController, query: TimelineQuery, count: Int, apply: @escaping (String) -> Void) {
         guard let navigation = owner.navigationController, navigation.topViewController === owner else { return }
         let value = field.text ?? ""
-        let action = value.isEmpty ? String(localized: "Delete") : String(localized: "Replace All")
+        let action = value.isEmpty ? String(localized: "Delete") : allTitle
         let page = SettingsList(style: .plain)
         page.title = owner.title
         page.navigationItem.rightBarButtonItem = UIBarButtonItem(primaryAction: UIAction(title: String(localized: "Cancel")) {

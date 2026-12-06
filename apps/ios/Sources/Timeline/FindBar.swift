@@ -14,6 +14,10 @@ class FindBar: UIView, UITextFieldDelegate {
     private let nextButton = UIButton(type: .system)
     private let closeButton = UIButton(type: .system)
     var replacement: SourceReplacement?
+    private var replacing: Bool { replacement?.isHidden == false }
+    private var previewTitle: String {
+        replacing ? String(localized: "Show search and replacement") : String(localized: "Show search text")
+    }
     var showsPart: Bool { false }
     var onRead: (() -> Void)?
     var onVisibilityChange: ((Bool) -> Void)?
@@ -32,8 +36,7 @@ class FindBar: UIView, UITextFieldDelegate {
         field.addTarget(self, action: #selector(editedQuery), for: .editingChanged)
         addSubview(field)
         expand.setImage(UIImage(systemName: "arrow.up.left.and.arrow.down.right"), for: .normal)
-        expand.accessibilityLabel = String(localized: "Show search text")
-        expand.addTarget(self, action: #selector(showSearchText), for: .touchUpInside)
+        expand.addTarget(self, action: #selector(showSearchText(_:)), for: .touchUpInside)
         addSubview(expand)
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (bar: FindBar, _) in
             bar.measureQuery()
@@ -84,7 +87,7 @@ class FindBar: UIView, UITextFieldDelegate {
     }
 
     @objc private func editedQuery() {
-        measureQuery()
+        if !replacing { measureQuery() }
         queryChanged()
     }
 
@@ -98,13 +101,20 @@ class FindBar: UIView, UITextFieldDelegate {
         superview?.setNeedsLayout()
     }
 
-    @objc private func showSearchText() {
+    @objc private func showSearchText(_ sender: UIButton) {
         var owner: UIResponder? = next
         while let current = owner, !(current is UIViewController) { owner = current.next }
         guard let page = owner as? UIViewController, page.presentedViewController == nil else { return }
-        let sheet = UIAlertController(title: field.text, message: nil, preferredStyle: .actionSheet)
+        var title = field.text ?? ""
+        if let replacement, replacing {
+            let value = replacement.field.text ?? ""
+            title = String(localized: "Find") + "\n" + title.debugDescription + "\n\n"
+                + String(localized: "Replacement") + "\n" + value.debugDescription
+        }
+        let sheet = UIAlertController(title: title, message: nil, preferredStyle: .actionSheet)
         sheet.addAction(UIAlertAction(title: String(localized: "Close"), style: .default))
-        sheet.popoverPresentationController?.sourceView = expand
+        sheet.popoverPresentationController?.sourceView = sender
+        sheet.popoverPresentationController?.sourceRect = sender.bounds
         page.present(sheet, animated: true)
     }
 
@@ -120,14 +130,22 @@ class FindBar: UIView, UITextFieldDelegate {
                 self?.queryChanged()
             }
         }
-        settings.menu = UIMenu(children: [
+        var items: [UIMenuElement] = [
             UIMenu(options: [.displayInline, .singleSelection], children: choices),
             UIAction(title: String(localized: "Match Case"), state: matchCase ? .on : .off) { [weak self] _ in
                 self?.matchCase.toggle()
                 self?.updateMenu()
                 self?.queryChanged()
             }
-        ])
+        ]
+        expand.accessibilityLabel = previewTitle
+        if replacing {
+            items.append(UIAction(title: previewTitle, image: expand.image(for: .normal)) { [weak self] _ in
+                guard let self else { return }
+                showSearchText(settings)
+            })
+        }
+        settings.menu = UIMenu(children: items)
         settings.isSelected = matchCase || method != .contains
     }
 
@@ -135,22 +153,22 @@ class FindBar: UIView, UITextFieldDelegate {
         max(44, field.intrinsicContentSize.height, count.font.lineHeight * (showsPart ? 2 : 1))
     }
 
-    // Keep the buttons still as counts change. A long query takes its own row.
+    // Keep Replace in place while typing in either field. Both values are in Search options.
     private func layout(for width: CGFloat) -> (stack: Bool, inline: Bool, query: CGFloat, controlsEnd: CGFloat) {
         let large = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
         let buttons: CGFloat = showsPart ? 236 : 208
         let space = width - 44 - buttons
-        // Keep the replacement field and its two actions together on short landscape displays.
-        let inline = replacement?.isHidden == false && !large && space >= 44 + 240
-        let compact = inline ? min(floor(space * 0.4), space - 240) : space
-        let stack = width < 390 || large || queryWidth > compact
-        return (stack, inline, stack ? width : compact, compact + buttons)
+        let compact = floor(space * 0.4)
+        let inline = replacing && !large && compact >= 160 && space - compact >= (replacement?.minimumWidth ?? 0)
+        let stack = width < 390 || large || (!replacing && queryWidth > space)
+        let query = inline ? compact : space
+        return (stack, inline, stack ? width : query, query + buttons)
     }
 
     override func sizeThatFits(_ size: CGSize) -> CGSize {
         let layout = layout(for: size.width)
         var rows: CGFloat = layout.stack ? 2 : 1
-        if replacement?.isHidden == false && !layout.inline { rows += 1 }
+        if replacing && !layout.inline { rows += 1 }
         return CGSize(width: size.width, height: rowHeight * rows)
     }
 
@@ -160,7 +178,7 @@ class FindBar: UIView, UITextFieldDelegate {
         let layout = layout(for: bounds.width)
         let available = bounds.width - 44
         let y = layout.stack ? rowHeight : 0
-        expand.isHidden = !layout.stack || !field.hasText
+        expand.isHidden = !layout.stack || (!replacing && !field.hasText)
         expand.frame = CGRect(x: 0, y: y, width: 44, height: rowHeight)
         let start = layout.stack ? (expand.isHidden ? 0 : expand.frame.maxX) : layout.query
         field.frame = CGRect(x: 0, y: 0, width: layout.query, height: rowHeight)
@@ -177,6 +195,7 @@ class FindBar: UIView, UITextFieldDelegate {
     }
 
     func show() {
+        updateMenu()
         measureQuery()
         if isHidden {
             isHidden = false

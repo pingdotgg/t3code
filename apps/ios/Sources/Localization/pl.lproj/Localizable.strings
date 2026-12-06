@@ -506,6 +506,7 @@
 "Expanded" = "Rozwinięte";
 "Expected" = "Oczekiwane";
 "Expires %@" = "Wygasa %@";
+"Export cancelled" = "Anulowano eksport";
 "External sites are blocked." = "Dostęp do zewnętrznych witryn jest zablokowany.";
 "Failed" = "Nieudane";
 "Failing" = "Niezaliczone";
@@ -523,6 +524,8 @@
 "File change" = "Zmiana pliku";
 "File path" = "Ścieżka pliku";
 "Files" = "Pliki";
+"Files confirmed %lld of %lld" = "Aplikacja Pliki potwierdziła %lld z %lld";
+"Files did not confirm the export" = "Aplikacja Pliki nie potwierdziła eksportu";
 "Files to commit" = "Pliki do zatwierdzenia";
 "Filter" = "Filtruj";
 "Filter and organize threads" = "Filtruj i porządkuj wątki";
@@ -1100,7 +1103,8 @@
 "Save current view…" = "Zapisz bieżący widok…";
 "Save damaged file to Files" = "Zachowaj uszkodzony plik w aplikacji Pliki";
 "Save draft" = "Zapisz szkic";
-"Save earlier backup to Files" = "Zachowaj wcześniejszą kopię w aplikacji Pliki";
+"Save earlier damaged backup %lld to Files" = "Zachowaj wcześniejszą kopię nr %lld uszkodzonego pliku w aplikacji Pliki";
+"Save earlier text backup %lld to Files" = "Zachowaj wcześniejszą kopię tekstu nr %lld w aplikacji Pliki";
 "Save files from %@?" = "Zapisać pliki z serwera %@?";
 "Save first backup to Files" = "Zachowaj pierwszą kopię w aplikacji Pliki";
 "Save latest repair backup to Files" = "Zachowaj ostatnią kopię sprzed naprawy w aplikacji Pliki";
@@ -1195,6 +1199,7 @@
 "Show Preview" = "Pokaż podgląd";
 "Show replies" = "Pokaż odpowiedzi";
 "Show skipped" = "Pokaż pominięte";
+"Show search and replacement" = "Pokaż szukany tekst i tekst zastępujący";
 "Show search text" = "Pokaż szukany tekst";
 "Show Source" = "Pokaż źródło";
 "Show the full range" = "Pokaż cały okres";

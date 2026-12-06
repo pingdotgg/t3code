@@ -506,6 +506,7 @@
 "Expanded" = "展开";
 "Expected" = "预期行为";
 "Expires %@" = "%@ 到期";
+"Export cancelled" = "已取消导出";
 "External sites are blocked." = "已阻止访问外部网站。";
 "Failed" = "失败";
 "Failing" = "失败";
@@ -523,6 +524,8 @@
 "File change" = "文件修改";
 "File path" = "文件路径";
 "Files" = "文件";
+"Files confirmed %lld of %lld" = "“文件”已确认 %1$lld 项，共 %2$lld 项";
+"Files did not confirm the export" = "“文件”未确认导出";
 "Files to commit" = "待提交文件";
 "Filter" = "筛选";
 "Filter and organize threads" = "筛选和整理会话";
@@ -1100,7 +1103,8 @@
 "Save current view…" = "保存当前视图…";
 "Save damaged file to Files" = "将损坏的文件保存到“文件”";
 "Save draft" = "保存草稿";
-"Save earlier backup to Files" = "将较早的备份保存到“文件”";
+"Save earlier damaged backup %lld to Files" = "将损坏文件的较早备份 %lld 保存到“文件”";
+"Save earlier text backup %lld to Files" = "将较早的文本备份 %lld 保存到“文件”";
 "Save files from %@?" = "保存来自 %@ 的文件？";
 "Save first backup to Files" = "将首次备份保存到“文件”";
 "Save latest repair backup to Files" = "将最近一次修复前的备份保存到“文件”";
@@ -1195,6 +1199,7 @@
 "Show Preview" = "显示预览";
 "Show replies" = "显示回复";
 "Show skipped" = "显示已跳过的步骤";
+"Show search and replacement" = "显示搜索文本和替换文本";
 "Show search text" = "显示搜索文本";
 "Show Source" = "显示源码";
 "Show the full range" = "显示整个时间段";

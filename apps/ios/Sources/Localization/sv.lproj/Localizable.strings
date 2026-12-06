@@ -506,6 +506,7 @@
 "Expanded" = "Utfällda";
 "Expected" = "Förväntat";
 "Expires %@" = "Går ut %@";
+"Export cancelled" = "Exporten avbröts";
 "External sites are blocked." = "Externa webbplatser är blockerade.";
 "Failed" = "Misslyckades";
 "Failing" = "Misslyckade";
@@ -523,6 +524,8 @@
 "File change" = "Filändring";
 "File path" = "Filsökväg";
 "Files" = "Filer";
+"Files confirmed %lld of %lld" = "Filer bekräftade %lld av %lld";
+"Files did not confirm the export" = "Filer bekräftade inte exporten";
 "Files to commit" = "Filer att checka in";
 "Filter" = "Filtrera";
 "Filter and organize threads" = "Filtrera och ordna trådar";
@@ -1100,7 +1103,8 @@
 "Save current view…" = "Spara aktuell vy…";
 "Save damaged file to Files" = "Spara skadad fil i Filer";
 "Save draft" = "Spara utkast";
-"Save earlier backup to Files" = "Spara tidigare säkerhetskopia i Filer";
+"Save earlier damaged backup %lld to Files" = "Spara tidigare kopia %lld av den skadade filen i Filer";
+"Save earlier text backup %lld to Files" = "Spara tidigare textkopia %lld i Filer";
 "Save files from %@?" = "Spara filer från %@?";
 "Save first backup to Files" = "Spara första säkerhetskopian i Filer";
 "Save latest repair backup to Files" = "Spara senaste kopian före reparationen i Filer";
@@ -1195,6 +1199,7 @@
 "Show Preview" = "Visa förhandsvisning";
 "Show replies" = "Visa svar";
 "Show skipped" = "Visa överhoppade";
+"Show search and replacement" = "Visa söktext och ersättningstext";
 "Show search text" = "Visa söktext";
 "Show Source" = "Visa källa";
 "Show the full range" = "Visa hela perioden";
