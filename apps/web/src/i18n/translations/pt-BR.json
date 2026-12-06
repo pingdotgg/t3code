@@ -13137,7 +13137,8 @@
   "6e84ecf5a4e51f07": "{count, plural, one {Pelo menos {count} thread} other {Pelo menos {count} threads}}",
   "035b0115bf807d00": "Mover para cima",
   "2b6c4d8b81e325b5": "Mover para baixo",
-  "63c9c5d51a923eee": "Todas as conversas",
+  "74cfa668bc7b6047": "Mostrar mais",
+  "32f5640d4605b627": "Mostrar menos",
   "a7133a04c11b724c": "Todas as conversas em {project}",
   "8e96e844c031d3e0": "Plugin",
   "4532ebb7ce1d3257": "Nenhuma menção correspondente."
