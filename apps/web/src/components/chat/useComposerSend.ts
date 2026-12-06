@@ -581,7 +581,8 @@ export function useComposerSend(input: ComposerSendInput) {
       );
       return;
     }
-    const heldForImages = directAnnotation ? null : holdComposerSend(composerDraftTarget);
+    // A direct annotation sends the whole draft too, so it waits for the same images.
+    const heldForImages = holdComposerSend(composerDraftTarget);
     if (heldForImages) {
       if ((await heldForImages).status === "cancelled") return;
       const draftAfterHold = useComposerDraftStore.getState().getComposerDraft(composerDraftTarget);

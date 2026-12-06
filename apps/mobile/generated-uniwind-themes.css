@@ -84,6 +84,7 @@
       --color-user-bubble-skill-foreground: #1b4ed8;
       --color-backdrop: rgba(0, 0, 0, 0.22);
       --color-drawer: #fafafa;
+      --color-model-canvas: #fafafa;
       --color-drawer-foreground: #27272a;
       --color-drawer-foreground-muted: #71717b;
       --color-drawer-border: #e4e4e7;
@@ -247,6 +248,7 @@
       --color-user-bubble-skill-foreground: #4678f2;
       --color-backdrop: rgba(0, 0, 0, 0.48);
       --color-drawer: #000000;
+      --color-model-canvas: #000000;
       --color-drawer-foreground: #f1f3f7;
       --color-drawer-foreground-muted: #a3a3a3;
       --color-drawer-border: #141414;
@@ -410,6 +412,7 @@
       --color-user-bubble-skill-foreground: #c12269;
       --color-backdrop: rgba(0, 0, 0, 0.22);
       --color-drawer: #f2e1f4;
+      --color-model-canvas: #f2e1f4;
       --color-drawer-foreground: #454554;
       --color-drawer-foreground-muted: #ac1668;
       --color-drawer-border: #eceae9;
@@ -573,6 +576,7 @@
       --color-user-bubble-skill-foreground: #cb709a;
       --color-backdrop: rgba(0, 0, 0, 0.48);
       --color-drawer: #171018;
+      --color-model-canvas: #171018;
       --color-drawer-foreground: #f4f4f5;
       --color-drawer-foreground-muted: #e7d0dd;
       --color-drawer-border: #322028;
@@ -736,6 +740,7 @@
       --color-user-bubble-skill-foreground: #815a0e;
       --color-backdrop: rgba(0, 0, 0, 0.22);
       --color-drawer: #e2ede7;
+      --color-model-canvas: #e2ede7;
       --color-drawer-foreground: #241523;
       --color-drawer-foreground-muted: #645f64;
       --color-drawer-border: #cbd3d0;
@@ -899,6 +904,7 @@
       --color-user-bubble-skill-foreground: #eed295;
       --color-backdrop: rgba(0, 0, 0, 0.48);
       --color-drawer: #21362b;
+      --color-model-canvas: #21362b;
       --color-drawer-foreground: #fffaff;
       --color-drawer-foreground-muted: #aab0af;
       --color-drawer-border: #6f7a75;
@@ -1062,6 +1068,7 @@
       --color-user-bubble-skill-foreground: #0a6c72;
       --color-backdrop: rgba(0, 0, 0, 0.22);
       --color-drawer: #e4ecf2;
+      --color-model-canvas: #e4ecf2;
       --color-drawer-foreground: #241523;
       --color-drawer-foreground-muted: #655e69;
       --color-drawer-border: #cdd2d9;
@@ -1225,6 +1232,7 @@
       --color-user-bubble-skill-foreground: #75d8dd;
       --color-backdrop: rgba(0, 0, 0, 0.48);
       --color-drawer: #1e2d3b;
+      --color-model-canvas: #1e2d3b;
       --color-drawer-foreground: #fffaff;
       --color-drawer-foreground-muted: #a2a5ae;
       --color-drawer-border: #6d757f;
@@ -1388,6 +1396,7 @@
       --color-user-bubble-skill-foreground: #b13535;
       --color-backdrop: rgba(0, 0, 0, 0.22);
       --color-drawer: #f3eae5;
+      --color-model-canvas: #f3eae5;
       --color-drawer-foreground: #241523;
       --color-drawer-foreground-muted: #6a5d64;
       --color-drawer-border: #dad0ce;
@@ -1551,6 +1560,7 @@
       --color-user-bubble-skill-foreground: #fab6ad;
       --color-backdrop: rgba(0, 0, 0, 0.48);
       --color-drawer: #39281f;
+      --color-model-canvas: #39281f;
       --color-drawer-foreground: #fffaff;
       --color-drawer-foreground-muted: #aca2a1;
       --color-drawer-border: #7e716e;
@@ -1714,6 +1724,7 @@
       --color-user-bubble-skill-foreground: #a82c87;
       --color-backdrop: rgba(0, 0, 0, 0.22);
       --color-drawer: #edeaf4;
+      --color-model-canvas: #edeaf4;
       --color-drawer-foreground: #241523;
       --color-drawer-foreground-muted: #685d6a;
       --color-drawer-border: #d5d0db;
@@ -1877,6 +1888,7 @@
       --color-user-bubble-skill-foreground: #f099d8;
       --color-backdrop: rgba(0, 0, 0, 0.48);
       --color-drawer: #272139;
+      --color-model-canvas: #272139;
       --color-drawer-foreground: #fffaff;
       --color-drawer-foreground-muted: #9b97a4;
       --color-drawer-border: #736d7e;

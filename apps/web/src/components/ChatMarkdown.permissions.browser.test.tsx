@@ -29,6 +29,11 @@ const state = vi.hoisted(() => ({
   pullRequests: [] as ThreadPullRequestLink[],
 }));
 
+const modelView = vi.hoisted(() => ({ request: vi.fn() }));
+vi.mock(import("./files/modelNotes"), async (original) => ({
+  ...(await original()),
+  requestModelView: modelView.request,
+}));
 vi.mock(import("../state/use-atom-query-runner"), async (original) => ({
   ...(await original()),
   useAtomQueryRunner: (() => state.search) as never,
@@ -230,6 +235,18 @@ it("removes host actions after revocation while keeping file preview and copying
   await act(async () => screen.anchor().click());
   expect(state.openFile).toHaveBeenCalledWith(threadRef, "docs/readme.md", undefined);
   expect(state.openEditor).not.toHaveBeenCalled();
+});
+
+it("opens an agent's 3D model link at the camera its #view= fragment saved", async () => {
+  using _setup = setup();
+  modelView.request.mockReset();
+  await using screen = await renderMarkdown("[the clamp](assets/part.glb#view=1,2,3,0,0.5,0)");
+  await act(async () => screen.anchor().click());
+  expect(state.openFile).toHaveBeenCalledWith(threadRef, "assets/part.glb", undefined);
+  expect(modelView.request).toHaveBeenCalledWith(threadRef.environmentId, "assets/part.glb", {
+    position: [1, 2, 3],
+    target: [0, 0.5, 0],
+  });
 });
 
 it.each(["link-to-thread"])("rechecks %s after a native context menu returns", async (action) => {

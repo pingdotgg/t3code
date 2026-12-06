@@ -100,6 +100,7 @@ import * as ServerSecretStore from "../src/auth/ServerSecretStore.ts";
 import * as SessionStore from "../src/auth/SessionStore.ts";
 import * as BackgroundPolicy from "../src/background/BackgroundPolicy.ts";
 import * as HostPowerMonitor from "../src/background/HostPowerMonitor.ts";
+import * as Blender from "../src/blender/Blender.ts";
 import * as CheckpointDiffQuery from "../src/checkpointing/CheckpointDiffQuery.ts";
 import * as NpmRelease from "../src/cloud/npmRelease.ts";
 import * as ServerSelfUpdate from "../src/cloud/selfUpdate.ts";
@@ -1329,6 +1330,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
           managedDirectory: "/unused",
           supported: true,
         }),
+        Layer.mock(Blender.Blender)({ hasOpenedScene: () => false }),
         Layer.mock(CheckpointDiffQuery.CheckpointDiffQuery)({}),
         Layer.mock(NativeChildWorkQuery.NativeChildWorkQuery)({}),
         Layer.mock(CodexInstallation.CodexInstallation)({ managedDirectory: "/unused" }),

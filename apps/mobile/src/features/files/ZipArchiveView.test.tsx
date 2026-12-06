@@ -143,6 +143,8 @@ vi.mock("./AudioFilePreview", () => ({ AudioFilePreview: () => null }));
 vi.mock("./EpubFilePreview", () => ({ EpubFilePreview: () => null }));
 vi.mock("./FileMarkdownPreview", () => ({ FileMarkdownPreview: () => null }));
 vi.mock("./WorkspaceFileWebPreview", () => ({ WorkspaceFileWebPreview: () => null }));
+vi.mock("./ModelFilePreview", () => ({ ModelFilePreview: () => null }));
+vi.mock("../../state/session", () => ({ useEnvironmentScope: () => true }));
 vi.mock("../threads/HtmlRenderWebView", () => ({ HtmlRenderWebView: () => null }));
 vi.mock("../settings/appearance/AppearancePreferencesProvider", () => ({
   useAppearancePreferences: () => ({

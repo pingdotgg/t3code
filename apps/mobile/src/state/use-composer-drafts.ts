@@ -406,6 +406,33 @@ export function insertComposerDraftContext(
   return inserted;
 }
 
+/**
+ * Rewrites a draft's context records and attachments in place, and its text when given. `update`
+ * returns null to leave the draft alone; the attachments it drops are released.
+ */
+export function updateComposerDraftContext(
+  draftKey: string,
+  update: (draft: ComposerDraft) => {
+    readonly text?: string;
+    readonly context: OrchestrationMessageContext | undefined;
+    readonly attachments: ReadonlyArray<DraftComposerAttachment>;
+    readonly modelNotes?: ReadonlyArray<ComposerDraftModelNotes>;
+  } | null,
+): boolean {
+  let removed: ReadonlyArray<DraftComposerAttachment> = [];
+  let updated = false;
+  updateComposerDrafts((current) => {
+    const draft = normalizeDraft(current[draftKey]);
+    const next = update(draft);
+    if (!next || next.attachments.length > PROVIDER_SEND_TURN_MAX_ATTACHMENTS) return current;
+    updated = true;
+    removed = draft.attachments.filter((attachment) => !next.attachments.includes(attachment));
+    return { ...current, [draftKey]: { ...draft, ...next } };
+  });
+  scheduleUnusedComposerAttachmentCleanup(removed);
+  return updated;
+}
+
 function draftWithInsertedContext(
   draftKey: string,
   draft: ComposerDraft,
@@ -450,6 +477,8 @@ export interface ComposerDraft {
   readonly text: string;
   readonly context?: OrchestrationMessageContext;
   readonly attachments: ReadonlyArray<DraftComposerAttachment>;
+  /** Surface pins behind the draft's 3D model annotations, so they stay editable across launches. */
+  readonly modelNotes?: ReadonlyArray<ComposerDraftModelNotes>;
   readonly importedShareIds?: ReadonlyArray<string>;
   readonly modelSelection?: ModelSelection;
   readonly runtimeMode?: RuntimeMode;
@@ -518,6 +547,31 @@ const ComposerDraftProjectSchema = Schema.Struct({
   createdAt: Schema.String,
 });
 
+const Vec3Schema = Schema.Tuple([Schema.Finite, Schema.Finite, Schema.Finite]);
+
+const ComposerDraftModelNotesSchema = Schema.Struct({
+  annotationId: Schema.String,
+  /** The model's workspace path, or `attachment:<id>` for a chat attachment. */
+  file: Schema.String,
+  name: Schema.String,
+  path: Schema.NullOr(Schema.String),
+  revision: Schema.String,
+  view: Schema.Struct({ position: Vec3Schema, target: Vec3Schema }),
+  notes: Schema.Array(
+    Schema.Struct({
+      id: Schema.String,
+      number: Schema.Number,
+      text: Schema.String,
+      point: Vec3Schema,
+      normal: Vec3Schema,
+      stale: Schema.Boolean,
+    }),
+  ),
+  nextNumber: Schema.Number,
+  createdAt: Schema.String,
+});
+export type ComposerDraftModelNotes = typeof ComposerDraftModelNotesSchema.Type;
+
 // Recovery can exceed send limits; keep payloads reloadable and let send guards request trimming.
 const PersistedComposerContextSchema = Schema.Struct({
   version: Schema.Literal(1),
@@ -528,6 +582,7 @@ const ComposerDraftSchema = Schema.Struct({
   text: Schema.String,
   context: Schema.optional(PersistedComposerContextSchema),
   attachments: Schema.Array(DraftComposerAttachmentSchema),
+  modelNotes: Schema.optional(ForwardCompatibleArray(ComposerDraftModelNotesSchema)),
   importedShareIds: Schema.optional(Schema.Array(Schema.String)),
   modelSelection: Schema.optional(ModelSelectionSchema),
   runtimeMode: Schema.optional(RuntimeModeSchema),
@@ -1770,6 +1825,7 @@ export function clearComposerDraftContentState(
   const {
     importedShareIds: _importedShareIds,
     context: _context,
+    modelNotes: _modelNotes,
     modelSelection,
     workspaceSelection,
     project: _project,
@@ -1933,6 +1989,7 @@ export function sameComposerDraftState(a: ComposerDraft, b: ComposerDraft): bool
     a.text === b.text &&
     a.attachments === b.attachments &&
     a.context === b.context &&
+    a.modelNotes === b.modelNotes &&
     a.importedShareIds === b.importedShareIds &&
     a.modelSelection === b.modelSelection &&
     a.runtimeMode === b.runtimeMode &&

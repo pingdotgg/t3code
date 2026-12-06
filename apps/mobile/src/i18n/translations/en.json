@@ -13485,5 +13485,166 @@
     ]
   ],
   "172bd168010e1783": "No speech model matches.",
-  "15cf1e5f6faf65ee": "No voice matches."
+  "15cf1e5f6faf65ee": "No voice matches.",
+  "6fa3b1e6ed0c6710": "Blender preview unavailable",
+  "5c7f9f4eecf6f337": "Blender previews need the .blend in a workspace. Save it in a project's folder and open it from Workspace Files.",
+  "ee758bfdcfcfb4b8": "Blender previews open once this thread has started. Send a message, then open the file again.",
+  "fada2f9bd282f967": ["Saved thumbnail of ", ["name"]],
+  "c81fffce0f10fa67": ["Blender previews are off on ", ["environment"]],
+  "f42f55947b5d629b": "Settings → Labs",
+  "27e2a7070231db49": "Enable previews",
+  "d355d0d993931f9a": "Viewport",
+  "c17f620d5be9bfe3": "Camera Render",
+  "a1e31c4f53382ee3": "Previewing .blend files needs permission to run Blender on this environment.",
+  "8ab25634f420cdc6": "The render could not be sent to the chat.",
+  "846dbb7083828898": "Updating from Blender",
+  "d29b36fcd91d25c6": [["problem"], " Tap to try again."],
+  "7a0a72ea59913504": "Exporting from Blender…",
+  "6c603b305f0f94c0": "The render was cancelled.",
+  "bbc388afb879470f": ["Camera render of ", ["name"]],
+  "9e686385d1237aa6": "Rendering through the scene camera…",
+  "a70a4d999f28752a": "Render the scene's active camera with its own render engine.",
+  "8a53647ab10f9e62": "Render progress",
+  "a63a7d2246359eb3": "Cancel",
+  "53e39aa2515b39af": "Render",
+  "9107de4f22cd5322": "Send render to chat",
+  "2495f58faa692508": "Blender previews are off on this environment. Turn them on in Settings → Labs.",
+  "610124e9c07c7658": "Blender is missing or too old on this environment. Check Settings → Labs.",
+  "a5916c121937b42d": "This file no longer exists.",
+  "5b85376539c18a3a": "Only .blend files in this thread's workspace can be previewed.",
+  "4cfe7195af3e0489": "This thread is no longer available.",
+  "d3c5e444730eeb5f": "Too many Blender jobs are running. Try again when one finishes.",
+  "a90a53240cf5332f": "That Blender job has ended.",
+  "cc2ea1e4689d27f6": "This scene has no active camera. Set one in Blender, then render again.",
+  "4b15ba27d2789164": ["The render took longer than ", ["minutes"], " minutes and was stopped."],
+  "cfbcc29e78d87e3d": "Blender took too long to export this scene.",
+  "7d88c1aa9bdec238": "Blender did not start on this environment.",
+  "a192a8114877a589": "Blender could not finish.",
+  "8b175ea8c647a19d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " object"],
+        "other": [["count"], " objects"]
+      }
+    ]
+  ],
+  "1cca2533da113c23": [["triangles"], " tris"],
+  "ddd28bdeee70b8be": "Shaded",
+  "a0ebe30c37e7b870": "Clay",
+  "c5001074f494975c": "Wireframe",
+  "b062a7aa4861a6dc": "Iso",
+  "1f45417933ec1504": "Front",
+  "f5fbdebd9d0cfc73": "Left",
+  "74e5d6f67adddcb2": "Right",
+  "69e96dad1074204d": "Top",
+  "39ffa14cd2534f52": "Fit",
+  "3bf009c9b12b7fec": "This 3D model could not be read.",
+  "b6fa58dceb1f4a4d": "This 3D model is too large to preview.",
+  "1b5855ab98eb4827": "This 3D model's geometry data is missing or outside the workspace.",
+  "eb80c7655b699bef": "3D previews need WebGL, which is unavailable.",
+  "c2674e49083d3ae7": "The 3D model could not be downloaded.",
+  "f4fb9ca0bb27ab47": "The 3D viewer stopped.",
+  "3a4cdb5f6bf489cc": "3D preview unavailable",
+  "eb924c906eded27a": "Fit the model in view",
+  "f6abb10dbe18035c": "Capture again",
+  "65a6346bae293402": "Shading",
+  "378a6955664085ef": "Floor grid",
+  "03db396549005c5a": "Camera",
+  "e55e993c46080291": "Annotate",
+  "df0e5b95c1425f9a": "Capture view",
+  "02d629041dacfe3c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " mesh"],
+        "other": [["count"], " meshes"]
+      }
+    ],
+    " · ",
+    ["triangles"],
+    " tris · ",
+    ["dimensions"]
+  ],
+  "0f08701520650d01": "Loading 3D model…",
+  "6ea9c289bb97c514": "The view could not be captured.",
+  "559b9c2584333c37": "View",
+  "d606df59b4ebb5e5": [
+    "View · ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " pin"],
+        "other": [["count"], " pins"]
+      }
+    ]
+  ],
+  "ce41d565ff647aa9": "Remove 3D capture",
+  "1a17a3b7ceee4110": ["Note ", ["number"]],
+  "b506ac441d03826c": "Add a note",
+  "554ee751adf634f0": ["Remove note ", ["number"]],
+  "35f16b5452140293": "Stale",
+  "712c8e64c19ee86f": ["Open view of ", ["name"]],
+  "79cc4ca243f297a7": "Open view",
+  "a2574f8f3909bcee": "Download",
+  "ba618a2068d78fe5": "Could not attach the 3D capture",
+  "6f090fa56b86ee43": "Remove some attachments or context from the draft and try again.",
+  "76cb621ff019d5d8": "These notes are too long to send",
+  "1842bc879900be53": "Shorten or remove a note, then save this one again.",
+  "a06f81df2ed0a5ca": "Blender",
+  "d7afb0942693fedd": [
+    "Preview workspace .blend files and render their camera. Blender ",
+    ["minimum"],
+    " LTS or newer runs on each environment that turns this on."
+  ],
+  "41fa7468c7add496": "Checking for Blender…",
+  "4674696dcaf49135": "Set path",
+  "1d99d955970297d3": ["Blender previews on ", ["environment"]],
+  "5082c44c910c3cfd": ["Blender executable on ", ["environment"]],
+  "33b016108bfbec4d": "Executable override: auto-detect",
+  "aab2d07bb3709b84": "No Blender at the override path.",
+  "cf9285b8fbc37990": ["Not found. Needs ", ["minimum"], " LTS or newer."],
+  "8b389be7aa8aa28d": [
+    "Blender ",
+    ["version"],
+    " is too old. Needs ",
+    ["minimum"],
+    " LTS or newer."
+  ],
+  "339e844206197226": [["path"], " could not be started."],
+  "21ab7d1e99850da1": [["path"], " did not answer in time."],
+  "56acbcd23c231022": [["path"], " exited with code ", ["code"], "."],
+  "a3cf52a3fe2b733e": [["path"], " did not report a Blender version."],
+  "1551d30392707c7d": "Send to chat",
+  "5e9b31b2d00d38e6": [
+    "This animation has ",
+    ["frames"],
+    " frames, which exceeds the ",
+    ["max"],
+    "-frame preview limit."
+  ],
+  "72281dd72bc44612": [
+    "Render a ",
+    ["frames"],
+    "-frame animation (",
+    ["fps"],
+    " fps) through the scene camera."
+  ],
+  "e6f92d260f50c1c0": "Render the scene's frame range through the scene camera.",
+  "ac4753ddc1335359": "Send animation to chat",
+  "43f98b2530b7ad15": "Rendering animation through the scene camera…",
+  "9114d527b1800565": "Still",
+  "42259b0d5655760a": "Animation",
+  "11fc8c350ea5543c": ["This animation exceeds the ", ["max"], "-frame preview limit."],
+  "48ed9d2dee0e12fc": [
+    "The animation render took longer than ",
+    ["minutes"],
+    " minutes and was stopped."
+  ],
+  "0c2ae23d170c25cb": ["Shading: ", ["shading"]],
+  "048158620768c174": ["Camera preset: ", ["preset"]],
+  "354a873581e7435e": "Fit model to view"
 }

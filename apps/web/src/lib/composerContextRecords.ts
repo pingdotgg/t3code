@@ -1,3 +1,4 @@
+import { modelAnnotationTarget } from "@t3tools/client-runtime/model-preview/annotations";
 import {
   capitalizeTerm,
   sourceControlClients,
@@ -304,6 +305,9 @@ export function previewAnnotationContextLabel(
   annotation: PreviewAnnotationPayload,
   resolve?: MessageResolver,
 ): string {
+  // A model's notes change while it is in the draft; its file name stays put.
+  const model = modelAnnotationTarget(annotation.pageUrl);
+  if (model) return model.name;
   const comment = annotation.comment.trim().replace(/\s+/g, " ");
   if (comment) {
     if (comment.length <= PREVIEW_LABEL_MAX_CHARS) return comment;

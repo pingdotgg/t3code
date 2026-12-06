@@ -167,6 +167,18 @@ function FilePreviewDownloadSize({ src, sizeBytes }: FileDownloadSize) {
   ) : null;
 }
 
+/** A file this surface cannot show, and why, when nothing went wrong. */
+export function FileSurfaceUnavailable(props: { readonly message: string }) {
+  return (
+    <div
+      role="status"
+      className="flex min-h-0 flex-1 items-center justify-center px-6 text-center text-xs leading-relaxed text-muted-foreground"
+    >
+      <p className="max-w-sm">{props.message}</p>
+    </div>
+  );
+}
+
 export function FileSurfaceFailure(props: {
   readonly message: string;
   readonly onRetry?: (() => void) | undefined;

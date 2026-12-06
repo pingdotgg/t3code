@@ -2,6 +2,7 @@ import { createMemoryHistory } from "@tanstack/react-router";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { ORCHESTRATION_V2_WS_METHODS, RunId, ThreadId, WS_METHODS } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import { modelAnnotationUrl } from "@t3tools/client-runtime/model-preview/annotations";
 import type * as Context from "effect/Context";
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
@@ -30,6 +31,7 @@ import {
   type FakeDriver,
 } from "../../test/fakeEnvironment";
 import { act, render, stubGlobal } from "../../test/render";
+import { useRightPanelStore } from "~/rightPanelStore";
 
 const PNG = Uint8Array.from(
   atob(
@@ -355,6 +357,68 @@ it("a file picked after the phone composer collapses still attaches", async () =
   input!.dispatchEvent(new Event("change", { bubbles: true }));
 
   await expect.element(page.getByRole("img", { name: "picked.png" })).toBeVisible();
+});
+
+it("keeps a 3D view's card and numbered notes in the phone composer after focus leaves it", async () => {
+  const thread = threadWithHistory("thread-model-notes", 1);
+  using _environment = installFakeEnvironment([thread]);
+  await page.viewport(390, 844);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+  const editor = page.getByTestId("composer-editor");
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+  const view = { position: [3, 4, 5], target: [0, 0, 0] } as const;
+  await act(() =>
+    useComposerDraftStore.getState().addPreviewAnnotation(threadRef, {
+      id: "model-view",
+      pageUrl: modelAnnotationUrl({ name: "bracket.glb", path: "assets/bracket.glb", view }),
+      pageTitle: "bracket.glb",
+      comment:
+        "1. Lift the clamp 3 mm (at model point 1, 2, 3)\n" +
+        "2. Chamfer the arm (stale: placed on an earlier version of the model; the point may have moved)",
+      elements: [],
+      regions: [],
+      strokes: [],
+      styleChanges: [],
+      screenshot: null,
+      createdAt: "2026-01-01T00:00:00.000Z",
+    }),
+  );
+  // The card sits where a click would land, so focus moves the way a keyboard user's would.
+  const field = editor.element() as HTMLElement;
+  await act(() => field.focus());
+  await act(() => field.blur());
+
+  // Only live pins count; the stale one keeps its line.
+  await expect.element(page.getByText("View · 1 pin")).toBeVisible();
+  await expect.element(page.getByText("Lift the clamp 3 mm")).toBeVisible();
+  await expect.element(page.getByText("Chamfer the arm")).toBeVisible();
+
+  // On a phone the file opens over the chat, so the card's own action comes first here.
+  await page.getByRole("button", { name: "Open view of bracket.glb" }).click();
+  await vi.waitFor(() =>
+    expect(JSON.stringify(useRightPanelStore.getState())).toContain("assets/bracket.glb"),
+  );
+  await act(() => useRightPanelStore.getState().close(threadRef));
+
+  await page.getByRole("button", { name: "Remove bracket.glb" }).click();
+  await vi.waitFor(() =>
+    expect(
+      useComposerDraftStore.getState().getComposerDraft(threadRef)?.previewAnnotations ?? [],
+    ).toHaveLength(0),
+  );
+  await expect.element(page.getByText("Lift the clamp 3 mm")).not.toBeInTheDocument();
 });
 
 it("a stashed prompt ending in a file chip restores with the chip", async () => {

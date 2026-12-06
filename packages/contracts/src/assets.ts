@@ -6,6 +6,7 @@ import {
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   PROVIDER_SEND_TURN_SUPPORTED_IMAGE_MIME_TYPES,
 } from "./chatAttachment.ts";
+import { BlenderJobId, BlenderJobOutput } from "./blender.ts";
 import { ProjectFaviconPath } from "./project.ts";
 import { ToolActivityNativeAppReference } from "./providerRuntime.ts";
 import { EnvironmentThemeId } from "./server.ts";
@@ -30,6 +31,8 @@ export const AssetResource = Schema.Union([
   Schema.TaggedStruct("workspace-file", {
     threadId: ThreadId,
     path: TrimmedNonEmptyString.check(Schema.isMaxLength(ASSET_PATH_MAX_LENGTH)),
+    // A model's companion (`.bin`, `.mtl`, a texture): downloaded only while it resolves inside the root.
+    companion: Schema.optionalKey(Schema.Literal(true)),
   }),
   Schema.TaggedStruct("media-file", {
     threadId: ThreadId,
@@ -42,6 +45,7 @@ export const AssetResource = Schema.Union([
     cwd: TrimmedNonEmptyString.check(Schema.isMaxLength(ASSET_PATH_MAX_LENGTH)),
     path: TrimmedNonEmptyString.check(Schema.isMaxLength(ASSET_PATH_MAX_LENGTH)),
     disposition: Schema.optionalKey(Schema.Literal("attachment")),
+    companion: Schema.optionalKey(Schema.Literal(true)),
   }),
   Schema.TaggedStruct("attachment", {
     attachmentId: TrimmedNonEmptyString.check(Schema.isMaxLength(256)),
@@ -56,6 +60,18 @@ export const AssetResource = Schema.Union([
     threadId: ThreadId,
     itemId: TurnItemId,
     index: NonNegativeInt,
+  }),
+  // A Blender job's output, kept privately by the environment that ran it.
+  Schema.TaggedStruct("blender-output", {
+    threadId: ThreadId,
+    jobId: BlenderJobId,
+    output: BlenderJobOutput,
+    revision: Schema.optionalKey(NonNegativeInt),
+  }),
+  // The thumbnail a workspace `.blend` saved, read without running Blender.
+  Schema.TaggedStruct("blender-thumbnail", {
+    threadId: ThreadId,
+    path: TrimmedNonEmptyString.check(Schema.isMaxLength(ASSET_PATH_MAX_LENGTH)),
   }),
   Schema.TaggedStruct("project-favicon", {
     cwd: TrimmedNonEmptyString.check(Schema.isMaxLength(ASSET_PATH_MAX_LENGTH)),

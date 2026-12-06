@@ -125,6 +125,15 @@ export async function refreshAssetUrl(
   resource: AssetResource,
   signal?: AbortSignal,
 ): Promise<string | null> {
+  return (await refreshAssetGrant(environmentId, resource, signal))?.url ?? null;
+}
+
+/** {@link refreshAssetUrl} with the file revision the server reports for the signed bytes. */
+export async function refreshAssetGrant(
+  environmentId: EnvironmentId,
+  resource: AssetResource,
+  signal?: AbortSignal,
+): Promise<{ readonly url: string; readonly fileRevision: string | null } | null> {
   const connectionAtom = environmentSession.preparedConnectionValueAtom(environmentId);
   if (appAtomRegistry.get(connectionAtom)._tag === "None") return null;
   const atom = assetEnvironment.createUrl({ environmentId, input: { resource } });
@@ -139,7 +148,9 @@ export async function refreshAssetUrl(
   const connection = appAtomRegistry.get(connectionAtom);
   if (connection._tag === "None") return null;
   const state = assetUrlStateFromResult(result, connection.value.httpBaseUrl);
-  return state._tag === "Success" ? state.url : null;
+  return state._tag === "Success"
+    ? { url: state.url, fileRevision: state.fileRevision ?? null }
+    : null;
 }
 
 export interface AuthorizedAssetUrl {

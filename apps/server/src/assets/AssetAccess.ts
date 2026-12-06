@@ -65,8 +65,10 @@ import * as NativeAppIconResolver from "./NativeAppIconResolver.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 import { extractIcnsPng } from "./icns.ts";
 import {
+  canonicalDirectoryIdentity,
   mediaFileRevision,
   openMediaFile,
+  readFileRevision,
   readMediaFileHeader,
   realPathWithoutNativeResolver,
   type OpenMediaFile,
@@ -145,6 +147,16 @@ const AssetClaimsSchema = Schema.Union([
     version: Schema.Literal(1),
     kind: Schema.Literal("workspace-file-exact"),
     workspaceRoot: Schema.String,
+    relativePath: Schema.String,
+    expiresAt: Schema.Number,
+  }),
+  /** A model companion of any type, served as bytes only from the root directory it was signed in. */
+  Schema.Struct({
+    version: Schema.Literal(1),
+    kind: Schema.Literal("workspace-companion"),
+    workspaceRoot: Schema.String,
+    rootDevice: Schema.String,
+    rootInode: Schema.String,
     relativePath: Schema.String,
     expiresAt: Schema.Number,
   }),
@@ -519,6 +531,10 @@ const finalizeAbsoluteMediaFileAsset = Effect.fn("AssetAccess.finalizeAbsoluteMe
   },
 );
 
+const isModelCompanion = (resource: AssetResource) =>
+  (resource._tag === "workspace-file" || resource._tag === "draft-workspace-file") &&
+  resource.companion === true;
+
 const finalizeWorkspaceFileAsset = Effect.fn("AssetAccess.finalizeWorkspaceFileAsset")(
   function* (input: {
     readonly workspaceRoot: string;
@@ -528,9 +544,12 @@ const finalizeWorkspaceFileAsset = Effect.fn("AssetAccess.finalizeWorkspaceFileA
   }) {
     const path = yield* Path.Path;
     const workspacePaths = yield* WorkspacePaths.WorkspacePaths;
-    const relativePath = path.isAbsolute(input.requestedPath)
-      ? path.relative(input.workspaceRoot, input.requestedPath)
-      : input.requestedPath;
+    const companion = isModelCompanion(input.resource);
+    // A companion path is taken literally, so an absolute one is refused rather than rebased.
+    const relativePath =
+      !companion && path.isAbsolute(input.requestedPath)
+        ? path.relative(input.workspaceRoot, input.requestedPath)
+        : input.requestedPath;
     const resolved = yield* workspacePaths
       .resolveRelativePathWithinRoot({ workspaceRoot: input.workspaceRoot, relativePath })
       .pipe(
@@ -542,6 +561,44 @@ const finalizeWorkspaceFileAsset = Effect.fn("AssetAccess.finalizeWorkspaceFileA
             }),
         ),
       );
+    if (companion) {
+      // No link-out fallback: a companion grant never reaches a file outside the root.
+      const companionFile = yield* resolveCanonicalWorkspaceFile({
+        workspaceRoot: input.workspaceRoot,
+        relativePath: resolved.relativePath,
+      }).pipe(
+        Effect.mapError(
+          (cause) => new AssetWorkspaceAssetInspectionError({ resource: input.resource, cause }),
+        ),
+      );
+      if (!companionFile) {
+        return yield* new AssetWorkspaceAssetNotFoundError({ resource: input.resource });
+      }
+      const canonicalWorkspaceRoot = yield* canonicalPath(input.workspaceRoot).pipe(
+        Effect.mapError(
+          (cause) => new AssetWorkspaceResolutionError({ resource: input.resource, cause }),
+        ),
+      );
+      const root = yield* canonicalDirectoryIdentity(canonicalWorkspaceRoot);
+      if (!root) {
+        return yield* new AssetWorkspaceAssetNotFoundError({ resource: input.resource });
+      }
+      return {
+        claims: {
+          version: 1 as const,
+          kind: "workspace-companion" as const,
+          workspaceRoot: canonicalWorkspaceRoot,
+          rootDevice: root.device,
+          rootInode: root.inode,
+          relativePath: resolved.relativePath,
+          expiresAt: input.expiresAt,
+        },
+        fileName: path.basename(resolved.relativePath),
+        imageDimensions: null,
+        // Lets an open model notice a changed `.bin`, `.mtl` or texture without downloading it.
+        fileRevision: (yield* readFileRevision(companionFile)) ?? undefined,
+      };
+    }
     const isDraftMedia =
       input.resource._tag === "draft-workspace-file" &&
       (input.resource.disposition === "attachment" ||
@@ -649,6 +706,8 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
   readonly projectFaviconPath?: string;
   /** Where a cloned project's checkout stands, while the clone tracker still knows it. */
   readonly projectCheckout?: "pending" | "cloned";
+  /** A Blender output or thumbnail file, which the Blender service resolved for its thread. */
+  readonly outputPath?: string;
 }) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -721,11 +780,13 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
     }
     case "draft-workspace-file": {
       const draftWorkspaceRoot = input.workspaceRoot ?? input.resource.cwd;
-      const hostPath =
-        input.resource.path.startsWith("~/") || input.resource.path.startsWith("~\\")
+      // Companions skip home and drive expansion and stay confined to the workspace root.
+      const hostPath = isModelCompanion(input.resource)
+        ? input.resource.path
+        : input.resource.path.startsWith("~/") || input.resource.path.startsWith("~\\")
           ? expandHomePath(input.resource.path, yield* HostProcess.HomeDirectory)
           : yield* toHostDrivePath(input.resource.path);
-      if (path.isAbsolute(hostPath)) {
+      if (!isModelCompanion(input.resource) && path.isAbsolute(hostPath)) {
         const finalized = yield* finalizeAbsoluteMediaFileAsset({
           requestedPath: hostPath,
           workspaceRoot: draftWorkspaceRoot,
@@ -921,6 +982,24 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
       } else {
         fileName = PROJECT_FAVICON_FALLBACK_MARKER;
       }
+      break;
+    }
+    case "blender-output":
+    case "blender-thumbnail": {
+      if (input.outputPath === undefined) {
+        return yield* new AssetWorkspaceAssetNotFoundError({ resource: input.resource });
+      }
+      // Bound to the file's identity, so a later output is never served under this URL.
+      const finalized = yield* finalizeAbsoluteMediaFileAsset({
+        requestedPath: input.outputPath,
+        workspaceRoot: undefined,
+        resource: input.resource,
+        expiresAt,
+      });
+      claims = finalized.claims;
+      fileName = finalized.fileName;
+      imageDimensions = finalized.imageDimensions;
+      fileRevision = finalized.fileRevision;
       break;
     }
     case "tool-output-image": {
@@ -1187,6 +1266,37 @@ export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
           ...(claims.download ? { download: true, fileName: path.basename(canonicalFile) } : {}),
         } satisfies ResolvedAsset)
       : null;
+  }
+  if (claims.kind === "workspace-companion") {
+    if (decodedPath !== path.basename(claims.relativePath)) return null;
+    // The signed root must still be the same directory at the same canonical path, so a root or
+    // ancestor replaced by a link or another directory never redirects the read.
+    const rootUnchanged = canonicalDirectoryIdentity(claims.workspaceRoot).pipe(
+      Effect.map((root) => root?.device === claims.rootDevice && root.inode === claims.rootInode),
+    );
+    if (!(yield* rootUnchanged)) return null;
+    const companionFile = yield* resolveCanonicalWorkspaceFileForRequest({
+      workspaceRoot: claims.workspaceRoot,
+      relativePath: claims.relativePath,
+    });
+    if (!companionFile) return null;
+    // The response streams this descriptor, so a link swapped in after the check is never read.
+    const file = yield* openMediaFile(companionFile).pipe(
+      Effect.tapError((cause) =>
+        Effect.logError("Failed to open model companion.", { filePath: companionFile, cause }),
+      ),
+      Effect.orElseSucceed(() => null),
+    );
+    // Checked again with the descriptor held: a root swapped while it was opened is refused.
+    if (!file || !(yield* rootUnchanged)) return null;
+    return {
+      kind: "file",
+      path: companionFile,
+      mimeType: "application/octet-stream",
+      file,
+      download: true,
+      fileName: path.basename(claims.relativePath),
+    } satisfies ResolvedAsset;
   }
   if (claims.kind === "workspace-file-exact") {
     if (decodedPath !== path.basename(claims.relativePath)) return null;

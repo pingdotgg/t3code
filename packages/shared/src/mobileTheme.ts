@@ -435,6 +435,8 @@ export function createMobileThemeVariables(
     ),
     "--color-backdrop": withAlpha("#000000", appearance === "dark" ? 0.48 : 0.22),
     "--color-drawer": c.sidebar,
+    // The 3D model viewport sits on the theme's deepest surface, black in the default dark theme.
+    "--color-model-canvas": c.sidebar,
     "--color-drawer-foreground": c.sidebarForeground,
     "--color-drawer-foreground-muted": themeColorWithContrast(c.sidebarMutedForeground, [
       c.sidebar,

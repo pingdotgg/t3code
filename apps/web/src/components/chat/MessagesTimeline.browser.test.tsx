@@ -53,6 +53,8 @@ import { collectThreadFindRanges } from "./threadFindHighlights";
 import { __setClientSettingsForTests } from "../../hooks/useSettings";
 import { rememberTimelinePosition } from "./timelineScrollAnchoring";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
+import { modelViewHref } from "@t3tools/client-runtime/model-preview/annotations";
+import { useRightPanelStore } from "~/rightPanelStore";
 
 const environmentQuery = vi.hoisted(() => ({
   error: "Pull request not found" as string | null,
@@ -144,6 +146,12 @@ vi.mock(import("~/state/session"), async (original) => {
       actual.readEnvironmentScope(...args)) as typeof actual.readEnvironmentScope,
   };
 });
+
+const modelView = vi.hoisted(() => ({ request: vi.fn() }));
+vi.mock(import("../files/modelNotes"), async (original) => ({
+  ...(await original()),
+  requestModelView: modelView.request,
+}));
 
 const ENVIRONMENT_ID = EnvironmentId.make("environment-local");
 const CREATED_AT = "2026-03-17T19:12:28.000Z";
@@ -1358,6 +1366,92 @@ describe("MessagesTimeline attachments", () => {
     } else {
       await expect.element(page.getByText("Screenshot unavailable")).toBeVisible();
       expect(screen.buttons(`Preview ${name}`)).toHaveLength(1);
+    }
+  });
+
+  it("shows a sent 3D view as its own capture card above numbered notes that reopen the saved camera", async () => {
+    const view = { position: [3, 4.5, -5], target: [0, 1, 0] } as const;
+    const record = {
+      version: 1 as const,
+      kind: "preview-annotation" as const,
+      contextId: ComposerContextId.make("preview-annotation_model"),
+      label: "mount (rev #2).glb",
+      annotationId: "model",
+      pageUrl: modelViewHref("assets/mount (rev #2).glb", view),
+      pageTitle: "mount (rev #2).glb",
+      comment:
+        "1. Lift the clamp block 3 mm (at model point 1, 2, 3)\n" +
+        "2. Chamfer the arm end (stale: placed on an earlier version of the model; the point may have moved)",
+      targetSummary: "",
+      styleChanges: [],
+      screenshotContextId: ComposerContextId.make("image_capture"),
+    };
+    const name = "preview-annotation-model.png";
+    const image = {
+      version: 1 as const,
+      kind: "image" as const,
+      contextId: ComposerContextId.make("image_capture"),
+      label: name,
+      attachmentId: "capture",
+      name,
+      mimeType: "image/png",
+      sizeBytes: 70,
+    };
+    const openFile = vi.fn();
+    const restore = useRightPanelStore.getState().openFile;
+    useRightPanelStore.setState({ openFile });
+    try {
+      await using screen = await renderTimeline([
+        message(formatComposerContextReference(record), {
+          attachments: [
+            {
+              type: "image",
+              id: "capture",
+              name,
+              mimeType: "image/png",
+              sizeBytes: 70,
+              previewUrl:
+                "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==",
+            },
+            {
+              type: "image",
+              id: "photo",
+              name: "photo.png",
+              mimeType: "image/png",
+              sizeBytes: 70,
+              previewUrl:
+                "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==",
+            },
+          ],
+          context: { version: 1, records: [record, image] },
+        }),
+      ]);
+      // The capture is the message's picture in its own card, never cropped into a collage.
+      expect(screen.buttons(`Preview ${name}`)).toHaveLength(1);
+      const card = screen.button(`Preview ${name}`).getBoundingClientRect();
+      expect([card.width, card.height]).toEqual([260, 176]);
+      expect(
+        getComputedStyle(screen.button(`Preview ${name}`).querySelector("img")!).objectFit,
+      ).toBe("contain");
+      expect(screen.buttons("Preview photo.png")).toHaveLength(1);
+      const bubble = screen.container.querySelector("[data-user-message-bubble]")!;
+      expect(card.bottom).toBeLessThanOrEqual(bubble.getBoundingClientRect().top);
+      await expect.element(page.getByText("Lift the clamp block 3 mm")).toBeVisible();
+      await expect.element(page.getByText("Chamfer the arm end")).toBeVisible();
+      expect(screen.container.textContent).not.toContain("at model point");
+      await expect.element(page.getByText("mount (rev #2).glb")).toBeVisible();
+      await click(screen.button("Open view"));
+      expect(modelView.request).toHaveBeenCalledWith(
+        ENVIRONMENT_ID,
+        "assets/mount (rev #2).glb",
+        view,
+      );
+      expect(openFile).toHaveBeenCalledWith(
+        expect.objectContaining({ environmentId: ENVIRONMENT_ID }),
+        "assets/mount (rev #2).glb",
+      );
+    } finally {
+      useRightPanelStore.setState({ openFile: restore });
     }
   });
 

@@ -23,6 +23,7 @@ function LoadedMediaVideo(props: {
   readonly playRequested: boolean;
   readonly paused: boolean;
   readonly visible: boolean;
+  readonly loop?: boolean;
   readonly onPlaybackStart?: () => void;
 }) {
   const gt = useGT();
@@ -31,6 +32,7 @@ function LoadedMediaVideo(props: {
   const [loadState, setLoadState] = useState<"pending" | "complete" | "error">("pending");
   const player = useVideoPlayer(null, (player) => {
     player.staysActiveInBackground = false;
+    player.loop = props.loop === true;
     player.bufferOptions = { preferredForwardBufferDuration: 5 };
   });
   const playback = createAudioPlaybackSession(player, true);
@@ -149,6 +151,7 @@ interface MediaVideoPlayerProps {
   /** Fill the parent and size the frame to the video's shape instead of a fixed 16:9 slot. */
   readonly fitToVideo?: boolean;
   readonly autoPlay?: boolean;
+  readonly loop?: boolean;
   readonly paused?: boolean;
   readonly onPlaybackStart?: () => void;
   readonly actionsSource?: MediaActionsSource;
@@ -307,9 +310,10 @@ function MediaVideoPlayerContent(props: MediaVideoPlayerProps) {
   const gt = useGT();
   const mediaActions = useMediaActions(props.actionsSource);
   const isFocused = useIsFocused();
-  const [playbackUri, setPlaybackUri] = useState<string | null>(props.expanded ? props.uri : null);
+  const autoLoad = props.expanded === true || props.autoPlay === true;
+  const [playbackUri, setPlaybackUri] = useState<string | null>(autoLoad ? props.uri : null);
   // Keep an opened player mounted while signing or reconnecting temporarily has no usable URL.
-  if (playbackUri === null && props.expanded && props.uri !== null) setPlaybackUri(props.uri);
+  if (playbackUri === null && autoLoad && props.uri !== null) setPlaybackUri(props.uri);
   const unavailableText = props.unavailableDetail
     ? gt`Video unavailable. ${{ detail: props.unavailableDetail }}`
     : gt`Video unavailable`;
@@ -354,6 +358,7 @@ function MediaVideoPlayerContent(props: MediaVideoPlayerProps) {
           playRequested={!props.expanded || props.autoPlay === true}
           paused={(props.paused ?? false) || mediaActions.sharing}
           visible={props.visible ?? true}
+          loop={props.loop}
           onPlaybackStart={props.onPlaybackStart}
         />
       ) : (
