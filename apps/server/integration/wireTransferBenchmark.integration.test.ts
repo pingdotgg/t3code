@@ -259,6 +259,8 @@ const CLIENT_HISTORY_OPT_INS = { compactIds: "1", deferWork: "1" } satisfies Req
 const CLIENT_SHELL_OPT_INS = {
   omitIdleSubagents: "1",
   omitOlderSettled: "1",
+  compactShell: "1",
+  compactIds: "1",
 } satisfies Required<Omit<typeof EnvironmentOrchestrationShellSnapshotQuery.Type, "resumeFrom">>;
 const CLIENT_THREAD_SUBSCRIPTION = {
   requestCompletionMarker: true,
@@ -272,6 +274,9 @@ const CLIENT_SHELL_SUBSCRIPTION = {
   requestCompletionMarker: true,
   omitIdleSubagents: true,
   omitOlderSettled: true,
+  compactShell: true,
+  compactIds: true,
+  acceptShellDeltas: true,
 } satisfies Required<
   Omit<
     OrchestrationV2SubscribeShellInput,
@@ -1894,7 +1899,13 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         });
         yield* collectUntil(
           shellQueue,
-          (item) => item.kind === "thread.updated" && item.thread.title === title,
+          (item) =>
+            (item.kind === "thread.updated" &&
+              item.thread.id === STREAM_THREAD_ID &&
+              item.thread.title === title) ||
+            (item.kind === "thread.patched" &&
+              item.threadId === STREAM_THREAD_ID &&
+              item.patch.title === title),
         );
       }
       const finalStreamShell = yield* projectionStore.getThreadShell(STREAM_THREAD_ID);

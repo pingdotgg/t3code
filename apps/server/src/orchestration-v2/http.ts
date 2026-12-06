@@ -87,6 +87,8 @@ export const layer = HttpApiBuilder.group(
       function* (options: {
         readonly omitIdleSubagents: boolean;
         readonly omitOlderSettled: boolean;
+        readonly compactShell: boolean;
+        readonly compactIds: boolean;
       }) {
         const { snapshot } = yield* loadSubscriberShellSnapshot({
           sql,
@@ -101,7 +103,13 @@ export const layer = HttpApiBuilder.group(
           options,
         });
         const projects = yield* enrichProjectShells(snapshot.projects);
-        return { ...snapshot, projects, projectIdentities: projectIdentitiesDigest(projects) };
+        return {
+          ...snapshot,
+          projects,
+          projectIdentities: projectIdentitiesDigest(projects),
+          ...(options.compactShell ? { compactShell: true as const } : {}),
+          ...(options.compactIds ? { idTable: true as const } : {}),
+        };
       },
     );
 
@@ -110,6 +118,8 @@ export const layer = HttpApiBuilder.group(
       readonly omitIdleSubagents?: string;
       readonly omitOlderSettled?: string;
       readonly resumeFrom?: string;
+      readonly compactShell?: string;
+      readonly compactIds?: string;
     }) => {
       const resumeFrom = query.resumeFrom === undefined ? Number.NaN : Number(query.resumeFrom);
       return loadShellUnlessResumable({
@@ -118,6 +128,8 @@ export const layer = HttpApiBuilder.group(
         loadSnapshot: loadShellSnapshot({
           omitIdleSubagents: query.omitIdleSubagents === "1",
           omitOlderSettled: query.omitOlderSettled === "1",
+          compactShell: query.compactShell === "1",
+          compactIds: query.compactIds === "1",
         }),
       });
     });
