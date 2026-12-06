@@ -140,6 +140,7 @@ function remoteRefreshFailureDiagnostics(cause: Cause.Cause<unknown>) {
 
 interface VcsStatusChange {
   readonly cwd: string;
+  readonly revision: number;
   readonly event: VcsStatusStreamEvent;
 }
 
@@ -254,6 +255,54 @@ function fingerprintStatusPart(status: unknown): string {
   return JSON.stringify(status);
 }
 
+function workingTreeFilesDigest(
+  files: ReadonlyArray<VcsStatusLocalResult["workingTree"]["files"][number]>,
+): string {
+  return NodeCrypto.createHash("sha256")
+    .update(JSON.stringify(files.map((file) => [file.path, file.insertions, file.deletions])))
+    .digest("hex")
+    .slice(0, 32);
+}
+
+function projectLocalStatusForSubscriber(
+  local: VcsStatusLocalResult,
+  omitWorkingTreeFiles: boolean,
+): VcsStatusLocalResult {
+  if (!omitWorkingTreeFiles) return local;
+  const { files } = local.workingTree;
+  return {
+    ...local,
+    workingTree: {
+      ...local.workingTree,
+      files: [],
+      filesOmitted: true,
+      fileCount: files.length,
+      ...(files.length === 0 ? {} : { filesDigest: workingTreeFilesDigest(files) }),
+    },
+  };
+}
+
+function projectStatusEventForSubscriber(
+  event: VcsStatusStreamEvent,
+  omitWorkingTreeFiles: boolean,
+): VcsStatusStreamEvent {
+  if (!omitWorkingTreeFiles) return event;
+  switch (event._tag) {
+    case "snapshot":
+      return {
+        ...event,
+        local: projectLocalStatusForSubscriber(event.local, true),
+      };
+    case "localUpdated":
+      return {
+        ...event,
+        local: projectLocalStatusForSubscriber(event.local, true),
+      };
+    case "remoteUpdated":
+      return event;
+  }
+}
+
 const normalizeCwd = (cwd: string) =>
   Effect.service(FileSystem.FileSystem).pipe(
     Effect.flatMap((fs) => fs.realPath(cwd)),
@@ -272,6 +321,9 @@ export const make = Effect.gen(function* () {
     PubSub.unbounded<VcsStatusChange>(),
     (pubsub) => PubSub.shutdown(pubsub),
   );
+  let statusRevision = 0;
+  const publishChange = (cwd: string, event: VcsStatusStreamEvent) =>
+    PubSub.publish(changesPubSub, { cwd, revision: ++statusRevision, event });
   const branchChangesPubSub = yield* Effect.acquireRelease(
     PubSub.unbounded<{
       readonly cwd: string;
@@ -441,16 +493,10 @@ export const make = Effect.gen(function* () {
       });
       yield* publishBranch(cwd, local, observation);
       if (options?.publish && remoteCleared) {
-        yield* PubSub.publish(changesPubSub, {
-          cwd,
-          event: { _tag: "remoteUpdated", remote: null },
-        });
+        yield* publishChange(cwd, { _tag: "remoteUpdated", remote: null });
       }
       if (options?.publish && localChanged) {
-        yield* PubSub.publish(changesPubSub, {
-          cwd,
-          event: { _tag: "localUpdated", local },
-        });
+        yield* publishChange(cwd, { _tag: "localUpdated", local });
       }
       return local;
     },
@@ -468,10 +514,7 @@ export const make = Effect.gen(function* () {
         ] as const;
       });
       if (options?.publish && changed) {
-        yield* PubSub.publish(changesPubSub, {
-          cwd,
-          event: { _tag: "remoteUpdated", remote: value },
-        });
+        yield* publishChange(cwd, { _tag: "remoteUpdated", remote: value });
       }
       return value;
     },
@@ -1406,8 +1449,17 @@ export const make = Effect.gen(function* () {
         yield* Effect.acquireRelease(retainHeadWatcher(cwd), () => releaseHeadWatcher(cwd));
         // Nothing reconciled index or worktree edits while no subscriber was open, so totals
         // cached here or in GitManager may predate them.
-        const initialLocal = yield* getOrLoadLocalStatus(cwd, { reload: firstSubscriber });
-        const cachedStatus = yield* getCachedStatus(cwd);
+        const loadedLocal = yield* getOrLoadLocalStatus(cwd, { reload: firstSubscriber });
+        // Read the snapshot and the last published revision together: every earlier change is
+        // already in this cache, so replaying it could only roll the snapshot back.
+        const [snapshotRevision, cachedStatus] = yield* Ref.modify(cacheRef, (cache) => {
+          const cached = cache.get(cwd) ?? null;
+          return [
+            [statusRevision, cached] as const,
+            cached ? retainCachedStatus(cache, cwd, cached) : cache,
+          ] as const;
+        });
+        const initialLocal = cachedStatus?.local?.value ?? loadedLocal;
         const initialRemote = cachedStatus?.remote?.value ?? null;
         if (input.includeRemote !== false) {
           yield* retainRemotePoller(
@@ -1421,15 +1473,23 @@ export const make = Effect.gen(function* () {
             ? Effect.void
             : releaseRemotePoller(cwd, input.cwd).pipe(Effect.ignore, Effect.asVoid);
 
+        const omitWorkingTreeFiles = input.omitWorkingTreeFiles === true;
         return Stream.concat(
-          Stream.make({
-            _tag: "snapshot" as const,
-            local: initialLocal,
-            remote: initialRemote,
-          }),
+          Stream.make(
+            projectStatusEventForSubscriber(
+              {
+                _tag: "snapshot" as const,
+                local: initialLocal,
+                remote: initialRemote,
+              },
+              omitWorkingTreeFiles,
+            ),
+          ),
           Stream.fromSubscription(subscription).pipe(
-            Stream.filter((event) => event.cwd === cwd),
-            Stream.map((event) => event.event),
+            Stream.filter((event) => event.cwd === cwd && event.revision > snapshotRevision),
+            Stream.map((event) =>
+              projectStatusEventForSubscriber(event.event, omitWorkingTreeFiles),
+            ),
           ),
         ).pipe(Stream.ensuring(release));
       }),
