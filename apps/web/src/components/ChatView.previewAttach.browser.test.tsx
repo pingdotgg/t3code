@@ -10,6 +10,7 @@ import { AppRoot } from "~/AppRoot";
 import "~/components/ChatView";
 import { useComposerDraftStore } from "~/composerDraftStore";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
+import { startWorkspaceFocus } from "~/lib/workspaceFocus";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { getRouter } from "~/router";
 import {
@@ -18,7 +19,7 @@ import {
   threadWithHistory,
   type FakeDriver,
 } from "../../test/fakeEnvironment";
-import { render } from "../../test/render";
+import { act, render } from "../../test/render";
 
 // A 1x1 PNG: screenshots go through image intake, which decodes them.
 const PNG_BYTES = Uint8Array.from(
@@ -165,6 +166,43 @@ async function openThreadWithBrowser(threadIds: ReadonlyArray<string>) {
   // Unmounts the app, then the fake environment, as the tests' own bindings did.
   return { app: stack.move(), router, threads };
 }
+
+it("returns keyboard focus to the browser when cycling its only panel tab", async () => {
+  setup();
+  const { app, router } = await openThreadWithBrowser(["thread-single-browser"]);
+  await using _app = app;
+  using _focus = { [Symbol.dispose]: startWorkspaceFocus(router) };
+  await expect.element(page.getByRole("button", { name: "Capture screenshot" })).toBeVisible();
+  const slot = document.querySelector<HTMLElement>("[data-browser-surface-slot]")!;
+  const viewport = document.createElement("div");
+  viewport.dataset.previewViewport = slot.dataset.browserSurfaceSlot;
+  const webview = document.createElement("webview");
+  webview.tabIndex = 0;
+  webview.textContent = "Browser guest";
+  viewport.append(webview);
+  document.body.append(viewport);
+  using _viewport = { [Symbol.dispose]: () => viewport.remove() };
+  const panel = document.querySelector<HTMLElement>("[data-preview-panel-mode]")!;
+  const before = useRightPanelStore.getState();
+
+  for (const shiftKey of [false, true]) {
+    await act(() => {
+      // Electron releases guest focus to the host before forwarding the command.
+      panel.focus();
+      panel.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Tab",
+          ctrlKey: true,
+          shiftKey,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+    await vi.waitFor(() => expect(document.activeElement).toBe(webview));
+    expect(useRightPanelStore.getState()).toBe(before);
+  }
+});
 
 const draftOf = (threadId: string) =>
   useComposerDraftStore

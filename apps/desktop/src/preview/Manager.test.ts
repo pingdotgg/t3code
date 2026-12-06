@@ -837,6 +837,21 @@ describe("PreviewManager", () => {
         );
         expect(focus).toHaveBeenCalledTimes(2);
         expect(send).toHaveBeenLastCalledWith("desktop:menu-action", "rightPanel.jump.2");
+        yield* manager.setForwardedShortcuts([
+          { command: "rightPanel.previous", shortcut: parseKeybindingShortcut("cmd+shift+[")! },
+          { command: "rightPanel.next", shortcut: parseKeybindingShortcut("cmd+alt+arrowright")! },
+        ]);
+        beforeInput(
+          { preventDefault } as never,
+          { ...key, key: "{", code: "BracketLeft", shift: true } as never,
+        );
+        expect(send).toHaveBeenLastCalledWith("desktop:menu-action", "rightPanel.previous");
+        beforeInput(
+          { preventDefault } as never,
+          { ...key, key: "ArrowRight", code: "ArrowRight", shift: false, alt: true } as never,
+        );
+        expect(send).toHaveBeenLastCalledWith("desktop:menu-action", "rightPanel.next");
+        expect(focus).toHaveBeenCalledTimes(4);
         send.mockClear();
         yield* manager.setForwardedShortcuts([{ command: "view.reopenClosed", shortcut }]);
 

@@ -154,6 +154,18 @@ describe("workspace area focus", () => {
     expect(document.activeElement).toBe(bringBack);
   });
 
+  it("moves from a fixed-layer webview to content without a panel surface", () => {
+    using fixture = setup();
+    const composer = fixture.area("composer", 2);
+    const webview = fixture.append(
+      '<webview data-preview-tab="browser:one" tabindex="0">Page</webview>',
+    );
+    webview.focus();
+    expect(document.activeElement).toBe(webview);
+    expect(fixture.controller.focus("content")).toBe(true);
+    expect(document.activeElement).toBe(composer.button);
+  });
+
   it("waits for a requested area to mount", async () => {
     using fixture = setup();
     fixture.area("composer", 2);

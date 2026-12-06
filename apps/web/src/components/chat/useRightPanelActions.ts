@@ -220,6 +220,27 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     }
   };
   const togglePreviewPanelStable = useStableCallback(togglePreviewPanel);
+  const focusBrowserSurfaceFromShortcut = (surface: RightPanelSurface) => {
+    if (!activeThreadRef || !previewBridge || surface.kind !== "preview" || !surface.resourceId) {
+      return;
+    }
+    const snapshot = activePreviewState.sessions[surface.resourceId] ?? null;
+    const desktopOverlay = activePreviewState.desktopByTabId[surface.resourceId] ?? null;
+    if (
+      desktopOverlay?.hasWebContents &&
+      previewNavStatus(snapshot, desktopOverlay)._tag !== "Idle"
+    ) {
+      const runtimeTabId = previewRuntimeTabId(
+        activeThreadRef,
+        activePreviewState.serverEpoch,
+        surface.resourceId,
+      );
+      requestWorkspaceFocus({
+        area: "panel",
+        documentSelector: `[data-preview-viewport="${CSS.escape(runtimeTabId)}"] webview`,
+      });
+    }
+  };
   const activateRightPanelSurface = (
     surface: RightPanelSurface,
     options?: { readonly fromShortcut?: boolean },
@@ -232,24 +253,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     dockFloatingPreviewInPanel(activeThreadRef);
     if (surface.kind === "preview" && surface.resourceId) {
       setActivePreviewTab(activeThreadRef, surface.resourceId);
-      if (options?.fromShortcut && previewBridge) {
-        const snapshot = activePreviewState.sessions[surface.resourceId] ?? null;
-        const desktopOverlay = activePreviewState.desktopByTabId[surface.resourceId] ?? null;
-        if (
-          desktopOverlay?.hasWebContents &&
-          previewNavStatus(snapshot, desktopOverlay)._tag !== "Idle"
-        ) {
-          const runtimeTabId = previewRuntimeTabId(
-            activeThreadRef,
-            activePreviewState.serverEpoch,
-            surface.resourceId,
-          );
-          requestWorkspaceFocus({
-            area: "panel",
-            documentSelector: `[data-preview-viewport="${CSS.escape(runtimeTabId)}"] webview`,
-          });
-        }
-      }
+      if (options?.fromShortcut) focusBrowserSurfaceFromShortcut(surface);
     }
     if (surface.kind === "terminal") {
       focusTerminal(activeThreadRef, surface.activeTerminalId);
@@ -285,6 +289,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
       command,
     );
     if (target) activateRightPanelSurface(target, { fromShortcut: true });
+    else if (activeRightPanelSurface) focusBrowserSurfaceFromShortcut(activeRightPanelSurface);
     return true;
   };
   const switchRightPanelTabStable = useStableCallback(switchRightPanelTab);

@@ -257,7 +257,8 @@ export function createWorkspaceFocusController(doc: Document) {
       !selector &&
       (surface?.contains(doc.activeElement) ||
         (activeWebviewTabId !== null &&
-          surface?.querySelector(
+          surface !== null &&
+          surface.querySelector(
             `[data-browser-surface-slot="${CSS.escape(activeWebviewTabId)}"]`,
           ) !== null))
     ) {

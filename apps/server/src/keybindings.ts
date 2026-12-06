@@ -168,9 +168,18 @@ function mergeBackfilledDefaults(
   const merged = [...customConfig];
   for (const rule of defaultsToAppend) {
     const defaultIndex = defaultIndexByIdentity.get(keybindingRuleIdentity(rule));
+    const firstCustomIndex = merged.findIndex(
+      (existing) =>
+        !defaultIndexByIdentity.has(keybindingRuleIdentity(existing)) &&
+        sharesResolvedShortcut(existing, rule),
+    );
     let insertAfter = -1;
     if (defaultIndex !== undefined) {
-      for (let index = merged.length - 1; index >= 0; index -= 1) {
+      for (
+        let index = (firstCustomIndex === -1 ? merged.length : firstCustomIndex) - 1;
+        index >= 0;
+        index -= 1
+      ) {
         const existing = merged[index];
         if (!existing) continue;
         const existingDefaultIndex = defaultIndexByIdentity.get(keybindingRuleIdentity(existing));

@@ -528,8 +528,12 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
           { key: "mod+shift+[", command: "thread.previous" },
           { key: "mod+shift+]", command: "thread.next" },
           { key: "mod+1", command: "thread.jump.1", when: "!modelPickerOpen && isDesktop" },
+          { key: "mod+1", command: "sidebar.toggle" },
+          { key: "mod+1", command: "modelPicker.jump.1", when: "modelPickerOpen && isDesktop" },
+          { key: "mod+2", command: "thread.jump.2", when: "!modelPickerOpen && isDesktop" },
           { key: "mod+3", command: "thread.jump.3", when: "!modelPickerOpen && isDesktop" },
           customJump,
+          { key: "mod+3", command: "modelPicker.jump.3", when: "modelPickerOpen && isDesktop" },
         ]);
 
         const keybindings = yield* Keybindings.Keybindings;
@@ -550,6 +554,8 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
           indexOf("thread.next", "mod+shift+]"),
         );
         assert.isAbove(indexOf("rightPanel.jump.1", "mod+1"), indexOf("thread.jump.1", "mod+1"));
+        assert.isAbove(indexOf("sidebar.toggle", "mod+1"), indexOf("rightPanel.jump.1", "mod+1"));
+        assert.isAbove(indexOf("rightPanel.jump.2", "mod+2"), indexOf("thread.jump.2", "mod+2"));
         assert.isAbove(
           indexOf("script.custom-jump.run", "mod+3"),
           indexOf("rightPanel.jump.3", "mod+3"),
