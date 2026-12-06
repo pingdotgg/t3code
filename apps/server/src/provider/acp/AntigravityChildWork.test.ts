@@ -12,6 +12,7 @@ import {
   describeAntigravitySubagentLaunches,
   readAntigravityChildrenAtWork,
   readAntigravityChildWork,
+  readAntigravityDetachedChildrenAtWork,
   readAntigravityPendingReply,
   readAntigravitySubagentTranscript,
   transcriptToSubagentEntries,
@@ -397,6 +398,143 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
           toolCallIds: ["call_alive", "call_killed"],
         }),
       ).toEqual(["call_alive"]);
+    }),
+  );
+
+  it.effect("keeps tracking a live detached child in a root session with a long history", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const profile = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-history-" });
+      const writeJson = (segments: ReadonlyArray<string>, value: unknown) => {
+        const file = path.join(profile, "antigravity-acp", "brain", ...segments);
+        return fs
+          .makeDirectory(path.dirname(file), { recursive: true })
+          .pipe(Effect.andThen(fs.writeFileString(file, JSON.stringify(value))));
+      };
+
+      yield* writeJson([ROOT, ".system_generated", "subagents", `${CHILD}.json`], {
+        conversationId: CHILD,
+        subagentDescriptor: { typeName: "research", role: LAUNCH.role },
+        state: "SUBAGENT_STATE_ALIVE",
+      });
+      yield* writeJson([CHILD, ".system_generated", "messages", "launch.json"], {
+        sender: ROOT,
+        content: LAUNCH.prompt,
+        sourceMetadata: {
+          tool: { conversationId: ROOT, toolCall: { id: "call_alive", name: "invoke_subagent" } },
+        },
+      });
+      const atWork = () =>
+        readAntigravityChildrenAtWork({
+          profileDirectory: profile,
+          rootSessionId: ROOT,
+          toolCallIds: ["call_alive"],
+        });
+      const adopted = () =>
+        readAntigravityDetachedChildrenAtWork({ profileDirectory: profile, rootSessionId: ROOT });
+      expect(yield* atWork()).toEqual(["call_alive"]);
+      expect((yield* adopted()).map((child) => child.nativeTaskId)).toEqual(["call_alive"]);
+
+      // agy keeps every message the root ever received; earlier waves' reports pile up.
+      for (let index = 0; index < 257; index++) {
+        yield* writeJson([ROOT, ".system_generated", "messages", `old-${index}.json`], {
+          id: `old-${index}`,
+          sender: "system",
+          priority: "MESSAGE_PRIORITY_LOW",
+          content: "Background task finished",
+        });
+      }
+      expect(yield* atWork()).toEqual(["call_alive"]);
+      expect((yield* adopted()).map((child) => child.nativeTaskId)).toEqual(["call_alive"]);
+    }),
+  );
+
+  it.effect("keeps tracking a live detached child next to many killed records", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const profile = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-killed-many-" });
+      const writeJson = (segments: ReadonlyArray<string>, value: unknown) => {
+        const file = path.join(profile, "antigravity-acp", "brain", ...segments);
+        return fs
+          .makeDirectory(path.dirname(file), { recursive: true })
+          .pipe(Effect.andThen(fs.writeFileString(file, JSON.stringify(value))));
+      };
+
+      yield* writeJson([ROOT, ".system_generated", "subagents", `${CHILD}.json`], {
+        conversationId: CHILD,
+        subagentDescriptor: { typeName: "research", role: LAUNCH.role },
+        state: "SUBAGENT_STATE_ALIVE",
+      });
+      yield* writeJson([CHILD, ".system_generated", "messages", "launch.json"], {
+        sender: ROOT,
+        content: LAUNCH.prompt,
+        sourceMetadata: {
+          tool: { conversationId: ROOT, toolCall: { id: "call_alive", name: "invoke_subagent" } },
+        },
+      });
+      // agy keeps killed children's records on disk.
+      for (let index = 0; index < 64; index++) {
+        const killed = `0a591388-d9d9-439d-a2a0-${index.toString(16).padStart(12, "0")}`;
+        yield* writeJson([ROOT, ".system_generated", "subagents", `${killed}.json`], {
+          conversationId: killed,
+          subagentDescriptor: { typeName: "research", role: LAUNCH.role },
+          state: "SUBAGENT_STATE_KILLED",
+        });
+      }
+
+      expect(
+        yield* readAntigravityChildrenAtWork({
+          profileDirectory: profile,
+          rootSessionId: ROOT,
+          toolCallIds: ["call_alive"],
+        }),
+      ).toEqual(["call_alive"]);
+      expect(
+        (yield* readAntigravityDetachedChildrenAtWork({
+          profileDirectory: profile,
+          rootSessionId: ROOT,
+        })).map((child) => child.nativeTaskId),
+      ).toEqual(["call_alive"]);
+    }),
+  );
+
+  it.effect("detects an unread high-priority wake in an inbox with a long history", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const profile = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-wake-history-" });
+      const messages = path.join(
+        profile,
+        "antigravity-acp",
+        "brain",
+        ROOT,
+        ".system_generated",
+        "messages",
+      );
+      yield* fs.makeDirectory(messages, { recursive: true });
+      const receipts: Record<string, boolean> = {};
+      for (let index = 0; index < 256; index++) {
+        receipts[`old-${index}`] = true;
+        yield* fs.writeFileString(
+          path.join(messages, `old-${index}.json`),
+          JSON.stringify({
+            id: `old-${index}`,
+            priority: "MESSAGE_PRIORITY_HIGH",
+            sender: "system",
+          }),
+        );
+      }
+      yield* fs.writeFileString(path.join(messages, "read.json"), JSON.stringify(receipts));
+      yield* fs.writeFileString(
+        path.join(messages, "wake.json"),
+        JSON.stringify({ id: "wake", priority: "MESSAGE_PRIORITY_HIGH", sender: `${ROOT}/task-1` }),
+      );
+
+      expect(
+        yield* readAntigravityPendingReply({ profileDirectory: profile, sessionId: ROOT }),
+      ).toBe(true);
     }),
   );
 
