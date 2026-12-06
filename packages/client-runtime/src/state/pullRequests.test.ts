@@ -2032,6 +2032,64 @@ it("filters scoped pull request refresh events, handles reconnect gaps, and surv
     pullRequestRefreshMatchesList(event, { projectId: p1 }),
   );
   expect(genListState.matchingRevision).toBe(4);
+
+  // First observed signal past revision 1 may have missed earlier scopes: treat it as unscoped
+  // once for already-mounted queries, dedupe quiet reconnect replays, and resume scoped filtering.
+  let initialGapLog = EMPTY_PULL_REQUEST_REFRESH_LOG;
+  let initialGapRefState = advanceScopedPullRequestRefreshState(undefined, initialGapLog, (event) =>
+    pullRequestRefreshMatchesRef(event, pr1, p1),
+  );
+  let initialGapListState = advanceScopedPullRequestRefreshState(
+    undefined,
+    initialGapLog,
+    (event) => pullRequestRefreshMatchesList(event, { projectId: p1 }),
+  );
+  initialGapLog = appendPullRequestRefreshLog(initialGapLog, {
+    revision: 2,
+    streamId: "stream-d",
+    scope: { projectId: p2 },
+    reason: "turn",
+  });
+  expect(initialGapLog.latestRevision).toBe(2);
+  initialGapRefState = advanceScopedPullRequestRefreshState(
+    initialGapRefState,
+    initialGapLog,
+    (event) => pullRequestRefreshMatchesRef(event, pr1, p1),
+  );
+  initialGapListState = advanceScopedPullRequestRefreshState(
+    initialGapListState,
+    initialGapLog,
+    (event) => pullRequestRefreshMatchesList(event, { projectId: p1 }),
+  );
+  expect(initialGapRefState.matchingRevision).toBe(2);
+  expect(initialGapListState.matchingRevision).toBe(2);
+  expect(
+    appendPullRequestRefreshLog(initialGapLog, {
+      revision: 2,
+      streamId: "stream-d",
+      scope: { projectId: p2 },
+      reason: "turn",
+    }),
+  ).toBe(initialGapLog);
+
+  initialGapLog = appendPullRequestRefreshLog(initialGapLog, {
+    revision: 3,
+    streamId: "stream-d",
+    scope: { projectId: p2 },
+    reason: "turn",
+  });
+  initialGapRefState = advanceScopedPullRequestRefreshState(
+    initialGapRefState,
+    initialGapLog,
+    (event) => pullRequestRefreshMatchesRef(event, pr1, p1),
+  );
+  initialGapListState = advanceScopedPullRequestRefreshState(
+    initialGapListState,
+    initialGapLog,
+    (event) => pullRequestRefreshMatchesList(event, { projectId: p1 }),
+  );
+  expect(initialGapRefState.matchingRevision).toBe(2);
+  expect(initialGapListState.matchingRevision).toBe(2);
 });
 
 const makeRefreshStreamDriver = (
