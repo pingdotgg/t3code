@@ -15,6 +15,7 @@ import { ChildProcessSpawner } from "effect/process";
 
 import {
   GitCommandError,
+  VcsCheckpointSizeLimitError,
   VcsCheckpointStorageError,
   VcsProcessExitError,
   VcsRepositoryDetectionError,
@@ -611,6 +612,10 @@ export class GitVcsDriver extends Context.Service<
 
 const WORKSPACE_FILES_MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
 const FLAGGED_INDEX_ENTRIES_MAX_BYTES = 1024 * 1024;
+const CHECKPOINT_UNTRACKED_MAX_BYTES = 256 * 1024 * 1024;
+const CHECKPOINT_UNTRACKED_MAX_FILES = 20_000;
+const CHECKPOINT_PRIVATE_OBJECTS_MAX_BYTES = 256 * 1024 * 1024;
+const CHECKPOINT_UNTRACKED_STAT_BATCH_SIZE = 64;
 const CHECKPOINT_RECOVERY_MAX_CANDIDATES = 64;
 const CHECKPOINT_RECOVERY_TIMEOUT = "5 seconds";
 const GIT_CHECK_IGNORE_MAX_STDIN_BYTES = 256 * 1024;
@@ -757,7 +762,17 @@ const gitSupportsRemergeDiff = (versionOutput: string): boolean => {
   return major > 2 || (major === 2 && Number(match[2]) >= 36);
 };
 
-export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* () {
+export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (options?: {
+  readonly checkpointUntrackedMaxBytes?: number;
+  readonly checkpointUntrackedMaxFiles?: number;
+  readonly checkpointPrivateObjectsMaxBytes?: number;
+}) {
+  const checkpointUntrackedMaxBytes =
+    options?.checkpointUntrackedMaxBytes ?? CHECKPOINT_UNTRACKED_MAX_BYTES;
+  const checkpointUntrackedMaxFiles =
+    options?.checkpointUntrackedMaxFiles ?? CHECKPOINT_UNTRACKED_MAX_FILES;
+  const checkpointPrivateObjectsMaxBytes =
+    options?.checkpointPrivateObjectsMaxBytes ?? CHECKPOINT_PRIVATE_OBJECTS_MAX_BYTES;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const vcsProcess = yield* VcsProcess.VcsProcess;
@@ -1355,6 +1370,130 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     );
   });
 
+  // Guard against unignored build caches or huge untracked directories before `git add -A` hashes them.
+  const checkUntrackedBudget = Effect.fn("GitVcsDriver.checkpoints.checkUntrackedBudget")(
+    function* (input: {
+      readonly cwd: string;
+      readonly env: NodeJS.ProcessEnv;
+      readonly exclusionPathspecs: ReadonlyArray<string>;
+    }) {
+      const operation = VcsProcess.CHECKPOINT_CAPTURE_OPERATION;
+      let fileCount = 0;
+      let pending: Uint8Array[] = [];
+      const files: string[] = [];
+      yield* vcsProcess.run({
+        operation,
+        command: "git",
+        cwd: input.cwd,
+        args: [
+          ...indexConfig,
+          ...longPaths,
+          "ls-files",
+          "--others",
+          "--exclude-standard",
+          "-z",
+          "--",
+          ".",
+          ...input.exclusionPathspecs,
+        ],
+        env: input.env,
+        maxOutputBytes: 4_096,
+        outputMode: "truncate",
+        onStdoutChunk: (chunk) => {
+          let start = 0;
+          while (start < chunk.length) {
+            const end = chunk.indexOf(0, start);
+            if (end === -1) {
+              if (fileCount <= checkpointUntrackedMaxFiles) {
+                pending.push(Buffer.from(chunk.subarray(start)));
+              }
+              break;
+            }
+            const piece = chunk.subarray(start, end);
+            const full =
+              pending.length === 0 ? piece : Buffer.concat([...pending, Buffer.from(piece)]);
+            pending = [];
+            // Entries ending with "/" are nested repositories staged as gitlinks, not file trees.
+            if (full.length > 0 && full.at(-1) !== 47) {
+              fileCount++;
+              if (fileCount <= checkpointUntrackedMaxFiles && NodeBuffer.isUtf8(full)) {
+                files.push(Buffer.from(full).toString("utf8"));
+              }
+            }
+            start = end + 1;
+          }
+        },
+      });
+      if (fileCount > checkpointUntrackedMaxFiles) {
+        return yield* new VcsCheckpointSizeLimitError({
+          operation,
+          cwd: input.cwd,
+          limitKind: "untracked-files",
+          limit: checkpointUntrackedMaxFiles,
+          observed: fileCount,
+        });
+      }
+      let totalBytes = 0;
+      for (let offset = 0; offset < files.length; offset += CHECKPOINT_UNTRACKED_STAT_BATCH_SIZE) {
+        const sizes = yield* Effect.forEach(
+          files.slice(offset, offset + CHECKPOINT_UNTRACKED_STAT_BATCH_SIZE),
+          (relativePath) =>
+            fileSystem.lstat(path.join(input.cwd, relativePath)).pipe(
+              Effect.map((stat) => (stat.type === "File" ? Number(stat.size) : 0)),
+              Effect.orElseSucceed(() => 0),
+            ),
+          { concurrency: 16 },
+        );
+        for (const size of sizes) totalBytes += size;
+        if (totalBytes > checkpointUntrackedMaxBytes) {
+          return yield* new VcsCheckpointSizeLimitError({
+            operation,
+            cwd: input.cwd,
+            limitKind: "untracked-bytes",
+            limit: checkpointUntrackedMaxBytes,
+            observed: totalBytes,
+          });
+        }
+      }
+    },
+  );
+
+  // Also bound objects written into the private store (e.g. an already-indexed untracked file that grew).
+  const checkPrivateObjectsBudget = Effect.fn("GitVcsDriver.checkpoints.checkPrivateObjectsBudget")(
+    function* (input: { readonly cwd: string; readonly privateObjects: string }) {
+      const operation = VcsProcess.CHECKPOINT_CAPTURE_OPERATION;
+      const directories = (yield* fileSystem
+        .readDirectory(input.privateObjects)
+        .pipe(Effect.orElseSucceed(() => []))).filter(
+        (directory) => directory === "pack" || /^[0-9a-f]{2}$/.test(directory),
+      );
+      let totalBytes = 0;
+      for (const directory of directories) {
+        const source = path.join(input.privateObjects, directory);
+        const names = yield* fileSystem.readDirectory(source).pipe(Effect.orElseSucceed(() => []));
+        const sizes = yield* Effect.forEach(
+          names,
+          (name) =>
+            fileSystem.lstat(path.join(source, name)).pipe(
+              Effect.map((stat) => (stat.type === "File" ? Number(stat.size) : 0)),
+              Effect.orElseSucceed(() => 0),
+            ),
+          { concurrency: 16 },
+        );
+        for (const size of sizes) totalBytes += size;
+        if (totalBytes > checkpointPrivateObjectsMaxBytes) {
+          return yield* new VcsCheckpointSizeLimitError({
+            operation,
+            cwd: input.cwd,
+            limitKind: "object-bytes",
+            limit: checkpointPrivateObjectsMaxBytes,
+            observed: totalBytes,
+          });
+        }
+      }
+    },
+  );
+
   type CaptureInput = VcsDriver.VcsCaptureCheckpointInput & { readonly rebuildIndex?: true };
   // Annotated: the body captures submodules through `checkpoints`, which closes the inference loop.
   const capture: {
@@ -1765,6 +1904,21 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           }
         }
 
+        if (!workspaceIgnored) {
+          yield* checkUntrackedBudget({
+            cwd: input.cwd,
+            env: commitEnv,
+            exclusionPathspecs,
+          }).pipe(
+            Effect.catchTags({
+              VcsProcessExitError: (error) =>
+                previousTree !== undefined
+                  ? Effect.fail(new CheckpointCaptureIndex.StaleCaptureIndex())
+                  : Effect.fail(error),
+            }),
+          );
+        }
+
         const stageFiles = (exclusions: ReadonlyArray<string>, ignoreErrors = false) =>
           execute({
             operation,
@@ -2078,6 +2232,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           });
         }
 
+        yield* checkPrivateObjectsBudget({ cwd: input.cwd, privateObjects });
         yield* publishLfsObjects;
         // Git writers have exited; bound publication by fanout directory.
         yield* fileSystem.readDirectory(privateObjects).pipe(

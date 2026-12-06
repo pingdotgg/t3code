@@ -1559,6 +1559,7 @@ it.effect.each(["committed", "unborn"] as const)(
         ...(head === "committed" ? ["log"] : []),
         "config",
         ...(head === "committed" ? ["read-tree", "ls-files"] : []),
+        "ls-files",
         "add",
         "write-tree",
         "commit-tree",
@@ -2173,4 +2174,167 @@ it.effect("GitVcsDriver meters each git command once under its operation", () =>
     Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
     Effect.provideService(Metric.MetricRegistry, new Map()),
   ),
+);
+
+const countGitObjects = Effect.fn("test.countGitObjects")(function* (cwd: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const walk = (dir: string): Effect.Effect<number> =>
+    Effect.gen(function* () {
+      let count = 0;
+      for (const name of yield* fs.readDirectory(dir).pipe(Effect.orElseSucceed(() => []))) {
+        const full = path.join(dir, name);
+        const stat = yield* fs.lstat(full).pipe(Effect.orElseSucceed(() => null));
+        if (stat === null) continue;
+        if (stat.type === "Directory") count += yield* walk(full);
+        else if (stat.type === "File") count++;
+      }
+      return count;
+    });
+  return yield* walk(path.join(cwd, ".git", "objects"));
+});
+
+it.effect.each(["committed-head", "unborn-head"] as const)(
+  "checkpoint capture skips oversized untracked files without writing objects or refs (%s)",
+  (mode) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const driver = yield* GitVcsDriver.makeVcsDriverShape({
+        checkpointUntrackedMaxBytes: 1024,
+      });
+      const cwd = yield* fs.makeTempDirectoryScoped({ prefix: `t3-checkpoint-budget-${mode}-` });
+      yield* runGit(cwd, ["init", "-b", "main"]);
+      yield* runGit(cwd, ["config", "user.email", "test@test.com"]);
+      yield* runGit(cwd, ["config", "user.name", "Test"]);
+      if (mode === "committed-head") {
+        yield* fs.writeFileString(path.join(cwd, "README.md"), "hello\n");
+        yield* runGit(cwd, ["add", "."]);
+        yield* runGit(cwd, ["commit", "-m", "init"]);
+      }
+      const beforeObjects = yield* countGitObjects(cwd);
+      yield* fs.makeDirectory(path.join(cwd, ".next-cache"), { recursive: true });
+      yield* fs.writeFileString(path.join(cwd, ".next-cache", "0.pack.gz"), "x".repeat(2048));
+
+      const checkpointRef = CheckpointRef.make(
+        "refs/t3/orchestration-v2/checkpoints/budget-bytes/ordinal/1",
+      );
+      const exit = yield* Effect.exit(driver.checkpoints.captureCheckpoint({ cwd, checkpointRef }));
+      assert.isTrue(Exit.isFailure(exit));
+      if (Exit.isFailure(exit)) {
+        const error = Cause.findErrorOption(exit.cause);
+        assert.isTrue(
+          Option.isSome(error) &&
+            error.value._tag === "VcsCheckpointSizeLimitError" &&
+            error.value.limitKind === "untracked-bytes",
+        );
+      }
+      assert.strictEqual(yield* countGitObjects(cwd), beforeObjects);
+      assert.isFalse(yield* driver.checkpoints.hasCheckpointRef({ cwd, checkpointRef }));
+      assert.deepEqual(
+        (yield* fs.readDirectory(path.join(cwd, ".git", "objects"))).filter((name) =>
+          name.startsWith("tmp_objdir-t3-checkpoint-"),
+        ),
+        [],
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
+it.effect(
+  "checkpoint capture enforces untracked file count limit while ignoring ignored, excluded, and symlink entries",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const driver = yield* GitVcsDriver.makeVcsDriverShape({
+        checkpointUntrackedMaxBytes: 1024,
+        checkpointUntrackedMaxFiles: 3,
+      });
+      const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-checkpoint-budget-files-" });
+      const { checkpointRef } = yield* makeCheckpointFixture(driver, cwd);
+      yield* fs.writeFileString(path.join(cwd, ".gitignore"), "ignored/\n");
+      yield* fs.makeDirectory(path.join(cwd, "ignored"), { recursive: true });
+      yield* fs.writeFileString(path.join(cwd, "ignored", "huge.bin"), "x".repeat(4096));
+      yield* fs.makeDirectory(path.join(cwd, "excluded"), { recursive: true });
+      yield* fs.writeFileString(path.join(cwd, "excluded", "huge.bin"), "x".repeat(4096));
+      // Symlinks are not followed for size accounting.
+      yield* fs.symlink(path.join(cwd, "ignored", "huge.bin"), path.join(cwd, "link.bin"));
+      yield* fs.writeFileString(path.join(cwd, "a.txt"), "a\n");
+
+      // Only 3 untracked non-ignored, non-excluded entries (.gitignore, link.bin, a.txt) and tiny bytes: succeeds.
+      yield* driver.checkpoints.captureCheckpoint({
+        cwd,
+        checkpointRef,
+        excludePaths: ["excluded"],
+      });
+      assert.isTrue(yield* driver.checkpoints.hasCheckpointRef({ cwd, checkpointRef }));
+
+      // Exceeding file count limit on a fresh scope fails cleanly before staging.
+      for (let index = 0; index < 4; index++) {
+        yield* fs.writeFileString(path.join(cwd, `extra-${index}.txt`), "x\n");
+      }
+      const nextRef = CheckpointRef.make(
+        "refs/t3/orchestration-v2/checkpoints/budget-files-over/ordinal/1",
+      );
+      const exit = yield* Effect.exit(
+        driver.checkpoints.captureCheckpoint({
+          cwd,
+          checkpointRef: nextRef,
+          excludePaths: ["excluded"],
+        }),
+      );
+      assert.isTrue(Exit.isFailure(exit));
+      if (Exit.isFailure(exit)) {
+        const error = Cause.findErrorOption(exit.cause);
+        assert.isTrue(
+          Option.isSome(error) &&
+            error.value._tag === "VcsCheckpointSizeLimitError" &&
+            error.value.limitKind === "untracked-files",
+        );
+      }
+      assert.isFalse(yield* driver.checkpoints.hasCheckpointRef({ cwd, checkpointRef: nextRef }));
+    }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
+it.effect(
+  "checkpoint capture skips publishing when an already-indexed untracked file grows past the object budget",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const driver = yield* GitVcsDriver.makeVcsDriverShape({
+        checkpointUntrackedMaxBytes: 100_000,
+        checkpointPrivateObjectsMaxBytes: 8_192,
+      });
+      const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-checkpoint-budget-objects-" });
+      const { checkpointRef } = yield* makeCheckpointFixture(driver, cwd);
+      const cacheFile = path.join(cwd, "cache.bin");
+      yield* fs.writeFileString(cacheFile, "small\n");
+      // First capture indexes cache.bin into the scope's saved capture index.
+      yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
+      const objectsAfterFirst = yield* countGitObjects(cwd);
+
+      // Overwrite cache.bin with incompressible bytes larger than the private object budget.
+      const largeBytes = new Uint8Array(32_768);
+      for (let i = 0, state = 0x12345678; i < largeBytes.length; i++) {
+        state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+        largeBytes[i] = state >>> 24;
+      }
+      yield* fs.writeFile(cacheFile, largeBytes);
+      const secondRef = CheckpointRef.make(`${checkpointRef.slice(0, -1)}2`);
+      const exit = yield* Effect.exit(
+        driver.checkpoints.captureCheckpoint({ cwd, checkpointRef: secondRef }),
+      );
+      assert.isTrue(Exit.isFailure(exit));
+      if (Exit.isFailure(exit)) {
+        const error = Cause.findErrorOption(exit.cause);
+        assert.isTrue(
+          Option.isSome(error) &&
+            error.value._tag === "VcsCheckpointSizeLimitError" &&
+            error.value.limitKind === "object-bytes",
+        );
+      }
+      assert.strictEqual(yield* countGitObjects(cwd), objectsAfterFirst);
+      assert.isFalse(yield* driver.checkpoints.hasCheckpointRef({ cwd, checkpointRef: secondRef }));
+    }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
