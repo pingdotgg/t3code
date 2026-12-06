@@ -331,7 +331,7 @@ it("does not send a saved draft to another project after its project is removed"
     projectId: originalProject.id,
   });
   mocks.writeSettings(draftId, {
-    text: "Update the billing logic in this repository",
+    text: '    if ready:\n        print("go")',
     modelSelection: { instanceId: "codex", model: "test-model" },
     workspaceSelection: { mode: "local", branch: "main", worktreePath: null },
   });
@@ -346,6 +346,9 @@ it("does not send a saved draft to another project after its project is removed"
     createdAt: "2026-10-26T00:00:00Z",
   };
   expect(screen.current.buildPendingTaskMessage(metadata)?.creation?.projectId).toBe(project.id);
+  expect(screen.current.buildPendingTaskMessage(metadata)?.text).toBe(
+    screen.snapshot(draftId).text,
+  );
 
   mocks.projects.mockReturnValue(screen.projects.filter((candidate) => candidate !== project));
   await screen.render(true, undefined, draftId);
