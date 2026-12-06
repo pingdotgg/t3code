@@ -21,6 +21,8 @@ import {
   changeQuestionAttachmentPreparation,
   clearQuestionAttachmentDraft,
   trackPendingUserInputRequest,
+  holdQuestionAttachmentPreparation,
+  setQuestionAttachmentsAside,
   usePendingUserInputAnswers,
   usePendingUserInputQuestionIndex,
   useQuestionAttachmentPreparation,
@@ -131,6 +133,22 @@ it("counts files, images, and pending preparation across the shared question bud
   expect(countQuestionAttachments([second])).toBe(7);
   changeQuestionAttachmentPreparation(second, -1);
   expect(countQuestionAttachments([first, second])).toBe(7);
+});
+
+it("keeps a download held before its attachments were set aside out of the next answer", () => {
+  const key = questionAttachmentDraftId(environmentId, threadId, requestId, "first");
+  const stale = holdQuestionAttachmentPreparation(key);
+  expect(
+    setQuestionAttachmentsAside(key, { environmentId, threadId }, { environmentId, threadId }),
+  ).toEqual([]);
+  const current = holdQuestionAttachmentPreparation(key);
+
+  expect(stale.owns()).toBe(false);
+  stale.release();
+  expect(useQuestionAttachmentPreparation.getState().counts[key]).toBe(1);
+  expect(current.owns()).toBe(true);
+  current.release();
+  expect(useQuestionAttachmentPreparation.getState().counts[key] ?? 0).toBe(0);
 });
 
 it("clears attachment drafts for requests the thread resolved, wherever they were answered", () => {

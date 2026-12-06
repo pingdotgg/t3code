@@ -49,10 +49,9 @@ import {
 import { assetEnvironment } from "~/state/assets";
 import { copiedComposerAttachmentFile } from "~/lib/copiedComposerAttachments";
 import {
-  changeQuestionAttachmentPreparation,
   countQuestionAttachments,
+  holdQuestionAttachmentPreparation,
   questionAttachmentDraftId,
-  useQuestionAttachmentPreparation,
 } from "../../questionAttachments";
 import {
   collectInlineContextIds,
@@ -212,7 +211,7 @@ export function useComposerContextImport(input: {
     localId: string,
     sourceEnvironmentId: EnvironmentId,
     importTargetKey: string,
-    releaseQuestionPreparation: () => void,
+    questionPreparation: ReturnType<typeof holdQuestionAttachmentPreparation> | null,
     addition: AttachmentAddition,
   ) => {
     const fail = (reason: string) => {
@@ -269,10 +268,8 @@ export function useComposerContextImport(input: {
           }
         : null;
     const ownsAttachment = () => {
-      // Resolving the question clears its preparation slot along with its draft.
-      if (questionAttachmentTarget) {
-        return questionAttachmentTarget in useQuestionAttachmentPreparation.getState().counts;
-      }
+      // Resolving the question or setting its attachments aside ends the slot this holds.
+      if (questionPreparation) return questionPreparation.owns();
       // An annotation can own a screenshot without a separate image chip.
       const draft = getComposerDraft(composerDraftTarget);
       const references = new Set(collectInlineContextIds(draft?.prompt ?? ""));
@@ -354,7 +351,7 @@ export function useComposerContextImport(input: {
       fail(m(msg("The attachment limit has been reached.")));
       return;
     }
-    releaseQuestionPreparation();
+    questionPreparation?.release();
     if (stagedImage) {
       const image = { ...stagedImage, previewUrl: URL.createObjectURL(file) };
       const accepted = addComposerDraftImages(attachmentDraftTarget, [image], {
@@ -388,14 +385,9 @@ export function useComposerContextImport(input: {
     const importTargetKey = attachmentTargetKey;
     pendingDraftWork.begin(importTargetKey);
     const releaseRequests = questionRequests ? appAtomRegistry.mount(questionRequests) : undefined;
-    let preparingQuestion = questionAttachmentTarget !== null;
-    if (questionAttachmentTarget) changeQuestionAttachmentPreparation(questionAttachmentTarget, 1);
-    const releaseQuestionPreparation = () => {
-      if (questionAttachmentTarget && preparingQuestion) {
-        preparingQuestion = false;
-        changeQuestionAttachmentPreparation(questionAttachmentTarget, -1);
-      }
-    };
+    const questionPreparation = questionAttachmentTarget
+      ? holdQuestionAttachmentPreparation(questionAttachmentTarget)
+      : null;
     // Pasted now, downloaded later: what joins the draft meanwhile goes behind it.
     const addition = beginAttachmentAddition();
     await runAttachmentImport(
@@ -403,11 +395,11 @@ export function useComposerContextImport(input: {
       localId,
       sourceEnvironmentId,
       importTargetKey,
-      releaseQuestionPreparation,
+      questionPreparation,
       addition,
     ).finally(() => {
       endAttachmentAddition(addition);
-      releaseQuestionPreparation();
+      questionPreparation?.release();
       releaseRequests?.();
       pendingDraftWork.end(importTargetKey);
     });
