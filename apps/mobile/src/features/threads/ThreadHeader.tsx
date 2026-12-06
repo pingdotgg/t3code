@@ -34,6 +34,7 @@ export function ThreadHeader(props: {
   readonly cwd: string | null;
   readonly inspectorMode: ThreadInspectorMode | null;
   readonly onOpenFilesInspector: () => void;
+  readonly activityAction?: AppBarAction | null;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -59,6 +60,7 @@ export function ThreadHeader(props: {
         },
       ]
     : [];
+  if (props.activityAction) actions.push(props.activityAction);
   if (props.cwd && serverConfig?.availableEditors.includes("devin")) {
     actions.push({
       accessibilityLabel: gt`Open in ${{ editor: "Devin" }}`,

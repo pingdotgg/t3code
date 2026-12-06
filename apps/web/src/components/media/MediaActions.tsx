@@ -1,3 +1,4 @@
+import { GENERIC_MIME_TYPES, imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { contextMenuSourceOf } from "../../contextMenuSource";
 import {
@@ -33,7 +34,7 @@ import { m } from "../../i18n/messages";
 import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
-import { downloadMedia, readMediaPng } from "./mediaContent";
+import { downloadMedia, readMediaBlob, readMediaPng } from "./mediaContent";
 
 export interface MediaActionSource {
   readonly kind: "image" | "video";
@@ -114,7 +115,16 @@ export function useMediaActions(source: MediaActionSource) {
       new ClipboardItem({ "image/png": actionUrl().then(readMediaPng) }),
     ]);
   };
-  return { save, copyImage, canReadMedia, assertCanReadMedia };
+  const readAttachmentFile = async () => {
+    const blob = await readMediaBlob(await actionUrl());
+    const reportedType = blob.type.split(";", 1)[0]?.trim() ?? "";
+    const sniffedType =
+      source.kind === "image" && (!reportedType || GENERIC_MIME_TYPES.has(reportedType))
+        ? imageMimeTypeFromBytes(new Uint8Array(await blob.slice(0, 12).arrayBuffer()))
+        : null;
+    return new File([blob], mediaFileName(source), { type: sniffedType ?? reportedType });
+  };
+  return { save, copyImage, readAttachmentFile, canReadMedia, assertCanReadMedia };
 }
 
 export type MediaByteAction = "save" | "copy-image";
@@ -185,27 +195,34 @@ export function MediaActions({
         typeof ClipboardItem !== "undefined";
       const items: ContextMenuItem<MediaActionId>[] = [];
       if (reference?.kind === "file") {
-        items.push({ id: "copy-full-path", label: m(msg("Copy full path")) });
+        items.push({ id: "copy-full-path", label: m(msg("Copy full path")), icon: "copy" });
         if (reference.relativePath)
-          items.push({ id: "copy-relative-path", label: m(msg("Copy relative path")) });
+          items.push({
+            id: "copy-relative-path",
+            label: m(msg("Copy relative path")),
+            icon: "copy",
+          });
       } else if (reference?.kind === "url") {
-        items.push({ id: "copy-url", label: m(msg("Copy URL")) });
+        items.push({ id: "copy-url", label: m(msg("Copy URL")), icon: "link" });
       }
       if (source.onOpenFile)
         items.push({
           id: "open-file",
           label: m(msg("Open in file viewer")),
+          icon: "eye",
           disabled: !canReadMedia,
         });
       items.push({
         id: "save",
         label: isImage ? m(msg("Save image")) : m(msg("Save video")),
+        icon: "download",
         disabled: unavailable,
       });
       if (source.kind === "image") {
         items.push({
           id: "copy-image",
           label: m(msg("Copy image")),
+          icon: "image",
           disabled: unavailable || !canCopyImage,
         });
       }
@@ -312,7 +329,7 @@ export function MediaActions({
           void showMenu({ x: bounds.left, y: bounds.bottom }, "keyboard");
         }}
       />
-      <TooltipPopup variant="code">{tooltip}</TooltipPopup>
+      <TooltipPopup variant={reference?.kind === "file" ? "path" : "code"}>{tooltip}</TooltipPopup>
     </Tooltip>
   );
 }

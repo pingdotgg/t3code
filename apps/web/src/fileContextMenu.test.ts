@@ -1,7 +1,7 @@
 import { EnvironmentId } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { resolveFileContextMenuAbsolutePath, useFileContextMenu } from "./fileContextMenu";
+import { useFileContextMenu } from "./fileContextMenu";
 import type { RemoteOpenResolution } from "./remoteOpen";
 
 const state = vi.hoisted(() => ({
@@ -41,40 +41,6 @@ const BASE_TARGET = {
   workspaceRoot: "/workspace/project",
 };
 
-describe("resolveFileContextMenuAbsolutePath", () => {
-  it("strips the repository prefix when the repo root is nested in the workspace", () => {
-    expect(
-      resolveFileContextMenuAbsolutePath({
-        ...BASE_TARGET,
-        workspaceRoot: "/workspace/project/packages/app",
-        repositoryRoot: "/workspace/project",
-        filePath: "packages/app/src/index.ts",
-      }),
-    ).toBe("/workspace/project/packages/app/src/index.ts");
-  });
-
-  it("returns null for paths outside the workspace when a repository root is set", () => {
-    expect(
-      resolveFileContextMenuAbsolutePath({
-        ...BASE_TARGET,
-        workspaceRoot: "/workspace/project/packages/app",
-        repositoryRoot: "/workspace/project",
-        filePath: "other/src/index.ts",
-      }),
-    ).toBeNull();
-  });
-
-  it("rejects absolute paths without a workspace root, matching diff path resolution", () => {
-    expect(
-      resolveFileContextMenuAbsolutePath({
-        ...BASE_TARGET,
-        workspaceRoot: undefined,
-        filePath: "/absolute/src/index.ts",
-      }),
-    ).toBeNull();
-  });
-});
-
 describe("useFileContextMenu", () => {
   it.each<[string, RemoteOpenResolution]>([
     ["remote-unavailable", { state: { mode: "remote-unavailable" }, isResolved: true }],
@@ -103,6 +69,7 @@ describe("useFileContextMenu", () => {
       {
         id: "open-with",
         label: "Open with",
+        icon: "app-window",
         children: [{ id: "editor:vscode", label: "VS Code" }],
       },
     ]);

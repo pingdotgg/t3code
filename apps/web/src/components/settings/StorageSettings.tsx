@@ -199,6 +199,29 @@ function RetentionControl({
         if (edited.current) commit();
         else if (value === null && pending.current === null) setCustomRequested(false);
       }}
+      onKeyDown={(event) => {
+        if (
+          event.key !== "Escape" ||
+          event.nativeEvent.isComposing ||
+          event.keyCode === 229 ||
+          menuOpen.current ||
+          (!edited.current && !(custom && value === null))
+        ) {
+          return;
+        }
+        // An unhandled Escape closes the settings page; anywhere in the row it discards the edit.
+        event.preventDefault();
+        event.stopPropagation();
+        edited.current = false;
+        const saved = String(value ?? DEFAULT_RETENTION_DAYS);
+        // The restored age is selected, so the next key replaces it.
+        if (input.current && event.target === input.current) {
+          input.current.value = saved;
+          input.current.select();
+        }
+        setDraft(saved);
+        if (value === null) setCustomRequested(false);
+      }}
     >
       <Select
         value={selected}
@@ -256,7 +279,8 @@ function RetentionControl({
         <InputGroup className="w-24">
           <InputGroupInput
             ref={input}
-            autoFocus
+            // Only a Custom the user just picked takes focus; a saved custom age leaves it where it is.
+            autoFocus={customRequested}
             size="settings"
             type="number"
             min={minimum}
@@ -270,14 +294,8 @@ function RetentionControl({
             onKeyDown={(event) => {
               if (event.nativeEvent.isComposing || event.keyCode === 229) return;
               if (event.key === "Enter") {
-                commit();
-                event.currentTarget.blur();
-              } else if (event.key === "Escape") {
                 event.preventDefault();
-                event.stopPropagation();
-                edited.current = false;
-                setDraft(String(value ?? DEFAULT_RETENTION_DAYS));
-                if (value === null) setCustomRequested(false);
+                commit();
               }
             }}
           />

@@ -29,7 +29,7 @@ import { memo, useId } from "react";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { formatBytes } from "../../lib/formatBytes";
-import { useServerConfigs, useThreadShell } from "../../state/entities";
+import { useHostPressures, useServerConfigs, useThreadShell } from "../../state/entities";
 import { environmentPresentations } from "../../state/presentation";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { useForceStopThread } from "../chat/useForceStopThread";
@@ -53,12 +53,13 @@ export const SidebarHostPressureWarning = memo(function SidebarHostPressureWarni
   const gt = useGT();
   const dismissLabelId = useId();
   const configs = useServerConfigs();
+  const hostPressures = useHostPressures();
   const presentations = useAtomValue(environmentPresentations.presentationsAtom);
   const [dismissals, setDismissals] = useLocalStorage(DISMISSALS_KEY, [], HostPressureDismissals);
   // A timed hide ends on the minute it is due.
   const now = Date.parse(`${useNowMinute()}:00Z`);
   const strained = [...configs].flatMap(([environmentId, config]): ReadonlyArray<Strained> => {
-    const pressure = config.hostPressure;
+    const pressure = hostPressures.get(environmentId);
     // A disconnected machine's last sample is stale, not a current warning.
     const connected = presentations.get(environmentId)?.connection.phase === "connected";
     if (!connected || pressure === undefined) return [];
@@ -70,8 +71,22 @@ export const SidebarHostPressureWarning = memo(function SidebarHostPressureWarni
   const only = strained.length === 1 ? strained[0]! : null;
   if (strained.length === 0) return null;
   // One notice however many machines are strained, so the sidebar never fills with warnings.
-  const pillTitle =
+  const fullTitle =
     only === null ? machinesTitle(gt, strained) : kindTitle(gt, only.kinds[0]!, only.label);
+  const compactLabel =
+    only === null ? compactMachinesLabel(gt, strained) : compactKindLabel(gt, only.kinds[0]!);
+  const compactDetail =
+    only === null
+      ? gt`${plural(
+          { count: strained.length },
+          {
+            one: part`${{ count: strained.length }} machine`,
+            other: part`${{ count: strained.length }} machines`,
+          },
+        )}`
+      : configs.size > 1
+        ? only.label
+        : null;
   // The click time, not the minute tick, so an hour is a full hour.
   const hide = (choice: HostPressureHide) =>
     setDismissals((current) => hideHostPressure(current, strained, choice, Date.now()));
@@ -84,19 +99,24 @@ export const SidebarHostPressureWarning = memo(function SidebarHostPressureWarni
             <PopoverTrigger
               render={
                 <Button
-                  variant="warning-outline"
-                  size="sm"
+                  variant="ghost-muted"
+                  size="compact"
                   data-host-pressure={strained.map((entry) => entry.environmentId).join(" ")}
                   className="w-full justify-start"
                 />
               }
             />
           }
-          label={pillTitle}
+          label={fullTitle}
           align="start"
         >
-          <TriangleAlertIcon />
-          <span className="mr-5 min-w-0 truncate">{pillTitle}</span>
+          <TriangleAlertIcon className="text-warning-foreground" />
+          <span className="me-5 flex min-w-0 flex-1 items-baseline gap-1.5">
+            <span className="shrink-0">{compactLabel}</span>
+            {compactDetail !== null ? (
+              <span className="min-w-0 truncate text-dim-foreground">{compactDetail}</span>
+            ) : null}
+          </span>
         </SharedTooltipTrigger>
         {/* Same default as mobile's swipe; the popover still offers every duration. */}
         <span className="absolute inset-y-0 right-1 flex items-center opacity-0 transition-opacity focus-within:opacity-100 group-hover/host-pressure:opacity-100 pointer-coarse:opacity-100">
@@ -173,6 +193,24 @@ export const SidebarHostPressureWarning = memo(function SidebarHostPressureWarni
 const titleGroup = (kind: HostPressureKind) => (kind === "io" ? "cpu" : kind);
 const startsTitleGroup = (kinds: ReadonlyArray<HostPressureKind>, index: number) =>
   index === 0 || titleGroup(kinds[index]!) !== titleGroup(kinds[index - 1]!);
+
+function compactKindLabel(gt: GT, kind: HostPressureKind): string {
+  switch (kind) {
+    case "memory":
+      return gt`High memory`;
+    case "disk":
+      return gt`Low disk space`;
+    case "cpu":
+    case "io":
+      return gt`High load`;
+  }
+}
+
+function compactMachinesLabel(gt: GT, strained: ReadonlyArray<Strained>): string {
+  const groups = new Set(strained.map((entry) => titleGroup(entry.kinds[0]!)));
+  if (groups.size > 1) return gt`System pressure`;
+  return compactKindLabel(gt, strained[0]!.kinds[0]!);
+}
 
 function machinesTitle(gt: GT, strained: ReadonlyArray<Strained>): string {
   const count = strained.length;

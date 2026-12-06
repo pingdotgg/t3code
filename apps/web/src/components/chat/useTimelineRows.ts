@@ -11,7 +11,9 @@ import {
   applyWorkingWindow,
   applyBackgroundActivityGroups,
 } from "./MessagesTimeline.logic";
-import { type HandoffTimelineRun } from "./V2LifecycleRow";
+import { visibleSwitchRunId, type HandoffTimelineRun } from "@t3tools/client-runtime/handoff";
+import type { RunId } from "@t3tools/contracts";
+import type { TimelineEntry } from "../../session-logic";
 import { type SlashCommandCatalog } from "./timelineSlashCommands";
 import { shallow } from "zustand/vanilla/shallow";
 
@@ -19,24 +21,36 @@ const EMPTY_TIMELINE_RUNS: ReadonlyArray<HandoffTimelineRun> = [];
 
 export function useStableHandoffRuns(
   runs: ReadonlyArray<HandoffTimelineRun>,
-): ReadonlyArray<HandoffTimelineRun> {
-  const [state, setState] = useState<{
-    readonly source: ReadonlyArray<HandoffTimelineRun> | null;
-    readonly signature: string;
-    readonly value: ReadonlyArray<HandoffTimelineRun>;
-  }>({ source: null, signature: "", value: EMPTY_TIMELINE_RUNS });
-  if (state.source === runs) return state.value;
-  const signature = handoffRunsSignature(runs);
+  timelineEntries: ReadonlyArray<TimelineEntry>,
+) {
+  const [state, setState] = useState(() => ({
+    source: null as ReadonlyArray<HandoffTimelineRun> | null,
+    entries: null as ReadonlyArray<TimelineEntry> | null,
+    signature: "",
+    value: { runs: EMPTY_TIMELINE_RUNS, shownRunIds: new Set<RunId>() },
+  }));
+  if (state.source === runs && state.entries === timelineEntries) return state.value;
+  const shownRunIds = new Set<RunId>();
+  for (const entry of timelineEntries) {
+    if (entry.kind !== "event" && entry.kind !== "message") continue;
+    const runId = entry.projectedItem ? visibleSwitchRunId(entry.projectedItem.item) : null;
+    if (runId !== null) shownRunIds.add(runId);
+  }
+  const signature = handoffRunsSignature(runs, shownRunIds);
   const value =
     signature === state.signature
       ? state.value
-      : runs.map((run) => ({
-          id: run.id,
-          ordinal: run.ordinal,
-          providerInstanceId: run.providerInstanceId,
-          modelSelection: run.modelSelection,
-        }));
-  setState({ source: runs, signature, value });
+      : {
+          runs: runs.map(({ id, ordinal, providerInstanceId, modelSelection, status }) => ({
+            id,
+            ordinal,
+            providerInstanceId,
+            modelSelection,
+            status,
+          })),
+          shownRunIds,
+        };
+  setState({ source: runs, entries: timelineEntries, signature, value });
   return value;
 }
 
@@ -80,7 +94,14 @@ export function useStableRows(
     readonly source: MessagesTimelineRow[] | null;
     readonly input: StableTimelineRowsInput | null;
     readonly stable: StableMessagesTimelineRowsState;
-  }>({ identity, source: null, input: null, stable: { byId: new Map(), result: [] } });
+    readonly holdAnswers: boolean;
+  }>({
+    identity,
+    source: null,
+    input: null,
+    stable: { byId: new Map(), result: [] },
+    holdAnswers: false,
+  });
   if (state.identity === identity && state.source === rows && state.input !== null) {
     const {
       expandedWorkGroupIds: previousGroups,
@@ -107,7 +128,7 @@ export function useStableRows(
   // Labs fold off: the running turn streams in place and wake-ups keep their rows, like main.
   if (!input.turnWorkFold) {
     const stable = computeStableMessagesTimelineRows(rows, previous);
-    setState({ identity, source: rows, input, stable });
+    setState({ identity, source: rows, input, stable, holdAnswers: false });
     return stable.result;
   }
   const windowed = input.windowlessCitation
@@ -122,9 +143,18 @@ export function useStableRows(
     )
       ? rows
       : windowed;
-  const groupedRows = applyBackgroundActivityGroups(visibleRows, input, previous.result);
+  // Read when the timeline changes, so returning to the end does not pull an answer from view.
+  const holdAnswers =
+    state.identity === identity && state.input?.timelineEntries === input.timelineEntries
+      ? state.holdAnswers
+      : !input.following;
+  const groupedRows = applyBackgroundActivityGroups(
+    visibleRows,
+    { ...input, holdAnswers },
+    previous.result,
+  );
   const stable = computeStableMessagesTimelineRows(groupedRows, previous);
-  setState({ identity, source: rows, input, stable });
+  setState({ identity, source: rows, input, stable, holdAnswers });
   return stable.result;
 }
 
@@ -141,6 +171,7 @@ type StableTimelineRowsInput = Parameters<typeof applyBackgroundActivityGroups>[
   readonly windowlessCitation: boolean;
   readonly activeFindEntryId: string | null;
   readonly turnWorkFold: boolean;
+  readonly following: boolean;
 };
 
 export function useTimelineSlashCommandCatalog(

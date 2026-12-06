@@ -3,7 +3,7 @@ import { resolveThreadOpenRoute } from "../../lib/sideChatPane";
 import { runInNewLayoutTab } from "../../layout/layoutStore";
 import { useAtomValue } from "@effect/atom-react";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
-import { ThreadDetailsControl } from "./ThreadDetailsControl";
+import { ThreadDetailsControl, ThreadDetailsMoreButton } from "./ThreadDetailsControl";
 import { ThreadHoverCardPopup } from "../ThreadHoverCard";
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
 import { SubagentTooltipContent } from "./SubagentTooltipContent";
@@ -58,7 +58,6 @@ import {
   GitForkIcon,
   HistoryIcon,
   MessagesSquareIcon,
-  PlusIcon,
   SquareIcon,
   UnplugIcon,
 } from "lucide-react";
@@ -116,7 +115,7 @@ import {
 } from "./threadDetailsPanelStyles";
 
 // Page inline relationships and previous agents so long histories stay bounded inside the card.
-const THREAD_LINEAGE_INITIAL_COUNT = 6;
+const THREAD_LINEAGE_INITIAL_COUNT = 5;
 const THREAD_LINEAGE_PAGE_COUNT = 12;
 // Two lines fill the 40px row; the multiline variant's padding on top would space the rows apart.
 const THREAD_LINEAGE_ROW_CLASS = "h-auto min-h-10 flex-1 sm:h-auto sm:min-h-10";
@@ -132,36 +131,28 @@ function resolveThreadLineageWindow<Row>(
 function ThreadLineageRowList(props: {
   readonly id?: string;
   readonly hiddenCount: number;
-  readonly onShowMore: () => void;
-  readonly children: ReactNode;
+  readonly canCollapse?: boolean;
+  readonly onToggleMore?: () => void;
+  readonly rows: ReadonlyArray<ReactNode>;
 }) {
   const gt = useGT();
-  const listRef = useRef<HTMLUListElement>(null);
-  const showMore = () => {
-    const exhausting = props.hiddenCount <= THREAD_LINEAGE_PAGE_COUNT;
-    props.onShowMore();
-    // The button unmounts on the final page; focus the list so focus isn't dropped.
-    if (exhausting) listRef.current?.focus({ preventScroll: true });
-  };
+  // The list grows by page and the details panel scrolls it; a nested scroller would trap the wheel.
   return (
     <>
-      {/* The list grows by page and the details panel scrolls it; a nested scroller would trap the wheel. */}
       <ul
-        ref={listRef}
         id={props.id}
         tabIndex={-1}
         aria-label={gt`Related threads`}
         className="m-0 flex flex-col gap-0.5 list-none overflow-x-clip p-0 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
       >
-        {props.children}
+        {props.rows}
       </ul>
-      {props.hiddenCount > 0 ? (
-        <ThreadDetailsControl onClick={showMore} tone="muted">
-          <PlusIcon aria-hidden className="size-4 shrink-0" />
-          <T>
-            Show <Var>{Math.min(props.hiddenCount, THREAD_LINEAGE_PAGE_COUNT)}</Var> more
-          </T>
-        </ThreadDetailsControl>
+      {props.onToggleMore && (props.hiddenCount > 0 || props.canCollapse) ? (
+        <ThreadDetailsMoreButton
+          expanded={props.hiddenCount === 0}
+          remaining={Math.min(props.hiddenCount, THREAD_LINEAGE_PAGE_COUNT)}
+          onToggle={props.onToggleMore}
+        />
       ) : null}
     </>
   );
@@ -183,9 +174,9 @@ const isFinishedAgentStatus = (status: string | null | undefined) =>
 function ThreadLineageGroup<Row extends LineageRow>(props: {
   readonly label: string | null;
   readonly rows: ReadonlyArray<Row>;
-  readonly expanded?: boolean;
+  readonly expanded?: boolean | undefined;
   readonly onExpandedChange?: ((expanded: boolean) => void) | undefined;
-  readonly children: (rows: ReadonlyArray<Row>) => ReactNode;
+  readonly children: (rows: ReadonlyArray<Row>) => ReadonlyArray<ReactNode>;
 }) {
   const gt = useGT();
   const listId = useId();
@@ -206,10 +197,14 @@ function ThreadLineageGroup<Row extends LineageRow>(props: {
     <ThreadLineageRowList
       id={listId}
       hiddenCount={hiddenCount}
-      onShowMore={() => setVisibleCount((count) => count + THREAD_LINEAGE_PAGE_COUNT)}
-    >
-      {props.children(visibleRows)}
-    </ThreadLineageRowList>
+      canCollapse={visibleCount > THREAD_LINEAGE_INITIAL_COUNT}
+      onToggleMore={() =>
+        setVisibleCount((count) =>
+          hiddenCount > 0 ? count + THREAD_LINEAGE_PAGE_COUNT : THREAD_LINEAGE_INITIAL_COUNT,
+        )
+      }
+      rows={props.children(visibleRows)}
+    />
   );
   if (!props.label) return rows;
   return (
@@ -952,7 +947,11 @@ function useThreadLineage(props: {
     currentThread,
     currentProject,
     groups,
-    sideChats,
+    // Running side chats first, so a shortened list never hides them; newest first otherwise.
+    sideChats: [
+      ...sideChats.filter(({ edge }) => edge.status === "running"),
+      ...sideChats.filter(({ edge }) => edge.status !== "running"),
+    ],
     unlinkedRunningCount,
     mergeTargetThreadId,
     latestMergeBackRun,
@@ -1370,22 +1369,24 @@ export function ThreadRelationshipsPanel(props: {
       renderRelationshipRow(row)
     );
 
+  const lineageRunningCount =
+    unlinkedRunningCount + (groups.find((group) => group.id === "active")?.rows.length ?? 0);
+  const lineageItemCount =
+    (delegatedFrom === undefined ? 0 : 1) +
+    groups.reduce((sum, group) => sum + group.rows.length, 0) +
+    unlinkedRunningCount;
+
   return (
     <TooltipProvider>
       {lineageVisible ? (
         <ThreadDetailsSection
           title={gt({ context: "thread details section: parent and child agents" })`Lineage`}
           summary={
-            unlinkedRunningCount +
-              (groups.find((group) => group.id === "active")?.rows.length ?? 0) >
-            0
-              ? gt({ context: "running agents" })`${{
-                  count:
-                    unlinkedRunningCount +
-                    (groups.find((group) => group.id === "active")?.rows.length ?? 0),
-                }} running`
+            lineageRunningCount > 0
+              ? gt({ context: "running agents" })`${{ count: lineageRunningCount }} running`
               : undefined
           }
+          collapsedSummary={lineageItemCount > 0 ? lineageItemCount : undefined}
           action={
             canDetach ? (
               <Menu>
@@ -1408,18 +1409,26 @@ export function ThreadRelationshipsPanel(props: {
           data-thread-relationships-panel
         >
           {delegatedFrom === undefined ? null : (
-            <ThreadLineageRowList hiddenCount={0} onShowMore={() => {}}>
-              <DelegatedFromRow
-                delegatedFrom={delegatedFrom}
-                fallbackLabel={currentThread?.linkOrigin?.label}
-                anyInstanceBadge={hasInstanceBadge(providerEntries)}
-              />
-            </ThreadLineageRowList>
+            <ThreadLineageRowList
+              hiddenCount={0}
+              rows={[
+                <DelegatedFromRow
+                  key="delegated-from"
+                  delegatedFrom={delegatedFrom}
+                  fallbackLabel={currentThread?.linkOrigin?.label}
+                  anyInstanceBadge={hasInstanceBadge(providerEntries)}
+                />,
+              ]}
+            />
           )}
           {groups
             .filter((group) => group.id !== "previous")
             .map((group) => (
-              <ThreadLineageGroup key={`${threadScopeKey}:${group.id}`} {...group}>
+              <ThreadLineageGroup
+                key={`${threadScopeKey}:${group.id}`}
+                label={group.label}
+                rows={group.rows}
+              >
                 {(visibleRows) => visibleRows.map((row) => renderLineageRow(row))}
               </ThreadLineageGroup>
             ))}
@@ -1428,7 +1437,9 @@ export function ThreadRelationshipsPanel(props: {
             .map((group) => (
               <div key={`${threadScopeKey}:${group.id}`} className="not-first:mt-1.5">
                 <ThreadLineageGroup
-                  {...group}
+                  label={group.label}
+                  rows={group.rows}
+                  expanded={group.expanded}
                   onExpandedChange={(expanded) =>
                     setExpandedPreviousKey(expanded ? threadScopeKey : null)
                   }
@@ -1459,6 +1470,7 @@ export function ThreadRelationshipsPanel(props: {
               ? gt({ context: "running side chats" })`${{ count: runningSideChats }} running`
               : undefined
           }
+          collapsedSummary={sideChats.length}
           data-thread-side-chats-panel
         >
           <ThreadLineageGroup

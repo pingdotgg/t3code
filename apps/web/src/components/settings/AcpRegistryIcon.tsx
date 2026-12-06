@@ -29,7 +29,7 @@ async function checkedIconBlob(response: Response): Promise<Blob> {
   return new Blob([bytes], { type: contentType });
 }
 
-export function loadCachedAcpRegistryIcon(iconUrl: string): Promise<Blob> {
+function loadCachedAcpRegistryIcon(iconUrl: string): Promise<Blob> {
   if (resolveOfficialAcpRegistryIconUrl(iconUrl) !== iconUrl) {
     return Promise.reject(new Error("ACP registry icon URL was not allowed."));
   }
@@ -94,7 +94,8 @@ const acpRegistryIconSourceAtom = Atom.family((iconUrl: string) =>
   }).pipe(Atom.withLabel(`acp-registry-icon:${iconUrl}`)),
 );
 
-const NO_ICON_SOURCE_ATOM = Atom.make(AsyncResult.initial<string>());
+const ACP_ICON_FRAME_CLASSNAME =
+  "relative flex size-8 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-muted text-muted-foreground";
 
 export function AcpRegistryAgentIcon({
   icon,
@@ -105,12 +106,40 @@ export function AcpRegistryAgentIcon({
   readonly className?: string;
   readonly fallbackClassName?: string;
 }) {
-  const colorFilterId = useId();
   const iconUrl = resolveOfficialAcpRegistryIconUrl(icon);
+  if (iconUrl === null) {
+    return (
+      <span aria-hidden className={cn(ACP_ICON_FRAME_CLASSNAME, className)}>
+        <ACPRegistryIcon
+          className={cn("size-4", fallbackClassName)}
+          data-slot="acp-icon-fallback"
+        />
+      </span>
+    );
+  }
+  return (
+    <AcpRegistryRemoteAgentIcon
+      iconUrl={iconUrl}
+      className={className}
+      fallbackClassName={fallbackClassName}
+    />
+  );
+}
+
+function AcpRegistryRemoteAgentIcon({
+  iconUrl,
+  className,
+  fallbackClassName,
+}: {
+  readonly iconUrl: string;
+  readonly className: string | undefined;
+  readonly fallbackClassName: string | undefined;
+}) {
+  const colorFilterId = useId();
   // Render only after the load pipeline resolves, so the fallback icon does
   // not flash a broken image.
   const source = AsyncResult.getOrElse(
-    useAtomValue(iconUrl === null ? NO_ICON_SOURCE_ATOM : acpRegistryIconSourceAtom(iconUrl)),
+    useAtomValue(acpRegistryIconSourceAtom(iconUrl)),
     () => null,
   );
   const [image, setImage] = useState<{
@@ -120,23 +149,7 @@ export function AcpRegistryAgentIcon({
   const status = source !== null && image?.source === source ? image.status : "loading";
 
   return (
-    <span
-      aria-hidden
-      className={cn(
-        "relative flex size-8 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-muted text-muted-foreground",
-        className,
-      )}
-    >
-      {/* Recolor alpha because external images cannot inherit currentColor; local SVG filters work despite
-       * CDN mask CORS restrictions. */}
-      <svg aria-hidden className="pointer-events-none absolute size-0" focusable="false">
-        <defs>
-          <filter id={colorFilterId} colorInterpolationFilters="sRGB">
-            <feFlood floodColor="currentColor" />
-            <feComposite in2="SourceAlpha" operator="in" />
-          </filter>
-        </defs>
-      </svg>
+    <span aria-hidden className={cn(ACP_ICON_FRAME_CLASSNAME, className)}>
       {status !== "loaded" ? (
         <ACPRegistryIcon
           className={cn("size-4", fallbackClassName)}
@@ -144,19 +157,31 @@ export function AcpRegistryAgentIcon({
         />
       ) : null}
       {source !== null && status !== "failed" ? (
-        <img
-          alt=""
-          className={cn(
-            "size-full object-contain",
-            status !== "loaded" && "invisible absolute inset-0",
-          )}
-          style={{ filter: `url(#${colorFilterId})` }}
-          decoding="async"
-          referrerPolicy="no-referrer"
-          src={source}
-          onError={() => setImage({ source, status: "failed" })}
-          onLoad={() => setImage({ source, status: "loaded" })}
-        />
+        <>
+          {/* Recolor alpha because external images cannot inherit currentColor; local SVG filters work despite
+           * CDN mask CORS restrictions. */}
+          <svg aria-hidden className="pointer-events-none absolute size-0" focusable="false">
+            <defs>
+              <filter id={colorFilterId} colorInterpolationFilters="sRGB">
+                <feFlood floodColor="currentColor" />
+                <feComposite in2="SourceAlpha" operator="in" />
+              </filter>
+            </defs>
+          </svg>
+          <img
+            alt=""
+            className={cn(
+              "size-full object-contain",
+              status !== "loaded" && "invisible absolute inset-0",
+            )}
+            style={{ filter: `url(#${colorFilterId})` }}
+            decoding="async"
+            referrerPolicy="no-referrer"
+            src={source}
+            onError={() => setImage({ source, status: "failed" })}
+            onLoad={() => setImage({ source, status: "loaded" })}
+          />
+        </>
       ) : null}
     </span>
   );

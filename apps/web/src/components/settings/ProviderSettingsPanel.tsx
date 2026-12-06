@@ -130,6 +130,7 @@ import {
   buildProviderInstanceOverridePatch,
   classifyProviderEnvironmentAccess,
   isProviderSettingsEnvironmentAvailable,
+  providerInstanceFieldsDropped,
   type ProviderEnvironmentAccess,
   type ProviderOperateAccess,
   resolveRemoteOperateAccess,
@@ -312,7 +313,7 @@ function EnvironmentUnavailablePlaceholder({
         <ExpandableText
           key={environment.environmentId}
           text={error}
-          className="w-full text-left font-mono text-xs leading-relaxed text-muted-foreground"
+          className="w-full text-left font-mono text-meta leading-relaxed text-muted-foreground"
         />
       ) : null}
     </ProviderSettingsPlaceholder>
@@ -875,6 +876,18 @@ export function EnvironmentProviderSettings({
             ? (thrownErrorMessage(error, resolveNow) ?? error.message)
             : gt`The settings update failed.`,
       });
+      return false;
+    }
+    if (
+      result._tag === "Success" &&
+      providerInstanceFieldsDropped(next, result.value.providerInstances?.[instanceId])
+    ) {
+      toastManager.add({
+        type: "error",
+        title: gt`Could not update provider instance`,
+        description: gt`This environment does not support this setting. Update T3 Code on it.`,
+      });
+      return false;
     }
     return result._tag !== "Failure";
   };
@@ -1061,7 +1074,7 @@ export function EnvironmentProviderSettings({
               render={
                 <Button
                   size="xs"
-                  variant="ghost-muted"
+                  variant="secondary"
                   disabled={isRefreshingProviders || !canRefreshProviders}
                   aria-busy={isRefreshingProviders}
                   aria-label={gt`Refresh provider status`}
@@ -1085,32 +1098,23 @@ export function EnvironmentProviderSettings({
               }
             />
             {canAddProvider ? (
-              <SharedTooltipTrigger
-                render={
-                  <Button
-                    size="icon-xs"
-                    variant="ghost-muted"
-                    onClick={() => setIsAddInstanceDialogOpen(true)}
-                    aria-label={gt`Add provider`}
-                  >
-                    <PlusIcon />
-                  </Button>
-                }
-                label={
-                  <>
-                    <T>Add provider</T>
-                  </>
-                }
-              />
+              <Button
+                size="xs"
+                variant="secondary"
+                onClick={() => setIsAddInstanceDialogOpen(true)}
+              >
+                <PlusIcon className="size-3" aria-hidden />
+                <T>Add provider</T>
+              </Button>
             ) : null}
           </div>
         }
       >
         {deviceTabs ? (
-          <div className="flex min-h-11 min-w-0 items-center gap-2 px-3 sm:px-4">{deviceTabs}</div>
+          <div className="flex min-w-0 items-center gap-2 pb-1">{deviceTabs}</div>
         ) : null}
         {readOnly ? (
-          <SettingsGroup divided={false} className="overflow-hidden">
+          <SettingsGroup divided={false} className="mb-3 overflow-hidden">
             <SettingsRow
               title={gt`Limited permissions`}
               description={gt`This session can view ${{ environment: environmentLabel }}'s providers but can't change their settings.`}
@@ -1118,7 +1122,7 @@ export function EnvironmentProviderSettings({
           </SettingsGroup>
         ) : null}
         {targetInstanceMissing ? (
-          <SettingsGroup divided={false}>
+          <SettingsGroup divided={false} className="mb-3">
             <SettingsRow
               title={gt`Provider unavailable`}
               description={gt`This provider instance is no longer available on this device.`}
@@ -1145,17 +1149,14 @@ export function EnvironmentProviderSettings({
             </SettingsEmptyState>
           </SettingsGroup>
         ) : (
-          // List and selected instance side by side on the page surface, not in a card, so the
-          // detail's groups are the same cards as other settings pages. Narrow panes stack them.
-          <div className="grid min-w-0 overflow-hidden @min-[44rem]/providers:grid-cols-[15rem_minmax(0,1fr)]">
-            <nav
-              aria-label={gt`Provider instances`}
-              className="flex min-w-0 flex-col gap-0.5 border-divider p-1.5 @max-[44rem]/providers:border-b @min-[44rem]/providers:border-r"
-            >
-              {rows.map((row) => renderProviderInstance(row, "list"))}
-            </nav>
+          <div className="grid min-w-0 items-start gap-4 @min-[44rem]/providers:grid-cols-[15rem_minmax(0,1fr)]">
+            <SettingsGroup divided={false} className="p-1.5">
+              <nav aria-label={gt`Provider instances`} className="flex min-w-0 flex-col gap-0.5">
+                {rows.map((row) => renderProviderInstance(row, "list"))}
+              </nav>
+            </SettingsGroup>
             {selectedRow ? (
-              <div key={selectedRow.instanceId} className="min-w-0 space-y-4 p-4">
+              <div key={selectedRow.instanceId} className="min-w-0 space-y-5">
                 {renderProviderInstance(selectedRow, "editor")}
               </div>
             ) : null}
@@ -1268,7 +1269,7 @@ export function EnvironmentProviderSettings({
                   )
                 }
               />
-              <span className="text-xs text-muted-foreground">
+              <span className="text-meta text-muted-foreground">
                 <T>seconds</T>
               </span>
             </div>

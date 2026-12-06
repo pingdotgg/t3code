@@ -114,7 +114,10 @@ import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
 import { useEnvironmentQuery } from "~/state/query";
 import { useFilesystemReadAccess } from "~/state/filesystem";
 import { reviewEnvironment } from "~/state/review";
-import { revisionedQuery } from "@t3tools/client-runtime/state/revisionedQuery";
+import {
+  branchChangesStatusRevision,
+  revisionedQuery,
+} from "@t3tools/client-runtime/state/revisionedQuery";
 import {
   selectThreadBranchBaseRef,
   useDiffPanelSessionStore,
@@ -127,7 +130,7 @@ import { threadEnvironment } from "~/state/threads";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { vcsActionManager, vcsEnvironment, vcsStatusRevalidation } from "~/state/vcs";
 import { randomUUID } from "~/lib/utils";
-import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
+import { joinDiffFilePath } from "~/diffFileActions";
 import { type DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import {
   THREAD_DETAILS_PANEL_LABEL_CLASS,
@@ -221,6 +224,7 @@ interface RunGitActionWithToastInput {
   commitMessage?: string;
   onConfirmed?: () => void;
   skipDefaultBranchPrompt?: boolean;
+  expectedBranch?: string;
   statusOverride?: VcsStatusResult | null;
   featureBranch?: boolean;
   filePaths?: string[];
@@ -499,18 +503,8 @@ function CheckoutGitActionsControl({
     useDiffPanelSessionStore((state) => state.ignoreWhitespace) ?? ignoreWhitespaceSetting;
   const { canReadFiles } = useFilesystemReadAccess(activeEnvironmentId, messages);
   // Same input and workspace revision as the Diff panel's branch query, so both read one
-  // cached result. Status totals are this reader's own revision because edits, pulls and
-  // resets outside a turn leave the mutation id as is.
-  const changesStatusRevision = gitStatusForActions
-    ? JSON.stringify([
-        gitStatusForActions.refName,
-        gitStatusForActions.workingTree.insertions,
-        gitStatusForActions.workingTree.deletions,
-        gitStatusForActions.branchChanges?.baseRef,
-        gitStatusForActions.branchChanges?.insertions,
-        gitStatusForActions.branchChanges?.deletions,
-      ])
-    : null;
+  // cached result, under the same status detail.
+  const changesStatusRevision = branchChangesStatusRevision(gitStatusForActions) ?? null;
   const changesPreview = useEnvironmentQuery(
     showChanges &&
       isRepo &&
@@ -639,6 +633,7 @@ function CheckoutGitActionsControl({
     commitMessage,
     onConfirmed,
     skipDefaultBranchPrompt = false,
+    expectedBranch,
     statusOverride,
     featureBranch = false,
     filePaths,
@@ -697,6 +692,7 @@ function CheckoutGitActionsControl({
       action,
       ...(commitMessage ? { commitMessage } : {}),
       ...(featureBranch ? { featureBranch } : {}),
+      ...(expectedBranch !== undefined ? { expectedBranch } : {}),
       ...(filePaths ? { filePaths } : {}),
       ...(owner?.threadId ? { threadId: owner.threadId } : {}),
       ...(owner?.projectId ? { projectId: owner.projectId } : {}),
@@ -817,7 +813,7 @@ function CheckoutGitActionsControl({
     if (!pendingDefaultBranchAction || !canWriteSourceControl) return;
     if (featureBranch && (!canCreateFeatureBranch || featureBranchUnavailableReason !== null))
       return;
-    const { action, commitMessage, onConfirmed, filePaths, fromShortcut } =
+    const { action, branchName, commitMessage, onConfirmed, filePaths, fromShortcut } =
       pendingDefaultBranchAction;
     setPendingDefaultBranchAction(null);
     void runGitActionWithToast({
@@ -828,6 +824,7 @@ function CheckoutGitActionsControl({
       ...(fromShortcut ? { fromShortcut } : {}),
       featureBranch,
       skipDefaultBranchPrompt: true,
+      expectedBranch: branchName,
     });
   };
 
@@ -961,7 +958,7 @@ function CheckoutGitActionsControl({
       });
       return;
     }
-    const target = resolvePathLinkTarget(filePath, workingTreeRoot);
+    const target = joinDiffFilePath(workingTreeRoot, filePath);
     void (async () => {
       const result = await openInPreferredEditor(target);
       if (result._tag === "Success" || isAtomCommandInterrupted(result)) {
@@ -1231,6 +1228,13 @@ function CheckoutGitActionsControl({
     panelQuickAction
   );
 
+  const [commitDialogMounted, setCommitDialogMounted] = useState(false);
+  if (isCommitDialogOpen && !commitDialogMounted) setCommitDialogMounted(true);
+  const [defaultBranchDialogMounted, setDefaultBranchDialogMounted] = useState(false);
+  if (pendingDefaultBranchAction !== null && !defaultBranchDialogMounted) {
+    setDefaultBranchDialogMounted(true);
+  }
+
   if (!gitCwd) return null;
 
   return (
@@ -1450,10 +1454,7 @@ function CheckoutGitActionsControl({
               </span>
               {changesBaseLabel ? (
                 <SharedTooltipTrigger
-                  // A squeezed details card drops the base to keep its rows short.
-                  render={
-                    <span className="min-w-0 truncate text-muted-foreground in-data-thread-details-squeezed:hidden" />
-                  }
+                  render={<span className="min-w-0 truncate text-muted-foreground" />}
                   label={changesBaseLabel}
                   className="max-w-96 break-words"
                 >
@@ -1481,24 +1482,26 @@ function CheckoutGitActionsControl({
         </div>
       ) : null}
 
-      <GitCommitDialog
-        open={isCommitDialogOpen}
-        onOpenChange={(open) => {
-          setIsCommitDialogOpen(open);
-          if (!open) setExcludedFiles(new Set());
-        }}
-        gitStatus={gitStatusForActions}
-        isDefaultRef={isDefaultRef}
-        canWriteSourceControl={canWriteSourceControl}
-        canChangeThreadBranch={canCreateFeatureBranch}
-        folderName={target?.name ?? null}
-        canOpenFiles={canOperateThread && workingTreeRoot !== null}
-        onOpenFile={openChangedFileInEditor}
-        onSubmit={runCommitDialog}
-        retainedMessage={failedCommitMessage}
-        excludedFiles={excludedFiles}
-        onExcludedFilesChange={setExcludedFiles}
-      />
+      {commitDialogMounted ? (
+        <GitCommitDialog
+          open={isCommitDialogOpen}
+          onOpenChange={(open) => {
+            setIsCommitDialogOpen(open);
+            if (!open) setExcludedFiles(new Set());
+          }}
+          gitStatus={gitStatusForActions}
+          isDefaultRef={isDefaultRef}
+          canWriteSourceControl={canWriteSourceControl}
+          canChangeThreadBranch={canCreateFeatureBranch}
+          folderName={target?.name ?? null}
+          canOpenFiles={canOperateThread && workingTreeRoot !== null}
+          onOpenFile={openChangedFileInEditor}
+          onSubmit={runCommitDialog}
+          retainedMessage={failedCommitMessage}
+          excludedFiles={excludedFiles}
+          onExcludedFilesChange={setExcludedFiles}
+        />
+      ) : null}
 
       {showActions ? (
         <PublishRepositoryDialog
@@ -1511,51 +1514,55 @@ function CheckoutGitActionsControl({
         />
       ) : null}
 
-      <Dialog
-        open={pendingDefaultBranchAction !== null}
-        onOpenChange={(open) => {
-          if (!open) setPendingDefaultBranchAction(null);
-        }}
-      >
-        <DialogPopup className="max-w-xl">
-          <DialogHeader>
-            <DialogTitle>
-              {pendingDefaultBranchActionCopy?.title ?? gt`Run action on default branch?`}
-            </DialogTitle>
-            <DialogDescription>{pendingDefaultBranchActionCopy?.description}</DialogDescription>
-            {featureBranchUnavailableReason && (
-              <p className="text-caption text-muted-foreground">{featureBranchUnavailableReason}</p>
-            )}
-          </DialogHeader>
-          <DialogFooter variant="bare" className="sm:items-center">
-            <Button
-              className="w-full sm:mr-auto sm:w-auto"
-              variant="secondary"
-              size="sm"
-              onClick={() => setPendingDefaultBranchAction(null)}
-            >
-              <T>Abort</T>
-            </Button>
-            <Button
-              className="w-full max-w-full sm:w-auto"
-              variant="secondary"
-              size="sm-multiline"
-              onClick={() => continuePendingDefaultBranchAction(false)}
-              disabled={!canWriteSourceControl}
-            >
-              {pendingDefaultBranchActionCopy?.continueLabel ?? gt`Continue`}
-            </Button>
-            <Button
-              className="w-full max-w-full sm:w-auto"
-              size="sm-multiline"
-              onClick={() => continuePendingDefaultBranchAction(true)}
-              disabled={!canCreateFeatureBranch || featureBranchUnavailableReason !== null}
-            >
-              <T>Check out feature branch & continue</T>
-            </Button>
-          </DialogFooter>
-        </DialogPopup>
-      </Dialog>
+      {defaultBranchDialogMounted ? (
+        <Dialog
+          open={pendingDefaultBranchAction !== null}
+          onOpenChange={(open) => {
+            if (!open) setPendingDefaultBranchAction(null);
+          }}
+        >
+          <DialogPopup className="max-w-xl">
+            <DialogHeader>
+              <DialogTitle>
+                {pendingDefaultBranchActionCopy?.title ?? gt`Run action on default branch?`}
+              </DialogTitle>
+              <DialogDescription>{pendingDefaultBranchActionCopy?.description}</DialogDescription>
+              {featureBranchUnavailableReason && (
+                <p className="text-caption text-muted-foreground">
+                  {featureBranchUnavailableReason}
+                </p>
+              )}
+            </DialogHeader>
+            <DialogFooter variant="bare" className="sm:items-center">
+              <Button
+                className="w-full sm:mr-auto sm:w-auto"
+                variant="secondary"
+                size="sm"
+                onClick={() => setPendingDefaultBranchAction(null)}
+              >
+                <T>Abort</T>
+              </Button>
+              <Button
+                className="w-full max-w-full sm:w-auto"
+                variant="secondary"
+                size="sm-multiline"
+                onClick={() => continuePendingDefaultBranchAction(false)}
+                disabled={!canWriteSourceControl}
+              >
+                {pendingDefaultBranchActionCopy?.continueLabel ?? gt`Continue`}
+              </Button>
+              <Button
+                className="w-full max-w-full sm:w-auto"
+                size="sm-multiline"
+                onClick={() => continuePendingDefaultBranchAction(true)}
+                disabled={!canCreateFeatureBranch || featureBranchUnavailableReason !== null}
+              >
+                <T>Check out feature branch & continue</T>
+              </Button>
+            </DialogFooter>
+          </DialogPopup>
+        </Dialog>
+      ) : null}
     </>
   );
 }

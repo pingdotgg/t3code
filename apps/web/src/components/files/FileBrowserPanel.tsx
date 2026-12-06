@@ -300,14 +300,22 @@ export default function FileBrowserPanel({
       void settlePromise(async () => {
         const clicked = await api.contextMenu.show(
           [
-            ...(canOpenPreview ? [{ id: "open-preview", label: gt`Open preview` }] : []),
+            ...(canOpenPreview
+              ? [{ id: "open-preview", label: gt`Open preview`, icon: "eye" }]
+              : []),
             ...fileMenuItems,
             ...(downloadFile && item.kind !== "directory"
-              ? [{ id: "download", label: gt({ context: "verb, saves a file" })`Download` }]
+              ? [
+                  {
+                    id: "download",
+                    label: gt({ context: "verb, saves a file" })`Download`,
+                    icon: "download",
+                  },
+                ]
               : []),
-            { id: "copy-path", label: gt`Copy path` },
-            { id: "copy-mention", label: gt`Copy mention` },
-            { id: "add-to-chat", label: gt`Add to chat` },
+            { id: "copy-path", label: gt`Copy path`, icon: "copy" },
+            { id: "copy-mention", label: gt`Copy mention`, icon: "at-sign" },
+            { id: "add-to-chat", label: gt`Add to chat`, icon: "message-square-plus" },
           ],
           position,
           pointerIsFresh ? pointer.source : undefined,
@@ -747,6 +755,7 @@ export default function FileBrowserPanel({
       ref={panelRef}
       className="relative flex min-h-0 flex-1 flex-col bg-background"
       data-file-browser-panel={`${environmentId}:${cwd}`}
+      data-panel-find-responder={answersPanelFind ? "" : undefined}
       // Capture runs before the tree's shadow-internal row handler opens the menu.
       onContextMenuCapture={(event) => {
         contextMenuPointerRef.current = {

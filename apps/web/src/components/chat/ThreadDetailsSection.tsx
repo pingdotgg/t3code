@@ -1,5 +1,6 @@
 import { type ComponentProps, type ReactNode, type Ref, useId } from "react";
 import * as Schema from "effect/Schema";
+import { ChevronDownIcon } from "lucide-react";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { updateClientSettings, useClientSettings } from "../../hooks/useSettings";
 import { cn } from "../../lib/utils";
@@ -21,7 +22,7 @@ const blockIdOf = (element: Element) => {
 };
 
 /** The rounded body cards and the workspace tray hold their rows in. */
-export const THREAD_DETAILS_COMPOSER_CLASS_NAME = "surface-composer rounded-lg p-0.5";
+export const THREAD_DETAILS_COMPOSER_CLASS_NAME = "surface-composer rounded-row-card p-0.5";
 
 /** Cards remember their collapse state and move by dragging their heading. */
 export function ThreadDetailsSection({
@@ -29,15 +30,21 @@ export function ThreadDetailsSection({
   children,
   contentRef,
   summary,
+  collapsedSummary,
   action,
   variant = "card",
   ...props
-}: Omit<ComponentProps<"section">, "className" | "style" | "title" | "aria-labelledby"> & {
+}: Omit<
+  ComponentProps<"section">,
+  "className" | "style" | "title" | "aria-labelledby" | "hidden"
+> & {
   title: string;
   contentRef?: Ref<HTMLDivElement>;
   summary?: ReactNode;
+  /** Shown on the header when collapsed and `summary` is absent. */
+  collapsedSummary?: ReactNode;
   action?: ReactNode;
-  variant?: "card" | "workspace" | "usage";
+  variant?: "card" | "usage";
 }) {
   const contentId = useId();
   const [isCollapsed, setCollapsed] = useLocalStorage(
@@ -47,6 +54,7 @@ export function ThreadDetailsSection({
   );
   const order = useClientSettings(resolveThreadDetailsOrder);
   const card = variant === "card";
+  const shownSummary = summary ?? (isCollapsed ? collapsedSummary : undefined);
   return (
     <section
       {...props}
@@ -78,7 +86,7 @@ export function ThreadDetailsSection({
     >
       {card ? (
         <div
-          className={cn("flex h-7 items-center gap-1 ps-3", action ? "pe-0" : "pe-1")}
+          className={cn("flex h-7 items-center gap-1 ps-3", action ? "pe-0" : "pe-1.5")}
           draggable
           onDragStart={(event) => {
             const block: ThreadDetailsBlockId | undefined = blockIdOf(event.currentTarget);
@@ -89,13 +97,25 @@ export function ThreadDetailsSection({
         >
           <ThreadDetailsControl
             part="heading"
+            className="self-stretch"
             aria-expanded={!isCollapsed}
-            aria-controls={contentId}
+            aria-controls={children == null ? undefined : contentId}
             onClick={() => setCollapsed(!isCollapsed)}
           >
+            {children == null ? null : (
+              <ChevronDownIcon
+                aria-hidden
+                className={cn(
+                  "size-3 shrink-0 text-dim-foreground transition-transform duration-150 motion-reduce:transition-none",
+                  isCollapsed && "-rotate-90",
+                )}
+              />
+            )}
             <span className="shrink-0">{title}</span>
-            {summary ? (
-              <span className="ms-auto truncate text-caption text-muted-foreground">{summary}</span>
+            {shownSummary !== undefined ? (
+              <span className="ms-auto truncate text-caption text-muted-foreground">
+                {shownSummary}
+              </span>
             ) : null}
           </ThreadDetailsControl>
           {action}

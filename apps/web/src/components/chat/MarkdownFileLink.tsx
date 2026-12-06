@@ -264,18 +264,34 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
       const copyItems = markdownFileCopyMenuItems({ targetPath, workspaceRelativePath });
       const clicked = await api.contextMenu.show(
         [
-          ...(onOpenMedia ? ([{ id: "preview-media", label: gt`Preview media` }] as const) : []),
-          ...(onOpen ? ([{ id: "open", label: openInEditorMenuLabel }] as const) : []),
-          ...(onOpenInBrowser
-            ? ([{ id: "open-in-browser", label: gt`Open in integrated browser` }] as const)
+          ...(onOpenMedia
+            ? ([{ id: "preview-media", label: gt`Preview media`, icon: "eye" }] as const)
             : []),
-          ...(onReveal && revealLabel ? ([{ id: "reveal", label: revealLabel }] as const) : []),
-          ...(onDownload && !isDirectory
+          ...(onOpen
+            ? ([{ id: "open", label: openInEditorMenuLabel, icon: "pencil" }] as const)
+            : []),
+          ...(onOpenInBrowser
             ? ([
-                { id: "download", label: gt({ context: "verb, saves a file" })`Download` },
+                {
+                  id: "open-in-browser",
+                  label: gt`Open in integrated browser`,
+                  icon: "globe",
+                },
               ] as const)
             : []),
-          ...copyItems.map(({ id, label }) => ({ id, label })),
+          ...(onReveal && revealLabel
+            ? ([{ id: "reveal", label: revealLabel, icon: "folder-tree" }] as const)
+            : []),
+          ...(onDownload && !isDirectory
+            ? ([
+                {
+                  id: "download",
+                  label: gt({ context: "verb, saves a file" })`Download`,
+                  icon: "download",
+                },
+              ] as const)
+            : []),
+          ...copyItems.map(({ id, label }) => ({ id, label, icon: "copy" })),
         ] as const,
         position,
         source,
@@ -355,7 +371,7 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
   const sharedTooltip = useSharedTooltip({
     render: () => tooltipContent,
     contentKey: `${iconPath}\u0000${targetPath}`,
-    variant: "code",
+    variant: "path",
   });
   const chip = hasPrimaryAction ? (
     <ContextChip
@@ -434,7 +450,7 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
     <SharedTooltipTrigger
       render={chip}
       label={tooltipContent}
-      variant="code"
+      variant="path"
       className="pointer-events-auto"
     />
   );

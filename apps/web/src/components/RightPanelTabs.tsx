@@ -121,10 +121,7 @@ import {
   type SurfaceLauncherAction,
 } from "./SurfaceLauncher";
 
-export {
-  surfaceShortcutActionForKey,
-  surfaceShortcutTargetsTypingContext,
-} from "./SurfaceLauncher";
+export { surfaceShortcutActionForKey } from "./SurfaceLauncher";
 
 export interface RightPanelTabsHandle {
   closeSelectedTabs: () => boolean;
@@ -1009,12 +1006,16 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
 
     const items: ContextMenuItem<TabContextMenuAction>[] = [];
     if ((surface.kind === "thread" || surface.kind === "linked-thread") && props.onOpenInMainView) {
-      items.push({ id: "open-in-main-view", label: gt`Open in main view` });
+      items.push({
+        id: "open-in-main-view",
+        label: gt`Open in main view`,
+        icon: "arrow-up-right",
+      });
     }
     if (surface.kind === "device" && props.onRenameDevice)
-      items.push({ id: "rename", label: gt`Rename` });
+      items.push({ id: "rename", label: gt`Rename`, icon: "pencil" });
     if (surface.kind === "file" && surface.attachment === undefined) {
-      items.push({ id: "copy-path", label: gt`Copy path` });
+      items.push({ id: "copy-path", label: gt`Copy path`, icon: "copy" });
     }
     const menuPreviewTabId = previewTabIdOf(surface, props.previewSessions);
     const menuOverlay = menuPreviewTabId ? (props.desktopByTabId[menuPreviewTabId] ?? null) : null;
@@ -1023,6 +1024,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
       items.push({
         id: "duplicate",
         label: gt`Duplicate`,
+        icon: "copy-plus",
         disabled: !props.browserAvailable || !menuPreviewTabId || !props.onDuplicateBrowser,
       });
       items.push({
@@ -1038,21 +1040,24 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
     }
     items.push(
       selectedIds.includes(surface.id)
-        ? { id: "close-selected", label: gt`Close selected tabs` }
-        : { id: "close", label: gt`Close` },
+        ? { id: "close-selected", label: gt`Close selected tabs`, icon: "x" }
+        : { id: "close", label: gt`Close`, icon: "x" },
       {
         id: "close-others",
         label: gt`Close others`,
+        icon: "copy-x",
         disabled: props.surfaces.length <= 1,
       },
       {
         id: "close-to-right",
         label: gt`Close to the right`,
+        icon: "arrow-right-to-line",
         disabled: surfaceIndex >= props.surfaces.length - 1,
       },
       {
         id: "close-all",
         label: gt`Close all`,
+        icon: "x",
         disabled: props.surfaces.length === 0,
       },
     );

@@ -63,6 +63,8 @@ import { ChatMarkdownAssetImage } from "./ChatMarkdownMedia";
 import type { ExpandedImagePreview } from "./ExpandedImagePreview";
 import { workGroupImageGallery } from "./markdownImageGallery";
 import { McpSignInAction } from "./McpSignInAction";
+import { useMcpServerIcon } from "./McpServerIconsContext";
+import { McpSignInCard } from "./McpSignInCard";
 import * as DateTime from "effect/DateTime";
 import { CircleAlertIcon, ExternalLinkIcon, XIcon, RotateCcwIcon } from "lucide-react";
 import { Button, InlineButton } from "../ui/button";
@@ -291,19 +293,19 @@ type WorkEntryRowProps = {
   workspaceRoot: string | undefined;
   displayLabel?: string | undefined;
   expandable?: boolean;
-  onToggleEntry?: (() => void) | undefined;
+  groupAnchorKey?: string;
   /** A failed test run reads in the error tone, keeping its own tool icon. */
   severeFailure?: boolean | undefined;
 };
 
 export const SimpleWorkEntryRow = memo(function SimpleWorkEntryRow(props: WorkEntryRowProps) {
-  const ctx = use(TimelineRowCtx);
   const item = props.workEntry.projectedItem?.item;
   const childThreadId =
     item?.type === "notification" ? notificationChildThreadId(item.source) : undefined;
   if (item?.type !== "notification" || childThreadId === undefined) {
     return <WorkEntryLogRow {...props} />;
   }
+  const ctx = use(TimelineRowCtx);
   return (
     <SubagentNotificationLink
       parentRef={scopeThreadRef(ctx.activeThreadEnvironmentId, item.threadId)}
@@ -339,8 +341,10 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
     displayLabel,
     expandable = true,
     severeFailure = false,
+    groupAnchorKey,
   } = props;
   const ctx = use(TimelineRowCtx);
+  const serverIcon = useMcpServerIcon(workEntry.toolSource?.key);
   const gt = useGT();
   const m = useMessages();
   const { threadRef, onImageExpand, timestampFormat } = ctx;
@@ -359,19 +363,16 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
       ? notificationChildThreadId(workEntry.projectedItem.item.source)
       : undefined;
   const groupView = use(WorkGroupViewCtx);
-  const [expanded, setExpanded] = useState(
-    () => groupView?.state.expandedEntries.has(workEntry.id) ?? false,
-  );
+  const expandedEntries =
+    groupView?.state.expandedEntries ?? ctx.workGroupViewState.expandedEntries;
+  const [expanded, setExpanded] = useState(() => expandedEntries.has(workEntry.id));
   const syncLayout = useSyncLayout();
   const toggleExpanded = () => {
     const next = !expanded;
-    if (groupView) {
-      groupView.onToggleEntry();
-      if (next) groupView.state.expandedEntries.add(workEntry.id);
-      else groupView.state.expandedEntries.delete(workEntry.id);
-    } else {
-      props.onToggleEntry?.();
-    }
+    if (groupView) groupView.onToggleEntry();
+    else if (groupAnchorKey !== undefined) ctx.onToggleWorkEntry(groupAnchorKey);
+    if (next) expandedEntries.add(workEntry.id);
+    else expandedEntries.delete(workEntry.id);
     setExpanded(next);
     syncLayout();
   };
@@ -386,20 +387,52 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
         : gt`Thought`
       : questionHeading || (displayLabel ?? workEntryDisplayLabel(workEntry, workspaceRoot, m));
   const item = workEntry.projectedItem?.item;
+  const payload = workEntry.structuredPayload;
+  const mcpSignInNotice =
+    payload?.type === "system_notice" &&
+    payload.mcpSignIn !== undefined &&
+    payload.providerThreadId !== null
+      ? {
+          threadId: payload.threadId,
+          providerThreadId: payload.providerThreadId,
+          server: payload.mcpSignIn.server,
+          noticeAt: DateTime.toEpochMillis(payload.updatedAt),
+        }
+      : null;
+  const hasMcpSignIn = mcpSignInNotice !== null;
+  const showWarningIndicator = workEntry.sourceActivityKind === "runtime.warning";
+  const alwaysWrapLabel = hasMcpSignIn || showWarningIndicator;
   const labelOnly = item !== undefined && inspectorRepeatsLabel(item, previewText);
   const labelRef = useRef<HTMLSpanElement>(null);
   const [labelCutOff, setLabelCutOff] = useState(false);
+  const wrapLabel = (expanded && labelOnly) || alwaysWrapLabel;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- only layout knows whether the collapsed label fits
   useLayoutEffect(() => {
     const label = labelRef.current;
-    if (!label || !labelOnly || expanded || !previewText) return;
+    if (!label || !labelOnly || wrapLabel || !previewText) return;
     const measure = () => setLabelCutOff(label.scrollWidth > label.clientWidth);
     measure();
     return observeResize(label, measure);
-  }, [labelOnly, expanded, previewText]);
-  const wrapLabel = expanded && labelOnly;
+  }, [labelOnly, wrapLabel, previewText]);
   if (item?.type === "approval_request") {
     return <ApprovalWorkEntryRow item={item} />;
+  }
+  const notice = workEntry.structuredPayload;
+  // The sign-in that finishes a server an agent added for the user; other notices stay rows.
+  if (
+    notice?.type === "system_notice" &&
+    notice.mcpSignIn?.requested === true &&
+    notice.providerThreadId !== null
+  ) {
+    return (
+      <McpSignInCard
+        environmentId={ctx.activeThreadEnvironmentId}
+        threadId={notice.threadId}
+        providerThreadId={notice.providerThreadId}
+        server={notice.mcpSignIn.server}
+        noticeAt={DateTime.toEpochMillis(notice.updatedAt)}
+      />
+    );
   }
   if (item?.type === "error" && item.status === "failed") {
     const warning = item.failure.class === "usage_limit";
@@ -477,7 +510,6 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
     );
   }
   const iconConfig = workToneIcon(workEntry.tone);
-  const showWarningIndicator = workEntry.sourceActivityKind === "runtime.warning";
   const showFailedIndicator =
     !showWarningIndicator && workEntryDisplayIndicatesToolFailure(workEntry);
   const showDestructiveRowStyle =
@@ -490,7 +522,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
   const entryIconName = replacesIcon ? "circle-alert" : workEntryIconName(workEntry);
   const entryToolIcon = replacesIcon
     ? undefined
-    : (workEntry.toolIcon ?? workEntry.toolSource?.icon);
+    : (workEntry.toolIcon ?? workEntry.toolSource?.icon ?? serverIcon);
   const editItem = workEntry.projectedItem?.item ?? workEntry.structuredPayload;
   const editCounts =
     editItem?.type === "file_change" &&
@@ -504,19 +536,15 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
           userInputRequestQuestions(workEntry.structuredPayload),
         )
       : null;
-  const payload = workEntry.structuredPayload;
-  const mcpSignIn =
-    payload?.type === "system_notice" &&
-    payload.mcpSignIn !== undefined &&
-    payload.providerThreadId !== null ? (
-      <McpSignInAction
-        environmentId={ctx.activeThreadEnvironmentId}
-        threadId={payload.threadId}
-        providerThreadId={payload.providerThreadId}
-        server={payload.mcpSignIn.server}
-        noticeAt={DateTime.toEpochMillis(payload.updatedAt)}
-      />
-    ) : null;
+  const mcpSignIn = mcpSignInNotice ? (
+    <McpSignInAction
+      environmentId={ctx.activeThreadEnvironmentId}
+      threadId={mcpSignInNotice.threadId}
+      providerThreadId={mcpSignInNotice.providerThreadId}
+      server={mcpSignInNotice.server}
+      noticeAt={mcpSignInNotice.noticeAt}
+    />
+  ) : null;
   const skill =
     payload?.type === "dynamic_tool"
       ? claudeSkillInvocation(payload.toolName, payload.input)
@@ -562,8 +590,9 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
   // An item whose details repeat its row expands only to show the label the row cuts off.
   const canExpandProjectedItem =
     expandable &&
+    !hasMcpSignIn &&
     (labelOnly
-      ? expanded || labelCutOff
+      ? !alwaysWrapLabel && (expanded || labelCutOff)
       : Boolean(
           expandedBody ||
           inspectedItem ||
@@ -575,7 +604,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
   const iconWrapperClass = cn(
     "flex size-3.5 items-center justify-center",
     showWarningIndicator
-      ? "text-warning-foreground"
+      ? "text-warning-foreground/80"
       : showDestructiveRowStyle
         ? "text-error-foreground"
         : showFailedIndicator
@@ -585,7 +614,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
             : "text-dim-foreground",
   );
   const headingClass = showWarningIndicator
-    ? "font-medium text-warning"
+    ? "text-muted-foreground"
     : showDestructiveRowStyle
       ? "font-medium text-destructive"
       : workLogEntryIsToolLike(workEntry)
@@ -672,8 +701,8 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
                   : undefined
               }
               className={cn(
-                answerPreview || editCounts || mcpSignIn ? "min-w-0" : "min-w-0 flex-1",
-                wrapLabel ? "whitespace-pre-wrap select-text! wrap-anywhere" : "truncate",
+                answerPreview || editCounts ? "min-w-0" : "min-w-0 flex-1",
+                wrapLabel ? "whitespace-pre-wrap select-text! wrap-break-word" : "truncate",
                 headingClass,
               )}
             >
@@ -725,12 +754,21 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
                 {answerPreview}
               </span>
             ) : null}
-            {mcpSignIn}
           </p>
         </div>
       }
       trailing={
         <>
+          {workEntry.repeatCount !== undefined && workEntry.repeatCount > 1 ? (
+            <span
+              data-work-entry-repeat-count={workEntry.repeatCount}
+              aria-label={gt`Repeated ${{ count: workEntry.repeatCount }} times`}
+              className="inline-flex h-6 shrink-0 items-center text-caption text-dim-foreground tabular-nums"
+            >
+              ×{workEntry.repeatCount}
+            </span>
+          ) : null}
+          {mcpSignIn}
           {createdThread ? (
             <button
               type="button"
@@ -818,6 +856,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
                   onImageExpand={expandImage}
                   source={ctx.turnItemSource}
                   showImages={viewedImage === null}
+                  showsViewedImage={Boolean(viewedImage)}
                 />
               ) : null}
             </>

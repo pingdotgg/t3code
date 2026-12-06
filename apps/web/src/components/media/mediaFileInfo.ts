@@ -1,4 +1,5 @@
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
+import { getFormattingLocale } from "~/i18n/runtime";
 import { useEffect, useState } from "react";
 
 /** Upper-case extension used as the format label in media metadata lines ("MP4", "WAV"). */
@@ -38,7 +39,9 @@ export function mediaMetadataParts(parts: ReadonlyArray<string | null | undefine
 }
 
 export function formatMediaSize(sizeBytes: number | null): string | null {
-  return sizeBytes === null ? null : formatAttachmentSize(sizeBytes);
+  return sizeBytes === null
+    ? null
+    : formatAttachmentSize(sizeBytes, undefined, getFormattingLocale());
 }
 
 /**

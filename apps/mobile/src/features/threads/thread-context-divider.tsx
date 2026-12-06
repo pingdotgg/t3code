@@ -13,39 +13,40 @@ export function ThreadContextDivider(props: {
   children?: ReactNode;
 }) {
   return (
-    <View className="mb-3 flex-row items-center gap-3 px-1 py-1">
-      <View className="h-px min-w-4 flex-1 bg-separator" />
-      <View className="shrink flex-row flex-wrap items-center justify-center gap-1.5">
-        {/* One row, so a long label wraps beside its icon instead of under it. */}
-        <View className="shrink flex-row items-center gap-1.5">
-          {props.icon ? (
-            <SymbolView name={props.icon} size={12} tintColor={props.iconColor} type="monochrome" />
-          ) : null}
-          {props.active ? (
-            <ShimmeringWorkContent
-              className="flex-none"
-              textClassName="font-t3-medium"
-              compact
-              icon="brain"
-              iconSubtleColor={props.iconColor}
-              label={props.label}
-              showIcon={false}
-            />
-          ) : (
-            <Text
-              className={
-                props.failed
-                  ? "shrink font-t3-medium text-xs text-danger-foreground"
-                  : "shrink font-t3-medium text-xs text-foreground-muted"
-              }
-            >
-              {props.label}
-            </Text>
-          )}
-        </View>
+    <View className="mb-3 flex-row items-center gap-1.5 px-1 py-1">
+      {props.icon ? (
+        <SymbolView
+          name={props.icon}
+          size={13}
+          tintColor={props.failed ? undefined : props.iconColor}
+          tintColorClassName={props.failed ? "accent-danger-foreground" : undefined}
+          type="monochrome"
+        />
+      ) : null}
+      <View className="min-w-0 flex-1 flex-row flex-wrap items-center gap-1.5">
+        {props.active ? (
+          <ShimmeringWorkContent
+            className="max-w-full flex-none"
+            textClassName="font-t3-medium"
+            compact
+            icon="brain"
+            iconSubtleColor={props.iconColor}
+            label={props.label}
+            showIcon={false}
+          />
+        ) : (
+          <Text
+            className={
+              props.failed
+                ? "max-w-full shrink font-t3-medium text-xs text-danger-foreground"
+                : "max-w-full shrink font-t3-medium text-xs text-foreground-muted"
+            }
+          >
+            {props.label}
+          </Text>
+        )}
         {props.children}
       </View>
-      <View className="h-px min-w-4 flex-1 bg-separator" />
     </View>
   );
 }

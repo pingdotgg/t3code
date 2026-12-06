@@ -64,6 +64,7 @@ import {
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import { workEntryDisplayIndicatesToolFailure } from "../../session-logic";
 import ChatMarkdown from "../ChatMarkdown";
+import { escapeAsterisksOutsideMath } from "~/markdown/wordsHast";
 import { assetMediaActionsSource } from "./ChatMarkdownMedia";
 import {
   Minimize2Icon,
@@ -78,8 +79,11 @@ import {
   RefreshCwIcon,
   ShieldQuestionMarkIcon,
   ArrowDownIcon,
+  CalendarClockIcon,
 } from "lucide-react";
 import { Button } from "../ui/button";
+import { useEnvironmentQuery } from "../../state/query";
+import { serverEnvironment } from "../../state/server";
 import { getVirtualizedScrollFadeClassName, ScrollArea } from "../ui/scroll-area";
 import {
   liveWorkEntryLabel,
@@ -96,6 +100,7 @@ import { RunningFor } from "./RunningFor";
 import { worktreeSetupAgentStarted } from "@t3tools/client-runtime/worktree-setup";
 import { cn } from "~/lib/utils";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { markdownPlainText } from "./timelineMinimapItems";
 import { formatWorkspaceRelativePath } from "../../filePathDisplay";
 import {
   SkillChipPopover,
@@ -110,6 +115,7 @@ import { commandRunsTests } from "@t3tools/shared/toolOutput";
 import { DiffStatBlocks } from "./DiffStatLabel";
 import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
 import { ProviderStartingIcon } from "./ProviderStartingIcon";
+import { useMcpServerIcon } from "./McpServerIconsContext";
 
 export const WorkGroupSection = memo(function WorkGroupSection({
   anchorKey,
@@ -122,7 +128,7 @@ export const WorkGroupSection = memo(function WorkGroupSection({
   isExpandedToolGroup: boolean;
   displayLabel?: string | undefined;
 }) {
-  const { workspaceRoot, routeThreadKey, onToggleWorkEntry } = use(TimelineRowCtx);
+  const { workspaceRoot, routeThreadKey } = use(TimelineRowCtx);
   const gt = useGT();
   const singleItem = groupedEntries.length === 1 ? groupedEntries[0]?.projectedItem?.item : null;
   if (singleItem?.type === "approval_request") {
@@ -156,7 +162,7 @@ export const WorkGroupSection = memo(function WorkGroupSection({
           workEntry={workEntry}
           workspaceRoot={workspaceRoot}
           displayLabel={displayLabel}
-          onToggleEntry={() => onToggleWorkEntry(anchorKey)}
+          groupAnchorKey={anchorKey}
         />
       ))}
     </section>
@@ -507,7 +513,15 @@ export function WorkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
               <T>Cancel</T>
             </Button>
           ) : null}
-          {window ? <WorkingBarSlot window={window} pendingRequest={pendingRequest} /> : null}
+          {window ? (
+            <WorkingBarSlot
+              window={window}
+              pendingRequest={pendingRequest}
+              setupFailed={
+                worktreeSetup?.stages.some((stage) => stage.status === "failed") ?? false
+              }
+            />
+          ) : null}
         </div>
       </div>
       {window ? (
@@ -702,6 +716,7 @@ export function LiveWorkEntryTimelineRow({
   row: Extract<TimelineRow, { kind: "work-live" }>;
 }) {
   const ctx = use(TimelineRowCtx);
+  const serverIcon = useMcpServerIcon(row.entry.toolSource?.key);
   const gt = useGT();
   const m = useMessages();
   const threadTarget = useThreadReadTarget(
@@ -749,7 +764,7 @@ export function LiveWorkEntryTimelineRow({
             <span className="line-clamp-4">
               <ChatMarkdown
                 inline
-                text={thoughtLine}
+                text={escapeAsterisksOutsideMath(thoughtLine)}
                 cwd={ctx.markdownCwd}
                 parseRawHtml={false}
                 extensions={thoughtPreviewMarkdown(gt`Thought`)}
@@ -786,7 +801,7 @@ export function LiveWorkEntryTimelineRow({
           )
         }
         iconName={workEntryIconName(row.entry)}
-        toolIcon={row.entry.toolIcon ?? row.entry.toolSource?.icon}
+        toolIcon={row.entry.toolIcon ?? row.entry.toolSource?.icon ?? serverIcon}
         failed={failed}
         active={row.active}
       />
@@ -800,11 +815,12 @@ export function WorkGroupToggleTimelineRow({
   row: Extract<TimelineRow, { kind: "work-toggle" }>;
 }) {
   const ctx = use(TimelineRowCtx);
+  const serverIcon = useMcpServerIcon(row.toolSourceKey);
   return (
     <WorkGroupHeader
       label={row.summary}
       iconName={row.toolSurface ?? toolGroupSummaryIconName(row.summaryKind)}
-      toolIcon={row.toolIcon}
+      toolIcon={row.toolIcon ?? serverIcon}
       failed={row.hasFailure}
       expanded={row.expanded}
       onToggle={() => ctx.onToggleWorkGroup(row.groupId, row.id)}
@@ -866,10 +882,31 @@ export function BackgroundActivityTimelineRow({
           other: part`${{ count: row.updateCount }} wake-ups`,
         },
       )}`;
-  const summary = row.updates.map((update) => update.summary).join(", ");
+  const tasksQuery = useEnvironmentQuery(
+    row.automations.length > 0
+      ? serverEnvironment.scheduledTasksLive({
+          environmentId: ctx.activeThreadEnvironmentId,
+          input: {},
+        })
+      : null,
+  );
+  const taskTitles = [...new Set(row.automations)].map(
+    (taskId) => tasksQuery.data?.tasks.find((task) => task.id === taskId)?.title ?? gt`Automation`,
+  );
+  // Once something follows the fold, its first answer line says what the wake-ups came to.
+  const answer = row.foldedAnswer ? markdownPlainText(row.foldedAnswer) : "";
+  const tasks = taskTitles.join(", ");
+  const summary = answer
+    ? [answer, ...taskTitles].join(", ")
+    : [...row.updates.map((update) => update.summary), ...taskTitles].join(", ");
   const sources = new Map<string, number>();
   for (const update of row.updates) {
     sources.set(update.source.kind, (sources.get(update.source.kind) ?? 0) + 1);
+  }
+  // The inline calendar before the task names already marks scheduled runs.
+  const inlineTasks = !row.expanded && answer !== "" && tasks !== "";
+  if (row.automations.length > 0 && !inlineTasks) {
+    sources.set("automation", row.automations.length);
   }
   return (
     <WorkLogButton
@@ -881,7 +918,31 @@ export function BackgroundActivityTimelineRow({
         <span className="flex min-w-0 items-center gap-1.5">
           <span className="shrink-0 text-label">{label}</span>
           {/* Open, the rows below say it; the bare count is what reads as unfolded. */}
-          {row.expanded ? null : (
+          {row.expanded ? null : answer ? (
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <span className="flex min-w-0 flex-1 items-center gap-1.5 text-body text-dim-foreground" />
+                }
+              >
+                <span className="min-w-0 truncate">{answer}</span>
+                {/* The task names give way first, then the answer; the calendar always stays.
+                    Names with under 12ch of room wrap to the clipped second line. */}
+                {tasks ? (
+                  <span className="flex h-lh min-w-3 grow basis-0 flex-wrap gap-x-1 overflow-hidden">
+                    <span className="flex h-lh shrink-0 items-center">
+                      <CalendarClockIcon aria-hidden className="size-3" />
+                    </span>
+                    <span className="min-w-0 grow basis-[12ch] truncate">{tasks}</span>
+                  </span>
+                ) : null}
+              </TooltipTrigger>
+              <TooltipPopup>
+                {answer}
+                {tasks ? <span className="block">{tasks}</span> : null}
+              </TooltipPopup>
+            </Tooltip>
+          ) : (
             <span className="min-w-0 flex-1 truncate text-body text-dim-foreground">{summary}</span>
           )}
         </span>
@@ -897,20 +958,32 @@ export function BackgroundActivityTimelineRow({
                     ? TerminalIcon
                     : kind === "subagent" || kind === "delegated_task"
                       ? UsersIcon
-                      : BellIcon;
+                      : kind === "automation"
+                        ? CalendarClockIcon
+                        : BellIcon;
               return (
                 <span
                   key={kind}
-                  aria-label={gt`${select(
-                    { kind },
-                    {
-                      monitor: part`${{ count }} monitor`,
-                      command: part`${{ count }} command`,
-                      subagent: part`${{ count }} subagent`,
-                      delegated_task: part`${{ count }} delegated task`,
-                      other: part`${{ count }} ${{ kind }}`,
-                    },
-                  )}`}
+                  aria-label={
+                    kind === "automation"
+                      ? gt`${plural(
+                          { count },
+                          {
+                            one: part`${{ count }} automation run`,
+                            other: part`${{ count }} automation runs`,
+                          },
+                        )}`
+                      : gt`${select(
+                          { kind },
+                          {
+                            monitor: part`${{ count }} monitor`,
+                            command: part`${{ count }} command`,
+                            subagent: part`${{ count }} subagent`,
+                            delegated_task: part`${{ count }} delegated task`,
+                            other: part`${{ count }} ${{ kind }}`,
+                          },
+                        )}`
+                  }
                   className="inline-flex shrink-0 items-center gap-1 text-dim-foreground"
                 >
                   <Icon aria-hidden className="size-3" />
@@ -1395,9 +1468,12 @@ const transitionsSettled = (element: HTMLElement | null) =>
 function WorkingBarSlot({
   window,
   pendingRequest,
+  setupFailed,
 }: {
   window: WorkingWindow;
   pendingRequest: TimelinePendingRequest | null;
+  /** The turn's worktree setup failed; its rows scroll out of the window as work arrives. */
+  setupFailed: boolean;
 }) {
   const ctx = use(TimelineRowCtx);
   const gt = useGT();
@@ -1484,6 +1560,16 @@ function WorkingBarSlot({
       </span>
     );
   }
+  if (setupFailed) {
+    return (
+      <span className="inline-flex shrink-0 items-center gap-1.5 text-meta text-error-foreground">
+        <CircleXIcon aria-hidden className="size-3" />
+        <span>
+          <T>Setup failed</T>
+        </span>
+      </span>
+    );
+  }
   return window.diff ? (
     <DiffStatBlocks additions={window.diff.additions} deletions={window.diff.deletions} />
   ) : null;
@@ -1505,7 +1591,13 @@ function workingWindowHasActiveCompaction(window: WorkingWindow | undefined): bo
 }
 
 /** A command sent on its own: the action's icon, what happened, and the command as a chip. */
-export function SlashCommandTimelineRow({ command }: { command: TimelineSlashCommand }) {
+export function SlashCommandTimelineRow({
+  command,
+  actions,
+}: {
+  command: TimelineSlashCommand;
+  actions?: ReactNode;
+}) {
   const ctx = use(TimelineRowCtx);
   const { activeTurnStartedAt } = use(TimelineRowActivityCtx);
   const messages = useMessages();
@@ -1546,16 +1638,23 @@ export function SlashCommandTimelineRow({ command }: { command: TimelineSlashCom
         </span>
       }
       trailing={
-        command.skill ? (
-          <SkillChipPopover
-            label={formatProviderSkillDisplayName(skill ?? { name: command.name })}
-            description={skill ? skillPopoverDescription(skill) : null}
-            copyMarkdown={`${command.sigil}${command.name}`}
-            onViewInstructions={skillInstructionsOpener(ctx.threadRef, skill)}
-          />
-        ) : (
-          <SlashCommandChip name={command.name} />
-        )
+        <span className="relative flex shrink-0 items-center">
+          {actions ? (
+            <span className="pointer-events-none absolute end-full top-1/2 me-2 flex w-max shrink-0 -translate-y-1/2 group-focus-within/user-row:pointer-events-auto group-hover/user-row:pointer-events-auto pointer-coarse:pointer-events-auto">
+              {actions}
+            </span>
+          ) : null}
+          {command.skill ? (
+            <SkillChipPopover
+              label={formatProviderSkillDisplayName(skill ?? { name: command.name })}
+              description={skill ? skillPopoverDescription(skill) : null}
+              copyMarkdown={`${command.sigil}${command.name}`}
+              onViewInstructions={skillInstructionsOpener(ctx.threadRef, skill)}
+            />
+          ) : (
+            <SlashCommandChip name={command.name} />
+          )}
+        </span>
       }
     />
   );

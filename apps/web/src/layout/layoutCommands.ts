@@ -2,6 +2,7 @@
  * Capture-phase layout commands must work inside terminal and composer focus.
  * The palette calls the same actions so keyboard and menu placement stay consistent.
  */
+import { resolveThreadReferenceCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import {
   LAYOUT_KEYBINDING_COMMANDS,
   type KeybindingCommand,
@@ -13,7 +14,10 @@ import { evaluateWhenNode } from "@t3tools/shared/keybindingMatching";
 import { useEffect } from "react";
 
 import { isCommandPaletteOpen } from "../commandPaletteBus";
+import { configuredHostedAppUrl } from "../hostedPairing";
+import { m } from "../i18n/messages";
 import { resolveShortcutCommand, threadJumpIndexFromCommand } from "../keybindings";
+import { copyThreadReference } from "../lib/copyThreadReference";
 import { isEditableFocused } from "../lib/editableFocus";
 import { isKeybindingCaptureTarget } from "../lib/keybindingCapture";
 import { isModalDialogOpen } from "../lib/modalDialog";
@@ -22,6 +26,8 @@ import { isPreviewFocused } from "../lib/previewFocus";
 import { isTerminalFocused } from "../lib/terminalFocus";
 import { isMacPlatform } from "../lib/utils";
 import { isModelPickerOpen } from "../modelPickerVisibility";
+import { selectThreadRightPanelState, useRightPanelStore } from "../rightPanelStore";
+import { readThreadShell } from "../state/entities";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { registerCommands } from "../shortcuts/dispatcher";
@@ -256,9 +262,12 @@ const ESCAPE_BLOCKING_POPUP_SLOTS = [
   '[data-slot="autocomplete-popup"]',
   '[data-slot="sheet-popup"]',
 ];
+// The web build's context menu is plain DOM without Base UI's open attributes.
 const ESCAPE_BLOCKING_POPUP_SELECTOR = ESCAPE_BLOCKING_POPUP_SLOTS.map(
   (selector) => `${selector}:is([data-open],[data-ending-style])`,
-).join(",");
+)
+  .concat('[data-context-menu="true"]')
+  .join(",");
 const ESCAPE_BLOCKING_TARGET_SELECTOR = ESCAPE_BLOCKING_POPUP_SLOTS.join(",");
 
 /** Commands the chat route answers without a ChatView, so a new tab can keep waiting. */
@@ -321,6 +330,12 @@ export function useLayoutKeyboardCommands(): void {
         command === "rightPanel.close" ||
         command === "terminal.close"
       ) {
+        // An open popup owns the press: nothing behind it closes.
+        if (openLayerMatches(ESCAPE_BLOCKING_POPUP_SELECTOR)) {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+          return;
+        }
         const layout = useLayoutStore.getState().layout;
         const focusedPane = selectFocusedPane(layout);
         const selectedTabIds = focusedPane ? readSelectedLayoutTabIds(focusedPane.id) : [];
@@ -396,17 +411,46 @@ export function useLayoutKeyboardCommands(): void {
         return;
       }
       // A surface tab whose thread's chat is not open answers its thread's
-      // pane toggles here; with the chat open, the related chat does.
+      // pane toggles and copy-link here; with the chat open, the related chat does.
       const focusedSurface = selectFocusedTab(useLayoutStore.getState().layout);
       if (
         focusedSurface?.content.kind === "surface" &&
-        (command === "rightPanel.toggle" || command === "terminal.toggle") &&
+        (command === "rightPanel.toggle" ||
+          command === "terminal.toggle" ||
+          command === "thread.copyReference") &&
         !findThreadChat(useLayoutStore.getState().layout, focusedSurface.content.threadRef)
       ) {
+        const { threadRef, surfaceId } = focusedSurface.content;
+        if (command === "thread.copyReference") {
+          const surface = selectThreadRightPanelState(
+            useRightPanelStore.getState().byThreadKey,
+            threadRef,
+          ).surfaces.find((entry) => entry.id === surfaceId);
+          // A pull-request detail tab copies its own PR link in PullRequestDetailPanel.
+          if (surface?.kind === "pull-request") return;
+          const thread = isThreadlessSurfacesRef(threadRef) ? null : readThreadShell(threadRef);
+          const target = thread
+            ? resolveThreadReferenceCopyTarget(
+                {
+                  threadRef,
+                  title: thread.title,
+                  pullRequests: thread.pullRequests,
+                  linkedPullRequestUrl:
+                    thread.linkedPullRequest?.url ?? thread.branchPullRequest?.url ?? null,
+                  hostedAppUrl: configuredHostedAppUrl(),
+                },
+                m,
+              )
+            : null;
+          if (target === null) return;
+          event.preventDefault();
+          event.stopImmediatePropagation();
+          if (!event.repeat) void copyThreadReference(target);
+          return;
+        }
         event.preventDefault();
         event.stopImmediatePropagation();
         if (event.repeat) return;
-        const { threadRef } = focusedSurface.content;
         if (command === "rightPanel.toggle") toggleThreadSidePane(threadRef, () => false);
         // A threadless surface's terminal is its project's, or with none, the server's home.
         else if (
@@ -485,6 +529,7 @@ function useDesktopLayoutShortcutForwarding(keybindings: ResolvedKeybindingsConf
       "tab.new",
       "rightPanel.toggle",
       "terminal.toggle",
+      "thread.copyReference",
     ];
     const shortcuts = commands.flatMap((command) =>
       keybindings.flatMap((binding) => {
