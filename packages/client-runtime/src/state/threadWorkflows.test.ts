@@ -337,6 +337,98 @@ describe("thread workflows", () => {
     ]);
   });
 
+  it("allows moving a later queued command first while the active run is waiting", () => {
+    const state = deriveThreadQueueWorkflowState({
+      thread: { id: "thread", activeProviderThreadId: "provider-thread", worktreePath: "/repo" },
+      runs: [
+        {
+          id: "active",
+          ordinal: 1,
+          status: "waiting",
+          userMessageId: "first",
+          activeAttemptId: "attempt",
+        },
+        { id: "cmd1", ordinal: 2, status: "queued", userMessageId: "m1" },
+        { id: "cmd2", ordinal: 3, status: "queued", userMessageId: "m2" },
+      ],
+      messages: [
+        { id: "first", text: "First", attachments: [] },
+        { id: "m1", text: "/first", attachments: [] },
+        { id: "m2", text: "/second", attachments: [] },
+      ],
+      providerThreads: [
+        { id: "provider-thread", appThreadId: "thread", providerSessionId: "session" },
+      ],
+      providerSessions: [
+        {
+          id: "session",
+          status: "running",
+          capabilities: capabilities({ steer: true, interrupt: true }),
+        },
+      ],
+      providerTurns: [{ runAttemptId: "attempt", status: "completed" }],
+      turnItems: [],
+    } as never);
+
+    expect(state.canPromoteToSteer).toBe(false);
+    expect(
+      state.queuedRuns.map(({ run, stopBlocksPromotion, promotionAction }) => [
+        run.id,
+        stopBlocksPromotion,
+        promotionAction,
+      ]),
+    ).toEqual([
+      ["cmd1", false, "blocked"],
+      ["cmd2", false, "move_first"],
+    ]);
+  });
+
+  it("keeps a queued plain message at position 2 blocked while the active run is waiting", () => {
+    const state = deriveThreadQueueWorkflowState({
+      thread: { id: "thread", activeProviderThreadId: "provider-thread", worktreePath: "/repo" },
+      runs: [
+        {
+          id: "active",
+          ordinal: 1,
+          status: "waiting",
+          userMessageId: "first",
+          activeAttemptId: "attempt",
+        },
+        { id: "cmd1", ordinal: 2, status: "queued", userMessageId: "m1" },
+        { id: "plain", ordinal: 3, status: "queued", userMessageId: "m2" },
+      ],
+      messages: [
+        { id: "first", text: "First", attachments: [] },
+        { id: "m1", text: "/first", attachments: [] },
+        { id: "m2", text: "Ordinary follow up", attachments: [] },
+      ],
+      providerThreads: [
+        { id: "provider-thread", appThreadId: "thread", providerSessionId: "session" },
+      ],
+      providerSessions: [
+        {
+          id: "session",
+          status: "running",
+          capabilities: capabilities({ steer: true, interrupt: true }),
+        },
+      ],
+      providerTurns: [{ runAttemptId: "attempt", status: "completed" }],
+      turnItems: [],
+    } as never);
+
+    expect(state.canPromoteToSteer).toBe(false);
+    expect(
+      state.queuedRuns.map(({ run, stopBlocksPromotion, promotionAction }) => [
+        run.id,
+        stopBlocksPromotion,
+        promotionAction,
+      ]),
+    ).toEqual([
+      ["cmd1", false, "blocked"],
+      ["plain", false, "blocked"],
+    ]);
+  });
+
   it("marks queued commands and fresh-context runs as interrupt_and_run during compaction", () => {
     const state = deriveThreadQueueWorkflowState({
       thread: { id: "thread", activeProviderThreadId: "provider-thread", worktreePath: "/repo" },

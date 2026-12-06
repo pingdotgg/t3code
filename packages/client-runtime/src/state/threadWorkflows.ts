@@ -240,21 +240,22 @@ export function deriveThreadQueueWorkflowState(
     const message = projection.messages.find((candidate) => candidate.id === run.userMessageId);
     const isCommand = message !== undefined && isSlashCommand(message);
     const needsOwnTurn = isCommand || run.needsOwnTurn === true;
-    const promotionAction: QueuedRunPromotionAction = !hasPromotableActiveRun
-      ? "blocked"
-      : promoteSkipsCompaction
-        ? "interrupt_and_run"
-        : run.freshContext === true
-          ? "blocked"
-          : needsOwnTurn
-            ? canInterruptForCommand
-              ? "interrupt_and_run"
-              : index > 0
-                ? "move_first"
-                : "blocked"
-            : canPromoteToSteer && !stopRequested
-              ? "steer"
-              : "blocked";
+    const promotionAction: QueuedRunPromotionAction =
+      activeRun === null
+        ? "blocked"
+        : promoteSkipsCompaction
+          ? "interrupt_and_run"
+          : run.freshContext === true
+            ? "blocked"
+            : needsOwnTurn
+              ? hasPromotableActiveRun && canInterruptForCommand
+                ? "interrupt_and_run"
+                : index > 0
+                  ? "move_first"
+                  : "blocked"
+              : hasPromotableActiveRun && canPromoteToSteer && !stopRequested
+                ? "steer"
+                : "blocked";
     const stopBlocksPromotion =
       hasPromotableActiveRun &&
       promotionAction === "blocked" &&
