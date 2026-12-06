@@ -15,6 +15,17 @@
         "thread send remote environment"
       ],
       "upstream": []
+    },
+    {
+      "id": "turn-end-check",
+      "summary": "A turn that ends announcing work the agent could start gets one push to start it, for every provider",
+      "terms": [
+        "auto continue turn",
+        "announced work stop",
+        "keep agent working",
+        "turn end check"
+      ],
+      "upstream": []
     }
   ]
 }
