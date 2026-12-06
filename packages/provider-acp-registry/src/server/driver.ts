@@ -952,8 +952,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
         };
       }
       const modelsFromSelectRef = yield* Ref.make(false);
-      const existingSessionId =
-        viewed[0]?.nativeId ?? (explicitRefresh === "credentials" ? recoveredSessionId : undefined);
+      const existingSessionId = viewed[0]?.nativeId ?? recoveredSessionId;
       const cwd =
         viewed[0]?.cwd ??
         (existingSessionId && confirmedAuthentication.sessionDirectory(existingSessionId)) ??
@@ -1010,7 +1009,11 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
           }).pipe(
             Effect.flatMap(
               Effect.fn("AcpRegistryDriver.discoverViewedSessionModels")(function* (result) {
-                if (!existingSessionId || explicitRefresh !== true || !input.modelDiscovery)
+                if (
+                  !existingSessionId ||
+                  explicitRefresh !== true ||
+                  !result.probe.sessionManagement?.canDelete
+                )
                   return result;
                 return yield* probeAcpRegistryConfiguration(input).pipe(
                   Effect.orElseSucceed(() => result),

@@ -616,7 +616,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   const { id, method, params } = JSON.parse(line);
   if (id === undefined) return;
   if (method === "initialize") {
-    send({ id, result: { protocolVersion: 1, agentCapabilities: {loadSession:true}, authMethods: [] } });
+    send({ id, result: { protocolVersion: 1, agentCapabilities: {loadSession:true,sessionCapabilities:{delete:{}}}, authMethods: [] } });
   } else if (method === "session/load") {
     send({id,result:{}});
     send({method:"session/update",params:{sessionId:params.sessionId,update:{sessionUpdate:"available_commands_update",availableCommands:[]}}});
@@ -930,9 +930,7 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
           { nativeId: "primary", cwd },
           { nativeId: "secondary", cwd },
         ];
-        yield* instance.snapshot.refresh.pipe(
-          Effect.provideService(ExplicitProviderRefresh, "credentials"),
-        );
+        yield* instance.snapshot.refresh.pipe(Effect.provideService(ExplicitProviderRefresh, true));
         const reads = yield* changes.pipe(Stream.take(2), Stream.runCollect);
         expect(reads.map((read) => read.nativeId).sort()).toEqual(["primary", "secondary"]);
         expect(yield* fs.exists(credential + ".created")).toBe(false);
