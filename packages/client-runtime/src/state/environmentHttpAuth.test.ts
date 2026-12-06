@@ -461,6 +461,83 @@ describe("authenticated environment HTTP requests", () => {
     }),
   );
 
+  it.effect.each([
+    { direct: true, failure: { credentialFailureReason: "session_revoked" }, retry: false },
+    { direct: true, failure: { dpopFailureReason: "key_mismatch" }, retry: false },
+    { direct: true, failure: { reason: "missing_credential" }, retry: false },
+    { direct: true, failure: { credentialFailureReason: "session_expired" }, retry: true },
+    { direct: false, failure: { credentialFailureReason: "session_revoked" }, retry: true },
+    { direct: false, failure: { dpopFailureReason: "key_mismatch" }, retry: true },
+  ] as const)(
+    "preserves HTTP auth diagnosis or renews once: direct=$direct, failure=$failure",
+    ({ direct, failure, retry }) =>
+      Effect.gen(function* () {
+        const rejection = {
+          _tag: "EnvironmentAuthInvalidError",
+          code: "auth_invalid",
+          reason: "invalid_credential",
+          traceId: "trace-rejected",
+          ...failure,
+        };
+        const harness = makeHarness((requestNumber) =>
+          requestNumber === 1 ? Response.json(rejection, { status: 401 }) : Response.json(SHELL),
+        );
+        const connection = { connectionId: "dpop:direct-1", httpBaseUrl: PREPARED.httpBaseUrl };
+        const directAuthorizations: Array<string | undefined> = [];
+        const remoteAuthorization =
+          RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization.of({
+            ...harness.remoteAuthorization,
+            authorizeDirectDpopHttp: (input, rejectedAccessToken) =>
+              Effect.gen(function* () {
+                directAuthorizations.push(rejectedAccessToken);
+                if (rejectedAccessToken !== undefined && !retry) {
+                  return yield* new ConnectionBlockedError({
+                    reason: "authentication",
+                    detail: "The environment credential is invalid.",
+                    hop: "server",
+                    via: "direct",
+                  });
+                }
+                return {
+                  _tag: "Dpop" as const,
+                  accessToken:
+                    rejectedAccessToken === undefined ? "current-token" : "renewed-token",
+                  expiresAtEpochMs: 3_600_000,
+                  directConnection: input,
+                };
+              }),
+          });
+        const result = yield* fetchEnvironmentShellSnapshot({
+          ...harness.input,
+          prepared: direct
+            ? {
+                ...PREPARED,
+                httpAuthorization: {
+                  _tag: "Dpop",
+                  accessToken: "expired-direct-token",
+                  expiresAtEpochMs: 0,
+                  directConnection: connection,
+                },
+              }
+            : PREPARED,
+          remoteAuthorization: Option.some(remoteAuthorization),
+        }).pipe(Effect.provide(harness.httpLayer), Effect.result);
+
+        expect(result).toMatchObject(
+          retry ? { _tag: "Success", success: SHELL } : { _tag: "Failure", failure: rejection },
+        );
+        expect(harness.calls).toHaveLength(retry ? 2 : 1);
+        expect(directAuthorizations).toEqual(
+          direct ? (retry ? [undefined, "current-token"] : [undefined]) : [],
+        );
+        if (retry) {
+          expect(new Headers(harness.calls[1]!.init.headers).get("authorization")).toBe(
+            "DPoP renewed-token",
+          );
+        }
+      }),
+  );
+
   it.effect("recovers a session's unauthenticated 200 response before checking permissions", () =>
     Effect.gen(function* () {
       const harness = makeHarness((requestNumber) =>
