@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  applyInlineMarks,
+  extractHastInlineText,
   reshapeProseParagraph,
   splitChunks,
   splitClauses,
@@ -67,5 +69,38 @@ describe("codeshape", () => {
     expect(rows.length).toBeGreaterThan(2);
     expect(rows.some((row) => row.kind === "comment")).toBe(true);
     expect(rows.some((row) => row.indent > 0)).toBe(true);
+  });
+
+  it("preserves bold, italic, inline code, and external link marks across reshaped rows", () => {
+    const extracted = extractHastInlineText({
+      type: "element",
+      tagName: "p",
+      children: [
+        { type: "text", value: "Use " },
+        { type: "element", tagName: "strong", children: [{ type: "text", value: "bold text" }] },
+        { type: "text", value: " and " },
+        { type: "element", tagName: "em", children: [{ type: "text", value: "italics" }] },
+        { type: "text", value: " because " },
+        { type: "element", tagName: "code", children: [{ type: "text", value: "ChatMarkdown" }] },
+        { type: "text", value: " links to " },
+        {
+          type: "element",
+          tagName: "a",
+          properties: { href: "https://example.com" },
+          children: [{ type: "text", value: "docs" }],
+        },
+        { type: "text", value: " cleanly." },
+      ],
+    });
+    const rows = reshapeProseParagraph(extracted.text);
+    const styled = applyInlineMarks(extracted.text, rows, extracted.marks);
+    const allSpans = styled.flatMap((row) => row.spans);
+
+    expect(allSpans.some((s) => s.text === "bold" && s.style.bold)).toBe(true);
+    expect(allSpans.some((s) => s.text === "italics" && s.style.italic)).toBe(true);
+    expect(allSpans.some((s) => s.text === "ChatMarkdown" && s.style.code)).toBe(true);
+    expect(
+      allSpans.some((s) => s.text === "docs" && s.style.href === "https://example.com"),
+    ).toBe(true);
   });
 });

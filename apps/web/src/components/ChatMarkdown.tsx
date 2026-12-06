@@ -1278,11 +1278,10 @@ const CHAT_MARKDOWN_COMPONENTS = {
   p: function MarkdownParagraph({ node, children, ...props }) {
     const { codeshapeEnabled, skills, threadRef, environmentId } = use(ChatMarkdownRendererContext);
     if (codeshapeEnabled && node && canCodeshapeHastElement(node)) {
-      const plain = hastPlainTextDeep(node);
-      if (plain.trim().length > 0) {
+      if (hastPlainTextDeep(node).trim().length > 0) {
         return (
           <p {...props}>
-            <CodeshapeProse text={plain} as="span" />
+            <CodeshapeProse node={node} as="span" />
           </p>
         );
       }
@@ -1334,11 +1333,10 @@ const CHAT_MARKDOWN_COMPONENTS = {
     // Resolve checkbox markers by offset to avoid rerendering list items on every streamed token.
     const isTaskItem = String(props.className ?? "").includes("task-list-item");
     if (codeshapeEnabled && !isTaskItem && node && canCodeshapeHastElement(node)) {
-      const plain = hastPlainTextDeep(node);
-      if (plain.trim().length > 0) {
+      if (hastPlainTextDeep(node).trim().length > 0) {
         return (
           <li {...props}>
-            <CodeshapeProse text={plain} as="span" />
+            <CodeshapeProse node={node} as="span" />
           </li>
         );
       }

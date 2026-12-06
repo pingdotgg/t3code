@@ -49,6 +49,210 @@ export interface CodeshapeRow {
   readonly tokens: ReadonlyArray<CodeshapeToken>;
 }
 
+export interface CodeshapeInlineStyle {
+  readonly bold?: boolean;
+  readonly italic?: boolean;
+  readonly code?: boolean;
+  readonly strike?: boolean;
+  readonly href?: string;
+}
+
+export interface CodeshapeInlineMark extends CodeshapeInlineStyle {
+  readonly start: number;
+  readonly end: number;
+}
+
+export interface CodeshapeStyledSpan {
+  readonly text: string;
+  readonly cls: CodeshapeTokenClass;
+  readonly style: CodeshapeInlineStyle;
+}
+
+export interface CodeshapeStyledRow {
+  readonly indent: number;
+  readonly kind: "prose" | "comment";
+  readonly plain: string;
+  readonly spans: ReadonlyArray<CodeshapeStyledSpan>;
+}
+
+export interface HastLikeText {
+  readonly type: "text";
+  readonly value: string;
+}
+
+export interface HastLikeElement {
+  readonly type: "element";
+  readonly tagName: string;
+  readonly properties?: Readonly<Record<string, unknown>> | undefined;
+  readonly children: ReadonlyArray<HastLikeNode>;
+}
+
+export type HastLikeNode = HastLikeText | HastLikeElement | { readonly type: string };
+
+/**
+ * Extract normalized whitespace-collapsed text plus character-range inline marks
+ * (bold, italic, inline code, strikethrough, external href) from a HAST element.
+ */
+export function extractHastInlineText(root: HastLikeElement): {
+  readonly text: string;
+  readonly marks: ReadonlyArray<CodeshapeInlineMark>;
+} {
+  let out = "";
+  let pendingSpace = false;
+  const marks: CodeshapeInlineMark[] = [];
+
+  const hasAnyStyle = (s: CodeshapeInlineStyle): boolean =>
+    Boolean(s.bold || s.italic || s.code || s.strike || s.href);
+
+  const appendText = (raw: string, style: CodeshapeInlineStyle) => {
+    const startWithPending = out.length;
+    let piece = "";
+    for (let i = 0; i < raw.length; i++) {
+      const ch = raw[i] ?? "";
+      if (/\s/.test(ch)) {
+        if (out.length > 0 || piece.length > 0) pendingSpace = true;
+      } else {
+        if (pendingSpace) {
+          if (piece.length === 0) {
+            out += " ";
+          } else {
+            piece += " ";
+          }
+          pendingSpace = false;
+        }
+        piece += ch;
+      }
+    }
+    if (piece.length === 0) return;
+    const start = out.length;
+    out += piece;
+    const end = out.length;
+    if (hasAnyStyle(style) && end > start && start >= startWithPending) {
+      marks.push({ start, end, ...style });
+    }
+  };
+
+  const visit = (node: HastLikeNode, style: CodeshapeInlineStyle) => {
+    if (node.type === "text" && "value" in node && typeof node.value === "string") {
+      appendText(node.value, style);
+      return;
+    }
+    if (node.type !== "element" || !("tagName" in node) || !("children" in node)) return;
+    const el = node as HastLikeElement;
+    let nextStyle = style;
+    if (el.tagName === "strong" || el.tagName === "b") {
+      nextStyle = { ...style, bold: true };
+    } else if (el.tagName === "em" || el.tagName === "i") {
+      nextStyle = { ...style, italic: true };
+    } else if (el.tagName === "code") {
+      nextStyle = { ...style, code: true };
+    } else if (el.tagName === "del" || el.tagName === "s") {
+      nextStyle = { ...style, strike: true };
+    } else if (el.tagName === "a") {
+      const href = el.properties?.href;
+      if (typeof href === "string" && /^https?:\/\//i.test(href)) {
+        nextStyle = { ...style, href };
+      }
+    }
+    for (const child of el.children) {
+      visit(child, nextStyle);
+    }
+  };
+
+  for (const child of root.children) {
+    visit(child, {});
+  }
+  return { text: out, marks };
+}
+
+/**
+ * Project inline markdown marks onto reshaped Codeshape rows by matching each
+ * token forward along the normalized source text.
+ */
+export function applyInlineMarks(
+  normalized: string,
+  rows: ReadonlyArray<CodeshapeRow>,
+  marks: ReadonlyArray<CodeshapeInlineMark>,
+): CodeshapeStyledRow[] {
+  if (marks.length === 0) {
+    return rows.map((row) => ({
+      indent: row.indent,
+      kind: row.kind,
+      plain: row.plain,
+      spans: row.tokens.map((token) => ({ text: token.text, cls: token.cls, style: {} })),
+    }));
+  }
+
+  let cursor = 0;
+
+  const styleAt = (offset: number): CodeshapeInlineStyle => {
+    let merged: CodeshapeInlineStyle = {};
+    for (const mark of marks) {
+      if (offset >= mark.start && offset < mark.end) {
+        merged = {
+          ...(merged.bold || mark.bold ? { bold: true } : {}),
+          ...(merged.italic || mark.italic ? { italic: true } : {}),
+          ...(merged.code || mark.code ? { code: true } : {}),
+          ...(merged.strike || mark.strike ? { strike: true } : {}),
+          ...(mark.href ? { href: mark.href } : merged.href ? { href: merged.href } : {}),
+        };
+      }
+    }
+    return merged;
+  };
+
+  return rows.map((row) => {
+    const spans: CodeshapeStyledSpan[] = [];
+    for (const token of row.tokens) {
+      if (/^\s+$/.test(token.text)) {
+        spans.push({ text: token.text, cls: token.cls, style: {} });
+        while (cursor < normalized.length && /\s/.test(normalized[cursor] ?? "")) {
+          cursor += 1;
+        }
+        continue;
+      }
+
+      while (cursor < normalized.length && /\s/.test(normalized[cursor] ?? "")) {
+        cursor += 1;
+      }
+
+      const found = normalized.indexOf(token.text, cursor);
+      if (found < 0 || found - cursor > 12) {
+        spans.push({ text: token.text, cls: token.cls, style: {} });
+        continue;
+      }
+
+      const tokStart = found;
+      const tokEnd = found + token.text.length;
+      cursor = tokEnd;
+
+      // Collect mark boundary points inside [tokStart, tokEnd)
+      const cuts = new Set<number>([tokStart, tokEnd]);
+      for (const mark of marks) {
+        if (mark.start > tokStart && mark.start < tokEnd) cuts.add(mark.start);
+        if (mark.end > tokStart && mark.end < tokEnd) cuts.add(mark.end);
+      }
+      const sortedCuts = [...cuts].sort((a, b) => a - b);
+      for (let i = 0; i < sortedCuts.length - 1; i++) {
+        const segStart = sortedCuts[i]!;
+        const segEnd = sortedCuts[i + 1]!;
+        if (segEnd <= segStart) continue;
+        spans.push({
+          text: normalized.slice(segStart, segEnd),
+          cls: token.cls,
+          style: styleAt(segStart),
+        });
+      }
+    }
+    return {
+      indent: row.indent,
+      kind: row.kind,
+      plain: row.plain,
+      spans,
+    };
+  });
+}
+
 /** Lowercase, normalize curly apostrophes, strip leading/trailing punctuation. */
 export function bareWord(word: string): string {
   return word
