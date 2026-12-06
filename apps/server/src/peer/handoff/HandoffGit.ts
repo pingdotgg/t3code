@@ -24,12 +24,8 @@ export const MAX_HANDOFF_BUNDLE_BYTES = 50 * 1024 * 1024;
 const SUBMODULE_CHECKOUT_TIMEOUT_MS = 120_000;
 const MAX_SUBMODULE_DEPTH = 16;
 
-/** Git LFS pointer files are smaller than this; anything larger is never one. */
 const LFS_POINTER_MAX_BYTES = 1024;
-/**
- * Blob ids per `git grep`: 250 SHA-256 ids are about 16,000 characters, well under
- * Windows' 32,767-character command line.
- */
+// 250 SHA-256 ids are about 16,000 characters, well under Windows' 32,767-character command line.
 const LFS_GREP_BATCH = 250;
 
 const NON_INTERACTIVE_ENV: NodeJS.ProcessEnv = {
