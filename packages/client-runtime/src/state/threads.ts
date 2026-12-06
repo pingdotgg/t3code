@@ -171,11 +171,23 @@ function shouldPersistThread(
   );
 }
 
+function isTerminalWorkStatus(
+  status: OrchestrationV2TurnItem["status"] | OrchestrationV2Subagent["status"],
+): boolean {
+  return (
+    status === "completed" ||
+    status === "failed" ||
+    status === "cancelled" ||
+    status === "interrupted"
+  );
+}
+
 function canSettleTurnItem(
   local: OrchestrationV2TurnItem,
   settled: OrchestrationV2TurnItem,
 ): boolean {
   if (!isOrchestrationV2WorkActive(local.status)) return false;
+  if (!isTerminalWorkStatus(settled.status)) return false;
   if (local.type !== settled.type) return false;
   if (local.runId !== settled.runId) return false;
   if (local.providerTurnId !== null && local.providerTurnId !== settled.providerTurnId) {
@@ -276,12 +288,12 @@ function collectTerminalItems(
 ): Map<string, OrchestrationV2TurnItem> {
   const terminal = new Map<string, OrchestrationV2TurnItem>();
   for (const item of projection.turnItems) {
-    if (!isOrchestrationV2WorkActive(item.status)) terminal.set(item.id, item);
+    if (isTerminalWorkStatus(item.status)) terminal.set(item.id, item);
   }
   for (const row of projection.visibleTurnItems) {
     if (
       row.sourceThreadId === threadId &&
-      !isOrchestrationV2WorkActive(row.item.status) &&
+      isTerminalWorkStatus(row.item.status) &&
       !terminal.has(row.sourceItemId)
     ) {
       terminal.set(row.sourceItemId, row.item);
@@ -341,7 +353,7 @@ function mergeAdvancingSubagents(
     }
     if (
       DateTime.Equivalence(donorSub.updatedAt, baseSub.updatedAt) &&
-      !isOrchestrationV2WorkActive(donorSub.status) &&
+      isTerminalWorkStatus(donorSub.status) &&
       isOrchestrationV2WorkActive(baseSub.status)
     ) {
       changed = true;
@@ -382,16 +394,10 @@ function pickNewerSubagent(
   }
   if (DateTime.isGreaterThan(diskSub.updatedAt, candidateSub.updatedAt)) return diskSub;
   if (DateTime.isGreaterThan(candidateSub.updatedAt, diskSub.updatedAt)) return candidateSub;
-  if (
-    !isOrchestrationV2WorkActive(diskSub.status) &&
-    isOrchestrationV2WorkActive(candidateSub.status)
-  ) {
+  if (isTerminalWorkStatus(diskSub.status) && isOrchestrationV2WorkActive(candidateSub.status)) {
     return diskSub;
   }
-  if (
-    isOrchestrationV2WorkActive(diskSub.status) &&
-    !isOrchestrationV2WorkActive(candidateSub.status)
-  ) {
+  if (isOrchestrationV2WorkActive(diskSub.status) && isTerminalWorkStatus(candidateSub.status)) {
     return candidateSub;
   }
   return candidateSub;
@@ -573,6 +579,7 @@ function mergeThreadSnapshotForDisk(
   authoritativeReplacement: boolean,
   invalidatedDisks: ReadonlyArray<OrchestrationV2ThreadDetailSnapshot>,
   candidateOwned: boolean,
+  candidateFromForeignDisk: boolean,
   ownedDiskBaselines: ReadonlyArray<OrchestrationV2ThreadDetailSnapshot>,
 ): Option.Option<ThreadSnapshotMergePlan> {
   if (!candidateOwned) {
@@ -583,12 +590,34 @@ function mergeThreadSnapshotForDisk(
         existing.projection.thread.createdAt,
         candidate.projection.thread.createdAt,
       ) ||
-      existing.snapshotSequence < candidate.snapshotSequence ||
-      settledItems.size === 0
+      existing.snapshotSequence < candidate.snapshotSequence
     ) {
       return Option.none();
     }
-    const mergedProjection = settleTurnItems(threadId, existing.projection, settledItems);
+    if (candidateFromForeignDisk) {
+      if (settledItems.size === 0) return Option.none();
+      const mergedProjection = settleTurnItems(threadId, existing.projection, settledItems);
+      return mergedProjection === existing.projection
+        ? Option.none()
+        : Option.some({
+            snapshot: { ...existing, projection: mergedProjection },
+            ownedByCandidate: false,
+          });
+    }
+    const mergedSubagents = mergeAdvancingSubagents(
+      existing.projection.subagents,
+      candidate.projection.subagents,
+    );
+    const existingWithSubagents =
+      mergedSubagents === existing.projection.subagents
+        ? existing.projection
+        : { ...existing.projection, subagents: mergedSubagents };
+    const combined = new Map(collectTerminalItems(threadId, candidate.projection));
+    for (const [id, item] of settledItems) combined.set(id, item);
+    const mergedProjection =
+      combined.size === 0
+        ? existingWithSubagents
+        : settleTurnItems(threadId, existingWithSubagents, combined);
     return mergedProjection === existing.projection
       ? Option.none()
       : Option.some({
@@ -1223,6 +1252,22 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     currentOwnedDiskBaselines().some(
       (owned) => disk.snapshotSequence === owned.snapshotSequence && sameFullSnapshot(disk, owned),
     );
+  const noteForeignRepairFloor = (foreign: OrchestrationV2ThreadDetailSnapshot): boolean => {
+    const floorCreatedAt = foreign.projection.thread.createdAt;
+    if (
+      foreignRepairFloor === undefined ||
+      !DateTime.Equivalence(foreignRepairFloor.createdAt, floorCreatedAt) ||
+      foreign.snapshotSequence > foreignRepairFloor.snapshotSequence
+    ) {
+      foreignRepairFloor = {
+        createdAt: floorCreatedAt,
+        snapshotSequence: foreign.snapshotSequence,
+      };
+      syncRetainedPersistence();
+      return true;
+    }
+    return false;
+  };
   const resolveFreshestRepairBaseline = Effect.fnUntraced(function* (
     fallback: OrchestrationV2ThreadDetailSnapshot | undefined,
     fallbackOwned: boolean,
@@ -1586,6 +1631,21 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
             }
             syncInvalidatedWrites();
             observedDisk = Option.getOrUndefined(disk);
+            if (
+              observedDisk !== undefined &&
+              DateTime.Equivalence(
+                observedDisk.projection.thread.createdAt,
+                snapshot.projection.thread.createdAt,
+              ) &&
+              observedDisk.snapshotSequence > snapshot.snapshotSequence &&
+              !(
+                authoritativeReplacement &&
+                matchesAnyInvalidatedDisk(observedDisk, snapshot, invalidatedDisks)
+              ) &&
+              !isOwnedDiskSnapshot(observedDisk)
+            ) {
+              noteForeignRepairFloor(observedDisk);
+            }
             const { candidateOwned, effectiveCandidate } = resolveCandidateOwnership();
             lastCandidateOwned = candidateOwned;
             const plan = mergeThreadSnapshotForDisk(
@@ -1596,6 +1656,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
               authoritativeReplacement,
               invalidatedDisks,
               candidateOwned,
+              repair?.ownedByClient === false,
               currentOwnedDiskBaselines(),
             );
             if (Option.isSome(plan)) {
@@ -1623,6 +1684,21 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
             }
             syncInvalidatedWrites();
             observedDisk = Option.getOrUndefined(disk);
+            if (
+              observedDisk !== undefined &&
+              DateTime.Equivalence(
+                observedDisk.projection.thread.createdAt,
+                snapshot.projection.thread.createdAt,
+              ) &&
+              observedDisk.snapshotSequence > snapshot.snapshotSequence &&
+              !(
+                authoritativeReplacement &&
+                matchesAnyInvalidatedDisk(observedDisk, snapshot, invalidatedDisks)
+              ) &&
+              !isOwnedDiskSnapshot(observedDisk)
+            ) {
+              noteForeignRepairFloor(observedDisk);
+            }
             const { candidateOwned, effectiveCandidate } = resolveCandidateOwnership();
             lastCandidateOwned = candidateOwned;
             const plan = mergeThreadSnapshotForDisk(
@@ -1633,6 +1709,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
               authoritativeReplacement,
               invalidatedDisks,
               candidateOwned,
+              repair?.ownedByClient === false,
               currentOwnedDiskBaselines(),
             );
             if (Option.isNone(plan)) {
@@ -2939,7 +3016,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       );
       const settled = new Map(
         fetched.flatMap((item) =>
-          item === null || isOrchestrationV2WorkActive(item.status) ? [] : [[item.id, item]],
+          item === null || !isTerminalWorkStatus(item.status) ? [] : [[item.id, item]],
         ),
       );
       yield* applyLock.withPermits(1)(
@@ -2993,7 +3070,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
             }
           }
           for (const item of thread.turnItems) {
-            if (queried.has(item.id) && !isOrchestrationV2WorkActive(item.status)) {
+            if (queried.has(item.id) && isTerminalWorkStatus(item.status)) {
               latestItems.set(item.id, item);
             }
           }
@@ -3041,20 +3118,8 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           )
             return;
           const saved = resolved.snapshot;
-          if (!resolved.ownedByClient) {
-            const floorCreatedAt = saved.projection.thread.createdAt;
-            if (
-              foreignRepairFloor === undefined ||
-              !DateTime.Equivalence(foreignRepairFloor.createdAt, floorCreatedAt) ||
-              saved.snapshotSequence > foreignRepairFloor.snapshotSequence
-            ) {
-              foreignRepairFloor = {
-                createdAt: floorCreatedAt,
-                snapshotSequence: saved.snapshotSequence,
-              };
-              syncRetainedPersistence();
-              yield* cache.invalidateThreadWrites?.(environmentId, threadId) ?? Effect.void;
-            }
+          if (!resolved.ownedByClient && noteForeignRepairFloor(saved)) {
+            yield* cache.invalidateThreadWrites?.(environmentId, threadId) ?? Effect.void;
           }
           const projection = settleTurnItems(threadId, saved.projection, itemsToSettle);
           if (projection !== saved.projection) {

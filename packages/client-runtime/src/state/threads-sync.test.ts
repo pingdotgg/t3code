@@ -7459,6 +7459,7 @@ describe("EnvironmentThreads", () => {
           owner: undefined,
         };
         let failWrites = true;
+        let failedWriteAttempts = 0;
         const scope = yield* Scope.make();
         const harness = yield* makeHarness({
           loadCached: Effect.sync(() => Option.some(disk)),
@@ -7468,6 +7469,7 @@ describe("EnvironmentThreads", () => {
               const next = update(Option.some(disk));
               if (Option.isNone(next)) return Option.none();
               if (failWrites) {
+                failedWriteAttempts += 1;
                 return yield* new Persistence.ConnectionPersistenceError({
                   operation: "save-thread",
                   message: "QuotaExceededError",
@@ -7480,7 +7482,7 @@ describe("EnvironmentThreads", () => {
 
         yield* awaitThreadState(harness.observed, (value) => value.status === "live");
 
-        // Trigger 10 definite quota failures on distinct snapshots.
+        // Trigger 10 definite quota failures on distinct snapshots (exceeding the 10s persistence interval each time).
         for (let i = 1; i <= 10; i += 1) {
           yield* Queue.offer(
             harness.inputs,
@@ -7490,8 +7492,9 @@ describe("EnvironmentThreads", () => {
             harness.observed,
             (value) => value.sequence === CACHED_SNAPSHOT_SEQUENCE + i,
           );
-          yield* TestClock.adjust("1 second");
+          yield* TestClock.adjust("11 seconds");
         }
+        expect(failedWriteAttempts).toBe(10);
 
         // An authoritative replacement must only invalidate lastKnownDisk (seq 7), not the 10 failed writes.
         yield* Queue.offer(harness.inputs, {
@@ -7511,6 +7514,217 @@ describe("EnvironmentThreads", () => {
         failWrites = false;
         yield* Scope.close(scope, Exit.void);
         expect(disk.snapshotSequence).toBe(6);
+      }),
+  );
+
+  it.effect(
+    "records the foreign floor during ordinary Stop saves so close and CAS retries cannot reverse Tab B's rollback or deletion",
+    () =>
+      Effect.gen(function* () {
+        const at = DateTime.makeUnsafe("2026-06-20T00:00:00.000Z");
+        const cmdId = TurnItemId.make("ordinary-stop-foreign-floor-cmd");
+        const runningCmd = makeStopCommand(cmdId, 1, "running", at);
+        const completedCmd = makeStopCommand(cmdId, 1, "completed", at);
+
+        for (const mode of ["close", "cas-retry"] as const) {
+          for (const tabBOutcome of ["rollback", "deleted"] as const) {
+            let disk: Option.Option<OrchestrationV2ThreadDetailSnapshot> = Option.some({
+              snapshotSequence: CACHED_SNAPSHOT_SEQUENCE,
+              projection: makeStopCommandProjection([runningCmd]),
+            });
+            const casPaused = yield* Deferred.make<void>();
+            const releaseCas = yield* Deferred.make<void>();
+            let pausedOnce = false;
+
+            const scopeA = yield* Scope.make();
+            const harnessA = yield* makeHarness({
+              loadCached: Effect.sync(() => disk),
+              getTurnItem: () => Effect.succeed({ item: completedCmd }),
+              updateThread: (_env, _threadId, update) =>
+                Effect.gen(function* () {
+                  const first = update(disk);
+                  if (mode === "cas-retry" && !pausedOnce && Option.isSome(first)) {
+                    pausedOnce = true;
+                    yield* Deferred.succeed(casPaused, undefined);
+                    yield* Deferred.await(releaseCas);
+                    const retry = update(disk);
+                    if (Option.isSome(retry)) disk = retry;
+                    return retry;
+                  }
+                  if (Option.isSome(first)) disk = first;
+                  return first;
+                }),
+            }).pipe(Effect.provideService(Scope.Scope, scopeA));
+
+            yield* awaitThreadState(harnessA.observed, (value) => value.status === "live");
+
+            // Tab B advances shared disk to sequence 10 (running).
+            disk = Option.some({
+              snapshotSequence: 10,
+              projection: {
+                ...makeStopCommandProjection([runningCmd]),
+                thread: { ...BASE_PROJECTION.thread, title: "Tab B at 10" },
+              },
+            });
+
+            // Tab A (collapsed history, no active run) runs Stop at sequence 7.
+            yield* harnessA.reconcilePendingWork;
+            yield* TestClock.adjust("1 second");
+
+            if (mode === "cas-retry") {
+              yield* Deferred.await(casPaused);
+            } else {
+              expect(Option.getOrThrow(disk).snapshotSequence).toBe(10);
+              expect(Option.getOrThrow(disk).projection.turnItems[0]?.status).toBe("completed");
+            }
+
+            // Tab B rolls back disk to sequence 6 (running) or deletes the cache entry.
+            disk =
+              tabBOutcome === "rollback"
+                ? Option.some({
+                    snapshotSequence: 6,
+                    projection: {
+                      ...makeStopCommandProjection([runningCmd]),
+                      thread: { ...BASE_PROJECTION.thread, title: "Tab B reset 6" },
+                    },
+                  })
+                : Option.none();
+
+            if (mode === "cas-retry") {
+              yield* Deferred.succeed(releaseCas, undefined);
+            }
+
+            yield* Scope.close(scopeA, Exit.void);
+
+            if (tabBOutcome === "rollback") {
+              const final = Option.getOrThrow(disk);
+              expect(final.snapshotSequence).toBe(6);
+              expect(final.projection.thread.title).toBe("Tab B reset 6");
+              expect(final.projection.turnItems[0]?.status).toBe("running");
+            } else {
+              expect(Option.isNone(disk)).toBe(true);
+            }
+          }
+        }
+      }),
+  );
+
+  it.effect(
+    "does not treat held idle delegated tasks as terminal across replay, snapshot replacement, or live updates",
+    () =>
+      Effect.gen(function* () {
+        const at = DateTime.makeUnsafe("2026-06-20T00:00:00.000Z");
+        const resumedAt = DateTime.makeUnsafe("2026-06-20T00:00:10.000Z");
+        const subagentId = NodeId.make("delegated-task-idle-resume");
+        const itemId = TurnItemId.make("delegated-task-idle-resume-item");
+        const runId = RunId.make("run-delegated-idle");
+        const makeSubagentItem = (
+          status: "idle" | "running",
+          updatedAt: DateTime.Utc,
+        ): Extract<OrchestrationV2TurnItem, { type: "subagent" }> => ({
+          id: itemId,
+          threadId: THREAD_ID,
+          runId,
+          nodeId: subagentId,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 1,
+          type: "subagent",
+          status,
+          startedAt: at,
+          completedAt: null,
+          updatedAt,
+          subagentId,
+          origin: "app_owned",
+          driver: ProviderDriverKind.make("codex"),
+          providerInstanceId: ProviderInstanceId.make("codex"),
+          childThreadId: ThreadId.make("thread:child-idle-resume"),
+          title: "Held task",
+          prompt: "Wait for release",
+          result: null,
+        });
+        const makeIdleProjection = (
+          status: "idle" | "running",
+          updatedAt: DateTime.Utc,
+        ): OrchestrationV2ThreadProjection => {
+          const item = makeSubagentItem(status, updatedAt);
+          return {
+            ...BASE_PROJECTION,
+            turnItems: [item],
+            visibleTurnItems: [
+              {
+                position: 0,
+                visibility: "local",
+                sourceThreadId: THREAD_ID,
+                sourceItemId: item.id,
+                item,
+              },
+            ],
+            updatedAt,
+          };
+        };
+
+        for (const path of ["replay", "snapshot", "live"] as const) {
+          let disk: OrchestrationV2ThreadDetailSnapshot = {
+            snapshotSequence: CACHED_SNAPSHOT_SEQUENCE,
+            projection: makeIdleProjection("idle", at),
+          };
+          const scope = yield* Scope.make();
+          const harness = yield* makeHarness({
+            loadCached: Effect.sync(() => Option.some(disk)),
+            completionMarker: path === "replay",
+            updateThread: (_env, _threadId, update) =>
+              Effect.sync(() => {
+                const next = update(Option.some(disk));
+                if (Option.isSome(next)) disk = next.value;
+                return next;
+              }),
+          }).pipe(Effect.provideService(Scope.Scope, scope));
+
+          if (path !== "replay") {
+            yield* awaitThreadState(harness.observed, (value) => value.status === "live");
+          }
+
+          if (path === "snapshot") {
+            yield* Queue.offer(harness.inputs, {
+              kind: "snapshot",
+              snapshotSequence: CACHED_SNAPSHOT_SEQUENCE + 1,
+              projection: makeIdleProjection("running", resumedAt),
+            });
+          } else {
+            yield* Queue.offer(harness.inputs, {
+              kind: "event",
+              sequence: CACHED_SNAPSHOT_SEQUENCE + 1,
+              event: {
+                id: EventId.make(`resume-idle-${path}`),
+                type: "turn-item.updated",
+                threadId: THREAD_ID,
+                occurredAt: resumedAt,
+                payload: makeSubagentItem("running", resumedAt),
+              },
+            });
+            if (path === "replay") {
+              yield* Queue.offer(harness.inputs, synchronized());
+            }
+          }
+
+          yield* awaitThreadState(
+            harness.observed,
+            (value) => value.status === "live" && value.sequence === CACHED_SNAPSHOT_SEQUENCE + 1,
+          );
+
+          const live = Option.getOrThrow((yield* SubscriptionRef.get(harness.threadState)).data);
+          expect(live.turnItems[0]?.status).toBe("running");
+          expect(live.visibleTurnItems[0]?.item.status).toBe("running");
+
+          yield* Scope.close(scope, Exit.void);
+
+          expect(disk.snapshotSequence).toBe(CACHED_SNAPSHOT_SEQUENCE + 1);
+          expect(disk.projection.turnItems[0]?.status).toBe("running");
+          expect(disk.projection.visibleTurnItems[0]?.item.status).toBe("running");
+        }
       }),
   );
 });
