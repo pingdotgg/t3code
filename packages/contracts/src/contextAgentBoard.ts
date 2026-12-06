@@ -19,6 +19,7 @@ export const CONTEXT_AGENT_WS_METHODS = {
   subscribeCardAgent: "contextAgent.subscribeCardAgent",
   command: "contextAgent.command",
   readCard: "contextAgent.readCard",
+  subscribeAttention: "contextAgent.subscribeAttention",
 } as const;
 
 export const ContextAgentSubscribeBoardInput = Schema.Struct({ threadId: ThreadId });
@@ -502,3 +503,33 @@ export class ContextAgentCommandError extends Schema.TaggedError<ContextAgentCom
     message: Schema.String,
   },
 ) {}
+
+export const ContextAgentSubscribeAttentionInput = Schema.Struct({});
+export type ContextAgentSubscribeAttentionInput = typeof ContextAgentSubscribeAttentionInput.Type;
+
+/**
+ * Why a context-agent thread's Goal needs the user: a card's new decision, a new card or tool call
+ * to approve, or the Goal ended done or failed.
+ */
+export const ContextAgentAttentionReason = Schema.Literals([
+  "decision",
+  "approval",
+  "completed",
+  "failed",
+]);
+export type ContextAgentAttentionReason = typeof ContextAgentAttentionReason.Type;
+
+/**
+ * A context-agent Goal started waiting for the user. The server tells each wait once, as it
+ * appears, and brings the thread back from settled first; a client tells the user.
+ */
+export const ContextAgentAttention = Schema.Struct({
+  threadId: ThreadId,
+  /** The thread's title when it was told. */
+  threadTitle: Schema.String,
+  /** The most pressing of the waits it tells, when several appeared at once. */
+  reason: ContextAgentAttentionReason,
+  /** Names the waits it tells; a client that already told the user about them does not again. */
+  key: Schema.String,
+});
+export type ContextAgentAttention = typeof ContextAgentAttention.Type;
