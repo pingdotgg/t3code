@@ -32,15 +32,23 @@ function layout(
   over: string,
   scale = 1,
   cardHeight = 82,
+  boundaries: { pinnedHeaderHeight: number; pinnedDividerHeight: number } = {
+    pinnedHeaderHeight: 0,
+    pinnedDividerHeight: 0,
+  },
 ) {
   let top = 100;
   const rects = items.map((item) => {
     const height =
       item.kind === "thread"
         ? (item.section === "pinned" || item.section === "active" ? cardHeight : 36) * scale
-        : item.marker === "pinned-header" || item.marker === "pinned-divider"
-          ? 0
-          : (item.marker.endsWith("placeholder") ? 0 : 32) * scale;
+        : (item.marker === "pinned-header"
+            ? boundaries.pinnedHeaderHeight
+            : item.marker === "pinned-divider"
+              ? boundaries.pinnedDividerHeight
+              : item.marker.endsWith("placeholder")
+                ? 0
+                : 32) * scale;
     const rect = { top, height, bottom: top + height, left: 0, right: 260, width: 260 };
     top += height + 1;
     return rect;
@@ -230,6 +238,87 @@ describe("sidebar drag projection", () => {
     settledHeader,
     thread("s1", "settled"),
   ];
+
+  it.each([
+    { pinnedDividerHeight: 0, scale: 1 },
+    { pinnedDividerHeight: 12, scale: 1 },
+    { pinnedDividerHeight: 0, scale: 0.75 },
+    { pinnedDividerHeight: 12, scale: 0.75 },
+  ])(
+    "reserves drag-label clearance below a $pinnedDividerHeight px divider at scale $scale",
+    ({ pinnedDividerHeight, scale }) => {
+      const strategy = createSidebarSortingStrategy({
+        items: pinned,
+        settledOrder: ["s1"],
+        settledExpanded: true,
+        boundaryLabelHeight: 24,
+      });
+      const args = layout(pinned, "p1", "p1", scale, 82, {
+        pinnedHeaderHeight: 0,
+        pinnedDividerHeight,
+      });
+      const dividerIndex = pinned.indexOf(divider);
+      const activeIndex = pinned.findIndex((item) => item.kind === "thread" && item.key === "a1");
+      const dividerTransform = strategy({ ...args, index: dividerIndex });
+      const activeTransform = strategy({ ...args, index: activeIndex });
+      const dividerTop = args.rects[dividerIndex]!.top + (dividerTransform?.y ?? 0);
+      const activeTop = args.rects[activeIndex]!.top + (activeTransform?.y ?? 0);
+      expect(dividerTransform).toEqual({ ...stationary, y: 24 * scale });
+      expect(activeTop - dividerTop).toBe(24 * scale + 1);
+    },
+  );
+
+  it.each([1, 0.75])(
+    "preserves Active label clearance when dragging the second active thread above the first without pins at scale %s",
+    (scale) => {
+      const activeOnly = [
+        pinnedHeader,
+        divider,
+        thread("a1", "active"),
+        thread("a2", "active"),
+        settledHeader,
+        thread("s1", "settled"),
+      ];
+      const strategy = createSidebarSortingStrategy({
+        items: activeOnly,
+        settledOrder: ["s1"],
+        settledExpanded: true,
+        boundaryLabelHeight: 24,
+      });
+      const dividerIndex = activeOnly.indexOf(divider);
+      const a1Index = activeOnly.findIndex((item) => item.kind === "thread" && item.key === "a1");
+
+      const pickup = layout(activeOnly, "a2", "a2", scale);
+      const pickupDividerTop =
+        pickup.rects[dividerIndex]!.top + (strategy({ ...pickup, index: dividerIndex })?.y ?? 0);
+      const pickupA1Top =
+        pickup.rects[a1Index]!.top + (strategy({ ...pickup, index: a1Index })?.y ?? 0);
+      expect(pickupA1Top - pickupDividerTop).toBe(24 * scale + 1);
+
+      const reordered = layout(activeOnly, "a2", "a1", scale);
+      const reorderedDividerTop =
+        reordered.rects[dividerIndex]!.top +
+        (strategy({ ...reordered, index: dividerIndex })?.y ?? 0);
+      const reorderedA1Top =
+        reordered.rects[a1Index]!.top + (strategy({ ...reordered, index: a1Index })?.y ?? 0);
+      expect(reorderedA1Top - reorderedDividerTop).toBe(24 * scale + 1 + 82 * scale + 1);
+    },
+  );
+
+  it("preserves a resting 12px divider height when no drag label height is configured", () => {
+    const strategy = createSidebarSortingStrategy({
+      items: pinned,
+      settledOrder: ["s1"],
+      settledExpanded: true,
+    });
+    const args = layout(pinned, "p1", "p1", 1, 82, {
+      pinnedHeaderHeight: 0,
+      pinnedDividerHeight: 12,
+    });
+    for (const [index] of pinned.entries()) {
+      expect(strategy({ ...args, index })).toEqual(stationary);
+    }
+  });
 
   it("keeps the pinned header above the gap when a lower pin moves to the top", () => {
     const result = preview(

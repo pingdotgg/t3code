@@ -3908,6 +3908,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               label={gt({ context: "sidebar section" })`Active`}
                               visible={from !== null}
                               isDropTarget={dragTargetSection === "active"}
+                              showDivider={
+                                pinnedThreads.length > 0 &&
+                                (projectFolders !== null
+                                  ? hasProjectFolders
+                                  : activeThreads.length > 0)
+                              }
                             />,
                           );
                           break;

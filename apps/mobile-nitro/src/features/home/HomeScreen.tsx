@@ -792,6 +792,7 @@ function ChatsContent() {
         snoozeLabelNow,
         snoozeEnvironmentIds,
         moveAvailability,
+        searching: layout.searching,
         resolve: m,
       }),
     [

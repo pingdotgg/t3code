@@ -80,12 +80,17 @@ export function SidebarDragBoundary(props: {
   label: string;
   visible: boolean;
   isDropTarget: boolean;
+  showDivider?: boolean;
 }) {
   return (
     <SortableSidebarMarker
       marker={props.marker}
       data-testid={`sidebar-${props.marker}`}
-      className="pointer-events-none relative mx-0.5 -mb-px h-0"
+      className={cn(
+        "pointer-events-none relative mx-0.5",
+        // Keep flow height unchanged across rest and drag so drag pickup rects stay stable.
+        props.showDivider ? "flex h-3 items-center px-2" : "-mb-px h-0",
+      )}
     >
       {props.visible ? (
         <div className="sidebar-drag-boundary-label absolute inset-x-2 top-1 flex h-4 items-center gap-2">
@@ -105,6 +110,12 @@ export function SidebarDragBoundary(props: {
             )}
           />
         </div>
+      ) : props.showDivider ? (
+        <div
+          aria-hidden
+          data-testid="sidebar-pinned-resting-divider"
+          className="h-px w-full bg-sidebar-border dark:bg-sidebar-foreground/15"
+        />
       ) : null}
     </SortableSidebarMarker>
   );
