@@ -210,6 +210,7 @@ import {
   type FloatingStatusAction,
   type FloatingWorkingStatus,
 } from "./floating-working-status";
+import { ThreadGoalSheet } from "./ThreadGoalSheet";
 import type { ThreadStatusLineModel } from "./thread-context-divider";
 import {
   derivePendingUserInputMaxHeight,
@@ -763,6 +764,7 @@ function ThreadDetailBody(
     }
   };
   const [goalCommandPending, setGoalCommandPending] = useState(false);
+  const [goalSheetThreadKey, setGoalSheetThreadKey] = useState<string | null>(null);
   const runGoalCommand = async (command: string) => {
     if (goalCommandPending || !props.canOperateThread) return;
     setGoalCommandPending(true);
@@ -854,6 +856,26 @@ function ThreadDetailBody(
     };
   })();
   const statusLines = [backgroundLine, lifecycleLine].filter((line) => line !== null);
+  const goalPresentation =
+    props.selectedThread.goal !== null && contentPresentationKind === "ready"
+      ? presentProviderGoal(props.selectedThread.goal, props.activeThreadBusy, messages)
+      : null;
+  const goalDriver =
+    goalPresentation !== null
+      ? props.serverConfig?.providers.find(
+          (provider) => provider.instanceId === props.selectedThread.modelSelection.instanceId,
+        )?.driver
+      : undefined;
+  const goalActionsDisabled = !props.canOperateThread || goalCommandPending;
+  // The server rejects Antigravity goal controls and Claude resume. Resume would stop
+  // unrelated work, so it waits for the thread to go idle.
+  const canClearGoal = goalPresentation !== null && goalDriver !== "antigravity";
+  const canResumeGoal =
+    canClearGoal &&
+    goalPresentation.canResume &&
+    goalDriver !== "claudeAgent" &&
+    !props.activeThreadBusy;
+  const goalSheetOpen = goalSheetThreadKey === selectedThreadKey && goalPresentation !== null;
   const floatingStatus = ((): FloatingWorkingStatus | null => {
     const connectionStatus = connectionFloatingStatus(
       {
@@ -918,11 +940,7 @@ function ThreadDetailBody(
         },
       };
     }
-    if (props.selectedThread.goal !== null && contentPresentationKind === "ready") {
-      const goal = presentProviderGoal(props.selectedThread.goal, false, messages);
-      const goalDriver = props.serverConfig?.providers.find(
-        (provider) => provider.instanceId === props.selectedThread.modelSelection.instanceId,
-      )?.driver;
+    if (goalPresentation !== null) {
       const goalAction = (
         label: string,
         accessibilityLabel: string,
@@ -930,24 +948,26 @@ function ThreadDetailBody(
       ): FloatingStatusAction => ({
         label,
         accessibilityLabel,
-        disabled: !props.canOperateThread || goalCommandPending,
+        disabled: goalActionsDisabled,
         onPress: () => void runGoalCommand(command),
       });
-      // The server rejects Antigravity goal controls and Claude resume. Resume would stop
-      // unrelated work, so it waits for the thread to go idle.
-      const goalActions =
-        goalDriver === "antigravity"
-          ? []
-          : [
-              ...(goal.canResume && goalDriver !== "claudeAgent" && !props.activeThreadBusy
-                ? [goalAction(gt`Resume`, gt`Resume goal`, "/goal resume")]
-                : []),
-              goalAction(gt`Clear`, gt`Clear goal`, "/goal clear"),
-            ];
+      const goalActions = [
+        ...(canResumeGoal ? [goalAction(gt`Resume`, gt`Resume goal`, "/goal resume")] : []),
+        ...(canClearGoal ? [goalAction(gt`Clear`, gt`Clear goal`, "/goal clear")] : []),
+      ];
       return {
         kind: "goal",
-        label: goal.title,
-        accessibilityLabel: `${goal.title}: ${goal.objective}`,
+        label: goalPresentation.title,
+        usage: goalPresentation.usage,
+        objective: goalPresentation.objective,
+        accessibilityLabel:
+          goalPresentation.usage === null
+            ? `${goalPresentation.title}: ${goalPresentation.objective}`
+            : `${goalPresentation.title}, ${goalPresentation.usage}: ${goalPresentation.objective}`,
+        onPress: () => {
+          Keyboard.dismiss();
+          setGoalSheetThreadKey(selectedThreadKey);
+        },
         actions: goalActions,
       };
     }
@@ -2086,6 +2106,15 @@ function ThreadDetailBody(
             </Animated.View>
           </ComposerPopoverHost>
         </KeyboardStickyView>
+      ) : null}
+      {goalSheetOpen ? (
+        <ThreadGoalSheet
+          presentation={goalPresentation}
+          actionsDisabled={goalActionsDisabled}
+          onClose={() => setGoalSheetThreadKey(null)}
+          {...(canResumeGoal ? { onResume: () => void runGoalCommand("/goal resume") } : {})}
+          {...(canClearGoal ? { onClear: () => void runGoalCommand("/goal clear") } : {})}
+        />
       ) : null}
     </View>
   );
