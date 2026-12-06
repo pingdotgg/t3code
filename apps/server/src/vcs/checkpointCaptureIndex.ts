@@ -24,6 +24,9 @@ const tempIndexStartedAt = (name: string) => {
   const match = /^t(\d+)-/.exec(name.slice(TEMP_INDEX_PREFIX.length));
   return match === null ? undefined : Number(match[1]);
 };
+// Earlier releases named temp indexes `t3-checkpoint-index-<uuid>[.lock|.keep]` without a start time.
+const LEGACY_TEMP_INDEX_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:\.(?:lock|keep))?$/i;
 const STALE_SCRATCH_MAX_AGE_MS = 60 * 60 * 1000;
 const EMPTY_TREE_SHA1 = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 const EMPTY_TREE_SHA256 = "6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321";
@@ -102,21 +105,50 @@ export const removeStaleScratch = Effect.fn("GitVcsDriver.checkpoints.removeStal
     const rootEntries = yield* fileSystem
       .readDirectory(gitCommonDir)
       .pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<string>));
-    for (const entry of rootEntries) {
+    // Process `.lock` files first so a stale lock removed here does not block removing its index.
+    const orderedRootEntries = rootEntries.toSorted(
+      (left, right) => Number(right.endsWith(".lock")) - Number(left.endsWith(".lock")),
+    );
+    const liveEntries = new Set(rootEntries);
+    for (const entry of orderedRootEntries) {
       if (!entry.startsWith(TEMP_INDEX_PREFIX)) continue;
       const startedAt = tempIndexStartedAt(entry);
-      if (startedAt === undefined || startedAt > cutoff) continue;
       const target = path.join(gitCommonDir, entry);
-      const stat = yield* fileSystem.lstat(target).pipe(Effect.orElseSucceed(() => null));
-      if (stat === null || stat.type !== "File") continue;
+      if (startedAt !== undefined) {
+        if (startedAt > cutoff) continue;
+        const stat = yield* fileSystem.lstat(target).pipe(Effect.orElseSucceed(() => null));
+        if (stat === null || stat.type !== "File") continue;
+      } else {
+        if (!LEGACY_TEMP_INDEX_PATTERN.test(entry.slice(TEMP_INDEX_PREFIX.length))) continue;
+        const stat = yield* fileSystem.lstat(target).pipe(Effect.orElseSucceed(() => null));
+        if (stat === null || stat.type !== "File" || !isStaleMtime(stat.mtime)) continue;
+        // Git creates `.lock` files fresh without backdating mtime; non-lock legacy indexes may
+        // carry a backdated mtime from `.git/index`, so also require creation age and no live lock.
+        if (!entry.endsWith(".lock")) {
+          const baseIndex = entry.endsWith(".keep") ? entry.slice(0, -".keep".length) : entry;
+          if (liveEntries.has(`${baseIndex}.lock`)) continue;
+          if (
+            Option.isSome(stat.birthtime) &&
+            stat.birthtime.value.getTime() > 0 &&
+            stat.birthtime.value.getTime() > cutoff
+          ) {
+            continue;
+          }
+        }
+      }
       const deleted = yield* fileSystem.remove(target, { force: true }).pipe(
         Effect.as(true),
         Effect.orElseSucceed(() => false),
       );
-      if (deleted) removed++;
+      if (deleted) {
+        liveEntries.delete(entry);
+        removed++;
+      }
     }
 
     const objectsDir = path.join(gitCommonDir, "objects");
+    const objectsStat = yield* fileSystem.lstat(objectsDir).pipe(Effect.orElseSucceed(() => null));
+    if (objectsStat === null || objectsStat.type !== "Directory") return removed;
     const objectEntries = yield* fileSystem
       .readDirectory(objectsDir)
       .pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<string>));

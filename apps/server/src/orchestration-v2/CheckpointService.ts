@@ -459,17 +459,41 @@ export const layer: Layer.Layer<
       function* (
         input: CheckpointStore.CaptureCheckpointInput,
         baseline = false,
-        onInterrupted?: () => void,
+        shouldRecordInterrupt?: () => boolean,
       ) {
-        const capture = checkpointStore.captureCheckpoint(input);
+        let stagingStarted = false;
+        const capture = checkpointStore.captureCheckpoint({
+          ...input,
+          ...(shouldRecordInterrupt === undefined
+            ? {}
+            : {
+                onStagingStart: () => {
+                  stagingStarted = true;
+                  input.onStagingStart?.();
+                },
+              }),
+        });
+        // Nested repository baselines share the enclosing batch's BASELINE_CAPTURE_BUDGET timer so
+        // pre-staging/permit waits interrupted by that deadline are not charged as staging timeouts.
         const bounded: Effect.Effect<
           CheckpointStore.CheckpointRange | null,
           CheckpointStoreError | Cause.TimeoutError
-        > = baseline ? capture.pipe(Effect.timeout(BASELINE_CAPTURE_BUDGET)) : capture;
+        > =
+          baseline && shouldRecordInterrupt === undefined
+            ? capture.pipe(Effect.timeout(BASELINE_CAPTURE_BUDGET))
+            : capture;
+        // Record enclosing deadline interrupts while still holding the caller's workspace lock so a
+        // queued capture cannot succeed first and later have its reset clobbered.
         const tracked =
-          onInterrupted === undefined
+          shouldRecordInterrupt === undefined
             ? bounded
-            : bounded.pipe(Effect.onInterrupt(() => Effect.sync(onInterrupted)));
+            : bounded.pipe(
+                Effect.onInterrupt(() =>
+                  stagingStarted && shouldRecordInterrupt()
+                    ? recordCaptureTimeout(input.cwd, baseline)
+                    : Effect.void,
+                ),
+              );
         return yield* tracked.pipe(
           Effect.tap(() =>
             Effect.andThen(
@@ -628,7 +652,7 @@ export const layer: Layer.Layer<
       readonly scope: OrchestrationV2CheckpointScope;
       readonly ordinalWithinScope: number;
       readonly excludePaths: ReadonlyArray<string> | undefined;
-      readonly onCaptureInterrupted?: () => void;
+      readonly shouldRecordInterrupt?: () => boolean;
     }) {
       yield* withWorkspaceLock(
         input.scope.cwd,
@@ -637,7 +661,9 @@ export const layer: Layer.Layer<
           // Usually the state its last run ended with, so most turns start without asking Git.
           if (repositoryStates.get(id)?.ordinal === input.ordinalWithinScope) return;
           const cleanHead = yield* checkpointStore.resolveCleanHead(cwd);
-          if (cleanHead === null) {
+          if (cleanHead !== null) {
+            yield* Cache.invalidate(captureTimeouts, cwd);
+          } else {
             const checkpointRef = yield* checkpointRefFor({
               scopeId: id,
               ordinalWithinScope: input.ordinalWithinScope,
@@ -651,7 +677,7 @@ export const layer: Layer.Layer<
                   ...(input.excludePaths === undefined ? {} : { excludePaths: input.excludePaths }),
                 },
                 true,
-                input.onCaptureInterrupted,
+                input.shouldRecordInterrupt,
               ).pipe(
                 Effect.catchTags({
                   VcsUnsupportedOperationError: () => Effect.void,
@@ -1129,10 +1155,9 @@ export const layer: Layer.Layer<
         readonly ordinalWithinScope: number;
         readonly nested: NestedScopePaths;
       }) {
-        // Track only captures actually staging when the enclosing budget expires; queued scopes,
-        // lock/status waiters, and external cancellations must not record a capture timeout.
+        // Only captures actively staging when the enclosing budget expires record a timeout;
+        // queued scopes, status/permit waiters, and external cancellations do not.
         let budgetExpired = false;
-        const interruptedCaptures = new Set<string>();
         const runBatch = Effect.forEach(
           input.scopes,
           (scope) =>
@@ -1140,9 +1165,7 @@ export const layer: Layer.Layer<
               scope,
               ordinalWithinScope: input.ordinalWithinScope,
               excludePaths: input.nested.get(scope.id),
-              onCaptureInterrupted: () => {
-                if (budgetExpired) interruptedCaptures.add(scope.cwd);
-              },
+              shouldRecordInterrupt: () => budgetExpired,
             }).pipe(
               Effect.catch((cause) =>
                 Effect.logWarning("orchestration V2 repository baseline capture failed", {
@@ -1166,9 +1189,6 @@ export const layer: Layer.Layer<
           ),
         );
         if (!captured) {
-          for (const cwd of interruptedCaptures) {
-            yield* recordCaptureTimeout(cwd, true);
-          }
           yield* Effect.logWarning(
             "orchestration V2 repository baselines ran out of time; the rest start without one",
             { scopeCount: input.scopes.length },

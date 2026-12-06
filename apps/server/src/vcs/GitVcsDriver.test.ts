@@ -946,25 +946,40 @@ it.effect("checkpoint capture reuses its kept index in an unborn-HEAD repository
     const scopes = yield* fs.readDirectory(indexRoot);
     assert.strictEqual(scopes.length, 1);
 
-    // Capturing again after ignoring b.txt reuses the kept index (runs diff-tree against empty tree)
-    // and produces the exact same tree as a fresh capture.
+    // Capturing again after ignoring b.txt reuses the kept index (diff-tree against empty tree,
+    // cat-file confirms kept blobs, single add without fallback) and matches a fresh capture.
     yield* fs.writeFileString(path.join(cwd, ".gitignore"), "b.txt\n");
     let diffTreeCalls = 0;
+    let catFileCalls = 0;
+    let addCalls = 0;
+    let stagingStarts = 0;
     const trackedDriver = yield* GitVcsDriver.makeVcsDriverShape().pipe(
       Effect.provideService(VcsProcess.VcsProcess, {
         run: (input) => {
-          if (
-            input.operation === VcsProcess.CHECKPOINT_CAPTURE_OPERATION &&
-            input.args.includes("diff-tree")
-          ) {
-            diffTreeCalls++;
+          if (input.operation === VcsProcess.CHECKPOINT_CAPTURE_OPERATION) {
+            if (input.args.includes("diff-tree")) diffTreeCalls++;
+            if (input.args.includes("cat-file")) catFileCalls++;
+            if (input.args.includes("add")) {
+              addCalls++;
+              // Pre-staging commands must not have fired onStagingStart yet.
+              assert.strictEqual(stagingStarts, 0);
+            }
           }
           return liveProcess.run(input);
         },
       }),
     );
-    yield* trackedDriver.checkpoints.captureCheckpoint({ cwd, checkpointRef: nextRef });
+    yield* trackedDriver.checkpoints.captureCheckpoint({
+      cwd,
+      checkpointRef: nextRef,
+      onStagingStart: () => {
+        stagingStarts++;
+      },
+    });
     assert.isAbove(diffTreeCalls, 0);
+    assert.strictEqual(catFileCalls, 1);
+    assert.strictEqual(addCalls, 1);
+    assert.strictEqual(stagingStarts, 1);
 
     const freshRef = CheckpointRef.make("refs/t3/checkpoints/unborn-fresh/0");
     yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef: freshRef });

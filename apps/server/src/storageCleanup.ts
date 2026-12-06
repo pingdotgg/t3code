@@ -66,6 +66,7 @@ import * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
 import { isNonRepositoryGitStderr } from "./vcs/GitVcsDriverCore.ts";
 import { isLinkedWorktree, removeLinkedWorktree } from "./vcs/worktreeRemoval.ts";
 import * as TaskFolders from "./workspace/TaskFolders.ts";
+import * as WorkspaceFolders from "./workspace/WorkspaceFolders.ts";
 import { withWorkspaceLease } from "./workspace/workspaceLease.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
@@ -2253,8 +2254,19 @@ const make = Effect.gen(function* () {
       .list({ includeDeleted: true })
       .pipe(Effect.orElseSucceed(() => []));
     for (const project of projects) {
-      if (!isWslSharePath(project.workspaceRoot)) {
-        candidates.add(path.resolve(project.workspaceRoot));
+      if (isWslSharePath(project.workspaceRoot)) continue;
+      candidates.add(path.resolve(project.workspaceRoot));
+      const folders = yield* WorkspaceFolders.projectFolders({
+        workspaceRoot: project.workspaceRoot,
+        trackedFolders: project.trackedFolders ?? [],
+      }).pipe(
+        Effect.provideService(FileSystem.FileSystem, fs),
+        Effect.provideService(Path.Path, path),
+      );
+      for (const folder of folders) {
+        if (!isWslSharePath(folder.path)) {
+          candidates.add(path.resolve(folder.path));
+        }
       }
     }
     const scopeRows = yield* sql<{ cwd: string | null }>`

@@ -844,6 +844,9 @@ describe("checkpoint ref cleanup", () => {
           const staleIndex = `${repo}/.git/${CheckpointCaptureIndex.tempIndexName(staleMs, "stale")}.lock`;
           // A running capture's index carries the kept index's old mtime.
           const activeIndex = `${repo}/.git/${CheckpointCaptureIndex.tempIndexName(nowMs, "active")}`;
+          const legacyUuid = "11111111-2222-4333-8444-555555555555";
+          const staleLegacyLock = `${repo}/.git/t3-checkpoint-index-${legacyUuid}.lock`;
+          const freshLegacyIndex = `${repo}/.git/t3-checkpoint-index-22222222-2222-4333-8444-555555555555`;
 
           yield* fs.makeDirectory(staleNested, { recursive: true });
           yield* fs.writeFileString(`${staleNested}/obj`, "stale");
@@ -861,17 +864,79 @@ describe("checkpoint ref cleanup", () => {
           yield* fs.utimes(staleIndex, staleAt, staleAt);
           yield* fs.writeFileString(activeIndex, "");
           yield* fs.utimes(activeIndex, staleAt, staleAt);
+          yield* fs.writeFileString(staleLegacyLock, "");
+          yield* fs.utimes(staleLegacyLock, staleAt, staleAt);
+          // A newly created legacy index with a backdated mtime stays protected until its birthtime ages.
+          yield* fs.writeFileString(freshLegacyIndex, "");
+          yield* fs.utimes(freshLegacyIndex, staleAt, staleAt);
 
           yield* service.runNow;
 
           expect(yield* fs.exists(stalePrivate)).toBe(false);
           expect(yield* fs.exists(staleIndex)).toBe(false);
+          expect(yield* fs.exists(staleLegacyLock)).toBe(false);
           expect(yield* fs.exists(recentPrivate)).toBe(true);
           expect(yield* fs.exists(activeChildPrivate)).toBe(true);
           expect(yield* fs.exists(foreignTmp)).toBe(true);
           expect(yield* fs.exists(activeIndex)).toBe(true);
+          expect(yield* fs.exists(freshLegacyIndex)).toBe(true);
+
+          // Once the legacy index's creation time also passes the grace window, it is swept.
+          const path = yield* Path.Path;
+          const removedLater = yield* CheckpointCaptureIndex.removeStaleScratch(
+            fs,
+            path,
+            `${repo}/.git`,
+            nowMs + 2 * 60 * 60 * 1000,
+          );
+          expect(removedLater).toBeGreaterThanOrEqual(1);
+          expect(yield* fs.exists(freshLegacyIndex)).toBe(false);
         }).pipe(Effect.provide(Sqlite.layerMemory)),
       ),
+  );
+
+  it.live("skips a symlinked objects directory and sweeps discovered nested project repos", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const { service, repo, command, setProjectRoots } = yield* checkpointCleanupFixture();
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const nowMs = yield* Clock.currentTimeMillis;
+        const staleAt = Math.floor((nowMs - 2 * 60 * 60 * 1000) / 1000);
+
+        // Symlinked `.git/objects` must not be traversed into external targets.
+        const sandbox = yield* fs.makeTempDirectoryScoped({ prefix: "t3-cleanup-scratch-edges-" });
+        const externalObjects = path.join(sandbox, "external-objects");
+        const externalStale = path.join(externalObjects, "tmp_objdir-t3-checkpoint-external");
+        yield* fs.makeDirectory(externalStale, { recursive: true });
+        yield* fs.utimes(externalStale, staleAt, staleAt);
+        const symlinkRepo = path.join(sandbox, "symlink-repo");
+        yield* fs.makeDirectory(symlinkRepo, { recursive: true });
+        yield* command(symlinkRepo, ["init"]);
+        yield* fs.remove(path.join(symlinkRepo, ".git", "objects"), { recursive: true });
+        yield* fs.symlink(externalObjects, path.join(symlinkRepo, ".git", "objects"));
+
+        // Plain-folder project with a discovered nested Git repo and no persisted checkpoint scope.
+        const plainProject = path.join(sandbox, "plain-project");
+        const nestedRepo = path.join(plainProject, "nested-repo");
+        yield* fs.makeDirectory(nestedRepo, { recursive: true });
+        yield* command(nestedRepo, ["init"]);
+        const nestedStale = path.join(
+          nestedRepo,
+          ".git",
+          "objects",
+          "tmp_objdir-t3-checkpoint-nested",
+        );
+        yield* fs.makeDirectory(nestedStale, { recursive: true });
+        yield* fs.utimes(nestedStale, staleAt, staleAt);
+
+        setProjectRoots([repo, symlinkRepo, plainProject]);
+        yield* service.runNow;
+
+        expect(yield* fs.exists(externalStale)).toBe(true);
+        expect(yield* fs.exists(nestedStale)).toBe(false);
+      }).pipe(Effect.provide(Sqlite.layerMemory)),
+    ),
   );
 });
 
