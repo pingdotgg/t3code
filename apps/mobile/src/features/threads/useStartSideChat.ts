@@ -28,7 +28,7 @@ import { uuidv4 } from "../../lib/uuid";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { environmentThreadShells, threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { waitForThreadShell, watchShownPage } from "./threadForkNavigation";
+import { waitForThreadShell } from "./threadForkNavigation";
 import { useOpenLinkedThread } from "./useOpenLinkedThread";
 
 const deviceOnly = { keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY };
@@ -176,7 +176,7 @@ export function useStartSideChat() {
     source: ScopedThreadRef,
     message: SideChatMessage,
     settings: { readonly runtimeMode: RuntimeMode; readonly modelSelection: ModelSelection },
-    // Callers that await work first pass the check they took when the user asked.
-    stillOnSourcePage = watchShownPage(),
+    // Taken when the user asked, before any attachment uploads.
+    stillOnSourcePage: () => boolean,
   ) => start(source, message, settings, stillOnSourcePage);
 }
