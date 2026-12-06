@@ -494,7 +494,7 @@ describe("isSidebarToggleShortcut", () => {
     assert.isFalse(
       isSidebarToggleShortcut(ctrlB, DEFAULT_BINDINGS, {
         platform: "Linux",
-        context: { terminalFocus: true },
+        getContext: () => ({ terminalFocus: true }),
       }),
     );
     assert.isTrue(
@@ -663,6 +663,34 @@ describe("composer and pull request shortcuts", () => {
     });
     assert.strictEqual(matched, "usage.cost");
     assert.strictEqual(contextReads, 1);
+
+    const readContext = () => {
+      contextReads += 1;
+      return {};
+    };
+    assert.isFalse(
+      isSidebarToggleShortcut(event({ key: "a" }), DEFAULT_RESOLVED_KEYBINDINGS, {
+        platform: "MacIntel",
+        getContext: readContext,
+      }),
+    );
+    assert.strictEqual(contextReads, 1);
+    // Primary and project-script configs share one context read.
+    assert.isNull(
+      resolveChatShortcutCommand(
+        event({ key: "k", metaKey: true }),
+        DEFAULT_RESOLVED_KEYBINDINGS,
+        DEFAULT_RESOLVED_KEYBINDINGS,
+        {
+          platform: "MacIntel",
+          getContext: () => {
+            contextReads += 1;
+            return { terminalFocus: true };
+          },
+        },
+      ),
+    );
+    assert.strictEqual(contextReads, 2);
 
     const shadowed = compileResolvedKeybindingsConfig([
       { key: "mod+d", command: "chat.new" },

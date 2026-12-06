@@ -76,9 +76,25 @@ function resolvePlatform(options: ShortcutMatchOptions | undefined): string {
   return options?.platform ?? navigator.platform;
 }
 
+function readProvidedContext(
+  options: ShortcutMatchOptions | undefined,
+): Partial<ShortcutMatchContext> | undefined {
+  return options?.getContext ? options.getContext() : options?.context;
+}
+
+// One keypress can resolve against several configs; build the caller's context once.
+function withMemoizedContext(
+  options: ShortcutMatchOptions | undefined,
+): ShortcutMatchOptions | undefined {
+  const getContext = options?.getContext;
+  if (!getContext) return options;
+  let cached: Partial<ShortcutMatchContext> | undefined;
+  return { ...options, getContext: () => (cached ??= getContext()) };
+}
+
 function resolveContext(
   options: ShortcutMatchOptions | undefined,
-  providedContext: Partial<ShortcutMatchContext> | undefined = options?.context,
+  providedContext: Partial<ShortcutMatchContext> | undefined = readProvidedContext(options),
 ): ShortcutMatchContext {
   return {
     terminalFocus: false,
@@ -211,7 +227,8 @@ export function resolveShortcutCommand(
   keybindings: ResolvedKeybindingsConfig,
   options?: ShortcutMatchOptions,
 ): KeybindingCommand | null {
-  const match = (fallback: boolean) => matchShortcutCommand(event, keybindings, options, fallback);
+  const memoized = withMemoizedContext(options);
+  const match = (fallback: boolean) => matchShortcutCommand(event, keybindings, memoized, fallback);
   return match(false) ?? (event.key.toLowerCase() === "i\u0307" ? match(true) : null);
 }
 
@@ -302,7 +319,7 @@ function matchShortcutCommand(
   if (candidates.length === 0) return null;
 
   // Context reads touch the DOM, so they wait until some binding could match this key.
-  const providedContext = options?.getContext ? options.getContext() : options?.context;
+  const providedContext = readProvidedContext(options);
   const context = resolveContext(options, providedContext);
   if (providedContext?.editableFocus === undefined && typeof document !== "undefined") {
     context.editableFocus = isEditableFocused(event.target ?? document.activeElement);
@@ -333,8 +350,9 @@ export function resolveChatShortcutCommand(
   event: ShortcutEventLike,
   primaryKeybindings: ResolvedKeybindingsConfig,
   activeKeybindings: ResolvedKeybindingsConfig,
-  options?: ShortcutMatchOptions,
+  rawOptions?: ShortcutMatchOptions,
 ): KeybindingCommand | null {
+  const options = withMemoizedContext(rawOptions);
   const primaryCommand = resolveShortcutCommand(event, primaryKeybindings, options);
   if (primaryCommand !== null && projectScriptIdFromCommand(primaryCommand) === null) {
     return primaryCommand;
@@ -527,9 +545,10 @@ export function isSidebarToggleShortcut(
   keybindings: ResolvedKeybindingsConfig,
   options?: ShortcutMatchOptions,
 ): boolean {
+  const memoized = withMemoizedContext(options);
+  if (!matchesCommandShortcut(event, keybindings, "sidebar.toggle", memoized)) return false;
   // A focused terminal owns Ctrl chords, such as tmux's Ctrl+B prefix; Cmd never reaches it.
-  if (event.ctrlKey && options?.context?.terminalFocus) return false;
-  return matchesCommandShortcut(event, keybindings, "sidebar.toggle", options);
+  return !(event.ctrlKey && readProvidedContext(memoized)?.terminalFocus);
 }
 
 export function isOpenFavoriteEditorShortcut(
