@@ -13,7 +13,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { Link } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
 import { BuildingIcon, CheckIcon, EllipsisIcon, PlusIcon } from "lucide-react";
-import { Fragment, type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 
 import { cn } from "../../lib/utils";
 import { useManagedPolicy } from "../../state/managedPolicy";
@@ -111,6 +111,13 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
   const projectScoped = scope.kind === "project" || scope.kind === "checkout";
   // Servers are environment-wide, like the other settings a project scope can't change.
   const canEdit = canManage && canWriteSettings && settings !== null && !projectScoped;
+  const editDisabledReason = !canManage
+    ? undefined
+    : !canWriteSettings
+      ? gt`This connection lacks permission to change settings on the selected environment.`
+      : projectScoped
+        ? gt`MCP servers apply to the whole environment. Select All projects to change them.`
+        : undefined;
   const policy = useManagedPolicy(environmentId);
   // A locked server keeps its sign-in too: removing it would sign out, then fail to save.
   const managed = policy && gt`Managed by ${{ organization: policy.organization }}.`;
@@ -125,12 +132,12 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
         title={gt`MCP servers`}
         headerAction={
           canManage ? (
-            <ManagedControl reason={addLockedReason}>
+            <EditControl lockedReason={addLockedReason} disabledReason={editDisabledReason}>
               <Button size="sm" variant="outline" disabled={!canEdit} onClick={servers.add}>
                 <PlusIcon aria-hidden />
                 <T>Add server</T>
               </Button>
-            </ManagedControl>
+            </EditControl>
           ) : null
         }
       >
@@ -139,7 +146,7 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
           configs={configs}
           canManage={canManage}
           canEdit={canEdit}
-          projectScoped={projectScoped}
+          editDisabledReason={editDisabledReason}
           lockedReason={lockedReason}
           onEdit={servers.edit}
           signInNext={signInNext}
@@ -152,6 +159,7 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
           configs={configs}
           canAdd={canEdit}
           addLockedReason={addLockedReason}
+          editDisabledReason={editDisabledReason}
           onImport={servers.importServer}
         />
       ) : null}
@@ -165,7 +173,7 @@ function McpServerRows({
   configs,
   canManage,
   canEdit,
-  projectScoped,
+  editDisabledReason,
   lockedReason,
   onEdit,
   signInNext,
@@ -175,7 +183,7 @@ function McpServerRows({
   readonly configs: Readonly<Record<string, McpServerConfig>>;
   readonly canManage: boolean;
   readonly canEdit: boolean;
-  readonly projectScoped: boolean;
+  readonly editDisabledReason: string | undefined;
   /** Why an administrator's policy keeps this server as it is, if it does. */
   readonly lockedReason: (name: string) => string | undefined;
   readonly onEdit: (name: string, config: McpServerConfig) => void;
@@ -186,112 +194,129 @@ function McpServerRows({
     serverEnvironment.mcpGatewayServers({ environmentId, input: {} }),
     useMessages(),
   );
+  const notice =
+    editDisabledReason === undefined ? null : (
+      <p className="px-4 py-2 text-xs text-muted-foreground first:rounded-t-xl">
+        {editDisabledReason}
+      </p>
+    );
   if (query.data === null) {
-    return query.error === null ? (
-      <SettingsRow
-        title={
-          <span className="inline-flex items-center gap-2">
-            <Spinner size="sm" tone="muted" />
-            <T>Checking your MCP servers…</T>
-          </span>
-        }
-        role="status"
-        aria-live="polite"
-        aria-busy="true"
-      />
-    ) : (
-      <SettingsRow
-        title={<T>Couldn't check your MCP servers</T>}
-        description={<span role="alert">{query.error}</span>}
-        control={
-          <Button variant="outline" size="sm" onClick={() => query.refresh()}>
-            <T>Try again</T>
-          </Button>
-        }
-      />
+    return (
+      <>
+        {notice}
+        {query.error === null ? (
+          <SettingsRow
+            title={
+              <span className="inline-flex items-center gap-2">
+                <Spinner size="sm" tone="muted" />
+                <T>Checking your MCP servers…</T>
+              </span>
+            }
+            role="status"
+            aria-live="polite"
+            aria-busy="true"
+          />
+        ) : (
+          <SettingsRow
+            title={<T>Couldn't check your MCP servers</T>}
+            description={<span role="alert">{query.error}</span>}
+            control={
+              <Button variant="outline" size="sm" onClick={() => query.refresh()}>
+                <T>Try again</T>
+              </Button>
+            }
+          />
+        )}
+      </>
     );
   }
   if (query.data.servers.length === 0) {
     return (
-      <SettingsRow
-        title={<T>No MCP servers</T>}
-        description={
-          canManage ? (
-            <T>Add one here, or from the servers your agents use below.</T>
-          ) : (
-            <T>No MCP servers configured on this environment.</T>
-          )
-        }
-      />
+      <>
+        {notice}
+        <SettingsRow
+          title={<T>No MCP servers</T>}
+          description={
+            canManage ? (
+              <T>Add one here, or from the servers your agents use below.</T>
+            ) : (
+              <T>No MCP servers configured on this environment.</T>
+            )
+          }
+        />
+      </>
     );
   }
 
-  const gatewayOff = !query.data.enabled;
   const offImpact = gatewayOffImpact(query.data.enabled, query.data.servers);
   const { groups, showGroupHeaders } = groupMcpServers(query.data.servers);
   const gridCols = canManage ? TOOLS_GRID_ACTIONS : TOOLS_GRID_READONLY;
+  const hasTopBanner = offImpact !== null || editDisabledReason !== undefined;
 
   return (
-    <div className="@container/tools-table">
-      <div className={gridCols}>
-        {offImpact !== null ? (
-          <McpGatewayOffRow environmentId={environmentId} impact={offImpact} />
-        ) : null}
-        {projectScoped && canManage ? (
-          <p className="border-b border-border/50 px-4 py-2 text-xs text-muted-foreground first:rounded-t-xl @min-[42rem]/tools-table:col-span-full">
-            <T>MCP servers apply to the whole environment. Select All projects to change them.</T>
-          </p>
-        ) : null}
-        <div
-          aria-hidden
-          className={cn(
-            "hidden border-b border-border/50 px-4 py-2 text-xs font-normal text-muted-foreground/75 first:rounded-t-xl @min-[42rem]/tools-table:grid @min-[42rem]/tools-table:items-center",
-            SUBGRID_ROW,
-          )}
-        >
-          <span>
-            <T context="table column heading for MCP server name">Server</T>
-          </span>
-          <span>
-            <T context="table column heading for MCP server URL or command">Address or command</T>
-          </span>
-          <span />
-          {canManage ? <span /> : null}
-        </div>
-        {groups.map(({ group, servers }, groupIndex) => (
-          <Fragment key={group}>
-            {showGroupHeaders ? (
-              <h3
-                className={cn(
-                  "px-4 pt-2.5 pb-1 text-xs font-medium text-muted-foreground @min-[42rem]/tools-table:col-span-full",
-                  groupIndex > 0 && "border-t border-border/50",
-                )}
-              >
-                <ServerGroupLabel group={group} />
-              </h3>
-            ) : null}
-            {servers.map((server, rowIndex) => (
+    <>
+      {offImpact !== null ? (
+        <McpGatewayOffRow environmentId={environmentId} impact={offImpact} />
+      ) : null}
+      {notice}
+      <div className="@container/tools-table">
+        <div className={gridCols}>
+          <div
+            aria-hidden
+            className={cn(
+              "hidden border-b border-border/50 px-4 py-2 text-xs font-normal text-muted-foreground/75 @min-[42rem]/tools-table:grid @min-[42rem]/tools-table:items-center",
+              !hasTopBanner && "rounded-t-xl",
+              SUBGRID_ROW,
+            )}
+          >
+            <span>
+              <T context="table column heading for MCP server name">Server</T>
+            </span>
+            <span>
+              <T context="table column heading for MCP server URL or command">Address or command</T>
+            </span>
+            <span />
+            {canManage ? <span /> : null}
+          </div>
+          {groups.flatMap(({ group, servers }, groupIndex) => [
+            ...(showGroupHeaders
+              ? [
+                  <h3
+                    key={`group:${group}`}
+                    className={cn(
+                      "px-4 pt-2.5 pb-1 text-xs font-medium text-muted-foreground @min-[42rem]/tools-table:col-span-full",
+                      groupIndex > 0 && "border-t border-border/50",
+                    )}
+                  >
+                    <ServerGroupLabel group={group} />
+                  </h3>,
+                ]
+              : []),
+            ...servers.map((server, rowIndex) => (
               <McpGatewayServerRow
-                key={server.name}
+                key={`server:${server.name}`}
                 environmentId={environmentId}
                 server={server}
                 config={configOf(configs, server.name)}
                 canManage={canManage}
                 canEdit={canEdit}
-                gatewayOff={gatewayOff}
                 isRefreshing={query.isPending}
                 divided={rowIndex > 0 || (!showGroupHeaders && groupIndex > 0)}
+                topRoundedOnNarrow={
+                  !hasTopBanner && !showGroupHeaders && groupIndex === 0 && rowIndex === 0
+                }
                 lockedReason={lockedReason(server.name)}
+                editDisabledReason={editDisabledReason}
                 onEdit={onEdit}
                 signInNext={signInNext === server.name}
                 onSignInNextHandled={onSignInNextHandled}
                 onRecheck={() => query.refresh()}
               />
-            ))}
-          </Fragment>
-        ))}
+            )),
+          ])}
+        </div>
       </div>
-    </div>
+    </>
   );
 }
 
@@ -303,7 +328,7 @@ function McpGatewayOffRow({
   readonly impact: "sign-in-and-use" | "sign-in" | "use";
 }) {
   return (
-    <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-border/50 px-4 py-2.5 first:rounded-t-xl @min-[42rem]/tools-table:col-span-full">
+    <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-2.5 first:rounded-t-xl">
       <p className="min-w-0 text-xs text-muted-foreground">
         {impact === "sign-in" ? (
           <T>The MCP gateway is off, so you can't sign in here.</T>
@@ -343,10 +368,11 @@ function McpGatewayServerRow({
   config,
   canManage,
   canEdit,
-  gatewayOff,
   isRefreshing,
   divided,
+  topRoundedOnNarrow,
   lockedReason,
+  editDisabledReason,
   onEdit,
   signInNext,
   onSignInNextHandled,
@@ -358,11 +384,12 @@ function McpGatewayServerRow({
   readonly canManage: boolean;
   /** Changing the server also needs settings:write, and the environment selected. */
   readonly canEdit: boolean;
-  readonly gatewayOff: boolean;
   readonly isRefreshing: boolean;
   readonly divided: boolean;
+  readonly topRoundedOnNarrow: boolean;
   /** Its settings are locked: no Edit or Remove, since Remove signs out before saving. */
   readonly lockedReason: string | undefined;
+  readonly editDisabledReason: string | undefined;
   readonly onEdit: (name: string, config: McpServerConfig) => void;
   /** It was just added: start its sign-in if it offers one. */
   readonly signInNext: boolean;
@@ -460,15 +487,15 @@ function McpGatewayServerRow({
       </Button>
     ) : group === "needs-sign-in" ? (
       <Button
-        variant={gatewayOff ? "outline" : "default"}
+        variant={offersSignIn ? "default" : "outline"}
         size="sm"
-        disabled={gatewayOff}
+        disabled={!offersSignIn}
         aria-label={gt`Sign in to ${{ server: server.name }}`}
         onClick={() => void begin()}
       >
         <T>Sign in</T>
       </Button>
-    ) : server.signIn === "unreachable" ? (
+    ) : note?.kind === "unreachable" ? (
       <Button
         variant="outline"
         size="sm"
@@ -485,10 +512,10 @@ function McpGatewayServerRow({
     <div className="flex items-center justify-end gap-1.5">
       {signInControl}
       {config === undefined ? (
-        <span aria-hidden className="inline-block size-7 shrink-0" />
+        <span aria-hidden className="inline-block size-8 shrink-0 sm:size-7" />
       ) : (
         <Menu>
-          <ManagedControl reason={lockedReason}>
+          <EditControl lockedReason={lockedReason} disabledReason={editDisabledReason}>
             <MenuTrigger
               render={
                 <Button
@@ -501,7 +528,7 @@ function McpGatewayServerRow({
             >
               <EllipsisIcon aria-hidden />
             </MenuTrigger>
-          </ManagedControl>
+          </EditControl>
           <MenuPopup align="end">
             <MenuItem onClick={() => onEdit(server.name, config)}>
               <T>Edit</T>
@@ -519,9 +546,11 @@ function McpGatewayServerRow({
     <>
       <div
         className={cn(
-          "grid min-h-10.5 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-0.5 px-4 py-2 transition-colors last:rounded-b-xl hover:bg-muted/25 @min-[42rem]/tools-table:py-1.5",
+          "grid min-h-10.5 items-center gap-y-0.5 px-4 py-2 transition-colors last:rounded-b-xl hover:bg-muted/25 @min-[42rem]/tools-table:py-1.5",
+          canManage ? "grid-cols-[minmax(0,1fr)_auto] gap-x-3" : "grid-cols-1",
           SUBGRID_ROW,
           divided && "border-t border-border/50",
+          topRoundedOnNarrow && "@max-[42rem]/tools-table:rounded-t-xl",
         )}
       >
         <div className="flex min-w-0 items-center gap-2">
@@ -536,6 +565,7 @@ function McpGatewayServerRow({
               render={
                 <span
                   tabIndex={0}
+                  role="img"
                   aria-label={lockedReason}
                   className="inline-flex shrink-0 cursor-default items-center rounded-xs text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                 />
@@ -621,7 +651,8 @@ const NOTE_DOT_CLASSNAME: Readonly<Record<McpServerNoteTone, string>> = {
 };
 
 function McpServerNoteBadge({ note }: { readonly note: McpServerNote }) {
-  const { label, detail } = mcpServerNoteCopy(note);
+  const gt = useGT();
+  const { label, detail } = mcpServerNoteCopy(note, gt);
   return (
     <SharedTooltipTrigger
       render={
@@ -641,60 +672,58 @@ function McpServerNoteBadge({ note }: { readonly note: McpServerNote }) {
   );
 }
 
-function mcpServerNoteCopy(note: McpServerNote): {
-  readonly label: ReactNode;
-  readonly detail: ReactNode;
+function mcpServerNoteCopy(
+  note: McpServerNote,
+  gt: ReturnType<typeof useGT>,
+): {
+  readonly label: string;
+  readonly detail: string;
 } {
   switch (note.kind) {
     case "signed-in-turned-off":
       return {
-        label: <T context="MCP server status">Turned off</T>,
-        detail: <T>Turned off in settings. T3 Code still holds its sign-in.</T>,
+        label: gt({ context: "MCP server status" })`Turned off`,
+        detail: gt`Turned off in settings. T3 Code still holds its sign-in.`,
       };
     case "signed-in-local":
       return {
-        label: <T context="MCP server runs locally as a command">Local</T>,
-        detail: <T>Runs on this machine. T3 Code still holds its sign-in.</T>,
+        label: gt({ context: "MCP server runs locally as a command" })`Local`,
+        detail: gt`Runs on this machine. T3 Code still holds its sign-in.`,
       };
     case "signed-in-insecure":
       return {
-        label: <T context="MCP server uses unencrypted HTTP">Plain HTTP</T>,
-        detail: (
-          <T>
-            Plain HTTP to another machine; T3 Code won't send it a sign-in. T3 Code still holds its
-            sign-in.
-          </T>
-        ),
+        label: gt({ context: "MCP server uses unencrypted HTTP" })`Plain HTTP`,
+        detail: gt`Plain HTTP to another machine; T3 Code won't send it a sign-in. T3 Code still holds its sign-in.`,
       };
     case "unreachable":
       return {
-        label: <T context="MCP server did not answer">Unreachable</T>,
-        detail: <T>Couldn't reach it to check for a sign-in.</T>,
+        label: gt({ context: "MCP server did not answer" })`Unreachable`,
+        detail: gt`Couldn't reach it to check for a sign-in.`,
       };
     case "headers":
       return {
-        label: <T context="MCP server authenticates via custom HTTP headers">Uses headers</T>,
-        detail: <T>Uses the headers set here. Every agent gets it.</T>,
+        label: gt({ context: "MCP server authenticates via custom HTTP headers" })`Uses headers`,
+        detail: gt`Uses the headers set here. Every agent gets it.`,
       };
     case "no-sign-in":
       return {
-        label: <T context="MCP server needs no OAuth sign-in">No sign-in</T>,
-        detail: <T>Needs no sign-in. Every agent gets it.</T>,
+        label: gt({ context: "MCP server needs no OAuth sign-in" })`No sign-in`,
+        detail: gt`Needs no sign-in. Every agent gets it.`,
       };
     case "local":
       return {
-        label: <T context="MCP server runs locally as a command">Local</T>,
-        detail: <T>Runs on this machine; agents start it themselves.</T>,
+        label: gt({ context: "MCP server runs locally as a command" })`Local`,
+        detail: gt`Runs on this machine; agents start it themselves.`,
       };
     case "insecure":
       return {
-        label: <T context="MCP server uses unencrypted HTTP">Plain HTTP</T>,
-        detail: <T>Plain HTTP to another machine; T3 Code won't send it a sign-in.</T>,
+        label: gt({ context: "MCP server uses unencrypted HTTP" })`Plain HTTP`,
+        detail: gt`Plain HTTP to another machine; T3 Code won't send it a sign-in.`,
       };
     case "turned-off":
       return {
-        label: <T context="MCP server status">Turned off</T>,
-        detail: <T>Turned off in settings.</T>,
+        label: gt({ context: "MCP server status" })`Turned off`,
+        detail: gt`Turned off in settings.`,
       };
   }
 }
@@ -702,12 +731,7 @@ function mcpServerNoteCopy(note: McpServerNote): {
 function ServerAddressText({ summary }: { readonly summary: string }) {
   return (
     <SharedTooltipTrigger
-      render={
-        <span
-          tabIndex={0}
-          className="block truncate rounded-xs font-mono text-xs leading-5 text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-        />
-      }
+      render={<span className="block truncate font-mono text-xs leading-5 text-muted-foreground" />}
       label={summary}
       align="start"
       variant="code"
@@ -717,17 +741,53 @@ function ServerAddressText({ summary }: { readonly summary: string }) {
   );
 }
 
+/** Wraps an unavailable edit control so hover and keyboard focus still explain why it is off. */
+function EditControl({
+  lockedReason,
+  disabledReason,
+  children,
+}: {
+  readonly lockedReason: string | undefined;
+  readonly disabledReason: string | undefined;
+  readonly children: ReactNode;
+}) {
+  if (lockedReason !== undefined) {
+    return <ManagedControl reason={lockedReason}>{children}</ManagedControl>;
+  }
+  if (disabledReason === undefined) return children;
+  return (
+    <SharedTooltipTrigger
+      render={
+        <span
+          tabIndex={0}
+          role="group"
+          aria-disabled="true"
+          aria-label={disabledReason}
+          className="inline-flex rounded-md outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        />
+      }
+      label={disabledReason}
+    >
+      <span inert className="inline-flex">
+        {children}
+      </span>
+    </SharedTooltipTrigger>
+  );
+}
+
 function AgentMcpServerRows({
   environmentId,
   configs,
   canAdd,
   addLockedReason,
+  editDisabledReason,
   onImport,
 }: {
   readonly environmentId: EnvironmentId;
   readonly configs: Readonly<Record<string, McpServerConfig>>;
   readonly canAdd: boolean;
   readonly addLockedReason: string | undefined;
+  readonly editDisabledReason: string | undefined;
   readonly onImport: (server: AgentMcpServer, name: string) => void;
 }) {
   const gt = useGT();
@@ -871,7 +931,7 @@ function AgentMcpServerRows({
               className={cn(
                 "grid min-h-10.5 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-0.5 px-4 py-2 transition-colors last:rounded-b-xl hover:bg-muted/25 @min-[42rem]/tools-table:py-1.5",
                 SUBGRID_ROW,
-                index > 0 && "border-t border-border/50",
+                index > 0 ? "border-t border-border/50" : "@max-[42rem]/tools-table:rounded-t-xl",
               )}
             >
               <div className="min-w-0">
@@ -913,12 +973,9 @@ function AgentMcpServerRows({
                 {added ? (
                   <SharedTooltipTrigger
                     render={
-                      <span
-                        tabIndex={0}
-                        className="inline-flex cursor-default items-center gap-1 rounded-xs text-xs leading-5 text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                      />
+                      <span className="inline-flex cursor-default items-center gap-1 text-xs leading-5 text-muted-foreground" />
                     }
-                    label={<T>Already in T3 Code.</T>}
+                    label={gt`Already in T3 Code.`}
                   >
                     <CheckIcon aria-hidden className="size-3.5 shrink-0" />
                     <T context="agent MCP server already added to T3 Code">Added</T>
@@ -931,13 +988,13 @@ function AgentMcpServerRows({
                         className="inline-flex cursor-default items-center gap-1.5 rounded-xs text-xs leading-5 text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                       />
                     }
-                    label={<T>Uses SSE, which T3 Code doesn't support.</T>}
+                    label={gt`Uses SSE, which T3 Code doesn't support.`}
                   >
                     <span aria-hidden className="size-2 shrink-0 rounded-full bg-warning" />
                     <T context="agent MCP server uses unsupported transport">Unsupported</T>
                   </SharedTooltipTrigger>
                 ) : (
-                  <ManagedControl reason={addLockedReason}>
+                  <EditControl lockedReason={addLockedReason} disabledReason={editDisabledReason}>
                     <Button
                       size="sm"
                       variant="outline"
@@ -947,7 +1004,7 @@ function AgentMcpServerRows({
                     >
                       <T context="verb, adds an agent's MCP server to T3 Code">Add</T>
                     </Button>
-                  </ManagedControl>
+                  </EditControl>
                 )}
               </div>
             </div>
@@ -978,14 +1035,20 @@ function McpServerTitle({
         command={command}
         className={cn("size-4", dimmed && "opacity-55")}
       />
-      <span
-        className={cn(
-          "min-w-0 truncate text-sm leading-5 font-medium",
-          dimmed ? "text-muted-foreground" : "text-foreground",
-        )}
+      <SharedTooltipTrigger
+        render={
+          <span
+            className={cn(
+              "min-w-0 truncate text-sm leading-5 font-medium",
+              dimmed ? "text-muted-foreground" : "text-foreground",
+            )}
+          />
+        }
+        label={name}
+        align="start"
       >
         {name}
-      </span>
+      </SharedTooltipTrigger>
     </span>
   );
 }
