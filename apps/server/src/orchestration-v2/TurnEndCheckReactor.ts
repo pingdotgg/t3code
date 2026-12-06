@@ -65,15 +65,10 @@ export function hookRefusal(stdout: string): string | null {
     : null;
 }
 
-function parseHooks(json: string): ReadonlyArray<string> | null {
-  try {
-    const parsed: unknown = JSON.parse(json);
-    return Array.isArray(parsed) && parsed.every((entry) => typeof entry === "string")
-      ? parsed
-      : null;
-  } catch {
-    return null;
-  }
+/** Hook commands as a colon separated list of absolute paths, like PATH, or null when one is not absolute. */
+export function parseHooks(value: string): ReadonlyArray<string> | null {
+  const commands = value.split(":").filter((entry) => entry.trim() !== "");
+  return commands.every((entry) => entry.startsWith("/")) ? commands : null;
 }
 
 export class TurnEndCheckReactor extends Context.Service<
@@ -89,14 +84,14 @@ const make = Effect.gen(function* () {
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const projects = yield* ProjectStore.ProjectStoreV2;
   const processes = yield* ProcessRunner;
-  const hooksJson = yield* Config.String(HOOKS_ENV).pipe(Config.option);
-  const hooks = yield* Option.match(hooksJson, {
+  const hooksValue = yield* Config.String(HOOKS_ENV).pipe(Config.option);
+  const hooks = yield* Option.match(hooksValue, {
     onNone: () => Effect.succeed<ReadonlyArray<string>>([]),
-    onSome: (json) => {
-      const parsed = parseHooks(json);
+    onSome: (value) => {
+      const parsed = parseHooks(value);
       return parsed === null
         ? Effect.logError(
-            `${HOOKS_ENV} is not a JSON array of command paths, no turn end hooks run`,
+            `${HOOKS_ENV} must list absolute command paths separated by colons, no turn end hooks run`,
           ).pipe(Effect.as<ReadonlyArray<string>>([]))
         : Effect.succeed(parsed);
     },

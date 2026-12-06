@@ -1,6 +1,6 @@
 import { assert, it } from "@effect/vitest";
 
-import { hookRefusal, pushDepth } from "./TurnEndCheckReactor.ts";
+import { hookRefusal, parseHooks, pushDepth } from "./TurnEndCheckReactor.ts";
 
 it("counts consecutive pushes from the starting message id", () => {
   assert.strictEqual(pushDepth(undefined), 0);
@@ -20,4 +20,13 @@ it("reads a Stop hook's block decision and ignores anything else", () => {
     hookRefusal('{"decision":"block","reason":"Run the check first."}\n'),
     "Run the check first.",
   );
+});
+
+it("reads hook commands as a colon separated list of absolute paths", () => {
+  assert.deepStrictEqual(parseHooks("/nix/store/a-calques:/nix/store/b-claim"), [
+    "/nix/store/a-calques",
+    "/nix/store/b-claim",
+  ]);
+  assert.deepStrictEqual(parseHooks(""), []);
+  assert.strictEqual(parseHooks("calques:/nix/store/b-claim"), null);
 });
