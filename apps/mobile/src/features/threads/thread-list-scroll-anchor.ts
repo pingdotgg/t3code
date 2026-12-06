@@ -35,13 +35,34 @@ export function isSimpleActiveInsertion<ItemT extends ScrollAnchorItem>(
       ) {
         return false;
       }
+      if (
+        old.type === "v2-project-folder" &&
+        item.type === "v2-project-folder" &&
+        old.collapsed !== item.collapsed
+      ) {
+        return false;
+      }
+      if (
+        old.type === "v2-project-folder-more" &&
+        item.type === "v2-project-folder-more" &&
+        old.hiddenCount !== item.hiddenCount
+      ) {
+        return false;
+      }
       if ("expanded" in old && "expanded" in item && old.expanded !== item.expanded) return false;
-      if (item.type !== "v2-thread" && item.type !== "v2-pending") seenShelf = true;
+      if (
+        item.type !== "v2-thread" &&
+        item.type !== "v2-pending" &&
+        item.type !== "v2-project-folder" &&
+        item.type !== "v2-project-folder-more"
+      ) {
+        seenShelf = true;
+      }
       i++;
     } else if (
       seenShelf ||
       item.type !== "v2-thread" ||
-      item.item.variant !== "card" ||
+      (item.item.variant !== "card" && item.item.variant !== "folder") ||
       item.item.pinned ||
       item.item.snoozed
     ) {
