@@ -1010,12 +1010,12 @@ function ChatsContent() {
         projectScope !== null ||
         (layout.projectFolders?.length ?? 0) > 0));
   const preferredFolderProjectRef = useMemo(() => {
-    if (selectedThreadKey === null) return null;
+    if (shelfSelectedThreadKey === null) return null;
     const thread = threads.find(
-      (entry) => `${entry.environmentId}:${entry.id}` === selectedThreadKey,
+      (entry) => `${entry.environmentId}:${entry.id}` === shelfSelectedThreadKey,
     );
     return thread ? { environmentId: thread.environmentId, projectId: thread.projectId } : null;
-  }, [selectedThreadKey, threads]);
+  }, [shelfSelectedThreadKey, threads]);
 
   const { title: emptyTitle, detail: emptyDetail } = listEmpty;
   const hiddenSettledCount = layout.hiddenSettledCount;

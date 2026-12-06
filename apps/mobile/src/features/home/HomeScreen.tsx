@@ -463,7 +463,7 @@ export function HomeScreen(props: HomeScreenProps) {
     threads: props.threads,
     filterScope: v2ScopedProjectGroup,
     collapsedKeys: collapsedProjectFolderKeys,
-    selectedThreadKey,
+    selectedThreadKey: shelfSelectedThreadKey,
   });
   const now = useThreadListNow(props.threads);
   const {
