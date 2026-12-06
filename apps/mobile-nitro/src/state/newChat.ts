@@ -119,14 +119,13 @@ export function updateNewChat(patch: Partial<Omit<NewChatDraft, "threadId">>): v
   const current = appAtomRegistry.get(newChatDraftAtom);
   if (current === null) return;
   const { pullRequestReference, ...rest } = current;
-  // A pull request belongs to the project it was opened on, and only runs in its own worktree.
-  const keepsPullRequest =
+  // A pull request belongs to the project it was opened on.
+  const sameProject =
     (patch.environmentId === undefined || patch.environmentId === current.environmentId) &&
-    (patch.projectId === undefined || patch.projectId === current.projectId) &&
-    patch.workspaceMode !== "local";
+    (patch.projectId === undefined || patch.projectId === current.projectId);
   appAtomRegistry.set(newChatDraftAtom, {
     ...rest,
-    ...(keepsPullRequest && pullRequestReference !== undefined ? { pullRequestReference } : {}),
+    ...(sameProject && pullRequestReference !== undefined ? { pullRequestReference } : {}),
     ...patch,
   });
 }
@@ -254,7 +253,9 @@ export async function startNewChat(input: {
     commandId: CommandId.make(randomUUID()),
     text: chips.text,
     ...(records.length > 0 ? { context: { version: 1 as const, records } } : {}),
-    ...(draft.pullRequestReference ? { pullRequestReference: draft.pullRequestReference } : {}),
+    ...(workspaceMode === "worktree" && draft.pullRequestReference
+      ? { pullRequestReference: draft.pullRequestReference }
+      : {}),
     attachments: input.attachments,
     title,
     modelSelection,
