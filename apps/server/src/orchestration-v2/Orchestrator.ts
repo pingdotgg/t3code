@@ -18542,6 +18542,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                     messageRoles: ["user"],
                   })).messages
                 : [];
+            const unparkedIds = new Set<RunId>();
             for (const queued of pending) {
               const message = pendingMessages.find(
                 (candidate) => candidate.id === queued.userMessageId,
@@ -18563,6 +18564,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                     payload: withQueuedRunNeedsOwnTurn(unparked, true),
                   },
                 ]);
+                unparkedIds.add(queued.id);
                 continue;
               }
               yield* dispatchWithReceiptEffect({
@@ -18583,12 +18585,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 ),
               );
             }
-            const remainingQueued =
+            const remainingQueued = (
               pending.length > 0
                 ? (yield* projectionStore.getThreadRecords(threadId, ["runs"], {
                     runStatuses: ["queued"],
                   })).runs
-                : projection.runs.filter((candidate) => candidate.status === "queued");
+                : projection.runs.filter((candidate) => candidate.status === "queued")
+            ).filter((queued) => !unparkedIds.has(queued.id));
             if (remainingQueued.length > 0) {
               const adapter = yield* providerAdapters
                 .get(run.providerInstanceId)
@@ -18615,17 +18618,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                       ? yield* queuedMessageNeedsOwnTurn({ activeRun: run, message })
                       : false;
                   const updated = withQueuedRunNeedsOwnTurn(queued, needsOwnTurn);
-                  if (updated !== queued) {
-                    updates.push({
-                      type: "run.updated",
-                      threadId,
-                      runId: queued.id,
-                      ...(queued.rootNodeId === null ? {} : { nodeId: queued.rootNodeId }),
-                      providerInstanceId: queued.providerInstanceId,
-                      occurredAt: now,
-                      payload: updated,
-                    });
-                  }
+                  // Snapshots recompute needsOwnTurn without updating stored runs, so always
+                  // publish the current classification when a new turn takes over.
+                  updates.push({
+                    type: "run.updated",
+                    threadId,
+                    runId: queued.id,
+                    ...(queued.rootNodeId === null ? {} : { nodeId: queued.rootNodeId }),
+                    providerInstanceId: queued.providerInstanceId,
+                    occurredAt: now,
+                    payload: updated,
+                  });
                 }
                 if (updates.length > 0) {
                   yield* writeSystemEvents(updates);

@@ -3587,7 +3587,7 @@ it.effect(
   () =>
     Effect.gen(function* () {
       let includeDynamicSkill = false;
-      const { layer, startFirstTurn, send } = yield* goalHarness(
+      const { events, started, layer, startFirstTurn, send, watchRunStarting } = yield* goalHarness(
         "own-turn-projection",
         undefined,
         ({ text }) =>
@@ -3595,6 +3595,8 @@ it.effect(
       );
       yield* Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const sink = yield* EventSink.EventSinkV2;
         const threadId = yield* startFirstTurn;
         yield* send("ordinary", "follow up normally", "queue");
         yield* send("skill", "list it using $aso", "queue");
@@ -3700,6 +3702,89 @@ it.effect(
             "message:command": undefined,
           },
         );
+
+        // Queue another own-turn skill whose stored needsOwnTurn is already true so it stays
+        // queued when message:ordinary becomes the next turn.
+        yield* send("still-skill", "still needs $aso", "queue");
+        const lateRun = initial.runs.find(
+          (run) => run.userMessageId === MessageId.make("message:late"),
+        )!;
+        const firstTurn = initial.providerTurns[0]!;
+        const firstCompleted = yield* orchestrator.streamDomainEvents.pipe(
+          Stream.filter(
+            (event) =>
+              event.type === "run.updated" &&
+              event.payload.id === started[0]!.runId &&
+              event.payload.status === "completed",
+          ),
+          Stream.take(1),
+          Stream.runDrain,
+          Effect.forkScoped({ startImmediately: true }),
+        );
+        yield* Queue.offer(events, {
+          type: "provider_turn.updated",
+          driver,
+          providerTurn: { ...firstTurn, status: "completed", completedAt: yield* DateTime.now },
+        });
+        yield* Queue.offer(events, {
+          type: "turn.terminal",
+          driver,
+          providerThreadId: firstTurn.providerThreadId,
+          providerTurnId: firstTurn.id,
+          runOrdinal: started[0]!.runOrdinal,
+          status: "completed",
+          failure: null,
+          threadDisposition: "reusable",
+        });
+        yield* Fiber.join(firstCompleted);
+
+        // Snapshot between turns (before checkpoint capture lets the next queued turn start):
+        // annotateProjectionQueuedRuns clears needsOwnTurn because no turn is live.
+        const betweenTurns = yield* orchestrator.getThreadSnapshot(threadId);
+        assert.deepEqual(ownTurnByMessage(betweenTurns.projection.runs), {
+          "message:ordinary": undefined,
+          "message:skill": undefined,
+          "message:late": undefined,
+          "message:command": undefined,
+          "message:still-skill": undefined,
+        });
+
+        const nextStarting = yield* watchRunStarting(ordinaryRun.id);
+        const nextClassified = yield* orchestrator.streamDomainEvents.pipe(
+          Stream.filter(
+            (event) =>
+              event.type === "run.updated" &&
+              event.payload.id === lateRun.id &&
+              event.payload.needsOwnTurn === true,
+          ),
+          Stream.take(1),
+          Stream.runDrain,
+          Effect.forkScoped({ startImmediately: true }),
+        );
+        yield* worker.drain();
+        yield* Fiber.join(nextStarting);
+        yield* worker.drain();
+        yield* Fiber.join(nextClassified);
+
+        const afterEvents = yield* sink
+          .stream({
+            threadId,
+            afterSequence: betweenTurns.snapshotSequence,
+            throughSequence: yield* sink.latestSequence({ threadId }),
+          })
+          .pipe(Stream.runCollect);
+        const clientRuns = new Map(betweenTurns.projection.runs.map((run) => [run.id, run]));
+        for (const { event } of afterEvents) {
+          if (event.type === "run.created" || event.type === "run.updated") {
+            clientRuns.set(event.payload.id, event.payload);
+          }
+        }
+        assert.deepEqual(ownTurnByMessage([...clientRuns.values()]), {
+          "message:skill": undefined,
+          "message:late": true,
+          "message:command": undefined,
+          "message:still-skill": true,
+        });
       }).pipe(Effect.provide(layer));
     }),
 );
