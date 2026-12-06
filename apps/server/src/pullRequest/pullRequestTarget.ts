@@ -86,6 +86,13 @@ function projectHostAndProvider(project: OrchestrationProjectShell | undefined):
   };
 }
 
+// A known forge's change request URLs all parse, so anything else on its host is not one.
+function hasKnownForge(host: string, project: OrchestrationProjectShell | undefined): boolean {
+  if (sourceControlDefinitions.recognizeRemote(`https://${host}`)?.kind !== "unknown") return true;
+  const projectHost = projectHostAndProvider(project);
+  return projectHost.kind !== "unknown" && projectHost.host?.toLowerCase() === host;
+}
+
 export const resolveTarget = Effect.fn("PullRequestsToolkit.resolveTarget")(function* (
   input: PullRequestTarget,
   project: OrchestrationProjectShell | undefined,
@@ -97,8 +104,7 @@ export const resolveTarget = Effect.fn("PullRequestsToolkit.resolveTarget")(func
       if (
         url === null ||
         (url.protocol !== "https:" && url.protocol !== "http:") ||
-        // A public forge's change request URLs all parse, so anything else there is not one.
-        sourceControlDefinitions.findByPublicHost(url.hostname) !== undefined ||
+        hasKnownForge(url.host.toLowerCase(), project) ||
         input.repository === undefined ||
         input.number === undefined
       ) {

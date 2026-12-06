@@ -378,12 +378,42 @@ describe("pull request toolkit handlers", () => {
     { url: "https://vcs.example.com/review/123456", number: 123456 },
     { url: "file:///review/123456", repository: "team/project", number: 123456 },
     { url: "https://github.com/team/project/issues/5", repository: "team/project", number: 5 },
+    {
+      url: "https://gitlab.acme.com/team/project/-/issues/5",
+      repository: "team/project",
+      number: 5,
+    },
   ])("rejects an invalid or incomplete URL target %j", (input) =>
     Effect.gen(function* () {
       const harness = yield* makeHarness();
       const error = yield* harness.call("link_pull_request", input).pipe(Effect.flip);
       expect(error).toMatchObject({ _tag: "PullRequestUrlInvalidError" });
       expect(yield* Ref.get(harness.commands)).toEqual([]);
+    }),
+  );
+
+  it.effect("rejects a non-PR URL on the project's own self-hosted forge", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({
+        project: makeProject({
+          canonicalKey: "code.acme.com/team/project",
+          locator: {
+            source: "git-remote",
+            remoteName: "origin",
+            remoteUrl: "git@code.acme.com:team/project.git",
+          },
+          provider: SourceControlProviderKind.make("gitlab"),
+          displayName: "team/project",
+        }),
+      });
+      const error = yield* harness
+        .call("link_pull_request", {
+          url: "https://code.acme.com/team/project/-/issues/5",
+          repository: "team/project",
+          number: 5,
+        })
+        .pipe(Effect.flip);
+      expect(error).toMatchObject({ _tag: "PullRequestUrlInvalidError" });
     }),
   );
 
