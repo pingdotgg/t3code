@@ -268,11 +268,7 @@ import * as OrchestrationHttp from "./orchestration-v2/http.ts";
 import * as ProjectHttp from "./project/http.ts";
 import * as NetService from "@t3tools/shared/Net";
 import * as RelayClient from "@t3tools/shared/relayClient";
-import {
-  disableTailscaleServe,
-  readTailscaleServeRoutesTo,
-  readTailscaleStatus,
-} from "@t3tools/tailscale";
+import { manageTailscaleServe } from "@t3tools/tailscale";
 import * as ServerActivation from "./serverActivation.ts";
 
 // Escaped MCP handoff provenance can exceed find-my-way's 100-character segment default.
@@ -1134,76 +1130,11 @@ const layerMakeServer = Layer.unwrap(
             if (typeof address === "string" || !("port" in address)) {
               return;
             }
-
-            const localPort = address.port;
-            const localHost = loopbackUrlHostForAddress(address);
-            const route = {
-              localPort,
-              urlHost: localHost,
-              localHost: localHost.replace(/^\[|\]$/gu, ""),
+            yield* manageTailscaleServe({
+              localPort: address.port,
               servePort: config.tailscaleServePort,
-            };
-            const activeRef = yield* Ref.make(false);
-
-            // Registered before forking the loop so scope close interrupts the loop before cleanup.
-            yield* Effect.addFinalizer(() =>
-              Ref.get(activeRef).pipe(
-                Effect.flatMap((active) =>
-                  active
-                    ? Effect.all(
-                        [
-                          readTailscaleServeRoutesTo({
-                            host: route.localHost,
-                            port: route.localPort,
-                          }),
-                          readTailscaleStatus,
-                        ],
-                        { concurrency: 2 },
-                      ).pipe(
-                        // Another service may hold the root route by now, or it may sit under a
-                        // former name, where `off` would act on the current one; only ours goes.
-                        Effect.map(([routes, status]) =>
-                          routes.some(
-                            (candidate) =>
-                              candidate.servePort === route.servePort &&
-                              candidate.mount === "/" &&
-                              candidate.owner === undefined &&
-                              candidate.ambiguous === undefined &&
-                              candidate.host?.toLowerCase() === status.magicDnsName?.toLowerCase(),
-                          ),
-                        ),
-                        Effect.orElseSucceed(() => false),
-                        Effect.flatMap((ours) =>
-                          ours
-                            ? disableTailscaleServe({ servePort: route.servePort }).pipe(
-                                Effect.tap(() =>
-                                  Effect.logInfo("Tailscale Serve disabled", {
-                                    servePort: route.servePort,
-                                  }),
-                                ),
-                              )
-                            : Effect.logInfo(
-                                "Tailscale Serve left on; its root route is not known to be ours",
-                                {
-                                  servePort: route.servePort,
-                                },
-                              ),
-                        ),
-                        Effect.catch((cause) =>
-                          Effect.logWarning("Failed to disable Tailscale Serve", {
-                            cause,
-                            servePort: route.servePort,
-                          }),
-                        ),
-                      )
-                    : Effect.void,
-                ),
-              ),
-            );
-
-            yield* DirectEndpoints.runTailscaleServeLoop(route, {
-              onActive: () => Ref.set(activeRef, true),
-            }).pipe(Effect.forkScoped({ startImmediately: true }));
+              localHost: loopbackUrlHostForAddress(address),
+            });
           }),
         ).pipe(Layer.provide(NetService.layer))
       : Layer.empty;
