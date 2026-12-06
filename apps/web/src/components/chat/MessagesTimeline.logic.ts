@@ -113,7 +113,6 @@ export {
   type TimelineTurn,
   type TimelineTurnContinuation,
   type TimelineTurns,
-  type TimelineTurnTrigger,
 } from "./MessagesTimeline.turns";
 
 export function timelineEntryRunId(entry: TimelineEntry): RunId | null {
@@ -1085,7 +1084,6 @@ function lastResponseBoundaryIndex(timelineEntries: ReadonlyArray<TimelineEntry>
   return timelineEntries.findLastIndex(timelineEntryStartsResponse);
 }
 
-/** The unsettled run, plus while working every run with entries after the latest turn's opening. */
 function deriveActiveVisualResponseRunIds(input: {
   timelineEntries: ReadonlyArray<TimelineEntry>;
   latestBoundaryIndex: number;
@@ -1373,7 +1371,6 @@ function sumCheckpointLineStat(summary: TurnDiffSummary): DiffLineStat | null {
   return count === 0 ? null : { additions, deletions };
 }
 
-/** A runless turn that hit a failure stays open; its prompt has no run to name the failure. */
 function runlessTurnFailed(turn: TimelineTurn): boolean {
   return (
     turn.runId === null && turn.entries.some((entry) => timelineEntryFailedItem(entry) !== null)
@@ -2177,7 +2174,6 @@ type TimelineTurnModelInput = Pick<
   | "childApprovalThreadIds"
 >;
 
-/** Turns, their folds and the run sets they read; rows and find-in-thread both derive from this. */
 function deriveTimelineTurnModel(
   input: TimelineTurnModelInput,
   timelineEntries: ReadonlyArray<TimelineEntry>,

@@ -3,56 +3,34 @@ import { timelineEntryIsPersistentResourceCard, type TimelineEntry } from "../..
 
 type MessageEntry = Extract<TimelineEntry, { kind: "message" }>;
 
-/** What opened a turn: a prompt, a steer read as a run's first input, or a wake-up notification. */
-export type TimelineTurnTrigger = "user" | "steer" | "notification";
-
-/** A steer or mid-turn notification that continues a running turn instead of opening one. */
 export interface TimelineTurnContinuation {
   readonly kind: "steer" | "notification";
   readonly entry: TimelineEntry;
-  /** Index into the turn's `entries` where the work after this input starts. */
   readonly startIndex: number;
 }
 
 export interface TimelineTurn {
-  /** The run id, or a `runless:<promptId>` key for a prompt without a run. */
   readonly id: RunId;
   readonly runId: RunId | null;
-  readonly trigger: TimelineTurnTrigger;
-  /** The input that opened this turn's run, when the timeline holds it. */
   readonly prompt: TimelineEntry | null;
   readonly continuations: ReadonlyArray<TimelineTurnContinuation>;
-  /** The response in timeline order: work, replies, subagent and resource cards, interrupts. */
   readonly entries: ReadonlyArray<TimelineEntry>;
-  /** The run's last assistant message. */
   readonly reply: MessageEntry | null;
   readonly streaming: boolean;
-  /** The opening input's time; entry times omit startup. */
   readonly startedAt: string;
-  /** The entry the turn's fold row sits above. */
   readonly anchorEntryId: string;
 }
 
 export interface TimelineTurns {
-  /** In the order each turn's first response entry appears. */
   readonly turns: ReadonlyArray<TimelineTurn>;
-  /** The entry that opened the latest turn, or -1. */
   readonly latestBoundaryIndex: number;
-  /** The latest turn's key when its prompt had no run. */
   readonly liveRunlessTurnId: RunId | null;
   readonly terminalAssistantMessageIds: ReadonlySet<string>;
-  /** Replies sent before a steer was read; they stay visible above it. */
   readonly steerReplyIds: ReadonlySet<string>;
 }
 
 export interface DeriveTurnsOptions {
-  /**
-   * The redesign: a notification for a run already under way continues it, and the fold
-   * sits below the latest steer. Off keeps main: every notification opens a turn and each
-   * steer splits the work after it into its own segment.
-   */
   readonly turnWorkFold: boolean;
-  /** With `turnWorkFold`, these runs' system notices join the turn its fold names. */
   readonly failedRunIds?: ReadonlySet<RunId>;
 }
 
@@ -82,7 +60,6 @@ export function runlessTurnFoldRunId(promptEntryId: string): RunId {
   return RunId.make(`runless:${promptEntryId}`);
 }
 
-/** The turn an entry folds into; prompts, steers, plans and notices belong to none. */
 export function timelineEntryTurnId(entry: TimelineEntry, runlessKey: RunId | null): RunId | null {
   if (entry.kind === "work" && entry.entry.itemType === "system_notice") return null;
   if (entry.kind === "message" && entry.message.role === "assistant") {
@@ -132,15 +109,9 @@ function steerReplyPhase(entry: MessageEntry): boolean {
   );
 }
 
-function triggerOf(entry: TimelineEntry): TimelineTurnTrigger {
-  if (entry.kind === "work") return "notification";
-  return timelineEntryIsSteer(entry) ? "steer" : "user";
-}
-
 interface MutableTurn {
   id: RunId;
   runId: RunId | null;
-  trigger: TimelineTurnTrigger;
   prompt: TimelineEntry | null;
   continuations: TimelineTurnContinuation[];
   entries: TimelineEntry[];
@@ -150,10 +121,6 @@ interface MutableTurn {
   anchorEntryId: string;
 }
 
-/**
- * Groups the timeline into turns in two linear passes. A turn is keyed by its run (or its
- * runless prompt), so a run's late entries rejoin it wherever they land.
- */
 export function deriveTurns(
   entries: ReadonlyArray<TimelineEntry>,
   options: DeriveTurnsOptions,
@@ -161,7 +128,6 @@ export function deriveTurns(
   const { turnWorkFold } = options;
   const terminalAssistantMessageIds = deriveTerminalAssistantMessageIds(entries);
 
-  // A notification opens a turn only as its run's first input; later ones are mid-turn.
   const opensTurn: boolean[] = [];
   const midTurnNotification: boolean[] = [];
   const promptIndexByRunId = new Map<RunId, number>();
@@ -183,10 +149,8 @@ export function deriveTurns(
   }
 
   const turnsById = new Map<RunId, MutableTurn>();
-  const steerOpenedRunIds = new Set<RunId>();
   const steerReplyIds = new Set<string>();
   let latestBoundaryIndex = -1;
-  // Key runless responses per prompt so a later V2 run never unfolds imported turns.
   let runlessKey: RunId | null = null;
   let responseKey: RunId | null = null;
   let pendingBoundary: { createdAt: string; anchorEntryId: string } | null = null;
@@ -218,8 +182,6 @@ export function deriveTurns(
       const turn = turnId === null ? undefined : turnsById.get(turnId);
       if (turn) {
         turn.continuations.push({ kind: continuation, entry, startIndex: turn.entries.length });
-      } else if (continuation === "steer" && entryRunId !== null) {
-        steerOpenedRunIds.add(entryRunId);
       }
       const next = entries[index + 1];
       if (turnWorkFold && next) {
@@ -258,17 +220,9 @@ export function deriveTurns(
       const runId = turnId === runlessKey ? null : turnId;
       const promptIndex = runId === null ? latestBoundaryIndex : promptIndexByRunId.get(runId);
       const prompt = promptIndex === undefined ? null : (entries[promptIndex] ?? null);
-      const opener = entries[latestBoundaryIndex];
       turn = {
         id: turnId,
         runId,
-        trigger: prompt
-          ? triggerOf(prompt)
-          : runId !== null && steerOpenedRunIds.has(runId)
-            ? "steer"
-            : opener
-              ? triggerOf(opener)
-              : "user",
         prompt,
         continuations: [],
         entries: [],
