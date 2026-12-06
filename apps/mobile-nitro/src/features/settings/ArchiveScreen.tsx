@@ -13,6 +13,7 @@ import {
   makeArchivedThreadsEnvironmentKey,
 } from "@t3tools/client-runtime/state/threads";
 import { AuthOrchestrationOperateScope, type EnvironmentId } from "@t3tools/contracts";
+import { projectSearchPathTerm } from "@t3tools/shared/paletteSearch";
 import * as Arr from "effect/Array";
 import * as Order from "effect/Order";
 import { Atom } from "effect/reactivity";
@@ -95,7 +96,7 @@ function archivedGroups(input: {
       const groupMatches =
         query === "" ||
         matches(project.title) ||
-        matches(project.workspaceRoot) ||
+        matches(projectSearchPathTerm(project.workspaceRoot)) ||
         matches(input.labels.get(entry.environmentId));
       const kept = groupMatches
         ? threads

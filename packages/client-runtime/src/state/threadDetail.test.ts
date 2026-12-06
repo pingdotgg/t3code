@@ -557,4 +557,15 @@ describe("deriveWorkspaceMutationId", () => {
       ),
     ).toBe(JSON.stringify(["mcp", null]));
   });
+
+  it("changes when an earlier background tool finishes after a later one", () => {
+    const running = [
+      item("background-write", "command_execution", "running"),
+      item("check", "command_execution", "completed"),
+    ];
+    const finished = [item("background-write", "command_execution", "completed"), running[1]!];
+    expect(deriveWorkspaceMutationId(finished, null)).not.toBe(
+      deriveWorkspaceMutationId(running, null),
+    );
+  });
 });
