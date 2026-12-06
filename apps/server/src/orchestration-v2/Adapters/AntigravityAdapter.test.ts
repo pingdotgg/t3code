@@ -1130,6 +1130,21 @@ describe("AntigravityAdapter client file system", () => {
       const host = yield* ProviderHost.ProviderHost;
       const workspace = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-ag-ws-" });
       const outside = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-ag-out-" });
+      const sharedGitDir = path.join(outside, "repo", ".git");
+      const gitDir = path.join(sharedGitDir, "worktrees", "linked");
+      yield* fileSystem.makeDirectory(gitDir, { recursive: true });
+      yield* fileSystem.writeFileString(path.join(sharedGitDir, "config"), "[core]\n");
+      yield* fileSystem.writeFileString(path.join(gitDir, "commondir"), "../..\n");
+      yield* fileSystem.writeFileString(
+        path.join(workspace, ".git"),
+        `gitdir: ${path.relative(workspace, gitDir)}\n`,
+      );
+      yield* fileSystem.writeFileString(
+        path.join(gitDir, "gitdir"),
+        `${path.relative(gitDir, path.join(workspace, ".git"))}\n`,
+      );
+      const head = path.join(gitDir, "HEAD");
+      yield* fileSystem.writeFileString(head, "ref: refs/heads/linked\n");
       const outsideFile = path.join(outside, "secret.txt");
       yield* fileSystem.writeFileString(outsideFile, "secret");
       const attachment = path.join(host.paths.attachmentsDir, "pasted.txt");
@@ -1148,6 +1163,10 @@ describe("AntigravityAdapter client file system", () => {
         filePath: string,
         extra?: { readonly line?: number; readonly limit?: number },
       ) => agy.controller().readTextFile({ sessionId: SESSION_ID, path: filePath, ...extra });
+
+      assert.equal((yield* read(head)).content, "ref: refs/heads/linked\n");
+      const sharedConfig = yield* read(path.join(sharedGitDir, "config")).pipe(Effect.flip);
+      assert.match(sharedConfig.message, /outside the session workspace/);
 
       const insidePath = path.join(workspace, "src", "inside.ts");
       yield* fileSystem.makeDirectory(path.dirname(insidePath), { recursive: true });
