@@ -1023,7 +1023,17 @@ it.effect.each([
       const sink = yield* EventSink.EventSinkV2;
       const store = yield* EventStore.EventStoreV2;
       yield* sink.write({
-        events: itemFinished && !reopened ? [messageEvent, itemEvent] : [itemEvent, messageEvent],
+        events: [
+          ...(itemFinished && !reopened ? [messageEvent, itemEvent] : [itemEvent, messageEvent]),
+          // Opening the thread can move its last event past both reply writes.
+          {
+            id: EventId.make("event:visit"),
+            type: "thread.visit-recorded",
+            threadId,
+            occurredAt: finishedAt,
+            payload: { lastVisitedAt: finishedAt },
+          },
+        ],
       });
       const afterSequence = yield* store.latestSequence({ threadId });
       yield* recovery.reconcile("startup");

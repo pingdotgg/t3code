@@ -458,7 +458,7 @@ const layerBase: Layer.Layer<
     const applyStoredEvents =
       /* This helper runs for individual orchestration events; the enclosing operation owns the span. */
       Effect.fnUntraced(function* (storedEvents: ReadonlyArray<OrchestrationV2StoredEvent>) {
-        yield* Effect.forEach(storedEvents, (stored) => projectionStore.apply(stored.event), {
+        yield* Effect.forEach(storedEvents, projectionStore.apply, {
           concurrency: 1,
         });
         const sequence = storedEvents.at(-1)?.sequence;

@@ -59,6 +59,12 @@ export class ProviderRuntimeRecoveryError extends Schema.TaggedError<ProviderRun
 
 const isProviderRuntimeRecoveryError = Schema.is(ProviderRuntimeRecoveryError);
 
+const mapProjectionReadError = (threadId: ThreadId) =>
+  Effect.mapError(
+    (cause: ProjectionStore.ProjectionStoreV2Error) =>
+      new ProviderRuntimeRecoveryError({ operation: "read-projections", threadId, cause }),
+  );
+
 const MAX_RESENDS = 3;
 
 export interface ProviderRuntimeRecoverySummary {
@@ -116,13 +122,13 @@ function replyExtension(
     (order > 0 || (order === 0 && !message.streaming)) &&
     message.text.startsWith(item.text)
   )
-    return { type: "message.updated", id: message.id, tied: order === 0 };
+    return { source: "message", tied: order === 0 } as const;
   if (
     message.streaming &&
     (order < 0 || (order === 0 && item.status === "completed" && !item.streaming)) &&
     item.text.startsWith(message.text)
   )
-    return { type: "turn-item.updated", id: item.id, tied: order === 0 };
+    return { source: "item", tied: order === 0 } as const;
   return;
 }
 
@@ -267,16 +273,7 @@ export const make = Effect.gen(function* () {
               unaccepted.has(runId) ? [attemptId] : [],
             ),
           })
-          .pipe(
-            Effect.mapError(
-              (cause) =>
-                new ProviderRuntimeRecoveryError({
-                  operation: "read-projections",
-                  threadId: projection.thread.id,
-                  cause,
-                }),
-            ),
-          )).providerTurns,
+          .pipe(mapProjectionReadError(projection.thread.id))).providerTurns,
       );
       return {
         ...projection,
@@ -451,16 +448,7 @@ export const make = Effect.gen(function* () {
                   projection.thread.id,
                   pendingRuns.map((run) => run.userMessageId),
                 )
-                .pipe(
-                  Effect.mapError(
-                    (cause) =>
-                      new ProviderRuntimeRecoveryError({
-                        operation: "read-projections",
-                        threadId: projection.thread.id,
-                        cause,
-                      }),
-                  ),
-                )).values(),
+                .pipe(mapProjectionReadError(projection.thread.id))).values(),
             ];
       const bufferedMessageIds = new Set(
         queuedMessages.filter(isBufferedProviderNotification).map((message) => message.id),
@@ -499,14 +487,7 @@ export const make = Effect.gen(function* () {
         if (
           restartContinuationBlocked(projection, run, now, false) ||
           (yield* restartStopRequested(projections.getThreadRecords, projection.thread, run).pipe(
-            Effect.mapError(
-              (cause) =>
-                new ProviderRuntimeRecoveryError({
-                  operation: "read-projections",
-                  threadId: projection.thread.id,
-                  cause,
-                }),
-            ),
+            mapProjectionReadError(projection.thread.id),
           ))
         )
           continue;
@@ -587,16 +568,7 @@ export const make = Effect.gen(function* () {
                 turnItemTypes: ["user_message"],
                 turnItemRunIds: retryableRuns.map((run) => run.id),
               })
-              .pipe(
-                Effect.mapError(
-                  (cause) =>
-                    new ProviderRuntimeRecoveryError({
-                      operation: "read-projections",
-                      threadId: projection.thread.id,
-                      cause,
-                    }),
-                ),
-              )).turnItems;
+              .pipe(mapProjectionReadError(projection.thread.id))).turnItems;
       for (const item of retryableItems) {
         if (item.type !== "user_message" || !retryableMessageIds.has(item.messageId)) continue;
         events.push({
@@ -670,16 +642,7 @@ export const make = Effect.gen(function* () {
                 turnItemTypes: ["user_message"],
                 turnItemRunIds: unsentResumeRunIds,
               })
-              .pipe(
-                Effect.mapError(
-                  (cause) =>
-                    new ProviderRuntimeRecoveryError({
-                      operation: "read-projections",
-                      threadId: projection.thread.id,
-                      cause,
-                    }),
-                ),
-              )).turnItems;
+              .pipe(mapProjectionReadError(projection.thread.id))).turnItems;
       const unsentResumePromptIds = new Set(unsentResumePrompts.map((item) => item.id));
       for (const item of unsentResumePrompts) {
         if (item.type !== "user_message") continue;
@@ -818,19 +781,22 @@ export const make = Effect.gen(function* () {
             .filter((message) => message.runId === run.id)
             .map((message) => [message.id, message]),
         );
-        const items = runItems.map((item) => {
+        for (const [index, item] of runItems.entries()) {
           if (item.type !== "assistant_message" || (!item.streaming && item.status !== "completed"))
-            return item;
+            continue;
           const message = messages.get(item.messageId);
-          if (!message) return item;
-          const source = replyExtension(item, message);
-          if (!source) return item;
-          const last = stored.lastReplyWrite;
-          if (source.tied && (last?.type !== source.type || last.id !== source.id)) return item;
-          if (source.type === "message.updated") return { ...item, text: message.text };
-          messages.set(message.id, { ...message, text: item.text });
-          return item;
-        });
+          if (!message) continue;
+          const extension = replyExtension(item, message);
+          if (!extension) continue;
+          if (extension.tied) {
+            const later = yield* projections
+              .getLaterReplyWrite(projection.thread.id, message.id, item.id)
+              .pipe(mapProjectionReadError(projection.thread.id));
+            if (later !== extension.source) continue;
+          }
+          if (extension.source === "message") runItems[index] = { ...item, text: message.text };
+          else messages.set(message.id, { ...message, text: item.text });
+        }
         for (const message of messages.values()) {
           if (!message.streaming) continue;
           events.push({
@@ -844,7 +810,7 @@ export const make = Effect.gen(function* () {
             payload: { ...message, streaming: false, updatedAt: now },
           });
         }
-        for (const item of items) {
+        for (const item of runItems) {
           if (item.status === "completed") continue;
           // Cut native subagents do not resume; record them for the continuation to restart.
           if (run.status === "waiting") recordCancelledBackgroundItem(item);
@@ -1187,17 +1153,9 @@ export const make = Effect.gen(function* () {
       // Read and decide on the writer so shared sessions see earlier updates in this group.
       const reconcileGroup = Effect.gen(function* () {
         for (const threadId of threadIds.slice(offset, offset + groupSize)) {
-          const read = (includeLastReplyWrite: boolean) =>
-            projections.getRuntimeRecoveryProjection(threadId, { includeLastReplyWrite }).pipe(
-              Effect.mapError(
-                (cause) =>
-                  new ProviderRuntimeRecoveryError({
-                    operation: "read-projections",
-                    threadId,
-                    cause,
-                  }),
-              ),
-            );
+          const read = projections
+            .getRuntimeRecoveryProjection(threadId)
+            .pipe(mapProjectionReadError(threadId));
           const apply = (projection: ProjectionStore.ProjectionRuntimeRecoveryState) => {
             const enabled =
               continueAfterRestart !== null &&
@@ -1207,10 +1165,10 @@ export const make = Effect.gen(function* () {
               Effect.map((result) => ({ projection, result })),
             );
           };
-          const initial = yield* read(false);
-          // For ties only, read both records and the latest event in the transaction that closes them.
-          const { projection, result } = yield* hasTiedReply(initial)
-            ? eventSink.withProviderBatch(read(true).pipe(Effect.flatMap(apply)))
+          const initial = yield* read;
+          // Resolve ties and close both records in the same transaction.
+          const { projection, result } = yield* !grouped && hasTiedReply(initial)
+            ? eventSink.withProviderBatch(read.pipe(Effect.flatMap(apply)))
             : apply(initial);
           for (const session of projection.providerSessions) {
             if (session.status !== "stopped" && session.status !== "error") {

@@ -45,6 +45,7 @@ import type {
   OrchestrationV2ProviderTurn,
   OrchestrationV2Run,
   OrchestrationV2RuntimeRequest,
+  OrchestrationV2StoredEvent,
   OrchestrationV2Subagent,
   OrchestrationV2ThreadShellSnapshot,
   OrchestrationV2ShellThreadStatus,
@@ -364,7 +365,7 @@ export type ProjectionRuntimeRecoveryState = Pick<
   | "runtimeRequests"
   | "messages"
   | "turnItems"
-> & { readonly lastReplyWrite?: { readonly type: string; readonly id: string } };
+>;
 
 export type ProjectionPendingUserInputs = Pick<
   OrchestrationV2ThreadProjection,
@@ -637,7 +638,7 @@ export interface ProjectionStoreV2Shape {
   ) => Effect.Effect<ReadonlyArray<RunId>, ProjectionStoreV2Error>;
 
   readonly apply: (
-    event: OrchestrationV2DomainEvent,
+    event: OrchestrationV2DomainEvent | OrchestrationV2StoredEvent,
   ) => Effect.Effect<void, ProjectionStoreV2Error>;
   readonly getPullRequestSnapshot: (options: {
     readonly threadId?: ThreadId;
@@ -773,9 +774,13 @@ export interface ProjectionStoreV2Shape {
   readonly getThreadProjection: (
     threadId: ThreadId,
   ) => Effect.Effect<OrchestrationV2ThreadProjection, ProjectionStoreV2Error>;
+  readonly getLaterReplyWrite: (
+    threadId: ThreadId,
+    messageId: MessageId,
+    itemId: TurnItemId,
+  ) => Effect.Effect<"message" | "item" | null, ProjectionStoreV2Error>;
   readonly getRuntimeRecoveryProjection: (
     threadId: ThreadId,
-    options?: { readonly includeLastReplyWrite: boolean },
   ) => Effect.Effect<ProjectionRuntimeRecoveryState, ProjectionStoreV2Error>;
   readonly getPendingNativeUserInputs: (
     threadId: ThreadId,
@@ -2560,7 +2565,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     const apply: ProjectionStoreV2Shape["apply"] =
       /* This helper runs for individual orchestration events; the enclosing operation owns the span. */
       Effect.fnUntraced(
-        function* (event) {
+        function* (input) {
+          const { event, sequence } = "event" in input ? input : { event: input, sequence: null };
           for (const [key, cached] of timelineIndexes) {
             if (cached.index.threadIds.includes(event.threadId)) timelineIndexes.delete(key);
           }
@@ -3202,7 +3208,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 created_at,
                 updated_at,
                 payload_json,
-                search_text
+                search_text,
+                event_sequence
               )
               VALUES (
                 ${event.payload.id},
@@ -3214,7 +3221,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 ${createdAt},
                 ${updatedAt},
                 ${payloadJson},
-                ${readableSearchText(event.payload.text)}
+                ${readableSearchText(event.payload.text)},
+                ${event.payload.role === "assistant" ? sequence : null}
               )
               ON CONFLICT(message_id)
               DO UPDATE SET
@@ -3226,7 +3234,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 created_at = excluded.created_at,
                 updated_at = excluded.updated_at,
                 payload_json = excluded.payload_json,
-                search_text = excluded.search_text
+                search_text = excluded.search_text,
+                event_sequence = excluded.event_sequence
             `;
               break;
             }
@@ -3279,7 +3288,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 status,
                 updated_at,
                 payload_json,
-                inline_work_output
+                inline_work_output,
+                event_sequence
               )
               VALUES (
                 ${event.payload.id},
@@ -3294,7 +3304,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 ${event.payload.status},
                 ${updatedAt},
                 ${payloadJson},
-                ${event.payload.type === "dynamic_tool" && isInlineWorkOutput(payloadJson) ? 1 : 0}
+                ${event.payload.type === "dynamic_tool" && isInlineWorkOutput(payloadJson) ? 1 : 0},
+                ${event.payload.type === "assistant_message" ? sequence : null}
               )
               ON CONFLICT(turn_item_id)
               DO UPDATE SET
@@ -3309,7 +3320,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 status = excluded.status,
                 updated_at = excluded.updated_at,
                 payload_json = excluded.payload_json,
-                inline_work_output = excluded.inline_work_output
+                inline_work_output = excluded.inline_work_output,
+                event_sequence = excluded.event_sequence
             `;
               break;
             }
@@ -3508,12 +3520,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             else yield* writeThreadTouches(sql, new Map([[event.threadId, updatedAt]]));
           }
         },
-        (effect, event) =>
+        (effect, input) =>
           effect.pipe(
             Effect.mapError(
               (cause) =>
                 new ProjectionStoreApplyEventError({
-                  eventType: event.type,
+                  eventType: ("event" in input ? input.event : input).type,
                   cause,
                 }),
             ),
@@ -5901,9 +5913,39 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           ),
         );
 
+    // Old rows lack a sequence. Pruning can leave gaps, so only trust the last thread event for them.
+    const getLaterReplyWrite: ProjectionStoreV2Shape["getLaterReplyWrite"] = Effect.fn(
+      "ProjectionStore.getLaterReplyWrite",
+    )((threadId, messageId, itemId) =>
+      sql<{ readonly later: "message" | "item" | null }>`
+        SELECT CASE
+          WHEN message.event_sequence > item.event_sequence THEN 'message'
+          WHEN item.event_sequence > message.event_sequence THEN 'item'
+          WHEN message.event_sequence IS NULL OR item.event_sequence IS NULL THEN (
+            SELECT CASE
+              WHEN event_type NOT IN ('message.updated', 'turn-item.updated') THEN NULL
+              WHEN NOT json_valid(payload_json) THEN NULL
+              WHEN event_type = 'message.updated' AND json_extract(payload_json, '$.id') = ${messageId} THEN 'message'
+              WHEN event_type = 'turn-item.updated' AND json_extract(payload_json, '$.id') = ${itemId} THEN 'item'
+            END
+            FROM orchestration_events INDEXED BY idx_orchestration_events_agent_stream_sequence
+            WHERE application_event_version = 2 AND aggregate_kind = 'thread' AND stream_id = ${threadId}
+            ORDER BY sequence DESC LIMIT 1
+          )
+        END AS later
+        FROM orchestration_v2_projection_messages AS message
+        JOIN orchestration_v2_projection_turn_items AS item ON item.run_id = message.run_id
+        WHERE message.message_id = ${messageId} AND item.turn_item_id = ${itemId}
+          AND message.thread_id = ${threadId} AND item.thread_id = ${threadId}
+      `.pipe(
+        Effect.map((rows) => rows[0]?.later ?? null),
+        Effect.mapError((cause) => new ProjectionStoreReadError({ threadId, cause })),
+      ),
+    );
+
     const getRuntimeRecoveryProjection: ProjectionStoreV2Shape["getRuntimeRecoveryProjection"] =
       Effect.fn("ProjectionStore.getRuntimeRecoveryProjection")(
-        function* (threadId, options) {
+        function* (threadId) {
           const threadRows = yield* sql<PayloadRow>`
             SELECT payload_json FROM orchestration_v2_projection_threads
             WHERE thread_id = ${threadId}
@@ -6247,19 +6289,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             decodeRows(decodeMessagePayload, threadId)(readRows("messages")),
             decodeRows(decodeTurnItemPayload, threadId)(readRows("turnItems")),
           ]);
-          // Recovery requests this inside its write transaction. Limit before filtering.
-          const last = options?.includeLastReplyWrite
-            ? (yield* sql<{ readonly type: string; readonly id: string }>`
-                SELECT event_type AS type, json_extract(payload_json, '$.id') AS id
-                FROM (
-                  SELECT event_type, payload_json
-                  FROM orchestration_events INDEXED BY idx_orchestration_events_agent_stream_sequence
-                  WHERE application_event_version = 2 AND aggregate_kind = 'thread' AND stream_id = ${threadId}
-                  ORDER BY sequence DESC LIMIT 1
-                )
-                WHERE event_type IN ('message.updated', 'turn-item.updated') AND json_valid(payload_json)
-              `)[0]
-            : undefined;
           return {
             thread,
             runs,
@@ -6272,7 +6301,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             runtimeRequests,
             messages,
             turnItems,
-            ...(last && { lastReplyWrite: last }),
           } satisfies ProjectionRuntimeRecoveryState;
         },
         (effect, threadId) =>
@@ -10639,6 +10667,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getThreadProjection: readOnReader(getThreadProjection),
       getTurnStartContext: readOnReader(getTurnStartContext),
       getTurnStartHistory: readOnReader(getTurnStartHistory),
+      getLaterReplyWrite: readOnReader(getLaterReplyWrite),
       getRuntimeRecoveryProjection: readOnReader(getRuntimeRecoveryProjection),
       getRunningTurnContext: readOnReader(getRunningTurnContext),
       getThreadProviderContext: readOnReader(getThreadProviderContext),
