@@ -582,6 +582,32 @@ export interface ChatComposerProps {
 const NO_PROVIDER_SKILLS: ServerProvider["skills"] = [];
 const NO_PROVIDER_SLASH_COMMANDS: ServerProvider["slashCommands"] = [];
 
+// Component-local cursor clamp cache: avoids re-tokenizing unchanged prompts on caret moves
+// and reuses already-bounded selections emitted by the Tiptap editor on edits.
+function createPromptCursorClamper() {
+  let cachedPrompt: string | undefined;
+  let cachedCollapsedLength = 0;
+  let boundedEditorPrompt: string | undefined;
+  let boundedEditorCursor = -1;
+  return {
+    markEditorCursor(prompt: string, cursor: number) {
+      boundedEditorPrompt = prompt;
+      boundedEditorCursor = cursor;
+    },
+    clamp(prompt: string, cursor: number): number {
+      if (prompt === boundedEditorPrompt && cursor === boundedEditorCursor) {
+        return cursor;
+      }
+      if (prompt !== cachedPrompt) {
+        cachedCollapsedLength = clampCollapsedComposerCursor(prompt, Number.POSITIVE_INFINITY);
+        cachedPrompt = prompt;
+      }
+      if (!Number.isFinite(cursor)) return cachedCollapsedLength;
+      return Math.max(0, Math.min(cachedCollapsedLength, Math.floor(cursor)));
+    },
+  };
+}
+
 export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps) {
   const gt = useGT();
   const m = useMessages();
@@ -1160,6 +1186,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     const value = isLiteralPendingAnswer ? (activePendingProgress?.customAnswer ?? prompt) : prompt;
     return collapseExpandedComposerCursor(value, value.length, isLiteralPendingAnswer);
   });
+  const [promptCursorClamper] = useState(createPromptCursorClamper);
   const {
     trigger: composerTrigger,
     setTrigger: setComposerTrigger,
@@ -1602,7 +1629,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     promptRef.current = prompt;
   }, [isLiteralPendingAnswer, prompt, promptRef]);
   if (!activePendingProgress) {
-    const boundedCursor = clampCollapsedComposerCursor(prompt, composerCursor);
+    const boundedCursor = promptCursorClamper.clamp(prompt, composerCursor);
     if (boundedCursor !== composerCursor) setComposerCursor(boundedCursor);
   }
 
@@ -1831,6 +1858,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     setPrompt(nextPrompt);
     if (promptHistoryPositionRef.current?.position.recalled !== nextPrompt) {
       promptHistoryPositionRef.current = null;
+    }
+    if (!isLiteralPendingAnswer) {
+      promptCursorClamper.markEditorCursor(nextPrompt, nextCursor);
     }
     setComposerCursor(nextCursor);
     updateTrigger(trigger);
