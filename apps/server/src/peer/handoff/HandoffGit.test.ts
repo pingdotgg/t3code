@@ -1195,7 +1195,7 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
           " D old.ts",
           " M app.ts",
           "?? .gitignore",
-          "?? new.ts",
+          "A  new.ts",
         ]);
         // Ignored files stay where they were.
         assert.isFalse(yield* fileSystem.exists(path.join(worktree, ".env")));
@@ -1395,8 +1395,8 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
           " D old.ts",
           " M app.ts",
           "?? .gitignore",
-          "?? new.ts",
           "?? packages/",
+          "A  new.ts",
         ]);
       }),
     ),
