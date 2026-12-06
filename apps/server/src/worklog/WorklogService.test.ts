@@ -19,8 +19,8 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import { runMigrations } from "../persistence/Migrations.ts";
 import Migration110Worklog from "../persistence/Migrations/110_Worklog.ts";
-import { WorklogService, layer as worklogServiceLayer } from "./WorklogService.ts";
-import { layer as worklogStoreLayer } from "./WorklogStore.ts";
+import { WorklogService, layer as worklogServiceLayer, make } from "./WorklogService.ts";
+import { layer as worklogStoreLayer, WorklogStore } from "./WorklogStore.ts";
 
 const testLayer = worklogServiceLayer.pipe(
   Layer.provideMerge(worklogStoreLayer),
@@ -227,6 +227,40 @@ describe("WorklogService", () => {
       const rendered2 = yield* service.renderIcalFeedByToken("feed-token-123");
       assert.strictEqual(rendered1.etag, rendered2.etag);
       assert.include(rendered1.icsText, "SUMMARY:[cx] Prepare release notes\r\n");
+
+      const store = yield* WorklogStore;
+      const storedBefore = yield* store.queryEntries();
+      const local = storedBefore[0]!;
+      const legacyUid = `UID:${String(local.id).replace(/[^a-zA-Z0-9._:-]/g, "-")}@t3.codes`;
+      assert.deepStrictEqual(rendered1.icsText.match(/^UID:.*$/gm), [legacyUid]);
+      const withPeers = yield* make({
+        peerFetcher: () =>
+          Effect.succeed([
+            {
+              ...local,
+              environmentId: EnvironmentId.make("env-a"),
+              title: TrimmedNonEmptyString.make("Peer release notes"),
+            },
+          ]),
+      });
+      const combined = yield* withPeers.renderIcalFeedByToken("feed-token-123");
+      const events = combined.icsText.split("BEGIN:VEVENT\r\n").slice(1);
+      assert.strictEqual(events.length, 2);
+      const uids = combined.icsText.match(/^UID:.*$/gm) ?? [];
+      assert.strictEqual(new Set(uids).size, 2);
+      assert.include(
+        events.find((event) => event.includes("SUMMARY:[cx] Prepare release notes"))!,
+        `${legacyUid}\r\n`,
+      );
+      assert.notInclude(
+        events.find((event) => event.includes("SUMMARY:[cx] Peer release notes"))!,
+        `${legacyUid}\r\n`,
+      );
+      assert.deepStrictEqual(yield* store.queryEntries(), storedBefore);
+      assert.strictEqual(
+        (yield* service.renderIcalFeedByToken("feed-token-123")).icsText,
+        rendered1.icsText,
+      );
 
       // Rotate token invalidates old token
       const rotated = yield* service.rotateIcalFeedToken(created.feed.id, "feed-token-456");

@@ -3,6 +3,8 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   deduplicateWorklogEntries,
   groupWorklogEntries,
+  getWorklogBlockEntries,
+  getWorklogBlockCalendarId,
   splitWorklogBlocksByDay,
   summarizeWorklogByDay,
   type WorklogCoreEntry,
@@ -41,6 +43,32 @@ function makeEntry(
 }
 
 describe("worklogGrouping.core", () => {
+  it("preserves the queried connection in day slices for backfilled history", () => {
+    const blocks = groupWorklogEntries([
+      makeEntry({ id: "shared", queriedEnvironmentId: "env-a", environmentId: "env-b" }),
+    ]);
+    const slices = splitWorklogBlocksByDay(blocks, "UTC");
+    expect(slices).toHaveLength(1);
+    expect(slices[0]).toMatchObject({ queriedEnvironmentId: "env-a", environmentId: "env-b" });
+  });
+
+  it("scopes local IDs and imported run matches to their environment", () => {
+    const t3 = makeEntry({ id: "shared", runId: "same-run" });
+    const otherT3 = { ...t3, environmentId: "env-2" };
+    const imported = makeEntry({ id: "cli", source: "imported_cli", runId: "same-run" });
+    const otherImported = { ...imported, environmentId: "env-3" };
+    const result = deduplicateWorklogEntries([
+      t3,
+      otherT3,
+      t3,
+      imported,
+      otherImported,
+      otherImported,
+    ]);
+    expect(result.entries).toEqual([t3, otherT3, otherImported]);
+    expect(result.excludedEntryIds).toEqual(["shared", "cli", "cli"]);
+  });
+
   it("excludes imported CLI entries that overlap with T3 runs on the same provider/environment", () => {
     const t3Entry = makeEntry({
       id: "t3-1",
@@ -86,6 +114,45 @@ describe("worklogGrouping.core", () => {
 
     expect(result.entries.map((e) => e.id)).toEqual(["t3-1", "cli-claude", "cli-later"]);
     expect(result.excludedEntryIds).toEqual(["cli-overlap"]);
+  });
+
+  it.each(["raw", "merged"] as const)(
+    "keeps colliding environment blocks selectable in %s mode",
+    (mode) => {
+      const entries = ["env-a", "env-b"].flatMap((environmentId) => [
+        makeEntry({ id: "shared", environmentId, title: environmentId }),
+        makeEntry({ id: "shared-next", environmentId, title: environmentId }),
+      ]);
+      const blocks = groupWorklogEntries(entries, { mode });
+      expect(blocks.map(getWorklogBlockCalendarId)).toEqual(
+        mode === "raw"
+          ? ["shared", "shared", "shared-next", "shared-next"]
+          : ["merged:shared:2", "merged:shared:2"],
+      );
+      const slices = splitWorklogBlocksByDay(blocks, "UTC");
+      expect(new Set(blocks.map((block) => block.id)).size).toBe(blocks.length);
+      expect(new Set(slices.map((slice) => slice.sliceId)).size).toBe(slices.length);
+      const byId = new Map(blocks.map((block) => [block.id, block]));
+      for (const slice of slices) {
+        const block = byId.get(slice.blockId)!;
+        expect(block.environmentId).toBe(slice.environmentId);
+        expect(blocks.find((item) => item.id === slice.blockId)).toBe(block);
+        expect(getWorklogBlockEntries(entries, block).map((entry) => entry.title)).toEqual(
+          block.entryIds.map(() => slice.environmentId),
+        );
+      }
+    },
+  );
+
+  it("restricts block detail entries to the selected environment", () => {
+    const entries = ["env-a", "env-b"].map((environmentId) =>
+      makeEntry({ id: "shared", environmentId, title: environmentId }),
+    );
+    for (const block of groupWorklogEntries(entries)) {
+      expect(getWorklogBlockEntries(entries, block)).toEqual(
+        entries.filter((entry) => entry.environmentId === block.environmentId),
+      );
+    }
   });
 
   it("supports raw mode and gap-based thread merging (0m, 5m, 15m)", () => {

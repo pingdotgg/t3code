@@ -114,7 +114,7 @@ describe("WorklogRuntimeWiring", () => {
            '2026-11-22T08:21:00.000Z', NULL, '{}')
       `;
 
-      yield* WorklogRuntimeWiring.runWorklogEventSubscription({ environmentId: "env-hub" }).pipe(
+      yield* WorklogRuntimeWiring.runWorklogEventSubscription({ environmentId: "env-local" }).pipe(
         Effect.provide(
           Layer.mock(Orchestrator.OrchestratorV2)({
             streamDomainEvents: Stream.fromIterable([
@@ -130,12 +130,31 @@ describe("WorklogRuntimeWiring", () => {
       const live = yield* store.queryEntries();
       assert.deepStrictEqual(
         live.map((entry) => `${entry.runId}|${entry.environmentId}|${entry.durationMs}`),
-        [`run-done|env-hub|${20 * 60_000}`],
+        [`run-done|env-local|${20 * 60_000}`],
       );
 
       const service = yield* WorklogService;
+      yield* service.createIcalFeed({
+        name: "Live history",
+        rawToken: "live-history",
+        gapToleranceMinutes: 0,
+      });
+      const liveIdentity = (ics: string) => {
+        const event = ics
+          .replace(/\r\n[ \t]/g, "")
+          .split("BEGIN:VEVENT\r\n")
+          .find((event) => event.includes("DTEND:20261122T082000Z"))!;
+        return {
+          summary: event.match(/^SUMMARY:(.*)\r$/m)![1],
+          uid: event.match(/^UID:(.*)\r$/m)![1],
+        };
+      };
+      const before = liveIdentity((yield* service.renderIcalFeedByToken("live-history")).icsText);
+      assert.strictEqual(before.uid, "wl-run-run-done@t3.codes");
       // A client backfill may name this environment differently; it must update, not collide.
       yield* service.backfillFromOrchestrationV2({ environmentId: "env-real" });
+      const after = liveIdentity((yield* service.renderIcalFeedByToken("live-history")).icsText);
+      assert.deepStrictEqual(after, before);
       const afterBackfill = yield* store.queryEntries();
       assert.deepStrictEqual(afterBackfill.map((entry) => String(entry.runId)).toSorted(), [
         "run-busy",
@@ -151,56 +170,193 @@ describe("WorklogRuntimeWiring", () => {
     ),
   );
 
-  it.effect("merges linked environments' entries, skipping a peer that does not answer", () => {
-    const calls: Array<{ readonly environmentId: string; readonly arguments: unknown }> = [];
-    const call: PeerMcpClient.PeerMcpClient["Service"]["call"] = (input) => {
-      calls.push({ environmentId: input.environmentId, arguments: input.arguments });
-      assert.strictEqual(input.tool, WorklogRuntimeWiring.WORKLOG_PEER_TOOL);
-      return input.environmentId === "env-mac"
-        ? Effect.succeed({
-            entries: [peerEntry("mac-1", "2026-11-22T09:00:00.000Z", "2026-11-22T10:00:00.000Z")],
-          })
-        : Effect.die("peer unreachable");
-    };
-    return Effect.gen(function* () {
-      yield* Migration110Worklog;
-      const service = yield* WorklogService;
+  it.effect.each([
+    "query",
+    "subscription",
+    "subscription with local",
+    "subscription with backfilled peer environment",
+    "merged subscription with backfilled peer environment",
+    "raw query with backfilled peer environment",
+    "merged query with backfilled peer environment",
+  ] as const)(
+    "merges linked environments' entries for %s, skipping a peer that does not answer",
+    (operation) => {
+      let linuxUnavailable = false;
+      const calls: Array<{ readonly environmentId: string; readonly arguments: unknown }> = [];
+      const call: PeerMcpClient.PeerMcpClient["Service"]["call"] = (input) => {
+        calls.push({ environmentId: input.environmentId, arguments: input.arguments });
+        assert.strictEqual(input.tool, WorklogRuntimeWiring.WORKLOG_PEER_TOOL);
+        return input.environmentId !== "env-down" &&
+          !(linuxUnavailable && input.environmentId === "env-linux")
+          ? Effect.succeed({
+              entries: [
+                {
+                  ...peerEntry("shared-1", "2026-11-22T09:00:00.000Z", "2026-11-22T09:30:00.000Z"),
+                  title: TrimmedNonEmptyString.make(input.environmentId),
+                },
+                {
+                  ...peerEntry("shared-1", "2026-11-22T09:00:00.000Z", "2026-11-22T10:00:00.000Z"),
+                  title: TrimmedNonEmptyString.make(input.environmentId),
+                },
+              ],
+            })
+          : Effect.die("peer unreachable");
+      };
+      return Effect.gen(function* () {
+        yield* Migration110Worklog;
+        const service = yield* WorklogService;
 
-      const queried = yield* service.queryWorklog({
-        filter: {
-          since: "2026-11-22T00:00:00.000Z",
-          environmentIds: [EnvironmentId.make("env-mac"), EnvironmentId.make("env-down")],
-        },
-      });
-
-      assert.deepStrictEqual(
-        queried.entries.map((entry) => [entry.id, entry.environmentId]),
-        [["mac-1", "env-mac"]],
-      );
-      assert.deepStrictEqual(calls.map((c) => c.environmentId).toSorted(), ["env-down", "env-mac"]);
-      assert.deepStrictEqual(calls[0]?.arguments, {
-        filter: { since: "2026-11-22T00:00:00.000Z", environmentIds: undefined },
-      });
-    }).pipe(
-      Effect.provide(
-        WorklogRuntimeWiring.layerWithPeers().pipe(
-          Layer.provideMerge(worklogStoreLayer),
-          Layer.provide(
-            Layer.mergeAll(
-              Layer.mock(PeerLinks.PeerLinks)({
-                enabled: Effect.succeed(true),
-                names: Effect.succeed([
-                  { environmentId: EnvironmentId.make("env-mac"), label: "Mac" },
-                  { environmentId: EnvironmentId.make("env-down"), label: "Down" },
-                  { environmentId: EnvironmentId.make("env-filtered"), label: "Filtered out" },
+        if (operation !== "query") {
+          const hasLocal = operation !== "subscription";
+          if (hasLocal) {
+            const store = yield* WorklogStore;
+            yield* store.upsertEntries([
+              {
+                ...peerEntry("shared-1", "2026-11-22T09:00:00.000Z", "2026-11-22T10:00:00.000Z"),
+                environmentId: EnvironmentId.make(
+                  operation.includes("backfilled peer environment") ? "env-linux" : "env-local",
+                ),
+                sourceKey: "local",
+                title: "Local run",
+              },
+            ]);
+          }
+          if (operation.includes("query")) {
+            const queried = yield* service.queryWorklog({
+              mode: operation.startsWith("raw") ? "raw" : "merged",
+              filter: { environmentIds: [EnvironmentId.make("env-linux")] },
+            });
+            assert.strictEqual(queried.entries.length, 2);
+            assert.strictEqual(queried.blocks.length, 2);
+            assert.strictEqual(new Set(queried.blocks.map((block) => block.id)).size, 2);
+            assert.strictEqual(
+              new Set(
+                queried.dailySummaries.flatMap((day) => day.slices.map((slice) => slice.sliceId)),
+              ).size,
+              2,
+            );
+            return;
+          }
+          yield* service.createIcalFeed({
+            name: "Peers",
+            rawToken: "peers",
+            gapToleranceMinutes: operation.startsWith("merged") ? 5 : 0,
+            filter: {
+              environmentIds: [
+                EnvironmentId.make("env-local"),
+                EnvironmentId.make("env-mac"),
+                EnvironmentId.make("env-linux"),
+                EnvironmentId.make("env-down"),
+              ],
+            },
+          });
+          const identities = (ics: string) =>
+            Object.fromEntries(
+              ics
+                .replace(/\r\n[ \t]/g, "")
+                .split("BEGIN:VEVENT\r\n")
+                .slice(1)
+                .map((event) => [
+                  event.match(/^SUMMARY:(.*)\r$/m)![1],
+                  event.match(/^UID:(.*)\r$/m)![1],
                 ]),
-              }),
-              Layer.mock(PeerMcpClient.PeerMcpClient)({ call }),
+            );
+          const initial = identities((yield* service.renderIcalFeedByToken("peers")).icsText);
+          assert.strictEqual(Object.keys(initial).length, hasLocal ? 3 : 2);
+          assert.strictEqual(new Set(Object.values(initial)).size, hasLocal ? 3 : 2);
+          // Captured by running the actual WorklogService, grouping, and iCal generator
+          // from 5a129039b31ca077724688ee9cb03f4607f39fa3 against this same saved
+          // feed (token `peers`, filter, mode, local DB rows, and peer responses).
+          // Base deduplicated by entry ID: it emitted ONE event, not all three.
+          const baseOutputs: Record<string, Record<string, string>> = {
+            subscription: { "[cl] env-mac": "shared-1@t3.codes" },
+            "subscription with local": { "[cl] Local run": "shared-1@t3.codes" },
+            "subscription with backfilled peer environment": {
+              "[cl] env-linux": "shared-1@t3.codes",
+            },
+            "merged subscription with backfilled peer environment": {
+              "[cl] env-linux": "shared-1@t3.codes",
+            },
+          };
+          const baseOutput = baseOutputs[operation]!;
+          for (const [summary, uid] of Object.entries(initial)) {
+            const previousOwner = Object.entries(baseOutput).find(([, oldUid]) => oldUid === uid);
+            if (previousOwner) assert.strictEqual(summary, previousOwner[0]);
+          }
+          for (const summary of ["[cl] env-linux", "[cl] env-mac"]) {
+            assert.match(initial[summary]!, /@env\.t3\.codes$/);
+          }
+          if (hasLocal) {
+            assert.match(
+              initial["[cl] Local run"]!,
+              operation.includes("backfilled peer environment")
+                ? /@local\.t3\.codes$/
+                : /^shared-1@t3\.codes$/,
+            );
+          }
+
+          linuxUnavailable = true;
+          const unavailable = identities((yield* service.renderIcalFeedByToken("peers")).icsText);
+          assert.deepStrictEqual(
+            unavailable,
+            Object.fromEntries(
+              Object.entries(initial).filter(([summary]) => summary !== "[cl] env-linux"),
             ),
+          );
+          linuxUnavailable = false;
+          const recovered = identities((yield* service.renderIcalFeedByToken("peers")).icsText);
+          assert.deepStrictEqual(recovered, initial);
+          return;
+        }
+
+        const queried = yield* service.queryWorklog({
+          filter: {
+            since: "2026-11-22T00:00:00.000Z",
+            environmentIds: [
+              EnvironmentId.make("env-mac"),
+              EnvironmentId.make("env-linux"),
+              EnvironmentId.make("env-down"),
+            ],
+          },
+        });
+
+        assert.deepStrictEqual(
+          queried.entries.map((entry) => [entry.id, entry.environmentId, entry.endedAt]).toSorted(),
+          [
+            ["shared-1", "env-linux", "2026-11-22T10:00:00.000Z"],
+            ["shared-1", "env-mac", "2026-11-22T10:00:00.000Z"],
+          ],
+        );
+        assert.deepStrictEqual(calls.map((c) => c.environmentId).toSorted(), [
+          "env-down",
+          "env-linux",
+          "env-mac",
+        ]);
+        assert.deepStrictEqual(calls[0]?.arguments, {
+          filter: { since: "2026-11-22T00:00:00.000Z", environmentIds: undefined },
+        });
+      }).pipe(
+        Effect.provide(
+          WorklogRuntimeWiring.layerWithPeers().pipe(
+            Layer.provideMerge(worklogStoreLayer),
+            Layer.provide(
+              Layer.mergeAll(
+                Layer.mock(PeerLinks.PeerLinks)({
+                  enabled: Effect.succeed(true),
+                  names: Effect.succeed([
+                    { environmentId: EnvironmentId.make("env-mac"), label: "Mac" },
+                    { environmentId: EnvironmentId.make("env-linux"), label: "Linux" },
+                    { environmentId: EnvironmentId.make("env-down"), label: "Down" },
+                    { environmentId: EnvironmentId.make("env-filtered"), label: "Filtered out" },
+                  ]),
+                }),
+                Layer.mock(PeerMcpClient.PeerMcpClient)({ call }),
+              ),
+            ),
+            Layer.provideMerge(sqliteLayer),
           ),
-          Layer.provideMerge(sqliteLayer),
         ),
-      ),
-    );
-  });
+      );
+    },
+  );
 });

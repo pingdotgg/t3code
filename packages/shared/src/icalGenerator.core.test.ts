@@ -9,6 +9,101 @@ import {
 } from "./icalGenerator.core.ts";
 
 describe("icalGenerator.core", () => {
+  it("keeps generated UIDs unique and stable when original IDs sanitize identically", () => {
+    const event = {
+      id: "wl-run-x/y",
+      provider: "codex",
+      title: "Run",
+      startedAt: "2026-11-22T09:00:00.000Z",
+      endedAt: "2026-11-22T10:00:00.000Z",
+    };
+    const events = [
+      { ...event, environmentId: "a" },
+      { ...event, environmentId: "b" },
+    ];
+    const extra = { ...event, id: "wl-run-x?y", environmentId: "b" };
+    const uids = (rows: typeof events) =>
+      generateWorklogIcalFeed(rows)
+        .replace(/\r\n /g, "")
+        .match(/^UID:.*$/gm)!;
+    const before = uids(events);
+    const during = uids([...events, extra]);
+    expect(new Set(during).size).toBe(3);
+    expect(during.slice(0, 2)).toEqual(before);
+    expect(uids(events)).toEqual(before);
+    expect(uids([extra, ...events]).toSorted()).toEqual(during.toSorted());
+
+    const winningEvents = [
+      { ...event, environmentId: "a", title: "Slash" },
+      { ...event, id: "wl-run-x?y", environmentId: "a", title: "Question" },
+      { ...event, environmentId: "b", title: "Peer" },
+    ];
+    const expected = {
+      "SUMMARY:[cx] Slash": "wl-run-x-y@t3.codes",
+      "SUMMARY:[cx] Question": "0077006c002d00720075006e002d0078003f0079:env:0061@local.t3.codes",
+      "SUMMARY:[cx] Peer": "0077006c002d00720075006e002d0078002f0079:env:0062@env.t3.codes",
+    };
+    for (const rows of [winningEvents, winningEvents.toReversed()]) {
+      for (const localEnvironmentIds of [["a"]]) {
+        const feed = generateWorklogIcalFeed(
+          rows.map((event) => ({
+            ...event,
+            uidOwnership: localEnvironmentIds.includes(event.environmentId) ? "legacy" : "scoped",
+          })),
+        ).replace(/\r\n /g, "");
+        const identities = Object.fromEntries(
+          feed
+            .split("BEGIN:VEVENT\r\n")
+            .slice(1)
+            .map((vevent) => [
+              vevent.match(/^SUMMARY:.*$/m)![0].trimEnd(),
+              vevent.match(/^UID:(.*)\r$/m)![1],
+            ]),
+        );
+        expect(identities).toEqual(expected);
+      }
+    }
+  });
+
+  it("scopes every remote UID independently of the responding environments", () => {
+    const event = {
+      id: "shared",
+      provider: "codex",
+      title: "Run",
+      startedAt: "2026-11-22T09:00:00.000Z",
+      endedAt: "2026-11-22T10:00:00.000Z",
+    };
+    const events = [
+      { ...event, environmentId: "env-a" },
+      { ...event, environmentId: "env-z" },
+      { ...event, id: "unique", environmentId: "env-b" },
+    ];
+    const uids = (rows: typeof events, localEnvironmentIds: string[] = []) =>
+      generateWorklogIcalFeed(
+        rows.map((event) => ({
+          ...event,
+          uidOwnership: localEnvironmentIds.includes(event.environmentId) ? "legacy" : "scoped",
+        })),
+      )
+        .replace(/\r\n /g, "")
+        .match(/^UID:.*$/gm)!;
+    const initial = uids(events);
+    expect(initial.every((uid) => uid.endsWith("@env.t3.codes"))).toBe(true);
+    expect(new Set(initial).size).toBe(3);
+    for (const row of events) {
+      expect(uids([row])).toEqual([initial[events.indexOf(row)]]);
+    }
+    expect(uids(events.toReversed()).toSorted()).toEqual(initial.toSorted());
+    expect(uids(events, ["env-z"])).toEqual([initial[0], "UID:shared@t3.codes", initial[2]]);
+    expect(uids([events[1]!], ["env-z"])).toEqual(["UID:shared@t3.codes"]);
+    // Legacy callers with no environment identity also retain their existing UID.
+    expect(generateWorklogIcalFeed([event])).toContain("UID:shared@t3.codes");
+    const reserved = { ...event, id: "shared:env:0065006e0076002d007a", environmentId: "env-z" };
+    const withLocal = uids([...events, reserved], ["env-z"]);
+    expect(new Set(withLocal).size).toBe(4);
+    expect(withLocal.slice(0, events.length)).toEqual(uids(events, ["env-z"]));
+  });
+
   it("escapes backslashes, semicolons, commas, and newlines per RFC 5545", () => {
     const raw = "Fix bug; check A, B\\C\r\nand next line\nend";
     expect(escapeIcalText(raw)).toBe("Fix bug\\; check A\\, B\\\\C\\nand next line\\nend");
@@ -137,4 +232,34 @@ describe("icalGenerator.core", () => {
     expect(unfolded).toContain("URL:https://app.t3.codes/threads/thread-101\r\n");
     expect(unfolded).toContain("END:VEVENT\r\nEND:VCALENDAR\r\n");
   });
+});
+
+it("separates local sanitization fallbacks from matching peer UIDs through outage and recovery", () => {
+  const base = { environmentId: "env-b", provider: "codex", startedAt: 0, endedAt: 1000 };
+  const local = [
+    { ...base, id: "x/y", title: "Slash", uidOwnership: "legacy" as const },
+    { ...base, id: "x?y", title: "Question", uidOwnership: "legacy" as const },
+  ];
+  const peer = { ...base, id: "x?y", title: "Peer", uidOwnership: "scoped" as const };
+  const identities = (events: Parameters<typeof generateWorklogIcalFeed>[0]) =>
+    Object.fromEntries(
+      generateWorklogIcalFeed(events)
+        .replace(/\r\n /g, "")
+        .split("BEGIN:VEVENT\r\n")
+        .slice(1)
+        .map((event) => [event.match(/^SUMMARY:(.*)\r$/m)![1], event.match(/^UID:(.*)\r$/m)![1]]),
+    );
+  const before = identities([...local, peer]);
+  // Base 5a129039b31ca077724688ee9cb03f4607f39fa3 sanitized both IDs
+  // to x-y@t3.codes. HEAD preserves the winner and separates the loser.
+  expect(before["[cx] Slash"]).toBe("x-y@t3.codes");
+  expect(identities([local[1]!])["[cx] Question"]).toBe("x-y@t3.codes");
+  expect(new Set(Object.values(before)).size).toBe(3);
+  expect(before["[cx] Question"]).toMatch(/@local\.t3\.codes$/);
+  expect(identities(local)).toEqual({
+    "[cx] Slash": before["[cx] Slash"],
+    "[cx] Question": before["[cx] Question"],
+  });
+  expect(identities([peer])["[cx] Peer"]).toBe(before["[cx] Peer"]);
+  expect(identities([peer, ...local])).toEqual(before);
 });
