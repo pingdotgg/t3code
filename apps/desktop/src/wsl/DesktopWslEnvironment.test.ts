@@ -1,6 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off - the executed suite runs the generated install script through a real POSIX shell.
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -8,6 +9,7 @@ import * as Path from "effect/Path";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as TestClock from "effect/testing/TestClock";
 import { afterAll, expect } from "vite-plus/test";
 import * as NodeChildProcess from "node:child_process";
 
@@ -328,6 +330,45 @@ describe("makeIsAvailable", () => {
       assert.isFalse(
         yield* isAvailable(new ManagedPolicyFileError({ path: "/test", reason: "bad JSON" })),
       );
+    }),
+  );
+});
+
+const slowRegistrySpawner = ChildProcessSpawner.make(() =>
+  Effect.succeed(
+    ChildProcessSpawner.makeHandle({
+      pid: ChildProcessSpawner.ProcessId(1),
+      stdout: Stream.empty,
+      stderr: Stream.empty,
+      all: Stream.empty,
+      exitCode: Effect.never,
+      exitStatus: Effect.never,
+      isRunning: Effect.succeed(true),
+      kill: () => Effect.void,
+      stdin: Sink.drain,
+      getInputFd: () => Sink.drain,
+      getOutputFd: () => Stream.empty,
+      unref: Effect.succeed(Effect.void),
+    }),
+  ),
+);
+
+describe("makeIsAvailable when reg.exe is slow", () => {
+  it.effect("does not report an installed WSL as missing because the service query timed out", () =>
+    Effect.gen(function* () {
+      const fiber = yield* makeIsAvailable("win32", "/windows").pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            FileSystem.layerNoop({ exists: (path) => Effect.succeed(path === WSL_EXE) }),
+            Path.layer,
+            DesktopManagedPolicy.layerTest(undefined),
+          ),
+        ),
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, slowRegistrySpawner),
+        Effect.forkChild,
+      );
+      yield* TestClock.adjust("10 seconds");
+      assert.isTrue(yield* Fiber.join(fiber));
     }),
   );
 });
