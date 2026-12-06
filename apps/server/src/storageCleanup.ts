@@ -307,14 +307,16 @@ export function storageCleanupPullRequestMerged(
     readonly defaultBranch: string;
     readonly headSha: string;
     readonly integrated: boolean;
+    readonly mergeCommitIntegrated?: boolean;
   },
 ): boolean {
   return (
     pullRequest?.state === "merged" &&
     (worktree.integrated ||
       (pullRequest.headRef === worktree.branch &&
-        pullRequest.baseRef === worktree.defaultBranch &&
-        pullRequest.headSha === worktree.headSha))
+        pullRequest.headSha === worktree.headSha &&
+        (pullRequest.baseRef === worktree.defaultBranch ||
+          worktree.mergeCommitIntegrated === true)))
   );
 }
 
@@ -345,6 +347,21 @@ const make = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const taskFolders = yield* TaskFolders.TaskFolders;
+  const mergeCommitOnDefault = Effect.fn("StorageCleanup.mergeCommitOnDefault")(function* (
+    cwd: string,
+    mergeCommitSha: string | undefined,
+    defaultCommitSha: string,
+  ) {
+    if (mergeCommitSha === undefined || !/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i.test(mergeCommitSha))
+      return false;
+    const ancestry = yield* git.execute({
+      operation: "StorageCleanup.mergeCommitOnDefault",
+      cwd,
+      args: ["merge-base", "--is-ancestor", mergeCommitSha, defaultCommitSha],
+      allowNonZeroExit: true,
+    });
+    return ancestry.exitCode === 0;
+  });
   const orphanSizes = new Map<string, number | null>();
 
   const isWindows = yield* HostProcess.isWindows;
@@ -1923,11 +1940,21 @@ const make = Effect.gen(function* () {
               { cwd: worktreePath, branch: thread.branch },
               { refresh: true, retryFailure: trigger === "manual", includeHeadRepository: true },
             );
+            const mergeCommitIntegrated =
+              !integrated &&
+              pullRequest?.state === "merged" &&
+              pullRequest.baseRef !== branch &&
+              (yield* mergeCommitOnDefault(
+                worktreePath,
+                pullRequest.mergeCommitSha,
+                base.commitSha,
+              ));
             eligible = storageCleanupPullRequestMerged(pullRequest, {
               branch: thread.branch,
               defaultBranch: branch,
               headSha: head.commitSha,
               integrated,
+              mergeCommitIntegrated,
             });
             if (eligible) removalReason = "pull request was merged";
           }
@@ -1949,9 +1976,17 @@ const make = Effect.gen(function* () {
               const headSha = pullRequest?.headSha;
               if (
                 pullRequest?.state !== "merged" ||
-                pullRequest.baseRef !== branch ||
                 typeof headSha !== "string" ||
                 !/^[0-9a-f]{40,64}$/i.test(headSha)
+              )
+                continue;
+              if (
+                pullRequest.baseRef !== branch &&
+                !(yield* mergeCommitOnDefault(
+                  worktreePath,
+                  pullRequest.mergeCommitSha,
+                  base.commitSha,
+                ))
               )
                 continue;
               const shipped = yield* git.execute({
