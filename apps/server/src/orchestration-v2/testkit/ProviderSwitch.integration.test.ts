@@ -622,7 +622,7 @@ describe("orchestration v2 provider switching", () => {
       let accessDenied = false;
       const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
       const injectedHistory = yield* Ref.make<ReadonlyArray<unknown>>([]);
-      const layerRegistry = ProviderAdapterRegistry.layerFromAdapters([
+      const adapters = [
         {
           ...makeTestAdapter({
             instanceId: modelSelection.instanceId,
@@ -646,7 +646,16 @@ describe("orchestration v2 provider switching", () => {
           }),
           canSendToSession: (nativeId: string) => nativeId !== "existing" || !accessDenied,
         },
-      ]);
+        makeTestAdapter({
+          instanceId: CLAUDE_MODEL_SELECTION.instanceId,
+          driver: CLAUDE_DRIVER,
+          modelSelection: CLAUDE_MODEL_SELECTION,
+          capturedTurns,
+          capabilities: ClaudeProviderCapabilitiesV2,
+          responseByRunOrdinal: {},
+        }),
+      ];
+      const layerRegistry = ProviderAdapterRegistry.layerFromAdapters(adapters);
       yield* Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         yield* orchestrator.dispatch({
@@ -668,6 +677,7 @@ describe("orchestration v2 provider switching", () => {
           text: string,
           attachments: ReadonlyArray<ChatAttachment>,
           freshContext = false,
+          selection = modelSelection,
         ) =>
           orchestrator.dispatch({
             type: "message.dispatch",
@@ -679,7 +689,7 @@ describe("orchestration v2 provider switching", () => {
             text,
             freshContext,
             attachments,
-            modelSelection,
+            modelSelection: selection,
             dispatchMode: { type: "start_immediately" },
           });
         accessDenied = true;
@@ -700,6 +710,12 @@ describe("orchestration v2 provider switching", () => {
         accessDenied = true;
         assert.isFalse(yield* Effect.isSuccess(send("Still disconnected", [])));
         assert.isFalse(yield* Effect.isSuccess(send("Clear and send", [], true)));
+        const [removed] = adapters.splice(0, 1);
+        const switchError = yield* Effect.flip(
+          send("Switch and send", [], true, CLAUDE_MODEL_SELECTION),
+        );
+        assert.include(String(switchError.cause), "Disconnected");
+        adapters.unshift(removed!);
         const blocked = yield* waitForIdle(threadId);
         assert.equal(blocked.runs.length, denied.runs.length);
         assert.equal(blocked.messages.length, denied.messages.length);

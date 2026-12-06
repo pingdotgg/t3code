@@ -1820,23 +1820,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     binding: OrchestrationV2ProviderThread | undefined,
   ) {
     if (!binding?.nativeThreadRef?.nativeId) return null;
+    const threadId = binding.appThreadId;
+    if (threadId) {
+      const shell = yield* projectionStore
+        .getThreadShell(threadId)
+        .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
+      if (
+        shell?.activeProviderThreadId === binding.id &&
+        shell.lastErrorCode === PROVIDER_SESSION_ACCESS_DENIED_CODE
+      )
+        return disconnectedSessionMessage;
+    }
     const adapter = yield* providerAdapters.get(binding.providerInstanceId).pipe(Effect.option);
     if (Option.isNone(adapter)) return null;
     const nativeId = binding.nativeThreadRef.nativeId;
-    if (adapter.value.canSendToSession) {
-      if (!adapter.value.canSendToSession(nativeId)) return disconnectedSessionMessage;
-      const threadId = binding.appThreadId;
-      if (threadId) {
-        const shell = yield* projectionStore
-          .getThreadShell(threadId)
-          .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
-        if (
-          shell?.activeProviderThreadId === binding.id &&
-          shell.lastErrorCode === PROVIDER_SESSION_ACCESS_DENIED_CODE
-        )
-          return disconnectedSessionMessage;
-      }
-    }
+    if (adapter.value.canSendToSession?.(nativeId) === false) return disconnectedSessionMessage;
     return adapter.value.isSessionAccessDenied?.(nativeId) ? disconnectedSessionMessage : null;
   });
   const continuationRequests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
