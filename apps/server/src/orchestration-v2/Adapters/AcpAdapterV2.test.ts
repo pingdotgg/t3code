@@ -16439,6 +16439,7 @@ describe("AcpAdapterV2", () => {
           const turn9SettledWithBg = yield* Deferred.make<void>();
           let configTailCarryoverActive = false;
           let promptCalls = 0;
+          let hangNextPrompt: Deferred.Deferred<void> | null = null;
 
           const instanceId = ProviderInstanceId.make("acp-test");
           const adapter = yield* makeAcpAdapterV2({
@@ -16449,6 +16450,7 @@ describe("AcpAdapterV2", () => {
               enablePostSettleContinuation: true,
               deferFinalizeForBackgroundWork: true,
               replyEndsWithUsageUpdate: true,
+              promptInactivityTimeout: "1 minute",
               toolOutlivesPrompt: (tool) =>
                 tool.toolCallId === "bg-config-tail" ||
                 tool.toolCallId === "cmd-released-continuation",
@@ -16513,6 +16515,12 @@ describe("AcpAdapterV2", () => {
                       if (promptCalls === 4) {
                         yield* Deferred.succeed(turn9PromptStarted, undefined);
                         return yield* Deferred.await(turn9PromptGate);
+                      }
+                      if (hangNextPrompt !== null) {
+                        const entered = hangNextPrompt;
+                        hangNextPrompt = null;
+                        yield* Deferred.succeed(entered, undefined);
+                        return yield* Effect.never;
                       }
                       return { stopReason: "end_turn" as const };
                     }),
@@ -17015,8 +17023,24 @@ describe("AcpAdapterV2", () => {
             "interrupting usage reconciliation with available_commands_update/config_option_update in the tail must leave hasPendingBackgroundWork false",
           );
 
-          // Detached completed compaction_update with no subsequent usage_update must publish
-          // contextUsage: null and prevent a stale caller providerThread from restoring usage 88.
+          // Detached compaction lifecycle (in_progress -> summary chunk -> completed) while idle
+          // must publish contextUsage: null, clear all its buffered frames, and leave session idle.
+          yield* sessionUpdateHandler!({
+            sessionId: "mock-session-1",
+            update: {
+              sessionUpdate: "compaction_update",
+              compactionId: "cmp-detached-clear",
+              status: "in_progress",
+            },
+          });
+          yield* sessionUpdateHandler!({
+            sessionId: "mock-session-1",
+            update: {
+              sessionUpdate: "compaction_summary_chunk",
+              compactionId: "cmp-detached-clear",
+              content: { type: "text", text: "Compacting conversation..." },
+            },
+          });
           yield* sessionUpdateHandler!({
             sessionId: "mock-session-1",
             update: {
@@ -17091,6 +17115,22 @@ describe("AcpAdapterV2", () => {
           yield* sessionUpdateHandler!({
             sessionId: "mock-session-1",
             update: { sessionUpdate: "usage_update", size: 100, used: 55 },
+          });
+          yield* sessionUpdateHandler!({
+            sessionId: "mock-session-1",
+            update: {
+              sessionUpdate: "compaction_update",
+              compactionId: "cmp-interrupted-tail",
+              status: "in_progress",
+            },
+          });
+          yield* sessionUpdateHandler!({
+            sessionId: "mock-session-1",
+            update: {
+              sessionUpdate: "compaction_summary_chunk",
+              compactionId: "cmp-interrupted-tail",
+              content: { type: "text", text: "Tail compaction summary" },
+            },
           });
           yield* sessionUpdateHandler!({
             sessionId: "mock-session-1",
@@ -17284,6 +17324,16 @@ describe("AcpAdapterV2", () => {
           const mergedDiff = inProgressReplayItem.turnItem.diffStr ?? "";
           assert.include(mergedDiff, "+chunk-A");
           assert.include(mergedDiff, "+chunk-B");
+          assert.equal(
+            mergedDiff.split("+chunk-A").length - 1,
+            1,
+            "chunk A must appear exactly once",
+          );
+          assert.equal(
+            mergedDiff.split("+chunk-B").length - 1,
+            1,
+            "chunk B must appear exactly once",
+          );
           assert.isBelow(
             mergedDiff.indexOf("+chunk-A"),
             mergedDiff.indexOf("+chunk-B"),
@@ -17378,6 +17428,49 @@ describe("AcpAdapterV2", () => {
           assert.isFalse(
             yield* runtime.hasPendingBackgroundWork!,
             "a late chunk for a completed released continuation command must not leave pending work",
+          );
+          // A late chunk for the completed released command arriving during an unrelated active
+          // user turn must be discarded without attaching a placeholder or pausing the watchdog.
+          const turn17HungStarted = yield* Deferred.make<void>();
+          hangNextPrompt = turn17HungStarted;
+          yield* runtime.startTurn(
+            makeTurnInput({
+              threadId,
+              providerThread,
+              instanceId,
+              runtimePolicy,
+              now: yield* DateTime.now,
+              ordinal: 17,
+            }),
+          );
+          yield* Deferred.await(turn17HungStarted);
+          yield* TestClock.adjust("55 seconds");
+          yield* sessionUpdateHandler!({
+            sessionId: "mock-session-1",
+            update: {
+              sessionUpdate: "tool_call_content_chunk",
+              toolCallId: "cmd-released-continuation",
+              content: {
+                type: "content",
+                content: { type: "text", text: "late active-turn chunk" },
+              },
+            },
+          });
+          yield* TestClock.adjust("5 seconds");
+          const turn17 = yield* awaitTurn(17);
+          assert.equal(
+            turn17.terminal.status,
+            "failed",
+            "late chunk for a completed released command must not refresh or pause an unrelated user turn's watchdog",
+          );
+          assert.isFalse(
+            turn17.events.some(
+              (event) =>
+                event.type === "turn_item.updated" &&
+                (event.turnItem.nativeItemRef?.nativeId?.endsWith("cmd-released-continuation") ??
+                  false),
+            ),
+            "late chunk for a completed released command must not attach to an unrelated active user turn",
           );
         }
       }).pipe(Effect.provide(layerTest)),
@@ -19147,7 +19240,7 @@ describe("AcpAdapterV2", () => {
               pendingReply = false;
               return current;
             }),
-          watchPromptOutcome: (_sessionId, turnStart) => {
+          watchPromptOutcome: (_sessionId, turnStart, watchOptions) => {
             const id = ++watchCalls;
             if (isUnavailableInitialWatcherSteerMode) {
               if (id === 1) {
@@ -19158,7 +19251,13 @@ describe("AcpAdapterV2", () => {
                     conn.exec("BEGIN EXCLUSIVE");
                     return conn;
                   }),
-                  () => watchAntigravityPromptOutcome(realProfileDir!, realSessionId, turnStart),
+                  () =>
+                    watchAntigravityPromptOutcome(
+                      realProfileDir!,
+                      realSessionId,
+                      turnStart,
+                      watchOptions,
+                    ),
                   (conn) =>
                     Effect.sync(() => {
                       try {
@@ -19169,7 +19268,12 @@ describe("AcpAdapterV2", () => {
                     }),
                 );
               }
-              return watchAntigravityPromptOutcome(realProfileDir!, realSessionId, turnStart);
+              return watchAntigravityPromptOutcome(
+                realProfileDir!,
+                realSessionId,
+                turnStart,
+                watchOptions,
+              );
             }
             if (is404DuringSteerBaselineMode && id === 2) {
               return Deferred.succeed(steerBaselineEntered, undefined).pipe(
@@ -21232,7 +21336,10 @@ describe("AcpAdapterV2", () => {
               }
               if (promptCalls === 2) {
                 if (isUnavailableInitialWatcherMode) {
-                  appendRealSteps([[15, Buffer.from("First steer planner response")]]);
+                  appendRealSteps([
+                    [14, Buffer.from("First steer")],
+                    [15, Buffer.from("First steer planner response")],
+                  ]);
                 }
                 yield* Deferred.succeed(retryPromptStarted, undefined);
                 return yield* Deferred.await(retryPromptGate);
@@ -21255,7 +21362,10 @@ describe("AcpAdapterV2", () => {
                 return { stopReason: "end_turn" as const };
               }
               if (isUnavailableInitialWatcherMode && promptCalls === 4) {
-                appendRealSteps([[15, Buffer.from("Auto-retry recovered")]]);
+                appendRealSteps([
+                  [14, Buffer.from("continue")],
+                  [15, Buffer.from("Auto-retry recovered")],
+                ]);
                 return { stopReason: "end_turn" as const };
               }
               return yield* Deferred.await(userSteerPromptGate);
@@ -21281,7 +21391,7 @@ describe("AcpAdapterV2", () => {
               return current;
             }),
           steersWithPrompt: () => true,
-          watchPromptOutcome: (_sessionId, turnStart) => {
+          watchPromptOutcome: (_sessionId, turnStart, watchOptions) => {
             const id = ++watchCalls;
             if (isUnavailableInitialWatcherMode) {
               if (id === 1) {
@@ -21292,7 +21402,13 @@ describe("AcpAdapterV2", () => {
                     conn.exec("BEGIN EXCLUSIVE");
                     return conn;
                   }),
-                  () => watchAntigravityPromptOutcome(realProfileDir!, realSessionId, turnStart),
+                  () =>
+                    watchAntigravityPromptOutcome(
+                      realProfileDir!,
+                      realSessionId,
+                      turnStart,
+                      watchOptions,
+                    ),
                   (conn) =>
                     Effect.sync(() => {
                       try {
@@ -21303,7 +21419,12 @@ describe("AcpAdapterV2", () => {
                     }),
                 );
               }
-              return watchAntigravityPromptOutcome(realProfileDir!, realSessionId, turnStart);
+              return watchAntigravityPromptOutcome(
+                realProfileDir!,
+                realSessionId,
+                turnStart,
+                watchOptions,
+              );
             }
             if (id === 2 && isBusyRetryBaselineCatches502Mode) {
               return Effect.succeed(

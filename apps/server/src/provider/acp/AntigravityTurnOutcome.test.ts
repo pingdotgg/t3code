@@ -1013,6 +1013,104 @@ describe("watchAntigravityPromptOutcome", () => {
         ),
         "completed",
       );
+      // Separating promptCountBaseline from the historical turnStart prevents a previous turn's
+      // USER_INPUT from satisfying an uncommitted steer on a continuation run.
+      const historicalTurnStart = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        progressBoundSessionId,
+      );
+      writeStatusSteps([
+        [USER_INPUT, 3, input],
+        [PLANNER_RESPONSE, 3, reply],
+      ]);
+      const continuationSteerA = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        progressBoundSessionId,
+        historicalTurnStart,
+      );
+      const continuationSteerB = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        progressBoundSessionId,
+        historicalTurnStart,
+        { priorPromptCount: 1, promptCountBaseline: continuationSteerA },
+      );
+      writeStatusSteps([
+        [USER_INPUT, 3, input],
+        [PLANNER_RESPONSE, 3, reply],
+      ]);
+      assert.isFalse(yield* continuationSteerB.hasUserInputSinceBaseline!());
+      assert.isUndefined(
+        yield* continuationSteerB(
+          { stopReason: "end_turn" },
+          { retired: true, requireUserInputBeforeComplete: true, boundErrorToOwnUserInput: true },
+        ),
+      );
+      writeStatusSteps([
+        [USER_INPUT, 3, input],
+        [PLANNER_RESPONSE, 3, reply],
+      ]);
+      assert.isTrue(yield* continuationSteerB.hasUserInputSinceBaseline!());
+      assert.equal(
+        yield* continuationSteerB(
+          { stopReason: "end_turn" },
+          { retired: true, requireUserInputBeforeComplete: true, boundErrorToOwnUserInput: true },
+        ),
+        "completed",
+      );
+      // An unavailable/unmatched promptCountBaseline must not shift the replacement offset past
+      // the replacement prompt's own first USER_INPUT.
+      const recoveredFromUnavailable = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        progressBoundSessionId,
+        undefined,
+        { priorPromptCount: 1, promptCountBaseline: () => Effect.succeed("inconclusive") },
+      );
+      writeStatusSteps([
+        [USER_INPUT, 3, input],
+        [PLANNER_RESPONSE, 3, reply],
+      ]);
+      assert.isTrue(yield* recoveredFromUnavailable.hasUserInputSinceBaseline!());
+      assert.equal(
+        yield* recoveredFromUnavailable(
+          { stopReason: "end_turn" },
+          { retired: true, requireUserInputBeforeComplete: true, boundErrorToOwnUserInput: true },
+        ),
+        "completed",
+      );
+      // A readable SQLite database that does not yet have a `steps` table must start at empty
+      // baseline -1 (not baselineUnavailable) so first-prompt upstream errors are still detected.
+      const emptySchemaSessionId = "c94e7215-10f9-4f7c-8d62-4e78a5c30122";
+      const emptySchemaDbPath = path.join(conversations, `${emptySchemaSessionId}.db`);
+      {
+        const emptyDb = new NodeSqlite.DatabaseSync(emptySchemaDbPath);
+        try {
+          emptyDb.exec("CREATE TABLE other (id INTEGER PRIMARY KEY)");
+        } finally {
+          emptyDb.close();
+        }
+      }
+      const emptySchemaCheck = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        emptySchemaSessionId,
+      );
+      assert.isUndefined(emptySchemaCheck.baselineUnavailable);
+      {
+        const populatedDb = new NodeSqlite.DatabaseSync(emptySchemaDbPath);
+        try {
+          populatedDb.exec(
+            "CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, step_payload BLOB)",
+          );
+          populatedDb
+            .prepare("INSERT INTO steps VALUES (?, ?, ?, ?)")
+            .run(0, ERROR_MESSAGE, 3, BAD_GATEWAY_ERROR);
+        } finally {
+          populatedDb.close();
+        }
+      }
+      assert.equal(
+        failureOf(yield* emptySchemaCheck({ stopReason: "end_turn" }))?.failure.code,
+        "502 Bad Gateway",
+      );
       // Even when the session DB is absent, an unresolved stopBeforeUserInputAfter upper bound
       // must return inconclusive while a valid absent-DB same-session upper bound returns undefined.
       const absentSessionId = "b84c5910-6320-41ef-a822-2b34f5c79e10";

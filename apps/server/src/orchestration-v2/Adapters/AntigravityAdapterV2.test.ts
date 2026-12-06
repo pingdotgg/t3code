@@ -2867,6 +2867,21 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
         },
       });
       yield* opened.send({ sessionUpdate: "tool_call_update", ...followUp, status: "completed" });
+      const postSteerDaemon = {
+        toolCallId: "call_post_steer_daemon",
+        kind: "execute",
+        title: "node watch_post_steer.mjs",
+        rawInput: {
+          CommandLine: "node watch_post_steer.mjs",
+          IsDaemon: true,
+          WaitMsBeforeAsync: 500,
+        },
+      } as const;
+      yield* opened.send({
+        sessionUpdate: "tool_call",
+        ...postSteerDaemon,
+        status: "in_progress",
+      });
       appendStatusSteps([
         [17, 3, badGateway],
         [14, 3, Buffer.from("Skip the build")],
@@ -2885,7 +2900,197 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
         "completed",
         "a late prior-wake 502 before the steer USER_INPUT must not fail a successful steer",
       );
+
+      // The next clean detached wake must inherit the replacement error bound so it does not
+      // rediscover the old predecessor 502 from before the steer's USER_INPUT.
+      yield* opened.send({
+        sessionUpdate: "tool_call_update",
+        ...postSteerDaemon,
+        status: "completed",
+        rawOutput: { output: "Command exited with code 0.", exit_code: 0 },
+      });
+      appendStatusSteps([[15, 3, Buffer.from("Post-steer detached wake finished cleanly.")]]);
+      yield* opened.send({
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text: "Post-steer detached wake finished cleanly." },
+      });
+      yield* opened.send(opened.usage);
+      assert.lengthOf(opened.offers, 2);
+      yield* opened.offers[1]!.dispatchIfCurrent!(Effect.void);
+      yield* opened.startTurn(3, true);
+      yield* TestClock.adjust("3 seconds");
+      const wakeFinished = yield* opened.until((event) => event.type === "turn.terminal");
+      const wakeTerminal = wakeFinished.at(-1);
+      assert.equal(
+        wakeTerminal?.type === "turn.terminal" && wakeTerminal.status,
+        "completed",
+        "handed-off watcher after a steered turn must preserve its own-input error bound for the next wake",
+      );
     }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "does not complete a second continuation steer from an uncommitted first steer's delayed USER_INPUT",
+    () =>
+      Effect.gen(function* () {
+        const { profileDirectory, appendStatusSteps } = yield* makeStatusStepAppender(
+          "t3-agy-cont-double-steer-",
+        );
+        const opened = yield* openSessionWithRunningCommand(
+          { IsDaemon: true, WaitMsBeforeAsync: 500 },
+          undefined,
+          { agentVersion: "1.5.11", holdsFirstPrompt: false },
+          { profileDirectory },
+        );
+        yield* opened.startTurn(1, false);
+        appendStatusSteps([
+          [14, 3, Buffer.from("Turn 1 prompt")],
+          [15, 3, Buffer.from("I'll render once the fetch finishes.")],
+        ]);
+        yield* opened.throughTerminal;
+        yield* opened.send({
+          sessionUpdate: "tool_call_update",
+          ...opened.command,
+          status: "completed",
+          rawOutput: { output: "Command exited with code 0.", exit_code: 0 },
+        });
+        assert.lengthOf(opened.offers, 1);
+        yield* opened.offers[0]!.dispatchIfCurrent!(Effect.void);
+        yield* opened.startTurn(2, true);
+        const followUp = { toolCallId: "call_cont_double", kind: "execute", title: "vp run build" };
+        yield* opened.send({ sessionUpdate: "tool_call", ...followUp, status: "in_progress" });
+        const continued = yield* opened.until(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.nativeItemRef?.nativeId === followUp.toolCallId,
+        );
+        const providerTurnId = continued.flatMap((event) =>
+          event.type === "provider_turn.updated" ? [event.providerTurn.id] : [],
+        )[0]!;
+        yield* opened.session.steerTurn({
+          threadId: ThreadId.make("thread-antigravity-wake"),
+          runId: RunId.make("run-antigravity-wake-2"),
+          providerThread: opened.providerThread,
+          providerTurnId,
+          message: {
+            messageId: MessageId.make("message-antigravity-cont-steer-a"),
+            text: "Steer A",
+            attachments: [],
+            createdBy: "user",
+            creationSource: "web",
+          },
+        });
+        const steerBId = MessageId.make("message-antigravity-cont-steer-b");
+        yield* opened.session.steerTurn({
+          threadId: ThreadId.make("thread-antigravity-wake"),
+          runId: RunId.make("run-antigravity-wake-2"),
+          providerThread: opened.providerThread,
+          providerTurnId,
+          message: {
+            messageId: steerBId,
+            text: "Steer B",
+            attachments: [],
+            createdBy: "user",
+            creationSource: "web",
+          },
+        });
+        yield* opened.send({ sessionUpdate: "tool_call_update", ...followUp, status: "completed" });
+        // Only Steer A's delayed USER_INPUT and reply land in SQLite; Steer B is never processed.
+        appendStatusSteps([
+          [14, 3, Buffer.from("Steer A")],
+          [15, 3, Buffer.from("Steer A finished.")],
+        ]);
+        yield* TestClock.adjust("16 minutes");
+        const silent = yield* opened.until((event) => event.type === "turn.terminal");
+        const terminal = silent.at(-1);
+        assert.equal(
+          terminal?.type === "turn.terminal" && terminal.status,
+          "failed",
+          "Turn 1's USER_INPUT must not make Steer B's offset zero when Steer A has not committed its input",
+        );
+        const steerBStatuses = silent.flatMap((event) =>
+          event.type === "steer.updated" && event.messageId === steerBId ? [event.status] : [],
+        );
+        assert.notInclude(steerBStatuses, "completed");
+        assert.equal(steerBStatuses.at(-1), "pending");
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "revalidates an early pre-ownership usage check 502 once a steer's own USER_INPUT commits",
+    () =>
+      Effect.gen(function* () {
+        const { profileDirectory, appendStatusSteps } =
+          yield* makeStatusStepAppender("t3-agy-early-usage-502-");
+        const badGateway = Buffer.from(
+          "Agent execution terminated due to error.\u0012agent executor error: HTTP 502 Bad Gateway",
+        );
+        const opened = yield* openSessionWithRunningCommand(
+          { WaitMsBeforeAsync: 10000 },
+          undefined,
+          { agentVersion: "1.5.11", holdsFirstPrompt: false },
+          {
+            profileDirectory,
+            onSteerPrompt: () => Effect.succeed({ stopReason: "end_turn" as const }),
+          },
+        );
+        yield* opened.startTurn(1, false);
+        const settled = yield* opened.throughPromptSettled;
+        yield* Queue.take(opened.promptSettledWithBackgroundWork);
+        const providerTurnId = settled.flatMap((event) =>
+          event.type === "provider_turn.updated" ? [event.providerTurn.id] : [],
+        )[0]!;
+        appendStatusSteps([
+          [14, 3, Buffer.from("initial prompt")],
+          [15, 3, Buffer.from("I'll render once the fetch finishes.")],
+        ]);
+        yield* opened.session.steerTurn({
+          threadId: ThreadId.make("thread-antigravity-wake"),
+          runId: RunId.make("run-antigravity-wake-1"),
+          providerThread: opened.providerThread,
+          providerTurnId,
+          message: {
+            messageId: MessageId.make("message-antigravity-early-usage-steer"),
+            text: "Steer while command runs",
+            attachments: [],
+            createdBy: "user",
+            creationSource: "web",
+          },
+        });
+        yield* Queue.take(opened.promptSettledWithBackgroundWork);
+        // Predecessor's delayed 502 + usage_update arrive BEFORE SQLite commits the steer's USER_INPUT.
+        appendStatusSteps([[17, 3, badGateway]]);
+        yield* opened.send({
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "Delayed predecessor 502" },
+        });
+        yield* opened.send(opened.usage);
+        yield* TestClock.adjust("100 millis");
+        // Now the steer's own USER_INPUT and successful reply commit and the command finishes.
+        appendStatusSteps([
+          [14, 3, Buffer.from("Steer while command runs")],
+          [15, 3, Buffer.from("Steer succeeded cleanly.")],
+        ]);
+        yield* opened.send({
+          sessionUpdate: "tool_call_update",
+          ...opened.command,
+          status: "completed",
+          rawOutput: { output: "Command exited with code 0.", exit_code: 0 },
+        });
+        yield* opened.send({
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "Steer succeeded cleanly." },
+        });
+        yield* opened.send(opened.usage);
+        yield* TestClock.adjust("3 seconds");
+        const finished = yield* opened.until((event) => event.type === "turn.terminal");
+        const terminal = finished.at(-1);
+        assert.equal(
+          terminal?.type === "turn.terminal" && terminal.status,
+          "completed",
+          "an early 502 recorded before replacement ownership must be cleared once the steer's USER_INPUT commits",
+        );
+      }).pipe(Effect.provide(layerSession)),
   );
 
   it.effect(
