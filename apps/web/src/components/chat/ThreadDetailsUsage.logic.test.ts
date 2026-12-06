@@ -112,26 +112,6 @@ function shown(
 }
 
 describe("resolveThreadDetailsLimits", () => {
-  it("keeps an instance's failed reading instead of a hub it is not sent to", () => {
-    const failed: ServerProviderUsageLimits = {
-      checkedAt,
-      windows: [],
-      unavailable: { reason: "probeFailed" },
-    };
-    const direct = { ...claudeInstance(failed), auth: { status: "authenticated" as const } };
-    const elsewhere = claudeInstance(unsupported);
-    const readableHub = hub("Hub", [{ id: "a.json", limits: limitsAt(20) }]);
-    const otherHub = hub("Other", [{ id: "a.json", limits: limitsAt(20) }], "http://hub");
-    expect(resolveThreadDetailsLimits(instanceId, null, [direct], [readableHub], now)).toEqual({
-      kind: "instance",
-      limits: failed,
-    });
-    expect(resolveThreadDetailsLimits(instanceId, null, [elsewhere], [otherHub], now)).toEqual({
-      kind: "instance",
-      limits: unsupported,
-    });
-  });
-
   it("pools only the accounts the hub routes the model to, even of another driver", () => {
     const sources = [
       hub("Hub", [

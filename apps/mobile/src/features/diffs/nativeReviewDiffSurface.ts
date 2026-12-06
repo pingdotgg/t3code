@@ -6,12 +6,14 @@ import {
   useRef,
   useState,
   type ComponentType,
+  type ReactNode,
   type Ref,
 } from "react";
-import { View, type NativeSyntheticEvent, type ViewProps } from "react-native";
+import { StyleSheet, View, type NativeSyntheticEvent, type ViewProps } from "react-native";
 import { requireNativeView } from "expo";
 import { msg, useMessages } from "gt-react-native";
 
+import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { NativeViewResolutionError } from "../../native/nativeViewResolutionError";
 
@@ -100,6 +102,11 @@ export interface NativeReviewDiffStyle {
   readonly fileHeaderPathRightPadding?: number;
   readonly fileHeaderCountColumnWidth?: number;
   readonly fileHeaderCountGap?: number;
+  /** Family names as React Native takes them; a system family name selects the platform font. */
+  readonly codeFontFamily?: string;
+  readonly uiFontFamily?: string;
+  /** Android only: bundled families register one file per name, so bold needs its own. */
+  readonly uiBoldFontFamily?: string;
   readonly codeFontSize?: number;
   readonly codeFontWeight?: string;
   readonly lineNumberFontSize?: number;
@@ -114,8 +121,6 @@ export interface NativeReviewDiffStyle {
   readonly fileHeaderSubtextFontWeight?: string;
   readonly fileHeaderStatusFontSize?: number;
   readonly fileHeaderStatusFontWeight?: string;
-  readonly emptyStateFontSize?: number;
-  readonly emptyStateFontWeight?: string;
 }
 
 export interface NativeReviewDiffViewProps extends ViewProps {
@@ -142,6 +147,8 @@ export interface NativeReviewDiffViewProps extends ViewProps {
   readonly bounces?: boolean;
   readonly refreshing?: boolean;
   readonly nativeViewRef?: Ref<NativeReviewDiffViewHandle>;
+  /** Shown over the blank surface until rows for `contentResetKey` are drawn; defaults to a spinner. */
+  readonly loadingFallback?: ReactNode;
   readonly onPullToRefresh?: (event: NativeSyntheticEvent<Record<string, never>>) => void;
   readonly onDebug?: (event: NativeSyntheticEvent<Record<string, unknown>>) => void;
   readonly onVisibleFileChange?: (
@@ -334,9 +341,14 @@ function NativeReviewDiffContent(
     tokensPatchJson,
     onRowsFailure,
     onDebug,
+    loadingFallback,
     ...nativeProps
   } = props;
   const nativeRef = useRef<NativeReviewDiffViewRef>(null);
+  const contentResetKey = props.contentResetKey ?? "";
+  // Native clears its rows on every key change, so each change waits for its own rows-decoded.
+  const [readiness, setReadiness] = useState({ key: contentResetKey, ready: false });
+  if (readiness.key !== contentResetKey) setReadiness({ key: contentResetKey, ready: false });
   useNativeReviewDiffPayload(
     nativeRef,
     "setRowsJson",
@@ -407,19 +419,54 @@ function NativeReviewDiffContent(
   }
 
   /* oxlint-disable react/refs -- The native view receives this ref; only event callbacks access its current value. */
-  return createElement(RawNativeView, {
+  const nativeView = createElement(RawNativeView, {
     ...nativeProps,
+    style: StyleSheet.absoluteFill,
     refreshEnabled: props.onPullToRefresh !== undefined,
     onDebug: (event) => {
-      if (event.nativeEvent.message === "rows-decode-failed") {
+      const { message } = event.nativeEvent;
+      if (message === "rows-decode-failed") {
         console.error("[native-review-diff] rows decode failed", event.nativeEvent.error);
         onRowsFailure();
+      }
+      if (message === "rows-decoded") {
+        // Builds that predate the key in this event still need the loading state cleared.
+        const decodedKey = event.nativeEvent.contentResetKey;
+        setReadiness((current) =>
+          typeof decodedKey !== "string" || current.key === decodedKey
+            ? { key: current.key, ready: true }
+            : current,
+        );
       }
       onDebug?.(event);
     },
     ref: nativeRef,
   });
   /* oxlint-enable react/refs */
+  // Always wrapped, so a caller toggling `loadingFallback` never remounts the native view.
+  return createElement(
+    View,
+    { style: props.style },
+    nativeView,
+    readiness.ready
+      ? null
+      : createElement(
+          View,
+          {
+            pointerEvents: "none",
+            style: [
+              StyleSheet.absoluteFill,
+              { paddingTop: props.contentInsetTop, paddingBottom: props.contentInsetBottom },
+            ],
+          },
+          loadingFallback ??
+            createElement(
+              View,
+              { style: { flex: 1, alignItems: "center", justifyContent: "center" } },
+              createElement(AppActivityIndicator, { size: "small" }),
+            ),
+        ),
+  );
 }
 
 export function resolveNativeReviewDiffView(): ComponentType<NativeReviewDiffViewProps> | null {

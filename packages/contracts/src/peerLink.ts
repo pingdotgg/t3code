@@ -63,7 +63,11 @@ export type PeerLinkCreateInput = typeof PeerLinkCreateInput.Type;
 export const PeerLinkRemoveInput = Schema.Struct({ environmentId: EnvironmentId });
 export type PeerLinkRemoveInput = typeof PeerLinkRemoveInput.Type;
 
-export const PeerLinkRemoveResult = Schema.Struct({ removed: Schema.Boolean });
+export const PeerLinkRemoveResult = Schema.Struct({
+  removed: Schema.Boolean,
+  // Whether the peer ended the link's session. Older servers never ask it to.
+  endedThere: Schema.optionalKey(Schema.Boolean),
+});
 export type PeerLinkRemoveResult = typeof PeerLinkRemoveResult.Type;
 
 /** Why linking or calling a peer failed, in words a user can act on. */
@@ -282,3 +286,16 @@ export class PeerLinkRequestError extends Schema.TaggedError<PeerLinkRequestErro
     return PEER_LINK_REQUEST_FAILURE_MESSAGES[this.reason];
   }
 }
+
+/**
+ * Moving a thread to a linked environment failed or was refused. The message
+ * says why and what to do; the move itself, when one started, records it too.
+ */
+export class ThreadHandoffError extends Schema.TaggedError<ThreadHandoffError>()(
+  "ThreadHandoffError",
+  {
+    reason: Schema.Literals(["not_found", "refused", "failed", "project_required"]),
+    message: Schema.String,
+    cause: Schema.optionalKey(Schema.Defect()),
+  },
+) {}
