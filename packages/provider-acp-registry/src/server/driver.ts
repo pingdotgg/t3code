@@ -953,7 +953,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
                       error.code === -32002 &&
                       (error.method === "session/load" || error.method === "session/resume")
                     ) {
-                      yield* confirmedAuthentication.forgetSession(existingSessionId);
+                      yield* recordProbeRead("missing");
                     }
                   }),
                 }

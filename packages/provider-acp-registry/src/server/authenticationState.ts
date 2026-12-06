@@ -107,7 +107,7 @@ export const makeAcpRegistryAuthenticationState = Effect.fn("makeAcpRegistryAuth
     ]);
     const confirmed = yield* Ref.make(saved?.binding === binding && saved.authenticated);
     const denied = new Set(saved?.binding === binding ? saved.deniedSessions : []);
-    const revisions = new Map<string, number>();
+    const revisions = new Map<string, { revision: number; readable: boolean }>();
     let nextRevision = 0;
     const directories = new Map(
       Object.entries(saved?.agent === agent ? (saved.sessionDirectories ?? {}) : {}),
@@ -145,13 +145,22 @@ export const makeAcpRegistryAuthenticationState = Effect.fn("makeAcpRegistryAuth
     if (saved && saved.binding !== binding) yield* persist(false);
     const beginVerification = (id: string, cwd?: string) => {
       const revision = ++nextRevision;
-      return (readable: boolean) =>
+      return (readable: boolean | "missing") =>
         lock.withPermit(
           Effect.gen(function* () {
-            if ((revisions.get(id) ?? 0) > revision) return !denied.has(id);
-            revisions.set(id, revision);
+            const previous = revisions.get(id);
+            if (previous && previous.revision > revision) return previous.readable;
+            revisions.set(id, { revision, readable: readable === true });
             if (cwd !== undefined) directories.set(id, cwd);
-            if (readable) {
+            if (readable === "missing") {
+              if (recoveredSessionId === id) {
+                recoveredSessionId = undefined;
+                removedDiscoverySession = true;
+              }
+              denied.delete(id);
+              recovering.delete(id);
+              directories.delete(id);
+            } else if (readable) {
               denied.delete(id);
               recovering.delete(id);
               recoveredSessionId = id;
@@ -161,7 +170,7 @@ export const makeAcpRegistryAuthenticationState = Effect.fn("makeAcpRegistryAuth
               recovering.add(id);
             }
             yield* persist(yield* Ref.get(confirmed));
-            return readable;
+            return readable === true;
           }),
         );
     };
@@ -170,20 +179,7 @@ export const makeAcpRegistryAuthenticationState = Effect.fn("makeAcpRegistryAuth
       recoverySessionIds: Effect.sync(() => [...recovering]),
       sessionDirectory: (id: string, current?: string) => current ?? directories.get(id),
       recoveredSession: Effect.sync(() => recoveredSessionId),
-      forgetSession: (id: string) =>
-        lock.withPermit(
-          Effect.gen(function* () {
-            revisions.set(id, ++nextRevision);
-            if (recoveredSessionId === id) {
-              recoveredSessionId = undefined;
-              removedDiscoverySession = true;
-            }
-            denied.delete(id);
-            recovering.delete(id);
-            directories.delete(id);
-            yield* persist(yield* Ref.get(confirmed));
-          }),
-        ),
+      forgetSession: (id: string) => beginVerification(id)("missing"),
       beginVerification,
       usePassiveStatusCheck: Effect.sync(() => {
         const passive = recovering.size > 0 || replacedRecoveringAgent || removedDiscoverySession;

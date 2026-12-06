@@ -554,19 +554,18 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
       .pipe(Effect.mapError(AcpRegistrySupport.toAcpRegistryOperationError));
 
     const openSession = Effect.gen(function* () {
-      const spawn = yield* isolateDeepSeekProbeHistory(
-        input.settings.commandPath,
-        resolved.spawn,
-      ).pipe(
-        Effect.mapError(
-          (cause) =>
-            new AcpRegistryOperationError({
-              reason: "probe_failed",
-              message: "Could not prepare temporary history for the DeepSeek Harness probe.",
-              cause,
-            }),
-        ),
-      );
+      const spawn = input.existingSessionId
+        ? resolved.spawn
+        : yield* isolateDeepSeekProbeHistory(input.settings.commandPath, resolved.spawn).pipe(
+            Effect.mapError(
+              (cause) =>
+                new AcpRegistryOperationError({
+                  reason: "probe_failed",
+                  message: "Could not prepare temporary history for the DeepSeek Harness probe.",
+                  cause,
+                }),
+            ),
+          );
       const initialization = yield* Ref.make<EffectAcpSchema.InitializeResponse | undefined>(
         undefined,
       );

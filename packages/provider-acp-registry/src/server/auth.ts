@@ -100,7 +100,9 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
   readonly onChanged: (authenticated: boolean) => Effect.Effect<void>;
   readonly recoverySessionIds?: Effect.Effect<ReadonlyArray<string>>;
   readonly sessionDirectory?: (id: string) => string | undefined;
-  readonly beginVerification?: (id: string) => (readable: boolean) => Effect.Effect<boolean>;
+  readonly beginVerification?: (
+    id: string,
+  ) => (readable: boolean | "missing") => Effect.Effect<boolean>;
   readonly makeRuntime?: (
     spawn: AcpSessionRuntime.AcpSpawnInput,
   ) => Effect.Effect<Runtime, ProviderSetupError, Scope.Scope>;
@@ -360,24 +362,16 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
           message: string,
         ) {
           const ids = yield* options.recoverySessionIds ?? Effect.succeed([]);
+          const canList = initialized.agentCapabilities?.sessionCapabilities?.list != null;
           if (
-            initialized.agentCapabilities?.sessionCapabilities?.list != null &&
-            (ids.length === 0 ||
-              (!initialized.agentCapabilities.loadSession &&
-                initialized.agentCapabilities.sessionCapabilities?.resume == null))
+            ids.length > 0 &&
+            (!canList ||
+              initialized.agentCapabilities?.loadSession ||
+              initialized.agentCapabilities?.sessionCapabilities?.resume != null)
           ) {
-            yield* session
-              .listSessions()
-              .pipe(
-                Effect.mapError((cause) =>
-                  failure("verify", "The provider could not list sessions after sign-in.", cause),
-                ),
-              );
-            return;
-          }
-          if (ids.length > 0) {
             let lastFailure: EffectAcpErrors.AcpError | undefined;
             let verified = false;
+            let missing = 0;
             for (const id of ids) {
               const record = options.beginVerification?.(id);
               const read = yield* Effect.result(
@@ -391,14 +385,29 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
               }
               lastFailure = read.failure;
               if (!isAcpRequestError(lastFailure)) break;
+              if (lastFailure.code === -32002) {
+                yield* record?.("missing") ?? Effect.void;
+                missing++;
+              }
               if (lastFailure.code === -32000) yield* record?.(false) ?? Effect.void;
             }
             if (verified) return;
-            return yield* failure(
-              "verify",
-              "The provider could not reopen the conversation after sign-in.",
-              lastFailure,
-            );
+            if (!canList || missing !== ids.length)
+              return yield* failure(
+                "verify",
+                "The provider could not reopen the conversation after sign-in.",
+                lastFailure,
+              );
+          }
+          if (canList) {
+            yield* session
+              .listSessions()
+              .pipe(
+                Effect.mapError((cause) =>
+                  failure("verify", "The provider could not list sessions after sign-in.", cause),
+                ),
+              );
+            return;
           }
           yield* session
             .start()
