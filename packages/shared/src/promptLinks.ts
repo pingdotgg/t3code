@@ -80,7 +80,6 @@ export function sanitizeLinkedPrompt(raw: string): LinkedPrompt {
       return kept;
     })
     .join("");
-  // A multiline prompt keeps its first line's indentation, as a sent message does.
   return { text: trimMessageText(text), hiddenCharacters };
 }
 
