@@ -1,4 +1,15 @@
+import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import type { PullRequestListLine } from "@t3tools/client-runtime/thread-pull-requests";
+import type { ThreadPullRequestLink } from "@t3tools/contracts";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
+import { msg } from "gt-react-native";
+
+import { m, type MessageResolver } from "../../i18n/messages";
+import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
+import { pullRequestStatus } from "../pull-requests/pullRequestStatus";
+
+export const MAX_INLINE_LINKED_PULL_REQUESTS = 3;
+const MAX_LINKED_PR_SUBTITLE_LENGTH = 44;
 
 const REGIONAL_INDICATOR = /^\p{RI}$/u;
 const EMOJI_SEQUENCE =
@@ -45,4 +56,78 @@ function truncateMiddle(value: string, maxLength: number): string {
 
 export function compactMenuBranchLabel(branch: string): string {
   return truncateMiddle(branch, 24);
+}
+
+function normalizePullRequestUrl(url: string): string {
+  return url.replace(/\/+$/, "");
+}
+
+export function selectInlineLinkedPullRequests(
+  lines: ReadonlyArray<PullRequestListLine>,
+  gitStatusPrUrl: string | null,
+  quickActionKind: string,
+  maxInline = MAX_INLINE_LINKED_PULL_REQUESTS,
+) {
+  const inline = lines.slice(0, maxInline);
+  const openCount = lines.filter(
+    (line) => line.link.snapshot === null || line.link.snapshot.state === "open",
+  ).length;
+  const normalizedStatusUrl =
+    gitStatusPrUrl === null ? null : normalizePullRequestUrl(gitStatusPrUrl);
+  const quickActionDuplicatesLinkedPr =
+    quickActionKind === "open_pr" &&
+    normalizedStatusUrl !== null &&
+    inline.some((line) => normalizePullRequestUrl(line.link.url) === normalizedStatusUrl);
+  return {
+    inline,
+    openCount,
+    totalCount: lines.length,
+    hasOverflow: lines.length > inline.length,
+    quickActionDuplicatesLinkedPr,
+  };
+}
+
+export function linkedPullRequestMenuIcon(link: ThreadPullRequestLink) {
+  return link.snapshot?.state === "merged" ? PullRequestGlyph.merged : PullRequestGlyph.pullRequest;
+}
+
+export function linkedPullRequestMenuTitle(link: ThreadPullRequestLink): string {
+  const { shortLabel } = (
+    sourceControlClients.findByChangeRequestUrl(link.url) ?? sourceControlClients.get(undefined)
+  ).changeRequest;
+  return `${shortLabel} #${link.number}`;
+}
+
+function truncateEnd(value: string, maxLength: number): string {
+  if (value.length <= maxLength) {
+    return value;
+  }
+  const limit = maxLength - 1;
+  let end = splitsSurrogatePair(value, limit) ? limit - 1 : limit;
+  for (const match of value.matchAll(EMOJI_SEQUENCE)) {
+    const start = match.index;
+    if (start >= limit) break;
+    if (start < limit && limit < start + match[0].length) {
+      end = start;
+      break;
+    }
+  }
+  if (/^\p{M}/u.test(value.slice(end))) {
+    end = value.slice(0, end).search(/\P{M}?\p{M}*$/u);
+  }
+  if (splitsFlag(value, end)) end -= 2;
+  return `${value.slice(0, Math.max(0, end)).trimEnd()}…`;
+}
+
+export function linkedPullRequestMenuSubtitle(
+  link: ThreadPullRequestLink,
+  resolve: MessageResolver = m,
+): string {
+  if (link.snapshot === null) {
+    return resolve(msg("Waiting for host state"));
+  }
+  return truncateEnd(
+    `${pullRequestStatus(link.snapshot, resolve).label} · ${link.snapshot.title}`,
+    MAX_LINKED_PR_SUBTITLE_LENGTH,
+  );
 }

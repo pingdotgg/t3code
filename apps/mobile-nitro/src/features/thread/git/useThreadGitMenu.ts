@@ -5,7 +5,12 @@ import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { resolveMergeBackTargetThreadId } from "@t3tools/client-runtime/state/thread-relationships";
 import { resolveLatestMergeBackRun } from "@t3tools/client-runtime/state/thread-workflows";
 import { resolveQuickAction } from "@t3tools/client-runtime/state/vcs";
-import type { ScopedThreadRef, VcsStatusResult } from "@t3tools/contracts";
+import {
+  pullRequestListLines,
+  resolveThreadPullRequestChains,
+  threadPullRequestKeyOf,
+} from "@t3tools/client-runtime/thread-pull-requests";
+import type { ScopedThreadRef, ThreadPullRequestLink, VcsStatusResult } from "@t3tools/contracts";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import { msg, plural, part, select } from "gt-i18n";
 import { useRef } from "react";
@@ -15,6 +20,7 @@ import { m as mNow, type MessageResolver, useMessages } from "../../../i18n/mess
 import type { DetailRoutes } from "../../../routes.ts";
 import { commandError } from "../../../state/forge.ts";
 import { appAtomRegistry } from "../../../state/registry.ts";
+import { environmentServerConfigsAtom } from "../../../state/threadList.ts";
 import {
   environmentThreadShells,
   projectAtomOrNone,
@@ -23,12 +29,22 @@ import {
 import type { MenuItem } from "../../../ui/NavigationBar.tsx";
 import { showAlert } from "../../../ui/uikit.ts";
 import {
+  changeRequestTermKind,
+  pullRequestStatus,
+} from "../../pull-requests/pullRequestPresentation.ts";
+import {
   openExistingPullRequest,
   pullThreadBranch,
   runThreadGitActionWithPrompt,
   termKind,
   useThreadGit,
 } from "./threadGit.ts";
+
+const MAX_INLINE_LINKED_PULL_REQUESTS = 3;
+const MAX_LINKED_PR_SUBTITLE_LENGTH = 44;
+
+const isOpenLink = (link: ThreadPullRequestLink) =>
+  link.snapshot === null || link.snapshot.state === "open";
 
 const REGIONAL_INDICATOR = /^\p{RI}$/u;
 const EMOJI_SEQUENCE =
@@ -42,6 +58,25 @@ function splitsFlag(value: string, offset: number): boolean {
     before += 1;
   }
   return before % 2 === 1 && REGIONAL_INDICATOR.test(value.slice(offset, offset + 2));
+}
+
+function truncateEnd(value: string, maxLength: number): string {
+  if (value.length <= maxLength) return value;
+  const limit = maxLength - 1;
+  let end = splitsSurrogatePair(value, limit) ? limit - 1 : limit;
+  for (const match of value.matchAll(EMOJI_SEQUENCE)) {
+    const start = match.index;
+    if (start >= limit) break;
+    if (start < limit && limit < start + match[0].length) {
+      end = start;
+      break;
+    }
+  }
+  if (/^\p{M}/u.test(value.slice(end))) {
+    end = value.slice(0, end).search(/\P{M}?\p{M}*$/u);
+  }
+  if (splitsFlag(value, end)) end -= 2;
+  return `${value.slice(0, Math.max(0, end)).trimEnd()}…`;
 }
 
 /** apps/mobile's compactMenuBranchLabel: long branch names keep their start and end. */
@@ -166,11 +201,25 @@ export function useThreadGitMenu(input: {
   const git = useThreadGit(threadRef);
   const { status, target, shell } = git;
   const project = useAtomValue(projectAtomOrNone(threadRef.environmentId, shell?.projectId));
+  const supportsPullRequestLinks = useAtomValue(
+    environmentServerConfigsAtom,
+    (configs) => configs.get(threadRef.environmentId) !== undefined,
+  );
   const busy = git.operationLabel !== null;
   const isRepo = status?.isRepo ?? true;
   const tracksRepositories = (project?.trackedFolders?.length ?? 0) > 0;
   // A plain folder that tracks repositories has no branch of its own; its turns still have diffs.
   const repositoriesOnly = !isRepo && tracksRepositories;
+
+  const linkedPrChains = resolveThreadPullRequestChains(
+    supportsPullRequestLinks ? (shell?.pullRequests ?? []) : [],
+  );
+  const linkedPrLines = [
+    ...pullRequestListLines(linkedPrChains.filter((chain) => chain.layers.some(isOpenLink))),
+    ...pullRequestListLines(linkedPrChains.filter((chain) => !chain.layers.some(isOpenLink))),
+  ];
+  const inlineLinkedPrs = linkedPrLines.slice(0, MAX_INLINE_LINKED_PULL_REQUESTS);
+  const openLinkedPrCount = linkedPrLines.filter((line) => isOpenLink(line.link)).length;
 
   const quickAction = (() => {
     if (!isRepo) {
@@ -246,6 +295,71 @@ export function useThreadGitMenu(input: {
   };
 
   const branchLabel = status?.refName ?? shell?.branch ?? m(msg("Detached HEAD"));
+  const statusPrUrl = status?.pr?.state === "open" ? status.pr.url.replace(/\/+$/, "") : null;
+  const quickActionDuplicatesLinkedPr =
+    quickAction.kind === "open_pr" &&
+    statusPrUrl !== null &&
+    inlineLinkedPrs.some((line) => line.link.url.replace(/\/+$/, "") === statusPrUrl);
+  const linkedPrTerm = changeRequestTermKind(
+    (inlineLinkedPrs[0]
+      ? (sourceControlClients.findByChangeRequestUrl(inlineLinkedPrs[0].link.url) ??
+        sourceControlClients.get(undefined))
+      : sourceControlClients.get(status?.sourceControlProvider?.kind)
+    ).changeRequest.singular,
+  );
+  const linkedPrMenuItems: MenuItem[] = [
+    ...inlineLinkedPrs.map((line) => {
+      const { link } = line;
+      const { shortLabel } = (
+        sourceControlClients.findByChangeRequestUrl(link.url) ?? sourceControlClients.get(undefined)
+      ).changeRequest;
+      return {
+        id: `git-linked-pr-${threadPullRequestKeyOf(link)}`,
+        title: `${shortLabel} #${link.number}`,
+        icon: link.snapshot?.state === "merged" ? "arrow.triangle.merge" : "arrow.triangle.pull",
+        subtitle:
+          link.snapshot === null
+            ? m(msg("Waiting for host state"))
+            : truncateEnd(
+                `${m(pullRequestStatus(link.snapshot).label)} · ${link.snapshot.title}`,
+                MAX_LINKED_PR_SUBTITLE_LENGTH,
+              ),
+        onPress: () => {
+          if (shell === null) return;
+          navigation.push("PullRequest", {
+            environmentId: shell.environmentId,
+            projectId: shell.projectId,
+            host: link.host,
+            repository: link.repository,
+            number: link.number,
+            title: link.snapshot?.title ?? `#${link.number}`,
+          });
+        },
+      };
+    }),
+    ...(linkedPrLines.length > inlineLinkedPrs.length
+      ? [
+          {
+            id: "git-linked-prs-all",
+            title: m(
+              msg`${select(
+                { term: linkedPrTerm },
+                {
+                  mr: "Linked merge requests",
+                  cr: "Linked change requests",
+                  other: "Linked pull requests",
+                },
+              )}`,
+            ),
+            icon: "square.3.layers.3d",
+            subtitle: m(
+              msg`${{ open: openLinkedPrCount }} open · ${{ linked: linkedPrLines.length }} linked`,
+            ),
+            onPress: () => navigation.push("ThreadPullRequests", threadRef),
+          },
+        ]
+      : []),
+  ];
   const items: MenuItem[] = [
     ...(repositoriesOnly
       ? // A worktree thread of such a folder still has a branch: its repositories are on it.
@@ -270,6 +384,10 @@ export function useThreadGitMenu(input: {
             subtitle: compactStatus(status, m),
             onPress: () => {},
           },
+        ]),
+    ...linkedPrMenuItems,
+    ...(!repositoriesOnly && !quickActionDuplicatesLinkedPr
+      ? [
           {
             id: "git-quick-action",
             title: quickAction.label,
@@ -280,7 +398,8 @@ export function useThreadGitMenu(input: {
               : {}),
             onPress: runQuickAction,
           },
-        ]),
+        ]
+      : []),
     {
       id: "git-review",
       title: m(msg("Review changes")),
