@@ -17,6 +17,8 @@ export function vibeModelEnvironmentVariableKey(name: string): string {
   return VIBE_MODEL_ENVIRONMENT_VARIABLES.some((variable) => variable === upper) ? upper : name;
 }
 
+const localModelFieldVisibility = { field: "localModelEnabled", values: ["true"] };
+
 export const VibeSettings = makeProviderSettingsSchema(
   {
     enabled: Schema.Boolean.pipe(
@@ -48,6 +50,7 @@ export const VibeSettings = makeProviderSettingsSchema(
         providerSettingsForm: {
           placeholder: "http://127.0.0.1:11434/v1",
           clearWhenEmpty: "omit",
+          visibleWhen: localModelFieldVisibility,
         },
       }),
     ),
@@ -60,6 +63,7 @@ export const VibeSettings = makeProviderSettingsSchema(
         providerSettingsForm: {
           placeholder: DEFAULT_VIBE_LOCAL_MODEL_ID,
           clearWhenEmpty: "omit",
+          visibleWhen: localModelFieldVisibility,
         },
       }),
     ),
