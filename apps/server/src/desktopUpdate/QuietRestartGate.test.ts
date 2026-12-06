@@ -6,14 +6,17 @@ import {
 import { assert, describe, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Ref from "effect/Ref";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as Admission from "./QuietRestartAdmission.ts";
 import {
   evaluateQuietRestartQuorum,
   isRemoteConnectedClientSession,
+  makeIdleMarkerSync,
   makeWithDeps,
 } from "./QuietRestartGate.ts";
 
@@ -432,5 +435,195 @@ describe("QuietRestartGate", () => {
       yield* gate.releaseRolloverFence();
       assert.equal(yield* Ref.get(retries), 2);
     }),
+  );
+
+  it.effect(
+    "retries acquiring the rollover fence and publishes the idle marker after transient in-flight work finishes",
+    () =>
+      Effect.gen(function* () {
+        const admission = yield* Admission.make();
+        const gate = yield* makeWithDeps(
+          {
+            hasActiveRun: Effect.succeed(false),
+            remoteClientCount: Effect.succeed(0),
+            hasRunningTerminalSubprocess: Effect.succeed(false),
+            publishUpdateMarker: Effect.void,
+          },
+          admission,
+        );
+
+        const inFlight = yield* Deferred.make<void>();
+        const proceed = yield* Deferred.make<void>();
+        const work = yield* admission
+          .admit(
+            "active_run",
+            Deferred.succeed(inFlight, undefined).pipe(Effect.andThen(Deferred.await(proceed))),
+          )
+          .pipe(Effect.forkScoped);
+        yield* Deferred.await(inFlight);
+
+        const decision = yield* gate.probe({
+          version: 1,
+          type: "quietRestartProbe",
+          requestId: "req-ui-only-retry",
+          targetVersion: "1.42.0",
+          targetProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
+          allowUiOnlyDetach: true,
+        });
+        assert.equal(decision.mode, "ui-only");
+        assert.isTrue(yield* gate.pendingBackendRollover);
+        assert.isTrue(yield* gate.isServerIdle);
+
+        const markerPublished = yield* Ref.make(false);
+        const publishCount = yield* Ref.make(0);
+        const sync = yield* makeIdleMarkerSync({
+          gate,
+          publishIdleMarker: Ref.set(markerPublished, true).pipe(
+            Effect.andThen(Ref.update(publishCount, (n) => n + 1)),
+          ),
+          removeIdleMarker: Ref.set(markerPublished, false),
+          retryInterval: Duration.seconds(1),
+        });
+
+        yield* sync(true);
+        assert.isFalse(yield* Ref.get(markerPublished));
+        assert.equal(yield* Ref.get(publishCount), 0);
+        assert.isFalse(yield* gate.isDraining);
+
+        yield* TestClock.adjust("1 second");
+        assert.isFalse(yield* Ref.get(markerPublished));
+        assert.isFalse(yield* gate.isDraining);
+
+        yield* Deferred.succeed(proceed, undefined);
+        yield* Fiber.join(work);
+
+        yield* TestClock.adjust("1 second");
+        assert.isTrue(yield* Ref.get(markerPublished));
+        assert.equal(yield* Ref.get(publishCount), 1);
+        assert.isTrue(yield* gate.isDraining);
+        assert.instanceOf(
+          yield* Effect.flip(admission.admit("active_run", Effect.succeed("started"))),
+          Admission.QuietRestartDrainingError,
+        );
+      }),
+  );
+
+  it.effect(
+    "retries re-acquiring the rollover fence inside holdRolloverFence and cancels retries on sync(false)",
+    () =>
+      Effect.gen(function* () {
+        const admission = yield* Admission.make();
+        const busyRef = yield* Ref.make(true);
+        const gate = yield* makeWithDeps(
+          {
+            hasActiveRun: Ref.get(busyRef),
+            remoteClientCount: Effect.succeed(0),
+            hasRunningTerminalSubprocess: Effect.succeed(false),
+            publishUpdateMarker: Effect.void,
+          },
+          admission,
+        );
+
+        const decision = yield* gate.probe({
+          version: 1,
+          type: "quietRestartProbe",
+          requestId: "req-hold-retry",
+          targetVersion: "1.42.0",
+          targetProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
+          allowUiOnlyDetach: true,
+        });
+        assert.equal(decision.mode, "ui-only");
+        yield* Ref.set(busyRef, false);
+
+        const scope = yield* Effect.scope;
+        const events = yield* Ref.make<ReadonlyArray<string>>([]);
+        const markerPublished = yield* Ref.make(false);
+        const reAcquireInFlight = yield* Deferred.make<void>();
+        const reAcquireProceed = yield* Deferred.make<void>();
+        const spawnedWork = yield* Ref.make<Fiber.Fiber<
+          void,
+          Admission.QuietRestartDrainingError
+        > | null>(null);
+        const interceptNextRelease = yield* Ref.make(true);
+
+        yield* admission.onLeaseReleased(
+          Effect.gen(function* () {
+            yield* Ref.update(events, (log) => [...log, "lease-released"]);
+            const shouldIntercept = yield* Ref.getAndSet(interceptNextRelease, false);
+            if (!shouldIntercept) return;
+            const fiber = yield* admission
+              .admit(
+                "active_run",
+                Deferred.succeed(reAcquireInFlight, undefined).pipe(
+                  Effect.andThen(Deferred.await(reAcquireProceed)),
+                ),
+              )
+              .pipe(Effect.forkIn(scope, { startImmediately: true }));
+            yield* Ref.set(spawnedWork, fiber);
+          }),
+        );
+
+        const sync = yield* makeIdleMarkerSync({
+          gate,
+          publishIdleMarker: Ref.set(markerPublished, true).pipe(
+            Effect.andThen(Ref.update(events, (log) => [...log, "publish"])),
+          ),
+          removeIdleMarker: Ref.set(markerPublished, false).pipe(
+            Effect.andThen(Ref.update(events, (log) => [...log, "remove"])),
+          ),
+          holdTimeout: Duration.seconds(5),
+          retryInterval: Duration.seconds(1),
+        });
+
+        yield* sync(true);
+        assert.isTrue(yield* Ref.get(markerPublished));
+        assert.isTrue(yield* gate.isDraining);
+
+        // Hold timeout withdraws the marker, releases the fence, and hits transient in-flight work on re-acquire.
+        yield* TestClock.adjust("5 seconds");
+        yield* Deferred.await(reAcquireInFlight);
+        assert.isFalse(yield* Ref.get(markerPublished));
+        assert.isFalse(yield* gate.isDraining);
+
+        // Completing the transient work lets the retry fiber re-acquire the fence and re-publish the marker.
+        yield* Deferred.succeed(reAcquireProceed, undefined);
+        const fiber = yield* Ref.get(spawnedWork);
+        if (fiber !== null) {
+          yield* Fiber.join(fiber);
+        }
+        yield* TestClock.adjust("1 second");
+        assert.isTrue(yield* Ref.get(markerPublished));
+        assert.isTrue(yield* gate.isDraining);
+
+        // sync(false) withdraws the marker before releasing the fence and clears the hold fiber.
+        yield* Ref.set(events, []);
+        yield* sync(false);
+        assert.isFalse(yield* Ref.get(markerPublished));
+        assert.isFalse(yield* gate.isDraining);
+        assert.deepEqual(yield* Ref.get(events), ["remove", "lease-released"]);
+
+        // sync(false) also cancels a pending retry fiber so advancing the clock does not publish later.
+        const retryInFlight = yield* Deferred.make<void>();
+        const retryProceed = yield* Deferred.make<void>();
+        const retryWork = yield* admission
+          .admit(
+            "active_run",
+            Deferred.succeed(retryInFlight, undefined).pipe(
+              Effect.andThen(Deferred.await(retryProceed)),
+            ),
+          )
+          .pipe(Effect.forkScoped);
+        yield* Deferred.await(retryInFlight);
+
+        yield* sync(true);
+        assert.isFalse(yield* Ref.get(markerPublished));
+        yield* sync(false);
+        yield* Deferred.succeed(retryProceed, undefined);
+        yield* Fiber.join(retryWork);
+
+        yield* TestClock.adjust("2 seconds");
+        assert.isFalse(yield* Ref.get(markerPublished));
+        assert.isFalse(yield* gate.isDraining);
+      }),
   );
 });

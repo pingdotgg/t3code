@@ -267,6 +267,88 @@ export const makeWithDeps = Effect.fn("desktopUpdate.quietRestartGate.makeWithDe
 // The desktop polls the idle marker every 2s, then waits out its home-ownership release grace
 // after SIGTERM, so a rollover in progress stays inside this bound before the fence re-arms.
 const ROLLOVER_FENCE_HOLD_TIMEOUT = Duration.seconds(30);
+const ROLLOVER_FENCE_RETRY_INTERVAL = Duration.seconds(1);
+
+export const makeIdleMarkerSync = Effect.fn("desktopUpdate.quietRestartGate.makeIdleMarkerSync")(
+  function* (options: {
+    readonly gate: QuietRestartGate["Service"];
+    readonly publishIdleMarker: Effect.Effect<void>;
+    readonly removeIdleMarker: Effect.Effect<void>;
+    readonly holdTimeout?: Duration.Input;
+    readonly retryInterval?: Duration.Input;
+  }) {
+    const { gate, publishIdleMarker, removeIdleMarker } = options;
+    const holdTimeout = options.holdTimeout ?? ROLLOVER_FENCE_HOLD_TIMEOUT;
+    const retryInterval = options.retryInterval ?? ROLLOVER_FENCE_RETRY_INTERVAL;
+    const rolloverHold = yield* FiberHandle.make<void>();
+
+    // Retry while a rollover stays pending and idle: admission.inFlight blocks acquireRolloverFence
+    // without flipping isServerIdle, so Stream.changes will not re-emit once transient work finishes.
+    const retryRolloverFence = Effect.gen(function* () {
+      while (true) {
+        yield* Effect.sleep(retryInterval);
+        const [pendingRollover, idle] = yield* Effect.all(
+          [gate.pendingBackendRollover, gate.isServerIdle],
+          { concurrency: "unbounded" },
+        );
+        if (!pendingRollover || !idle) return false;
+        if (yield* gate.acquireRolloverFence()) {
+          yield* publishIdleMarker;
+          return true;
+        }
+      }
+    });
+
+    // The published marker authorizes the desktop to SIGTERM this backend, so the fence stays
+    // held through the rollover; the hold first withdraws the marker, then re-arms only if the
+    // backend is still idle so work refused in the meantime is retried.
+    const holdRolloverFence = Effect.gen(function* () {
+      while (true) {
+        yield* Effect.sleep(holdTimeout);
+        yield* removeIdleMarker;
+        yield* gate.releaseRolloverFence();
+        const [pendingRollover, idle] = yield* Effect.all(
+          [gate.pendingBackendRollover, gate.isServerIdle],
+          { concurrency: "unbounded" },
+        );
+        if (!pendingRollover || !idle) return;
+        if (yield* gate.acquireRolloverFence()) {
+          yield* publishIdleMarker;
+          continue;
+        }
+        if (!(yield* retryRolloverFence)) return;
+      }
+    });
+
+    const retryAndHoldRolloverFence = Effect.gen(function* () {
+      if (yield* retryRolloverFence) {
+        yield* holdRolloverFence;
+      }
+    });
+
+    return Effect.fn("desktopUpdate.quietRestartGate.syncIdleMarker")(function* (idle: boolean) {
+      yield* Effect.gen(function* () {
+        const pendingRollover = yield* gate.pendingBackendRollover;
+        if (!pendingRollover || !idle) {
+          // Withdraw the marker before re-opening admission: a release listener can re-start
+          // refused work, and the marker authorizes the desktop to SIGTERM this backend.
+          yield* FiberHandle.clear(rolloverHold);
+          yield* removeIdleMarker;
+          yield* gate.releaseRolloverFence();
+          return;
+        }
+        if (!(yield* gate.acquireRolloverFence())) {
+          yield* FiberHandle.clear(rolloverHold);
+          yield* removeIdleMarker;
+          yield* FiberHandle.run(rolloverHold, retryAndHoldRolloverFence);
+          return;
+        }
+        yield* publishIdleMarker;
+        yield* FiberHandle.run(rolloverHold, holdRolloverFence);
+      }).pipe(Effect.ignore);
+    });
+  },
+);
 
 export const layer = Layer.effect(
   QuietRestartGate,
@@ -287,8 +369,6 @@ export const layer = Layer.effect(
     const idleMarkerFile = path.join(runtimeDir, DESKTOP_BACKEND_IDLE_MARKER_FILE);
     const idleMarkerTempFile = `${idleMarkerFile}.tmp`;
 
-    const rolloverHold = yield* FiberHandle.make<void>();
-
     const publishIdleMarker = Effect.gen(function* () {
       const updatedAt = yield* Clock.currentTimeMillis;
       const payload = yield* encodeBackendIdleMarker({
@@ -301,48 +381,9 @@ export const layer = Layer.effect(
       yield* fileSystem.rename(idleMarkerTempFile, idleMarkerFile);
     }).pipe(
       Effect.ensuring(fileSystem.remove(idleMarkerTempFile, { force: true }).pipe(Effect.ignore)),
+      Effect.ignore,
     );
     const removeIdleMarker = fileSystem.remove(idleMarkerFile, { force: true }).pipe(Effect.ignore);
-
-    // The published marker authorizes the desktop to SIGTERM this backend, so the fence stays
-    // held through the rollover; the hold first withdraws the marker, then re-arms only if the
-    // backend is still idle so work refused in the meantime is retried.
-    const holdRolloverFence = Effect.gen(function* () {
-      while (true) {
-        yield* Effect.sleep(ROLLOVER_FENCE_HOLD_TIMEOUT);
-        yield* removeIdleMarker;
-        yield* gate.releaseRolloverFence();
-        const [pendingRollover, idle] = yield* Effect.all(
-          [gate.pendingBackendRollover, gate.isServerIdle],
-          { concurrency: "unbounded" },
-        );
-        if (!pendingRollover || !idle) return;
-        if (!(yield* gate.acquireRolloverFence())) return;
-        yield* publishIdleMarker.pipe(Effect.ignore);
-      }
-    });
-
-    const syncIdleMarker = Effect.fn("desktopUpdate.quietRestartGate.syncIdleMarker")(function* (
-      idle: boolean,
-    ) {
-      yield* Effect.gen(function* () {
-        const pendingRollover = yield* gate.pendingBackendRollover;
-        if (!pendingRollover || !idle) {
-          // Withdraw the marker before re-opening admission: a release listener can re-start
-          // refused work, and the marker authorizes the desktop to SIGTERM this backend.
-          yield* FiberHandle.clear(rolloverHold);
-          yield* removeIdleMarker;
-          yield* gate.releaseRolloverFence();
-          return;
-        }
-        if (!(yield* gate.acquireRolloverFence())) {
-          yield* removeIdleMarker;
-          return;
-        }
-        yield* publishIdleMarker.pipe(Effect.ignore);
-        yield* FiberHandle.run(rolloverHold, holdRolloverFence);
-      }).pipe(Effect.ignore);
-    });
 
     yield* Effect.addFinalizer(() =>
       fileSystem.remove(idleMarkerFile, { force: true }).pipe(Effect.ignore),
@@ -371,6 +412,12 @@ export const layer = Layer.effect(
       },
       admission,
     );
+
+    const syncIdleMarker = yield* makeIdleMarkerSync({
+      gate,
+      publishIdleMarker,
+      removeIdleMarker,
+    });
 
     if (config.mode === "desktop" && config.desktopTelemetryControlFd !== undefined) {
       yield* receiver.quietRestartRequests.pipe(
