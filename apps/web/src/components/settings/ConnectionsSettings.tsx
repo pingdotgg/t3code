@@ -1882,11 +1882,11 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
                 if (value === "map" || value === "list") setPickedEnvironmentsView(value);
               }}
             >
-              <Toggle value="map">
-                {gt({ context: "view switch: show machines as a diagram" })`Map`}
-              </Toggle>
               <Toggle value="list">
                 {gt({ context: "view switch: show items as a list" })`List`}
+              </Toggle>
+              <Toggle value="map">
+                {gt({ context: "view switch: show machines as a diagram" })`Map`}
               </Toggle>
             </ToggleGroup>
           ) : null
