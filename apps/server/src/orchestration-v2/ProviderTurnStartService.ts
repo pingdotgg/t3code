@@ -766,11 +766,12 @@ export const layer: Layer.Layer<
       );
       // Carried forward until a provider turn accepts them, also after a provider switch. A fresh
       // session starts without them, and an unscheduled fresh run retires them. A schedule's fresh
-      // run is a side conversation, so the thread's next turn still gets them.
+      // run is a side conversation, so the thread's next turn still gets them. Rewinding the turn
+      // that carried one takes it out of the session, so the next turn sends it again.
       const carriedSideChatHandoffs = projection.contextHandoffs.filter(
         (handoff) =>
           isSideChatHandoff(handoff) &&
-          handoff.delivery === undefined &&
+          (handoff.delivery === undefined || isForkHistoryOfRewoundRun(handoff)) &&
           isPendingForRun(handoff, true),
       );
       const sideChatHandoff = run.freshContext === true ? undefined : carriedSideChatHandoffs[0];
@@ -2622,6 +2623,8 @@ export const layer: Layer.Layer<
                     : [
                         persistHandoff({
                           ...sideChatHandoff,
+                          // This run carries it now; rewinding an earlier one no longer drops it.
+                          targetRunId: run.id,
                           toProviderThreadId: targetThread.id,
                           delivery: { nativeThreadId, status: "inline" as const, itemIds: [] },
                         }),
