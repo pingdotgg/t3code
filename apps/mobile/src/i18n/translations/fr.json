@@ -13636,5 +13636,8 @@
   "3f48a92617b7e6ce": "Épinglés",
   "f505b62311ba6476": "Autres environnements",
   "3b4b7b3a42fdd919": ["Désépingler ", ["title"]],
-  "d026e4c5624bd14c": ["Épingler ", ["title"]]
+  "d026e4c5624bd14c": ["Épingler ", ["title"]],
+  "8ebbb82b7ac702e5": "Choisissez une ou plusieurs équipes Linear pour chaque projet, et affinez éventuellement par projets. Leurs tickets s'affichent à côté de ceux du dépôt, et les agents créent les nouveaux tickets dans le premier, sauf si vous leur indiquez une autre destination.",
+  "94d5d871c2a5247f": [["project"], " · Projets Linear"],
+  "a050ac81f107807d": ["Projet Linear pour ", ["project"]]
 }

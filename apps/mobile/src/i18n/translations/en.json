@@ -13376,5 +13376,8 @@
   "3f48a92617b7e6ce": "Pinned",
   "f505b62311ba6476": "Other environments",
   "3b4b7b3a42fdd919": ["Unpin ", ["title"]],
-  "d026e4c5624bd14c": ["Pin ", ["title"]]
+  "d026e4c5624bd14c": ["Pin ", ["title"]],
+  "8ebbb82b7ac702e5": "Pick one or more Linear teams for each project, and optionally narrow to specific projects. Their issues list beside the repository's own, and agents file new issues in the first one unless asked for another.",
+  "94d5d871c2a5247f": [["project"], " · Linear projects"],
+  "a050ac81f107807d": ["Linear project for ", ["project"]]
 }

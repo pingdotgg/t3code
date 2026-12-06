@@ -13579,5 +13579,8 @@
   "3f48a92617b7e6ce": "Fixados",
   "f505b62311ba6476": "Outros ambientes",
   "3b4b7b3a42fdd919": ["Desafixar ", ["title"]],
-  "d026e4c5624bd14c": ["Fixar ", ["title"]]
+  "d026e4c5624bd14c": ["Fixar ", ["title"]],
+  "8ebbb82b7ac702e5": "Escolha uma ou mais equipes do Linear para cada projeto e, se quiser, restrinja a projetos específicos. As issues delas aparecem ao lado das do repositório, e os agentes criam novas issues no primeiro, a menos que outro seja pedido.",
+  "94d5d871c2a5247f": [["project"], " · Projetos do Linear"],
+  "a050ac81f107807d": ["Projeto do Linear para ", ["project"]]
 }

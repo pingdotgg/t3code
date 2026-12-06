@@ -13629,5 +13629,8 @@
   "3f48a92617b7e6ce": "Angeheftet",
   "f505b62311ba6476": "Andere Umgebungen",
   "3b4b7b3a42fdd919": [["title"], " loslösen"],
-  "d026e4c5624bd14c": [["title"], " anheften"]
+  "d026e4c5624bd14c": [["title"], " anheften"],
+  "8ebbb82b7ac702e5": "Wähle für jedes Projekt ein oder mehrere Linear-Teams und grenze sie optional auf bestimmte Projekte ein. Ihre Issues erscheinen neben denen des Repositorys, und Agenten legen neue Issues im ersten an, sofern kein anderes verlangt wird.",
+  "94d5d871c2a5247f": [["project"], " · Linear-Projekte"],
+  "a050ac81f107807d": ["Linear-Projekt für ", ["project"]]
 }

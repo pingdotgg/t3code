@@ -24533,5 +24533,8 @@
   "dad537d19fd2b20d": [["free"], " wolne z ", ["total"]],
   "5e392fe6184a9cfd": ["Zajęto ", ["percent"], "%"],
   "41301931ddd142c7": ["Zajęto ", ["used"], " z ", ["total"], ", ", ["free"], " wolne"],
-  "8c4d63afc3ec27fc": "Mało miejsca na dysku"
+  "8c4d63afc3ec27fc": "Mało miejsca na dysku",
+  "8ebbb82b7ac702e5": "Wybierz jeden lub więcej zespołów Linear dla każdego projektu i opcjonalnie zawęź do konkretnych projektów. Ich zgłoszenia wyświetlają się obok zgłoszeń samego repozytorium, a agenci zakładają nowe zgłoszenia w pierwszym z nich, chyba że zostaną poproszeni o inny.",
+  "94d5d871c2a5247f": [["project"], " · Projekty Linear"],
+  "a050ac81f107807d": ["Projekt Linear dla ", ["project"]]
 }

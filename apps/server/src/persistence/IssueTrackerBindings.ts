@@ -23,6 +23,7 @@ const BindingRow = Schema.Struct({
   accountId: Schema.NullOr(IssueTrackerAccountId),
   scope: Schema.String,
   additionalScopes: Schema.fromJsonString(Schema.Array(Schema.String)),
+  subScopes: Schema.fromJsonString(Schema.Array(Schema.String)),
 });
 
 const AccountRow = Schema.Struct({
@@ -75,7 +76,7 @@ export class IssueTrackerBindingsRepository extends Context.Service<
   }
 >()("t3/persistence/IssueTrackerBindings/IssueTrackerBindingsRepository") {}
 
-const encodeAdditionalScopes = Schema.encodeEffect(BindingRow.fields.additionalScopes);
+const encodeStringArray = Schema.encodeEffect(BindingRow.fields.additionalScopes);
 
 function toSqlOrDecodeError(sqlOperation: string, decodeOperation: string) {
   return (cause: unknown): IssueTrackerBindingsRepositoryError =>
@@ -89,7 +90,7 @@ const make = Effect.gen(function* () {
 
   const select = sql`
     SELECT project_id AS "projectId", tracker AS "tracker", account_id AS "accountId",
-      scope AS "scope", additional_scopes AS "additionalScopes"
+      scope AS "scope", additional_scopes AS "additionalScopes", sub_scopes AS "subScopes"
     FROM issue_tracker_bindings
   `;
   const listRows = SqlSchema.findAll({
@@ -117,13 +118,14 @@ const make = Effect.gen(function* () {
           (rows) =>
             new Map(
               rows.map(
-                ({ projectId, accountId, additionalScopes, ...binding }) =>
+                ({ projectId, accountId, additionalScopes, subScopes, ...binding }) =>
                   [
                     projectId,
                     {
                       ...binding,
                       ...(accountId === null ? {} : { accountId }),
                       ...(additionalScopes.length === 0 ? {} : { additionalScopes }),
+                      ...(subScopes.length === 0 ? {} : { subScopes }),
                     },
                   ] as const,
               ),
@@ -138,19 +140,18 @@ const make = Effect.gen(function* () {
           yield* sql`DELETE FROM issue_tracker_bindings WHERE project_id = ${input.projectId}`;
           return;
         }
-        const additionalScopes = yield* encodeAdditionalScopes(
-          input.binding.additionalScopes ?? [],
-        );
+        const additionalScopes = yield* encodeStringArray(input.binding.additionalScopes ?? []);
+        const subScopes = yield* encodeStringArray(input.binding.subScopes ?? []);
         yield* sql`
-              INSERT INTO issue_tracker_bindings (project_id, tracker, account_id, scope, additional_scopes, updated_at)
+              INSERT INTO issue_tracker_bindings (project_id, tracker, account_id, scope, additional_scopes, sub_scopes, updated_at)
               VALUES (
                 ${input.projectId}, ${input.binding.tracker}, ${input.binding.accountId ?? null},
-                ${input.binding.scope}, ${additionalScopes}, ${input.updatedAt}
+                ${input.binding.scope}, ${additionalScopes}, ${subScopes}, ${input.updatedAt}
               )
               ON CONFLICT (project_id)
               DO UPDATE SET tracker = excluded.tracker, account_id = excluded.account_id,
                 scope = excluded.scope, additional_scopes = excluded.additional_scopes,
-                updated_at = excluded.updated_at
+                sub_scopes = excluded.sub_scopes, updated_at = excluded.updated_at
             `;
       },
       Effect.mapError(toSqlOrDecodeError("setIssueTrackerBinding", "IssueTrackerBinding")),

@@ -2,12 +2,20 @@ import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { isSourceControlProviderOffered } from "@t3tools/client-runtime/operations/projects";
 import {
   boundIssueTrackerScopes,
+  boundIssueTrackerSubScopes,
+  hasIssueTrackerSubScopes,
   hasIssueTrackerTeams,
+  issueTrackerAllSubScopesLabel,
   issueTrackerBindInput,
   issueTrackerBindingFor,
   issueTrackerBindings,
   issueTrackerConnectFailure,
+  issueTrackerProjectsDescription,
   issueTrackerScopeOptions,
+  issueTrackerSubScopeName,
+  issueTrackerSubScopeOptions,
+  issueTrackerSubScopePickerLabel,
+  issueTrackerSubScopeRowLabel,
   issueTrackerSummary,
 } from "@t3tools/client-runtime/state/issue-trackers";
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
@@ -999,21 +1007,45 @@ function IssueTrackerProjectsSection(props: {
   const projects = useAtomValue(environmentProjects.projectsAtom).filter(
     (project) => project.environmentId === environmentId,
   );
-  const [picks, setPicks] = useState<Partial<Record<ProjectId, ReadonlyArray<string>>>>({});
+  const [picks, setPicks] = useState<
+    Partial<
+      Record<
+        ProjectId,
+        { readonly scopes: ReadonlyArray<string>; readonly subScopes: ReadonlyArray<string> }
+      >
+    >
+  >({});
   const [saving, setSaving] = useState(false);
-  const held = Object.values(picks).some((scopes) => scopes !== undefined);
+  const held = Object.values(picks).some((pick) => pick !== undefined);
   if (held && !saving && !props.refreshing && !props.refreshFailed) setPicks({});
   const busy = saving || (held && props.refreshing);
   const bound = (projectId: ProjectId) =>
-    picks[projectId] ?? boundIssueTrackerScopes(tracker, props.bindings[projectId]);
-  const change = async (projectId: ProjectId, scopes: ReadonlyArray<string>) => {
+    picks[projectId] ?? {
+      scopes: boundIssueTrackerScopes(tracker, props.bindings[projectId]),
+      subScopes: boundIssueTrackerSubScopes(tracker, props.bindings[projectId]),
+    };
+  const change = async (
+    projectId: ProjectId,
+    scopes: ReadonlyArray<string>,
+    subScopes?: ReadonlyArray<string>,
+  ) => {
     if (props.disabled || busy) return;
-    const binding = issueTrackerBindingFor(tracker, bound(projectId), scopes);
+    const current = bound(projectId);
+    const binding = issueTrackerBindingFor(
+      tracker,
+      current.scopes,
+      scopes,
+      current.subScopes,
+      subScopes,
+    );
     const before = picks[projectId];
     setSaving(true);
-    setPicks((current) => ({
-      ...current,
-      [projectId]: boundIssueTrackerScopes(tracker, binding ?? undefined),
+    setPicks((prev) => ({
+      ...prev,
+      [projectId]: {
+        scopes: boundIssueTrackerScopes(tracker, binding ?? undefined),
+        subScopes: boundIssueTrackerSubScopes(tracker, binding ?? undefined),
+      },
     }));
     const result = await runAtomCommand(
       appAtomRegistry,
@@ -1021,13 +1053,15 @@ function IssueTrackerProjectsSection(props: {
       { environmentId, input: issueTrackerBindInput(projectId, tracker, binding) },
       { label: `bind project to ${tracker.displayName}` },
     );
-    if (result._tag !== "Success") setPicks((current) => ({ ...current, [projectId]: before }));
+    if (result._tag !== "Success") setPicks((prev) => ({ ...prev, [projectId]: before }));
     setSaving(false);
   };
   const locked = props.disabled || busy;
-  const rows = projects.map((project) => {
+  const rows = projects.flatMap((project) => {
     // A project bound to another tracker or account keeps that binding; this row shows it unbound.
-    const value = bound(project.id);
+    const current = bound(project.id);
+    const value = current.scopes;
+    const subValue = current.subScopes;
     const options = [
       { key: UNBOUND, title: m(msg("Not bound")), selected: value.length === 0 },
       ...issueTrackerScopeOptions(tracker, value)
@@ -1056,7 +1090,7 @@ function IssueTrackerProjectsSection(props: {
               : [...value, key],
         );
       });
-    return (
+    const projectRow = (
       <GroupedRow
         key={project.id}
         icon="folder"
@@ -1071,14 +1105,56 @@ function IssueTrackerProjectsSection(props: {
         {...(locked ? { tint: theme.tertiary } : { onPress: pick, chevron: true })}
       />
     );
+    const subScopeNoun = tracker.subScopeNoun;
+    if (!subScopeNoun || !hasIssueTrackerSubScopes(tracker, value, subValue)) return [projectRow];
+    const subOptions = [
+      {
+        key: UNBOUND,
+        title: issueTrackerAllSubScopesLabel(tracker, m),
+        selected: subValue.length === 0,
+      },
+      ...issueTrackerSubScopeOptions(tracker, value, subValue)
+        .filter((subScope) => subScope.addable)
+        .map((subScope) => ({
+          key: subScope.key,
+          title: subScope.name,
+          selected: subValue.includes(subScope.key),
+        })),
+    ];
+    const pickSubScope = () =>
+      void chooseOption(
+        issueTrackerSubScopePickerLabel(tracker, project.title, m),
+        subOptions,
+      ).then((index) => {
+        const key = subOptions[index]?.key;
+        if (key === undefined) return;
+        void change(
+          project.id,
+          value,
+          key === UNBOUND
+            ? []
+            : subValue.includes(key)
+              ? subValue.filter((subScope) => subScope !== key)
+              : [...subValue, key],
+        );
+      });
+    return [
+      projectRow,
+      <GroupedRow
+        key={`${project.id}:sub-scopes`}
+        icon="doc.text"
+        title={issueTrackerSubScopeRowLabel(tracker, project.title, m)}
+        detail={
+          subValue.length === 0
+            ? issueTrackerAllSubScopesLabel(tracker, m)
+            : subValue.map((key) => issueTrackerSubScopeName(tracker, key)).join(", ")
+        }
+        {...(locked ? { tint: theme.tertiary } : { onPress: pickSubScope, chevron: true })}
+      />,
+    ];
   });
   return (
-    <GroupedSection
-      title={m(msg("Projects"))}
-      footer={m(
-        msg`Pick one or more ${{ tracker: tracker.displayName }} ${{ scope: tracker.scopeNoun }}s for each project. Their issues list beside the repository's own, and agents file new issues in the first one unless asked for another.`,
-      )}
-    >
+    <GroupedSection title={m(msg("Projects"))} footer={issueTrackerProjectsDescription(tracker, m)}>
       {rows}
     </GroupedSection>
   );

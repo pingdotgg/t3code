@@ -614,6 +614,8 @@ export const StandaloneIssueTrackerDescriptor = Schema.Struct({
   host: TrimmedNonEmptyString,
   /** What the tracker calls its container, in the singular: "team" on Linear, "project" on Jira. */
   scopeNoun: TrimmedNonEmptyString,
+  /** Optional sub-container inside a scope, in the singular: "project" on Linear. */
+  subScopeNoun: Schema.optional(TrimmedNonEmptyString),
   credential: Schema.Struct({
     /** What the tracker calls the credential: "Personal API key", "API token". */
     label: TrimmedNonEmptyString,
@@ -641,6 +643,8 @@ export const MAX_ISSUE_TRACKER_ADDITIONAL_SCOPES = 250;
 /**
  * Which standalone tracker scopes a project's issues come from, beside its git host's own.
  * `scope` is where agents file new issues; `additionalScopes` are listed and written too.
+ * `subScopes`, when present, narrows listings to those sub-containers (e.g. Linear projects) and
+ * attaches new issues to the first matching one.
  */
 export const IssueTrackerProjectBinding = Schema.Struct({
   tracker: IssueTrackerKind,
@@ -648,6 +652,11 @@ export const IssueTrackerProjectBinding = Schema.Struct({
   accountId: Schema.optional(IssueTrackerAccountId),
   scope: TrimmedNonEmptyString,
   additionalScopes: Schema.optionalKey(
+    Schema.Array(TrimmedNonEmptyString).check(
+      Schema.isMaxLength(MAX_ISSUE_TRACKER_ADDITIONAL_SCOPES),
+    ),
+  ),
+  subScopes: Schema.optionalKey(
     Schema.Array(TrimmedNonEmptyString).check(
       Schema.isMaxLength(MAX_ISSUE_TRACKER_ADDITIONAL_SCOPES),
     ),
@@ -660,10 +669,17 @@ export const issueTrackerBindingScopes = (binding: IssueTrackerProjectBinding) =
   ...(binding.additionalScopes ?? []),
 ];
 
+const IssueTrackerSubScope = Schema.Struct({
+  key: TrimmedNonEmptyString,
+  name: TrimmedNonEmptyString,
+});
+
 /** One container the connected account can read, offered when a project is bound. */
 export const IssueTrackerScope = Schema.Struct({
   key: TrimmedNonEmptyString,
   name: TrimmedNonEmptyString,
+  /** Optional sub-containers inside this scope (e.g. Linear projects belonging to a team). */
+  subScopes: Schema.optional(Schema.Array(IssueTrackerSubScope)),
 });
 export type IssueTrackerScope = typeof IssueTrackerScope.Type;
 

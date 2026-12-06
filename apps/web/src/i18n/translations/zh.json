@@ -21339,5 +21339,8 @@
   "dad537d19fd2b20d": ["剩余 ", ["free"], "（共 ", ["total"], "）"],
   "5e392fe6184a9cfd": ["已用 ", ["percent"], "%"],
   "41301931ddd142c7": ["已用 ", ["used"], " / ", ["total"], "，剩余 ", ["free"]],
-  "8c4d63afc3ec27fc": "磁盘空间不足"
+  "8c4d63afc3ec27fc": "磁盘空间不足",
+  "8ebbb82b7ac702e5": "为每个项目选择一个或多个 Linear 团队，并可按需限定到特定的项目。它们的 issue 会列在仓库自身的 issue 旁；除非另有指定，智能体会在第一个中创建新 issue。",
+  "94d5d871c2a5247f": [["project"], " · Linear 项目"],
+  "a050ac81f107807d": [["project"], " 的 Linear 项目"]
 }

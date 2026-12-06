@@ -13449,5 +13449,8 @@
   "3f48a92617b7e6ce": "Fästa",
   "f505b62311ba6476": "Andra miljöer",
   "3b4b7b3a42fdd919": ["Lossa ", ["title"]],
-  "d026e4c5624bd14c": ["Fäst ", ["title"]]
+  "d026e4c5624bd14c": ["Fäst ", ["title"]],
+  "8ebbb82b7ac702e5": "Välj ett eller flera Linear-team för varje projekt och avgränsa valfritt till specifika projekt. Deras ärenden listas bredvid repots egna, och agenter skapar nya ärenden i det första om de inte ombeds välja ett annat.",
+  "94d5d871c2a5247f": [["project"], " · Linear-projekt"],
+  "a050ac81f107807d": ["Linear-projekt för ", ["project"]]
 }

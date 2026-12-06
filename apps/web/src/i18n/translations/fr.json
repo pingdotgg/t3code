@@ -23003,5 +23003,8 @@
   "dad537d19fd2b20d": [["free"], " libres sur ", ["total"]],
   "5e392fe6184a9cfd": [["percent"], " % utilisé"],
   "41301931ddd142c7": [["used"], " sur ", ["total"], " utilisés, ", ["free"], " libres"],
-  "8c4d63afc3ec27fc": "Espace disque faible"
+  "8c4d63afc3ec27fc": "Espace disque faible",
+  "8ebbb82b7ac702e5": "Choisissez une ou plusieurs équipes Linear pour chaque projet, et affinez éventuellement par projets. Leurs tickets s'affichent à côté de ceux du dépôt, et les agents créent les nouveaux tickets dans le premier, sauf si vous leur indiquez une autre destination.",
+  "94d5d871c2a5247f": [["project"], " · Projets Linear"],
+  "a050ac81f107807d": ["Projet Linear pour ", ["project"]]
 }

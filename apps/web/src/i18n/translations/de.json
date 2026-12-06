@@ -22967,5 +22967,8 @@
   "dad537d19fd2b20d": [["free"], " frei von ", ["total"]],
   "5e392fe6184a9cfd": [["percent"], "% belegt"],
   "41301931ddd142c7": [["used"], " von ", ["total"], " belegt, ", ["free"], " frei"],
-  "8c4d63afc3ec27fc": "Wenig Speicherplatz"
+  "8c4d63afc3ec27fc": "Wenig Speicherplatz",
+  "8ebbb82b7ac702e5": "Wähle für jedes Projekt ein oder mehrere Linear-Teams und grenze sie optional auf bestimmte Projekte ein. Ihre Issues erscheinen neben denen des Repositorys, und Agenten legen neue Issues im ersten an, sofern kein anderes verlangt wird.",
+  "94d5d871c2a5247f": [["project"], " · Linear-Projekte"],
+  "a050ac81f107807d": ["Linear-Projekt für ", ["project"]]
 }

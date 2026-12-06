@@ -22908,5 +22908,8 @@
   "dad537d19fd2b20d": [["free"], " livres de ", ["total"]],
   "5e392fe6184a9cfd": [["percent"], "% usado"],
   "41301931ddd142c7": [["used"], " de ", ["total"], " usados, ", ["free"], " livres"],
-  "8c4d63afc3ec27fc": "Pouco espaço em disco"
+  "8c4d63afc3ec27fc": "Pouco espaço em disco",
+  "8ebbb82b7ac702e5": "Escolha uma ou mais equipes do Linear para cada projeto e, se quiser, restrinja a projetos específicos. As issues delas aparecem ao lado das do repositório, e os agentes criam novas issues no primeiro, a menos que outro seja pedido.",
+  "94d5d871c2a5247f": [["project"], " · Projetos do Linear"],
+  "a050ac81f107807d": ["Projeto do Linear para ", ["project"]]
 }

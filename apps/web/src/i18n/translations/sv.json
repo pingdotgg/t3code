@@ -22741,5 +22741,8 @@
   "dad537d19fd2b20d": [["free"], " ledigt av ", ["total"]],
   "5e392fe6184a9cfd": [["percent"], "% använt"],
   "41301931ddd142c7": [["used"], " av ", ["total"], " använt, ", ["free"], " ledigt"],
-  "8c4d63afc3ec27fc": "Ont om diskutrymme"
+  "8c4d63afc3ec27fc": "Ont om diskutrymme",
+  "8ebbb82b7ac702e5": "Välj ett eller flera Linear-team för varje projekt och avgränsa valfritt till specifika projekt. Deras ärenden listas bredvid repots egna, och agenter skapar nya ärenden i det första om de inte ombeds välja ett annat.",
+  "94d5d871c2a5247f": [["project"], " · Linear-projekt"],
+  "a050ac81f107807d": ["Linear-projekt för ", ["project"]]
 }

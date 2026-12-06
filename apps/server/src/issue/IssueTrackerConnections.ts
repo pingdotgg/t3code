@@ -15,6 +15,7 @@ import {
   IssueTrackerAccountId,
   IssueTrackerConnectionError,
   IssueTrackerKind,
+  issueTrackerBindingScopes,
   type IssueTrackerBindProjectInput,
   type IssueTrackerConnectInput,
   type IssueTrackerConnection,
@@ -326,7 +327,8 @@ const make = Effect.gen(function* () {
   const bindProject: IssueTrackerConnections["Service"]["bindProject"] = Effect.fn(
     "IssueTrackerConnections.bindProject",
   )(function* (input) {
-    if (input.binding === null) {
+    let binding = input.binding;
+    if (binding === null) {
       // Older clients cannot see a project bound with an added account and offer it as unbound;
       // an unbind that does not name the binding's account leaves it alone.
       const current = (yield* bindings
@@ -336,16 +338,37 @@ const make = Effect.gen(function* () {
         )).get(input.projectId);
       if (current !== undefined && current.accountId !== input.accountId) return;
     } else {
-      yield* requireAccount(
-        (yield* requireTracker(input.binding.tracker)).kind,
-        input.binding.accountId,
-      );
+      yield* requireAccount((yield* requireTracker(binding.tracker)).kind, binding.accountId);
+      if (binding.subScopes === undefined) {
+        // Older clients do not send `subScopes`; preserve existing sub-scopes on the same account.
+        const current = (yield* bindings
+          .list(input.projectId)
+          .pipe(
+            Effect.mapError(
+              secretFailure(binding.tracker, "The project bindings could not be read."),
+            ),
+          )).get(input.projectId);
+        if (
+          current !== undefined &&
+          current.tracker === binding.tracker &&
+          current.accountId === binding.accountId &&
+          current.subScopes !== undefined
+        ) {
+          const nextScopes = new Set(
+            issueTrackerBindingScopes(binding).map((scope) => scope.trim().toLowerCase()),
+          );
+          const overlaps = issueTrackerBindingScopes(current).some((scope) =>
+            nextScopes.has(scope.trim().toLowerCase()),
+          );
+          if (overlaps) binding = { ...binding, subScopes: current.subScopes };
+        }
+      }
     }
     // Unbinding names no tracker; the first registered one carries any report.
-    const tracker = input.binding?.tracker ?? anyTracker;
+    const tracker = binding?.tracker ?? anyTracker;
     const updatedAt = DateTime.formatIso(yield* DateTime.now);
     yield* bindings
-      .set({ projectId: input.projectId, binding: input.binding, updatedAt })
+      .set({ projectId: input.projectId, binding, updatedAt })
       .pipe(Effect.mapError(secretFailure(tracker, "The project binding could not be saved.")));
   }, accountLock.withPermits(1));
 

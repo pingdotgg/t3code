@@ -58,6 +58,7 @@ const issue = (
   botActor: null,
   assignee: THEO,
   labels: { nodes: [{ id: "lbl_bug", name: "Bug", color: "#f00" }] },
+  project: null,
   ...overrides,
 });
 
@@ -179,7 +180,29 @@ describe("LinearIssueTracker", () => {
         T3Viewer: () => ({
           viewer: JULIUS,
           organization: { urlKey: "acme" },
-          teams: { nodes: [] },
+          teams: {
+            nodes: [
+              { id: "team_eng", key: "ENG", name: "Engineering" },
+              { id: "team_ops", key: "OPS", name: "Operations" },
+            ],
+          },
+        }),
+        T3Projects: () => ({
+          projects: {
+            nodes: [
+              {
+                id: "proj_zeta",
+                name: "Zeta",
+                teams: { nodes: [{ key: "ENG" }] },
+              },
+              {
+                id: "proj_alpha",
+                name: "Alpha",
+                teams: { nodes: [{ key: "ENG" }, { key: "OPS" }] },
+              },
+            ],
+            pageInfo: { hasNextPage: false, endCursor: null },
+          },
         }),
         T3Issues: (variables) => {
           expect(variables.filter).toMatchObject({
@@ -209,7 +232,11 @@ describe("LinearIssueTracker", () => {
       });
       const api = yield* tracker;
       expect(api.kind).toBe(IssueTrackerKind.make("linear"));
-      expect(api.standalone).toMatchObject({ host: "linear.app", scopeNoun: "team" });
+      expect(api.standalone).toMatchObject({
+        host: "linear.app",
+        scopeNoun: "team",
+        subScopeNoun: "project",
+      });
 
       const page = yield* api.listIssues({
         ...target,
@@ -270,7 +297,29 @@ describe("LinearIssueTracker", () => {
         T3Viewer: () => ({
           viewer: JULIUS,
           organization: { urlKey: "acme" },
-          teams: { nodes: [] },
+          teams: {
+            nodes: [
+              { id: "team_eng", key: "ENG", name: "Engineering" },
+              { id: "team_ops", key: "OPS", name: "Operations" },
+            ],
+          },
+        }),
+        T3Projects: () => ({
+          projects: {
+            nodes: [
+              {
+                id: "proj_zeta",
+                name: "Zeta",
+                teams: { nodes: [{ key: "ENG" }] },
+              },
+              {
+                id: "proj_alpha",
+                name: "Alpha",
+                teams: { nodes: [{ key: "ENG" }, { key: "OPS" }] },
+              },
+            ],
+            pageInfo: { hasNextPage: false, endCursor: null },
+          },
         }),
         T3Issue: () => ({
           issue: issue("ENG-7", {
@@ -330,7 +379,23 @@ describe("LinearIssueTracker", () => {
       const detail = yield* api.getIssue({ ...target, key: "eng-7" });
       expect(detail.viewer).toBe("julius");
       expect(detail.body).toBe("body");
-      expect((yield* api.probeCredential({ token: "token", fields: {} })).workspace).toBe("acme");
+      const probed = yield* api.probeCredential({ token: "token", fields: {} });
+      expect(probed.workspace).toBe("acme");
+      expect(probed.scopes).toEqual([
+        {
+          key: "ENG",
+          name: "Engineering",
+          subScopes: [
+            { key: "proj_alpha", name: "Alpha" },
+            { key: "proj_zeta", name: "Zeta" },
+          ],
+        },
+        {
+          key: "OPS",
+          name: "Operations",
+          subScopes: [{ key: "proj_alpha", name: "Alpha" }],
+        },
+      ]);
       // The team's own workflow, in Linear's order, with the category each state falls in.
       expect(detail.states.map((entry) => [entry.name, entry.category])).toEqual([
         ["Todo", "open"],
@@ -453,5 +518,126 @@ describe("LinearIssueTracker", () => {
         { stateId: "st_todo" },
       ]);
     }),
+  );
+
+  it.effect(
+    "narrows listings by bound Linear projects and attaches a matching project on create",
+    () =>
+      Effect.gen(function* () {
+        const filters: Array<unknown> = [];
+        const createdInputs: Array<unknown> = [];
+        const { tracker } = fakeLinear({
+          T3Issues: (variables) => {
+            filters.push(variables.filter);
+            return {
+              issues: {
+                nodes: [issue("ENG-42")],
+                pageInfo: { hasNextPage: false, endCursor: null },
+              },
+            };
+          },
+          T3Team: () => ({
+            teams: {
+              nodes: [
+                {
+                  id: "team_eng",
+                  key: "ENG",
+                  name: "Engineering",
+                  states: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } },
+                  labels: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } },
+                  members: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } },
+                  templates: { nodes: [] },
+                },
+              ],
+            },
+            issueLabels: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } },
+          }),
+          T3TeamProjects: (variables) => {
+            const ids = (variables.ids as ReadonlyArray<string>) ?? [];
+            const key = String(variables.key);
+            const teamOf: Record<string, string> = { proj_ops: "OPS", proj_eng: "ENG" };
+            return {
+              projects: {
+                nodes: ids.filter((id) => teamOf[id] === key).map((id) => ({ id })),
+              },
+            };
+          },
+          T3IssueCreate: (variables) => {
+            createdInputs.push(variables.input);
+            return {
+              issueCreate: {
+                success: true,
+                issue: { identifier: "ENG-43", url: "https://linear.app/acme/issue/ENG-43" },
+              },
+            };
+          },
+        });
+        const api = yield* tracker;
+        yield* api.listIssues({
+          ...target,
+          subScopes: ["proj_eng"],
+          state: "open",
+          involvement: "all",
+          sort: "updated",
+          limit: 50,
+        });
+        yield* api.listIssues({
+          ...target,
+          subScopes: ["proj_eng", "proj_ops"],
+          state: "all",
+          involvement: "all",
+          sort: "updated",
+          limit: 50,
+        });
+        expect(filters).toEqual([
+          expect.objectContaining({
+            team: { key: { eq: "ENG" } },
+            project: { id: { eq: "proj_eng" } },
+          }),
+          expect.objectContaining({
+            team: { key: { eq: "ENG" } },
+            project: { id: { in: ["proj_eng", "proj_ops"] } },
+          }),
+        ]);
+
+        // Picks the first bound project verified on the target team, skipping projects on other teams.
+        yield* api.create({
+          ...target,
+          title: "Scoped issue",
+          body: "details",
+          labels: [],
+          assignees: [],
+          subScopes: ["proj_ops", "proj_eng"],
+        });
+        // When no bound project belongs to the target team, refuses with an actionable error instead of filing unprojected.
+        const mismatched = yield* Effect.flip(
+          api.create({
+            ...target,
+            title: "Other-team project only",
+            body: "",
+            labels: [],
+            assignees: [],
+            subScopes: ["proj_ops"],
+          }),
+        );
+        expect(mismatched.detail).toContain("ENG");
+        expect(createdInputs).toEqual([
+          expect.objectContaining({ teamId: "team_eng", projectId: "proj_eng" }),
+        ]);
+
+        // A project-discovery error never rejects a valid API key or drops team scopes.
+        const degraded = yield* fakeLinear({
+          T3Viewer: () => ({
+            viewer: JULIUS,
+            organization: { urlKey: "acme" },
+            teams: { nodes: [{ id: "team_eng", key: "ENG", name: "Engineering" }] },
+          }),
+        }).tracker;
+        expect(yield* degraded.probeCredential({ token: "token", fields: {} })).toEqual({
+          account: "julius",
+          workspace: "acme",
+          scopes: [{ key: "ENG", name: "Engineering" }],
+        });
+      }),
   );
 });

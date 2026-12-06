@@ -110,6 +110,8 @@ interface ProjectTrackerBinding {
   readonly tracker: IssueTrackerKind;
   readonly host: string;
   readonly scope: string;
+  /** Optional sub-containers narrowing this scope (e.g. Linear project ids). */
+  readonly subScopes?: ReadonlyArray<string> | undefined;
   /** The standalone tracker account the scope is read with; null for git hosts and first accounts. */
   readonly accountId: IssueTrackerAccountId | null;
 }
@@ -147,9 +149,13 @@ function findStandaloneIssueUrl(trackers: ReadonlyArray<StandaloneIssueTrackerAp
 /** Lower case, so a scope keeps its cursor whichever project's spelling is read. Clients group by the leading host. */
 function listCursorKey(project: ProjectTrackerBinding): string {
   const scope = project.scope.toLowerCase();
+  const sub =
+    project.subScopes !== undefined && project.subScopes.length > 0
+      ? `:${[...new Set(project.subScopes.map((id) => id.toLowerCase()))].toSorted().join(",")}`
+      : "";
   return project.accountId === null
-    ? `${project.host} ${scope}`
-    : `${project.host} ${project.accountId}/${scope}`;
+    ? `${project.host} ${scope}${sub}`
+    : `${project.host} ${project.accountId}/${scope}${sub}`;
 }
 
 function viewerKey(project: ProjectTrackerBinding): string {
@@ -260,10 +266,15 @@ const make = Effect.gen(function* () {
     if (api === null || !isStandaloneIssueTracker(api)) return [];
     const host = api.standalone.host;
     const accountId = binding.accountId ?? null;
+    const subScopes =
+      binding.subScopes !== undefined && binding.subScopes.length > 0
+        ? binding.subScopes
+        : undefined;
     return issueTrackerBindingScopes(binding).map((scope) => ({
       tracker: binding.tracker,
       host,
       scope,
+      ...(subScopes === undefined ? {} : { subScopes }),
       accountId,
     }));
   };
@@ -462,7 +473,10 @@ const make = Effect.gen(function* () {
     const continuing = input.cursors;
     const viewers = new Map<string, string>();
     const trackers = new Map<string, IssueTrackerSummary>();
-    const entries: IssueListEntry[] = [];
+    const entriesByIssue = new Map<
+      string,
+      { readonly entry: IssueListEntry; readonly specific: boolean }
+    >();
     const errors: IssueListProjectError[] = [];
     const nextCursors: Record<string, string> = {};
 
@@ -537,6 +551,7 @@ const make = Effect.gen(function* () {
                 cwd: project.project.workspaceRoot,
                 host: project.host,
                 scope: project.scope,
+                ...(project.subScopes === undefined ? {} : { subScopes: project.subScopes }),
                 state: input.state,
                 limit,
                 query: input.query,
@@ -566,15 +581,28 @@ const make = Effect.gen(function* () {
             return;
           }
           usable.add(project.host);
+          const specific = project.subScopes !== undefined && project.subScopes.length > 0;
           for (const item of page.success.items) {
-            entries.push({
+            const entry: IssueListEntry = {
               ...item,
               tracker: project.tracker,
               host: project.host,
               scope: project.scope,
               projectId: project.project.id,
               projectTitle: project.project.title,
-            });
+            };
+            // Overlapping bindings on the same account (e.g. a team-wide binding alongside a Linear
+            // project binding) can return the same issue; prefer the narrower binding, then deterministic project order.
+            const dedupeKey = `${entry.tracker}\u0000${entry.host.toLowerCase()}\u0000${project.accountId ?? ""}\u0000${entry.scope.toLowerCase()}\u0000${entry.key.toLowerCase()}`;
+            const existing = entriesByIssue.get(dedupeKey);
+            if (
+              existing === undefined ||
+              (specific && !existing.specific) ||
+              (specific === existing.specific &&
+                entry.projectId.localeCompare(existing.entry.projectId) < 0)
+            ) {
+              entriesByIssue.set(dedupeKey, { entry, specific });
+            }
           }
           if (page.success.nextCursor !== null) nextCursors[key] = page.success.nextCursor;
         }),
@@ -597,6 +625,7 @@ const make = Effect.gen(function* () {
         detail: "Issues cannot be browsed for this host yet.",
       });
     }
+    const entries = [...entriesByIssue.values()].map((item) => item.entry);
     const sortField = sort === "created" ? "createdAt" : "updatedAt";
     const parseSortTime = (iso: string) => {
       const time = Date.parse(iso);
@@ -608,24 +637,32 @@ const make = Effect.gen(function* () {
       if (aTime !== bTime) return bTime > aTime ? 1 : -1;
       return b[sortField].localeCompare(a[sortField]);
     });
+    // Candidate/filter metadata is per (tracker, host, account, scope); deduplicate sibling sub-scope bindings.
+    const uniqueScopes = new Map<string, IssueScopeRef & { readonly host: string }>();
+    for (const project of scopes.values()) {
+      const scopeKey = `${project.tracker}\u0000${project.host.toLowerCase()}\u0000${project.accountId ?? ""}\u0000${project.scope.toLowerCase()}`;
+      if (!uniqueScopes.has(scopeKey)) {
+        uniqueScopes.set(scopeKey, {
+          projectId: project.project.id,
+          tracker: project.tracker,
+          host: project.host,
+          scope: project.scope,
+        });
+      }
+    }
     return {
       viewers: Object.fromEntries(viewers),
       trackers: [...trackers.values()],
       entries,
       errors,
       nextCursors,
-      scopes: [...scopes.values()].map((project) => ({
-        projectId: project.project.id,
-        tracker: project.tracker,
-        host: project.host,
-        scope: project.scope,
-      })),
+      scopes: [...uniqueScopes.values()],
     };
   });
 
   const toDetail = (
     project: SupportedProject & { readonly writable: boolean },
-    issue: TrackerIssueDetail,
+    { subScope: _subScope, ...issue }: TrackerIssueDetail,
   ): IssueDetail => ({
     ...issue,
     tracker: project.tracker,
@@ -737,6 +774,7 @@ const make = Effect.gen(function* () {
                 body: input.body,
                 labels: input.labels,
                 assignees: input.assignees,
+                ...(project.subScopes === undefined ? {} : { subScopes: project.subScopes }),
               })
               .pipe(Effect.mapError(toIssueError("create"))),
       ),
@@ -1019,6 +1057,30 @@ const make = Effect.gen(function* () {
         const canonicalUrl = parseUrl(read.success.url);
         const canonical = canonicalUrl === null ? null : standalone.api.parseIssueUrl(canonicalUrl);
         if (canonical !== null && canonical.workspace === standalone.link.workspace) {
+          const accountProjects = onTracker.filter((project) => project.accountId === accountId);
+          const subScope = read.success.subScope?.trim().toLowerCase();
+          const matchingSubScope =
+            subScope === undefined || subScope.length === 0
+              ? undefined
+              : preferFirst(
+                  accountProjects.filter(
+                    (project) =>
+                      project.scope.toLowerCase() === scope &&
+                      project.subScopes?.some((id) => id.trim().toLowerCase() === subScope),
+                  ),
+                );
+          if (matchingSubScope !== undefined) {
+            const served = { ...matchingSubScope, writable: true };
+            return {
+              projectId: matchingSubScope.project.id,
+              tracker: matchingSubScope.tracker,
+              host: matchingSubScope.host,
+              scope: matchingSubScope.scope,
+              key: link.key,
+              writable: true,
+              issue: toDetail(served, read.success),
+            };
+          }
           return { ...found.resolved, issue: toDetail(found.served, read.success) };
         }
       }

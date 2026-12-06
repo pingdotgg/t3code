@@ -55,6 +55,8 @@ export type LinearHistoryEntry = IssueHistory;
 
 export const KIND = LINEAR_KIND;
 const DEFAULT_API_URL = "https://api.linear.app/graphql";
+const PROJECTS_PAGE_SIZE = 100;
+const MAX_PROJECT_PAGES = 10;
 
 const LinearApiConfig = Config.all({
   apiUrl: Config.String("T3CODE_LINEAR_API_URL").pipe(Config.withDefault(DEFAULT_API_URL)),
@@ -107,6 +109,20 @@ export class LinearApi extends Context.Service<
       },
       IssueTrackerError
     >;
+    /** Non-archived projects reachable with the credential and the teams each belongs to. */
+    readonly listProjects: (token?: string) => Effect.Effect<
+      ReadonlyArray<{
+        readonly id: string;
+        readonly name: string;
+        readonly teamKeys: ReadonlyArray<string>;
+      }>,
+      IssueTrackerError
+    >;
+    /** Subset of `ids` that are active Linear projects associated with `teamKey`. */
+    readonly listTeamProjectIds: (
+      teamKey: string,
+      ids: ReadonlyArray<string>,
+    ) => Effect.Effect<ReadonlyArray<string>, IssueTrackerError>;
     readonly listIssues: (input: {
       readonly filter: IssueFilter;
       readonly first: number;
@@ -303,6 +319,48 @@ export const make = Effect.gen(function* () {
       })),
     );
 
+  const listProjects: LinearApi["Service"]["listProjects"] = Effect.fn("LinearApi.listProjects")(
+    function* (token) {
+      const projects: Array<{
+        readonly id: string;
+        readonly name: string;
+        readonly teamKeys: ReadonlyArray<string>;
+      }> = [];
+      let after: string | null = null;
+      for (let page = 0; page < MAX_PROJECT_PAGES; page += 1) {
+        const data = yield* call(
+          "listProjects",
+          (linear) => linear.T3Projects({ first: PROJECTS_PAGE_SIZE, after }),
+          token,
+        );
+        for (const project of data.projects.nodes) {
+          projects.push({
+            id: project.id,
+            name: project.name,
+            teamKeys: project.teams.nodes.map((team) => team.key),
+          });
+        }
+        after = nextCursor(data.projects.pageInfo);
+        if (after === null) break;
+      }
+      return projects;
+    },
+  );
+
+  const listTeamProjectIds: LinearApi["Service"]["listTeamProjectIds"] = Effect.fn(
+    "LinearApi.listTeamProjectIds",
+  )(function* (teamKey, ids) {
+    if (ids.length === 0) return [];
+    const data = yield* call("listTeamProjectIds", (linear) =>
+      linear.T3TeamProjects({
+        key: teamKey,
+        ids: [...ids],
+        first: Math.min(250, ids.length),
+      }),
+    );
+    return data.projects.nodes.map((project) => project.id);
+  });
+
   const listIssues: LinearApi["Service"]["listIssues"] = (input) =>
     call("listIssues", (linear) =>
       linear.T3Issues({
@@ -425,6 +483,8 @@ export const make = Effect.gen(function* () {
 
   return LinearApi.of({
     viewer,
+    listProjects,
+    listTeamProjectIds,
     listIssues,
     getIssue,
     getComments,
