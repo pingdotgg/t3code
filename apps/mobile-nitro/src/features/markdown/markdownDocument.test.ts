@@ -31,7 +31,7 @@ describe("markdownParts", () => {
   });
 
   it("keeps image rows inside confirmed tables while extracting standalone images", () => {
-    for (const ending of ["\n", "\r\n"]) {
+    for (const ending of ["\n", "\r\n", "\r"]) {
       for (const delimiter of ["| --- |", ":---:"]) {
         const table = [
           "- Results",
@@ -50,6 +50,29 @@ describe("markdownParts", () => {
     expect(markdownParts("Not a table\n  ![Shot](./shot.png)")).toEqual([
       { kind: "markdown", line: 0, text: "Not a table" },
       { kind: "image", line: 1, image: { alt: "Shot", url: "./shot.png" } },
+    ]);
+  });
+
+  it("keeps image rows in tables exposed by multiline file-link rewriting", () => {
+    for (const ending of ["\n", "\r\n", "\r"]) {
+      const table = [
+        "- Results",
+        "  Name | `/Users/me/file.ts",
+        "  `",
+        "  --- | ---",
+        "  ![Plot](./plot.png)",
+        "  Following row",
+      ].join(ending);
+      const markdown = `${table}${ending}${ending}![Outside](./outside.png)`;
+      expect(markdownParts(markdown)).toEqual([
+        { kind: "markdown", line: 0, text: table.replaceAll(ending, "\n") + "\n" },
+        { kind: "image", line: 7, image: { alt: "Outside", url: "./outside.png" } },
+      ]);
+    }
+    const preceding =
+      "`/Users/me/before.ts\n`\n\n- Results\n  Plot\n  | --- |\n  ![Cell](./cell.png)\n  Following row\n\n![Outside](./outside.png)";
+    expect(markdownParts(preceding).filter((part) => part.kind === "image")).toEqual([
+      { kind: "image", line: 9, image: { alt: "Outside", url: "./outside.png" } },
     ]);
   });
 

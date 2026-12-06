@@ -78,11 +78,11 @@ function isInlineCodeFileLink(code: string): boolean {
 /**
  * Rewrites multiline inline code spans containing file paths (e.g. paths wrapped across lines or
  * inside blockquotes) into explicit Markdown links so native renderers link them whole.
- * Fast-paths single-line or backtick-free strings with zero allocations.
+ * Skips scanning single-line or backtick-free strings.
  */
-export const markdownWithMultilineFileLinks = cached((markdown: string): string => {
+const multilineFileLinks = cached((markdown: string) => {
   if (!markdown.includes("`") || (!markdown.includes("\n") && !markdown.includes("\r"))) {
-    return markdown;
+    return { markdown, lineBySourceLine: null };
   }
   // Track fenced code block byte ranges so multiline spans inside fenced code are never rewritten.
   const fencedRanges: Array<readonly [number, number]> = [];
@@ -114,6 +114,7 @@ export const markdownWithMultilineFileLinks = cached((markdown: string): string 
   const inFence = (index: number) =>
     fencedRanges.some(([start, end]) => index >= start && index < end);
 
+  const collapsedRanges: Array<readonly [number, number]> = [];
   let out = "";
   let cursor = 0;
   let pos = 0;
@@ -158,12 +159,27 @@ export const markdownWithMultilineFileLinks = cached((markdown: string): string 
         out += markdown.slice(cursor, tickStart);
         out += `[${escaped}](<${escaped}>)`;
         cursor = spanEnd;
+        collapsedRanges.push([tickStart, spanEnd]);
       }
     }
     pos = spanEnd;
   }
-  return cursor === 0 ? markdown : out + markdown.slice(cursor);
+  if (cursor === 0) return { markdown, lineBySourceLine: null };
+  const lineBySourceLine = [0];
+  let line = 0;
+  let rangeIndex = 0;
+  for (const ending of markdown.matchAll(/\r\n|[\r\n]/g)) {
+    while (collapsedRanges[rangeIndex] && collapsedRanges[rangeIndex]![1] <= ending.index)
+      rangeIndex++;
+    const range = collapsedRanges[rangeIndex];
+    if (!range || ending.index < range[0]) line++;
+    lineBySourceLine.push(line);
+  }
+  return { markdown: out + markdown.slice(cursor), lineBySourceLine };
 });
+
+export const markdownWithMultilineFileLinks = (markdown: string) =>
+  multilineFileLinks(markdown).markdown;
 
 /** Both visible and prewarmed documents need paragraph starts for md4c tables. */
 export const markdownForNativeRendering = cached((markdown: string): string =>
@@ -590,11 +606,12 @@ export const markdownParts = cached((markdown: string): ReadonlyArray<MarkdownPa
   if (!markdown.includes("![") && !/<img\b/i.test(markdown)) {
     return [{ kind: "markdown", line: 0, text: markdown }];
   }
-  const rawLines = markdown.split(/\r?\n/);
+  const rawLines = markdown.split(/\r\n|[\r\n]/);
   const definitions = markdown.includes("]:")
     ? collectReferenceDefinitions(rawLines)
     : new Map<string, string>();
-  const tableLines = markdownTableLineRanges(markdown);
+  const rewritten = multilineFileLinks(markdown);
+  const tableLines = markdownTableLineRanges(rewritten.markdown);
   let tableIndex = 0;
   const parts: MarkdownPart[] = [];
   let lines: string[] = [];
@@ -615,8 +632,10 @@ export const markdownParts = cached((markdown: string): ReadonlyArray<MarkdownPa
     } else if (marker !== undefined) {
       fence = marker;
     } else {
-      while (tableIndex < tableLines.length && tableLines[tableIndex]![1] < index) tableIndex += 1;
-      if (tableLines[tableIndex] && tableLines[tableIndex]![0] <= index) {
+      const tableLine = rewritten.lineBySourceLine?.[index] ?? index;
+      while (tableIndex < tableLines.length && tableLines[tableIndex]![1] < tableLine)
+        tableIndex += 1;
+      if (tableLines[tableIndex] && tableLines[tableIndex]![0] <= tableLine) {
         lines.push(line);
         continue;
       }

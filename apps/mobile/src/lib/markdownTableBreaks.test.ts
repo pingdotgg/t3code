@@ -66,6 +66,20 @@ describe("tables right under a line of text", () => {
     }
   });
 
+  it("protects bare unordered markers in confirmed table headers", () => {
+    for (const marker of ["+", "*"]) {
+      const source = `- Intro\n  ${marker}\n  :---:\n  Alice`;
+      const expected = `- Intro\n\n  | ${marker}\n  | :---: |\n  Alice`;
+      expect(markdownWithTableBreaks(source)).toBe(expected);
+      expect(markdownWithTableBreaks(expected)).toBe(expected);
+    }
+  });
+
+  it("keeps a Setext underline out of table-header repair", () => {
+    const source = "- Intro\n  -\n  :---:\n  Alice";
+    expect(markdownWithTableBreaks(source)).toBe(source);
+  });
+
   it("ends a table before HTML siblings without moving actual cell content", () => {
     for (const prefix of ["", "  ", "> ", ">   "]) {
       const intro =

@@ -466,7 +466,7 @@ function transformNativeMarkdown(
             edits.push({
               start: lineStart,
               end: lineStart + prefix.length,
-              content: `${markers.trimEnd()}${ending}${markers}${/^\d{1,9}[.)](?:[ \t]|$)/.test(header) ? "| " : ""}`,
+              content: `${markers.trimEnd()}${ending}${markers}${/^(?:\d{1,9}[.)](?:[ \t]|$)|[-+*][ \t]*$)/.test(header) ? "| " : ""}`,
             });
           }
           const next = node.children[index + 1];

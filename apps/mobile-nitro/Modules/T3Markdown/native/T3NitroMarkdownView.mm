@@ -169,6 +169,32 @@ static NSArray<LinkVariantConfig *> *T3LinkVariants(id value)
   return variants;
 }
 
+static BOOL T3NodeContainsListImage(MarkdownASTNode *node, BOOL withinList)
+{
+  withinList = withinList || node.type == MarkdownNodeTypeOrderedList || node.type == MarkdownNodeTypeUnorderedList;
+  if (withinList && node.type == MarkdownNodeTypeImage) {
+    return YES;
+  }
+  for (MarkdownASTNode *child in node.children) {
+    if (T3NodeContainsListImage(child, withinList)) {
+      return YES;
+    }
+  }
+  return NO;
+}
+
+static BOOL T3SegmentsContainListImages(NSArray<ENRMRenderedSegment *> *segments)
+{
+  for (ENRMRenderedSegment *segment in segments) {
+    MarkdownASTNode *node = segment.kind == ENRMSegmentKindList ? segment.listSegment.node
+                            : segment.kind == ENRMSegmentKindBlockquote ? segment.blockquoteSegment.blockquoteNode : nil;
+    if (node != nil && T3NodeContainsListImage(node, NO)) {
+      return YES;
+    }
+  }
+  return NO;
+}
+
 /** Detached, already-laid-out segment views for a non-streaming markdown document. */
 @interface T3MarkdownWarmEntry : NSObject {
 @public
@@ -181,6 +207,7 @@ static NSArray<LinkVariantConfig *> *T3LinkVariants(id value)
 @property (nonatomic, assign) CGFloat layoutWidth;
 @property (nonatomic, assign) CGFloat layoutHeight;
 @property (nonatomic, copy, nullable) UIContentSizeCategory layoutContentSize;
+@property (nonatomic, assign) BOOL containsListImages;
 @end
 
 @implementation T3MarkdownWarmEntry
@@ -596,6 +623,7 @@ static ENRMBlockquoteContainerView *T3BlockquoteViewForSegment(ENRMRenderedSegme
   NSString *_renderedDocKey;
   BOOL _renderedWasStreaming;
   CGFloat _segmentLayoutWidth;
+  BOOL _renderedContainsListImages;
   CGFloat _segmentLayoutHeight;
   UIContentSizeCategory _segmentLayoutContentSize;
   std::vector<CGRect> _segmentFrames;
@@ -1008,6 +1036,7 @@ static void T3UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL fo
   entry.signatures = _segmentSignatures;
   entry.config = _config;
   entry.layoutWidth = _segmentLayoutWidth;
+  entry.containsListImages = _renderedContainsListImages;
   entry.layoutHeight = _segmentLayoutHeight;
   entry.layoutContentSize = _segmentLayoutContentSize;
   entry->segmentFrames = _segmentFrames;
@@ -1733,7 +1762,9 @@ static void T3UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL fo
       _segmentViews = warm.views;
       _segmentSignatures = warm.signatures;
       _segmentFrames = warm->segmentFrames;
-      _segmentLayoutWidth = warm.layoutWidth;
+      // Detached list images can resolve without reaching this host's layout observer.
+      _segmentLayoutWidth = warm.containsListImages ? 0 : warm.layoutWidth;
+      _renderedContainsListImages = warm.containsListImages;
       _segmentLayoutHeight = warm.layoutHeight;
       _segmentLayoutContentSize = warm.layoutContentSize;
       _pendingCodeBlockSegment = nil;
@@ -1802,6 +1833,7 @@ static void T3UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL fo
   }
 
   _segmentLayoutWidth = 0;
+  _renderedContainsListImages = T3SegmentsContainListImages(segments);
 
   ENRMRenderedSegment *last = segments.lastObject;
   _pendingCodeBlockSegment = _streaming && endsInsideOpenCodeFence && last.kind == ENRMSegmentKindCodeBlock
@@ -2480,6 +2512,7 @@ static void T3RunIdleWarmStep(void)
   entry.views = views;
   entry.signatures = signatures;
   entry.config = config;
+  entry.containsListImages = T3SegmentsContainListImages(segments);
   entry->segmentFrames.resize(views.count);
 
   CGFloat y = 0;
