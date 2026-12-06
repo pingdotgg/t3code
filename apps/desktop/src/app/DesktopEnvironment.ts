@@ -87,6 +87,8 @@ export class DesktopEnvironment extends Context.Service<
 >()("@t3tools/desktop/app/DesktopEnvironment") {}
 
 const APP_BASE_NAME = "Invincible";
+// Shown in windows, menus and About. Electron is named from APP_BASE_NAME, and its Keychain item with it.
+const APP_DISPLAY_BASE_NAME = "Invincible Wrangler";
 
 function resolveDesktopAppStageLabel(input: {
   readonly isDevelopment: boolean;
@@ -107,7 +109,7 @@ export function resolveDesktopAppBranding(input: {
   return {
     baseName: APP_BASE_NAME,
     stageLabel,
-    displayName: `${APP_BASE_NAME} (${stageLabel})`,
+    displayName: `${APP_DISPLAY_BASE_NAME} (${stageLabel})`,
   };
 }
 

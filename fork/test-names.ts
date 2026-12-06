@@ -2,6 +2,8 @@
 // is loaded: file by file, name by name, nothing else. A Vite plugin in the configs tests run under, never in a build;
 // fork/test-names.test.ts fails a rule that no longer meets its file.
 
+import { DISPLAY_NAME, PRODUCT } from "./ids.ts";
+
 type Rule = readonly [from: string | RegExp, to: string];
 
 const HOME: ReadonlyArray<Rule> = [[/(?<=["'`/])\.t3(?=["'`/])/g, ".invincible-app"]];
@@ -13,12 +15,16 @@ const PARTITIONS: ReadonlyArray<Rule> = [
   ["persist:t3code-preview-", "persist:invapp-preview-"],
   ["t3code-preview-ephemeral-", "invapp-preview-ephemeral-"],
 ];
-/** The desktop app's name, where it is the current one's: not "T3 Code (Alpha)" or "(Dev)", the names of old profiles. */
+/**
+ * The desktop app's name, where it is the current one's: not "T3 Code (Alpha)" or "(Dev)", the names of old profiles. The
+ * name Electron is given, which its Keychain item is named after, is PRODUCT; the one windows, menus and About show,
+ * its stage in brackets, is DISPLAY_NAME.
+ */
 const DESKTOP_NAME: ReadonlyArray<Rule> = [
-  [
-    /T3 Code(?= \$\{stage\}| \(\$\{stage\}\)| \((?:Beta|Nightly)\)|[ ](?:Beta|Nightly|Dev)["'`])/g,
-    "Invincible",
-  ],
+  [/T3 Code(?= \$\{stage\}|[ ](?:Beta|Nightly|Dev)["'`])/g, PRODUCT],
+];
+const DESKTOP_SHOWN_NAME: ReadonlyArray<Rule> = [
+  [/T3 Code(?= \(\$\{stage\}\)| \((?:Beta|Nightly)\))/g, DISPLAY_NAME],
 ];
 const COMMAND: ReadonlyArray<Rule> = [
   [/(?<=["'`/])t3(?=["'`]|\.cmd\b|\.exe\b)/g, "invapp"],
@@ -72,6 +78,7 @@ export const GROUPS = {
   PROFILE,
   PARTITIONS,
   DESKTOP_NAME,
+  DESKTOP_SHOWN_NAME,
   COMMAND,
   COOKIES,
   DEV_PORTS,
@@ -86,12 +93,16 @@ export const GROUPS = {
 
 /** Each test file, and the names in it that are the fork's in the source (the groups below). */
 export const NAMES: Readonly<Record<string, ReadonlyArray<keyof typeof GROUPS>>> = {
-  "apps/desktop/src/app/DesktopAppIdentity.test.ts": ["PROFILE", "DESKTOP_NAME"],
+  "apps/desktop/src/app/DesktopAppIdentity.test.ts": [
+    "PROFILE",
+    "DESKTOP_NAME",
+    "DESKTOP_SHOWN_NAME",
+  ],
   "apps/desktop/src/app/DesktopClerk.test.ts": ["PROFILE"],
   "apps/desktop/src/app/DesktopCliCommand.test.ts": ["HOME", "COMMAND"],
   "apps/desktop/src/app/DesktopEnvironment.test.ts": ["HOME"],
-  "apps/desktop/src/app/DesktopLinuxUrlHandler.test.ts": ["DESKTOP_NAME"],
-  "apps/desktop/src/app/DesktopPreReadyPlatform.test.ts": ["DESKTOP_NAME"],
+  "apps/desktop/src/app/DesktopLinuxUrlHandler.test.ts": ["DESKTOP_SHOWN_NAME"],
+  "apps/desktop/src/app/DesktopPreReadyPlatform.test.ts": ["DESKTOP_SHOWN_NAME"],
   "apps/desktop/src/app/DesktopUserData.test.ts": ["PROFILE"],
   "apps/desktop/src/preview/BrowserSession.test.ts": ["PARTITIONS"],
   "apps/desktop/src/window/DesktopWindow.test.ts": ["PARTITIONS"],

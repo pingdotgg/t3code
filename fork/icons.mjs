@@ -6,6 +6,8 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeZlib from "node:zlib";
 
+import { DISPLAY_NAME } from "./ids.ts";
+
 const ROOT = NodePath.resolve(import.meta.dirname, "..");
 if (NodeFS.existsSync(NodePath.join(ROOT, ".git"))) {
   console.error(
@@ -165,8 +167,8 @@ write(
   `${JSON.stringify(
     {
       id: "/",
-      name: "Invincible",
-      short_name: "Invincible",
+      name: DISPLAY_NAME,
+      short_name: DISPLAY_NAME,
       start_url: "/",
       scope: "/",
       display: "standalone",

@@ -2,7 +2,17 @@
 // sees, what could collide with a T3 Code on the same machine (variables, scheme, service and storage names), and every host
 // T3 runs, sent to `.invalid`, which never resolves. Where data lives is edited in the source too.
 
-import { CLI, DESKTOP_ID, ENV_PREFIX, NOWHERE, PRODUCT, SCHEME } from "./ids.ts";
+import { CLI, DESKTOP_ID, DISPLAY_NAME, ENV_PREFIX, NOWHERE, PRODUCT, SCHEME } from "./ids.ts";
+
+/** Upstream's name for its product, in every spelling its sources use. */
+const PRODUCT_NAME = /\bT3(?:\s+|%20|[-_]?)Code\b(?![A-Za-z_(])/g;
+
+/**
+ * The web app's page and the name it titles itself with, where upstream's name is the app's as it is shown (fork/ids.ts):
+ * the page's title and splash, and the name of its tabs and windows. Elsewhere it is PRODUCT, a word in a sentence or a name
+ * something is kept under.
+ */
+const DISPLAYED = /[\\/]apps[\\/]web[\\/](?:index\.html|src[\\/]branding\.ts)$/;
 
 const COMMANDS =
   "app|auth|browser|command|connect|doctor|environment|feedback|install|launcher|pair|policy|project|release|service|serve|start|status|theme|thread|trace|triage|uninstall|up|update|workflow";
@@ -135,7 +145,7 @@ export const RULES: ReadonlyArray<readonly [RegExp, string]> = [
   [/"Provider error"/g, '"Something went wrong"'],
 
   // The product.
-  [/\bT3(?:\s+|%20|[-_]?)Code\b(?![A-Za-z_(])/g, PRODUCT],
+  [PRODUCT_NAME, PRODUCT],
   [/<strong>T3<\/strong> Code/g, `<strong>${PRODUCT}</strong>`],
   [/\bT3\s+Connect\b/g, "cloud connect"],
   [/\bT3\s+Chat\b/g, "Rose"],
@@ -228,9 +238,18 @@ function wordsOf(
   };
 }
 
-export function rebrand(text: string, id?: string): string {
-  let out = text;
+/** The names alone (RULES, and the app's as it is shown where DISPLAYED): what `rebrand` does before it puts words. */
+export function renamed(text: string, id?: string): string {
+  let out =
+    id !== undefined && DISPLAYED.test(id.split("?")[0]!)
+      ? text.replace(PRODUCT_NAME, DISPLAY_NAME)
+      : text;
   for (const [pattern, replacement] of RULES) out = out.replace(pattern, replacement);
+  return out;
+}
+
+export function rebrand(text: string, id?: string): string {
+  const out = renamed(text, id);
   const words = wordsOf(id);
   return out.replace(PROSE, (found: string, at: number) =>
     words(found, [
@@ -265,8 +284,11 @@ export function rebrandPlugin() {
       const out = rebrand(code, id);
       return out === code ? null : { code: out, map: null };
     },
-    // The page's last word: after the plugins that write its title.
-    transformIndexHtml: { order: "post" as const, handler: (html: string) => rebrand(html) },
+    // The page's last word: after the plugins that write its title, which names the app as it is shown.
+    transformIndexHtml: {
+      order: "post" as const,
+      handler: (html: string) => rebrand(html.replace(PRODUCT_NAME, DISPLAY_NAME)),
+    },
   };
 }
 

@@ -4,10 +4,11 @@ import * as NodeTest from "node:test";
 
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
-import { DESKTOP_ID, HOME_DIRECTORY, SCHEME, SERVER_PORT } from "./ids.ts";
-import { isRebranded, rebrand, rebrandPlugin, RULES } from "./rebrand.ts";
+import { DESKTOP_ID, DISPLAY_NAME, HOME_DIRECTORY, PRODUCT, SCHEME, SERVER_PORT } from "./ids.ts";
+import { isRebranded, rebrand, rebrandPlugin, renamed } from "./rebrand.ts";
 
 /** The repository's own sources under apps/ and packages/: git's list, or, in a copy with no git (a build folder), a walk. */
 function sources(root: string): ReadonlyArray<string> {
@@ -258,10 +259,7 @@ NodeTest.test(
     for (const file of sources(root)) {
       if (file === "" || !isRebranded(`/${file}`)) continue;
       const source = NodeFS.readFileSync(NodePath.join(root, file), "utf8");
-      const before = RULES.reduce(
-        (text, [pattern, word]) => text.replace(pattern, word),
-        source,
-      ).split("\n");
+      const before = renamed(source, NodePath.join(root, file)).split("\n");
       const after = rebrand(source, NodePath.join(root, file)).split("\n");
       NodeAssert.equal(after.length, before.length, file);
       for (const [index, line] of before.entries()) {
@@ -298,6 +296,18 @@ const HOLDS: ReadonlyArray<readonly [string, string]> = [
   ["apps/desktop/scripts/electron-launcher.mjs", `: "${DESKTOP_ID}";`],
   ["apps/desktop/src/app/DesktopEnvironment.ts", `"${DESKTOP_ID}"`],
   ["apps/desktop/src/app/DesktopEnvironment.ts", 'APP_BASE_NAME = "Invincible";'],
+  // Electron is named from the base name and the stage ("Invincible Beta"), and its Keychain item with it; windows,
+  // menus and About show the displayed one.
+  ["apps/desktop/src/app/DesktopEnvironment.ts", "baseName: APP_BASE_NAME,"],
+  [
+    "apps/desktop/src/app/DesktopAppIdentity.ts",
+    "`${environment.branding.baseName} ${environment.branding.stageLabel}`",
+  ],
+  ["apps/desktop/src/app/DesktopEnvironment.ts", `APP_DISPLAY_BASE_NAME = "${DISPLAY_NAME}";`],
+  [
+    "apps/desktop/src/app/DesktopEnvironment.ts",
+    "displayName: `${APP_DISPLAY_BASE_NAME} (${stageLabel})`",
+  ],
   [
     "apps/desktop/src/app/DesktopUserData.ts",
     '{ current: "invincible-app", legacy: "T3 Code (Alpha)" }',
@@ -408,10 +418,60 @@ NodeTest.test(
     NodeAssert.equal(plugin.transformIndexHtml.order, "post");
     NodeAssert.equal(
       plugin.transformIndexHtml.handler("<title>T3 Code (Beta)</title>"),
-      "<title>Invincible (Beta)</title>",
+      `<title>${DISPLAY_NAME} (Beta)</title>`,
     );
   },
 );
+
+NodeTest.test(
+  "the web app's page and the name its tabs are titled with are the app's as it is shown, and only they",
+  () => {
+    const root = NodePath.join(import.meta.dirname, "..");
+    const built = (file: string) =>
+      rebrand(NodeFS.readFileSync(NodePath.join(root, file), "utf8"), NodePath.join(root, file));
+    const page = built("apps/web/index.html");
+    for (const shown of [
+      `<title>${DISPLAY_NAME}</title>`,
+      `aria-label="${DISPLAY_NAME} splash screen"`,
+      `alt="${DISPLAY_NAME}"`,
+    ])
+      NodeAssert.ok(page.includes(shown), shown);
+    NodeAssert.doesNotMatch(page.replaceAll(DISPLAY_NAME, ""), new RegExp(`\\b${PRODUCT}\\b`));
+    NodeAssert.match(built("apps/web/src/branding.ts"), /\?\? "Invincible Wrangler";\n/);
+    NodeAssert.equal(DISPLAY_NAME, "Invincible Wrangler");
+    // A module's id may carry Vite's query; any other file says the fork's word, the name things are kept under.
+    NodeAssert.equal(
+      rebrand('x("T3 Code")', "/r/apps/web/src/branding.ts?v=1"),
+      'x("Invincible Wrangler")',
+    );
+    NodeAssert.equal(rebrand('x("T3 Code")', "/r/apps/web/src/main.tsx"), 'x("Invincible")');
+    NodeAssert.equal(rebrand('x("T3 Code")', "/r/apps/mobile/src/branding.ts"), 'x("Invincible")');
+    NodeAssert.equal(rebrand('x("T3 Code")'), 'x("Invincible")');
+  },
+);
+
+NodeTest.test("the web app installs under the name it shows (fork/icons.mjs, in a copy)", () => {
+  const fork = NodePath.join(import.meta.dirname);
+  const copy = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "inv-icons-"));
+  try {
+    for (const file of ["icons.mjs", "ids.ts"])
+      NodeFS.cpSync(NodePath.join(fork, file), NodePath.join(copy, "fork", file));
+    NodeFS.cpSync(
+      NodePath.join(fork, "mac/app-icon.icon"),
+      NodePath.join(copy, "fork/mac/app-icon.icon"),
+      { recursive: true },
+    );
+    NodeChildProcess.execFileSync(process.execPath, [NodePath.join(copy, "fork/icons.mjs")], {
+      stdio: "ignore",
+    });
+    const manifest = JSON.parse(
+      NodeFS.readFileSync(NodePath.join(copy, "apps/web/public/manifest.webmanifest"), "utf8"),
+    );
+    NodeAssert.deepEqual([manifest.name, manifest.short_name], [DISPLAY_NAME, DISPLAY_NAME]);
+  } finally {
+    NodeFS.rmSync(copy, { recursive: true });
+  }
+});
 
 NodeTest.test(
   "no triage, release lookup, feedback or hosted approval is offered to clients",
