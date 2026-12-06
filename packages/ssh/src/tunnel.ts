@@ -496,7 +496,7 @@ if [ -f "$HOME/.t3/fork.json" ]; then
   # version connects: a release must never start on a fork's data.
   [ -n "$T3_SYSTEM_EXECUTABLE" ] || T3_SYSTEM_EXECUTABLE="$HOME/.local/bin/t3"
   case "$("$T3_SYSTEM_EXECUTABLE" --version 2>/dev/null || true)" in
-    "t3 v"*-fork.*) exec "$T3_SYSTEM_EXECUTABLE" "$@" ;;
+    *-fork.[0-9]*) exec "$T3_SYSTEM_EXECUTABLE" "$@" ;;
   esac
   printf 'This host is built from a T3 Code fork, but the t3 command on its PATH is not that build. Run t3 update on it, or add its t3 to PATH for non-interactive shells.\\n' >&2
   exit 1

@@ -541,7 +541,20 @@ export const runForkUpdate = Effect.fn("cli.update.run_fork")(function* (input: 
     install: Effect.succeed(build.paths),
     beforeSwitch: input.saveSource
       ? ForkRuntime.writeForkSource(input.baseDir, input.source).pipe(Effect.mapError(failed))
-      : undefined,
+      : // Another `t3 fork` may have changed the source while this build ran.
+        ForkRuntime.readForkSource(input.baseDir).pipe(
+          Effect.mapError(failed),
+          Effect.filterOrFail(
+            (saved) =>
+              Option.isSome(saved) &&
+              ForkRuntime.forkSourceKey(saved.value) === ForkRuntime.forkSourceKey(input.source),
+            () =>
+              new CliUpdateError({
+                reason: `This T3 home stopped following ${label} while its build ran, so t3 did not switch to it.`,
+              }),
+          ),
+          Effect.asVoid,
+        ),
   });
 });
 

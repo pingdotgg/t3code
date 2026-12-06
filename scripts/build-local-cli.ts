@@ -49,9 +49,12 @@ const buildLocalCli = Effect.fn("buildLocalCli")(function* (input: {
     return yield* new LocalCliBuildError({ step: `${hostPlatform}-${arch} has no t3 build` });
   }
 
-  // Release builds bake in the public T3 Connect values; a checkout with no .env of its own
-  // takes them from .env.example, so the build can still link to T3 Connect.
-  const publicEnv = (yield* fs.exists(path.join(repoRoot, ".env")))
+  // Release builds bake in the public T3 Connect values. A checkout with no .env or .env.local of
+  // its own takes them from .env.example, so the build can still link to T3 Connect.
+  const configured =
+    (yield* fs.exists(path.join(repoRoot, ".env"))) ||
+    (yield* fs.exists(path.join(repoRoot, ".env.local")));
+  const publicEnv = configured
     ? {}
     : NodeUtil.parseEnv(
         yield* fs
