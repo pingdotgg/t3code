@@ -11,7 +11,10 @@ import {
   type RunId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
-import { latestRootProviderFailure } from "@t3tools/shared/orchestrationV2ThreadError";
+import {
+  holdRunForSessionDenial,
+  latestRootProviderFailure,
+} from "@t3tools/shared/orchestrationV2ThreadError";
 import * as ProviderSessionAccessChanges from "@t3tools/provider-core/server/ProviderSessionAccessChanges";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import * as DateTime from "effect/DateTime";
@@ -136,11 +139,7 @@ export const makeRecordSessionRead = Effect.gen(function* () {
                   runId: run.id,
                   providerInstanceId: run.providerInstanceId,
                   occurredAt: now,
-                  payload: {
-                    ...run,
-                    queueHeld: true,
-                    queueHoldReason: "session_access_denied" as const,
-                  },
+                  payload: holdRunForSessionDenial(run),
                 };
               }),
           );

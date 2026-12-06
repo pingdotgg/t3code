@@ -11,6 +11,13 @@ import {
 export const disconnectedSessionMessage =
   "Disconnected. You can still read local history. Reconnect the provider in Settings to continue this conversation.";
 
+export function holdRunForSessionDenial({
+  steerWhenReadyRunId: _,
+  ...run
+}: OrchestrationV2Run): OrchestrationV2Run {
+  return { ...run, queueHeld: true, queueHoldReason: "session_access_denied" };
+}
+
 export function withoutDeniedAttempts(history: ReadonlyArray<OrchestrationV2TurnItem>) {
   const deniedNodes = new Set<OrchestrationV2TurnItem["nodeId"]>();
   const unboundRuns = new Set<OrchestrationV2TurnItem["runId"]>();

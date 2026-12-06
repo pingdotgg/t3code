@@ -885,7 +885,21 @@ describe("orchestration v2 provider switching", () => {
           yield* Deferred.await(started);
           const fixedClock = TestClock.layer();
           yield* send("Queued", true).pipe(Effect.provide(fixedClock));
-          const queuedId = (yield* orchestrator.getThreadProjection(threadId)).runs[1]!.id;
+          const beforeDenial = (yield* orchestrator.getThreadProjection(threadId)).runs;
+          const queuedId = beforeDenial[1]!.id;
+          if (!fresh)
+            yield* (yield* EventSink.EventSinkV2).write({
+              events: [
+                {
+                  id: EventId.make("deferred-steer"),
+                  type: "run.updated",
+                  threadId,
+                  runId: queuedId,
+                  occurredAt: yield* DateTime.now,
+                  payload: { ...beforeDenial[1]!, steerWhenReadyRunId: beforeDenial[0]!.id },
+                },
+              ],
+            });
           const issuingAdapter = adapters[0]!;
           denied = true;
           yield* changes.publish({
@@ -929,6 +943,9 @@ describe("orchestration v2 provider switching", () => {
           if (fresh) yield* Deferred.succeed(release, undefined);
           else yield* Deferred.succeed(reconcile, undefined);
           yield* Fiber.join(hold);
+          assert.isUndefined(
+            (yield* orchestrator.getThreadProjection(threadId)).runs[1]?.steerWhenReadyRunId,
+          );
           yield* Deferred.succeed(unrelatedRead, undefined);
           yield* Deferred.succeed(reconcile, undefined);
           assert.isUndefined(
