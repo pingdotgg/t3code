@@ -20,6 +20,7 @@ import {
   AuthTerminalReadScope,
   AuthTerminalOperateScope,
   CommandId,
+  CONTEXT_AGENT_WS_METHODS,
   MessageId,
   ORCHESTRATION_V2_WS_METHODS,
   RunId,
@@ -57,6 +58,16 @@ describe("RPC authorization scopes", () => {
   it("lets only a session that operates threads approve sending a feedback report", () => {
     // Guest links have no RPC session, and read-only sessions lack this scope.
     expect(requiredScopeForRpcMethod(WS_METHODS.agentFeedbackAnswerRequest)).toBe(
+      AuthOrchestrationOperateScope,
+    );
+  });
+
+  it("lets any reader follow a context-agent board, and only an operator command it", () => {
+    expect(requiredScopeForRpcMethod(CONTEXT_AGENT_WS_METHODS.subscribeCardAgent)).toBe(
+      AuthOrchestrationReadScope,
+    );
+    // A message to a Goal's agent steers it, wakes it or reopens its card.
+    expect(requiredScopeForRpcMethod(CONTEXT_AGENT_WS_METHODS.command)).toBe(
       AuthOrchestrationOperateScope,
     );
   });

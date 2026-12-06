@@ -3147,6 +3147,9 @@ export const layerWsRpc = (
           providerSessionManager.subscribePromptSuggestion(input.threadId),
         [CONTEXT_AGENT_WS_METHODS.subscribeBoard]: (input) =>
           contextAgentBoard.subscribe(input.threadId),
+        [CONTEXT_AGENT_WS_METHODS.subscribeCardAgent]: (input) =>
+          contextAgentBoard.subscribeAgent(input),
+        [CONTEXT_AGENT_WS_METHODS.command]: (input) => contextAgentBoard.command(input),
         [WS_METHODS.workflowsSubscribe]: (input) =>
           input.changes === true ? workflows.watch : Workflows.wholeLists(workflows.watch),
         [WS_METHODS.workflowsCounts]: (_input) => workflows.counts,
