@@ -208,8 +208,7 @@ export function IssueCommentComposer(props: {
       ref={dictationStartRef}
       size={chrome.controlSize}
       state={voiceInput.state}
-      isAvailable={voiceInput.isAvailable}
-      disabled={locked}
+      disabled={locked || voiceInput.busyElsewhere}
       onStart={voiceInput.start}
       onCancel={voiceInput.cancel}
     />
@@ -348,8 +347,7 @@ export function IssueCommentComposer(props: {
                         size={chrome.controlSize}
                         state={voiceInput.state}
                         presentation={voicePresentation}
-                        isAvailable={voiceInput.isAvailable}
-                        disabled={locked}
+                        disabled={locked || voiceInput.busyElsewhere}
                         onStart={voiceInput.start}
                         onConfirm={voiceInput.stop}
                         onCancel={voiceInput.cancel}

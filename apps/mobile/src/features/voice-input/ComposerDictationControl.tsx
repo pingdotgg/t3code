@@ -500,7 +500,6 @@ export function ComposerDictationPrimaryAction({
   readonly size?: "regular" | "large";
   readonly state: VoiceInputState;
   readonly presentation: VoiceComposerPresentation;
-  readonly isAvailable: boolean;
   readonly disabled?: boolean;
   readonly onStart: () => void;
   readonly onConfirm: () => void;
@@ -536,13 +535,11 @@ export function ComposerDictationStartAction({
   readonly ref?: Ref<ViewInstance>;
   readonly size?: "regular" | "large";
   readonly state: VoiceInputState;
-  readonly isAvailable: boolean;
   readonly disabled?: boolean;
   readonly onStart: () => void;
   readonly onCancel: () => void;
 }) {
   const gt = useGT();
-  if (!props.isAvailable) return null;
   const openSettings = props.state.phase === "error" && props.state.errorAction === "settings";
   return (
     <VoiceActionButton
