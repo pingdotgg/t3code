@@ -68,16 +68,18 @@ export const layer = Layer.effect(
           WHERE thread.thread_id IN ${sql.in(ids)} AND thread.deleted_at IS NULL
             AND binding.provider_instance_id = ${instanceId} AND nativeId IS NOT NULL
             AND json_extract(thread.payload_json,'$.historyOrigin') = 'v1_import'
-        `.pipe(Effect.orElseSucceed(() => []));
-                return rows.filter((row) =>
-                  isImportedNativeBinding(
-                    row.bindingId,
-                    row.threadId,
-                    row.driver,
-                    instanceId,
-                    row.nativeId,
-                  ),
-                );
+        `.pipe(Effect.orElseSucceed(() => null));
+                return rows === null
+                  ? null
+                  : rows.filter((row) =>
+                      isImportedNativeBinding(
+                        row.bindingId,
+                        row.threadId,
+                        row.driver,
+                        instanceId,
+                        row.nativeId,
+                      ),
+                    );
               },
             ),
           }

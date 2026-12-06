@@ -293,7 +293,7 @@ const make = Effect.gen(function* () {
             message: "Could not reconnect to this conversation.",
           });
         }
-        yield* auth.recordSessionRead(input.instanceId, input.sessionId).pipe(
+        yield* auth.recordSessionRead(instance, input.sessionId).pipe(
           Effect.mapError(
             (cause) =>
               new AcpRegistryOperationError({

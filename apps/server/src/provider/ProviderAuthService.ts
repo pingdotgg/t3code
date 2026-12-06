@@ -11,7 +11,8 @@ import {
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import { latestRootProviderFailure } from "@t3tools/shared/orchestrationV2ThreadError";
-import { ProviderSessionAccessChanges } from "@t3tools/provider-core/server/ProviderHost";
+import * as ProviderSessionAccessChanges from "@t3tools/provider-core/server/ProviderSessionAccessChanges";
+import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import * as PubSub from "effect/PubSub";
 import * as DateTime from "effect/DateTime";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -41,7 +42,7 @@ export class ProviderAuthService extends Context.Service<
       input: ProviderAuthTarget & { methodId: string },
     ) => Effect.Effect<ChatGptReconnectProfile | null, ProviderSetupError>;
     readonly recordSessionRead: (
-      instanceId: ProviderInstanceId,
+      instance: ProviderInstance,
       nativeId: string,
     ) => Effect.Effect<void, ProviderSetupError>;
     readonly importProfile: (
@@ -157,20 +158,11 @@ export const makeRecordSessionRead = Effect.gen(function* () {
   });
 });
 
-const currentDenial = (
-  registry: ProviderInstanceRegistry.ProviderInstanceRegistry["Service"],
-  instanceId: ProviderInstanceId,
-  nativeId: string,
-) =>
-  registry
-    .getInstance(instanceId)
-    .pipe(
-      Effect.map((instance) => instance?.orchestrationAdapter.isSessionAccessDenied?.(nativeId)),
-    );
-
 export const layerSessionAccessChanges = Layer.effectDiscard(
   Effect.gen(function* () {
-    const changes = yield* PubSub.subscribe(yield* ProviderSessionAccessChanges);
+    const changes = yield* PubSub.subscribe(
+      yield* ProviderSessionAccessChanges.ProviderSessionAccessChanges,
+    );
     const registry = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
     const record = yield* makeRecordSessionRead;
     yield* Stream.fromSubscription(changes).pipe(
@@ -202,12 +194,24 @@ export const makeProviderAuthService = Effect.gen(function* () {
   const registry = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const recordRead = yield* makeRecordSessionRead;
-  const recordSessionRead = (instanceId: ProviderInstanceId, nativeId: string) =>
-    recordRead(instanceId, nativeId, currentDenial(registry, instanceId, nativeId)).pipe(
+  const recordSessionRead = (verified: ProviderInstance, nativeId: string) =>
+    recordRead(
+      verified.instanceId,
+      nativeId,
+      registry
+        .getInstance(verified.instanceId)
+        .pipe(
+          Effect.map((current) =>
+            current === verified
+              ? verified.orchestrationAdapter.isSessionAccessDenied?.(nativeId)
+              : undefined,
+          ),
+        ),
+    ).pipe(
       Effect.mapError(
         (cause) =>
           new ProviderSetupError({
-            instanceId,
+            instanceId: verified.instanceId,
             operation: "verify",
             detail: "Could not update the reconnected conversation.",
             cause,
@@ -217,7 +221,7 @@ export const makeProviderAuthService = Effect.gen(function* () {
   const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
   const credentialChanges = yield* Semaphore.make(1);
 
-  const getController = Effect.fn("ProviderAuthService.getController")(function* (
+  const getAuthInstance = Effect.fn("ProviderAuthService.getAuthInstance")(function* (
     instanceId: ProviderInstanceId,
     operation: string,
   ) {
@@ -231,8 +235,10 @@ export const makeProviderAuthService = Effect.gen(function* () {
           : "This provider instance is no longer available.",
       });
     }
-    return instance.auth;
+    return { instance, auth: instance.auth };
   });
+  const getController = (instanceId: ProviderInstanceId, operation: string) =>
+    getAuthInstance(instanceId, operation).pipe(Effect.map(({ auth }) => auth));
 
   // Invalidate credentials using session bindings; model selection may already point to another provider.
   const stopSessions = Effect.fn("ProviderAuthService.stopSessions")(function* (
@@ -374,7 +380,7 @@ export const makeProviderAuthService = Effect.gen(function* () {
     start: Effect.fn("ProviderAuthService.start")(function* (input, ownerSessionId) {
       return yield* credentialChanges.withPermit(
         Effect.gen(function* () {
-          const auth = yield* getController(input.instanceId, "start");
+          const { instance, auth } = yield* getAuthInstance(input.instanceId, "start");
           yield* checkSharedBinding(input.instanceId, "start", auth);
           return yield* auth.start(
             ownerSessionId,
@@ -382,7 +388,7 @@ export const makeProviderAuthService = Effect.gen(function* () {
             input.methodId,
             input.returnUrl,
             input.callbackMode,
-            (nativeId) => recordSessionRead(input.instanceId, nativeId),
+            (nativeId) => recordSessionRead(instance, nativeId),
           );
         }),
       );

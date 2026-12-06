@@ -1,6 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
 import {
   ProviderDriverKind,
+  PROVIDER_SESSION_ACCESS_DENIED_CODE,
   ProviderInstanceId,
   ProviderSessionId,
   ProviderSetupError,
@@ -256,6 +257,22 @@ const makeHarness = Effect.fn("ProviderAuthService.test.makeHarness")(function* 
           subscribeChanges: PubSub.subscribe(registryChanges),
         }),
         Layer.mock(ProjectionStore.ProjectionStoreV2)({
+          findNativeSessionBindings: () =>
+            Effect.succeed(
+              threads.flatMap((thread) =>
+                thread.activeProviderThreadId
+                  ? [{ threadId: thread.id, bindingId: thread.activeProviderThreadId }]
+                  : [],
+              ),
+            ),
+          findThread: (id) =>
+            Effect.succeed(
+              (threads.find(
+                (thread) => thread.id === id,
+              ) as unknown as import("@t3tools/contracts").OrchestrationV2AppThread) ?? null,
+            ),
+          getThreadShell: (id) =>
+            Effect.succeed(threads.find((thread) => thread.id === id) ?? null),
           getRecoveryThreadIds: () =>
             Effect.gen(function* () {
               assert.isTrue(gateClosed);
@@ -407,6 +424,19 @@ const observeAuth = Effect.fn("ProviderAuthService.test.observeAuth")(function* 
 });
 
 describe("ProviderAuthService", () => {
+  it.effect("ignores a read verified by a provider instance replaced before recording", () =>
+    Effect.gen(function* () {
+      const shell = {
+        ...makeThread("disconnected"),
+        lastErrorCode: PROVIDER_SESSION_ACCESS_DENIED_CODE,
+      };
+      const { service, replaceInstance } = yield* makeHarness({ threads: [shell] });
+      const verified = makeInstance({ instanceId, enabled: true });
+      replaceInstance(verified);
+      replaceInstance(makeInstance({ instanceId, enabled: true }));
+      yield* service.recordSessionRead(verified, "original");
+    }),
+  );
   it.effect(
     "stops sessions sharing credentials and invalidates their processes before logout",
     () =>

@@ -13,10 +13,8 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
-import {
-  ProviderHost,
-  ProviderSessionAccessChanges,
-} from "@t3tools/provider-core/server/ProviderHost";
+import { ProviderHost } from "@t3tools/provider-core/server/ProviderHost";
+import * as ProviderSessionAccessChanges from "@t3tools/provider-core/server/ProviderSessionAccessChanges";
 import * as PubSub from "effect/PubSub";
 import * as PtyAdapter from "@t3tools/shared/PtyAdapter";
 import { AcpRegistrySettings } from "../settings.ts";
@@ -885,49 +883,55 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
         return `${model.slug}:${levels.join("+")}`;
       })
       .join();
-  it.effect("reports verified reads for viewed imports even with no cached denial", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const cwd = yield* fs.makeTempDirectoryScoped();
-      const agent = path.join(cwd, "agent.mjs");
-      const credential = path.join(cwd, "credential");
-      yield* fs.writeFileString(agent, fakeAgentSource);
-      yield* fs.writeFileString(credential, "valid");
-      const host = yield* ProviderHost;
-      const changes = Stream.fromSubscription(
-        yield* PubSub.subscribe(yield* ProviderSessionAccessChanges),
-      );
-      let viewed: ReadonlyArray<{ nativeId: string; cwd: string }> = [];
-      const instance = yield* createRegistryInstance(
-        identity.instanceId,
-        { command: process.execPath, args: [agent, path.join(cwd, "models"), credential] },
-        "1.0.0",
-      ).pipe(
-        Effect.provideService(ProviderHost, {
-          ...host,
-          viewedNativeSessions: () => Effect.succeed(viewed),
-        }),
-      );
-      const initialized = yield* instance.snapshot.streamChanges.pipe(
-        Stream.filter((snapshot) => snapshot.nativeSessions?.canLoad === true),
-        Stream.runHead,
-        Effect.forkScoped({ startImmediately: true }),
-      );
-      yield* instance.snapshot.refresh.pipe(
-        Effect.provideService(ExplicitProviderRefresh, "credentials"),
-      );
-      yield* Fiber.join(initialized);
-      expect(yield* fs.exists(credential + ".created")).toBe(false);
-      viewed = [
-        { nativeId: "primary", cwd },
-        { nativeId: "secondary", cwd },
-      ];
-      yield* instance.snapshot.refresh.pipe(Effect.provideService(ExplicitProviderRefresh, true));
-      const reads = yield* changes.pipe(Stream.take(2), Stream.runCollect);
-      expect(reads.map((read) => read.nativeId).sort()).toEqual(["primary", "secondary"]);
-      expect(yield* fs.exists(credential + ".created")).toBe(false);
-    }),
+  it.effect.each(["credentials", "failed lookup"] as const)(
+    "keeps %s refresh passive until a viewed import can be verified",
+    (mode) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const cwd = yield* fs.makeTempDirectoryScoped();
+        const agent = path.join(cwd, "agent.mjs");
+        const credential = path.join(cwd, "credential");
+        yield* fs.writeFileString(agent, fakeAgentSource);
+        yield* fs.writeFileString(credential, "valid");
+        const host = yield* ProviderHost;
+        const changes = Stream.fromSubscription(
+          yield* PubSub.subscribe(yield* ProviderSessionAccessChanges.ProviderSessionAccessChanges),
+        );
+        let viewed: ReadonlyArray<{ nativeId: string; cwd: string }> | null =
+          mode === "credentials" ? [] : null;
+        const instance = yield* createRegistryInstance(
+          identity.instanceId,
+          { command: process.execPath, args: [agent, path.join(cwd, "models"), credential] },
+          "1.0.0",
+        ).pipe(
+          Effect.provideService(ProviderHost, {
+            ...host,
+            viewedNativeSessions: () => Effect.succeed(viewed),
+          }),
+        );
+        const initialized = yield* instance.snapshot.streamChanges.pipe(
+          Stream.filter((snapshot) => snapshot.nativeSessions?.canLoad === true),
+          Stream.runHead,
+          Effect.forkScoped({ startImmediately: true }),
+        );
+        yield* instance.snapshot.refresh.pipe(
+          Effect.provideService(
+            ExplicitProviderRefresh,
+            mode === "credentials" ? "credentials" : true,
+          ),
+        );
+        yield* Fiber.join(initialized);
+        expect(yield* fs.exists(credential + ".created")).toBe(false);
+        viewed = [
+          { nativeId: "primary", cwd },
+          { nativeId: "secondary", cwd },
+        ];
+        yield* instance.snapshot.refresh.pipe(Effect.provideService(ExplicitProviderRefresh, true));
+        const reads = yield* changes.pipe(Stream.take(2), Stream.runCollect);
+        expect(reads.map((read) => read.nativeId).sort()).toEqual(["primary", "secondary"]);
+        expect(yield* fs.exists(credential + ".created")).toBe(false);
+      }),
   );
   it.effect(
     "keeps denied imports blocked across model refresh until credentials are replaced",

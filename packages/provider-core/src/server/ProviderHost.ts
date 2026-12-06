@@ -6,8 +6,6 @@ import type {
   ServerSettingsError,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
-import * as PubSub from "effect/PubSub";
-import * as Layer from "effect/Layer";
 import type * as Effect from "effect/Effect";
 import type * as Option from "effect/Option";
 import type * as Scope from "effect/Scope";
@@ -25,17 +23,6 @@ export interface ProviderHostPaths {
   readonly attachmentsDir: string;
 }
 
-export class ProviderSessionAccessChanges extends Context.Service<
-  ProviderSessionAccessChanges,
-  PubSub.PubSub<{
-    readonly instanceId: ProviderInstanceId;
-    readonly nativeId: string;
-    readonly isSessionAccessDenied: (nativeId: string) => boolean;
-  }>
->()("@t3tools/provider-core/server/ProviderHost/ProviderSessionAccessChanges") {
-  static readonly layer = Layer.effect(this, PubSub.unbounded());
-}
-
 export interface ProviderCredentials {
   /** Instances whose bindings are equal share these credentials. */
   readonly binding: { readonly owner: "t3"; readonly key: string };
@@ -50,7 +37,7 @@ export class ProviderHost extends Context.Service<
     readonly paths: ProviderHostPaths;
     readonly viewedNativeSessions?: (
       instanceId: ProviderInstanceId,
-    ) => Effect.Effect<ReadonlyArray<{ readonly nativeId: string; readonly cwd: string }>>;
+    ) => Effect.Effect<ReadonlyArray<{ readonly nativeId: string; readonly cwd: string }> | null>;
     readonly settings: {
       readonly get: Effect.Effect<ServerSettings, ServerSettingsError>;
       /** Runs `use` on a settings snapshot that no settings write can change until it finishes. */

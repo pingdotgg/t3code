@@ -29,6 +29,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
+import * as ProviderSessionAccessChanges from "@t3tools/provider-core/server/ProviderSessionAccessChanges";
 import * as PubSub from "effect/PubSub";
 import { AcpRegistryAdapterV2Driver, type AcpRegistryAdapterV2DriverEnv } from "./adapter.ts";
 import { makeAcpRegistryTextGeneration } from "./textGeneration.ts";
@@ -644,7 +645,9 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
     config,
   }) {
     const catalog = yield* AcpRegistrySupport.AcpRegistryCatalog;
-    const accessChanges = yield* Effect.serviceOption(ProviderHost.ProviderSessionAccessChanges);
+    const accessChanges = yield* Effect.serviceOption(
+      ProviderSessionAccessChanges.ProviderSessionAccessChanges,
+    );
     const runtimeCoordinator = yield* Effect.serviceOption(
       AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator,
     );
@@ -871,11 +874,13 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
         modelsFromModelSelect: boolean,
       ) => Effect.Effect<void>,
     ) {
-      const viewed = (
+      const sessions =
         explicitRefresh && host.viewedNativeSessions
           ? yield* host.viewedNativeSessions(instanceId)
-          : []
-      ).filter((session) => !confirmedAuthentication.isSessionAccessDenied(session.nativeId));
+          : [];
+      const viewed = (sessions ?? []).filter(
+        (session) => !confirmedAuthentication.isSessionAccessDenied(session.nativeId),
+      );
       for (const session of viewed.slice(1)) {
         const readable = yield* verifySessionRead(session.nativeId, session.cwd, false).pipe(
           Effect.orElseSucceed(() => false),
@@ -894,6 +899,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
       const recoveredSessionId = yield* confirmedAuthentication.recoveredSession;
       if (
         !explicitRefresh ||
+        sessions === null ||
         (explicitRefresh === "credentials" && !viewed.length && !recoveredSessionId) ||
         (!viewed.length && (yield* confirmedAuthentication.usePassiveStatusCheck))
       ) {
