@@ -230,6 +230,8 @@ export function SettingsVoiceRouteScreen() {
     : undefined;
   // An environment whose cloud sheet is open; it may not hold the grant yet.
   const [cloudSheet, setCloudSheet] = useState<EnvironmentId | null>(null);
+  // Dictation and read aloud share each environment's cloud keys.
+  const [cloudKeysRevision, setCloudKeysRevision] = useState(0);
   // A sheet whose environment lost cloud transcription is gone, so its pending choice is too.
   const sheetEnvironment = environments.find(
     (environment) =>
@@ -333,9 +335,10 @@ export function SettingsVoiceRouteScreen() {
             environment={methodEnvironment}
             grant={grant}
             cloudOpen={cloudSheet === methodEnvironment.environmentId}
-            onCloudOpenChange={(open) =>
-              setCloudSheet(open ? methodEnvironment.environmentId : null)
-            }
+            onCloudOpenChange={(open) => {
+              setCloudSheet(open ? methodEnvironment.environmentId : null);
+              if (!open) setCloudKeysRevision((revision) => revision + 1);
+            }}
           />
         ) : null}
         {!grant && transcriber === null ? (
@@ -398,7 +401,7 @@ export function SettingsVoiceRouteScreen() {
             ? gt`Voice input uses the first connected microphone in this list. A wired or Bluetooth microphone is added by name the first time you dictate with it connected; until then it falls under Other. Swipe left on a named microphone to forget it. Android may still use a different microphone if the preferred one can’t be routed.`
             : gt`Voice input uses the first connected microphone in this list. A wired or Bluetooth microphone is added by name the first time you dictate with it connected; until then it falls under Other. Swipe left on a named microphone to forget it.`}
         </Text>
-        <ReadAloudSection />
+        <ReadAloudSection keysRevision={cloudKeysRevision} />
       </ScrollView>
     </SettingsScreen>
   );

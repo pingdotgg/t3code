@@ -43,7 +43,8 @@ import { runSpeech } from "../voice-input/voiceDestination";
 import { readAloudController } from "../read-aloud/playback";
 import { useReadAloudSettings } from "../read-aloud/useReadAloudSettings";
 
-export function ReadAloudSection() {
+/** `keysRevision` rises when another section may have changed this environment's cloud keys. */
+export function ReadAloudSection({ keysRevision = 0 }: { keysRevision?: number }) {
   const gt = useGT();
   const speedFormat = new Intl.NumberFormat(useFormattingLocale());
   const savePreferences = useAtomCommand(saveMobilePreferences);
@@ -60,7 +61,8 @@ export function ReadAloudSection() {
     },
     [],
   );
-  const [catalogVersion, setCatalogVersion] = useState(0);
+  const [catalogRefreshes, setCatalogRefreshes] = useState(0);
+  const catalogVersion = catalogRefreshes + keysRevision;
   const catalogKey = JSON.stringify([settings.environmentId, settings.provider]);
   const [catalogState, setCatalogState] = useState<{
     key: string;
@@ -172,7 +174,7 @@ export function ReadAloudSection() {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Poll the environment's download progress while it runs.
   useEffect(() => {
     if ((!downloading && !timingDownloading) || refreshing) return;
-    const timer = setTimeout(() => setCatalogVersion((value) => value + 1), 1_000);
+    const timer = setTimeout(() => setCatalogRefreshes((value) => value + 1), 1_000);
     return () => clearTimeout(timer);
   }, [downloading, timingDownloading, refreshing]);
   const selectedTarget = selectedModel ? { id: selectedModel.id, key: installKey } : undefined;
@@ -200,7 +202,7 @@ export function ReadAloudSection() {
       .finally(() => {
         if (action === "download")
           setInstalling((current) => (current === requestKey ? null : current));
-        setCatalogVersion((value) => value + 1);
+        setCatalogRefreshes((value) => value + 1);
       });
   };
   const installProgress =
@@ -245,7 +247,7 @@ export function ReadAloudSection() {
         if (requestVersion !== keyRequestVersion.current) return;
         setError("");
         setKey("");
-        setCatalogVersion((value) => value + 1);
+        setCatalogRefreshes((value) => value + 1);
       },
       () => {
         if (requestVersion === keyRequestVersion.current)
@@ -423,7 +425,7 @@ export function ReadAloudSection() {
             {catalog.apiKeyProvider === "openrouter" && (
               <OpenRouterSignIn
                 prepared={prepared}
-                onSignedIn={() => setCatalogVersion((value) => value + 1)}
+                onSignedIn={() => setCatalogRefreshes((value) => value + 1)}
               />
             )}
             <TextInput
@@ -453,7 +455,7 @@ export function ReadAloudSection() {
                     if (requestVersion !== keyRequestVersion.current) return;
                     setError("");
                     setKey("");
-                    setCatalogVersion((value) => value + 1);
+                    setCatalogRefreshes((value) => value + 1);
                   },
                   () => {
                     if (requestVersion === keyRequestVersion.current)

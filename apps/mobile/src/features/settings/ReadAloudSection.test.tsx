@@ -153,6 +153,8 @@ async function mount() {
   const owned = cleanup.move();
   return {
     host,
+    rerender: (keysRevision: number) =>
+      act(async () => root.render(<ReadAloudSection keysRevision={keysRevision} />)),
     async [Symbol.asyncDispose]() {
       await owned.disposeAsync();
     },
@@ -242,6 +244,29 @@ it("warns when the hosted provider has no key, with nothing to remove", async ()
     const labels = [...screen.host.querySelectorAll("button")].map((entry) => entry.textContent);
     expect(labels).toContain("Save key");
     expect(labels).not.toContain("Remove shared API key");
+  } finally {
+    mocks.xaiKey = true;
+  }
+});
+
+it("rechecks the hosted key when another section saves it", async () => {
+  mocks.settings = {
+    ...DEFAULT_READ_ALOUD_SETTINGS,
+    provider: "xai",
+    environmentId: EnvironmentId.make("voice-host"),
+  };
+  mocks.failures = 0;
+  mocks.pendingKey = null;
+  mocks.catalogError = "";
+  mocks.xaiKey = false;
+  try {
+    await using screen = await mount();
+    expect(screen.host.querySelector('[role="alert"]')?.textContent).toBe(
+      "Voice host has no xAI API key. Add one under Speech API key.",
+    );
+    mocks.xaiKey = true;
+    await screen.rerender(1);
+    expect(screen.host.querySelector('[role="alert"]')).toBeNull();
   } finally {
     mocks.xaiKey = true;
   }
