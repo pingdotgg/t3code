@@ -195,9 +195,8 @@ describe("thread links", () => {
   });
 
   it("keeps a title's backslashes and markup characters as written", () => {
-    const title = String.raw`C:\*draft [x] snake\_case *em*`;
-    // Renderers keep a drive path's escapes literally, so `C:\*draft` stays as written.
-    const link = String.raw`[C:\*draft \[x\] snake\\\_case \*em\*](t3-thread://v2/there/t1)`;
+    const title = String.raw`C:\*draft [x] snake\_case *em* C:\draft*notes*&copy;[x]`;
+    const link = String.raw`[C:&#92;&#42;draft \[x\] snake\\\_case \*em\* C:&#92;draft&#42;notes&#42;&#38;copy;&#91;x&#93;](t3-thread://v2/there/t1)`;
     expect(formatThreadLink(ref("there", "t1"), title)).toBe(link);
     expect(threadLinkLabelText(link.slice(1, link.indexOf("](")))).toBe(title);
     expect(threadLinkRefs(link, local)).toEqual([ref("there", "t1")]);
@@ -214,7 +213,7 @@ describe("thread links", () => {
   });
 
   it("escapes a written label once when it stands in for the title", () => {
-    const written = String.raw`[C:\\ \*draft\* \[Data\]](t3-thread://v2/there/t1)`;
+    const written = String.raw`[\*draft\* \[Data\] back\\slash](t3-thread://v2/there/t1)`;
     expect(relabelThreadLinks(written, local, (_ref, label) => label)).toBe(written);
     expect(relabelThreadLinks(written, local, () => "")).toBe(written);
   });
