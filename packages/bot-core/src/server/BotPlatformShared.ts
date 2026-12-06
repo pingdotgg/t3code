@@ -28,6 +28,9 @@ import {
   type BotSystemMcpRuntime,
 } from "../mcp/BotSystemMcp.ts";
 import { buildBotSystemNote as buildStaticBotSystemNote } from "../registry/BotRegistryService.ts";
+import * as BotCockpitServiceModule from "../cockpit/BotCockpitService.ts";
+import * as BotDecisionServiceModule from "../decisions/BotDecisionService.ts";
+import * as BotLoopServiceModule from "../loops/BotLoopService.ts";
 import * as BotMemoryServiceModule from "../memory/BotMemoryService.ts";
 import * as BotMemoryReviewerModule from "../memory/BotMemoryReviewer.ts";
 import * as BotRegistryServiceModule from "../registry/BotRegistryService.ts";
@@ -425,6 +428,9 @@ export const makeBotSystemMcpRuntime = (input: {
   readonly sessions: BotSessionServiceModule.BotSessionService["Service"];
   readonly registry: BotRegistryServiceModule.BotRegistryService["Service"];
   readonly connections: BotMcpConnectionsServiceModule.BotMcpConnectionsService["Service"];
+  readonly cockpit?: BotCockpitServiceModule.BotCockpitService["Service"];
+  readonly decisions?: BotDecisionServiceModule.BotDecisionService["Service"];
+  readonly loops?: BotLoopServiceModule.BotLoopService["Service"];
   readonly events?: BotPlatformEventBus["Service"];
   readonly workContext?: BotSystemMcpRuntime["workContext"];
 }): BotSystemMcpRuntime => ({
@@ -490,6 +496,137 @@ export const makeBotSystemMcpRuntime = (input: {
     input.connections
       .removeConnection({ connectionId: connectionId as never })
       .pipe(Effect.tap(() => input.events?.publish({ type: "connectionsChanged" }) ?? Effect.void)),
+  ...(input.cockpit === undefined
+    ? {}
+    : {
+        stateList: ({ botId, prefix }) =>
+          input.cockpit!.listState({
+            botId,
+            ...(prefix === undefined ? {} : { prefix: prefix as never }),
+          }),
+        stateSet: ({ botId, key, valueJson }) =>
+          input
+            .cockpit!.setState({ botId, key: key as never, valueJson, updatedBy: "bot" })
+            .pipe(
+              Effect.tap(() => input.events?.publish({ type: "cockpitChanged" }) ?? Effect.void),
+            ),
+        stateDelete: ({ botId, key }) =>
+          input
+            .cockpit!.deleteState({ botId, key: key as never })
+            .pipe(
+              Effect.tap(() => input.events?.publish({ type: "cockpitChanged" }) ?? Effect.void),
+            ),
+      }),
+  ...(input.decisions === undefined
+    ? {}
+    : {
+        decisionPropose: Effect.fn("decisionPropose")(function* ({
+          botId,
+          actionClass,
+          actionKind,
+          title,
+          summary,
+          evidence,
+          proposedActionJson,
+          risk,
+        }) {
+          const decision = yield* input.decisions!.proposeDecision({
+            botId,
+            actionClass: actionClass as never,
+            actionKind: (actionKind ?? "custom") as never,
+            title: title as never,
+            summary,
+            ...(evidence === undefined ? {} : { evidence }),
+            proposedActionJson,
+            risk: (risk ?? "medium") as never,
+          });
+          yield* input.events?.publish({ type: "decisionsChanged" }) ?? Effect.void;
+          if (decision.state === "pending") {
+            yield* input.registry.setUnread({ botId, unread: true });
+            yield* input.events?.publish({ type: "botsChanged" }) ?? Effect.void;
+          }
+          return decision;
+        }),
+        decisionList: ({ botId, state, limit }) =>
+          input.decisions!.listDecisions({
+            botId,
+            ...(state === undefined ? {} : { state: state as never }),
+            ...(limit === undefined ? {} : { limit: limit as never }),
+          }),
+      }),
+  ...(input.loops === undefined
+    ? {}
+    : {
+        triggerList: ({ botId }) => input.loops!.listTriggers({ botId }),
+        triggerCreate: ({
+          botId,
+          name,
+          kind,
+          enabled,
+          prompt,
+          everyMinutes,
+          timeOfDay,
+          weekdays,
+          cooldownSeconds,
+        }) =>
+          input
+            .loops!.createTrigger({
+              botId,
+              name: name as never,
+              kind: kind as never,
+              ...(enabled === undefined ? {} : { enabled }),
+              prompt: prompt as never,
+              ...(everyMinutes === undefined ? {} : { everyMinutes: everyMinutes as never }),
+              ...(timeOfDay === undefined ? {} : { timeOfDay: timeOfDay as never }),
+              ...(weekdays === undefined ? {} : { weekdays }),
+              ...(cooldownSeconds === undefined
+                ? {}
+                : { cooldownSeconds: cooldownSeconds as never }),
+            })
+            .pipe(Effect.tap(() => input.events?.publish({ type: "loopsChanged" }) ?? Effect.void)),
+        triggerUpdate: ({
+          triggerId,
+          name,
+          enabled,
+          prompt,
+          everyMinutes,
+          timeOfDay,
+          weekdays,
+          cooldownSeconds,
+        }) =>
+          input
+            .loops!.updateTrigger({
+              triggerId: triggerId as never,
+              ...(name === undefined ? {} : { name: name as never }),
+              ...(enabled === undefined ? {} : { enabled }),
+              ...(prompt === undefined ? {} : { prompt: prompt as never }),
+              ...(everyMinutes === undefined ? {} : { everyMinutes: everyMinutes as never }),
+              ...(timeOfDay === undefined ? {} : { timeOfDay: timeOfDay as never }),
+              ...(weekdays === undefined ? {} : { weekdays }),
+              ...(cooldownSeconds === undefined
+                ? {}
+                : { cooldownSeconds: cooldownSeconds as never }),
+            })
+            .pipe(Effect.tap(() => input.events?.publish({ type: "loopsChanged" }) ?? Effect.void)),
+        triggerDelete: ({ triggerId }) =>
+          input
+            .loops!.deleteTrigger({ triggerId: triggerId as never })
+            .pipe(Effect.tap(() => input.events?.publish({ type: "loopsChanged" }) ?? Effect.void)),
+        workerTrack: ({ botId, workerThreadId, projectId, purpose }) =>
+          input
+            .loops!.trackWorkerThread({
+              botId,
+              workerThreadId: workerThreadId as never,
+              ...(projectId === undefined ? {} : { projectId: projectId as never }),
+              purpose: purpose as never,
+            })
+            .pipe(Effect.tap(() => input.events?.publish({ type: "loopsChanged" }) ?? Effect.void)),
+        workerList: ({ botId, activeOnly }) =>
+          input.loops!.listTrackedWorkers({
+            botId,
+            ...(activeOnly === undefined ? {} : { activeOnly }),
+          }),
+      }),
   ...(input.workContext === undefined ? {} : { workContext: input.workContext }),
 });
 

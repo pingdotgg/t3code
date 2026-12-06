@@ -263,6 +263,13 @@ export const RPC_REQUIRED_SCOPES = {
   [BOT_PLATFORM_WS_METHODS.memoryGetReviewSettings]: AuthOrchestrationReadScope,
   [BOT_PLATFORM_WS_METHODS.connectionsList]: AuthOrchestrationReadScope,
   [BOT_PLATFORM_WS_METHODS.signInList]: AuthOrchestrationReadScope,
+  [BOT_PLATFORM_WS_METHODS.cockpitRead]: AuthOrchestrationReadScope,
+  [BOT_PLATFORM_WS_METHODS.stateList]: AuthOrchestrationReadScope,
+  [BOT_PLATFORM_WS_METHODS.decisionsList]: AuthOrchestrationReadScope,
+  [BOT_PLATFORM_WS_METHODS.autonomyGetPolicy]: AuthOrchestrationReadScope,
+  [BOT_PLATFORM_WS_METHODS.triggersList]: AuthOrchestrationReadScope,
+  [BOT_PLATFORM_WS_METHODS.workersList]: AuthOrchestrationReadScope,
+  [BOT_PLATFORM_WS_METHODS.loopRunsList]: AuthOrchestrationReadScope,
   [BOT_PLATFORM_WS_METHODS.subscribe]: AuthOrchestrationReadScope,
   [BOT_PLATFORM_WS_METHODS.botsCreate]: AuthOrchestrationOperateScope,
   [BOT_PLATFORM_WS_METHODS.botsUpdate]: AuthOrchestrationOperateScope,
@@ -289,6 +296,16 @@ export const RPC_REQUIRED_SCOPES = {
   [BOT_PLATFORM_WS_METHODS.signInFinish]: AuthProvidersManageScope,
   [BOT_PLATFORM_WS_METHODS.signInCancel]: AuthProvidersManageScope,
   [BOT_PLATFORM_WS_METHODS.signInRestart]: AuthProvidersManageScope,
+  [BOT_PLATFORM_WS_METHODS.botsMarkRead]: AuthOrchestrationOperateScope,
+  [BOT_PLATFORM_WS_METHODS.stateSet]: AuthOrchestrationOperateScope,
+  [BOT_PLATFORM_WS_METHODS.stateDelete]: AuthOrchestrationOperateScope,
+  [BOT_PLATFORM_WS_METHODS.decisionsResolve]: AuthOrchestrationOperateScope,
+  // The autonomy ladder governs what a bot may do unsupervised, so it sits with settings writes.
+  [BOT_PLATFORM_WS_METHODS.autonomySetPolicy]: AuthSettingsWriteScope,
+  [BOT_PLATFORM_WS_METHODS.triggersCreate]: AuthOrchestrationOperateScope,
+  [BOT_PLATFORM_WS_METHODS.triggersUpdate]: AuthOrchestrationOperateScope,
+  [BOT_PLATFORM_WS_METHODS.triggersDelete]: AuthOrchestrationOperateScope,
+  [BOT_PLATFORM_WS_METHODS.triggersRunNow]: AuthOrchestrationOperateScope,
 } as const satisfies Readonly<Record<WsRpcMethod, AuthEnvironmentScope>>;
 
 export function requiredScopeForRpcMethod(method: string): AuthEnvironmentScope {

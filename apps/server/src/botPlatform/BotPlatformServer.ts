@@ -1,12 +1,15 @@
 // @effect-diagnostics effectFnOpportunity:off catchToIgnore:off anyUnknownInErrorContext:off -- thin RPC boundary delegates ownership of domain errors and keeps wrappers deliberately uniform.
 import {
+  BotLoopRunId,
   BotPlatformError,
   CommandId,
   isProviderAvailable,
   ProjectId,
   ProviderInstanceId,
+  type BotLoopRun,
   type BotPlatformPushEvent,
   type BotPlatformRpcSchemas,
+  type BotTrigger,
   type ModelSelection,
   type ServerProvider,
 } from "@t3tools/contracts";
@@ -15,6 +18,9 @@ import {
   BotWorkspaceContextRegistry,
   makeBotSystemMcpRuntime,
 } from "@t3tools/bot-core/server/BotPlatformShared";
+import * as BotCockpitServiceModule from "@t3tools/bot-core/cockpit/BotCockpitService";
+import * as BotDecisionServiceModule from "@t3tools/bot-core/decisions/BotDecisionService";
+import * as BotLoopServiceModule from "@t3tools/bot-core/loops/BotLoopService";
 import * as BotRegistryServiceModule from "@t3tools/bot-core/registry/BotRegistryService";
 import * as BotSessionServiceModule from "@t3tools/bot-core/sessions/BotSessionService";
 import * as BotMemoryServiceModule from "@t3tools/bot-core/memory/BotMemoryService";
@@ -27,6 +33,7 @@ import * as Layer from "effect/Layer";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as SqlClient from "effect/sql/SqlClient";
 import type * as Stream from "effect/Stream";
 
 import * as ProjectService from "../project/ProjectService.ts";
@@ -142,6 +149,9 @@ const mapRpcError = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   effect.pipe(Effect.mapError(rpcError));
 const publish = (events: BotPlatformEventBus["Service"], type: BotPlatformPushEvent["type"]) =>
   events.publish({ type });
+
+// Webhook keys are trigger credentials; they never cross the RPC boundary in either direction.
+const redactTriggerKey = (trigger: BotTrigger): BotTrigger => ({ ...trigger, webhookKey: null });
 
 export class BotPlatformServer extends Context.Service<
   BotPlatformServer,
@@ -287,6 +297,60 @@ export class BotPlatformServer extends Context.Service<
     readonly signInList: (
       input: typeof BotPlatformRpcSchemas.signInList.input.Type,
     ) => Effect.Effect<typeof BotPlatformRpcSchemas.signInList.output.Type, BotPlatformError>;
+    readonly botsMarkRead: (
+      input: typeof BotPlatformRpcSchemas.botsMarkRead.input.Type,
+    ) => Effect.Effect<typeof BotPlatformRpcSchemas.botsMarkRead.output.Type, BotPlatformError>;
+    readonly cockpitRead: (
+      input: typeof BotPlatformRpcSchemas.cockpitRead.input.Type,
+    ) => Effect.Effect<typeof BotPlatformRpcSchemas.cockpitRead.output.Type, BotPlatformError>;
+    readonly stateList: (
+      input: typeof BotPlatformRpcSchemas.stateList.input.Type,
+    ) => Effect.Effect<typeof BotPlatformRpcSchemas.stateList.output.Type, BotPlatformError>;
+    readonly stateSet: (
+      input: typeof BotPlatformRpcSchemas.stateSet.input.Type,
+    ) => Effect.Effect<typeof BotPlatformRpcSchemas.stateSet.output.Type, BotPlatformError>;
+    readonly stateDelete: (
+      input: typeof BotPlatformRpcSchemas.stateDelete.input.Type,
+    ) => Effect.Effect<typeof BotPlatformRpcSchemas.stateDelete.output.Type, BotPlatformError>;
+    readonly decisionsList: (
+      input: typeof BotPlatformRpcSchemas.decisionsList.input.Type,
+    ) => Effect.Effect<typeof BotPlatformRpcSchemas.decisionsList.output.Type, BotPlatformError>;
+    readonly decisionsResolve: (
+      input: typeof BotPlatformRpcSchemas.decisionsResolve.input.Type,
+    ) => Effect.Effect<typeof BotPlatformRpcSchemas.decisionsResolve.output.Type, BotPlatformError>;
+    readonly autonomyGetPolicy: (
+      input: typeof BotPlatformRpcSchemas.autonomyGetPolicy.input.Type,
+    ) => Effect.Effect<
+      typeof BotPlatformRpcSchemas.autonomyGetPolicy.output.Type,
+      BotPlatformError
+    >;
+    readonly autonomySetPolicy: (
+      input: typeof BotPlatformRpcSchemas.autonomySetPolicy.input.Type,
+    ) => Effect.Effect<
+      typeof BotPlatformRpcSchemas.autonomySetPolicy.output.Type,
+      BotPlatformError
+    >;
+    readonly triggersList: (
+      input: typeof BotPlatformRpcSchemas.triggersList.input.Type,
+    ) => Effect.Effect<typeof BotPlatformRpcSchemas.triggersList.output.Type, BotPlatformError>;
+    readonly triggersCreate: (
+      input: typeof BotPlatformRpcSchemas.triggersCreate.input.Type,
+    ) => Effect.Effect<typeof BotPlatformRpcSchemas.triggersCreate.output.Type, BotPlatformError>;
+    readonly triggersUpdate: (
+      input: typeof BotPlatformRpcSchemas.triggersUpdate.input.Type,
+    ) => Effect.Effect<typeof BotPlatformRpcSchemas.triggersUpdate.output.Type, BotPlatformError>;
+    readonly triggersDelete: (
+      input: typeof BotPlatformRpcSchemas.triggersDelete.input.Type,
+    ) => Effect.Effect<typeof BotPlatformRpcSchemas.triggersDelete.output.Type, BotPlatformError>;
+    readonly triggersRunNow: (
+      input: typeof BotPlatformRpcSchemas.triggersRunNow.input.Type,
+    ) => Effect.Effect<typeof BotPlatformRpcSchemas.triggersRunNow.output.Type, BotPlatformError>;
+    readonly workersList: (
+      input: typeof BotPlatformRpcSchemas.workersList.input.Type,
+    ) => Effect.Effect<typeof BotPlatformRpcSchemas.workersList.output.Type, BotPlatformError>;
+    readonly loopRunsList: (
+      input: typeof BotPlatformRpcSchemas.loopRunsList.input.Type,
+    ) => Effect.Effect<typeof BotPlatformRpcSchemas.loopRunsList.output.Type, BotPlatformError>;
     readonly subscribe: Stream.Stream<BotPlatformPushEvent>;
     readonly botMcpRuntime: BotSystemMcpRuntime;
     readonly t3AppBridge: BotT3AppBridge;
@@ -298,9 +362,13 @@ export const layer = Layer.effect(
   Effect.gen(function* () {
     const registry = yield* BotRegistryServiceModule.BotRegistryService;
     const sessions = yield* BotSessionServiceModule.BotSessionService;
+    const cockpit = yield* BotCockpitServiceModule.BotCockpitService;
+    const decisions = yield* BotDecisionServiceModule.BotDecisionService;
+    const loops = yield* BotLoopServiceModule.BotLoopService;
     const memory = yield* BotMemoryServiceModule.BotMemoryService;
     const reviewer = yield* BotMemoryReviewerModule.BotMemoryReviewer;
     const connections = yield* BotMcpConnectionsServiceModule.BotMcpConnectionsService;
+    const sql = yield* SqlClient.SqlClient;
     const events = yield* BotPlatformEventBus;
     const projectsOption = yield* Effect.serviceOption(ProjectService.ProjectService);
     const providerRegistryOption = yield* Effect.serviceOption(
@@ -319,10 +387,16 @@ export const layer = Layer.effect(
       Effect.tap(() => publish(events, "signInCardChanged")),
       Effect.catchCause(() => Effect.void),
     );
+    yield* decisions.expireStaleDecisions(nowIso).pipe(
+      Effect.tap((expired) => (expired > 0 ? publish(events, "decisionsChanged") : Effect.void)),
+      Effect.catchCause(() => Effect.void),
+    );
     const tick = Effect.gen(function* () {
       const at = DateTime.formatIso(yield* DateTime.now);
       const expired = yield* connections.expireStaleCards(at);
       if (expired > 0) yield* publish(events, "signInCardChanged");
+      const expiredDecisions = yield* decisions.expireStaleDecisions(at);
+      if (expiredDecisions > 0) yield* publish(events, "decisionsChanged");
       yield* reviewer.evaluateDueBots(at);
     }).pipe(Effect.catchCause(() => Effect.void));
     yield* Effect.repeat(tick, Schedule.spaced("30 seconds")).pipe(Effect.forkScoped);
@@ -366,6 +440,9 @@ export const layer = Layer.effect(
     const memoryChanged = publish(events, "memoryChanged");
     const connectionsChanged = publish(events, "connectionsChanged");
     const signInCardChanged = publish(events, "signInCardChanged");
+    const cockpitChanged = publish(events, "cockpitChanged");
+    const decisionsChanged = publish(events, "decisionsChanged");
+    const loopsChanged = publish(events, "loopsChanged");
 
     const service = BotPlatformServer.of({
       botsList: () => mapRpcError(registry.listBots()),
@@ -637,12 +714,149 @@ export const layer = Layer.effect(
             return { cards: yield* connections.listSignInCards(input) };
           }),
         ),
+      botsMarkRead: (input) =>
+        mapRpcError(
+          registry
+            .setUnread({ botId: input.botId, unread: false })
+            .pipe(Effect.tap(() => botsChanged)),
+        ),
+      cockpitRead: (input) =>
+        mapRpcError(
+          Effect.gen(function* () {
+            const bot = yield* registry.getBot(input.botId);
+            return yield* cockpit.readAppSnapshot({
+              botId: input.botId,
+              workspacePath: bot.workspacePath,
+            });
+          }),
+        ),
+      stateList: (input) => mapRpcError(cockpit.listState(input)),
+      stateSet: (input) =>
+        mapRpcError(
+          cockpit.setState({ ...input, updatedBy: "user" }).pipe(
+            Effect.map((entry) => ({ entry })),
+            Effect.tap(() => cockpitChanged),
+          ),
+        ),
+      stateDelete: (input) =>
+        mapRpcError(
+          cockpit.deleteState(input).pipe(
+            Effect.map((deleted) => ({ botId: input.botId, key: input.key, deleted })),
+            Effect.tap(() => cockpitChanged),
+          ),
+        ),
+      decisionsList: (input) =>
+        mapRpcError(
+          Effect.gen(function* () {
+            // Expire here too, or this read would hide the expiry from the next tick's push.
+            const expired = yield* decisions.expireStaleDecisions(
+              DateTime.formatIso(yield* DateTime.now),
+            );
+            if (expired > 0) yield* decisionsChanged;
+            return yield* decisions.listDecisions(input);
+          }),
+        ),
+      decisionsResolve: (input) =>
+        mapRpcError(
+          decisions.resolveDecision(input).pipe(
+            Effect.tap(() => decisionsChanged),
+            Effect.tap(() => botsChanged),
+          ),
+        ),
+      autonomyGetPolicy: (input) =>
+        mapRpcError(decisions.getAutonomyPolicy(input).pipe(Effect.map((policy) => ({ policy })))),
+      autonomySetPolicy: (input) =>
+        mapRpcError(
+          decisions.setAutonomyPolicy(input).pipe(
+            Effect.map((policy) => ({ policy })),
+            Effect.tap(() => decisionsChanged),
+          ),
+        ),
+      triggersList: (input) =>
+        mapRpcError(
+          loops
+            .listTriggers(input)
+            .pipe(Effect.map((result) => ({ triggers: result.triggers.map(redactTriggerKey) }))),
+        ),
+      triggersCreate: (input) =>
+        mapRpcError(
+          Effect.gen(function* () {
+            // Webhook triggers need a credential; mint one server-side when the caller omits it.
+            const generatedKey =
+              input.webhookKey === undefined && input.kind === "webhook"
+                ? yield* random.uuidV4()
+                : undefined;
+            const webhookKey = (input.webhookKey ??
+              generatedKey ??
+              null) as BotTrigger["webhookKey"];
+            const trigger = yield* loops.createTrigger({ ...input, webhookKey });
+            yield* loopsChanged;
+            return { trigger: redactTriggerKey(trigger) };
+          }),
+        ),
+      triggersUpdate: (input) =>
+        mapRpcError(
+          loops.updateTrigger(input).pipe(
+            Effect.map((trigger) => ({ trigger: redactTriggerKey(trigger) })),
+            Effect.tap(() => loopsChanged),
+          ),
+        ),
+      triggersDelete: (input) =>
+        mapRpcError(
+          loops.deleteTrigger(input).pipe(
+            Effect.as({ triggerId: input.triggerId }),
+            Effect.tap(() => loopsChanged),
+          ),
+        ),
+      triggersRunNow: (input) =>
+        mapRpcError(
+          Effect.gen(function* () {
+            if (input.triggerId !== undefined) {
+              const owned = yield* loops.listTriggers({ botId: input.botId });
+              if (!owned.triggers.some((trigger) => trigger.id === input.triggerId)) {
+                return yield* new BotPlatformError({
+                  detail: "The trigger does not exist for this bot.",
+                });
+              }
+            }
+            // The loop domain has no manual-run API, so the run row is recorded here directly.
+            const at = DateTime.formatIso(yield* DateTime.now);
+            const run: BotLoopRun = {
+              id: BotLoopRunId.make(yield* random.uuidV4()),
+              botId: input.botId,
+              triggerId: input.triggerId ?? null,
+              workerThreadId: null,
+              status: "started",
+              summary: null,
+              notifiedUser: false,
+              startedAt: at as BotLoopRun["startedAt"],
+              finishedAt: null,
+            };
+            yield* sql`
+              INSERT INTO bot_loop_runs (
+                id, bot_id, trigger_id, worker_thread_id, status, summary, notified_user,
+                started_at, finished_at
+              ) VALUES (
+                ${run.id}, ${run.botId}, ${run.triggerId}, ${run.workerThreadId}, ${run.status},
+                ${run.summary}, ${0}, ${run.startedAt}, ${run.finishedAt}
+              )
+            `;
+            yield* loopsChanged;
+            return { run };
+          }),
+        ),
+      workersList: (input) =>
+        mapRpcError(loops.listTrackedWorkers(input).pipe(Effect.map((workers) => ({ workers })))),
+      loopRunsList: (input) => mapRpcError(loops.listLoopRuns(input)),
       subscribe: events.subscribe,
       botMcpRuntime: makeBotSystemMcpRuntime({
         memory,
         sessions,
         registry,
         connections,
+        cockpit,
+        decisions,
+        loops,
         events,
         workContext: t3AppBridge.workContext,
       }),

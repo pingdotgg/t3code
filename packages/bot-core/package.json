@@ -35,6 +35,30 @@
       "types": "./src/mcp/BotSystemMcp.ts",
       "import": "./src/mcp/BotSystemMcp.ts"
     },
+    "./cockpit/schema": {
+      "types": "./src/cockpit/schema.ts",
+      "import": "./src/cockpit/schema.ts"
+    },
+    "./cockpit/BotCockpitService": {
+      "types": "./src/cockpit/BotCockpitService.ts",
+      "import": "./src/cockpit/BotCockpitService.ts"
+    },
+    "./decisions/schema": {
+      "types": "./src/decisions/schema.ts",
+      "import": "./src/decisions/schema.ts"
+    },
+    "./decisions/BotDecisionService": {
+      "types": "./src/decisions/BotDecisionService.ts",
+      "import": "./src/decisions/BotDecisionService.ts"
+    },
+    "./loops/schema": {
+      "types": "./src/loops/schema.ts",
+      "import": "./src/loops/schema.ts"
+    },
+    "./loops/BotLoopService": {
+      "types": "./src/loops/BotLoopService.ts",
+      "import": "./src/loops/BotLoopService.ts"
+    },
     "./memory/schema": {
       "types": "./src/memory/schema.ts",
       "import": "./src/memory/schema.ts"

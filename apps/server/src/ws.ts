@@ -3851,6 +3851,24 @@ export const layerWsRpc = (
         [BOT_PLATFORM_WS_METHODS.signInCancel]: (input) => botPlatform.signInCancel(input),
         [BOT_PLATFORM_WS_METHODS.signInRestart]: (input) => botPlatform.signInRestart(input),
         [BOT_PLATFORM_WS_METHODS.signInList]: (input) => botPlatform.signInList(input),
+        [BOT_PLATFORM_WS_METHODS.botsMarkRead]: (input) => botPlatform.botsMarkRead(input),
+        [BOT_PLATFORM_WS_METHODS.cockpitRead]: (input) => botPlatform.cockpitRead(input),
+        [BOT_PLATFORM_WS_METHODS.stateList]: (input) => botPlatform.stateList(input),
+        [BOT_PLATFORM_WS_METHODS.stateSet]: (input) => botPlatform.stateSet(input),
+        [BOT_PLATFORM_WS_METHODS.stateDelete]: (input) => botPlatform.stateDelete(input),
+        [BOT_PLATFORM_WS_METHODS.decisionsList]: (input) => botPlatform.decisionsList(input),
+        [BOT_PLATFORM_WS_METHODS.decisionsResolve]: (input) => botPlatform.decisionsResolve(input),
+        [BOT_PLATFORM_WS_METHODS.autonomyGetPolicy]: (input) =>
+          botPlatform.autonomyGetPolicy(input),
+        [BOT_PLATFORM_WS_METHODS.autonomySetPolicy]: (input) =>
+          botPlatform.autonomySetPolicy(input),
+        [BOT_PLATFORM_WS_METHODS.triggersList]: (input) => botPlatform.triggersList(input),
+        [BOT_PLATFORM_WS_METHODS.triggersCreate]: (input) => botPlatform.triggersCreate(input),
+        [BOT_PLATFORM_WS_METHODS.triggersUpdate]: (input) => botPlatform.triggersUpdate(input),
+        [BOT_PLATFORM_WS_METHODS.triggersDelete]: (input) => botPlatform.triggersDelete(input),
+        [BOT_PLATFORM_WS_METHODS.triggersRunNow]: (input) => botPlatform.triggersRunNow(input),
+        [BOT_PLATFORM_WS_METHODS.workersList]: (input) => botPlatform.workersList(input),
+        [BOT_PLATFORM_WS_METHODS.loopRunsList]: (input) => botPlatform.loopRunsList(input),
         [BOT_PLATFORM_WS_METHODS.subscribe]: () => botPlatform.subscribe,
         // END LILBOT-HOOK
         [WS_METHODS.subscribeResourceTelemetry]: (_input) =>

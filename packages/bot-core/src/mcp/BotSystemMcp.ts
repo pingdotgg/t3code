@@ -88,6 +88,68 @@ export interface BotSystemMcpRuntime {
     readonly botId: BotId;
     readonly connectionId: string;
   }) => RuntimeEffect;
+  readonly stateList?: (input: {
+    readonly botId: BotId;
+    readonly prefix?: string | undefined;
+  }) => RuntimeEffect;
+  readonly stateSet?: (input: {
+    readonly botId: BotId;
+    readonly key: string;
+    readonly valueJson: string;
+  }) => RuntimeEffect;
+  readonly stateDelete?: (input: { readonly botId: BotId; readonly key: string }) => RuntimeEffect;
+  readonly decisionPropose?: (input: {
+    readonly botId: BotId;
+    readonly actionClass: string;
+    readonly actionKind?: string | undefined;
+    readonly title: string;
+    readonly summary: string;
+    readonly evidence?: ReadonlyArray<string> | undefined;
+    readonly proposedActionJson: string;
+    readonly risk?: string | undefined;
+  }) => RuntimeEffect;
+  readonly decisionList?: (input: {
+    readonly botId: BotId;
+    readonly state?: string | undefined;
+    readonly limit?: number | undefined;
+  }) => RuntimeEffect;
+  readonly triggerList?: (input: { readonly botId: BotId }) => RuntimeEffect;
+  readonly triggerCreate?: (input: {
+    readonly botId: BotId;
+    readonly name: string;
+    readonly kind: string;
+    readonly enabled?: boolean | undefined;
+    readonly prompt: string;
+    readonly everyMinutes?: number | undefined;
+    readonly timeOfDay?: string | undefined;
+    readonly weekdays?: ReadonlyArray<number> | undefined;
+    readonly cooldownSeconds?: number | undefined;
+  }) => RuntimeEffect;
+  readonly triggerUpdate?: (input: {
+    readonly botId: BotId;
+    readonly triggerId: string;
+    readonly name?: string | undefined;
+    readonly enabled?: boolean | undefined;
+    readonly prompt?: string | undefined;
+    readonly everyMinutes?: number | null | undefined;
+    readonly timeOfDay?: string | null | undefined;
+    readonly weekdays?: ReadonlyArray<number> | undefined;
+    readonly cooldownSeconds?: number | undefined;
+  }) => RuntimeEffect;
+  readonly triggerDelete?: (input: {
+    readonly botId: BotId;
+    readonly triggerId: string;
+  }) => RuntimeEffect;
+  readonly workerTrack?: (input: {
+    readonly botId: BotId;
+    readonly workerThreadId: string;
+    readonly projectId?: string | undefined;
+    readonly purpose: string;
+  }) => RuntimeEffect;
+  readonly workerList?: (input: {
+    readonly botId: BotId;
+    readonly activeOnly?: boolean | undefined;
+  }) => RuntimeEffect;
 }
 
 export interface BotSystemMcpHttpReply {
@@ -168,6 +230,81 @@ const fullTools = [
     ),
   },
   {
+    name: "bot_state",
+    description: "Read or write this bot's Living Cockpit state entries.",
+    inputSchema: objectSchema(
+      {
+        action: { type: "string", enum: ["list", "set", "delete"] },
+        key: text,
+        prefix: text,
+        valueJson: text,
+      },
+      ["action"],
+    ),
+  },
+  {
+    name: "bot_decision",
+    description:
+      "Propose an action for user approval, or list this bot's decision cards. Resolution stays with the user.",
+    inputSchema: objectSchema(
+      {
+        action: { type: "string", enum: ["propose", "list"] },
+        actionKind: {
+          type: "string",
+          enum: ["mcp_tool", "launch_thread", "merge_pr", "deploy", "custom"],
+        },
+        actionClass: text,
+        title: text,
+        summary: text,
+        evidence: { type: "array", items: text },
+        proposedActionJson: text,
+        risk: { type: "string", enum: ["low", "medium", "high"] },
+        state: {
+          type: "string",
+          enum: ["pending", "approved", "approved_auto", "tweaked", "rejected", "expired"],
+        },
+        limit,
+      },
+      ["action"],
+    ),
+  },
+  {
+    name: "bot_trigger",
+    description: "List or manage this bot's closed-loop triggers.",
+    inputSchema: objectSchema(
+      {
+        action: { type: "string", enum: ["list", "create", "update", "delete"] },
+        triggerId: text,
+        name: text,
+        kind: {
+          type: "string",
+          enum: ["interval", "fixed_time", "webhook", "worker_milestone"],
+        },
+        enabled: { type: "boolean" },
+        prompt: text,
+        everyMinutes: { type: "integer", minimum: 1 },
+        timeOfDay: text,
+        weekdays: { type: "array", items: { type: "integer", minimum: 0, maximum: 6 } },
+        cooldownSeconds: { type: "integer", minimum: 0 },
+      },
+      ["action"],
+    ),
+  },
+  {
+    name: "bot_worker_track",
+    description: "Register a worker thread for completion callbacks, or list tracked workers.",
+    inputSchema: objectSchema(
+      {
+        action: { type: "string", enum: ["track", "list"] },
+        workerThreadId: text,
+        projectId: text,
+        purpose: text,
+        activeOnly: { type: "boolean" },
+      },
+      ["action"],
+    ),
+  },
+  {
     name: "bot_service_search",
     description: "Search tools exposed by connected MCP services on demand.",
     inputSchema: objectSchema({ query: text, serviceKey: text, limit }),
@@ -230,6 +367,61 @@ const optionalLimit = (value: unknown): number | undefined =>
   typeof value === "number" && Number.isInteger(value) && value > 0
     ? Math.min(value, 200)
     : undefined;
+
+const optionalBoolean = (value: unknown): boolean | undefined =>
+  typeof value === "boolean" ? value : undefined;
+
+const optionalPositiveInt = (value: unknown): number | undefined =>
+  typeof value === "number" && Number.isInteger(value) && value > 0 ? value : undefined;
+
+const optionalNonNegativeInt = (value: unknown): number | undefined =>
+  typeof value === "number" && Number.isInteger(value) && value >= 0 ? value : undefined;
+
+const optionalNullablePositiveInt = (value: unknown): number | null | undefined =>
+  value === null ? null : optionalPositiveInt(value);
+
+const optionalNullableString = (value: unknown): string | null | undefined =>
+  value === null ? null : optionalString(value);
+
+const optionalStringList = (value: unknown): ReadonlyArray<string> | undefined =>
+  Array.isArray(value)
+    ? value.filter((entry): entry is string => typeof entry === "string")
+    : undefined;
+
+const optionalWeekdays = (value: unknown): ReadonlyArray<number> | undefined =>
+  Array.isArray(value)
+    ? value.filter(
+        (entry): entry is number =>
+          typeof entry === "number" && Number.isInteger(entry) && entry >= 0 && entry <= 6,
+      )
+    : undefined;
+
+const DECISION_ACTION_KINDS = ["mcp_tool", "launch_thread", "merge_pr", "deploy", "custom"];
+const DECISION_RISKS = ["low", "medium", "high"];
+const DECISION_STATES = ["pending", "approved", "approved_auto", "tweaked", "rejected", "expired"];
+const TRIGGER_KINDS = ["interval", "fixed_time", "webhook", "worker_milestone"];
+
+/** undefined when absent, null when present but not one of the allowed values. */
+const optionalEnum = (
+  value: unknown,
+  allowed: ReadonlyArray<string>,
+): string | null | undefined => {
+  if (value === undefined) return undefined;
+  const string = optionalString(value);
+  return string !== undefined && allowed.includes(string) ? string : null;
+};
+
+/** Webhook keys are trigger credentials: they never leave the platform in MCP payloads. */
+const redactWebhookKeys = (value: unknown): unknown => {
+  if (Array.isArray(value)) return value.map(redactWebhookKeys);
+  if (typeof value !== "object" || value === null) return value;
+  return Object.fromEntries(
+    Object.entries(value as Record<string, unknown>).map(([key, entry]) => [
+      key,
+      key === "webhookKey" ? null : redactWebhookKeys(entry),
+    ]),
+  );
+};
 
 const toolPayload = (value: unknown) => ({
   content: [
@@ -407,6 +599,183 @@ export const handleBotMcpRequest = Effect.fn("BotSystemMcp.handleRequest")(funct
         return yield* run(input.runtime.connectionRemove({ botId: bot, connectionId }));
       }
       return rpcError(id, -32602, "action must be list, add, sign_in, or remove.");
+    }
+    case "bot_state": {
+      const action = requiredString(args.action);
+      const unsupported = () =>
+        rpcError(id, -32000, "Cockpit tools are unavailable on this bot host.");
+      if (action === "list") {
+        if (input.runtime.stateList === undefined) return unsupported();
+        return yield* run(
+          input.runtime.stateList({ botId: bot, prefix: optionalString(args.prefix) }),
+        );
+      }
+      if (action === "set") {
+        const key = requiredString(args.key);
+        const valueJson = requiredString(args.valueJson);
+        if (key === null || valueJson === null) {
+          return rpcError(id, -32602, "key and valueJson are required.");
+        }
+        if (input.runtime.stateSet === undefined) return unsupported();
+        return yield* run(input.runtime.stateSet({ botId: bot, key, valueJson }));
+      }
+      if (action === "delete") {
+        const key = requiredString(args.key);
+        if (key === null) return rpcError(id, -32602, "key is required.");
+        if (input.runtime.stateDelete === undefined) return unsupported();
+        return yield* run(input.runtime.stateDelete({ botId: bot, key }));
+      }
+      return rpcError(id, -32602, "action must be list, set, or delete.");
+    }
+    case "bot_decision": {
+      const action = requiredString(args.action);
+      const unsupported = () =>
+        rpcError(id, -32000, "Cockpit tools are unavailable on this bot host.");
+      if (action === "list") {
+        const state = optionalEnum(args.state, DECISION_STATES);
+        if (state === null) {
+          return rpcError(
+            id,
+            -32602,
+            "state must be pending, approved, approved_auto, tweaked, rejected, or expired.",
+          );
+        }
+        if (input.runtime.decisionList === undefined) return unsupported();
+        return yield* run(
+          input.runtime.decisionList({ botId: bot, state, limit: optionalLimit(args.limit) }),
+        );
+      }
+      if (action === "propose") {
+        const actionClass = requiredString(args.actionClass);
+        const title = requiredString(args.title);
+        const proposedActionJson = requiredString(args.proposedActionJson);
+        if (actionClass === null || title === null || proposedActionJson === null) {
+          return rpcError(id, -32602, "actionClass, title, and proposedActionJson are required.");
+        }
+        const actionKind = optionalEnum(args.actionKind, DECISION_ACTION_KINDS);
+        if (actionKind === null) {
+          return rpcError(
+            id,
+            -32602,
+            "actionKind must be mcp_tool, launch_thread, merge_pr, deploy, or custom.",
+          );
+        }
+        const risk = optionalEnum(args.risk, DECISION_RISKS);
+        if (risk === null) {
+          return rpcError(id, -32602, "risk must be low, medium, or high.");
+        }
+        if (input.runtime.decisionPropose === undefined) return unsupported();
+        return yield* run(
+          input.runtime.decisionPropose({
+            botId: bot,
+            actionClass,
+            actionKind,
+            title,
+            summary: optionalString(args.summary) ?? "",
+            evidence: optionalStringList(args.evidence),
+            proposedActionJson,
+            risk,
+          }),
+        );
+      }
+      return rpcError(id, -32602, "action must be propose or list.");
+    }
+    case "bot_trigger": {
+      const action = requiredString(args.action);
+      const unsupported = () =>
+        rpcError(id, -32000, "Cockpit tools are unavailable on this bot host.");
+      if (action === "list") {
+        if (input.runtime.triggerList === undefined) return unsupported();
+        return yield* run(Effect.map(input.runtime.triggerList({ botId: bot }), redactWebhookKeys));
+      }
+      if (action === "create") {
+        const name = requiredString(args.name);
+        const prompt = requiredString(args.prompt);
+        if (name === null || prompt === null) {
+          return rpcError(id, -32602, "name and prompt are required.");
+        }
+        const kind = optionalEnum(args.kind, TRIGGER_KINDS);
+        if (kind === null || kind === undefined) {
+          return rpcError(
+            id,
+            -32602,
+            "kind must be interval, fixed_time, webhook, or worker_milestone.",
+          );
+        }
+        if (input.runtime.triggerCreate === undefined) return unsupported();
+        return yield* run(
+          Effect.map(
+            input.runtime.triggerCreate({
+              botId: bot,
+              name,
+              kind,
+              prompt,
+              enabled: optionalBoolean(args.enabled),
+              everyMinutes: optionalPositiveInt(args.everyMinutes),
+              timeOfDay: optionalString(args.timeOfDay),
+              weekdays: optionalWeekdays(args.weekdays),
+              cooldownSeconds: optionalNonNegativeInt(args.cooldownSeconds),
+            }),
+            redactWebhookKeys,
+          ),
+        );
+      }
+      if (action === "update") {
+        const triggerId = requiredString(args.triggerId);
+        if (triggerId === null) return rpcError(id, -32602, "triggerId is required.");
+        if (input.runtime.triggerUpdate === undefined) return unsupported();
+        return yield* run(
+          Effect.map(
+            input.runtime.triggerUpdate({
+              botId: bot,
+              triggerId,
+              name: optionalString(args.name),
+              enabled: optionalBoolean(args.enabled),
+              prompt: optionalString(args.prompt),
+              everyMinutes: optionalNullablePositiveInt(args.everyMinutes),
+              timeOfDay: optionalNullableString(args.timeOfDay),
+              weekdays: optionalWeekdays(args.weekdays),
+              cooldownSeconds: optionalNonNegativeInt(args.cooldownSeconds),
+            }),
+            redactWebhookKeys,
+          ),
+        );
+      }
+      if (action === "delete") {
+        const triggerId = requiredString(args.triggerId);
+        if (triggerId === null) return rpcError(id, -32602, "triggerId is required.");
+        if (input.runtime.triggerDelete === undefined) return unsupported();
+        return yield* run(input.runtime.triggerDelete({ botId: bot, triggerId }));
+      }
+      return rpcError(id, -32602, "action must be list, create, update, or delete.");
+    }
+    case "bot_worker_track": {
+      const action = requiredString(args.action);
+      const unsupported = () =>
+        rpcError(id, -32000, "Cockpit tools are unavailable on this bot host.");
+      if (action === "list") {
+        if (input.runtime.workerList === undefined) return unsupported();
+        return yield* run(
+          input.runtime.workerList({ botId: bot, activeOnly: optionalBoolean(args.activeOnly) }),
+        );
+      }
+      if (action === "track") {
+        const workerThreadId = requiredString(args.workerThreadId);
+        const purpose = requiredString(args.purpose);
+        if (workerThreadId === null || purpose === null) {
+          return rpcError(id, -32602, "workerThreadId and purpose are required.");
+        }
+        if (input.runtime.workerTrack === undefined) return unsupported();
+        return yield* run(
+          input.runtime.workerTrack({
+            botId: bot,
+            workerThreadId,
+            purpose,
+            projectId: optionalString(args.projectId),
+          }),
+        );
+      }
+      return rpcError(id, -32602, "action must be track or list.");
     }
     case "bot_service_search": {
       const requestedServiceKey = optionalString(args.serviceKey);

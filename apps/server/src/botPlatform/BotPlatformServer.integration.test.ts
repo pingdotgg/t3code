@@ -5,6 +5,7 @@ import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   AuthProvidersManageScope,
+  AuthSettingsWriteScope,
   BOT_PLATFORM_WS_METHODS,
   CLIENT_GUARDED_RPC_SCOPES,
   ProviderDriverKind,
@@ -23,6 +24,9 @@ import * as BotMcpConnectionsService from "@t3tools/bot-core/mcp/connections";
 import * as BotMcpCredentialStore from "@t3tools/bot-core/mcp/credential-store";
 import * as BotMcpHttp from "@t3tools/bot-core/mcp/http";
 import { handleBotMcpRequest, mintBotMcpToken } from "@t3tools/bot-core/mcp/system";
+import * as BotCockpitService from "@t3tools/bot-core/cockpit/BotCockpitService";
+import * as BotDecisionService from "@t3tools/bot-core/decisions/BotDecisionService";
+import * as BotLoopService from "@t3tools/bot-core/loops/BotLoopService";
 import * as BotMemoryService from "@t3tools/bot-core/memory/BotMemoryService";
 import * as BotRegistryService from "@t3tools/bot-core/registry/BotRegistryService";
 import * as BotSessionService from "@t3tools/bot-core/sessions/BotSessionService";
@@ -57,6 +61,9 @@ const servicesLayer = (rootDir: string) => {
   return Layer.mergeAll(
     BotRegistryService.layer,
     BotSessionService.layer,
+    BotCockpitService.layer,
+    BotDecisionService.layer,
+    BotLoopService.layer,
     BotMemoryService.layer,
     BotMcpConnectionsService.layer({ redirectUri: "http://127.0.0.1:13773/bot/oauth/callback" }),
   ).pipe(Layer.provideMerge(base));
@@ -65,6 +72,9 @@ const servicesLayer = (rootDir: string) => {
 type TestServices =
   | BotRegistryService.BotRegistryService
   | BotSessionService.BotSessionService
+  | BotCockpitService.BotCockpitService
+  | BotDecisionService.BotDecisionService
+  | BotLoopService.BotLoopService
   | BotMemoryService.BotMemoryService
   | BotMcpConnectionsService.BotMcpConnectionsService
   | FileSystem.FileSystem;
@@ -160,7 +170,7 @@ describe("BotPlatform server integration", () => {
     ),
   );
 
-  it.effect("authenticates /bot/mcp per bot, exposes 8 lean tools, and refuses deleted bots", () =>
+  it.effect("authenticates /bot/mcp per bot, exposes 13 lean tools, and refuses deleted bots", () =>
     withServices(
       Effect.gen(function* () {
         const registry = yield* BotRegistryService.BotRegistryService;
@@ -183,10 +193,14 @@ describe("BotPlatform server integration", () => {
         assert.strictEqual(listReply.status, 200);
         const tools = (listReply.body as { result: { tools: Array<{ name: string }> } }).result
           .tools;
-        assert.strictEqual(tools.length, 9);
+        assert.strictEqual(tools.length, 13);
         assert.include(
           tools.map((tool) => tool.name),
           "bot_service_search",
+        );
+        assert.include(
+          tools.map((tool) => tool.name),
+          "bot_decision",
         );
 
         const saveReply = yield* handleBotMcpRequest({
@@ -222,6 +236,106 @@ describe("BotPlatform server integration", () => {
           connections,
         });
         assert.strictEqual(refusedReply.status, 401);
+      }),
+    ),
+  );
+
+  it.effect("runs cockpit state, decisions, triggers, and workers through the MCP runtime", () =>
+    withServices(
+      Effect.gen(function* () {
+        const registry = yield* BotRegistryService.BotRegistryService;
+        const sessions = yield* BotSessionService.BotSessionService;
+        const cockpit = yield* BotCockpitService.BotCockpitService;
+        const decisions = yield* BotDecisionService.BotDecisionService;
+        const loops = yield* BotLoopService.BotLoopService;
+        const memory = yield* BotMemoryService.BotMemoryService;
+        const connections = yield* BotMcpConnectionsService.BotMcpConnectionsService;
+        const bot = (yield* registry.createBot({ name: "CockpitBot" })).bot;
+        const runtime = makeBotSystemMcpRuntime({
+          memory,
+          sessions,
+          registry,
+          connections,
+          cockpit,
+          decisions,
+          loops,
+        });
+        const masterSecret = "b".repeat(64);
+        const token = mintBotMcpToken(masterSecret, bot.id);
+        const call = (id: number, name: string, args: Record<string, unknown>) =>
+          handleBotMcpRequest({
+            masterSecret,
+            authorization: `Bearer ${token}`,
+            knownBotIds: [bot.id],
+            body: {
+              jsonrpc: "2.0",
+              id,
+              method: "tools/call",
+              params: { name, arguments: args },
+            },
+            runtime,
+            connections,
+          });
+
+        const stateReply = yield* call(1, "bot_state", {
+          action: "set",
+          key: "focus",
+          valueJson: '{"task":"wave2"}',
+        });
+        assert.strictEqual(stateReply.status, 200);
+        const entries = yield* cockpit.listState({ botId: bot.id });
+        assert.strictEqual(entries.entries.length, 1);
+        assert.strictEqual(entries.entries[0]?.updatedBy, "bot");
+        const snapshot = yield* cockpit.readAppSnapshot({
+          botId: bot.id,
+          workspacePath: bot.workspacePath,
+        });
+        assert.strictEqual(snapshot.hasApp, false);
+        assert.strictEqual(snapshot.state.length, 1);
+
+        const decisionReply = yield* call(2, "bot_decision", {
+          action: "propose",
+          actionClass: "launch_thread",
+          title: "Run the migration",
+          proposedActionJson: '{"thread":"x"}',
+          risk: "low",
+        });
+        assert.strictEqual(decisionReply.status, 200);
+        const pending = yield* decisions.listDecisions({ botId: bot.id, state: "pending" });
+        assert.strictEqual(pending.decisions.length, 1);
+        const unreadBot = yield* registry.getBot(bot.id);
+        assert.strictEqual(unreadBot.unread, true);
+
+        const resolved = yield* decisions.resolveDecision({
+          decisionId: pending.decisions[0]!.id,
+          resolution: "approve",
+        });
+        assert.strictEqual(resolved.decision.state, "approved");
+
+        const policy = yield* decisions.setAutonomyPolicy({ botId: bot.id, level: "co-pilot" });
+        assert.strictEqual(policy.level, "co-pilot");
+
+        const triggerReply = yield* call(3, "bot_trigger", {
+          action: "create",
+          name: "hourly",
+          kind: "interval",
+          prompt: "check in",
+          everyMinutes: 60,
+        });
+        assert.strictEqual(triggerReply.status, 200);
+        const triggers = yield* loops.listTriggers({ botId: bot.id });
+        assert.strictEqual(triggers.triggers.length, 1);
+        assert.strictEqual(triggers.triggers[0]?.kind, "interval");
+
+        const workerReply = yield* call(4, "bot_worker_track", {
+          action: "track",
+          workerThreadId: "thread:worker-1",
+          purpose: "build the thing",
+        });
+        assert.strictEqual(workerReply.status, 200);
+        const workers = yield* loops.listTrackedWorkers({ botId: bot.id });
+        assert.strictEqual(workers.length, 1);
+        assert.strictEqual(workers[0]?.state, "running");
       }),
     ),
   );
@@ -269,6 +383,38 @@ describe("BotPlatform server integration", () => {
     );
     assert.strictEqual(
       requiredScopeForRpcMethod(BOT_PLATFORM_WS_METHODS.signInList),
+      AuthOrchestrationReadScope,
+    );
+    assert.strictEqual(
+      CLIENT_GUARDED_RPC_SCOPES[BOT_PLATFORM_WS_METHODS.cockpitRead],
+      AuthOrchestrationReadScope,
+    );
+    assert.strictEqual(
+      CLIENT_GUARDED_RPC_SCOPES[BOT_PLATFORM_WS_METHODS.stateSet],
+      AuthOrchestrationOperateScope,
+    );
+    assert.strictEqual(
+      CLIENT_GUARDED_RPC_SCOPES[BOT_PLATFORM_WS_METHODS.autonomySetPolicy],
+      AuthSettingsWriteScope,
+    );
+    assert.strictEqual(
+      CLIENT_GUARDED_RPC_SCOPES[BOT_PLATFORM_WS_METHODS.triggersRunNow],
+      AuthOrchestrationOperateScope,
+    );
+    assert.strictEqual(
+      requiredScopeForRpcMethod(BOT_PLATFORM_WS_METHODS.decisionsList),
+      AuthOrchestrationReadScope,
+    );
+    assert.strictEqual(
+      requiredScopeForRpcMethod(BOT_PLATFORM_WS_METHODS.decisionsResolve),
+      AuthOrchestrationOperateScope,
+    );
+    assert.strictEqual(
+      requiredScopeForRpcMethod(BOT_PLATFORM_WS_METHODS.autonomySetPolicy),
+      AuthSettingsWriteScope,
+    );
+    assert.strictEqual(
+      requiredScopeForRpcMethod(BOT_PLATFORM_WS_METHODS.loopRunsList),
       AuthOrchestrationReadScope,
     );
   });

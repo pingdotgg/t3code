@@ -832,6 +832,7 @@ export const buildBotSystemNote = (
     `Your private home directory is ${bot.workspacePath} (for bot-owned notes/files, not user repos). Never assume access to another bot's workspace.`,
     t3AppSentence,
     "The platform owns memory. Treat supplied memory facts as curated context, not a transcript, and store durable preferences or facts in platform memory rather than engine-local files.",
+    "Your Living Cockpit is yours to run: keep cockpit state current with bot_state, and when an action needs the user's sign-off propose it with bot_decision instead of acting unilaterally.",
     "Your main conversation is continuous across sessions. A New session divider is a deliberate reset boundary, not a loss of identity; use platform history search when older details matter and never expose hidden review sessions.",
     "External services go through the lazy MCP gateway: call bot_service_search, then bot_service_call. Never read arbitrary host MCP config, and surface sign-in cards when sign-in is required.",
     servicesSentence,

@@ -151,6 +151,9 @@ describe("bot platform contracts", () => {
       "botPlatform.memory.changed",
       "botPlatform.connections.changed",
       "botPlatform.signInCard.changed",
+      "botPlatform.cockpit.changed",
+      "botPlatform.decisions.changed",
+      "botPlatform.loops.changed",
     ]);
   });
 

@@ -2,6 +2,7 @@ import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   AuthProvidersManageScope,
+  AuthSettingsWriteScope,
   BOT_PLATFORM_WS_METHODS,
   BotId,
   BotMemoryFactId,
@@ -369,6 +370,17 @@ describe("createBotPlatformEnvironmentAtoms", () => {
       [atoms.memoryRestore, BOT_PLATFORM_WS_METHODS.memoryRestore],
       [atoms.memoryForget, BOT_PLATFORM_WS_METHODS.memoryForget],
       [atoms.memorySetReviewSettings, BOT_PLATFORM_WS_METHODS.memorySetReviewSettings],
+      [atoms.botsMarkRead, BOT_PLATFORM_WS_METHODS.botsMarkRead],
+      [atoms.stateSet, BOT_PLATFORM_WS_METHODS.stateSet],
+      [atoms.stateDelete, BOT_PLATFORM_WS_METHODS.stateDelete],
+      [atoms.decisionsResolve, BOT_PLATFORM_WS_METHODS.decisionsResolve],
+      [atoms.triggersCreate, BOT_PLATFORM_WS_METHODS.triggersCreate],
+      [atoms.triggersUpdate, BOT_PLATFORM_WS_METHODS.triggersUpdate],
+      [atoms.triggersDelete, BOT_PLATFORM_WS_METHODS.triggersDelete],
+      [atoms.triggersRunNow, BOT_PLATFORM_WS_METHODS.triggersRunNow],
+    ] as const;
+    const settingsCommands = [
+      [atoms.autonomySetPolicy, BOT_PLATFORM_WS_METHODS.autonomySetPolicy],
     ] as const;
     const manageCommands = [
       [atoms.connectionsAdd, BOT_PLATFORM_WS_METHODS.connectionsAdd],
@@ -386,6 +398,9 @@ describe("createBotPlatformEnvironmentAtoms", () => {
     }
     for (const [command, method] of manageCommands) {
       expectCommandScopes(command, method, AuthProvidersManageScope);
+    }
+    for (const [command, method] of settingsCommands) {
+      expectCommandScopes(command, method, AuthSettingsWriteScope);
     }
     expect(typeof atoms.botsCreate.permissionAtom).toBe("function");
     expect(typeof atoms.connectionsAdd.permissionAtom).toBe("function");

@@ -35,6 +35,9 @@ interface BotPlatformPushRevisions {
   readonly memoryChanged: number;
   readonly connectionsChanged: number;
   readonly signInCardChanged: number;
+  readonly cockpitChanged: number;
+  readonly decisionsChanged: number;
+  readonly loopsChanged: number;
 }
 
 const EMPTY_PUSH_REVISIONS: BotPlatformPushRevisions = {
@@ -42,6 +45,9 @@ const EMPTY_PUSH_REVISIONS: BotPlatformPushRevisions = {
   memoryChanged: 0,
   connectionsChanged: 0,
   signInCardChanged: 0,
+  cockpitChanged: 0,
+  decisionsChanged: 0,
+  loopsChanged: 0,
 };
 
 const compareText = (left: string, right: string) => (left < right ? -1 : left > right ? 1 : 0);
@@ -319,6 +325,9 @@ export function createBotPlatformEnvironmentAtoms<R, E>(
     memoryChanged: topicRefreshTrigger(["memoryChanged"]),
     connectionsChanged: topicRefreshTrigger(["connectionsChanged"]),
     signInCardChanged: topicRefreshTrigger(["signInCardChanged"]),
+    cockpitChanged: topicRefreshTrigger(["cockpitChanged"]),
+    decisionsChanged: topicRefreshTrigger(["decisionsChanged"]),
+    loopsChanged: topicRefreshTrigger(["loopsChanged"]),
     connectionsOrSignInCardChanged: topicRefreshTrigger([
       "connectionsChanged",
       "signInCardChanged",
@@ -407,6 +416,41 @@ export function createBotPlatformEnvironmentAtoms<R, E>(
       "environment-data:bot-platform:sign-in:list",
       BOT_PLATFORM_WS_METHODS.signInList,
       refreshTriggers.signInCardChanged,
+    ),
+    cockpitRead: query(
+      "environment-data:bot-platform:cockpit:read",
+      BOT_PLATFORM_WS_METHODS.cockpitRead,
+      refreshTriggers.cockpitChanged,
+    ),
+    stateList: query(
+      "environment-data:bot-platform:state:list",
+      BOT_PLATFORM_WS_METHODS.stateList,
+      refreshTriggers.cockpitChanged,
+    ),
+    decisionsList: query(
+      "environment-data:bot-platform:decisions:list",
+      BOT_PLATFORM_WS_METHODS.decisionsList,
+      refreshTriggers.decisionsChanged,
+    ),
+    autonomyGetPolicy: query(
+      "environment-data:bot-platform:autonomy:get-policy",
+      BOT_PLATFORM_WS_METHODS.autonomyGetPolicy,
+      refreshTriggers.decisionsChanged,
+    ),
+    triggersList: query(
+      "environment-data:bot-platform:triggers:list",
+      BOT_PLATFORM_WS_METHODS.triggersList,
+      refreshTriggers.loopsChanged,
+    ),
+    workersList: query(
+      "environment-data:bot-platform:workers:list",
+      BOT_PLATFORM_WS_METHODS.workersList,
+      refreshTriggers.loopsChanged,
+    ),
+    loopRunsList: query(
+      "environment-data:bot-platform:loop-runs:list",
+      BOT_PLATFORM_WS_METHODS.loopRunsList,
+      refreshTriggers.loopsChanged,
     ),
 
     botsCreate: command(
@@ -533,6 +577,51 @@ export function createBotPlatformEnvironmentAtoms<R, E>(
       "environment-command:bot-platform:sign-in:restart",
       BOT_PLATFORM_WS_METHODS.signInRestart,
       ["signInCardChanged"],
+    ),
+    botsMarkRead: command(
+      "environment-command:bot-platform:bots:mark-read",
+      BOT_PLATFORM_WS_METHODS.botsMarkRead,
+      ["botsChanged"],
+    ),
+    stateSet: command(
+      "environment-command:bot-platform:state:set",
+      BOT_PLATFORM_WS_METHODS.stateSet,
+      ["cockpitChanged"],
+    ),
+    stateDelete: command(
+      "environment-command:bot-platform:state:delete",
+      BOT_PLATFORM_WS_METHODS.stateDelete,
+      ["cockpitChanged"],
+    ),
+    decisionsResolve: command(
+      "environment-command:bot-platform:decisions:resolve",
+      BOT_PLATFORM_WS_METHODS.decisionsResolve,
+      ["decisionsChanged", "botsChanged"],
+    ),
+    autonomySetPolicy: command(
+      "environment-command:bot-platform:autonomy:set-policy",
+      BOT_PLATFORM_WS_METHODS.autonomySetPolicy,
+      ["decisionsChanged"],
+    ),
+    triggersCreate: command(
+      "environment-command:bot-platform:triggers:create",
+      BOT_PLATFORM_WS_METHODS.triggersCreate,
+      ["loopsChanged"],
+    ),
+    triggersUpdate: command(
+      "environment-command:bot-platform:triggers:update",
+      BOT_PLATFORM_WS_METHODS.triggersUpdate,
+      ["loopsChanged"],
+    ),
+    triggersDelete: command(
+      "environment-command:bot-platform:triggers:delete",
+      BOT_PLATFORM_WS_METHODS.triggersDelete,
+      ["loopsChanged"],
+    ),
+    triggersRunNow: command(
+      "environment-command:bot-platform:triggers:run-now",
+      BOT_PLATFORM_WS_METHODS.triggersRunNow,
+      ["loopsChanged"],
     ),
   };
 }

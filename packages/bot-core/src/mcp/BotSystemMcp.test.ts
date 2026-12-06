@@ -98,6 +98,10 @@ describe("BotSystemMcp", () => {
           "bot_about",
           "bot_work_context",
           "bot_connection",
+          "bot_state",
+          "bot_decision",
+          "bot_trigger",
+          "bot_worker_track",
           "bot_service_search",
           "bot_service_call",
         ],
@@ -180,6 +184,117 @@ describe("BotSystemMcp", () => {
       const reply = yield* request({ jsonrpc: "2.0", method: "notifications/initialized" });
       assert.strictEqual(reply.status, 202);
       assert.strictEqual(reply.body, undefined);
+    }),
+  );
+
+  it.effect("routes cockpit tools to runtime handlers with bot-scoped inputs", () =>
+    Effect.gen(function* () {
+      const calls: Array<string> = [];
+      const cockpitRuntime: BotSystemMcpRuntime = {
+        ...runtime([]),
+        stateList: (input) =>
+          Effect.sync(() => (calls.push(`stateList:${input.botId}:${input.prefix ?? ""}`), [])),
+        stateSet: (input) =>
+          Effect.sync(
+            () => (
+              calls.push(`stateSet:${input.botId}:${input.key}:${input.valueJson}`),
+              { ok: true }
+            ),
+          ),
+        stateDelete: (input) => Effect.sync(() => (calls.push(`stateDelete:${input.key}`), true)),
+        decisionPropose: (input) =>
+          Effect.sync(
+            () => (
+              calls.push(`propose:${input.actionClass}:${input.risk ?? ""}`),
+              { id: "decision-1", state: "pending" }
+            ),
+          ),
+        decisionList: () => Effect.succeed({ decisions: [] }),
+        triggerList: () =>
+          Effect.succeed({
+            triggers: [{ id: "trigger-1", webhookKey: "secret-webhook-key", kind: "webhook" }],
+          }),
+        triggerCreate: () => Effect.succeed({ id: "trigger-2", webhookKey: "generated-key" }),
+        workerTrack: (input) =>
+          Effect.sync(
+            () => (calls.push(`track:${input.workerThreadId}:${input.purpose}`), { ok: true }),
+          ),
+        workerList: () => Effect.succeed([]),
+      };
+      const call = (id: number, name: string, args: Record<string, unknown>) =>
+        handleBotMcpRequest({
+          masterSecret,
+          authorization: `Bearer ${mintBotMcpToken(masterSecret, botId)}`,
+          knownBotIds: [botId],
+          body: {
+            jsonrpc: "2.0",
+            id,
+            method: "tools/call",
+            params: { name, arguments: args },
+          },
+          runtime: cockpitRuntime,
+          connections,
+        });
+
+      const state = yield* call(1, "bot_state", {
+        action: "set",
+        key: "focus",
+        valueJson: '{"task":"x"}',
+      });
+      assert.strictEqual(state.status, 200);
+      const decision = yield* call(2, "bot_decision", {
+        action: "propose",
+        actionClass: "launch_thread",
+        title: "Ship it",
+        proposedActionJson: "{}",
+        risk: "low",
+      });
+      assert.strictEqual(decision.status, 200);
+      const trigger = yield* call(3, "bot_trigger", {
+        action: "create",
+        name: "nightly",
+        kind: "interval",
+        prompt: "check",
+        everyMinutes: 60,
+      });
+      assert.strictEqual(trigger.status, 200);
+      const worker = yield* call(4, "bot_worker_track", {
+        action: "track",
+        workerThreadId: "thread-1",
+        purpose: "build feature",
+      });
+      assert.strictEqual(worker.status, 200);
+      assert.deepStrictEqual(calls, [
+        `stateSet:${botId}:focus:{"task":"x"}`,
+        "propose:launch_thread:low",
+        `track:thread-1:build feature`,
+      ]);
+
+      const triggerRead = yield* call(5, "bot_trigger", { action: "list" });
+      const payload = JSON.stringify(
+        (triggerRead.body as { result: { structuredContent: unknown } }).result.structuredContent,
+      );
+      assert.isFalse(payload.includes("secret-webhook-key"));
+      assert.isTrue(payload.includes('"webhookKey":null'));
+    }),
+  );
+
+  it.effect("rejects cockpit tools when the host does not support them", () =>
+    Effect.gen(function* () {
+      const reply = yield* request({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name: "bot_state", arguments: { action: "list" } },
+      });
+      assert.strictEqual((reply.body as { error: { code: number } }).error.code, -32000);
+      const invalidAction = yield* request({
+        jsonrpc: "2.0",
+        id: 2,
+        method: "tools/call",
+        params: { name: "bot_decision", arguments: { action: "resolve" } },
+      });
+      assert.strictEqual((invalidAction.body as { error: { code: number } }).error.code, -32602);
     }),
   );
 });

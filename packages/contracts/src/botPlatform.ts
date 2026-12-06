@@ -405,6 +405,11 @@ export const BotSetPrimaryInput = Schema.Struct({
 });
 export type BotSetPrimaryInput = typeof BotSetPrimaryInput.Type;
 
+export const BotMarkReadInput = Schema.Struct({
+  botId: BotId,
+});
+export type BotMarkReadInput = typeof BotMarkReadInput.Type;
+
 export const BotSectionListInput = Schema.Struct({});
 export type BotSectionListInput = typeof BotSectionListInput.Type;
 export const BotSectionListResult = Schema.Struct({
@@ -678,6 +683,18 @@ export const BotStateDeleteInput = Schema.Struct({
 });
 export type BotStateDeleteInput = typeof BotStateDeleteInput.Type;
 
+export const BotStateMutationResult = Schema.Struct({
+  entry: BotStateEntry,
+});
+export type BotStateMutationResult = typeof BotStateMutationResult.Type;
+
+export const BotStateDeleteResult = Schema.Struct({
+  botId: BotId,
+  key: BotStateKey,
+  deleted: Schema.Boolean,
+});
+export type BotStateDeleteResult = typeof BotStateDeleteResult.Type;
+
 export const BotCockpitReadInput = Schema.Struct({
   botId: BotId,
 });
@@ -747,6 +764,11 @@ export const BotAutonomyPolicySetInput = Schema.Struct({
   requireVerificationBeforeShip: Schema.optional(Schema.Boolean),
 });
 export type BotAutonomyPolicySetInput = typeof BotAutonomyPolicySetInput.Type;
+
+export const BotAutonomyPolicyResult = Schema.Struct({
+  policy: BotAutonomyPolicy,
+});
+export type BotAutonomyPolicyResult = typeof BotAutonomyPolicyResult.Type;
 
 export const BotDecision = Schema.Struct({
   id: BotDecisionId,
@@ -879,6 +901,16 @@ export const BotTriggerListResult = Schema.Struct({
 });
 export type BotTriggerListResult = typeof BotTriggerListResult.Type;
 
+export const BotTriggerMutationResult = Schema.Struct({
+  trigger: BotTrigger,
+});
+export type BotTriggerMutationResult = typeof BotTriggerMutationResult.Type;
+
+export const BotTriggerDeleteResult = Schema.Struct({
+  triggerId: BotTriggerId,
+});
+export type BotTriggerDeleteResult = typeof BotTriggerDeleteResult.Type;
+
 export const BotTrackedWorkerState = Schema.Literals([
   "running",
   "waiting_approval",
@@ -900,6 +932,17 @@ export const BotTrackedWorker = Schema.Struct({
   updatedAt: IsoDateTime,
 });
 export type BotTrackedWorker = typeof BotTrackedWorker.Type;
+
+export const BotTrackedWorkerListInput = Schema.Struct({
+  botId: Schema.optional(BotId),
+  activeOnly: Schema.optional(Schema.Boolean),
+});
+export type BotTrackedWorkerListInput = typeof BotTrackedWorkerListInput.Type;
+
+export const BotTrackedWorkerListResult = Schema.Struct({
+  workers: Schema.Array(BotTrackedWorker),
+});
+export type BotTrackedWorkerListResult = typeof BotTrackedWorkerListResult.Type;
 
 export const BotLoopRunStatus = Schema.Literals([
   "started",
@@ -934,6 +977,17 @@ export const BotLoopRunListResult = Schema.Struct({
 });
 export type BotLoopRunListResult = typeof BotLoopRunListResult.Type;
 
+export const BotTriggerRunNowInput = Schema.Struct({
+  botId: BotId,
+  triggerId: Schema.optional(BotTriggerId),
+});
+export type BotTriggerRunNowInput = typeof BotTriggerRunNowInput.Type;
+
+export const BotTriggerRunNowResult = Schema.Struct({
+  run: BotLoopRun,
+});
+export type BotTriggerRunNowResult = typeof BotTriggerRunNowResult.Type;
+
 export class BotPlatformError extends Schema.TaggedError<BotPlatformError>()("BotPlatformError", {
   detail: Schema.String,
 }) {
@@ -949,6 +1003,7 @@ export const BOT_PLATFORM_WS_METHODS = {
   botsDelete: "botPlatform.bots.delete",
   botsSetRosterPrefs: "botPlatform.bots.setRosterPrefs",
   botsSetPrimary: "botPlatform.bots.setPrimary",
+  botsMarkRead: "botPlatform.bots.markRead",
   sectionsList: "botPlatform.sections.list",
   sectionsCreate: "botPlatform.sections.create",
   sectionsUpdate: "botPlatform.sections.update",
@@ -979,6 +1034,21 @@ export const BOT_PLATFORM_WS_METHODS = {
   signInCancel: "botPlatform.signIn.cancel",
   signInRestart: "botPlatform.signIn.restart",
   signInList: "botPlatform.signIn.list",
+  cockpitRead: "botPlatform.cockpit.read",
+  stateList: "botPlatform.state.list",
+  stateSet: "botPlatform.state.set",
+  stateDelete: "botPlatform.state.delete",
+  decisionsList: "botPlatform.decisions.list",
+  decisionsResolve: "botPlatform.decisions.resolve",
+  autonomyGetPolicy: "botPlatform.autonomy.getPolicy",
+  autonomySetPolicy: "botPlatform.autonomy.setPolicy",
+  triggersList: "botPlatform.triggers.list",
+  triggersCreate: "botPlatform.triggers.create",
+  triggersUpdate: "botPlatform.triggers.update",
+  triggersDelete: "botPlatform.triggers.delete",
+  triggersRunNow: "botPlatform.triggers.runNow",
+  workersList: "botPlatform.workers.list",
+  loopRunsList: "botPlatform.loopRuns.list",
   subscribe: "botPlatform.subscribe",
 } as const;
 export type BotPlatformWsMethod =
@@ -989,6 +1059,9 @@ export const BOT_PLATFORM_PUSH_CHANNELS = {
   memoryChanged: "botPlatform.memory.changed",
   connectionsChanged: "botPlatform.connections.changed",
   signInCardChanged: "botPlatform.signInCard.changed",
+  cockpitChanged: "botPlatform.cockpit.changed",
+  decisionsChanged: "botPlatform.decisions.changed",
+  loopsChanged: "botPlatform.loops.changed",
 } as const;
 export type BotPlatformPushChannel =
   (typeof BOT_PLATFORM_PUSH_CHANNELS)[keyof typeof BOT_PLATFORM_PUSH_CHANNELS];
@@ -998,6 +1071,9 @@ export const BotPlatformPushEvent = Schema.Union([
   Schema.Struct({ type: Schema.Literal("memoryChanged") }),
   Schema.Struct({ type: Schema.Literal("connectionsChanged") }),
   Schema.Struct({ type: Schema.Literal("signInCardChanged") }),
+  Schema.Struct({ type: Schema.Literal("cockpitChanged") }),
+  Schema.Struct({ type: Schema.Literal("decisionsChanged") }),
+  Schema.Struct({ type: Schema.Literal("loopsChanged") }),
 ]);
 export type BotPlatformPushEvent = typeof BotPlatformPushEvent.Type;
 
@@ -1008,6 +1084,7 @@ export const BotPlatformRpcSchemas = {
   botsDelete: { input: BotDeleteInput, output: BotMutationResult },
   botsSetRosterPrefs: { input: BotSetRosterPrefsInput, output: BotListResult },
   botsSetPrimary: { input: BotSetPrimaryInput, output: BotMutationResult },
+  botsMarkRead: { input: BotMarkReadInput, output: BotMutationResult },
   sectionsList: { input: BotSectionListInput, output: BotSectionListResult },
   sectionsCreate: { input: BotSectionCreateInput, output: BotSectionMutationResult },
   sectionsUpdate: { input: BotSectionUpdateInput, output: BotSectionMutationResult },
@@ -1050,5 +1127,20 @@ export const BotPlatformRpcSchemas = {
   signInCancel: { input: BotSignInCardInput, output: BotSignInCardResult },
   signInRestart: { input: BotSignInCardInput, output: BotSignInCardResult },
   signInList: { input: BotSignInListInput, output: BotSignInListOutput },
+  cockpitRead: { input: BotCockpitReadInput, output: BotCockpitAppSnapshot },
+  stateList: { input: BotStateListInput, output: BotStateListResult },
+  stateSet: { input: BotStateSetInput, output: BotStateMutationResult },
+  stateDelete: { input: BotStateDeleteInput, output: BotStateDeleteResult },
+  decisionsList: { input: BotDecisionListInput, output: BotDecisionListResult },
+  decisionsResolve: { input: BotDecisionResolveInput, output: BotDecisionMutationResult },
+  autonomyGetPolicy: { input: BotAutonomyPolicyGetInput, output: BotAutonomyPolicyResult },
+  autonomySetPolicy: { input: BotAutonomyPolicySetInput, output: BotAutonomyPolicyResult },
+  triggersList: { input: BotTriggerListInput, output: BotTriggerListResult },
+  triggersCreate: { input: BotTriggerCreateInput, output: BotTriggerMutationResult },
+  triggersUpdate: { input: BotTriggerUpdateInput, output: BotTriggerMutationResult },
+  triggersDelete: { input: BotTriggerDeleteInput, output: BotTriggerDeleteResult },
+  triggersRunNow: { input: BotTriggerRunNowInput, output: BotTriggerRunNowResult },
+  workersList: { input: BotTrackedWorkerListInput, output: BotTrackedWorkerListResult },
+  loopRunsList: { input: BotLoopRunListInput, output: BotLoopRunListResult },
   subscribe: { input: Schema.Struct({}), output: BotPlatformPushEvent },
 } as const;

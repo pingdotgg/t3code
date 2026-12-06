@@ -7,6 +7,9 @@ import {
 } from "@t3tools/bot-core/server/BotPlatformShared";
 import * as BotRegistryService from "@t3tools/bot-core/registry/BotRegistryService";
 import * as BotSessionService from "@t3tools/bot-core/sessions/BotSessionService";
+import * as BotCockpitService from "@t3tools/bot-core/cockpit/BotCockpitService";
+import * as BotDecisionService from "@t3tools/bot-core/decisions/BotDecisionService";
+import * as BotLoopService from "@t3tools/bot-core/loops/BotLoopService";
 import * as BotMemoryService from "@t3tools/bot-core/memory/BotMemoryService";
 import * as BotMemoryReviewer from "@t3tools/bot-core/memory/BotMemoryReviewer";
 import * as BotMcpConnectionsService from "@t3tools/bot-core/mcp/connections";
@@ -14,6 +17,7 @@ import * as BotMcpCredentialStore from "@t3tools/bot-core/mcp/credential-store";
 import * as BotMcpHttp from "@t3tools/bot-core/mcp/http";
 import { BOT_MCP_OAUTH_CALLBACK_PATH } from "@t3tools/bot-core/constants";
 import * as Config from "effect/Config";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -56,6 +60,9 @@ export const layerBotPlatformCore = Layer.unwrap(
     const layerDomain = Layer.mergeAll(
       layerRegistry,
       BotSessionService.layer,
+      BotCockpitService.layer,
+      BotDecisionService.layer,
+      BotLoopService.layer.pipe(Layer.provide(SecureRandom.layerWebCrypto)),
       BotMemoryService.layer,
       layerReviewer,
       layerConnections,
