@@ -74,7 +74,7 @@ const provide = Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.lay
 it.live("completes ChatGPT browser sign-in on the matching login notification", () =>
   Effect.gen(function* () {
     const h = yield* makeHarness("complete");
-    yield* h.controller.start("owner");
+    yield* h.controller.start("owner", undefined, undefined, undefined, "server");
     const done = yield* h.phase("succeeded");
     assert.strictEqual(done.credentialOwner, "provider");
     assert.strictEqual(h.changed(), 1);
@@ -97,6 +97,15 @@ it.live.each([
   ],
   [
     "client",
+    {
+      type: "deviceCode",
+      id: "deviceCode",
+      url: "https://auth.openai.com/codex/device",
+      userCode: "ABCD-1234",
+    },
+  ],
+  [
+    undefined,
     {
       type: "deviceCode",
       id: "deviceCode",
