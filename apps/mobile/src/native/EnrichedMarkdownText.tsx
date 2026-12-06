@@ -50,10 +50,12 @@ function enrichedStyle(
   const monospace = style.monoFontFamily;
   // The system family bolds only by weight, and Android bolds fallback glyphs only at a bold weight (app.config.ts).
   const boldFontWeight = "bold";
+  const paragraphMarginBottom = style.paragraphSpacing ?? 8;
+  const blockMarginBottom = style.blockMarginBottom ?? 12;
   // Keep the radius modest: iOS clips square table-cell borders without stroking the corner arcs.
   const block = {
     marginTop: 4,
-    marginBottom: 12,
+    marginBottom: blockMarginBottom,
     borderRadius: 8,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: style.dividerColor,
@@ -64,7 +66,7 @@ function enrichedStyle(
     fontSize: style.fontSize,
     lineHeight: style.lineHeight,
     marginTop: 0,
-    marginBottom: 8,
+    marginBottom: paragraphMarginBottom,
   };
   const heading = (level: number) => {
     const fontSize = style.headingFontSizes?.[level - 1] ?? style.fontSize * (1.6 - level * 0.1);
@@ -75,7 +77,7 @@ function enrichedStyle(
       fontWeight: boldFontWeight,
       fontSize,
       lineHeight: fontSize * 1.35,
-      marginTop: 8,
+      marginTop: style.headingMarginTop ?? 8,
     };
   };
   return {
@@ -86,7 +88,7 @@ function enrichedStyle(
       backgroundColor: "transparent",
       padding: 8,
       marginTop: 4,
-      marginBottom: 12,
+      marginBottom: blockMarginBottom,
     },
     inlineMath: { color: style.color },
     h1: heading(1),
@@ -114,6 +116,7 @@ function enrichedStyle(
       backgroundColor: style.codeBlockBackgroundColor,
       fontFamily: monospace,
       fontSize: style.fontSize * 0.9,
+      lineHeight: style.codeLineHeight ?? style.lineHeight,
       ...block,
       padding: 12,
       syntaxColors: dark
@@ -156,6 +159,7 @@ function enrichedStyle(
       markerColor: style.mutedColor,
       // The bullet is centred on the gap's edge and scales with the system text size; the gap must too.
       gapWidth: 12 * fontScale,
+      ...(style.listItemSpacing !== undefined ? { itemSpacing: style.listItemSpacing } : {}),
     },
     thematicBreak: { color: style.dividerColor, height: 1, marginTop: 8, marginBottom: 8 },
     table: {

@@ -1,3 +1,9 @@
+import {
+  DEFAULT_CHAT_LINE_SPACING,
+  DEFAULT_CHAT_PARAGRAPH_SPACING,
+  type ChatLineSpacing,
+  type ChatParagraphSpacing,
+} from "@t3tools/contracts/settings";
 import { MOBILE_CODE_SURFACE, MOBILE_TYPOGRAPHY } from "./typography";
 import {
   DEFAULT_TERMINAL_FONT_SIZE,
@@ -19,6 +25,8 @@ export const CODE_FONT_SIZE_STEP = 1;
 
 export interface AppearancePreferences {
   readonly baseFontSize: number;
+  readonly chatLineSpacing: ChatLineSpacing;
+  readonly chatParagraphSpacing: ChatParagraphSpacing;
   readonly terminalFontSize: number | null;
   readonly codeFontSize: number | null;
   readonly codeWordBreak: boolean;
@@ -26,6 +34,8 @@ export interface AppearancePreferences {
 
 export interface ResolvedAppearance {
   readonly baseFontSize: number;
+  readonly chatLineSpacing: ChatLineSpacing;
+  readonly chatParagraphSpacing: ChatParagraphSpacing;
   readonly terminalFontSize: number;
   readonly codeFontSize: number;
   readonly codeWordBreak: boolean;
@@ -59,6 +69,11 @@ export interface ResolvedMarkdownFontSizes {
 export interface NativeMarkdownTypography {
   readonly fontSize: number;
   readonly lineHeight: number;
+  readonly codeLineHeight: number;
+  readonly paragraphSpacing: number;
+  readonly listItemSpacing?: number;
+  readonly headingMarginTop: number;
+  readonly blockMarginBottom: number;
   readonly headingFontSizes: readonly [number, number, number, number, number, number];
 }
 
@@ -78,6 +93,16 @@ function normalizeCodeFontSize(value: number | null | undefined): number {
   return Math.min(MAX_CODE_FONT_SIZE, Math.max(MIN_CODE_FONT_SIZE, Math.round(value)));
 }
 
+function normalizeChatLineSpacing(value: ChatLineSpacing | null | undefined): ChatLineSpacing {
+  return value === "relaxed" || value === "spacious" ? value : DEFAULT_CHAT_LINE_SPACING;
+}
+
+function normalizeChatParagraphSpacing(
+  value: ChatParagraphSpacing | null | undefined,
+): ChatParagraphSpacing {
+  return value === "relaxed" || value === "spacious" ? value : DEFAULT_CHAT_PARAGRAPH_SPACING;
+}
+
 function normalizeCodeWordBreak(value: boolean | null | undefined): boolean {
   return value === true;
 }
@@ -94,6 +119,8 @@ function deriveCodeFontSize(baseFontSize: number): number {
 
 interface StoredAppearancePreferences {
   readonly baseFontSize?: number | null | undefined;
+  readonly chatLineSpacing?: ChatLineSpacing | null | undefined;
+  readonly chatParagraphSpacing?: ChatParagraphSpacing | null | undefined;
   readonly markdownFontSize?: number | null | undefined;
   readonly terminalFontSize?: number | null | undefined;
   readonly codeFontSize?: number | null | undefined;
@@ -105,6 +132,8 @@ export function resolveAppearancePreferences(
 ): AppearancePreferences {
   return {
     baseFontSize: normalizeBaseFontSize(stored?.baseFontSize ?? stored?.markdownFontSize),
+    chatLineSpacing: normalizeChatLineSpacing(stored?.chatLineSpacing),
+    chatParagraphSpacing: normalizeChatParagraphSpacing(stored?.chatParagraphSpacing),
     terminalFontSize:
       typeof stored?.terminalFontSize === "number" && Number.isFinite(stored.terminalFontSize)
         ? normalizeTerminalFontSize(stored.terminalFontSize)
@@ -120,6 +149,8 @@ export function resolveAppearancePreferences(
 export function resolveAppearance(preferences: AppearancePreferences): ResolvedAppearance {
   return {
     baseFontSize: preferences.baseFontSize,
+    chatLineSpacing: preferences.chatLineSpacing,
+    chatParagraphSpacing: preferences.chatParagraphSpacing,
     terminalFontSize:
       preferences.terminalFontSize ?? deriveTerminalFontSize(preferences.baseFontSize),
     codeFontSize: preferences.codeFontSize ?? deriveCodeFontSize(preferences.baseFontSize),
@@ -216,11 +247,55 @@ export function resolveComposerTextRole(
   return { fontSize: role.fontSize * fontScale, lineHeight: role.lineHeight * fontScale };
 }
 
-export function resolveNativeMarkdownTypography(baseFontSize: number): NativeMarkdownTypography {
+export function resolveNativeMarkdownTypography(
+  baseFontSize: number,
+  spacing?: {
+    readonly lineSpacing?: ChatLineSpacing;
+    readonly paragraphSpacing?: ChatParagraphSpacing;
+  },
+): NativeMarkdownTypography {
   const fontSizes = resolveMarkdownFontSizes(baseFontSize);
+  const lineSpacing = normalizeChatLineSpacing(spacing?.lineSpacing);
+  const paragraphSpacing = normalizeChatParagraphSpacing(spacing?.paragraphSpacing);
+  const lineHeight =
+    lineSpacing === "spacious"
+      ? Math.round(fontSizes.m * 2)
+      : lineSpacing === "relaxed"
+        ? Math.round(fontSizes.m * 1.75)
+        : fontSizes.bodyLineHeight;
+  const resolvedParagraphSpacing =
+    paragraphSpacing === "spacious"
+      ? Math.round(fontSizes.m * 2)
+      : paragraphSpacing === "relaxed"
+        ? Math.round(fontSizes.m * 1.15)
+        : 8;
+  const listItemSpacing =
+    paragraphSpacing === "spacious"
+      ? Math.round(fontSizes.m * 0.65)
+      : paragraphSpacing === "relaxed"
+        ? Math.round(fontSizes.m * 0.4)
+        : undefined;
+  const headingMarginTop =
+    paragraphSpacing === "spacious"
+      ? Math.round(fontSizes.m * 2.25)
+      : paragraphSpacing === "relaxed"
+        ? Math.round(fontSizes.m * 1.35)
+        : 8;
+  const blockMarginBottom =
+    paragraphSpacing === "spacious"
+      ? Math.round(fontSizes.m * 2)
+      : paragraphSpacing === "relaxed"
+        ? Math.round(fontSizes.m * 1.15)
+        : 12;
+
   return {
     fontSize: fontSizes.m,
-    lineHeight: fontSizes.bodyLineHeight,
+    lineHeight,
+    codeLineHeight: fontSizes.bodyLineHeight,
+    paragraphSpacing: resolvedParagraphSpacing,
+    ...(listItemSpacing !== undefined ? { listItemSpacing } : {}),
+    headingMarginTop,
+    blockMarginBottom,
     headingFontSizes: [
       fontSizes.h1,
       fontSizes.h2,

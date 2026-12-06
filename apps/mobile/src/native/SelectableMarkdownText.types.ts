@@ -15,6 +15,11 @@ export interface NativeMarkdownTextStyle {
   readonly contextChipBorderColor?: string;
   readonly fontSize: number;
   readonly lineHeight: number;
+  readonly codeLineHeight?: number;
+  readonly paragraphSpacing?: number;
+  readonly listItemSpacing?: number;
+  readonly headingMarginTop?: number;
+  readonly blockMarginBottom?: number;
   readonly fontFamily: string;
   readonly headingFontFamily: string;
   readonly boldFontFamily: string;

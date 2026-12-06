@@ -1963,12 +1963,12 @@ code {
 
 /* Chat markdown rendering */
 
-.chat-markdown > :first-child {
-  margin-top: 0;
-}
-
-.chat-markdown > :last-child {
-  margin-bottom: 0;
+.chat-markdown.chat-reply-markdown {
+  --chat-markdown-paragraph-spacing: var(--chat-reply-paragraph-spacing, 0.65rem);
+  --chat-markdown-list-item-spacing: var(--chat-reply-list-item-spacing, 0.25rem);
+  --chat-markdown-heading-margin-top: var(--chat-reply-heading-margin-top, 1.25rem);
+  --chat-markdown-heading-margin-bottom: var(--chat-reply-heading-margin-bottom, 0.5rem);
+  line-height: var(--chat-reply-line-height, var(--leading-relaxed));
 }
 
 .chat-markdown p,
@@ -1979,7 +1979,7 @@ code {
 .chat-markdown .chat-markdown-table-container,
 .composer-tiptap ul,
 .composer-tiptap ol {
-  margin: 0.65rem 0;
+  margin: var(--chat-markdown-paragraph-spacing, 0.65rem) 0;
 }
 
 :is(.chat-markdown, .composer-tiptap) h1,
@@ -1988,10 +1988,19 @@ code {
 :is(.chat-markdown, .composer-tiptap) h4,
 :is(.chat-markdown, .composer-tiptap) h5,
 :is(.chat-markdown, .composer-tiptap) h6 {
-  margin: 1.25rem 0 0.5rem;
+  margin: var(--chat-markdown-heading-margin-top, 1.25rem) 0
+    var(--chat-markdown-heading-margin-bottom, 0.5rem);
   font-weight: 600;
   line-height: 1.3;
   color: var(--contrast-foreground);
+}
+
+.chat-markdown > :first-child {
+  margin-top: 0;
+}
+
+.chat-markdown > :last-child {
+  margin-bottom: 0;
 }
 
 :is(.chat-markdown, .composer-tiptap) h1 {
@@ -2115,7 +2124,7 @@ code {
 }
 
 .chat-markdown li + li {
-  margin-top: 0.25rem;
+  margin-top: var(--chat-markdown-list-item-spacing, 0.25rem);
 }
 
 /* GitHub-style task lists: the checkbox replaces the list marker. */
@@ -2469,6 +2478,30 @@ code {
 
 :root[data-chat-width="full"] {
   --chat-content-max-width: 100%;
+}
+
+/* Reply line and paragraph spacing settings. Preview elements carry the same attributes
+   so the Typography preview reflects changes without touching the document root. */
+:is(:root, .chat-reply-spacing-preview)[data-chat-line-spacing="relaxed"] {
+  --chat-reply-line-height: 1.85;
+}
+
+:is(:root, .chat-reply-spacing-preview)[data-chat-line-spacing="spacious"] {
+  --chat-reply-line-height: 2;
+}
+
+:is(:root, .chat-reply-spacing-preview)[data-chat-paragraph-spacing="relaxed"] {
+  --chat-reply-paragraph-spacing: 1.15rem;
+  --chat-reply-list-item-spacing: 0.45rem;
+  --chat-reply-heading-margin-top: 1.5rem;
+  --chat-reply-heading-margin-bottom: 0.65rem;
+}
+
+:is(:root, .chat-reply-spacing-preview)[data-chat-paragraph-spacing="spacious"] {
+  --chat-reply-paragraph-spacing: 1.75rem;
+  --chat-reply-list-item-spacing: 0.65rem;
+  --chat-reply-heading-margin-top: 2rem;
+  --chat-reply-heading-margin-bottom: 0.85rem;
 }
 
 /* HTML preview width setting. ChatCanvas measures this and never lays a

@@ -479,6 +479,22 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("typography family size monospace output")],
   },
   {
+    id: "chat-line-spacing",
+    title: msg("Line spacing"),
+    to: "/settings/appearance",
+    searchTerms: [
+      msg("typography reading replies messages assistant dyslexia accessibility leading height"),
+    ],
+  },
+  {
+    id: "chat-paragraph-spacing",
+    title: msg("Paragraph spacing"),
+    to: "/settings/appearance",
+    searchTerms: [
+      msg("typography reading replies messages assistant dyslexia accessibility gap blocks"),
+    ],
+  },
+  {
     id: "separate-fonts",
     title: msg("Separate fonts"),
     to: "/settings/appearance",

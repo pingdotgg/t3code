@@ -1,4 +1,6 @@
+import type { ChatLineSpacing, ChatParagraphSpacing } from "@t3tools/contracts/settings";
 import { msg, useGT, useMessages, type Msg } from "gt-react-native";
+import type { ComponentProps } from "react";
 import { Platform } from "react-native";
 
 import { Menu } from "../../../../components/ui/Menu";
@@ -18,14 +20,14 @@ import {
 import { FontSizeSliderRow } from "../components/FontSizeSliderRow";
 import { SettingsSwitchRow } from "../../components/SettingsSwitchRow";
 
-interface FontChoice<Id extends string> {
+interface ChoiceOption<Id extends string> {
   readonly id: Id;
   readonly label: string | Msg;
   /** A typeface name, or a message for detail copy. */
   readonly detail?: string | Msg;
 }
 
-const FONT_CHOICES: ReadonlyArray<FontChoice<MobileFontId>> = [
+const FONT_CHOICES: ReadonlyArray<ChoiceOption<MobileFontId>> = [
   {
     id: "system",
     label: msg({ context: "font choice: the device's own system font" })`System`,
@@ -35,7 +37,7 @@ const FONT_CHOICES: ReadonlyArray<FontChoice<MobileFontId>> = [
   { id: "dm-sans", label: msg({ context: "font choice: the DM Sans typeface name" })`DM Sans` },
 ];
 
-const MONO_FONT_CHOICES: ReadonlyArray<FontChoice<MobileMonoFontId>> = [
+const MONO_FONT_CHOICES: ReadonlyArray<ChoiceOption<MobileMonoFontId>> = [
   {
     id: "system",
     label: msg({ context: "font choice: the device's own system font" })`System`,
@@ -50,11 +52,17 @@ const MONO_FONT_CHOICES: ReadonlyArray<FontChoice<MobileMonoFontId>> = [
   },
 ];
 
-function FontMenuRow<Id extends string>(props: {
+const REPLY_SPACING_CHOICES: ReadonlyArray<ChoiceOption<ChatLineSpacing & ChatParagraphSpacing>> = [
+  { id: "default", label: msg({ context: "reply spacing option" })`Default` },
+  { id: "relaxed", label: msg({ context: "reply spacing option" })`Relaxed` },
+  { id: "spacious", label: msg({ context: "reply spacing option" })`Spacious` },
+];
+
+function ChoiceMenuRow<Id extends string>(props: {
   readonly disabled: boolean;
-  readonly icon: "textformat" | "chevron.left.forwardslash.chevron.right";
+  readonly icon: ComponentProps<typeof SettingsRow>["icon"];
   readonly label: string;
-  readonly choices: ReadonlyArray<FontChoice<Id>>;
+  readonly choices: ReadonlyArray<ChoiceOption<Id>>;
   readonly selected: Id;
   readonly onSelect: (id: Id) => void;
 }) {
@@ -91,6 +99,8 @@ export function TextAppearanceSection() {
     isReady,
     appearance,
     setBaseFontSize,
+    setChatLineSpacing,
+    setChatParagraphSpacing,
     fontId,
     setFontId,
     monoFontId,
@@ -101,7 +111,11 @@ export function TextAppearanceSection() {
 
   return (
     <SettingsSection title={gt({ context: "settings section for text size" })`Text`}>
-      <TextAppearancePreview fontSize={appearance.baseFontSize} />
+      <TextAppearancePreview
+        fontSize={appearance.baseFontSize}
+        lineSpacing={appearance.chatLineSpacing}
+        paragraphSpacing={appearance.chatParagraphSpacing}
+      />
       <AppearancePreviewSeparator />
       <FontSizeSliderRow
         disabled={!isReady}
@@ -114,7 +128,23 @@ export function TextAppearanceSection() {
         value={appearance.baseFontSize}
         valueLabel={gt`${{ size: appearance.baseFontSize }} pt`}
       />
-      <FontMenuRow
+      <ChoiceMenuRow
+        disabled={!isReady}
+        icon="arrow.up.and.down.text.horizontal"
+        label={gt`Line spacing`}
+        choices={REPLY_SPACING_CHOICES}
+        selected={appearance.chatLineSpacing}
+        onSelect={setChatLineSpacing}
+      />
+      <ChoiceMenuRow
+        disabled={!isReady}
+        icon="paragraphsign"
+        label={gt`Paragraph spacing`}
+        choices={REPLY_SPACING_CHOICES}
+        selected={appearance.chatParagraphSpacing}
+        onSelect={setChatParagraphSpacing}
+      />
+      <ChoiceMenuRow
         disabled={!isReady}
         icon="textformat"
         label={gt({ context: "settings row for the app typeface" })`Font`}
@@ -122,7 +152,7 @@ export function TextAppearanceSection() {
         selected={fontId}
         onSelect={setFontId}
       />
-      <FontMenuRow
+      <ChoiceMenuRow
         disabled={!isReady}
         icon="chevron.left.forwardslash.chevron.right"
         label={gt({

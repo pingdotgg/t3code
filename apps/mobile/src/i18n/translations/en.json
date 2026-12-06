@@ -13323,5 +13323,13 @@
         "other": ["Tried to check MCP servers ", ["count"], " times"]
       }
     ]
-  ]
+  ],
+  "42a566c426f65ffa": "line spacing",
+  "502ed73d7b0b351a": "paragraph spacing",
+  "853510135d03e15d": "dyslexia",
+  "1b98a832684de26b": "Default",
+  "6cf8a9c5b58ce220": "Relaxed",
+  "23ddc5e9d737e25b": "Spacious",
+  "3bd29e1c0e4e7448": "Line spacing",
+  "772fef298423f555": "Paragraph spacing"
 }

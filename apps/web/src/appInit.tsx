@@ -93,6 +93,12 @@ function startClientAppearance(): void {
     if (previous?.chatWidth !== settings.chatWidth) {
       root.dataset.chatWidth = settings.chatWidth;
     }
+    if (previous?.chatLineSpacing !== settings.chatLineSpacing) {
+      root.dataset.chatLineSpacing = settings.chatLineSpacing;
+    }
+    if (previous?.chatParagraphSpacing !== settings.chatParagraphSpacing) {
+      root.dataset.chatParagraphSpacing = settings.chatParagraphSpacing;
+    }
     if (previous?.htmlPreviewWidth !== settings.htmlPreviewWidth) {
       root.dataset.htmlPreviewWidth = settings.htmlPreviewWidth;
     }

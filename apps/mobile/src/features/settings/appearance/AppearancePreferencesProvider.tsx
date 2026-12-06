@@ -1,6 +1,7 @@
 import { createContext, startTransition, use, useMemo, type ReactNode } from "react";
 import { AppState, Appearance, Platform, useColorScheme } from "react-native";
 
+import type { ChatLineSpacing, ChatParagraphSpacing } from "@t3tools/contracts/settings";
 import { manufacturer } from "expo-device";
 import {
   resolveAndroidNavigationStyle,
@@ -77,6 +78,8 @@ interface AppearancePreferencesContextValue {
   readonly setThemeIdForBothAppearances: (value: MobileThemeId) => void;
   readonly setThemeMode: (value: MobileThemeMode) => void;
   readonly setBaseFontSize: (value: number) => void;
+  readonly setChatLineSpacing: (value: ChatLineSpacing) => void;
+  readonly setChatParagraphSpacing: (value: ChatParagraphSpacing) => void;
   readonly fontId: MobileFontId;
   readonly fontFamilies: MobileFontFamilies;
   readonly setFontId: (value: MobileFontId) => void;
@@ -237,10 +240,32 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
   );
   const themeVariables = themeVariablesByAppearance[themeAppearance];
   const activeThemeName = getMobileUniwindThemeName(themeId, themeAppearance);
-  const { baseFontSize, codeFontSize, codeWordBreak, terminalFontSize } = preferences;
+  const {
+    baseFontSize,
+    chatLineSpacing,
+    chatParagraphSpacing,
+    codeFontSize,
+    codeWordBreak,
+    terminalFontSize,
+  } = preferences;
   const appearance = useMemo(
-    () => resolveAppearance({ baseFontSize, codeFontSize, codeWordBreak, terminalFontSize }),
-    [baseFontSize, codeFontSize, codeWordBreak, terminalFontSize],
+    () =>
+      resolveAppearance({
+        baseFontSize,
+        chatLineSpacing,
+        chatParagraphSpacing,
+        codeFontSize,
+        codeWordBreak,
+        terminalFontSize,
+      }),
+    [
+      baseFontSize,
+      chatLineSpacing,
+      chatParagraphSpacing,
+      codeFontSize,
+      codeWordBreak,
+      terminalFontSize,
+    ],
   );
   const isReady = AsyncResult.isSuccess(preferencesResult);
   const updatePreferences = (patch: Partial<Preferences>) => {
@@ -299,6 +324,14 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
     updatePreferences({ baseFontSize: value });
   };
 
+  const setChatLineSpacing = (value: ChatLineSpacing) => {
+    updatePreferences({ chatLineSpacing: value });
+  };
+
+  const setChatParagraphSpacing = (value: ChatParagraphSpacing) => {
+    updatePreferences({ chatParagraphSpacing: value });
+  };
+
   const fontId = resolveMobileFontId(storedPreferences?.fontId);
   const setFontId = (value: MobileFontId) => {
     applyThemeRuntime({ ...currentRuntimeState(), fontId: value });
@@ -346,6 +379,8 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
       setThemeIdForBothAppearances,
       setThemeMode,
       setBaseFontSize,
+      setChatLineSpacing,
+      setChatParagraphSpacing,
       fontId,
       fontFamilies: MOBILE_FONT_FAMILIES[fontId],
       setFontId,
@@ -375,6 +410,8 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
       setThemeIdForBothAppearances,
       setThemeMode,
       setBaseFontSize,
+      setChatLineSpacing,
+      setChatParagraphSpacing,
       fontId,
       setFontId,
       monoFontId,

@@ -22734,5 +22734,18 @@
       }
     ]
   ],
-  "4ffc7bec32e0b867": ["Elementos de navegación: ", ["enabled"], " de ", ["total"], " activados"]
+  "4ffc7bec32e0b867": ["Elementos de navegación: ", ["enabled"], " de ", ["total"], " activados"],
+  "3bd29e1c0e4e7448": "Interlineado",
+  "772fef298423f555": "Espaciado entre párrafos",
+  "1b98a832684de26b": "Predeterminado",
+  "6cf8a9c5b58ce220": "Amplio",
+  "23ddc5e9d737e25b": "Espacioso",
+  "c1be0495dfa96085": "Espacio entre líneas en las respuestas de los hilos.",
+  "ef6a976111302ddf": "Restablecer el interlineado al valor predeterminado",
+  "e97e48d8bdec4f90": "Espacio entre párrafos y bloques en las respuestas de los hilos.",
+  "ca47f2b9ba6c1006": "Restablecer el espaciado entre párrafos al valor predeterminado",
+  "8f6c7fddd94ee719": "Las líneas ajustadas en una respuesta de hilo usan tu interlineado para que sea más fácil pasar del final de una línea al inicio de la siguiente.",
+  "61b6fffa1980ac56": "Los párrafos y las listas usan tu espaciado entre párrafos para dejar pausas más claras entre ideas.",
+  "f38bed462fa8bcd1": "tipografía lectura respuestas mensajes asistente dislexia accesibilidad interlineado altura línea",
+  "f052a30440a56895": "tipografía lectura respuestas mensajes asistente dislexia accesibilidad espaciado párrafos bloques"
 }

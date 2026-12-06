@@ -2,6 +2,8 @@ import type { ReactNode } from "react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import {
   DEFAULT_UNIFIED_SETTINGS,
+  type ChatLineSpacing,
+  type ChatParagraphSpacing,
   MAX_CODE_FONT_SIZE,
   MAX_INTERFACE_FONT_SIZE,
   MAX_PROMPT_FONT_SIZE,
@@ -12,7 +14,7 @@ import {
   MIN_TERMINAL_FONT_SIZE,
 } from "@t3tools/contracts/settings";
 import * as Schema from "effect/Schema";
-import { useGT } from "gt-react";
+import { msg, T, useGT, useMessages, type Msg } from "gt-react";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
 import { isMacPlatform } from "../../lib/utils";
@@ -257,6 +259,138 @@ function FontSmoothingRow() {
   );
 }
 
+const REPLY_SPACING_LABELS: Record<ChatLineSpacing & ChatParagraphSpacing, string | Msg> = {
+  default: msg({ context: "reply spacing option" })`Default`,
+  relaxed: msg({ context: "reply spacing option" })`Relaxed`,
+  spacious: msg({ context: "reply spacing option" })`Spacious`,
+};
+
+const REPLY_SPACING_VALUES = ["default", "relaxed", "spacious"] as const;
+
+function isReplySpacingValue(value: unknown): value is ChatLineSpacing & ChatParagraphSpacing {
+  return value === "default" || value === "relaxed" || value === "spacious";
+}
+
+function ReplySpacingPreview() {
+  const settings = useScopedSettings();
+  return (
+    <div
+      className="chat-reply-spacing-preview mt-1 mb-2 rounded-lg border border-border bg-background px-3.5 py-2.5"
+      data-chat-line-spacing={settings.chatLineSpacing}
+      data-chat-paragraph-spacing={settings.chatParagraphSpacing}
+    >
+      <div className="chat-markdown chat-reply-markdown text-sm text-foreground/[calc(90%+var(--appearance-contrast-boost)/10)]">
+        <p>
+          <T>
+            Wrapped lines inside a thread reply use your line spacing setting so it is easier to
+            track from the end of one line to the start of the next.
+          </T>
+        </p>
+        <p>
+          <T>
+            Separate paragraphs and lists use your paragraph spacing setting to leave clearer breaks
+            between ideas.
+          </T>
+        </p>
+      </div>
+    </div>
+  );
+}
+
+function ReplyLineSpacingRow() {
+  const gt = useGT();
+  const m = useMessages();
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  return (
+    <SettingsRow
+      {...searchableSetting("chat-line-spacing")}
+      description={gt`Space between lines in thread replies.`}
+      resetAction={
+        settings.chatLineSpacing !== DEFAULT_UNIFIED_SETTINGS.chatLineSpacing ? (
+          <SettingResetButton
+            ariaLabel={gt`Reset line spacing to default`}
+            onClick={() =>
+              updateSettings({ chatLineSpacing: DEFAULT_UNIFIED_SETTINGS.chatLineSpacing })
+            }
+          />
+        ) : null
+      }
+      control={
+        <div className="w-full sm:w-40">
+          <Select
+            value={settings.chatLineSpacing}
+            onValueChange={(value) => {
+              if (isReplySpacingValue(value)) updateSettings({ chatLineSpacing: value });
+            }}
+          >
+            <SelectTrigger size="sm" className="w-full min-w-0" aria-label={gt`Line spacing`}>
+              <SelectValue>{m(REPLY_SPACING_LABELS[settings.chatLineSpacing])}</SelectValue>
+            </SelectTrigger>
+            <SelectPopup align="end" alignItemWithTrigger={false}>
+              {REPLY_SPACING_VALUES.map((option) => (
+                <SelectItem key={option} value={option}>
+                  {m(REPLY_SPACING_LABELS[option])}
+                </SelectItem>
+              ))}
+            </SelectPopup>
+          </Select>
+        </div>
+      }
+    />
+  );
+}
+
+function ReplyParagraphSpacingRow({ preview }: { preview?: ReactNode }) {
+  const gt = useGT();
+  const m = useMessages();
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  return (
+    <SettingsRow
+      {...searchableSetting("chat-paragraph-spacing")}
+      description={gt`Space between paragraphs and blocks in thread replies.`}
+      resetAction={
+        settings.chatParagraphSpacing !== DEFAULT_UNIFIED_SETTINGS.chatParagraphSpacing ? (
+          <SettingResetButton
+            ariaLabel={gt`Reset paragraph spacing to default`}
+            onClick={() =>
+              updateSettings({
+                chatParagraphSpacing: DEFAULT_UNIFIED_SETTINGS.chatParagraphSpacing,
+              })
+            }
+          />
+        ) : null
+      }
+      control={
+        <div className="w-full sm:w-40">
+          <Select
+            value={settings.chatParagraphSpacing}
+            onValueChange={(value) => {
+              if (isReplySpacingValue(value)) updateSettings({ chatParagraphSpacing: value });
+            }}
+          >
+            <SelectTrigger size="sm" className="w-full min-w-0" aria-label={gt`Paragraph spacing`}>
+              <SelectValue>{m(REPLY_SPACING_LABELS[settings.chatParagraphSpacing])}</SelectValue>
+            </SelectTrigger>
+            <SelectPopup align="end" alignItemWithTrigger={false}>
+              {REPLY_SPACING_VALUES.map((option) => (
+                <SelectItem key={option} value={option}>
+                  {m(REPLY_SPACING_LABELS[option])}
+                </SelectItem>
+              ))}
+            </SelectPopup>
+          </Select>
+        </div>
+      }
+    >
+      {preview}
+    </SettingsRow>
+  );
+}
+
 function WordWrapRow() {
   const gt = useGT();
   const searchableSetting = useSearchableSetting();
@@ -373,6 +507,8 @@ export function TypographySection() {
   return (
     <SettingsSection id="typography" title={gt`Typography`}>
       {showAdvanced ? <FontSettingsGroup /> : <SimpleFontRows />}
+      <ReplyLineSpacingRow />
+      <ReplyParagraphSpacingRow preview={<ReplySpacingPreview />} />
       <WordWrapRow />
       <AdvancedSettings
         targetIds={[searchableSetting("separate-fonts").id, searchableSetting("font-smoothing").id]}

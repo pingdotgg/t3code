@@ -24,7 +24,11 @@ import {
   PullRequestMergeMethod,
   type SidebarProjectGroupingMode,
 } from "@t3tools/contracts";
-import { ToolCallVisibility } from "@t3tools/contracts/settings";
+import {
+  ChatLineSpacing,
+  ChatParagraphSpacing,
+  ToolCallVisibility,
+} from "@t3tools/contracts/settings";
 import type { AndroidNavigationStyle } from "../lib/androidNavigationStyle";
 import type { MobileFontId, MobileMonoFontId } from "../lib/fontFamilies";
 import type { ComposerEnterBehavior } from "../lib/composerEnterBehavior";
@@ -142,6 +146,8 @@ export interface Preferences {
   readonly themeMode?: MobileThemeMode;
   readonly androidNavigationStyle?: AndroidNavigationStyle;
   readonly baseFontSize?: number;
+  readonly chatLineSpacing?: ChatLineSpacing;
+  readonly chatParagraphSpacing?: ChatParagraphSpacing;
   readonly fontId?: MobileFontId;
   readonly monoFontId?: MobileMonoFontId;
   readonly terminalFontSize?: number | null;
@@ -229,6 +235,8 @@ export class MobilePreferencesStore extends Context.Service<
   }
 >()("@t3tools/mobile/persistence/mobile-preferences/MobilePreferencesStore") {}
 
+const isChatLineSpacing = Schema.is(ChatLineSpacing);
+const isChatParagraphSpacing = Schema.is(ChatParagraphSpacing);
 const isToolCallVisibility = Schema.is(ToolCallVisibility);
 const isPullRequestMergeMethod = Schema.is(PullRequestMergeMethod);
 
@@ -248,6 +256,8 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     themeMode?: MobileThemeMode;
     androidNavigationStyle?: AndroidNavigationStyle;
     baseFontSize?: number;
+    chatLineSpacing?: ChatLineSpacing;
+    chatParagraphSpacing?: ChatParagraphSpacing;
     fontId?: MobileFontId;
     monoFontId?: MobileMonoFontId;
     terminalFontSize?: number | null;
@@ -350,6 +360,12 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     preferences.androidNavigationStyle = parsed.androidNavigationStyle;
   }
   if (typeof parsed.baseFontSize === "number") preferences.baseFontSize = parsed.baseFontSize;
+  if (isChatLineSpacing(parsed.chatLineSpacing)) {
+    preferences.chatLineSpacing = parsed.chatLineSpacing;
+  }
+  if (isChatParagraphSpacing(parsed.chatParagraphSpacing)) {
+    preferences.chatParagraphSpacing = parsed.chatParagraphSpacing;
+  }
   if (parsed.fontId === "system" || parsed.fontId === "dm-sans") preferences.fontId = parsed.fontId;
   if (parsed.monoFontId === "system" || parsed.monoFontId === "meslo") {
     preferences.monoFontId = parsed.monoFontId;

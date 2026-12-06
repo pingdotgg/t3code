@@ -22587,5 +22587,18 @@
       }
     ]
   ],
-  "4ffc7bec32e0b867": ["Navigeringsposter: ", ["enabled"], " av ", ["total"], " på"]
+  "4ffc7bec32e0b867": ["Navigeringsposter: ", ["enabled"], " av ", ["total"], " på"],
+  "3bd29e1c0e4e7448": "Radavstånd",
+  "772fef298423f555": "Styckeavstånd",
+  "1b98a832684de26b": "Standard",
+  "6cf8a9c5b58ce220": "Luftigt",
+  "23ddc5e9d737e25b": "Rymligt",
+  "c1be0495dfa96085": "Avstånd mellan rader i trådsvar.",
+  "ef6a976111302ddf": "Återställ radavstånd till standard",
+  "e97e48d8bdec4f90": "Avstånd mellan stycken och block i trådsvar.",
+  "ca47f2b9ba6c1006": "Återställ styckeavstånd till standard",
+  "8f6c7fddd94ee719": "Radbrutna rader i ett trådsvarsmeddelande använder ditt radavstånd så att det blir lättare att följa blicken från slutet av en rad till början av nästa.",
+  "61b6fffa1980ac56": "Separata stycken och listor använder ditt styckeavstånd för att ge tydligare pauser mellan tankar.",
+  "f38bed462fa8bcd1": "typografi läsning svar meddelanden assistent dyslexi tillgänglighet radavstånd radhöjd",
+  "f052a30440a56895": "typografi läsning svar meddelanden assistent dyslexi tillgänglighet styckeavstånd block"
 }
