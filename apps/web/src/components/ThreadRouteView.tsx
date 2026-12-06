@@ -1,11 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
 import { parseScopedThreadKey, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
-import { visibilityParentKey } from "@t3tools/client-runtime/state/threads";
+import { threadErrorText, visibilityParentKey } from "@t3tools/client-runtime/state/threads";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { Link, Navigate, useNavigate, useRouterState } from "@tanstack/react-router";
-import { T } from "gt-react";
+import { T, useMessages } from "gt-react";
 import { useEffect, useState } from "react";
 
 import ChatView from "./ChatView";
@@ -140,6 +140,23 @@ export function ThreadRouteView({
     draftThreadExists: draftThread !== null,
     environmentUnreachable,
   });
+  // Each retry clears the error while it runs, so the failure stays on screen until one succeeds.
+  const unlistedKey = unlistedThreadRef === null ? null : scopedThreadKey(unlistedThreadRef);
+  const [lastFailure, setLastFailure] = useState<{ key: string; error: string | null } | null>(
+    null,
+  );
+  const nextFailure =
+    renderState === "failed" && unlistedKey !== null
+      ? { key: unlistedKey, error: Option.getOrNull(unlistedThreadDetail.error) }
+      : renderState === "loading" && lastFailure?.key === unlistedKey
+        ? lastFailure
+        : null;
+  if (
+    nextFailure?.key !== lastFailure?.key ||
+    (nextFailure !== null && nextFailure.error !== lastFailure?.error)
+  ) {
+    setLastFailure(nextFailure);
+  }
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears pending file drops and navigates the router home once a server thread is confirmed missing
   useEffect(() => {
@@ -217,6 +234,8 @@ export function ThreadRouteView({
   } else if (offShellBlocked) {
     // Before the shell bootstraps, a listed visible thread can still look off-shell.
     if (bootstrapComplete && unlistedThread !== null) redirect = <Navigate to="/" replace />;
+  } else if (nextFailure !== null) {
+    view = <ThreadLoadFailedState error={nextFailure.error} />;
   } else if (renderState === "ready" || (renderState === "loading" && serverThreadShell !== null)) {
     view = (
       <ChatView
@@ -238,6 +257,22 @@ export function ThreadRouteView({
       </BackgroundThreadContext>
       {background ? null : redirect}
     </SidebarInset>
+  );
+}
+
+function ThreadLoadFailedState({ error }: { error: string | null }) {
+  const messages = useMessages();
+  return (
+    <Empty className="flex-1">
+      <EmptyHeader>
+        <EmptyTitle>
+          <T>Could not load this thread</T>
+        </EmptyTitle>
+        {error === null ? null : (
+          <EmptyDescription>{threadErrorText(error, messages)}</EmptyDescription>
+        )}
+      </EmptyHeader>
+    </Empty>
   );
 }
 
