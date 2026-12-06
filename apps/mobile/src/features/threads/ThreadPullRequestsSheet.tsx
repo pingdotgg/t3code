@@ -158,63 +158,73 @@ export function ThreadPullRequestsSheet(
     },
   )}`;
 
+  const listHeader =
+    totalCount > 0 ? (
+      <View>
+        <View className="flex-row px-2 pt-2 pb-2">
+          <SearchField
+            inputRef={searchInputRef}
+            autoFocus={false}
+            accessibilityLabel={gt`Search linked items`}
+            clearAccessibilityLabel={gt`Clear search`}
+            placeholder={gt`Search linked items`}
+            value={query}
+            onChangeText={setQuery}
+          />
+        </View>
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
+          style={{ marginHorizontal: -8, overflow: "visible" }}
+          contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 6, gap: 8 }}
+        >
+          <ListFilterMenu
+            label={m(stateOption.label)}
+            active={stateFilter !== "all"}
+            accessibilityLabel={gt`Filter by state`}
+            actions={stateActions}
+            onSelect={(next) => setStateFilter(next as LinkedPullRequestStateFilter)}
+          />
+          {repositories.length > 1 || repositoryFilter !== null ? (
+            <ListFilterMenu
+              label={activeRepoOption?.label ?? gt({ context: "filter menu" })`Repository`}
+              active={repositoryFilter !== null}
+              accessibilityLabel={gt`Filter by repository`}
+              actions={repositoryActions}
+              onSelect={(next) => setRepositoryFilter(next === "" ? null : next)}
+            />
+          ) : null}
+          <ListFilterMenu
+            label={m(sortOption.label)}
+            active={sort !== "updated"}
+            accessibilityLabel={gt`Sort linked items`}
+            actions={sortActions}
+            onSelect={(next) => setSort(next as LinkedPullRequestSort)}
+          />
+          {hasCustomView ? (
+            <Chip
+              label={gt`Reset`}
+              icon="xmark"
+              glass
+              colorScheme={themeAppearance}
+              accessibilityLabel={gt`Reset filters and sort`}
+              onPress={clearAll}
+            />
+          ) : null}
+        </ScrollView>
+        {lines.length > 0 ? (
+          <Text className="px-4 pt-1 pb-1 text-xs text-foreground-muted">
+            {hasActiveFilter
+              ? gt`${{ shown: lines.length }} of ${{ total: totalCount }} shown`
+              : gt`${{ open: openCount }} open · ${{ linked: totalCount }} linked`}
+          </Text>
+        ) : null}
+      </View>
+    ) : null;
+
   const content = (
     <View className="flex-1 bg-screen">
-      {totalCount > 0 ? (
-        <View>
-          <View className="px-3 pt-2 pb-1.5">
-            <SearchField
-              inputRef={searchInputRef}
-              autoFocus={false}
-              accessibilityLabel={gt`Search linked items`}
-              clearAccessibilityLabel={gt`Clear search`}
-              placeholder={gt`Search linked items`}
-              value={query}
-              onChangeText={setQuery}
-            />
-          </View>
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            style={{ overflow: "visible" }}
-            contentContainerStyle={{ paddingHorizontal: 12, paddingBottom: 8, gap: 8 }}
-          >
-            <ListFilterMenu
-              label={m(stateOption.label)}
-              active={stateFilter !== "all"}
-              accessibilityLabel={gt`Filter by state`}
-              actions={stateActions}
-              onSelect={(next) => setStateFilter(next as LinkedPullRequestStateFilter)}
-            />
-            {repositories.length > 1 || repositoryFilter !== null ? (
-              <ListFilterMenu
-                label={activeRepoOption?.label ?? gt({ context: "filter menu" })`Repository`}
-                active={repositoryFilter !== null}
-                accessibilityLabel={gt`Filter by repository`}
-                actions={repositoryActions}
-                onSelect={(next) => setRepositoryFilter(next === "" ? null : next)}
-              />
-            ) : null}
-            <ListFilterMenu
-              label={m(sortOption.label)}
-              active={sort !== "updated"}
-              accessibilityLabel={gt`Sort linked items`}
-              actions={sortActions}
-              onSelect={(next) => setSort(next as LinkedPullRequestSort)}
-            />
-            {hasCustomView ? (
-              <Chip
-                label={gt`Reset`}
-                icon="xmark"
-                glass
-                colorScheme={themeAppearance}
-                accessibilityLabel={gt`Reset filters and sort`}
-                onPress={clearAll}
-              />
-            ) : null}
-          </ScrollView>
-        </View>
-      ) : null}
       {/* oxlint-disable-next-line t3code/require-registered-list-scroll -- Sheet content; sheets sit outside workspace columns and keep their own header handling. */}
       <LegendList
         data={lines}
@@ -233,6 +243,7 @@ export function ThreadPullRequestsSheet(
         recycleItems
         alwaysBounceVertical
         keyboardDismissMode="on-drag"
+        keyboardShouldPersistTaps="handled"
         style={{ flex: 1 }}
         contentInsetAdjustmentBehavior="automatic"
         showsVerticalScrollIndicator={false}
@@ -240,15 +251,7 @@ export function ThreadPullRequestsSheet(
           paddingBottom: Math.max(insets.bottom, 18) + 18,
           paddingHorizontal: 8,
         }}
-        ListHeaderComponent={
-          totalCount > 0 && lines.length > 0 ? (
-            <Text className="px-4 pt-2 pb-1 text-xs text-foreground-muted">
-              {hasActiveFilter
-                ? gt`${{ shown: lines.length }} of ${{ total: totalCount }} shown`
-                : gt`${{ open: openCount }} open · ${{ linked: totalCount }} linked`}
-            </Text>
-          ) : null
-        }
+        ListHeaderComponent={listHeader}
         ListEmptyComponent={
           totalCount > 0 ? (
             <View className="items-center gap-3 px-6 pt-8">
