@@ -8,6 +8,7 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as FiberMap from "effect/FiberMap";
@@ -147,7 +148,24 @@ const changesFollowing = (event: OrchestrationV2DomainEvent) =>
   event.type === "thread.created" ||
   event.type === "thread.archived" ||
   event.type === "thread.unarchived" ||
-  event.type === "thread.deleted";
+  event.type === "thread.deleted" ||
+  event.type === "thread.unsettled";
+
+/** How long after its event a settle's own time can be and still be the user's. */
+const USER_SETTLE_SKEW_MS = 60_000;
+
+/**
+ * Whether a settle was the user's own. A settle the user asks for is stamped as it happens;
+ * auto-settle stamps the time the thread went quiet or its pull request merged, which is earlier.
+ * Settling by hand stops the Goal, so the Goal's end that follows is no news to the user.
+ */
+export function isUserSettle(event: OrchestrationV2DomainEvent): boolean {
+  if (event.type !== "thread.settled" || event.payload.settledAt === null) return false;
+  return (
+    DateTime.toEpochMillis(event.occurredAt) - DateTime.toEpochMillis(event.payload.settledAt) <
+    USER_SETTLE_SKEW_MS
+  );
+}
 
 const make = Effect.gen(function* () {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -159,6 +177,8 @@ const make = Effect.gen(function* () {
   const deciding = yield* Semaphore.make(1);
   /** Threads found not to run on context-agent, by their provider instance at the time. */
   const otherProvider = new Set<string>();
+  /** Threads the user settled by hand, which are not followed until they come back. */
+  const settledByUser = new Set<ThreadId>();
 
   const runsOnContextAgent = Effect.fn("ContextAgentGoalWatch.runsOnContextAgent")(function* (
     shell: OrchestrationV2ThreadShell,
@@ -226,7 +246,7 @@ const make = Effect.gen(function* () {
       .withPermit(
         Effect.gen(function* () {
           const shell = yield* read;
-          if (shell === null || shell.archivedAt !== null) {
+          if (shell === null || shell.archivedAt !== null || settledByUser.has(threadId)) {
             return yield* FiberMap.remove(following, threadId);
           }
           if (yield* FiberMap.has(following, threadId)) return;
@@ -255,11 +275,15 @@ const make = Effect.gen(function* () {
     ),
   );
   yield* forkParked(
-    Stream.runForEach(orchestrator.streamDomainEvents, (event) =>
-      changesFollowing(event)
+    Stream.runForEach(orchestrator.streamDomainEvents, (event) => {
+      if (isUserSettle(event)) settledByUser.add(event.threadId);
+      else if (event.type === "thread.unsettled" || event.type === "thread.unarchived") {
+        settledByUser.delete(event.threadId);
+      }
+      return changesFollowing(event) || isUserSettle(event)
         ? consider(event.threadId, orchestrator.getThreadShell(event.threadId))
-        : Effect.void,
-    ).pipe(
+        : Effect.void;
+    }).pipe(
       Effect.catchCause((cause) =>
         Effect.logWarning("Context-agent Goal event stream failed", { cause }),
       ),

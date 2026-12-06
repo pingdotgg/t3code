@@ -4,6 +4,7 @@ import {
   type ContextAgentBoardSnapshot,
   type ContextAgentBoardUpdate,
   DEFAULT_SERVER_SETTINGS,
+  type OrchestrationV2DomainEvent,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2ServerCommand,
   type OrchestrationV2ThreadShell,
@@ -26,6 +27,7 @@ import {
   attentionFor,
   boardWaits,
   ContextAgentGoalWatch,
+  isUserSettle,
   layer,
   newWaits,
 } from "./ContextAgentGoalWatch.ts";
@@ -189,6 +191,9 @@ const contextAgentThread: OrchestrationV2ProviderThread = {
 const watchOneThread = (settled: boolean) =>
   Effect.gen(function* () {
     const boards = yield* Queue.unbounded<ContextAgentBoardUpdate>();
+    const events = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
+    /** Each time the watch starts or stops following the board. */
+    const following = yield* Queue.unbounded<"started" | "stopped">();
     const dispatched: Array<OrchestrationV2ServerCommand> = [];
     const shell = {
       id: threadId,
@@ -216,7 +221,7 @@ const watchOneThread = (settled: boolean) =>
               dispatched.push(command);
               return {} as never;
             }),
-          streamDomainEvents: Stream.never,
+          streamDomainEvents: Stream.fromQueue(events),
         }),
       ),
       Layer.provide(
@@ -224,10 +229,17 @@ const watchOneThread = (settled: boolean) =>
           getSettings: Effect.succeed(DEFAULT_SERVER_SETTINGS),
         }),
       ),
-      Layer.provide(Layer.mock(ContextAgentBoard)({ subscribe: () => Stream.fromQueue(boards) })),
+      Layer.provide(
+        Layer.mock(ContextAgentBoard)({
+          subscribe: () =>
+            Stream.unwrap(
+              Effect.as(Queue.offer(following, "started"), Stream.fromQueue(boards)),
+            ).pipe(Stream.ensuring(Queue.offer(following, "stopped"))),
+        }),
+      ),
       Layer.provide(SecureRandom.layerWebCrypto),
     );
-    return { boards, dispatched, watchLayer };
+    return { boards, events, following, dispatched, watchLayer };
   });
 
 /** Sends the board two snapshots: as first read, then with a new decision. */
@@ -296,6 +308,57 @@ describe("context-agent Goal watch", () => {
         yield* decisionAppears(boards);
         assert.strictEqual((yield* Queue.take(told)).key, "decision:r1");
         assert.deepEqual(dispatched, []);
+      }).pipe(Effect.provide(watchLayer), Effect.scoped);
+    }),
+  );
+});
+
+/** A thread's settle, stamped `settledAt` and told at `occurredAt`. */
+const settled = (settledAt: number, occurredAt: number) =>
+  ({
+    type: "thread.settled",
+    id: "event",
+    threadId,
+    occurredAt: DateTime.makeUnsafe(occurredAt),
+    payload: { settledAt: DateTime.makeUnsafe(settledAt) },
+  }) as unknown as OrchestrationV2DomainEvent;
+
+describe("context-agent Goal watch and settling", () => {
+  it("tells the user's own settle from auto-settle by when it was stamped", () => {
+    const now = Date.UTC(2026, 11, 7, 12);
+    assert.isTrue(isUserSettle(settled(now, now)));
+    // Auto-settle stamps when the thread went quiet, days before.
+    assert.isFalse(isUserSettle(settled(now - 3 * 24 * 60 * 60 * 1_000, now)));
+  });
+
+  it.effect("stops following a thread the user settled, whose Goal stops with it", () =>
+    Effect.gen(function* () {
+      const { boards, events, following, dispatched, watchLayer } = yield* watchOneThread(true);
+      yield* Effect.gen(function* () {
+        const watch = yield* ContextAgentGoalWatch;
+        const told = yield* Queue.unbounded<ContextAgentAttention>();
+        yield* watch.attention.pipe(
+          Stream.runForEach((attention) => Queue.offer(told, attention)),
+          Effect.forkScoped,
+        );
+        assert.strictEqual(yield* Queue.take(following), "started");
+        const now = Date.UTC(2026, 11, 7, 12);
+        yield* Queue.offer(events, settled(now, now));
+        assert.strictEqual(yield* Queue.take(following), "stopped");
+        // Settling by hand stopped the Goal; nobody follows the board that says it failed.
+        yield* Queue.offer(
+          boards,
+          snapshot({ board: board("failed"), decisions: [], approvals: [] }),
+        );
+        // Brought back, the thread is followed again from how its board stands.
+        yield* Queue.offer(events, {
+          ...settled(now, now),
+          type: "thread.unsettled",
+        } as unknown as OrchestrationV2DomainEvent);
+        assert.strictEqual(yield* Queue.take(following), "started");
+        yield* decisionAppears(boards);
+        assert.strictEqual((yield* Queue.take(told)).key, "decision:r1");
+        assert.strictEqual(dispatched.length, 1);
       }).pipe(Effect.provide(watchLayer), Effect.scoped);
     }),
   );
