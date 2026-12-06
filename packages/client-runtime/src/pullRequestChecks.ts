@@ -35,3 +35,9 @@ export function pullRequestChecksRefreshIntervalMs(
     ? 45_000
     : 60_000;
 }
+
+export function countQueuedAndRunningChecks(checks: ReadonlyArray<PullRequestCheck>) {
+  const pending = checks.filter((check) => check.status === "pending");
+  const queued = pending.filter((check) => check.queued).length;
+  return { queued, running: pending.length - queued };
+}

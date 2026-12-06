@@ -23041,5 +23041,9 @@
   "15cf1e5f6faf65ee": "Nenhuma voz corresponde.",
   "466fedece1f482ae": "Modelo",
   "b04d07a7e53f477b": "O modelo do OpenRouter que transcreve seu ditado.",
-  "e7099a2abf7a2773": "tts texto para fala ler em voz alta voz reprodução Grok OpenRouter ElevenLabs"
+  "e7099a2abf7a2773": "tts texto para fala ler em voz alta voz reprodução Grok OpenRouter ElevenLabs",
+  "017bc5badf1cf28e": [["queued"], " de ", ["total"], " na fila"],
+  "a6e002475b3f291c": "Na fila",
+  "8a868a425257955f": [["queued"], " na fila · ", ["running"], " em execução"],
+  "52139c135ff3c4ea": [["queued"], " na fila"]
 }

@@ -543,16 +543,23 @@ describe("pull request detail decoding", () => {
     const queued = { ...running, status: "QUEUED", startedAt: "0001-01-01T00:00:00Z" };
     const checksOf = (rollup: ReadonlyArray<Record<string, unknown>>) => {
       const detail = detailOf(rollup.map(inWorkflow));
-      return [detail.checks.map((check) => [check.name, check.status]), detail.checksState];
+      return [
+        detail.checks.map((check) => [check.name, check.status, check.queued]),
+        detail.checksState,
+      ];
     };
 
     for (const rollup of [
       [finished, running],
       [running, finished],
+    ]) {
+      expect(checksOf(rollup)).toEqual([[["check", "pending", undefined]], "pending"]);
+    }
+    for (const rollup of [
       [finished, queued],
       [queued, finished],
     ]) {
-      expect(checksOf(rollup)).toEqual([[["check", "pending"]], "pending"]);
+      expect(checksOf(rollup)).toEqual([[["check", "pending", true]], "pending"]);
     }
   });
 

@@ -11,6 +11,7 @@ import type {
   ScopedThreadRef,
 } from "@t3tools/contracts";
 import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
+import { countQueuedAndRunningChecks } from "@t3tools/client-runtime/pull-request-checks";
 import {
   CircleCheckIcon,
   CircleDashedIcon,
@@ -265,9 +266,10 @@ function isWorkflowApprovalCheck(check: Pick<PullRequestCheck, "status" | "url">
 }
 
 export function pullRequestCheckStatusLabel(
-  check: Pick<PullRequestCheck, "status" | "url">,
+  check: Pick<PullRequestCheck, "status" | "url" | "queued">,
   resolve: MessageResolver = m,
 ): string {
+  if (check.queued) return resolve(msg({ context: "check status" })`Queued`);
   return isWorkflowApprovalCheck(check)
     ? resolve(msg("Awaiting approval"))
     : resolve(CHECK_STATUS_PRESENTATION[check.status].label);
@@ -638,7 +640,12 @@ export function pullRequestChecksCountLabel(
       )}`,
     );
   }
-  const running = count(["pending"]);
+  const { queued, running } = countQueuedAndRunningChecks(checks);
+  if (queued > 0) {
+    return running > 0
+      ? resolve(msg`${{ queued }} queued · ${{ running }} running`)
+      : resolve(msg`${{ queued }} queued`);
+  }
   if (running > 0) {
     return resolve(
       msg`${plural(
@@ -664,7 +671,7 @@ export function summarizePullRequestChecks(
   const failed = checks.filter(
     (check) => check.status === "failure" || check.status === "cancelled",
   ).length;
-  const pending = checks.filter((check) => check.status === "pending").length;
+  const { queued, running } = countQueuedAndRunningChecks(checks);
   const passed = checks.filter((check) => check.status === "success").length;
   if (failed > 0) return resolve(msg`${{ failed }} of ${{ total: checks.length }} failing`);
   if (workflowApprovalRequired > 0 && otherActionRequired > 0) {
@@ -706,7 +713,14 @@ export function summarizePullRequestChecks(
       )}`,
     );
   }
-  if (pending > 0) return resolve(msg`${{ pending }} of ${{ total: checks.length }} running`);
+  if (queued > 0) {
+    return running > 0
+      ? resolve(msg`${{ queued }} queued · ${{ running }} running`)
+      : resolve(msg`${{ queued }} of ${{ total: checks.length }} queued`);
+  }
+  if (running > 0) {
+    return resolve(msg`${{ pending: running }} of ${{ total: checks.length }} running`);
+  }
   return passed === checks.length
     ? resolve(msg("All checks passed"))
     : resolve(msg`${{ passed }} of ${{ total: checks.length }} passing`);

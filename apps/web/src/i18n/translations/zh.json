@@ -21467,5 +21467,9 @@
   "15cf1e5f6faf65ee": "没有匹配的声音。",
   "466fedece1f482ae": "模型",
   "b04d07a7e53f477b": "用于转写你的听写内容的 OpenRouter 模型。",
-  "e7099a2abf7a2773": "tts 文字转语音 朗读 语音 播放 Grok OpenRouter ElevenLabs"
+  "e7099a2abf7a2773": "tts 文字转语音 朗读 语音 播放 Grok OpenRouter ElevenLabs",
+  "017bc5badf1cf28e": [["total"], " 项中有 ", ["queued"], " 项排队中"],
+  "a6e002475b3f291c": "排队中",
+  "8a868a425257955f": [["queued"], " 项排队中 · ", ["running"], " 项运行中"],
+  "52139c135ff3c4ea": [["queued"], " 项排队中"]
 }

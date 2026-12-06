@@ -675,6 +675,7 @@ function toCheckEntries(raw: ReadonlyArray<CheckFields> | null | undefined): Rea
         check: {
           name,
           status,
+          ...(check.status === "QUEUED" ? { queued: true } : {}),
           description: trimmed(check.description),
           url: trimmed(check.detailsUrl) ?? trimmed(check.targetUrl),
           ...(typeof check.isRequired === "boolean" ? { required: check.isRequired } : {}),
