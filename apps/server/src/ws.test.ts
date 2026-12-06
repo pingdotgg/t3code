@@ -3153,7 +3153,7 @@ it.effect(
     Effect.gen(function* () {
       const failedId = ProviderInstanceId.make("antigravity-signed-out");
       const okId = ProviderInstanceId.make("antigravity-ok");
-      const makeAntigravitySnapshot = (instanceId: ProviderInstanceId): ServerProvider => ({
+      const makeSnapshot = (instanceId: ProviderInstanceId): ServerProvider => ({
         instanceId,
         driver: ProviderDriverKind.make("antigravity"),
         enabled: true,
@@ -3167,8 +3167,8 @@ it.effect(
         skills: [],
       });
       const registryProviders: ReadonlyArray<ServerProvider> = [
-        makeAntigravitySnapshot(failedId),
-        makeAntigravitySnapshot(okId),
+        makeSnapshot(failedId),
+        makeSnapshot(okId),
       ];
       let invalidations = 0;
       let fullRefreshes = 0;
@@ -3176,41 +3176,16 @@ it.effect(
       let usageRefreshes = 0;
       const refreshedInstances: Array<ProviderInstanceId> = [];
       const modelRefreshes: Array<ProviderInstanceId> = [];
-      const exits = yield* Queue.unbounded<Exit.Exit<unknown, unknown>>();
 
       const services = Layer.mergeAll(
         layerUnusedConfigRpcServices,
-        Layer.mock(ExternalLauncher.ExternalLauncher)({
-          resolveAvailableEditors: () => Effect.succeed([]),
-          resolveSettledAvailableEditors: () => Effect.succeed([]),
-          resolveFileManagerRevealKind: () => Effect.undefined,
-          resolveSettledFileManagerRevealKind: () => Effect.undefined,
-        }),
-        Layer.mock(ProjectService.ProjectService)({
-          workspaceScanDirectory: (cwd) => Effect.succeed(cwd),
-        }),
-        Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({
-          resolveTargets: () => Effect.succeed([]),
-          resolveSettledTargets: () => Effect.succeed([]),
-        }),
-        Layer.mock(DirectEndpoints.DirectEndpoints)({
-          resolve: () => Effect.succeed([]),
-          resolveAvailable: () => Effect.succeed([]),
-        }),
-        Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
-          scratchRoot: Effect.succeedNone,
-          namedProjectsRoot: process.cwd(),
-        }),
+        Layer.mock(ExternalLauncher.ExternalLauncher)({}),
+        Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
+        Layer.mock(DirectEndpoints.DirectEndpoints)({}),
+        Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/unused" }),
         Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
-        Layer.mock(ServerEnvironment.ServerEnvironment)({
-          getDescriptor: Effect.succeed({
-            environmentId: EnvironmentId.make("refresh-test"),
-            label: "Refresh test",
-            platform: { os: "linux", arch: "x64" },
-            serverVersion: "0.0.0",
-            capabilities: { repositoryIdentity: false },
-          }),
-        }),
+        Layer.mock(ServerEnvironment.ServerEnvironment)({}),
+        Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
         Layer.mock(ProviderRegistry.ProviderRegistry)({
           getProviders: Effect.succeed(registryProviders),
           invalidateModelCaches: () =>
@@ -3263,31 +3238,13 @@ it.effect(
           ]),
         }),
         Layer.mock(UsageLimitSources.UsageLimitSources)({
-          current: Effect.succeed([]),
-          streamChanges: Stream.make([]),
           refresh: Effect.sync(() => {
             usageRefreshes += 1;
           }),
         }),
-        Layer.mock(EnvironmentAuth.EnvironmentAuth)({
-          getDescriptor: () =>
-            Effect.succeed({
-              policy: "loopback-browser",
-              bootstrapMethods: [],
-              sessionMethods: ["browser-session-cookie"],
-              sessionCookieName: "refresh-test-session",
-            }),
-        }),
       );
 
-      const server = yield* RpcServer.makeNoSerialization(
-        RpcGroup.make(WsServerRefreshProvidersRpc),
-        {
-          ...WS_RPC_SERVER_OPTIONS,
-          onFromServer: (response) =>
-            response._tag === "Exit" ? Queue.offer(exits, response.exit) : Effect.void,
-        },
-      ).pipe(
+      const client = yield* RpcTest.makeClient(RpcGroup.make(WsServerRefreshProvidersRpc)).pipe(
         Effect.provide(
           layerWsRpc(
             {
@@ -3300,58 +3257,42 @@ it.effect(
             yield* ServerBrowser.ServerBrowser,
             () => Effect.void,
             { secretReferences: true },
-          ).pipe(Layer.provide(services)),
+          ).pipe(
+            Layer.provide(services),
+            Layer.merge(RpcAuthorization.layer([AuthOrchestrationReadScope])),
+          ),
         ),
       );
 
-      yield* server.write(0, {
-        _tag: "Request",
-        id: RpcMessage.RequestId("updates-only"),
-        tag: WS_METHODS.serverRefreshProviders,
-        payload: { refreshModels: true, updatesOnly: true },
-        headers: Headers.empty,
+      const updatesOnly = yield* client[WS_METHODS.serverRefreshProviders]({
+        refreshModels: true,
+        updatesOnly: true,
       });
-      const updatesOnlyExit = yield* Queue.take(exits);
-      if (!Exit.isSuccess(updatesOnlyExit)) {
-        return yield* Effect.die("Expected updatesOnly refresh to succeed");
-      }
-      assert.deepEqual(updatesOnlyExit.value, { providers: [] });
+      assert.deepEqual(updatesOnly, { providers: [] });
       assert.equal(updateRefreshes, 1);
       assert.equal(invalidations, 0);
       assert.equal(fullRefreshes, 0);
       assert.equal(usageRefreshes, 0);
       assert.deepEqual(modelRefreshes, []);
 
-      yield* server.write(0, {
-        _tag: "Request",
-        id: RpcMessage.RequestId("full-refresh"),
-        tag: WS_METHODS.serverRefreshProviders,
-        payload: { refreshModels: true },
-        headers: Headers.empty,
-      });
-      const fullExit = yield* Queue.take(exits);
-      assert.isTrue(Exit.isSuccess(fullExit));
+      yield* client[WS_METHODS.serverRefreshProviders]({ refreshModels: true });
       assert.equal(invalidations, 1);
       assert.equal(fullRefreshes, 1);
       assert.equal(usageRefreshes, 1);
       assert.deepEqual(modelRefreshes, [failedId, okId]);
       assert.deepEqual(refreshedInstances, [okId]);
 
-      yield* server.write(0, {
-        _tag: "Request",
-        id: RpcMessage.RequestId("targeted-refresh"),
-        tag: WS_METHODS.serverRefreshProviders,
-        payload: { instanceId: failedId, refreshModels: true },
-        headers: Headers.empty,
-      });
-      const targetedExit = yield* Queue.take(exits);
-      if (!Exit.isFailure(targetedExit)) {
-        return yield* Effect.die("Expected targeted refresh to fail");
+      const targetedExit = yield* client[WS_METHODS.serverRefreshProviders]({
+        instanceId: failedId,
+        refreshModels: true,
+      }).pipe(Effect.exit);
+      assert.isTrue(Exit.isFailure(targetedExit));
+      if (Exit.isFailure(targetedExit)) {
+        assert.include(
+          String(Cause.squash(targetedExit.cause)),
+          "Sign in to Antigravity in provider settings before refreshing models.",
+        );
       }
-      assert.include(
-        String(Cause.squash(targetedExit.cause)),
-        "Sign in to Antigravity in provider settings before refreshing models.",
-      );
     }).pipe(
       Effect.provide(
         Layer.mergeAll(
