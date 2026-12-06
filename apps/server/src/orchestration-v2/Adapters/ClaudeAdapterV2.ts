@@ -2662,7 +2662,7 @@ const CLAUDE_BACKGROUND_WAIT_INSTRUCTIONS = `
 
 ### Background work you wait on
 
-To wait for a background command or Monitor you started (tests, a build), call \`t3_background_wait\` with \`taskIds: ["<id>"]\` before ending your turn. Do not mark work you leave running, or PRs. A foreground command holds the user's messages until it ends, so run any wait that can last longer than about 30 seconds (a \`sleep\` or polling loop, a deploy, a reboot) in the background, mark it, and end your turn. Load deferred tools with ToolSearch first.
+To wait for a background command or Monitor you started (tests, a build), call \`t3_background_wait\` with \`taskIds: ["<id>"]\` before ending your turn. Do not mark work you leave running, or PRs. A foreground command holds the user's messages until it ends, so run any wait that can last longer than about 30 seconds (a \`sleep\` or polling loop, a deploy, a reboot) in the background, mark it, and end your turn when nothing else is left. Load deferred tools with ToolSearch first.
 `;
 
 // Claude 5.1+ returns text written before a tool call as a progress update, which the API
