@@ -97,9 +97,7 @@ async function prepareFileVoiceTranscription(
     throw new VoiceTranscriptionError({
       code: "unavailable",
       message: m(
-        msg("Voice transcription requires a supported device with {platform} or later.", {
-          platform: "iOS 26",
-        }),
+        msg`Voice transcription requires a supported device with ${{ platform: "iOS 26" }} or later.`,
       ),
     });
   }
@@ -209,9 +207,7 @@ async function transcribeVoiceRecording(
       throw new VoiceTranscriptionError({
         code: "unavailable",
         message: m(
-          msg("Voice transcription requires a supported device with {platform} or later.", {
-            platform: "iOS 26",
-          }),
+          msg`Voice transcription requires a supported device with ${{ platform: "iOS 26" }} or later.`,
         ),
       });
     }

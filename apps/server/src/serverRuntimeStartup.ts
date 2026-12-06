@@ -1,5 +1,6 @@
 import {
   CommandId,
+  DEFAULT_AUTOMATIC_GIT_FETCH_INTERVAL,
   DEFAULT_MODEL,
   DEFAULT_PROVIDER_INTERACTION_MODE,
   DEFAULT_SERVER_SETTINGS,
@@ -16,6 +17,7 @@ import * as Console from "effect/Console";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -26,6 +28,7 @@ import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 
+import * as BackgroundPolicy from "./background/BackgroundPolicy.ts";
 import * as ServerConfig from "./config.ts";
 import * as ServiceLauncherClient from "./cloud/serviceLauncherClient.ts";
 import { flushCompileCache } from "./compileCache.ts";
@@ -40,6 +43,7 @@ import * as ThreadLaunch from "./orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "./orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "./project/ProjectService.ts";
 import * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
+import { VcsAutomaticFetchInterval } from "./vcs/VcsAutomaticFetchInterval.ts";
 import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
 import * as AgentAwarenessRelay from "./relay/AgentAwarenessRelay.ts";
 import * as ServerLifecycleEvents from "./serverLifecycleEvents.ts";
@@ -49,11 +53,7 @@ import * as AnalyticsService from "./telemetry/AnalyticsService.ts";
 import { getServerOwners } from "./telemetry/Identify.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
-import {
-  formatHeadlessServeOutput,
-  issueHeadlessServeAccessInfo,
-  resolveLocalOrigin,
-} from "./startupAccess.ts";
+import { headlessServeOutput, resolveLocalOrigin } from "./startupAccess.ts";
 
 export class ServerRuntimeStartupError extends Schema.TaggedError<ServerRuntimeStartupError>()(
   "ServerRuntimeStartupError",
@@ -206,32 +206,20 @@ export const autoPullProjects = Effect.fn("autoPullProjects")(function* (
     (cwd) =>
       Effect.gen(function* () {
         // Startup checks once, so it waits for the fetch rather than reading the old references.
-        const status = yield* git
-          .statusDetails(cwd)
+        // The remote status is cheap; the working-tree scan runs only for a checkout that is behind.
+        const remote = yield* git
+          .statusDetailsRemote(cwd, { includeAheadOfDefault: false })
           .pipe(Effect.provideService(GitVcsDriver.AwaitStatusFetch, true));
-        if (
-          !status.isRepo ||
-          !status.isDefaultBranch ||
-          !status.hasUpstream ||
-          status.hasWorkingTreeChanges ||
-          status.aheadCount > 0
-        ) {
-          yield* Effect.logDebug("Skipped automatic project pull", {
-            cwd,
-            reason: !status.isRepo
-              ? "not-a-repository"
-              : !status.isDefaultBranch
-                ? "not-on-default-branch"
-                : !status.hasUpstream
-                  ? "no-upstream"
-                  : status.hasWorkingTreeChanges
-                    ? "working-tree-changes"
-                    : "local-commits",
-          });
-          return;
-        }
+        const skip = (reason: string) =>
+          Effect.logDebug("Skipped automatic project pull", { cwd, reason });
+        if (!remote.isRepo) return yield* skip("not-a-repository");
+        if (!remote.isDefaultBranch) return yield* skip("not-on-default-branch");
+        if (!remote.hasUpstream) return yield* skip("no-upstream");
+        if (remote.aheadCount > 0) return yield* skip("local-commits");
+        if (remote.behindCount <= 0) return;
 
-        if (status.behindCount <= 0) return;
+        const local = yield* git.statusDetailsLocal(cwd, { includeDivergence: false });
+        if (local.hasWorkingTreeChanges) return yield* skip("working-tree-changes");
 
         const result = yield* git.pullCurrentBranch(cwd);
         yield* Effect.logDebug("Automatic project pull completed", {
@@ -344,16 +332,6 @@ const resolveAutoBootstrapWelcomeTargets = Effect.gen(function* () {
   } satisfies AutoBootstrapWelcomeTargets;
 });
 
-const resolveStartupBrowserTarget = Effect.gen(function* () {
-  const serverConfig = yield* ServerConfig.ServerConfig;
-  const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
-  const baseTarget =
-    serverConfig.devUrl?.toString() ?? resolveLocalOrigin(serverConfig.host, serverConfig.port);
-  return serverConfig.mode === "desktop"
-    ? baseTarget
-    : yield* serverAuth.issueStartupPairingUrl(baseTarget);
-});
-
 /** Prints the one-time admin pairing URL to stdout only; logger records reach trace files and collectors. */
 export const announceStartupPairingUrl = (pairingUrl: string) =>
   Effect.logInfo("Authentication required. Open T3 Code using the pairing URL.").pipe(
@@ -375,8 +353,7 @@ export const maybeOpenBrowser = Effect.fn("serverRuntimeStartup.maybeOpenBrowser
   const externalLauncher = yield* ExternalLauncher.ExternalLauncher;
 
   yield* externalLauncher.launchBrowser(target).pipe(
-    // The target carries the pairing token, and a failed launch records its
-    // command line on the span, so this call stays out of traces.
+    // A failed launch records its command line on the span, so this call stays out of traces.
     Effect.withTracerEnabled(false),
     Effect.catch(() => logBrowserAutoOpenUnavailable),
   );
@@ -388,36 +365,51 @@ const runStartupPhase = <A, E, R>(phase: string, effect: Effect.Effect<A, E, R>)
     Effect.withSpan(`server.startup.${phase}`, { attributes: { "startup.phase": phase } }),
   );
 
+/**
+ * Web mode prints the one-time pairing URL; the browser opens on the pairing page without it,
+ * because another OS account can read the launcher's command line.
+ */
+export const openStartupBrowser = Effect.gen(function* () {
+  const serverConfig = yield* ServerConfig.ServerConfig;
+  const target =
+    serverConfig.devUrl?.toString() ?? resolveLocalOrigin(serverConfig.host, serverConfig.port);
+  if (serverConfig.mode !== "desktop") {
+    const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+    yield* announceStartupPairingUrl(yield* serverAuth.issueStartupPairingUrl(target));
+  }
+  yield* runStartupPhase("browser.open", maybeOpenBrowser(target));
+});
+
 interface StartupOptions {
   readonly activate?: Effect.Effect<void>;
   readonly awaitAuxiliaryParked?: Effect.Effect<void>;
   readonly abort?: (error: ServerRuntimeStartupError) => Effect.Effect<void>;
 }
 
-export const startEffectWorkerWithRelay = Effect.fn(
-  "ServerRuntimeStartup.startEffectWorkerWithRelay",
-)(function* <WorkerContext, RelayContext>(input: {
-  readonly runWorker: Effect.Effect<void, never, WorkerContext>;
-  readonly startRelay: Effect.Effect<void, never, RelayContext>;
-  readonly workerFiberRef: Ref.Ref<Fiber.Fiber<void, never> | null>;
-}) {
-  const workerFiber = yield* forkParkedFiber(input.runWorker);
-  yield* Ref.set(input.workerFiberRef, workerFiber);
-  yield* input.startRelay.pipe(
-    Effect.onExit((exit) => {
-      if (Exit.isSuccess(exit)) {
-        return Effect.void;
-      }
-      return Ref.getAndSet(input.workerFiberRef, null).pipe(
-        Effect.flatMap((ownedWorkerFiber) =>
-          ownedWorkerFiber === null
-            ? Effect.void
-            : Fiber.interrupt(ownedWorkerFiber).pipe(Effect.asVoid),
-        ),
-      );
-    }),
-  );
-});
+const startEffectWorkerWithRelay = Effect.fn("ServerRuntimeStartup.startEffectWorkerWithRelay")(
+  function* <WorkerContext, RelayContext>(input: {
+    readonly runWorker: Effect.Effect<void, never, WorkerContext>;
+    readonly startRelay: Effect.Effect<void, never, RelayContext>;
+    readonly workerFiberRef: Ref.Ref<Fiber.Fiber<void, never> | null>;
+  }) {
+    const workerFiber = yield* forkParkedFiber(input.runWorker);
+    yield* Ref.set(input.workerFiberRef, workerFiber);
+    yield* input.startRelay.pipe(
+      Effect.onExit((exit) => {
+        if (Exit.isSuccess(exit)) {
+          return Effect.void;
+        }
+        return Ref.getAndSet(input.workerFiberRef, null).pipe(
+          Effect.flatMap((ownedWorkerFiber) =>
+            ownedWorkerFiber === null
+              ? Effect.void
+              : Fiber.interrupt(ownedWorkerFiber).pipe(Effect.asVoid),
+          ),
+        );
+      }),
+    );
+  },
+);
 
 const runOrderedV2StartupPhases = Effect.fn("serverRuntimeStartup.runOrderedV2StartupPhases")(
   function* <
@@ -578,17 +570,30 @@ const make = Effect.fn("serverRuntimeStartup.make")(function* (options?: Startup
     yield* Effect.logInfo("V2 orchestration recovery completed", recovery);
     // Runs after activation: the status check fetches every enabled project's
     // remote, and awaiting it here held command readiness for that long.
-    yield* runStartupPhase(
-      "projects.auto-pull",
-      Effect.gen(function* () {
-        const projects = yield* (yield* ProjectStore.ProjectStoreV2).listShells();
-        const settings = yield* serverSettings.getSettings;
-        yield* autoPullProjects(projects, settings);
-      }),
-    ).pipe(
+    const projectStore = yield* ProjectStore.ProjectStoreV2;
+    const automaticFetchInterval = yield* VcsAutomaticFetchInterval;
+    const backgroundPolicy = yield* BackgroundPolicy.BackgroundPolicy;
+    const autoPullEnabledProjects = Effect.gen(function* () {
+      const projects = yield* projectStore.listShells();
+      const settings = yield* serverSettings.getSettings;
+      yield* autoPullProjects(projects, settings);
+    }).pipe(
       Effect.catch((cause) =>
         Effect.logWarning("Failed to load projects for automatic pull", { cause }),
       ),
+    );
+    // Status subscriptions only poll roots someone views, so unviewed roots are pulled here.
+    const autoPullOnFetchInterval = Effect.gen(function* () {
+      const interval = yield* automaticFetchInterval;
+      yield* Effect.sleep(
+        Duration.isZero(interval) ? DEFAULT_AUTOMATIC_GIT_FETCH_INTERVAL : interval,
+      );
+      if (!Duration.isZero(interval) && (yield* backgroundPolicy.shouldRunHostWork)) {
+        yield* autoPullEnabledProjects;
+      }
+    }).pipe(Effect.forever);
+    yield* runStartupPhase("projects.auto-pull", autoPullEnabledProjects).pipe(
+      Effect.andThen(autoPullOnFetchInterval),
       forkParked,
     );
 
@@ -627,18 +632,11 @@ const make = Effect.fn("serverRuntimeStartup.make")(function* (options?: Startup
         );
         if (serverConfig.startupPresentation === "headless") {
           yield* Effect.logDebug("startup phase: headless access info");
-          const accessInfo = yield* issueHeadlessServeAccessInfo();
-          yield* runStartupPhase(
-            "headless.output",
-            Console.log(formatHeadlessServeOutput(accessInfo)),
-          );
+          const output = yield* headlessServeOutput({ serviceManaged: launcher.managed });
+          yield* runStartupPhase("headless.output", Console.log(output));
         } else {
           yield* Effect.logDebug("startup phase: browser open check");
-          const startupBrowserTarget = yield* resolveStartupBrowserTarget;
-          if (serverConfig.mode !== "desktop") {
-            yield* announceStartupPairingUrl(startupBrowserTarget);
-          }
-          yield* runStartupPhase("browser.open", maybeOpenBrowser(startupBrowserTarget));
+          yield* openStartupBrowser;
         }
       }),
     );

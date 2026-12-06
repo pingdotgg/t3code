@@ -1,5 +1,13 @@
 import { assert, it } from "@effect/vitest";
-import { CheckpointScopeId, CommandId, GitCommandError, RunId, ThreadId } from "@t3tools/contracts";
+import {
+  CheckpointId,
+  CheckpointScopeId,
+  CommandId,
+  GitCommandError,
+  ProviderThreadId,
+  RunId,
+  ThreadId,
+} from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -17,6 +25,7 @@ import * as CheckpointCapture from "./CheckpointCaptureService.ts";
 import * as CheckpointRollback from "./CheckpointRollbackService.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EffectWorker from "./EffectWorker.ts";
+import * as ProjectionMaintenance from "./ProjectionMaintenance.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderSessions from "./ProviderSessionManager.ts";
 import * as ProviderTurnControl from "./ProviderTurnControlService.ts";
@@ -95,13 +104,16 @@ const makeWorker = (
         finalization,
         Layer.mock(ProviderSessions.ProviderSessionManagerV2)({}),
         Layer.mock(ProviderTurnControl.ProviderTurnControlServiceV2)({}),
-        Layer.mock(CheckpointRollback.CheckpointRollbackServiceV2)({}),
+        Layer.mock(CheckpointRollback.CheckpointRollbackServiceV2)({
+          execute: () => Effect.sync(() => calls.push("rollback")).pipe(Effect.asVoid),
+        }),
         Layer.mock(RuntimeRequests.RuntimeRequestServiceV2)({}),
         Layer.mock(ThreadTitles.ThreadTitleRegenerationService)({}),
         Layer.mock(ThreadManagement.ThreadManagementService)({
           recoverDelegatedTask: () => Effect.void,
         }),
         Layer.mock(ProjectionStore.ProjectionStoreV2)({}),
+        Layer.mock(ProjectionMaintenance.ProjectionMaintenanceV2)({}),
         ServerSettings.layerTest(),
         Layer.mock(ProviderTurnStart.ProviderTurnStartServiceV2)({
           start: () => Effect.sync(() => calls.push("start")).pipe(Effect.asVoid),
@@ -168,3 +180,62 @@ it.effect("keeps a next turn started during capture behind that capture", () => 
     }).pipe(Effect.provide(makeWorker(calls, capture)));
   });
 });
+
+const rollbackEffect = (restoreFiles: boolean | undefined) => ({
+  id: `effect:finalization-queue:rollback:${restoreFiles}`,
+  commandId: CommandId.make("command:finalization-queue:rollback"),
+  threadId,
+  request: {
+    type: "provider-thread.rollback" as const,
+    ...(restoreFiles === undefined ? {} : { restoreFiles }),
+    providerThreadId: ProviderThreadId.make("provider-thread:finalization-queue"),
+    checkpointId: CheckpointId.make("checkpoint:finalization-queue"),
+    scopeId,
+  },
+});
+
+const claimRollbackDuringCapture = (restoreFiles: boolean | undefined) => {
+  const calls: string[] = [];
+  return Effect.gen(function* () {
+    const captureStarted = yield* Deferred.make<void>();
+    const releaseCapture = yield* Deferred.make<void>();
+    const capture = Deferred.succeed(captureStarted, undefined).pipe(
+      Effect.andThen(Deferred.await(releaseCapture)),
+    );
+    return yield* Effect.gen(function* () {
+      const queue = yield* EffectOutbox.EffectOutboxV2;
+      const effectWorker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      yield* queue.enqueue([captureEffect]);
+      const draining = yield* Effect.forkChild(effectWorker.drain(2));
+      yield* Deferred.await(captureStarted);
+
+      const rollback = rollbackEffect(restoreFiles);
+      yield* queue.enqueue([rollback]);
+      const claimed = yield* queue.claimNext({ workerId: "second-slot" });
+      const stored = yield* queue.get(rollback.id);
+
+      yield* Deferred.succeed(releaseCapture, undefined);
+      yield* Fiber.interrupt(draining);
+      return { claimed, stored };
+    }).pipe(Effect.provide(makeWorker(calls, capture)));
+  });
+};
+
+// "Edit from here" with "Revert and keep changes" waits for a slow capture to finish.
+it.effect("runs a conversation-only rollback without waiting for a running capture", () =>
+  Effect.gen(function* () {
+    const { claimed } = yield* claimRollbackDuringCapture(false);
+    assert.isTrue(Option.isSome(claimed), "the rollback waited behind the running capture");
+  }),
+);
+
+// Omitted restoreFiles means restoring files, which must not overlap a capture.
+it.effect.each([{ name: "omitted", restoreFiles: undefined }] as const)(
+  "keeps a rollback with restoreFiles $name behind a running capture",
+  ({ restoreFiles }) =>
+    Effect.gen(function* () {
+      const { claimed, stored } = yield* claimRollbackDuringCapture(restoreFiles);
+      assert.isTrue(Option.isNone(claimed));
+      assert.strictEqual(Option.getOrThrow(stored).status, "pending");
+    }),
+);

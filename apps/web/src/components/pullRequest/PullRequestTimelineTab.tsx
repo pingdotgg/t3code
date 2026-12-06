@@ -23,13 +23,13 @@ import {
   MessageSquareIcon,
   MessageSquarePlusIcon,
 } from "lucide-react";
-import { msg, T, useGT, useMessages, Var } from "gt-react";
+import { msg, T, useGT, useMessages, Var, plural, part, select } from "gt-react";
 
 import { m } from "~/i18n/messages";
 import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 
+import { useOpenLink } from "~/browser/useOpenLink";
 import { cn } from "~/lib/utils";
-import { readLocalApi } from "~/localApi";
 import { pullRequestEnvironment } from "~/state/pullRequests";
 import { RelativeTime } from "~/components/RelativeTime";
 
@@ -37,7 +37,6 @@ import { Button } from "../ui/button";
 import { PullRequestEditButton } from "./PullRequestEditButton";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { toastManager } from "../ui/toast";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import {
   buildPullRequestTimeline,
   groupPullRequestTimelineConversations,
@@ -75,6 +74,7 @@ import {
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
 
 import { changeRequestTermKind, type ChangeRequestTermKind } from "./changeRequestTerm";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 interface ReactionSurface {
   revealAnchor?: string | null;
@@ -198,36 +198,41 @@ function AddToChatButton({
   const gt = useGT();
   const onAddToChat = reactions.onAddToChat;
   return onAddToChat === undefined ? null : (
-    <Tooltip>
-      <TooltipTrigger
-        render={
-          <Button
-            size="icon-xs"
-            variant="ghost-muted"
-            className="-mt-1 shrink-0"
-            aria-label={gt("Add to chat")}
-            onClick={() => onAddToChat(comment)}
-          />
-        }
-      >
-        <MessageSquarePlusIcon className="size-3" />
-      </TooltipTrigger>
-      <TooltipPopup>
-        <T>Add to chat</T>
-      </TooltipPopup>
-    </Tooltip>
+    <SharedTooltipTrigger
+      render={
+        <Button
+          size="icon-xs"
+          variant="ghost-muted"
+          className="-mt-1 shrink-0"
+          aria-label={gt`Add to chat`}
+          onClick={() => onAddToChat(comment)}
+        />
+      }
+      label={
+        <>
+          <T>Add to chat</T>
+        </>
+      }
+    >
+      <MessageSquarePlusIcon className="size-3" />
+    </SharedTooltipTrigger>
   );
 }
 
-function OpenOnHostButton({ url, onOpen }: { url: string | null; onOpen: (url: string) => void }) {
+type OpenOnHost = (
+  url: string,
+  event: { readonly metaKey: boolean; readonly ctrlKey: boolean; readonly button?: number },
+) => void;
+
+function OpenOnHostButton({ url, onOpen }: { url: string | null; onOpen: OpenOnHost }) {
   const gt = useGT();
   return url === null ? null : (
     <Button
       size="icon-xs"
       variant="ghost-muted"
       className="-mr-1 shrink-0"
-      aria-label={gt("Open activity on host")}
-      onClick={() => onOpen(url)}
+      aria-label={gt`Open activity on host`}
+      onClick={(event) => onOpen(url, event)}
     >
       <ExternalLinkIcon className="size-3" />
     </Button>
@@ -247,7 +252,7 @@ function ConversationCard({
   event: PullRequestTimelineEvent;
   editable: PullRequestComment | null;
   cwd: string;
-  onOpen: (url: string) => void;
+  onOpen: OpenOnHost;
   reactions: ReactionSurface;
   showPath?: boolean;
   /** A reply goes with its conversation, from the card that heads it. */
@@ -329,10 +334,7 @@ function ConversationCard({
             </PullRequestMetaLine>
           </div>
           {editable !== null && !editing ? (
-            <PullRequestEditButton
-              aria-label={gt("Edit comment")}
-              onClick={() => setEditing(true)}
-            />
+            <PullRequestEditButton aria-label={gt`Edit comment`} onClick={() => setEditing(true)} />
           ) : null}
           {resolveButton}
           {event.body && event.comment && !reply ? (
@@ -360,7 +362,7 @@ function ConversationCard({
             environmentId={reactions.environmentId}
             completionScope={reactions.completionScope}
             threadRef={reactions.threadRef}
-            label={gt("Edit comment")}
+            label={gt`Edit comment`}
             saving={saving}
             onSave={(body) => void save(body)}
             onCancel={() => setEditing(false)}
@@ -402,7 +404,7 @@ function ConversationGroup({
   events: ReadonlyArray<PullRequestTimelineEvent>;
   editable: ReadonlyMap<string, PullRequestComment>;
   cwd: string;
-  onOpen: (url: string) => void;
+  onOpen: OpenOnHost;
   reactions: ReactionSurface;
 }) {
   const [open, setOpen] = useState(
@@ -433,16 +435,22 @@ function ConversationGroup({
           >
             <span className="min-w-0 flex-1">
               <span className="block text-xs font-semibold">
-                {gt("{count, plural, one {{formatted} comment} other {{formatted} comments}}", {
-                  count: events.length,
-                  formatted: events.length.toLocaleString(),
-                })}
+                {gt`${plural(
+                  { count: events.length },
+                  {
+                    one: part`${{ formatted: events.length.toLocaleString() }} comment`,
+                    other: part`${{ formatted: events.length.toLocaleString() }} comments`,
+                  },
+                )}`}
               </span>
               <span className="block truncate text-3xs text-muted-foreground">
-                {gt("{count, plural, one {{formatted} author} other {{formatted} authors}}", {
-                  count: actors.length,
-                  formatted: actors.length.toLocaleString(),
-                })}{" "}
+                {gt`${plural(
+                  { count: actors.length },
+                  {
+                    one: part`${{ formatted: actors.length.toLocaleString() }} author`,
+                    other: part`${{ formatted: actors.length.toLocaleString() }} authors`,
+                  },
+                )}`}{" "}
                 · <RelativeTime timestamp={first.at} />
               </span>
             </span>
@@ -493,7 +501,7 @@ function ReviewThreadEvent({
   detail: PullRequestDetailView;
   editable: ReadonlyMap<string, PullRequestComment>;
   cwd: string;
-  onOpen: (url: string) => void;
+  onOpen: OpenOnHost;
   reactions: ReactionSurface;
 }) {
   const gt = useGT();
@@ -557,10 +565,13 @@ function ReviewThreadEvent({
               <>
                 {" "}
                 ·{" "}
-                {gt("{count, plural, one {{formatted} reply} other {{formatted} replies}}", {
-                  count: replyCount,
-                  formatted: replyCount.toLocaleString(),
-                })}
+                {gt`${plural(
+                  { count: replyCount },
+                  {
+                    one: part`${{ formatted: replyCount.toLocaleString() }} reply`,
+                    other: part`${{ formatted: replyCount.toLocaleString() }} replies`,
+                  },
+                )}`}
               </>
             ) : null}
           </span>
@@ -609,7 +620,7 @@ function ReviewThreadEvent({
       ) : null}
       {thread.hasMoreReplies ? (
         <div className="px-2">
-          <PullRequestMoreReplies {...thread} />
+          <PullRequestMoreReplies {...thread} threadRef={reactions.threadRef} />
         </div>
       ) : null}
     </div>
@@ -628,7 +639,7 @@ function CommitEvent({
     <button
       type="button"
       className="group relative mb-5 block w-full cursor-pointer rounded-sm pl-12 text-left outline-none [contain-intrinsic-block-size:48px] [content-visibility:auto] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-      aria-label={gt("View commit {sha}", { sha: event.id })}
+      aria-label={gt`View commit ${{ sha: event.id }}`}
       onClick={() => onOpen(event.id)}
     >
       <ActorTimelineMarker
@@ -638,7 +649,7 @@ function CommitEvent({
       <div className="flex min-w-0 items-center gap-2.5 py-1.5">
         <div className="min-w-0 flex-1">
           <div className="truncate text-xs font-semibold text-foreground transition-colors group-hover:text-primary">
-            {event.body ?? gt("Untitled commit")}
+            {event.body ?? gt`Untitled commit`}
           </div>
           <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-3xs text-muted-foreground">
             <code className="font-mono">{event.id.slice(0, 7)}</code>
@@ -671,25 +682,37 @@ function LifecycleEvent({
     event.kind === "opened"
       ? {
           icon: <PullRequestGlyph.pullRequest className="size-3.5" />,
-          label: gt(
-            "{term, select, mr {Merge request} cr {Change request} other {Pull request}} opened",
+          label: gt`${select(
             { term },
-          ),
+            {
+              mr: "Merge request",
+              cr: "Change request",
+              other: "Pull request",
+            },
+          )} opened`,
         }
       : event.kind === "merged"
         ? {
             icon: <PullRequestGlyph.merged className="size-3.5" />,
-            label: gt(
-              "{term, select, mr {Merge request} cr {Change request} other {Pull request}} merged",
+            label: gt`${select(
               { term },
-            ),
+              {
+                mr: "Merge request",
+                cr: "Change request",
+                other: "Pull request",
+              },
+            )} merged`,
           }
         : {
             icon: <PullRequestGlyph.closed className="size-3.5" />,
-            label: gt(
-              "{term, select, mr {Merge request} cr {Change request} other {Pull request}} closed",
+            label: gt`${select(
               { term },
-            ),
+              {
+                mr: "Merge request",
+                cr: "Change request",
+                other: "Pull request",
+              },
+            )} closed`,
           };
 
   return (
@@ -714,11 +737,11 @@ function staleReviewOutcomeLabel(
 ): string {
   switch (outcome) {
     case "approved":
-      return gt("Approved, before the latest commits");
+      return gt`Approved, before the latest commits`;
     case "changes-requested":
-      return gt("Changes requested, before the latest commits");
+      return gt`Changes requested, before the latest commits`;
     case "dismissed":
-      return gt("Review dismissed, before the latest commits");
+      return gt`Review dismissed, before the latest commits`;
   }
 }
 
@@ -734,47 +757,59 @@ function ReviewVerdictEvent({
   outcome: PullRequestReviewOutcome;
   stale: boolean;
   cwd: string;
-  onOpen: (url: string) => void;
+  onOpen: OpenOnHost;
   reactions: ReactionSurface;
 }) {
   const gt = useGT();
   const resolve = useMessages();
   const canReact = reactions.canReact(event);
+  const isTarget =
+    reactions.revealAnchor != null &&
+    pullRequestAnchorMatchesUrl(reactions.revealAnchor, event.url);
   return (
-    <div className="group relative mb-5 pl-12 [contain-intrinsic-block-size:48px] [content-visibility:auto]">
+    <div
+      data-pr-link-target={isTarget ? "true" : undefined}
+      tabIndex={isTarget ? -1 : undefined}
+      className={cn(
+        "group relative mb-5",
+        isTarget
+          ? "ml-12 rounded-lg px-2 ring-1 ring-inset ring-primary/40 outline-none"
+          : "pl-12 [contain-intrinsic-block-size:48px] [content-visibility:auto]",
+        isTarget && event.body && "pb-2",
+      )}
+    >
       <ActorTimelineMarker
         actors={event.actor ? [event.actor] : []}
-        className="top-6"
+        className={cn("top-6", isTarget && "-left-12")}
         fallback={<PullRequestReviewOutcomeIcon outcome={outcome} />}
       />
       <div className="flex min-w-0 flex-wrap items-center gap-2 py-1.5">
         <div className="min-w-0 flex-1">
           <h2 className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-xs">
             <ActorName actor={event.actor} />
-            <Tooltip disabled={!stale}>
-              <TooltipTrigger
-                render={
-                  <span
-                    className={cn(
-                      "font-medium lowercase",
-                      stale
-                        ? "text-muted-foreground opacity-70"
-                        : pullRequestReviewOutcomeToneClassName(outcome),
-                    )}
-                  />
-                }
-              >
-                {stale ? (
-                  <>
-                    <span aria-hidden>{pullRequestReviewOutcomeLabel(outcome, resolve)}</span>
-                    <span className="sr-only">{staleReviewOutcomeLabel(outcome, gt)}</span>
-                  </>
-                ) : (
-                  pullRequestReviewOutcomeLabel(outcome, resolve)
-                )}
-              </TooltipTrigger>
-              <TooltipPopup>{pullRequestReviewOutcomeStaleLabel(outcome, resolve)}</TooltipPopup>
-            </Tooltip>
+            <SharedTooltipTrigger
+              disabled={!stale}
+              render={
+                <span
+                  className={cn(
+                    "font-medium lowercase",
+                    stale
+                      ? "text-muted-foreground opacity-70"
+                      : pullRequestReviewOutcomeToneClassName(outcome),
+                  )}
+                />
+              }
+              label={pullRequestReviewOutcomeStaleLabel(outcome, resolve)}
+            >
+              {stale ? (
+                <>
+                  <span aria-hidden>{pullRequestReviewOutcomeLabel(outcome, resolve)}</span>
+                  <span className="sr-only">{staleReviewOutcomeLabel(outcome, gt)}</span>
+                </>
+              ) : (
+                pullRequestReviewOutcomeLabel(outcome, resolve)
+              )}
+            </SharedTooltipTrigger>
           </h2>
           <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
             <PullRequestMetaLine className="flex-wrap text-2xs text-muted-foreground">
@@ -911,8 +946,9 @@ export function PullRequestTimelineTab({
   }, [revealUrl, targetIndex]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the hold observes DOM outside React and must end with the tab
   useEffect(() => () => stopHolding.current?.(), []);
-  const openOnHost = (url: string) => {
-    void readLocalApi()?.shell.openExternal(url);
+  const openLink = useOpenLink(threadRef);
+  const openOnHost: OpenOnHost = (url, event) => {
+    void openLink(url, { event }).catch(console.error);
   };
 
   const rowKey = (row: PullRequestTimelineRow) => {
