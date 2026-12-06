@@ -709,7 +709,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
         ),
       );
     const sessionExtraRoots = (id: string) =>
-      host.nativeSessionExtraRoots?.(instanceId, id) ?? Effect.succeed([]);
+      host.nativeSessionExtraRoots?.(instanceId, id) ?? Effect.succeed(null);
     const verifySessionRead = Effect.fn("AcpRegistryDriver.verifySessionRead")(function* (
       id: string,
       directory?: string,

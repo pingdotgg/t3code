@@ -1024,6 +1024,11 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
             .pipe(Effect.scoped, Effect.isSuccess);
         expect(yield* open(instance)).toBe(false);
         yield* fs.writeFileString(credential, "valid");
+        expect(
+          yield* Effect.isSuccess(
+            instance.orchestrationAdapter!.verifySessionRead!("original", directory),
+          ),
+        ).toBe(false);
         yield* instance.invalidateCaches ?? Effect.void;
         expect(yield* open(instance)).toBe(false);
         expect(yield* open(yield* create("old"))).toBe(false);
@@ -1033,6 +1038,7 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
         const restored = yield* create("new").pipe(
           Effect.provideService(ProviderHost.ProviderHost, {
             ...host,
+            nativeSessionExtraRoots: () => Effect.succeed([]),
             viewedNativeSessions: () => Effect.succeed([{ nativeId: "original", cwd: directory }]),
           }),
           Effect.provide(Layer.mock(PtyAdapter.PtyAdapter)({})),
