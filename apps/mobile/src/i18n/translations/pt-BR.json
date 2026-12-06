@@ -95,7 +95,6 @@
     ["command"],
     "."
   ],
-  "9596ea2497ab3328": "Adicione um token do Bitbucket em Configurações → Controle de versão e issues.",
   "6af062189346cfa1": ["Instale a CLI do Origin com ", ["install"], " e execute ", ["login"], "."],
   "795d518c8f085157": [
     "Instale o ",
@@ -13584,5 +13583,6 @@
         "other": ["Mostrar ", ["count"], " avisos"]
       }
     ]
-  ]
+  ],
+  "7448152d3d28bbdc": "Add a Bitbucket token below to enable Bitbucket pull requests and issues."
 }

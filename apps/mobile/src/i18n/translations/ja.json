@@ -103,7 +103,6 @@
     ["command"],
     " で Azure DevOps のサポートを有効にしてください。"
   ],
-  "9596ea2497ab3328": "設定 → ソース管理と Issue で Bitbucket のトークンを追加してください。",
   "6af062189346cfa1": [
     ["install"],
     " で Origin CLI をインストールしてから、",
@@ -12857,5 +12856,6 @@
         "other": [["count"], "件の警告を表示"]
       }
     ]
-  ]
+  ],
+  "7448152d3d28bbdc": "Add a Bitbucket token below to enable Bitbucket pull requests and issues."
 }

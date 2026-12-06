@@ -138,4 +138,15 @@ describe("AddEnvironmentDialog", () => {
 
     await expectDefaultModeAfterReopen();
   });
+
+  it("omits the mode switcher on web when desktopBridge is absent", async () => {
+    using _bridge = stubGlobal("desktopBridge", undefined);
+    await using _screen = await render(<Owner />);
+
+    await userEvent.click(page.getByRole("button", { name: "Add environment" }));
+    await expect.element(remoteCard()).not.toBeInTheDocument();
+    await expect.element(sshCard()).not.toBeInTheDocument();
+    await expect.element(page.getByPlaceholder("backend.example.com")).toBeVisible();
+    await expect.element(page.getByPlaceholder("PAIRCODE")).toBeVisible();
+  });
 });

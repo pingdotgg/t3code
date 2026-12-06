@@ -83,7 +83,6 @@
     ["command"],
     "로 Azure DevOps 지원을 켜세요."
   ],
-  "9596ea2497ab3328": "설정 → 소스 제어 및 이슈에서 Bitbucket 토큰을 추가하세요.",
   "6af062189346cfa1": [["install"], "로 Origin CLI를 설치한 후 ", ["login"], "을(를) 실행하세요."],
   "795d518c8f085157": [
     ["fjUrl"],
@@ -12763,5 +12762,6 @@
         "other": ["경고 ", ["count"], "개 표시"]
       }
     ]
-  ]
+  ],
+  "7448152d3d28bbdc": "Add a Bitbucket token below to enable Bitbucket pull requests and issues."
 }

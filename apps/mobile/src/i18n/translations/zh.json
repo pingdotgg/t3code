@@ -76,7 +76,6 @@
     ["command"],
     " 启用 Azure DevOps 支持。"
   ],
-  "9596ea2497ab3328": "请在“设置 → 版本控制与 issue”中添加 Bitbucket token。",
   "6af062189346cfa1": ["请使用 ", ["install"], " 安装 Origin CLI，然后运行 ", ["login"], "。"],
   "795d518c8f085157": [
     "请从 ",
@@ -12463,5 +12462,6 @@
         "other": ["显示 ", ["count"], " 条警告"]
       }
     ]
-  ]
+  ],
+  "7448152d3d28bbdc": "Add a Bitbucket token below to enable Bitbucket pull requests and issues."
 }

@@ -94,7 +94,6 @@
     ["command"],
     "."
   ],
-  "9596ea2497ab3328": "Lägg till en Bitbucket-token i Inställningar → Versionshantering och ärenden.",
   "6af062189346cfa1": [
     "Installera Origin CLI med ",
     ["install"],
@@ -13454,5 +13453,6 @@
         "other": ["Visa ", ["count"], " varningar"]
       }
     ]
-  ]
+  ],
+  "7448152d3d28bbdc": "Add a Bitbucket token below to enable Bitbucket pull requests and issues."
 }

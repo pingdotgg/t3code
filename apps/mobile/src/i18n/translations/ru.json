@@ -87,7 +87,6 @@
     ["command"],
     "."
   ],
-  "9596ea2497ab3328": "Добавьте токен Bitbucket в Настройки → Контроль версий и issue.",
   "6af062189346cfa1": [
     "Установите Origin CLI командой ",
     ["install"],
@@ -14396,5 +14395,6 @@
         "other": ["Показать ", ["count"], " предупреждений"]
       }
     ]
-  ]
+  ],
+  "7448152d3d28bbdc": "Add a Bitbucket token below to enable Bitbucket pull requests and issues."
 }
