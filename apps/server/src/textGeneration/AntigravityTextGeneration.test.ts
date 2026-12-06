@@ -20,6 +20,7 @@ import type * as AcpSchema from "effect-acp/compat";
 import { expect } from "vite-plus/test";
 
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
+import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 import { removeAntigravitySessionFiles } from "../provider/acp/AntigravitySessionFiles.ts";
 
 import {
@@ -69,6 +70,7 @@ const makeFixture = Effect.fn("makeAntigravityTextGenerationFixture")(function* 
   const path = yield* Path.Path;
   const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-antigravity-text-test-" });
   const profileDirectory = path.join(root, "profile");
+  const userHome = path.join(root, "home");
   const projectDirectory = path.join(root, "project");
   const conversations = path.join(profileDirectory, "antigravity-acp", "conversations");
   const nativeSessionId = options.sessionId ?? SESSION_ID;
@@ -89,6 +91,7 @@ const makeFixture = Effect.fn("makeAntigravityTextGenerationFixture")(function* 
     thinkingUpdates: [] as Array<string>,
     nativeFilesAtClose: [] as Array<boolean>,
     cancellations: 0,
+    starts: 0,
     stop: undefined as Effect.Effect<void> | undefined,
   };
   const outputs = [...(options.outputs ?? ['{"title":"Repair login"}'])];
@@ -141,6 +144,7 @@ const makeFixture = Effect.fn("makeAntigravityTextGenerationFixture")(function* 
       return {
         start: () =>
           Effect.gen(function* () {
+            state.starts += 1;
             if (options.startError) return yield* options.startError;
             if (options.startupSkills) {
               for (const directory of [".agents", ".gemini"]) {
@@ -291,6 +295,7 @@ const makeFixture = Effect.fn("makeAntigravityTextGenerationFixture")(function* 
 
   const textGeneration = yield* makeAntigravityTextGeneration({
     profileDirectory,
+    userHome,
     makeRuntime,
     withProcess,
   });
@@ -313,6 +318,7 @@ const makeFixture = Effect.fn("makeAntigravityTextGenerationFixture")(function* 
     fs,
     path,
     profileDirectory,
+    userHome,
     projectDirectory,
     sessionBase,
     brainDirectory,
@@ -511,6 +517,11 @@ it.layer(NodeServices.layer)("AntigravityTextGeneration", (it) => {
       value: '{"mcpServers":{"server":{"command":"do-not-run"}}}',
       available: false,
     },
+    {
+      name: "hooks.json",
+      value: '{"hooks":{},"probe-hook":{"PreToolUse":[{"command":"do-not-run"}]}}',
+      available: false,
+    },
     { name: "hooks.json", value: "{}", available: true },
   ])("checks $name before starting a helper, available=$available", ({ name, value, available }) =>
     Effect.gen(function* () {
@@ -518,7 +529,7 @@ it.layer(NodeServices.layer)("AntigravityTextGeneration", (it) => {
       const configDirectory = fixture.path.join(fixture.profileDirectory, "config");
       yield* fixture.fs.makeDirectory(configDirectory, { recursive: true });
       yield* fixture.fs.writeFileString(fixture.path.join(configDirectory, name), value);
-      expect(yield* isAntigravityTextGenerationAvailable(fixture.profileDirectory)).toBe(available);
+      expect(yield* isAntigravityTextGenerationAvailable(fixture)).toBe(available);
       const result = yield* fixture.textGeneration
         .generateThreadTitle(fixture.titleInput)
         .pipe(Effect.exit);
@@ -526,6 +537,103 @@ it.layer(NodeServices.layer)("AntigravityTextGeneration", (it) => {
       expect(fixture.state.workspaces.length).toBe(available ? 1 : 0);
       yield* fixture.assertCleaned;
     }),
+  );
+
+  it.effect.each([
+    {
+      case: "files agy never loads",
+      files: {
+        "skills/review/SKILL.md": "---\n---\n",
+        "hooks/hooks.json": '{"hooks":{"Stop":[]}}',
+        ".mcp.json": '{"mcpServers":{"s":{"command":"do-not-run"}}}',
+        "plugin.json": '{"name":"p","hooks":"./h.json","mcpServers":{"s":{"command":"false"}}}',
+      },
+      available: true,
+    },
+    { case: "hooks.json", files: { "hooks.json": '{"hooks":{"Stop":[]}}' }, available: false },
+    {
+      case: "mcp_config.json",
+      files: { "mcp_config.json": '{"mcpServers":{"s":{"command":"do-not-run"}}}' },
+      available: false,
+    },
+    {
+      case: "a disabled plugin with MCP servers",
+      files: { "mcp_config.json": '{"mcpServers":{"s":{"command":"do-not-run"}}}' },
+      disabled: true,
+      available: true,
+    },
+    {
+      case: "a plugin that ships disabled",
+      files: {
+        "plugin.json": '{"name":"p","disabled":true}',
+        "hooks.json": '{"hooks":{"Stop":[]}}',
+        "mcp_config.json": '{"mcpServers":{"s":{"command":"do-not-run"}}}',
+      },
+      available: true,
+    },
+  ])(
+    "checks plugin startup configuration before starting a helper: $case",
+    ({ files, disabled, available }) =>
+      Effect.gen(function* () {
+        const fixture = yield* makeFixture();
+        const { fs, path } = fixture;
+        const write = (file: string, text: string) =>
+          fs
+            .makeDirectory(path.dirname(file), { recursive: true })
+            .pipe(Effect.andThen(fs.writeFileString(file, text)));
+        // agy links the user's plugins into the profile after this check, so both must pass.
+        for (const config of [
+          path.join(fixture.profileDirectory, "config"),
+          path.join(fixture.userHome, ".gemini", "config"),
+        ]) {
+          const plugin = path.join(config, "plugins", "p");
+          for (const [file, text] of Object.entries({ "plugin.json": '{"name":"p"}', ...files })) {
+            yield* write(path.join(plugin, file), text);
+          }
+          if (disabled) {
+            yield* write(path.join(config, "config.json"), '{"plugins":{"p":{"enabled":false}}}');
+          }
+          expect(yield* isAntigravityTextGenerationAvailable(fixture)).toBe(available);
+          const result = yield* fixture.textGeneration
+            .generateThreadTitle(fixture.titleInput)
+            .pipe(Effect.exit);
+          expect(Exit.isSuccess(result)).toBe(available);
+          yield* fs.remove(config, { recursive: true });
+        }
+        expect(fixture.state.workspaces.length).toBe(available ? 2 : 0);
+        yield* fixture.assertCleaned;
+      }),
+  );
+
+  it.effect.skipIf(!symlinksSupported)(
+    "rechecks the prepared profile's plugins before starting a helper",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* makeFixture();
+        const { fs, path } = fixture;
+        const userConfig = path.join(fixture.userHome, ".gemini", "config");
+        const plugin = path.join(userConfig, "plugins", "p");
+        yield* fs.makeDirectory(plugin, { recursive: true });
+        yield* fs.writeFileString(path.join(plugin, "plugin.json"), '{"name":"p"}');
+        yield* fs.writeFileString(path.join(plugin, "hooks.json"), '{"hooks":{"Stop":[]}}');
+        yield* fs.writeFileString(
+          path.join(userConfig, "config.json"),
+          '{"plugins":{"p":{"enabled":false}}}',
+        );
+        // The fixture's makeRuntime never prepares the profile, like a link that failed to go.
+        const profilePlugins = path.join(fixture.profileDirectory, "config", "plugins");
+        yield* fs.makeDirectory(profilePlugins, { recursive: true });
+        yield* fs.symlink(plugin, path.join(profilePlugins, "p"));
+
+        expect(yield* isAntigravityTextGenerationAvailable(fixture)).toBe(true);
+        const result = yield* fixture.textGeneration
+          .generateThreadTitle(fixture.titleInput)
+          .pipe(Effect.flip);
+        expect(result._tag).toBe("TextGenerationError");
+        expect(fixture.state.workspaces.length).toBe(1);
+        expect(fixture.state.starts).toBe(0);
+        yield* fixture.assertCleaned;
+      }),
   );
 
   it.effect.each(["caller"] as const)("closes all helper resources when stopped by %s", (source) =>
