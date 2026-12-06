@@ -1,10 +1,12 @@
-import type {
-  OrchestrationV2ProjectedTurnItem,
-  OrchestrationV2ThreadProjection,
-  OrchestrationV2TurnItem,
-  ThreadId,
-  TurnItemId,
+import {
+  isProviderNativeSubagentThread,
+  type OrchestrationV2ProjectedTurnItem,
+  type OrchestrationV2ThreadProjection,
+  type OrchestrationV2TurnItem,
+  type ThreadId,
+  type TurnItemId,
 } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 
 /**
@@ -18,16 +20,26 @@ export const THREAD_HISTORY_PAGE_POLICY = {
   maxItems: 75,
   maxTurnItems: 500,
   maxEncodedBytes: 1_048_576,
+  trimUnmatchedTurn: true,
 } as const;
 
 export const THREAD_HISTORY_INLINE_WORK_ITEM_LIMIT = 150;
 
-export const OLDER_THREAD_USER_TURN_LIMIT = 20;
+export const OLDER_THREAD_USER_TURN_LIMIT = 40;
+
+export const THREAD_HISTORY_MAX_RAW_TURNS = 150;
+
+export const OLDER_THREAD_HISTORY_PAGE_POLICY = {
+  maxUserTurns: OLDER_THREAD_USER_TURN_LIMIT,
+  maxItems: 150,
+  maxTurnItems: 1_000,
+  maxRawTurns: 300,
+  maxEncodedBytes: 2 * 1_048_576,
+} as const;
 
 export function isConversationHistoryItem(item: Pick<OrchestrationV2TurnItem, "type">): boolean {
   return !["command_execution", "reasoning", "file_change", "dynamic_tool"].includes(item.type);
 }
-export const THREAD_HISTORY_MAX_RAW_TURNS = 150;
 
 /**
  * A jump to an entry far back loads every row on the way, and the client shows none of
@@ -54,6 +66,8 @@ export type ThreadHistoryPagePolicy = {
   /** Defaults to `THREAD_HISTORY_MAX_RAW_TURNS`. */
   readonly maxRawTurns?: number | undefined;
   readonly maxEncodedBytes: number;
+  /** Trim to `maxItems` when a turn-bounded window ends before reaching a user turn (cold open). */
+  readonly trimUnmatchedTurn?: boolean | undefined;
 };
 
 export type ThreadHistoryCursorPayload = {
@@ -89,6 +103,8 @@ type HistoryRow = Pick<
 /** What a caller that passes only the newest part of a history knows about the rows it left out. */
 export type ThreadHistoryPrefix = {
   readonly hasUserTurn: boolean;
+  /** True when any human user message (including a steer) lies among the rows left out. */
+  readonly hasHumanUserMessage?: boolean | undefined;
   /** Runs that have a user message or notification among the rows left out. */
   readonly startedRuns: ReadonlySet<string>;
 };
@@ -97,6 +113,7 @@ export type SelectTimelinePageResult<Row extends HistoryRow = OrchestrationV2Pro
   readonly items: ReadonlyArray<Row>;
   readonly nextCursor: string | null;
   readonly hasMoreHistory: boolean;
+  readonly hasEarlierUserMessage?: true;
   /**
    * Set with `prefix`: the oldest row the selection read, which can be older than `items[0]`.
    * The page is the same as on the full history only when a row lies before this one.
@@ -300,14 +317,18 @@ export function selectDeferredWorkPage<Row extends HistoryRow>(input: {
   readonly items: ReadonlyArray<Row>;
   readonly cursor: string;
   readonly throughEntryId?: string | undefined;
+  readonly anchor?: Pick<HistoryRow, "sourceThreadId" | "item"> | undefined;
   readonly snapshotSequence: number;
   readonly rowEncodedBytes?: ((row: Row) => number) | undefined;
 }): SelectTimelinePageResult<Row> {
   const cursor = decodeThreadHistoryCursor(input.cursor);
   const end = findCursorEndIndex(input.items, cursor);
-  const start = input.items.findIndex((row) => row.sourceItemId === input.throughEntryId);
-  if (start < 0 || start >= end) throw new InvalidThreadHistoryCursorError();
-  const anchor = input.items[start]!;
+  const anchorIndex = input.items.findIndex((row) => row.sourceItemId === input.throughEntryId);
+  const anchor = anchorIndex >= 0 ? input.items[anchorIndex]! : input.anchor;
+  const start = anchorIndex >= 0 ? anchorIndex : 0;
+  if (anchor === undefined || (anchorIndex >= 0 && anchorIndex >= end)) {
+    throw new InvalidThreadHistoryCursorError();
+  }
   const items = input.items
     .slice(start, end)
     .filter(
@@ -322,7 +343,7 @@ export function selectDeferredWorkPage<Row extends HistoryRow>(input: {
     exclusiveEndIndex: items.length,
     snapshotSequence: input.snapshotSequence,
     rowEncodedBytes: input.rowEncodedBytes,
-    policy: THREAD_HISTORY_PAGE_POLICY,
+    policy: OLDER_THREAD_HISTORY_PAGE_POLICY,
   });
 }
 
@@ -344,6 +365,10 @@ export function isThreadHistoryUserTurn(item: HistoryRow["item"]): boolean {
   return (
     isThreadHistoryTurnStart(item) && item.type === "user_message" && item.createdBy === "user"
   );
+}
+
+export function isThreadHistoryHumanUserMessage(item: HistoryRow["item"]): boolean {
+  return item.type === "user_message" && item.createdBy === "user";
 }
 
 /**
@@ -398,11 +423,10 @@ function selectOlderTimelinePage<Row extends HistoryRow>(input: {
     if (isThreadHistoryUserTurn(row.item)) userTurns += 1;
     if (turnStarts[index]) rawTurns += 1;
   }
-  // Inside a turn longer than the window, no selected row starts a user turn.
-  // Later pages and the snapshot query see only such rows and use `maxItems`,
-  // so this page uses it too.
+  // Inside a turn longer than a cold-open window, no selected row starts a user turn.
+  // The snapshot query uses `maxItems` there, so cold-open selection trims to match.
   const oldestScanned = selected.at(-1);
-  if (userTurns === 0) selected.splice(policy.maxItems);
+  if (userTurns === 0 && policy.trimUnmatchedTurn === true) selected.splice(policy.maxItems);
   selected.reverse();
 
   const oldest = selected[0];
@@ -413,6 +437,19 @@ function selectOlderTimelinePage<Row extends HistoryRow>(input: {
       )
     : -1;
   const hasMoreHistory = oldestIndex > 0;
+  const hasHumanSteer =
+    hasMoreHistory &&
+    userTurns === 0 &&
+    selected.some((row) => isThreadHistoryHumanUserMessage(row.item));
+  const hasEarlierUserMessage =
+    hasMoreHistory &&
+    userTurns === 0 &&
+    (hasHumanSteer
+      ? input.prefix?.hasUserTurn === true ||
+        input.items.slice(0, oldestIndex).some((row) => isThreadHistoryUserTurn(row.item))
+      : input.prefix?.hasUserTurn === true ||
+        input.prefix?.hasHumanUserMessage === true ||
+        input.items.slice(0, oldestIndex).some((row) => isThreadHistoryHumanUserMessage(row.item)));
   const nextCursor =
     hasMoreHistory && oldest
       ? encodeThreadHistoryCursor({
@@ -428,6 +465,7 @@ function selectOlderTimelinePage<Row extends HistoryRow>(input: {
     items: renumberPositions(selected),
     nextCursor,
     hasMoreHistory,
+    ...(hasEarlierUserMessage ? { hasEarlierUserMessage: true as const } : {}),
     ...(input.prefix === undefined ? {} : { oldestScanned }),
   };
 }
@@ -437,6 +475,7 @@ export function selectRecentTimelineWindow(input: {
   readonly snapshotSequence: number;
   readonly policy?: ThreadHistoryPagePolicy | undefined;
   readonly rowEncodedBytes?: ((row: OrchestrationV2ProjectedTurnItem) => number) | undefined;
+  readonly prefix?: ThreadHistoryPrefix | undefined;
 }): SelectTimelinePageResult {
   return selectOlderTimelinePage({
     items: input.items,
@@ -444,6 +483,7 @@ export function selectRecentTimelineWindow(input: {
     snapshotSequence: input.snapshotSequence,
     ...(input.policy === undefined ? {} : { policy: input.policy }),
     ...(input.rowEncodedBytes === undefined ? {} : { rowEncodedBytes: input.rowEncodedBytes }),
+    ...(input.prefix === undefined ? {} : { prefix: input.prefix }),
   });
 }
 
@@ -480,9 +520,9 @@ export function findCursorEndIndex(
 }
 
 /**
- * Older pages allow twice the turns, and a page on the way to `throughEntryId`
- * takes the jump policy. Callers that re-bound a page must reuse this policy or
- * they drop the target again.
+ * Older pages use `OLDER_THREAD_HISTORY_PAGE_POLICY`, and a page on the way to
+ * `throughEntryId` takes the jump policy. Callers that re-bound a page must reuse
+ * this policy or they drop the target again.
  */
 export function olderHistoryPagePolicy<Row extends HistoryRow>(input: {
   readonly items: ReadonlyArray<Row>;
@@ -490,10 +530,7 @@ export function olderHistoryPagePolicy<Row extends HistoryRow>(input: {
   readonly policy?: ThreadHistoryPagePolicy | undefined;
   readonly throughEntryId?: string | undefined;
 }): ThreadHistoryPagePolicy {
-  const policy = input.policy ?? {
-    ...THREAD_HISTORY_PAGE_POLICY,
-    maxUserTurns: OLDER_THREAD_USER_TURN_LIMIT,
-  };
+  const policy = input.policy ?? OLDER_THREAD_HISTORY_PAGE_POLICY;
   if (input.throughEntryId === undefined) return policy;
   const anchorIndex = findCursorEndIndex(input.items, decodeThreadHistoryCursor(input.cursor));
   const targetIndex = input.items.findIndex(
@@ -510,12 +547,13 @@ export function olderHistoryPagePolicy<Row extends HistoryRow>(input: {
   };
 }
 
+const THREAD_HISTORY_DETACHED_USER_TURN_LIMIT = 20;
 /** A jump target closer to the cursor than this loads with the rows between them. */
 export const THREAD_HISTORY_DETACH_MIN_ROWS = 1_000;
 /** How far past a jump target its page runs. Under the page's row bound, so the page reaches back to it. */
 export const THREAD_HISTORY_DETACHED_LEAD_ROWS = 350;
 /** As far as turns go: the page's turn bound less the turns it keeps before the target. */
-export const THREAD_HISTORY_DETACHED_LEAD_TURNS = OLDER_THREAD_USER_TURN_LIMIT - 3;
+export const THREAD_HISTORY_DETACHED_LEAD_TURNS = THREAD_HISTORY_DETACHED_USER_TURN_LIMIT - 3;
 /** Where the page ends when the lead does not fit. Fewer than the smallest page holds. */
 export const THREAD_HISTORY_DETACHED_TRAILING_ROWS = 30;
 /**
@@ -524,8 +562,9 @@ export const THREAD_HISTORY_DETACHED_TRAILING_ROWS = 30;
  */
 export const THREAD_HISTORY_DETACHED_PAGE_POLICY: ThreadHistoryPagePolicy = {
   ...THREAD_HISTORY_PAGE_POLICY,
-  maxUserTurns: OLDER_THREAD_USER_TURN_LIMIT,
+  maxUserTurns: THREAD_HISTORY_DETACHED_USER_TURN_LIMIT,
   maxItems: THREAD_HISTORY_PAGE_POLICY.maxTurnItems,
+  trimUnmatchedTurn: false,
 };
 
 export function selectHistoryPageFromCursor<Row extends HistoryRow>(input: {
@@ -641,14 +680,30 @@ function localTurnItemsForVisibleWindow(
   return visible.filter((row) => isLocalProjectedRow(projection, row)).map((row) => row.item);
 }
 
+function compareMessageTimeAndId(
+  leftTime: DateTime.Utc,
+  leftId: string,
+  rightTime: DateTime.Utc,
+  rightId: string,
+): number {
+  const timeDiff = DateTime.toEpochMillis(leftTime) - DateTime.toEpochMillis(rightTime);
+  if (timeDiff !== 0) return timeDiff;
+  return leftId < rightId ? -1 : leftId > rightId ? 1 : 0;
+}
+
 function messagesForBoundedProjection(
   projection: OrchestrationV2ThreadProjection,
   turnItems: ReadonlyArray<OrchestrationV2TurnItem>,
+  pruneOffWindowMessages: boolean,
 ): OrchestrationV2ThreadProjection["messages"] {
   const retainedMessageIds = new Set<string>();
+  const turnItemRunIds = new Set<string>();
   for (const item of turnItems) {
     if ("messageId" in item) {
       retainedMessageIds.add(String(item.messageId));
+    }
+    if (item.runId !== null) {
+      turnItemRunIds.add(String(item.runId));
     }
   }
 
@@ -658,25 +713,126 @@ function messagesForBoundedProjection(
   );
   const retainedRunIds = new Set<string>();
   for (const run of projection.runs) {
-    if (
-      run.id === latestRun?.id ||
+    const activeOrQueued =
       run.status === "preparing" ||
       run.status === "starting" ||
       run.status === "running" ||
       run.status === "waiting" ||
-      run.status === "queued"
-    ) {
+      run.status === "queued";
+    if (run.id === latestRun?.id || activeOrQueued) {
       retainedRunIds.add(String(run.id));
       retainedMessageIds.add(String(run.userMessageId));
     }
   }
 
+  if (!pruneOffWindowMessages) {
+    return projection.messages.filter(
+      (message) =>
+        retainedMessageIds.has(String(message.id)) ||
+        (message.runId !== null && retainedRunIds.has(String(message.runId))) ||
+        message.delegatedCompletion !== undefined ||
+        // Keep the workflow script outside the history window; clients use it to open the coordinator thread.
+        message.workflowScript === true,
+    );
+  }
+
+  const latestAssistantRunIds = new Set<string>(retainedRunIds);
+  for (const providerThread of projection.providerThreads) {
+    for (const task of providerThread.pendingBackgroundTasks ?? []) {
+      if (task.runId !== undefined) latestAssistantRunIds.add(String(task.runId));
+    }
+  }
+  for (const checkpoint of projection.checkpoints) {
+    if (checkpoint.runId !== null) latestAssistantRunIds.add(String(checkpoint.runId));
+  }
+  for (const handoff of projection.contextHandoffs) {
+    if (handoff.summaryMessageId !== null) {
+      retainedMessageIds.add(String(handoff.summaryMessageId));
+    }
+  }
+  for (const run of projection.runs) {
+    if (run.delegatedCompletion?.delivery?.messageId !== undefined) {
+      retainedMessageIds.add(String(run.delegatedCompletion.delivery.messageId));
+    }
+    const runId = String(run.id);
+    if (!latestAssistantRunIds.has(runId) && !turnItemRunIds.has(runId)) continue;
+    retainedMessageIds.add(String(run.userMessageId));
+  }
+
+  // Match ProjectionStore: latest completed reply per run by timestamp + id, so
+  // sortMessagesByTurnItemOrder cannot let an older unitemized message mask a newer one.
+  // Streaming messages are retained separately by the filter below.
+  const latestAssistantByRun = new Map<
+    string,
+    OrchestrationV2ThreadProjection["messages"][number]
+  >();
+  let latestUser: OrchestrationV2ThreadProjection["messages"][number] | undefined;
+  let firstUser: OrchestrationV2ThreadProjection["messages"][number] | undefined;
+  const keepFirstUser = isProviderNativeSubagentThread(projection.thread);
+  for (const message of projection.messages) {
+    if (message.role === "user") {
+      if (
+        latestUser === undefined ||
+        compareMessageTimeAndId(
+          message.updatedAt,
+          String(message.id),
+          latestUser.updatedAt,
+          String(latestUser.id),
+        ) > 0
+      ) {
+        latestUser = message;
+      }
+      if (
+        keepFirstUser &&
+        (firstUser === undefined ||
+          compareMessageTimeAndId(
+            message.createdAt,
+            String(message.id),
+            firstUser.createdAt,
+            String(firstUser.id),
+          ) < 0)
+      ) {
+        firstUser = message;
+      }
+    }
+    if (
+      message.role === "assistant" &&
+      !message.streaming &&
+      message.runId !== null &&
+      latestAssistantRunIds.has(String(message.runId))
+    ) {
+      const runId = String(message.runId);
+      const current = latestAssistantByRun.get(runId);
+      if (
+        current === undefined ||
+        compareMessageTimeAndId(
+          message.createdAt,
+          String(message.id),
+          current.createdAt,
+          String(current.id),
+        ) > 0
+      ) {
+        latestAssistantByRun.set(runId, message);
+      }
+    }
+  }
+  if (latestUser !== undefined) {
+    retainedMessageIds.add(String(latestUser.id));
+  }
+  if (firstUser !== undefined) {
+    retainedMessageIds.add(String(firstUser.id));
+  }
+  for (const message of latestAssistantByRun.values()) {
+    retainedMessageIds.add(String(message.id));
+  }
+
   return projection.messages.filter(
     (message) =>
       retainedMessageIds.has(String(message.id)) ||
-      (message.runId !== null && retainedRunIds.has(String(message.runId))) ||
-      message.delegatedCompletion !== undefined ||
-      // Keep the workflow script outside the history window; clients use it to open the coordinator thread.
+      message.streaming ||
+      (message.role === "user" &&
+        message.runId !== null &&
+        latestAssistantRunIds.has(String(message.runId))) ||
       message.workflowScript === true,
   );
 }
@@ -712,6 +868,7 @@ export function buildBoundedThreadProjection(input: {
   readonly projection: OrchestrationV2ThreadProjection;
   readonly snapshotSequence: number;
   readonly policy?: ThreadHistoryPagePolicy | undefined;
+  readonly pruneOffWindowMessages?: boolean | undefined;
 }): BoundedProjectionResult {
   const policy = input.policy ?? THREAD_HISTORY_PAGE_POLICY;
   const threadId = input.projection.thread.id;
@@ -824,7 +981,11 @@ export function buildBoundedThreadProjection(input: {
     ...controlProjection,
     plans,
     contextHandoffs,
-    messages: messagesForBoundedProjection(controlProjection, turnItems),
+    messages: messagesForBoundedProjection(
+      controlProjection,
+      turnItems,
+      input.pruneOffWindowMessages === true,
+    ),
     turnItems,
     visibleTurnItems,
   };

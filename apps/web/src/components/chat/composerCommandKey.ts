@@ -190,22 +190,19 @@ export function composerCommandKeyHandler(input: {
     const target = event.target;
     const request = { targetKey: promptHistoryTargetKey };
     pendingPromptHistoryRef.current = request;
+    const earlier = history.earlier;
     void (async () => {
-      let earlier = history.earlier;
-      while (earlier !== null) {
-        await earlier.load();
-        if (
-          pendingPromptHistoryRef.current !== request ||
-          promptHistoryPositionRef.current !== recalled ||
-          promptRef.current !== currentPrompt ||
-          !(target instanceof HTMLElement) ||
-          target.ownerDocument.activeElement !== target ||
-          !canRecallPromptHistory(promptHistoryTargetKey, edge)
-        )
-          break;
-        const next = readPromptHistory();
-        if (recallStep(next) || next.earlier?.cursor === earlier.cursor) break;
-        earlier = next.earlier;
+      // One page per press: a page with no typed prompt leaves the next press to load the one before it.
+      await earlier.load();
+      if (
+        pendingPromptHistoryRef.current === request &&
+        promptHistoryPositionRef.current === recalled &&
+        promptRef.current === currentPrompt &&
+        target instanceof HTMLElement &&
+        target.ownerDocument.activeElement === target &&
+        canRecallPromptHistory(promptHistoryTargetKey, edge)
+      ) {
+        recallStep(readPromptHistory());
       }
       if (pendingPromptHistoryRef.current === request) pendingPromptHistoryRef.current = null;
     })();
@@ -245,8 +242,17 @@ export function composerCommandKeyHandler(input: {
     if (key === "Tab" && event.shiftKey && submissionIntent === null) {
       return applyListEdit(event, listOutdentForTab);
     }
-    const { trigger } = resolveActiveComposerTrigger();
-    const menuIsActive = !isLiteralPendingAnswer && trigger !== null;
+    // Only menu-navigation keys need the pre-edit trigger; ordinary typing updates suggestions post-edit.
+    const trigger =
+      !isLiteralPendingAnswer &&
+      (key === "Escape" ||
+        key === "ArrowDown" ||
+        key === "ArrowUp" ||
+        key === "Enter" ||
+        key === "Tab")
+        ? resolveActiveComposerTrigger().trigger
+        : null;
+    const menuIsActive = trigger !== null;
     if (key === "Escape") {
       if (event.isComposing || event.keyCode === 229) return false;
       if (!menuIsActive && promptSuggestion !== null && promptRef.current.length === 0) {
@@ -264,12 +270,14 @@ export function composerCommandKeyHandler(input: {
     ) {
       const currentItems = composerMenuItemsRef.current;
       const selectedItem = activeComposerMenuItemRef.current ?? currentItems[0];
-      if (key === "ArrowDown" && currentItems.length > 0) {
-        nudgeComposerMenuHighlight("ArrowDown");
-        return true;
-      }
-      if (key === "ArrowUp" && currentItems.length > 0) {
-        nudgeComposerMenuHighlight("ArrowUp");
+      if (
+        (key === "ArrowDown" || key === "ArrowUp") &&
+        currentItems.length > 0 &&
+        !event.altKey &&
+        !event.metaKey &&
+        !event.ctrlKey
+      ) {
+        nudgeComposerMenuHighlight(key);
         return true;
       }
       if ((key === "Enter" || key === "Tab") && selectedItem) {

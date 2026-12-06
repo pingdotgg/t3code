@@ -1,7 +1,4 @@
-import {
-  IMAGE_DIMENSIONS_HEADER_BYTES,
-  readImageDimensions,
-} from "@t3tools/shared/imageDimensions";
+import { readImageDimensions } from "@t3tools/shared/imageDimensions";
 import { XMLParser, XMLValidator } from "fast-xml-parser";
 import { decodeHTMLStrict as decodeEntities } from "entities";
 import { PreviewError } from "./previewFailure";
@@ -175,7 +172,7 @@ export function previewImageSize(bytes: Uint8Array) {
 }
 
 export function imageFits(bytes: Uint8Array) {
-  return previewImageSize(bytes.subarray(0, IMAGE_DIMENSIONS_HEADER_BYTES)) !== null;
+  return previewImageSize(bytes) !== null;
 }
 
 export function repeat(value: string | undefined, max: number) {
