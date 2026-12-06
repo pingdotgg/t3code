@@ -1,0 +1,56 @@
+# Bundles fork/relay into one file with its pinned dependencies and publishes it as a
+# release, so hosts pin the relay connector by URL and hash like the T3 archive.
+name: Fork relay connector
+
+on:
+  push:
+    branches: [main]
+    paths: ["fork/relay/**", ".github/workflows/fork-connector.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  bundle:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            fork/relay
+          sparse-checkout-cone-mode: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install pinned dependencies
+        working-directory: fork/relay
+        run: |
+          corepack enable
+          corepack prepare pnpm@10.12.1 --activate
+          pnpm install --frozen-lockfile --ignore-workspace
+
+      - name: Bundle
+        working-directory: fork/relay
+        run: |
+          pnpm dlx esbuild@0.25.0 connector.mjs --bundle --platform=node --format=esm \
+            --target=node22 --outfile=dist/t3-relay-connector.mjs \
+            --banner:js="import { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);"
+
+      - name: Check the bundle loads
+        working-directory: fork/relay
+        run: node -e "import('./dist/t3-relay-connector.mjs').then(m => { if (!m.crypto) process.exit(1) })"
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="connector-$(git rev-parse --short=7 HEAD)"
+          cd fork/relay/dist
+          sha256sum t3-relay-connector.mjs > SHA256SUMS
+          gh release create "$tag" t3-relay-connector.mjs SHA256SUMS \
+            --target "$GITHUB_SHA" --title "$tag" --notes "" --latest=false
