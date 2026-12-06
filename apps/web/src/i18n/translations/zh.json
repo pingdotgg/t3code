@@ -15177,6 +15177,32 @@
   "6d8afa770f773281": "添加直连线路",
   "cc02b788b6488cf4": "开启网络访问后即可检测 Tailscale。",
   "0c2a66276421595f": "启动 Tailscale，通过 MagicDNS 设置 HTTPS 访问。",
+  "5099b6dbc72b7034": [
+    "Tailscale HTTPS 已关闭：Tailscale 不允许此用户更改 Serve。在 Linux 上运行一次 ",
+    ["command"],
+    "。"
+  ],
+  "1c6bc638bef61b43": [
+    "Tailscale HTTPS 已关闭：此 tailnet 未启用 HTTPS 证书。请在 ",
+    ["url"],
+    " 启用。"
+  ],
+  "cfb29b53d8e1703d": [
+    "Tailscale HTTPS 已关闭：端口 ",
+    ["port"],
+    " 已被其他服务器或应用占用。请释放该端口或选择其他端口。"
+  ],
+  "a556d30ed0639912": [
+    "Tailscale HTTPS 已关闭：此 Tailscale 安装只能代理到 localhost。请将 T3 Code 绑定到 ",
+    ["loopback"],
+    " 或 ",
+    ["wildcard"],
+    " 并重新启动。"
+  ],
+  "809b225e29e3a64c": "Tailscale HTTPS 已关闭：Tailscale 未运行。请启动 Tailscale。",
+  "d65b6891a546215e": ["Tailscale HTTPS 已关闭：Tailscale 已退出登录。请运行 ", ["command"], "。"],
+  "9f6232fc425f5f7a": ["Tailscale HTTPS 已关闭：未找到 ", ["command"], " 命令。请安装 Tailscale。"],
+  "fe132415325d0906": "Tailscale HTTPS 已关闭：Tailscale 无法设置路由。请查看服务器日志。",
   "7435b85fbb6eabfe": ["正在下载更新 ", ["version"]],
   "ebe3d7c09c1fc470": ["已下载更新 ", ["version"]],
   "44493efcb69fb407": ["有可用更新 ", ["version"]],

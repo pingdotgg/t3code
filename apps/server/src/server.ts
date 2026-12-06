@@ -19,7 +19,11 @@ import * as NodeHttp from "node:http";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { EnvironmentHttpApi, type RepositoryIdentity } from "@t3tools/contracts";
+import {
+  EnvironmentHttpApi,
+  type RepositoryIdentity,
+  type TailscaleServeFailure,
+} from "@t3tools/contracts";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Cause from "effect/Cause";
@@ -28,7 +32,10 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import { FetchHttpClient, HttpRouter, HttpServer } from "effect/http";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
@@ -262,7 +269,10 @@ import * as RunFinalizationService from "./orchestration-v2/RunFinalizationServi
 import * as ProjectionMaintenance from "./orchestration-v2/ProjectionMaintenance.ts";
 import * as ProjectionStoreV2 from "./orchestration-v2/ProjectionStore.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import { makePersistedServerRuntimeState } from "./serverRuntimeState.ts";
+import {
+  makePersistedServerRuntimeState,
+  type PersistedServerRuntimeState,
+} from "./serverRuntimeState.ts";
 import { closeNonPrivateNetworkConnections, loopbackUrlHostForAddress } from "./startupAccess.ts";
 import * as OrchestrationHttp from "./orchestration-v2/http.ts";
 import * as ProjectHttp from "./project/http.ts";
@@ -941,6 +951,7 @@ const layerMakeRoutes = Layer.mergeAll(
     ),
     ServerHttp.layerOtlpTracesProxyRoute,
     ServerHttp.layerDesktopReadinessProofRoute,
+    ServerHttp.layerDesktopTailscaleServeReportRoute,
     ServerHttp.layerAssetRoute,
     ServerHttp.layerAttachmentUploadRoute,
     GuestHttp.layer,
@@ -1074,6 +1085,27 @@ const layerMakeServer = Layer.unwrap(
         );
       }),
     );
+    // The record is written at startup and again when Tailscale Serve fails or recovers. Each
+    // write reads both inside the lock, so the later of two never carries the older state.
+    let runtimeState: PersistedServerRuntimeState | undefined;
+    let tailscaleServeFailure: TailscaleServeFailure | null = null;
+    const publishRuntimeState = (yield* Semaphore.make(1)).withPermits(1)(
+      Effect.suspend(() =>
+        runtimeState === undefined
+          ? Effect.void
+          : ownership
+              .publish(
+                tailscaleServeFailure === null
+                  ? runtimeState
+                  : { ...runtimeState, tailscaleServeFailure },
+              )
+              .pipe(
+                Effect.catchCause((cause) =>
+                  Effect.logWarning("Failed to persist server runtime state", { cause }),
+                ),
+              ),
+      ),
+    );
     const layerRuntimeState = Layer.effectDiscard(
       Effect.gen(function* () {
         yield* Deferred.succeed(runtimeStateParked, undefined).pipe(Effect.orDie);
@@ -1085,19 +1117,13 @@ const layerMakeServer = Layer.unwrap(
         }
 
         const launcher = yield* ServiceLauncherClient.ServiceLauncherClient;
-        const state = yield* makePersistedServerRuntimeState({
+        runtimeState = yield* makePersistedServerRuntimeState({
           config,
           port: address.port,
           serviceManaged: launcher.managed,
           managedPolicy: yield* ManagedPolicy.loadedPolicy(yield* ManagedPolicy.ManagedPolicy),
         });
-        yield* ownership
-          .publish(state)
-          .pipe(
-            Effect.catchCause((cause) =>
-              Effect.logWarning("Failed to persist server runtime state", { cause }),
-            ),
-          );
+        yield* publishRuntimeState;
       }),
     );
     const layerTailscaleServe = config.tailscaleServeEnabled
@@ -1110,10 +1136,24 @@ const layerMakeServer = Layer.unwrap(
             if (typeof address === "string" || !("port" in address)) {
               return;
             }
+            const directEndpoints = yield* DirectEndpoints.DirectEndpoints;
+            const fileSystem = yield* FileSystem.FileSystem;
+            const path = yield* Path.Path;
             yield* manageTailscaleServe({
               localPort: address.port,
               servePort: config.tailscaleServePort,
               localHost: loopbackUrlHostForAddress(address),
+              onStatus: (failure) => {
+                const changed = failure?.reason !== tailscaleServeFailure?.reason;
+                tailscaleServeFailure = failure;
+                return directEndpoints
+                  .reportTailscaleServe(failure)
+                  .pipe(
+                    Effect.andThen(changed ? publishRuntimeState : Effect.void),
+                    Effect.provideService(FileSystem.FileSystem, fileSystem),
+                    Effect.provideService(Path.Path, path),
+                  );
+              },
             });
           }),
         ).pipe(Layer.provide(NetService.layer))

@@ -368,17 +368,21 @@ describe("tailscale", () => {
           }),
         );
 
+        const statuses: Array<string | null> = [];
         const scope = yield* Scope.make("sequential");
-        yield* manageTailscaleServe({ localPort: 3773, servePort: 8443 }).pipe(
-          Scope.provide(scope),
-          Effect.provide(layer),
-        );
+        yield* manageTailscaleServe({
+          localPort: 3773,
+          servePort: 8443,
+          onStatus: (failure) => Effect.sync(() => statuses.push(failure?.reason ?? null)),
+        }).pipe(Scope.provide(scope), Effect.provide(layer));
         assert.equal(currentRoot, "http://127.0.0.1:9000");
         assert.isFalse(calls.some((args) => args.includes("--bg")));
+        assert.deepEqual(statuses, ["port-occupied"]);
 
         otherLive = false;
-        yield* TestClock.adjust(Duration.seconds(30));
+        yield* TestClock.adjust(Duration.seconds(5));
         assert.equal(currentRoot, "http://127.0.0.1:3773");
+        assert.deepEqual(statuses, ["port-occupied", null]);
 
         yield* Scope.close(scope, Exit.void);
         assert.isNull(currentRoot);

@@ -39,6 +39,7 @@ import {
   connectDeviceName,
   isWslSettingsRowVisible,
   missingTailscaleEndpointDescription,
+  tailscaleServeFailureDescription,
   resolveLocalVersionStatusLabel,
   resolveTailscaleServeBaseUrl,
 } from "./ConnectionsSettings.logic";
@@ -1150,6 +1151,14 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
     );
   };
 
+  // The environment reports this itself, and for a WSL backend the desktop app reports it to the
+  // environment, so every client reads one place.
+  const tailscaleServeFailure = accessEnvironment?.serverConfig?.tailscaleServeFailure;
+  const tailscaleServeFailureStatus = tailscaleServeFailure ? (
+    <span className="block text-destructive">
+      {tailscaleServeFailureDescription(tailscaleServeFailure, m)}
+    </span>
+  ) : undefined;
   const renderTailscaleRow = () => (
     <SettingsRow
       title={searchableSetting("tailscale-https").title}
@@ -1160,6 +1169,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
             : gt`Use Tailscale Serve to expose this backend through a MagicDNS HTTPS URL.`
           : missingTailscaleEndpointDescription(desktopServerExposureState, m)
       }
+      status={tailscaleServeFailureStatus}
       control={
         tailscaleHttpsEndpoint ? (
           <Switch
@@ -1432,6 +1442,12 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
               </>
             ) : canManageLocalBackend ? (
               renderDisabledNetworkAccessRow()
+            ) : null}
+            {tailscaleServeFailureStatus && !(canManageLocalBackend && desktopBridge) ? (
+              <SettingsRow
+                title={searchableSetting("tailscale-https").title}
+                status={tailscaleServeFailureStatus}
+              />
             ) : null}
             {canReadRelay || canManageRelay ? (
               <CloudLinkRow

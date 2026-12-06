@@ -9,6 +9,8 @@ import {
 import { AuthClientPresentationMetadata, ServerAuthDescriptor } from "./auth.ts";
 import {
   ForwardCompatibleArray,
+  ForwardCompatibleNullable,
+  ForwardCompatibleOptional,
   IsoDateTime,
   NonNegativeInt,
   PositiveInt,
@@ -1059,6 +1061,24 @@ export type ServerDirectEndpoint = typeof ServerDirectEndpoint.Type;
  * A stretch where the server's event loop could not run, so it answered
  * nothing and clients may have dropped the connection.
  */
+export const TailscaleServeFailureReason = Schema.Literals([
+  "permission-denied",
+  "https-disabled",
+  "port-occupied",
+  "unsupported-target",
+  "not-running",
+  "not-logged-in",
+  "not-installed",
+  "unknown",
+]);
+export type TailscaleServeFailureReason = typeof TailscaleServeFailureReason.Type;
+
+export const TailscaleServeFailure = Schema.Struct({
+  reason: TailscaleServeFailureReason,
+  servePort: Schema.Number,
+});
+export type TailscaleServeFailure = typeof TailscaleServeFailure.Type;
+
 export const ServerEventLoopStall = Schema.Struct({
   detectedAt: IsoDateTime,
   durationMs: NonNegativeInt,
@@ -1129,6 +1149,11 @@ export const ServerConfig = Schema.Struct({
    * answering. Clients do not cache it, since it describes the host at connect.
    */
   lastEventLoopStall: Schema.optionalKey(ServerEventLoopStall),
+  /**
+   * Why the Tailscale Serve route this environment was asked to publish is off,
+   * absent while it works or was not asked for. Clients do not cache it.
+   */
+  tailscaleServeFailure: ForwardCompatibleOptional(TailscaleServeFailure),
   /**
    * The host's clock when it built the config, so clients can count live
    * elapsed times against host timestamps despite clock skew. Only a
@@ -1358,6 +1383,8 @@ export const ServerConfigDiscoveryUpdatedPayload = Schema.Struct({
   shellRevealInFileManagerKind: Schema.optionalKey(FileManagerRevealKind),
   remoteOpenTargets: Schema.optionalKey(ForwardCompatibleArray(RemoteOpenTarget)),
   directEndpoints: Schema.optionalKey(ForwardCompatibleArray(ServerDirectEndpoint)),
+  /** Null once Tailscale Serve answers again. */
+  tailscaleServeFailure: Schema.optionalKey(ForwardCompatibleNullable(TailscaleServeFailure)),
 });
 export type ServerConfigDiscoveryUpdatedPayload = typeof ServerConfigDiscoveryUpdatedPayload.Type;
 

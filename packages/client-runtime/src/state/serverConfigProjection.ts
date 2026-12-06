@@ -331,6 +331,13 @@ export function applyServerConfigProjection(
             ),
           };
         }
+        if (payload.tailscaleServeFailure !== undefined) {
+          const { tailscaleServeFailure: _failure, ...rest } = next;
+          next =
+            payload.tailscaleServeFailure === null
+              ? rest
+              : { ...rest, tailscaleServeFailure: payload.tailscaleServeFailure };
+        }
         return {
           config: reuseUnchanged(projection.config, next),
           latestEvent: event,

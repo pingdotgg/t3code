@@ -16429,6 +16429,40 @@
   "6d8afa770f773281": "Direkte Route hinzufügen",
   "cc02b788b6488cf4": "Aktiviere den Netzwerkzugriff, um Tailscale zu erkennen.",
   "0c2a66276421595f": "Starte Tailscale, um HTTPS-Zugriff über MagicDNS einzurichten.",
+  "5099b6dbc72b7034": [
+    "Tailscale HTTPS ist aus: Tailscale erlaubt diesem Benutzer nicht, Serve zu ändern. Führe unter Linux einmal ",
+    ["command"],
+    " aus."
+  ],
+  "1c6bc638bef61b43": [
+    "Tailscale HTTPS ist aus: HTTPS-Zertifikate sind für dieses Tailnet deaktiviert. Aktiviere sie unter ",
+    ["url"],
+    "."
+  ],
+  "cfb29b53d8e1703d": [
+    "Tailscale HTTPS ist aus: Port ",
+    ["port"],
+    " wird bereits von einem anderen Server oder einer anderen App verwendet. Gib den Port frei oder wähle einen anderen."
+  ],
+  "a556d30ed0639912": [
+    "Tailscale HTTPS ist aus: Diese Tailscale-Installation kann nur an localhost weiterleiten. Binde T3 Code an ",
+    ["loopback"],
+    " oder ",
+    ["wildcard"],
+    " und starte es neu."
+  ],
+  "809b225e29e3a64c": "Tailscale HTTPS ist aus: Tailscale läuft nicht. Starte Tailscale.",
+  "d65b6891a546215e": [
+    "Tailscale HTTPS ist aus: Tailscale ist abgemeldet. Führe ",
+    ["command"],
+    " aus."
+  ],
+  "9f6232fc425f5f7a": [
+    "Tailscale HTTPS ist aus: Der Befehl ",
+    ["command"],
+    " wurde nicht gefunden. Installiere Tailscale."
+  ],
+  "fe132415325d0906": "Tailscale HTTPS ist aus: Tailscale konnte die Route nicht einrichten. Details stehen im Serverprotokoll.",
   "7435b85fbb6eabfe": ["Update ", ["version"], " wird heruntergeladen"],
   "ebe3d7c09c1fc470": ["Update ", ["version"], " heruntergeladen"],
   "44493efcb69fb407": ["Update ", ["version"], " verfügbar"],

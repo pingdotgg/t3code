@@ -1478,6 +1478,8 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
             ),
         }),
         Layer.mock(DirectEndpoints.DirectEndpoints)({
+          tailscaleServeFailure: Effect.succeed(null),
+          tailscaleServeChanges: Stream.empty,
           resolveAvailable: () =>
             Effect.succeed([{ kind: "lan" as const, httpBaseUrl: "http://127.0.0.1:3773/" }]),
           resolve: () =>

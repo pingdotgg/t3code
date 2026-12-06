@@ -4,6 +4,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import { TailscaleServeFailure } from "@t3tools/contracts";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import { formatHostForUrl, isWildcardHost } from "@t3tools/shared/hostClassification";
 import packageJson from "../package.json" with { type: "json" };
@@ -32,6 +33,8 @@ export const PersistedServerRuntimeState = Schema.Struct({
       }),
     ),
   ),
+  // Why the Tailscale Serve route this server was asked to publish is off, for `t3 service status`.
+  tailscaleServeFailure: Schema.optional(TailscaleServeFailure),
 });
 export type PersistedServerRuntimeState = typeof PersistedServerRuntimeState.Type;
 

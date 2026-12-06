@@ -14,7 +14,7 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
-import { HttpClient } from "effect/http";
+import { HttpClient, HttpClientResponse } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import {
@@ -33,6 +33,11 @@ import {
 } from "@t3tools/shared/databaseMigrationLog";
 import * as NetService from "@t3tools/shared/Net";
 import { waitForHttpReady as waitForHttpReadyShared } from "@t3tools/shared/httpReadiness";
+import {
+  DESKTOP_TAILSCALE_SERVE_REPORT_PARAMS,
+  DESKTOP_TAILSCALE_SERVE_REPORT_PATH,
+  DESKTOP_TAILSCALE_SERVE_REPORT_UP,
+} from "@t3tools/shared/desktopReadinessProof";
 import { manageTailscaleServe } from "@t3tools/tailscale";
 
 import * as DesktopObservability from "../app/DesktopObservability.ts";
@@ -60,6 +65,7 @@ const BACKEND_READINESS_PATH = "/.well-known/t3/environment";
 // Three restarts without readiness is about 2 s of backoff: past a blip, early enough to help.
 const STARTUP_FAILURE_RESTART_ATTEMPTS = 3;
 const STARTUP_FAILURE_OUTPUT_CHARS = 4_000;
+const HOST_SERVE_REPORT_TIMEOUT = Duration.seconds(5);
 const { logWarning: logBackendProcessWarning } =
   DesktopObservability.makeComponentLogger("desktop-backend-process");
 
@@ -102,6 +108,11 @@ export interface DesktopBackendStartConfig extends BackendProcessContext {
   readonly hostTailscaleServe?: {
     readonly tailscaleServeEnabled: boolean;
     readonly tailscaleServePort: number;
+    /** Signs a report of the route's state, so the backend can tell it from anyone else's. */
+    readonly signReport: (report: {
+      readonly reason: string;
+      readonly servePort: string;
+    }) => Effect.Effect<string>;
   };
   readonly runningDistro?: string;
   readonly wslRuntimeId?: string;
@@ -683,6 +694,7 @@ export const runBackendProcess = Effect.fn("runBackendProcess")(function* (
     hostServe === undefined || hostServeScope === undefined
       ? Effect.void
       : Effect.gen(function* () {
+          const httpClient = yield* HttpClient.HttpClient;
           const loopbackReady = waitForHttpReady({
             ...readinessContext,
             ...(options.readinessProbe === undefined
@@ -704,6 +716,35 @@ export const runBackendProcess = Effect.fn("runBackendProcess")(function* (
           yield* manageTailscaleServe({
             localPort: options.bootstrap.port,
             servePort: hostServe.tailscaleServePort,
+            // The backend has Serve off and cannot see this route. It is still where Settings and
+            // every other client read why the route is off, so each pass is passed on to it.
+            onStatus: Effect.fnUntraced(function* (failure) {
+              const report = {
+                reason: failure?.reason ?? DESKTOP_TAILSCALE_SERVE_REPORT_UP,
+                servePort: String(hostServe.tailscaleServePort),
+              };
+              const url = new URL(DESKTOP_TAILSCALE_SERVE_REPORT_PATH, options.httpBaseUrl);
+              url.searchParams.set(DESKTOP_TAILSCALE_SERVE_REPORT_PARAMS.reason, report.reason);
+              url.searchParams.set(
+                DESKTOP_TAILSCALE_SERVE_REPORT_PARAMS.servePort,
+                report.servePort,
+              );
+              url.searchParams.set(
+                DESKTOP_TAILSCALE_SERVE_REPORT_PARAMS.proof,
+                yield* hostServe.signReport(report),
+              );
+              yield* HttpClient.post(url).pipe(
+                Effect.flatMap(HttpClientResponse.filterStatusOk),
+                Effect.timeout(HOST_SERVE_REPORT_TIMEOUT),
+                Effect.provideService(HttpClient.HttpClient, httpClient),
+                Effect.catch((cause) =>
+                  logBackendProcessWarning(
+                    "Could not tell the backend the state of Tailscale HTTPS",
+                    { cause, servePort: hostServe.tailscaleServePort },
+                  ),
+                ),
+              );
+            }),
           }).pipe(Scope.provide(hostServeScope));
         });
 

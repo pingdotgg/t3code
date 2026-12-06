@@ -17736,6 +17736,40 @@
   "6d8afa770f773281": "Dodaj trasę bezpośrednią",
   "cc02b788b6488cf4": "Włącz dostęp do sieci, aby wykryć Tailscale.",
   "0c2a66276421595f": "Uruchom Tailscale, aby skonfigurować dostęp HTTPS przez MagicDNS.",
+  "5099b6dbc72b7034": [
+    "Tailscale HTTPS jest wyłączony: Tailscale nie pozwala temu użytkownikowi zmieniać Serve. W systemie Linux uruchom raz ",
+    ["command"],
+    "."
+  ],
+  "1c6bc638bef61b43": [
+    "Tailscale HTTPS jest wyłączony: certyfikaty HTTPS są wyłączone w tym tailnecie. Włącz je na ",
+    ["url"],
+    "."
+  ],
+  "cfb29b53d8e1703d": [
+    "Tailscale HTTPS jest wyłączony: port ",
+    ["port"],
+    " obsługuje już inny serwer lub aplikację. Zwolnij ten port albo wybierz inny."
+  ],
+  "a556d30ed0639912": [
+    "Tailscale HTTPS jest wyłączony: ta instalacja Tailscale może przekazywać ruch tylko do localhost. Powiąż T3 Code z ",
+    ["loopback"],
+    " lub ",
+    ["wildcard"],
+    " i uruchom go ponownie."
+  ],
+  "809b225e29e3a64c": "Tailscale HTTPS jest wyłączony: Tailscale nie działa. Uruchom Tailscale.",
+  "d65b6891a546215e": [
+    "Tailscale HTTPS jest wyłączony: Tailscale jest wylogowany. Uruchom ",
+    ["command"],
+    "."
+  ],
+  "9f6232fc425f5f7a": [
+    "Tailscale HTTPS jest wyłączony: nie znaleziono polecenia ",
+    ["command"],
+    ". Zainstaluj Tailscale."
+  ],
+  "fe132415325d0906": "Tailscale HTTPS jest wyłączony: Tailscale nie mógł skonfigurować trasy. Sprawdź dziennik serwera.",
   "7435b85fbb6eabfe": ["Pobieranie aktualizacji ", ["version"]],
   "ebe3d7c09c1fc470": ["Pobrano aktualizację ", ["version"]],
   "44493efcb69fb407": ["Dostępna aktualizacja ", ["version"]],

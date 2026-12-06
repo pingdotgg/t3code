@@ -1,10 +1,13 @@
 import * as NodeUtil from "node:util";
 
+import type { TailscaleServeFailure } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { describeTailscaleServeFailure } from "@t3tools/tailscale";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import { Command, Flag, GlobalFlag, Prompt } from "effect/cli";
 import { FetchHttpClient } from "effect/http";
@@ -15,6 +18,7 @@ import * as ServiceProtection from "../cloud/serviceProtection.ts";
 import { compareExactServiceVersions, SERVICE_ENV_FILE } from "../cloud/serviceProtocol.ts";
 import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
+import { readLiveServerRuntimeState } from "../serverRuntimeState.ts";
 import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
 import { resolveEntryPath, resolveHostCliHint } from "./invocation.ts";
 
@@ -181,6 +185,7 @@ function formatServiceStatus(
   cliVersion: string,
   commands: { readonly install: string; readonly restart: string; readonly update: string },
   protection?: ServiceProtection.ServiceProtectionState,
+  tailscaleServeFailure?: TailscaleServeFailure,
 ): string {
   if (!status.supported) {
     return "T3 Code service\n  Status: unavailable on this machine\n  Supported on: Linux with systemd, macOS with launchd, Windows with Task Scheduler";
@@ -221,6 +226,9 @@ function formatServiceStatus(
     `  Unit: ${status.unitPath}`,
     `  Logs: ${status.logPath}`,
     ...formatProtection(protection),
+    ...(tailscaleServeFailure === undefined
+      ? []
+      : [`  Tailscale Serve: off. ${describeTailscaleServeFailure(tailscaleServeFailure)}`]),
     ...problems,
     ...(status.current ? [] : [`  Next: Run \`${commands.install}\` to repair it.`]),
   ].join("\n");
@@ -369,7 +377,18 @@ const serviceStatusCommand = Command.make("status", projectLocationFlags).pipe(
             status.installedVersion ?? packageJson.version,
           ]),
         };
-        yield* Console.log(formatServiceStatus(status, packageJson.version, commands, protection));
+        const running = yield* readLiveServerRuntimeState(
+          (yield* ServerConfig.ServerConfig).serverRuntimeStatePath,
+        );
+        yield* Console.log(
+          formatServiceStatus(
+            status,
+            packageJson.version,
+            commands,
+            protection,
+            Option.getOrUndefined(running)?.tailscaleServeFailure,
+          ),
+        );
       }),
     ),
   ),

@@ -71,6 +71,12 @@ through `/api/preview/tunnel` on the environment's own origin:
 ## Access and process ownership are separate
 
 - Tailscale supplies an endpoint for normal pairing; auth remains the environment's responsibility.
+- **A Tailscale Serve failure has one home: the environment's config.** Whoever runs
+  [`manageTailscaleServe`](../../packages/tailscale/src/tailscale.ts) must pass on each pass's
+  result, and clients read only `ServerConfig.tailscaleServeFailure`. A WSL backend has Serve off
+  because the desktop app runs it on the Windows host, so the app reports to the backend over a
+  route signed with the launch's readiness secret. Reading the failure from desktop state instead
+  would hide it from every other client of that environment.
 - [SSH cleanup](../../packages/ssh/src/tunnel.ts) stops a remote server only if the launcher started
   it; a server discovered already running must survive client disconnect.
 - Remote servers outlive client releases. Clients negotiate features via advertised capabilities

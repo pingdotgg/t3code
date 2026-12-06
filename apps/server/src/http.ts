@@ -3,6 +3,7 @@ import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   EnvironmentHttpApi,
+  TailscaleServeFailureReason,
 } from "@t3tools/contracts";
 import { isDevProxiedPath } from "@t3tools/shared/devProxy";
 import {
@@ -21,7 +22,11 @@ import {
   DESKTOP_READINESS_CHALLENGE_MAX_LENGTH,
   DESKTOP_READINESS_CHALLENGE_PARAM,
   DESKTOP_READINESS_PROOF_PATH,
+  DESKTOP_TAILSCALE_SERVE_REPORT_PARAMS,
+  DESKTOP_TAILSCALE_SERVE_REPORT_PATH,
+  DESKTOP_TAILSCALE_SERVE_REPORT_UP,
   desktopReadinessProof,
+  isValidDesktopTailscaleServeReportProof,
 } from "@t3tools/shared/desktopReadinessProof";
 import { decodeOtlpTraceRecords } from "@t3tools/shared/observability";
 import * as HttpObservability from "@t3tools/shared/httpObservability";
@@ -78,6 +83,7 @@ import {
   MCP_HTTP_PATH,
 } from "./httpCors.ts";
 import { matchesConditionalHeaders, matchesIfNoneMatch, weakFileEtag } from "./httpConditional.ts";
+import * as DirectEndpoints from "./environment/DirectEndpoints.ts";
 import { requestUrl } from "./requestUrl.ts";
 
 const OTLP_TRACES_PROXY_PATH = "/api/observability/v1/traces";
@@ -601,6 +607,45 @@ export const layerDesktopReadinessProofRoute = HttpRouter.add(
       return HttpServerResponse.empty({ status: 404 });
     }
     return HttpServerResponse.text(yield* desktopReadinessProof(secret, challenge));
+  }),
+);
+
+const isTailscaleServeFailureReason = Schema.is(TailscaleServeFailureReason);
+
+// A backend the desktop app runs in WSL leaves Tailscale Serve to the app, which runs it on the
+// Windows host. Only the app knows why that route is off, so it reports here, and the backend
+// passes it on to its clients like a failure of its own.
+export const layerDesktopTailscaleServeReportRoute = HttpRouter.add(
+  "POST",
+  DESKTOP_TAILSCALE_SERVE_REPORT_PATH,
+  Effect.gen(function* () {
+    const config = yield* ServerConfig.ServerConfig;
+    const directEndpoints = yield* DirectEndpoints.DirectEndpoints;
+    const request = yield* HttpServerRequest.HttpServerRequest;
+    const params = Option.getOrUndefined(requestUrl(request))?.searchParams;
+    const secret = config.desktopReadinessSecret;
+    const reason = params?.get(DESKTOP_TAILSCALE_SERVE_REPORT_PARAMS.reason);
+    const servePort = params?.get(DESKTOP_TAILSCALE_SERVE_REPORT_PARAMS.servePort);
+    const proof = params?.get(DESKTOP_TAILSCALE_SERVE_REPORT_PARAMS.proof);
+    if (
+      secret === undefined ||
+      // A backend that manages Serve itself is the only one that knows its state.
+      config.tailscaleServeEnabled ||
+      !reason ||
+      !servePort ||
+      !proof ||
+      !/^\d{1,5}$/u.test(servePort) ||
+      !(reason === DESKTOP_TAILSCALE_SERVE_REPORT_UP || isTailscaleServeFailureReason(reason)) ||
+      !(yield* isValidDesktopTailscaleServeReportProof(secret, { reason, servePort }, proof))
+    ) {
+      return HttpServerResponse.empty({ status: 404 });
+    }
+    yield* directEndpoints.reportTailscaleServe(
+      reason === DESKTOP_TAILSCALE_SERVE_REPORT_UP
+        ? null
+        : { reason, servePort: Number(servePort) },
+    );
+    return HttpServerResponse.empty({ status: 204 });
   }),
 );
 

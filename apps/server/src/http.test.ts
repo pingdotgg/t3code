@@ -38,10 +38,14 @@ import {
   AuthOrchestrationOperateScope,
   AuthSessionId,
   ORCHESTRATION_PROTOCOL_HEADER,
+  type TailscaleServeFailure,
 } from "@t3tools/contracts";
 import { layerOtlpSerialization } from "@t3tools/shared/observability";
 import {
   DESKTOP_READINESS_PROOF_PATH,
+  DESKTOP_TAILSCALE_SERVE_REPORT_PATH,
+  desktopReadinessProof,
+  desktopTailscaleServeReportProof,
   isValidDesktopReadinessProof,
 } from "@t3tools/shared/desktopReadinessProof";
 import { FILE_PREVIEW_SCROLL_SCRIPT } from "@t3tools/shared/htmlRender";
@@ -49,6 +53,7 @@ import { FILE_PREVIEW_SCROLL_SCRIPT } from "@t3tools/shared/htmlRender";
 import { openMediaFile } from "./assets/MediaFile.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
 import * as ServerConfig from "./config.ts";
+import * as DirectEndpoints from "./environment/DirectEndpoints.ts";
 import * as BrowserTraceCollector from "./observability/BrowserTraceCollector.ts";
 
 import { assetResponseHeaders, assetFileResponse, downloadContentDisposition } from "./http.ts";
@@ -381,6 +386,84 @@ describe("desktop readiness proof", () => {
 
       expect((yield* get("")).status).toBe(404);
       expect((yield* get(`?challenge=${"a".repeat(129)}`)).status).toBe(404);
+    }).pipe(Effect.scoped, Effect.provide(NodeCrypto.layerMac)),
+  );
+});
+
+describe("desktop Tailscale Serve report", () => {
+  const serveRoute = (overrides: Partial<ServerConfig.ServerConfig["Service"]>) =>
+    Effect.gen(function* () {
+      const reported: Array<TailscaleServeFailure | null> = [];
+      const { handler } = yield* Effect.acquireRelease(
+        Effect.sync(() =>
+          HttpRouter.toWebHandler(
+            ServerHttp.layerDesktopTailscaleServeReportRoute.pipe(
+              Layer.provideMerge(
+                Layer.effect(
+                  ServerConfig.ServerConfig,
+                  Effect.map(ServerConfig.ServerConfig, (config) => ({ ...config, ...overrides })),
+                ).pipe(
+                  Layer.provide(
+                    ServerConfig.layerTest(process.cwd(), { prefix: "http-serve-report-test-" }),
+                  ),
+                ),
+              ),
+              Layer.provideMerge(
+                Layer.mock(DirectEndpoints.DirectEndpoints)({
+                  reportTailscaleServe: (failure) => Effect.sync(() => void reported.push(failure)),
+                }),
+              ),
+              Layer.provideMerge(NodeCrypto.layerMac),
+              Layer.provide(NodeServices.layer),
+            ),
+            { disableLogger: true },
+          ),
+        ),
+        ({ dispose }) => Effect.promise(() => dispose()),
+      );
+      const post = (reason: string, proof: string) =>
+        Effect.promise(() =>
+          handler(
+            new Request(
+              `http://172.20.84.98:3773${DESKTOP_TAILSCALE_SERVE_REPORT_PATH}?reason=${reason}&port=8443&proof=${proof}`,
+              { method: "POST" },
+            ),
+          ),
+        ).pipe(Effect.map((response) => response.status));
+      return { reported, post };
+    });
+
+  it.effect("takes a report only when the launch's readiness secret signed it", () =>
+    Effect.gen(function* () {
+      const { reported, post } = yield* serveRoute({ desktopReadinessSecret: "launch-secret" });
+      const sign = (secret: string, reason: string) =>
+        desktopTailscaleServeReportProof(secret, { reason, servePort: "8443" });
+
+      expect(yield* post("https-disabled", yield* sign("another-launch", "https-disabled"))).toBe(
+        404,
+      );
+      expect(yield* post("https-disabled", yield* sign("launch-secret", "up"))).toBe(404);
+      // The readiness route signs any challenge it is sent, so its answers must not pass here.
+      expect(
+        yield* post(
+          "https-disabled",
+          yield* desktopReadinessProof("launch-secret", "https-disabled:8443"),
+        ),
+      ).toBe(404);
+      expect(reported).toEqual([]);
+
+      expect(yield* post("https-disabled", yield* sign("launch-secret", "https-disabled"))).toBe(
+        204,
+      );
+      expect(yield* post("up", yield* sign("launch-secret", "up"))).toBe(204);
+      expect(reported).toEqual([{ reason: "https-disabled", servePort: 8443 }, null]);
+
+      // A backend that runs Serve itself knows its own state.
+      const own = yield* serveRoute({
+        desktopReadinessSecret: "launch-secret",
+        tailscaleServeEnabled: true,
+      });
+      expect(yield* own.post("up", yield* sign("launch-secret", "up"))).toBe(404);
     }).pipe(Effect.scoped, Effect.provide(NodeCrypto.layerMac)),
   );
 });

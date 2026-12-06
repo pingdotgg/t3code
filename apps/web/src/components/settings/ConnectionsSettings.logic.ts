@@ -29,6 +29,7 @@ import {
   type EnvironmentId,
   type ServerAuthPolicy,
   type ServerDirectEndpoint,
+  type TailscaleServeFailure,
 } from "@t3tools/contracts";
 import {
   getDesktopUpdateDownloadedVersion,
@@ -76,6 +77,45 @@ export function missingTailscaleEndpointDescription(
   return state && state.mode !== "network-accessible" && !state.tailscaleServeEnabled
     ? resolve(msg("Turn on Network access to detect Tailscale."))
     : resolve(msg("Start Tailscale to set up HTTPS access through MagicDNS."));
+}
+
+/** Why the environment's Tailscale Serve route is off and what turns it on. */
+export function tailscaleServeFailureDescription(
+  failure: TailscaleServeFailure,
+  resolve: MessageResolver = m,
+): string {
+  switch (failure.reason) {
+    case "permission-denied":
+      return resolve(
+        msg`Tailscale HTTPS is off: Tailscale does not let this user change Serve. On Linux, run ${{ command: "sudo tailscale set --operator=$USER" }} once.`,
+      );
+    case "https-disabled":
+      return resolve(
+        msg`Tailscale HTTPS is off: HTTPS certificates are off for this tailnet. Enable them at ${{ url: "https://login.tailscale.com/admin/dns" }}.`,
+      );
+    case "port-occupied":
+      return resolve(
+        msg`Tailscale HTTPS is off: port ${{ port: String(failure.servePort) }} already serves another server or app. Free that port or pick another one.`,
+      );
+    case "unsupported-target":
+      return resolve(
+        msg`Tailscale HTTPS is off: this Tailscale install can only proxy to localhost. Bind T3 Code to ${{ loopback: "127.0.0.1" }} or ${{ wildcard: "0.0.0.0" }} and restart it.`,
+      );
+    case "not-running":
+      return resolve(msg("Tailscale HTTPS is off: Tailscale is not running. Start Tailscale."));
+    case "not-logged-in":
+      return resolve(
+        msg`Tailscale HTTPS is off: Tailscale is signed out. Run ${{ command: "tailscale up" }}.`,
+      );
+    case "not-installed":
+      return resolve(
+        msg`Tailscale HTTPS is off: the ${{ command: "tailscale" }} command was not found. Install Tailscale.`,
+      );
+    case "unknown":
+      return resolve(
+        msg("Tailscale HTTPS is off: Tailscale could not set up the route. See the server log."),
+      );
+  }
 }
 
 export function resolveTailscaleServeBaseUrl(

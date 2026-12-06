@@ -288,6 +288,46 @@ describe("DirectEndpoints Tailscale Serve", () => {
   );
 
   effectIt.effect(
+    "stops advertising the Serve address when another app takes the route, until it is back",
+    () =>
+      Effect.gen(function* () {
+        const status = yield* Ref.make(200);
+        const service = yield* DirectEndpoints.make.pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              layerServeConfig("192.168.1.10"),
+              NodeFileSystem.layer,
+              layerTailscaleUp,
+              Layer.succeed(
+                HttpClient.HttpClient,
+                HttpClient.make((request) =>
+                  Effect.map(Ref.get(status), (status) => serveProbeResponse(request, status)),
+                ),
+              ),
+            ),
+          ),
+        );
+        const bound = { kind: "lan", httpBaseUrl: "http://192.168.1.10:3773/" };
+        const served = { kind: "tailnet", httpBaseUrl: "https://bb-1.tail1234.ts.net/" };
+        expect(yield* service.resolve()).toEqual([bound, served]);
+
+        const failure = { reason: "port-occupied" as const, servePort: 443 };
+        yield* Ref.set(status, 502);
+        yield* service.reportTailscaleServe(failure);
+        expect(yield* service.tailscaleServeFailure).toEqual(failure);
+        expect(yield* service.resolveAvailable()).toEqual([bound]);
+
+        // The route is ours again before it answers, so the next pass has to ask once more.
+        yield* service.reportTailscaleServe(null);
+        expect(yield* service.tailscaleServeFailure).toBeNull();
+        expect(yield* service.resolveAvailable()).toEqual([bound]);
+        yield* Ref.set(status, 200);
+        yield* service.reportTailscaleServe(null);
+        expect(yield* service.resolveAvailable()).toEqual([bound, served]);
+      }),
+  );
+
+  effectIt.effect(
     "keeps the newer interface capture when an older async bridge check completes last",
     () =>
       Effect.gen(function* () {

@@ -395,7 +395,10 @@ const withLateConfigDiscovery = <E, R>(
   liveUpdates: Stream.Stream<ServerConfigStreamEvent, E, R>,
   launcher: EditorDiscovery,
   remoteOpenTargets: Pick<RemoteOpenTargets.RemoteOpenTargets["Service"], "resolveTargets">,
-  directEndpoints: Pick<DirectEndpoints.DirectEndpoints["Service"], "resolve">,
+  directEndpoints: Pick<
+    DirectEndpoints.DirectEndpoints["Service"],
+    "resolve" | "resolveAvailable" | "tailscaleServeFailure" | "tailscaleServeChanges"
+  >,
   environmentLabel: Effect.Effect<string>,
   options?: { readonly discoveryDeltas?: boolean },
 ) => {
@@ -453,9 +456,23 @@ const withLateConfigDiscovery = <E, R>(
     Stream.map((endpoints) => ({ type: "directEndpointsResolved" as const, endpoints })),
   );
 
+  // Tailscale Serve can fail or recover at any time, and the served address goes with it.
+  const tailscaleServeUpdates = directEndpoints.tailscaleServeChanges.pipe(
+    Stream.mapEffect(() =>
+      Effect.all({
+        failure: directEndpoints.tailscaleServeFailure,
+        endpoints: directEndpoints.resolveAvailable(),
+      }),
+    ),
+    Stream.map((update) => ({ type: "tailscaleServeChanged" as const, ...update })),
+  );
+
   return Stream.merge(
     labelledUpdates,
-    Stream.merge(lateEditorConfig, Stream.merge(lateRemoteOpenTargets, lateDirectEndpoints)),
+    Stream.merge(
+      lateEditorConfig,
+      Stream.merge(lateRemoteOpenTargets, Stream.merge(lateDirectEndpoints, tailscaleServeUpdates)),
+    ),
   ).pipe(
     Stream.mapAccum(
       (): ClientServerConfig => config,
@@ -506,6 +523,35 @@ const withLateConfigDiscovery = <E, R>(
                       version: 1,
                       type: "discoveryUpdated",
                       payload: { directEndpoints: event.endpoints },
+                    }
+                  : { version: 1, type: "snapshot", config: next },
+              ],
+            ];
+          }
+          case "tailscaleServeChanged": {
+            const failureChanged =
+              current.tailscaleServeFailure?.reason !== event.failure?.reason ||
+              current.tailscaleServeFailure?.servePort !== event.failure?.servePort;
+            const endpointsChanged =
+              JSON.stringify(current.directEndpoints ?? []) !== JSON.stringify(event.endpoints);
+            if (!failureChanged && !endpointsChanged) return [current, []];
+            const { tailscaleServeFailure: _failure, ...rest } = current;
+            const next = {
+              ...rest,
+              ...(event.failure === null ? {} : { tailscaleServeFailure: event.failure }),
+              ...(endpointsChanged ? { directEndpoints: event.endpoints } : {}),
+            };
+            return [
+              next,
+              [
+                discoveryDeltas
+                  ? {
+                      version: 1,
+                      type: "discoveryUpdated",
+                      payload: {
+                        ...(failureChanged ? { tailscaleServeFailure: event.failure } : {}),
+                        ...(endpointsChanged ? { directEndpoints: event.endpoints } : {}),
+                      },
                     }
                   : { version: 1, type: "snapshot", config: next },
               ],
@@ -2467,6 +2513,9 @@ export const layerWsRpc = (
               : directEndpoints.resolve()),
         });
 
+        // After discovery, so a failure that cleared meanwhile is not sent.
+        const tailscaleServeFailure = yield* directEndpoints.tailscaleServeFailure;
+
         return {
           environment,
           auth,
@@ -2477,6 +2526,7 @@ export const layerWsRpc = (
           issues: keybindingsConfig.issues,
           providers,
           ...discovery,
+          ...(tailscaleServeFailure === null ? {} : { tailscaleServeFailure }),
           observability: {
             logsDirectoryPath: config.logsDir,
             localTracingEnabled: true,
@@ -4562,7 +4612,7 @@ export const layerWsRpc = (
                     externalLauncher.resolveSettledFileManagerRevealKind(),
                 },
                 { resolveTargets: () => remoteOpenTargets.resolveSettledTargets() },
-                { resolve: () => directDiscovery.settled },
+                { ...directEndpoints, resolve: () => directDiscovery.settled },
                 serverEnvironment.getDescriptor.pipe(Effect.map((descriptor) => descriptor.label)),
                 { discoveryDeltas: input.discoveryDeltas === true },
               );

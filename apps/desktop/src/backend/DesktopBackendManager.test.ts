@@ -10,6 +10,7 @@ import {
   DATABASE_MIGRATIONS_FINISHED_MESSAGE,
   DATABASE_MIGRATIONS_STARTED_MESSAGE,
 } from "@t3tools/shared/databaseMigrationLog";
+import { DESKTOP_TAILSCALE_SERVE_REPORT_PATH } from "@t3tools/shared/desktopReadinessProof";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NetService from "@t3tools/shared/Net";
 import { assert, describe, it } from "@effect/vitest";
@@ -28,7 +29,7 @@ import * as Sink from "effect/Sink";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
-import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
+import { HttpClient, HttpClientRequest, HttpClientResponse, UrlParams } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import * as DesktopBackendManager from "./DesktopBackendManager.ts";
@@ -442,6 +443,8 @@ describe("DesktopBackendManager", () => {
 
   it.effect("publishes the WSL backend on Windows Tailscale once loopback forwarding is up", () =>
     Effect.gen(function* () {
+      const httpsCertificates = yield* Ref.make(false);
+      const reports = yield* Queue.unbounded<string>();
       const backendExit = yield* Deferred.make<ChildProcessSpawner.ExitCode>();
       const published = yield* Deferred.make<void>();
       const loopbackProbed = yield* Ref.make(false);
@@ -469,8 +472,9 @@ describe("DesktopBackendManager", () => {
           const args = command.args;
           let stdout = "";
           if (args[0] === "status") {
-            stdout =
-              '{"BackendState":"Running","Self":{"DNSName":"windows.example.ts.net.","TailscaleIPs":[],"CapMap":{"https":null}}}';
+            stdout = `{"BackendState":"Running","Self":{"DNSName":"windows.example.ts.net.","TailscaleIPs":[],"CapMap":${
+              (yield* Ref.get(httpsCertificates)) ? '{"https":null}' : "{}"
+            }}}`;
           } else if (args[1] === "status") {
             stdout = yield* serveStatus;
           } else if (args[args.length - 1] === "off") {
@@ -497,6 +501,12 @@ describe("DesktopBackendManager", () => {
               yield* Ref.set(loopbackProbed, true);
             }
             return HttpClientResponse.fromWeb(request, new Response("current launch"));
+          }
+          if (url.pathname === DESKTOP_TAILSCALE_SERVE_REPORT_PATH) {
+            assert.equal(request.method, "POST");
+            assert.equal(url.origin, "http://172.27.0.99:3773");
+            yield* Queue.offer(reports, UrlParams.toString(request.urlParams));
+            return responseForRequest(request, 204);
           }
           if (url.protocol === "https:") {
             assert.equal(url.origin, "https://windows.example.ts.net:8443");
@@ -533,7 +543,11 @@ describe("DesktopBackendManager", () => {
             path: "/launch-proof",
             accept: (body) => Effect.succeed(body === "current launch"),
           }),
-          hostTailscaleServe: { tailscaleServeEnabled: true, tailscaleServePort: 8443 },
+          hostTailscaleServe: {
+            tailscaleServeEnabled: true,
+            tailscaleServePort: 8443,
+            signReport: (report) => Effect.succeed(`signed-${report.reason}-${report.servePort}`),
+          },
           desktopTelemetryStream: Stream.empty,
         }).pipe(Effect.scoped, Effect.forkChild);
         yield* Deferred.await(firstLoopbackProbe);
@@ -541,7 +555,16 @@ describe("DesktopBackendManager", () => {
         assert.isFalse(yield* Deferred.isDone(published));
         yield* Ref.set(forwarding, true);
         yield* TestClock.adjust(Duration.seconds(1));
+        // The backend has Serve off, so the host is its only source for why the route is down.
+        assert.equal(
+          yield* Queue.take(reports),
+          "reason=https-disabled&port=8443&proof=signed-https-disabled-8443",
+        );
+        assert.isFalse(yield* Deferred.isDone(published));
+        yield* Ref.set(httpsCertificates, true);
+        yield* TestClock.adjust(Duration.seconds(5));
         yield* Deferred.await(published);
+        assert.equal(yield* Queue.take(reports), "reason=up&port=8443&proof=signed-up-8443");
         const endpoints = yield* resolveTailscaleAdvertisedEndpoints({
           networkInterfaces: {},
           port: 3773,

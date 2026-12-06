@@ -16275,6 +16275,36 @@
   "6d8afa770f773281": "Lägg till direkt rutt",
   "cc02b788b6488cf4": "Aktivera Nätverksåtkomst för att identifiera Tailscale.",
   "0c2a66276421595f": "Starta Tailscale för att konfigurera HTTPS-åtkomst via MagicDNS.",
+  "5099b6dbc72b7034": [
+    "Tailscale HTTPS är av: Tailscale låter inte den här användaren ändra Serve. Kör ",
+    ["command"],
+    " en gång på Linux."
+  ],
+  "1c6bc638bef61b43": [
+    "Tailscale HTTPS är av: HTTPS-certifikat är avstängda för det här tailnetet. Aktivera dem på ",
+    ["url"],
+    "."
+  ],
+  "cfb29b53d8e1703d": [
+    "Tailscale HTTPS är av: port ",
+    ["port"],
+    " används redan av en annan server eller app. Frigör porten eller välj en annan."
+  ],
+  "a556d30ed0639912": [
+    "Tailscale HTTPS är av: den här Tailscale-installationen kan bara vidarebefordra till localhost. Bind T3 Code till ",
+    ["loopback"],
+    " eller ",
+    ["wildcard"],
+    " och starta om det."
+  ],
+  "809b225e29e3a64c": "Tailscale HTTPS är av: Tailscale körs inte. Starta Tailscale.",
+  "d65b6891a546215e": ["Tailscale HTTPS är av: Tailscale är utloggat. Kör ", ["command"], "."],
+  "9f6232fc425f5f7a": [
+    "Tailscale HTTPS är av: kommandot ",
+    ["command"],
+    " hittades inte. Installera Tailscale."
+  ],
+  "fe132415325d0906": "Tailscale HTTPS är av: Tailscale kunde inte konfigurera rutten. Se serverloggen.",
   "7435b85fbb6eabfe": ["Laddar ned uppdateringen ", ["version"]],
   "ebe3d7c09c1fc470": ["Uppdateringen ", ["version"], " har laddats ned"],
   "44493efcb69fb407": ["Uppdateringen ", ["version"], " är tillgänglig"],

@@ -1,4 +1,4 @@
-import type { ServerDirectEndpoint } from "@t3tools/contracts";
+import type { ServerDirectEndpoint, TailscaleServeFailure } from "@t3tools/contracts";
 import {
   buildTailscaleHttpsBaseUrl,
   probeTailscaleHttpsEndpoint,
@@ -12,6 +12,8 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
+import type * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import { HttpClient } from "effect/http";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as NodeNet from "node:net";
@@ -43,6 +45,15 @@ export class DirectEndpoints extends Context.Service<
   {
     readonly resolveAvailable: () => Effect.Effect<ReadonlyArray<ServerDirectEndpoint>>;
     readonly resolve: () => Effect.Effect<ReadonlyArray<ServerDirectEndpoint>>;
+    /** Why the Tailscale Serve route is off, as whoever manages it last reported. */
+    readonly tailscaleServeFailure: Effect.Effect<TailscaleServeFailure | null>;
+    /**
+     * Takes the result of each pass of the Tailscale Serve manager, null for a route that is up,
+     * and checks again whether the served address answers as this server.
+     */
+    readonly reportTailscaleServe: (failure: TailscaleServeFailure | null) => Effect.Effect<void>;
+    /** Emits now and after each report that changed the failure or the served address. */
+    readonly tailscaleServeChanges: Stream.Stream<unknown>;
   }
 >()("t3/environment/DirectEndpoints") {}
 
@@ -221,30 +232,59 @@ export const make = Effect.gen(function* () {
       : endpoints;
   });
 
-  const resolve = Effect.gen(function* () {
-    // Serve setup can fail without stopping startup; advertise only after it answers as this server.
-    if (config.tailscaleServeEnabled) {
-      const servedUrl = yield* readTailscaleStatus.pipe(
-        Effect.map((status) => status.magicDnsName),
-        Effect.flatMap((magicDnsName) => {
-          if (magicDnsName === null) return Effect.succeed(null);
-          const httpBaseUrl = buildTailscaleHttpsBaseUrl({
-            magicDnsName,
-            servePort: config.tailscaleServePort,
-          });
-          return probeTailscaleHttpsEndpoint({ baseUrl: httpBaseUrl, environmentId }).pipe(
-            Effect.map((reachable) => (reachable ? httpBaseUrl : null)),
-          );
-        }),
-        Effect.timeoutOption(TAILSCALE_ENDPOINT_TIMEOUT),
-        Effect.map(Option.flatMap(Option.fromNullishOr)),
-        Effect.orElseSucceed(() => Option.none<string>()),
-        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-        Effect.provideService(HttpClient.HttpClient, httpClient),
-      );
+  // A probe that started earlier must not undo what a later one found.
+  let servedProbeSeq = 0;
+  let servedAppliedSeq = 0;
+  const probeServed = Effect.gen(function* () {
+    const seq = ++servedProbeSeq;
+    const servedUrl = yield* readTailscaleStatus.pipe(
+      Effect.map((status) => status.magicDnsName),
+      Effect.flatMap((magicDnsName) => {
+        if (magicDnsName === null) return Effect.succeed(null);
+        const httpBaseUrl = buildTailscaleHttpsBaseUrl({
+          magicDnsName,
+          servePort: config.tailscaleServePort,
+        });
+        return probeTailscaleHttpsEndpoint({ baseUrl: httpBaseUrl, environmentId }).pipe(
+          Effect.map((reachable) => (reachable ? httpBaseUrl : null)),
+        );
+      }),
+      Effect.timeoutOption(TAILSCALE_ENDPOINT_TIMEOUT),
+      Effect.map(Option.flatMap(Option.fromNullishOr)),
+      Effect.orElseSucceed(() => Option.none<string>()),
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      Effect.provideService(HttpClient.HttpClient, httpClient),
+    );
+    if (seq > servedAppliedSeq) {
+      servedAppliedSeq = seq;
       yield* Ref.set(servedEndpoint, servedUrl);
     }
+  });
+
+  const resolve = Effect.gen(function* () {
+    // Serve setup can fail without stopping startup; advertise only after it answers as this server.
+    if (config.tailscaleServeEnabled) yield* probeServed;
     return yield* resolveAvailable();
+  });
+
+  const serveFailure = yield* Ref.make<TailscaleServeFailure | null>(null);
+  const serveRevision = yield* SubscriptionRef.make(0);
+  const reportTailscaleServe = Effect.fn("DirectEndpoints.reportTailscaleServe")(function* (
+    failure: TailscaleServeFailure | null,
+  ) {
+    const previous = yield* Ref.getAndSet(serveFailure, failure);
+    const failureChanged =
+      previous?.reason !== failure?.reason || previous?.servePort !== failure?.servePort;
+    const servedBefore = yield* Ref.get(servedEndpoint);
+    // A route that is up may not answer yet, while its certificate is issued; and one that went
+    // down, or to another app, must stop being advertised.
+    if (config.tailscaleServeEnabled && (failureChanged || Option.isNone(servedBefore))) {
+      yield* probeServed;
+    }
+    const servedAfter = yield* Ref.get(servedEndpoint);
+    if (failureChanged || Option.getOrNull(servedBefore) !== Option.getOrNull(servedAfter)) {
+      yield* SubscriptionRef.update(serveRevision, (revision) => revision + 1);
+    }
   });
 
   return DirectEndpoints.of({
@@ -252,6 +292,9 @@ export const make = Effect.gen(function* () {
     resolve: Effect.fn("DirectEndpoints.resolve")(function () {
       return resolve;
     }),
+    tailscaleServeFailure: Ref.get(serveFailure),
+    reportTailscaleServe,
+    tailscaleServeChanges: SubscriptionRef.changes(serveRevision),
   });
 });
 

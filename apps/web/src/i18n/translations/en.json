@@ -16159,6 +16159,36 @@
   "6d8afa770f773281": "Add direct route",
   "cc02b788b6488cf4": "Turn on Network access to detect Tailscale.",
   "0c2a66276421595f": "Start Tailscale to set up HTTPS access through MagicDNS.",
+  "5099b6dbc72b7034": [
+    "Tailscale HTTPS is off: Tailscale does not let this user change Serve. On Linux, run ",
+    ["command"],
+    " once."
+  ],
+  "1c6bc638bef61b43": [
+    "Tailscale HTTPS is off: HTTPS certificates are off for this tailnet. Enable them at ",
+    ["url"],
+    "."
+  ],
+  "cfb29b53d8e1703d": [
+    "Tailscale HTTPS is off: port ",
+    ["port"],
+    " already serves another server or app. Free that port or pick another one."
+  ],
+  "a556d30ed0639912": [
+    "Tailscale HTTPS is off: this Tailscale install can only proxy to localhost. Bind T3 Code to ",
+    ["loopback"],
+    " or ",
+    ["wildcard"],
+    " and restart it."
+  ],
+  "809b225e29e3a64c": "Tailscale HTTPS is off: Tailscale is not running. Start Tailscale.",
+  "d65b6891a546215e": ["Tailscale HTTPS is off: Tailscale is signed out. Run ", ["command"], "."],
+  "9f6232fc425f5f7a": [
+    "Tailscale HTTPS is off: the ",
+    ["command"],
+    " command was not found. Install Tailscale."
+  ],
+  "fe132415325d0906": "Tailscale HTTPS is off: Tailscale could not set up the route. See the server log.",
   "7435b85fbb6eabfe": ["Downloading update ", ["version"]],
   "ebe3d7c09c1fc470": ["Update ", ["version"], " downloaded"],
   "44493efcb69fb407": ["Update ", ["version"], " available"],

@@ -5,6 +5,7 @@ import { currentDesktopBootstrapToken } from "@t3tools/shared/desktopBootstrapTo
 import {
   DESKTOP_READINESS_CHALLENGE_PARAM,
   DESKTOP_READINESS_PROOF_PATH,
+  desktopTailscaleServeReportProof,
   isValidDesktopReadinessProof,
 } from "@t3tools/shared/desktopReadinessProof";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -854,14 +855,19 @@ export const make = Effect.gen(function* () {
     const persistedSettings = yield* settings.get;
     const shared = yield* sharedInputs;
     yield* wslEnvironment.preWarm(persistedSettings.wslDistro);
+    const readiness = yield* makeLaunchReadiness;
     return yield* resolveWslStartConfig({
       ...shared,
       port: backendExposure.port,
       distro: persistedSettings.wslDistro,
-      readiness: yield* makeLaunchReadiness,
+      readiness,
       hostTailscaleServe: {
         tailscaleServeEnabled: backendExposure.tailscaleServeEnabled,
         tailscaleServePort: backendExposure.tailscaleServePort,
+        signReport: (report) =>
+          desktopTailscaleServeReportProof(readiness.secret, report).pipe(
+            Effect.provideService(Mac.Mac, mac),
+          ),
       },
     }).pipe(
       Effect.provideService(DesktopEnvironment.DesktopEnvironment, environment),

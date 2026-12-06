@@ -16389,6 +16389,40 @@
   "6d8afa770f773281": "Adicionar rota direta",
   "cc02b788b6488cf4": "Ative o Acesso à rede para detectar o Tailscale.",
   "0c2a66276421595f": "Inicie o Tailscale para configurar o acesso HTTPS pelo MagicDNS.",
+  "5099b6dbc72b7034": [
+    "O Tailscale HTTPS está desativado: o Tailscale não permite que este usuário altere o Serve. No Linux, execute ",
+    ["command"],
+    " uma vez."
+  ],
+  "1c6bc638bef61b43": [
+    "O Tailscale HTTPS está desativado: os certificados HTTPS estão desativados nesta tailnet. Ative-os em ",
+    ["url"],
+    "."
+  ],
+  "cfb29b53d8e1703d": [
+    "O Tailscale HTTPS está desativado: a porta ",
+    ["port"],
+    " já atende outro servidor ou aplicativo. Libere essa porta ou escolha outra."
+  ],
+  "a556d30ed0639912": [
+    "O Tailscale HTTPS está desativado: esta instalação do Tailscale só pode encaminhar para localhost. Vincule o T3 Code a ",
+    ["loopback"],
+    " ou ",
+    ["wildcard"],
+    " e reinicie-o."
+  ],
+  "809b225e29e3a64c": "O Tailscale HTTPS está desativado: o Tailscale não está em execução. Inicie o Tailscale.",
+  "d65b6891a546215e": [
+    "O Tailscale HTTPS está desativado: o Tailscale está desconectado. Execute ",
+    ["command"],
+    "."
+  ],
+  "9f6232fc425f5f7a": [
+    "O Tailscale HTTPS está desativado: o comando ",
+    ["command"],
+    " não foi encontrado. Instale o Tailscale."
+  ],
+  "fe132415325d0906": "O Tailscale HTTPS está desativado: o Tailscale não conseguiu configurar a rota. Consulte o log do servidor.",
   "7435b85fbb6eabfe": ["Baixando a atualização ", ["version"]],
   "ebe3d7c09c1fc470": ["Atualização ", ["version"], " baixada"],
   "44493efcb69fb407": ["Atualização ", ["version"], " disponível"],

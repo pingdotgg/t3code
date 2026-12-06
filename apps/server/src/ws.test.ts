@@ -50,6 +50,8 @@ import {
   OrchestrationV2ThreadStreamItem,
   SERVER_SETTINGS_DEFAULTS_DIGEST,
   ServerConfigStreamEvent,
+  type ServerDirectEndpoint,
+  type TailscaleServeFailure,
   ServerSettingsUpdateResult,
   applyServerProviderDeltas,
   applyServerSettingsWirePatch,
@@ -1603,6 +1605,11 @@ it.effect("shell snapshots omit idle children and older settled threads only on 
 );
 
 // Build the production RPC layer; unrelated capabilities fail if this test calls them.
+const noTailscaleServe = {
+  tailscaleServeFailure: Effect.succeed(null),
+  tailscaleServeChanges: Stream.empty,
+};
+
 const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.succeed(BuiltInDrivers.SourceControlDrivers, []),
   Layer.mock(DocumentText.DocumentText)({}),
@@ -1900,6 +1907,7 @@ it.effect.each([
             ).pipe(Effect.as(targets)),
         }),
         Layer.mock(DirectEndpoints.DirectEndpoints)({
+          ...noTailscaleServe,
           resolveAvailable: () =>
             Effect.suspend(() => {
               resolveAvailableCalls += 1;
@@ -2147,6 +2155,9 @@ it.effect(
         { kind: "tailnet" as const, httpBaseUrl: "https://test.ts.net/" },
       ];
       const responses = yield* Queue.unbounded<ServerConfigStreamEvent>();
+      const serveChanges = yield* Queue.unbounded<void>();
+      let serveFailure: TailscaleServeFailure | null = null;
+      let available: ReadonlyArray<ServerDirectEndpoint> = bound;
       const configRpcServices = Layer.mergeAll(
         layerUnusedConfigRpcServices,
         Layer.mock(ExternalLauncher.ExternalLauncher)({
@@ -2167,8 +2178,10 @@ it.effect(
           resolveSettledTargets: () => Deferred.await(finishRemote).pipe(Effect.as(targets)),
         }),
         Layer.mock(DirectEndpoints.DirectEndpoints)({
-          resolveAvailable: () => Effect.succeed(bound),
+          resolveAvailable: () => Effect.sync(() => available),
           resolve: () => Deferred.await(finishDirect).pipe(Effect.as(endpoints)),
+          tailscaleServeFailure: Effect.sync(() => serveFailure),
+          tailscaleServeChanges: Stream.fromQueue(serveChanges),
         }),
         Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
           scratchRoot: Effect.succeedNone,
@@ -2269,6 +2282,25 @@ it.effect(
 
       const deltaBytes = JSON.stringify([remoteEvent, directEvent, editorsEvent]).length;
       assert.isBelow(deltaBytes, snapshotBytes * 0.25);
+
+      // Tailscale Serve going down takes its address with it, and both come back together.
+      serveFailure = { reason: "port-occupied", servePort: 443 };
+      yield* Queue.offer(serveChanges, undefined);
+      assert.deepEqual(yield* Queue.take(responses), {
+        version: 1,
+        type: "discoveryUpdated",
+        payload: { tailscaleServeFailure: serveFailure, directEndpoints: bound },
+      });
+      yield* acknowledge;
+      serveFailure = null;
+      available = endpoints;
+      yield* Queue.offer(serveChanges, undefined);
+      assert.deepEqual(yield* Queue.take(responses), {
+        version: 1,
+        type: "discoveryUpdated",
+        payload: { tailscaleServeFailure: null, directEndpoints: endpoints },
+      });
+      yield* acknowledge;
 
       yield* server.write(0, { _tag: "Interrupt", requestId, interruptors: [] });
     }).pipe(
@@ -2487,6 +2519,7 @@ it.effect("on-demand clients get provider config without workspace snapshots", (
         resolveSettledTargets: () => Effect.succeed([]),
       }),
       Layer.mock(DirectEndpoints.DirectEndpoints)({
+        ...noTailscaleServe,
         resolve: () => Effect.succeed([]),
         resolveAvailable: () => Effect.succeed([]),
       }),
@@ -2953,6 +2986,7 @@ it.effect(
           resolveSettledTargets: () => Effect.succeed([]),
         }),
         Layer.mock(DirectEndpoints.DirectEndpoints)({
+          ...noTailscaleServe,
           resolveAvailable: () => Effect.succeed([]),
           resolve: () => Effect.succeed([]),
         }),
@@ -5488,6 +5522,7 @@ it.effect(
           resolveSettledTargets: () => Effect.succeed([]),
         }),
         Layer.mock(DirectEndpoints.DirectEndpoints)({
+          ...noTailscaleServe,
           resolve: () => Effect.succeed([]),
           resolveAvailable: () => Effect.succeed([]),
         }),
@@ -5859,6 +5894,7 @@ it.effect(
           resolveSettledTargets: () => Effect.succeed([]),
         }),
         Layer.mock(DirectEndpoints.DirectEndpoints)({
+          ...noTailscaleServe,
           resolve: () => Effect.succeed([]),
           resolveAvailable: () => Effect.succeed([]),
         }),
@@ -6645,6 +6681,7 @@ it.effect(
           resolveSettledTargets: () => Effect.succeed([]),
         }),
         Layer.mock(DirectEndpoints.DirectEndpoints)({
+          ...noTailscaleServe,
           resolve: () => Effect.succeed([]),
         }),
         Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
