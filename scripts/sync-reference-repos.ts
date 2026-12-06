@@ -300,15 +300,7 @@ const applyReferenceRepoSync = Effect.fn("applyReferenceRepoSync")(function* (
   yield* runGit(plan, rootDir, [...plan.cloneArgs, checkout]);
   const commit = (yield* runGit(plan, checkout, ["rev-parse", "HEAD"])).trim();
 
-  const entries = yield* runGit(plan, checkout, ["ls-files", "--stage", "-z"]);
   yield* Effect.gen(function* () {
-    // Gitlinks are not part of the vendored reference snapshot.
-    for (const entry of entries.split("\0")) {
-      if (entry.startsWith("160000 ")) {
-        const gitlinkPath = entry.slice(entry.indexOf("\t") + 1);
-        yield* fs.remove(path.join(checkout, gitlinkPath), { recursive: true, force: true });
-      }
-    }
     yield* fs.remove(path.join(checkout, ".git"), { recursive: true });
     yield* fs.remove(target, { recursive: true, force: true });
     yield* fs.rename(checkout, target);
