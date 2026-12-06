@@ -360,10 +360,12 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     onNone: () => undefined,
     onSome: (snapshot) => ({ generation: persistGeneration, snapshot }),
   });
+  let repairBaseline: PendingPersist | undefined;
   let savedSnapshot = queuedPersist?.snapshot;
   const invalidatePendingPersistence = Effect.sync(() => {
     persistGeneration += 1;
     queuedPersist = undefined;
+    repairBaseline = undefined;
     savedSnapshot = undefined;
   }).pipe(Effect.andThen(Queue.clear(persistence)), Effect.asVoid);
   const queuePersist = (
@@ -374,6 +376,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       if (generation !== persistGeneration) return Effect.void;
       const pending: PendingPersist = { generation, snapshot };
       queuedPersist = pending;
+      repairBaseline = undefined;
       return Queue.offer(persistence, pending).pipe(Effect.asVoid);
     });
 
@@ -501,6 +504,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       readonly resetHistory?: boolean;
       readonly history?: ThreadHistoryMeta;
       readonly clearError?: boolean;
+      readonly captureRepairBaseline?: boolean;
     },
   ) {
     const waiting = yield* Ref.get(awaitingCompletion);
@@ -542,6 +546,21 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           yield* Ref.get(acceptsBoundedSocketSnapshots),
         ),
       );
+    } else if (
+      options?.captureRepairBaseline === true &&
+      !next.history.expanded &&
+      queuedPersist?.generation !== persistGeneration
+    ) {
+      const snapshotSequence = yield* SubscriptionRef.get(lastSequence);
+      repairBaseline = {
+        generation: persistGeneration,
+        snapshot: snapshotToPersist(
+          snapshotSequence,
+          thread,
+          next.history,
+          yield* Ref.get(acceptsBoundedSocketSnapshots),
+        ),
+      };
     }
   });
 
@@ -557,21 +576,23 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   let restoringDeleted = false;
   let parkedDeleted = false;
   let recheckingConfirmedDeletion = false;
-  let allowSocketRecheck = false;
+  let allowSocketRecheck = initialState.status === "deleted";
   let reloadQueuedForAttempt = false;
   let restorationGeneration = 0;
   let activeRestorationGeneration: number | undefined;
   let dispatchedRestorationGeneration: number | undefined;
   let lastSession: unknown;
+  let shellAppearanceVersion = 0;
+  let consumedShellAppearanceVersion = 0;
   let unregisterShellAppearance: (() => void) | undefined;
-  const shellReappearanceSignals = yield* Queue.sliding<void>(1);
-  const setParkedDeleted = (parked: boolean) => {
-    const shouldPark = parked && (resumeCache === undefined || resumeCache.owner === owner);
-    parkedDeleted = shouldPark;
-    if (shouldPark) {
+  const shellReappearanceSignals = yield* Queue.sliding<number>(1);
+  const setWatchingShellAppearance = (watching: boolean) => {
+    const shouldWatch = watching && (resumeCache === undefined || resumeCache.owner === owner);
+    if (shouldWatch) {
       if (unregisterShellAppearance !== undefined) return;
       unregisterShellAppearance = onShellThreadAppeared(supervisor, threadId, () => {
-        Queue.offerUnsafe(shellReappearanceSignals, undefined);
+        shellAppearanceVersion += 1;
+        Queue.offerUnsafe(shellReappearanceSignals, shellAppearanceVersion);
       });
       return;
     }
@@ -579,7 +600,13 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     unregisterShellAppearance = undefined;
     unsubscribe?.();
   };
-  yield* Effect.addFinalizer(() => Effect.sync(() => setParkedDeleted(false)));
+  if (initialState.status === "deleted") setWatchingShellAppearance(true);
+  yield* Effect.addFinalizer(() =>
+    Effect.sync(() => {
+      parkedDeleted = false;
+      setWatchingShellAppearance(false);
+    }),
+  );
   const beginDeletedRestoration = (): number | undefined => {
     if ((resumeCache !== undefined && resumeCache.owner !== owner) || reloadQueuedForAttempt) {
       return undefined;
@@ -587,7 +614,9 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     reloadQueuedForAttempt = true;
     httpMisses = 0;
     restoringDeleted = true;
-    setParkedDeleted(false);
+    parkedDeleted = false;
+    setWatchingShellAppearance(true);
+    consumedShellAppearanceVersion = shellAppearanceVersion;
     recheckingConfirmedDeletion = false;
     allowSocketRecheck = false;
     const generation = ++restorationGeneration;
@@ -595,9 +624,14 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     if (resumeCache?.owner === owner) resumeCache.snapshot = undefined;
     return generation;
   };
-  const parkDeleted = Effect.fnUntraced(function* () {
-    yield* applyLock.withPermits(1)(
+  const parkOrRetryPendingShellRestore = Effect.fnUntraced(function* () {
+    return yield* applyLock.withPermits(1)(
       Effect.gen(function* () {
+        if (shellAppearanceVersion > consumedShellAppearanceVersion) {
+          reloadQueuedForAttempt = false;
+          const retryGeneration = beginDeletedRestoration();
+          if (retryGeneration !== undefined) return retryGeneration;
+        }
         restoringDeleted = false;
         recheckingConfirmedDeletion = false;
         allowSocketRecheck = false;
@@ -623,18 +657,18 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         if (nextState !== current) {
           yield* SubscriptionRef.set(state, nextState);
         }
-        if (confirmedDeletionRecovery) {
-          committed = {
-            state: nextState,
-            sequence: nextState.sequence,
-            acceptsBoundedSnapshots: yield* Ref.get(acceptsBoundedSocketSnapshots),
-            persisted: false,
-          };
-          if (resumeCache?.owner === owner) resumeCache.snapshot = undefined;
-        } else {
-          yield* remember;
+        committed = {
+          state: nextState,
+          sequence: nextState.sequence,
+          acceptsBoundedSnapshots: yield* Ref.get(acceptsBoundedSocketSnapshots),
+          persisted: false,
+        };
+        if (resumeCache?.owner === owner) {
+          resumeCache.snapshot = confirmedDeletionRecovery ? undefined : committed;
         }
-        setParkedDeleted(true);
+        parkedDeleted = true;
+        setWatchingShellAppearance(true);
+        return undefined;
       }),
     );
   });
@@ -653,7 +687,9 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     reloadQueuedForAttempt = false;
     activeRestorationGeneration = undefined;
     restorationGeneration += 1;
-    setParkedDeleted(false);
+    parkedDeleted = false;
+    setWatchingShellAppearance(false);
+    consumedShellAppearanceVersion = shellAppearanceVersion;
     recheckingConfirmedDeletion = false;
     allowSocketRecheck = false;
     yield* Ref.set(awaitingCompletion, false);
@@ -717,9 +753,13 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         (item) => item.event.type === "thread.deleted" && item.event.threadId === threadId,
       );
       if (deletedAgain) {
+        const hadPendingRestoration =
+          activeRestorationGeneration !== undefined ||
+          dispatchedRestorationGeneration !== undefined;
         httpMisses = 0;
         yield* SubscriptionRef.set(lastSequence, sequence);
         yield* setDeleted();
+        if (hadPendingRestoration) setWatchingShellAppearance(true);
         return;
       }
       // A reimported thread reuses this id while the subscription is open. Queue one fresh
@@ -868,7 +908,9 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       restoringDeleted = false;
       reloadQueuedForAttempt = false;
       activeRestorationGeneration = undefined;
-      setParkedDeleted(false);
+      parkedDeleted = false;
+      setWatchingShellAppearance(false);
+      consumedShellAppearanceVersion = shellAppearanceVersion;
       recheckingConfirmedDeletion = false;
       allowSocketRecheck = false;
       httpMisses = 0;
@@ -883,8 +925,12 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       yield* setThread(
         projection,
         hasProgressiveHistory
-          ? { history: historyMetaFromSnapshot({ ...item, projection }), clearError: true }
-          : { resetHistory: true, clearError: true },
+          ? {
+              history: historyMetaFromSnapshot({ ...item, projection }),
+              clearError: true,
+              captureRepairBaseline: true,
+            }
+          : { resetHistory: true, clearError: true, captureRepairBaseline: true },
       );
       return;
     }
@@ -1206,13 +1252,15 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           const saved =
             queuedPersist?.generation === generation
               ? queuedPersist.snapshot
-              : generation === 0
-                ? Option.getOrUndefined(
-                    yield* cache
-                      .loadThread(environmentId, threadId)
-                      .pipe(Effect.orElseSucceed(() => Option.none())),
-                  )
-                : undefined;
+              : repairBaseline?.generation === generation
+                ? repairBaseline.snapshot
+                : generation === 0
+                  ? Option.getOrUndefined(
+                      yield* cache
+                        .loadThread(environmentId, threadId)
+                        .pipe(Effect.orElseSucceed(() => Option.none())),
+                    )
+                  : undefined;
           if (saved === undefined || generation !== persistGeneration) return;
           const projection = settleTurnItems(threadId, saved.projection, latestItems);
           if (projection !== saved.projection) {
@@ -1270,7 +1318,8 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
                 const current = yield* SubscriptionRef.get(state);
                 if (current.status !== "deleted" || !parkedDeleted) return false;
               }
-              setParkedDeleted(false);
+              parkedDeleted = false;
+              consumedShellAppearanceVersion = shellAppearanceVersion;
               dispatchedRestorationGeneration = undefined;
               recheckingConfirmedDeletion = false;
               allowSocketRecheck = true;
@@ -1282,11 +1331,16 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   });
 
   const shellReappearances = Stream.fromQueue(shellReappearanceSignals).pipe(
-    Stream.filterEffect(() =>
+    Stream.filterEffect((version) =>
       applyLock.withPermits(1)(
         Effect.gen(function* () {
+          if (version <= consumedShellAppearanceVersion) return false;
           const current = yield* SubscriptionRef.get(state);
-          if (current.status !== "deleted" || !parkedDeleted) return false;
+          if (current.status !== "deleted" && !confirmedDeletionRecovery && !restoringDeleted) {
+            consumedShellAppearanceVersion = version;
+            return false;
+          }
+          if (!parkedDeleted) return false;
           const generation = beginDeletedRestoration();
           if (generation === undefined) return false;
           dispatchedRestorationGeneration = generation;
@@ -1365,11 +1419,21 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
             catchUp = [];
             reloadQueuedForAttempt = false;
             if (cancelled) {
-              setParkedDeleted(true);
+              if (shellAppearanceVersion > consumedShellAppearanceVersion) {
+                const generation = beginDeletedRestoration();
+                if (generation !== undefined) {
+                  reloadQueuedForAttempt = false;
+                  lastSession = session;
+                  return false;
+                }
+              }
+              parkedDeleted = true;
+              setWatchingShellAppearance(true);
               return true;
             }
-            setParkedDeleted(false);
+            parkedDeleted = false;
             if (sessionChanged) {
+              consumedShellAppearanceVersion = shellAppearanceVersion;
               recheckingConfirmedDeletion = false;
               allowSocketRecheck = true;
             }
@@ -1416,6 +1480,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
               }),
             ),
           );
+          consumedShellAppearanceVersion = shellAppearanceVersion;
           const httpResult: ThreadSnapshotLoader.ThreadSnapshotLoadResult =
             yield* snapshotLoader.load(prepared, threadId);
           switch (httpResult._tag) {
@@ -1435,14 +1500,20 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
                   restoringDeleted = false;
                   reloadQueuedForAttempt = false;
                   activeRestorationGeneration = undefined;
-                  setParkedDeleted(false);
+                  parkedDeleted = false;
+                  setWatchingShellAppearance(false);
+                  consumedShellAppearanceVersion = shellAppearanceVersion;
                   yield* invalidatePendingPersistence;
                   yield* SubscriptionRef.set(lastSequence, httpResult.snapshot.snapshotSequence);
                   const history: ThreadHistoryMeta =
                     httpResult.history !== undefined
                       ? historyMetaFromSnapshot({ ...httpResult.snapshot, ...httpResult.history })
                       : EMPTY_THREAD_HISTORY_META;
-                  yield* setThread(httpResult.snapshot.projection, { history, clearError: true });
+                  yield* setThread(httpResult.snapshot.projection, {
+                    history,
+                    clearError: true,
+                    captureRepairBaseline: true,
+                  });
                   yield* remember;
                 }),
               );
@@ -1451,7 +1522,13 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
             }
             case "missing": {
               if (recheckDeletion || restoringDeleted || confirmedDeletionRecovery) {
-                yield* parkDeleted();
+                const retryGeneration = yield* parkOrRetryPendingShellRestore();
+                if (retryGeneration !== undefined) {
+                  yield* Queue.offer(resubscribes, {
+                    kind: "restoration",
+                    generation: retryGeneration,
+                  });
+                }
                 return yield* Effect.never;
               }
               if ((yield* SubscriptionRef.get(state)).status !== "deleted") yield* setDeleted();
@@ -1466,7 +1543,13 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
             case "unavailable": {
               if (recheckDeletion) {
                 if (!allowSocketRecheck) {
-                  yield* parkDeleted();
+                  const retryGeneration = yield* parkOrRetryPendingShellRestore();
+                  if (retryGeneration !== undefined) {
+                    yield* Queue.offer(resubscribes, {
+                      kind: "restoration",
+                      generation: retryGeneration,
+                    });
+                  }
                   return yield* Effect.never;
                 }
                 allowSocketRecheck = false;
@@ -1556,13 +1639,24 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
                 if (!recheckingConfirmedDeletion) {
                   recheckingConfirmedDeletion = true;
                   allowSocketRecheck = true;
-                  setParkedDeleted(false);
+                  parkedDeleted = false;
+                  setWatchingShellAppearance(true);
+                  consumedShellAppearanceVersion = shellAppearanceVersion;
                   httpMisses = 0;
                   yield* Queue.offer(resubscribes, { kind: "retry" });
+                } else if (shellAppearanceVersion > consumedShellAppearanceVersion) {
+                  const retryGeneration = beginDeletedRestoration();
+                  if (retryGeneration !== undefined) {
+                    yield* Queue.offer(resubscribes, {
+                      kind: "restoration",
+                      generation: retryGeneration,
+                    });
+                  }
                 } else {
                   recheckingConfirmedDeletion = false;
                   allowSocketRecheck = false;
-                  setParkedDeleted(true);
+                  parkedDeleted = true;
+                  setWatchingShellAppearance(true);
                 }
               }),
             );

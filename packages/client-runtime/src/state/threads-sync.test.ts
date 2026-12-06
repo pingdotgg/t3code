@@ -3366,4 +3366,272 @@ describe("EnvironmentThreads", () => {
       expect(saved[0]?.projection.turnItems[0]?.status).toBe("completed");
     }),
   );
+
+  it.effect(
+    "retains a shell restore signal arriving during an in-flight HTTP deletion recheck or shell reload",
+    () =>
+      Effect.gen(function* () {
+        const confirmedDeletedError = new OrchestrationV2GetThreadProjectionError({
+          threadId: THREAD_ID,
+          message: "Deleted on host",
+          confirmedDeleted: true,
+        });
+        const firstHttpStarted = yield* Deferred.make<void>();
+        const releaseFirstHttp = yield* Deferred.make<ThreadSnapshotLoadResult>();
+        const restoredProjection: OrchestrationV2ThreadProjection = {
+          ...BASE_PROJECTION,
+          thread: { ...BASE_PROJECTION.thread, title: "Restored during in-flight HTTP" },
+        };
+        const harness = yield* makeHarness({
+          cached: BASE_PROJECTION,
+          withShell: true,
+          loadHttpSnapshot: (call) =>
+            call === 1
+              ? Deferred.succeed(firstHttpStarted, undefined).pipe(
+                  Effect.andThen(Deferred.await(releaseFirstHttp)),
+                )
+              : Effect.succeed({
+                  _tag: "present",
+                  snapshot: { snapshotSequence: 9, projection: restoredProjection },
+                }),
+          streamFor: (count) =>
+            count === 1
+              ? Stream.fail(confirmedDeletedError)
+              : Stream.concat(Stream.make(synchronized()), Stream.never),
+        });
+
+        yield* Deferred.await(firstHttpStarted);
+        // Shell learns the thread was restored while the first HTTP recheck is still in flight.
+        yield* Queue.offerAll(harness.shellInputs, [
+          {
+            kind: "snapshot",
+            snapshot: {
+              ...v2ShellSnapshot,
+              snapshotSequence: 9,
+              threads: [{ ...v2ThreadShell, title: "Restored during in-flight HTTP" }],
+            },
+          },
+          { kind: "synchronized" },
+        ]);
+        yield* SubscriptionRef.changes(harness.shellState!).pipe(
+          Stream.filter((shell) => shell.status === "live"),
+          Stream.runHead,
+        );
+
+        // Delayed first HTTP recheck resolves with a stale miss.
+        yield* Deferred.succeed(releaseFirstHttp, { _tag: "missing" });
+
+        const restored = yield* awaitThreadState(
+          harness.observed,
+          (value) =>
+            value.status === "live" &&
+            Option.isSome(value.data) &&
+            value.data.value.thread.title === "Restored during in-flight HTTP",
+        );
+        expect(restored.sequence).toBe(9);
+        expect(yield* SubscriptionRef.get(harness.loaderCalls)).toBe(2);
+        expect(hasWatchedShellThreads(harness.supervisor)).toBe(false);
+      }),
+  );
+
+  it.effect(
+    "reopening a retained deletion parks without re-announcing empty requests and allows one socket recheck when HTTP is unavailable",
+    () =>
+      Effect.gen(function* () {
+        const resumeCache: NonNullable<Parameters<typeof makeEnvironmentThreadState>[1]> = {
+          snapshot: undefined,
+          owner: undefined,
+        };
+        const announced: ThreadRequestsResolved[] = [];
+        yield* Effect.acquireRelease(
+          Effect.sync(() => onThreadRequestsResolved((event) => announced.push(event))),
+          (unsubscribe) => Effect.sync(unsubscribe),
+        );
+
+        const scope1 = yield* Scope.make();
+        const harness1 = yield* makeHarness({
+          cached: BASE_PROJECTION,
+          resumeCache,
+        }).pipe(Effect.provideService(Scope.Scope, scope1));
+        yield* awaitThreadState(harness1.observed, (value) => value.status === "live");
+        yield* Queue.offer(harness1.inputs, deleted(CACHED_SNAPSHOT_SEQUENCE + 1));
+        yield* awaitThreadState(harness1.observed, (value) => value.status === "deleted");
+        const announcementsAfterDelete = announced.length;
+        expect(announcementsAfterDelete).toBeGreaterThan(0);
+        yield* Scope.close(scope1, Exit.void);
+        expect(resumeCache.snapshot?.state.status).toBe("deleted");
+
+        // Reopen with HTTP missing: must park without re-announcing empty requests.
+        const scope2 = yield* Scope.make();
+        const harness2 = yield* makeHarness({
+          resumeCache,
+          httpSnapshot: { _tag: "missing" },
+        }).pipe(Effect.provideService(Scope.Scope, scope2));
+        yield* awaitLoaderCalls(harness2, 1);
+        yield* TestClock.adjust("5 seconds");
+        expect(yield* SubscriptionRef.get(harness2.loaderCalls)).toBe(1);
+        expect(announced.length).toBe(announcementsAfterDelete);
+        expect(resumeCache.snapshot?.state.status).toBe("deleted");
+        yield* Scope.close(scope2, Exit.void);
+
+        // Reopen with HTTP unavailable: must allow one socket recheck and recover restored snapshot.
+        const restoredProjection: OrchestrationV2ThreadProjection = {
+          ...BASE_PROJECTION,
+          thread: { ...BASE_PROJECTION.thread, title: "Restored on retained remount" },
+        };
+        const scope3 = yield* Scope.make();
+        const harness3 = yield* makeHarness({
+          resumeCache,
+          httpSnapshot: { _tag: "unavailable" },
+          streamFor: () =>
+            Stream.concat(
+              Stream.make(
+                { kind: "snapshot", snapshotSequence: 10, projection: restoredProjection },
+                synchronized(),
+              ),
+              Stream.never,
+            ),
+        }).pipe(Effect.provideService(Scope.Scope, scope3));
+        const restored = yield* awaitThreadState(
+          harness3.observed,
+          (value) =>
+            value.status === "live" &&
+            Option.isSome(value.data) &&
+            value.data.value.thread.title === "Restored on retained remount",
+        );
+        expect(restored.sequence).toBe(10);
+        expect(yield* SubscriptionRef.get(harness3.subscriptionCount)).toBe(1);
+        yield* Scope.close(scope3, Exit.void);
+      }),
+  );
+
+  it.effect(
+    "repairs expanded-history pending work against the current generation's replacement snapshot without deletion",
+    () =>
+      Effect.gen(function* () {
+        const at = DateTime.makeUnsafe("2026-06-20T00:00:00.000Z");
+        const runId = RunId.make("run-replacement-repair");
+        const pendingCommand = (
+          status: "running" | "completed",
+        ): Extract<OrchestrationV2TurnItem, { type: "command_execution" }> => ({
+          id: TurnItemId.make("replacement-bg-command"),
+          threadId: THREAD_ID,
+          runId,
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 1,
+          status,
+          title: null,
+          startedAt: at,
+          completedAt: status === "completed" ? at : null,
+          updatedAt: at,
+          type: "command_execution",
+          input: "sleep 10",
+          output: "",
+          ...(status === "completed" ? { exitCode: 0 } : {}),
+        });
+        const runningRun = (status: "running" | "completed") => ({
+          id: runId,
+          threadId: THREAD_ID,
+          ordinal: 1,
+          providerInstanceId: BASE_PROJECTION.thread.providerInstanceId,
+          modelSelection: BASE_PROJECTION.thread.modelSelection,
+          providerThreadId: null,
+          userMessageId: MessageId.make("message-replacement-repair"),
+          rootNodeId: null,
+          activeAttemptId: null,
+          status,
+          requestedAt: at,
+          startedAt: at,
+          completedAt: status === "completed" ? at : null,
+          checkpointId: null,
+          contextHandoffId: null,
+        });
+        const runningItem = pendingCommand("running");
+        const runningProjection: OrchestrationV2ThreadProjection = {
+          ...BASE_PROJECTION,
+          runs: [runningRun("running")],
+          turnItems: [runningItem],
+          visibleTurnItems: [
+            {
+              position: 0,
+              visibility: "local",
+              sourceThreadId: THREAD_ID,
+              sourceItemId: runningItem.id,
+              item: runningItem,
+            },
+          ],
+        };
+        const attempt2Queue = yield* Queue.unbounded<OrchestrationV2ThreadStreamItem>();
+        const scope = yield* Scope.make();
+        const harness = yield* makeHarness({
+          cached: runningProjection,
+          cachedHistory: { historyCursor: "older-7", hasMoreHistory: true },
+          historyHttpClient: HttpClient.make((request) =>
+            Effect.succeed(
+              HttpClientResponse.fromWeb(
+                request,
+                Response.json({
+                  snapshotSequence: CACHED_SNAPSHOT_SEQUENCE,
+                  items: [],
+                  subagents: [],
+                  nextCursor: null,
+                  hasMoreHistory: false,
+                }),
+              ),
+            ),
+          ),
+          getTurnItem: () => Effect.succeed({ item: pendingCommand("completed") }),
+          streamFor: (count) =>
+            count === 1
+              ? Stream.fromEffect(Effect.die("replay decode defect"))
+              : Stream.concat(
+                  Stream.make(
+                    {
+                      kind: "snapshot",
+                      snapshotSequence: CACHED_SNAPSHOT_SEQUENCE,
+                      projection: runningProjection,
+                      historyCursor: "older-7",
+                      hasMoreHistory: true,
+                      latestLocalTurnOrdinal: 1,
+                    },
+                    synchronized(),
+                  ),
+                  Stream.fromQueue(attempt2Queue),
+                ),
+        }).pipe(Effect.provideService(Scope.Scope, scope));
+
+        yield* awaitThreadState(harness.observed, (value) => value.status === "live");
+        expect(yield* SubscriptionRef.get(harness.subscriptionCount)).toBe(2);
+        expect(yield* harness.loadEarlier()).toEqual({ _tag: "loaded" });
+        expect((yield* SubscriptionRef.get(harness.threadState)).history.expanded).toBe(true);
+
+        yield* Queue.offer(attempt2Queue, {
+          kind: "event",
+          sequence: CACHED_SNAPSHOT_SEQUENCE + 1,
+          event: {
+            id: EventId.make("event-replacement-repair-run-completed"),
+            type: "run.updated",
+            threadId: THREAD_ID,
+            runId,
+            occurredAt: at,
+            payload: runningRun("completed"),
+          },
+        });
+        yield* awaitThreadState(
+          harness.observed,
+          (value) => value.sequence === CACHED_SNAPSHOT_SEQUENCE + 1,
+        );
+
+        yield* harness.reconcilePendingWork;
+        yield* Scope.close(scope, Exit.void);
+
+        const saved = yield* Ref.get(harness.savedThreads);
+        expect(saved).toHaveLength(1);
+        expect(saved[0]?.projection.turnItems[0]?.status).toBe("completed");
+      }),
+  );
 });
