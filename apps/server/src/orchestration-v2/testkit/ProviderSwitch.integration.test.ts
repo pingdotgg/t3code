@@ -649,6 +649,7 @@ describe("orchestration v2 provider switching", () => {
     { failOpenSession: false, rollback: "truncates", native: true },
     { failOpenSession: true, rollback: "replaces_provider_thread", native: true },
     { failOpenSession: true, rollback: "truncates", native: true, pendingEditDelivery: true },
+    { failOpenSession: true, rollback: "truncates", native: true, slashBeforeEdit: true },
     {
       failOpenSession: false,
       rollback: "replaces_native_thread",
@@ -656,13 +657,14 @@ describe("orchestration v2 provider switching", () => {
       refuseEdit: true,
     },
   ] as const)(
-    "edits the first handoff prompt after a failure (open=$failOpenSession, rollback=$rollback, refuseEdit=$refuseEdit, pendingEditDelivery=$pendingEditDelivery)",
+    "edits the first handoff prompt after a failure (open=$failOpenSession, rollback=$rollback, refuseEdit=$refuseEdit, pendingEditDelivery=$pendingEditDelivery, slashBeforeEdit=$slashBeforeEdit)",
     (scenario) =>
       Effect.gen(function* () {
         const refuseEdit = "refuseEdit" in scenario;
         const pendingEditDelivery = "pendingEditDelivery" in scenario;
+        const slashBeforeEdit = "slashBeforeEdit" in scenario;
         const editReply = "The lavender notebook was saved.";
-        const name = `failed-predecessor-${scenario.failOpenSession}-${scenario.rollback}-${refuseEdit}`;
+        const name = `failed-predecessor-${scenario.failOpenSession}-${scenario.rollback}-${refuseEdit}-${pendingEditDelivery}-${slashBeforeEdit}`;
         const cwd = yield* checkpointWorkspace(name);
         const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
         const refuseStarts = yield* Ref.make(0);
@@ -832,6 +834,45 @@ describe("orchestration v2 provider switching", () => {
             assert.include(delivered, "edited destination");
             assert.include(delivered, "continue after refusal");
             assert.notInclude(delivered, "discard later prompt");
+            return;
+          }
+          if (slashBeforeEdit) {
+            yield* send("/goal", target);
+            const afterSlash = yield* orchestrator.getThreadProjection(threadId);
+            const slashRun = afterSlash.runs.at(-1)!;
+            const slashTurn = (yield* Ref.get(capturedTurns)).at(-1)!;
+            assert.equal(slashRun.status, "completed");
+            assert.equal(slashTurn.text, "/goal");
+            assert.isUndefined(
+              afterSlash.contextHandoffs.find((record) => record.id === handoff!.id)?.delivery,
+            );
+
+            yield* send("edited destination", target);
+            yield* send("continue normally", target);
+            const turns = yield* Ref.get(capturedTurns);
+            const edited = turns.at(-2)!;
+            assert.equal(edited.nativeThreadId, slashTurn.nativeThreadId);
+            assert.include(edited.text, "edited destination");
+            assert.lengthOf(edited.text.split(original), 2);
+            assert.notInclude(edited.text, "original destination");
+            assert.notInclude(edited.text, "discard later prompt");
+            assert.equal(turns.at(-1)!.text, "continue normally");
+            assert.equal(turns.at(-1)!.nativeThreadId, edited.nativeThreadId);
+            const final = yield* orchestrator.getThreadProjection(threadId);
+            assert.deepEqual(
+              final.contextHandoffs.map((record) => record.id),
+              [handoff!.id],
+            );
+            assert.equal(
+              final.contextHandoffs.find((record) => record.id === handoff!.id)?.delivery?.status,
+              "inline",
+            );
+            assert.equal(
+              final.turnItems.find(
+                (item) => item.type === "handoff" && item.contextHandoffId === handoff!.id,
+              )?.runId,
+              slashRun.id,
+            );
             return;
           }
           if (pendingEditDelivery) {

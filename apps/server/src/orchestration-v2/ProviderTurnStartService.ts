@@ -734,14 +734,18 @@ export const layer: Layer.Layer<
       const deliveredAttemptIds = new Set(
         projection.providerTurns.filter(isDeliveredProviderTurn).map((turn) => turn.runAttemptId),
       );
-      const hasKeptAcceptedRunAfter = (ordinal: number) => {
+      const slashCommandMessageIds = new Set(
+        projection.messages.filter(isSlashCommandMessage).map((candidate) => candidate.id),
+      );
+      const keptAcceptedRunsAfter = (ordinal: number) => {
         const deliveredRunIds = new Set(
           projection.attempts
             .filter((attempt) => deliveredAttemptIds.has(attempt.id))
             .map((attempt) => attempt.runId),
         );
-        return projection.runs.some(
+        return projection.runs.filter(
           (source) =>
+            source.providerThreadId === run.providerThreadId &&
             source.ordinal > ordinal &&
             source.ordinal < run.ordinal &&
             source.status !== "rolled_back" &&
@@ -762,19 +766,33 @@ export const layer: Layer.Layer<
               projection.contextHandoffs,
             )
           : undefined;
-      const rewoundHandoff =
+      const isRewoundBoundaryHandoff =
         firstHandoff !== undefined &&
         (firstHandoff.delivery === undefined || firstHandoff.delivery.status === "pending") &&
         projection.runs.some(
           (source) => source.id === firstHandoff.targetRunId && source.status === "rolled_back",
-        ) &&
-        !hasKeptAcceptedRunAfter(firstHandoff.coveredRunOrdinals.to)
+        );
+      const keptAcceptedAfterFirstHandoff = isRewoundBoundaryHandoff
+        ? keptAcceptedRunsAfter(firstHandoff.coveredRunOrdinals.to)
+        : [];
+      const rewoundHandoff =
+        isRewoundBoundaryHandoff && keptAcceptedAfterFirstHandoff.length === 0
+          ? firstHandoff
+          : undefined;
+      // Slash commands defer inline delivery, so keep the rewound handoff pending until a prompt consumes it.
+      const deferredRewoundHandoff =
+        isRewoundBoundaryHandoff &&
+        firstHandoff.delivery === undefined &&
+        keptAcceptedAfterFirstHandoff.every((source) =>
+          slashCommandMessageIds.has(source.userMessageId),
+        )
           ? firstHandoff
           : undefined;
       const isPendingForRun = (handoff: OrchestrationV2ContextHandoff, anyProviderThread = false) =>
         handoff.status === "ready" &&
         (handoff.targetRunId === run.id ||
           handoff === rewoundHandoff ||
+          handoff === deferredRewoundHandoff ||
           isForkHistoryOfRewoundRun(handoff) ||
           ((anyProviderThread || handoff.toProviderThreadId === run.providerThreadId) &&
             projection.runs.some(
@@ -797,10 +815,7 @@ export const layer: Layer.Layer<
                   (source.status === "completed" &&
                     handoff.delivery === undefined &&
                     // Slash command turns defer history to the next turn.
-                    projection.messages.some(
-                      (message) =>
-                        message.id === source.userMessageId && isSlashCommandMessage(message),
-                    ))),
+                    slashCommandMessageIds.has(source.userMessageId))),
             )));
       const isSideChatHandoff = (handoff: OrchestrationV2ContextHandoff) =>
         projection.thread.lineage.sideChat === true &&
