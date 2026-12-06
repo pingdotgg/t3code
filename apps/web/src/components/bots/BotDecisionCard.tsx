@@ -169,7 +169,7 @@ export function BotDecisionCard({
 
   const riskBadge = RISK_BADGES[decision.risk];
   const isProtected = isProtectedActionClass(decision.actionClass, protectedDomains);
-  const canAutoAllow = decision.risk !== "high" && !isProtected;
+  const canAutoAllow = decision.risk !== "high" && !isProtected && decision.actionKind !== "custom";
   const proposedPreview = formatProposedAction(decision.proposedActionJson);
   const evidenceItems = buildKeyedEvidence(decision.evidence);
   const hasDetails = evidenceItems.length > 0 || proposedPreview.length > 0;

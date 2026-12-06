@@ -412,6 +412,10 @@ export const layerHooks = Layer.effect(
           assistantChars: input.assistantText.length,
         },
       });
+      // A turn may author or update <workspace>/app/index.html on disk without calling bot_state.
+      if (Option.isSome(eventsOption)) {
+        yield* eventsOption.value.publish({ type: "cockpitChanged" });
+      }
     });
 
     return BotPlatformHooks.of({

@@ -40,7 +40,8 @@ export function BotDecisionCard(props: {
   const { decision } = props;
   const busy = props.busy === true;
   const protectedClass = isActionClassProtected(decision.actionClass, props.protectedDomains);
-  const autoAllowAvailable = !protectedClass && decision.risk !== "high";
+  const autoAllowAvailable =
+    !protectedClass && decision.risk !== "high" && decision.actionKind !== "custom";
   const riskLabel =
     decision.risk === "high"
       ? gt("High risk")
@@ -198,7 +199,7 @@ export function BotDecisionCard(props: {
           </View>
         </View>
       )}
-      {autoAllowAvailable || tweakOpen ? null : (
+      {autoAllowAvailable || tweakOpen || (!protectedClass && decision.risk !== "high") ? null : (
         <Text className="text-2xs text-foreground-muted">
           {protectedClass
             ? gt("Auto-allow stays off for protected classes.")
