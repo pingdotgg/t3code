@@ -384,6 +384,15 @@ export const removeEnvironmentSpeechModel = (prepared: PreparedConnection, model
     run: ({ client, headers }) => client.removeModel({ headers, payload: { modelId } }),
   });
 
+export const unloadEnvironmentSpeechModel = (prepared: PreparedConnection) =>
+  request({
+    group: "voice",
+    prepared,
+    method: "POST",
+    path: (urls) => urls.unloadModel(),
+    run: ({ client, headers }) => client.unloadModel({ headers }),
+  });
+
 export const getSpeechSynthesisModels = (
   prepared: PreparedConnection,
   provider: SpeechSynthesisProvider,

@@ -458,13 +458,13 @@ it.live("reports V2 thread HTTP and WebSocket transfer budgets", () =>
               const workAnchor = rows.find((row) => row.item.deferredWork !== undefined);
               return { http, rows: rows.length, cursor: snapshot.historyCursor, workAnchor };
             });
-          const readHistoryPage = (cursor: string, query: string) =>
+          const readHistoryPage = (cursor: string, query: string, expectMore: boolean) =>
             Effect.gen(function* () {
               const http = yield* get(
                 `${longTurnPath}/history?cursor=${encodeURIComponent(cursor)}&${query}`,
               );
               const page = yield* decodeHistoryPage(decoded(http));
-              assert.isTrue(page.hasMoreHistory);
+              assert.equal(page.hasMoreHistory, expectMore);
               return { http, rows: page.items.length };
             });
           const readShell = (query: string) =>
@@ -510,8 +510,12 @@ it.live("reports V2 thread HTTP and WebSocket transfer budgets", () =>
           const longTurnRunningColdOpen = yield* readColdOpen(CLIENT_BOUNDED_QUERY);
           const { cursor } = longTurnRunningColdOpen;
           if (cursor === null) return yield* Effect.die("Expected older long-turn history");
-          const longTurnRunningHistoryPageLegacy = yield* readHistoryPage(cursor, "");
-          const longTurnRunningHistoryPage = yield* readHistoryPage(cursor, CLIENT_HISTORY_QUERY);
+          const longTurnRunningHistoryPageLegacy = yield* readHistoryPage(cursor, "", false);
+          const longTurnRunningHistoryPage = yield* readHistoryPage(
+            cursor,
+            CLIENT_HISTORY_QUERY,
+            false,
+          );
 
           // Once it finishes, its work stays on the server until a group is expanded.
           yield* sink.write({ events: finishLongTurn! });
@@ -522,6 +526,7 @@ it.live("reports V2 thread HTTP and WebSocket transfer budgets", () =>
           const longTurnWorkPage = yield* readHistoryPage(
             workAnchor.item.deferredWork.cursor,
             `view=work&throughEntryId=${encodeURIComponent(workAnchor.sourceItemId)}&compactIds=1`,
+            true,
           );
           // Mobile opens a thread over the socket alone.
           const socketOpen = yield* open({ thread: LONG_TURN_THREAD_ID });
@@ -570,7 +575,8 @@ it.live("reports V2 thread HTTP and WebSocket transfer budgets", () =>
           );
           yield* decodeShellResumable(decoded(fleetShellResumeHttp));
           const fleetShellResume = { http: fleetShellResumeHttp, rows: 0 };
-          // A cursor too old to replay gets the snapshot in the same answer.
+          // A cursor too old to replay, from before the fleet's 142 chats changed, gets the snapshot
+          // in the same answer: replaying that many rows is about 230 KB.
           const staleShellReload = yield* readShell(clientShellResumeQuery(sequence));
           assert.equal(staleShellReload.rows, fleetShell.rows);
           // When that request fails, the socket tells the client to reload, with no snapshot.
@@ -582,6 +588,33 @@ it.live("reports V2 thread HTTP and WebSocket transfer budgets", () =>
           assert.deepEqual(staleShellResume.kinds, ["snapshot-required"]);
 
           for (const events of staleTodoListThreadBatches(provider)) yield* sink.write({ events });
+          // The fleet's client comes back after a gap over the event replay's caps that changed one
+          // chat. It keeps its rows and replays that chat alone.
+          const applicationEvents = yield* OrchestrationEventStore.OrchestrationEventStore;
+          const longGap = yield* applicationEvents.getReplayStats({
+            afterSequence: fleetShell.snapshotSequence,
+            throughSequence: yield* applicationEvents.latestApplicationSequence,
+          });
+          assert.isAbove(longGap.eventCount, 1_000);
+          const longGapShellResumeHttp = yield* get(
+            `/api/orchestration/shell?${clientShellResumeQuery(fleetShell.snapshotSequence)}`,
+          );
+          yield* decodeShellResumable(decoded(longGapShellResumeHttp));
+          const longGapShellResume = { http: longGapShellResumeHttp, rows: 0 };
+          const longGapShellReplay = yield* open({
+            shell: true,
+            afterSequence: fleetShell.snapshotSequence,
+            httpSnapshotFallback: true,
+            knownProjectIdentities: projectIdentities,
+          });
+          assert.deepEqual(
+            longGapShellReplay.items.flatMap((item) =>
+              item.kind === "synchronized"
+                ? []
+                : [item.kind === "thread.updated" ? item.thread.id : item.kind],
+            ),
+            [STALE_TODO_THREAD_ID],
+          );
           const staleTodoHttp = yield* get(
             `/api/orchestration/threads/${STALE_TODO_THREAD_ID}/bounded?${CLIENT_BOUNDED_QUERY}`,
           );
@@ -635,6 +668,8 @@ it.live("reports V2 thread HTTP and WebSocket transfer budgets", () =>
             fleetShellResume,
             staleShellReload,
             staleShellResume,
+            longGapShellResume,
+            longGapShellReplay,
             staleTodoColdOpen,
           } satisfies TransferBudgetRun;
         }).pipe(

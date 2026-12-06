@@ -44,6 +44,19 @@ export async function runCliCommand() {
       import("@t3tools/provider-cursor/server/worker"),
     ]);
     await runCursorSdkWorker(NodeServices.layer);
+  } else if (process.argv.length === 3 && (command === "--version" || command === "-v")) {
+    // SSH setup probes the installed version; a bare command renders Effect's own version output.
+    const [NodeRuntime, NodeServices, Effect, { Command }, packageJson] = await Promise.all([
+      import("@effect/platform-node/NodeRuntime"),
+      import("@effect/platform-node/NodeServices"),
+      import("effect/Effect"),
+      import("effect/cli"),
+      import("../package.json", { with: { type: "json" } }),
+    ]);
+    Command.run(Command.make("t3"), { version: packageJson.default.version }).pipe(
+      Effect.provide(NodeServices.layer),
+      NodeRuntime.runMain,
+    );
   } else {
     enableCliCompileCache();
     // Windows desktop launches without stdin; attach before reading, except on fast paths using pipes.
