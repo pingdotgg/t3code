@@ -58,6 +58,20 @@ describe("mobile overview review status", () => {
     expect(result.reviews.map((review) => review.outdated)).toEqual([true]);
   });
 
+  it("shows a comment-only review submitted after an earlier verdict was dismissed", () => {
+    const dismissed = review("DISMISSED", "2026-01-01T01:00:00Z");
+    const commented = review("COMMENTED", "2026-01-02T01:00:00Z");
+    const result = pullRequestReviewSummary({ reviewers: [] }, activity([dismissed, commented]));
+    expect(result.title).toBe("Reviews");
+    expect(result.reviews.map((review) => review.id)).toEqual([commented.id]);
+    const rerequested = pullRequestReviewSummary(
+      { reviewers: [author] },
+      activity([dismissed, commented]),
+    );
+    expect(rerequested.title).toBe("Awaiting review");
+    expect(rerequested.reviews).toEqual([]);
+  });
+
   it("keeps an approval when a later review only comments, and normalizes provider spelling", () => {
     const result = pullRequestReviewSummary(
       { reviewers: [] },
