@@ -1375,6 +1375,12 @@ it.effect("prefers fj for HTTP and ported SSH aliases on root servers", () => {
       path: "user",
     });
     assert.strictEqual(requests.at(-1), "https://forgejo.local:3000/api/v1/user");
+    const mixedRepository = yield* configured.resolveRepository({
+      cwd: "/mixed-remotes",
+      repository: "https://forgejo.local:3000/maria/project",
+    });
+    assert.strictEqual(mixedRepository.baseUrl, "https://forgejo.local:3000");
+    assert.strictEqual(mixedRepository.repository, "maria/project");
   }).pipe(
     Effect.provideService(
       FileSystem.FileSystem,
@@ -1424,6 +1430,12 @@ it.effect("prefers fj for HTTP and ported SSH aliases on root servers", () => {
               if (input.cwd === "/https-remote")
                 return Effect.succeed(
                   processOutput("origin\thttps://forgejo.local:3000/maria/project.git (fetch)"),
+                );
+              if (input.cwd === "/mixed-remotes")
+                return Effect.succeed(
+                  processOutput(
+                    "origin\thttp://forgejo.local:3000/maria/old.git (fetch)\nupstream\thttps://forgejo.local:3000/maria/other.git (fetch)",
+                  ),
                 );
               return Effect.succeed(
                 input.cwd === "/no-remotes"

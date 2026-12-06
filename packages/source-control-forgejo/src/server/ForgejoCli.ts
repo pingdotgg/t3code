@@ -687,6 +687,7 @@ export const make = Effect.gen(function* () {
     // A caller-supplied URL names the repository. The configured fetch remote supplies the scheme.
     const schemeHost = !input.context && remote && !remote.ssh ? remote.host : undefined;
     let fetchUrl: string | undefined;
+    let httpsOrigin: string | undefined;
     if (needsRemote || schemeHost) {
       const host = schemeHost ?? input.host?.toLowerCase();
       const result = yield* process
@@ -725,6 +726,8 @@ export const make = Effect.gen(function* () {
           ),
         ];
         const origins = [...new Set(matchingUrls.map((url) => new URL(url).origin))];
+        // A secure origin can supply the scheme even when the fetch URL is ambiguous.
+        httpsOrigin = origins.find((origin) => origin.startsWith("https://"));
         fetchUrl =
           matchingUrls.length === 1
             ? matchingUrls[0]
@@ -753,7 +756,8 @@ export const make = Effect.gen(function* () {
       };
     const callerNamedRemote =
       referenceRemote ?? (input.repository ? parseForgejoRemote(input.repository) : null);
-    const schemeSource = callerNamedRemote ? (input.context?.remoteUrl ?? fetchUrl) : remoteUrl;
+    const schemeSource =
+      (callerNamedRemote ? input.context?.remoteUrl : remoteUrl) ?? fetchUrl ?? httpsOrigin;
     const schemeRemoteUrl =
       schemeSource && parseForgejoRemote(schemeSource)?.ssh
         ? input.context?.provider.baseUrl
