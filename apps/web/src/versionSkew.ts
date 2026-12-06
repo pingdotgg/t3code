@@ -5,6 +5,12 @@ import type {
   ServerSelfUpdateCapability,
 } from "@t3tools/contracts";
 import type { ServerUpdateState } from "@t3tools/client-runtime/state/server";
+import {
+  forkBuildCommitOf,
+  forkUpdateTargetCommit,
+  isForkBuildVersion,
+  serverRunsUpdateTarget,
+} from "@t3tools/shared/forkBuild";
 import { compareSemverVersions, parseSemver } from "@t3tools/shared/semver";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-react";
@@ -56,6 +62,11 @@ export function resolveVersionMismatch(
   if (!normalizedClientVersion || !normalizedServerVersion) {
     return null;
   }
+  // Release order says nothing about a fork build: its host follows its own repository, and an
+  // app built from a fork has no release to offer other hosts.
+  if (isForkBuildVersion(normalizedServerVersion) || isForkBuildVersion(normalizedClientVersion)) {
+    return null;
+  }
 
   const clientCore = versionCore(normalizedClientVersion);
   const serverCore = versionCore(normalizedServerVersion);
@@ -80,6 +91,13 @@ export function resolveVersionMismatch(
       msg("Version mismatch. Try syncing the client and server to the same T3 Code version."),
     ),
   };
+}
+
+/** Whether a server on `serverVersion` already runs `target`, a release or a fork commit. */
+export function serverRunsTarget(serverVersion: string, target: string): boolean {
+  return forkUpdateTargetCommit(target) !== undefined || forkBuildCommitOf(target) !== undefined
+    ? serverRunsUpdateTarget(serverVersion, target)
+    : resolveVersionMismatch(serverVersion, target) === null;
 }
 
 export function resolveServerConfigVersionMismatch(

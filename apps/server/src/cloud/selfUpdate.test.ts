@@ -17,6 +17,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import packageJson from "../../package.json" with { type: "json" };
 import * as ServerConfig from "../config.ts";
 import * as DesktopAppUpdate from "../desktopUpdate/DesktopAppUpdate.ts";
+import * as ForkRuntime from "../fork/ForkRuntime.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ServiceLauncherClient from "./serviceLauncherClient.ts";
@@ -35,9 +36,11 @@ interface HarnessOptions {
   readonly requestUpdate?: ServiceLauncherClient.ServiceLauncherClient["Service"]["requestUpdate"];
   readonly desktopAppUpdate?: DesktopAppUpdate.DesktopAppUpdate["Service"];
   readonly policy?: ManagedPolicyDocument;
+  readonly forkRuntime?: ForkRuntime.ForkRuntime["Service"];
 }
 
 const archiveBytes = new TextEncoder().encode("not really a tarball");
+const forkBuildPaths = { versionDir: "/fork", entryPath: "/fork/t3", sentinelPath: "/fork/.done" };
 const releaseHttpClient = (order: string[], urls: string[], beforeDownload?: Effect.Effect<void>) =>
   HttpClient.make((request) =>
     Effect.gen(function* () {
@@ -154,6 +157,13 @@ const makeHarness = Effect.fn("test.make_self_update_harness")(function* (
     Effect.provideService(ProcessRunner.ProcessRunner, runner),
     Effect.provideService(ServiceLauncherClient.ServiceLauncherClient, launcher),
     Effect.provideService(
+      ForkRuntime.ForkRuntime,
+      options.forkRuntime ?? {
+        resolveHead: () => Effect.die("unexpected fork head lookup"),
+        prepare: () => Effect.die("unexpected fork build"),
+      },
+    ),
+    Effect.provideService(
       DesktopAppUpdate.DesktopAppUpdate,
       options.desktopAppUpdate ?? {
         available: false,
@@ -235,6 +245,75 @@ it.layer(NodeServices.layer)("server self update", (it) => {
           yield* fs.readFileString(path.join(baseDir, "runtime", "desktop-update-in-progress")),
         ),
       ).toEqual({ startedAt: 5_000, expiresAt: 65_000 });
+    }),
+  );
+
+  it.effect("on a fork, builds only the branch's newest commit and never installs a release", () =>
+    Effect.gen(function* () {
+      const head = "b".repeat(40);
+      const builtVersion = `${packageJson.version.split("-")[0]}-fork.1700000000+${head}`;
+      const built: Array<string> = [];
+      const requested: Array<string> = [];
+      const { selfUpdate, order, baseDir } = yield* makeHarness({
+        forkRuntime: {
+          resolveHead: () => Effect.succeed(head),
+          prepare: ({ commit }) =>
+            Effect.sync(() => {
+              built.push(commit);
+              return { version: builtVersion, paths: forkBuildPaths };
+            }),
+        },
+        requestUpdate: ({ targetVersion }) =>
+          Effect.sync(() => {
+            requested.push(targetVersion);
+            return "launcher-id";
+          }),
+      });
+      yield* ForkRuntime.writeForkSource(baseDir, {
+        repository: "https://example.test/you/t3code",
+        branch: "main",
+      });
+
+      // An older client reads a fork host as an outdated release and offers it one.
+      expect(
+        (yield* selfUpdate.update({ targetVersion: "1.1.0" }).pipe(Effect.flip)).reason,
+      ).toContain("follows the fork you/t3code");
+      // A maintainer picks when to update, not which commit of the repository runs.
+      expect(
+        (yield* selfUpdate.update({ targetVersion: `fork:${"a".repeat(40)}` }).pipe(Effect.flip))
+          .reason,
+      ).toBe("you/t3code has a newer commit. Check for updates again.");
+      expect([order, built, requested]).toEqual([[], [], []]);
+
+      expect(yield* selfUpdate.update({ targetVersion: `fork:${head}` })).toEqual({
+        targetVersion: builtVersion,
+        method: "boot-service",
+        updateId: "launcher-id",
+      });
+      expect([order, built, requested]).toEqual([[], [head], [builtVersion]]);
+      expect(yield* selfUpdate.forkStatus).toEqual({
+        sourceKey: expect.any(String),
+        label: "you/t3code",
+        branch: "main",
+        head,
+      });
+    }),
+  );
+
+  it.effect("refuses a fork commit on a host that follows releases", () =>
+    Effect.gen(function* () {
+      const { selfUpdate, order } = yield* makeHarness();
+      expect(
+        (yield* selfUpdate.update({ targetVersion: `fork:${"a".repeat(40)}` }).pipe(Effect.flip))
+          .reason,
+      ).toBe("This server follows T3 Code releases, not a fork.");
+      // A fork's build can outlive `t3 fork --reset` in the runtime store; it is no release.
+      const leftover = `9.9.9-fork.1700000000+${"a".repeat(40)}`;
+      expect((yield* selfUpdate.update({ targetVersion: leftover }).pipe(Effect.flip)).reason).toBe(
+        `'${leftover}' is not an exact t3 version.`,
+      );
+      expect(yield* selfUpdate.forkStatus).toBeNull();
+      expect(order).toEqual([]);
     }),
   );
 

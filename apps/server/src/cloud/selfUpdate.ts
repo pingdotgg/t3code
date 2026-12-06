@@ -1,6 +1,7 @@
 import {
   DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE,
   ServerSelfUpdateError,
+  type ServerForkStatus,
   type ServerSelfUpdateCapability,
   type ServerSelfUpdateInput,
   type ServerSelfUpdateProgressEvent,
@@ -25,11 +26,17 @@ import {
   cliReleaseChannelOf,
   crossesReleaseTrack,
 } from "@t3tools/shared/cliRelease";
+import {
+  forkBuildCommitOf,
+  forkUpdateTargetCommit,
+  isForkBuildVersion,
+} from "@t3tools/shared/forkBuild";
 
 import packageJson from "../../package.json" with { type: "json" };
 import * as ServerConfig from "../config.ts";
 import * as DesktopAppUpdate from "../desktopUpdate/DesktopAppUpdate.ts";
 import * as DesktopUpdateMarker from "../desktopUpdate/DesktopUpdateMarker.ts";
+import * as ForkRuntime from "../fork/ForkRuntime.ts";
 import { databaseMigrationHead } from "../persistence/databaseMigrationHead.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import { managedUpdateMirror, managedUpdateRefusal } from "../policy/managedUpdates.ts";
@@ -43,7 +50,11 @@ import {
 import { bootServiceProgramOf, bootServiceUnitPath } from "./bootService.ts";
 import { runStagedServicePreflight } from "./servicePreflight.ts";
 import * as ServiceLauncherClient from "./serviceLauncherClient.ts";
-import { decodeServiceUnit, isExactServiceVersion } from "./serviceProtocol.ts";
+import {
+  decodeServiceUnit,
+  isExactServiceVersion,
+  type SupportedLauncherProtocol,
+} from "./serviceProtocol.ts";
 
 export function resolveServerSelfUpdateCapability(input: {
   readonly desktopManaged: boolean;
@@ -67,6 +78,8 @@ export class ServerSelfUpdate extends Context.Service<
       requestId: string,
       onHandoffAccepted?: () => Effect.Effect<void>,
     ) => Effect.Effect<never, ServerSelfUpdateError>;
+    /** The fork this server builds itself from and its newest commit; null on releases. */
+    readonly forkStatus: Effect.Effect<ServerForkStatus | null, ServerSelfUpdateError>;
   }
 >()("t3/cloud/selfUpdate/ServerSelfUpdate") {}
 
@@ -138,6 +151,7 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
   const desktopAppUpdate = yield* DesktopAppUpdate.DesktopAppUpdate;
   const policy = yield* ManagedPolicy.ManagedPolicy;
   const launcher = yield* ServiceLauncherClient.ServiceLauncherClient;
+  const forkRuntime = yield* ForkRuntime.ForkRuntime;
   const runner = yield* ProcessRunner.ProcessRunner;
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -168,6 +182,85 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
       targetDatabaseMigration: input.targetDatabaseMigration,
       databaseMigration: () => databaseMigrationHead(serverConfig.dbPath),
     });
+
+  /**
+   * Read on each use: `t3 fork` on this machine changes it while the server runs. A desktop app
+   * updates through its own feed, so its server never follows a fork.
+   */
+  const forkSource =
+    capability === "desktop-managed"
+      ? Effect.succeed(Option.none<ForkRuntime.ForkSource>())
+      : ForkRuntime.readForkSource(serverConfig.baseDir).pipe(
+          Effect.provideService(FileSystem.FileSystem, fs),
+          Effect.provideService(Path.Path, path),
+          Effect.mapError((error) => failWith(error.reason, error)),
+        );
+
+  // Several clients ask at once, and each answer reads the repository over the network.
+  const [forkHead, forgetForkHead] = yield* Effect.cachedInvalidateWithTTL(
+    Effect.gen(function* () {
+      const source = yield* forkSource;
+      return Option.isNone(source)
+        ? undefined
+        : yield* forkRuntime
+            .resolveHead(source.value)
+            .pipe(Effect.option, Effect.map(Option.getOrUndefined));
+    }),
+    "30 seconds",
+  );
+
+  const forkStatus: ServerSelfUpdate["Service"]["forkStatus"] = Effect.gen(function* () {
+    const source = yield* forkSource;
+    if (Option.isNone(source)) return null;
+    const head = yield* forkHead;
+    return {
+      sourceKey: ForkRuntime.forkSourceKey(source.value),
+      label: ForkRuntime.forkSourceLabel(source.value),
+      branch: source.value.branch,
+      ...(head === undefined ? {} : { head }),
+    };
+  });
+
+  /** Builds the fork's `commit` on this machine, ready for the launcher to try. */
+  const prepareForkBuild = Effect.fn("cloud.server_self_update.prepare_fork_build")(function* (
+    source: ForkRuntime.ForkSource,
+    commit: string,
+    launcherProtocol: SupportedLauncherProtocol,
+  ) {
+    const label = ForkRuntime.forkSourceLabel(source);
+    if (policy.document?.limits?.updates !== undefined) {
+      return yield* failWith(
+        `${policy.document.organization} manages updates on this machine, so it cannot follow a fork.`,
+      );
+    }
+    if (forkBuildCommitOf(packageJson.version) === commit) {
+      return yield* failWith(`This server already runs that commit of ${label}.`);
+    }
+    // Only the branch's newest commit: a maintainer picks when to update, not which code runs.
+    const head = yield* forkRuntime
+      .resolveHead(source)
+      .pipe(Effect.mapError((error) => failWith(error.reason, error)));
+    if (head !== commit) {
+      // The client's commit came from the cached answer, so the next one must be fresh.
+      yield* forgetForkHead;
+      return yield* failWith(`${label} has a newer commit. Check for updates again.`);
+    }
+    return yield* forkRuntime
+      .prepare({
+        source,
+        commit,
+        newerThan: packageJson.version,
+        validate: (build) =>
+          runStagedServicePreflight({
+            runner,
+            runtime: build.paths,
+            targetVersion: build.version,
+            databasePath: serverConfig.dbPath,
+            launcherProtocol,
+          }),
+      })
+      .pipe(Effect.mapError((error) => failWith(error.reason, error)));
+  });
 
   const update: ServerSelfUpdate["Service"]["update"] = Effect.fn(
     "cloud.server_self_update.update",
@@ -202,11 +295,26 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
       );
     }
 
-    const unsafeCrossing = crossesTrackUnsafely(input);
+    const fork = yield* forkSource;
+    const forkCommit = forkUpdateTargetCommit(input.targetVersion);
+    if (Option.isSome(fork) && forkCommit === undefined) {
+      // Never a release over a fork: an older client reads this host as an outdated release.
+      return yield* failWith(
+        `This server follows the fork ${ForkRuntime.forkSourceLabel(fork.value)}. Update it from a T3 Code that knows forks, or run \`t3 update\` on that machine. To follow releases again, run \`t3 fork --reset\` there.`,
+      );
+    }
+    if (Option.isNone(fork) && forkCommit !== undefined) {
+      return yield* failWith("This server follows T3 Code releases, not a fork.");
+    }
+    const unsafeCrossing = forkCommit === undefined ? crossesTrackUnsafely(input) : null;
     if (unsafeCrossing !== null) return yield* failWith(unsafeCrossing);
-    const targetVersion = input.targetVersion.trim();
-    if (!isExactServiceVersion(targetVersion)) {
-      return yield* failWith(`'${targetVersion}' is not an exact t3 version.`);
+    const requestedVersion = input.targetVersion.trim();
+    // A fork's build can still be in the runtime store after `t3 fork --reset`.
+    if (
+      forkCommit === undefined &&
+      (!isExactServiceVersion(requestedVersion) || isForkBuildVersion(requestedVersion))
+    ) {
+      return yield* failWith(`'${requestedVersion}' is not an exact t3 version.`);
     }
     if (yield* Ref.getAndSet(inFlight, true)) {
       return yield* failWith("A server update is already in progress.");
@@ -214,48 +322,56 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
 
     return yield* Effect.gen(function* () {
       yield* reportProgress("downloading");
-      const paths = yield* ensurePinnedRuntimeInstalled({
-        baseDir: serverConfig.baseDir,
-        version: targetVersion,
-        fs,
-        path,
-        runner,
-        httpClient,
-        platform,
-        arch,
-        releaseBaseUrl,
-        requirePublishedRelease: mirror !== undefined,
-        validate: (runtime) =>
-          runStagedServicePreflight({
-            runner,
-            runtime,
-            targetVersion,
-            databasePath: serverConfig.dbPath,
-            launcherProtocol,
-          }),
-      }).pipe(
-        Effect.mapError((error) => {
-          if (error._tag === "PinnedRuntimePreflightBlockedError") {
-            return failWith(error.reason, error);
-          }
-          if (mirror !== undefined && isUnpublishedRelease(error)) {
+      const forkBuild =
+        Option.isSome(fork) && forkCommit !== undefined
+          ? yield* prepareForkBuild(fork.value, forkCommit, launcherProtocol)
+          : undefined;
+      // A fork build's version is known only once it is built.
+      const targetVersion = forkBuild?.version ?? requestedVersion;
+      const paths =
+        forkBuild?.paths ??
+        (yield* ensurePinnedRuntimeInstalled({
+          baseDir: serverConfig.baseDir,
+          version: targetVersion,
+          fs,
+          path,
+          runner,
+          httpClient,
+          platform,
+          arch,
+          releaseBaseUrl,
+          requirePublishedRelease: mirror !== undefined,
+          validate: (runtime) =>
+            runStagedServicePreflight({
+              runner,
+              runtime,
+              targetVersion,
+              databasePath: serverConfig.dbPath,
+              launcherProtocol,
+            }),
+        }).pipe(
+          Effect.mapError((error) => {
+            if (error._tag === "PinnedRuntimePreflightBlockedError") {
+              return failWith(error.reason, error);
+            }
+            if (mirror !== undefined && isUnpublishedRelease(error)) {
+              return failWith(
+                `${mirror.organization}'s update mirror has no t3@${targetVersion} for this machine.`,
+                error,
+              );
+            }
+            const downloadFailure = [
+              error.httpStatus === undefined ? undefined : `HTTP ${error.httpStatus}`,
+              error.downloadHost === undefined ? undefined : `from ${error.downloadHost}`,
+            ]
+              .filter((part) => part !== undefined)
+              .join(" ");
             return failWith(
-              `${mirror.organization}'s update mirror has no t3@${targetVersion} for this machine.`,
+              `Could not prepare t3@${targetVersion} while ${error.step}${downloadFailure ? ` (${downloadFailure})` : ""}.`,
               error,
             );
-          }
-          const downloadFailure = [
-            error.httpStatus === undefined ? undefined : `HTTP ${error.httpStatus}`,
-            error.downloadHost === undefined ? undefined : `from ${error.downloadHost}`,
-          ]
-            .filter((part) => part !== undefined)
-            .join(" ");
-          return failWith(
-            `Could not prepare t3@${targetVersion} while ${error.step}${downloadFailure ? ` (${downloadFailure})` : ""}.`,
-            error,
-          );
-        }),
-      );
+          }),
+        ));
 
       if (input.stageOnly === true) {
         yield* Ref.set(inFlight, false);
@@ -294,6 +410,7 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
 
   return ServerSelfUpdate.of({
     update,
+    forkStatus,
     commitDesktopUpdate: Effect.fn("ServerSelfUpdate.commitDesktopUpdate")(
       function (requestId, onHandoffAccepted) {
         return desktopAppUpdate.commit(requestId, onHandoffAccepted);
@@ -303,6 +420,14 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
 });
 
 export const layer = Layer.effect(ServerSelfUpdate, make()).pipe(
+  Layer.provide(
+    Layer.unwrap(
+      Effect.gen(function* () {
+        const { baseDir, logsDir } = yield* ServerConfig.ServerConfig;
+        return ForkRuntime.layer({ baseDir, logsDir });
+      }),
+    ),
+  ),
   Layer.provide(ProcessRunner.layer),
 );
 

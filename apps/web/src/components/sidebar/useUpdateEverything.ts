@@ -1,10 +1,11 @@
 import { msg, useMessages } from "gt-react";
-import { useAtomValue } from "@effect/atom-react";
+import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { connectionErrorText } from "@t3tools/client-runtime/connection";
 import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts";
 import { cliReleaseChannelOf, desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { Atom } from "effect/reactivity";
+import { useContext } from "react";
 
 import { APP_VERSION } from "~/branding";
 import { isDesktopLocalConnectionTarget } from "~/connection/desktopLocal";
@@ -12,7 +13,11 @@ import { isElectron } from "~/env";
 import { useEnvironments } from "~/state/environments";
 import { environmentIdsKey } from "~/state/environmentAtomList";
 import { npmReleaseAtom } from "~/state/npmRelease";
-import { environmentUpdateStatesAtom, serverEnvironment } from "~/state/server";
+import {
+  environmentForkStatusesAtom,
+  environmentUpdateStatesAtom,
+  serverEnvironment,
+} from "~/state/server";
 import { environmentSessionStatesAtom } from "~/state/session";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { getProviderUpdateRunOutcome } from "../ProviderUpdateLaunchNotification.logic";
@@ -72,6 +77,8 @@ export function useUpdateEverything(
   const environmentIds = environmentIdsKey(environments.map(({ environmentId }) => environmentId));
   const sessionStates = useAtomValue(environmentSessionStatesAtom(environmentIds));
   const updateStates = useAtomValue(environmentUpdateStatesAtom(environmentIds));
+  const forkStatuses = useAtomValue(environmentForkStatusesAtom(environmentIds));
+  const atomRegistry = useContext(RegistryContext);
   const machines = environments.map((environment, index) => ({
     environmentId: environment.environmentId,
     label: environment.label,
@@ -82,6 +89,7 @@ export function useUpdateEverything(
     hostedByThisApp: isHostedByThisApp(environment),
     canMaintain: canUpdateServer(sessionStates[index]!),
     updateState: updateStates[index]!,
+    fork: forkStatuses[index] ?? null,
   }));
   // Servers follow the registry only when this app updates in the same run, so they never move
   // ahead of it. Preview builds have no registry track. A managed fleet can install from an update
@@ -132,6 +140,16 @@ export function useUpdateEverything(
   return {
     hasUpdates: servers.length > 0 || providers.machines.length > 0,
     machines,
+    /** Asks every fork host for its repository's newest commit now, not at the next poll. */
+    checkForks: () => {
+      for (const machine of machines) {
+        if (machine.fork !== null) {
+          atomRegistry.refresh(
+            serverEnvironment.forkStatus({ environmentId: machine.environmentId, input: {} }),
+          );
+        }
+      }
+    },
     ...view,
     restarts,
     run: async ({

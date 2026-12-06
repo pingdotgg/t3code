@@ -23084,5 +23084,9 @@
   "fdce7a834dd0dc4e": "Abrir en ventana independiente",
   "3c308ae0ad70a2b1": "Haz clic derecho en un hilo para abrirlo en su propia ventana.",
   "d5955ff43dc976f4": "Ventanas emergentes de hilos",
-  "0419a86dcbff1088": "beta popout emergente separar flotante independiente hilo ventana"
+  "0419a86dcbff1088": "beta popout emergente separar flotante independiente hilo ventana",
+  "e7e684e354f42520": "Inicio de T3 Fork",
+  "c0b2f6e57e5b8d18": "su fork acaba de cambiar; vuelve a comprobar en un momento",
+  "bce3cf36ca1bbfbb": "compilado desde un fork, que no tiene canal de actualizaciones",
+  "5415f18e3b0cfeb9": "compilando"
 }

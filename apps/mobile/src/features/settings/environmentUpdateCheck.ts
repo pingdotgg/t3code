@@ -1,5 +1,7 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { awaitAtomResult } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts";
+import { forkUpdateTargetFor, isForkBuildVersion } from "@t3tools/shared/forkBuild";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -7,6 +9,7 @@ import { AsyncResult, Atom } from "effect/reactivity";
 import { msg } from "gt-react-native";
 
 import { m } from "../../i18n/messages";
+import { serverEnvironment } from "../../state/server";
 import { findEnvironmentUpdate } from "./environment-maintenance";
 
 export interface EnvironmentReleaseCheck {
@@ -38,9 +41,27 @@ const asError = (cause: unknown) =>
  * reports through a separate description request.
  */
 export const environmentReleaseCheckAtom = Atom.family((environmentId: EnvironmentId) =>
-  Atom.fn((readServerVersion: () => Promise<string>) =>
+  Atom.fn((readServerVersion: () => Promise<string>, get) =>
     Effect.gen(function* () {
       const fromVersion = yield* Effect.tryPromise({ try: readServerVersion, catch: asError });
+      // A host built from a fork follows its repository, which only the host can read.
+      if (isForkBuildVersion(fromVersion)) {
+        const forkStatus = serverEnvironment.forkStatus({ environmentId, input: {} });
+        get.registry.refresh(forkStatus);
+        const status = yield* awaitAtomResult(get.registry, forkStatus).pipe(
+          Effect.mapError(asError),
+        );
+        // No commit means the host could not read the repository, not that it is current.
+        if (status?.head === undefined) {
+          return yield* new EnvironmentUpdateCheckError({
+            message: m(msg("This machine could not read its fork's repository. Try again.")),
+          });
+        }
+        return {
+          fromVersion,
+          targetVersion: forkUpdateTargetFor(fromVersion, status.head),
+        } satisfies EnvironmentReleaseCheck;
+      }
       const targetVersion = yield* Effect.tryPromise({
         try: (signal) => findEnvironmentUpdate(fromVersion, signal),
         catch: asError,

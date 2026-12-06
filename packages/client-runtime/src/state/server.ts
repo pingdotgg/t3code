@@ -36,6 +36,11 @@ import {
   KEYBINDINGS_DEFAULTS_DIGEST,
   mergeWithDefaultKeybindings,
 } from "@t3tools/shared/keybindings";
+import {
+  displayVersion,
+  forkUpdateTargetCommit,
+  serverRunsUpdateTarget,
+} from "@t3tools/shared/forkBuild";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
@@ -290,7 +295,7 @@ export class ServerUpdateResumeTimeoutError extends Schema.TaggedError<ServerUpd
 
   get i18nMessage(): MarkedText {
     return [
-      msg`Could not confirm that the server resumed on t3@${{ version: this.targetVersion }}. Reconnect to check the update outcome.`,
+      msg`Could not confirm that the server resumed on t3@${{ version: displayVersion(this.targetVersion) }}. Reconnect to check the update outcome.`,
     ];
   }
 }
@@ -307,7 +312,7 @@ export class ServerUpdateProgressIncompleteError extends Schema.TaggedError<Serv
 
   get i18nMessage(): MarkedText {
     return [
-      msg`The t3@${{ version: this.targetVersion }} update ended before the server accepted the restart.`,
+      msg`The t3@${{ version: displayVersion(this.targetVersion) }} update ended before the server accepted the restart.`,
     ];
   }
 }
@@ -337,7 +342,7 @@ export class ServerUpdateTerminalError extends Schema.TaggedError<ServerUpdateTe
   }
 
   private get statusText(): MarkedText {
-    const version = this.targetVersion;
+    const version = displayVersion(this.targetVersion);
     switch (this.status) {
       case "committed":
         return [msg`The t3@${{ version }} update committed.`];
@@ -360,7 +365,8 @@ export function matchesServerUpdateReadyEvent(
   event: ServerLifecycleStreamReadyEvent,
 ): boolean {
   return result.updateId === undefined
-    ? event.payload.environment.serverVersion === result.targetVersion
+    ? // A fork update whose reply was lost names its commit, not the version built from it.
+      serverRunsUpdateTarget(event.payload.environment.serverVersion, result.targetVersion)
     : event.payload.updateOutcome?.id === result.updateId;
 }
 
@@ -1502,9 +1508,12 @@ export function createServerEnvironmentAtoms<R, E>(
                       Effect.exit,
                     );
                   const selfUpdateMethod = currentConfig?.environment.capabilities.serverSelfUpdate;
-                  // Desktop preparation needs its terminal commit token.
+                  // Desktop preparation needs its terminal commit token. A fork host reports
+                  // progress for the minutes it builds, long before any restart, so a stream
+                  // lost there says nothing about a handoff.
                   const accepted =
                     receivedProgress &&
+                    forkUpdateTargetCommit(targetVersion) === undefined &&
                     (selfUpdateMethod === "boot-service" || selfUpdateMethod === "respawn")
                       ? { targetVersion, method: selfUpdateMethod }
                       : undefined;
@@ -2110,6 +2119,13 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:npm-release",
       tag: WS_METHODS.serverGetNpmRelease,
       staleTimeMs: 60_000,
+      refreshIntervalMs: 5 * 60_000,
+    }),
+    /** A fork host's newest commit, asked again every few minutes so a push shows up unasked. */
+    forkStatus: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:fork-status",
+      tag: WS_METHODS.serverGetForkStatus,
+      staleTimeMs: 30_000,
       refreshIntervalMs: 5 * 60_000,
     }),
     processDiagnostics: createEnvironmentRpcQueryAtomFamily(runtime, {

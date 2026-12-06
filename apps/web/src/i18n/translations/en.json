@@ -22798,5 +22798,9 @@
   "fdce7a834dd0dc4e": "Pop out into window",
   "3c308ae0ad70a2b1": "Right-click a thread to open it in its own window.",
   "d5955ff43dc976f4": "Thread pop-out windows",
-  "0419a86dcbff1088": "beta popout pop out detach floating standalone thread window"
+  "0419a86dcbff1088": "beta popout pop out detach floating standalone thread window",
+  "e7e684e354f42520": "T3 Fork home",
+  "c0b2f6e57e5b8d18": "its fork just changed; check again in a moment",
+  "bce3cf36ca1bbfbb": "built from a fork, which has no update track",
+  "5415f18e3b0cfeb9": "building"
 }

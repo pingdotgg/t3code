@@ -1534,8 +1534,23 @@ export class ServerNpmReleaseError extends Schema.TaggedError<ServerNpmReleaseEr
   }
 }
 
+/** What a host that builds itself from a fork with `t3 fork` follows. */
+export const ServerForkStatus = Schema.Struct({
+  /** The same on every host that follows this repository and branch. */
+  sourceKey: TrimmedNonEmptyString,
+  /** `owner/repo`, for display. The repository's address stays on the host. */
+  label: TrimmedNonEmptyString,
+  branch: TrimmedNonEmptyString,
+  /** The branch's newest commit, absent when the host could not read the repository. */
+  head: Schema.optionalKey(TrimmedNonEmptyString),
+});
+export type ServerForkStatus = typeof ServerForkStatus.Type;
+
 export const ServerSelfUpdateInput = Schema.Struct({
-  /** Exact npm version, never a dist-tag, so server and client agree on the request. */
+  /**
+   * Exact npm version, never a dist-tag, so server and client agree on the request. For a host
+   * on a fork, `forkUpdateTarget(commit)` instead; such a host refuses a version.
+   */
   targetVersion: TrimmedNonEmptyString,
   /** Desktop-managed hosts move their app to this update track first. Sent only for a track switch. */
   channel: Schema.optionalKey(DesktopUpdateChannelSchema),

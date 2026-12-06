@@ -23100,5 +23100,9 @@
   "fdce7a834dd0dc4e": "Abrir em janela separada",
   "3c308ae0ad70a2b1": "Clique com o botão direito em uma thread para abri-la em sua própria janela.",
   "d5955ff43dc976f4": "Janelas destacadas de thread",
-  "0419a86dcbff1088": "beta popout destacar flutuante independente thread janela"
+  "0419a86dcbff1088": "beta popout destacar flutuante independente thread janela",
+  "e7e684e354f42520": "Início do T3 Fork",
+  "c0b2f6e57e5b8d18": "o fork acabou de mudar; verifique de novo em instantes",
+  "bce3cf36ca1bbfbb": "compilado a partir de um fork, que não tem canal de atualização",
+  "5415f18e3b0cfeb9": "compilando"
 }
