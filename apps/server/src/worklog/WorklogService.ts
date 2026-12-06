@@ -3,6 +3,7 @@ import * as NodeCrypto from "node:crypto";
 
 import {
   type AgentWorklogEntry,
+  DEFAULT_LOCAL_WORKLOG_ENVIRONMENT_ID,
   EnvironmentId,
   type IcalFeedId,
   type MergedWorklogBlock,
@@ -354,7 +355,7 @@ export const make = Effect.fn("WorklogService.make")(function* (config?: Worklog
   const defaultEnvId = EnvironmentId.make(
     config?.defaultEnvironmentId !== undefined && config.defaultEnvironmentId.trim().length > 0
       ? config.defaultEnvironmentId.trim()
-      : "env-local",
+      : DEFAULT_LOCAL_WORKLOG_ENVIRONMENT_ID,
   );
 
   const queryFailed = (detail: string) => (cause: unknown) =>

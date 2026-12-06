@@ -214,9 +214,12 @@ function resolveUids(
     indices.sort((a, b) => {
       const envA = events[a]!.environmentId!;
       const envB = events[b]!.environmentId!;
+      const idA = events[a]!.id;
+      const idB = events[b]!.id;
       return (
         Number(local.has(envB)) - Number(local.has(envA)) ||
-        (envA < envB ? -1 : envA > envB ? 1 : 0)
+        (envA < envB ? -1 : envA > envB ? 1 : 0) ||
+        (idA < idB ? -1 : idA > idB ? 1 : 0)
       );
     });
     for (const index of indices.slice(1)) {

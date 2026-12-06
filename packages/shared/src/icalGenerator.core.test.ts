@@ -32,6 +32,32 @@ describe("icalGenerator.core", () => {
     expect(during.slice(0, 2)).toEqual(before);
     expect(uids(events)).toEqual(before);
     expect(uids([extra, ...events]).toSorted()).toEqual(during.toSorted());
+
+    const winningEvents = [
+      { ...event, environmentId: "a", title: "Slash" },
+      { ...event, id: "wl-run-x?y", environmentId: "a", title: "Question" },
+      { ...event, environmentId: "b", title: "Peer" },
+    ];
+    const expected = {
+      "SUMMARY:[cx] Slash": "wl-run-x-y@t3.codes",
+      "SUMMARY:[cx] Question": "0077006c002d00720075006e002d0078003f0079:env:0061@env.t3.codes",
+      "SUMMARY:[cx] Peer": "0077006c002d00720075006e002d0078002f0079:env:0062@env.t3.codes",
+    };
+    for (const rows of [winningEvents, winningEvents.toReversed()]) {
+      for (const localEnvironmentIds of [[], ["a"]]) {
+        const feed = generateWorklogIcalFeed(rows, { localEnvironmentIds }).replace(/\r\n /g, "");
+        const identities = Object.fromEntries(
+          feed
+            .split("BEGIN:VEVENT\r\n")
+            .slice(1)
+            .map((vevent) => [
+              vevent.match(/^SUMMARY:.*$/m)![0].trimEnd(),
+              vevent.match(/^UID:(.*)\r$/m)![1],
+            ]),
+        );
+        expect(identities).toEqual(expected);
+      }
+    }
   });
 
   it("preserves legacy UIDs and scopes only colliding environments, preferring local entries", () => {
