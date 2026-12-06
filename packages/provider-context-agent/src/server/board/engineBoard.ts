@@ -1,7 +1,8 @@
 /**
  * The context-agent app's HTTP API for one conversation's board: its subagents, its Goal, whether
- * the Goal runs as a kanban board, and the Plan's cards. Decoding is lenient, so an app older or
- * newer than this client reads as much as it can instead of failing the board.
+ * the Goal runs as a kanban board, the Plan's cards, and what waits for a person (the cards'
+ * decisions and the agents' tool calls), with the commands that answer them. Decoding is lenient,
+ * so an app older or newer than this client reads as much as it can instead of failing the board.
  */
 import {
   ContextAgentBoardAgentRole,
@@ -15,17 +16,24 @@ import {
   ContextAgentCardStatus,
   type ContextAgentCardStop,
   type ContextAgentCardStopReason,
+  type ContextAgentCommand,
   ContextAgentCommandError,
+  type ContextAgentDecision,
+  type ContextAgentDecisionChoice,
+  ContextAgentDecisionQuestion,
   type ContextAgentGoalMerge,
   type ContextAgentGoalMergeState,
   ContextAgentGoalStatus,
   type ContextAgentOutcomeState,
   ContextAgentReadError,
   type ContextAgentTranscriptMessage,
+  type ContextAgentToolApproval,
   type ContextAgentTranscriptTool,
 } from "@t3tools/contracts";
 import * as Arr from "effect/Array";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Match from "effect/Match";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as HttpClient from "effect/http/HttpClient";
@@ -773,6 +781,220 @@ export const readAgentTranscript = (
     ["session_not_found", "subagent_not_found"],
   );
 
+const EngineDecisionKind = Schema.Union([
+  Schema.TaggedStruct("IntegrationConflict", { files: Schema.Array(Schema.String) }),
+  Schema.TaggedStruct("ImpactUnclear", {
+    fromGoalVersion: Schema.Finite,
+    toGoalVersion: Schema.Finite,
+  }),
+  Schema.TaggedStruct("RetryExhausted", { attempts: Schema.Finite }),
+  Schema.TaggedStruct("ProtectedBranchMerge", {
+    targetBranch: Schema.String,
+    prAvailable: Schema.Boolean,
+  }),
+  Schema.TaggedStruct("MergeConflict", {
+    targetBranch: Schema.String,
+    files: Schema.Array(Schema.String),
+  }),
+  Schema.TaggedStruct("FileOverlap", {
+    otherCardId: Schema.String,
+    files: Schema.Array(Schema.String),
+  }),
+]);
+type EngineDecisionKind = typeof EngineDecisionKind.Type;
+
+/** `GET …/decisions`: each request decodes on its own, so one of a newer kind leaves out itself. */
+const decodeDecisionList = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Array(Schema.Unknown)),
+);
+const decodeDecision = Schema.decodeUnknownOption(
+  Schema.Struct({
+    requestId: Schema.String,
+    goalInstanceId: Schema.String,
+    cardId: Schema.String,
+    kind: EngineDecisionKind,
+    factsSeq: Schema.Finite,
+    factsChanged: Schema.Boolean,
+    createdAt: Schema.Finite,
+    state: Schema.Struct({ _tag: Schema.String }),
+  }),
+);
+
+const isoTime = (millis: number) => DateTime.formatIso(DateTime.makeUnsafe(millis));
+
+/** A conflict lists every file; the panel shows the first ones and how many more. */
+const MOST_FILES = 20;
+const fileNames = (files: ReadonlyArray<string>) =>
+  files.length <= MOST_FILES
+    ? files.map(cutTitle)
+    : [...files.slice(0, MOST_FILES).map(cutTitle), `+${files.length - MOST_FILES}`];
+const count = (value: number) => Math.max(0, Math.trunc(value));
+
+const asked = (
+  question: ContextAgentDecisionQuestion,
+  choices: ReadonlyArray<ContextAgentDecisionChoice>,
+): Pick<ContextAgentDecision, "question" | "choices"> => ({ question, choices });
+
+/** What a decision asks, and the answers it takes in the order the engine's own page offers them. */
+const decisionQuestion = (kind: EngineDecisionKind) =>
+  Match.valueTags(kind, {
+    IntegrationConflict: ({ files }) =>
+      asked(
+        ContextAgentDecisionQuestion.cases.IntegrationConflict.make({
+          files: fileNames(files),
+        }),
+        ["resolved", "rework", "stop"],
+      ),
+    ImpactUnclear: ({ fromGoalVersion, toGoalVersion }) =>
+      asked(
+        ContextAgentDecisionQuestion.cases.ImpactUnclear.make({
+          fromGoalVersion: Math.trunc(fromGoalVersion),
+          toGoalVersion: Math.trunc(toGoalVersion),
+        }),
+        ["continue", "replace", "stop"],
+      ),
+    RetryExhausted: ({ attempts }) =>
+      asked(
+        ContextAgentDecisionQuestion.cases.RetryExhausted.make({
+          attempts: count(attempts),
+        }),
+        ["requeue", "stop"],
+      ),
+    ProtectedBranchMerge: ({ targetBranch, prAvailable }) =>
+      asked(
+        ContextAgentDecisionQuestion.cases.ProtectedBranchMerge.make({
+          targetBranch,
+          pullRequestAvailable: prAvailable,
+        }),
+        prAvailable ? ["create_pr", "manual_merge"] : ["manual_merge"],
+      ),
+    MergeConflict: ({ targetBranch, files }) =>
+      asked(
+        ContextAgentDecisionQuestion.cases.MergeConflict.make({
+          targetBranch,
+          files: fileNames(files),
+        }),
+        ["resolved", "stop"],
+      ),
+    FileOverlap: ({ otherCardId, files }) =>
+      asked(
+        ContextAgentDecisionQuestion.cases.FileOverlap.make({
+          otherCardId,
+          files: fileNames(files),
+        }),
+        ["wait", "proceed"],
+      ),
+  });
+
+/** The cards' decisions that wait for a person, oldest first. */
+export const readDecisions = (
+  httpClient: HttpClient.HttpClient,
+  appUrl: string,
+  sessionId: string,
+): Effect.Effect<EngineRead<ReadonlyArray<ContextAgentDecision>>> =>
+  readSession(httpClient, appUrl, sessionId, "decisions", (body) =>
+    Option.map(decodeDecisionList(body), (items) =>
+      items
+        .flatMap((item) => Option.toArray(decodeDecision(item)))
+        .filter((request) => request.state._tag === "Pending")
+        .toSorted((left, right) => left.createdAt - right.createdAt)
+        .map((request): ContextAgentDecision => ({
+          requestId: request.requestId,
+          goalInstanceId: request.goalInstanceId,
+          cardId: request.cardId,
+          factsSeq: count(request.factsSeq),
+          factsChanged: request.factsChanged,
+          ...decisionQuestion(request.kind),
+          askedAt: isoTime(request.createdAt),
+        })),
+    ),
+  );
+
+/** `GET …/approvals`: calls waiting for a person that could not pause their run. */
+const decodeApprovalList = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Array(Schema.Unknown)),
+);
+const decodeApproval = Schema.decodeUnknownOption(
+  Schema.Struct({
+    id: Schema.String,
+    requester: Schema.Struct({ _tag: Schema.String, subagentId: Schema.optional(Schema.String) }),
+    toolName: Schema.String,
+    argumentsJson: Schema.String,
+    reason: Schema.String,
+    askedBy: Schema.String,
+    createdAt: Schema.Finite,
+  }),
+);
+/** The argument that says most about what a call does, when the call has one. */
+const decodeCallSubject = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      command: Schema.optional(Schema.String),
+      cmd: Schema.optional(Schema.String),
+      path: Schema.optional(Schema.String),
+      file_path: Schema.optional(Schema.String),
+      filePath: Schema.optional(Schema.String),
+      url: Schema.optional(Schema.String),
+      pattern: Schema.optional(Schema.String),
+      query: Schema.optional(Schema.String),
+    }),
+  ),
+);
+const cutDetail = cutTo(300);
+
+/** What a call would do in a line: its command, path or address, or else its arguments. */
+const callDetail = (argumentsJson: string) => {
+  const subject = Option.flatMap(decodeCallSubject(argumentsJson), (call) =>
+    Option.fromNullishOr(
+      call.command ??
+        call.cmd ??
+        call.path ??
+        call.file_path ??
+        call.filePath ??
+        call.url ??
+        call.pattern ??
+        call.query,
+    ),
+  );
+  return cutDetail(
+    Option.getOrElse(subject, () => argumentsJson)
+      .replace(/\s+/gu, " ")
+      .trim(),
+  );
+};
+
+/**
+ * The tool calls of the conversation's agents that wait for a person, oldest first. An outside
+ * agent's own requests are left out: they belong to a prompt, which asks them in the thread.
+ */
+export const readToolApprovals = (
+  httpClient: HttpClient.HttpClient,
+  appUrl: string,
+  sessionId: string,
+): Effect.Effect<EngineRead<ReadonlyArray<ContextAgentToolApproval>>> =>
+  readSession(httpClient, appUrl, sessionId, "approvals", (body) =>
+    Option.map(decodeApprovalList(body), (items) =>
+      items
+        .flatMap((item) => Option.toArray(decodeApproval(item)))
+        .toSorted((left, right) => left.createdAt - right.createdAt)
+        .flatMap(({ requester, ...approval }): ReadonlyArray<ContextAgentToolApproval> =>
+          requester._tag === "subagent" && requester.subagentId !== undefined
+            ? [
+                {
+                  id: approval.id,
+                  subagentId: requester.subagentId,
+                  toolName: cutTitle(approval.toolName),
+                  detail: callDetail(approval.argumentsJson),
+                  reason: cutDetail(approval.reason),
+                  askedBy: approval.askedBy === "every_call" ? "every_call" : "review",
+                  askedAt: isoTime(approval.createdAt),
+                },
+              ]
+            : [],
+        ),
+    ),
+  );
+
 /** `POST …/subagents/:subagent/messages`: which way the message went, by the answer's tag. */
 const decodeMessageSent = Schema.decodeUnknownOption(
   Schema.fromJsonString(
@@ -797,18 +1019,26 @@ const REFUSALS = {
 const commandError = (reason: ContextAgentCommandError["reason"], message: string) =>
   new ContextAgentCommandError({ reason, message });
 
-/** Sends a person's message to one of the conversation's agents. */
-export const sendAgentMessage = (
+/**
+ * One command to the conversation: posts `body` to `path` and reads the answer with `accept`, by
+ * its status and body. A refusal with one of `refusals` keeps its reason; any other is `refused`.
+ */
+const postCommand = <A>(
   httpClient: HttpClient.HttpClient,
-  appUrl: string,
-  sessionId: string,
-  message: { readonly subagentId: string; readonly text: string },
-): Effect.Effect<ContextAgentCardAgentMessageDelivery, ContextAgentCommandError> =>
+  request: {
+    readonly appUrl: string;
+    readonly sessionId: string;
+    readonly path: string;
+    readonly body: object;
+    /** What the refusal message names, as in "refused the message". */
+    readonly what: string;
+    readonly refusals: Readonly<Record<string, ContextAgentCommandError["reason"]>>;
+    readonly accept: (status: number, body: string) => Option.Option<A>;
+  },
+): Effect.Effect<A, ContextAgentCommandError> =>
   Effect.scoped(
-    HttpClientRequest.post(
-      sessionUrl(appUrl, sessionId, `subagents/${encodeURIComponent(message.subagentId)}/messages`),
-    ).pipe(
-      HttpClientRequest.bodyJsonUnsafe({ text: message.text }),
+    HttpClientRequest.post(sessionUrl(request.appUrl, request.sessionId, request.path)).pipe(
+      HttpClientRequest.bodyJsonUnsafe(request.body),
       httpClient.execute,
       Effect.flatMap((response) => Effect.map(response.text, (body) => ({ response, body }))),
     ),
@@ -819,23 +1049,149 @@ export const sendAgentMessage = (
       Effect.fail(commandError("unreachable", "The context-agent app did not answer.")),
     ),
     Effect.flatMap(({ response, body }) => {
-      if (response.status === 201 || response.status === 202) {
-        return Option.match(decodeMessageSent(body), {
-          onNone: () =>
-            Effect.fail(commandError("refused", "The context-agent app's answer was unreadable.")),
-          onSome: ({ _tag }) => Effect.succeed(DELIVERIES[_tag]),
-        });
+      if (response.status >= 200 && response.status < 300) {
+        return Effect.fromOption(request.accept(response.status, body)).pipe(
+          Effect.mapError(() =>
+            commandError("refused", "The context-agent app's answer was unreadable."),
+          ),
+        );
       }
       const refusal = Option.getOrNull(Option.map(decodeRefusal(body), ({ error }) => error));
       const reason =
-        refusal !== null && Object.hasOwn(REFUSALS, refusal)
-          ? REFUSALS[refusal as keyof typeof REFUSALS]
+        refusal !== null && Object.hasOwn(request.refusals, refusal)
+          ? (request.refusals[refusal] ?? "refused")
           : "refused";
       return Effect.fail(
         commandError(
           reason,
-          `The context-agent app refused the message (${response.status}${refusal === null ? "" : ` ${refusal}`}).`,
+          `The context-agent app refused ${request.what} (${response.status}${refusal === null ? "" : ` ${refusal}`}).`,
         ),
       );
     }),
   );
+
+/** Sends a person's message to one of the conversation's agents. */
+export const sendAgentMessage = (
+  httpClient: HttpClient.HttpClient,
+  appUrl: string,
+  sessionId: string,
+  message: { readonly subagentId: string; readonly text: string },
+): Effect.Effect<ContextAgentCardAgentMessageDelivery, ContextAgentCommandError> =>
+  postCommand(httpClient, {
+    appUrl,
+    sessionId,
+    path: `subagents/${encodeURIComponent(message.subagentId)}/messages`,
+    body: { text: message.text },
+    what: "the message",
+    refusals: REFUSALS,
+    accept: (status, body) =>
+      status === 201 || status === 202
+        ? Option.map(decodeMessageSent(body), ({ _tag }) => DELIVERIES[_tag])
+        : Option.none(),
+  });
+
+/**
+ * Refusals that say what a person answered no longer waits: the decision closed or moved to
+ * another Goal, the card left the Plan or stopped waiting for approval, or the tool call was
+ * answered or timed out.
+ */
+const NOT_WAITING = {
+  request_closed: "not_waiting",
+  request_missing: "not_waiting",
+  request_mismatch: "not_waiting",
+  goal_superseded: "not_waiting",
+  card_missing: "not_waiting",
+  card_finished: "not_waiting",
+  card_not_pending: "not_waiting",
+  card_status_changed: "not_waiting",
+  approval_not_pending: "not_waiting",
+} satisfies Record<string, ContextAgentCommandError["reason"]>;
+
+const DECISION_REFUSALS = {
+  ...NOT_WAITING,
+  facts_changed: "facts_changed",
+  answer_conflict: "answer_conflict",
+} satisfies Record<string, ContextAgentCommandError["reason"]>;
+
+const anyAnswer = () => Option.some(undefined);
+
+/**
+ * Answers a card's decision for the facts the person saw. A 409 `facts_changed` means the request
+ * has newer facts: the person looks again before answering.
+ */
+export const answerDecision = (
+  httpClient: HttpClient.HttpClient,
+  appUrl: string,
+  sessionId: string,
+  answer: Extract<ContextAgentCommand, { readonly _tag: "AnswerDecision" }>,
+): Effect.Effect<void, ContextAgentCommandError> =>
+  postCommand(httpClient, {
+    appUrl,
+    sessionId,
+    path: `decisions/${encodeURIComponent(answer.requestId)}`,
+    body: {
+      goalInstanceId: answer.goalInstanceId,
+      cardId: answer.cardId,
+      factsSeq: answer.factsSeq,
+      answer: { _tag: answer.kind, choice: answer.choice },
+    },
+    what: "the answer",
+    refusals: DECISION_REFUSALS,
+    accept: anyAnswer,
+  });
+
+/** `POST …/kanban`: a board change applied (200), or stored for the Goal's planner (202). */
+const decodeBoardChange = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ _tag: Schema.Literals(["Applied", "Requested"]) })),
+);
+const decodeLoopRestarted = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ restarted: Schema.Literal(true) })),
+);
+
+/** What a person does to a card or the board's loop, as `POST …/kanban` takes it. */
+export type EngineKanbanCommand =
+  | { readonly _tag: "Approve"; readonly cardId: string }
+  | { readonly _tag: "Cancel"; readonly cardId: string }
+  | { readonly _tag: "RestartLoop" };
+
+/**
+ * Approves or cancels a card, or restarts the board's loop. A card's answer says whether the
+ * change applied or waits for the Goal's planner, which settles a change to a running card.
+ */
+export const changeKanban = (
+  httpClient: HttpClient.HttpClient,
+  appUrl: string,
+  sessionId: string,
+  command: EngineKanbanCommand,
+): Effect.Effect<"applied" | "requested", ContextAgentCommandError> =>
+  postCommand(httpClient, {
+    appUrl,
+    sessionId,
+    path: "kanban",
+    body: command,
+    what: command._tag === "RestartLoop" ? "the restart" : "the card change",
+    refusals: NOT_WAITING,
+    accept: (_status, body) =>
+      command._tag === "RestartLoop"
+        ? Option.as(decodeLoopRestarted(body), "applied" as const)
+        : Option.map(decodeBoardChange(body), ({ _tag }) =>
+            _tag === "Applied" ? ("applied" as const) : ("requested" as const),
+          ),
+  });
+
+/** Answers a board agent's tool call that waits for a person. */
+export const answerToolApproval = (
+  httpClient: HttpClient.HttpClient,
+  appUrl: string,
+  sessionId: string,
+  answer: { readonly approvalId: string; readonly approved: boolean },
+): Effect.Effect<void, ContextAgentCommandError> =>
+  postCommand(httpClient, {
+    appUrl,
+    sessionId,
+    path: `approvals/${encodeURIComponent(answer.approvalId)}`,
+    body: { approved: answer.approved },
+    what: "the answer",
+    refusals: NOT_WAITING,
+    accept: anyAnswer,
+  });

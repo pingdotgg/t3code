@@ -13,6 +13,9 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import {
+  answerDecision,
+  answerToolApproval,
+  changeKanban,
   ContextAgentDriver,
   ContextAgentSettings,
   makeContextAgentBoardFeeds,
@@ -144,10 +147,42 @@ const make = Effect.gen(function* () {
       });
     }
     const { appUrl, sessionId } = found.value;
+    const results = ContextAgentCommandResult.cases;
     return yield* Match.valueTags(command, {
       SendCardAgentMessage: (message) =>
         Effect.map(sendAgentMessage(httpClient, appUrl, sessionId, message), (delivery) =>
-          ContextAgentCommandResult.cases.CardAgentMessageSent.make({ delivery }),
+          results.CardAgentMessageSent.make({ delivery }),
+        ),
+      AnswerDecision: (answer) =>
+        answerDecision(httpClient, appUrl, sessionId, answer).pipe(
+          Effect.as(results.DecisionAnswered.make({})),
+          // The person answered facts older than the request's: the viewers see the new ones.
+          Effect.tapError((error) =>
+            Effect.when(
+              feeds.refreshDecisions(found.value),
+              Effect.succeed(error.reason === "facts_changed"),
+            ),
+          ),
+        ),
+      ApproveCard: ({ cardId }) =>
+        Effect.as(
+          changeKanban(httpClient, appUrl, sessionId, { _tag: "Approve", cardId }),
+          results.CardApproved.make({}),
+        ),
+      CancelCard: ({ cardId }) =>
+        Effect.map(
+          changeKanban(httpClient, appUrl, sessionId, { _tag: "Cancel", cardId }),
+          (change) => results.CardCancelled.make({ requested: change === "requested" }),
+        ),
+      AnswerApproval: (answer) =>
+        Effect.as(
+          answerToolApproval(httpClient, appUrl, sessionId, answer),
+          results.ApprovalAnswered.make({}),
+        ),
+      RestartLoop: () =>
+        Effect.as(
+          changeKanban(httpClient, appUrl, sessionId, { _tag: "RestartLoop" }),
+          results.LoopRestarted.make({}),
         ),
     });
   });
