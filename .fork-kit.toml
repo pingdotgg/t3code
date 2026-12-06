@@ -2,10 +2,10 @@
 # upstream through one sync pull request. See docs/custom-fork.md.
 #
 # The same file is on prism-nightly (the default branch, where the central sync
-# reads it) and on placement-profiles; keep them equal.
+# reads it) and on main; keep them equal.
 # The sync runs centrally (BierDav/fork-kit, sync-forks.yml); this repository
 # holds no App key and runs only the guard (.github/workflows/fork-kit.yml on
-# placement-profiles).
+# main).
 
 [upstream]
 url = "https://github.com/pingdotgg/t3code.git"
@@ -13,7 +13,7 @@ url = "https://github.com/pingdotgg/t3code.git"
 track = 'tag:v\d+\.\d+\.\d+-nightly\.\d{8}\.\d+'
 
 [fork]
-branch = "placement-profiles"
+branch = "main"
 # Upstream edits .github/ in most nightlies. Its pull_request workflows run on
 # the sync PR anyway, and this repository keeps no repository secrets: the one
 # environment (prism-android-signing) only deploys from prism-nightly.
