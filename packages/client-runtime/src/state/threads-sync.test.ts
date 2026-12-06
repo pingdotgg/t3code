@@ -3930,4 +3930,213 @@ describe("EnvironmentThreads", () => {
         expect(saved[0]?.projection.turnItems[0]?.status).toBe("completed");
       }),
   );
+
+  it.effect(
+    "transfers outstanding Stop repairs across quick remounts and preserves another tab's disk repair when disk is not superseded",
+    () =>
+      Effect.gen(function* () {
+        const at = DateTime.makeUnsafe("2026-06-20T00:00:00.000Z");
+        const cmdAId = TurnItemId.make("remount-stop-cmd-a");
+        const cmdBId = TurnItemId.make("remount-stop-cmd-b");
+        const makeCmd = (
+          id: TurnItemId,
+          ordinal: number,
+          status: "running" | "completed",
+        ): Extract<OrchestrationV2TurnItem, { type: "command_execution" }> => ({
+          id,
+          threadId: THREAD_ID,
+          runId: null,
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal,
+          status,
+          title: null,
+          startedAt: at,
+          completedAt: status === "completed" ? at : null,
+          updatedAt: at,
+          type: "command_execution",
+          input: `sleep ${ordinal}`,
+          output: "",
+          ...(status === "completed" ? { exitCode: 0 } : {}),
+        });
+        const makeProj = (
+          aStatus: "running" | "completed",
+          bStatus: "running" | "completed",
+        ): OrchestrationV2ThreadProjection => {
+          const a = makeCmd(cmdAId, 1, aStatus);
+          const b = makeCmd(cmdBId, 2, bStatus);
+          return {
+            ...BASE_PROJECTION,
+            turnItems: [a, b],
+            visibleTurnItems: [
+              {
+                position: 0,
+                visibility: "local",
+                sourceThreadId: THREAD_ID,
+                sourceItemId: a.id,
+                item: a,
+              },
+              {
+                position: 1,
+                visibility: "local",
+                sourceThreadId: THREAD_ID,
+                sourceItemId: b.id,
+                item: b,
+              },
+            ],
+          };
+        };
+
+        // Scenario 1: quick remount while unmount finalizer save for A is still in flight.
+        let diskSnapshot: OrchestrationV2ThreadDetailSnapshot = {
+          snapshotSequence: CACHED_SNAPSHOT_SEQUENCE,
+          projection: makeProj("running", "running"),
+          historyCursor: "older-7",
+          hasMoreHistory: true,
+        };
+        const resumeCache1: NonNullable<Parameters<typeof makeEnvironmentThreadState>[1]> = {
+          snapshot: undefined,
+          owner: undefined,
+        };
+        const saveAStarted = yield* Deferred.make<void>();
+        const releaseSaveA = yield* Deferred.make<void>();
+        const scope1 = yield* Scope.make();
+        const harness1 = yield* makeHarness({
+          loadCached: Effect.sync(() => Option.some(diskSnapshot)),
+          resumeCache: resumeCache1,
+          historyHttpClient: HttpClient.make((request) =>
+            Effect.succeed(
+              HttpClientResponse.fromWeb(
+                request,
+                Response.json({
+                  snapshotSequence: CACHED_SNAPSHOT_SEQUENCE,
+                  items: [],
+                  subagents: [],
+                  nextCursor: null,
+                  hasMoreHistory: false,
+                }),
+              ),
+            ),
+          ),
+          getTurnItem: ({ itemId }) =>
+            Effect.succeed({
+              item:
+                itemId === cmdAId ? makeCmd(cmdAId, 1, "completed") : makeCmd(cmdBId, 2, "running"),
+            }),
+          saveThread: (_env, snapshot) =>
+            Deferred.succeed(saveAStarted, undefined).pipe(
+              Effect.andThen(Deferred.await(releaseSaveA)),
+              Effect.andThen(
+                Effect.sync(() => {
+                  diskSnapshot = snapshot;
+                }),
+              ),
+            ),
+        }).pipe(Effect.provideService(Scope.Scope, scope1));
+
+        yield* awaitThreadState(harness1.observed, (value) => value.status === "live");
+        expect(yield* harness1.loadEarlier()).toEqual({ _tag: "loaded" });
+        yield* harness1.reconcilePendingWork;
+
+        const closing1 = yield* Scope.close(scope1, Exit.void).pipe(Effect.forkChild);
+        yield* Deferred.await(saveAStarted);
+
+        const scope2 = yield* Scope.make();
+        const harness2 = yield* makeHarness({
+          loadCached: Effect.sync(() => Option.some(diskSnapshot)),
+          resumeCache: resumeCache1,
+          getTurnItem: ({ itemId }) =>
+            Effect.succeed({
+              item: itemId === cmdBId ? makeCmd(cmdBId, 2, "completed") : null,
+            }),
+          saveThread: (_env, snapshot) =>
+            Effect.sync(() => {
+              diskSnapshot = snapshot;
+            }),
+        }).pipe(Effect.provideService(Scope.Scope, scope2));
+
+        yield* Deferred.succeed(releaseSaveA, undefined);
+        yield* Fiber.join(closing1);
+        yield* awaitThreadState(harness2.observed, (value) => value.status === "live");
+
+        yield* harness2.reconcilePendingWork;
+        yield* TestClock.adjust("500 millis");
+        yield* Scope.close(scope2, Exit.void);
+
+        expect(diskSnapshot.projection.turnItems.find((i) => i.id === cmdAId)?.status).toBe(
+          "completed",
+        );
+        expect(diskSnapshot.projection.turnItems.find((i) => i.id === cmdBId)?.status).toBe(
+          "completed",
+        );
+
+        // Scenario 2: another tab saves A completed on disk while this expanded thread is closed.
+        let sharedDisk: OrchestrationV2ThreadDetailSnapshot = {
+          snapshotSequence: CACHED_SNAPSHOT_SEQUENCE,
+          projection: makeProj("running", "running"),
+          historyCursor: "older-7",
+          hasMoreHistory: true,
+        };
+        const resumeCache2: NonNullable<Parameters<typeof makeEnvironmentThreadState>[1]> = {
+          snapshot: undefined,
+          owner: undefined,
+        };
+        const scope3 = yield* Scope.make();
+        const harness3 = yield* makeHarness({
+          loadCached: Effect.sync(() => Option.some(sharedDisk)),
+          resumeCache: resumeCache2,
+          historyHttpClient: HttpClient.make((request) =>
+            Effect.succeed(
+              HttpClientResponse.fromWeb(
+                request,
+                Response.json({
+                  snapshotSequence: CACHED_SNAPSHOT_SEQUENCE,
+                  items: [],
+                  subagents: [],
+                  nextCursor: null,
+                  hasMoreHistory: false,
+                }),
+              ),
+            ),
+          ),
+        }).pipe(Effect.provideService(Scope.Scope, scope3));
+        yield* awaitThreadState(harness3.observed, (value) => value.status === "live");
+        expect(yield* harness3.loadEarlier()).toEqual({ _tag: "loaded" });
+        yield* Scope.close(scope3, Exit.void);
+
+        // Another tab settles A on disk.
+        sharedDisk = {
+          ...sharedDisk,
+          projection: makeProj("completed", "running"),
+        };
+
+        const scope4 = yield* Scope.make();
+        const harness4 = yield* makeHarness({
+          loadCached: Effect.sync(() => Option.some(sharedDisk)),
+          resumeCache: resumeCache2,
+          getTurnItem: ({ itemId }) =>
+            Effect.succeed({
+              item: itemId === cmdBId ? makeCmd(cmdBId, 2, "completed") : null,
+            }),
+          saveThread: (_env, snapshot) =>
+            Effect.sync(() => {
+              sharedDisk = snapshot;
+            }),
+        }).pipe(Effect.provideService(Scope.Scope, scope4));
+        yield* awaitThreadState(harness4.observed, (value) => value.status === "live");
+        yield* harness4.reconcilePendingWork;
+        yield* TestClock.adjust("500 millis");
+        yield* Scope.close(scope4, Exit.void);
+
+        expect(sharedDisk.projection.turnItems.find((i) => i.id === cmdAId)?.status).toBe(
+          "completed",
+        );
+        expect(sharedDisk.projection.turnItems.find((i) => i.id === cmdBId)?.status).toBe(
+          "completed",
+        );
+      }),
+  );
 });
