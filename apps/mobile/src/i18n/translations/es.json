@@ -11456,8 +11456,6 @@
   "c09ec4b564598a2f": "Reiniciar",
   "1c536540feb64924": "Actualizar mensaje en cola",
   "3d99040e64e890ed": "Muestra el estado completo de Pi",
-  "fb9c21fffbf9a7a4": ["Abrir agentes, ", ["agents"]],
-  "da53e8b2e6b0f117": "Abre los subagentes de este turno",
   "f7868e6f4f77c279": [
     [
       "count",
@@ -12127,7 +12125,6 @@
   "a3edb5a4f8bb2dce": "Descartar el error de entrada de voz",
   "e530f384a0d19632": "Cancelar dictado",
   "f03e8cc5b9869a42": "Terminar dictado",
-  "27462e1470f4846e": "Preparando la entrada de voz",
   "90a904efa41ed1d8": "Abrir ajustes del micrófono",
   "7b24d6356be51736": "Iniciar dictado",
   "acceb71163899fef": "Borrador",
@@ -12142,7 +12139,6 @@
   "8aa3e3ac3bbc5255": "Actualiza T3 Code para transcribir en un entorno.",
   "392ddd7038b5cc2b": "Preparando",
   "357e12a1c75e47a0": ["Grabando ", ["time"]],
-  "ab3942bf93ba68fc": "Transcribiendo",
   "d5c3087874b4aaba": "No se pudo enviar la respuesta",
   "60fbd9ca94b40a70": ["Motivo de ", ["title"]],
   "b309ef79a47395cb": "El porqué, en una frase. Acompaña a la respuesta que elijas.",
@@ -13241,7 +13237,6 @@
   "dd49d96a064a7fc3": "Citar en la respuesta",
   "a1aa5adb2216d8b8": ["Aprobación de ", ["title"]],
   "63fb55da2b0d1aa9": "Editando mensaje en cola",
-  "4fd2650e76e97386": "Transcribiendo",
   "59d08d0655f9c685": "Esta conexión no puede controlar esta tarea. Aún puedes editar tu borrador.",
   "0da821c9ea7d44c7": "No hay pull requests coincidentes.",
   "007de9a4cd3083c7": "No se pudieron cargar las máquinas vinculadas.",
@@ -13537,5 +13532,11 @@
   "b6256356b0d37964": "Brillo",
   "49c1eadf9a6cd202": "Brillo de acento",
   "6da5d86f463c0bb9": "Contorno",
-  "904aef75ef50c49e": "Estilo"
+  "904aef75ef50c49e": "Estilo",
+  "6f7afa24cd7fc7c1": "Actividad del hilo",
+  "7e4cf6538aa2cf20": "Vistas previas",
+  "fa35e73ba929cbdd": "Ver navegador",
+  "5e87a2953ceaeb2f": "Ver dispositivo",
+  "989d64cad53e883b": "Actividad del hilo, requiere atención",
+  "4afa6e15fb2984d8": "Transcribiendo…"
 }

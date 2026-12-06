@@ -73,7 +73,7 @@ export function useDictation(draft: {
         },
       });
     },
-    stop: () => globalVoiceSession.stop(),
+    stop: () => globalVoiceSession.stop(draft.ownerKey),
     cancel: () => globalVoiceSession.cancel(draft.ownerKey),
   };
 }

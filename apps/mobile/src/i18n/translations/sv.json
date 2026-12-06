@@ -11363,8 +11363,6 @@
   "c09ec4b564598a2f": "Starta om",
   "1c536540feb64924": "Uppdatera köat meddelande",
   "3d99040e64e890ed": "Visar hela Pi-statusen",
-  "fb9c21fffbf9a7a4": ["Öppna agenter, ", ["agents"]],
-  "da53e8b2e6b0f117": "Öppnar omgångens subagenter",
   "f7868e6f4f77c279": [
     [
       "count",
@@ -11996,7 +11994,6 @@
   "a3edb5a4f8bb2dce": "Stäng felet för röstinmatning",
   "e530f384a0d19632": "Avbryt diktering",
   "f03e8cc5b9869a42": "Avsluta diktering",
-  "27462e1470f4846e": "Förbereder röstinmatning",
   "90a904efa41ed1d8": "Öppna mikrofoninställningar",
   "7b24d6356be51736": "Starta diktering",
   "acceb71163899fef": "Utkast",
@@ -12011,7 +12008,6 @@
   "8aa3e3ac3bbc5255": "Uppdatera T3 Code för att transkribera i en miljö.",
   "392ddd7038b5cc2b": "Förbereder",
   "357e12a1c75e47a0": ["Spelar in ", ["time"]],
-  "ab3942bf93ba68fc": "Transkriberar",
   "d5c3087874b4aaba": "Kunde inte skicka svaret",
   "60fbd9ca94b40a70": ["Skäl för ", ["title"]],
   "b309ef79a47395cb": "Varför, i en mening. Det följer med vilket svar du än väljer.",
@@ -13102,7 +13098,6 @@
   "dd49d96a064a7fc3": "Citera i svar",
   "a1aa5adb2216d8b8": ["Godkännande från ", ["title"]],
   "63fb55da2b0d1aa9": "Redigerar köat meddelande",
-  "4fd2650e76e97386": "Transkriberar",
   "59d08d0655f9c685": "Den här anslutningen kan inte styra uppgiften. Du kan fortfarande redigera ditt utkast.",
   "0da821c9ea7d44c7": "Inga matchande pull requests.",
   "007de9a4cd3083c7": "Kunde inte läsa in länkade maskiner.",
@@ -13395,5 +13390,11 @@
   "b6256356b0d37964": "Glans",
   "49c1eadf9a6cd202": "Accentglans",
   "6da5d86f463c0bb9": "Kontur",
-  "904aef75ef50c49e": "Stil"
+  "904aef75ef50c49e": "Stil",
+  "6f7afa24cd7fc7c1": "Trådaktivitet",
+  "7e4cf6538aa2cf20": "Förhandsvisningar",
+  "fa35e73ba929cbdd": "Visa webbläsare",
+  "5e87a2953ceaeb2f": "Visa enhet",
+  "989d64cad53e883b": "Trådaktivitet, kräver uppmärksamhet",
+  "4afa6e15fb2984d8": "Transkriberar…"
 }

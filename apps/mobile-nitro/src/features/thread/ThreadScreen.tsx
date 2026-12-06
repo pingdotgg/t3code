@@ -100,24 +100,19 @@ import { useThreadGitMenu } from "./git/useThreadGitMenu.ts";
 import { LinkedThreadScreen } from "./LinkedThreadScreen.tsx";
 import { ProviderSubagentBar } from "./ProviderSubagentBar.tsx";
 import { PendingApprovalCard, PendingUserInputCard } from "./RequestCards.tsx";
-import {
-  ThreadAgentsScreen,
-  ThreadInlineWorkflowCards,
-  ThreadStatusPills,
-} from "./ThreadAgentsScreen.tsx";
+import { ThreadAgentsScreen } from "./ThreadAgentsScreen.tsx";
+import { QueuedPill } from "./QueueSheet.tsx";
 import {
   ThreadInspectorPreviewContext,
   type ThreadInspectorPreviewTarget,
 } from "./threadInspectorContext.ts";
-import { BackgroundWorkLine } from "./ThreadBackgroundWorkScreen.tsx";
-import { ThreadGuestShareBar, useThreadGuestShare } from "./ThreadGuestShareBar.tsx";
+import { useThreadGuestShare } from "./ThreadGuestShareBar.tsx";
 import { useCanShareWithGuest } from "./ThreadGuestShareScreen.tsx";
 import { ThreadHandoffCard } from "./ThreadHandoffCard.tsx";
 import {
   showThreadHostPressureNote,
   useThreadHostPressureNote,
 } from "./ThreadHostPressureIcon.tsx";
-import { ThreadSideChatsRow } from "./ThreadSideChatsRow.tsx";
 import { MissingWorkspaceCard } from "./ThreadWorkspaceSheet.tsx";
 import { useCanMoveThreadWorkspace, useMissingWorkspace } from "./useThreadWorkspace.ts";
 import { threadStreamHaptics } from "./threadStreamHaptics.ts";
@@ -553,10 +548,23 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     if (canUseInspectorColumn) toggleInspectorMode("browser");
     else openBrowserPreviewScreen();
   };
-  const openDevicePreview = () => {
-    if (canUseInspectorColumn) toggleInspectorMode("device");
-    else navigation.push("ThreadDevicePreview", { environmentId, threadId });
-  };
+  const turnActivity = useAtomValue(environmentThreadDetails.turnSubagentsAtom(threadRef));
+  const sideChatCount = useAtomValue(
+    environmentThreadShells.sideChatsAtom(threadRef),
+    (chats) => chats.length,
+  );
+  const needsChildAttention = useAtomValue(
+    environmentThreadShells.childThreadInputsAtom(threadRef),
+    (children) => children.length > 0,
+  );
+  const hasThreadActivity =
+    needsChildAttention ||
+    (turnActivity?.subagents.length ?? 0) > 0 ||
+    sideChatCount > 0 ||
+    guestShare !== null ||
+    (shell?.pendingBackgroundTasks?.length ?? 0) > 0 ||
+    browserTabCount > 0 ||
+    devicePreviewCount > 0;
   const previewRevision =
     previewTarget === null
       ? ""
@@ -646,10 +654,17 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           },
           {
             key: "agents",
-            title: m(msg("Agents")),
+            title: m(msg("Thread activity")),
             render: () => (
               <ThreadInspectorPreviewContext.Provider value={openInspectorPreview}>
-                <ThreadAgentsScreen inspector={{ environmentId, threadId }} />
+                <ThreadAgentsScreen
+                  inspector={{
+                    environmentId,
+                    threadId,
+                    onOpenBrowser: () => openInspectorMode("browser"),
+                    onOpenDevice: () => openInspectorMode("device"),
+                  }}
+                />
               </ThreadInspectorPreviewContext.Provider>
             ),
           },
@@ -776,7 +791,6 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
         ],
       };
 
-  // apps/mobile shows these beside its floating working control; here they are header buttons.
   const headerActions = [
     ...(inspectorPreview === undefined
       ? []
@@ -796,25 +810,14 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
             systemImage: "exclamationmark.triangle",
           },
         ]),
-    ...(devicePreviewCount > 0 && inspectorPreview === undefined
+    ...(hasThreadActivity
       ? [
           {
-            id: "devices",
-            title: m(
-              msg`${plural({ count: devicePreviewCount }, { "=1": "View device", other: part`View ${{ count: devicePreviewCount }} devices` })}`,
-            ),
-            systemImage: "iphone",
-          },
-        ]
-      : []),
-    ...(browserTabCount > 0 && inspectorPreview === undefined
-      ? [
-          {
-            id: "browser",
-            title: m(
-              msg`${plural({ count: browserTabCount }, { "=1": "View browser", other: part`View ${{ count: browserTabCount }} browser tabs` })}`,
-            ),
-            systemImage: "globe",
+            id: "activity",
+            title: needsChildAttention
+              ? m(msg("Thread activity, needs attention"))
+              : m(msg("Thread activity")),
+            systemImage: needsChildAttention ? "bell.badge" : "person.2",
           },
         ]
       : []),
@@ -1224,10 +1227,9 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
                         inspectorPreview?.onMaximize();
                       } else if (id === "host-pressure" && hostPressure !== null) {
                         showThreadHostPressureNote(hostPressure);
-                      } else if (id === "devices") {
-                        openDevicePreview();
-                      } else if (id === "browser") {
-                        openBrowserPreview();
+                      } else if (id === "activity") {
+                        if (canUseInspectorColumn) toggleInspectorMode("agents");
+                        else navigation.push("ThreadAgents", threadRef);
                       } else if (id === "git") {
                         if (canUseInspector) toggleInspectorMode("git");
                         else navigation.push("GitOverview", { environmentId, threadId });
@@ -1340,17 +1342,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
                     />
                   ) : null}
                   <ChildThreadApprovals threadRef={threadRef} />
-                  <ThreadGuestShareBar threadRef={threadRef} canOperateThread={canOperate} />
-                  <ThreadSideChatsRow environmentId={environmentId} threadId={threadId} />
-                  <BackgroundWorkLine threadRef={threadRef} canOperate={canOperate} />
-                  <ThreadInlineWorkflowCards threadRef={threadRef} />
-                  <ThreadStatusPills
-                    threadRef={threadRef}
-                    queuedCount={runControls.queuedCount}
-                    onOpenAgents={
-                      canUseInspectorColumn ? () => toggleInspectorMode("agents") : undefined
-                    }
-                  />
+                  <QueuedPill target={threadRef} count={runControls.queuedCount} />
                   <PendingReviewComments
                     threadRef={threadRef}
                     onOpenReview={() =>

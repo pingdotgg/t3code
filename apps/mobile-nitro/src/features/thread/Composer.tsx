@@ -53,6 +53,9 @@ import { Platform } from "nitro-ui-core";
 import { LiquidGlassView } from "nitro-ui-glass";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
+import { t3Platform } from "../../platform/native.ts";
+import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
+import { Button } from "../../ui/Button.tsx";
 
 import { useIsSplitExpanded } from "../../navigation/splitView.ts";
 import { useIOSChromePosture, usesLargeIOSComposerControls } from "../../ui/chromePosture.ts";
@@ -136,6 +139,10 @@ import { ComposerFeedback } from "./ComposerFeedback.tsx";
 import { ComposerUsageLimits } from "./ComposerUsageLimits.tsx";
 import { useDictation } from "./dictation.ts";
 import {
+  formatVoiceElapsed,
+  resolveVoiceComposerPresentation,
+} from "../voice/voiceInputPresentation.ts";
+import {
   type ComposerSendPresentation,
   FOLLOW_UP_ACTION_LABEL,
   FOLLOW_UP_ACTION_SUBTITLE,
@@ -173,10 +180,6 @@ function sameTrigger(a: ComposerTrigger | null, b: ComposerTrigger | null): bool
       a.rangeStart === b.rangeStart &&
       a.rangeEnd === b.rangeEnd)
   );
-}
-
-function formatElapsed(seconds: number): string {
-  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 }
 
 function RoundButton(props: {
@@ -283,17 +286,20 @@ function SendButton(props: {
 
 function Waveform(props: { readonly levels: ReadonlyArray<number> }) {
   const theme = useTheme();
+  const recent = props.levels.slice(-7).reverse();
   return (
-    <View layout={{ flex: 1, flexDirection: "row", alignItems: "center", gap: 2, height: 24 }}>
-      {props.levels.map((value, index) => (
-        <View
-          // Bars are positional: index is the slot, its height the level shifting through it.
-          // oxlint-disable-next-line react/no-array-index-key
-          key={index}
-          layout={{ width: 3, height: 3 + value * 21 }}
-          style={{ background: theme.secondary, cornerRadius: 1.5 }}
-        />
-      ))}
+    <View layout={{ flexDirection: "row", alignItems: "center", gap: 3, height: 24 }}>
+      {Array.from({ length: 13 }, (_, index) => {
+        const distance = Math.abs(index - 6);
+        const value = (recent[distance] ?? 0) * (1 - distance * 0.1);
+        return (
+          <View
+            key={index}
+            layout={{ width: 3, height: 3 + value * 21 }}
+            style={{ background: theme.secondary, cornerRadius: 1.5 }}
+          />
+        );
+      })}
     </View>
   );
 }
@@ -607,7 +613,7 @@ export function Composer(props: {
     ownerKey: composerKey,
     label: props.run !== undefined ? m(msg("Thread")) : m(msg("New thread")),
     read: () => {
-      const text = draftRef.current;
+      const text = readComposerDraft(composerKey).text;
       return {
         ownerKey: composerKey,
         text,
@@ -626,6 +632,15 @@ export function Composer(props: {
   const phase = dictation.state.phase;
   const capturing = phase === "preparing" || phase === "recording";
   const transcribing = phase === "transcribing" || phase === "post-processing";
+  const dictating = capturing || transcribing;
+  const microphoneSettings =
+    phase === "error" &&
+    (dictation.state.errorAction === "settings" ||
+      dictation.state.errorCode === "microphone-blocked");
+  const openMicrophoneSettings = () => {
+    dictation.cancel();
+    t3Platform().openAppSettings();
+  };
   const keptAttachments = queuedEdit?.existingAttachments ?? [];
   const attachmentBlock = attachmentSendBlockReason(
     environmentId,
@@ -906,7 +921,7 @@ export function Composer(props: {
       : null;
   const editable = !uploading && !savingEdit;
   // apps/mobile's expanded editor: a multi-line draft takes the row and the controls move below.
-  const expanded = textSize.expanded && draft !== "" && !capturing;
+  const expanded = textSize.expanded && draft !== "" && !dictating;
   const editorHeight = Math.min(
     MAX_INPUT_HEIGHT,
     Math.max(BUTTON, textSize.height + 2 * TEXT_INSET),
@@ -1065,7 +1080,7 @@ export function Composer(props: {
       {dictation.isAvailable ? (
         <RoundButton
           icon="mic"
-          onPress={dictation.start}
+          onPress={microphoneSettings ? openMicrophoneSettings : dictation.start}
           filled={false}
           large={usesLargeControls}
         />
@@ -1195,7 +1210,16 @@ export function Composer(props: {
         />
       )}
       <ComposerFeedback composerKey={composerKey} />
-      {message === null ? null : (
+      {message === null ? null : microphoneSettings ? (
+        <View
+          layout={{ flexDirection: "row", alignItems: "center", paddingLeft: 16, paddingRight: 16 }}
+        >
+          <Text fontSize={13} color={theme.muted} layout={{ flex: 1 }}>
+            {message}
+          </Text>
+          <Button label={m(msg("Settings"))} tone="text" onPress={openMicrophoneSettings} />
+        </View>
+      ) : (
         <Text fontSize={13} color={theme.danger} layout={{ paddingLeft: 16, paddingRight: 16 }}>
           {message}
         </Text>
@@ -1249,37 +1273,70 @@ export function Composer(props: {
           <View
             layout={{
               minHeight,
-              paddingLeft: capturing ? 16 : rowPadding,
+              paddingLeft: rowPadding,
               paddingRight: rowPadding,
               paddingTop: rowPaddingVertical,
               paddingBottom: rowPaddingVertical,
             }}
           >
             <View layout={{ flexDirection: "row", alignItems: "flex-end", gap: 2 }}>
-              {capturing ? (
-                <View
-                  layout={{
-                    flex: 1,
-                    height: BUTTON,
-                    flexDirection: "row",
-                    alignItems: "center",
-                    gap: 10,
-                  }}
-                >
+              {dictating ? (
+                <>
+                  <RoundButton icon="xmark" onPress={dictation.cancel} filled={false} />
                   <View
-                    layout={{ width: 8, height: 8 }}
-                    style={{ background: theme.danger, cornerRadius: 4 }}
-                  />
-                  <Text fontSize={15} color={theme.foreground} layout={{ minWidth: 34 }}>
-                    {formatElapsed(dictation.elapsedSeconds)}
-                  </Text>
-                  <Waveform levels={dictation.levels} />
-                </View>
+                    layout={{
+                      flex: 1,
+                      height: BUTTON,
+                      flexDirection: "row",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      gap: 8,
+                    }}
+                  >
+                    {phase === "recording" ? (
+                      <>
+                        <Waveform levels={dictation.levels} />
+                        <Text fontSize={12} color={theme.muted} layout={{ minWidth: 34 }}>
+                          {formatVoiceElapsed(dictation.elapsedSeconds)}
+                        </Text>
+                      </>
+                    ) : (
+                      <>
+                        {transcribing ? <ActivityIndicator /> : null}
+                        <Text
+                          fontSize={13}
+                          color={theme.muted}
+                          numberOfLines={1}
+                          layout={{ flexShrink: 1 }}
+                        >
+                          {resolveVoiceComposerPresentation(
+                            dictation.state,
+                            dictation.elapsedSeconds,
+                            m,
+                          ).statusLabel ?? undefined}
+                        </Text>
+                      </>
+                    )}
+                  </View>
+                  {controls?.interruptibleRunId != null ? (
+                    <RoundButton
+                      icon="stop.fill"
+                      onPress={() => props.run?.onStop()}
+                      filled
+                      tone="danger"
+                    />
+                  ) : null}
+                  {transcribing ? (
+                    <View layout={{ width: BUTTON, height: BUTTON }} />
+                  ) : (
+                    <RoundButton icon="checkmark" onPress={dictation.stop} filled />
+                  )}
+                </>
               ) : (
                 <>
                   {expanded ? null : attachButton}
                   <ComposerEditor
-                    placeholder={transcribing ? m(msg("Transcribing")) : placeholder}
+                    placeholder={placeholder}
                     textColor={theme.foreground}
                     placeholderColor={theme.secondary}
                     fontSize={FONT_SIZE}
@@ -1370,17 +1427,7 @@ export function Composer(props: {
                   />
                 </>
               )}
-              {capturing || transcribing ? (
-                <>
-                  <RoundButton icon="xmark" onPress={dictation.cancel} filled={false} />
-                  <RoundButton
-                    icon="checkmark"
-                    onPress={dictation.stop}
-                    filled
-                    enabled={phase === "recording"}
-                  />
-                </>
-              ) : expanded ? null : (
+              {dictating || expanded ? null : (
                 <>
                   {attachments.length > 0 && keptAttachments.length === 0 ? (
                     <CompactAttachments

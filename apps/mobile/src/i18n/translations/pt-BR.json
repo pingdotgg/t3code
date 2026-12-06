@@ -11459,8 +11459,6 @@
   "c09ec4b564598a2f": "Reiniciar",
   "1c536540feb64924": "Atualizar mensagem na fila",
   "3d99040e64e890ed": "Mostra o status completo do Pi",
-  "fb9c21fffbf9a7a4": ["Abrir agentes, ", ["agents"]],
-  "da53e8b2e6b0f117": "Abre os subagentes deste turno",
   "f7868e6f4f77c279": [
     [
       "count",
@@ -12123,7 +12121,6 @@
   "a3edb5a4f8bb2dce": "Dispensar erro da entrada de voz",
   "e530f384a0d19632": "Cancelar ditado",
   "f03e8cc5b9869a42": "Concluir ditado",
-  "27462e1470f4846e": "Preparando a entrada de voz",
   "90a904efa41ed1d8": "Abrir configurações do microfone",
   "7b24d6356be51736": "Iniciar ditado",
   "acceb71163899fef": "Rascunho",
@@ -12138,7 +12135,6 @@
   "8aa3e3ac3bbc5255": "Atualize o T3 Code para transcrever em um ambiente.",
   "392ddd7038b5cc2b": "Preparando",
   "357e12a1c75e47a0": ["Gravando ", ["time"]],
-  "ab3942bf93ba68fc": "Transcrevendo",
   "d5c3087874b4aaba": "Não foi possível enviar a resposta",
   "60fbd9ca94b40a70": ["Motivo para ", ["title"]],
   "b309ef79a47395cb": "O motivo, em uma frase. Ele acompanha a resposta que você escolher.",
@@ -13229,7 +13225,6 @@
   "dd49d96a064a7fc3": "Citar na resposta",
   "a1aa5adb2216d8b8": ["Aprovação de ", ["title"]],
   "63fb55da2b0d1aa9": "Editando mensagem da fila",
-  "4fd2650e76e97386": "Transcrevendo",
   "59d08d0655f9c685": "Esta conexão não pode controlar esta tarefa. Você ainda pode editar seu rascunho.",
   "0da821c9ea7d44c7": "Nenhum pull request correspondente.",
   "007de9a4cd3083c7": "Não foi possível carregar as máquinas vinculadas.",
@@ -13525,5 +13520,11 @@
   "b6256356b0d37964": "Brilho",
   "49c1eadf9a6cd202": "Brilho de destaque",
   "6da5d86f463c0bb9": "Contorno",
-  "904aef75ef50c49e": "Estilo"
+  "904aef75ef50c49e": "Estilo",
+  "6f7afa24cd7fc7c1": "Atividade da conversa",
+  "7e4cf6538aa2cf20": "Pré-visualizações",
+  "fa35e73ba929cbdd": "Abrir navegador",
+  "5e87a2953ceaeb2f": "Ver dispositivo",
+  "989d64cad53e883b": "Atividade da conversa, requer atenção",
+  "4afa6e15fb2984d8": "Transcrevendo…"
 }

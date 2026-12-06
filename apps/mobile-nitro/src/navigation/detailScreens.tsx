@@ -259,7 +259,7 @@ export function detailScreens(m: MessageResolver) {
       <DetailStack.Screen
         name="ThreadAgents"
         component={ThreadAgentsScreen}
-        options={{ title: m(msg("Agents")) }}
+        options={{ title: m(msg("Thread activity")) }}
       />
       <DetailStack.Screen
         name="ThreadBackgroundWork"

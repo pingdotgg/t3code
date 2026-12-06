@@ -11495,8 +11495,6 @@
   "c09ec4b564598a2f": "Neu starten",
   "1c536540feb64924": "Nachricht in der Warteschlange aktualisieren",
   "3d99040e64e890ed": "Zeigt den vollständigen Pi-Status",
-  "fb9c21fffbf9a7a4": ["Agenten öffnen, ", ["agents"]],
-  "da53e8b2e6b0f117": "Öffnet die Subagenten dieser Runde",
   "f7868e6f4f77c279": [
     [
       "count",
@@ -12161,7 +12159,6 @@
   "a3edb5a4f8bb2dce": "Fehler der Spracheingabe schließen",
   "e530f384a0d19632": "Diktieren abbrechen",
   "f03e8cc5b9869a42": "Diktieren beenden",
-  "27462e1470f4846e": "Spracheingabe wird vorbereitet",
   "90a904efa41ed1d8": "Mikrofoneinstellungen öffnen",
   "7b24d6356be51736": "Diktieren starten",
   "acceb71163899fef": "Entwurf",
@@ -12176,7 +12173,6 @@
   "8aa3e3ac3bbc5255": "Aktualisiere T3 Code, um in einer Umgebung zu transkribieren.",
   "392ddd7038b5cc2b": "Wird vorbereitet",
   "357e12a1c75e47a0": ["Aufnahme ", ["time"]],
-  "ab3942bf93ba68fc": "Wird transkribiert",
   "d5c3087874b4aaba": "Die Antwort konnte nicht gesendet werden",
   "60fbd9ca94b40a70": ["Begründung für ", ["title"]],
   "b309ef79a47395cb": "Warum, in einem Satz. Gilt für die Antwort, die du wählst.",
@@ -13278,7 +13274,6 @@
   "dd49d96a064a7fc3": "In Antwort zitieren",
   "a1aa5adb2216d8b8": ["Genehmigung von ", ["title"]],
   "63fb55da2b0d1aa9": "Eingereihte Nachricht wird bearbeitet",
-  "4fd2650e76e97386": "Wird transkribiert",
   "59d08d0655f9c685": "Diese Verbindung kann diese Aufgabe nicht steuern. Du kannst deinen Entwurf weiterhin bearbeiten.",
   "0da821c9ea7d44c7": "Keine passenden Pull Requests.",
   "007de9a4cd3083c7": "Verknüpfte Computer konnten nicht geladen werden.",
@@ -13575,5 +13570,11 @@
   "b6256356b0d37964": "Glanz",
   "49c1eadf9a6cd202": "Akzentglanz",
   "6da5d86f463c0bb9": "Kontur",
-  "904aef75ef50c49e": "Stil"
+  "904aef75ef50c49e": "Stil",
+  "6f7afa24cd7fc7c1": "Thread-Aktivität",
+  "7e4cf6538aa2cf20": "Vorschauen",
+  "fa35e73ba929cbdd": "Browser öffnen",
+  "5e87a2953ceaeb2f": "Gerät anzeigen",
+  "989d64cad53e883b": "Thread-Aktivität, erfordert Aufmerksamkeit",
+  "4afa6e15fb2984d8": "Wird transkribiert…"
 }

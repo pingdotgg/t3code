@@ -12461,8 +12461,6 @@
   "c09ec4b564598a2f": "Uruchom ponownie",
   "1c536540feb64924": "Zaktualizuj wiadomość w kolejce",
   "3d99040e64e890ed": "Pokazuje pełny status Pi",
-  "fb9c21fffbf9a7a4": ["Otwórz agentów, ", ["agents"]],
-  "da53e8b2e6b0f117": "Otwiera subagentów tej wymiany",
   "f7868e6f4f77c279": [
     [
       "count",
@@ -13149,7 +13147,6 @@
   "a3edb5a4f8bb2dce": "Odrzuć błąd wejścia głosowego",
   "e530f384a0d19632": "Anuluj dyktowanie",
   "f03e8cc5b9869a42": "Zakończ dyktowanie",
-  "27462e1470f4846e": "Przygotowywanie wejścia głosowego",
   "90a904efa41ed1d8": "Otwórz ustawienia mikrofonu",
   "7b24d6356be51736": "Rozpocznij dyktowanie",
   "acceb71163899fef": "Szkic",
@@ -13164,7 +13161,6 @@
   "8aa3e3ac3bbc5255": "Zaktualizuj T3 Code, aby transkrybować na środowisku.",
   "392ddd7038b5cc2b": "Przygotowywanie",
   "357e12a1c75e47a0": ["Nagrywanie ", ["time"]],
-  "ab3942bf93ba68fc": "Transkrybowanie",
   "d5c3087874b4aaba": "Nie udało się wysłać odpowiedzi",
   "60fbd9ca94b40a70": ["Powód dla ", ["title"]],
   "b309ef79a47395cb": "Dlaczego, w jednym zdaniu. Towarzyszy dowolnej odpowiedzi, którą wybierzesz.",
@@ -14275,7 +14271,6 @@
   "dd49d96a064a7fc3": "Cytuj w odpowiedzi",
   "a1aa5adb2216d8b8": ["Zatwierdzenie od ", ["title"]],
   "63fb55da2b0d1aa9": "Edytowanie wiadomości w kolejce",
-  "4fd2650e76e97386": "Transkrybowanie",
   "59d08d0655f9c685": "To połączenie nie może kontrolować tego zadania. Nadal możesz edytować szkic.",
   "0da821c9ea7d44c7": "Brak pasujących pull requestów.",
   "007de9a4cd3083c7": "Nie udało się wczytać połączonych maszyn.",
@@ -14584,5 +14579,11 @@
   "b6256356b0d37964": "Połysk",
   "49c1eadf9a6cd202": "Połysk akcentu",
   "6da5d86f463c0bb9": "Kontur",
-  "904aef75ef50c49e": "Styl"
+  "904aef75ef50c49e": "Styl",
+  "6f7afa24cd7fc7c1": "Aktywność wątku",
+  "7e4cf6538aa2cf20": "Podglądy",
+  "fa35e73ba929cbdd": "Otwórz przeglądarkę",
+  "5e87a2953ceaeb2f": "Pokaż urządzenie",
+  "989d64cad53e883b": "Aktywność wątku, wymaga uwagi",
+  "4afa6e15fb2984d8": "Transkrypcja w toku…"
 }

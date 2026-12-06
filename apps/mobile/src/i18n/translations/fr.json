@@ -11502,8 +11502,6 @@
   "c09ec4b564598a2f": "Redémarrer",
   "1c536540feb64924": "Mettre à jour le message en file d’attente",
   "3d99040e64e890ed": "Affiche le statut complet de Pi",
-  "fb9c21fffbf9a7a4": ["Ouvrir les agents, ", ["agents"]],
-  "da53e8b2e6b0f117": "Ouvre les sous-agents de ce tour",
   "f7868e6f4f77c279": [
     [
       "count",
@@ -12168,7 +12166,6 @@
   "a3edb5a4f8bb2dce": "Ignorer l’erreur de saisie vocale",
   "e530f384a0d19632": "Annuler la dictée",
   "f03e8cc5b9869a42": "Terminer la dictée",
-  "27462e1470f4846e": "Préparation de la saisie vocale",
   "90a904efa41ed1d8": "Ouvrir les paramètres du microphone",
   "7b24d6356be51736": "Démarrer la dictée",
   "acceb71163899fef": "Brouillon",
@@ -12183,7 +12180,6 @@
   "8aa3e3ac3bbc5255": "Mettez à jour T3 Code pour transcrire dans un environnement.",
   "392ddd7038b5cc2b": "Préparation",
   "357e12a1c75e47a0": ["Enregistrement ", ["time"]],
-  "ab3942bf93ba68fc": "Transcription",
   "d5c3087874b4aaba": "Impossible d’envoyer la réponse",
   "60fbd9ca94b40a70": ["Raison pour ", ["title"]],
   "b309ef79a47395cb": "Pourquoi, en une phrase. Elle accompagne la réponse que vous choisissez.",
@@ -13286,7 +13282,6 @@
   "dd49d96a064a7fc3": "Citer dans la réponse",
   "a1aa5adb2216d8b8": ["Approbation de ", ["title"]],
   "63fb55da2b0d1aa9": "Modification d’un message en file d’attente",
-  "4fd2650e76e97386": "Transcription",
   "59d08d0655f9c685": "Cette connexion ne peut pas contrôler cette tâche. Vous pouvez toujours modifier votre brouillon.",
   "0da821c9ea7d44c7": "Aucune pull request correspondante.",
   "007de9a4cd3083c7": "Impossible de charger les machines liées.",
@@ -13582,5 +13577,11 @@
   "b6256356b0d37964": "Brillant",
   "49c1eadf9a6cd202": "Brillant accentué",
   "6da5d86f463c0bb9": "Contour",
-  "904aef75ef50c49e": "Style"
+  "904aef75ef50c49e": "Style",
+  "6f7afa24cd7fc7c1": "Activité du fil",
+  "7e4cf6538aa2cf20": "Aperçus",
+  "fa35e73ba929cbdd": "Ouvrir le navigateur",
+  "5e87a2953ceaeb2f": "Afficher l’appareil",
+  "989d64cad53e883b": "Activité du fil, attention requise",
+  "4afa6e15fb2984d8": "Transcription en cours…"
 }

@@ -11263,8 +11263,6 @@
   "c09ec4b564598a2f": "Restart",
   "1c536540feb64924": "Update queued message",
   "3d99040e64e890ed": "Shows the full Pi status",
-  "fb9c21fffbf9a7a4": ["Open agents, ", ["agents"]],
-  "da53e8b2e6b0f117": "Opens this turn's subagents",
   "f7868e6f4f77c279": [
     [
       "count",
@@ -11923,7 +11921,6 @@
   "a3edb5a4f8bb2dce": "Dismiss voice input error",
   "e530f384a0d19632": "Cancel dictation",
   "f03e8cc5b9869a42": "Finish dictation",
-  "27462e1470f4846e": "Preparing voice input",
   "90a904efa41ed1d8": "Open microphone settings",
   "7b24d6356be51736": "Start dictation",
   "acceb71163899fef": "Draft",
@@ -11938,7 +11935,6 @@
   "8aa3e3ac3bbc5255": "Update T3 Code to transcribe on an environment.",
   "392ddd7038b5cc2b": "Preparing",
   "357e12a1c75e47a0": ["Recording ", ["time"]],
-  "ab3942bf93ba68fc": "Transcribing",
   "d5c3087874b4aaba": "Could not send the answer",
   "60fbd9ca94b40a70": ["Reason for ", ["title"]],
   "b309ef79a47395cb": "Why, in a sentence. It goes with whichever answer you pick.",
@@ -13029,7 +13025,6 @@
   "dd49d96a064a7fc3": "Quote in reply",
   "a1aa5adb2216d8b8": ["Approval from ", ["title"]],
   "63fb55da2b0d1aa9": "Editing queued message",
-  "4fd2650e76e97386": "Transcribing",
   "59d08d0655f9c685": "This connection cannot control this task. You can still edit your draft.",
   "0da821c9ea7d44c7": "No matching pull requests.",
   "007de9a4cd3083c7": "Could not load linked machines.",
@@ -13322,5 +13317,11 @@
   "b6256356b0d37964": "Gloss",
   "49c1eadf9a6cd202": "Accent gloss",
   "6da5d86f463c0bb9": "Outline",
-  "904aef75ef50c49e": "Style"
+  "904aef75ef50c49e": "Style",
+  "6f7afa24cd7fc7c1": "Thread activity",
+  "7e4cf6538aa2cf20": "Previews",
+  "fa35e73ba929cbdd": "View browser",
+  "5e87a2953ceaeb2f": "View device",
+  "989d64cad53e883b": "Thread activity, needs attention",
+  "4afa6e15fb2984d8": "Transcribing…"
 }

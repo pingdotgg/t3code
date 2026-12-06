@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
+  MOBILE_VOICE_INPUT_BEHAVIOR,
   VOICE_RECORDING_LIMIT_SECONDS,
   VoiceInputController,
   VoiceTranscriptionError,
@@ -29,7 +30,7 @@ import {
   rememberMicrophones,
 } from "./microphonePriority.ts";
 
-const LEVEL_COUNT = 24;
+const LEVEL_COUNT = 7;
 const METERING_INTERVAL_MS = 80;
 const NOISE_FLOOR_DECIBELS = -60;
 const IDLE_STATE: VoiceInputState = { phase: "idle", error: null, errorAction: null };
@@ -154,15 +155,16 @@ function capturesAudio(phase: VoiceInputPhase): boolean {
 class GlobalVoiceSession {
   private controller: VoiceInputController | null = null;
   private target: VoiceInputTarget | null = null;
-  private startText: string | null = null;
   private snapshot: VoiceInputSnapshot = EMPTY_SNAPSHOT;
   private readonly listeners = new Set<() => void>();
   private meteringTimer: ReturnType<typeof setInterval> | null = null;
   private unsubscribeRoute: (() => void) | null = null;
   private unsubscribeAppState: (() => void) | null = null;
+  private requestingPermission = false;
   private readonly recorder: VoiceRecorder & { uri: string | null } = {
     uri: null,
     prepareToRecordAsync: async () => {
+      this.recorder.uri = null;
       this.recorder.uri = await getNativeVoice().prepareRecording();
     },
     record: ({ forDuration }) => {
@@ -190,11 +192,11 @@ class GlobalVoiceSession {
     const controller = this.ensureController();
     if (voiceInputBlocksSubmission(controller.currentState)) return Promise.resolve();
     this.target = target;
-    this.startText = target.readDraft()?.text ?? null;
     return controller.start();
   }
 
-  stop(): void {
+  stop(ownerKey?: string): void {
+    if (ownerKey !== undefined && this.target?.ownerKey !== ownerKey) return;
     void this.controller?.stop();
   }
 
@@ -213,12 +215,13 @@ class GlobalVoiceSession {
       this.controller?.cancel();
     });
     this.unsubscribeAppState = onAppStateChange((state) => {
-      if (state === "background") {
+      if (state === "background" && !this.requestingPermission) {
         void this.controller?.appMovedToBackground();
       }
     });
     this.controller = new VoiceInputController({
       resolve: mNow,
+      behavior: MOBILE_VOICE_INPUT_BEHAVIOR,
       recorder: this.recorder,
       getTranscriber: () => {
         const route = appAtomRegistry.get(voiceRouteAtom);
@@ -230,7 +233,12 @@ class GlobalVoiceSession {
         const current = voice.microphonePermission();
         if (current === "granted") return { granted: true, canAskAgain: true };
         if (current === "denied") return { granted: false, canAskAgain: false };
-        return { granted: await voice.requestMicrophonePermission(), canAskAgain: false };
+        this.requestingPermission = true;
+        try {
+          return { granted: await voice.requestMicrophonePermission(), canAskAgain: false };
+        } finally {
+          this.requestingPermission = false;
+        }
       },
       configureRecording: async () => {
         const voice = getNativeVoice();
@@ -247,10 +255,7 @@ class GlobalVoiceSession {
       },
       releaseRecording: () => getNativeVoice().releaseRecording(),
       deleteRecording: (path) => getNativeVoice().deleteRecording(path),
-      readDraft: () => {
-        const draft = this.target?.readDraft() ?? null;
-        return draft?.text === this.startText ? draft : null;
-      },
+      readDraft: () => this.target?.readDraft() ?? null,
       commitDraft: (text, selection) => {
         this.target?.commitDraft(text, selection);
       },
@@ -285,29 +290,33 @@ class GlobalVoiceSession {
 
   private startRecordingActivity(): void {
     getNativeVoice().setKeepAwake(true);
-    this.sampleRecording();
     this.meteringTimer = setInterval(() => this.sampleRecording(), METERING_INTERVAL_MS);
+    this.sampleRecording();
   }
 
   private stopRecordingActivity(): void {
-    if (this.meteringTimer !== null) {
-      clearInterval(this.meteringTimer);
-      this.meteringTimer = null;
-    }
+    if (this.meteringTimer === null) return;
+    clearInterval(this.meteringTimer);
+    this.meteringTimer = null;
     getNativeVoice().setKeepAwake(false);
   }
 
   private sampleRecording(): void {
-    if (this.controller?.currentState.phase !== "recording") return;
-    const sample = getNativeVoice().sampleRecording();
+    const controller = this.controller;
+    if (controller?.currentState.phase !== "recording") return;
+    let sample: ReturnType<ReturnType<typeof getNativeVoice>["sampleRecording"]>;
+    try {
+      sample = getNativeVoice().sampleRecording();
+    } catch {
+      void controller.interruptRecording();
+      return;
+    }
     if (sample === undefined) {
-      // The recorder stops itself at the limit; the controller then transcribes what it has.
-      void this.controller.handleRecorderStatus({
-        isFinished: true,
-        hasError: false,
-        error: null,
-        url: this.recorder.uri,
-      });
+      if (this.snapshot.elapsedSeconds >= VOICE_RECORDING_LIMIT_SECONDS - 1) {
+        void controller.stop();
+      } else {
+        void controller.interruptRecording();
+      }
       return;
     }
     const nextLevel = normalizeDecibels(sample.metering);

@@ -73,7 +73,7 @@ export function useVoiceInputController(input: {
     freezesEditor: isBusy,
     blocksSubmission: isBusy,
     start,
-    stop: global.stop,
-    cancel: global.cancel,
+    stop: () => session.stop(input.ownerKey),
+    cancel: () => session.cancel(input.ownerKey),
   };
 }
