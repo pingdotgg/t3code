@@ -3,16 +3,15 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { createCodeViewScrollRestore } from "./useCodeViewScrollRestore";
 
-function viewer(scrollHeight: number, height = 500) {
+function viewer(tops: Record<string, number>, height = 500) {
   const instance = {
-    scrollHeight,
+    tops,
     height,
     getHeight: () => instance.height,
-    getScrollHeight: () => instance.scrollHeight,
-    getRenderedItems: () => [{ id: "notes.txt" }],
-    getTopForItem: (id: string) => (id === "notes.txt" ? 120 : undefined),
+    getRenderedItems: () => Object.keys(instance.tops).map((id) => ({ id })),
+    getTopForItem: (id: string) => instance.tops[id],
   };
-  // Where Pierre lands each request: an item target at its top less the offset, clamped.
+  // Where Pierre lands each request: an item target at its top less the offset.
   const scrolls: number[] = [];
   return {
     instance,
@@ -20,37 +19,29 @@ function viewer(scrollHeight: number, height = 500) {
     getInstance: () => instance,
     scrollTo: (target: CodeViewScrollTarget) => {
       if (target.type !== "item") throw new Error(`unexpected ${target.type} target`);
-      const top = 120 - (target.offset ?? 0);
-      scrolls.push(Math.max(0, Math.min(top, instance.scrollHeight - instance.height)));
+      scrolls.push(instance.tops[target.id]! - (target.offset ?? 0));
     },
   };
 }
 
-function mount(
-  scopeKey: string,
-  view: ReturnType<typeof viewer>,
-  settled = true,
-  loadMore: (() => void) | null = null,
-) {
+function mount(scopeKey: string, view: ReturnType<typeof viewer>) {
   const restore = createCodeViewScrollRestore();
-  restore.update(scopeKey, settled, loadMore);
+  restore.update(scopeKey);
   restore.attach(view);
   return restore;
 }
 
-describe("createCodeViewScrollRestore", () => {
-  // 9500 is the very end and 9469 sits within the last sticky header's height of it.
-  it.each([4000])(
-    "puts a remounted viewer back at its scope's position %i, not another scope's",
-    (scrollTop) => {
-      const first = viewer(10_000);
-      mount(`thread-a-${scrollTop}`, first).onScroll(scrollTop, first.instance);
-      const other = viewer(10_000);
-      mount(`thread-b-${scrollTop}`, other).onScroll(1200, other.instance);
+const layout = { "a.ts": 0, "b.ts": 1000, "c.ts": 3000 };
 
-      const again = viewer(10_000);
-      mount(`thread-a-${scrollTop}`, again);
-      expect(again.scrolls).toEqual([scrollTop]);
-    },
-  );
+describe("createCodeViewScrollRestore", () => {
+  it("puts a remounted viewer back on its scope's file after files above it change height", () => {
+    const first = viewer(layout);
+    mount("thread-a", first).onScroll(1200, first.instance);
+    const other = viewer(layout);
+    mount("thread-b", other).onScroll(3100, other.instance);
+
+    const grown = viewer({ "a.ts": 0, "b.ts": 4000, "c.ts": 6000 });
+    mount("thread-a", grown);
+    expect(grown.scrolls).toEqual([4200]);
+  });
 });
