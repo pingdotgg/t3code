@@ -6,6 +6,8 @@ import {
   type ContextAgentBoardUpdate,
   type ContextAgentCardAgentUpdate,
   type ContextAgentCardDetailsResult,
+  type ContextAgentCommand,
+  ContextAgentCommandError,
   type ContextAgentCommandResult,
   EnvironmentId,
   ProviderDriverKind,
@@ -13,6 +15,7 @@ import {
   type ServerProvider,
   ThreadId,
 } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
@@ -24,6 +27,8 @@ const state = vi.hoisted(() => ({
   transcriptLimits: [] as number[],
   canOperate: true,
   commands: [] as unknown[],
+  /** A refusal the next command gets, instead of its result. */
+  refusal: null as ContextAgentCommandError["reason"] | null,
   cardDetails: {} as Record<string, ContextAgentCardDetailsResult>,
 }));
 
@@ -82,14 +87,27 @@ vi.mock(import("../../state/query"), async (original) => ({
 }));
 vi.mock(import("../../state/use-orchestration-command"), async (original) => ({
   ...(await original()),
-  useOrchestrationCommand: (() => (value: { readonly input: unknown }) => {
-    state.commands.push(value.input);
-    const result: ContextAgentCommandResult = {
-      _tag: "CardAgentMessageSent",
-      delivery: "queued",
-    };
-    return Promise.resolve({ _tag: "Success", value: result });
-  }) as never,
+  useOrchestrationCommand: (() =>
+    (value: { readonly input: { readonly command: ContextAgentCommand } }) => {
+      state.commands.push(value.input);
+      const reason = state.refusal;
+      state.refusal = null;
+      if (reason !== null) {
+        return Promise.resolve({
+          _tag: "Failure",
+          cause: Cause.fail(new ContextAgentCommandError({ reason, message: reason })),
+        });
+      }
+      const result: ContextAgentCommandResult = {
+        SendCardAgentMessage: { _tag: "CardAgentMessageSent", delivery: "queued" } as const,
+        AnswerDecision: { _tag: "DecisionAnswered" } as const,
+        ApproveCard: { _tag: "CardApproved" } as const,
+        CancelCard: { _tag: "CardCancelled", requested: false } as const,
+        AnswerApproval: { _tag: "ApprovalAnswered" } as const,
+        RestartLoop: { _tag: "LoopRestarted" } as const,
+      }[value.input.command._tag];
+      return Promise.resolve({ _tag: "Success", value: result });
+    }) as never,
 }));
 vi.mock(import("../../state/session"), async (original) => ({
   ...(await original()),
@@ -105,7 +123,7 @@ import { useClosedViewStore } from "../../closedViewStore";
 import { selectActiveRightPanelSurface, useRightPanelStore } from "../../rightPanelStore";
 import { goalNowItem } from "../chat/ThreadActivityBanners";
 import { CardAgentView } from "./CardAgentView";
-import { useGoalBoardOpener } from "./contextAgentThread";
+import { useGoalBoardOpener, useGoalBoardWaiting } from "./contextAgentThread";
 import { isContextAgentBoardSurface } from "./contextAgentSurface";
 import { GoalBoardView } from "./GoalBoardView";
 import { ThreadCardAgentsPanel } from "./ThreadCardAgentsPanel";
@@ -148,6 +166,7 @@ function setup(driver: string, { canOperate = true, hasOlder = false } = {}) {
   state.transcriptLimits = [];
   state.canOperate = canOperate;
   state.commands = [];
+  state.refusal = null;
   state.board = {
     sessionId: "session",
     goalInstanceId: "goal-1",
@@ -268,16 +287,16 @@ function ThreadWithPanel() {
 
 /** The Goal line at the end of the timeline, built as the thread's lifecycle builds it. */
 function GoalLineWithPanel() {
-  const openBoard = useGoalBoardOpener(environmentId, {
-    id: threadId,
-    providerInstanceId: ProviderInstanceId.make("agent"),
-  });
+  const thread = { id: threadId, providerInstanceId: ProviderInstanceId.make("agent") };
+  const openBoard = useGoalBoardOpener(environmentId, thread);
+  const boardWaiting = useGoalBoardWaiting(environmentId, thread);
   const goal = goalNowItem({
     threadId,
     goal: { objective: "Ship the new parser", status: "active" },
     isWorking: false,
     onSendCommand: () => Promise.resolve(),
     onOpenBoard: openBoard,
+    boardWaiting,
   });
   return (
     <>
@@ -375,7 +394,8 @@ it("opens the Goal board from the Card agents block and lists its cards by where
   setup("contextAgent");
   await using screen = await render(<ThreadWithPanel />);
 
-  await screen.getByRole("button", { name: "Board" }).click();
+  // The card waiting for approval is counted beside the action.
+  await screen.getByRole("button", { name: "Board 1 waiting" }).click();
   expect(
     selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, threadRef),
   ).toEqual({ id: "context-agent:board", kind: "context-agent" });
@@ -448,7 +468,162 @@ it("offers no board on a thread of another provider", async () => {
 
   const goalLine = screen.getByRole("group", { name: "Goal line" });
   await expect.element(goalLine.getByRole("button", { name: "Clear" })).toBeVisible();
-  expect(goalLine.getByRole("button", { name: "Board" }).all()).toHaveLength(0);
-  expect(screen.getByRole("button", { name: "Board" }).all()).toHaveLength(0);
+  expect(goalLine.getByRole("button", { name: /^Board/ }).all()).toHaveLength(0);
+  expect(screen.getByRole("button", { name: /^Board/ }).all()).toHaveLength(0);
   expect(state.subscribed).toEqual([]);
+});
+
+/** The board with a decision on a card, a merge decision, and an agent's tool call waiting. */
+function withWaits() {
+  if (state.board === null) throw new Error("set up the board first");
+  state.board = {
+    ...state.board,
+    decisions: [
+      {
+        requestId: "r-c2",
+        goalInstanceId: "goal-1",
+        cardId: "c2",
+        factsSeq: 1,
+        factsChanged: false,
+        question: { _tag: "RetryExhausted", attempts: 3 },
+        choices: ["requeue", "stop"],
+        askedAt: "2026-12-06T10:10:00.000Z",
+      },
+      {
+        requestId: "r-merge",
+        goalInstanceId: "goal-1",
+        cardId: "goal-merge",
+        factsSeq: 2,
+        factsChanged: true,
+        question: {
+          _tag: "ProtectedBranchMerge",
+          targetBranch: "main",
+          pullRequestAvailable: true,
+        },
+        choices: ["create_pr", "manual_merge"],
+        askedAt: "2026-12-06T10:11:00.000Z",
+      },
+    ],
+    approvals: [
+      {
+        id: "call-1",
+        subagentId: "worker",
+        toolName: "run_command",
+        detail: "pnpm install --offline",
+        reason: "It reaches the network.",
+        askedBy: "review",
+        askedAt: "2026-12-06T10:12:00.000Z",
+      },
+    ],
+  };
+}
+
+it("answers a card's decision on its row and asks again when the facts changed", async () => {
+  setup("contextAgent");
+  withWaits();
+  await using screen = await render(<GoalLineWithPanel />);
+
+  // Two decisions, a card waiting for approval and a tool call wait for the person.
+  const goalLine = screen.getByRole("group", { name: "Goal line" });
+  await expect.element(goalLine.getByText("4 waiting")).toBeVisible();
+  await goalLine.getByRole("button", { name: "Board" }).click();
+  const board = screen.getByRole("region", { name: "Board" });
+
+  // The decision shows on its card's row without opening the card.
+  const decision = board
+    .getByRole("region", { name: "Needs a decision" })
+    .getByRole("group", { name: "Every attempt of the card failed" });
+  await expect.element(decision.getByText("It failed 3 times without finishing.")).toBeVisible();
+  state.refusal = "facts_changed";
+  await decision.getByRole("button", { name: "Try again" }).click();
+  await expect
+    .element(
+      decision.getByText("The situation changed while you looked. Read it again and choose."),
+    )
+    .toBeVisible();
+  await decision.getByRole("button", { name: "Stop the card" }).click();
+  expect(state.commands).toEqual(
+    ["requeue", "stop"].map((choice) => ({
+      threadId,
+      command: {
+        _tag: "AnswerDecision",
+        requestId: "r-c2",
+        goalInstanceId: "goal-1",
+        cardId: "c2",
+        factsSeq: 1,
+        kind: "RetryExhausted",
+        choice,
+      },
+    })),
+  );
+
+  // A merge's decision has no card row: it waits in the section above the cards.
+  const waiting = board.getByRole("region", { name: "Waiting for you" });
+  const merge = waiting.getByRole("group", {
+    name: "The Goal would merge into a protected branch",
+  });
+  await expect.element(merge.getByText("The facts changed since it first asked.")).toBeVisible();
+  await merge.getByRole("button", { name: "Open a pull request" }).click();
+  expect(state.commands.at(-1)).toMatchObject({
+    command: { _tag: "AnswerDecision", requestId: "r-merge", factsSeq: 2, choice: "create_pr" },
+  });
+});
+
+it("approves and cancels a card, answers a tool call and restarts a stopped loop", async () => {
+  setup("contextAgent");
+  withWaits();
+  if (state.board?.board != null) {
+    state.board = { ...state.board, board: { ...state.board.board, loop: "stopped" } };
+  }
+  await using screen = await render(<ThreadWithPanel />);
+
+  await expect.element(screen.getByRole("button", { name: "Board 4 waiting" })).toBeVisible();
+  await screen.getByRole("button", { name: /^Board/ }).click();
+  const board = screen.getByRole("region", { name: "Board" });
+
+  const approval = board.getByRole("region", { name: "Waiting for approval" });
+  await expect
+    .element(approval.getByText("The reviewer asks you to decide: It touches billing."))
+    .toBeVisible();
+  await approval.getByRole("button", { name: "Approve" }).click();
+  await approval.getByRole("button", { name: "Cancel card" }).click();
+
+  const call = board.getByRole("region", { name: "Waiting for you" }).getByRole("listitem");
+  await expect.element(call).toMatchTextContent(/Write the parser\s*·\s*run_command/);
+  await expect.element(call.getByText("pnpm install --offline")).toBeVisible();
+  await expect
+    .element(call.getByText("The review was unsure: It reaches the network."))
+    .toBeVisible();
+  state.refusal = "not_waiting";
+  await call.getByRole("button", { name: "Deny" }).click();
+  await expect.element(call.getByText("This no longer waits for you.")).toBeVisible();
+
+  await expect
+    .element(board.getByText("The board stopped after repeated errors and waits for a restart."))
+    .toBeVisible();
+  await board.getByRole("button", { name: "Restart" }).click();
+
+  expect(state.commands.map((input) => (input as { command: unknown }).command)).toEqual([
+    { _tag: "ApproveCard", cardId: "c3" },
+    { _tag: "CancelCard", cardId: "c3" },
+    { _tag: "AnswerApproval", approvalId: "call-1", approved: false },
+    { _tag: "RestartLoop" },
+  ]);
+});
+
+it("shows a read-only client what waits, without the answers", async () => {
+  setup("contextAgent", { canOperate: false });
+  withWaits();
+  if (state.board?.board != null) {
+    state.board = { ...state.board, board: { ...state.board.board, loop: "stopped" } };
+  }
+  await using screen = await render(<ThreadWithPanel />);
+
+  await screen.getByRole("button", { name: /^Board/ }).click();
+  const board = screen.getByRole("region", { name: "Board" });
+  await expect.element(board.getByText("It failed 3 times without finishing.")).toBeVisible();
+  await expect.element(board.getByText("pnpm install --offline")).toBeVisible();
+  for (const name of ["Try again", "Approve", "Cancel card", "Allow", "Deny", "Restart"]) {
+    expect(board.getByRole("button", { name, exact: true }).all()).toHaveLength(0);
+  }
 });

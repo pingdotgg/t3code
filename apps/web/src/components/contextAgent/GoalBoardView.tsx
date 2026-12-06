@@ -1,13 +1,15 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import type {
-  ContextAgentBoardAgent,
-  ContextAgentBoardCard,
-  ContextAgentBoardOutcome,
-  ContextAgentCardStatus,
-  ContextAgentGoalBoard,
-  ContextAgentOutcomeState,
-  EnvironmentId,
-  ThreadId,
+import {
+  AuthOrchestrationOperateScope,
+  type ContextAgentBoardAgent,
+  type ContextAgentBoardCard,
+  type ContextAgentBoardOutcome,
+  type ContextAgentCardStatus,
+  type ContextAgentDecision,
+  type ContextAgentGoalBoard,
+  type ContextAgentOutcomeState,
+  type EnvironmentId,
+  type ThreadId,
 } from "@t3tools/contracts";
 import { T, useGT, useMessages } from "gt-react";
 import {
@@ -32,6 +34,7 @@ import { cn } from "~/lib/utils";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { contextAgentBoardEnvironment } from "../../state/contextAgentBoard";
 import { useEnvironmentQuery } from "../../state/query";
+import { useEnvironmentScope } from "../../state/session";
 import { threadRelationshipStatusLabel } from "../chat/ThreadRelationshipIcon";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import { InlineButton } from "../ui/button";
@@ -49,6 +52,13 @@ import {
   MERGE_STATE_LABELS,
   OUTCOME_STATE_LABELS,
 } from "./goalBoardPresentation";
+import {
+  CardApprovalPrompt,
+  DecisionPrompt,
+  RestartLoopAction,
+  type WaitContext,
+  WaitingSection,
+} from "./GoalBoardWaits";
 
 /** A statement longer than this starts folded to a few lines. */
 const LONG_STATEMENT = 280;
@@ -71,11 +81,10 @@ const OUTCOME_STATE_ICONS = {
   not_met: CircleXIcon,
 } satisfies Record<ContextAgentOutcomeState, LucideIcon>;
 
-interface BoardContext {
-  readonly environmentId: EnvironmentId;
-  readonly threadId: ThreadId;
+interface BoardContext extends WaitContext {
   readonly board: ContextAgentGoalBoard;
   readonly agents: ReadonlyArray<ContextAgentBoardAgent>;
+  readonly decisions: ReadonlyArray<ContextAgentDecision>;
 }
 
 function PanelMessage({ children }: { readonly children: ReactNode }) {
@@ -160,7 +169,8 @@ function Notice(props: {
 }
 
 /** What the board's loop, its planner and the Goal's merge need a person to know. */
-function BoardNotices({ board }: { readonly board: ContextAgentGoalBoard }) {
+function BoardNotices(props: BoardContext) {
+  const { board } = props;
   const gt = useGT();
   const m = useMessages();
   const notices: Array<ReactNode> = [];
@@ -174,9 +184,14 @@ function BoardNotices({ board }: { readonly board: ContextAgentGoalBoard }) {
   if (board.loop !== "healthy") {
     notices.push(
       <Notice key="loop" icon={TriangleAlertIcon} tone="warning">
-        {board.loop === "retrying"
-          ? gt("The board hit errors and is trying again.")
-          : gt("The board stopped after repeated errors and waits for a restart.")}
+        {board.loop === "retrying" ? (
+          gt("The board hit errors and is trying again.")
+        ) : (
+          <>
+            <span>{gt("The board stopped after repeated errors and waits for a restart.")}</span>
+            <RestartLoopAction {...props} />
+          </>
+        )}
       </Notice>,
     );
   }
@@ -313,27 +328,6 @@ function CardTask(props: BoardContext & { readonly cardId: string }) {
   );
 }
 
-/** Why the card waits for approval, as the reviewer put it. */
-function CardApproval({ card }: { readonly card: ContextAgentBoardCard }) {
-  const gt = useGT();
-  const review = card.approval?.review ?? null;
-  return (
-    // Where approving and cancelling the card will go.
-    <div data-card-approval className="flex flex-col gap-0.5">
-      <p className="font-medium text-foreground/85">
-        {gt("The planner added this card while the board ran; it waits for your approval.")}
-      </p>
-      {review === null ? null : (
-        <p className="whitespace-pre-wrap wrap-anywhere text-muted-foreground">
-          {review.decision === "block"
-            ? gt("The reviewer would block it: {reason}", { reason: review.reason })
-            : gt("The reviewer asks you to decide: {reason}", { reason: review.reason })}
-        </p>
-      )}
-    </div>
-  );
-}
-
 function CardDetails(props: BoardContext & { readonly card: ContextAgentBoardCard }) {
   const { card, board } = props;
   const gt = useGT();
@@ -358,7 +352,6 @@ function CardDetails(props: BoardContext & { readonly card: ContextAgentBoardCar
           )}
         </div>
       )}
-      {card.approval === null ? null : <CardApproval card={card} />}
       {card.failures === 0 ? null : (
         <p className="text-muted-foreground">
           {gt("Failed attempts: {count}", { count: card.failures })}
@@ -409,6 +402,7 @@ function CardRow(props: BoardContext & { readonly card: ContextAgentBoardCard })
   const working = props.agents.some(
     (agent) => agent.cardId === card.id && agent.status === "running",
   );
+  const decision = props.decisions.find((open) => open.cardId === card.id) ?? null;
   return (
     <li className="flex min-w-0 flex-col">
       <button
@@ -445,6 +439,13 @@ function CardRow(props: BoardContext & { readonly card: ContextAgentBoardCard })
           </span>
         )}
       </button>
+      {decision === null && card.approval === null ? null : (
+        // What waits for a person shows without opening the card.
+        <div className="ms-8 me-2 mb-2 flex flex-col gap-2 text-xs">
+          {decision === null ? null : <DecisionPrompt {...props} decision={decision} />}
+          {card.approval === null ? null : <CardApprovalPrompt {...props} />}
+        </div>
+      )}
       {open ? <CardDetails {...props} /> : null}
     </li>
   );
@@ -495,6 +496,7 @@ export function GoalBoardView(props: {
       input: { threadId: props.threadId },
     }),
   );
+  const canOperate = useEnvironmentScope(props.environmentId, AuthOrchestrationOperateScope);
   if (!query.isSuccess) {
     return (
       <PanelMessage>
@@ -525,13 +527,27 @@ export function GoalBoardView(props: {
       </PanelMessage>
     );
   }
-  const context: BoardContext = { ...props, board, agents: update.agents };
+  const decisions = update.decisions ?? [];
+  const context: BoardContext = {
+    ...props,
+    canOperate,
+    board,
+    agents: update.agents,
+    decisions,
+  };
   const groups = groupBoardCards(board.cards);
+  const onBoard = new Set(board.cards.map((card) => card.id));
   return (
     <div className="flex h-full min-h-0 flex-col">
       <GoalHeader board={board} />
       <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain pb-3">
-        <BoardNotices board={board} />
+        <BoardNotices {...context} />
+        <WaitingSection
+          {...context}
+          approvals={update.approvals ?? []}
+          // A merge's decision, or one of a card no longer on the Plan, has no row to show it.
+          decisions={decisions.filter((decision) => !onBoard.has(decision.cardId))}
+        />
         {board.outcomes.length === 0 ? null : (
           <section aria-labelledby="context-agent-board-outcomes" className="pt-2.5">
             <SectionHeading id="context-agent-board-outcomes">
