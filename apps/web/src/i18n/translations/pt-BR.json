@@ -9770,7 +9770,6 @@
   ],
   "053874d81eaeaa89": "Limites de uso",
   "3cf5edff32d8b019": "Dispensar limites de uso",
-  "08f979c38ed4282d": ["Usando ", ["model"]],
   "895bec2dd692227a": [["provider"], " atingiu o limite de uso · renova ", ["time"]],
   "617eacd73691e907": [["provider"], " atingiu o limite de uso"],
   "8e06c110d8bdbf7b": ["Usar ", ["model"]],
@@ -17597,7 +17596,6 @@
   "cba32673d613be50": "Desativado",
   "7cbf6648fc51999c": "Balancear carga automaticamente",
   "0437f14dc850d81d": ["Preferência de carga de ", ["environment"]],
-  "a49a651079f9664d": "Novas threads em projetos compartilhados começam na máquina com mais CPU e memória livres, ponderado pela preferência de cada máquina.",
   "eee9cceb562f819c": "Não foi possível alterar esta configuração.",
   "d05c902c7595fac6": "Executa agentes neste computador. Desative para usar o T3 Code só com ambientes remotos.",
   "6dae9abc78e31699": "Desativado. Os agentes só rodam em ambientes remotos.",
@@ -22830,5 +22828,83 @@
   "3f48a92617b7e6ce": "Fixados",
   "f505b62311ba6476": "Outros ambientes",
   "36fe056f9e13d36f": ["Desafixar ", ["label"]],
-  "b71568956ab7ff02": ["Fixar ", ["label"]]
+  "b71568956ab7ff02": ["Fixar ", ["label"]],
+  "cf3de2fac97e66b9": ["Usando ", ["model"], " em ", ["provider"]],
+  "a0c7af8a419328b4": "Novas threads em projetos compartilhados começam na máquina com mais CPU e memória livres, ponderado pela preferência de cada máquina. Desligar uma máquina a deixa apenas manual e move para outra máquina as threads que o Automático iniciou nela; as threads que você mesmo iniciou nela continuam lá.",
+  "5152f6f8141e6866": "Quando o uso acabar, continuar com o mesmo modelo em outra conta e depois com outro provedor. Novas conversas tentam primeiro o modelo alternativo.",
+  "8bbaf8cae77f3cb0": "Redefinir a mudança para contas disponíveis",
+  "d92184121a0077d9": "Mudar para uma conta com uso disponível",
+  "46986d51bed82042": "automático conta provedor uso limite novas conversas",
+  "0bc83b390a8f41f5": "As threads de um perfil rodam na primeira conta com uso disponível e passam para a próxima quando ele acaba. Cada ambiente agenda as próprias threads.",
+  "970b485c0df86bbd": "Nome do perfil",
+  "6d904fd9dfefe16e": ["Tag placement:", ["id"], ". As contas são tentadas de cima para baixo."],
+  "39937882067f12f9": ["Excluir o perfil ", ["profile"]],
+  "a68895c86816f620": ["Conta ", ["position"]],
+  "d3e45c2eafa4337b": ["Usar a conta ", ["position"]],
+  "7eeff150da8f7623": ["Mover a conta ", ["position"], " para cima"],
+  "9b8f90bcd32e99fd": ["Mover a conta ", ["position"], " para baixo"],
+  "50b71ec6e1ff3c06": ["Remover a conta ", ["position"]],
+  "b7c593dacb677167": "Adicionar uma conta",
+  "f22bb8631f47ffde": "Os ambientes selecionados têm perfis diferentes. Salvar substitui todos pelos perfis mostrados aqui.",
+  "95d31028d2d003a0": "Escolha um perfil no seletor de modelos ou deixe as tarefas delegadas usarem um por função.",
+  "ee8c715a86d26eab": "Nome do novo perfil",
+  "bd6e08761a9b56e5": "Adicionar",
+  "9aef40a149e28f12": "O perfil em que roda uma tarefa delegada com esta função. Herdar usa o perfil da thread principal.",
+  "042a8ef92040a160": ["Perfil para tarefas ", ["role"]],
+  "cc0838a35924b9e3": "Herdar",
+  "95b9b6a1920371ac": "Perfis de alocação",
+  "2e6eb08ec0f16c16": "contas ordem uso limite trocar mover cota agendador rodízio placement",
+  "8d1db998c9e4fb94": "Perfis de tarefas delegadas",
+  "4b92030f4222833f": "delegar subagente função implementação revisão pesquisa alocação perfil",
+  "d78f8a5899b5fa86": ["Movendo ", ["thread"], " para ", ["target"]],
+  "b7fd613d4c8484e4": [["thread"], " continua em ", ["machine"]],
+  "867c76cfbe1c4f99": "Nenhuma outra máquina disponível para o Automático pode recebê-la.",
+  "ed7e6315f7070b00": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " thread está sendo movida para outra máquina."],
+        "other": [["count"], " threads estão sendo movidas para outras máquinas."]
+      }
+    ]
+  ],
+  "d62771c7490d2619": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " thread será movida quando o turno terminar."],
+        "other": [["count"], " threads serão movidas quando os turnos terminarem."]
+      }
+    ]
+  ],
+  "9f34d283af6ef987": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " thread continua: nenhuma outra máquina disponível para o Automático pode recebê-la."
+        ],
+        "other": [
+          ["count"],
+          " threads continuam: nenhuma outra máquina disponível para o Automático pode recebê-las."
+        ]
+      }
+    ]
+  ],
+  "60525156d7915f01": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " thread não pôde ser movida."],
+        "other": [["count"], " threads não puderam ser movidas."]
+      }
+    ]
+  ],
+  "a1a771c26098257d": ["Movendo threads automáticas de ", ["machine"]],
+  "434efb7f70521f75": ["Usar ", ["environment"], " na seleção automática de máquina"]
 }

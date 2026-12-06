@@ -1,3 +1,4 @@
+import { AccountFallback } from "./CommandPolicy.ts";
 import type {
   OrchestrationV2ThreadLinkMetadata,
   GuestShareId,
@@ -4370,6 +4371,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       branch: command.branch,
       worktreePath: command.worktreePath,
       ...(command.toolOverrides === undefined ? {} : { toolOverrides: command.toolOverrides }),
+      ...(command.autoPlaced === true ? { autoPlaced: true } : {}),
       activeProviderThreadId: null,
       pullRequests: [],
       ...(command.linkOrigin === undefined ? {} : { linkOrigin: command.linkOrigin }),
@@ -7787,6 +7789,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   ) {
     yield* ensureWithinTurnInputLimit(command, command.text);
     const keepRunIds = [
+      command.expectedLatestRunId,
       command.manualContinuationOfRunId,
       command.restartContinuationOfRunId,
       command.usageLimitContinuationOfRunId,
@@ -7851,6 +7854,25 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
       return;
     }
+    const fallback = yield* AccountFallback;
+    const automaticFallback = fallback?.commandId === command.commandId ? fallback : undefined;
+    if (automaticFallback && command.manualContinuationOfRunId === undefined) {
+      const mode = resolveMessageDispatchIntent(
+        projection,
+        command.dispatchMode,
+        command.deliveryIntent,
+      );
+      if (
+        ((mode.type === "steer_active" || mode.type === "restart_active") &&
+          command.freshContext !== true) ||
+        !modelSelectionsEqual(projection.thread.modelSelection, automaticFallback.threadSelection)
+      ) {
+        command = {
+          ...command,
+          modelSelection: automaticFallback.requestedSelection ?? projection.thread.modelSelection,
+        };
+      }
+    }
     const activeProviderInstanceId = projection.providerThreads.find(
       (candidate) => candidate.id === projection.thread.activeProviderThreadId,
     )?.providerInstanceId;
@@ -7874,7 +7896,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         latestExecutedRun(projection.runs)?.id !== source.id ||
         projection.thread.archivedAt !== null ||
         projection.thread.deletedAt !== null ||
-        projection.runtimeRequests.some((request) => request.status === "pending")
+        projection.runtimeRequests.some((request) => request.status === "pending") ||
+        (automaticFallback !== undefined &&
+          (projection.thread.settledOverride === "settled" ||
+            !modelSelectionsEqual(source.modelSelection, automaticFallback.threadSelection) ||
+            !modelSelectionsEqual(
+              projection.thread.modelSelection,
+              automaticFallback.threadSelection,
+            ) ||
+            (projection.thread.snoozedUntil != null &&
+              DateTime.toEpochMillis(projection.thread.snoozedUntil) >
+                DateTime.toEpochMillis(yield* DateTime.now)) ||
+            (yield* stopReachedRun(command, command.threadId, source.id))))
       ) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
@@ -7987,6 +8020,32 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         payload: projection.thread,
       });
       return;
+    }
+
+    if (command.expectedLatestRunId !== undefined) {
+      const latestRun = projection.runs.reduce<OrchestrationV2Run | undefined>(
+        (latest, run) => (latest === undefined || run.ordinal > latest.ordinal ? run : latest),
+        undefined,
+      );
+      const now = yield* DateTime.now;
+      if (
+        latestRun === undefined ||
+        latestRun.id !== command.expectedLatestRunId ||
+        projection.runs.some((run) => isActiveRun(run) || run.status === "queued") ||
+        projection.thread.archivedAt !== null ||
+        projection.thread.deletedAt !== null ||
+        projection.thread.settledOverride === "settled" ||
+        (projection.thread.snoozedUntil != null &&
+          DateTime.toEpochMillis(projection.thread.snoozedUntil) > DateTime.toEpochMillis(now)) ||
+        projection.runtimeRequests.some((request) => request.status === "pending") ||
+        (yield* stopReachedRun(command, command.threadId, latestRun.id))
+      ) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: "The thread state changed before the guarded message could start.",
+        });
+      }
     }
 
     if (projection.thread.lastVisitedAt === null && !isNativeMaintenanceCommand(command)) {
@@ -8602,6 +8661,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ? undefined
         : projection.runs.find((run) => run.id === command.steerFollowUpOfRunId);
     const queueBehindRun = activeRun ?? worktreeMissingRun ?? steerFollowUpSource;
+    if (command.expectedLatestRunId !== undefined && queueBehindRun !== undefined) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "The thread is no longer idle for this guarded message.",
+      });
+    }
     const pendingMergeBackTransfers = pendingMergeBackTransfersForThread(projection);
     const startsOrQueuesRun =
       dispatchMode.type === "defer_start" ||

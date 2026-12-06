@@ -178,6 +178,12 @@ export const OrchestratorMcpDelegateTaskInput = Schema.Struct({
   ),
   title: Schema.optional(OrchestratorMcpTitle),
   role: Schema.optional(OrchestratorMcpTaskRole),
+  placementProfile: Schema.optional(
+    Schema.String.annotate({
+      description:
+        "A profile's id or label from `orchestrator_capabilities.placement.profiles`: the scheduler picks the model and moves the child between accounts. Not with `target.model`, which pins that model and no profile. Omit both for the role's profile, else yours.",
+    }),
+  ),
   isolation: Schema.optional(
     Schema.Literals(["shared", "worktree"]).annotate({
       description:
@@ -726,6 +732,8 @@ export const OrchestratorMcpThreadImportInput = Schema.Struct({
   messages: Schema.Array(OrchestratorMcpImportedMessage).check(Schema.isMaxLength(2_000)),
   /** Sent as the thread's first message here, so its agent picks up where it left off. */
   continuationPrompt: Schema.optional(OrchestratorMcpPrompt),
+  /** Auto machine selection placed the thread where it came from, so it stays Auto-placed here. */
+  autoPlaced: Schema.optional(Schema.Boolean),
 });
 export type OrchestratorMcpThreadImportInput = typeof OrchestratorMcpThreadImportInput.Type;
 
@@ -819,6 +827,20 @@ export const OrchestratorMcpCapabilitiesResult = Schema.Struct({
     scheduledTasks: Schema.Boolean,
     maxBatchThreads: Schema.Number,
   }),
+  /** Placement profiles and the account each would start a new thread on now. */
+  placement: Schema.optional(
+    Schema.Struct({
+      profile: Schema.NullOr(Schema.String),
+      profiles: Schema.Array(
+        Schema.Struct({
+          id: Schema.String,
+          label: Schema.String,
+          next: Schema.NullOr(Schema.String),
+          entries: Schema.Array(Schema.String),
+        }),
+      ),
+    }),
+  ),
 });
 export type OrchestratorMcpCapabilitiesResult = typeof OrchestratorMcpCapabilitiesResult.Type;
 

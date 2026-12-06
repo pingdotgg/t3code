@@ -23,8 +23,15 @@ import {
   resolveNewThreadModelSelection,
   unshownFailedHubAccounts,
 } from "./usageLimits.ts";
+import { resetCreditChoices } from "./usageLimitsCopy.ts";
 
 const now = Date.parse("2026-09-03T12:00:00.000Z");
+const hubWeeklyGrant = {
+  creditId: "weekly-grant",
+  label: "Weekly reset",
+  description: "Refills your weekly limit.",
+  availableCount: 2,
+};
 
 const window = {
   id: "five_hour",
@@ -56,6 +63,7 @@ describe("new thread model fallback", () => {
   const selection = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-6.1-sol" };
   const fallback = { instanceId: ProviderInstanceId.make("claude"), model: "claude-fable-5-1" };
   const limited = provider({
+    auth: { status: "authenticated", email: "quota@example.com", workspaceId: "workspace_a" },
     usageLimits: {
       checkedAt: "2026-09-03T11:00:00.000Z",
       windows: [{ ...window, usedPercent: 100 }],
@@ -105,6 +113,148 @@ describe("new thread model fallback", () => {
       }).selection,
     ).toEqual(selection);
   });
+  describe("without a usable configured fallback", () => {
+    const limits = (usedPercent: number) => ({
+      checkedAt: limited.checkedAt,
+      windows: [{ ...window, usedPercent }],
+    });
+    const model = (slug: string, isDefault = false) => ({
+      slug,
+      name: slug,
+      isCustom: false,
+      isDefault,
+      capabilities: null,
+    });
+    const codexAccount = (id: string, usedPercent: number) =>
+      provider({
+        instanceId: ProviderInstanceId.make(id),
+        models: [model("gpt-6.1-luna", true), model(selection.model)],
+        usageLimits: limits(usedPercent),
+      });
+    const claude = provider({
+      instanceId: fallback.instanceId,
+      driver: ProviderDriverKind.make("claudeAgent"),
+      models: [model("claude-sonnet-5-5"), model("claude-opus-5-5", true)],
+      usageLimits: limits(0),
+    });
+    const resolve = (providers: ServerProvider[], fallbackToAvailableAccounts = true) =>
+      resolveNewThreadModelSelection({
+        defaultSelection: { ...selection, options: [{ id: "reasoningEffort", value: "high" }] },
+        fallbackSelection: null,
+        providers: [limited, ...providers],
+        settings: {
+          ...DEFAULT_SERVER_SETTINGS,
+          fallbackToAvailableAccounts,
+          providerInstances: Object.fromEntries(
+            providers.map((entry) => [
+              entry.instanceId,
+              { driver: entry.driver, enabled: true, config: {} },
+            ]),
+          ),
+        },
+        now,
+      }).selection;
+
+    it.each([
+      [
+        "another account of the same provider with the most headroom, keeping model and options",
+        [claude, codexAccount("codex_a", 90), codexAccount("codex_b", 20)],
+        {
+          instanceId: ProviderInstanceId.make("codex_b"),
+          model: selection.model,
+          options: [{ id: "reasoningEffort", value: "high" }],
+        },
+      ],
+      [
+        "a distinct login instead of another instance sharing the exhausted account",
+        [
+          {
+            ...codexAccount("codex_duplicate", 0),
+            auth: {
+              status: "authenticated",
+              email: "QUOTA@example.com",
+              workspaceId: "workspace_a",
+            },
+          },
+          codexAccount("codex_other", 20),
+        ],
+        { instanceId: ProviderInstanceId.make("codex_other"), model: selection.model },
+      ],
+      [
+        "a different workspace on the same login",
+        [
+          {
+            ...codexAccount("codex_workspace", 0),
+            auth: {
+              status: "authenticated",
+              email: "quota@example.com",
+              workspaceId: "workspace_b",
+            },
+          },
+          codexAccount("codex_other", 20),
+        ],
+        { instanceId: ProviderInstanceId.make("codex_workspace"), model: selection.model },
+      ],
+      [
+        "the requested model before a same-provider default with more headroom",
+        [
+          { ...codexAccount("codex_other", 0), models: [model("gpt-6.1-luna", true)] },
+          codexAccount("codex_same", 80),
+        ],
+        {
+          instanceId: ProviderInstanceId.make("codex_same"),
+          model: selection.model,
+          options: [{ id: "reasoningEffort", value: "high" }],
+        },
+      ],
+      [
+        "an account whose stored window already reset",
+        [
+          {
+            ...codexAccount("codex_reset", 100),
+            usageLimits: {
+              ...limits(100),
+              windows: [{ ...window, usedPercent: 100, resetsAt: "2026-09-03T11:00:00.000Z" }],
+            },
+          },
+          codexAccount("codex_partial", 20),
+        ],
+        { instanceId: ProviderInstanceId.make("codex_reset"), model: selection.model },
+      ],
+      [
+        "headroom for the candidate model instead of unrelated pools",
+        [
+          {
+            ...codexAccount("codex_model", 0),
+            usageLimits: {
+              ...limits(0),
+              windows: [
+                { ...window, usedPercent: 0, modelIds: [selection.model] },
+                { ...window, id: "other", usedPercent: 100, modelIds: ["gpt-6.1-luna"] },
+              ],
+            },
+          },
+          codexAccount("codex_partial", 20),
+        ],
+        { instanceId: ProviderInstanceId.make("codex_model"), model: selection.model },
+      ],
+      [
+        "another provider's default model when every same-provider account is spent",
+        [codexAccount("codex_a", 100), claude],
+        { instanceId: claude.instanceId, model: "claude-opus-5-5" },
+      ],
+      [
+        "nothing when no other account reports limits",
+        [{ ...claude, usageLimits: undefined }],
+        selection,
+      ],
+    ] as const)("switches to %s", (_name, providers, expected) => {
+      expect(resolve([...providers])).toMatchObject(expected);
+    });
+    it("stays on the default while the setting is off", () => {
+      expect(resolve([codexAccount("codex_a", 0), claude], false)).toMatchObject(selection);
+    });
+  });
   it.each([undefined])("treats an unknown reset as exhausted: %s", (resetsAt) => {
     expect(
       exhaustedUsageWindow(
@@ -122,6 +272,9 @@ describe("new thread model fallback", () => {
     ["cursor", ["autoPercentUsed"], "claude-opus-5-5", false, undefined, undefined],
     ["cursor", ["autoPercentUsed"], "composer-2.5", false, undefined, undefined],
     ["cursor", ["autoPercentUsed", "apiPercentUsed"], "composer-2.5", true, undefined, undefined],
+    ["antigravity", ["gemini-weekly"], "claude-opus-5-5", false, undefined, undefined],
+    ["antigravity", ["3p-weekly"], "claude-opus-5-5", true, undefined, undefined],
+    ["antigravity", ["gemini-weekly"], "antigravity-default", true, undefined, undefined],
     ["codex", ["individual"], "gpt-5.5", true, undefined, undefined],
     ["antigravity", ["3p-5h"], "gemini-4-carbon", false, undefined, undefined],
     ["antigravity", ["3p-5h"], "claude-opus-5-5", true, undefined, undefined],
@@ -362,6 +515,63 @@ describe("pools", () => {
     expect(account?.limits.resetCredits?.availableCount).toBe(2);
     expect(account?.redeem).toEqual({ environmentId: "env-a", input: { instanceId: "claude" } });
     expect(account?.environments).toEqual([{ environmentId: "env-a", label: "Laptop" }]);
+  });
+
+  it.each([false, true])("uses hub credits with named grants: %s", (named) => {
+    const native = provider({
+      driver: claude,
+      instanceId: ProviderInstanceId.make("claude"),
+      auth: { status: "authenticated", email: "same@example.com" },
+      usageLimits: {
+        checkedAt: "2026-09-03T11:30:00.000Z",
+        windows: [{ ...window, usedPercent: 40 }],
+        resetCredits: { availableCount: 3, nextCreditId: "native-credit" },
+      },
+    });
+    const input = new Map([
+      [
+        EnvironmentId.make("env-a"),
+        {
+          ...laptop,
+          serverConfig: {
+            providers: [native],
+            usageLimitSources: [
+              {
+                ...source,
+                accounts: [
+                  {
+                    id: "claude-same@example.com.json",
+                    driver: claude,
+                    email: "same@example.com",
+                    usageLimits: {
+                      checkedAt,
+                      windows: [{ ...window, usedPercent: 55 }],
+                      resetCredits: {
+                        availableCount: 2,
+                        nextCreditId: "hub-credit",
+                        ...(named ? { options: [hubWeeklyGrant] } : {}),
+                      },
+                    },
+                  },
+                ],
+              },
+            ],
+          },
+        },
+      ],
+    ]);
+    const [account] = collectLimitAccounts(input);
+    expect(account?.redeem).toEqual({
+      environmentId: "env-a",
+      input: { sourceId: "hub", accountId: "claude-same@example.com.json", creditId: "hub-credit" },
+    });
+    expect(account?.limits.resetCredits?.availableCount).toBe(named ? 2 : 3);
+    if (named) {
+      const choices = resetCreditChoices(account!.limits.resetCredits!, account!.redeem!.input, 0);
+      expect(choices.map((choice) => choice.input)).toEqual([
+        { sourceId: "hub", accountId: "claude-same@example.com.json", creditId: "weekly-grant" },
+      ]);
+    }
   });
 
   it("redeems on the environment whose snapshot supplied the credits on show", () => {
@@ -628,6 +838,52 @@ describe("pools", () => {
       ]),
     );
     expect([...failed.values()]).toEqual(["failed@example.com"]);
+  });
+
+  it("joins a hub read without a workspace to the same account's only known workspace", () => {
+    const seat = { id: "claude-1", driver: claude };
+    const credits = { availableCount: 1, nextCreditId: "weekly-grant" };
+    const freshReadAt = "2026-09-03T11:30:00.000Z";
+    const collect = (secondWorkspace?: string) =>
+      collectLimitAccounts(
+        new Map(
+          [
+            {
+              ...seat,
+              workspaceId: "org-a",
+              usageLimits: { checkedAt, windows: [window], resetCredits: credits },
+            },
+            {
+              ...seat,
+              ...(secondWorkspace ? { workspaceId: secondWorkspace } : {}),
+              usageLimits: { checkedAt: freshReadAt, windows: [window] },
+            },
+          ].map((account, index) => [
+            EnvironmentId.make(`env-${index}`),
+            {
+              ...laptop,
+              serverConfig: {
+                providers: [],
+                usageLimitSources: [
+                  { ...source, endpoint: "https://hub.test/usage", accounts: [account] },
+                ],
+              },
+            },
+          ]),
+        ),
+      );
+
+    expect(collect()).toMatchObject([
+      {
+        displayName: "claude-1",
+        limits: { checkedAt: freshReadAt, resetCredits: credits },
+        redeem: {
+          environmentId: "env-0",
+          input: { sourceId: "hub", accountId: "claude-1", creditId: "weekly-grant" },
+        },
+      },
+    ]);
+    expect(collect("org-b")).toHaveLength(2);
   });
 
   it("pools Codex windows by kind, whichever slot reported them", () => {
@@ -1005,6 +1261,68 @@ describe("/usage-limits", () => {
     });
   });
 
+  it.each([false, true])("uses composer hub credits with named grants: %s", (named) => {
+    const fresher = provider({
+      usageLimits: {
+        checkedAt: "2026-09-03T11:30:00.000Z",
+        windows: [window],
+        resetCredits: { availableCount: 3, nextCreditId: "native-credit" },
+      },
+      auth: { status: "authenticated", email: "same@example.com" },
+    });
+    const stale = [
+      {
+        id: UsageLimitSourceId.make("hub"),
+        kind: "cliproxy" as const,
+        label: "Accounts",
+        checkedAt: limits.checkedAt,
+        accounts: [
+          {
+            id: "duplicate",
+            driver: fresher.driver,
+            email: "SAME@example.com",
+            usageLimits: {
+              ...limits,
+              resetCredits: {
+                availableCount: 2,
+                nextCreditId: "hub-credit",
+                ...(named ? { options: [hubWeeklyGrant] } : {}),
+              },
+            },
+          },
+        ],
+      },
+    ];
+    const report = collectProviderUsageLimits(fresher.instanceId, [fresher], stale, now);
+    expect(report?.accounts[0]?.resetCreditInput).toEqual({
+      sourceId: "hub",
+      accountId: "duplicate",
+      creditId: "hub-credit",
+    });
+    expect(report?.accounts[0]?.limits.resetCredits?.availableCount).toBe(named ? 2 : 3);
+  });
+
+  it("labels hub rows by account id without .json", () => {
+    const hub = [
+      {
+        ...sources[0]!,
+        label: "CLIProxyAPI",
+        accounts: [
+          {
+            id: "claude-b@example.com.json",
+            driver: selected.driver,
+            email: "b@example.com",
+            usageLimits: limits,
+          },
+          { id: "team-seat.json", driver: selected.driver, usageLimits: limits },
+        ],
+      },
+    ];
+    const report = collectProviderUsageLimits(selected.instanceId, [selected], hub, now);
+    expect(
+      report?.accounts.filter((account) => account.sourceLabel).map((account) => account.label),
+    ).toEqual(["CLIProxyAPI · claude-b@example.com", "CLIProxyAPI · team-seat"]);
+  });
   it("keeps unidentified custom instances separate, filtering by driver", () => {
     const report = collectProviderUsageLimits(
       selected.instanceId,

@@ -9730,7 +9730,6 @@
   ],
   "053874d81eaeaa89": "Límites de uso",
   "3cf5edff32d8b019": "Descartar límites de uso",
-  "08f979c38ed4282d": ["Usando ", ["model"]],
   "895bec2dd692227a": [["provider"], " se quedó sin uso · se restablece ", ["time"]],
   "617eacd73691e907": [["provider"], " se quedó sin uso"],
   "8e06c110d8bdbf7b": ["Usar ", ["model"]],
@@ -17560,7 +17559,6 @@
   "cba32673d613be50": "Desactivado",
   "7cbf6648fc51999c": "Equilibrar la carga automáticamente",
   "0437f14dc850d81d": ["Preferencia de carga de ", ["environment"]],
-  "a49a651079f9664d": "Los nuevos hilos de los proyectos compartidos empiezan en la máquina con más CPU y memoria libres, ponderado por la preferencia de cada máquina.",
   "eee9cceb562f819c": "No se pudo cambiar este ajuste.",
   "d05c902c7595fac6": "Ejecuta agentes en este equipo. Desactívalo para usar T3 Code solo con entornos remotos.",
   "6dae9abc78e31699": "Desactivado. Los agentes solo se ejecutan en entornos remotos.",
@@ -22814,5 +22812,83 @@
   "3f48a92617b7e6ce": "Fijados",
   "f505b62311ba6476": "Otros entornos",
   "36fe056f9e13d36f": ["Desfijar ", ["label"]],
-  "b71568956ab7ff02": ["Fijar ", ["label"]]
+  "b71568956ab7ff02": ["Fijar ", ["label"]],
+  "cf3de2fac97e66b9": ["Usando ", ["model"], " en ", ["provider"]],
+  "a0c7af8a419328b4": "Los nuevos hilos de los proyectos compartidos empiezan en la máquina con más CPU y memoria libres, ponderado por la preferencia de cada máquina. Al desactivar una máquina, pasa a ser solo manual y los hilos que Automático inició allí se mueven a otra máquina; los hilos que iniciaste tú allí se quedan.",
+  "5152f6f8141e6866": "Cuando se agote el uso, continuar con el mismo modelo en otra cuenta y después con otro proveedor. Los hilos nuevos prueban primero el modelo alternativo.",
+  "8bbaf8cae77f3cb0": "Restablecer el cambio a cuentas disponibles",
+  "d92184121a0077d9": "Cambiar a una cuenta con uso disponible",
+  "46986d51bed82042": "automático cuenta proveedor uso límite hilos nuevos",
+  "0bc83b390a8f41f5": "Los hilos de un perfil se ejecutan en su primera cuenta con uso disponible y pasan a la siguiente cuando se agota. Cada entorno programa sus propios hilos.",
+  "970b485c0df86bbd": "Nombre del perfil",
+  "6d904fd9dfefe16e": ["Etiqueta placement:", ["id"], ". Las cuentas se prueban de arriba abajo."],
+  "39937882067f12f9": ["Eliminar el perfil ", ["profile"]],
+  "a68895c86816f620": ["Cuenta ", ["position"]],
+  "d3e45c2eafa4337b": ["Usar la cuenta ", ["position"]],
+  "7eeff150da8f7623": ["Subir la cuenta ", ["position"]],
+  "9b8f90bcd32e99fd": ["Bajar la cuenta ", ["position"]],
+  "50b71ec6e1ff3c06": ["Quitar la cuenta ", ["position"]],
+  "b7c593dacb677167": "Añadir una cuenta",
+  "f22bb8631f47ffde": "Los entornos seleccionados tienen perfiles distintos. Al guardar, todos se sustituyen por los perfiles que se muestran aquí.",
+  "95d31028d2d003a0": "Elige un perfil en el selector de modelos o deja que las tareas delegadas usen uno según su rol.",
+  "ee8c715a86d26eab": "Nombre del nuevo perfil",
+  "bd6e08761a9b56e5": "Añadir",
+  "9aef40a149e28f12": "El perfil en el que se ejecuta una tarea delegada con este rol. Heredar usa el perfil del hilo principal.",
+  "042a8ef92040a160": ["Perfil para tareas ", ["role"]],
+  "cc0838a35924b9e3": "Heredar",
+  "95b9b6a1920371ac": "Perfiles de asignación",
+  "2e6eb08ec0f16c16": "cuentas orden uso límite cambiar mover cuota planificador rotar placement",
+  "8d1db998c9e4fb94": "Perfiles de tareas delegadas",
+  "4b92030f4222833f": "delegar subagente rol implementación revisión investigación asignación perfil",
+  "d78f8a5899b5fa86": ["Moviendo ", ["thread"], " a ", ["target"]],
+  "b7fd613d4c8484e4": [["thread"], " se queda en ", ["machine"]],
+  "867c76cfbe1c4f99": "Ninguna otra máquina disponible para Automático puede recibirlo.",
+  "ed7e6315f7070b00": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " hilo se está moviendo a otra máquina."],
+        "other": [["count"], " hilos se están moviendo a otras máquinas."]
+      }
+    ]
+  ],
+  "d62771c7490d2619": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " hilo se moverá cuando termine su turno."],
+        "other": [["count"], " hilos se moverán cuando terminen sus turnos."]
+      }
+    ]
+  ],
+  "9f34d283af6ef987": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " hilo se queda: ninguna otra máquina disponible para Automático puede recibirlo."
+        ],
+        "other": [
+          ["count"],
+          " hilos se quedan: ninguna otra máquina disponible para Automático puede recibirlos."
+        ]
+      }
+    ]
+  ],
+  "60525156d7915f01": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " hilo no se pudo mover."],
+        "other": [["count"], " hilos no se pudieron mover."]
+      }
+    ]
+  ],
+  "a1a771c26098257d": ["Moviendo hilos automáticos fuera de ", ["machine"]],
+  "434efb7f70521f75": ["Usar ", ["environment"], " en la selección automática de máquina"]
 }

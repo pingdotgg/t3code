@@ -185,6 +185,8 @@ interface StartThreadBootstrap {
     readonly branch: string | null;
     readonly worktreePath: string | null;
     readonly createdAt: string;
+    /** Auto machine selection chose this machine, so turning Auto off for it moves the thread. */
+    readonly autoPlaced?: boolean;
   };
   readonly prepareWorktree?: {
     readonly requireWorktree?: boolean;
@@ -883,6 +885,7 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
       runtimeMode: input.runtimeMode,
       interactionMode: input.interactionMode,
       workspaceStrategy,
+      ...(bootstrap?.autoPlaced === true ? { autoPlaced: true } : {}),
       initialMessage: {
         messageId: input.message.messageId,
         text: input.message.text,
