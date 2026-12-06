@@ -9,6 +9,12 @@ import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 
 import { useClosedViewStore } from "./closedViewStore";
+import {
+  contextAgentSurface,
+  decodeContextAgentSurface,
+  type ContextAgentSurface,
+  type ContextAgentSurfaceTarget,
+} from "./components/contextAgent/contextAgentSurface";
 import { m } from "./i18n/messages";
 import { resolveStorage } from "./lib/storage";
 import type { LinkedThreadTarget } from "@t3tools/client-runtime/linked-thread";
@@ -34,6 +40,7 @@ const RIGHT_PANEL_KINDS = [
   "thread",
   "linked-thread",
   "workflow-run",
+  "context-agent",
 ] as const;
 export type RightPanelKind = (typeof RIGHT_PANEL_KINDS)[number];
 
@@ -122,7 +129,9 @@ export type RightPanelSurface =
       environmentId: string;
       runId: string;
       title: string;
-    };
+    }
+  /** A context-agent board agent of the panel's thread, opened from its Card agents block. */
+  | ContextAgentSurface;
 
 export type ThreadSurface = { id: `thread:${string}`; kind: "thread"; threadId: ThreadId };
 
@@ -204,7 +213,14 @@ interface RightPanelStoreState {
     ref: ScopedThreadRef,
     kind: Exclude<
       RightPanelKind,
-      "file" | "terminal" | "pull-request" | "issue" | "thread" | "linked-thread" | "workflow-run"
+      | "file"
+      | "terminal"
+      | "pull-request"
+      | "issue"
+      | "thread"
+      | "linked-thread"
+      | "workflow-run"
+      | "context-agent"
     >,
   ) => void;
   /** Opens a side chat or subagent of `ref`'s environment as a tab; `ref` itself has no tab. */
@@ -246,6 +262,7 @@ interface RightPanelStoreState {
     },
   ) => void;
   openIssue: (ref: ScopedThreadRef, target: IssueSurfaceTarget) => void;
+  openContextAgent: (ref: ScopedThreadRef, target: ContextAgentSurfaceTarget) => void;
   /**
    * Makes `target` the panel's one tab, in place of the run it held. The panel opens only the
    * first time; after that it stays as the user left it.
@@ -302,7 +319,14 @@ interface RightPanelStoreState {
     ref: ScopedThreadRef,
     kind: Exclude<
       RightPanelKind,
-      "file" | "terminal" | "pull-request" | "issue" | "thread" | "linked-thread" | "workflow-run"
+      | "file"
+      | "terminal"
+      | "pull-request"
+      | "issue"
+      | "thread"
+      | "linked-thread"
+      | "workflow-run"
+      | "context-agent"
     >,
   ) => void;
   setThreadPanelOpen: (
@@ -341,6 +365,7 @@ const singletonSurface = (
     | "thread"
     | "linked-thread"
     | "workflow-run"
+    | "context-agent"
   >,
 ): RightPanelSurface => {
   switch (kind) {
@@ -749,6 +774,10 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
                       const decoded = decodeLinkedThreadSurface(surface);
                       return decoded === null ? [] : [decoded];
                     }
+                    if (surface.kind === "context-agent") {
+                      const decoded = decodeContextAgentSurface(surface);
+                      return decoded === null ? [] : [decoded];
+                    }
                     if (
                       (surface.kind === "file" || surface.kind === "files") &&
                       "folderTrail" in surface &&
@@ -1142,6 +1171,18 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
                   ),
                 }
               : next;
+          }),
+        ),
+      openContextAgent: (ref, target) =>
+        set((state) =>
+          userAction(state, scopedThreadKey(ref), (current) => {
+            const surface = contextAgentSurface(target);
+            const next = upsertSurface(current, surface);
+            // A later click names the agent as its row does now, such as after a card was renamed.
+            return {
+              ...next,
+              surfaces: next.surfaces.map((entry) => (entry.id === surface.id ? surface : entry)),
+            };
           }),
         ),
       openWorkflowRun: (ref, target) =>

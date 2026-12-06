@@ -13,6 +13,7 @@ import type {
 } from "@t3tools/contracts";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { lazy, Suspense } from "react";
+import { CardAgentView } from "../contextAgent/CardAgentView";
 import { LinkedThreadPane } from "./LinkedThreadPane";
 import SideThreadPane from "./SideThreadPane";
 import type { ComposerImageAttachment, DraftId } from "../../composerDraftStore";
@@ -264,6 +265,15 @@ export function RightPanelSurfaceContent(props: {
           surface={surface}
           parentPanel={props.sideChatParentPanel}
           onClose={() => onCloseSurface(surface)}
+        />
+      );
+    case "context-agent":
+      return (
+        <CardAgentView
+          key={surface.id}
+          environmentId={threadRef.environmentId}
+          threadId={threadRef.threadId}
+          subagentId={surface.subagentId}
         />
       );
     case "linked-thread":
