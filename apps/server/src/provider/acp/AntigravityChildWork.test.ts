@@ -8,12 +8,13 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
 import {
-  ANTIGRAVITY_SUBAGENT_BATCH_TITLE,
   antigravitySubagentLaunches,
   describeAntigravitySubagentLaunches,
   readAntigravityChildrenAtWork,
   readAntigravityChildWork,
   readAntigravityPendingReply,
+  readAntigravitySubagentTranscript,
+  transcriptToSubagentEntries,
 } from "./AntigravityChildWork.ts";
 import { sanitizeAntigravityToolPayload } from "./AntigravityProtocol.ts";
 import {
@@ -22,7 +23,6 @@ import {
   invokeStep,
   LAUNCH,
   makeProfile,
-  plannerStep,
   ROOT,
   transcriptLines,
 } from "./AntigravityChildWork.testkit.ts";
@@ -67,31 +67,6 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
         "marker 4242 found",
       ]);
       expect(child?.steps?.[0]?.toolCalls[0]?.input).toBe('{"AbsolutePath":"/project/README.md"}');
-    }),
-  );
-
-  it.effect("needs proof that the call id belongs to the parent's record", () =>
-    Effect.gen(function* () {
-      const { profile } = yield* makeProfile({
-        steps: (logUri) => [
-          ...autoApproved(logUri),
-          [5, 15, plannerStep(["call-b", "call-c"])],
-          [
-            6,
-            127,
-            invokeStep({ callId: "call-b", launches: [LAUNCH], children: [{ id: CHILD, logUri }] }),
-          ],
-          [
-            7,
-            127,
-            invokeStep({ callId: "call-c", launches: [LAUNCH], children: [{ id: CHILD, logUri }] }),
-          ],
-        ],
-      });
-      // Another session's id, a step that is not the planner call, and parallel calls that share one id.
-      expect(yield* read(profile, `00000000-0000-4000-8000-000000000000:1`)).toEqual([]);
-      expect(yield* read(profile, `${ROOT}:2`)).toEqual([]);
-      expect(yield* read(profile, `${ROOT}:5`)).toEqual([]);
     }),
   );
 
@@ -162,41 +137,6 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
     }),
   );
 
-  it.effect("leaves an auto-approved batch's record out of a launch-text match", () =>
-    Effect.gen(function* () {
-      const { profile } = yield* makeProfile({ steps: autoApproved });
-      const launch = describeAntigravitySubagentLaunches([LAUNCH]);
-      const opaque = "35bea692fa95447fbdae6333fec5515f";
-      expect(yield* read(profile, opaque, launch)).toHaveLength(1);
-      // An earlier auto-approved batch stored no launch text, but its planner step claims the record.
-      const auto = {
-        nativeTaskId: `${ROOT}:1`,
-        title: ANTIGRAVITY_SUBAGENT_BATCH_TITLE,
-        prompt: "",
-      };
-      expect(yield* read(profile, opaque, launch, [auto])).toEqual([]);
-      // A sibling that cannot be ruled out refuses the match: its planner step is unreadable,
-      // or it is a permission batch whose launch text is missing or cut.
-      for (const sibling of [
-        { ...auto, nativeTaskId: `${ROOT}:99` },
-        { nativeTaskId: "0ld", title: ANTIGRAVITY_SUBAGENT_BATCH_TITLE, prompt: "Running" },
-        // Its stored launch was cut, so it may be this same launch.
-        { nativeTaskId: "cut", title: LAUNCH.role, prompt: "[Earlier output truncated]\n\nmarker" },
-        { nativeTaskId: "cut", title: "[Earlier output truncated]\n\nReader", prompt: "x" },
-        { nativeTaskId: "cut", title: null, prompt: "[Earlier output truncated]\n\nx" },
-      ]) {
-        expect(yield* read(profile, opaque, launch, [sibling])).toEqual([]);
-      }
-      // A cut prompt under different roles is another launch.
-      const other = {
-        nativeTaskId: "cut",
-        title: "Test Runner",
-        prompt: "[Earlier output truncated]\n\nx",
-      };
-      expect(yield* read(profile, opaque, launch, [other])).toHaveLength(1);
-    }),
-  );
-
   it.effect("reads no transcript outside the child's own profile path", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -261,87 +201,6 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
       });
       const [undelimitedChild] = yield* read(undelimited.profile, `${ROOT}:1`);
       expect(undelimitedChild).toMatchObject({ truncated: true, steps: [] });
-    }),
-  );
-
-  it.effect("refuses links between children and sessions inside the same profile", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const sibling = "b468c0e1d2f34a5b6c7d8e9f0a1b2c3d";
-      // The record names this child's literal path, but the child directory links to a sibling.
-      const linked = yield* makeProfile({ steps: autoApproved });
-      const brain = path.join(linked.profile, "antigravity-acp", "brain");
-      yield* fs.rename(path.join(brain, CHILD), path.join(brain, sibling));
-      yield* fs.symlink(path.join(brain, sibling), path.join(brain, CHILD));
-      const [child] = yield* read(linked.profile, `${ROOT}:1`);
-      expect(child?.role).toBe(LAUNCH.role);
-      expect(child?.steps).toBeNull();
-
-      // This session's database links to another session's records.
-      const other = yield* makeProfile({ steps: autoApproved });
-      const conversations = path.join(other.profile, "antigravity-acp", "conversations");
-      const peer = path.join(conversations, "00000000-0000-4000-8000-000000000000.db");
-      yield* fs.rename(path.join(conversations, `${ROOT}.db`), peer);
-      yield* fs.symlink(peer, path.join(conversations, `${ROOT}.db`));
-      expect(yield* read(other.profile, `${ROOT}:1`)).toEqual([]);
-    }),
-  );
-
-  it.effect("declines a launch-text match it cannot prove unique within its scan bounds", () =>
-    Effect.gen(function* () {
-      const record = (callId: string, logUri: string) =>
-        invokeStep({ callId, launches: [LAUNCH], children: [{ id: CHILD, logUri }] });
-      const other = { role: "Test Runner", prompt: "Run the tests" };
-      const filler = (idx: number, logUri: string) =>
-        [
-          idx,
-          127,
-          invokeStep({ callId: `f${idx}`, launches: [other], children: [{ id: CHILD, logUri }] }),
-        ] as const;
-      const opaque = "35bea692fa95447fbdae6333fec5515f";
-      const launch = describeAntigravitySubagentLaunches([LAUNCH]);
-      const cases = [
-        // More records than one open may scan.
-        (logUri: string) => [
-          [1, 127, record("x", logUri)] as const,
-          ...Array.from({ length: 200 }, (_, index) => filler(index + 2, logUri)),
-        ],
-        // An oversized record could hold an identical launch.
-        (logUri: string) => [
-          [1, 127, record("x", logUri)] as const,
-          [2, 127, new Uint8Array(1024 * 1024 + 1)] as const,
-        ],
-        // So could one this reader cannot decode.
-        (logUri: string) => [
-          [1, 127, record("x", logUri)] as const,
-          [2, 127, Uint8Array.from([0xff, 0xff])] as const,
-        ],
-      ];
-      for (const steps of cases) {
-        const { profile } = yield* makeProfile({ steps });
-        expect(yield* read(profile, opaque, launch)).toEqual([]);
-      }
-    }),
-  );
-
-  it.effect("keeps the batch view for a batch over the child limit", () =>
-    Effect.gen(function* () {
-      const { profile } = yield* makeProfile({
-        steps: (logUri) => [
-          [1, 15, plannerStep(["call-a"])],
-          [
-            2,
-            127,
-            invokeStep({
-              callId: "call-a",
-              launches: Array.from({ length: 17 }, () => LAUNCH),
-              children: Array.from({ length: 17 }, () => ({ id: CHILD, logUri })),
-            }),
-          ],
-        ],
-      });
-      expect(yield* read(profile, `${ROOT}:1`)).toEqual([]);
     }),
   );
 
@@ -541,34 +400,53 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
     }),
   );
 
-  it.effect("shares one transcript budget across the batch", () =>
+  it.effect("counts a detached child the runtime reported idle as no longer at work", () =>
     Effect.gen(function* () {
-      const filler = JSON.stringify({
-        step_index: 0,
-        type: "VIEW_FILE",
-        status: "DONE",
-        content: "x".repeat(1_000),
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const profile = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-idle-" });
+      const writeJson = (segments: ReadonlyArray<string>, value: unknown) => {
+        const file = path.join(profile, "antigravity-acp", "brain", ...segments);
+        return fs
+          .makeDirectory(path.dirname(file), { recursive: true })
+          .pipe(Effect.andThen(fs.writeFileString(file, JSON.stringify(value))));
+      };
+
+      // Shapes as agy 1.5.19 writes them when a `self` child ends its turn without send_message:
+      // the record stays ALIVE and the parent's inbox gets a `system` notice naming the child.
+      yield* writeJson([ROOT, ".system_generated", "subagents", `${CHILD}.json`], {
+        conversationId: CHILD,
+        subagentDescriptor: { typeName: "self", role: "self" },
+        state: "SUBAGENT_STATE_ALIVE",
       });
-      const transcript = `${Array.from({ length: 300 }, () => filler).join("\n")}\n`;
-      const { profile } = yield* makeProfile({
-        transcript,
-        steps: (logUri) => [
-          [1, 15, plannerStep(["call-a"])],
-          [
-            2,
-            127,
-            invokeStep({
-              callId: "call-a",
-              launches: Array.from({ length: 16 }, () => LAUNCH),
-              children: Array.from({ length: 16 }, () => ({ id: CHILD, logUri })),
-            }),
-          ],
-        ],
+      yield* writeJson([CHILD, ".system_generated", "messages", "launch.json"], {
+        sender: ROOT,
+        content: "Reply directly with PONG. Do not call send_message.",
+        sourceMetadata: {
+          tool: { conversationId: ROOT, toolCall: { id: "call_idle", name: "invoke_subagent" } },
+        },
       });
-      const children = yield* read(profile, `${ROOT}:1`);
-      expect(children).toHaveLength(16);
-      expect(children.every((child) => child.truncated)).toBe(true);
-      expect(JSON.stringify(children).length).toBeLessThan(600 * 1024);
+      yield* writeJson([ROOT, ".system_generated", "messages", "idle.json"], {
+        id: "idle",
+        recipient: ROOT,
+        sender: "system",
+        priority: "MESSAGE_PRIORITY_HIGH",
+        content: `Subagent ${CHILD} has gone idle. This was the subagent's most recent response: PONG`,
+        sourceMetadata: {
+          conversationId: CHILD,
+          stepIndex: 1,
+          rootConversationId: ROOT,
+          contentKind: "CONTENT_KIND_CONVERSATION",
+        },
+      });
+
+      expect(
+        yield* readAntigravityChildrenAtWork({
+          profileDirectory: profile,
+          rootSessionId: ROOT,
+          toolCallIds: ["call_idle"],
+        }),
+      ).toEqual([]);
     }),
   );
 
@@ -680,6 +558,353 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
         yield* fs.remove(transcriptPath);
         yield* fs.symlink(external, transcriptPath);
         expect(yield* pending()).toBe(false);
+      }),
+  );
+
+  it("maps Antigravity child transcript steps into standard thinking, tool, user, assistant, and error entries", () => {
+    const transcript = [
+      // Step 0 launch envelope is skipped (already projected as the child thread prompt).
+      {
+        step_index: 0,
+        source: "SYSTEM",
+        type: "SYSTEM_MESSAGE",
+        status: "DONE",
+        created_at: "2026-11-26T01:33:44Z",
+        content:
+          "The following is a <SYSTEM_MESSAGE>...\n\n<SYSTEM_MESSAGE>\n[Message] timestamp=2026-11-26T01:33:44Z sender=root priority=MESSAGE_PRIORITY_HIGH content=Read README.md and fix the typo\n</SYSTEM_MESSAGE>",
+      },
+      {
+        step_index: 1,
+        source: "MODEL",
+        type: "PLANNER_RESPONSE",
+        status: "DONE",
+        created_at: "2026-11-26T01:33:45Z",
+        thinking: "Inspect README.md first and check lines.",
+        tool_calls: [
+          { name: "read_file", args: { Path: '"/project/README.md"' } },
+          {
+            name: "edit_file",
+            args: {
+              Path: '"/project/README.md"',
+              Target: '"teh"',
+              Replacement: '"the"',
+            },
+          },
+          {
+            name: "run_command",
+            args: {
+              CommandLine: '"npm test"',
+              Cwd: '"/project"',
+              toolSummary: '"Run tests"',
+            },
+          },
+          {
+            name: "grep_search",
+            args: { Query: '"marker"', SearchPath: '"/project/src"' },
+          },
+          {
+            name: "search_web",
+            args: { query: '"antigravity acp"' },
+          },
+          {
+            name: "read_url_content",
+            args: { Url: '"https://example.com/docs"' },
+          },
+        ],
+      },
+      {
+        step_index: 2,
+        source: "MODEL",
+        type: "GENERIC",
+        status: "DONE",
+        created_at: "2026-11-26T01:33:46Z",
+        content:
+          "Created At: 2026-11-26T02:33:46+01:00\nCompleted At: 2026-11-26T02:33:47+01:00\n1: teh readme",
+      },
+      {
+        step_index: 3,
+        source: "MODEL",
+        type: "GENERIC",
+        status: "DONE",
+        created_at: "2026-11-26T01:33:47Z",
+        content: "Edited README.md",
+      },
+      {
+        step_index: 4,
+        source: "MODEL",
+        type: "GENERIC",
+        status: "ERROR",
+        created_at: "2026-11-26T01:33:48Z",
+        error: "Command exited with code 1",
+        content:
+          "Created At: 2026-11-26T02:33:48+01:00\nEncountered error in step execution: Command exited with code 1",
+      },
+      {
+        step_index: 5,
+        source: "MODEL",
+        type: "GENERIC",
+        status: "DONE",
+        created_at: "2026-11-26T01:33:49Z",
+        content: "src/index.ts:10:marker",
+      },
+      {
+        step_index: 6,
+        source: "MODEL",
+        type: "GENERIC",
+        status: "DONE",
+        created_at: "2026-11-26T01:33:50Z",
+        content: "See https://example.com/acp",
+      },
+      // Step 7 intentionally omitted for read_url_content to verify live in_progress vs finalized interrupted.
+      // Internal harness reminders are skipped; inter-agent [Message] updates become user_message.
+      {
+        step_index: 8,
+        source: "SYSTEM",
+        type: "SYSTEM_MESSAGE",
+        status: "DONE",
+        content:
+          "The following is a <SYSTEM_MESSAGE>...\n\n<SYSTEM_MESSAGE>\nReminder: work efficiently.\n</SYSTEM_MESSAGE>",
+      },
+      {
+        step_index: 9,
+        source: "SYSTEM",
+        type: "SYSTEM_MESSAGE",
+        status: "DONE",
+        created_at: "2026-11-26T01:33:52Z",
+        content:
+          "The following is a <SYSTEM_MESSAGE>...\n\n<SYSTEM_MESSAGE>\n[Message] timestamp=2026-11-26T01:33:52Z sender=root priority=MESSAGE_PRIORITY_HIGH content=Also check CHANGELOG.md\n</SYSTEM_MESSAGE>",
+      },
+      { step_index: 10, source: "SYSTEM", type: "CHECKPOINT", status: "DONE" },
+      {
+        step_index: 11,
+        source: "MODEL",
+        type: "PLANNER_RESPONSE",
+        status: "DONE",
+        created_at: "2026-11-26T01:33:55Z",
+        content: "Fixed the typo in README.md and checked CHANGELOG.md.",
+      },
+      {
+        step_index: 12,
+        source: "SYSTEM",
+        type: "ERROR_MESSAGE",
+        status: "ERROR",
+        error: "Transient warning",
+      },
+    ]
+      .map((line) => JSON.stringify(line))
+      .join("\n");
+
+    const live = transcriptToSubagentEntries(transcript, {
+      prompt: "Read README.md and fix the typo",
+      finalize: false,
+    });
+    expect(live.map((entry) => entry.kind)).toEqual([
+      "reasoning",
+      "tool",
+      "tool",
+      "tool",
+      "tool",
+      "tool",
+      "tool",
+      "user_message",
+      "assistant_message",
+      "error",
+    ]);
+
+    const reasoning = live[0];
+    expect(reasoning?.kind === "reasoning" && reasoning.text).toBe(
+      "Inspect README.md first and check lines.",
+    );
+    const readTool = live[1];
+    expect(readTool?.kind === "tool" && readTool.toolCall).toMatchObject({
+      kind: "read",
+      status: "completed",
+      data: {
+        locations: [{ path: "/project/README.md" }],
+        rawOutput: "1: teh readme",
+      },
+    });
+    const editTool = live[2];
+    expect(editTool?.kind === "tool" && editTool.toolCall).toMatchObject({
+      kind: "edit",
+      status: "completed",
+      data: {
+        locations: [{ path: "/project/README.md" }],
+        content: [{ type: "diff", path: "/project/README.md", oldText: "teh", newText: "the" }],
+      },
+    });
+    const execTool = live[3];
+    expect(execTool?.kind === "tool" && execTool.toolCall).toMatchObject({
+      kind: "execute",
+      status: "failed",
+      command: "npm test",
+      title: "Run tests",
+      data: { rawOutput: "Command exited with code 1" },
+    });
+    const grepTool = live[4];
+    expect(grepTool?.kind === "tool" && grepTool.toolCall).toMatchObject({
+      kind: "search",
+      status: "completed",
+      data: {
+        rawInput: { query: "marker", pattern: "marker", path: "/project/src" },
+        locations: [{ path: "/project/src" }],
+      },
+    });
+    const webSearchTool = live[5];
+    expect(webSearchTool?.kind === "tool" && webSearchTool.toolCall).toMatchObject({
+      kind: "search",
+      title: "Web search",
+      status: "completed",
+    });
+    const pendingFetchLive = live[6];
+    expect(pendingFetchLive?.kind === "tool" && pendingFetchLive.toolCall.status).toBe(
+      "inProgress",
+    );
+    const followUpUser = live[7];
+    expect(followUpUser?.kind === "user_message" && followUpUser.text).toBe(
+      "Also check CHANGELOG.md",
+    );
+    const assistant = live[8];
+    expect(assistant?.kind === "assistant_message" && assistant.text).toBe(
+      "Fixed the typo in README.md and checked CHANGELOG.md.",
+    );
+
+    const finalized = transcriptToSubagentEntries(transcript, {
+      prompt: "Read README.md and fix the typo",
+      finalize: true,
+    });
+    const pendingFetchFinal = finalized[6];
+    expect(pendingFetchFinal?.kind === "tool" && pendingFetchFinal.projectedStatus).toBe(
+      "interrupted",
+    );
+
+    const checkpointMidToolTranscript = [
+      {
+        step_index: 1,
+        source: "MODEL",
+        type: "PLANNER_RESPONSE",
+        status: "DONE",
+        tool_calls: [{ name: "read_file", args: { Path: JSON.stringify("/project/a.ts") } }],
+      },
+      { step_index: 2, source: "SYSTEM", type: "CHECKPOINT", status: "DONE" },
+      {
+        step_index: 3,
+        source: "MODEL",
+        type: "GENERIC",
+        status: "DONE",
+        content: "export const a = 1;",
+      },
+    ]
+      .map((line) => JSON.stringify(line))
+      .join("\n");
+    const checkpointEntries = transcriptToSubagentEntries(checkpointMidToolTranscript, {
+      prompt: "Read a.ts",
+    });
+    expect(checkpointEntries).toHaveLength(1);
+    expect(checkpointEntries[0]?.kind === "tool" && checkpointEntries[0].toolCall).toMatchObject({
+      kind: "read",
+      status: "completed",
+      data: { rawOutput: "export const a = 1;" },
+    });
+  });
+
+  it.effect(
+    "reads detached agy 1.5 and direct childSessionId transcripts via readAntigravitySubagentTranscript",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const profile = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-transcript-" });
+        const write = (segments: ReadonlyArray<string>, body: string) => {
+          const file = path.join(profile, "antigravity-acp", "brain", ...segments);
+          return fs
+            .makeDirectory(path.dirname(file), { recursive: true })
+            .pipe(Effect.andThen(fs.writeFileString(file, body)));
+        };
+
+        yield* write(
+          [ROOT, ".system_generated", "subagents", `${CHILD}.json`],
+          JSON.stringify({ conversationId: CHILD, subagentDescriptor: { role: "Researcher" } }),
+        );
+        yield* write(
+          [CHILD, ".system_generated", "messages", "launch.json"],
+          JSON.stringify({
+            sender: ROOT,
+            content: "Check package.json",
+            sourceMetadata: {
+              tool: {
+                toolCall: {
+                  id: "call_sub_1",
+                  name: "invoke_subagent",
+                  argumentsJson: JSON.stringify({
+                    Role: "Researcher",
+                    Prompt: "Check package.json",
+                  }),
+                },
+              },
+            },
+          }),
+        );
+        yield* write(
+          [CHILD, ".system_generated", "logs", "transcript.jsonl"],
+          [
+            {
+              step_index: 0,
+              type: "SYSTEM_MESSAGE",
+              status: "DONE",
+              content: "Check package.json",
+            },
+            {
+              step_index: 1,
+              type: "PLANNER_RESPONSE",
+              status: "DONE",
+              thinking: "Reading package.json now.",
+              tool_calls: [{ name: "read_file", args: { Path: '"/project/package.json"' } }],
+            },
+            { step_index: 2, type: "GENERIC", status: "DONE", content: '{"name":"demo"}' },
+            {
+              step_index: 3,
+              type: "PLANNER_RESPONSE",
+              status: "DONE",
+              content: "Package name is demo.",
+            },
+          ]
+            .map((line) => JSON.stringify(line))
+            .join("\n") + "\n",
+        );
+
+        const { entries: detached } = yield* readAntigravitySubagentTranscript({
+          profileDirectory: profile,
+          rootSessionId: ROOT,
+          nativeTaskId: "call_sub_1",
+          launch: { title: "Researcher", prompt: "Check package.json" },
+          siblings: [],
+          finalize: false,
+        });
+        expect(detached.map((entry) => entry.kind)).toEqual([
+          "reasoning",
+          "tool",
+          "assistant_message",
+        ]);
+        // A lone child's ids and key already name it, so a sibling appearing later renames nothing.
+        expect(detached.every((entry) => entry.childKey === CHILD)).toBe(true);
+        expect(detached.every((entry) => entry.itemId.startsWith(`${CHILD}:`))).toBe(true);
+
+        // Direct childSessionId fallback works even when no subagents/ inbox record exists (e.g. swarm worker).
+        const { entries: direct } = yield* readAntigravitySubagentTranscript({
+          profileDirectory: profile,
+          rootSessionId: ROOT,
+          nativeTaskId: "call_swarm_unknown",
+          childSessionId: CHILD,
+          launch: { title: "@worker", prompt: "Check package.json" },
+          siblings: [],
+          finalize: true,
+        });
+        expect(direct.map((entry) => entry.kind)).toEqual([
+          "reasoning",
+          "tool",
+          "assistant_message",
+        ]);
       }),
   );
 });

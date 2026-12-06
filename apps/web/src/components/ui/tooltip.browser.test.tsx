@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { commands, page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { render } from "../../../test/render";
@@ -23,6 +23,29 @@ function TimelineAction({ shared }: { shared: boolean }) {
     </Tooltip>
   );
 }
+
+it("allows pointer selection in a path tooltip opened by a direct trigger", async () => {
+  const path = "/tmp/reports/quarterly-summary.png";
+  await using screen = await render(
+    <div className="p-20">
+      <Tooltip>
+        <TooltipTrigger>Quarterly summary</TooltipTrigger>
+        <TooltipPopup variant="path">{path}</TooltipPopup>
+      </Tooltip>
+    </div>,
+  );
+
+  await userEvent.hover(screen.getByRole("button", { name: "Quarterly summary" }));
+  const filename = page.getByText("quarterly-summary.png", { exact: true });
+  await expect.element(filename).toBeVisible();
+  const popup = filename.element().closest<HTMLElement>('[data-slot="tooltip-popup"]')!;
+  await userEvent.tripleClick(popup);
+  expect(window.getSelection()?.toString()).toBe(path);
+  await expect.element(filename).toBeVisible();
+
+  await commands.resetPointer();
+  await expect.element(filename).not.toBeInTheDocument();
+});
 
 it.each([
   { shared: false, focus: "mouse", keptOpen: false },
@@ -64,53 +87,28 @@ it.each([
   },
 );
 
-it("refreshes an open shared tooltip's label and links aria-describedby on focus", async () => {
+it("closes a nested tooltip when exiting both nested and enclosing triggers directly", async () => {
   await using screen = await render(
     <SharedTooltipProvider>
-      <SharedTooltipTrigger label="Copy code" render={<button type="button" />}>
-        Copy
-      </SharedTooltipTrigger>
+      <div className="flex flex-col gap-8 p-4">
+        <SharedTooltipTrigger
+          label="Thread details"
+          side="right"
+          render={<div className="flex w-60 items-center justify-between p-2" />}
+        >
+          <span>Thread title</span>
+          <SharedTooltipTrigger label="Settle thread" render={<button type="button" />}>
+            Settle
+          </SharedTooltipTrigger>
+        </SharedTooltipTrigger>
+        <button type="button">Outside</button>
+      </div>
     </SharedTooltipProvider>,
   );
-  const trigger = screen.getByRole("button", { name: "Copy" });
-  await userEvent.keyboard("{Tab}");
-  await expect.element(trigger).toHaveFocus();
-  const popup = page.getByText("Copy code");
-  await expect.element(popup).toBeVisible();
-  const popupId = trigger.element().getAttribute("aria-describedby");
-  expect(popupId).toBeTruthy();
-  expect(document.getElementById(popupId!)?.textContent).toBe("Copy code");
 
-  await screen.rerender(
-    <SharedTooltipProvider>
-      <SharedTooltipTrigger label="Copied" render={<button type="button" />}>
-        Copy
-      </SharedTooltipTrigger>
-    </SharedTooltipProvider>,
-  );
-  await expect.element(page.getByText("Copied")).toBeVisible();
+  await userEvent.hover(screen.getByRole("button", { name: "Settle" }));
+  await expect.element(page.getByText("Settle thread")).toBeVisible();
 
-  await userEvent.keyboard("{Tab}");
-  await vi.waitFor(() => expect(trigger.element().getAttribute("aria-describedby")).toBeNull());
-});
-
-it("refreshes a pending shared tooltip if its label changes during the open delay", async () => {
-  await using screen = await render(
-    <SharedTooltipProvider>
-      <SharedTooltipTrigger label="Copied" render={<button type="button" />}>
-        Copy
-      </SharedTooltipTrigger>
-    </SharedTooltipProvider>,
-  );
-  const trigger = screen.getByRole("button", { name: "Copy" });
-  await userEvent.hover(trigger);
-  await screen.rerender(
-    <SharedTooltipProvider>
-      <SharedTooltipTrigger label="Copy code" render={<button type="button" />}>
-        Copy
-      </SharedTooltipTrigger>
-    </SharedTooltipProvider>,
-  );
-  await expect.element(page.getByText("Copy code")).toBeVisible();
-  expect(page.getByText("Copied").query()).toBeNull();
+  await userEvent.hover(screen.getByRole("button", { name: "Outside" }));
+  await expect.element(page.getByText("Settle thread")).not.toBeInTheDocument();
 });

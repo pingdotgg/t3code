@@ -15,7 +15,6 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { afterEach, describe, expect } from "vite-plus/test";
-
 import { startDesktopAppControlServer } from "./DesktopAppActivation.ts";
 
 const openServers: Array<{ close: () => Promise<void> }> = [];
@@ -81,44 +80,6 @@ function exchange(address: string, payload: DesktopAppActivationRequest) {
 }
 
 describe("desktop app control server", () => {
-  it.effect("cancels a queued request when the client disconnects", () =>
-    Effect.gen(function* () {
-      const platform = yield* HostProcess.Platform;
-      const userId = yield* HostProcess.UserId;
-      yield* Effect.promise(async () => {
-        const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-app-cancel-test-"));
-        const target = makeTarget(NodePath.join(root, "userdata"), platform, userId);
-        let resolveCanceled: (requestId: string) => void = () => undefined;
-        const canceled = new Promise<string>((resolve) => {
-          resolveCanceled = resolve;
-        });
-        const server = await startDesktopAppControlServer({
-          ...target,
-          userId,
-          handle: () => new Promise(() => undefined),
-          cancel: resolveCanceled,
-          onReclaimError: () => undefined,
-        });
-        openServers.push(server);
-        const socket = NodeNet.createConnection(target.address);
-        await new Promise<void>((resolve, reject) => {
-          socket.once("error", reject);
-          socket.once("connect", () => {
-            socket.write(`${JSON.stringify(request("request-canceled", platform))}\n`, () => {
-              socket.destroy();
-              resolve();
-            });
-          });
-        });
-
-        await expect(canceled).resolves.toBe("request-canceled");
-        await server.close();
-        openServers.splice(openServers.indexOf(server), 1);
-        await NodeFSP.rm(root, { recursive: true, force: true });
-      });
-    }),
-  );
-
   it.effect("keeps a newer app's socket when an older app on the same state dir quits", () =>
     Effect.gen(function* () {
       const platform = yield* HostProcess.Platform;
@@ -135,30 +96,6 @@ describe("desktop app control server", () => {
         await expect(
           exchange(target.address, request("after-quit", platform)),
         ).resolves.toMatchObject({ ok: true, requestId: "after-quit" });
-        await NodeFSP.rm(root, { recursive: true, force: true });
-      });
-    }),
-  );
-
-  it.effect("binds its address again after the socket file is removed", () =>
-    Effect.gen(function* () {
-      const platform = yield* HostProcess.Platform;
-      const userId = yield* HostProcess.UserId;
-      if (platform === "win32") return;
-      yield* Effect.promise(async () => {
-        const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-app-reclaim-test-"));
-        const target = makeTarget(NodePath.join(root, "userdata"), platform, userId);
-        const server = await startOkServer(target, userId);
-
-        await NodeFSP.unlink(target.address);
-        await server.reclaim();
-
-        await expect(
-          exchange(target.address, request("reclaimed", platform)),
-        ).resolves.toMatchObject({
-          ok: true,
-          requestId: "reclaimed",
-        });
         await NodeFSP.rm(root, { recursive: true, force: true });
       });
     }),

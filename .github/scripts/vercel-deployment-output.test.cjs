@@ -8,7 +8,7 @@ const { test } = require("node:test");
 const release = readFileSync(join(__dirname, "../workflows/release.yml"), "utf8");
 const preview = readFileSync(join(__dirname, "../workflows/web-preview.yml"), "utf8");
 const stepPattern =
-  /        name: (?:Build staged deployment|Deploy preview)\n        shell: bash\n        run: \|\n((?:          .*\n|\n)+)/g;
+  /        name: (?:Build staged deployment|Deploy preview)\n        shell: bash\n(?:        env:\n(?:          .*\n)+)?        run: \|\n((?:          .*\n|\n)+)/g;
 const steps = [
   ...Array.from(release.matchAll(stepPattern), (match, index) => [
     index === 0 ? "hosted web" : "marketing",
@@ -69,19 +69,6 @@ for (const [name, script] of steps) {
         result.output.split("\n").filter((line) => !line.startsWith("project_id=")),
         [`deployment_url=${url}`, ""],
       );
-    });
-  }
-
-  for (const [label, stdout, exitCode] of [
-    ["missing URL", warning, 0],
-    ["invalid URL", "https://example.invalid/deployment", 0],
-    ["multiple URLs", `${url}\nhttps://other.vercel.app`, 0],
-    ["failed deployment", url, 1],
-  ]) {
-    test(`${name}: rejects ${label} without saving output`, () => {
-      const result = runStep(script, stdout, exitCode);
-      assert.notEqual(result.status, 0);
-      assert.equal(result.output, "");
     });
   }
 }

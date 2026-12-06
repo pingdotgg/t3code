@@ -1,4 +1,5 @@
 import { tokenizeCliArgs } from "@t3tools/shared/cliArgs";
+import { compareSemverVersions, parseSemver } from "@t3tools/shared/semver";
 
 const T3CODE_CODEX_LAUNCH_ARGS_ENV = "T3CODE_CODEX_LAUNCH_ARGS";
 
@@ -7,7 +8,7 @@ export const resolveCodexLaunchArgs = (
   environment: NodeJS.ProcessEnv = process.env,
 ) => {
   const override = environment[T3CODE_CODEX_LAUNCH_ARGS_ENV];
-  return override?.trim() ? override : launchArgs?.trim() || "";
+  return override?.trim() ? override : launchArgs?.trim() ? launchArgs : "";
 };
 
 const codexLaunchArgv = (launchArgs?: string): ReadonlyArray<string> => tokenizeCliArgs(launchArgs);
@@ -42,17 +43,29 @@ export const codexLaunchArgSettingSqliteHome = (launchArgs?: string) =>
     return key.replace(QUOTED_OVERRIDE_KEY, "$2").trim() === "sqlite_home";
   });
 
-// T3 unsubscribes only when it unloads a thread; Codex's own unload delay would stack on that.
+export const codexUsesStrictConfig = (launchArgs?: string) =>
+  codexLaunchArgv(launchArgs).includes("--strict-config");
+
 export const codexAppServerArgs = (
   launchArgs: string | undefined,
+  strictConfigVersion: string | null | undefined,
   environment: NodeJS.ProcessEnv | undefined,
-) => [
-  "app-server",
-  "-c",
-  "thread_unload_delay_secs=0",
-  ...codexLaunchArgv(launchArgs),
-  ...pinnedSqliteHomeArgs(environment),
-];
+) => {
+  const args = codexLaunchArgv(launchArgs);
+  // Strict config rejects this key before Codex 0.154. Leave unknown versions untouched.
+  const setUnloadDelay =
+    !args.includes("--strict-config") ||
+    (strictConfigVersion != null &&
+      parseSemver(strictConfigVersion) !== null &&
+      compareSemverVersions(strictConfigVersion, "0.154.0") >= 0);
+  return [
+    "app-server",
+    // T3 unsubscribes only when it unloads a thread; Codex's own unload delay would stack on that.
+    ...(setUnloadDelay ? ["-c", "thread_unload_delay_secs=0"] : []),
+    ...args,
+    ...pinnedSqliteHomeArgs(environment),
+  ];
+};
 
 interface LaunchArgFilter {
   readonly switches: ReadonlySet<string>;
