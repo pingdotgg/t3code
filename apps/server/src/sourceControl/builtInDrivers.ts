@@ -1,3 +1,4 @@
+import type { SourceControlProviderKind } from "@t3tools/contracts";
 import type {
   SourceControlDriver,
   SourceControlDriverInstance,
@@ -6,36 +7,90 @@ import * as SourceControlRateLimit from "@t3tools/source-control-core/server/Sou
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
+import * as Scope from "effect/Scope";
 
 import * as ServerSourceControlHost from "./ServerSourceControlHost.ts";
-import { BUILT_IN_SOURCE_CONTROL_DRIVER_LIST } from "./sourceControlDefinitions.ts";
+import { sourceControlDefinitions } from "./sourceControlDefinitions.ts";
 
-export interface SourceControlDriverEntry {
-  readonly driver: Pick<SourceControlDriver, "kind" | "definition">;
-  readonly instance: SourceControlDriverInstance;
-}
-
-/** Every driver's instance, in registry order. Everything that reads a host reads it here. */
+/** Every host's driver, built on first use. Everything that reads a host reads it here. */
 export class SourceControlDrivers extends Context.Service<
   SourceControlDrivers,
-  ReadonlyArray<SourceControlDriverEntry>
+  {
+    /** In the shared registry's order, which is the order hosts are listed and probed in. */
+    readonly kinds: ReadonlyArray<SourceControlProviderKind>;
+    /** Null for a kind this server has no driver for. */
+    readonly get: (
+      kind: SourceControlProviderKind,
+    ) => Effect.Effect<SourceControlDriverInstance | null>;
+    /** The instances built so far, in `kinds` order. */
+    readonly loaded: () => ReadonlyArray<SourceControlDriverInstance>;
+  }
 >()("t3/sourceControl/builtInDrivers/SourceControlDrivers") {}
+
+// Each driver is a large module graph, and most servers only ever talk to one host.
+const DRIVERS: Readonly<Record<string, () => Promise<{ readonly driver: SourceControlDriver }>>> = {
+  github: () => import("@t3tools/source-control-github/server/driver"),
+  "cursor-origin": () => import("@t3tools/source-control-cursor-origin/server/driver"),
+  gitlab: () => import("@t3tools/source-control-gitlab/server/driver"),
+  gitcafe: () => import("@t3tools/source-control-gitcafe/server/driver"),
+  "tanstack-source": () => import("@t3tools/source-control-tanstack-source/server/driver"),
+  forgejo: () => import("@t3tools/source-control-forgejo/server/driver"),
+  bitbucket: () => import("@t3tools/source-control-bitbucket/server/driver"),
+  "azure-devops": () => import("@t3tools/source-control-azure-devops/server/driver"),
+};
 
 /** Drivers offered only while their feature flag is on. */
 const FLAGGED_DRIVERS: Readonly<Record<string, "tanstackSource">> = {
   "tanstack-source": "tanstackSource",
 };
 
-const make = Effect.gen(function* () {
+/** @public */
+export const make = Effect.gen(function* () {
   const flags = yield* FeatureFlags.FeatureFlags;
-  const drivers = BUILT_IN_SOURCE_CONTROL_DRIVER_LIST.filter((driver) => {
-    const flag = FLAGGED_DRIVERS[driver.kind];
-    return flag === undefined || flags[flag];
+  const serverScope = yield* Effect.scope;
+  const loaded = new Map<SourceControlProviderKind, SourceControlDriverInstance>();
+
+  const build = Effect.fn("SourceControlDrivers.build")(function* (
+    kind: SourceControlProviderKind,
+    load: () => Promise<{ readonly driver: SourceControlDriver }>,
+  ) {
+    const { driver } = yield* Effect.promise(load);
+    // A driver's state lives as long as the server, but an abandoned build leaves nothing behind.
+    const scope = yield* Scope.fork(serverScope);
+    const instance = yield* driver.make.pipe(
+      Scope.provide(scope),
+      Effect.onExit((exit) => (Exit.isSuccess(exit) ? Effect.void : Scope.close(scope, exit))),
+    );
+    loaded.set(kind, instance);
+    return instance;
   });
-  return yield* Effect.forEach(drivers, (driver) =>
-    driver.make.pipe(Effect.map((instance) => ({ driver, instance }))),
+  const services = yield* Effect.context<Effect.Services<ReturnType<typeof build>>>();
+
+  const drivers = new Map(
+    yield* Effect.forEach(
+      sourceControlDefinitions.definitions.flatMap(({ kind }) => {
+        const load = DRIVERS[kind];
+        const flag = FLAGGED_DRIVERS[kind];
+        return load === undefined || (flag !== undefined && !flags[flag]) ? [] : [{ kind, load }];
+      }),
+      ({ kind, load }) =>
+        Effect.cached(build(kind, load).pipe(Effect.provideContext(services))).pipe(
+          Effect.map((instance) => [kind, instance] as const),
+        ),
+    ),
   );
+  const kinds = [...drivers.keys()];
+
+  return SourceControlDrivers.of({
+    kinds,
+    get: Effect.fn("SourceControlDrivers.get")(function* (kind) {
+      const instance = drivers.get(kind);
+      return instance === undefined ? null : yield* instance;
+    }),
+    loaded: () => kinds.flatMap((kind) => loaded.get(kind) ?? []),
+  });
 });
 
 export const layer = Layer.effect(SourceControlDrivers, make).pipe(

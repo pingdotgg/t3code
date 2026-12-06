@@ -231,7 +231,7 @@ it.effect(
         ["https://github.com/team/project/issues/1", "github"],
         ["https://gitlab.com/team/sub/project/-/merge_requests/2", "gitlab"],
       ] as const) {
-        const lookup = registry.resolveLink({ cwd: "/unrelated", url: new URL(url) });
+        const lookup = yield* registry.resolveLink({ cwd: "/unrelated", url: new URL(url) });
         assert.ok(lookup);
         assert.deepStrictEqual(yield* lookup, { title: `${host} subject`, body: null });
       }
@@ -244,7 +244,7 @@ it.effect(
         "https://user:secret@github.com/team/project/issues/1",
       ]) {
         assert.strictEqual(
-          registry.resolveLink({ cwd: "/unrelated", url: new URL(url) }),
+          yield* registry.resolveLink({ cwd: "/unrelated", url: new URL(url) }),
           undefined,
           url,
         );
