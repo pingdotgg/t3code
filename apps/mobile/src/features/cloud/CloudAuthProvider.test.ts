@@ -1,4 +1,7 @@
 import { managedRelaySessionAtom } from "@t3tools/client-runtime/relay";
+import { it as effectIt } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { appAtomRegistry } from "../../state/atom-registry";
@@ -9,7 +12,24 @@ import {
 } from "./cloudAccountService";
 import { setAgentAwarenessRelayTokenProvider } from "../agent-awareness/remoteRegistration";
 import { requestConnectOnboarding } from "./connectOnboarding";
-import { restoreCloudComposerDrafts } from "../../state/use-composer-drafts";
+import {
+  getComposerCloudAccountId,
+  restoreCloudComposerDrafts,
+} from "../../state/use-composer-drafts";
+import { resolveCloudPublicConfig } from "./publicConfig";
+import { rememberRelayAccount, restoreRelaySession } from "./relaySessionRestore";
+
+const secureStore = vi.hoisted(() => new Map<string, string>());
+
+vi.mock("expo-secure-store", () => ({
+  getItem: (key: string) => secureStore.get(key) ?? null,
+  setItemAsync: async (key: string, value: string) => {
+    secureStore.set(key, value);
+  },
+  deleteItemAsync: async (key: string) => {
+    secureStore.delete(key);
+  },
+}));
 
 vi.mock("@clerk/expo", () => ({
   ClerkProvider: vi.fn(),
@@ -33,6 +53,7 @@ vi.mock("../../connection/catalog", () => ({
 }));
 
 vi.mock("./cloud-drafts", () => ({ removeCloudEnvironments: {} }));
+vi.mock("../../connection/launch-hint", () => ({ forgetRelayLaunchHints: vi.fn() }));
 vi.mock("./connectOnboarding", () => ({
   clearConnectOnboardingRequest: vi.fn(),
   requestConnectOnboarding: vi.fn(),
@@ -58,10 +79,10 @@ vi.mock("../agent-awareness/remoteRegistration", () => ({
 
 type ClerkListener = (resources: { readonly user: { readonly id: string } | null }) => void;
 
-function fakeClerk() {
+function fakeClerk(token: string | null = null) {
   const listeners = new Set<ClerkListener>();
   const clerk = {
-    session: null,
+    session: token === null ? null : { getToken: async () => token },
     addListener: (listener: ClerkListener) => {
       listeners.add(listener);
       return () => listeners.delete(listener);
@@ -75,6 +96,7 @@ function fakeClerk() {
 
 afterEach(() => {
   deactivateCloudRelayAccount();
+  secureStore.clear();
   vi.clearAllMocks();
 });
 
@@ -107,5 +129,79 @@ describe("cloudAccountService", () => {
     expect(vi.mocked(restoreCloudComposerDrafts)).toHaveBeenCalledWith("account-1");
     // Clerk already had this account on its first emission, so this is not a fresh sign-in.
     expect(vi.mocked(requestConnectOnboarding)).not.toHaveBeenCalled();
+  });
+});
+
+describe("relay session restored at launch", () => {
+  const savedAccountKey = "t3code.cloud.relay-account";
+  const restoreFor = (accountId: string) => {
+    secureStore.set(savedAccountKey, accountId);
+    vi.mocked(resolveCloudPublicConfig).mockReturnValueOnce({
+      clerk: { publishableKey: "pk_test", jwtTemplate: null },
+      relay: { url: "https://relay.example.test" },
+      observability: { tracesUrl: null, tracesDataset: null, tracesToken: null },
+    });
+    expect(restoreRelaySession()).toBe(true);
+    return appAtomRegistry.get(managedRelaySessionAtom);
+  };
+
+  effectIt.effect("keeps the restored session when Clerk names the same account", () =>
+    Effect.gen(function* () {
+      const restored = restoreFor("account-1");
+      expect(restored?.accountId).toBe("account-1");
+      if (restored === null) return;
+      // Started before Clerk loads: it waits for the activated account's token reader.
+      const earlyRead = yield* Effect.forkChild(restored.readClerkToken());
+
+      const { clerk, emit } = fakeClerk("account-1-token");
+      using _detach = { [Symbol.dispose]: cloudAccountService.attach(clerk) };
+      emit("account-1");
+      yield* Effect.promise(() =>
+        vi.waitFor(() => expect(cloudAccountService.getState()._tag).toBe("Active")),
+      );
+
+      expect(appAtomRegistry.get(managedRelaySessionAtom)).toBe(restored);
+      expect(yield* Fiber.join(earlyRead)).toBe("account-1-token");
+    }),
+  );
+
+  effectIt.effect(
+    "never hands account B's token reader to a pending restored read for account A even without detach",
+    () =>
+      Effect.gen(function* () {
+        const restoredA = restoreFor("account-A");
+        expect(restoredA?.accountId).toBe("account-A");
+        if (restoredA === null) return;
+
+        const inFlightReadForA = yield* Effect.forkChild(restoredA.readClerkToken());
+        rememberRelayAccount("account-B", async () => "secret-token-B");
+
+        expect(yield* Fiber.join(inFlightReadForA)).toBeNull();
+      }),
+  );
+
+  it("drops the restored session before cleanup when Clerk names another account", async () => {
+    restoreFor("account-1");
+    const sessionAtCleanup: Array<string | null> = [];
+    vi.mocked(getComposerCloudAccountId).mockImplementationOnce(async () => {
+      sessionAtCleanup.push(appAtomRegistry.get(managedRelaySessionAtom)?.accountId ?? null);
+      return null;
+    });
+
+    const { clerk, emit } = fakeClerk();
+    using _detach = { [Symbol.dispose]: cloudAccountService.attach(clerk) };
+    emit("account-2");
+    await vi.waitFor(() =>
+      expect(appAtomRegistry.get(managedRelaySessionAtom)?.accountId).toBe("account-2"),
+    );
+
+    expect(sessionAtCleanup).toEqual([null]);
+    expect(secureStore.get(savedAccountKey)).toBe("account-2");
+  });
+
+  it("restores nothing after a sign-out", () => {
+    secureStore.set(savedAccountKey, "account-1");
+    deactivateCloudRelayAccount();
+    expect(secureStore.has(savedAccountKey)).toBe(false);
   });
 });
