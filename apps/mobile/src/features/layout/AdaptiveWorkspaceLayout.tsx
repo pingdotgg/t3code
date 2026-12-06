@@ -134,7 +134,7 @@ import {
   workspaceUsesColumns,
   type WorkspaceTab,
 } from "./workspace/workspace-tabs-state";
-import { workspaceRoutesOf } from "./workspace-overlay-routes";
+import { isPresentedWorkspaceRoute, workspaceRoutesOf } from "./workspace-overlay-routes";
 import { SettingsWorkspaceLayout } from "../settings/SettingsWorkspaceLayout";
 import { WorkspaceThreadSidebar } from "./workspace/WorkspaceThreadSidebar";
 
@@ -565,7 +565,10 @@ function AdaptiveWorkspaceLayoutContent(
   ) => {
     const state = rootStackState(navigation);
     if (!state) return;
-    const { workspace, overlays } = workspaceRoutesOf(state.routes.slice(0, state.index + 1));
+    const { workspace, overlays } = workspaceRoutesOf(
+      state.routes.slice(0, state.index + 1),
+      isPresentedWorkspaceRoute,
+    );
     const next = workspaceTabNavigationState(
       { ...state, routes: workspace },
       tab,
