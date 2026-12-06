@@ -1,13 +1,35 @@
 import CryptoKit
 import UIKit
 
+@MainActor func exportLabel() -> UILabel {
+    let label = UILabel()
+    label.font = .preferredFont(forTextStyle: .headline)
+    label.adjustsFontForContentSizeCategory = true
+    label.textAlignment = .center
+    label.numberOfLines = 0
+    label.accessibilityIdentifier = "file.exportResult"
+    return label
+}
+
 @MainActor private func exportCopies(_ files: [(String, Data)], from page: UIViewController) {
-    let identity = (page as? FileComparisonViewController)?.fileIdentity
-    page.navigationItem.prompt = identity
+    let editor = page as? SourceFileViewController
+    let table = (page as? UITableViewController)?.tableView
+    editor?.exportResult.text = nil
+    table?.tableHeaderView = nil
     page.performAction {
         try await OutputActions(page).save(files) { message in
             guard page.navigationController?.topViewController === page else { return }
-            page.navigationItem.prompt = [message, identity].compactMap { $0 }.joined(separator: " · ")
+            // On Duo a navigation prompt can reserve space without drawing the result.
+            editor?.exportResult.text = message
+            if let table {
+                let label = exportLabel()
+                label.text = message
+                let width = table.bounds.width
+                let size = label.sizeThatFits(CGSize(width: width - 32, height: .greatestFiniteMagnitude))
+                label.frame = CGRect(x: 0, y: 0, width: width, height: ceil(size.height) + 24)
+                table.tableHeaderView = label
+                table.setContentOffset(CGPoint(x: 0, y: -table.adjustedContentInset.top), animated: false)
+            }
             UIAccessibility.post(notification: .announcement, argument: message)
         }
     }
@@ -92,7 +114,6 @@ extension FileEdits.Draft {
 
 final class FileComparisonViewController: UITableViewController {
     private typealias Choice = FileComparison.Choice
-    fileprivate lazy var fileIdentity = navigationItem.prompt
 
     private enum Row: Sendable, Equatable {
         case instructions, damage, result, exportAll

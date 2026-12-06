@@ -160,6 +160,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
     private(set) var writing: Task<Void, Never>?
     private var nextWrite = ContinuousClock.now
     private var restoredPosition: SourcePosition?
+    let exportResult = exportLabel()
     private let notice = UIButton(type: .system)
     private lazy var noNotice = notice.heightAnchor.constraint(equalToConstant: 0)
     private var noticeAction: UIAction?
@@ -215,6 +216,8 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         text.contentInsetAdjustmentBehavior = .never
         text.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(text)
+        exportResult.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(exportResult)
         notice.translatesAutoresizingMaskIntoConstraints = false
         notice.isHidden = true
         notice.clipsToBounds = true
@@ -231,7 +234,10 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         }
         let safe = view.safeAreaLayoutGuide
         NSLayoutConstraint.activate([
-            notice.topAnchor.constraint(equalTo: safe.topAnchor),
+            exportResult.topAnchor.constraint(equalTo: safe.topAnchor),
+            exportResult.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 16),
+            exportResult.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -16),
+            notice.topAnchor.constraint(equalTo: exportResult.bottomAnchor),
             notice.leadingAnchor.constraint(equalTo: safe.leadingAnchor),
             notice.trailingAnchor.constraint(equalTo: safe.trailingAnchor),
             noNotice,
@@ -870,6 +876,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
     func textViewDidChange(_ textView: UITextView) {
         guard edit != nil, !saving else { return }
         if navigationItem.prompt != nil { navigationItem.prompt = nil }
+        exportResult.text = nil
         text.revealInsertionOnLayout()
         restoredPosition = nil
         if dismissNoticeOnEdit { hideNotice() }
@@ -1012,6 +1019,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         edit = nil
         navigationItem.trailingItemGroups = []
         restoredPosition = nil
+        exportResult.text = nil
         hideNotice()
         saving = false
         localFailure = false
@@ -1236,6 +1244,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         if case .deleteCopies = confirmation {
             guard hasSavedCopies else { return }
         } else if !canEditDraft { return }
+        exportResult.text = nil
         request?.cancel()
         request = nil
         writing?.cancel()
