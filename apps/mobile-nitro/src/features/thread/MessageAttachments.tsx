@@ -156,6 +156,7 @@ function AttachmentVideo(props: {
         url={state._tag === "Success" ? state.url : null}
         inline
         media={{ name: props.attachment.name, mimeType: props.attachment.mimeType }}
+        cornerRadius={MEDIA_RADIUS}
       />
     </View>
   );
@@ -237,13 +238,13 @@ export function UserMessageMedia(props: {
 
   return (
     <View layout={{ alignItems: "flex-end", gap: 8 }}>
-      {attachments.map((attachment) => (
-        <View
-          key={attachment.id}
-          layout={{ overflow: "hidden" }}
-          style={{ cornerRadius: MEDIA_RADIUS }}
-        >
-          {isImageAttachment(attachment) ? (
+      {attachments.map((attachment) =>
+        isImageAttachment(attachment) ? (
+          <View
+            key={attachment.id}
+            layout={{ overflow: "hidden" }}
+            style={{ cornerRadius: MEDIA_RADIUS }}
+          >
             <AttachmentImage
               threadRef={props.threadRef}
               attachment={attachment}
@@ -253,16 +254,18 @@ export function UserMessageMedia(props: {
               cornerRadius={MEDIA_RADIUS}
               background={imageBackground}
             />
-          ) : (
-            <AttachmentVideo
-              environmentId={props.threadRef.environmentId}
-              attachment={attachment}
-              width={width}
-            />
-          )}
-          <MediaBorder radius={MEDIA_RADIUS} />
-        </View>
-      ))}
+            <MediaBorder radius={MEDIA_RADIUS} />
+          </View>
+        ) : (
+          // The player rounds its own frame; its Save and Share bar sits below, outside it.
+          <AttachmentVideo
+            key={attachment.id}
+            environmentId={props.threadRef.environmentId}
+            attachment={attachment}
+            width={width}
+          />
+        ),
+      )}
     </View>
   );
 }

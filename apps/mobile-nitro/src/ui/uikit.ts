@@ -55,6 +55,12 @@ export function rasterizeSvg(svg: string, pixelSize: number): Promise<ArrayBuffe
   return native.rasterizeSvg(svg, pixelSize);
 }
 
+/** A video's first frame as JPEG bytes, for an inline player's poster. */
+export function videoPoster(url: string, maxEdge: number): Promise<ArrayBuffer> {
+  native ??= new T3UIKit();
+  return native.videoPoster(url, maxEdge);
+}
+
 export interface AlertAction {
   readonly title: string;
   readonly style?: "default" | "cancel" | "destructive";
