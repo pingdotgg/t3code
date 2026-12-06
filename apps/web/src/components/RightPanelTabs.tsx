@@ -1360,7 +1360,8 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
     if (event.defaultPrevented || event.isComposing) return;
     if (
       resolveShortcutCommand(event, props.keybindings, {
-        context: { ...props.getShortcutContext(), rightPanelOpen: true },
+        matchCommand: (candidate) => candidate === "rightPanel.new",
+        readContext: () => ({ ...props.getShortcutContext(), rightPanelOpen: true }),
       }) !== "rightPanel.new"
     )
       return;
