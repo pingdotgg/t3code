@@ -2,6 +2,7 @@ package expo.modules.t3voicetranscription
 
 import android.content.res.Resources
 import android.os.Build
+import com.google.mlkit.genai.speechrecognition.SpeechRecognizerOptions
 import expo.modules.kotlin.Promise
 import expo.modules.kotlin.functions.Coroutine
 import expo.modules.kotlin.modules.Module
@@ -67,7 +68,20 @@ class T3VoiceTranscriptionModule : Module() {
       ->
       runOperation(id, promise, "transcription-failed") {
         val context = requireNotNull(appContext.reactContext)
-        MlKitSpeechClient(context, Locale.forLanguageTag(language), mode).use { it.transcribe(uri) }
+        val locale = Locale.forLanguageTag(language)
+        withRecordedPcm(context, uri) { pcm ->
+          transcribeWithModeFallback(
+            mode = mode,
+            runMode = { activeMode ->
+              MlKitSpeechClient(context, locale, activeMode).use { it.transcribePcm(pcm) }
+            },
+            prepareFallback = {
+              MlKitSpeechClient(context, locale, SpeechRecognizerOptions.Mode.MODE_BASIC).use {
+                prepareModel(it)
+              }
+            }
+          )
+        }
       }
     }
 
@@ -82,8 +96,23 @@ class T3VoiceTranscriptionModule : Module() {
         val recorder = recorders.values.firstOrNull { it.uri == uri }
           ?: error("The voice recording is no longer available.")
         val context = requireNotNull(appContext.reactContext)
-        MlKitSpeechClient(context, Locale.forLanguageTag(language), mode).use {
-          recorder.transcribe(uri, it)
+        val locale = Locale.forLanguageTag(language)
+        recorder.transcribe(uri) { capture ->
+          try {
+            transcribeWithModeFallback(
+              mode = mode,
+              runMode = { activeMode ->
+                MlKitSpeechClient(context, locale, activeMode).use { it.transcribeLive(capture) }
+              },
+              prepareFallback = {
+                MlKitSpeechClient(context, locale, SpeechRecognizerOptions.Mode.MODE_BASIC).use {
+                  prepareModel(it)
+                }
+              }
+            )
+          } finally {
+            capture.cancel()
+          }
         }
       }
     }
