@@ -6362,6 +6362,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               request: {
                 type: "provider-session.detach",
                 providerSessionId: session.id,
+                ...(command.type === "thread.archive" ? { threadClosed: "archived" as const } : {}),
                 detail:
                   command.type === "thread.archive"
                     ? "Thread archived."
