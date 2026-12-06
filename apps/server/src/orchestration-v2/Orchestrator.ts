@@ -18585,21 +18585,30 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 ),
               );
             }
-            const remainingQueued = (
+            // A deferred steer can restart the turn on a replacement provider, so classify the
+            // remaining rows against the live run as it stands after the steers.
+            const currentRuns =
               pending.length > 0
                 ? (yield* projectionStore.getThreadRecords(threadId, ["runs"], {
-                    runStatuses: ["queued"],
+                    runStatuses: ["queued", "preparing", "starting", "running"],
                   })).runs
-                : projection.runs.filter((candidate) => candidate.status === "queued")
-            ).filter((queued) => !unparkedIds.has(queued.id));
+                : projection.runs;
+            const remainingQueued = currentRuns.filter(
+              (candidate) => candidate.status === "queued" && !unparkedIds.has(candidate.id),
+            );
+            const activeRun =
+              currentRuns.find((candidate) => candidate.id === run.id && isLiveRun(candidate)) ??
+              currentRuns.findLast(isLiveRun);
             if (remainingQueued.length > 0) {
-              const adapter = yield* providerAdapters
-                .get(run.providerInstanceId)
-                .pipe(Effect.option);
+              const adapter =
+                activeRun === undefined
+                  ? Option.none()
+                  : yield* providerAdapters.get(activeRun.providerInstanceId).pipe(Effect.option);
               const hasOwnTurnClassifier =
+                activeRun !== undefined &&
                 Option.isSome(adapter) &&
                 adapter.value.needsOwnTurn !== undefined &&
-                run.providerThreadId !== null;
+                activeRun.providerThreadId !== null;
               if (hasOwnTurnClassifier || remainingQueued.some((queued) => queued.needsOwnTurn)) {
                 const messages = hasOwnTurnClassifier
                   ? (yield* projectionStore.getThreadRecords(threadId, ["messages"], {
@@ -18615,7 +18624,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   );
                   const needsOwnTurn =
                     hasOwnTurnClassifier && message !== undefined
-                      ? yield* queuedMessageNeedsOwnTurn({ activeRun: run, message })
+                      ? yield* queuedMessageNeedsOwnTurn({ activeRun, message })
                       : false;
                   const updated = withQueuedRunNeedsOwnTurn(queued, needsOwnTurn);
                   // Snapshots recompute needsOwnTurn without updating stored runs, so always
