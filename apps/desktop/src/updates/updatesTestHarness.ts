@@ -32,6 +32,9 @@ import * as DesktopUpdates from "./DesktopUpdates.ts";
 
 export const flushCallbacks = Effect.yieldNow;
 
+export const pathHasFileName = (path: string, fileName: string) =>
+  path.split(/[\\/]/).at(-1) === fileName;
+
 export interface UpdatesHarnessOptions {
   readonly checkForUpdates?: Effect.Effect<
     void,
@@ -375,14 +378,14 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
   const deletedFiles = new Set<string>();
   let previousInstallRecord = options.installRecord;
   const isInstallRecord = (path: string) =>
-    path.endsWith(DesktopUpdates.DESKTOP_UPDATE_INSTALL_RECORD_FILE);
+    pathHasFileName(path, DesktopUpdates.DESKTOP_UPDATE_INSTALL_RECORD_FILE);
   const layerFileSystem = FileSystem.layerNoop({
     readFileString: (path) => {
       const installRecord = isInstallRecord(path)
         ? (installRecords.get(path) ?? previousInstallRecord)
         : undefined;
       if (installRecord !== undefined) return Effect.succeed(installRecord);
-      if (path.endsWith("/server-runtime.json") && options.liveHomeOwner !== undefined) {
+      if (pathHasFileName(path, "server-runtime.json") && options.liveHomeOwner !== undefined) {
         return Effect.succeed(JSON.stringify(options.liveHomeOwner));
       }
       return path === "/missing/resources/package-type" && options.packageType !== undefined
@@ -411,7 +414,7 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
         : Effect.sync(() => {
             if (isInstallRecord(path)) installRecords.set(path, data);
             else {
-              if (path.endsWith("/desktop-update-restart")) updateRestartMarkers.add(path);
+              if (pathHasFileName(path, "desktop-update-restart")) updateRestartMarkers.add(path);
               updateMarkerContents.set(path, data);
             }
           }),
@@ -456,14 +459,16 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
     sshQuietInstallFenceReleases: () => sshQuietInstallFenceReleases,
     updateRestartMarkers,
     updateInProgressMarker: () =>
-      [...updateMarkerContents].find(([path]) => path.endsWith("/desktop-update-in-progress"))?.[1],
+      [...updateMarkerContents].find(([path]) =>
+        pathHasFileName(path, "desktop-update-in-progress"),
+      )?.[1],
     quietRelaunchMarker: () =>
       [...updateMarkerContents].find(([path]) =>
-        path.endsWith("/desktop-quiet-relaunch.json"),
+        pathHasFileName(path, "desktop-quiet-relaunch.json"),
       )?.[1],
     detachedBackendHandoff: () =>
       [...updateMarkerContents].find(([path]) =>
-        path.endsWith("/desktop-detached-backend.json"),
+        pathHasFileName(path, "desktop-detached-backend.json"),
       )?.[1],
     detachRequests,
     installRecords,
