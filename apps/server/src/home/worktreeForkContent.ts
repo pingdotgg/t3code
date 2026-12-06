@@ -9,6 +9,7 @@
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
+import * as NodeStream from "node:stream";
 import * as NodeZlib from "node:zlib";
 
 import * as Clock from "effect/Clock";
@@ -97,7 +98,8 @@ export const contentKey = Effect.fnUntraced(function* (
 const readArchive = async (archive: string, unpackedAt: (name: string) => string) => {
   const entries: Entries = new Map();
   const contentByName = new Map<string, string>();
-  const source = NodeFS.createReadStream(archive).pipe(NodeZlib.createGunzip());
+  const file = NodeFS.createReadStream(archive);
+  const source = NodeStream.pipeline(file, NodeZlib.createGunzip(), () => {});
   const chunks = source[Symbol.asyncIterator]() as AsyncIterator<Buffer>;
   let pending: Buffer = Buffer.alloc(0);
   const more = async () => {
@@ -190,6 +192,8 @@ const readArchive = async (archive: string, unpackedAt: (name: string) => string
     }
   } finally {
     source.destroy();
+    file.destroy();
+    if (!file.closed) await new Promise<void>((resolve) => file.once("close", resolve));
   }
   return entries;
 };
