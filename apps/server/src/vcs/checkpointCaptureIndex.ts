@@ -36,6 +36,9 @@ const EMPTY_TREE_SHA256 = "6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939d
 const IDLE_MS = 14 * 24 * 60 * 60 * 1000;
 const MAX_INDEXES = 32;
 const LIST_MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
+// Without HEAD the diff lists every captured file (about 100 bytes plus its path), which passes
+// LIST_MAX_OUTPUT_BYTES near 100k files. Rehashing them instead is what times captures out.
+const UNBORN_LIST_MAX_OUTPUT_BYTES = 256 * 1024 * 1024;
 
 const operation = VcsProcess.CHECKPOINT_CAPTURE_OPERATION;
 
@@ -423,7 +426,8 @@ export const make = (
           meta.tree,
           targetTree,
         ],
-        maxOutputBytes: LIST_MAX_OUTPUT_BYTES,
+        maxOutputBytes:
+          input.head === undefined ? UNBORN_LIST_MAX_OUTPUT_BYTES : LIST_MAX_OUTPUT_BYTES,
         outputMode: "error",
       });
       // Records are ":<old mode> <new mode> <old oid> <new oid> <status> NUL <path> NUL".
