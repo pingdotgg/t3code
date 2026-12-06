@@ -1,7 +1,7 @@
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import * as Dialog from "../components/ui/Dialog";
-import type { MediaActionsSource } from "../lib/mediaActionsSource";
+import type { AttachPreviewFile, MediaActionsSource } from "../lib/mediaActionsSource";
 import { useNavigation } from "@react-navigation/native";
 import { msg, useGT } from "gt-react-native";
 import { m } from "../i18n/messages";
@@ -19,7 +19,7 @@ import { normalizeNativeMarkdownUrl } from "../lib/markdownLinks";
 import { AsyncResult } from "effect/reactivity";
 import * as Haptics from "expo-haptics";
 import { useEffect, useRef, useState } from "react";
-import { AccessibilityInfo } from "react-native";
+import { AccessibilityInfo, Platform, ToastAndroid } from "react-native";
 
 import { useRefreshAssetUrl } from "./assets";
 import { appAtomRegistry } from "./atom-registry";
@@ -32,7 +32,9 @@ import {
 } from "../lib/attachmentDownload";
 import { copyTextWithHaptic } from "../lib/copyTextWithHaptic";
 import { loadLocalAttachmentPreview } from "../lib/localAttachmentPreview";
-import { canSaveToLibrary, saveToLibrary } from "../lib/saveToLibrary";
+import { mediaLibraryKind, saveToMediaLibrary } from "../lib/saveToMediaLibrary";
+
+type MediaMenuActionId = MediaActionId | "add-to-chat";
 
 function allowsHostMedia(session: SessionGrantInput | null) {
   return session === null || sessionGrantsScope(session, AuthFilesystemReadScope);
@@ -47,7 +49,10 @@ function canReadHostMedia(environmentId: EnvironmentId | null): boolean {
 export function useMediaActions(
   source: MediaActionsSource | undefined,
   onOpenFile?: () => void,
-  options?: { readonly getSaveImageSignal: () => AbortSignal },
+  options?: {
+    readonly getSaveImageSignal?: () => AbortSignal;
+    readonly onAttachFile?: AttachPreviewFile | undefined;
+  },
 ) {
   const navigation = useNavigation();
   const gt = useGT();
@@ -67,15 +72,15 @@ export function useMediaActions(
     source && "environmentId" in source ? source.environmentId : null,
     source && "resource" in source ? source.resource : null,
   );
+  const libraryKind = source ? mediaLibraryKind(source.mimeType) : null;
   const controller = useRef<AbortController | null>(null);
-  const [busy, setBusy] = useState<"share" | "save-to-library" | null>(null);
+  const [busy, setBusy] = useState<"share" | "save-to-library" | "attach-file" | null>(null);
   const [saved, setSaved] = useState(false);
-  const isVideo = source?.mimeType.startsWith("video/") === true;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels page-owned work and stops updating busy state on unmount
   useEffect(() => () => controller.current?.abort(), []);
 
   const run = (
-    kind: "share" | "save-to-library",
+    kind: NonNullable<typeof busy>,
     task: (source: MediaActionsSource, signal: AbortSignal) => Promise<void>,
   ) => {
     if (!source || controller.current || !canReadHostMedia(hostEnvironmentId)) return;
@@ -84,16 +89,22 @@ export function useMediaActions(
     setBusy(kind);
     setSaved(false);
     const signal =
-      kind === "save-to-library" && options ? options.getSaveImageSignal() : request.signal;
+      kind === "save-to-library" && options?.getSaveImageSignal
+        ? options.getSaveImageSignal()
+        : request.signal;
     return task(source, signal)
       .catch((error: unknown) => {
         if (!signal.aborted) {
           Dialog.alert(
             kind === "share"
               ? m(msg("Could not share file"))
-              : isVideo
-                ? m(msg("Could not save video"))
-                : m(msg("Could not save image")),
+              : kind === "attach-file"
+                ? /^(image|video)\//.test(source?.mimeType ?? "")
+                  ? m(msg("Could not attach photo or video"))
+                  : m(msg("Could not attach file"))
+                : libraryKind === "video"
+                  ? m(msg("Could not save video"))
+                  : m(msg("Could not save image")),
             errorDisplayMessage(error, m) ?? m(msg("Try again.")),
           );
         }
@@ -136,7 +147,11 @@ export function useMediaActions(
       else await downloadAndShareAttachment({ ...input, url: uri });
     });
 
-  const localMediaFile = async (source: MediaActionsSource, signal: AbortSignal) => {
+  const localMediaFile = async (
+    source: MediaActionsSource,
+    signal: AbortSignal,
+    allowInlineImage = false,
+  ) => {
     if ("attachment" in source) return loadLocalAttachmentPreview(source.attachment, signal);
     const uri = await hostUri(source, signal);
     if (uri === null) return null;
@@ -145,38 +160,61 @@ export function useMediaActions(
       url: uri,
       attachment: { name: source.name, mimeType: source.mimeType },
       signal,
+      allowInlineImage,
     });
   };
 
-  const saveMedia = () =>
+  const saveToLibrary = () =>
     run("save-to-library", async (source, signal) => {
       const file = await localMediaFile(source, signal);
       if (!file) return;
-      const result = signal.aborted
+      const saved = signal.aborted
         ? null
-        : await settlePromise(() => saveToLibrary(file.uri, source.mimeType, source.name));
+        : await settlePromise(() => saveToMediaLibrary(file.uri, source.mimeType, source.name));
       file.dispose();
-      if (result === null) return;
-      if (AsyncResult.isFailure(result)) throw squashAtomCommandFailure(result);
+      if (saved === null) return;
+      if (AsyncResult.isFailure(saved)) throw squashAtomCommandFailure(saved);
       setSaved(true);
-      AccessibilityInfo.announceForAccessibility(
-        isVideo ? m(msg("Video saved")) : m(msg("Image saved")),
-      );
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+      // The menu or viewer stays as it was, so Android says where the file went.
+      if (Platform.OS === "android") {
+        const folder = libraryKind === "video" ? "Movies/T3 Code" : "Pictures/T3 Code";
+        ToastAndroid.show(gt`Saved to ${{ folder }}`, ToastAndroid.SHORT);
+      } else {
+        AccessibilityInfo.announceForAccessibility(
+          libraryKind === "video" ? m(msg("Video saved")) : m(msg("Image saved")),
+        );
+      }
     });
-  const canSave = source !== undefined && canSaveToLibrary(source.mimeType);
 
   const reference = source?.reference;
+  const onAttachFile = options?.onAttachFile;
   const relativePath = reference?.kind === "file" ? reference.relativePath : undefined;
   const threadId = source && "threadId" in source ? source.threadId : undefined;
-  const actions: { id: MediaActionId; title: string; run: () => void; disabled?: boolean }[] =
+  const actions: { id: MediaMenuActionId; title: string; run: () => void; disabled?: boolean }[] =
     source
       ? [
+          ...(onAttachFile
+            ? [
+                {
+                  id: "add-to-chat" as const,
+                  title: gt`Add to chat`,
+                  disabled: busy !== null || !canReadMedia,
+                  run: () =>
+                    run("attach-file", (source) =>
+                      onAttachFile(async (signal) => {
+                        const file = await localMediaFile(source, signal, true);
+                        return file && { ...file, name: source.name, mimeType: source.mimeType };
+                      }),
+                    ),
+                },
+              ]
+            : []),
           ...(reference?.kind === "file"
             ? [
                 {
                   id: "copy-full-path" as const,
-                  title: gt("Copy full path"),
+                  title: gt`Copy full path`,
                   run: () => copyTextWithHaptic(formatFilePathForClipboard(reference.path)),
                 },
               ]
@@ -185,7 +223,7 @@ export function useMediaActions(
             ? [
                 {
                   id: "copy-relative-path" as const,
-                  title: gt("Copy relative path"),
+                  title: gt`Copy relative path`,
                   run: () =>
                     copyTextWithHaptic(formatFilePathForClipboard(relativePath, reference.path)),
                 },
@@ -195,7 +233,7 @@ export function useMediaActions(
             ? [
                 {
                   id: "copy-url" as const,
-                  title: gt("Copy URL"),
+                  title: gt`Copy URL`,
                   run: () => copyTextWithHaptic(reference.url),
                 },
               ]
@@ -204,7 +242,7 @@ export function useMediaActions(
             ? [
                 {
                   id: "open-file" as const,
-                  title: gt("Open in file viewer"),
+                  title: gt`Open in file viewer`,
                   disabled: !canReadMedia,
                   run: () => {
                     if (!canReadHostMedia(hostEnvironmentId)) return;
@@ -218,31 +256,31 @@ export function useMediaActions(
                 },
               ]
             : []),
-          ...(canSave
+          ...(libraryKind !== null
             ? [
-                isVideo
-                  ? {
-                      id: "save-video" as const,
-                      title: busy === "save-to-library" ? gt("Saving video…") : gt("Save video"),
-                      run: saveMedia,
-                      disabled: busy !== null || !canReadMedia,
-                    }
-                  : {
-                      id: "save-image" as const,
-                      title: busy === "save-to-library" ? gt("Saving image…") : gt("Save image"),
-                      run: saveMedia,
-                      disabled: busy !== null || !canReadMedia,
-                    },
+                {
+                  id: "save-to-library" as const,
+                  title:
+                    libraryKind === "video"
+                      ? busy === "save-to-library"
+                        ? gt`Saving video…`
+                        : gt`Save video`
+                      : busy === "save-to-library"
+                        ? gt`Saving image…`
+                        : gt`Save image`,
+                  run: saveToLibrary,
+                  disabled: busy !== null || !canReadMedia,
+                },
               ]
             : []),
           {
             id: "save" as const,
             title:
               busy === "share"
-                ? gt("Opening share sheet…")
-                : canSave
-                  ? gt("Share", { $context: "verb, opens the system share sheet" })
-                  : gt("Save or share"),
+                ? gt`Opening share sheet…`
+                : libraryKind !== null
+                  ? gt({ context: "verb, opens the system share sheet" })`Share`
+                  : gt`Save or share`,
             run: share,
             disabled: busy !== null || !canReadMedia,
           },
@@ -256,7 +294,7 @@ export function useMediaActions(
     /** Saves to the photo library where it can, else opens the share sheet to save elsewhere. */
     download: source
       ? {
-          run: canSave ? saveMedia : share,
+          run: libraryKind !== null ? saveToLibrary : share,
           busy: busy !== null,
           saved,
           disabled: busy !== null || !canReadMedia,

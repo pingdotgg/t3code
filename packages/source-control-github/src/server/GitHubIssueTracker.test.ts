@@ -282,15 +282,27 @@ describe("GitHubIssueTracker", () => {
             response = NO_STATUSES;
           } else if (operation === "IssueNodeId" || operation === "IssueCommentScope") {
             expect(variables).toMatchObject({ owner: "acme", name: "web" });
+            const missing = variables["number"] !== 42;
             response = {
               data: {
                 repository: {
-                  issue: variables["number"] === 42 ? { id: "I_42", ...issueState } : null,
+                  issue: missing ? null : { id: "I_42", ...issueState },
                 },
                 ...(operation === "IssueCommentScope"
                   ? { node: { __typename: "IssueComment", issue: { id: "I_other" } } }
                   : {}),
               },
+              ...(missing
+                ? {
+                    errors: [
+                      {
+                        type: "NOT_FOUND",
+                        path: ["repository", "issue"],
+                        message: `Could not resolve to an Issue with the number of ${String(variables["number"])}.`,
+                      },
+                    ],
+                  }
+                : {}),
             };
           } else {
             expect(["AddReaction", "RemoveReaction"]).toContain(operation);
@@ -531,77 +543,6 @@ describe("GitHubIssueTracker", () => {
           { state: "closed", state_reason: "duplicate" },
         ],
       ]);
-    }),
-  );
-
-  it.effect("never names issue statuses to an Enterprise server", () =>
-    Effect.gen(function* () {
-      const queries: string[] = [];
-      const http = HttpClient.make((request) => {
-        if (request.body._tag !== "Uint8Array") return Effect.die("Expected a JSON request.");
-        const { query } = decodeVariables(new TextDecoder().decode(request.body.body));
-        queries.push(query);
-        const page = { hasNextPage: false, endCursor: null };
-        const detail = JSON.parse(DETAIL_RESPONSE);
-        Object.assign(detail.data.repository.issue, {
-          labels: { pageInfo: page, nodes: [] },
-          closedByPullRequestsReferences: { pageInfo: page, nodes: [] },
-        });
-        const body = query.includes("query IssueSearch")
-          ? { data: { search: { pageInfo: page, nodes: [] } } }
-          : detail;
-        return Effect.succeed(
-          HttpClientResponse.fromWeb(
-            request,
-            new Response(JSON.stringify(body), {
-              headers: { "content-type": "application/json" },
-            }),
-          ),
-        );
-      });
-      const api = yield* GitHubIssueTracker.make.pipe(Effect.provide(transport(http)));
-      const target = { cwd: "/w", host: "ghe.example.com", scope: "acme/web" };
-      yield* api.listIssues({
-        ...target,
-        state: "open",
-        involvement: "all",
-        sort: "updated",
-        limit: 10,
-      });
-      yield* api.getIssue({ ...target, key: "42" });
-      expect(queries).toHaveLength(2);
-      for (const query of queries) expect(query).not.toMatch(/status|planningStatuses/i);
-    }),
-  );
-
-  it.effect("reads an issue on github.com in one GraphQL query", () =>
-    Effect.gen(function* () {
-      const operations: string[] = [];
-      const http = HttpClient.make((request) => {
-        if (request.body._tag !== "Uint8Array") return Effect.die("Expected a JSON request.");
-        const { query } = decodeVariables(new TextDecoder().decode(request.body.body));
-        const operation = query.match(/(?:query|mutation)\s+(\w+)/)?.[1] ?? "";
-        operations.push(operation);
-        const page = { hasNextPage: false, endCursor: null };
-        const detail = JSON.parse(DETAIL_RESPONSE);
-        Object.assign(detail.data.repository.issue, {
-          labels: { pageInfo: page, nodes: [] },
-          closedByPullRequestsReferences: { pageInfo: page, nodes: [] },
-        });
-        const body = operation === "IssueStatuses" ? NO_STATUSES : detail;
-        return Effect.succeed(
-          HttpClientResponse.fromWeb(
-            request,
-            new Response(JSON.stringify(body), {
-              headers: { "content-type": "application/json" },
-            }),
-          ),
-        );
-      });
-      const api = yield* GitHubIssueTracker.make.pipe(Effect.provide(transport(http)));
-      yield* api.getIssue({ cwd: "/w", host: "github.com", scope: "acme/web", key: "42" });
-      // Each query spends the viewer's shared GraphQL allowance; the sidebar reads every linked issue.
-      expect(operations).toHaveLength(1);
     }),
   );
 

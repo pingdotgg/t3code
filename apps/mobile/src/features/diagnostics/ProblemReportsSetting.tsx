@@ -25,7 +25,7 @@ export function ProblemReportsSetting() {
   const copy = analytics.consent.copy(locale);
   return (
     <View className="gap-3">
-      <SettingsSection title={gt("Problem reports")}>
+      <SettingsSection title={gt`Problem reports`}>
         <SettingsSwitchRow
           icon="chart.bar.xaxis"
           label={copy.settingLabel}

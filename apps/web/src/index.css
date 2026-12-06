@@ -2,6 +2,13 @@
 @layer theme, base, clerk, components, utilities;
 @import "tailwindcss";
 
+/* Resizing changes this value every frame. Only width consumers opt into inheriting it. */
+@property --resizable-width {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
 @custom-variant dark (&:is(.dark, .dark *));
 @custom-variant light (&:not(.dark, .dark *));
 /* Window Controls Overlay: active when Electron exposes native titlebar control geometry. */
@@ -114,7 +121,8 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --floating-content-inset: 0.75rem;
   /* App layer order: the bottom terminal drawer (45, above the timeline minimap),
      docked sheets, then the floating preview player (47–49, see
-     previewMiniPlayerLayout.ts), then dialogs and popovers (50 and up). */
+     previewMiniPlayerLayout.ts), then dialogs and popovers (50 and up), including the
+     thread details card when it opens as a popover and the composer suggestion menu. */
   --z-sheet: 46;
   --glass-blur: 12px;
   --glass-opacity: 80%;
@@ -257,12 +265,12 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --color-guest-foreground: var(--guest-foreground);
   --color-guest-surface: var(--guest-surface);
   --color-destructive-foreground: var(--destructive-foreground);
-  --color-ring: var(--ring);
+  --color-ring: var(--contrast-ring);
   --color-input: var(--contrast-input);
   --color-border: var(--contrast-border);
   --color-destructive: var(--destructive);
   --color-accent-foreground: var(--contrast-accent-foreground);
-  --color-accent: var(--accent);
+  --color-accent: var(--contrast-accent);
   --color-muted-foreground: var(--contrast-muted-foreground);
   --color-muted: var(--muted);
   --color-placeholder: var(--contrast-placeholder);
@@ -288,9 +296,9 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --color-sidebar-foreground: var(--contrast-sidebar-foreground);
   --color-sidebar-muted-foreground: var(--contrast-sidebar-muted-foreground);
   --color-sidebar-control-surface: var(--sidebar-control-surface);
-  --color-sidebar-row-hover: var(--sidebar-row-hover);
-  --color-sidebar-row-active: var(--sidebar-row-active);
-  --color-sidebar-row-selected: var(--sidebar-row-selected);
+  --color-sidebar-row-hover: var(--contrast-sidebar-row-hover);
+  --color-sidebar-row-active: var(--contrast-sidebar-row-active);
+  --color-sidebar-row-selected: var(--contrast-sidebar-row-selected);
   --color-sidebar-border: var(--contrast-sidebar-border);
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
@@ -453,11 +461,19 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   background: color-mix(in srgb, var(--background) var(--glass-opacity), transparent);
   -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturation));
   backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturation));
-  border-color: color-mix(in srgb, var(--contrast-foreground) 10%, transparent);
+  border-color: color-mix(
+    in srgb,
+    color-mix(in srgb, var(--contrast-foreground) 10%, transparent),
+    var(--foreground) var(--appearance-contrast-border-boost)
+  );
   box-shadow: 0 24px 64px -24px rgb(0 0 0 / 65%);
 
   @variant dark {
-    border-color: color-mix(in srgb, var(--color-white) 8%, transparent);
+    border-color: color-mix(
+      in srgb,
+      color-mix(in srgb, var(--color-white) 8%, transparent),
+      var(--foreground) var(--appearance-contrast-border-boost)
+    );
     box-shadow:
       inset 0 1px rgb(255 255 255 / 4%),
       0 24px 72px -20px rgb(0 0 0 / 90%);
@@ -486,7 +502,12 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   );
   -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturation));
   backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturation));
-  border: 1px solid color-mix(in srgb, var(--contrast-foreground) 10%, transparent);
+  border: 1px solid
+    color-mix(
+      in srgb,
+      color-mix(in srgb, var(--contrast-foreground) 10%, transparent),
+      var(--foreground) var(--appearance-contrast-border-boost)
+    );
 
   @supports not ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))) {
     background: var(--popover) !important;
@@ -746,6 +767,10 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   ::before,
   ::after {
     outline-offset: -2px;
+  }
+  /* Base UI's modal backdrop takes no className; below popups (z-130) but above sticky headers. */
+  [data-base-ui-inert]:has(+ [data-slot$="-positioner"]) {
+    z-index: 129;
   }
   :where([data-slot="menu-popup"], [data-slot="select-popup"], [data-slot="popover-popup"]):focus,
   :where(
@@ -1081,13 +1106,13 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   .settings-slider:focus-visible::-webkit-slider-thumb {
     box-shadow:
       inset 0 0 0 1px var(--background),
-      inset 0 0 0 3px var(--ring);
+      inset 0 0 0 3px var(--contrast-ring);
   }
 
   .settings-slider:focus-visible::-moz-range-thumb {
     box-shadow:
       inset 0 0 0 1px var(--background),
-      inset 0 0 0 3px var(--ring);
+      inset 0 0 0 3px var(--contrast-ring);
   }
 
   @media (forced-colors: active) {
@@ -1651,6 +1676,26 @@ html[data-theme-id="t3-chat"] [data-app-sidebar] {
     color-mix(in srgb, var(--input) var(--appearance-contrast-base), transparent),
     var(--foreground) var(--appearance-contrast-border-boost)
   );
+  --contrast-accent: color-mix(
+    in srgb,
+    color-mix(in srgb, var(--accent) var(--appearance-contrast-base), transparent),
+    var(--foreground) var(--appearance-contrast-border-boost)
+  );
+  --contrast-ring: color-mix(
+    in oklab,
+    color-mix(in oklab, var(--ring) var(--appearance-contrast-base), var(--background)),
+    var(--appearance-contrast-target) var(--appearance-contrast-border-boost)
+  );
+  --contrast-command-selected: color-mix(
+    in srgb,
+    color-mix(in srgb, var(--contrast-foreground) 6%, transparent),
+    var(--foreground) var(--appearance-contrast-border-boost)
+  );
+  --contrast-command-highlight: color-mix(
+    in srgb,
+    color-mix(in srgb, var(--contrast-foreground) 9%, transparent),
+    var(--foreground) var(--appearance-contrast-border-boost)
+  );
   --contrast-border: color-mix(
     in srgb,
     color-mix(in srgb, var(--border) var(--appearance-contrast-base), transparent),
@@ -1731,6 +1776,21 @@ html[data-theme-id="t3-chat"] [data-app-sidebar] {
   --contrast-sidebar-border: color-mix(
     in srgb,
     color-mix(in srgb, var(--sidebar-border) var(--appearance-contrast-base), transparent),
+    var(--sidebar-foreground) var(--appearance-contrast-border-boost)
+  );
+  --contrast-sidebar-row-hover: color-mix(
+    in srgb,
+    color-mix(in srgb, var(--sidebar-row-hover) var(--appearance-contrast-base), transparent),
+    var(--sidebar-foreground) var(--appearance-contrast-border-boost)
+  );
+  --contrast-sidebar-row-active: color-mix(
+    in srgb,
+    color-mix(in srgb, var(--sidebar-row-active) var(--appearance-contrast-base), transparent),
+    var(--sidebar-foreground) var(--appearance-contrast-border-boost)
+  );
+  --contrast-sidebar-row-selected: color-mix(
+    in srgb,
+    color-mix(in srgb, var(--sidebar-row-selected) var(--appearance-contrast-base), transparent),
     var(--sidebar-foreground) var(--appearance-contrast-border-boost)
   );
 }
@@ -1870,6 +1930,17 @@ code {
 .drag-region select,
 .drag-region a {
   -webkit-app-region: no-drag;
+}
+
+/* A no-drag scroll strip already covers its own visible box. Resetting its
+   descendants stops Electron 44 from inheriting or collecting unclipped no-drag
+   rects for scrolled tabs over adjacent drag regions. */
+.drag-region [data-drag-region-clipped-no-drag] {
+  -webkit-app-region: no-drag;
+}
+
+.drag-region [data-drag-region-clipped-no-drag] * {
+  -webkit-app-region: initial;
 }
 
 /* Keep parent scrollbar styles off iframe owners to avoid WebKit resize loops: https://webkit.org/b/324485 */
@@ -2268,6 +2339,20 @@ code {
   }
 }
 
+/* Markdown fences hold sentences, not code: each line takes the direction of its
+   own words. Coding-font ligatures assume left-to-right and would overprint RTL letters.
+   Text and unlabeled fences stay LTR: they often hold trees and tables, whose lines must align. */
+.chat-markdown
+  .chat-markdown-codeblock:is(
+    [data-language="md" i],
+    [data-language="markdown" i],
+    [data-language="mdx" i]
+  )
+  pre {
+  unicode-bidi: plaintext;
+  font-variant-ligatures: none;
+}
+
 /* Sent messages color prose with the message foreground, which is not chosen
    for the code surface, so their plain-text fences keep the global foreground. */
 .chat-markdown.user-message-markdown
@@ -2591,7 +2676,7 @@ code {
 
 /* Selected chips (node selection from arrowing into or clicking a chip). */
 .composer-tiptap .ProseMirror-selectednode {
-  outline: 2px solid var(--ring);
+  outline: 2px solid var(--contrast-ring);
   outline-offset: -2px;
   border-radius: 6px;
 }
@@ -2707,7 +2792,7 @@ code {
 [data-workspace-area="conversation"]:has(
   .messages-timeline-scroll[data-workspace-keyboard-focus]:focus
 ) {
-  outline: 2px solid var(--ring);
+  outline: 2px solid var(--contrast-ring);
   outline-offset: -2px;
 }
 

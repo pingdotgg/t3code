@@ -22,6 +22,7 @@ import {
   type ResolvedTarget,
 } from "./pullRequestTarget.ts";
 import {
+  threadPullRequestKeyOf,
   threadPullRequestKeysEqual,
   threadPullRequestsOf,
 } from "../sourceControl/threadPullRequests.ts";
@@ -83,6 +84,14 @@ const make = Effect.gen(function* () {
   const engine = yield* Orchestrator.OrchestratorV2;
   const pullRequests = yield* PullRequestService.PullRequestService;
   const random = yield* SecureRandom.SecureRandom;
+  // Calls are ordered as they arrive. A start must not register its watch after a later stop
+  // for the same thread and pull request, or it would undo a stop that already returned.
+  let lastCall = 0;
+  const inFlight = new Set<number>();
+  const stoppedBy = new Map<string, number>();
+  // The last stop from this service per thread and pull request, and the last call that had
+  // arrived when it finished, so a start that arrived after it does not take it for a later stop.
+  const lastStop = new Map<string, { readonly call: number; readonly through: number }>();
 
   const requireThread = Effect.fn("PullRequestWatchService.requireThread")(function* (
     threadId: ThreadId,
@@ -104,11 +113,27 @@ const make = Effect.gen(function* () {
     readonly until?: PullRequestWatchUntil | undefined;
   }) {
     const { watching } = input;
+    const call = ++lastCall;
+    inFlight.add(call);
+    let stopping: string | undefined;
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => {
+        inFlight.delete(call);
+        if (stopping !== undefined && lastStop.get(stopping)?.call === call) {
+          lastStop.set(stopping, { call, through: lastCall });
+        }
+        const oldest = Math.min(...inFlight);
+        for (const [key, stop] of stoppedBy) if (stop < oldest) stoppedBy.delete(key);
+        for (const [key, stop] of lastStop) if (stop.through < oldest) lastStop.delete(key);
+      }),
+    );
     const thread = yield* requireThread(input.threadId);
     const project = yield* pullRequests
       .addressedProject(thread.projectId)
       .pipe(Effect.mapError((cause) => new PullRequestWatchFailedError({ cause })));
     const target = yield* resolveTarget(input.target, project);
+    const callKey = `${thread.id}\u0000${threadPullRequestKeyOf(target)}`;
+    if (!watching) stoppedBy.set(callKey, Math.max(stoppedBy.get(callKey) ?? 0, call));
     const watchedLink = (shell: OrchestrationV2ThreadShell) =>
       threadPullRequestsOf(shell).find(
         (link) => link.source !== "stack-dismissed" && threadPullRequestKeysEqual(link, target),
@@ -153,6 +178,24 @@ const make = Effect.gen(function* () {
       checksPendingAtStart = read === undefined ? undefined : read.checksState === "pending";
       checksStateAtStart = read?.checksState ?? undefined;
     }
+    if (watching && (stoppedBy.get(callKey) ?? 0) > call) {
+      const current = yield* requireThread(thread.id);
+      return { ...target, watching: watchedLink(current)?.watch !== undefined, wasWatching };
+    }
+    // Clients stop watches without this service, so the engine refuses the start when the link
+    // was stopped since this call looked, unless by an earlier stop from this service.
+    const earlierStop = lastStop.get(callKey);
+    const expectedEndedWatch =
+      before?.watch !== undefined &&
+      earlierStop !== undefined &&
+      earlierStop.call < call &&
+      earlierStop.through >= call
+        ? before.watch.startedAt
+        : (before?.endedWatch?.startedAt ?? null);
+    if (!watching) {
+      stopping = callKey;
+      lastStop.set(callKey, { call, through: Infinity });
+    }
     const uuid = yield* random.uuidV4().pipe(Effect.orDie);
     yield* engine
       .dispatch({
@@ -165,6 +208,7 @@ const make = Effect.gen(function* () {
         watching,
         ...(watching ? { link: { url: target.url, source: "agent" as const } } : {}),
         ...(watching && input.until !== undefined && { until: input.until }),
+        ...(watching && { expectedEndedWatch }),
         ...(watching && checksPendingAtStart !== undefined
           ? { checksPending: checksPendingAtStart }
           : {}),
@@ -183,7 +227,7 @@ const make = Effect.gen(function* () {
       wasWatching,
       ...(checksStateAtStart !== undefined && { checksState: checksStateAtStart }),
     };
-  });
+  }, Effect.scoped);
 
   return PullRequestWatchService.of({ setWatching });
 });

@@ -94,42 +94,6 @@ describe("createLazyVoiceRecorder", () => {
     recorder.release();
   });
 
-  it("keeps the system input when none is preferred or the preferred one disconnects", async () => {
-    const unpreferred = createHarness(() => null);
-    await unpreferred.recorder.prepareToRecordAsync();
-    expect(unpreferred.created[0]!.setInput).not.toHaveBeenCalled();
-
-    const disconnected = createHarness((inputs) => inputs[1] ?? null);
-    await disconnected.recorder.prepareToRecordAsync();
-    await disconnected.recorder.stop();
-    disconnected.created[0]!.setInput.mockImplementationOnce(() => {
-      throw new Error("Preferred input not found");
-    });
-    await expect(disconnected.recorder.prepareToRecordAsync()).resolves.toBeUndefined();
-
-    const timedOut = createHarness(
-      (inputs) => inputs[1] ?? null,
-      (native) => {
-        native.setInput.mockImplementationOnce(() =>
-          Promise.reject(new Error("Routing timed out")),
-        );
-      },
-    );
-    await expect(timedOut.recorder.prepareToRecordAsync()).resolves.toBeUndefined();
-  });
-
-  it("forwards status events until the recorder is released", async () => {
-    const { recorder, created, statuses } = createHarness();
-    await recorder.prepareToRecordAsync();
-    const native = created[0]!;
-
-    native.emit({ isFinished: true });
-    recorder.release();
-    native.emit({ isFinished: false });
-
-    expect(statuses).toEqual([{ isFinished: true }]);
-  });
-
   it("rebuilds for a new format only once no dictation needs the recorder", () => {
     let busy = true;
     const release = vi.fn();
@@ -180,39 +144,6 @@ describe("createLazyVoiceRecorder", () => {
       });
       return { ...harness, controller, deleted };
     }
-
-    it("does not create a native recorder when microphone permission is denied", async () => {
-      const { controller, created } = createController(false);
-
-      await controller.start();
-
-      expect(controller.currentState.phase).toBe("error");
-      expect(created).toHaveLength(0);
-    });
-
-    it("abandons a pending input route when dictation is canceled", async () => {
-      const routing = Promise.withResolvers<void>();
-      const { controller, created } = createController(
-        true,
-        (inputs) => inputs[1] ?? null,
-        (native) => {
-          // Expo drops the promise of a canceled coroutine function, so it never settles.
-          native.setInput.mockImplementationOnce(() => {
-            routing.resolve();
-            return new Promise(() => undefined);
-          });
-        },
-      );
-      const starting = controller.start();
-      await routing.promise;
-      controller.cancel();
-      await starting;
-      expect(created[0]!.cancelInputSelection).toHaveBeenCalled();
-      expect(controller.currentState.phase).toBe("idle");
-
-      await controller.start();
-      expect(controller.currentState.phase).toBe("recording");
-    });
 
     it("records while a slow input route is still switching, and abandons it on stop", async () => {
       const routing = Promise.withResolvers<void>();

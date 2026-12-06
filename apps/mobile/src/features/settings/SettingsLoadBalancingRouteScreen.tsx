@@ -21,10 +21,10 @@ import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 
 // The same steps as the web setting.
 const PREFERENCES = [
-  { value: 100, label: msg("Prefer", { $context: "load balancing preference for a machine" }) },
-  { value: 50, label: msg("Normal", { $context: "load balancing preference for a machine" }) },
-  { value: 25, label: msg("Less", { $context: "load balancing preference for a machine" }) },
-  { value: 0, label: msg("Never", { $context: "load balancing preference for a machine" }) },
+  { value: 100, label: msg({ context: "load balancing preference for a machine" })`Prefer` },
+  { value: 50, label: msg({ context: "load balancing preference for a machine" })`Normal` },
+  { value: 25, label: msg({ context: "load balancing preference for a machine" })`Less` },
+  { value: 0, label: msg({ context: "load balancing preference for a machine" })`Never` },
 ] as const;
 
 type LoadPreference = (typeof PREFERENCES)[number]["value"];
@@ -48,7 +48,7 @@ export function SettingsLoadBalancingRouteScreen() {
   const weights = preferences?.loadBalancingWeights ?? {};
 
   return (
-    <SettingsScreen title={gt("Load balancing")}>
+    <SettingsScreen title={gt`Load balancing`}>
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
         showsVerticalScrollIndicator={false}
@@ -57,20 +57,18 @@ export function SettingsLoadBalancingRouteScreen() {
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
       >
         <SettingsSection
-          footer={gt(
-            "New tasks in projects on several machines start on the one with the most free CPU and memory, weighted by each machine's preference. Choosing a machine for a task turns this off for that task.",
-          )}
+          footer={gt`New tasks in projects on several machines start on the one with the most free CPU and memory, weighted by each machine's preference. Choosing a machine for a task turns this off for that task.`}
         >
           <SettingsSwitchRow
             icon="arrow.left.arrow.right"
-            label={gt("Pick the machine automatically")}
+            label={gt`Pick the machine automatically`}
             disabled={preferences === null}
             value={enabled}
             onValueChange={(loadBalancingEnabled) => void savePreferences({ loadBalancingEnabled })}
           />
         </SettingsSection>
         {environments.length > 0 ? (
-          <SettingsSection title={gt("Machines")}>
+          <SettingsSection title={gt`Machines`}>
             {environments.map((environment, index) => (
               <View
                 key={environment.environmentId}

@@ -33,13 +33,12 @@ function FinishEstimateLabel(props: { environmentId: EnvironmentId; expectedAt: 
   const overdue = useDeadlinePassed(Number.isFinite(expectedAtMs) ? expectedAtMs - offsetMs : null);
   if (!Number.isFinite(expectedAtMs)) return null;
   const label = overdue
-    ? gt("running late", { $context: "a working agent passed its own expected finish time" })
-    : gt("done ~{time}", {
+    ? gt({ context: "a working agent passed its own expected finish time" })`running late`
+    : gt({ context: "a working agent's expected finish time, e.g. done ~14:40" })`done ~${{
         time: formatShortTimestamp(
           new Date(expectedAtMs - offsetMs).toISOString(),
           timestampFormat,
         ),
-        $context: "a working agent's expected finish time, e.g. done ~14:40",
-      });
+      }}`;
   return <span className="tabular-nums">{` · ${label}`}</span>;
 }

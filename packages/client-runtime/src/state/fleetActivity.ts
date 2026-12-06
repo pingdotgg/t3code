@@ -1,7 +1,7 @@
 import { type FleetActivityEntry, WS_METHODS } from "@t3tools/contracts";
 import type { Atom } from "effect/reactivity";
 import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import { createEnvironmentRpcSubscriptionAtomFamily } from "./runtime.ts";
@@ -36,7 +36,7 @@ export interface FleetActivityBadge {
  */
 export function fleetActivityBadge(
   entries: ReadonlyArray<FleetActivityEntry> | undefined,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): FleetActivityBadge | null {
   if (!entries || entries.length === 0) return null;
   const places: string[] = [];
@@ -47,6 +47,6 @@ export function fleetActivityBadge(
   );
   return {
     text,
-    description: resolve(msg("Running on {places}", { places: parts.join("; ") })),
+    description: resolve(msg`Running on ${{ places: parts.join("; ") }}`),
   };
 }

@@ -138,5 +138,5 @@ export function automaticEnvironmentLabel(
   if (!input.automatic) return input.environmentLabel;
   return input.balancing && input.pending
     ? resolve(msg("Automatic · checking machines…"))
-    : resolve(msg("Automatic · {machine}", { machine: input.environmentLabel }));
+    : resolve(msg`Automatic · ${{ machine: input.environmentLabel }}`);
 }

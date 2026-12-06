@@ -1,5 +1,5 @@
 import type { CommandId, EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts";
-import { msg } from "gt-react-native";
+import { msg, part, plural } from "gt-react-native";
 
 import { m, type MessageResolver } from "../../i18n/messages";
 import type { QueuedThreadMessage } from "../../state/thread-outbox-model";
@@ -67,19 +67,17 @@ function voiceProgressLabel(item: VoiceOutboxItem, resolve: MessageResolver): st
   if (item.phase === "uploading") {
     return steers
       ? resolve(msg("Uploading, then sends"))
-      : resolve(msg("Uploading", { $context: "voice message status" }));
+      : resolve(msg({ context: "voice message status" })`Uploading`);
   }
   // A message waiting for earlier recordings it carries waits for their transcription.
   if (item.remoteStatus === "transcribing" || waitsForEarlier(item)) {
     return steers
       ? resolve(msg("Transcribing, then sends"))
-      : resolve(msg("Transcribing", { $context: "voice message status" }));
+      : resolve(msg({ context: "voice message status" })`Transcribing`);
   }
   if (item.queuePosition) {
     const count = item.queuePosition;
-    return steers
-      ? resolve(msg("{count} ahead, then sends", { count }))
-      : resolve(msg("{count} ahead", { count }));
+    return steers ? resolve(msg`${{ count }} ahead, then sends`) : resolve(msg`${{ count }} ahead`);
   }
   return steers
     ? resolve(msg("Waiting to transcribe, then sends"))
@@ -168,15 +166,13 @@ export function voiceProgressDisplay(
         seconds <= 0
           ? resolve(msg("Chat not reachable, trying again"))
           : seconds < 60
-            ? resolve(msg("Chat not reachable, next try in {seconds} s", { seconds }))
+            ? resolve(msg`Chat not reachable, next try in ${{ seconds }} s`)
             : resolve(
-                msg("Chat not reachable, next try in {minutes} min", {
-                  minutes: Math.ceil(seconds / 60),
-                }),
+                msg`Chat not reachable, next try in ${{ minutes: Math.ceil(seconds / 60) }} min`,
               ),
     };
   }
-  const percent = resolve(msg("{percent}%", { percent: Math.floor(progress.fraction * 100) }));
+  const percent = resolve(msg`${{ percent: Math.floor(progress.fraction * 100) }}%`);
   if (progress.stage === "uploading") {
     return item.phase === "uploading"
       ? { ...NO_PROGRESS, fraction: progress.fraction, percent }
@@ -188,8 +184,8 @@ export function voiceProgressDisplay(
     seconds <= 0
       ? null
       : seconds < 60
-        ? resolve(msg("{seconds} s left", { seconds }))
-        : resolve(msg("{minutes} min left", { minutes: Math.ceil(seconds / 60) }));
+        ? resolve(msg`${{ seconds }} s left`)
+        : resolve(msg`${{ minutes: Math.ceil(seconds / 60) }} min left`);
   return { ...NO_PROGRESS, fraction: progress.fraction, percent, remaining };
 }
 
@@ -215,9 +211,7 @@ export function voiceDeliveryNotice(
   if (pending.length === 0) return null;
   return {
     title: resolve(
-      msg("{count, plural, =1 {Sending voice message} other {Sending {count} voice messages}}", {
-        count: pending.length,
-      }),
+      msg`${plural({ count: pending.length }, { "=1": "Sending voice message", other: part`Sending ${{ count: pending.length }} voice messages` })}`,
     ),
     text: pending.some((item) => item.phase === "uploading")
       ? resolve(msg("Uploading the recording"))

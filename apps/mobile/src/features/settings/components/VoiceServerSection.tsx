@@ -14,8 +14,8 @@ function CloudVoiceRow() {
   return (
     <ListRowLayout
       icon="cloud"
-      label={gt("Cloud")}
-      description={gt("Transcribes recordings, no computer needed")}
+      label={gt`Cloud`}
+      description={gt`Transcribes recordings, no computer needed`}
     />
   );
 }
@@ -26,8 +26,8 @@ function VoiceServerRow(props: { readonly environmentId: string }) {
   return (
     <ListRowLayout
       icon="desktopcomputer"
-      label={presentation?.entry.target.label ?? gt("Connected environment")}
-      description={gt("Transcribes recordings")}
+      label={presentation?.entry.target.label ?? gt`Connected environment`}
+      description={gt`Transcribes recordings`}
     />
   );
 }
@@ -40,7 +40,7 @@ export function VoiceServerSection() {
 
   return (
     <>
-      <SettingsSection title={gt("Voice servers")}>
+      <SettingsSection title={gt`Voice servers`}>
         {servers.size > 0 ? (
           [...servers.keys()].map((environmentId) =>
             environmentId === CLOUD_VOICE_ID ? (
@@ -50,7 +50,7 @@ export function VoiceServerSection() {
             ),
           )
         ) : (
-          <ListRowLayout icon="desktopcomputer" label={gt("No voice server found")} />
+          <ListRowLayout icon="desktopcomputer" label={gt`No voice server found`} />
         )}
       </SettingsSection>
       <Text className="px-2 text-sm text-foreground-muted">

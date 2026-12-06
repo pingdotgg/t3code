@@ -24,14 +24,10 @@ export function NewChatVoiceMessage(props: {
     <View className="w-full gap-2 px-4" testID="new-chat-voice-message">
       <View
         accessible
-        accessibilityLabel={words ? `${gt("Voice message")}: ${words}` : gt("Voice message")}
+        accessibilityLabel={words ? `${gt`Voice message`}: ${words}` : gt`Voice message`}
         className="max-w-[85%] gap-1.5 self-end rounded-[20px] bg-user-bubble px-4 py-3"
       >
-        <VoiceMessageWaveform
-          seed={item.id}
-          text={words}
-          accessibilityLabel={gt("Voice message")}
-        />
+        <VoiceMessageWaveform seed={item.id} text={words} accessibilityLabel={gt`Voice message`} />
         {words ? (
           <Text className="text-base text-user-bubble-foreground" numberOfLines={8}>
             {words}

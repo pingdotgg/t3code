@@ -45,10 +45,10 @@ export function HiddenThreadTagsRows() {
       case "empty":
         return;
       case "invalid":
-        setProblem(gt("A tag is one line of up to 64 characters."));
+        setProblem(gt`A tag is one line of up to 64 characters.`);
         return;
       case "duplicate":
-        setProblem(gt("{tag} is already in the list.", { tag: checked.tag }));
+        setProblem(gt`${{ tag: checked.tag }} is already in the list.`);
         return;
       case "valid":
         setProblem(null);
@@ -63,15 +63,13 @@ export function HiddenThreadTagsRows() {
         serverScoped
         settingKeys={["hideTaggedThreads"]}
         {...searchableSetting("hide-tagged-threads")}
-        description={gt(
-          "Threads with the tags below do not appear in thread lists. Agents add tags when they start background threads.",
-        )}
+        description={gt`Threads with the tags below do not appear in thread lists. Agents add tags when they start background threads.`}
         control={
           <ScopedSwitch
             settingKeys={["hideTaggedThreads"]}
             checked={settings.hideTaggedThreads}
             onCheckedChange={(checked) => updateSettings({ hideTaggedThreads: Boolean(checked) })}
-            aria-label={gt("Hide tagged threads")}
+            aria-label={gt`Hide tagged threads`}
           />
         }
       />
@@ -79,11 +77,11 @@ export function HiddenThreadTagsRows() {
         serverScoped
         settingKeys={["hiddenThreadTags"]}
         {...searchableSetting("hidden-thread-tags")}
-        description={gt("Tags match by exact spelling and case.")}
+        description={gt`Tags match by exact spelling and case.`}
       >
         <div className="flex flex-col gap-2 pt-3 pb-2">
           {tags.length > 0 ? (
-            <ul className="flex flex-wrap gap-1.5" aria-label={gt("Hidden tags")}>
+            <ul className="flex flex-wrap gap-1.5" aria-label={gt`Hidden tags`}>
               {tags.map((tag) => (
                 <li
                   key={tag}
@@ -93,7 +91,7 @@ export function HiddenThreadTagsRows() {
                   <Button
                     variant="ghost-muted"
                     size="icon-sm"
-                    aria-label={gt("Remove tag {tag}", { tag })}
+                    aria-label={gt`Remove tag ${{ tag }}`}
                     onClick={() => save(tags.filter((candidate) => candidate !== tag))}
                   >
                     <XIcon />
@@ -117,8 +115,8 @@ export function HiddenThreadTagsRows() {
               nativeInput
               size="sm"
               className="w-full sm:w-56"
-              aria-label={gt("Tag to hide")}
-              placeholder={gt("Add a tag, such as {example}", { example: "studio" })}
+              aria-label={gt`Tag to hide`}
+              placeholder={gt`Add a tag, such as ${{ example: "studio" }}`}
               spellCheck={false}
               autoCapitalize="none"
               value={draft}

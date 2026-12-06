@@ -29,7 +29,14 @@ import {
 } from "../../mobile-behavior/pool.ts";
 import { reachableHost, startSession, type Build } from "../../mobile-behavior/session.ts";
 import type { Device as PoolDevice } from "../../mobile-e2e/device.ts";
-import { CASE_NAMES, CASES, type CaseContext, type CaseName, type Fixtures } from "./cases.ts";
+import {
+  CASE_NAMES,
+  CASES,
+  SCROLL_HOME_THREAD_COUNT,
+  type CaseContext,
+  type CaseName,
+  type Fixtures,
+} from "./cases.ts";
 import {
   flatten,
   MobileMetrics,
@@ -122,11 +129,14 @@ const memorySample = Effect.fn("mobileMetrics.memory")(function* (
   return sample;
 });
 
+type Platform = "ios" | "android";
+
 interface MeasureOptions {
+  readonly platform: Platform;
+  readonly forgetOtherEnvironments: boolean;
   readonly checkout: string;
   readonly out: string;
-  readonly access: PoolAccess;
-  readonly deviceSession: string;
+  readonly driver: BenchmarkDriver;
   readonly cases: ReadonlyArray<CaseName>;
   readonly rounds: number;
   readonly longTurns: number;
@@ -148,14 +158,15 @@ const measureOnce = Effect.fn("mobileMetrics.measureOnce")(function* (options: M
   const session = yield* startSession({
     out: options.out,
     host: options.host,
-    agentDevice: options.access.pool.agentDevice,
-    deviceConfig: options.access.config,
-    deviceSession: options.deviceSession,
-    device: "",
+    agentDevice: options.driver.command,
+    targetArgs: options.driver.targetArgs,
     deviceName: "",
-    // A leased simulator is wiped on release; anything saved on it is a previous run's.
-    forgetOtherEnvironments: true,
+    platform: options.platform,
+    forgetOtherEnvironments: options.driver.ownsLease || options.forgetOtherEnvironments,
     longTurns: options.longTurns,
+    homeThreads: options.cases.some((name) => name === "scroll-home" || name === "fling-home")
+      ? SCROLL_HOME_THREAD_COUNT
+      : 0,
     checkout: options.checkout,
     metroEnv: options.renders ? { EXPO_PUBLIC_T3_RENDER_COUNTER: "1" } : {},
     build: options.build,
@@ -198,7 +209,14 @@ const measureOnce = Effect.fn("mobileMetrics.measureOnce")(function* (options: M
   const visited = new Set<string>();
   for (let round = 1; round <= options.rounds; round++) {
     for (const name of options.cases) {
-      const ctx: CaseContext = { session, device, fixtures, round, visited };
+      const ctx: CaseContext = {
+        session,
+        device,
+        fixtures,
+        round,
+        visited,
+        platform: options.platform,
+      };
       const result = yield* CASES[name](ctx).pipe(
         Effect.map((measured) => ({ measured })),
         Effect.catch((error) => Effect.succeed({ error: error.message })),
@@ -258,6 +276,7 @@ const measureOnce = Effect.fn("mobileMetrics.measureOnce")(function* (options: M
         device,
         fixtures,
         round: options.rounds + iteration,
+        platform: options.platform,
         visited,
       };
       const ran = yield* CASES[name](ctx).pipe(
@@ -329,6 +348,39 @@ const withLease = Effect.fn("mobileMetrics.withLease")(function* <A, E, R>(
   );
 });
 
+const DeviceTarget = Schema.fromJsonString(
+  Schema.Struct({ command: Schema.NonEmptyString, targetArgs: Schema.Array(Schema.String) }),
+);
+
+const decodeDeviceTarget = Schema.decodeEffect(DeviceTarget);
+
+type BenchmarkDriver = typeof DeviceTarget.Type & {
+  readonly ownsLease: boolean;
+  readonly install: (checkout: string) => Effect.Effect<void>;
+};
+
+const withBenchmarkDevice = Effect.fn("mobileMetrics.withBenchmarkDevice")(function* <A, E, R>(
+  out: string,
+  deviceName: string,
+  target: Option.Option<string>,
+  use: (driver: BenchmarkDriver) => Effect.Effect<A, E, R>,
+) {
+  if (Option.isSome(target)) {
+    const fs = yield* FileSystem.FileSystem;
+    yield* fs.makeDirectory(out, { recursive: true });
+    const driver = yield* decodeDeviceTarget(target.value);
+    return yield* use({ ...driver, ownsLease: false, install: () => Effect.void });
+  }
+  return yield* withLease(out, deviceName, (access, device) =>
+    use({
+      ownsLease: true,
+      command: access.pool.agentDevice,
+      targetArgs: ["--platform", "ios", "--config", access.config, "--session", device.session],
+      install: (checkout) => Effect.promise(() => device.install(checkout)),
+    }),
+  );
+});
+
 const metaFor = Effect.fn("mobileMetrics.metaFor")(function* (
   checkout: string,
   workload: {
@@ -337,13 +389,14 @@ const metaFor = Effect.fn("mobileMetrics.metaFor")(function* (
     readonly longTurns: number;
     readonly renders: boolean;
     readonly device: string;
+    readonly platform: Platform;
     readonly build: Build;
   },
 ) {
   return {
     commit: Option.getOrNull(yield* output("git", ["rev-parse", "--short=12", "HEAD"], checkout)),
     device: workload.device,
-    platform: "ios-simulator",
+    platform: workload.platform === "android" ? "android-emulator" : "ios-simulator",
     build: workload.build === "release" ? "release" : "development",
     cases: workload.cases.join(","),
     rounds: workload.rounds,
@@ -416,10 +469,17 @@ const report = Effect.fn("mobileMetrics.report")(function* (
 });
 
 /** The render counter reads React's development-only fiber fields. */
-const checkBuild = (input: { readonly renders: boolean; readonly build: Build }) =>
-  input.renders && input.build === "release"
-    ? Effect.fail(new MetricsError({ message: "--renders needs --build dev" }))
-    : Effect.void;
+const checkBuild = Effect.fn("mobileMetrics.checkBuild")(function* (input: {
+  readonly renders: boolean;
+  readonly build: Build;
+  readonly platform: Platform;
+  readonly deviceTarget: Option.Option<string>;
+}) {
+  if (input.renders && input.build === "release")
+    return yield* new MetricsError({ message: "--renders needs --build dev" });
+  if (input.platform === "android" && (Option.isNone(input.deviceTarget) || input.build !== "dev"))
+    return yield* new MetricsError({ message: "Android needs --device-target and --build dev." });
+});
 
 const casesOf = (list: string) => {
   const named = list
@@ -440,6 +500,24 @@ const casesOf = (list: string) => {
 };
 
 const measureFlags = {
+  platform: Flag.Literals("platform", ["ios", "android"]).pipe(
+    Flag.withDescription(
+      "Device platform. Android requires an attached emulator and a development bundle.",
+    ),
+    Flag.withDefault<Platform>("ios"),
+  ),
+  forgetOtherEnvironments: Flag.Boolean("forget-other-environments").pipe(
+    Flag.withDescription(
+      "Clear saved connections and cached threads from an attached disposable device.",
+    ),
+    Flag.withDefault(false),
+  ),
+  deviceTarget: Flag.String("device-target").pipe(
+    Flag.withDescription(
+      "JSON with command and targetArgs from device_open for a simulator or emulator. Install the dev client first; both A/B checkouts must share its native fingerprint. Set --device to its model.",
+    ),
+    Flag.optional,
+  ),
   device: Flag.String("device").pipe(
     Flag.withDescription("Simlock iOS model to lease; compare only runs on one model."),
     Flag.withDefault("iPhone 18 Pro"),
@@ -513,27 +591,32 @@ const runCommand = Command.make(
   Effect.fn("mobileMetrics.run")(function* (input) {
     const checkout = NodePath.resolve(input.checkout);
     const out = NodePath.resolve(input.out);
-    const cases = yield* casesOf(input.cases);
+    const cases = yield* casesOf(input.cases || (input.platform === "android" ? "fling-home" : ""));
     yield* checkBuild(input);
     const meta = yield* metaFor(checkout, { ...input, cases });
     const artifacts = `${out.replace(/\.json$/, "")}-artifacts`;
-    const measured = yield* withLease(artifacts, input.device, (access, device) =>
-      Effect.gen(function* () {
-        if (checkout !== REPO_ROOT) yield* Effect.promise(() => device.install(checkout));
-        return yield* measureOnce({
-          checkout,
-          out: NodePath.join(artifacts, "run-1"),
-          access,
-          deviceSession: device.session,
-          cases,
-          rounds: input.rounds,
-          longTurns: input.longTurns,
-          renders: input.renders,
-          soak: input.soak,
-          build: input.build,
-          host: Option.getOrElse(input.host, reachableHost),
-        });
-      }),
+    const measured = yield* withBenchmarkDevice(
+      artifacts,
+      input.device,
+      input.deviceTarget,
+      (driver) =>
+        Effect.gen(function* () {
+          if (checkout !== REPO_ROOT) yield* driver.install(checkout);
+          return yield* measureOnce({
+            checkout,
+            out: NodePath.join(artifacts, "run-1"),
+            driver,
+            platform: input.platform,
+            forgetOtherEnvironments: input.forgetOtherEnvironments,
+            cases,
+            rounds: input.rounds,
+            longTurns: input.longTurns,
+            renders: input.renders,
+            soak: input.soak,
+            build: input.build,
+            host: Option.getOrElse(input.host, reachableHost),
+          });
+        }),
     );
     const metrics: MobileMetrics = {
       meta: { ...meta, loadAfter: yield* machineLoad },
@@ -544,7 +627,7 @@ const runCommand = Command.make(
   }),
 ).pipe(
   Command.withDescription(
-    "Lease a Simlock iOS simulator, seed a server (replayed threads, a 40-file branch with a PR on a fake GitHub), open a checkout's dev client and measure each case.",
+    "Use an attached device or lease an iOS simulator from Simlock, seed a server (replayed threads, a 40-file branch with a PR on a fake GitHub), open a checkout's dev client and measure each case.",
   ),
 );
 
@@ -567,7 +650,7 @@ const abCommand = Command.make(
   },
   Effect.fn("mobileMetrics.ab")(function* (input) {
     const outDir = NodePath.resolve(input.outDir);
-    const cases = yield* casesOf(input.cases);
+    const cases = yield* casesOf(input.cases || (input.platform === "android" ? "fling-home" : ""));
     yield* checkBuild(input);
     const floors = yield* readFloors(input.floors);
     const checkouts = [
@@ -580,18 +663,19 @@ const abCommand = Command.make(
     ] as const;
     const host = Option.getOrElse(input.host, reachableHost);
     let launches = 0;
-    const saved = yield* withLease(outDir, input.device, (access, device) =>
+    const saved = yield* withBenchmarkDevice(outDir, input.device, input.deviceTarget, (driver) =>
       runAbRounds({
         rounds: input.abRounds,
         outDir,
         runSide: Effect.fn("mobileMetrics.abSide")(function* (side: 0 | 1) {
           // Each side's dev client, from the cache when both share a native fingerprint.
-          yield* Effect.promise(() => device.install(checkouts[side]));
+          yield* driver.install(checkouts[side]);
           return yield* measureOnce({
             checkout: checkouts[side],
             out: NodePath.join(outDir, `${side === 0 ? "a" : "b"}-${++launches}`),
-            access,
-            deviceSession: device.session,
+            driver,
+            platform: input.platform,
+            forgetOtherEnvironments: input.forgetOtherEnvironments,
             cases,
             rounds: input.rounds,
             longTurns: input.longTurns,
@@ -615,7 +699,7 @@ const abCommand = Command.make(
   }),
 ).pipe(
   Command.withDescription(
-    "Run two checkouts alternately (A B, then B A) on one leased simulator and compare them. The harness, server and seed come from this script; each side's Metro serves its own app.",
+    "Run two checkouts alternately (A B, then B A) on one device and compare them. The harness, server and seed come from this script; each side's Metro serves its own app.",
   ),
 );
 
@@ -652,19 +736,33 @@ const noiseCommand = Command.make(
   },
   Effect.fn("mobileMetrics.noise")(function* (input) {
     const fs = yield* FileSystem.FileSystem;
-    const pairs = yield* Effect.forEach(input.dirs, (dir) =>
+    const samples = yield* Effect.forEach(input.dirs, (dir) =>
       Effect.gen(function* () {
         const a = yield* readMetrics(NodePath.join(dir, "a.json"));
         const b = yield* readMetrics(NodePath.join(dir, "b.json"));
+        if (a.meta.platform !== b.meta.platform)
+          return yield* new MetricsError({
+            message: `${dir}: both calibration files must record the same platform`,
+          });
         const settings = workloadDifferences(a, b, [...WORKLOAD_KEYS, ...PROBE_KEYS]).differ;
         if (a.meta.commit !== b.meta.commit || settings.length > 0)
           return yield* new MetricsError({
             message: `${dir}: floors need one commit against itself with one set of settings`,
           });
-        return [flatten(a), flatten(b)] as const;
+        return { platform: a.meta.platform, pair: [flatten(a), flatten(b)] as const };
       }),
     );
-    const { floors, table } = noiseOfSeries(pairs, "ios-simulator");
+    const platform = samples[0]?.platform;
+    if (platform !== "ios-simulator" && platform !== "android-emulator")
+      return yield* new MetricsError({ message: "Floors need a supported mobile platform." });
+    if (samples.some((sample) => sample.platform !== platform))
+      return yield* new MetricsError({
+        message: "Floors need calibration runs from one platform.",
+      });
+    const { floors, table } = noiseOfSeries(
+      samples.map((sample) => sample.pair),
+      platform,
+    );
     yield* Console.log(table);
     if (Option.isSome(input.out))
       yield* fs.writeFileString(input.out.value, `${yield* encodeFloors(floors)}\n`);
@@ -693,6 +791,8 @@ Cases (real taps, swipes and typing through agent-device):
   side-chat        A thread's side chat chip.
   type             Keys typed into a composer, each to its next JS frame.
   scroll-long      Drag up through the long timeline: JS and UI frame drops.
+  scroll-home      Scroll the chat list after seeding 60 extra threads.
+  fling-home       Repeat four closely spaced swipes across the same populated list.
 
 \`--build dev\` (the default) runs the development bundle: render and commit counts and A/B
 differences are representative, absolute times and heap growth are not. \`--build release\` runs

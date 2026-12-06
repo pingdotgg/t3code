@@ -15,7 +15,7 @@ export function MediaDownloadButton(props: {
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={gt("Download {name}", { name: props.name })}
+      accessibilityLabel={gt`Download ${{ name: props.name }}`}
       accessibilityState={{ disabled: download.disabled, busy: download.busy }}
       disabled={download.disabled}
       onPress={download.run}
@@ -23,7 +23,7 @@ export function MediaDownloadButton(props: {
       className="absolute top-1 right-1 size-11 items-center justify-center rounded-full bg-black/60"
     >
       {download.busy ? (
-        <AppActivityIndicator color="#ffffff" accessibilityLabel={gt("Saving video…")} />
+        <AppActivityIndicator color="#ffffff" accessibilityLabel={gt`Saving video…`} />
       ) : (
         <SymbolView
           name={download.saved ? "checkmark" : "tray.and.arrow.down"}
