@@ -1395,9 +1395,8 @@ export function wordsHast(text: string, options: WordsHastOptions): Root {
   const hast = sanitizeChatHast(tree);
   if (insights) {
     restorePositions(hast, insights.toOriginal);
-    if (walk.math.size > 0) {
-      restorePositions({ type: "root", children: [...walk.math.values()] }, insights.toOriginal);
-    }
+    // Stashed math sits outside the tree, and its wrapper copies the offsets when restored.
+    restorePositions({ type: "root", children: [...walk.math.values()] }, insights.toOriginal);
   }
   if (walk.math.size > 0) restoreMath(hast, walk.math);
   if (extensions.footnotes) applyFootnoteMode(hast, extensions.footnotes);
