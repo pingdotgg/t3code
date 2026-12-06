@@ -66,6 +66,9 @@ describe("RPC authorization scopes", () => {
     expect(requiredScopeForRpcMethod(CONTEXT_AGENT_WS_METHODS.subscribeCardAgent)).toBe(
       AuthOrchestrationReadScope,
     );
+    expect(requiredScopeForRpcMethod(CONTEXT_AGENT_WS_METHODS.readCard)).toBe(
+      AuthOrchestrationReadScope,
+    );
     // A message to a Goal's agent steers it, wakes it or reopens its card.
     expect(requiredScopeForRpcMethod(CONTEXT_AGENT_WS_METHODS.command)).toBe(
       AuthOrchestrationOperateScope,

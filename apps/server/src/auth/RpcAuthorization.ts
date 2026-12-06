@@ -70,6 +70,7 @@ export const RPC_REQUIRED_SCOPES = {
   [ORCHESTRATION_V2_WS_METHODS.subscribePromptSuggestion]: AuthOrchestrationReadScope,
   [CONTEXT_AGENT_WS_METHODS.subscribeBoard]: AuthOrchestrationReadScope,
   [CONTEXT_AGENT_WS_METHODS.subscribeCardAgent]: AuthOrchestrationReadScope,
+  [CONTEXT_AGENT_WS_METHODS.readCard]: AuthOrchestrationReadScope,
   [WS_METHODS.projectsMutate]: AuthOrchestrationOperateScope,
   [WS_METHODS.serverProbe]: AuthOrchestrationReadScope,
   [WS_METHODS.serverGetConfig]: AuthOrchestrationReadScope,

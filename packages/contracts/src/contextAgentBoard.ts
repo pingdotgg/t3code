@@ -1,17 +1,24 @@
 /**
- * The context-agent board as a thread sees it: the agents its Goal's kanban board runs. The engine
- * owns the board; the server follows it per engine conversation and streams one snapshot per
- * change. Later parts of the board (cards, decisions, approvals) join the snapshot as optional
+ * A thread's context-agent board: its Goal, the Plan's cards and the agents the board runs, one
+ * snapshot per engine change. Later parts (decisions, approvals) join the snapshot as optional
  * keys, so an older client keeps decoding a newer server's snapshots.
  */
 import * as Schema from "effect/Schema";
 
-import { IsoDateTime, ThreadId } from "./baseSchemas.ts";
+import {
+  ForwardCompatibleArray,
+  ForwardCompatibleNullable,
+  IsoDateTime,
+  NonNegativeInt,
+  PositiveInt,
+  ThreadId,
+} from "./baseSchemas.ts";
 
 export const CONTEXT_AGENT_WS_METHODS = {
   subscribeBoard: "contextAgent.subscribeBoard",
   subscribeCardAgent: "contextAgent.subscribeCardAgent",
   command: "contextAgent.command",
+  readCard: "contextAgent.readCard",
 } as const;
 
 export const ContextAgentSubscribeBoardInput = Schema.Struct({ threadId: ThreadId });
@@ -56,6 +63,174 @@ export const ContextAgentBoardAgent = Schema.Struct({
 });
 export type ContextAgentBoardAgent = typeof ContextAgentBoardAgent.Type;
 
+/** A card's column on the Goal's board, in the engine's words. */
+export const ContextAgentCardStatus = Schema.Literals([
+  "backlog",
+  "ready",
+  "in_progress",
+  "verify",
+  "human_decision",
+  "done",
+  "blocked",
+]);
+export type ContextAgentCardStatus = typeof ContextAgentCardStatus.Type;
+
+/**
+ * Why the board stopped or delayed a card: it waits to try again after a failure, the planner
+ * replaces it, it failed too often, its work conflicts with the Goal branch, its queue item could
+ * not be read, the Goal changed under it, or a later check found its finished work broken.
+ */
+export const ContextAgentCardStopReason = Schema.Literals([
+  "retry_backoff",
+  "replan_requested",
+  "repeated_failure",
+  "merge_conflict",
+  "unreadable",
+  "goal_changed",
+  "upstream_regressed",
+]);
+export type ContextAgentCardStopReason = typeof ContextAgentCardStopReason.Type;
+
+/**
+ * How the card's last attempt failed: its agent's run, a cut from outside the run, its worktree,
+ * its check, a Goal branch that kept moving, or a bug.
+ */
+export const ContextAgentCardFailure = Schema.Literals([
+  "agent",
+  "cut_off",
+  "worktree",
+  "verification",
+  "goal_branch_kept_moving",
+  "defect",
+]);
+export type ContextAgentCardFailure = typeof ContextAgentCardFailure.Type;
+
+export const ContextAgentCardStop = Schema.Struct({
+  reason: ContextAgentCardStopReason,
+  failure: ForwardCompatibleNullable(ContextAgentCardFailure),
+  /** Words to show with it: a checker's or the planner's note, or the conflicting files. */
+  note: Schema.NullOr(Schema.String),
+});
+export type ContextAgentCardStop = typeof ContextAgentCardStop.Type;
+
+/**
+ * A card the planner added while the board runs, waiting for approval. `review` is the auto
+ * permission mode's reviewer's answer when it would not approve the card itself: it asks the user,
+ * or would block the card; null when no reviewer looked.
+ */
+export const ContextAgentCardApproval = Schema.Struct({
+  review: Schema.NullOr(
+    Schema.Struct({ decision: Schema.Literals(["ask", "block"]), reason: Schema.String }),
+  ),
+});
+export type ContextAgentCardApproval = typeof ContextAgentCardApproval.Type;
+
+export const ContextAgentBoardCard = Schema.Struct({
+  id: Schema.String,
+  /** Its place in the Plan from 1: the `#n` the engine's `/board` command names it by. */
+  number: PositiveInt,
+  title: Schema.String,
+  status: ContextAgentCardStatus,
+  /** Put on hold: nothing runs it until it is released. */
+  held: Schema.Boolean,
+  /** Null unless it waits for approval. */
+  approval: Schema.NullOr(ContextAgentCardApproval),
+  /** How many of its attempts failed. */
+  failures: NonNegativeInt,
+  /** Why the board stopped or delayed it; null while nothing does. */
+  stop: ForwardCompatibleNullable(ContextAgentCardStop),
+  /** The Goal outcomes it serves, by id. */
+  outcomes: Schema.Array(Schema.String),
+  /** The cards it waits for, by id. */
+  dependsOn: Schema.Array(Schema.String),
+});
+export type ContextAgentBoardCard = typeof ContextAgentBoardCard.Type;
+
+/**
+ * Where a Goal outcome stands: no card serves it, its cards are not done, it waits for a check, or
+ * the check judged it met or not.
+ */
+export const ContextAgentOutcomeState = Schema.Literals([
+  "unplanned",
+  "in_progress",
+  "awaiting_check",
+  "met",
+  "not_met",
+]);
+export type ContextAgentOutcomeState = typeof ContextAgentOutcomeState.Type;
+
+export const ContextAgentBoardOutcome = Schema.Struct({
+  id: Schema.String,
+  text: Schema.String,
+  state: ContextAgentOutcomeState,
+  /** What the check said, once it judged the outcome met or not. */
+  summary: Schema.NullOr(Schema.String),
+});
+export type ContextAgentBoardOutcome = typeof ContextAgentBoardOutcome.Type;
+
+export const ContextAgentGoalStatus = Schema.Literals([
+  "draft",
+  "active",
+  "paused",
+  "completed",
+  "failed",
+]);
+export type ContextAgentGoalStatus = typeof ContextAgentGoalStatus.Type;
+
+/** Where the Goal's merge into its target branch stands, in the engine's words. */
+export const ContextAgentGoalMergeState = Schema.Literals([
+  "resolving_conflict",
+  "verifying",
+  "verify_failed",
+  "waiting_worktree",
+  "target_moving",
+  "awaiting_decision",
+  "merged",
+  "manual_merge",
+  "pull_request_pending",
+  "pull_request_created",
+  "pull_request_uncertain",
+  "pull_request_failed",
+  "stopped",
+]);
+export type ContextAgentGoalMergeState = typeof ContextAgentGoalMergeState.Type;
+
+export const ContextAgentGoalMerge = Schema.Struct({
+  state: ContextAgentGoalMergeState,
+  /** The pull request, once one was created. */
+  url: Schema.NullOr(Schema.String),
+  /** The Goal check's note when it failed, or the files in conflict. */
+  note: Schema.NullOr(Schema.String),
+});
+export type ContextAgentGoalMerge = typeof ContextAgentGoalMerge.Type;
+
+/**
+ * Whether the board's loop runs well, retries after errors, or stopped after them and waits for a
+ * person to restart it.
+ */
+export const ContextAgentBoardLoop = Schema.Literals(["healthy", "retrying", "stopped"]);
+export type ContextAgentBoardLoop = typeof ContextAgentBoardLoop.Type;
+
+/** The conversation's Goal and its Plan as a board. Long texts are cut short. */
+export const ContextAgentGoalBoard = Schema.Struct({
+  /** Null while the conversation has no Goal, or its Goal could not be read. */
+  goal: Schema.NullOr(Schema.Struct({ statement: Schema.String, status: ContextAgentGoalStatus })),
+  /** The Goal runs as a kanban board: its loop starts and checks cards. */
+  running: Schema.Boolean,
+  /** The user paused the Goal: no new card starts; cards already running finish. */
+  paused: Schema.Boolean,
+  loop: ContextAgentBoardLoop,
+  /** The board stopped waking its planner, which met no new outcome several times in a row. */
+  plannerStalled: Schema.Boolean,
+  /** The branch the Goal merges into; null when it has none. */
+  targetBranch: Schema.NullOr(Schema.String),
+  merge: ForwardCompatibleNullable(ContextAgentGoalMerge),
+  outcomes: ForwardCompatibleArray(ContextAgentBoardOutcome),
+  /** In Plan order. */
+  cards: ForwardCompatibleArray(ContextAgentBoardCard),
+});
+export type ContextAgentGoalBoard = typeof ContextAgentGoalBoard.Type;
+
 export const ContextAgentBoardSnapshot = Schema.Struct({
   /** The engine conversation the thread runs as. */
   sessionId: Schema.String,
@@ -66,6 +241,11 @@ export const ContextAgentBoardSnapshot = Schema.Struct({
   goalInstanceId: Schema.NullOr(Schema.String),
   /** The Goal's agents, oldest first. */
   agents: Schema.Array(ContextAgentBoardAgent),
+  /**
+   * The Goal and its cards; null while the conversation has neither a Goal nor a Plan. Left out
+   * until the board was first read, and by servers older than it.
+   */
+  board: Schema.optionalKey(Schema.NullOr(ContextAgentGoalBoard)),
 });
 export type ContextAgentBoardSnapshot = typeof ContextAgentBoardSnapshot.Type;
 
@@ -122,6 +302,35 @@ export type ContextAgentCardAgentSnapshot = typeof ContextAgentCardAgentSnapshot
 /** Null when the thread is not a context-agent thread, or the engine does not know the agent. */
 export const ContextAgentCardAgentUpdate = Schema.NullOr(ContextAgentCardAgentSnapshot);
 export type ContextAgentCardAgentUpdate = typeof ContextAgentCardAgentUpdate.Type;
+
+export const ContextAgentReadCardInput = Schema.Struct({
+  threadId: ThreadId,
+  cardId: Schema.String,
+});
+export type ContextAgentReadCardInput = typeof ContextAgentReadCardInput.Type;
+
+/** A card's details beyond the board: its task, and where its work is on disk. */
+export const ContextAgentCardDetails = Schema.Struct({
+  cardId: Schema.String,
+  /** A very long one is cut short. */
+  description: Schema.String,
+  acceptanceCriteria: Schema.Array(Schema.String),
+  /** The folder the card's tools run in, and its branch; null while the card has no folder. */
+  folder: Schema.NullOr(
+    Schema.Struct({ path: Schema.String, branch: Schema.NullOr(Schema.String) }),
+  ),
+});
+export type ContextAgentCardDetails = typeof ContextAgentCardDetails.Type;
+
+/** Null when the thread is not a context-agent thread, or its board has no such card. */
+export const ContextAgentCardDetailsResult = Schema.NullOr(ContextAgentCardDetails);
+export type ContextAgentCardDetailsResult = typeof ContextAgentCardDetailsResult.Type;
+
+/** The context-agent app did not answer a read, or answered something unusable. */
+export class ContextAgentReadError extends Schema.TaggedError<ContextAgentReadError>()(
+  "ContextAgentReadError",
+  { message: Schema.String },
+) {}
 
 /**
  * What a client asks of a thread's context-agent board. One RPC carries them all, so each later

@@ -1,0 +1,146 @@
+{
+  "active": true,
+  "goalInstanceId": "ae92f007-a594-4573-a41e-df4e9342685b",
+  "mode": "worktree",
+  "goalChange": null,
+  "cards": [
+    {
+      "cardId": "card-field-tests",
+      "status": "done",
+      "reason": null,
+      "failures": 0,
+      "replans": 0,
+      "conflictRounds": 0
+    },
+    {
+      "cardId": "s0",
+      "status": "done",
+      "reason": null,
+      "failures": 0,
+      "replans": 0,
+      "conflictRounds": 0
+    },
+    {
+      "cardId": "s1",
+      "status": "done",
+      "reason": {
+        "_tag": "UpstreamRegressed",
+        "verdict": {
+          "_tag": "Rejected",
+          "note": "Two things must be fixed in the card's own files. (1) apps/agent/app/components/ui/dom-globals.ts:59 (`if (!(\"MutationObserver\" in globalThis))`), a line this card added, violates the enforce-level ratchet rule no-key-in-check; `ratchet check --base c710305a^ --head c710305a` reports \"1 finding enforce\". The card states the commit ratchet rules apply to its new lines. Rewrite the check without a `\"key\" in obj` test (e.g. compare globalThis.MutationObserver to undefined). (2) In button.tsx (and likewise input/textarea/label/separator) the wrapper's own `render={dataSlot === undefined ? undefined : ...}` comes after `{...rest}`, so a `render` prop the caller passes is always discarded, although the props type still accepts it. The former Base UI Button honoured `render`. No current caller passes `render` to Button, so nothing breaks today, but it is an unrecorded public API change: either compose the caller's render with the data-slot override, or drop `render` from the wrapper props type, and record the change with its date in docs/decisions.md (the card's commit adds no decisions.md entry)."
+        }
+      },
+      "failures": 0,
+      "replans": 0,
+      "conflictRounds": 0
+    },
+    {
+      "cardId": "s3",
+      "status": "done",
+      "reason": null,
+      "failures": 0,
+      "replans": 0,
+      "conflictRounds": 0
+    },
+    {
+      "cardId": "s5",
+      "status": "done",
+      "reason": null,
+      "failures": 0,
+      "replans": 0,
+      "conflictRounds": 0
+    },
+    {
+      "cardId": "s6",
+      "status": "human_decision",
+      "reason": {
+        "_tag": "RepeatedFailure",
+        "failure": {
+          "_tag": "Agent",
+          "code": "failed"
+        }
+      },
+      "failures": 3,
+      "replans": 1,
+      "conflictRounds": 0
+    },
+    {
+      "cardId": "s7",
+      "status": "backlog",
+      "reason": null,
+      "failures": 0,
+      "replans": 0,
+      "conflictRounds": 0
+    },
+    {
+      "cardId": "card-c0a6b45c",
+      "status": "done",
+      "reason": null,
+      "failures": 0,
+      "replans": 0,
+      "conflictRounds": 0
+    },
+    {
+      "cardId": "card-e9d863fc",
+      "status": "done",
+      "reason": null,
+      "failures": 0,
+      "replans": 1,
+      "conflictRounds": 0
+    },
+    {
+      "cardId": "card-31f77b2a",
+      "status": "done",
+      "reason": null,
+      "failures": 0,
+      "replans": 1,
+      "conflictRounds": 0
+    },
+    {
+      "cardId": "card-8b19f9c6",
+      "status": "done",
+      "reason": null,
+      "failures": 0,
+      "replans": 1,
+      "conflictRounds": 0
+    },
+    {
+      "cardId": "card-1cd9f793",
+      "status": "done",
+      "reason": null,
+      "failures": 0,
+      "replans": 1,
+      "conflictRounds": 0
+    },
+    {
+      "cardId": "sheet-redo",
+      "status": "done",
+      "reason": null,
+      "failures": 0,
+      "replans": 0,
+      "conflictRounds": 0
+    },
+    {
+      "cardId": "s10",
+      "status": "done",
+      "reason": null,
+      "failures": 0,
+      "replans": 0,
+      "conflictRounds": 0
+    }
+  ],
+  "schedule": {
+    "targetBranch": "main",
+    "dependsOn": [],
+    "waitingOn": [],
+    "merge": null,
+    "upstreamPending": false,
+    "otherGoals": []
+  },
+  "loop": {
+    "_tag": "Healthy"
+  },
+  "plannerStalled": false,
+  "goalPaused": false,
+  "unjudgedOutcomes": []
+}

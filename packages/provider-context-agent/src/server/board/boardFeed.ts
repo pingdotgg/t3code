@@ -9,6 +9,7 @@ import type {
   ContextAgentBoardSnapshot,
   ContextAgentBoardUpdate,
   ContextAgentCardAgentUpdate,
+  ContextAgentGoalBoard,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -29,12 +30,17 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import { normalizeAppUrl } from "../status.ts";
 import {
   type EngineAgentTranscript,
+  type EngineBoard,
   type EngineBoardAgent,
+  type EngineGoal,
+  type EngineKanban,
   type EngineRead,
-  readActiveGoal,
   readAgentTranscript,
+  readBoard,
   readBoardAgents,
   readCardTitles,
+  readGoal,
+  readKanban,
 } from "./engineBoard.ts";
 
 /** The app sends a heartbeat every 15 seconds, so a stream silent this long is gone. */
@@ -66,18 +72,21 @@ export interface ContextAgentBoardFeedOptions {
 /** Every topic changed: the stream opened, and anything may have changed while none was open. */
 const ALL_TOPICS = "all";
 
-/** The reads a board is built from. */
-type BoardPart = "agents" | "goal" | "cards";
-const ALL_PARTS: ReadonlyArray<BoardPart> = ["agents", "goal", "cards"];
+/**
+ * The reads a board is built from: its agents, the kanban loop's view, the Plan's cards and
+ * outcomes, and the conversation's Goal.
+ */
+type BoardPart = "agents" | "kanban" | "board" | "goal";
+const ALL_PARTS: ReadonlyArray<BoardPart> = ["agents", "kanban", "board", "goal"];
 
 /**
- * The reads a session topic can change. The board announces its cards and Goal as run state;
- * topics nothing here reads, such as relayed approvals, refetch nothing.
+ * The reads a session topic can change. The board announces its cards, its loop and the Goal as
+ * run state; topics nothing here reads, such as relayed approvals, refetch nothing.
  */
 const TOPIC_PARTS: Readonly<Record<string, ReadonlyArray<BoardPart>>> = {
   [ALL_TOPICS]: ALL_PARTS,
   subagents: ["agents"],
-  "run-state": ["goal", "cards"],
+  "run-state": ["kanban", "board", "goal"],
 };
 
 /** The reads one agent's view is built from. */
@@ -144,11 +153,12 @@ const UNREAD: EngineRead<never> = { _tag: "unread" };
 
 interface BoardReads {
   readonly agents: EngineRead<ReadonlyArray<EngineBoardAgent>>;
-  readonly goal: EngineRead<string | null>;
-  readonly cards: EngineRead<ReadonlyMap<string, string>>;
+  readonly kanban: EngineRead<EngineKanban>;
+  readonly board: EngineRead<EngineBoard>;
+  readonly goal: EngineRead<EngineGoal | null>;
 }
 
-const UNREAD_BOARD: BoardReads = { agents: UNREAD, goal: UNREAD, cards: UNREAD };
+const UNREAD_BOARD: BoardReads = { agents: UNREAD, kanban: UNREAD, board: UNREAD, goal: UNREAD };
 
 interface AgentReads {
   readonly transcript: EngineRead<EngineAgentTranscript | null>;
@@ -173,6 +183,45 @@ const toBoardAgent = (
   endedAt: agent.status === "running" ? null : isoTime(agent.updatedAt),
 });
 
+const NOT_RUNNING: EngineKanban = {
+  goalInstanceId: null,
+  loop: "healthy",
+  plannerStalled: false,
+  paused: false,
+  targetBranch: null,
+  merge: null,
+  cards: new Map(),
+};
+
+/**
+ * The Goal and its Plan as a board, with what the kanban loop knows of each card; null while the
+ * conversation has neither a Goal nor a Plan. A loop not read yet reads as not running.
+ */
+function goalBoard(
+  board: EngineBoard,
+  kanban: EngineKanban | null,
+  goal: EngineGoal | null,
+): ContextAgentGoalBoard | null {
+  if (!board.hasPlan && goal === null) return null;
+  const loop = kanban ?? NOT_RUNNING;
+  return {
+    goal,
+    running: loop.goalInstanceId !== null,
+    paused: loop.paused,
+    loop: loop.loop,
+    plannerStalled: loop.plannerStalled,
+    targetBranch: loop.targetBranch,
+    merge: loop.merge,
+    outcomes: board.outcomes,
+    cards: board.cards.map((card) => {
+      const known = loop.cards.get(card.id);
+      return { ...card, failures: known?.failures ?? 0, stop: known?.stop ?? null };
+    }),
+  };
+}
+
+const readValue = <A>(read: EngineRead<A>): A | null => (read._tag === "read" ? read.value : null);
+
 /**
  * The board viewers see: null once the app no longer knows the conversation, none until its
  * agents were read. The agents are the running board's Goal's, or else the latest Goal's.
@@ -181,7 +230,11 @@ function boardSnapshot(
   sessionId: string,
   reads: BoardReads,
 ): Option.Option<ContextAgentBoardUpdate> {
-  if ([reads.agents, reads.goal, reads.cards].some((read) => read._tag === "unknownSession")) {
+  if (
+    [reads.agents, reads.kanban, reads.board, reads.goal].some(
+      (read) => read._tag === "unknownSession",
+    )
+  ) {
     return Option.some(null);
   }
   if (reads.agents._tag !== "read") return Option.none();
@@ -191,14 +244,17 @@ function boardSnapshot(
       latest === undefined || agent.createdAt >= latest.createdAt ? agent : latest,
     undefined,
   )?.goalInstanceId;
-  const goalInstanceId = (reads.goal._tag === "read" ? reads.goal.value : null) ?? latestGoal;
-  const titles = reads.cards._tag === "read" ? reads.cards.value : new Map<string, string>();
+  const kanban = readValue(reads.kanban);
+  const goalInstanceId = kanban?.goalInstanceId ?? latestGoal;
+  const board = readValue(reads.board);
+  const titles = new Map(board?.cards.map((card) => [card.id, card.title]));
   return Option.some({
     sessionId,
     goalInstanceId: goalInstanceId ?? null,
     agents: agents
       .filter((agent) => agent.goalInstanceId === goalInstanceId)
       .map((agent) => toBoardAgent(agent, titles)),
+    ...(board === null ? {} : { board: goalBoard(board, kanban, readValue(reads.goal)) }),
   } satisfies ContextAgentBoardSnapshot);
 }
 
@@ -388,24 +444,26 @@ export const makeContextAgentBoardFeeds = Effect.fn("makeContextAgentBoardFeeds"
                     parts,
                     readBoardAgents(httpClient, target.appUrl, target.sessionId),
                   ),
-                  goal: read(
-                    "goal",
+                  kanban: read(
+                    "kanban",
                     parts,
-                    readActiveGoal(httpClient, target.appUrl, target.sessionId),
+                    readKanban(httpClient, target.appUrl, target.sessionId),
                   ),
-                  cards: read(
-                    "cards",
+                  board: read(
+                    "board",
                     parts,
-                    readCardTitles(httpClient, target.appUrl, target.sessionId),
+                    readBoard(httpClient, target.appUrl, target.sessionId),
                   ),
+                  goal: read("goal", parts, readGoal(httpClient, target.appUrl, target.sessionId)),
                 },
                 { concurrency: "unbounded" },
               ),
               (fetched) =>
                 (previous: BoardReads): BoardReads => ({
                   agents: latestRead(previous.agents, fetched.agents),
+                  kanban: latestRead(previous.kanban, fetched.kanban),
+                  board: latestRead(previous.board, fetched.board),
                   goal: latestRead(previous.goal, fetched.goal),
-                  cards: latestRead(previous.cards, fetched.cards),
                 }),
             ),
           build: (reads) => boardSnapshot(target.sessionId, reads),
