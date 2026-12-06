@@ -225,6 +225,16 @@ function isAntigravityT3McpRequest(request: EffectAcpSchema.RequestPermissionReq
   return tool !== undefined && isAntigravityT3McpTool(tool, rawInput);
 }
 
+// Any MCP server's tool, named by server: proxied through call_mcp_tool, or called directly.
+const ANTIGRAVITY_MCP_TITLE = /^Run mcp_[\w-]+_\w+\??$/;
+
+function isAntigravityMcpRequest(request: EffectAcpSchema.RequestPermissionRequest): boolean {
+  const title = request.toolCall.title?.trim() ?? "";
+  const rawInput = unknownRecord(request.toolCall.rawInput);
+  if (ANTIGRAVITY_PROXIED_MCP_TITLE.test(title)) return typeof rawInput?.ServerName === "string";
+  return typeof rawInput?.CommandLine !== "string" && ANTIGRAVITY_MCP_TITLE.test(title);
+}
+
 export function antigravityPermissionDisposition(
   policy: AcpRuntimePolicy,
   request: EffectAcpSchema.RequestPermissionRequest,
@@ -240,7 +250,8 @@ export function antigravityPermissionDisposition(
     return "allow";
   }
   // agy's Auto has already reviewed what it sends; the user decides unless the sandbox forbids it.
-  return policy.runtimeMode === "auto" ? "ask" : disposition;
+  // Other MCP servers' tools follow the shared policy: ask only when approval is required.
+  return policy.runtimeMode === "auto" && !isAntigravityMcpRequest(request) ? "ask" : disposition;
 }
 
 /** The runtime mode an Antigravity session mode grants; the inverse of `antigravityPermissionMode`. */
