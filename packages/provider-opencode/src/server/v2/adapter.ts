@@ -201,6 +201,8 @@ interface ActiveTurn {
   interrupted: boolean;
   interruptAttempts: number;
   interruptConfirmed: boolean;
+  /** The user pressed Stop during this turn, so its later calls don't undo what the Stop marked. */
+  stopped: boolean;
   unsent: boolean;
   readonly steers: Map<string, SteerAdmission>;
   readonly settledInbox: Set<string>;
@@ -300,6 +302,8 @@ interface ThreadState {
   unsettledStarted: boolean;
   /** Execution starts seen; lets a check that awaited OpenCode notice a run that began meanwhile. */
   starts: number;
+  /** OpenCode interrupted its last run itself, so no report of that run comes. */
+  cutShort: boolean;
   /** Reports this subagent sent its caller. */
   reportsSent: number;
   directory: string;
@@ -331,7 +335,13 @@ interface ThreadState {
     }
   >;
   readonly stoppedChildren: Set<string>;
+  /** Children whose run a Stop interrupted, until that run's cancelled report comes. */
+  readonly owedCancels: Set<string>;
   readonly strandedSteers: Set<string>;
+  /** Subagents below it started while the stream was down, known only from OpenCode's jobs, with the session that started each when known. */
+  readonly unattached: Map<string, string | undefined>;
+  /** Starts and ends of those subagents seen; a delayed release yields to the latest. */
+  unattachedChanges: number;
   /** Prompts other clients queued while no T3 turn ran, shown once delivered; `leads` the next wake if no report preceded it. */
   readonly externalPrompts: Map<string, { readonly text: string; leads: boolean }>;
   mcp:
@@ -651,6 +661,19 @@ const NO_TEXT = "Subagent completed without a text response.";
 const withoutRunningWork = (output: string) => {
   const at = output.lastIndexOf(STILL_RUNNING);
   return at === -1 ? output : output.slice(0, at);
+};
+// The subagent sessions a running report lists, or undefined when it lists other work too.
+const runningSubagents = (output: string) => {
+  const at = output.lastIndexOf(STILL_RUNNING);
+  if (at === -1) return undefined;
+  const sessions: Array<string> = [];
+  for (const item of output.slice(at + STILL_RUNNING.length).split("\n")) {
+    if (item.trim() === "") continue;
+    const session = /^- subagent \(.*?, sessionID: ([^\s),]+)\)/.exec(item)?.[1];
+    if (session === undefined) return undefined;
+    sessions.push(session);
+  }
+  return sessions.length === 0 ? undefined : sessions;
 };
 
 const isContinuation = (turnInput: ProviderAdapter.ProviderAdapterTurnInput) =>
@@ -1120,6 +1143,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       unsettled: false,
       unsettledStarted: false,
       starts: 0,
+      cutShort: false,
       reportsSent: 0,
       directory,
       agent: "build",
@@ -1132,7 +1156,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       wakes: [],
       reports: new Map(),
       stoppedChildren: new Set(),
+      owedCancels: new Set(),
       strandedSteers: new Set(),
+      unattached: new Map(),
+      unattachedChanges: 0,
       externalPrompts: new Map(),
       mcp: undefined,
       userMcp: [],
@@ -1257,9 +1284,14 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       state.wakes.length > 0 ||
       state.reports.size > 0 ||
       (state.subagent !== undefined && busy.has(state.sessionId)) ||
+      [...state.unattached.keys()].some((sessionId) => busy.has(sessionId)) ||
       [...state.calls.values()].some((call) => call.background);
 
     const hasBackground = (thread: ThreadState) => sessionsOf(thread).some(owesWork);
+    const unattachedCallers = (sessionId: string) =>
+      [...threads.values()].filter((state) => state.unattached.has(sessionId));
+    const holdsUnattached = (state: ThreadState) =>
+      sessionsOf(rootOf(state)).some((session) => session.unattached.size > 0);
 
     const emitProviderThread = Effect.fnUntraced(function* (state: ThreadState) {
       const pendingBackgroundWork = hasBackground(state);
@@ -1965,6 +1997,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       interrupted: false,
       interruptAttempts: 0,
       interruptConfirmed: false,
+      stopped: false,
       unsent: false,
       steers: new Map(),
       settledInbox: new Set(),
@@ -2560,6 +2593,22 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       child.agent = info?.agent ?? call.agent ?? child.agent;
       child.rules = info?.permissions ?? child.rules;
       threads.set(childId, child);
+      // What it started unseen now belongs to it.
+      for (const state of threads.values()) state.unattached.delete(childId);
+      const below = new Set([childId, ...child.unattached.keys()]);
+      for (let moved = true; moved;) {
+        moved = false;
+        for (const state of threads.values()) {
+          if (state === child) continue;
+          for (const [sessionId, parent] of state.unattached) {
+            if (parent === undefined || !below.has(parent)) continue;
+            state.unattached.delete(sessionId);
+            child.unattached.set(sessionId, parent);
+            below.add(sessionId);
+            moved = true;
+          }
+        }
+      }
       childOwners.set(childId, rootOf(call.state));
       call.child = child;
       yield* emit({ type: "app_thread.created", driver, appThread });
@@ -2620,19 +2669,22 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           return;
         for (const call of callsAttachedTo(current)) {
           if (call.reported !== undefined) yield* settleCall(call, "completed", call.reported);
+          else if (current.cutShort) yield* settleCall(call, "interrupted");
         }
       }
     });
-    // Dropped when the session it starts from ran or reported meanwhile, which brings its own
-    // release, or when a reconnect, which judges kept calls itself, came in between. Sessions above
-    // need no such check: one still running stops the walk, and a report from one may predate the
-    // end that scheduled it.
+    // Dropped when its session ran or reported or an unattached subagent there started or ended (each
+    // brings its own release), or the stream dropped (the reconnect judges kept calls). Sessions above
+    // need no check: one running stops the walk, and a report may predate the end that scheduled it (as
+    // may the session's own after an unattached subagent's end, so that skips them).
     const releaseQuietAfter = Effect.fnUntraced(function* (
       state: ThreadState,
       delay: Duration.Input,
+      countReports = true,
     ) {
       if (reconciling || state.subagent === undefined) return;
-      const progress = () => state.starts + state.reportsSent;
+      const progress = () =>
+        state.starts + (countReports ? state.reportsSent : 0) + state.unattachedChanges;
       const seen = progress();
       const since = reconciles;
       yield* Effect.forkIn(
@@ -2640,7 +2692,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           Effect.andThen(
             lock.withPermit(
               Effect.suspend(() =>
-                reconciles === since && progress() === seen ? releaseQuiet(state) : Effect.void,
+                streamFailure === undefined && reconciles === since && progress() === seen
+                  ? releaseQuiet(state)
+                  : Effect.void,
               ),
             ),
           ),
@@ -2917,10 +2971,14 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         if (terminal.status === "failed") {
           yield* failChild(state, terminal.failure.message);
         } else if (terminal.status === "completed" && turn.answer === undefined) {
-          // A turn that missed events may have written unseen; when unsure, release, but only
-          // after the report OpenCode sends right after such a period has had time to arrive.
+          // A turn that missed events may have written unseen, and an unattached subagent's report
+          // may still be on its way; when unsure, release, but only after such a report could arrive.
           if (turn.missedEvents) yield* releaseQuietAfter(state, UNSEEN_REPORT_WAIT);
-          else if (turn.startedSteps === 0) yield* releaseQuiet(state);
+          else if (turn.startedSteps === 0) {
+            yield* holdsUnattached(state)
+              ? releaseQuietAfter(state, UNSEEN_REPORT_WAIT)
+              : releaseQuiet(state);
+          }
         }
         return;
       }
@@ -3872,8 +3930,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const reporter = threads.get(childId);
       if (reporter !== undefined) reporter.reportsSent += 1;
       const outcome = reportOutcome(stringField(payload.metadata, "state"));
-      // A stopped run reports "cancelled", so any other report after a later call is that call's.
-      if (outcome !== "cancelled" && threads.get(childId)?.subagent?.call.stopped === false)
+      // A stopped run reports "cancelled" once, so any other report after a later call is that call's.
+      const stoppedRun = outcome === "cancelled" && state.owedCancels.delete(childId);
+      const latest = reporter?.subagent?.call;
+      if (!stoppedRun && latest?.stopped === false && !latest.turn.stopped)
         state.stoppedChildren.delete(childId);
       const stopped = state.stoppedChildren.has(childId);
       const running = outcome === "completed" && !stopped && reportsRunningWork(payload.text);
@@ -3885,6 +3945,13 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       // Calls an earlier running report kept wait for the child's work, not for one of its runs.
       const kept = reporting.filter((candidate) => candidate.reported !== undefined);
       const open = reporting.filter((candidate) => candidate.reported === undefined);
+      // Stopping one of the child's commands cancels the run its notice starts, not its other work.
+      const keeps =
+        running ||
+        (outcome === "cancelled" &&
+          !stopped &&
+          kept.length > 0 &&
+          withoutRunningWork(output) !== output);
       const answered = (candidate: SubagentCall) =>
         candidate.answer === answer || (candidate.answer === undefined && answer === NO_TEXT);
       const started = open
@@ -3915,7 +3982,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           kind: "subagent",
           label: named?.title ?? stringField(payload.metadata, "description"),
           childThreadId: named?.child?.subagent?.appThread.id,
-          outcome: running ? "updated" : outcome,
+          outcome: keeps ? "updated" : outcome,
         },
       });
       const status = stopped
@@ -3930,12 +3997,26 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         if (running) each.reported = answer;
         else yield* settleCall(each, status, output);
       }
-      // Calls kept earlier take the child's latest text; a report not tagged running means the
-      // child went idle with nothing left running.
+      // Calls kept earlier take the child's latest text, which a cancelled report doesn't have, and
+      // settle once a report lists nothing left running.
       for (const each of kept) {
         if (running) each.reported = answer;
-        // A cancelled report has no text of its own, so the call keeps what the child last said.
-        else yield* settleCall(each, status, outcome === "cancelled" ? undefined : output);
+        else if (!keeps)
+          yield* settleCall(each, status, outcome === "cancelled" ? undefined : output);
+      }
+      // Written before its run ended, the report may name only subagents that ended meanwhile.
+      const listed = keeps ? runningSubagents(output) : undefined;
+      const ended = (sessionId: string) =>
+        (threads.has(sessionId) || unattachedCallers(sessionId).length > 0) &&
+        !busy.has(sessionId) &&
+        threads.get(sessionId)?.active === undefined;
+      if (
+        reporter !== undefined &&
+        reporter.active === undefined &&
+        !busy.has(reporter.sessionId) &&
+        listed?.every(ended) === true
+      ) {
+        yield* releaseQuietAfter(reporter, UNSEEN_REPORT_WAIT);
       }
     });
 
@@ -4228,6 +4309,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           // Executions are serial: a second start proves the unsettled run lost its end.
           const state = threads.get(sessionId);
           if (state !== undefined) state.starts += 1;
+          for (const caller of unattachedCallers(sessionId)) caller.unattachedChanges += 1;
           if (state?.unsettled === true) {
             if (state.unsettledStarted) state.unsettled = false;
             else state.unsettledStarted = true;
@@ -4237,6 +4319,19 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           if (commandStart !== undefined) yield* Deferred.succeed(commandStart, undefined);
         } else if (event.type === "unreadable.execution.ended" || executionEnd(event.type)) {
           busy.delete(sessionId);
+          const ended = threads.get(sessionId);
+          // OpenCode reports a run the user interrupted, but not one it interrupted itself.
+          if (ended !== undefined) {
+            ended.cutShort =
+              event.type === "session.execution.interrupted" && event.data.reason === "shutdown";
+            if (ended.cutShort) yield* releaseQuietAfter(ended, UNSEEN_REPORT_WAIT);
+          }
+          for (const caller of unattachedCallers(sessionId)) {
+            caller.unattachedChanges += 1;
+            // A caller still running releases its calls when that run ends or reports.
+            if (caller.active === undefined && !busy.has(caller.sessionId))
+              yield* releaseQuietAfter(caller, UNSEEN_REPORT_WAIT, false);
+          }
         }
       }
       if (event.type === "session.created" && event.data.parentID !== undefined) {
@@ -4250,6 +4345,18 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           childOwners.set(event.data.sessionID, owner);
           announced.set(event.data.sessionID, event.data);
           holderOf(event.data.parentID)?.wakes.at(-1)?.children.add(event.data.sessionID);
+        }
+        // A Code Mode agent answers its script and never reports to the session that started it.
+        const worker =
+          stringField(event.data.metadata?.["codemodeAgent"], "childID") === event.data.sessionID;
+        // A subagent running without a T3 turn never attaches the calls it makes.
+        const parent = threads.get(event.data.parentID);
+        const unseenBy =
+          parent?.subagent !== undefined && parent.active === undefined
+            ? [parent]
+            : unattachedCallers(event.data.parentID);
+        for (const caller of worker || threads.has(event.data.sessionID) ? [] : unseenBy) {
+          caller.unattached.set(event.data.sessionID, event.data.parentID);
         }
         return;
       }
@@ -4742,11 +4849,26 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           .withPermit(recoverImages(state).pipe(Effect.timeout(INVENTORY_TIMEOUT)))
           .pipe(Effect.ignore({ log: true }));
       }
-      // OpenCode's running jobs below a kept call. It also lists stored subagent jobs it never
-      // closed, so a subagent job counts only while its session is active; that also covers
-      // subagents started while the stream was down, which this adapter never attached. A read
-      // that fails or misses the shared deadline counts as none.
-      const jobsBelow = new Map<string, ReadonlyArray<{ kind: string; childSessionID?: string }>>();
+      // OpenCode's running jobs below a kept call or a child still running. It also lists stored
+      // subagent jobs it never closed, so a subagent job counts only while its session is active;
+      // that also covers subagents started while the stream was down, which this adapter never
+      // attached. A read that fails or misses the shared deadline counts as none.
+      type Job = {
+        kind: string;
+        sessionID?: string;
+        childSessionID?: string;
+        shellID?: string;
+      };
+      const jobsBelow = new Map<string, ReadonlyArray<Job>>();
+      // OpenCode keeps listing as running what died with an earlier server; recoverShells has
+      // already asked it for each shell.
+      const ongoing = (job: Job) =>
+        job.kind === "subagent"
+          ? job.childSessionID !== undefined && job.childSessionID in active
+          : !serverExited &&
+            (job.kind !== "shell" ||
+              job.shellID === undefined ||
+              shells.get(job.shellID)?.running === true);
       if (
         compareSemverVersions(connection.version, "2.2.6") >= 0 &&
         connection.runningJobs !== undefined
@@ -4755,7 +4877,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         const children = new Set(
           background.flatMap((state) =>
             runningCalls(state).flatMap((call) =>
-              call.reported === undefined || call.child === undefined ? [] : [call.child.sessionId],
+              call.child === undefined ||
+              (call.reported === undefined && !(call.child.sessionId in active))
+                ? []
+                : [call.child.sessionId],
             ),
           ),
         );
@@ -4771,21 +4896,70 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       }
       yield* lock.withPermit(
         Effect.gen(function* () {
+          for (const state of threads.values()) state.unattached.clear();
+          // Each unseen subagent belongs to the nearest known session above it, else the deepest reader.
+          // Stored rows of finished subagents still name their parents, so every row links. OpenCode
+          // drops a subagent's row once it reports, so its own shell or script may be all that names it.
+          const parents = new Map<string, string>();
+          const waiting = new Set<string>();
+          const readers = new Map<string, ThreadState>();
+          for (const [child, jobs] of jobsBelow) {
+            const reader = threads.get(child);
+            for (const job of jobs) {
+              const sessionId = job.kind === "subagent" ? job.childSessionID : job.sessionID;
+              if (reader === undefined || sessionId === undefined || threads.has(sessionId))
+                continue;
+              if (job.kind === "subagent") parents.set(sessionId, job.sessionID ?? child);
+              else if (ongoing(job)) waiting.add(sessionId);
+              const read = readers.get(sessionId);
+              if (
+                read === undefined ||
+                callsAbove(reader.sessionId).length > callsAbove(read.sessionId).length
+              )
+                readers.set(sessionId, reader);
+            }
+          }
+          const above = (sessionId: string) => {
+            let current = parents.get(sessionId);
+            for (let hops = 0; current !== undefined && !threads.has(current); hops++) {
+              current = hops < parents.size ? parents.get(current) : undefined;
+            }
+            return current === undefined ? undefined : threads.get(current);
+          };
+          // An active one's unseen parents, idle or not, run again on its report in turn, as one
+          // that waits on its own shell or script does once that ends.
+          const unseen = new Map<string, ThreadState | undefined>();
+          for (const sessionId of readers.keys()) {
+            if (!(sessionId in active) && !waiting.has(sessionId)) continue;
+            let current: string | undefined = sessionId;
+            for (let hops = 0; current !== undefined && !threads.has(current); hops++) {
+              if (!unseen.has(current)) unseen.set(current, readers.get(sessionId));
+              current = hops < parents.size ? parents.get(current) : undefined;
+            }
+          }
+          for (const [sessionId, reader] of unseen) {
+            const holder = above(sessionId) ?? readers.get(sessionId) ?? reader;
+            if (holder === undefined) continue;
+            holder.unattached.set(sessionId, parents.get(sessionId));
+            if (sessionId in active) busy.add(sessionId);
+          }
           for (const state of background) {
+            const roster = state.providerThread.pendingBackgroundTasks ?? [];
+            const lost = new Set<string>();
             for (const call of runningCalls(state)) {
               const child = call.child?.sessionId;
               if (call.reported !== undefined && call.child !== undefined) {
                 // Its child already reported; only a session or job still running below it keeps it.
                 const working =
-                  (jobsBelow.get(call.child.sessionId) ?? []).some(
-                    (job) =>
-                      job.kind !== "subagent" ||
-                      (job.childSessionID !== undefined && job.childSessionID in active),
-                  ) ||
+                  (jobsBelow.get(call.child.sessionId) ?? []).some(ongoing) ||
                   sessionsOf(call.child).some(
-                    (session) => session.sessionId in active || runsJobs(session),
+                    (session) =>
+                      session.sessionId in active || (!serverExited && runsJobs(session)),
                   );
-                if (!working) yield* settleCall(call, "completed", call.reported);
+                if (working) continue;
+                // Its remaining work died with the server, so its last report never comes.
+                if (serverExited) lost.add(call.nativeId);
+                yield* settleCall(call, serverExited ? "interrupted" : "completed", call.reported);
               } else if (child === undefined || !(child in active)) {
                 lost.add(call.nativeId);
                 yield* settleCall(call, "interrupted", LOST_BACKGROUND);
@@ -4904,9 +5078,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       }
       // An owned process's exit, rather than a read deadline, bounds recovery; the bounded retry
       // below then borrows a restarted server. HTTP waits stay outside the event lock so Stop can still settle.
-      reconciling = true;
       reconciles += 1;
-      const recovery = reconcile().pipe(
+      const recovery = Effect.suspend(() => {
+        reconciling = true;
+        return reconcile(serverExited);
+      }).pipe(
         Effect.ensuring(
           Effect.sync(() => {
             reconciling = false;
@@ -4950,6 +5126,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                 const sessionId = sessionOfEvent(event);
                 const state = sessionId === undefined ? undefined : threads.get(sessionId);
                 if (state !== undefined) yield* syncRosterAncestors(state);
+                else if (sessionId !== undefined) {
+                  for (const caller of unattachedCallers(sessionId)) {
+                    yield* syncRosterAncestors(caller);
+                  }
+                }
               }
             }),
           ),
@@ -5835,6 +6016,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     });
 
     const stopBackground = Effect.fnUntraced(function* (state: ThreadState) {
+      for (const session of sessionsOf(state)) {
+        if (session.active !== undefined) session.active.stopped = true;
+      }
       for (const [id, shell] of shells) {
         if (shell.running && sessionsOf(state).includes(shell.state))
           yield* lock.withPermit(stopShell(id)).pipe(Effect.ignore({ log: true }));
@@ -5868,9 +6052,15 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const unreached = new Set<string>();
       for (const [childId, caller] of children) {
         caller.stoppedChildren.add(childId);
+        caller.owedCancels.add(childId);
         const reached = yield* client.session
           .interrupt({ sessionID: Session.ID.make(childId) })
           .pipe(
+            Effect.tap(({ interrupted }) =>
+              Effect.sync(() => {
+                if (!interrupted) caller.owedCancels.delete(childId);
+              }),
+            ),
             Effect.catchTags({ SessionNotFoundError: () => Effect.void }),
             Effect.timeout(INTERRUPT_TIMEOUT),
             Effect.tapCause((cause) =>
@@ -5881,9 +6071,17 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           );
         if (!reached) unreached.add(childId);
       }
-      for (const followUp of followUps) {
+      // OpenCode's interrupt doesn't cascade, and no call here reaches these.
+      const unseen = new Set<string>();
+      for (const caller of callers) {
+        for (const sessionId of caller.unattached.keys()) {
+          caller.stoppedChildren.add(sessionId);
+          if (busy.has(sessionId)) unseen.add(sessionId);
+        }
+      }
+      for (const sessionId of [...followUps.map((followUp) => followUp.sessionId), ...unseen]) {
         yield* client.session
-          .interrupt({ sessionID: Session.ID.make(followUp.sessionId) })
+          .interrupt({ sessionID: Session.ID.make(sessionId) })
           .pipe(
             Effect.catchTags({ SessionNotFoundError: () => Effect.void }),
             Effect.timeout(INTERRUPT_TIMEOUT),
@@ -5900,6 +6098,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             for (const report of caller.reports.values()) {
               caller.stoppedChildren.add(report.childId);
             }
+            // A call whose child the Stop didn't reach stays, and still waits on these.
+            if (unreached.size === 0) caller.unattached.clear();
           }
           const running = state.wakes.some((wake) => wake.running);
           discardWakes(state, state.wakes.splice(0));
@@ -6579,6 +6779,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             turn.interruptAttempts -= 1;
             if (!turn.interruptConfirmed && turn.interruptAttempts === 0) {
               turn.interrupted = false;
+              turn.stopped = false;
             }
           };
           const reply = yield* client.session
