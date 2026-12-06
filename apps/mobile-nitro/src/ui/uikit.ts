@@ -167,18 +167,36 @@ export function pickDate(input: {
   );
 }
 
-/** See T3UIKit.showToast. */
+let toastToken = 0;
+
+/** See T3UIKit.showToast. Returns a disposer that hides the toast only if it is still current. */
 export function showToast(input: {
   readonly message: string;
   readonly actionTitle: string;
   readonly onAction: () => void;
   readonly onDismiss: () => void;
-}): void {
+}): () => void {
   native ??= new T3UIKit();
-  native.showToast(input.message, input.actionTitle, input.onAction, input.onDismiss);
+  const token = ++toastToken;
+  native.showToast(
+    input.message,
+    input.actionTitle,
+    () => {
+      if (toastToken === token) toastToken += 1;
+      input.onAction();
+    },
+    () => {
+      if (toastToken === token) toastToken += 1;
+      input.onDismiss();
+    },
+  );
+  return () => {
+    if (toastToken === token) hideToast();
+  };
 }
 
 export function hideToast(): void {
+  toastToken += 1;
   native ??= new T3UIKit();
   native.hideToast();
 }
