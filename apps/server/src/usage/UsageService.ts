@@ -46,6 +46,7 @@ import type {
   UsageRecord,
 } from "@t3tools/provider-core/server/usage";
 import { grokUsageFormat } from "./grokTranscriptUsage.ts";
+import { makeImportedHistoryReader } from "./usageImportedHistory.ts";
 import {
   canonicalModelFilter,
   makeUsageDayFormatter,
@@ -460,6 +461,7 @@ export const make = Effect.gen(function* () {
   const ratesCachePath = path.join(config.stateDir, "usage-model-rates.json");
   const scanCachePath = path.join(config.stateDir, SCAN_CACHE_FILE_NAME);
   const summaryCachePath = path.join(config.stateDir, SUMMARY_DISK_CACHE_FILE_NAME);
+  const importedHistory = makeImportedHistoryReader(config.stateDir);
   const statFingerprint = (filePath: string) =>
     fileSystem.stat(filePath).pipe(
       Effect.map((info) => ({
@@ -1349,6 +1351,7 @@ export const make = Effect.gen(function* () {
     readonly records: readonly UsageRecord[];
     readonly malformedRecords: readonly number[];
     readonly cached?: CachedFile;
+    readonly explicitDedupeKeyRecords?: ReadonlySet<UsageRecord>;
   }
 
   interface ScannedDir {
@@ -1363,6 +1366,7 @@ export const make = Effect.gen(function* () {
     /** Every transcript path the walk listed, in walk order, whatever its mtime. */
     readonly walked?: readonly string[];
     readonly refreshing?: true;
+    readonly imported?: true;
   }
 
   const scanTranscriptDir = Effect.fn("UsageService.scanTranscriptDir")(function* (
@@ -1519,7 +1523,7 @@ export const make = Effect.gen(function* () {
     );
 
     // Scan independent transcript directories concurrently with bounded concurrency; Effect.forEach preserves order.
-    const [transcripts, scanDirs] = yield* Effect.all(
+    const [transcripts, scanDirs, imported] = yield* Effect.all(
       [
         Effect.forEach(
           dirs,
@@ -1547,6 +1551,18 @@ export const make = Effect.gen(function* () {
           { concurrency: TRANSCRIPT_DIR_CONCURRENCY },
         ),
         scans,
+        transcriptsFromMemory
+          ? Effect.succeed({
+              sources: importedHistory.cachedSources(),
+              changed: false,
+              version: importedHistory.version(),
+            })
+          : importedHistory
+              .read()
+              .pipe(
+                Effect.provideService(FileSystem.FileSystem, fileSystem),
+                Effect.provideService(Path.Path, path),
+              ),
       ],
       { concurrency: "unbounded" },
     );
@@ -1561,8 +1577,18 @@ export const make = Effect.gen(function* () {
     ) {
       lastScanReaderFreshAtMs = Math.max(lastScanReaderFreshAtMs, startedAtMs);
     }
-    const scanned: readonly ScannedDir[] = [...transcripts, ...pending, ...flattenedScanDirs];
-    return { scanned, effectiveScannedAtMs: oldestReusedScanAtMs };
+    const scanned: readonly ScannedDir[] = [
+      ...transcripts,
+      ...pending,
+      ...flattenedScanDirs,
+      ...imported.sources,
+    ];
+    return {
+      scanned,
+      effectiveScannedAtMs: oldestReusedScanAtMs,
+      importedChanged: imported.changed,
+      importVersion: imported.version,
+    };
   });
 
   const summaryCache = new Map<
@@ -1575,6 +1601,7 @@ export const make = Effect.gen(function* () {
     settings: ServerSettingsValue,
     ratesVer: number,
     cacheVer: number,
+    importVer: number,
   ) =>
     JSON.stringify([
       input.timeZone,
@@ -1587,6 +1614,7 @@ export const make = Effect.gen(function* () {
       settings,
       ratesVer,
       cacheVer,
+      importVer,
     ]);
 
   const rememberSummary = (key: string, summary: UsageSummary, scannedAtMs: number) => {
@@ -1702,7 +1730,7 @@ export const make = Effect.gen(function* () {
     if (maxStaleMs !== undefined && maxStaleMs > 0) {
       yield* loadSavedRates;
       const cachedSummary = summaryCache.get(
-        summaryCacheKey(input, settings, ratesVersion, fileCacheVersion),
+        summaryCacheKey(input, settings, ratesVersion, fileCacheVersion, importedHistory.version()),
       );
       if (cachedSummary !== undefined && startedAtMs - cachedSummary.scannedAtMs <= maxStaleMs) {
         return {
@@ -1766,13 +1794,16 @@ export const make = Effect.gen(function* () {
       return {
         scannedDirs: collected.scanned,
         effectiveScannedAtMs: collected.effectiveScannedAtMs,
+        importedChanged: collected.importedChanged,
+        importVersion: collected.importVersion,
         fromMemory,
       };
     });
-    const [{ scannedDirs, effectiveScannedAtMs, fromMemory }] = yield* Effect.all(
-      [collect, provisional ? Effect.void : ensureRates(false)],
-      { concurrency: 2 },
-    );
+    const [{ scannedDirs, effectiveScannedAtMs, importedChanged, importVersion, fromMemory }] =
+      yield* Effect.all([collect, provisional ? Effect.void : ensureRates(false)], {
+        concurrency: 2,
+      });
+    if (importedChanged) summaryCache.clear();
 
     const priceOverrides = createOverrideRateTable(settings.usagePriceOverrides);
     const modelAliases = resolveModelAliases(settings.usageModelAliases);
@@ -1799,9 +1830,9 @@ export const make = Effect.gen(function* () {
       readonly preFiltered: boolean;
     }
 
-    const filesByDir: DirFileEntry[][] = scannedDirs.map(({ provider, dir, files }) => {
+    const filesByDir: DirFileEntry[][] = scannedDirs.map(({ provider, dir, files, imported }) => {
       const retainedFiles: ScannedFile[] = [...(files ?? [])];
-      if (transcriptFormats.has(provider)) {
+      if (!imported && transcriptFormats.has(provider)) {
         const livePaths = new Set(retainedFiles.map((file) => file.path));
         const isRetained = withinDir(dir);
         for (const [filePath, entry] of fileCache) {
@@ -2000,8 +2031,9 @@ export const make = Effect.gen(function* () {
     const externalCollisions = new Set<string>();
     let staleFileSnapshot = false;
     for (const [dirIndex, files] of filesByDir.entries()) {
-      const dirProvider = scannedDirs[dirIndex]!.provider;
-      const isTranscriptProvider = transcriptFormats.has(dirProvider);
+      const scannedDir = scannedDirs[dirIndex]!;
+      const dirProvider = scannedDir.provider;
+      const isTranscriptProvider = !scannedDir.imported && transcriptFormats.has(dirProvider);
       for (const file of files) {
         allFiles.push(file);
         const resolvedCached =
@@ -2075,6 +2107,19 @@ export const make = Effect.gen(function* () {
       return rollup;
     };
 
+    interface NativeSharedEventPool {
+      readonly keyedEntries: Map<string, string[]>;
+      readonly keyedTotals: Map<string, number>;
+      keyedTotal: number;
+      readonly unkeyedTotals: Map<string, number>;
+      unkeyed: number;
+    }
+
+    const seenImportedKeys = new Set<string>();
+    const nativeSharedExplicitKeyToIdentity = new Map<string, string>();
+    const nativeSharedPools = new Map<string, NativeSharedEventPool>();
+    const nativeSharedKeyCounts = new Map<string, number>();
+
     for (const [
       index,
       {
@@ -2086,6 +2131,7 @@ export const make = Effect.gen(function* () {
         status,
         message,
         refreshing,
+        imported,
         hostId: sourceHostId,
       },
     ] of scannedDirs.entries()) {
@@ -2097,87 +2143,371 @@ export const make = Effect.gen(function* () {
       const sessionIds = new Set<string>();
       let counted = false;
 
-      for (const file of filesByDir[index] ?? []) {
-        const cached = activeCachedFiles.get(file);
-        const canUseRollup =
-          isDaily &&
-          cached !== undefined &&
-          isIsolatedCachedFile(cached) &&
-          !duplicateCachedFiles.has(cached) &&
-          (externalCollisions.size === 0 ||
-            !getFileMeta(cached).uniqueDedupeKeys.some((key) => externalCollisions.has(key))) &&
-          !(
-            sharedSessionProviders.has(provider) &&
-            getFileMeta(cached).sessionIds.some((id) => crossFileSessions.has(id))
-          );
-
-        if (canUseRollup) {
-          const rollup = getOrBuildRollup(cached);
-          const malformedInWindow = file.preFiltered
-            ? file.malformedRecords.length
+      if (imported) {
+        interface PreparedImportedRecord {
+          readonly record: UsageRecord;
+          readonly hasExplicitDedupeKey: boolean;
+        }
+        const preparedFiles: Array<{ readonly records: readonly PreparedImportedRecord[] }> = [];
+        for (const file of filesByDir[index] ?? []) {
+          const records = file.preFiltered
+            ? file.records
+            : file.records.filter(
+                (record) => record.dedupeKey !== null || inWindow(record.timestampMs),
+              );
+          const fileMalformed = file.preFiltered
+            ? file.malformedRecords
             : file.malformedRecords.length === 0
-              ? 0
-              : file.malformedRecords.filter(inWindow).length;
-          const hasRelevant =
-            getFileMeta(cached).hasDedupeKey ||
-            rollup.rawDays.some((day) => day >= input.sinceDay && day <= input.untilDay);
-          if (!hasRelevant && malformedInWindow === 0) continue;
-          malformedRecords += malformedInWindow;
-          if (!hasRelevant) {
+              ? []
+              : file.malformedRecords.filter(inWindow);
+          if (records.length === 0 && fileMalformed.length === 0) continue;
+
+          malformedRecords += fileMalformed.length;
+          if (records.length === 0) {
             skippedFiles += 1;
             continue;
           }
           scannedFiles += 1;
-          for (const bucket of rollup.buckets) {
-            if (aggregator.addPreAggregated(bucket, dir)) {
-              counted = true;
-              for (const sessionId of bucket.sessionIds) sessionIds.add(sessionId);
+          const activeRecords: PreparedImportedRecord[] = [];
+          for (const rawRecord of records) {
+            const record = correctedRecord(rawRecord);
+            // Enforce explicit imported provenance keys before shared-session matching.
+            if (record.dedupeKey !== null) {
+              const importKey = `${record.provider}\u0000${record.dedupeKey}`;
+              if (seenImportedKeys.has(importKey)) continue;
+              seenImportedKeys.add(importKey);
+            }
+            activeRecords.push({
+              record,
+              hasExplicitDedupeKey: file.explicitDedupeKeyRecords?.has(rawRecord) === true,
+            });
+          }
+          preparedFiles.push({ records: activeRecords });
+        }
+
+        // Reconcile native overlap once across all files of this imported source so native slots
+        // are consumed at most once, exact explicit keys match regardless of sessionId/order,
+        // and ties prefer exact native totals before breaking deterministically.
+        const suppressed = new Set<string>();
+        if (nativeSharedPools.size > 0 || nativeSharedExplicitKeyToIdentity.size > 0) {
+          const remainingPools = new Map<string, NativeSharedEventPool>();
+          const getRemainingPool = (identity: string) => {
+            const existing = remainingPools.get(identity);
+            if (existing !== undefined) return existing;
+            const sourcePool = nativeSharedPools.get(identity);
+            if (sourcePool === undefined) return undefined;
+            const cloned: NativeSharedEventPool = {
+              keyedEntries: new Map(
+                [...sourcePool.keyedEntries.entries()].map(([k, v]) => [k, [...v]]),
+              ),
+              keyedTotals: new Map(sourcePool.keyedTotals),
+              keyedTotal: sourcePool.keyedTotal,
+              unkeyedTotals: new Map(sourcePool.unkeyedTotals),
+              unkeyed: sourcePool.unkeyed,
+            };
+            remainingPools.set(identity, cloned);
+            return cloned;
+          };
+          const decrementMapCount = (counts: Map<string, number>, key: string) => {
+            const prev = counts.get(key) ?? 0;
+            if (prev <= 1) counts.delete(key);
+            else counts.set(key, prev - 1);
+          };
+
+          interface OverlapCandidate {
+            readonly slotId: string;
+            readonly record: UsageRecord;
+            readonly hasExplicitDedupeKey: boolean;
+            readonly identity: string | null;
+            readonly totalsKey: string;
+            readonly tieKey: string;
+          }
+          const candidates: OverlapCandidate[] = [];
+          for (const [fileIndex, preparedFile] of preparedFiles.entries()) {
+            for (const [
+              recordIndex,
+              { record, hasExplicitDedupeKey },
+            ] of preparedFile.records.entries()) {
+              const isSharedSession =
+                sharedSessionProviders.has(record.provider) &&
+                crossFileSessions.has(record.sessionId);
+              if (!isSharedSession && !hasExplicitDedupeKey) continue;
+              candidates.push({
+                slotId: `${fileIndex}:${recordIndex}`,
+                record,
+                hasExplicitDedupeKey,
+                identity: isSharedSession
+                  ? encodeUsageRecordKey([
+                      record.provider,
+                      record.sessionId,
+                      record.timestampMs,
+                      record.model,
+                    ])
+                  : null,
+                totalsKey: encodeUsageRecordKey(record.totals),
+                tieKey: encodeUsageRecordKey([
+                  record.totals,
+                  record.reportedCostUsd,
+                  record.speed,
+                  record.cacheCreation1hTokens ?? 0,
+                  record.modelCalls ?? 1,
+                  record.rateModel ?? null,
+                  record.dedupeKey,
+                  record.timestampMs,
+                  record.model,
+                  fileIndex,
+                  recordIndex,
+                ]),
+              });
             }
           }
-          continue;
-        }
 
-        const records = file.preFiltered
-          ? file.records
-          : file.records.filter(
-              (record) => record.dedupeKey !== null || inWindow(record.timestampMs),
-            );
-        const fileMalformed = file.preFiltered
-          ? file.malformedRecords
-          : file.malformedRecords.length === 0
-            ? []
-            : file.malformedRecords.filter(inWindow);
-        if (records.length === 0 && fileMalformed.length === 0) continue;
-
-        malformedRecords += fileMalformed.length;
-        if (records.length === 0) {
-          skippedFiles += 1;
-          continue;
-        }
-        scannedFiles += 1;
-        const eventOccurrences = new Map<string, number>();
-        for (const rawRecord of records) {
-          const record = correctedRecord(rawRecord);
-          let usageRecord = record;
-          if (
-            sharedSessionProviders.has(record.provider) &&
-            crossFileSessions.has(record.sessionId)
-          ) {
-            // Dedupe moved copies but retain repeated equal events within a file, including second-precision timestamps.
-            const key = encodeUsageRecordKey([
-              record.provider,
-              record.sessionId,
-              record.timestampMs,
-              record.model,
-              record.totals,
-            ]);
-            const occurrence = (eventOccurrences.get(key) ?? 0) + 1;
-            eventOccurrences.set(key, occurrence);
-            usageRecord = { ...record, dedupeKey: key + ":" + occurrence };
+          // Pass 1: exact native explicit-key matches (even when sessionId is omitted on the import).
+          for (const candidate of candidates) {
+            if (!candidate.hasExplicitDedupeKey || candidate.record.dedupeKey === null) continue;
+            const explicitMapKey = `${candidate.record.provider}\u0000${candidate.record.dedupeKey}`;
+            const mappedIdentity = nativeSharedExplicitKeyToIdentity.get(explicitMapKey);
+            const candidatePool =
+              candidate.identity !== null ? getRemainingPool(candidate.identity) : undefined;
+            const pool =
+              (candidatePool?.keyedEntries.get(candidate.record.dedupeKey)?.length ?? 0) > 0
+                ? candidatePool
+                : mappedIdentity !== undefined
+                  ? getRemainingPool(mappedIdentity)
+                  : undefined;
+            const entries = pool?.keyedEntries.get(candidate.record.dedupeKey);
+            if (pool !== undefined && entries !== undefined && entries.length > 0) {
+              const nativeTotalsKey = entries.pop()!;
+              pool.keyedTotal -= 1;
+              decrementMapCount(pool.keyedTotals, nativeTotalsKey);
+              suppressed.add(candidate.slotId);
+            } else if (mappedIdentity !== undefined) {
+              suppressed.add(candidate.slotId);
+            }
           }
-          if (aggregator.add(usageRecord, dir)) {
-            counted = true;
-            if (record.sessionId.length > 0) sessionIds.add(record.sessionId);
+
+          const byTieKey = (a: OverlapCandidate, b: OverlapCandidate) =>
+            a.tieKey < b.tieKey ? -1 : a.tieKey > b.tieKey ? 1 : 0;
+
+          // Pass 2a & 3a: exact native totals matches across both classes before differing-totals fallbacks.
+          const pass2 = candidates
+            .filter(
+              (c) => c.hasExplicitDedupeKey && c.identity !== null && !suppressed.has(c.slotId),
+            )
+            .toSorted(byTieKey);
+          for (const candidate of pass2) {
+            const pool = getRemainingPool(candidate.identity!);
+            if (
+              pool !== undefined &&
+              pool.unkeyed > 0 &&
+              (pool.unkeyedTotals.get(candidate.totalsKey) ?? 0) > 0
+            ) {
+              pool.unkeyed -= 1;
+              decrementMapCount(pool.unkeyedTotals, candidate.totalsKey);
+              suppressed.add(candidate.slotId);
+            }
+          }
+
+          const pass3 = candidates
+            .filter(
+              (c) => !c.hasExplicitDedupeKey && c.identity !== null && !suppressed.has(c.slotId),
+            )
+            .toSorted(byTieKey);
+          for (const candidate of pass3) {
+            const pool = getRemainingPool(candidate.identity!);
+            if (pool === undefined) continue;
+            if (pool.keyedTotal > 0 && (pool.keyedTotals.get(candidate.totalsKey) ?? 0) > 0) {
+              pool.keyedTotal -= 1;
+              decrementMapCount(pool.keyedTotals, candidate.totalsKey);
+              suppressed.add(candidate.slotId);
+            } else if (pool.unkeyed > 0 && (pool.unkeyedTotals.get(candidate.totalsKey) ?? 0) > 0) {
+              pool.unkeyed -= 1;
+              decrementMapCount(pool.unkeyedTotals, candidate.totalsKey);
+              suppressed.add(candidate.slotId);
+            }
+          }
+
+          // Pass 2b & 3b: differing-totals fallbacks for any remaining native slots.
+          for (const candidate of pass2) {
+            if (suppressed.has(candidate.slotId)) continue;
+            const pool = getRemainingPool(candidate.identity!);
+            if (pool !== undefined && pool.unkeyed > 0) {
+              pool.unkeyed -= 1;
+              suppressed.add(candidate.slotId);
+            }
+          }
+          for (const candidate of pass3) {
+            if (suppressed.has(candidate.slotId)) continue;
+            const pool = getRemainingPool(candidate.identity!);
+            if (pool === undefined) continue;
+            if (pool.keyedTotal > 0) {
+              pool.keyedTotal -= 1;
+              suppressed.add(candidate.slotId);
+            } else if (pool.unkeyed > 0) {
+              pool.unkeyed -= 1;
+              suppressed.add(candidate.slotId);
+            }
+          }
+        }
+
+        const eventOccurrences = new Map<string, number>();
+        for (const [fileIndex, preparedFile] of preparedFiles.entries()) {
+          for (const [recordIndex, { record }] of preparedFile.records.entries()) {
+            if (suppressed.has(`${fileIndex}:${recordIndex}`)) continue;
+            const isSharedSessionRecord =
+              sharedSessionProviders.has(record.provider) &&
+              crossFileSessions.has(record.sessionId);
+            let usageRecord = record;
+            // Preserve explicit/importId keys on surviving imported records so distinct keys never collapse.
+            if (isSharedSessionRecord && record.dedupeKey === null) {
+              const sharedSynthesisKey = encodeUsageRecordKey([
+                record.provider,
+                record.sessionId,
+                record.timestampMs,
+                record.model,
+                record.totals,
+              ]);
+              const occurrence = (eventOccurrences.get(sharedSynthesisKey) ?? 0) + 1;
+              eventOccurrences.set(sharedSynthesisKey, occurrence);
+              const slotOffset = nativeSharedKeyCounts.get(sharedSynthesisKey) ?? 0;
+              usageRecord = {
+                ...record,
+                dedupeKey: sharedSynthesisKey + ":" + (slotOffset + occurrence),
+              };
+            }
+            if (aggregator.add(usageRecord, dir, { fallback: true })) {
+              counted = true;
+              if (record.sessionId.length > 0) sessionIds.add(record.sessionId);
+            }
+          }
+        }
+      } else {
+        for (const file of filesByDir[index] ?? []) {
+          const cached = activeCachedFiles.get(file);
+          const canUseRollup =
+            isDaily &&
+            cached !== undefined &&
+            isIsolatedCachedFile(cached) &&
+            !duplicateCachedFiles.has(cached) &&
+            (externalCollisions.size === 0 ||
+              !getFileMeta(cached).uniqueDedupeKeys.some((key) => externalCollisions.has(key))) &&
+            !(
+              sharedSessionProviders.has(provider) &&
+              getFileMeta(cached).sessionIds.some((id) => crossFileSessions.has(id))
+            );
+
+          if (canUseRollup) {
+            const rollup = getOrBuildRollup(cached);
+            const malformedInWindow = file.preFiltered
+              ? file.malformedRecords.length
+              : file.malformedRecords.length === 0
+                ? 0
+                : file.malformedRecords.filter(inWindow).length;
+            const hasRelevant =
+              getFileMeta(cached).hasDedupeKey ||
+              rollup.rawDays.some((day) => day >= input.sinceDay && day <= input.untilDay);
+            if (!hasRelevant && malformedInWindow === 0) continue;
+            malformedRecords += malformedInWindow;
+            if (!hasRelevant) {
+              skippedFiles += 1;
+              continue;
+            }
+            scannedFiles += 1;
+            for (const bucket of rollup.buckets) {
+              if (aggregator.addPreAggregated(bucket, dir)) {
+                counted = true;
+                for (const sessionId of bucket.sessionIds) sessionIds.add(sessionId);
+              }
+            }
+            continue;
+          }
+
+          const records = file.preFiltered
+            ? file.records
+            : file.records.filter(
+                (record) => record.dedupeKey !== null || inWindow(record.timestampMs),
+              );
+          const fileMalformed = file.preFiltered
+            ? file.malformedRecords
+            : file.malformedRecords.length === 0
+              ? []
+              : file.malformedRecords.filter(inWindow);
+          if (records.length === 0 && fileMalformed.length === 0) continue;
+
+          malformedRecords += fileMalformed.length;
+          if (records.length === 0) {
+            skippedFiles += 1;
+            continue;
+          }
+          scannedFiles += 1;
+          const eventOccurrences = new Map<string, number>();
+          for (const rawRecord of records) {
+            const record = correctedRecord(rawRecord);
+            const isSharedSessionRecord =
+              sharedSessionProviders.has(record.provider) &&
+              crossFileSessions.has(record.sessionId);
+            let usageRecord = record;
+            let sharedSynthesisKey: string | null = null;
+            if (isSharedSessionRecord) {
+              // Dedupe moved copies but retain repeated equal events within a file, including second-precision timestamps.
+              sharedSynthesisKey = encodeUsageRecordKey([
+                record.provider,
+                record.sessionId,
+                record.timestampMs,
+                record.model,
+                record.totals,
+              ]);
+              const occurrence = (eventOccurrences.get(sharedSynthesisKey) ?? 0) + 1;
+              eventOccurrences.set(sharedSynthesisKey, occurrence);
+              usageRecord = { ...record, dedupeKey: sharedSynthesisKey + ":" + occurrence };
+            }
+            if (aggregator.add(usageRecord, dir)) {
+              counted = true;
+              if (record.sessionId.length > 0) sessionIds.add(record.sessionId);
+              if (isSharedSessionRecord) {
+                const sharedEventIdentity = encodeUsageRecordKey([
+                  record.provider,
+                  record.sessionId,
+                  record.timestampMs,
+                  record.model,
+                ]);
+                const totalsKey = encodeUsageRecordKey(record.totals);
+                let pool = nativeSharedPools.get(sharedEventIdentity);
+                if (pool === undefined) {
+                  pool = {
+                    keyedEntries: new Map<string, string[]>(),
+                    keyedTotals: new Map<string, number>(),
+                    keyedTotal: 0,
+                    unkeyedTotals: new Map<string, number>(),
+                    unkeyed: 0,
+                  };
+                  nativeSharedPools.set(sharedEventIdentity, pool);
+                }
+                if (record.dedupeKey === null) {
+                  pool.unkeyed += 1;
+                  pool.unkeyedTotals.set(totalsKey, (pool.unkeyedTotals.get(totalsKey) ?? 0) + 1);
+                } else {
+                  let entries = pool.keyedEntries.get(record.dedupeKey);
+                  if (entries === undefined) {
+                    entries = [];
+                    pool.keyedEntries.set(record.dedupeKey, entries);
+                  }
+                  entries.push(totalsKey);
+                  pool.keyedTotals.set(totalsKey, (pool.keyedTotals.get(totalsKey) ?? 0) + 1);
+                  pool.keyedTotal += 1;
+                  nativeSharedExplicitKeyToIdentity.set(
+                    `${record.provider}\u0000${record.dedupeKey}`,
+                    sharedEventIdentity,
+                  );
+                }
+                if (sharedSynthesisKey !== null) {
+                  nativeSharedKeyCounts.set(
+                    sharedSynthesisKey,
+                    (nativeSharedKeyCounts.get(sharedSynthesisKey) ?? 0) + 1,
+                  );
+                }
+              }
+            }
           }
         }
       }
@@ -2194,7 +2524,7 @@ export const make = Effect.gen(function* () {
         },
         status:
           files === null && scannedFiles === 0
-            ? "missing"
+            ? (status ?? "missing")
             : malformedRecords > 0
               ? status === undefined || status === "ok"
                 ? "partial"
@@ -2212,9 +2542,10 @@ export const make = Effect.gen(function* () {
             : sourceMessage,
         // A saved answer misses what changed since its scan, so the client must ask again. An
         // empty source stays unmarked: it would only flash a loading row.
-        ...(refreshing || (fromMemory && counted && transcriptFormats.has(provider))
+        ...(refreshing || (!imported && fromMemory && counted && transcriptFormats.has(provider))
           ? { refreshing: true }
           : {}),
+        ...(imported ? { imported: true as const } : {}),
       });
     }
 
@@ -2284,6 +2615,7 @@ export const make = Effect.gen(function* () {
       !fromMemory &&
       !staleFileSnapshot &&
       scanFileCacheVersion === fileCacheVersion &&
+      importVersion === importedHistory.version() &&
       pendingAccessRequests.length === 0 &&
       !sources.some(
         (source) =>
@@ -2291,7 +2623,7 @@ export const make = Effect.gen(function* () {
       );
     if (isSettledSummary) {
       rememberSummary(
-        summaryCacheKey(input, settings, scanRatesVersion, scanFileCacheVersion),
+        summaryCacheKey(input, settings, scanRatesVersion, scanFileCacheVersion, importVersion),
         summary,
         effectiveScannedAtMs,
       );

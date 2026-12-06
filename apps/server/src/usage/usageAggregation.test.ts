@@ -193,4 +193,36 @@ describe("UsageAggregator", () => {
     expect(result.buckets[0]?.costUsd).toBeCloseTo(0.00925, 9);
     expect(result.buckets[0]?.unpricedRecords).toBe(0);
   });
+
+  it("keeps native records authoritative when a fallback copy shares a dedupe key", () => {
+    const aggregator = new UsageAggregator({
+      timeZone: "UTC",
+      sinceDay: "2026-08-01",
+      untilDay: "2026-08-31",
+      rates,
+    });
+    aggregator.add(
+      record({
+        dedupeKey: "msg_1:req_1",
+        reportedCostUsd: 1,
+        totals: { ...record().totals, outputTokens: 50 },
+      }),
+    );
+    const added = aggregator.add(
+      record({
+        dedupeKey: "msg_1:req_1",
+        reportedCostUsd: 9,
+        totals: { ...record().totals, outputTokens: 500 },
+      }),
+      "imported:aiusage",
+      { fallback: true },
+    );
+    const result = aggregator.finish();
+
+    expect(added).toBe(false);
+    expect(result.duplicatesDropped).toBe(1);
+    expect(result.buckets).toHaveLength(1);
+    expect(result.buckets[0]?.totals.outputTokens).toBe(50);
+    expect(result.buckets[0]?.costUsd).toBe(1);
+  });
 });

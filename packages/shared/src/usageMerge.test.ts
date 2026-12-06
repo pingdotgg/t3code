@@ -363,4 +363,117 @@ describe("mergeUsage", () => {
       }
     });
   });
+
+  it("prefers a live native source over an imported mirror while keeping distinct historical gap imports", () => {
+    const msiLiveSource = {
+      provider: "codex" as const,
+      hostId: "aaronmsi-windows",
+      homePath: "C:\\Users\\aaron\\.codex\\sessions",
+      volumeId: "vol-msi",
+      physicalSourceId: "msi-codex-physical",
+      distinctSessions: 2,
+    };
+    const msiMirrorSource = {
+      provider: "codex" as const,
+      hostId: "aaronmsi-windows",
+      homePath: "imported:msi-mirror",
+      volumeId: "imported:msi-mirror",
+      physicalSourceId: "msi-codex-physical",
+      distinctSessions: 4,
+    };
+    const msiGapSource = {
+      provider: "codex" as const,
+      hostId: "aaronmsi-windows",
+      homePath: "imported:msi-gap",
+      volumeId: "imported:msi-gap",
+      distinctSessions: 3,
+    };
+    const liveNative: UsageSummary = {
+      ...summary(
+        [
+          bucket({
+            day: "2026-08-10" as UsageDay,
+            provider: "codex",
+            model: "gpt-5.6-sol",
+            sourcePath: msiLiveSource.homePath,
+            costUsd: 12,
+            records: 3,
+            sessions: 2,
+          }),
+        ],
+        [msiLiveSource],
+      ),
+      readAt: "2026-08-10T01:00:00.000Z",
+    };
+    const importedMirrorAndGap: UsageSummary = {
+      ...summary(
+        [
+          bucket({
+            day: "2026-08-10" as UsageDay,
+            provider: "codex",
+            model: "gpt-5.6-sol",
+            sourcePath: msiMirrorSource.homePath,
+            costUsd: 99,
+            records: 9,
+            sessions: 4,
+          }),
+          bucket({
+            day: "2026-08-05" as UsageDay,
+            provider: "codex",
+            model: "gpt-5.6-sol",
+            sourcePath: msiGapSource.homePath,
+            costUsd: 4,
+            records: 2,
+            sessions: 3,
+          }),
+        ],
+        [msiMirrorSource, msiGapSource],
+      ),
+      readAt: "2026-08-11T01:00:00.000Z",
+      sources: summary([], [msiMirrorSource, msiGapSource]).sources.map((source) => ({
+        ...source,
+        imported: true,
+      })),
+    };
+
+    const whenOffline = mergeUsage(
+      [environment("g14", importedMirrorAndGap)],
+      USAGE_CONTRACT_VERSION,
+    );
+    expect(whenOffline.costUsd).toBe(103);
+    expect(whenOffline.records).toBe(11);
+    expect(whenOffline.sessions).toBe(7);
+
+    const whenOnline = mergeUsage(
+      [environment("g14", importedMirrorAndGap), environment("msi", liveNative)],
+      USAGE_CONTRACT_VERSION,
+    );
+    expect(whenOnline.costUsd).toBe(16);
+    expect(whenOnline.records).toBe(5);
+    expect(whenOnline.sessions).toBe(5);
+    expect(whenOnline.daily.map(({ day, costUsd }) => [day, costUsd])).toEqual([
+      ["2026-08-05", 4],
+      ["2026-08-10", 12],
+    ]);
+    expect(whenOnline.duplicateSources).toEqual([`g14: ${msiMirrorSource.homePath}`]);
+
+    const failedNative: UsageSummary = {
+      ...summary([], [msiLiveSource]),
+      readAt: "2026-08-12T01:00:00.000Z",
+      sources: [
+        {
+          ...summary([], [msiLiveSource]).sources[0]!,
+          status: "failed",
+          distinctSessions: 0,
+        },
+      ],
+    };
+    const whenNativeFailed = mergeUsage(
+      [environment("g14", importedMirrorAndGap), environment("msi", failedNative)],
+      USAGE_CONTRACT_VERSION,
+    );
+    expect(whenNativeFailed.costUsd).toBe(103);
+    expect(whenNativeFailed.records).toBe(11);
+    expect(whenNativeFailed.sessions).toBe(7);
+  });
 });

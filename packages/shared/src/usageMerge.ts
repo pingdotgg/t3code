@@ -181,10 +181,20 @@ function claimSources(
       a.environmentId.localeCompare(b.environmentId),
   );
 
-  for (const status of ["ok", "partial", "failed"] as const) {
+  // Prefer usable native scans over imported copies, but do not let a failed native scan hide usable imported history.
+  const precedence: readonly (readonly [boolean, UsageSource["status"]])[] = [
+    [false, "ok"],
+    [false, "partial"],
+    [true, "ok"],
+    [true, "partial"],
+    [false, "failed"],
+    [true, "failed"],
+  ];
+
+  for (const [imported, status] of precedence) {
     for (const environment of ordered) {
       for (const source of environment.summary.sources) {
-        if (source.status !== status) continue;
+        if ((source.imported === true) !== imported || source.status !== status) continue;
         const key = sourceKey(source.fingerprint);
         if (ownerScanByFingerprint.has(key)) {
           duplicates.push(`${environment.label}: ${source.fingerprint.resolvedHomePath}`);
@@ -199,12 +209,13 @@ function claimSources(
   // Keep cells unique to newer partial scans; aggregates cannot reconcile overlapping records without double-counting.
   for (const environment of ordered) {
     for (const source of environment.summary.sources) {
-      if (source.status !== "partial") continue;
+      if (source.status !== "partial" || source.imported === true) continue;
       const key = sourceKey(source.fingerprint);
       const owner = ownerScanByFingerprint.get(key);
       // A scan under another model filter counts different records, so its cells are not missing ones.
       if (
         owner?.source.status !== "ok" ||
+        owner.source.imported === true ||
         Date.parse(environment.summary.readAt) <= Date.parse(owner.environment.summary.readAt) ||
         JSON.stringify(environment.summary.modelFilter) !==
           JSON.stringify(owner.environment.summary.modelFilter)
