@@ -1,23 +1,27 @@
+import {
+  type CardAgentSendOutcome,
+  cardAgentRoleLabel,
+  cardAgentSendOutcomeText,
+  cardAgentTakesMessages,
+  transcriptToolStateLabel,
+} from "@t3tools/client-runtime/context-agent-board-presentation";
 import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
 import {
   AuthOrchestrationOperateScope,
   ContextAgentCommandError,
   type ContextAgentBoardAgent,
-  type ContextAgentCardAgentMessageDelivery,
   type ContextAgentCardAgentUpdate,
   type ContextAgentTranscriptMessage,
-  type ContextAgentTranscriptTool,
   type EnvironmentId,
   type ThreadId,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { msg, T, useGT, useMessages } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
 import { CheckIcon, CircleDashedIcon, SendIcon, XIcon } from "lucide-react";
 import { useState } from "react";
 
-import type { MessageResolver } from "~/i18n/messages";
 import { cn } from "~/lib/utils";
 import { contextAgentBoardEnvironment } from "../../state/contextAgentBoard";
 import { useEnvironmentQuery } from "../../state/query";
@@ -31,61 +35,13 @@ import {
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
 import { Textarea } from "../ui/textarea";
-import { CARD_AGENT_ROLE_ICONS, cardAgentRoleLabel } from "./cardAgentPresentation";
+import { CARD_AGENT_ROLE_ICONS } from "./cardAgentPresentation";
 
 const MESSAGES_PER_PAGE = 50;
 /** The most messages one view may ask for, as the subscription's contract caps it. */
 const MOST_MESSAGES = 500;
 
 const isCommandError = Schema.is(ContextAgentCommandError);
-
-type SendOutcome =
-  | { readonly _tag: "Sent"; readonly delivery: ContextAgentCardAgentMessageDelivery }
-  | { readonly _tag: "Failed"; readonly reason: ContextAgentCommandError["reason"] | null };
-
-function sendOutcomeText(outcome: SendOutcome, resolve: MessageResolver): string {
-  if (outcome._tag === "Sent") {
-    switch (outcome.delivery) {
-      case "queued":
-        return resolve(msg("Queued. The agent reads it when its current tool call returns."));
-      case "card_reopened":
-        return resolve(msg("The card was reopened. The agent continues from your message."));
-      case "sent_to_planner":
-        return resolve(msg("The card cannot reopen, so your message went to the Goal's planner."));
-    }
-  }
-  switch (outcome.reason) {
-    case "unknown_thread":
-      return resolve(msg("This thread does not run on context-agent yet."));
-    case "unreachable":
-      return resolve(msg("context-agent did not answer. Try again."));
-    case "agent_not_found":
-      return resolve(msg("context-agent no longer knows this agent."));
-    case "agent_finished":
-      return resolve(msg("This agent has ended, and a message does not wake it."));
-    case "empty_message":
-      return resolve(msg("Write a message first."));
-    // Refusals of answers, which a message does not get.
-    case "facts_changed":
-    case "answer_conflict":
-    case "not_waiting":
-    case "refused":
-      return resolve(msg("context-agent refused the message."));
-    case null:
-      return resolve(msg("Could not send the message."));
-  }
-}
-
-function toolStateLabel(state: ContextAgentTranscriptTool["state"], resolve: MessageResolver) {
-  switch (state) {
-    case "running":
-      return resolve(msg("Running", { $context: "state of a tool call" }));
-    case "done":
-      return resolve(msg("Done", { $context: "state of a tool call" }));
-    case "failed":
-      return resolve(msg("Failed", { $context: "state of a tool call" }));
-  }
-}
 
 const TOOL_STATE_ICONS = {
   running: CircleDashedIcon,
@@ -126,7 +82,7 @@ function TranscriptMessage({ message }: { readonly message: ContextAgentTranscri
                   className={cn("size-3 shrink-0", tool.state === "failed" && "text-destructive")}
                 />
                 <span className="min-w-0 truncate font-mono">{tool.name}</span>
-                <span className="sr-only">{toolStateLabel(tool.state, m)}</span>
+                <span className="sr-only">{transcriptToolStateLabel(tool.state, m)}</span>
               </li>
             );
           })}
@@ -176,9 +132,9 @@ function CardAgentComposer(props: {
   });
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
-  const [outcome, setOutcome] = useState<SendOutcome | null>(null);
+  const [outcome, setOutcome] = useState<CardAgentSendOutcome | null>(null);
   // A card's agent wakes on a message after it ends; a check or a merge does not.
-  const closed = agent.role !== "card" && agent.status !== "running";
+  const closed = !cardAgentTakesMessages(agent);
   const text = draft.trim();
 
   const send = async () => {
@@ -242,7 +198,7 @@ function CardAgentComposer(props: {
             ? gt("Checks and merges take no messages after they end.")
             : outcome === null
               ? null
-              : sendOutcomeText(outcome, m)}
+              : cardAgentSendOutcomeText(outcome, m)}
         </p>
         <Button type="submit" size="xs" disabled={sending || closed || text === ""}>
           {sending ? <Spinner size="xs" /> : <SendIcon aria-hidden />}

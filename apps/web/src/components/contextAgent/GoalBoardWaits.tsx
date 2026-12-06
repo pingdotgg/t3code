@@ -1,31 +1,34 @@
+import {
+  type BoardCommandOutcome,
+  boardCommandOutcomeText,
+  cardAgentTitle,
+  DECISION_TITLES,
+  decisionChoiceLabel,
+  decisionDetailText,
+} from "@t3tools/client-runtime/context-agent-board-presentation";
 import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
 import {
   ContextAgentCommandError,
   type ContextAgentBoardAgent,
   type ContextAgentBoardCard,
   type ContextAgentCommand,
-  type ContextAgentCommandResult,
   type ContextAgentDecision,
   type ContextAgentToolApproval,
   type EnvironmentId,
   type ThreadId,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
-import * as Match from "effect/Match";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { msg, useGT, useMessages } from "gt-react";
+import { useGT, useMessages } from "gt-react";
 import { ShieldQuestionIcon } from "lucide-react";
 import { useState } from "react";
 
-import type { MessageResolver } from "~/i18n/messages";
 import { cn } from "~/lib/utils";
 import { contextAgentBoardEnvironment } from "../../state/contextAgentBoard";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { Button, InlineButton } from "../ui/button";
 import { Spinner } from "../ui/spinner";
-import { cardAgentTitle } from "./cardAgentPresentation";
-import { DECISION_TITLES, decisionChoiceLabel } from "./goalBoardPresentation";
 
 /** The thread whose board a wait is on, and whether this client may answer it. */
 export interface WaitContext {
@@ -36,28 +39,6 @@ export interface WaitContext {
 
 const isCommandError = Schema.is(ContextAgentCommandError);
 
-type CommandOutcome =
-  | { readonly _tag: "Done"; readonly result: ContextAgentCommandResult }
-  | { readonly _tag: "Failed"; readonly reason: ContextAgentCommandError["reason"] | null };
-
-/** What became of an answer, in a line; null when it needs no words. */
-function outcomeText(outcome: CommandOutcome, resolve: MessageResolver): string | null {
-  if (outcome._tag === "Done") {
-    return outcome.result._tag === "CardCancelled" && outcome.result.requested
-      ? resolve(msg("The card is running; the Goal's planner will cancel it."))
-      : null;
-  }
-  return Match.value(outcome.reason).pipe(
-    Match.when("unreachable", () => resolve(msg("context-agent did not answer. Try again."))),
-    Match.when("facts_changed", () =>
-      resolve(msg("The situation changed while you looked. Read it again and choose.")),
-    ),
-    Match.when("answer_conflict", () => resolve(msg("Another answer was recorded first."))),
-    Match.when("not_waiting", () => resolve(msg("This no longer waits for you."))),
-    Match.orElse(() => resolve(msg("context-agent refused the answer."))),
-  );
-}
-
 /** Runs one command on the board, with whether it runs now and what became of the last one. */
 function useBoardCommand(context: WaitContext) {
   const m = useMessages();
@@ -65,7 +46,7 @@ function useBoardCommand(context: WaitContext) {
     reportFailure: false,
   });
   const [busy, setBusy] = useState(false);
-  const [outcome, setOutcome] = useState<CommandOutcome | null>(null);
+  const [outcome, setOutcome] = useState<BoardCommandOutcome | null>(null);
   const run = async (command: ContextAgentCommand) => {
     if (busy) return;
     setBusy(true);
@@ -83,7 +64,7 @@ function useBoardCommand(context: WaitContext) {
     const error = Option.getOrNull(Cause.findErrorOption(result.cause));
     setOutcome({ _tag: "Failed", reason: isCommandError(error) ? error.reason : null });
   };
-  const text = outcome === null ? null : outcomeText(outcome, m);
+  const text = outcome === null ? null : boardCommandOutcomeText(outcome, m);
   const status =
     text === null ? null : (
       <p
@@ -99,47 +80,14 @@ function useBoardCommand(context: WaitContext) {
   return { run, busy, status };
 }
 
-/** A file list the panel shows in a line; long ones end with how many more. */
-const fileList = (files: ReadonlyArray<string>) => files.join(", ");
-
 /** What the decision asks, from the facts the board read. */
 function DecisionDetail({ decision }: { readonly decision: ContextAgentDecision }) {
-  const gt = useGT();
-  const detail = Match.valueTags(decision.question, {
-    IntegrationConflict: ({ files }) =>
-      gt(
-        "Its work kept conflicting with the Goal branch in {files}. The merge is left in progress in the card's folder.",
-        { files: fileList(files) },
-      ),
-    ImpactUnclear: ({ fromGoalVersion, toGoalVersion }) =>
-      gt(
-        "The planner could not tell what the change from Goal v{from} to v{to} means for this card.",
-        { from: fromGoalVersion, to: toGoalVersion },
-      ),
-    RetryExhausted: ({ attempts }) =>
-      gt("It failed {attempts} times without finishing.", { attempts }),
-    ProtectedBranchMerge: ({ targetBranch, pullRequestAvailable }) =>
-      pullRequestAvailable
-        ? gt(
-            "{branch} is protected, so the Goal never merges into it by itself. Open a pull request, or merge it yourself.",
-            { branch: targetBranch },
-          )
-        : gt(
-            "{branch} is protected, so the Goal never merges into it by itself. No pull request can be opened without the GitHub CLI; the Goal branch stays for you to merge.",
-            { branch: targetBranch },
-          ),
-    MergeConflict: ({ targetBranch, files }) =>
-      gt("Merging {branch} into the Goal branch conflicted in {files}.", {
-        branch: targetBranch,
-        files: fileList(files),
-      }),
-    FileOverlap: ({ otherCardId, files }) =>
-      gt(
-        "Card {card} of another Goal changed {files} and has not merged yet. Choose which goes first.",
-        { card: otherCardId, files: fileList(files) },
-      ),
-  });
-  return <p className="whitespace-pre-wrap wrap-anywhere text-muted-foreground">{detail}</p>;
+  const m = useMessages();
+  return (
+    <p className="whitespace-pre-wrap wrap-anywhere text-muted-foreground">
+      {decisionDetailText(decision.question, m)}
+    </p>
+  );
 }
 
 /** A card's decision with its answers; a client that cannot run the thread only reads it. */

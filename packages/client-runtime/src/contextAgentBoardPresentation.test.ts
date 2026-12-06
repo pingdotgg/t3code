@@ -1,19 +1,21 @@
-import type {
-  ContextAgentBoardAgent,
-  ContextAgentBoardCard,
-  ContextAgentGoalBoard,
+import {
+  EnvironmentId,
+  ThreadId,
+  type ContextAgentBoardAgent,
+  type ContextAgentBoardCard,
+  type ContextAgentGoalBoard,
 } from "@t3tools/contracts";
+import { mFallback as m } from "gt-i18n";
 import { expect, it } from "vite-plus/test";
-
-import { m } from "~/i18n/messages";
 
 import {
   boardWaitingCount,
   cardCurrentAgent,
+  createGoalAttentionGate,
   decisionChoiceLabel,
   goalBoardState,
   groupBoardCards,
-} from "./goalBoardPresentation";
+} from "./contextAgentBoardPresentation.ts";
 
 const card = (
   id: string,
@@ -169,4 +171,23 @@ it("words an answer by what it does for its kind of decision", () => {
   expect(m(decisionChoiceLabel("MergeConflict", "resolved"))).toBe("I resolved it; merge again");
   expect(m(decisionChoiceLabel("MergeConflict", "stop"))).toBe("Stop merging by itself");
   expect(m(decisionChoiceLabel("RetryExhausted", "stop"))).toBe("Stop the card");
+});
+
+const attention = (key: string, threadId = "thread") => ({
+  threadId: ThreadId.make(threadId),
+  threadTitle: "Ship the parser",
+  reason: "decision" as const,
+  key,
+});
+
+it("tells the same waits of a thread once, though the subscription reads them again", () => {
+  const isNew = createGoalAttentionGate();
+  const here = EnvironmentId.make("here");
+  const there = EnvironmentId.make("there");
+  expect(isNew(here, attention("decision:r1"))).toBe(true);
+  // The subscription's last value again, as after a reconnect.
+  expect(isNew(here, attention("decision:r1"))).toBe(false);
+  expect(isNew(here, attention("decision:r2"))).toBe(true);
+  expect(isNew(here, attention("decision:r1", "other"))).toBe(true);
+  expect(isNew(there, attention("decision:r1"))).toBe(true);
 });

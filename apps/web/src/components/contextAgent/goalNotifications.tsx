@@ -1,3 +1,7 @@
+import {
+  createGoalAttentionGate,
+  GOAL_ATTENTION_TITLES,
+} from "@t3tools/client-runtime/context-agent-board-presentation";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import type {
@@ -28,16 +32,6 @@ import {
   threadNotificationTag,
 } from "../../threadNotifications";
 import { toastManager } from "../ui/toast";
-import { createGoalAttentionGate } from "./goalNotifications.logic";
-
-const TITLES = {
-  decision: msg("Decision needed", {
-    $context: "notification: a context-agent Goal asks a person",
-  }),
-  approval: msg("Approval needed"),
-  completed: msg("Goal completed", { $context: "notification about a context-agent Goal" }),
-  failed: msg("Goal failed", { $context: "notification about a context-agent Goal" }),
-} satisfies Record<ContextAgentAttentionReason, string>;
 
 const ended = (reason: ContextAgentAttentionReason) =>
   reason === "completed" || reason === "failed";
@@ -68,7 +62,7 @@ export function startContextAgentGoalNotifications(
     const key = threadKey({ environmentId, threadId: attention.threadId });
     if (registry.get(environmentThreadShells.hiddenThreadKeysAtom).has(key)) return;
     const { notificationMode: mode, inAppNotificationsEnabled } = getClientSettings();
-    const title = m(TITLES[attention.reason]);
+    const title = m(GOAL_ATTENTION_TITLES[attention.reason]);
     if (hasNotificationSound(mode)) {
       void playNotificationSound(ended(attention.reason) ? "completion" : "input", () =>
         hasNotificationSound(getClientSettings().notificationMode),

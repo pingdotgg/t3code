@@ -700,6 +700,10 @@
       "types": "./src/state/contextAgentBoard.ts",
       "default": "./src/state/contextAgentBoard.ts"
     },
+    "./context-agent-board-presentation": {
+      "types": "./src/contextAgentBoardPresentation.ts",
+      "default": "./src/contextAgentBoardPresentation.ts"
+    },
     "./source-control-clients": {
       "types": "./src/sourceControlClients.ts",
       "default": "./src/sourceControlClients.ts"
