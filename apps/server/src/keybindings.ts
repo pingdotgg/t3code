@@ -173,20 +173,82 @@ function matchesPlatformShortcut(
   );
 }
 
-function sharesPhysicalShortcut(left: KeybindingRule, right: KeybindingRule): boolean {
+function evaluateWhenNode(
+  node: KeybindingWhenNode | null | undefined,
+  env: ReadonlyMap<string, boolean>,
+): boolean {
+  if (!node) return true;
+  switch (node.type) {
+    case "identifier":
+      if (node.name === "true") return true;
+      if (node.name === "false") return false;
+      return env.get(node.name) ?? false;
+    case "not":
+      return !evaluateWhenNode(node.node, env);
+    case "and":
+      return evaluateWhenNode(node.left, env) && evaluateWhenNode(node.right, env);
+    case "or":
+      return evaluateWhenNode(node.left, env) || evaluateWhenNode(node.right, env);
+  }
+}
+
+function collectWhenVariables(node: KeybindingWhenNode | null | undefined, out: Set<string>): void {
+  if (!node) return;
+  switch (node.type) {
+    case "identifier":
+      if (node.name !== "true" && node.name !== "false" && node.name !== "isMac") {
+        out.add(node.name);
+      }
+      return;
+    case "not":
+      collectWhenVariables(node.node, out);
+      return;
+    case "and":
+    case "or":
+      collectWhenVariables(node.left, out);
+      collectWhenVariables(node.right, out);
+      return;
+  }
+}
+
+function whenConditionsOverlap(
+  leftWhen: string | undefined,
+  rightWhen: string | undefined,
+  isMac: boolean,
+): boolean {
+  const leftAst = leftWhen === undefined ? undefined : parseKeybindingWhenExpression(leftWhen);
+  const rightAst = rightWhen === undefined ? undefined : parseKeybindingWhenExpression(rightWhen);
+  if ((leftWhen !== undefined && !leftAst) || (rightWhen !== undefined && !rightAst)) {
+    return true;
+  }
+  const variables = new Set<string>();
+  collectWhenVariables(leftAst, variables);
+  collectWhenVariables(rightAst, variables);
+  if (variables.size > 8) return true;
+  const names = [...variables];
+  const env = new Map<string, boolean>([["isMac", isMac]]);
+  const total = 1 << names.length;
+  for (let mask = 0; mask < total; mask += 1) {
+    for (let index = 0; index < names.length; index += 1) {
+      env.set(names[index]!, ((mask >> index) & 1) === 1);
+    }
+    if (evaluateWhenNode(leftAst, env) && evaluateWhenNode(rightAst, env)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function rulesOverlap(left: KeybindingRule, right: KeybindingRule): boolean {
   const leftShortcut = parseKeybindingShortcut(left.key);
   const rightShortcut = parseKeybindingShortcut(right.key);
   if (!leftShortcut || !rightShortcut) return false;
   return (
-    matchesPlatformShortcut(leftShortcut, rightShortcut, true) ||
-    matchesPlatformShortcut(leftShortcut, rightShortcut, false)
+    (matchesPlatformShortcut(leftShortcut, rightShortcut, true) &&
+      whenConditionsOverlap(left.when, right.when, true)) ||
+    (matchesPlatformShortcut(leftShortcut, rightShortcut, false) &&
+      whenConditionsOverlap(left.when, right.when, false))
   );
-}
-
-function isDisabledWhenExpression(when: string | undefined): boolean {
-  if (when === undefined) return false;
-  const parsed = parseKeybindingWhenExpression(when);
-  return parsed?.type === "identifier" && parsed.name === "false";
 }
 
 function keybindingRuleFromInput(input: ServerRemoveKeybindingInput): KeybindingRule {
@@ -670,11 +732,10 @@ const make = Effect.gen(function* () {
             }
             if (
               firstOverlappingCustomIndex === -1 &&
-              !isDisabledWhenExpression(entry.when) &&
               !DEFAULT_KEYBINDINGS.some((defaultRule) =>
                 isSameKeybindingRule(entry, defaultRule),
               ) &&
-              sharesPhysicalShortcut(entry, rule)
+              rulesOverlap(entry, rule)
             ) {
               firstOverlappingCustomIndex = index;
             }

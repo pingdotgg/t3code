@@ -606,7 +606,15 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
         const withoutSteerCommand = SharedKeybindings.DEFAULT_KEYBINDINGS.filter(
           (rule) => rule.command !== "thread.steerQueuedMessage",
         );
-        yield* writeKeybindingsConfig(keybindingsConfigPath, withoutSteerCommand);
+        const disjointLeadingCustom = {
+          key: "ctrl+enter",
+          command: "script.terminal-only.run",
+          when: "terminalFocus",
+        } as const;
+        yield* writeKeybindingsConfig(keybindingsConfigPath, [
+          disjointLeadingCustom,
+          ...withoutSteerCommand,
+        ]);
         yield* keybindings.syncDefaultKeybindingsOnStartup;
 
         const afterMissingSteer = yield* readKeybindingsConfig(keybindingsConfigPath);
