@@ -994,7 +994,7 @@ function ChatsContent() {
     // A recalled search has no other visible sign, so its chip shows on Android too.
     const shownChips =
       Platform.OS === "android"
-        ? rowChips.filter((chip) => chip.id === "recalled-search")
+        ? rowChips.filter((chip) => "id" in chip && chip.id === "recalled-search")
         : rowChips;
     const chips =
       environmentCount > 0 && shownChips.length > 0

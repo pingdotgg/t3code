@@ -123,7 +123,7 @@ export interface ChipButton {
   readonly onPress: () => void;
   /** Filled like an active FilterMenuChip. */
   readonly active?: boolean;
-  /** Optional leading SF Symbol; hides the trailing chevron when set without `showChevron`. */
+  /** Optional leading SF Symbol; replaces the trailing chevron. */
   readonly icon?: string;
   /** Pressing removes what the chip shows, so it carries a cross where a picker has a chevron. */
   readonly dismisses?: boolean;

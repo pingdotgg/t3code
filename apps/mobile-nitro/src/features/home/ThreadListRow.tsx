@@ -1459,7 +1459,7 @@ function ThreadListRowView(props: ThreadRowData) {
   );
   if (selectionMode) {
     return (
-      <View style={background}>
+      <View style={background} {...(sidebarPane ? { layout: SIDEBAR_ROW_LAYOUT } : {})}>
         <View isUserInteractionEnabled={false}>{rowContent}</View>
         <MenuOverlay
           items={[]}
