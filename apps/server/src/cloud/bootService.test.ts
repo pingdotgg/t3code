@@ -1355,6 +1355,22 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
     }),
   );
 
+  it.effect("installs with an already pinned runtime without contacting the update mirror", () =>
+    Effect.gen(function* () {
+      const { service, releases } = yield* makeHarness();
+
+      yield* service.install({
+        updates: {
+          releaseBaseUrl: "https://updates.example.com/t3code",
+          requirePublishedRelease: true,
+        },
+      });
+
+      expect(releases.requests).toEqual([]);
+      expect((yield* service.status).current).toBe(true);
+    }),
+  );
+
   it.effect("ignores a bootout for an agent that is not loaded", () =>
     Effect.gen(function* () {
       const { service, control } = yield* makeHarness("darwin");

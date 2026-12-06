@@ -28,6 +28,7 @@ import {
 } from "../serviceLauncher.ts";
 import {
   ensurePinnedRuntimeInstalled,
+  isPinnedRuntimeUpdatesRefusedError,
   launcherOwnsVersionsDir,
   pinnedRuntimeCommand,
   pinnedRuntimePaths,
@@ -1380,17 +1381,16 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
     }
 
     // A managed policy that turns updates off still lets an installed runtime run the service;
-    // only the download it would otherwise do is refused.
-    if (options?.updates?.refusal !== undefined) {
-      const [entryExists, sentinel] = yield* Effect.all([
-        fs.exists(runtimePaths.entryPath),
-        fs.readFileString(runtimePaths.sentinelPath).pipe(Effect.option),
-      ]).pipe(Effect.mapError((cause) => new BootServiceInstallError({ cause })));
-      const runtimeInstalled =
-        entryExists && Option.isSome(sentinel) && sentinel.value.trim() === input.cliVersion;
-      if (!runtimeInstalled) {
-        return yield* new BootServiceUpdatesRefusedError({ reason: options.updates.refusal });
-      }
+    // only the download it would otherwise do is refused. The installer rechecks this, because a
+    // prune in another process can remove the cached runtime between the two reads.
+    const [entryExists, sentinel] = yield* Effect.all([
+      fs.exists(runtimePaths.entryPath),
+      fs.readFileString(runtimePaths.sentinelPath).pipe(Effect.option),
+    ]).pipe(Effect.mapError((cause) => new BootServiceInstallError({ cause })));
+    const runtimeInstalled =
+      entryExists && Option.isSome(sentinel) && sentinel.value.trim() === input.cliVersion;
+    if (options?.updates?.refusal !== undefined && !runtimeInstalled) {
+      return yield* new BootServiceUpdatesRefusedError({ reason: options.updates.refusal });
     }
 
     yield* ensurePinnedRuntimeInstalled({
@@ -1403,10 +1403,10 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
       platform,
       arch,
       releaseBaseUrl: options?.updates?.releaseBaseUrl ?? releaseBaseUrl,
-      // An installed runtime under a policy that refuses downloads is checked locally only.
+      // A cached runtime is validated locally; only a download needs the release source.
       requirePublishedRelease:
-        options?.updates?.refusal === undefined &&
-        options?.updates?.requirePublishedRelease === true,
+        !runtimeInstalled && options?.updates?.requirePublishedRelease === true,
+      ...(options?.updates?.refusal === undefined ? {} : { refusal: options.updates.refusal }),
       validate: (runtime) =>
         runner
           .run({
@@ -1438,15 +1438,17 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
           ),
     }).pipe(
       Effect.mapError((error) =>
-        error._tag === "PinnedRuntimeInstallError"
-          ? new BootServiceCommandError({
-              step: error.step,
-              exitCode: error.exitCode,
-              stdoutLength: error.stdoutLength,
-              stderrLength: error.stderrLength,
-              cause: error,
-            })
-          : new BootServiceInstallError({ cause: error }),
+        isPinnedRuntimeUpdatesRefusedError(error)
+          ? new BootServiceUpdatesRefusedError({ reason: error.reason })
+          : error._tag === "PinnedRuntimeInstallError"
+            ? new BootServiceCommandError({
+                step: error.step,
+                exitCode: error.exitCode,
+                stdoutLength: error.stdoutLength,
+                stderrLength: error.stderrLength,
+                cause: error,
+              })
+            : new BootServiceInstallError({ cause: error }),
       ),
     );
     const installed = yield* fs

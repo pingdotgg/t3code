@@ -99,6 +99,18 @@ export class PinnedRuntimeInstallError extends Schema.TaggedError<PinnedRuntimeI
   }
 }
 
+/** A managed policy refuses the download a missing runtime would need. */
+export class PinnedRuntimeUpdatesRefusedError extends Schema.TaggedError<PinnedRuntimeUpdatesRefusedError>()(
+  "PinnedRuntimeUpdatesRefusedError",
+  { reason: Schema.String },
+) {
+  override get message(): string {
+    return this.reason;
+  }
+}
+
+export const isPinnedRuntimeUpdatesRefusedError = Schema.is(PinnedRuntimeUpdatesRefusedError);
+
 export class PinnedRuntimePreflightBlockedError extends Schema.TaggedError<PinnedRuntimePreflightBlockedError>()(
   "PinnedRuntimePreflightBlockedError",
   {
@@ -133,6 +145,8 @@ interface PinnedRuntimeInstallInput {
   readonly githubToken?: string | undefined;
   /** Reuse a cached runtime only while the release source still lists it, as a policy mirror does. */
   readonly requirePublishedRelease?: boolean;
+  /** Why a managed policy refuses a download, when it does. A cached runtime is still used. */
+  readonly refusal?: string | undefined;
   readonly onProgress?: (progress: PinnedRuntimeProgress) => void;
 }
 
@@ -592,6 +606,9 @@ const installPinnedRuntime = Effect.fn("cloud.pinned_runtime.ensure_installed")(
     input.onProgress?.({ stage: "cached" });
     yield* input.validate(paths);
     return paths;
+  }
+  if (input.refusal !== undefined) {
+    return yield* new PinnedRuntimeUpdatesRefusedError({ reason: input.refusal });
   }
   if (versionDirExists) {
     yield* fs.remove(paths.versionDir, { recursive: true, force: true }).pipe(
