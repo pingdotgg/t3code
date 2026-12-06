@@ -81,6 +81,7 @@ const makeEnvironmentQueryHarness = Effect.fn("TestEnvironmentQuery.makeHarness"
   execute: Effect.Effect<A, E>,
   {
     refreshTrigger,
+    refreshIntervalMs,
     idleTtlMs,
     persistence,
     initialState,
@@ -89,6 +90,7 @@ const makeEnvironmentQueryHarness = Effect.fn("TestEnvironmentQuery.makeHarness"
     onAnswer,
   }: {
     readonly refreshTrigger?: Atom.Atom<unknown>;
+    readonly refreshIntervalMs?: number;
     readonly onAnswer?: QueryAnswerHandler<undefined, A>;
     readonly isFinal?: (value: A) => boolean;
     readonly idleTtlMs?: number;
@@ -136,6 +138,7 @@ const makeEnvironmentQueryHarness = Effect.fn("TestEnvironmentQuery.makeHarness"
     ...(persistence === undefined ? {} : { persistence }),
     execute: () => execute,
     ...(refreshTrigger === undefined ? {} : { refreshTrigger: () => refreshTrigger }),
+    ...(refreshIntervalMs === undefined ? {} : { refreshIntervalMs }),
     ...(idleTtlMs === undefined ? {} : { idleTtlMs }),
     ...(isFinal === undefined ? {} : { isFinal }),
     ...(onAnswer === undefined ? {} : { onAnswer }),
@@ -617,13 +620,16 @@ describe("environment query lifecycle", () => {
   );
 
   // The server sizes a shared PTY to every attached viewer, so a lingering attach pins its grid.
-  it.effect("terminal attach detaches as soon as its last viewer leaves", () =>
+  it.effect.each([
+    { name: "attach", method: WS_METHODS.terminalAttach },
+    { name: "observe", method: WS_METHODS.terminalObserve },
+  ] as const)("terminal $name detaches as soon as its last viewer leaves", ({ name, method }) =>
     Effect.gen(function* () {
       const harness = yield* makeEnvironmentQueryHarness(Effect.void);
       const attached = yield* Deferred.make<void>();
       const detached = yield* Deferred.make<void>();
       const client = {
-        [WS_METHODS.terminalAttach]: () =>
+        [method]: () =>
           Stream.fromEffect(Deferred.succeed(attached, undefined)).pipe(
             Stream.drain,
             Stream.concat(Stream.never),
@@ -638,10 +644,15 @@ describe("environment query lifecycle", () => {
       const registry = AtomRegistry.make();
       yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
       const unsubscribe = registry.subscribe(
-        atoms.attach({
-          environmentId: QUERY_ENVIRONMENT.environmentId,
-          input: { threadId: "thread-1", terminalId: "terminal-1", cwd: "/tmp/project" },
-        }),
+        name === "attach"
+          ? atoms.attach({
+              environmentId: QUERY_ENVIRONMENT.environmentId,
+              input: { threadId: "thread-1", terminalId: "terminal-1", cwd: "/tmp/project" },
+            })
+          : atoms.observe({
+              environmentId: QUERY_ENVIRONMENT.environmentId,
+              input: { threadId: "thread-1", terminalId: "terminal-1" },
+            }),
         () => {},
         { immediate: true },
       );
@@ -897,6 +908,53 @@ describe("environment query lifecycle", () => {
       registry.set(trigger, 3);
       expect(executions).toBe(2);
 
+      expect(yield* read).toBe(3);
+    }),
+  );
+
+  it.effect("stops interval polling and reconnect refetches while unmounted", () =>
+    Effect.gen(function* () {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      yield* Effect.addFinalizer(() => Effect.sync(() => vi.useRealTimers()));
+      let executions = 0;
+      const trigger = Atom.make(0).pipe(Atom.keepAlive);
+      const harness = yield* makeEnvironmentQueryHarness(
+        Effect.sync(() => (executions += 1)),
+        { refreshTrigger: trigger, refreshIntervalMs: 1_000, idleTtlMs: 60_000 },
+      );
+      const registry = AtomRegistry.make({
+        scheduleTask: (task) => {
+          let cancelled = false;
+          queueMicrotask(() => {
+            if (!cancelled) task();
+          });
+          return () => {
+            cancelled = true;
+          };
+        },
+      });
+      yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
+      const read = readEnvironmentQuery(registry, harness.atom);
+
+      const unmount = registry.mount(harness.atom);
+      expect(yield* read).toBe(1);
+
+      vi.advanceTimersByTime(1_000);
+      expect(yield* read).toBe(2);
+
+      unmount();
+      // Drain the microtask removal cascade (member -> active -> interval) while `cache` stays warm.
+      yield* Effect.promise(() => Promise.resolve().then(() => Promise.resolve()));
+      vi.advanceTimersByTime(5_000);
+      expect(executions).toBe(2);
+
+      yield* SubscriptionRef.set(harness.supervisorSession, Option.some({ ...QUERY_RPC_SESSION }));
+      yield* SubscriptionRef.set(harness.supervisorState, queryConnectionState({ generation: 2 }));
+      yield* Effect.yieldNow;
+      expect(executions).toBe(2);
+
+      const remount = registry.mount(harness.atom);
+      yield* Effect.addFinalizer(() => Effect.sync(remount));
       expect(yield* read).toBe(3);
     }),
   );

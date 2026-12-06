@@ -4390,12 +4390,14 @@ export const layerWsRpc = (
 
               const editors = editorResult.pollUnsafe();
               const remoteResult = remoteTargets.pollUnsafe();
+              const direct = directResult.pollUnsafe();
               const initialConfig = {
                 ...config,
                 ...(editors?._tag === "Success" ? editors.value : {}),
                 ...(remoteResult?._tag === "Success"
                   ? { remoteOpenTargets: remoteResult.value }
                   : {}),
+                ...(direct?._tag === "Success" ? { directEndpoints: direct.value } : {}),
               };
               const updates = withLateConfigDiscovery(
                 initialConfig,

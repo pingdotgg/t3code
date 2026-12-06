@@ -1,9 +1,9 @@
-import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { AuthPreviewOperateScope, type EnvironmentId } from "@t3tools/contracts";
 import type { ClientSettings } from "@t3tools/contracts/settings";
 import { Atom } from "effect/reactivity";
 
+import { environmentCatalog } from "~/connection/catalog";
 import {
   getClientSettings,
   getClientSettingsHydratedSnapshot,
@@ -21,21 +21,23 @@ export interface ProfileReport {
   readonly recordingFrameRate: ClientSettings["browserRecordingFrameRate"];
 }
 
-/** Server-browser environments this client may operate, with the config each currently runs. */
+/** Server-browser environments this client may operate, keyed by live RPC session generation. */
 const reportTargetsAtom = Atom.make((get) => {
-  const targets = new Map<EnvironmentId, EnvironmentServerConfig>();
+  const targets = new Map<EnvironmentId, number>();
   for (const [environmentId, config] of get(environmentPresentations.serverConfigsAtom)) {
     if (!config.environment.capabilities.serverBrowser) continue;
     const session = get(environmentSession.sessionStateAtom(environmentId));
     if (!sessionHasScope(session, AuthPreviewOperateScope)) continue;
-    targets.set(environmentId, config);
+    const sessionGeneration = get(environmentCatalog.sessionGenerationAtom(environmentId));
+    if (sessionGeneration === 0) continue;
+    targets.set(environmentId, sessionGeneration);
   }
   return targets;
 }).pipe(Atom.withLabel("browser-profile-report-targets"));
 
 /**
  * Keeps every operable server browser on this client's profiles. An environment is reported
- * again when its server config changes (a restarted server has forgotten them), when it becomes
+ * again when a new session connects (a restarted server has forgotten them), when it becomes
  * operable, and when the profile settings change.
  */
 export function startBrowserProfileReporting(): () => void {
@@ -71,7 +73,7 @@ export function startBrowserProfileReporting(): () => void {
 
 export type ReportedProfiles = Map<
   EnvironmentId,
-  { readonly config: EnvironmentServerConfig; readonly input: ProfileReport }
+  { readonly sessionGeneration: number; readonly input: ProfileReport }
 >;
 
 /**
@@ -81,17 +83,18 @@ export type ReportedProfiles = Map<
  */
 export function takeDueProfileReports(
   reported: ReportedProfiles,
-  targets: ReadonlyMap<EnvironmentId, EnvironmentServerConfig>,
+  targets: ReadonlyMap<EnvironmentId, number>,
   input: ProfileReport,
 ): EnvironmentId[] {
   for (const environmentId of reported.keys()) {
     if (!targets.has(environmentId)) reported.delete(environmentId);
   }
   const due: EnvironmentId[] = [];
-  for (const [environmentId, config] of targets) {
+  for (const [environmentId, sessionGeneration] of targets) {
     const last = reported.get(environmentId);
-    if (last && last.config === config && sameReportInput(last.input, input)) continue;
-    reported.set(environmentId, { config, input });
+    if (last && last.sessionGeneration === sessionGeneration && sameReportInput(last.input, input))
+      continue;
+    reported.set(environmentId, { sessionGeneration, input });
     due.push(environmentId);
   }
   return due;
