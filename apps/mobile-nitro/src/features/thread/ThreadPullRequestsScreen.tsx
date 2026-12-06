@@ -31,7 +31,7 @@ import {
   type ThreadPullRequestLink,
 } from "@t3tools/contracts";
 import { msg, select, type Msg } from "gt-i18n";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
@@ -203,10 +203,7 @@ export function ThreadPullRequestsScreen() {
   });
   const totalCount = allLinks.length;
   const openCount = allLinks.filter(isOpenLink).length;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- The uncontrolled native search field is removed when the last link disappears.
-  useEffect(() => {
-    if (totalCount === 0) setQuery("");
-  }, [totalCount]);
+  if (totalCount === 0 && query !== "") setQuery("");
   const hasActiveFilter =
     query.trim().length > 0 || stateFilter !== "all" || repositoryFilter !== null;
   const hasFilterOrSort = stateFilter !== "all" || repositoryFilter !== null || sort !== "updated";
