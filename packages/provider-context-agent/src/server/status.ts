@@ -402,6 +402,31 @@ export const checkContextAgentProviderStatus = Effect.fn("checkContextAgentProvi
   },
 );
 
+/**
+ * Settles the engine's conversation when its thread is archived or deleted: its Goal stops, and
+ * the conversation is archived. An archive keeps the conversation's memory; the engine's delete
+ * would erase it, so a deleted thread is archived there too.
+ */
+export const postContextAgentSessionClosed = Effect.fn("contextAgent.postSessionClosed")(function* (
+  httpClient: HttpClient.HttpClient,
+  appUrl: string,
+  sessionId: string,
+) {
+  const post = (body: unknown) =>
+    Effect.scoped(
+      httpClient
+        .execute(
+          HttpClientRequest.post(
+            `${normalizeAppUrl(appUrl)}/api/sessions/${encodeURIComponent(sessionId)}`,
+          ).pipe(HttpClientRequest.bodyJsonUnsafe(body)),
+        )
+        .pipe(Effect.flatMap((response) => response.text)),
+    ).pipe(Effect.timeout(REQUEST_TIMEOUT));
+  // Refused when the conversation has no Goal to stop; the archive goes ahead either way.
+  yield* post({ _tag: "Control", workflowAction: "stop" }).pipe(Effect.ignore);
+  yield* post({ _tag: "Archive", archived: true });
+});
+
 /** Names the engine's conversation after the thread. */
 export const postContextAgentSessionTitle = Effect.fn("contextAgent.postSessionTitle")(function* (
   httpClient: HttpClient.HttpClient,

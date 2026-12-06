@@ -205,6 +205,7 @@ export const planThreadDeletion = Effect.fn("ThreadDeletion.planThreadDeletion")
         type: "provider-session.detach",
         providerSessionId: session.id,
         detail: "Thread deleted.",
+        threadClosed: "deleted",
         revokeMcpCredential: true,
       },
     });
