@@ -182,6 +182,7 @@ function toSummary(issue: LinearApi.LinearIssue, commentCount = 0): TrackerIssue
     assignees: issue.assignee === null ? [] : [toActor(issue.assignee)],
     labels: issue.labels.nodes.map((label) => ({ name: label.name, color: label.color })),
     commentCount,
+    ...(issue.project === null ? {} : { subScope: issue.project.id }),
   };
 }
 
@@ -475,13 +476,7 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, LinearApi.Lin
         const projectIds = normalizeSubScopes(input.subScopes);
         const filter: LinearApi.IssueFilter = {
           team: { key: { eq: team } },
-          ...(projectIds.length === 0
-            ? {}
-            : {
-                project: {
-                  id: projectIds.length === 1 ? { eq: projectIds[0]! } : { in: projectIds },
-                },
-              }),
+          ...(projectIds.length === 0 ? {} : { project: { id: { in: projectIds } } }),
           ...involvementFilter(input),
           ...(input.state === "all"
             ? {}
@@ -541,7 +536,6 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, LinearApi.Lin
         const viewer = me?.id ?? null;
         return {
           ...toSummary(issue, issue.comments.nodes.length),
-          ...(issue.project === null ? {} : { subScope: issue.project.id }),
           body: issue.description ?? "",
           viewer: me === null ? null : toActor(me).login,
           viewerPermissions: VIEWER_PERMISSIONS,

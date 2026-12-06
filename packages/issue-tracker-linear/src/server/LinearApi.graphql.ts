@@ -126,6 +126,13 @@ export const LinearIssueTeamTeam = Schema.Struct({
 })
 export interface LinearIssueTeamTeam extends Schema.Struct.Type<typeof LinearIssueTeamTeam.fields> {}
 
+/** A project is a collection of issues working toward a shared goal. Projects have start and target dates, milestones, status tracking, and progress metrics. They can span multiple teams and be grouped under initiatives. */
+export const LinearIssueProjectProject = Schema.Struct({
+  /** The unique identifier of the entity. */
+  id: Shared.ID
+})
+export interface LinearIssueProjectProject extends Schema.Struct.Type<typeof LinearIssueProjectProject.fields> {}
+
 export const LinearIssueLabelsIssueLabelConnection = Schema.Struct({
   nodes: Schema.Array(LinearLabel)
 })
@@ -162,6 +169,8 @@ export const LinearIssue = Schema.Struct({
   state: LinearWorkflowState,
   /** The team that the issue belongs to. Every issue must belong to exactly one team, which determines the available workflow states, labels, and other team-specific configuration. */
   team: LinearIssueTeamTeam,
+  /** The project that the issue is associated with. Null if the issue is not part of any project. */
+  project: Schema.NullOr(LinearIssueProjectProject),
   /** The user who created the issue. Null if the creator's account has been deleted or if the issue was created by an integration or system process. */
   creator: Schema.NullOr(LinearUser),
   /** The bot that created the issue, if applicable. */
@@ -239,7 +248,7 @@ export const NodesTeamsTeamConnection = Schema.Struct({
 export interface NodesTeamsTeamConnection extends Schema.Struct.Type<typeof NodesTeamsTeamConnection.fields> {}
 
 /** A project is a collection of issues working toward a shared goal. Projects have start and target dates, milestones, status tracking, and progress metrics. They can span multiple teams and be grouped under initiatives. */
-export const T3ProjectsProjectsNodesProject = Schema.Struct({
+export const NodesProject = Schema.Struct({
   /** The unique identifier of the entity. */
   id: Shared.ID,
   /** The name of the project. */
@@ -247,10 +256,10 @@ export const T3ProjectsProjectsNodesProject = Schema.Struct({
   /** Teams associated with this project. */
   teams: NodesTeamsTeamConnection
 })
-export interface T3ProjectsProjectsNodesProject extends Schema.Struct.Type<typeof T3ProjectsProjectsNodesProject.fields> {}
+export interface NodesProject extends Schema.Struct.Type<typeof NodesProject.fields> {}
 
 export const T3ProjectsProjectsProjectConnection = Schema.Struct({
-  nodes: Schema.Array(T3ProjectsProjectsNodesProject),
+  nodes: Schema.Array(NodesProject),
   pageInfo: LinearPageInfo
 })
 export interface T3ProjectsProjectsProjectConnection extends Schema.Struct.Type<typeof T3ProjectsProjectsProjectConnection.fields> {}
@@ -284,11 +293,11 @@ export declare namespace T3Projects {
 }
 
 /** A project is a collection of issues working toward a shared goal. Projects have start and target dates, milestones, status tracking, and progress metrics. They can span multiple teams and be grouped under initiatives. */
-export const ProjectProject = Schema.Struct({
+export const T3ProjectTeamsProjectProject = Schema.Struct({
   /** Teams associated with this project. */
   teams: NodesTeamsTeamConnection
 })
-export interface ProjectProject extends Schema.Struct.Type<typeof ProjectProject.fields> {}
+export interface T3ProjectTeamsProjectProject extends Schema.Struct.Type<typeof T3ProjectTeamsProjectProject.fields> {}
 
 /** `query T3ProjectTeams` */
 export const T3ProjectTeams = GraphQL.query("T3ProjectTeams", {
@@ -312,7 +321,7 @@ export const T3ProjectTeams = GraphQL.query("T3ProjectTeams", {
   },
   result: Schema.Struct({
     /** Returns a single project by its identifier or URL slug. */
-    project: ProjectProject
+    project: T3ProjectTeamsProjectProject
   })
 })
 export declare namespace T3ProjectTeams {
@@ -320,15 +329,8 @@ export declare namespace T3ProjectTeams {
   export type Result = typeof T3ProjectTeams.result.Type
 }
 
-/** A project is a collection of issues working toward a shared goal. Projects have start and target dates, milestones, status tracking, and progress metrics. They can span multiple teams and be grouped under initiatives. */
-export const T3TeamProjectsProjectsNodesProject = Schema.Struct({
-  /** The unique identifier of the entity. */
-  id: Shared.ID
-})
-export interface T3TeamProjectsProjectsNodesProject extends Schema.Struct.Type<typeof T3TeamProjectsProjectsNodesProject.fields> {}
-
 export const T3TeamProjectsProjectsProjectConnection = Schema.Struct({
-  nodes: Schema.Array(T3TeamProjectsProjectsNodesProject)
+  nodes: Schema.Array(LinearIssueProjectProject)
 })
 export interface T3TeamProjectsProjectsProjectConnection extends Schema.Struct.Type<typeof T3TeamProjectsProjectsProjectConnection.fields> {}
 
@@ -379,7 +381,7 @@ export const T3Issues = GraphQL.query("T3Issues", {
       { name: "issues", body: ["(first:$", "first", " after:$", "after", " filter:$", "filter", " orderBy:$", "orderBy", "){nodes{...LinearIssue}pageInfo{...LinearPageInfo}}"] }
     ],
     fragments: [
-      { name: "LinearIssue", body: ["on Issue{id identifier number title url createdAt updatedAt completedAt canceledAt state{...LinearWorkflowState}team{key}creator{...LinearUser}botActor{...LinearBot}assignee{...LinearUser}labels{nodes{...LinearLabel}}}"] },
+      { name: "LinearIssue", body: ["on Issue{id identifier number title url createdAt updatedAt completedAt canceledAt state{...LinearWorkflowState}team{key}project{id}creator{...LinearUser}botActor{...LinearBot}assignee{...LinearUser}labels{nodes{...LinearLabel}}}"] },
       { name: "LinearPageInfo", body: ["on PageInfo{hasNextPage endCursor}"] },
       { name: "LinearWorkflowState", body: ["on WorkflowState{id name type position}"] },
       { name: "LinearUser", body: ["on User{id name displayName email avatarUrl}"] },
@@ -502,6 +504,8 @@ export const T3IssueIssueIssue = Schema.Struct({
   state: LinearWorkflowState,
   /** The team that the issue belongs to. Every issue must belong to exactly one team, which determines the available workflow states, labels, and other team-specific configuration. */
   team: IssueTeamTeam,
+  /** The project that the issue is associated with. Null if the issue is not part of any project. */
+  project: Schema.NullOr(LinearIssueProjectProject),
   /** The user who created the issue. Null if the creator's account has been deleted or if the issue was created by an integration or system process. */
   creator: Schema.NullOr(LinearUser),
   /** The bot that created the issue, if applicable. */
@@ -512,8 +516,6 @@ export const T3IssueIssueIssue = Schema.Struct({
   labels: LinearIssueLabelsIssueLabelConnection,
   /** The issue's description in markdown format. */
   description: Schema.NullOr(Schema.String),
-  /** The project that the issue is associated with. Null if the issue is not part of any project. */
-  project: Schema.NullOr(T3TeamProjectsProjectsNodesProject),
   /** Comments associated with the issue, including inline comments on the issue's description. */
   comments: CommentConnection,
   /** Reactions associated with the issue. */
@@ -533,10 +535,10 @@ export const T3Issue = GraphQL.query("T3Issue", {
       { name: "comments", body: "Int!" }
     ],
     selections: [
-      { name: "issue", body: ["(id:$", "id", "){...LinearIssue description project{id}team{states(first:100){nodes{...LinearWorkflowState}}}comments(first:$", "comments", " orderBy:createdAt){nodes{...LinearComment}pageInfo{...LinearPageInfo}}reactions{...LinearReaction}attachments(first:50){nodes{url title sourceType metadata}}history(first:100 orderBy:createdAt){nodes{id createdAt actor{...LinearUser}botActor{...LinearBot}fromState{...LinearWorkflowState}toState{...LinearWorkflowState}fromAssignee{...LinearUser}toAssignee{...LinearUser}addedLabels{...LinearLabel}removedLabels{...LinearLabel}fromTitle toTitle}}}"] }
+      { name: "issue", body: ["(id:$", "id", "){...LinearIssue description team{states(first:100){nodes{...LinearWorkflowState}}}comments(first:$", "comments", " orderBy:createdAt){nodes{...LinearComment}pageInfo{...LinearPageInfo}}reactions{...LinearReaction}attachments(first:50){nodes{url title sourceType metadata}}history(first:100 orderBy:createdAt){nodes{id createdAt actor{...LinearUser}botActor{...LinearBot}fromState{...LinearWorkflowState}toState{...LinearWorkflowState}fromAssignee{...LinearUser}toAssignee{...LinearUser}addedLabels{...LinearLabel}removedLabels{...LinearLabel}fromTitle toTitle}}}"] }
     ],
     fragments: [
-      { name: "LinearIssue", body: ["on Issue{id identifier number title url createdAt updatedAt completedAt canceledAt state{...LinearWorkflowState}team{key}creator{...LinearUser}botActor{...LinearBot}assignee{...LinearUser}labels{nodes{...LinearLabel}}}"] },
+      { name: "LinearIssue", body: ["on Issue{id identifier number title url createdAt updatedAt completedAt canceledAt state{...LinearWorkflowState}team{key}project{id}creator{...LinearUser}botActor{...LinearBot}assignee{...LinearUser}labels{nodes{...LinearLabel}}}"] },
       { name: "LinearWorkflowState", body: ["on WorkflowState{id name type position}"] },
       { name: "LinearComment", body: ["on Comment{id body createdAt url user{...LinearUser}botActor{...LinearBot}reactions{...LinearReaction}}"] },
       { name: "LinearPageInfo", body: ["on PageInfo{hasNextPage endCursor}"] },

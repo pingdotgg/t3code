@@ -106,14 +106,23 @@ describe("IssueTrackerConnections", () => {
         additionalScopes: ["OPS"],
         subScopes: ["proj_web"],
       });
-      // An older client removing a bound team drops stored sub-scopes rather than stranding a stale filter.
+      // An older client partially removing teams from a sub-scoped binding is rejected instead of
+      // silently erasing or stranding stored sub-scopes; switching to a disjoint team drops them.
+      expect(
+        yield* Effect.flip(
+          connections.bindProject({
+            projectId: "work" as ProjectId,
+            binding: { tracker: LINEAR, scope: "OPS" },
+          }),
+        ),
+      ).toMatchObject({ reason: "failed" });
       yield* connections.bindProject({
         projectId: "work" as ProjectId,
-        binding: { tracker: LINEAR, scope: "OPS" },
+        binding: { tracker: LINEAR, scope: "QA" },
       });
       expect((yield* connections.list).bindings["work" as ProjectId]).toEqual({
         tracker: LINEAR,
-        scope: "OPS",
+        scope: "QA",
       });
       // Updated clients clear sub-scopes explicitly with `[]`.
       yield* connections.bindProject({

@@ -340,7 +340,6 @@ const make = Effect.gen(function* () {
     } else {
       yield* requireAccount((yield* requireTracker(binding.tracker)).kind, binding.accountId);
       if (binding.subScopes === undefined) {
-        // Older clients do not send `subScopes`; preserve existing sub-scopes on the same account.
         const current = (yield* bindings
           .list(input.projectId)
           .pipe(
@@ -349,20 +348,25 @@ const make = Effect.gen(function* () {
             ),
           )).get(input.projectId);
         if (
-          current !== undefined &&
-          current.tracker === binding.tracker &&
+          current?.tracker === binding.tracker &&
           current.accountId === binding.accountId &&
           current.subScopes !== undefined
         ) {
-          const nextScopes = new Set(
-            issueTrackerBindingScopes(binding).map((scope) => scope.trim().toLowerCase()),
+          const prev = issueTrackerBindingScopes(current).map((s) => s.trim().toLowerCase());
+          const next = new Set(
+            issueTrackerBindingScopes(binding).map((s) => s.trim().toLowerCase()),
           );
-          // Preserve stored sub-scopes only when no previously bound scope was removed, because
-          // older clients cannot inspect or clear a stale project filter left on a remaining team.
-          const keptAllCurrentScopes = issueTrackerBindingScopes(current).every((scope) =>
-            nextScopes.has(scope.trim().toLowerCase()),
-          );
-          if (keptAllCurrentScopes) binding = { ...binding, subScopes: current.subScopes };
+          if (prev.every((s) => next.has(s)))
+            binding = { ...binding, subScopes: current.subScopes };
+          else if (prev.some((s) => next.has(s))) {
+            // Older clients omit subScopes; reject partial team removal rather than dropping or stranding them.
+            return yield* new IssueTrackerConnectionError({
+              tracker: binding.tracker,
+              reason: "failed",
+              detail:
+                "This project has Linear project filters that this client cannot update while removing teams. Update the client or unbind the project first.",
+            });
+          }
         }
       }
     }

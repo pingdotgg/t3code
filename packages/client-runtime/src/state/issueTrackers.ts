@@ -192,34 +192,31 @@ export function issueTrackerBindingFor(
         (sub) => sub.key,
       ),
     );
+  const removedScopes = current.filter((key) => !scopes.includes(key));
   let nextSubScopes: ReadonlyArray<string>;
   if (subScopes !== undefined) {
     const keptSub = currentSubScopes.filter((key) => subScopes.includes(key));
     nextSubScopes = [...keptSub, ...subScopes.filter((key) => !keptSub.includes(key))];
-  } else if (availableScopes === undefined) {
+  } else if (removedScopes.length === 0 || availableScopes === undefined) {
     nextSubScopes = currentSubScopes;
   } else {
-    const allOffered = new Set(
-      availableScopes.flatMap((entry) => (entry.subScopes ?? []).map((sub) => sub.key)),
-    );
+    const removedOffered = new Set(removedScopes.flatMap((key) => [...scopeSubKeys(key)]));
     const remainingOffered = new Set(
       [scope, ...additionalScopes].flatMap((key) => [...scopeSubKeys(key)]),
     );
-    // Drop sub-scopes that belonged solely to removed scopes; keep archived/unlisted ids intact.
+    // Drop only sub-scopes known to belong solely to removed scopes; keep additions and unlisted ids intact.
     nextSubScopes = currentSubScopes.filter(
-      (key) => remainingOffered.has(key) || !allOffered.has(key),
+      (key) => remainingOffered.has(key) || !removedOffered.has(key),
     );
   }
   if (nextSubScopes.length > 0 && additionalScopes.length > 0 && availableScopes !== undefined) {
     const boundScopes = [scope, ...additionalScopes];
-    const primaryOffered = scopeSubKeys(scope);
+    const hasMatch = (key: string) => {
+      const offered = scopeSubKeys(key);
+      return nextSubScopes.some((sub) => offered.has(sub));
+    };
     // Keep default issue filing reachable when no known selected sub-scope belongs to the primary scope.
-    const ownerScope = nextSubScopes.some((key) => primaryOffered.has(key))
-      ? undefined
-      : boundScopes.find((key) => {
-          const offered = scopeSubKeys(key);
-          return nextSubScopes.some((sub) => offered.has(sub));
-        });
+    const ownerScope = hasMatch(scope) ? undefined : boundScopes.find(hasMatch);
     if (ownerScope !== undefined) {
       scope = ownerScope;
       additionalScopes = boundScopes.filter((key) => key !== ownerScope);
@@ -266,18 +263,18 @@ export function issueTrackerSubScopeOptions(
   bound: ReadonlyArray<string>,
 ): ReadonlyArray<{ readonly key: string; readonly name: string; readonly addable: boolean }> {
   if (tracker.subScopeNoun === undefined || scopes.length === 0) return [];
-  const offered = new Map<string, string>();
-  for (const key of scopes) {
-    for (const sub of tracker.scopes.find((entry) => entry.key === key)?.subScopes ?? []) {
-      if (!offered.has(sub.key)) offered.set(sub.key, sub.name);
-    }
-  }
-  const sorted = [...offered.entries()]
-    .map(([key, name]) => ({ key, name }))
-    .sort((a, b) => a.name.localeCompare(b.name));
+  const offered = new Map(
+    scopes.flatMap((key) =>
+      (tracker.scopes.find((entry) => entry.key === key)?.subScopes ?? []).map(
+        (sub) => [sub.key, sub.name] as const,
+      ),
+    ),
+  );
   const full = bound.length >= MAX_ISSUE_TRACKER_ADDITIONAL_SCOPES;
   return [
-    ...sorted,
+    ...[...offered.entries()]
+      .map(([key, name]) => ({ key, name }))
+      .sort((a, b) => a.name.localeCompare(b.name)),
     ...bound.filter((key) => !offered.has(key)).map((key) => ({ key, name: key })),
   ].map((sub) => ({ ...sub, addable: !full || bound.includes(sub.key) }));
 }

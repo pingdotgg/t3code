@@ -59,6 +59,7 @@ const PROJECTS_PAGE_SIZE = 100;
 const PROJECT_TEAMS_PAGE_SIZE = 100;
 // Bounded like Jira's discovery cap so connect/refresh stays fast and within Linear's rate limits.
 const MAX_PROJECT_PAGES = 10;
+const MAX_PROJECT_TEAM_REQUESTS = 20;
 
 const LinearApiConfig = Config.all({
   apiUrl: Config.String("T3CODE_LINEAR_API_URL").pipe(Config.withDefault(DEFAULT_API_URL)),
@@ -94,6 +95,12 @@ export interface LinearTeamScope {
   readonly truncated: boolean;
 }
 
+interface LinearProjectSummary {
+  readonly id: string;
+  readonly name: string;
+  readonly teamKeys: ReadonlyArray<string>;
+}
+
 export class LinearApi extends Context.Service<
   LinearApi,
   {
@@ -112,14 +119,9 @@ export class LinearApi extends Context.Service<
       IssueTrackerError
     >;
     /** Non-archived projects reachable with the credential and the teams each belongs to. */
-    readonly listProjects: (token?: string) => Effect.Effect<
-      ReadonlyArray<{
-        readonly id: string;
-        readonly name: string;
-        readonly teamKeys: ReadonlyArray<string>;
-      }>,
-      IssueTrackerError
-    >;
+    readonly listProjects: (
+      token?: string,
+    ) => Effect.Effect<ReadonlyArray<LinearProjectSummary>, IssueTrackerError>;
     /** Subset of `ids` that are active Linear projects associated with `teamKey`. */
     readonly listTeamProjectIds: (
       teamKey: string,
@@ -323,29 +325,36 @@ export const make = Effect.gen(function* () {
 
   const listProjects: LinearApi["Service"]["listProjects"] = Effect.fn("LinearApi.listProjects")(
     function* (token) {
-      const projects: Array<{
-        readonly id: string;
-        readonly name: string;
-        readonly teamKeys: ReadonlyArray<string>;
-      }> = [];
+      const projects: LinearProjectSummary[] = [];
       let after: string | null = null;
       const seenCursors = new Set<string>();
-      for (let page = 0; page < MAX_PROJECT_PAGES; page += 1) {
-        const data = yield* call(
+      const seenIds = new Set<string>();
+      let teamRequests = 0;
+      let rateLimited = false;
+      for (let page = 0; page < MAX_PROJECT_PAGES && !rateLimited; page += 1) {
+        const result = yield* call(
           "listProjects",
           (linear) => linear.T3Projects({ first: PROJECTS_PAGE_SIZE, after }),
           token,
-        );
-        for (const project of data.projects.nodes) {
+        ).pipe(Effect.result);
+        if (result._tag === "Failure") {
+          if (projects.length > 0) break;
+          return yield* result.failure;
+        }
+        for (const project of result.success.projects.nodes) {
+          if (seenIds.has(project.id)) continue;
+          seenIds.add(project.id);
           const teamKeys = project.teams.nodes.map((team) => team.key);
           let teamAfter = nextCursor(project.teams.pageInfo);
           const seenTeamCursors = new Set<string>();
-          for (
-            let teamPage = 0;
-            teamAfter !== null && teamPage < MAX_PROJECT_PAGES && !seenTeamCursors.has(teamAfter);
-            teamPage += 1
+          while (
+            teamAfter !== null &&
+            !rateLimited &&
+            teamRequests < MAX_PROJECT_TEAM_REQUESTS &&
+            !seenTeamCursors.has(teamAfter)
           ) {
             seenTeamCursors.add(teamAfter);
+            teamRequests += 1;
             const cursor = teamAfter;
             const more = yield* call(
               "listProjectTeams",
@@ -356,14 +365,17 @@ export const make = Effect.gen(function* () {
                   after: cursor,
                 }),
               token,
-            ).pipe(Effect.orElseSucceed(() => null));
-            if (more === null) break;
-            teamKeys.push(...more.project.teams.nodes.map((team) => team.key));
-            teamAfter = nextCursor(more.project.teams.pageInfo);
+            ).pipe(Effect.result);
+            if (more._tag === "Failure") {
+              if (more.failure.reason === "rate-limited") rateLimited = true;
+              break;
+            }
+            teamKeys.push(...more.success.project.teams.nodes.map((team) => team.key));
+            teamAfter = nextCursor(more.success.project.teams.pageInfo);
           }
           projects.push({ id: project.id, name: project.name, teamKeys: [...new Set(teamKeys)] });
         }
-        const next = nextCursor(data.projects.pageInfo);
+        const next = nextCursor(result.success.projects.pageInfo);
         if (next === null || seenCursors.has(next)) break;
         seenCursors.add(next);
         after = next;

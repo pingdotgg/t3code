@@ -177,50 +177,6 @@ describe("LinearIssueTracker", () => {
   it.effect("lists a team's issues as summaries keyed by identifier", () =>
     Effect.gen(function* () {
       const { tracker, requests } = fakeLinear({
-        T3Viewer: () => ({
-          viewer: JULIUS,
-          organization: { urlKey: "acme" },
-          teams: {
-            nodes: [
-              { id: "team_eng", key: "ENG", name: "Engineering" },
-              { id: "team_ops", key: "OPS", name: "Operations" },
-            ],
-          },
-        }),
-        T3Projects: () => ({
-          projects: {
-            nodes: [
-              {
-                id: "proj_zeta",
-                name: "Zeta",
-                teams: {
-                  nodes: [{ key: "ENG" }],
-                  pageInfo: { hasNextPage: false, endCursor: null },
-                },
-              },
-              {
-                id: "proj_alpha",
-                name: "Alpha",
-                teams: {
-                  nodes: [{ key: "ENG" }],
-                  pageInfo: { hasNextPage: true, endCursor: "team_cur_2" },
-                },
-              },
-            ],
-            pageInfo: { hasNextPage: false, endCursor: null },
-          },
-        }),
-        T3ProjectTeams: (variables) => {
-          expect(variables).toMatchObject({ id: "proj_alpha", after: "team_cur_2" });
-          return {
-            project: {
-              teams: {
-                nodes: [{ key: "OPS" }],
-                pageInfo: { hasNextPage: false, endCursor: null },
-              },
-            },
-          };
-        },
         T3Issues: (variables) => {
           expect(variables.filter).toMatchObject({
             team: { key: { eq: "ENG" } },
@@ -626,7 +582,7 @@ describe("LinearIssueTracker", () => {
         expect(filters).toEqual([
           expect.objectContaining({
             team: { key: { eq: "ENG" } },
-            project: { id: { eq: "proj_eng" } },
+            project: { id: { in: ["proj_eng"] } },
           }),
           expect.objectContaining({
             team: { key: { eq: "ENG" } },
@@ -673,27 +629,49 @@ describe("LinearIssueTracker", () => {
           workspace: "acme",
           scopes: [{ key: "ENG", name: "Engineering" }],
         });
+        let teamLookups = 0;
         const partial = yield* fakeLinear({
           T3Viewer: () => ({
             viewer: JULIUS,
             organization: { urlKey: "acme" },
             teams: { nodes: [{ id: "team_eng", key: "ENG", name: "Engineering" }] },
           }),
-          T3Projects: () => ({
-            projects: {
-              nodes: [
-                {
-                  id: "proj_eng",
-                  name: "Eng",
-                  teams: {
-                    nodes: [{ key: "ENG" }],
-                    pageInfo: { hasNextPage: true, endCursor: "team_cur_fail" },
+          T3Projects: (variables) =>
+            variables.after === "page_2"
+              ? new Response(JSON.stringify({ errors: [{ message: "Server error" }] }), {
+                  status: 503,
+                  headers: { "content-type": "application/json" },
+                })
+              : {
+                  projects: {
+                    nodes: [
+                      {
+                        id: "proj_eng",
+                        name: "Eng",
+                        teams: {
+                          nodes: [{ key: "ENG" }],
+                          pageInfo: { hasNextPage: true, endCursor: "team_cur_fail" },
+                        },
+                      },
+                      {
+                        id: "proj_eng_2",
+                        name: "Eng 2",
+                        teams: {
+                          nodes: [{ key: "ENG" }],
+                          pageInfo: { hasNextPage: true, endCursor: "team_cur_skip" },
+                        },
+                      },
+                    ],
+                    pageInfo: { hasNextPage: true, endCursor: "page_2" },
                   },
                 },
-              ],
-              pageInfo: { hasNextPage: false, endCursor: null },
-            },
-          }),
+          T3ProjectTeams: () => {
+            teamLookups += 1;
+            return new Response(JSON.stringify({ errors: [{ message: "Rate limited" }] }), {
+              status: 429,
+              headers: { "content-type": "application/json" },
+            });
+          },
         }).tracker;
         expect(yield* partial.probeCredential({ token: "token", fields: {} })).toEqual({
           account: "julius",
@@ -702,10 +680,15 @@ describe("LinearIssueTracker", () => {
             {
               key: "ENG",
               name: "Engineering",
-              subScopes: [{ key: "proj_eng", name: "Eng" }],
+              subScopes: [
+                { key: "proj_eng", name: "Eng" },
+                { key: "proj_eng_2", name: "Eng 2" },
+              ],
             },
           ],
         });
+        // Stopping on rate limit avoids hammering T3ProjectTeams for later projects or fetching page 2.
+        expect(teamLookups).toBe(1);
       }),
   );
 });

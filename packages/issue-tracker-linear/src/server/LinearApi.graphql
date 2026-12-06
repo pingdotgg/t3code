@@ -70,6 +70,9 @@ fragment LinearIssue on Issue {
   team {
     key
   }
+  project {
+    id
+  }
   creator {
     ...LinearUser
   }
@@ -166,9 +169,6 @@ query T3Issue($id: String!, $comments: Int!) {
   issue(id: $id) {
     ...LinearIssue
     description
-    project {
-      id
-    }
     team {
       states(first: 100) {
         nodes {

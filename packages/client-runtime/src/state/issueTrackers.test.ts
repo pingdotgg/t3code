@@ -70,6 +70,14 @@ describe("boundIssueTrackerPick", () => {
       "p_shared",
     ]);
 
+    // Adding a team never prunes existing sub-scopes even if partial discovery omitted that team.
+    expect(issueTrackerBindingFor(connection, ["OPS"], ["OPS", "QA"], ["p_web"])).toEqual({
+      tracker: trackerKind,
+      scope: "OPS",
+      additionalScopes: ["QA"],
+      subScopes: ["p_web"],
+    });
+
     // Switching from ENG to OPS prunes ENG-only p_web while keeping shared p_shared.
     const switched = issueTrackerBindingFor(connection, ["ENG"], ["OPS"], ["p_web", "p_shared"]);
     expect(switched).toEqual({

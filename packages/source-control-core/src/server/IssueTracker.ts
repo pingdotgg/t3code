@@ -73,7 +73,10 @@ export interface IssueTarget extends IssueScopeTarget {
 }
 
 /** An issue as the tracker sees it, before the service attaches project context. */
-export type TrackerIssueSummary = Omit<IssueSummary, "tracker" | "host" | "scope">;
+export type TrackerIssueSummary = Omit<IssueSummary, "tracker" | "host" | "scope"> & {
+  /** Optional sub-container id this issue belongs to (e.g. Linear project id). */
+  readonly subScope?: string | undefined;
+};
 export type TrackerIssueLink = Pick<TrackerIssueSummary, "title" | "url" | "displayKey">;
 
 export interface TrackerIssuePage {
@@ -83,8 +86,6 @@ export interface TrackerIssuePage {
 }
 
 export interface TrackerIssueDetail extends TrackerIssueSummary {
-  /** Optional sub-container id this issue belongs to (e.g. Linear project id). */
-  readonly subScope?: string | undefined;
   readonly body: string;
   readonly viewer: string | null;
   readonly viewerPermissions: IssueViewerPermissions;

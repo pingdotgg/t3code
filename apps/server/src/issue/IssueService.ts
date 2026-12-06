@@ -146,13 +146,17 @@ function findStandaloneIssueUrl(trackers: ReadonlyArray<StandaloneIssueTrackerAp
   return null;
 }
 
+const matchesSubScope = (
+  project: Pick<ProjectTrackerBinding, "subScopes">,
+  subScope: string | undefined,
+) => Boolean(subScope && project.subScopes?.some((id) => id.trim().toLowerCase() === subScope));
+
 /** Lower case, so a scope keeps its cursor whichever project's spelling is read. Clients group by the leading host. */
 function listCursorKey(project: ProjectTrackerBinding): string {
   const scope = project.scope.toLowerCase();
-  const sub =
-    project.subScopes !== undefined && project.subScopes.length > 0
-      ? `:${[...new Set(project.subScopes.map((id) => id.toLowerCase()))].toSorted().join(",")}`
-      : "";
+  const sub = project.subScopes?.length
+    ? `:${[...new Set(project.subScopes.map((id) => id.toLowerCase()))].toSorted().join(",")}`
+    : "";
   return project.accountId === null
     ? `${project.host} ${scope}${sub}`
     : `${project.host} ${project.accountId}/${scope}${sub}`;
@@ -266,10 +270,7 @@ const make = Effect.gen(function* () {
     if (api === null || !isStandaloneIssueTracker(api)) return [];
     const host = api.standalone.host;
     const accountId = binding.accountId ?? null;
-    const subScopes =
-      binding.subScopes !== undefined && binding.subScopes.length > 0
-        ? binding.subScopes
-        : undefined;
+    const subScopes = binding.subScopes?.length ? binding.subScopes : undefined;
     return issueTrackerBindingScopes(binding).map((scope) => ({
       tracker: binding.tracker,
       host,
@@ -581,19 +582,31 @@ const make = Effect.gen(function* () {
             return;
           }
           usable.add(project.host);
-          const specific = project.subScopes !== undefined && project.subScopes.length > 0;
-          for (const item of page.success.items) {
+          for (const { subScope, ...summary } of page.success.items) {
+            const subScopeKey = subScope?.trim().toLowerCase();
+            // Assign the same narrowest owner across pages when overlapping bindings on one account
+            // cover an issue, so continuation pages merge cleanly on the client without duplicates.
+            const owner =
+              supported
+                .filter(
+                  (other) =>
+                    other.tracker === project.tracker &&
+                    other.host.toLowerCase() === project.host.toLowerCase() &&
+                    other.accountId === project.accountId &&
+                    other.scope.toLowerCase() === project.scope.toLowerCase() &&
+                    matchesSubScope(other, subScopeKey),
+                )
+                .toSorted((a, b) => a.project.id.localeCompare(b.project.id))[0] ?? project;
+            const specific = (owner.subScopes?.length ?? 0) > 0;
             const entry: IssueListEntry = {
-              ...item,
-              tracker: project.tracker,
-              host: project.host,
-              scope: project.scope,
-              projectId: project.project.id,
-              projectTitle: project.project.title,
+              ...summary,
+              tracker: owner.tracker,
+              host: owner.host,
+              scope: owner.scope,
+              projectId: owner.project.id,
+              projectTitle: owner.project.title,
             };
-            // Overlapping bindings on the same account (e.g. a team-wide binding alongside a Linear
-            // project binding) can return the same issue; prefer the narrower binding, then deterministic project order.
-            const dedupeKey = `${entry.tracker}\u0000${entry.host.toLowerCase()}\u0000${project.accountId ?? ""}\u0000${entry.scope.toLowerCase()}\u0000${entry.key.toLowerCase()}`;
+            const dedupeKey = `${entry.tracker}\u0000${entry.host.toLowerCase()}\u0000${owner.accountId ?? ""}\u0000${entry.scope.toLowerCase()}\u0000${entry.key.toLowerCase()}`;
             const existing = entriesByIssue.get(dedupeKey);
             if (
               existing === undefined ||
@@ -637,12 +650,11 @@ const make = Effect.gen(function* () {
       if (aTime !== bTime) return bTime > aTime ? 1 : -1;
       return b[sortField].localeCompare(a[sortField]);
     });
-    // Candidate/filter metadata is per (tracker, host, account, scope); deduplicate sibling sub-scope bindings.
     const uniqueScopes = new Map<string, IssueScopeRef & { readonly host: string }>();
     for (const project of scopes.values()) {
-      const scopeKey = `${project.tracker}\u0000${project.host.toLowerCase()}\u0000${project.accountId ?? ""}\u0000${project.scope.toLowerCase()}`;
-      if (!uniqueScopes.has(scopeKey)) {
-        uniqueScopes.set(scopeKey, {
+      const k = `${project.tracker}\u0000${project.host.toLowerCase()}\u0000${project.accountId ?? ""}\u0000${project.scope.toLowerCase()}`;
+      if (!uniqueScopes.has(k)) {
+        uniqueScopes.set(k, {
           projectId: project.project.id,
           tracker: project.tracker,
           host: project.host,
@@ -1058,22 +1070,25 @@ const make = Effect.gen(function* () {
         const canonical = canonicalUrl === null ? null : standalone.api.parseIssueUrl(canonicalUrl);
         if (canonical !== null && canonical.workspace === standalone.link.workspace) {
           const subScope = read.success.subScope?.trim().toLowerCase();
-          const matchingSubScope =
-            subScope &&
-            preferFirst(
-              onTracker.filter(
-                (project) =>
-                  project.accountId === accountId &&
-                  project.scope.toLowerCase() === scope &&
-                  project.subScopes?.some((id) => id.trim().toLowerCase() === subScope),
-              ),
-            );
-          if (matchingSubScope) {
+          const onScope = onTracker.filter(
+            (project) => project.accountId === accountId && project.scope.toLowerCase() === scope,
+          );
+          const isTeamWide = (project: (typeof onScope)[number]) => !project.subScopes?.length;
+          const matched =
+            onScope.find(
+              (project) =>
+                project.project.id === preferredProjectId &&
+                (matchesSubScope(project, subScope) || isTeamWide(project)),
+            ) ??
+            preferFirst(onScope.filter((project) => matchesSubScope(project, subScope))) ??
+            preferFirst(onScope.filter(isTeamWide));
+          if (matched !== undefined) {
             return {
               ...found.resolved,
-              projectId: matchingSubScope.project.id,
-              scope: matchingSubScope.scope,
-              issue: toDetail({ ...matchingSubScope, writable: true }, read.success),
+              projectId: matched.project.id,
+              scope: matched.scope,
+              writable: true,
+              issue: toDetail({ ...matched, writable: true }, read.success),
             };
           }
           return { ...found.resolved, issue: toDetail(found.served, read.success) };

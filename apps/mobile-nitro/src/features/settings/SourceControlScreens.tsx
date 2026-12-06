@@ -1097,12 +1097,8 @@ function IssueTrackerProjectsSection(props: {
         selected: subValue.length === 0,
       },
       ...offeredSubScopes
-        .filter((subScope) => subScope.addable)
-        .map((subScope) => ({
-          key: subScope.key,
-          title: subScope.name,
-          selected: subValue.includes(subScope.key),
-        })),
+        .filter((sub) => sub.addable)
+        .map((sub) => ({ key: sub.key, title: sub.name, selected: subValue.includes(sub.key) })),
     ];
     const subScopeLabel = issueTrackerSubScopeLabel(tracker, project.title, m);
     const pickSubScope = () =>
@@ -1115,7 +1111,7 @@ function IssueTrackerProjectsSection(props: {
           key === UNBOUND
             ? []
             : subValue.includes(key)
-              ? subValue.filter((subScope) => subScope !== key)
+              ? subValue.filter((sub) => sub !== key)
               : [...subValue, key],
         );
       });

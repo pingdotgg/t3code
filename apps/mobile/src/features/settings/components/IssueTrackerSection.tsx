@@ -22,7 +22,7 @@ import type {
 import { AsyncResult } from "effect/reactivity";
 import { useNavigation } from "@react-navigation/native";
 import { useGT, useMessages } from "gt-react-native";
-import { Fragment, useState } from "react";
+import { useState } from "react";
 import { Platform, View } from "react-native";
 import { tryOpenExternalUrl } from "../../../lib/openExternalUrl";
 import Svg, { Path } from "react-native-svg";
@@ -318,85 +318,94 @@ export function IssueTrackerProjectRows(props: {
     if (result._tag !== "Success") setPicks((current) => ({ ...current, [projectId]: before }));
     setSaving(false);
   };
-  const toggle = (list: ReadonlyArray<string>, key: string) =>
-    key === UNBOUND
-      ? []
-      : list.includes(key)
-        ? list.filter((item) => item !== key)
-        : [...list, key];
-  return projects.map((project) => {
+  return projects.flatMap((project) => {
     // A project bound to another tracker or account keeps that binding; this row shows it unbound.
     const { scopes: value, subScopes: subValue } = bound(project.id);
     const options = issueTrackerScopeOptions(tracker, value);
     const subOptions = issueTrackerSubScopeOptions(tracker, value, subValue);
+    const toggle = (key: string) =>
+      key === UNBOUND
+        ? []
+        : value.includes(key)
+          ? value.filter((scope) => scope !== key)
+          : [...value, key];
     const locked = props.disabled || busy;
-    return (
-      <Fragment key={project.id}>
-        <Menu
-          title={gt`${{ tracker: tracker.displayName }} ${{ scope: tracker.scopeNoun }} for ${{ project: project.title }}`}
-          actions={[
-            {
-              id: UNBOUND,
-              title: gt`Not bound`,
-              state: value.length === 0 ? "on" : "off",
-              attributes: { disabled: locked },
-            },
-            ...options.map((scope) => ({
-              id: scope.key,
-              title: `${scope.name} (${scope.key})`,
-              state: value.includes(scope.key) ? ("on" as const) : ("off" as const),
-              attributes: { disabled: locked || !scope.addable },
-            })),
-          ]}
-          onPressAction={({ nativeEvent }) =>
-            void change(project.id, toggle(value, nativeEvent.event))
+    const teamMenu = (
+      <Menu
+        key={project.id}
+        title={gt`${{ tracker: tracker.displayName }} ${{ scope: tracker.scopeNoun }} for ${{ project: project.title }}`}
+        actions={[
+          {
+            id: UNBOUND,
+            title: gt`Not bound`,
+            state: value.length === 0 ? "on" : "off",
+            attributes: { disabled: locked },
+          },
+          ...options.map((scope) => ({
+            id: scope.key,
+            title: `${scope.name} (${scope.key})`,
+            state: value.includes(scope.key) ? ("on" as const) : ("off" as const),
+            attributes: { disabled: locked || !scope.addable },
+          })),
+        ]}
+        onPressAction={({ nativeEvent }) => void change(project.id, toggle(nativeEvent.event))}
+      >
+        <SettingsRow
+          icon="folder"
+          label={project.title}
+          valuePosition="trailing"
+          value={
+            value.length === 0
+              ? gt`Not bound`
+              : value
+                  .map((key) => tracker.scopes.find((scope) => scope.key === key)?.name ?? key)
+                  .join(", ")
           }
-        >
-          <SettingsRow
-            icon="folder"
-            label={project.title}
-            valuePosition="trailing"
-            value={
-              value.length === 0
-                ? gt`Not bound`
-                : value
-                    .map((key) => tracker.scopes.find((scope) => scope.key === key)?.name ?? key)
-                    .join(", ")
-            }
-            disabled={locked}
-          />
-        </Menu>
-        {subOptions.length > 0 ? (
-          <Menu
-            title={issueTrackerSubScopeLabel(tracker, project.title, messages)}
-            actions={[
-              {
-                id: UNBOUND,
-                title: issueTrackerAllSubScopesLabel(tracker, messages),
-                state: subValue.length === 0 ? "on" : "off",
-                attributes: { disabled: locked },
-              },
-              ...subOptions.map((subScope) => ({
-                id: subScope.key,
-                title: subScope.name,
-                state: subValue.includes(subScope.key) ? ("on" as const) : ("off" as const),
-                attributes: { disabled: locked || !subScope.addable },
-              })),
-            ]}
-            onPressAction={({ nativeEvent }) =>
-              void change(project.id, value, toggle(subValue, nativeEvent.event))
-            }
-          >
-            <SettingsRow
-              icon="doc.text"
-              label={issueTrackerSubScopeLabel(tracker, project.title, messages)}
-              valuePosition="trailing"
-              value={issueTrackerSubScopeValue(tracker, subValue, messages)}
-              disabled={locked}
-            />
-          </Menu>
-        ) : null}
-      </Fragment>
+          disabled={locked}
+        />
+      </Menu>
     );
+    if (subOptions.length === 0) return [teamMenu];
+    return [
+      teamMenu,
+      <Menu
+        key={`${project.id}:sub-scopes`}
+        title={issueTrackerSubScopeLabel(tracker, project.title, messages)}
+        actions={[
+          {
+            id: UNBOUND,
+            title: issueTrackerAllSubScopesLabel(tracker, messages),
+            state: subValue.length === 0 ? "on" : "off",
+            attributes: { disabled: locked },
+          },
+          ...subOptions.map((subScope) => ({
+            id: subScope.key,
+            title: subScope.name,
+            state: subValue.includes(subScope.key) ? ("on" as const) : ("off" as const),
+            attributes: { disabled: locked || !subScope.addable },
+          })),
+        ]}
+        onPressAction={({ nativeEvent }) => {
+          const key = nativeEvent.event;
+          void change(
+            project.id,
+            value,
+            key === UNBOUND
+              ? []
+              : subValue.includes(key)
+                ? subValue.filter((id) => id !== key)
+                : [...subValue, key],
+          );
+        }}
+      >
+        <SettingsRow
+          icon="doc.text"
+          label={issueTrackerSubScopeLabel(tracker, project.title, messages)}
+          valuePosition="trailing"
+          value={issueTrackerSubScopeValue(tracker, subValue, messages)}
+          disabled={locked}
+        />
+      </Menu>,
+    ];
   });
 }

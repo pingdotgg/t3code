@@ -109,6 +109,21 @@ describe("resolveIssueLinkTarget", () => {
       both("https://linear.app/othercorp/issue/WEB-17"),
       both("https://linear.app/acme/issue/WEB-17"),
     ]).toEqual(["p2", "p1"]);
+
+    // When both a narrowed and a team-wide binding cover a team, prefer the team-wide binding.
+    expect(
+      resolveIssueLinkTarget({
+        url: "https://linear.app/acme/issue/WEB-17",
+        projects,
+        trackers: {
+          ...trackers,
+          bindings: {
+            [p1]: { tracker: IssueTrackerKind.make("linear"), scope: "WEB", subScopes: ["proj_a"] },
+            [p2]: { tracker: IssueTrackerKind.make("linear"), scope: "WEB" },
+          },
+        },
+      })?.ref.projectId,
+    ).toBe("p2");
   });
 
   it.each([

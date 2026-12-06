@@ -122,7 +122,12 @@ function resolveStandaloneIssueLink<Project extends LinkProject>(
   const scope = link.scope.toLowerCase();
   const boundScope = (candidate: (typeof onTracker)[number]) =>
     issueTrackerBindingScopes(candidate.binding).find((key) => key.toLowerCase() === scope);
-  const own = preferFirst(onTracker.filter((candidate) => boundScope(candidate) !== undefined));
+  const onScope = onTracker.filter((candidate) => boundScope(candidate) !== undefined);
+  // A bare URL carries no Linear project id; prefer a team-wide binding over a narrowed one
+  // so opening an issue link does not route to a project whose filter excludes it.
+  const own =
+    preferFirst(onScope.filter((candidate) => !candidate.binding.subScopes?.length)) ??
+    preferFirst(onScope);
   const lender = own ?? preferFirst(onTracker);
   if (lender === undefined) return null;
   return {
