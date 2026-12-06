@@ -134,7 +134,11 @@ import { useDiffThemeName } from "../lib/diffRendering";
 import { RenderErrorBoundary } from "./RenderErrorBoundary";
 import { useRenderedAppearance } from "../hooks/useTheme";
 import { useClientSettings } from "../hooks/useSettings";
-import { useCodeshapeStore } from "../state/codeshapeStore";
+import {
+  selectCodeshapeEnabled,
+  useCodeshapeStore,
+  type CodeshapeScope,
+} from "../state/codeshapeStore";
 import { CodeshapeProse } from "./chat/CodeshapeProse";
 import { chatMarkdownClipboardPayload } from "../markdown-clipboard";
 import {
@@ -259,6 +263,7 @@ interface ChatMarkdownProps {
   previewMarkdownFences?: boolean;
   /** Compact markdown transforms remove blocks before rendering inside a label. */
   inline?: boolean;
+  codeshapeScope?: CodeshapeScope;
   text: string;
   cwd: string | undefined;
   /** Folders the agent worked in before writing `text`, the latest first; read when a link opens. */
@@ -594,6 +599,7 @@ function useChatMarkdownState(
   {
     text,
     inline = false,
+    codeshapeScope = "chat",
     cwd,
     agentDirectories,
     threadRef,
@@ -1133,7 +1139,8 @@ function useChatMarkdownState(
     );
   };
 
-  const codeshapeEnabled = useCodeshapeStore((state) => state.enabled) && !inline;
+  const codeshapeEnabled =
+    useCodeshapeStore((state) => selectCodeshapeEnabled(state, codeshapeScope)) && !inline;
 
   const componentState = {
     agentDirectories,

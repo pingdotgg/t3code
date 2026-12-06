@@ -1777,7 +1777,9 @@ function FilePreviewPanelContent({
               <WrapTextIcon className="size-3.5" />
             </FileSurfaceAction>
           ) : null}
-          {renderedMode === "markdown" && rendered ? <CodeshapeToggleButton /> : null}
+          {renderedMode === "markdown" && rendered ? (
+            <CodeshapeToggleButton scope="markdown" />
+          ) : null}
           {canToggleRendered && renderedMode ? (
             <FileSurfaceAction
               label={renderedToggleLabel(renderedMode, rendered, m)}
