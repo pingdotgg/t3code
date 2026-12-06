@@ -1497,6 +1497,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
               sessionId: AuthSessionId.make(`wire-bench-${mode}`),
               subject: sessionSubject,
               method: "bearer-access-token",
+              client: { deviceType: "unknown" },
               scopes: [...AuthEnvironmentScope.literals],
             }),
         }),

@@ -1,8 +1,13 @@
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Schema from "effect/Schema";
 
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
+
+const decodeLegacyName = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(Schema.Struct({ forkEnvironmentName: Schema.optional(Schema.String) })),
+);
 
 /**
  * The fork named environments with `forkEnvironmentName` until upstream shipped `environmentName`.
@@ -11,14 +16,10 @@ import * as ServerSettings from "../serverSettings.ts";
 export const migrateForkEnvironmentName = Effect.gen(function* () {
   const { settingsPath } = yield* ServerConfig.ServerConfig;
   const raw = yield* (yield* FileSystem.FileSystem).readFileString(settingsPath);
-  const parsed: unknown = JSON.parse(raw);
-  const legacy =
-    typeof parsed === "object" && parsed !== null && "forkEnvironmentName" in parsed
-      ? parsed.forkEnvironmentName
-      : undefined;
-  if (typeof legacy !== "string" || legacy.trim() === "") return;
+  const legacy = (yield* decodeLegacyName(raw)).forkEnvironmentName?.trim() ?? "";
+  if (legacy === "") return;
   const settings = yield* ServerSettings.ServerSettingsService;
   if ((yield* settings.getSettings).environmentName !== "") return;
-  yield* settings.updateSettings({ environmentName: legacy.trim() });
+  yield* settings.updateSettings({ environmentName: legacy });
   yield* Effect.logInfo("fork: moved forkEnvironmentName to environmentName");
 }).pipe(Effect.ignore);
