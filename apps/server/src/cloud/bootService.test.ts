@@ -190,10 +190,11 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
   xdgConfigHome?: string,
   managerXdgConfigHome = xdgConfigHome,
   installBinDir?: string,
+  homePrefix = "t3-boot-service-test-",
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-boot-service-test-" });
+  const home = yield* fs.makeTempDirectoryScoped({ prefix: homePrefix });
   const managerUnitDir = path.join(
     managerXdgConfigHome !== undefined && path.isAbsolute(managerXdgConfigHome)
       ? managerXdgConfigHome
@@ -219,6 +220,7 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
     stateAfterStop?: string;
     /** `undefined` makes `loginctl show-user` fail, as when logind does not know the user. */
     linger: string | undefined;
+    loginctlUsername: string;
     managerReachable: boolean;
     /** The user bus is found only through `XDG_RUNTIME_DIR`, as without a login session. */
     busNeedsRuntimeDir: boolean;
@@ -231,9 +233,12 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
     launcher?: { readonly close: () => void };
     /** Task Scheduler's own copy of the task. */
     task?: { xml: string; enabled: boolean };
+    /** Runs before the next command, once. */
+    beforeNextCommand?: Effect.Effect<void, BootService.BootServiceError>;
   } = {
     failCommand: undefined,
     linger: "yes",
+    loginctlUsername: "login-user",
     managerReachable: true,
     busNeedsRuntimeDir: false,
     lingerStartsManager: true,
@@ -246,6 +251,11 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
       input: ProcessRunner.ProcessRunInput,
     ) {
       const command = `${input.command} ${input.args.join(" ")}`;
+      const before = control.beforeNextCommand;
+      if (before !== undefined) {
+        delete control.beforeNextCommand;
+        yield* before;
+      }
       commands.push(command);
       const marker = path.join(baseDir, "runtime", DESKTOP_UPDATE_RESTART_MARKER_FILE);
       if (
@@ -342,7 +352,7 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
                   ? disabledServiceTask(control.task.xml)
                   : (control.task?.xml ?? "")
                 : input.command === "loginctl" && input.args[0] === "show-user"
-                  ? `${control.linger ?? ""}\n`
+                  ? `${input.args.includes("--property=Name") ? control.loginctlUsername : (control.linger ?? "")}\n`
                   : input.command === "launchctl" && input.args[0] === "print-disabled"
                     ? `disabled services = {\n\t"${BootService.BOOT_SERVICE_LAUNCHD_LABEL}" => ${control.enabled ? "enabled" : "disabled"}\n}\n`
                     : input.args[1] === "is-enabled"
@@ -455,7 +465,364 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
   };
 });
 
+const commandArgv = (invocations: ReadonlyArray<ProcessRunner.ProcessRunInput>) =>
+  invocations.map(({ command, args }) => [command, ...args]);
+
 it.layer(NodeServices.layer)("boot service install", (it) => {
+  it.effect.each([
+    {
+      platform: "linux",
+      steps: [
+        ["systemctl", "--user", "daemon-reload"],
+        ["/bin/sh", "-c", RESTORE_OOMD_WATCH_SCRIPT],
+        ["systemctl", "--user", "enable", "t3code.service"],
+        ["systemctl", "--user", "reset-failed", "t3code.service"],
+      ],
+    },
+    { platform: "darwin", steps: [["launchctl", "enable", "gui/501/com.t3tools.t3code.service"]] },
+  ] as const)("enables an installed unit without starting it on $platform", ({ platform, steps }) =>
+    Effect.gen(function* () {
+      const { service, fs, baseDir, invocations, control, runtime } = yield* makeHarness(platform);
+      const path = yield* Path.Path;
+      yield* service.install();
+      control.enabled = false;
+      control.active = false;
+      invocations.length = 0;
+
+      yield* service.install({ start: false, enable: true });
+
+      expect(commandArgv(invocations)).toEqual(
+        platform === "linux"
+          ? [
+              ["systemctl", "--user", "show-environment"],
+              ["loginctl", "show-user", "501", "--property=Linger", "--value"],
+              [runtime.entryPath, "--version"],
+              ...steps,
+            ]
+          : [[runtime.entryPath, "--version"], ...steps],
+      );
+      expect(control.active).toBe(false);
+      expect(yield* fs.readFileString(path.join(baseDir, "runtime", ".restart-pending"))).toBe(
+        "1.2.3\n",
+      );
+    }),
+  );
+
+  it.effect.each([
+    { platform: "linux", command: "systemctl --user enable t3code.service" },
+    { platform: "darwin", command: "launchctl enable gui/501/com.t3tools.t3code.service" },
+  ] as const)("reports an enable-only install failure on $platform", ({ platform, command }) =>
+    Effect.gen(function* () {
+      const { service, fs, statePath, control } = yield* makeHarness(platform);
+      const { unitPath } = yield* service.status;
+      control.failCommand = command;
+
+      expect(
+        yield* service.install({ start: false, enable: true }).pipe(Effect.flip),
+      ).toMatchObject({
+        _tag: "BootServiceCommandError",
+        exitCode: 1,
+      });
+      expect(yield* fs.exists(unitPath)).toBe(true);
+      expect(parseServiceState(yield* fs.readFileString(statePath))?.activeVersion).toBe("1.2.3");
+    }),
+  );
+
+  it.effect("still starts an install with enable and start both true", () =>
+    Effect.gen(function* () {
+      const { service, commands, control } = yield* makeHarness();
+      control.active = false;
+      yield* service.install({ start: true, enable: true });
+      expect(commands.at(-1)).toBe("systemctl --user restart t3code.service");
+      expect(control.active).toBe(true);
+    }),
+  );
+
+  it.effect("installs without lingering after rechecking the user manager", () =>
+    Effect.gen(function* () {
+      const { service, fs, statePath, invocations, control, runtime } = yield* makeHarness();
+      control.linger = "no";
+      control.failCommand = "loginctl enable-linger --no-ask-password 501";
+      invocations.length = 0;
+
+      const plan = yield* service.install({ allowWithoutLinger: true });
+
+      expect(commandArgv(invocations)).toEqual([
+        ["systemctl", "--user", "show-environment"],
+        ["loginctl", "show-user", "501", "--property=Linger", "--value"],
+        ["loginctl", "enable-linger", "--no-ask-password", "501"],
+        ["systemctl", "--user", "show-environment"],
+        [runtime.entryPath, "--version"],
+        ["systemctl", "--user", "daemon-reload"],
+        ["/bin/sh", "-c", RESTORE_OOMD_WATCH_SCRIPT],
+        ["systemctl", "--user", "enable", "t3code.service"],
+        ["systemctl", "--user", "reset-failed", "t3code.service"],
+        ["systemctl", "--user", "restart", "t3code.service"],
+      ]);
+      expect(yield* fs.exists(plan.unitPath)).toBe(true);
+      expect(parseServiceState(yield* fs.readFileString(statePath))?.activeVersion).toBe("1.2.3");
+      expect(control.linger).toBe("no");
+    }),
+  );
+
+  it.effect.each([
+    { linger: "no", managerReachable: false, problem: "user-manager-unavailable" },
+    { linger: "yes", managerReachable: false, problem: "user-manager-unavailable" },
+    { linger: undefined, managerReachable: true, problem: "linger-unavailable" },
+  ])("allows no other prerequisite failure with lingering $linger", (scenario) =>
+    Effect.gen(function* () {
+      const { service, fs, statePath, commands, control } = yield* makeHarness();
+      const { unitPath } = yield* service.status;
+      control.linger = scenario.linger;
+      control.managerReachable = scenario.managerReachable;
+      control.failCommand = "loginctl enable-linger --no-ask-password 501";
+
+      expect(yield* service.install({ allowWithoutLinger: true }).pipe(Effect.flip)).toMatchObject({
+        _tag: "BootServicePrerequisiteError",
+        problem: scenario.problem,
+      });
+      expect(yield* fs.exists(statePath)).toBe(false);
+      expect(yield* fs.exists(unitPath)).toBe(false);
+      expect(commands).not.toContain("systemctl --user daemon-reload");
+    }),
+  );
+
+  it.effect.each([1, 4242])("schedules a transient Linux unit to wait for PID %s", (pid) =>
+    Effect.gen(function* () {
+      const { service, home, invocations, control } = yield* makeHarness();
+      const log = `${home}/.t3/userdata/logs/boot-service.log`;
+      const invocation = [
+        "systemd-run",
+        "--user",
+        "--collect",
+        "--quiet",
+        "--property=Type=exec",
+        `--property=StandardOutput=append:${log}`,
+        `--property=StandardError=append:${log}`,
+        "/bin/sh",
+        "-c",
+        `while kill -0 ${pid} 2>/dev/null; do sleep 0.2; done; exec systemctl --user restart t3code.service`,
+      ];
+      invocations.length = 0;
+      yield* service.startAfterExit(pid);
+      expect(commandArgv(invocations)).toEqual([invocation]);
+
+      control.failCommand = invocation.join(" ");
+      expect(yield* service.startAfterExit(pid).pipe(Effect.flip)).toMatchObject({
+        _tag: "BootServiceCommandError",
+        exitCode: 1,
+      });
+      expect(commandArgv(invocations)).toEqual([invocation, invocation]);
+    }),
+  );
+
+  it.effect("schedules a detached macOS shell with quoted plist and log paths", () =>
+    Effect.gen(function* () {
+      const { service, home, invocations, control } = yield* makeHarness(
+        "darwin",
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        "t3's test-",
+      );
+      const quotedHome = home.replace("t3's test-", "t3'\\''s test-");
+      const invocation = [
+        "/bin/sh",
+        "-c",
+        `set -m; exec </dev/null >>'${quotedHome}/.t3/userdata/logs/boot-service.log' 2>&1 || exit 1; ( trap "" HUP; while kill -0 4242 2>/dev/null; do sleep 0.2; done; launchctl bootstrap gui/501 '${quotedHome}/Library/LaunchAgents/com.t3tools.t3code.service.plist' ) &`,
+      ];
+      yield* service.startAfterExit(4242);
+      expect(commandArgv(invocations)).toEqual([invocation]);
+
+      control.failCommand = invocation.join(" ");
+      expect(yield* service.startAfterExit(4242).pipe(Effect.flip)).toMatchObject({
+        _tag: "BootServiceCommandError",
+        exitCode: 1,
+      });
+      expect(commandArgv(invocations)).toEqual([invocation, invocation]);
+    }),
+  );
+
+  it.effect("keeps the macOS waiter alive after ProcessRunner closes its scope", () =>
+    Effect.gen(function* () {
+      const { service, home, invocations, fs } = yield* makeHarness("darwin");
+      yield* fs.makeDirectory(`${home}/.t3/userdata/logs`, { recursive: true });
+      const bin = yield* fs.makeTempDirectoryScoped({ prefix: "t3-fake-launchctl-" });
+      const fifo = `${bin}/bootstrapped`;
+      yield* fs.writeFileString(`${bin}/launchctl`, `#!/bin/sh\necho "$@" >'${fifo}'\n`, {
+        mode: 0o755,
+      });
+      NodeChildProcess.execFileSync("mkfifo", [fifo]);
+      const spawnScoped = (command: string, args: ReadonlyArray<string>) =>
+        Effect.acquireRelease(
+          Effect.sync(() =>
+            NodeChildProcess.spawn(command, args, { stdio: ["ignore", "pipe", "ignore"] }),
+          ),
+          (child) =>
+            Effect.sync(() => {
+              if (child.exitCode === null && child.signalCode === null) child.kill();
+            }),
+        );
+      const awaited = yield* spawnScoped("sleep", ["30"]);
+      const reader = yield* spawnScoped("cat", [fifo]);
+      const bootstrapped = Effect.callback<string>((resume) => {
+        let output = "";
+        reader.stdout?.on("data", (chunk: Buffer) => (output += chunk.toString()));
+        reader.once("close", () => resume(Effect.succeed(output)));
+      });
+
+      yield* service.startAfterExit(awaited.pid!);
+      const [invocation] = invocations.slice(-1);
+      const runner = yield* ProcessRunner.ProcessRunner.pipe(Effect.provide(ProcessRunner.layer));
+      const hostEnvironment = yield* HostProcess.Environment;
+      yield* runner.run({
+        command: invocation!.command,
+        args: invocation!.args,
+        env: { PATH: `${bin}:${hostEnvironment.PATH}` },
+      });
+
+      awaited.kill();
+      expect(yield* bootstrapped).toBe(
+        `bootstrap gui/501 ${home}/Library/LaunchAgents/com.t3tools.t3code.service.plist\n`,
+      );
+    }),
+  );
+
+  it.effect("fails to schedule the macOS start when the service log cannot be opened", () =>
+    Effect.gen(function* () {
+      const { service, home, invocations, fs } = yield* makeHarness("darwin");
+      expect(yield* fs.exists(`${home}/.t3/userdata/logs`)).toBe(false);
+      const bin = yield* fs.makeTempDirectoryScoped({ prefix: "t3-fake-launchctl-" });
+      yield* fs.writeFileString(`${bin}/launchctl`, `#!/bin/sh\necho "$@" >>'${bin}/called'\n`, {
+        mode: 0o755,
+      });
+      const awaited = yield* Effect.acquireRelease(
+        Effect.sync(() => NodeChildProcess.spawn("sleep", ["30"], { stdio: "ignore" })),
+        (child) => Effect.sync(() => child.kill()),
+      );
+
+      yield* service.startAfterExit(awaited.pid!);
+      const [invocation] = invocations.slice(-1);
+      const runner = yield* ProcessRunner.ProcessRunner.pipe(Effect.provide(ProcessRunner.layer));
+      const hostEnvironment = yield* HostProcess.Environment;
+      const result = yield* runner.run({
+        command: invocation!.command,
+        args: invocation!.args,
+        env: { PATH: `${bin}:${hostEnvironment.PATH}` },
+      });
+
+      expect(result.code).not.toBe(0);
+      expect(yield* fs.exists(`${bin}/called`)).toBe(false);
+    }),
+  );
+
+  it.effect.each([
+    {
+      platform: "linux",
+      enabled: false,
+      argv: ["systemctl", "--user", "disable", "t3code.service"],
+    },
+    { platform: "linux", enabled: true, argv: ["systemctl", "--user", "enable", "t3code.service"] },
+    {
+      platform: "darwin",
+      enabled: false,
+      argv: ["launchctl", "disable", "gui/501/com.t3tools.t3code.service"],
+    },
+    {
+      platform: "darwin",
+      enabled: true,
+      argv: ["launchctl", "enable", "gui/501/com.t3tools.t3code.service"],
+    },
+  ] as const)(
+    "sets startup on $platform to $enabled without stopping the service",
+    ({ platform, enabled, argv }) =>
+      Effect.gen(function* () {
+        const { service, invocations, control } = yield* makeHarness(platform);
+        invocations.length = 0;
+        expect(yield* service.setStartAtBoot(enabled).pipe(Effect.flip)).toMatchObject({
+          _tag: "BootServiceUnsupportedError",
+        });
+        expect(commandArgv(invocations)).toEqual([]);
+
+        yield* service.install();
+        invocations.length = 0;
+        yield* service.setStartAtBoot(enabled);
+        expect(commandArgv(invocations)).toEqual([argv]);
+        expect(control.active).toBe(true);
+
+        control.failCommand = argv.join(" ");
+        expect(yield* service.setStartAtBoot(enabled).pipe(Effect.flip)).toMatchObject({
+          _tag: "BootServiceCommandError",
+          exitCode: 1,
+        });
+        expect(commandArgv(invocations)).toEqual([argv, argv]);
+      }),
+  );
+
+  it.effect("refuses enable-only installation, handover, and startup toggling on Windows", () =>
+    Effect.gen(function* () {
+      const { service, fs, invocations } = yield* makeHarness("win32");
+      const { unitPath } = yield* service.status;
+      expect(
+        yield* service.install({ start: false, enable: true }).pipe(Effect.flip),
+      ).toMatchObject({
+        _tag: "BootServiceUnsupportedError",
+      });
+      expect(yield* fs.exists(unitPath)).toBe(false);
+      expect(commandArgv(invocations)).toEqual([]);
+
+      yield* service.install();
+      invocations.length = 0;
+      for (const operation of [service.startAfterExit(4242), service.setStartAtBoot(false)]) {
+        expect(yield* operation.pipe(Effect.flip)).toMatchObject({
+          _tag: "BootServiceUnsupportedError",
+        });
+      }
+      expect(commandArgv(invocations)).toEqual([]);
+    }),
+  );
+
+  it.effect.each([
+    { username: " login-user ", fail: false, expected: "login-user" },
+    { username: "", fail: false, expected: "os-user" },
+    { username: "login-user", fail: true, expected: "os-user" },
+  ])("uses the loginctl username or falls back to the OS user ($username, $fail)", (scenario) =>
+    Effect.gen(function* () {
+      const { service, invocations, control } = yield* makeHarness();
+      control.loginctlUsername = scenario.username;
+      if (scenario.fail) control.failCommand = "loginctl show-user 501 --property=Name --value";
+      invocations.length = 0;
+
+      const command = yield* service.lingerCommand.pipe(
+        Effect.provideService(HostProcess.Username, "os-user"),
+      );
+      expect(command).toBe(`sudo loginctl enable-linger ${scenario.expected}`);
+      expect(commandArgv(invocations)).toEqual([
+        ["loginctl", "show-user", "501", "--property=Name", "--value"],
+      ]);
+    }),
+  );
+
+  it.effect.each(["darwin", "win32"] as const)("has no linger command on %s", (platform) =>
+    Effect.gen(function* () {
+      const { service, invocations } = yield* makeHarness(platform);
+      expect(yield* service.lingerCommand).toBeNull();
+      expect(commandArgv(invocations)).toEqual([]);
+    }),
+  );
+
+  it.effect.each(["linux", "darwin", "win32"] as const)(
+    "reports whether it runs inside the service on %s",
+    (platform) =>
+      Effect.gen(function* () {
+        const { service, makeService } = yield* makeHarness(platform);
+        const inside = yield* makeService(undefined, "1.2.3", undefined, true);
+        expect(service.runningInsideService).toBe(false);
+        expect(inside.runningInsideService).toBe(true);
+      }),
+  );
+
   it.effect(
     "marks immediate and deferred service restarts without blocking on a marker error",
     () =>
@@ -1331,6 +1698,28 @@ process.disconnect();
     }),
   );
 
+  it.effect("an install that another home's install overtakes leaves that home's unit alone", () =>
+    Effect.gen(function* () {
+      const { service, fs, control, makeService } = yield* makeHarness();
+      const path = yield* Path.Path;
+      const otherHome = yield* fs.makeTempDirectoryScoped({ prefix: "t3-other-home-" });
+      const otherBaseDir = path.join(otherHome, ".t3");
+      const other = yield* makeService(undefined, "1.2.3", otherBaseDir);
+      const { unitPath } = yield* service.status;
+
+      control.beforeNextCommand = Effect.asVoid(other.install());
+      const refused = yield* service.install().pipe(Effect.flip);
+
+      expect(refused).toMatchObject({
+        _tag: "BootServiceOtherBaseDirError",
+        installedBaseDir: otherBaseDir,
+      });
+      expect(BootService.bootServiceBaseDirOf(yield* fs.readFileString(unitPath))).toBe(
+        otherBaseDir,
+      );
+    }),
+  );
+
   it.effect("treats a symlinked RuCode home path as the same home", () =>
     Effect.gen(function* () {
       const { service, fs, baseDir, commands, makeService } = yield* makeHarness();
@@ -1380,6 +1769,7 @@ process.disconnect();
         "--user",
         "--collect",
         "--quiet",
+        "--property=Type=exec",
         `--property=StandardOutput=append:${plan.logPath}`,
         `--property=StandardError=append:${plan.logPath}`,
         "--setenv=T3_BOOT_SERVICE_UNIT=",

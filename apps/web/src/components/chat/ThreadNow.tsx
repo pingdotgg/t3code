@@ -12,6 +12,8 @@ export interface ThreadNowItem {
   readonly title: ReactNode;
   readonly description?: ReactNode;
   readonly actions?: ReactNode;
+  /** The line needs the person, so a screen reader announces it as an alert. */
+  readonly needsPerson?: boolean;
 }
 
 /** Matches ThreadStatusLine, so every line at the end of the timeline reads as one family. */
@@ -22,25 +24,37 @@ const lineClassName = cn(
   "transition-opacity duration-150 ease-out starting:opacity-0 motion-reduce:transition-none",
 );
 
-/** One line of thread state at the end of the timeline: icon, title, detail, then actions. */
+/**
+ * One line of thread state at the end of the timeline: icon, title, detail, then actions. A
+ * wrapping line lets a long title or detail run over several lines and moves its actions below
+ * when they do not fit, so a question is never cut off.
+ */
 function ThreadNowLine({
   item,
-  announce = false,
+  role,
+  wrap = false,
 }: {
   readonly item: ThreadNowItem;
-  /** Announces the line when it appears; only for something that needs the user. */
-  readonly announce?: boolean;
+  /** `alert` announces the line when it appears, for something that needs the user. */
+  readonly role?: "alert" | "status";
+  readonly wrap?: boolean;
 }) {
   return (
     <div
-      role={announce ? "alert" : undefined}
-      className={cn(lineClassName, "items-baseline")}
+      role={role}
+      className={cn(lineClassName, wrap ? "flex-wrap items-baseline" : "items-baseline")}
       data-thread-now-line="true"
     >
-      <span aria-hidden className="flex size-3.5 shrink-0 self-center items-center justify-center">
+      <span
+        aria-hidden
+        className={cn(
+          "flex size-3.5 shrink-0 items-center justify-center",
+          wrap ? "self-start mt-px" : "self-center",
+        )}
+      >
         {item.icon}
       </span>
-      <span className="min-w-0 truncate">
+      <span className={cn("min-w-0", wrap ? "flex-1 basis-40 wrap-anywhere" : "truncate")}>
         {item.title}
         {item.description ? (
           <>
@@ -52,7 +66,9 @@ function ThreadNowLine({
         ) : null}
       </span>
       {item.actions ? (
-        <span className="ms-1.5 flex shrink-0 items-baseline gap-2.5">{item.actions}</span>
+        <span className={cn("ms-1.5 flex items-baseline gap-2.5", wrap ? "flex-wrap" : "shrink-0")}>
+          {item.actions}
+        </span>
       ) : null}
     </div>
   );
@@ -78,19 +94,25 @@ function ThreadSyncLine({ phase }: { readonly phase: ThreadSyncPhase }) {
  */
 export function ThreadNow({
   attention,
+  pair = null,
   work,
   syncPhase,
   goal,
 }: {
   /** Something that needs you elsewhere, such as a subagent's question. */
   readonly attention: ThreadNowItem | null;
+  /** The line a dispatch pair started from this chat puts here. */
+  readonly pair?: ThreadNowItem | null;
   readonly work: ThreadNowItem | null;
   readonly syncPhase: ThreadSyncPhase | null;
   readonly goal: ThreadNowItem | null;
 }): ReactNode {
   return (
     <>
-      {attention ? <ThreadNowLine item={attention} announce /> : null}
+      {attention ? <ThreadNowLine item={attention} role="alert" /> : null}
+      {pair ? (
+        <ThreadNowLine item={pair} role={pair.needsPerson ? "alert" : "status"} wrap />
+      ) : null}
       {work ? <ThreadNowLine item={work} /> : null}
       {syncPhase ? <ThreadSyncLine phase={syncPhase} /> : null}
       {goal ? <ThreadNowLine item={goal} /> : null}

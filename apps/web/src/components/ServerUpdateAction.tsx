@@ -15,11 +15,14 @@ import type {
   ServerSelfUpdateCapability,
 } from "@t3tools/contracts";
 import {
+  runningWorkRefusal,
   serverUpdateFailureText,
+  serverUpdateStateAtom,
   type ServerUpdateStage,
   type ServerUpdateState,
 } from "@t3tools/client-runtime/state/server";
 import {
+  type AtomCommandResult,
   isAtomCommandInterrupted,
   settlePromise,
   squashAtomCommandFailure,
@@ -96,6 +99,52 @@ function updateFailureMessage(error: unknown): string {
   return thrownErrorMessage(error, m) ?? m(msg("Server update failed."));
 }
 
+/** Re-sends with `force` once the person accepts what the restart would stop. */
+async function sendConfirmingRunningWork<R extends AtomCommandResult<unknown, unknown>>(
+  send: (override: { readonly force?: true }) => Promise<R>,
+): Promise<{ readonly result: R; readonly declined: boolean }> {
+  const result = await send({});
+  if (result._tag !== "Failure") return { result, declined: false };
+  const work = runningWorkRefusal(squashAtomCommandFailure(result));
+  if (work === undefined) return { result, declined: false };
+  const { workingThreads, runningParts } = work;
+  const question = [
+    m(msg("Restart while work is running?")),
+    ...(workingThreads === 0
+      ? []
+      : [
+          m(
+            msg("{workingThreads, plural, one {# thread is} other {# threads are}} working", {
+              workingThreads,
+            }),
+          ),
+        ]),
+    ...(runningParts === 0
+      ? []
+      : [
+          m(
+            msg("{runningParts, plural, one {# part is} other {# parts are}} running in dispatch", {
+              runningParts,
+            }),
+          ),
+        ]),
+    m(
+      msg(
+        "Restarting stops them. Threads continue after the restart where they can, and dispatch checks its runs before starting more work.",
+      ),
+    ),
+  ].join("\n");
+  // Without a dialog host nobody has agreed, so the refusal stands.
+  const confirmed = await requestConfirmDialog(question, {
+    variant: "destructive",
+    confirmLabel: m(msg("Restart anyway")),
+  });
+  if (confirmed !== true) {
+    return { result, declined: true };
+  }
+  return { result: await send({ force: true }), declined: false };
+}
+
 export interface ServerUpdateTarget {
   readonly environmentId: EnvironmentId;
   readonly serverLabel: string;
@@ -145,21 +194,25 @@ export function useServerUpdate() {
     )
       return { status: "skipped" };
     pendingUpdateEnvironmentIds.add(environmentId);
-    const result = await updateServer({
-      environmentId,
-      input: {
-        targetVersion,
-        ...(target.channel === undefined ? {} : { channel: target.channel }),
-        ...(target.targetDatabaseMigration === undefined
-          ? {}
-          : { targetDatabaseMigration: target.targetDatabaseMigration }),
-      },
-    });
+    const { result, declined } = await sendConfirmingRunningWork((override) =>
+      updateServer({
+        environmentId,
+        input: {
+          targetVersion,
+          ...(target.channel === undefined ? {} : { channel: target.channel }),
+          ...(target.targetDatabaseMigration === undefined
+            ? {}
+            : { targetDatabaseMigration: target.targetDatabaseMigration }),
+          ...override,
+        },
+        confirmsRunningWork: override.force !== true,
+      }),
+    );
     pendingUpdateEnvironmentIds.delete(environmentId);
     if (result._tag === "Failure") {
       if (isAtomCommandInterrupted(result)) return { status: "skipped" };
       const message = updateFailureMessage(squashAtomCommandFailure(result));
-      if (!quiet) {
+      if (!quiet && !declined) {
         toastManager.add({
           type: "error",
           title: m(msg("{serverLabel} update failed", { serverLabel })),
@@ -461,14 +514,25 @@ export function OutdatedServerUpdateAction({
   const handleUpdate = async () => {
     if (pendingUpdateEnvironmentIds.has(environmentId)) return;
     pendingUpdateEnvironmentIds.add(environmentId);
-    const result = await update({
-      environmentId,
-      input: { targetVersion },
-      ...(fromVersion === undefined ? {} : { fromVersion }),
+    const { result, declined } = await sendConfirmingRunningWork(async (override) => {
+      const sent = await update({
+        environmentId,
+        input: { targetVersion, ...override },
+        ...(fromVersion === undefined ? {} : { fromVersion }),
+      });
+      // This command records every refusal as failed, but this one is about to be a question.
+      if (
+        override.force !== true &&
+        sent._tag === "Failure" &&
+        runningWorkRefusal(squashAtomCommandFailure(sent)) !== undefined
+      ) {
+        appAtomRegistry.set(serverUpdateStateAtom(environmentId), { status: "idle" });
+      }
+      return sent;
     });
     pendingUpdateEnvironmentIds.delete(environmentId);
     if (result._tag === "Failure") {
-      if (isAtomCommandInterrupted(result)) return;
+      if (declined || isAtomCommandInterrupted(result)) return;
       toastManager.add({
         type: "error",
         title: m(msg("{serverLabel} update failed", { serverLabel })),

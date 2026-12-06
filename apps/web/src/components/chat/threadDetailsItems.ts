@@ -47,20 +47,30 @@ type ThreadDetailsItemSettings = Pick<
   "threadDetailsItems" | "threadDetailsUsageEnabled"
 >;
 
+interface ThreadDetailsContext {
+  readonly pairRunning?: boolean;
+}
+
 // People who turned on the retired Labs toggle keep Usage and Context until they change them here.
-function defaultVisible(item: ThreadDetailsItem, settings: ThreadDetailsItemSettings) {
-  return item.id === "usage" || item.id === "context"
-    ? settings.threadDetailsUsageEnabled
-    : item.defaultVisible;
+// A running pair makes Machine load the default, since its load is what the person is watching.
+function defaultVisible(
+  item: ThreadDetailsItem,
+  settings: ThreadDetailsItemSettings,
+  context: ThreadDetailsContext | undefined,
+) {
+  if (item.id === "usage" || item.id === "context") return settings.threadDetailsUsageEnabled;
+  if (item.id === "machineLoad" && context?.pairRunning === true) return true;
+  return item.defaultVisible;
 }
 
 export function resolveThreadDetailsVisibility(
   settings: ThreadDetailsItemSettings,
+  context?: ThreadDetailsContext,
 ): ThreadDetailsVisibility {
   return Object.fromEntries(
     THREAD_DETAILS_ITEMS.map((item) => [
       item.id,
-      settings.threadDetailsItems[item.id] ?? defaultVisible(item, settings),
+      settings.threadDetailsItems[item.id] ?? defaultVisible(item, settings, context),
     ]),
   ) as Record<ThreadDetailsItemId, boolean>;
 }
@@ -70,13 +80,22 @@ export function setThreadDetailsItem(
   settings: ThreadDetailsItemSettings,
   item: ThreadDetailsItem,
   visible: boolean,
+  context?: ThreadDetailsContext,
 ): ClientSettings["threadDetailsItems"] {
   const { [item.id]: _previous, ...rest } = settings.threadDetailsItems;
-  return visible === defaultVisible(item, settings) ? rest : { ...rest, [item.id]: visible };
+  return visible === defaultVisible(item, settings, context)
+    ? rest
+    : { ...rest, [item.id]: visible };
 }
 
-export function isDefaultThreadDetailsVisibility(visibility: ThreadDetailsVisibility) {
-  return THREAD_DETAILS_ITEMS.every((item) => visibility[item.id] === item.defaultVisible);
+export function isDefaultThreadDetailsVisibility(
+  visibility: ThreadDetailsVisibility,
+  context?: ThreadDetailsContext,
+) {
+  return THREAD_DETAILS_ITEMS.every((item) => {
+    const runningPairDefault = item.id === "machineLoad" && context?.pairRunning === true;
+    return visibility[item.id] === (runningPairDefault || item.defaultVisible);
+  });
 }
 
 // The card's movable blocks. A block in a group shares one section with group neighbors next to it.

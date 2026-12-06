@@ -6,6 +6,9 @@ import * as EnvironmentKeys from "./cloud/environmentKeys.ts";
 import * as AssetSigner from "./assets/AssetSigner.ts";
 import * as WorkspacePreviewRevisions from "./assets/WorkspacePreviewRevisions.ts";
 import * as DatabaseStorage from "./persistence/DatabaseStorage.ts";
+import * as BootServiceControl from "./bootServiceControl/BootServiceControl.ts";
+import * as BootService from "./cloud/bootService.ts";
+import packageJson from "../package.json" with { type: "json" };
 import * as StorageCleanup from "./storageCleanup.ts";
 import * as PullRequestSyncReactor from "./orchestration-v2/PullRequestSyncReactor.ts";
 import * as PullRequestWatchReactor from "./orchestration-v2/PullRequestWatchReactor.ts";
@@ -126,6 +129,13 @@ import * as PreviewBrowser from "./preview/PreviewBrowser.ts";
 import * as ProcessRunner from "./processRunner.ts";
 import * as PluginCards from "./pluginCards/core/PluginCards.ts";
 import * as InitiativeBoard from "./pluginCards/live/InitiativeBoard.ts";
+import * as DispatchPairActions from "./dispatchPair/DispatchPairActions.ts";
+import * as DispatchPairBridge from "./dispatchPair/DispatchPairBridge.ts";
+import * as DispatchPairState from "./dispatchPair/DispatchPairState.ts";
+import * as DispatchPairStore from "./dispatchPair/DispatchPairStore.ts";
+import * as IntentExecutor from "./dispatchPair/IntentExecutor.ts";
+import * as RestartGuard from "./dispatchPair/RestartGuard.ts";
+import * as RefereeReader from "./referee/RefereeReader.ts";
 import * as Iter8Review from "./iter8/Iter8Review.ts";
 import * as JarvisCli from "./jarvis/JarvisCli.ts";
 import * as JarvisToday from "./jarvis/JarvisToday.ts";
@@ -598,6 +608,16 @@ const layerPluginCards = PluginCards.layer.pipe(
 );
 
 const layerInitiativeBoard = InitiativeBoard.layer.pipe(Layer.provide(ProcessRunner.layer));
+const layerRefereeReader = RefereeReader.layer.pipe(Layer.provide(ProcessRunner.layer));
+
+const layerDispatchPair = Layer.mergeAll(DispatchPairBridge.layer, RestartGuard.layer).pipe(
+  Layer.provideMerge(
+    Layer.mergeAll(DispatchPairState.layer, DispatchPairActions.layer, IntentExecutor.layer),
+  ),
+  Layer.provideMerge(DispatchPairStore.layer),
+  Layer.provide(ProcessRunner.layer),
+  Layer.provide(ProjectionStoreV2.layer),
+);
 
 const layerWorkspaceEntries = WorkspaceEntries.layer.pipe(Layer.provide(WorkspacePaths.layer));
 
@@ -778,6 +798,22 @@ const layerServerRestart = Layer.effect(
   }),
 );
 
+// The same log directory `t3 service` resolves, so the app and the CLI name one service log.
+const layerBootServiceControl = BootServiceControl.layer.pipe(
+  Layer.provide(
+    Layer.unwrap(
+      Effect.gen(function* () {
+        const config = yield* ServerConfig.ServerConfig;
+        return BootService.layer({
+          baseDir: config.baseDir,
+          logsDir: config.logsDir,
+          cliVersion: packageJson.version,
+        });
+      }),
+    ).pipe(Layer.provide(ProcessRunner.layer), Layer.provide(FetchHttpClient.layer)),
+  ),
+);
+
 const layerClaudeSessionRegistry = ClaudeSessionRegistry.layer.pipe(
   Layer.provide(ProcessRunner.layer),
 );
@@ -810,6 +846,8 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   layerIdleCompactionWorker,
   layerPluginCards,
   layerInitiativeBoard,
+  layerDispatchPair,
+  layerRefereeReader,
   Iter8Review.layer,
   // Its morning task and launches need the orchestration runtime merged in below.
   layerJarvisToday,
@@ -818,6 +856,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
     Layer.provide(ProjectionMaintenance.layer),
     Layer.provide(layerServerRestart),
   ),
+  layerBootServiceControl,
   layerThreadPullRequestWorker,
   KeepAwake.layer,
   DelegatedTaskAnalytics.layer,

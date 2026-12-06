@@ -1099,6 +1099,8 @@ export const ServerSelfUpdateInput = Schema.Struct({
   /** The target release's highest migration; the host refuses to leave Nightly without it. */
   targetDatabaseMigration: Schema.optionalKey(Schema.Int),
   stageOnly: Schema.optionalKey(Schema.Boolean),
+  /** Restart even though threads or dispatch parts are working. */
+  force: Schema.optionalKey(Schema.Boolean),
 });
 export type ServerSelfUpdateInput = typeof ServerSelfUpdateInput.Type;
 
@@ -1140,6 +1142,10 @@ export class ServerSelfUpdateError extends Schema.TaggedError<ServerSelfUpdateEr
         buildChannel: DesktopUpdateChannelSchema,
         savedChannel: DesktopUpdateChannelSchema,
       }),
+    ),
+    /** Set when the host refused only because a restart would interrupt running work. */
+    workInProgress: Schema.optionalKey(
+      Schema.Struct({ workingThreads: NonNegativeInt, runningParts: NonNegativeInt }),
     ),
     cause: Schema.optional(Schema.Defect()),
   },

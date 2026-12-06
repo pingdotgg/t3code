@@ -30,6 +30,7 @@ import packageJson from "../../package.json" with { type: "json" };
 import * as ServerConfig from "../config.ts";
 import * as DesktopAppUpdate from "../desktopUpdate/DesktopAppUpdate.ts";
 import * as DesktopUpdateMarker from "../desktopUpdate/DesktopUpdateMarker.ts";
+import * as RestartGuard from "../dispatchPair/RestartGuard.ts";
 import { databaseMigrationHead } from "../persistence/databaseMigrationHead.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import { managedUpdateMirror, managedUpdateRefusal } from "../policy/managedUpdates.ts";
@@ -144,6 +145,10 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
   const platform = yield* HostProcess.Platform;
   const arch = yield* HostProcess.Architecture;
   const httpClient = yield* HttpClient.HttpClient;
+  const restartGuard = Option.getOrElse(
+    yield* Effect.serviceOption(RestartGuard.RestartGuard),
+    () => RestartGuard.idle,
+  );
   const mirror = managedUpdateMirror(policy.document);
   const releaseBaseUrl =
     mirror?.feedUrl ??
@@ -169,6 +174,17 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
       databaseMigration: () => databaseMigrationHead(serverConfig.dbPath),
     });
 
+  const refuseWhileWorking = Effect.fnUntraced(function* (input: ServerSelfUpdateInput) {
+    if (input.force === true || input.stageOnly === true) return;
+    const workInProgress = yield* restartGuard.workInProgress;
+    if (workInProgress.workingThreads + workInProgress.runningParts > 0) {
+      return yield* new ServerSelfUpdateError({
+        reason: "Work is running on this server.",
+        workInProgress,
+      });
+    }
+  });
+
   const update: ServerSelfUpdate["Service"]["update"] = Effect.fn(
     "cloud.server_self_update.update",
   )(function* (input, reportProgress = () => Effect.void, onHandoffAccepted = () => Effect.void) {
@@ -183,6 +199,7 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
       const unsafeCrossing = input.channel === undefined ? null : crossesTrackUnsafely(input);
       if (unsafeCrossing !== null) return yield* failWith(unsafeCrossing);
       if (desktopAppUpdate.available) {
+        yield* refuseWhileWorking(input);
         return yield* desktopAppUpdate.run(
           reportProgress,
           input.channel === undefined
@@ -208,6 +225,7 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
     if (!isExactServiceVersion(targetVersion)) {
       return yield* failWith(`'${targetVersion}' is not an exact t3 version.`);
     }
+    yield* refuseWhileWorking(input);
     if (yield* Ref.getAndSet(inFlight, true)) {
       return yield* failWith("A server update is already in progress.");
     }

@@ -43,6 +43,8 @@ import {
   countUncarriedSidebarDecisions,
   filterSidebarSectionsToWaiting,
   sidebarStatusCountsAsWaiting,
+  resolveNestedPairSeatPlanner,
+  withoutNestedPairSeats,
   type SidebarThreadStatus,
   sidebarFolderExpansionKeys,
   withoutRemovedCheckout,
@@ -2152,5 +2154,215 @@ describe("filterSidebarV2VisibleThreads", () => {
     expect(
       filterSidebarV2VisibleThreads([left, archived], null, new Set()).map((entry) => entry.id),
     ).toEqual(["thread-left"]);
+  });
+});
+
+describe("resolveSidebarThreadStatus with a waiting pair", () => {
+  const idle = { hasPendingApprovals: false, hasPendingUserInput: false, runtime: null };
+  const running = {
+    status: "running" as const,
+    activeRunId: null,
+    providerInstanceId: ProviderInstanceId.make("codex"),
+    providerName: "Codex",
+    lastError: null,
+    updatedAt: "2026-03-09T10:00:00.000Z",
+  };
+
+  it("reads a proposed pair as Input and a pair at its ceiling as Decision, both counted", () => {
+    const input = resolveSidebarThreadStatus({ ...idle, pairWaiting: "input" });
+    const decision = resolveSidebarThreadStatus({ ...idle, pairWaiting: "decision" });
+    expect(input).toBe("input");
+    expect(decision).toBe("decision");
+    expect(sidebarStatusCountsAsWaiting(input)).toBe(true);
+    expect(sidebarStatusCountsAsWaiting(decision)).toBe(true);
+  });
+
+  it("leaves a thread whose pair waits on nothing exactly as before", () => {
+    expect(resolveSidebarThreadStatus({ ...idle, pairWaiting: null })).toBe("ready");
+    expect(resolveSidebarThreadStatus({ ...idle, runtime: running, pairWaiting: null })).toBe(
+      "working",
+    );
+  });
+
+  it("puts a waiting pair above a running turn and below an approval", () => {
+    expect(resolveSidebarThreadStatus({ ...idle, runtime: running, pairWaiting: "input" })).toBe(
+      "input",
+    );
+    expect(
+      resolveSidebarThreadStatus({
+        ...idle,
+        hasPendingApprovals: true,
+        runtime: running,
+        pairWaiting: "input",
+      }),
+    ).toBe("approval");
+  });
+
+  it("keeps Input above Decision when both wait", () => {
+    expect(
+      resolveSidebarThreadStatus({ ...idle, hasDispatchDecision: true, pairWaiting: "input" }),
+    ).toBe("input");
+    expect(
+      resolveSidebarThreadStatus({ ...idle, hasPendingUserInput: true, pairWaiting: "decision" }),
+    ).toBe("input");
+  });
+});
+
+describe("withoutNestedPairSeats", () => {
+  const environmentId = EnvironmentId.make("environment-here");
+  const otherEnvironmentId = EnvironmentId.make("environment-other");
+  const keyOf = (env: EnvironmentId, id: string) =>
+    scopedThreadKey(scopeThreadRef(env, ThreadId.make(id)));
+  const thread = (id: string, parent: string | null, env: EnvironmentId = environmentId) => ({
+    environmentId: env,
+    id: ThreadId.make(id),
+    lineage: {
+      rootThreadId: ThreadId.make(parent ?? id),
+      parentThreadId: parent === null ? null : ThreadId.make(parent),
+      relationshipToParent: null,
+    },
+  });
+  const planner = thread("planner", null);
+  const driver = thread("thread:dp-pair:p1:driver", "planner");
+  const supervisor = thread("thread:dp-pair:p1:supervisor", "planner");
+  const known = new Set([keyOf(environmentId, driver.id), keyOf(environmentId, supervisor.id)]);
+  const ids = (threads: ReadonlyArray<{ readonly id: string }>) => threads.map(({ id }) => id);
+
+  it("takes the seats out of the flat list while their planner row is listed", () => {
+    expect(ids(withoutNestedPairSeats([planner, driver, supervisor], known))).toEqual(["planner"]);
+  });
+
+  it("keeps a seat as an ordinary row when its planner is not listed", () => {
+    expect(ids(withoutNestedPairSeats([driver, supervisor], known))).toEqual([
+      "thread:dp-pair:p1:driver",
+      "thread:dp-pair:p1:supervisor",
+    ]);
+  });
+
+  it("keeps a seat the pair snapshot does not know yet, so a loading or failed snapshot nests nothing", () => {
+    expect(ids(withoutNestedPairSeats([planner, driver, supervisor], new Set()))).toEqual([
+      "planner",
+      "thread:dp-pair:p1:driver",
+      "thread:dp-pair:p1:supervisor",
+    ]);
+    expect(
+      ids(
+        withoutNestedPairSeats(
+          [planner, driver, supervisor],
+          new Set([keyOf(environmentId, driver.id)]),
+        ),
+      ),
+    ).toEqual(["planner", "thread:dp-pair:p1:supervisor"]);
+  });
+
+  it("only nests a thread whose id is a pair seat id, whatever its parent", () => {
+    const spawned = thread("ordinary-child", "planner");
+    const everything = new Set([keyOf(environmentId, spawned.id)]);
+    expect(ids(withoutNestedPairSeats([planner, spawned], everything))).toEqual([
+      "planner",
+      "ordinary-child",
+    ]);
+  });
+
+  it("matches the planner within the seat's own environment", () => {
+    const seatElsewhere = thread("thread:dp-pair:p2:driver", "planner", otherEnvironmentId);
+    const elsewhereKnown = new Set([keyOf(otherEnvironmentId, seatElsewhere.id)]);
+    expect(ids(withoutNestedPairSeats([planner, seatElsewhere], elsewhereKnown))).toEqual([
+      "planner",
+      "thread:dp-pair:p2:driver",
+    ]);
+  });
+
+  it("keeps a seat with no parent", () => {
+    const orphan = thread("thread:dp-pair:p3:driver", null);
+    expect(
+      ids(withoutNestedPairSeats([planner, orphan], new Set([keyOf(environmentId, orphan.id)]))),
+    ).toEqual(["planner", "thread:dp-pair:p3:driver"]);
+  });
+
+  it("returns the list unchanged when no pair has seats", () => {
+    expect(ids(withoutNestedPairSeats([planner, driver], new Set()))).toEqual([
+      "planner",
+      "thread:dp-pair:p1:driver",
+    ]);
+  });
+
+  describe("a nested seat that waits on the person", () => {
+    const requestOf = (
+      rows: ReadonlyArray<{ readonly id: string; readonly pendingSubagentRequest?: unknown }>,
+    ) => rows[0]?.pendingSubagentRequest ?? null;
+
+    it("hands an approval to its planner's row", () => {
+      const waiting = { ...driver, hasPendingApprovals: true };
+      expect(requestOf(withoutNestedPairSeats([planner, waiting, supervisor], known))).toBe(
+        "approval",
+      );
+    });
+
+    it("hands an answer request to its planner's row", () => {
+      const waiting = { ...supervisor, hasPendingUserInput: true };
+      expect(requestOf(withoutNestedPairSeats([planner, driver, waiting], known))).toBe(
+        "user_input",
+      );
+    });
+
+    it("lets an approval outrank an answer request, whichever seat holds it", () => {
+      const asking = { ...driver, hasPendingUserInput: true };
+      const approving = { ...supervisor, pendingSubagentRequest: "approval" as const };
+      expect(requestOf(withoutNestedPairSeats([planner, asking, approving], known))).toBe(
+        "approval",
+      );
+    });
+
+    it("keeps the planner's own approval and leaves a quiet planner alone", () => {
+      const own = { ...planner, pendingSubagentRequest: "approval" as const };
+      const asking = { ...driver, hasPendingUserInput: true };
+      expect(requestOf(withoutNestedPairSeats([own, asking], known))).toBe("approval");
+      expect(withoutNestedPairSeats([planner, driver, supervisor], known)).toEqual([planner]);
+    });
+
+    it("leaves a seat that keeps its own row as it is", () => {
+      const waiting = { ...driver, hasPendingApprovals: true };
+      expect(withoutNestedPairSeats([waiting], known)).toEqual([waiting]);
+    });
+  });
+});
+
+describe("resolveNestedPairSeatPlanner", () => {
+  const environmentId = EnvironmentId.make("environment-here");
+  const shell = (id: string, parent: string | null, archivedAt: string | null = null) => ({
+    environmentId,
+    id: ThreadId.make(id),
+    archivedAt,
+    lineage: {
+      rootThreadId: ThreadId.make(parent ?? id),
+      parentThreadId: parent === null ? null : ThreadId.make(parent),
+      relationshipToParent: null,
+    },
+  });
+  const ref = (id: string) => scopeThreadRef(environmentId, ThreadId.make(id));
+  const seatId = "thread:dp-pair:p1:driver";
+  const known = new Set([scopedThreadKey(ref(seatId))]);
+
+  it("stands a nested seat in for its planner's row", () => {
+    const threads = [shell("planner", null), shell(seatId, "planner")];
+    expect(resolveNestedPairSeatPlanner(ref(seatId), threads, known)).toEqual(ref("planner"));
+  });
+
+  it("keeps the seat's own row when its planner is archived, missing or the snapshot does not know the seat", () => {
+    const archived = [shell("planner", null, "2026-12-01T00:00:00.000Z"), shell(seatId, "planner")];
+    expect(resolveNestedPairSeatPlanner(ref(seatId), archived, known)).toEqual(ref(seatId));
+    expect(resolveNestedPairSeatPlanner(ref(seatId), [shell(seatId, "planner")], known)).toEqual(
+      ref(seatId),
+    );
+    const listed = [shell("planner", null), shell(seatId, "planner")];
+    expect(resolveNestedPairSeatPlanner(ref(seatId), listed, new Set())).toEqual(ref(seatId));
+  });
+
+  it("leaves an ordinary thread alone", () => {
+    const threads = [shell("planner", null), shell("child", "planner")];
+    expect(
+      resolveNestedPairSeatPlanner(ref("child"), threads, new Set([scopedThreadKey(ref("child"))])),
+    ).toEqual(ref("child"));
   });
 });

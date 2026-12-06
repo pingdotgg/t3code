@@ -22,6 +22,12 @@ const state = vi.hoisted(() => ({
   effects: [] as string[],
   latestRun: null as { readonly status: string; readonly completedAt: string | null } | null,
   completed: deferred<void>(),
+  pair: null as { readonly lifecycle: string; readonly paused: boolean } | null,
+  pairDenied: new Set<string>(),
+  pairRuns: [] as string[],
+  pairLookups: [] as Array<readonly [string | null, string | null]>,
+  pairControlsFor: [] as Array<{ environmentId: string | null; initiative: string | null }>,
+  primary: "primary" as string | null,
   show: vi.fn<
     (
       items: ReadonlyArray<ContextMenuItem<ThreadActionMenuId>>,
@@ -35,6 +41,34 @@ function recordEffect(action: string) {
   state.completed.resolve();
 }
 
+vi.mock("../components/chat/pair/pairState", () => ({
+  usePairForThread: (environmentId: string | null, threadId: string | null) => {
+    state.pairLookups.push([environmentId, threadId]);
+    return environmentId === null || state.pair === null
+      ? null
+      : {
+          role: "planner",
+          pair: {
+            initiative: "checkout",
+            lifecycle: state.pair.lifecycle,
+            supervision: { paused: state.pair.paused },
+          },
+        };
+  },
+}));
+vi.mock("../components/chat/pair/usePairActions", () => ({
+  usePairActions: (environmentId: string | null, pair: { initiative: string } | null) => {
+    state.pairControlsFor.push({ environmentId, initiative: pair?.initiative ?? null });
+    return {
+      busy: null,
+      allowed: (action: string) => !state.pairDenied.has(action),
+      run: async (action: string) => {
+        state.pairRuns.push(action);
+        recordEffect(`pair:${action}`);
+      },
+    };
+  },
+}));
 vi.mock("../components/CustomSnoozeDialog", () => ({ requestCustomSnooze: vi.fn() }));
 vi.mock("./useContinueInTerminal", () => ({ useContinueInTerminal: () => vi.fn() }));
 vi.mock("../pluginCards/live/liveAtoms", () => ({ readThreadCliSession: () => null }));
@@ -71,7 +105,7 @@ vi.mock("../state/threadHandoff", () => ({
   readCanMoveThreads: () => false,
 }));
 vi.mock("../state/environments", () => ({
-  usePrimaryEnvironmentId: () => "primary",
+  usePrimaryEnvironmentId: () => state.primary,
   readEnvironmentProviders: () => [],
 }));
 vi.mock("gt-react", async (importOriginal) => ({
@@ -178,6 +212,12 @@ beforeEach(() => {
   state.granted = new Set(["primary"]);
   state.effects = [];
   state.latestRun = null;
+  state.pair = null;
+  state.pairDenied = new Set();
+  state.pairRuns = [];
+  state.pairLookups = [];
+  state.pairControlsFor = [];
+  state.primary = "primary";
   state.completed = deferred<void>();
   state.show.mockReset().mockResolvedValue(null);
 });
@@ -223,5 +263,102 @@ describe("thread menu mark unread", () => {
     createMenu().openMenu(position);
     const items = state.show.mock.calls[0]![0];
     expect(items.some((item) => item.id === "mark-unread")).toBe(offered);
+  });
+});
+
+describe("thread menu pair controls", () => {
+  const ids = () => state.show.mock.calls[0]![0].map((item) => item.id);
+
+  it("leads a running pair's menu with its controls and nothing pair-related otherwise", () => {
+    state.granted.add("secondary");
+    createMenu().openMenu(position);
+    expect(ids().some((id) => id.startsWith("pair-"))).toBe(false);
+
+    state.show.mockClear();
+    state.pair = { lifecycle: "running", paused: false };
+    createMenu().openMenu(position);
+    expect(ids().slice(0, 4)).toEqual([
+      "pair-pause-supervision",
+      "pair-check-in",
+      "pair-stop",
+      "pair-settle",
+    ]);
+  });
+
+  it("offers Resume supervision while paused and only Settle once stopped", () => {
+    state.granted.add("secondary");
+    state.pair = { lifecycle: "paused", paused: true };
+    createMenu().openMenu(position);
+    expect(ids().slice(0, 2)).toEqual(["pair-resume-supervision", "pair-check-in"]);
+
+    state.show.mockClear();
+    state.pair = { lifecycle: "stopped", paused: false };
+    createMenu().openMenu(position);
+    expect(ids().filter((id) => id.startsWith("pair-"))).toEqual(["pair-settle"]);
+  });
+
+  it("looks the pair up, and runs its actions, for the thread's own environment", () => {
+    state.pair = { lifecycle: "running", paused: false };
+    createMenu();
+    expect(state.pairLookups).toEqual([["secondary", "thread"]]);
+    expect(state.pairControlsFor).toEqual([{ environmentId: "secondary", initiative: "checkout" }]);
+  });
+
+  it.each(["primary", null] as const)(
+    "looks up no pair, and no environment, with no thread and primary %s",
+    (primary) => {
+      state.primary = primary;
+      state.pair = { lifecycle: "running", paused: false };
+      const menu = useThreadActionMenu({
+        threadRef: null,
+        projectCwd: null,
+        canShareWithGuest: false,
+      });
+      expect(menu.readMenu()).toBeNull();
+      expect(state.pairLookups).toEqual([[null, null]]);
+      expect(state.pairControlsFor).toEqual([{ environmentId: null, initiative: null }]);
+    },
+  );
+
+  it("shows no pair items without operate permission", () => {
+    state.pair = { lifecycle: "running", paused: false };
+    createMenu().openMenu(position);
+    expect(ids().some((id) => id.startsWith("pair-"))).toBe(false);
+  });
+
+  it("leaves out an action the connection may not run", () => {
+    state.granted.add("secondary");
+    state.pair = { lifecycle: "running", paused: false };
+    state.pairDenied.add("check-in");
+    createMenu().openMenu(position);
+    expect(ids().slice(0, 3)).toEqual(["pair-pause-supervision", "pair-stop", "pair-settle"]);
+  });
+
+  it.each([
+    ["pair-pause-supervision", "pause-supervision"],
+    ["pair-resume-supervision", "resume-supervision"],
+    ["pair-check-in", "check-in"],
+    ["pair-stop", "stop"],
+    ["pair-settle", "settle"],
+  ] as const)("choosing %s runs the pair's %s and nothing else", async (id, action) => {
+    state.granted.add("secondary");
+    state.pair = { lifecycle: "running", paused: false };
+    state.show.mockResolvedValue(id);
+    createMenu().openMenu(position);
+    await state.completed.promise;
+    expect(state.pairRuns).toEqual([action]);
+    expect(state.effects).toEqual([`pair:${action}`]);
+  });
+
+  it("refuses a pair action chosen after operate was revoked", async () => {
+    state.granted.add("secondary");
+    state.pair = { lifecycle: "running", paused: false };
+    const choice = deferred<ThreadActionMenuId | null>();
+    state.show.mockReturnValue(choice.promise);
+    createMenu().openMenu(position);
+    state.granted.delete("secondary");
+    choice.resolve("pair-stop");
+    await state.completed.promise;
+    expect(state.pairRuns).toEqual([]);
   });
 });

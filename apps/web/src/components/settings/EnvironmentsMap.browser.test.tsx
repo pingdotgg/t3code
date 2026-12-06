@@ -44,6 +44,19 @@ vi.mock(import("../../state/environments"), async (original) => ({
   }),
 }));
 
+vi.mock(import("./bootService/bootServiceState"), async (original) => ({
+  ...(await original()),
+  useBootServiceStatus: () => ({
+    view: {
+      kind: "ready",
+      status: { _tag: "off", startsAt: "boot", turnOnRestartsServer: true },
+    },
+    platform: "linux",
+    isPending: false,
+    refresh: () => undefined,
+  }),
+}));
+
 const linkedAt = DateTime.makeUnsafe("2026-11-19T12:00:00.000Z");
 const hub: FleetEnvironmentInput = {
   environmentId: EnvironmentId.make("hub"),
@@ -73,7 +86,7 @@ const hub: FleetEnvironmentInput = {
   },
 };
 
-const renderSettingsMap = () =>
+const renderSettingsMap = (search = "") =>
   render(
     <AppRouteModal label="Settings">
       <EnvironmentsMap
@@ -82,10 +95,36 @@ const renderSettingsMap = () =>
         renderConnectMachine={() => null}
       />
     </AppRouteModal>,
-    { router: "/settings/connections" },
+    { router: `/settings/connections${search}` },
   );
 
 describe("EnvironmentsMap", () => {
+  it("selects the linked machine and shows its boot switch when Settings opens", async () => {
+    await using _screen = await renderSettingsMap("?machine=desk");
+    const desk = page.getByRole("button", { name: /^Desk/ });
+    const bootSwitch = page
+      .getByRole("group", { name: "Details" })
+      .getByRole("switch", { name: "Start RuCode when Desk boots" });
+
+    await expect.element(desk).toHaveAttribute("aria-pressed", "true");
+    await expect.element(bootSwitch).toBeVisible();
+    await expect.element(bootSwitch).not.toBeChecked();
+  });
+
+  it.each(["missing-desk", "", "123"])("opens without a selection for machine=%s", async (id) => {
+    await using _screen = await renderSettingsMap(`?machine=${id}`);
+    const details = page.getByRole("group", { name: "Details" });
+
+    await expect
+      .element(page.getByRole("button", { name: /^Desk/ }))
+      .toHaveAttribute("aria-pressed", "false");
+    await expect
+      .element(page.getByRole("button", { name: "This browser", exact: true }))
+      .toHaveAttribute("aria-pressed", "false");
+    await expect.element(details.getByRole("heading", { name: /^1 machine/ })).toBeVisible();
+    await expect.element(details.getByRole("switch")).not.toBeInTheDocument();
+  });
+
   it("clears the selection on Esc before Settings closes", async () => {
     await using _screen = await renderSettingsMap();
     const settings = page.getByRole("dialog", { name: "Settings" });

@@ -249,6 +249,10 @@ describe("accepted server update recovery", () => {
     { loss: "cancel", resumes: false },
     { loss: "socket", method: "respawn", resumes: true },
     { loss: "socket", method: "desktop-managed", resumes: false },
+    { loss: "running_work", confirms: true, resumes: false, state: "idle" },
+    { loss: "running_work", resumes: false },
+    { loss: "no_running_work", confirms: true, resumes: false },
+    { loss: "server_error", confirms: true, resumes: false },
   ] as const)("handles $loss with $method, unary=$unary and recovery=$resumes", (scenario) =>
     Effect.gen(function* () {
       const { loss, resumes } = scenario;
@@ -258,6 +262,11 @@ describe("accepted server update recovery", () => {
           "This Stable build can't update from the Nightly track on its own. Switch the update track back to Stable, or use Review beside Update track to retry the switch to Nightly.",
         trackMismatch: { buildChannel: "latest", savedChannel: "nightly" },
       });
+      const runningWork = new ServerSelfUpdateError({
+        reason: "Work is running on this server.",
+        workInProgress: { workingThreads: loss === "running_work" ? 1 : 0, runningParts: 0 },
+      });
+      const refused = loss === "running_work" || loss === "no_running_work";
       const observing = yield* Deferred.make<void>();
       const cancelFiber = yield* Deferred.make<Fiber.Fiber<unknown, unknown>>();
       const oldReadyObserved = yield* Deferred.make<void>();
@@ -302,7 +311,7 @@ describe("accepted server update recovery", () => {
           Stream.unwrap(
             Effect.sync(() => {
               requested = true;
-              return loss === "no_progress"
+              return loss === "no_progress" || refused
                 ? Stream.empty
                 : Stream.make({ type: "progress" as const, stage: "downloading" as const });
             }),
@@ -323,9 +332,11 @@ describe("accepted server update recovery", () => {
                             })
                           : loss === "track_mismatch"
                             ? trackMismatch
-                            : new RpcClientError.RpcClientError({
-                                reason: new Socket.SocketCloseError({ code: 1006 }),
-                              }),
+                            : refused
+                              ? runningWork
+                              : new RpcClientError.RpcClientError({
+                                  reason: new Socket.SocketCloseError({ code: 1006 }),
+                                }),
                       ),
               ),
             ),
@@ -373,7 +384,11 @@ describe("accepted server update recovery", () => {
       const pending = runAtomCommand(
         registry,
         atoms.updateServer,
-        { environmentId: TARGET.environmentId, input: { targetVersion: "0.0.31" } },
+        {
+          environmentId: TARGET.environmentId,
+          input: { targetVersion: "0.0.31" },
+          ...("confirms" in scenario ? { confirmsRunningWork: scenario.confirms } : {}),
+        },
         { reportFailure: false, reportDefect: false },
       );
       if (loss === "cancel") {
@@ -397,6 +412,13 @@ describe("accepted server update recovery", () => {
         const failure = yield* Effect.promise(() => pending);
         expect(AsyncResult.isFailure(failure)).toBe(true);
         const failed = registry.get(serverUpdateStateAtom(TARGET.environmentId));
+        if ("state" in scenario) {
+          expect(failed).toEqual({ status: scenario.state });
+          if (AsyncResult.isFailure(failure)) {
+            expect(Cause.squash(failure.cause)).toBe(runningWork);
+          }
+          return;
+        }
         expect(failed).toMatchObject({ status: "failed" });
         if (
           loss === "track_mismatch" &&

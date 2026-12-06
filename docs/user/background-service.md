@@ -2,6 +2,14 @@
 
 Run RuCode as a background user service on Linux, macOS, or Windows so your host stays reachable without keeping a terminal open.
 
+## Turn it on from the app
+
+Open **Settings → Environments**, select a machine on the map, and turn on **Start RuCode when [machine] boots** in its details. On a Mac, the switch reads **Start RuCode when you log in to [machine]**.
+
+Installing the service restarts that machine's server. The service keeps listening on the same address and port, unless `service.env` already sets them. The app reconnects automatically, and running agents resume from their last step. If RuCode asks you to enable lingering on Linux, run `sudo loginctl enable-linger <user>` on that machine with your Linux username.
+
+The switch is unavailable for servers started by the desktop app. Those servers run inside the app and can't also run under the background service. It is also unavailable for Windows machines; set those up with `t3 service install` ([Manage the service](#manage-the-service)).
+
 ## Manage the service
 
 Install the `t3` CLI first ([Command line](./install.md#command-line)), then run these commands on the host machine:

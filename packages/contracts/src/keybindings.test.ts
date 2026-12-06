@@ -100,3 +100,25 @@ it.effect("drops malformed resolved rule entries", () =>
     );
   }),
 );
+
+it.effect("keeps the pair seat commands in resolved rules", () =>
+  Effect.gen(function* () {
+    const parsed = yield* decode(ResolvedKeybindingsConfig, [
+      { command: "seat.previous", shortcut: { ...shortcut, key: "[", altKey: true } },
+      { command: "seat.next", shortcut: { ...shortcut, key: "]", altKey: true } },
+    ]);
+    assert.deepEqual(
+      parsed.map((rule) => rule.command),
+      ["seat.previous", "seat.next"],
+    );
+  }),
+);
+
+it.effect.each([
+  { key: "mod+alt+[", command: "seat.previous", when: "!terminalFocus" },
+  { key: "mod+alt+]", command: "seat.next", when: "!terminalFocus" },
+] as const)("accepts the pair seat rule $command", (rule) =>
+  Effect.gen(function* () {
+    assert.deepStrictEqual(yield* decode(KeybindingRule, rule), rule);
+  }),
+);

@@ -10,6 +10,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import { CliError } from "effect/cli";
 import { HttpClient } from "effect/http";
@@ -84,6 +85,7 @@ function quoteSystemdValue(value: string): string {
 
 /** Windows paths cannot contain `"`; only backslashes before the closing quote need doubling. */
 const quoteWindowsArgument = (value: string) => `"${value.replace(/(\\+)$/, "$1$1")}"`;
+const quoteShellWord = (word: string) => `'${word.replaceAll("'", "'\\''")}'`;
 
 export interface BootServicePlan {
   readonly program: ReadonlyArray<string>;
@@ -297,6 +299,7 @@ export interface BootServiceManager {
   readonly unitPath: string;
   readonly render: (plan: BootServicePlan) => string;
   readonly stop: ReadonlyArray<BootServiceStep>;
+  readonly enable?: ReadonlyArray<BootServiceStep>;
   readonly activate: ReadonlyArray<BootServiceStep>;
   readonly restart: ReadonlyArray<BootServiceStep>;
   /** Queue a restart owned by the manager, since stopping would kill the caller. */
@@ -364,6 +367,7 @@ function systemdManager(input: {
         timeout: STOP_STEP_TIMEOUT,
       },
     ],
+    enable: prepareActivation,
     activate: [
       ...prepareActivation,
       {
@@ -411,6 +415,11 @@ function launchdManager(input: {
   const unitPath = launchdPlistPath(input.path, input.homeDir);
   const domainTarget = `gui/${input.uid}`;
   const serviceTarget = `${domainTarget}/${BOOT_SERVICE_LAUNCHD_LABEL}`;
+  const enable = {
+    step: "enabling the launch agent",
+    command: "launchctl",
+    args: ["enable", serviceTarget],
+  };
   // Unloaded jobs may reject bootout/enable. Bootstrap starts RunAtLoad/KeepAlive jobs; kickstart would restart them.
   return {
     kind: "launchd",
@@ -430,14 +439,10 @@ function launchdManager(input: {
         timeout: STOP_STEP_TIMEOUT,
       },
     ],
+    enable: [enable],
     activate: [
       // A persisted `launchctl disable` override refuses bootstrap; clear it.
-      {
-        step: "enabling the launch agent",
-        command: "launchctl",
-        args: ["enable", serviceTarget],
-        optional: true,
-      },
+      { ...enable, optional: true },
       {
         step: "starting the service",
         command: "launchctl",
@@ -789,7 +794,13 @@ export class BootService extends Context.Service<
     readonly install: (options?: {
       readonly allowDowngrade?: boolean;
       readonly start?: boolean;
+      readonly enable?: boolean;
+      readonly allowWithoutLinger?: boolean;
     }) => Effect.Effect<BootServicePlan, BootServiceError>;
+    readonly startAfterExit: (pid: number) => Effect.Effect<void, BootServiceError>;
+    readonly setStartAtBoot: (enabled: boolean) => Effect.Effect<void, BootServiceError>;
+    readonly lingerCommand: Effect.Effect<string | null>;
+    readonly runningInsideService: boolean;
     /**
      * Only when the unit serves this base dir: the unit name is per user, so
      * another home's service is left alone, which resolves `skipped`. From
@@ -994,6 +1005,13 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
     });
   });
   const logPath = path.join(input.logsDir, BOOT_SERVICE_LOG_FILE);
+  // Transient properties reach systemd literally, unlike unit-file specifiers. Type=exec makes
+  // systemd-run fail when the log cannot be opened; the default type reports success after fork.
+  const transientUnitProperties = [
+    "--property=Type=exec",
+    `--property=StandardOutput=append:${logPath}`,
+    `--property=StandardError=append:${logPath}`,
+  ];
   const resolveTarget = (systemdUnitDir: string | undefined) => {
     const manager = selectBootServiceManager({
       platform,
@@ -1157,6 +1175,19 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
     "--property=Linger",
     "--value",
   ];
+  const lingerCommand = Effect.gen(function* () {
+    if (detectedManager?.kind !== "systemd") return null;
+    const user = yield* probe("loginctl", [
+      "show-user",
+      ...(uid === undefined ? [] : [String(uid)]),
+      "--property=Name",
+      "--value",
+    ]);
+    const name = Option.isSome(user) && user.value.code === 0 ? user.value.stdout.trim() : "";
+    const username = name || (yield* HostProcess.Username);
+    return username === null ? null : `sudo loginctl enable-linger ${username}`;
+  }).pipe(Effect.withSpan("cloud.boot_service.linger_command"));
+
   const readSystemdProblems = Effect.fn("cloud.boot_service.read_systemd_problems")(function* (
     includeService: boolean,
   ) {
@@ -1189,41 +1220,49 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
     return problems;
   });
 
-  const requireSystemdPrerequisites = Effect.gen(function* () {
-    const problems = yield* readSystemdProblems(false);
-    const firstProblem = problems[0];
-    if (firstProblem === undefined) return;
-    // Logind reports a user without a session, whose manager is not running yet, as linger-unavailable.
-    const withoutSession =
-      problems.includes("linger-unavailable") && problems.includes("user-manager-unavailable");
-    const lingerDisabled = problems.includes("linger-disabled");
-    if (rootUnderSudo || (!lingerDisabled && !withoutSession)) {
-      return yield* new BootServicePrerequisiteError({ problem: firstProblem });
-    }
-    yield* runStep("enabling lingering for this user", "loginctl", [
-      "enable-linger",
-      "--no-ask-password",
-      ...(uid === undefined ? [] : [String(uid)]),
-    ]).pipe(
-      Effect.mapError(
-        // Without a session this also fails on hosts that do not run systemd at all.
-        (cause) =>
-          new BootServicePrerequisiteError({
-            problem: lingerDisabled ? "linger-disabled" : firstProblem,
+  const requireSystemdPrerequisites = Effect.fn("cloud.boot_service.require_systemd_prerequisites")(
+    function* (allowWithoutLinger: boolean) {
+      const problems = yield* readSystemdProblems(false);
+      const firstProblem = problems[0];
+      if (firstProblem === undefined) return;
+      // Logind reports a user without a session, whose manager is not running yet, as linger-unavailable.
+      const withoutSession =
+        problems.includes("linger-unavailable") && problems.includes("user-manager-unavailable");
+      const lingerDisabled = problems.includes("linger-disabled");
+      if (rootUnderSudo || (!lingerDisabled && !withoutSession)) {
+        return yield* new BootServicePrerequisiteError({ problem: firstProblem });
+      }
+      const enabled = yield* runStep("enabling lingering for this user", "loginctl", [
+        "enable-linger",
+        "--no-ask-password",
+        ...(uid === undefined ? [] : [String(uid)]),
+      ]).pipe(Effect.result);
+      if (Result.isFailure(enabled)) {
+        const cause = enabled.failure;
+        if (allowWithoutLinger && lingerDisabled) {
+          const manager = yield* probe("systemctl", ["--user", "show-environment"]);
+          if (succeeded(manager)) return;
+          return yield* new BootServicePrerequisiteError({
+            problem: "user-manager-unavailable",
             cause,
-          }),
-      ),
-    );
-    // Lingering starts the user manager asynchronously.
-    const remaining = yield* readSystemdProblems(false).pipe(
-      Effect.repeat({
-        schedule: Schedule.spaced("500 millis"),
-        times: 10,
-        while: (current) => current.includes("user-manager-unavailable"),
-      }),
-    );
-    if (remaining[0]) return yield* new BootServicePrerequisiteError({ problem: remaining[0] });
-  });
+          });
+        }
+        return yield* new BootServicePrerequisiteError({
+          problem: lingerDisabled ? "linger-disabled" : firstProblem,
+          cause,
+        });
+      }
+      // Lingering starts the user manager asynchronously.
+      const remaining = yield* readSystemdProblems(false).pipe(
+        Effect.repeat({
+          schedule: Schedule.spaced("500 millis"),
+          times: 10,
+          while: (current) => current.includes("user-manager-unavailable"),
+        }),
+      );
+      if (remaining[0]) return yield* new BootServicePrerequisiteError({ problem: remaining[0] });
+    },
+  );
 
   const withSelectionLock = <A, E, R>(selectionPath: string, operation: Effect.Effect<A, E, R>) =>
     Effect.acquireUseRelease(
@@ -1278,11 +1317,15 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
   const handOffRestart = (handoff: BootServiceHandoff) =>
     runSteps(handoff.prepare).pipe(Effect.andThen(stopForRestart(handoff.restart, true)));
 
-  const install = Effect.fn("cloud.boot_service.install")(function* (options?: {
-    readonly allowDowngrade?: boolean;
-    readonly start?: boolean;
-  }) {
+  const install = Effect.fn("cloud.boot_service.install")(function* (
+    options?: Parameters<BootService["Service"]["install"]>[0],
+  ) {
     let manager = yield* requireManager;
+    const start = options?.start !== false;
+    const enable = !start && options?.enable === true;
+    if (enable && manager.enable === undefined) {
+      return yield* new BootServiceUnsupportedError({ platform });
+    }
     if (manager.kind === "systemd" && systemdUnsafeValue(plan)) {
       return yield* new BootServiceBaseDirUnsupportedError({ baseDir: input.baseDir });
     }
@@ -1306,7 +1349,9 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
       .pipe(Effect.mapError((cause) => new BootServiceInstallError({ cause })));
 
     if (manager.kind === "systemd") {
-      yield* requireSystemdPrerequisites.pipe(Effect.tapError(logFailure));
+      yield* requireSystemdPrerequisites(options?.allowWithoutLinger === true).pipe(
+        Effect.tapError(logFailure),
+      );
       // Without a session the manager was unreachable at construction, and the one lingering
       // started may use another config root than this shell's XDG_CONFIG_HOME.
       if (systemdUnitDir === undefined) {
@@ -1373,7 +1418,6 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
       .exists(unitPath)
       .pipe(Effect.mapError((cause) => new BootServiceInstallError({ cause })));
     // Stop outside the selection lock: the launcher may be waiting to acquire it.
-    const start = options?.start !== false;
     if (installed && start && runningInsideService && manager.kind === "systemd") {
       // Stopping the unit from inside it kills this process before the start.
       // A transient unit runs the same install from outside, stop first, so it
@@ -1382,9 +1426,7 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
         "--user",
         "--collect",
         "--quiet",
-        // Transient properties reach systemd literally, unlike unit-file specifiers.
-        `--property=StandardOutput=append:${logPath}`,
-        `--property=StandardError=append:${logPath}`,
+        ...transientUnitProperties,
         `--setenv=${SERVICE_UNIT_ENV}=`,
         runtimePaths.entryPath,
         "service",
@@ -1416,13 +1458,17 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
       withSelectionLock(
         unitPath,
         Effect.gen(function* () {
+          // Again under the lock: another home's install may have written the unit since the check above.
+          yield* refuseOtherBaseDir;
           const currentlyInstalled = yield* fs.exists(unitPath);
           const previousStateText = yield* fs.readFileString(statePath).pipe(Effect.option);
           if (Option.isSome(previousStateText)) {
             const installedVersion = serviceStateActiveVersion(previousStateText.value);
             if (serviceStateHasPendingUpdate(previousStateText.value)) {
               const windows = platform === "win32";
-              const quote = (word: string) => `'${word.replaceAll("'", windows ? "''" : "'\\''")}'`;
+              const quote = windows
+                ? (word: string) => `'${word.replaceAll("'", "''")}'`
+                : quoteShellWord;
               const launcher = (version: string) =>
                 quote(pinnedRuntimePaths(path, input.baseDir, version, platform).entryPath);
               return yield* new BootServiceUpdatePendingError(
@@ -1501,6 +1547,8 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
                 }
               }),
             );
+          } else if (enable && manager.enable !== undefined) {
+            yield* runSteps(manager.enable);
           }
         }),
       ),
@@ -1514,6 +1562,52 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
       ),
     );
     return handoff !== undefined ? { ...installedPlan, handedOff: true } : installedPlan;
+  });
+
+  const startAfterExit = Effect.fn("cloud.boot_service.start_after_exit")(function* (pid: number) {
+    const manager = yield* requireManager;
+    const wait = `while kill -0 ${pid} 2>/dev/null; do sleep 0.2; done;`;
+    if (manager.kind === "systemd") {
+      yield* runStep("scheduling the service start", "systemd-run", [
+        "--user",
+        "--collect",
+        "--quiet",
+        ...transientUnitProperties,
+        "/bin/sh",
+        "-c",
+        `${wait} exec systemctl --user restart ${BOOT_SERVICE_UNIT_FILE}`,
+      ]);
+    } else if (manager.kind === "launchd") {
+      // `set -m` gives the waiter its own process group; ProcessRunner kills the shell's group when it closes.
+      // The log opens before the fork: a background job that cannot open it exits while the shell reports success.
+      yield* runStep("scheduling the launch agent start", "/bin/sh", [
+        "-c",
+        `set -m; exec </dev/null >>${quoteShellWord(logPath)} 2>&1 || exit 1; ( trap "" HUP; ${wait} launchctl bootstrap gui/${uid} ${quoteShellWord(unitPath)} ) &`,
+      ]);
+    } else {
+      return yield* new BootServiceUnsupportedError({ platform });
+    }
+  });
+
+  const setStartAtBoot = Effect.fn("cloud.boot_service.set_start_at_boot")(function* (
+    enabled: boolean,
+  ) {
+    const manager = yield* requireManager;
+    if (
+      manager.kind === "schtasks" ||
+      !(yield* fs
+        .exists(unitPath)
+        .pipe(Effect.mapError((cause) => new BootServiceInstallError({ cause }))))
+    ) {
+      return yield* new BootServiceUnsupportedError({ platform });
+    }
+    const action = enabled ? "enable" : "disable";
+    const step = enabled ? "enabling service startup" : "disabling service startup";
+    if (manager.kind === "systemd") {
+      yield* runStep(step, "systemctl", ["--user", action, BOOT_SERVICE_UNIT_FILE]);
+    } else {
+      yield* runStep(step, "launchctl", [action, `gui/${uid}/${BOOT_SERVICE_LAUNCHD_LABEL}`]);
+    }
   });
 
   const restart: BootService["Service"]["restart"] = Effect.gen(function* () {
@@ -1670,7 +1764,17 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
     Effect.withSpan("cloud.boot_service.status"),
   );
 
-  return BootService.of({ install, restart, withStopped, uninstall, status });
+  return BootService.of({
+    install,
+    startAfterExit,
+    setStartAtBoot,
+    lingerCommand,
+    runningInsideService,
+    restart,
+    withStopped,
+    uninstall,
+    status,
+  });
 });
 
 export const layer = (input: {

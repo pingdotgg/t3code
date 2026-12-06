@@ -105,6 +105,7 @@ it.effect(
           Effect.provide(
             Layer.mergeAll(
               Layer.mock(BootService.BootService)({
+                runningInsideService: false,
                 withStopped: (operation) =>
                   Effect.sync(() => calls.push("pause")).pipe(
                     Effect.andThen(operation),
@@ -176,7 +177,7 @@ it.effect("reports sizes just under the next unit in that unit", () =>
     ).pipe(
       Effect.provide(
         Layer.mergeAll(
-          Layer.mock(BootService.BootService)({}),
+          Layer.mock(BootService.BootService)({ runningInsideService: false }),
           Layer.mock(DatabaseMaintenance)({
             inspect: () =>
               Effect.succeed({
@@ -216,6 +217,7 @@ it.effect("warns how long reclaiming can take and reports each step with its ela
       Effect.provide(
         Layer.mergeAll(
           Layer.mock(BootService.BootService)({
+            runningInsideService: false,
             withStopped: (operation) =>
               Effect.sync(() => output.push("<pause>")).pipe(
                 Effect.andThen(operation),

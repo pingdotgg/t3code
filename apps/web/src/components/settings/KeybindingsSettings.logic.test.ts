@@ -792,3 +792,72 @@ describe("keybindingRowShortcutLabel", () => {
     expect(keybindingRowShortcutLabel({ ...row, isUnassigned: true }, "Linux")).toBe("Unassigned");
   });
 });
+
+describe("pair seat shortcuts", () => {
+  it("lists Pair: Previous seat and Pair: Next seat under Threads", () => {
+    const rows = buildKeybindingRows(DEFAULT_RESOLVED_KEYBINDINGS, "Linux x86_64")
+      .filter((row) => row.command.startsWith("seat."))
+      .toSorted((left, right) => left.command.localeCompare(right.command));
+    expect(rows.map(({ command, key, when }) => ({ command, key, when }))).toEqual([
+      { command: "seat.next", key: "mod+alt+]", when: "!terminalFocus" },
+      { command: "seat.previous", key: "mod+alt+[", when: "!terminalFocus" },
+    ]);
+    expect(commandLabel("seat.previous")).toBe("Pair: Previous seat");
+    expect(commandLabel("seat.next")).toBe("Pair: Next seat");
+    expect(groupKeybindingRows(rows).map((group) => group.id)).toEqual(["threads"]);
+  });
+
+  const bracket = (key: "[" | "]") => ({
+    key,
+    code: key === "[" ? "BracketLeft" : "BracketRight",
+    shiftKey: false,
+  });
+
+  it.each([
+    { key: "[", terminalFocus: false, expected: "seat.previous" },
+    { key: "]", terminalFocus: false, expected: "seat.next" },
+    { key: "[", terminalFocus: true, expected: "terminal.previous" },
+    { key: "]", terminalFocus: true, expected: "terminal.next" },
+  ] as const)(
+    "sends Ctrl+Alt+$key on Linux with terminalFocus $terminalFocus to $expected",
+    ({ key, terminalFocus, expected }) => {
+      expect(
+        resolveShortcutCommand(
+          { ...bracket(key), ctrlKey: true, altKey: true, metaKey: false },
+          DEFAULT_RESOLVED_KEYBINDINGS,
+          { platform: "Linux x86_64", context: { terminalFocus } },
+        ),
+      ).toBe(expected);
+    },
+  );
+
+  it.each([
+    { key: "[", typed: "“", terminalFocus: false, expected: "seat.previous" },
+    { key: "]", typed: "‘", terminalFocus: false, expected: "seat.next" },
+    { key: "]", typed: "‘", terminalFocus: true, expected: null },
+  ] as const)(
+    "sends Command+Option+$key on a Mac with terminalFocus $terminalFocus to $expected",
+    ({ key, typed, terminalFocus, expected }) => {
+      expect(
+        resolveShortcutCommand(
+          { ...bracket(key), key: typed, metaKey: true, altKey: true, ctrlKey: false },
+          DEFAULT_RESOLVED_KEYBINDINGS,
+          { platform: "MacIntel", context: { terminalFocus } },
+        ),
+      ).toBe(expected);
+    },
+  );
+
+  it("does not cycle seats on Ctrl+[ without Alt or on Ctrl+Alt+Shift+[", () => {
+    const commands = [
+      { ...bracket("["), ctrlKey: true, altKey: false, metaKey: false },
+      { ...bracket("["), ctrlKey: true, altKey: true, metaKey: false, shiftKey: true },
+    ].map((event) =>
+      resolveShortcutCommand(event, DEFAULT_RESOLVED_KEYBINDINGS, {
+        platform: "Linux x86_64",
+        context: { terminalFocus: false },
+      }),
+    );
+    expect(commands).not.toContain("seat.previous");
+  });
+});

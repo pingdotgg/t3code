@@ -8,9 +8,11 @@ import {
 import { isShownUnderParent, movedThreadCopyKeys } from "@t3tools/client-runtime/state/threads";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { threadPullRequestSearchTerms } from "@t3tools/shared/threadPullRequests";
+import { isDispatchPairSeatThreadId } from "@t3tools/contracts";
 import * as React from "react";
 import { msg } from "gt-react";
 import { m, type MessageResolver } from "../i18n/messages";
+import type { PairWaitingKind } from "./chat/pair/pairState";
 import {
   isAtomCommandInterrupted,
   type AtomCommandResult,
@@ -629,6 +631,89 @@ export function filterSidebarV2VisibleThreads<
   );
 }
 
+type SeatRequestFields = Partial<
+  Pick<
+    SidebarThreadSummary,
+    "hasPendingApprovals" | "hasPendingUserInput" | "pendingSubagentRequest"
+  >
+>;
+
+function seatPendingRequest(seat: SeatRequestFields) {
+  if (seat.hasPendingApprovals === true || seat.pendingSubagentRequest === "approval") {
+    return "approval" as const;
+  }
+  if (seat.hasPendingUserInput === true || seat.pendingSubagentRequest === "user_input") {
+    return "user_input" as const;
+  }
+  return null;
+}
+
+/**
+ * Drops the pair seats the sidebar draws under their planner: seats the snapshot knows
+ * (`knownSeatKeys`, scoped thread keys) whose planner row is listed. Any other seat stays a row.
+ * A dropped seat's approval or answer request passes to its planner's row, as a subagent's does.
+ */
+export function withoutNestedPairSeats<
+  T extends Pick<SidebarThreadSummary, "environmentId" | "id" | "lineage"> & SeatRequestFields,
+>(threads: readonly T[], knownSeatKeys: ReadonlySet<string>): T[] {
+  if (knownSeatKeys.size === 0) return [...threads];
+  const keyOf = (environmentId: T["environmentId"], threadId: T["id"]) =>
+    scopedThreadKey(scopeThreadRef(environmentId, threadId));
+  const listedKeys = new Set(threads.map((thread) => keyOf(thread.environmentId, thread.id)));
+  const plannerRequests = new Map<string, "approval" | "user_input">();
+  const rows = threads.filter((thread) => {
+    const parentThreadId = thread.lineage.parentThreadId;
+    if (
+      parentThreadId === null ||
+      !isDispatchPairSeatThreadId(thread.id) ||
+      !knownSeatKeys.has(keyOf(thread.environmentId, thread.id))
+    ) {
+      return true;
+    }
+    const plannerKey = keyOf(thread.environmentId, parentThreadId);
+    if (!listedKeys.has(plannerKey)) return true;
+    const request = seatPendingRequest(thread);
+    if (request !== null && plannerRequests.get(plannerKey) !== "approval") {
+      plannerRequests.set(plannerKey, request);
+    }
+    return false;
+  });
+  if (plannerRequests.size === 0) return rows;
+  return rows.map((thread) => {
+    const inherited = plannerRequests.get(keyOf(thread.environmentId, thread.id));
+    const own = thread.pendingSubagentRequest ?? null;
+    if (inherited === undefined || own === "approval") return thread;
+    const next = inherited === "approval" ? inherited : (own ?? inherited);
+    return next === own ? thread : { ...thread, pendingSubagentRequest: next };
+  });
+}
+
+/**
+ * The row that stands for an open thread: a pair seat drawn under its planner is represented by
+ * the planner's row, as a subagent is by its parent's. A seat whose planner is gone or archived
+ * keeps its own row.
+ */
+export function resolveNestedPairSeatPlanner(
+  ref: ScopedThreadRef,
+  threads: readonly Pick<SidebarThreadSummary, "environmentId" | "id" | "lineage" | "archivedAt">[],
+  knownSeatKeys: ReadonlySet<string>,
+): ScopedThreadRef {
+  if (!knownSeatKeys.has(scopedThreadKey(ref)) || !isDispatchPairSeatThreadId(ref.threadId)) {
+    return ref;
+  }
+  const seat = threads.find(
+    (thread) => thread.environmentId === ref.environmentId && thread.id === ref.threadId,
+  );
+  const plannerId = seat?.lineage.parentThreadId ?? null;
+  if (plannerId === null) return ref;
+  const planner = threads.find(
+    (thread) => thread.environmentId === ref.environmentId && thread.id === plannerId,
+  );
+  return planner !== undefined && planner.archivedAt === null
+    ? scopeThreadRef(ref.environmentId, plannerId)
+    : ref;
+}
+
 export function buildBulkTitleRegenerationContextMenuItem(input: {
   supportedCount: number;
   actionableCount: number;
@@ -981,16 +1066,22 @@ type SidebarThreadStatusInput = Pick<
 > & {
   readonly pendingBackgroundTasks?: SidebarThreadSummary["pendingBackgroundTasks"];
   readonly hasDispatchDecision?: boolean;
+  /** What a dispatch pair planned from this thread waits on the person for. */
+  readonly pairWaiting?: PairWaitingKind | null;
 };
 
 export function resolveSidebarThreadStatus(thread: SidebarThreadStatusInput): SidebarThreadStatus {
   if (thread.hasPendingApprovals || thread.pendingSubagentRequest === "approval") {
     return "approval";
   }
-  if (thread.hasPendingUserInput || thread.pendingSubagentRequest === "user_input") {
+  if (
+    thread.hasPendingUserInput ||
+    thread.pendingSubagentRequest === "user_input" ||
+    thread.pairWaiting === "input"
+  ) {
     return "input";
   }
-  if (thread.hasDispatchDecision === true) {
+  if (thread.hasDispatchDecision === true || thread.pairWaiting === "decision") {
     return "decision";
   }
   // A guest is waiting on the owner; the agent's own requests come first.

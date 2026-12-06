@@ -89,6 +89,10 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
             BootService.BootService.of({
               status: Effect.succeed(status),
               withStopped: (operation) => operation,
+              startAfterExit: () => Effect.die("unexpected startAfterExit"),
+              setStartAtBoot: () => Effect.die("unexpected setStartAtBoot"),
+              lingerCommand: Effect.succeed(null),
+              runningInsideService: false,
               restart: Effect.sync(() => events.push("restart")).pipe(
                 Effect.andThen(
                   Effect.fail(new BootService.BootServiceCommandError({ step: "restart" })),
@@ -147,6 +151,10 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
                 logPath: "/home/me/.t3/userdata/logs/boot-service.log",
               }),
               withStopped: (operation) => operation,
+              startAfterExit: () => Effect.die("unexpected startAfterExit"),
+              setStartAtBoot: () => Effect.die("unexpected setStartAtBoot"),
+              lingerCommand: Effect.succeed(null),
+              runningInsideService: false,
               restart: Effect.sync(() => events.push("restart")).pipe(
                 Effect.as("skipped" as const),
               ),

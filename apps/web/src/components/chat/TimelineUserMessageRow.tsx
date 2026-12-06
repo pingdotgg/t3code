@@ -105,6 +105,9 @@ import {
   userMessageFileLabel,
 } from "./TimelineUserMessageRow.logic";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { usePairRoleLabel } from "./pair/pairCopy";
+import { type SupervisorNoteView, useSupervisorNote } from "./pair/pairState";
+import { SupervisorNoteStatus } from "./pair/SupervisorNoteStatus";
 
 // Drawn inside the media so dark screenshots keep an edge on the dark background.
 const MEDIA_EDGE_CLASS_NAME =
@@ -306,9 +309,26 @@ function UserMessageContent({ row }: { row: Extract<TimelineRow, { kind: "messag
     />
   ) : resolveUserMessagePresentation(row.message).attribution === "automation" ? (
     <AutomationMessageRow row={row} />
+  ) : row.message.senderThreadId === undefined || row.message.linkedSender !== undefined ? (
+    <UserTimelineRow row={row} supervisor={null} />
   ) : (
-    <UserTimelineRow row={row} />
+    <SupervisorAwareRow row={row} senderThreadId={row.message.senderThreadId} />
   );
+}
+
+// Split out so the pair subscription is only read for messages another thread sent.
+function SupervisorAwareRow(props: {
+  readonly row: Extract<TimelineRow, { kind: "message" }>;
+  readonly senderThreadId: ThreadId;
+}) {
+  const ctx = use(TimelineRowCtx);
+  const supervisor = useSupervisorNote({
+    environmentId: ctx.activeThreadEnvironmentId,
+    threadId: ctx.threadRef?.threadId,
+    senderThreadId: props.senderThreadId,
+    messageId: props.row.message.id,
+  });
+  return <UserTimelineRow row={props.row} supervisor={supervisor} />;
 }
 
 /**
@@ -515,9 +535,16 @@ function UserMessageProjectedStatus({ row }: { row: Extract<TimelineRow, { kind:
   );
 }
 
-function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
+function UserTimelineRow({
+  row,
+  supervisor,
+}: {
+  row: Extract<TimelineRow, { kind: "message" }>;
+  supervisor: SupervisorNoteView | null;
+}) {
   const ctx = use(TimelineRowCtx);
   const gt = useGT();
+  const supervisorLabel = usePairRoleLabel()("supervisor");
   const m = useMessages();
   const { onImageExpand, onFileOpen } = ctx;
   const coarsePointer = useMediaQuery({ pointer: "coarse" });
@@ -553,7 +580,7 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
   );
   const userMessage = resolveUserMessagePresentation(row.message);
   // Messages from other agents fold to one line so the user's own messages stay easy to find.
-  const folded = userMessage.attribution === "agent";
+  const folded = userMessage.attribution === "agent" && supervisor === null;
   const [expanded, setExpanded] = useState(false);
   const revealFoldRef = findRevealRef(() => setExpanded(true));
   const senderShell = useQuietThreadShell(folded ? senderRef : null);
@@ -979,6 +1006,7 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
     <div
       className="group @container flex flex-col items-end gap-1"
       data-user-message-attribution={folded ? "agent" : undefined}
+      data-supervisor-note={supervisor === null ? undefined : "true"}
     >
       {userMessage.attribution === "t3code" ? (
         <p
@@ -994,9 +1022,11 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
           <GuestMessageName name={userMessage.guestName} />
         </div>
       ) : null}
-      {(row.message.inputIntent === "steer" ||
-        row.message.inputIntent === "promoted_queued_to_steer") &&
-      !row.continuesSteer ? (
+      {supervisor?.readState != null ? (
+        <SupervisorNoteStatus state={supervisor.readState} />
+      ) : (row.message.inputIntent === "steer" ||
+          row.message.inputIntent === "promoted_queued_to_steer") &&
+        !row.continuesSteer ? (
         <UserMessageIntentMarker
           intent={row.message.inputIntent}
           unread={row.projectedItem?.item.status === "pending"}
@@ -1006,7 +1036,9 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
         <div className="flex max-w-[80%] justify-end">
           {/* The heading leads the media so screen readers reach it before the images. */}
           <MessageAuthorHeading>
-            {gt("You", { $context: "author of the user's own message" })}
+            {supervisor !== null
+              ? supervisorLabel
+              : gt("You", { $context: "author of the user's own message" })}
           </MessageAuthorHeading>
           {mediaBlock}
         </div>
@@ -1020,7 +1052,7 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
           userMessage.attribution === "guest"
             ? guestBubbleClassName(false)
             : !mediaOnly && !fileCardsOnly && !audioOnly && "bg-message",
-          !folded && !mediaOnly && !fileCardsOnly && !audioOnly && "p-3",
+          !folded && supervisor === null && !mediaOnly && !fileCardsOnly && !audioOnly && "p-3",
           folded && expanded && "w-full",
         )}
         data-user-message-bubble=""
@@ -1030,11 +1062,24 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
           <MessageAuthorHeading>
             {folded
               ? senderLabel
-              : userMessage.guestName === undefined
-                ? gt("You", { $context: "author of the user's own message" })
-                : gt("{name} (guest)", { name: userMessage.guestName })}
+              : supervisor !== null
+                ? supervisorLabel
+                : userMessage.guestName === undefined
+                  ? gt("You", { $context: "author of the user's own message" })
+                  : gt("{name} (guest)", { name: userMessage.guestName })}
           </MessageAuthorHeading>
         )}
+        {supervisor !== null ? (
+          <div className="flex items-center gap-1.5 px-3 pt-2 text-sm">
+            <MessagesSquareIcon className="size-4 shrink-0 stroke-2 text-muted-foreground" />
+            <InlineButton
+              onClick={() => ctx.onOpenThread(supervisor.supervisorThreadId)}
+              tone="muted"
+            >
+              {supervisorLabel}
+            </InlineButton>
+          </div>
+        ) : null}
         {folded ? (
           <FoldedMessageHeader
             icon={MessagesSquareIcon}
@@ -1053,6 +1098,7 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
             dir={markdownProseDirection(resolvedContext.text)}
             className={cn(
               folded && "px-3 pb-3",
+              supervisor !== null && "px-3 pt-1 pb-3",
               folded && !ctx.findActive && "max-h-96 overflow-auto",
             )}
           >

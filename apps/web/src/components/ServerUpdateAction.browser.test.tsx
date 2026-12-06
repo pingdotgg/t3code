@@ -1,5 +1,6 @@
 import { RegistryContext } from "@effect/atom-react";
-import { AuthSessionState, type EnvironmentId } from "@t3tools/contracts";
+import { serverUpdateStateAtom } from "@t3tools/client-runtime/state/server";
+import { AuthSessionState, type EnvironmentId, ServerSelfUpdateError } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -56,12 +57,16 @@ vi.mock(import("./ui/toast"), async (original) => {
   return { ...actual, toastManager: { ...actual.toastManager, add: testState.toast } };
 });
 
-import { resetConfirmDialogForTests } from "~/confirmDialog";
+import { readConfirmDialogState, resetConfirmDialogForTests } from "~/confirmDialog";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { ConfirmDialogHost } from "./ConfirmDialogHost";
 import {
+  OutdatedServerUpdateAction,
   ServerUpdateAction,
   ServerUpdatesAction,
+  type ServerUpdateOutcome,
   type ServerUpdateTarget,
+  useServerUpdate,
 } from "./ServerUpdateAction";
 
 const decodeSessionState = Schema.decodeUnknownSync(AuthSessionState);
@@ -236,5 +241,257 @@ describe("ServerUpdatesAction", () => {
     expect(testState.toast).toHaveBeenCalledWith(
       expect.objectContaining({ type: "success", title: "Office updated" }),
     );
+  });
+});
+
+describe("updating while work is running", () => {
+  const refusal = (workingThreads: number, runningParts: number) =>
+    AsyncResult.failure(
+      Cause.fail(
+        new ServerSelfUpdateError({
+          reason: "Work is running on this server.",
+          workInProgress: { workingThreads, runningParts },
+        }),
+      ),
+    );
+
+  const mount = () =>
+    renderUpdate(
+      <>
+        <ServerUpdateAction
+          environmentId={"env-test" as EnvironmentId}
+          serverLabel="Test server"
+          selfUpdate="boot-service"
+          targetVersion="0.0.31"
+        />
+        <ConfirmDialogHost />
+      </>,
+    );
+
+  const dialog = () => document.querySelector('[role="alertdialog"]');
+  const answer = (name: string) =>
+    act(async () =>
+      [...dialog()!.querySelectorAll("button")]
+        .find((element) => element.textContent?.trim() === name)!
+        .click(),
+    );
+  const inputs = () => testState.updateServer.mock.calls.map(([request]) => request.input);
+  const dialogButtons = () =>
+    [...dialog()!.querySelectorAll("button")].map((element) => element.textContent?.trim());
+
+  it("names the working threads and parts, then re-sends with force", async () => {
+    using _state = setup();
+    testState.updateServer.mockResolvedValueOnce(refusal(1, 2)).mockResolvedValueOnce(success());
+    await using screen = await mount();
+    await click(screen, "Update");
+
+    await vi.waitFor(() => expect(dialog()).not.toBeNull());
+    const text = dialog()!.textContent;
+    expect(text).toContain("Restart while work is running?");
+    expect(text).toContain("1 thread is working");
+    expect(text).toContain("2 parts are running in dispatch");
+    expect(text).toContain(
+      "Restarting stops them. Threads continue after the restart where they can, and dispatch checks its runs before starting more work.",
+    );
+    expect(dialogButtons()).toEqual(["Cancel", "Restart anyway"]);
+    expect(readConfirmDialogState()).toMatchObject({ variant: "destructive" });
+    expect(testState.updateServer).toHaveBeenCalledTimes(1);
+    expect(testState.toast).not.toHaveBeenCalled();
+
+    await answer("Restart anyway");
+
+    expect(inputs()).toEqual([
+      { targetVersion: "0.0.31" },
+      { targetVersion: "0.0.31", force: true },
+    ]);
+    expect(testState.updateServer.mock.calls.map(([sent]) => sent.confirmsRunningWork)).toEqual([
+      true,
+      false,
+    ]);
+    expect(testState.toast.mock.calls).toEqual([
+      [
+        {
+          type: "success",
+          title: "Test server updated",
+          description: "Reconnected on t3@0.0.31.",
+        },
+      ],
+    ]);
+  });
+
+  it.each([
+    { threads: 2, parts: 0, shown: "2 threads are working", absent: "in dispatch" },
+    { threads: 0, parts: 1, shown: "1 part is running in dispatch", absent: "thread is working" },
+  ])("names only what is working: $shown", async ({ threads, parts, shown, absent }) => {
+    using _state = setup();
+    testState.updateServer.mockResolvedValue(refusal(threads, parts));
+    await using screen = await mount();
+    await click(screen, "Update");
+
+    await vi.waitFor(() => expect(dialog()).not.toBeNull());
+    expect(dialog()!.textContent).toContain(shown);
+    expect(dialog()!.textContent).not.toContain(absent);
+    expect(dialog()!.textContent).not.toContain("0 ");
+    await answer("Cancel");
+  });
+
+  it("sends nothing more on cancel and leaves the update available", async () => {
+    using _state = setup();
+    testState.updateServer.mockResolvedValue(refusal(1, 0));
+    await using screen = await mount();
+    await click(screen, "Update");
+    await vi.waitFor(() => expect(dialog()).not.toBeNull());
+    await answer("Cancel");
+
+    expect(testState.updateServer).toHaveBeenCalledTimes(1);
+    expect(testState.toast).not.toHaveBeenCalled();
+    expect(button(screen, "Update")!.disabled).toBe(false);
+    await vi.waitFor(() => expect(dialog()).toBeNull());
+
+    await click(screen, "Update");
+    expect(testState.updateServer).toHaveBeenCalledTimes(2);
+    await vi.waitFor(() => expect(dialog()).not.toBeNull());
+    await answer("Cancel");
+  });
+
+  it.each([
+    {
+      name: "another reason",
+      result: AsyncResult.failure(Cause.fail(new Error("Download failed"))),
+    },
+    { name: "an empty refusal", result: refusal(0, 0) },
+  ])("shows $name as a plain failure", async ({ result }) => {
+    using _state = setup();
+    testState.updateServer.mockResolvedValue(result);
+    await using screen = await mount();
+    await click(screen, "Update");
+
+    expect(testState.toast).toHaveBeenCalledWith(
+      expect.objectContaining({ type: "error", title: "Test server update failed" }),
+    );
+    expect(dialog()).toBeNull();
+    expect(testState.updateServer).toHaveBeenCalledTimes(1);
+  });
+
+  it("reports a failed forced update without asking again", async () => {
+    using _state = setup();
+    testState.updateServer.mockResolvedValue(refusal(1, 0));
+    await using screen = await mount();
+    await click(screen, "Update");
+    await vi.waitFor(() => expect(dialog()).not.toBeNull());
+    await answer("Restart anyway");
+
+    expect(testState.updateServer).toHaveBeenCalledTimes(2);
+    expect(testState.toast.mock.calls).toEqual([
+      [
+        {
+          type: "error",
+          title: "Test server update failed",
+          description: "Server update failed: Work is running on this server.",
+        },
+      ],
+    ]);
+    await vi.waitFor(() => expect(dialog()).toBeNull());
+  });
+
+  it("keeps Confirm on a confirm that names no action", async () => {
+    using _state = setup();
+    await using screen = await renderUpdate(
+      <>
+        <ServerUpdateAction
+          environmentId={"env-test" as EnvironmentId}
+          serverLabel="Test server"
+          selfUpdate="desktop-managed"
+          desktopAppUpdate
+          targetVersion="0.0.31"
+        />
+        <ConfirmDialogHost />
+      </>,
+    );
+    await click(screen, "Update");
+    await vi.waitFor(() => expect(dialog()).not.toBeNull());
+
+    expect(dialogButtons()).toEqual(["Cancel", "Confirm"]);
+    await answer("Cancel");
+    expect(testState.updateServer).not.toHaveBeenCalled();
+  });
+
+  it("reports a declined update as failed to a caller that tallies outcomes", async () => {
+    using _state = setup();
+    testState.updateServer.mockResolvedValue(refusal(1, 0));
+    const outcomes: Array<Promise<ServerUpdateOutcome>> = [];
+    function Run() {
+      const update = useServerUpdate();
+      return (
+        <button
+          type="button"
+          onClick={() =>
+            outcomes.push(
+              update(
+                {
+                  environmentId: "env-test" as EnvironmentId,
+                  serverLabel: "Test server",
+                  selfUpdate: "boot-service",
+                  targetVersion: "0.0.31",
+                },
+                { quiet: true },
+              ),
+            )
+          }
+        >
+          Run
+        </button>
+      );
+    }
+    await using screen = await renderUpdate(
+      <>
+        <Run />
+        <ConfirmDialogHost />
+      </>,
+    );
+    await click(screen, "Run");
+    await vi.waitFor(() => expect(dialog()).not.toBeNull());
+    await answer("Cancel");
+
+    expect(await outcomes[0]).toMatchObject({ status: "failed" });
+  });
+
+  it("offers the same confirm for a host that needs updating before it can connect", async () => {
+    using _state = setup();
+    const stateAtom = serverUpdateStateAtom("env-test" as EnvironmentId);
+    using _mounted = { [Symbol.dispose]: appAtomRegistry.mount(stateAtom) };
+    testState.updateServer
+      .mockImplementationOnce(async () => {
+        appAtomRegistry.set(stateAtom, {
+          status: "failed",
+          stage: "downloading",
+          fromVersion: "0.0.30",
+          targetVersion: "0.0.31",
+          message: "Work is running on this server.",
+        });
+        return refusal(1, 0);
+      })
+      .mockResolvedValueOnce(success());
+    await using screen = await renderUpdate(
+      <>
+        <OutdatedServerUpdateAction
+          environmentId={"env-test" as EnvironmentId}
+          serverLabel="Test server"
+          fromVersion={undefined}
+          targetVersion="0.0.31"
+        />
+        <ConfirmDialogHost />
+      </>,
+    );
+    await click(screen, "Update");
+    await vi.waitFor(() => expect(dialog()).not.toBeNull());
+    expect(appAtomRegistry.get(stateAtom)).toEqual({ status: "idle" });
+    expect(dialogButtons()).toEqual(["Cancel", "Restart anyway"]);
+    await answer("Restart anyway");
+
+    expect(inputs()).toEqual([
+      { targetVersion: "0.0.31" },
+      { targetVersion: "0.0.31", force: true },
+    ]);
   });
 });

@@ -18,11 +18,15 @@ import {
 import { useRouter } from "@tanstack/react-router";
 import { msg } from "gt-react";
 
+import { usePairForThread } from "../components/chat/pair/pairState";
+import { pairActions } from "../components/chat/pair/pairView.logic";
+import { usePairActions } from "../components/chat/pair/usePairActions";
 import { pickSnoozePreset, resolveSnoozePresets } from "../components/Sidebar.snooze";
 import {
   buildThreadActionMenuItems,
   canMarkLatestRunUnread,
   isThreadTriageAction,
+  pairActionOfMenuId,
   threadActionRequiresOperate,
   type ThreadActionMenuId,
 } from "../components/threadActionMenu.logic";
@@ -106,6 +110,8 @@ export function useThreadActionMenu(input: {
     reportFailure: false,
   });
   const handleNewThread = useNewThreadHandler();
+  const pairEntry = usePairForThread(threadRef?.environmentId ?? null, threadRef?.threadId ?? null);
+  const pairControls = usePairActions(threadRef?.environmentId ?? null, pairEntry?.pair ?? null);
   const gt = useGT();
   const continueInTerminal = useContinueInTerminal();
   const confirmThreadDelete = useClientSettings((s) => s.confirmThreadDelete);
@@ -144,6 +150,13 @@ export function useThreadActionMenu(input: {
     const snoozePresets = resolveSnoozePresets(now, timestampFormat, threadRef.environmentId);
     const items = buildThreadActionMenuItems({
       canOperate: readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope),
+      pair:
+        pairEntry === null
+          ? null
+          : {
+              slug: pairEntry.pair.initiative,
+              actions: pairActions(pairEntry.pair).filter((item) => pairControls.allowed(item.id)),
+            },
       canTriage: threadTriagePermitted(threadRef.environmentId),
       canFind: onFind !== undefined,
       canRename: onStartRename !== undefined,
@@ -203,6 +216,11 @@ export function useThreadActionMenu(input: {
         if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
           failureToast(m(msg("Failed to snooze thread")), squashAtomCommandFailure(result));
         }
+        return;
+      }
+      const pairAction = pairActionOfMenuId(action);
+      if (pairAction !== null) {
+        await pairControls.run(pairAction);
         return;
       }
       const reportFailure = async (

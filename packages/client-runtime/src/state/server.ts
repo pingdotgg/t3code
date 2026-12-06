@@ -108,6 +108,8 @@ export type ServerUpdateState =
 export interface ServerUpdateTarget {
   readonly environmentId: EnvironmentId;
   readonly input: EnvironmentRpcInput<typeof WS_METHODS.serverUpdateServer>;
+  /** The caller asks the person about running work, so that refusal leaves no failed state. */
+  readonly confirmsRunningWork?: boolean;
 }
 
 const IDLE_SERVER_UPDATE_STATE: ServerUpdateState = { status: "idle" };
@@ -414,6 +416,12 @@ export function desktopTrackMismatchText(mismatch: {
 }
 
 const isServerSelfUpdateError = Schema.is(ServerSelfUpdateError);
+
+/** The running work a host named when it refused to restart over it. */
+export function runningWorkRefusal(error: unknown) {
+  const work = isServerSelfUpdateError(error) ? error.workInProgress : undefined;
+  return work !== undefined && work.workingThreads + work.runningParts > 0 ? work : undefined;
+}
 
 /** Gives a host's track mismatch marked text; older hosts send only the English `reason`. */
 export function localizeServerSelfUpdateError<E>(error: E): E {
@@ -1370,7 +1378,11 @@ export function createServerEnvironmentAtoms<R, E>(
             if (Exit.isSuccess(exit)) {
               return;
             }
-            if (Cause.hasInterruptsOnly(exit.cause)) {
+            if (
+              Cause.hasInterruptsOnly(exit.cause) ||
+              (target.confirmsRunningWork === true &&
+                runningWorkRefusal(Cause.squash(exit.cause)) !== undefined)
+            ) {
               atomRegistry.set(stateAtom, IDLE_SERVER_UPDATE_STATE);
               return;
             }

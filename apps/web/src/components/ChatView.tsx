@@ -350,6 +350,7 @@ import { ProviderSubagentBar } from "./chat/ProviderSubagentBar";
 import { getTriggerDisplayModelName } from "./chat/providerIconUtils";
 import { resolveScrollToEndClearance } from "./composerFooterLayout";
 import { ChatHeader } from "./chat/ChatHeader";
+import { usePairForThread } from "./chat/pair/pairState";
 import { useSideChat } from "./chat/useSideChat";
 import { sideThreadComposer, sideThreadKindOf } from "@t3tools/client-runtime/side-thread";
 import { useOpenSurfaceInMainView } from "../hooks/useOpenSurfaceInMainView";
@@ -436,6 +437,8 @@ import type { RightPanelTabsHandle } from "./RightPanelTabs";
 import { useDraftEnvironmentRouting } from "./chat/useDraftEnvironmentRouting";
 import { branchMismatchBannerItem, extensionStatusBannerItem } from "./chat/ThreadActivityBanners";
 import { ThreadNow } from "./chat/ThreadNow";
+import { PairTimelineSlot } from "./chat/pair/PairTimelineSlot";
+import { usePairNowItem } from "./chat/pair/usePairNowItem";
 import { threadRuntimeIsActive, type ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import { useDelayedStatus } from "../hooks/useDelayedStatus";
 import { useTimelineFollow } from "./chat/useTimelineFollow";
@@ -1064,14 +1067,25 @@ export default function ChatView(props: ChatViewProps) {
           }),
     };
   })();
+  const pairSeat = usePairForThread(environmentId, threadId);
+  const seatPlannerRef =
+    pairSeat === null || pairSeat.role === "planner" || pairSeat.pair.parentThreadId === null
+      ? null
+      : scopeThreadRef(environmentId, pairSeat.pair.parentThreadId);
+  const seatPlanner = useQuietThreadShell(seatPlannerRef);
   // The header's breadcrumb opens a parent in this environment only.
   const headerParentThreadLink =
-    parentSubagentThreadRef === null
-      ? null
-      : {
+    parentSubagentThreadRef !== null
+      ? {
           threadId: parentSubagentThreadRef.threadId,
           title: parentSubagentThread?.title ?? gt("Parent thread"),
-        };
+        }
+      : seatPlannerRef !== null
+        ? {
+            threadId: seatPlannerRef.threadId,
+            title: seatPlanner?.title ?? gt("Parent thread"),
+          }
+        : null;
   const { threadError, sessionDismissal: threadErrorSessionDismissal } = resolveThreadErrorBanner({
     isServerThread,
     localServerError,
@@ -3424,8 +3438,14 @@ export default function ChatView(props: ChatViewProps) {
   ]);
 
   const shownThreadSyncPhase = activeEnvironmentUnavailable ? null : delayedThreadSyncPhase;
+  const pairNow = usePairNowItem(environmentId, threadId);
+  const hasPairCard = usePairForThread(environmentId, threadId)?.role === "planner";
   const hasThreadNow =
-    attentionNow !== null || workNow !== null || goalNow !== null || shownThreadSyncPhase !== null;
+    attentionNow !== null ||
+    pairNow !== null ||
+    workNow !== null ||
+    goalNow !== null ||
+    shownThreadSyncPhase !== null;
   const queuedRunCount = serverProjection ? getUserQueuedThreadRuns(serverProjection).length : 0;
   // The queue control is mounted for every server thread but joins the footer only while it shows
   // something, by its own rule: an optimistic message stops counting once the server has it.
@@ -3451,6 +3471,7 @@ export default function ChatView(props: ChatViewProps) {
   // its lifecycle status, guest messages awaiting you, then your queued messages.
   const timelineFooter =
     pendingHandoff === null &&
+    !hasPairCard &&
     !hasThreadNow &&
     threadStatusLine === null &&
     pendingGuestMessageCount === 0 &&
@@ -3466,9 +3487,11 @@ export default function ChatView(props: ChatViewProps) {
             />
           </div>
         )}
+        <PairTimelineSlot environmentId={environmentId} threadId={threadId} />
         <ThreadNow
           key={routeThreadKey}
           attention={attentionNow}
+          pair={pairNow}
           work={workNow}
           syncPhase={shownThreadSyncPhase}
           goal={goalNow}

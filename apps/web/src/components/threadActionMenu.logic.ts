@@ -3,6 +3,9 @@ import type { SnoozePreset } from "@t3tools/client-runtime/state/thread-settled"
 import { msg } from "gt-react";
 
 import { m, type MessageResolver } from "../i18n/messages";
+import type { PairAction, PairActionItem } from "./chat/pair/pairView.logic";
+
+export type PairMenuId = `pair-${PairAction}`;
 
 export type ThreadActionMenuId =
   | "find"
@@ -32,7 +35,8 @@ export type ThreadActionMenuId =
   | "copy-thread"
   | "copy-thread-id"
   | "archive"
-  | "delete";
+  | "delete"
+  | PairMenuId;
 
 export type DraftActionMenuId =
   | "copy"
@@ -97,6 +101,11 @@ export function buildDraftActionMenuItems(
 
 export interface ThreadActionMenuState {
   readonly canOperate: boolean;
+  /** The pair this thread plans or sits in, with the actions its state offers. Items need operate. */
+  readonly pair: {
+    readonly slug: string;
+    readonly actions: ReadonlyArray<PairActionItem>;
+  } | null;
   /** Settle, snooze and their undo stay available until the host denies the operate scope. */
   readonly canTriage?: boolean;
   readonly canFind?: boolean;
@@ -171,11 +180,59 @@ export function isThreadTriageAction(action: string): boolean {
   );
 }
 
+// Same source strings as the pair card's menu, so both share one translation.
+const PAIR_ACTION_LABELS: Record<PairAction, string> = {
+  "pause-supervision": msg("Pause supervision", { $context: "dispatch pair action" }),
+  "resume-supervision": msg("Resume supervision", { $context: "dispatch pair action" }),
+  "check-in": msg("Check in now", { $context: "dispatch pair action" }),
+  stop: msg("Stop pair", { $context: "dispatch pair action" }),
+  settle: msg("Settle pair", { $context: "dispatch pair action" }),
+};
+
+/** The pair action a menu id stands for, or null for any other id. */
+export function pairActionOfMenuId(id: string): PairAction | null {
+  const action = id.startsWith("pair-") ? id.slice("pair-".length) : null;
+  return action !== null && Object.hasOwn(PAIR_ACTION_LABELS, action)
+    ? (action as PairAction)
+    : null;
+}
+
+const PAIR_ACTION_ICONS: Record<PairAction, string> = {
+  "pause-supervision": "pause",
+  "resume-supervision": "play",
+  "check-in": "calendar-clock",
+  stop: "circle-stop",
+  settle: "archive",
+};
+
+function buildPairMenuItems(
+  pair: NonNullable<ThreadActionMenuState["pair"]>,
+  resolve: MessageResolver,
+): ReadonlyArray<ContextMenuItem<ThreadActionMenuId>> {
+  return pair.actions.map((action) => ({
+    id: `pair-${action.id}` as const,
+    label: resolve(PAIR_ACTION_LABELS[action.id]),
+    icon: PAIR_ACTION_ICONS[action.id],
+    disabled: action.disabledReason !== null,
+    ...(action.disabledReason === "after-it-stops"
+      ? {
+          detail: resolve(
+            msg("After it stops", {
+              $context: "dispatch pair, why Settle pair is unavailable while the pair still runs",
+            }),
+          ),
+        }
+      : {}),
+  }));
+}
+
 export function buildThreadActionMenuItems(
   state: ThreadActionMenuState,
   resolve: MessageResolver = m,
 ): ReadonlyArray<ContextMenuItem<ThreadActionMenuId>> {
-  const items: ReadonlyArray<ContextMenuItem<ThreadActionMenuId>> = [
+  const pairItems =
+    state.canOperate && state.pair !== null ? buildPairMenuItems(state.pair, resolve) : [];
+  const ownItems: ReadonlyArray<ContextMenuItem<ThreadActionMenuId>> = [
     ...(state.canFind
       ? [{ id: "find" as const, label: resolve(msg("Find in thread")), icon: "text-search" }]
       : []),
@@ -361,6 +418,11 @@ export function buildThreadActionMenuItems(
       icon: "trash",
     },
   ];
+  const [first, ...rest] = ownItems;
+  const items =
+    pairItems.length > 0 && first !== undefined
+      ? [...pairItems, { ...first, separatorBefore: true }, ...rest]
+      : ownItems;
   return state.canOperate
     ? items
     : items.map((item) =>

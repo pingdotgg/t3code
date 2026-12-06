@@ -17,6 +17,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import packageJson from "../../package.json" with { type: "json" };
 import * as ServerConfig from "../config.ts";
 import * as DesktopAppUpdate from "../desktopUpdate/DesktopAppUpdate.ts";
+import * as RestartGuard from "../dispatchPair/RestartGuard.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ServiceLauncherClient from "./serviceLauncherClient.ts";
@@ -35,6 +36,8 @@ interface HarnessOptions {
   readonly requestUpdate?: ServiceLauncherClient.ServiceLauncherClient["Service"]["requestUpdate"];
   readonly desktopAppUpdate?: DesktopAppUpdate.DesktopAppUpdate["Service"];
   readonly policy?: ManagedPolicyDocument;
+  /** Absent means the host has no restart guard at all. */
+  readonly work?: { readonly workingThreads: number; readonly runningParts: number };
 }
 
 const archiveBytes = new TextEncoder().encode("not really a tarball");
@@ -150,7 +153,13 @@ const makeHarness = Effect.fn("test.make_self_update_harness")(function* (
   const config = yield* ServerConfig.ServerConfig.pipe(
     Effect.provide(ServerConfig.layerTest(process.cwd(), baseDir)),
   );
+  const work = options.work;
   const selfUpdate = yield* ServerSelfUpdate.make().pipe(
+    work === undefined
+      ? (effect) => effect
+      : Effect.provideService(RestartGuard.RestartGuard, {
+          workInProgress: Effect.succeed(work),
+        }),
     Effect.provideService(ProcessRunner.ProcessRunner, runner),
     Effect.provideService(ServiceLauncherClient.ServiceLauncherClient, launcher),
     Effect.provideService(
@@ -367,6 +376,78 @@ it.layer(NodeServices.layer)("server self update", (it) => {
       expect(order).toEqual(["download", "extract", "preflight"]);
       expect((yield* selfUpdate.update({ targetVersion: "1.1.0" })).updateId).toBe("launcher-id");
       expect(order).toEqual(["download", "extract", "preflight", "preflight", "accept"]);
+    }),
+  );
+
+  it.effect.each([
+    { name: "a thread is working", workingThreads: 1, runningParts: 0 },
+    { name: "dispatch parts are running", workingThreads: 0, runningParts: 2 },
+  ])("refuses an update while $name, unless forced", ({ workingThreads, runningParts }) =>
+    Effect.gen(function* () {
+      const work = { workingThreads, runningParts };
+      const { selfUpdate, order } = yield* makeHarness({ work });
+      for (const input of [{ targetVersion: "1.1.0" }, { targetVersion: "1.1.0", force: false }]) {
+        const error = yield* selfUpdate.update(input).pipe(Effect.flip);
+        expect(error.reason).toBe("Work is running on this server.");
+        expect(error.workInProgress).toEqual(work);
+      }
+      expect(order).toEqual([]);
+      expect(yield* selfUpdate.update({ targetVersion: "1.1.0", force: true })).toEqual({
+        targetVersion: "1.1.0",
+        method: "boot-service",
+        updateId: "launcher-id",
+      });
+      expect(order).toEqual(["download", "extract", "preflight", "accept"]);
+    }),
+  );
+
+  it.effect("asks the desktop app to update only when idle or forced", () =>
+    Effect.gen(function* () {
+      let runs = 0;
+      const { selfUpdate } = yield* makeHarness({
+        mode: "desktop",
+        work: { workingThreads: 1, runningParts: 0 },
+        desktopAppUpdate: {
+          available: true,
+          run: () =>
+            Effect.sync(() => {
+              runs += 1;
+              return { targetVersion: "1.2.0", method: "desktop-app" as const };
+            }),
+          commit: () => Effect.never,
+        },
+      });
+      const error = yield* selfUpdate.update({ targetVersion: "1.1.0" }).pipe(Effect.flip);
+      expect(error.workInProgress).toEqual({ workingThreads: 1, runningParts: 0 });
+      expect(runs).toBe(0);
+      expect(yield* selfUpdate.update({ targetVersion: "1.1.0", force: true })).toEqual({
+        targetVersion: "1.2.0",
+        method: "desktop-app",
+      });
+      expect(runs).toBe(1);
+    }),
+  );
+
+  it.effect("updates without asking when nothing is working", () =>
+    Effect.gen(function* () {
+      const { selfUpdate, order } = yield* makeHarness({
+        work: { workingThreads: 0, runningParts: 0 },
+      });
+      expect((yield* selfUpdate.update({ targetVersion: "1.1.0" })).updateId).toBe("launcher-id");
+      expect(order).toEqual(["download", "extract", "preflight", "accept"]);
+    }),
+  );
+
+  it.effect("stages a runtime while work is running", () =>
+    Effect.gen(function* () {
+      const { selfUpdate, order } = yield* makeHarness({
+        work: { workingThreads: 3, runningParts: 1 },
+      });
+      expect(yield* selfUpdate.update({ targetVersion: "1.1.0", stageOnly: true })).toEqual({
+        targetVersion: "1.1.0",
+        method: "boot-service",
+      });
+      expect(order).toEqual(["download", "extract", "preflight"]);
     }),
   );
 

@@ -13,7 +13,7 @@ import { discardComposerDraft } from "../lib/discardComposerDraft";
 import { requestCustomSnooze } from "./CustomSnoozeDialog";
 import { useAtomValue } from "@effect/atom-react";
 import * as Option from "effect/Option";
-import { Atom } from "effect/reactivity";
+import { AsyncResult, Atom } from "effect/reactivity";
 import * as Schema from "effect/Schema";
 import {
   DndContext,
@@ -77,6 +77,7 @@ import {
   SettingsIcon,
 } from "lucide-react";
 import {
+  Fragment,
   useEffect,
   useLayoutEffect,
   useReducer,
@@ -188,11 +189,14 @@ import {
   buildThreadActionMenuItems,
   canMarkLatestRunUnread,
   isThreadTriageAction,
+  pairActionOfMenuId,
   threadActionRequiresOperate,
 } from "./threadActionMenu.logic";
 import {
   applySidebarThreadDrop,
   filterSidebarV2VisibleThreads,
+  withoutNestedPairSeats,
+  resolveNestedPairSeatPlanner,
   groupSidebarThreadsByProject,
   sidebarFolderExpansionKeys,
   buildBulkTitleRegenerationContextMenuItem,
@@ -290,6 +294,16 @@ import {
   type SidebarProviderEntry,
   type SidebarSweepAction,
 } from "./sidebar/SidebarThreadRow";
+import { SidebarPairSeats, useSidebarPairSeatIndex } from "./sidebar/SidebarPairSeats";
+import {
+  dispatchPairAtoms,
+  useDispatchPairWaitingThreadKeys,
+  usePairForThread,
+  type PairWaitingKind,
+} from "./chat/pair/pairState";
+import { pairActions, type PairAction } from "./chat/pair/pairView.logic";
+import { usePairActions } from "./chat/pair/usePairActions";
+import { dispatchPairForThread } from "@t3tools/client-runtime/state/dispatch-pair";
 import {
   draftTerminalLabel,
   SidebarDraftBlock,
@@ -391,6 +405,8 @@ interface SidebarThreadPartitionInput {
   readonly connectedEnvironmentIds: readonly EnvironmentId[];
   readonly optimisticDrop: SidebarOptimisticDrop | null;
   readonly workingShelfEnabled: boolean;
+  /** Seat threads the pair snapshots list; each nests under its planner row when that is listed. */
+  readonly pairSeatKeys: ReadonlySet<string>;
   /** Boring mode: folders list active threads by the user's latest message. */
   readonly sortActiveBySend: boolean;
   // Snooze wakes, the queued-turn grace and the Working shelf's exit grace depend
@@ -465,6 +481,8 @@ function useSidebarThreads(input: {
   readonly keepEmptyFolders: (group: SidebarProjectSnapshot) => boolean;
   readonly decisionThreadKeys: ReadonlySet<string>;
   readonly decisionCounts: ReadonlyMap<string, number>;
+  readonly pairWaitingKeys: ReadonlyMap<string, PairWaitingKind>;
+  readonly pairSeatKeys: ReadonlySet<string>;
   readonly waitingFilterOn: boolean;
 }) {
   const {
@@ -481,6 +499,8 @@ function useSidebarThreads(input: {
     keepEmptyFolders,
     decisionThreadKeys,
     decisionCounts,
+    pairWaitingKeys,
+    pairSeatKeys,
     waitingFilterOn,
   } = input;
   const keepEmpty = waitingFilterOn ? () => false : keepEmptyFolders;
@@ -533,6 +553,7 @@ function useSidebarThreads(input: {
     connectedEnvironmentIds,
     optimisticDrop,
     workingShelfEnabled,
+    pairSeatKeys,
     sortActiveBySend: folderGroups !== null,
     clockKey: `${nowMinute}:${snoozeWakeClock}:${inboxReturnsVersion}`,
   });
@@ -567,6 +588,7 @@ function useSidebarThreads(input: {
           threadLastVisitedAtById[key],
         ),
         hasDispatchDecision: decisionRowKeys.has(key),
+        pairWaiting: pairWaitingKeys.get(key) ?? null,
       });
       return sidebarStatusCountsAsWaiting(status) ? [key] : [];
     }),
@@ -690,6 +712,7 @@ function useSidebarThreads(input: {
       ...workingThreads,
       ...snoozedThreads,
       ...settledThreads,
+      ...partition.nestedPairSeats,
     ],
     settledVisibleCount,
     settledCount,
@@ -748,9 +771,13 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
     optimisticDrop,
     workingShelfEnabled,
     sortActiveBySend,
+    pairSeatKeys,
   } = input;
   const preciseNow = new Date().toISOString();
-  const visible = filterSidebarV2VisibleThreads(threads, scopedProjectKeys, delegatedUnderParent);
+  const listed = filterSidebarV2VisibleThreads(threads, scopedProjectKeys, delegatedUnderParent);
+  const visible = withoutNestedPairSeats(listed, pairSeatKeys);
+  const visibleKeys = new Set(visible.map(threadShellKey));
+  const nestedPairSeats = listed.filter((thread) => !visibleKeys.has(threadShellKey(thread)));
   const inboxObservation = inboxReturns.observe(workingShelfEnabled ? threads : null);
   const pinned: EnvironmentThreadShell[] = [];
   const active: EnvironmentThreadShell[] = [];
@@ -840,6 +867,7 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
     ),
     settledThreads: sortSettledThreads(settled),
     visibleThreads: visible,
+    nestedPairSeats,
     snoozeNow: preciseNow,
     earlierJarvisThreadKeys: earlierJarvis,
   };
@@ -1035,6 +1063,60 @@ function readRouteThreadKey(router: AnyRouter): string | null {
   return ref === null ? null : scopedThreadKey(ref);
 }
 
+function pairActionPermitted(environmentId: EnvironmentId, action: PairAction): boolean {
+  const command = (() => {
+    switch (action) {
+      case "pause-supervision":
+      case "resume-supervision":
+        return dispatchPairAtoms.setSupervision;
+      case "check-in":
+        return dispatchPairAtoms.checkIn;
+      case "stop":
+        return dispatchPairAtoms.stop;
+      case "settle":
+        return dispatchPairAtoms.settle;
+    }
+  })();
+  return appAtomRegistry.get(command.permissionAtom(environmentId)) === true;
+}
+
+/** The pair a thread plans or sits in, with the actions this connection may run on it. */
+function readThreadMenuPair(threadRef: ScopedThreadRef) {
+  const snapshot = appAtomRegistry.get(
+    dispatchPairAtoms.snapshot({ environmentId: threadRef.environmentId, input: {} }),
+  );
+  const entry = AsyncResult.isSuccess(snapshot)
+    ? dispatchPairForThread(snapshot.value, threadRef.threadId)
+    : null;
+  return entry === null
+    ? null
+    : {
+        slug: entry.pair.initiative,
+        actions: pairActions(entry.pair).filter((item) =>
+          pairActionPermitted(threadRef.environmentId, item.id),
+        ),
+      };
+}
+
+/** Runs one pair action chosen from a row's menu; the action hooks need a mounted pair. */
+function SidebarPairActionRunner(props: {
+  readonly threadRef: ScopedThreadRef;
+  readonly action: PairAction;
+  readonly onDone: () => void;
+}) {
+  const { threadRef, action, onDone } = props;
+  const entry = usePairForThread(threadRef.environmentId, threadRef.threadId);
+  const { run } = usePairActions(threadRef.environmentId, entry?.pair ?? null);
+  const started = useRef(false);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts the chosen pair command once on mount; it touches dp, not React state
+  useEffect(() => {
+    if (started.current) return;
+    started.current = true;
+    void run(action).finally(onDone);
+  });
+  return null;
+}
+
 export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReveal }) {
   const gt = useGT();
   const messages = useMessages();
@@ -1158,19 +1240,21 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const connectedEnvironmentIds = useConnectedEnvironmentIds();
   const environmentIdentities = useEnvironmentIdentities();
   // Every known environment, as the Board reads them, so a disconnected one keeps its last decisions.
-  const decisionThreadKeys = useDispatchDecisionThreadKeys([
+  const dispatchEnvironmentIds = [
     ...new Set([
       ...environmentIdentities.map(({ environmentId }) => environmentId),
       ...connectedEnvironmentIds,
     ]),
-  ]);
-  const decisionCounts = useDispatchDecisionCounts([
-    ...new Set([
-      ...environmentIdentities.map(({ environmentId }) => environmentId),
-      ...connectedEnvironmentIds,
-    ]),
-  ]);
+  ];
+  const decisionThreadKeys = useDispatchDecisionThreadKeys(dispatchEnvironmentIds);
+  const decisionCounts = useDispatchDecisionCounts(dispatchEnvironmentIds);
+  const pairWaitingKeys = useDispatchPairWaitingThreadKeys(dispatchEnvironmentIds);
+  const pairSeatIndex = useSidebarPairSeatIndex(dispatchEnvironmentIds);
   const [waitingFilterOn, setWaitingFilterOn] = useState(false);
+  const [pairRun, setPairRun] = useState<{
+    readonly threadRef: ScopedThreadRef;
+    readonly action: PairAction;
+  } | null>(null);
   const queuePendingFileDrop = useSidebarPendingFileDropStore((s) => s.queuePendingFileDrop);
   const clearPendingFileDrop = useSidebarPendingFileDropStore((s) => s.clearPendingFileDrop);
   const [renamingThreadRef, setRenamingThreadRef] = useState<ScopedThreadRef | null>(null);
@@ -1268,7 +1352,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const routeRowThreadKey =
     routeThreadRef === null
       ? null
-      : scopedThreadKey(resolveListedAncestorThreadRef(routeThreadRef, threads));
+      : scopedThreadKey(
+          resolveNestedPairSeatPlanner(
+            resolveListedAncestorThreadRef(routeThreadRef, threads),
+            threads,
+            pairSeatIndex.seatKeys,
+          ),
+        );
   const isSearchingThreads = threadSearchQuery.trim().length > 0;
   // The open draft's first send names its thread in place; a finalized draft reached by
   // navigation resolves through its redirect instead, and still reveals.
@@ -1522,6 +1612,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       scopedProjectGroups.length > 0 || (group.pinned && !group.archived),
     decisionThreadKeys,
     decisionCounts,
+    pairWaitingKeys,
+    pairSeatKeys: pairSeatIndex.seatKeys,
     waitingFilterOn,
   });
 
@@ -2885,6 +2977,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 threadRef.environmentId,
                 AuthOrchestrationOperateScope,
               ),
+              pair: readThreadMenuPair(threadRef),
               canTriage: threadTriagePermitted(threadRef.environmentId),
               branch: thread.branch ?? null,
               // An archived project is not a filter choice.
@@ -2930,6 +3023,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           !checkThreadOperations([thread], isThreadTriageAction(clicked.value))
         )
           return;
+        const pairAction = pairActionOfMenuId(clicked.value);
+        if (pairAction !== null) {
+          setPairRun({ threadRef, action: pairAction });
+          return;
+        }
         if (clicked.value?.startsWith("snooze:")) {
           const preset =
             clicked.value === "snooze:custom"
@@ -3725,7 +3823,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         : isCard
                           ? "card"
                           : "slim";
-                      return (
+                      const row = (
                         <SortableThreadRow
                           key={threadKey}
                           sortableId={threadKey}
@@ -3775,6 +3873,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           }
                           wokeAt={threadWokeAt(thread, { now: snoozeNow })}
                           hasDispatchDecision={decisionRowKeys.has(threadKey)}
+                          pairWaiting={pairWaitingKeys.get(threadKey) ?? null}
                           isActive={routeRowThreadKey === threadKey}
                           revealRef={routeRowThreadKey === threadKey ? revealActiveRow : undefined}
                           isRouteThread={routeThreadKey === threadKey}
@@ -3816,6 +3915,25 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           onAcknowledgeWoke={acknowledgeWoke}
                           onFileDropThreads={handleThreadFileDrop}
                         />
+                      );
+                      // Always a fragment, so a row that gains seats keeps its state.
+                      return (
+                        <Fragment key={threadKey}>
+                          {row}
+                          {pairSeatIndex.plannerKeys.has(threadKey) ? (
+                            <li className="list-none">
+                              <SidebarPairSeats
+                                environmentId={thread.environmentId}
+                                plannerThreadId={thread.id}
+                                machineLabel={
+                                  environmentLabelById.get(thread.environmentId) ?? null
+                                }
+                                activeThreadKey={routeThreadKey}
+                                onActivate={navigateToThread}
+                              />
+                            </li>
+                          ) : null}
+                        </Fragment>
                       );
                     };
                     const from = isContextDrag ? null : (dragState?.activeSection ?? null);
@@ -4040,6 +4158,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         </SidebarGroup>
       </SidebarContent>
       <SidebarChromeFooter hiddenDecisionCount={uncarriedDecisionCount} />
+      {pairRun === null ? null : (
+        <SidebarPairActionRunner
+          key={`${scopedThreadKey(pairRun.threadRef)}:${pairRun.action}`}
+          threadRef={pairRun.threadRef}
+          action={pairRun.action}
+          onDone={() => setPairRun(null)}
+        />
+      )}
     </SidebarFolderDrop>
   );
 }
