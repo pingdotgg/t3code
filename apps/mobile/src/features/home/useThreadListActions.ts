@@ -3,7 +3,7 @@ import type { ThreadMoveDestination } from "../threads/threadOrder";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
 import { showThreadUndoNotice } from "./thread-undo-notice";
-import { canSnooze } from "@t3tools/client-runtime/state/thread-settled";
+import { canSnooze, snoozedUntilNotice } from "@t3tools/client-runtime/state/thread-settled";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Haptics from "expo-haptics";
@@ -12,6 +12,7 @@ import { useRef } from "react";
 
 import { withThreadDismissal } from "./thread-dismissal";
 import * as Dialog from "../../components/ui/Dialog";
+import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { m } from "../../i18n/messages";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { refreshArchivedThreadsForEnvironment } from "../archive/useArchivedThreadSnapshots";
@@ -263,6 +264,7 @@ export function useThreadListActions(): {
   readonly renameThread: (thread: EnvironmentThreadShell) => void;
   readonly regenerateThreadTitle: (thread: EnvironmentThreadShell) => Promise<boolean>;
 } {
+  const locale = useFormattingLocale();
   const executeAction = useThreadActionExecutor();
   const snoozeMutation = useAtomCommand(threadEnvironment.snooze, { reportFailure: false });
   const unsnoozeMutation = useAtomCommand(threadEnvironment.unsnooze, { reportFailure: false });
@@ -286,9 +288,10 @@ export function useThreadListActions(): {
     action: "Settled" | "Snoozed" | "Unpinned",
     claim: ReturnType<typeof ThreadUndo.begin>,
     plan: ThreadUndo.ThreadUndoPlan,
+    message: string,
   ) =>
     showThreadUndoNotice({
-      action,
+      message,
       claim,
       undo: async () => {
         try {
@@ -373,7 +376,7 @@ export function useThreadListActions(): {
       claim = ThreadUndo.begin("settle", key);
     });
     if (claim) {
-      if (succeeded) offerUndo(thread, "Settled", claim, plan);
+      if (succeeded) offerUndo(thread, "Settled", claim, plan, m(msg("Settled thread")));
       else claim.finish();
     }
     return succeeded;
@@ -438,7 +441,13 @@ export function useThreadListActions(): {
         );
         return false;
       }
-      offerUndo(thread, "Snoozed", claim, ThreadUndo.planThreadUndo("snooze"));
+      offerUndo(
+        thread,
+        "Snoozed",
+        claim,
+        ThreadUndo.planThreadUndo("snooze"),
+        snoozedUntilNotice(snoozedUntil, new Date(), { locale }, m),
+      );
       return true;
     })();
     snoozeInFlightThreadKeys.current.delete(key);
@@ -583,7 +592,7 @@ export function useThreadListActions(): {
       );
       return false;
     }
-    offerUndo(thread, "Unpinned", claim, plan);
+    offerUndo(thread, "Unpinned", claim, plan, m(msg("Unpinned thread")));
     return true;
   };
   const setThreadAutoSettle = async (thread: EnvironmentThreadShell, enabled: boolean) => {

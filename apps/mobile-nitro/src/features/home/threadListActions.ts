@@ -9,7 +9,11 @@ import {
   threadDropLifecycle,
   type ThreadMoveDestination,
 } from "@t3tools/client-runtime/state/thread-order";
-import { canSnooze, resolveCustomSnooze } from "@t3tools/client-runtime/state/thread-settled";
+import {
+  canSnooze,
+  resolveCustomSnooze,
+  snoozedUntilNotice,
+} from "@t3tools/client-runtime/state/thread-settled";
 import { pinOrderKeyBetween } from "@t3tools/client-runtime/state/thread-sort";
 import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
@@ -17,7 +21,7 @@ import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
 
-import { m } from "../../i18n/messages.ts";
+import { currentFormattingLocale, m } from "../../i18n/messages.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentSession, readEnvironmentScope } from "../../state/server.ts";
@@ -176,9 +180,10 @@ function offerUndo(
   action: "Settled" | "Snoozed" | "Unpinned",
   claim: ReturnType<typeof ThreadUndo.begin>,
   plan: ThreadUndo.ThreadUndoPlan,
+  message: string,
 ) {
   showThreadUndoNotice({
-    action,
+    message,
     claim,
     undo: async () => {
       try {
@@ -288,7 +293,7 @@ export async function settleThread(input: Thread) {
     },
   });
   if (claim) {
-    if (succeeded) offerUndo(thread, "Settled", claim, plan);
+    if (succeeded) offerUndo(thread, "Settled", claim, plan, m(msg("Settled thread")));
     else claim.finish();
   }
   return succeeded;
@@ -395,7 +400,13 @@ export async function snoozeThread(input: Thread, snoozedUntil: string) {
       alert(title, failureText(result.cause, m(msg("The thread could not be snoozed."))));
       return false;
     }
-    offerUndo(thread, "Snoozed", claim, ThreadUndo.planThreadUndo("snooze"));
+    offerUndo(
+      thread,
+      "Snoozed",
+      claim,
+      ThreadUndo.planThreadUndo("snooze"),
+      snoozedUntilNotice(snoozedUntil, new Date(), { locale: currentFormattingLocale() }, m),
+    );
     return true;
   })();
   snoozesInFlight.delete(key);
@@ -512,7 +523,7 @@ export async function unpinThread(input: Thread) {
     alert(title, failureText(result.cause, m(msg("The thread could not be unpinned."))));
     return false;
   }
-  offerUndo(thread, "Unpinned", claim, plan);
+  offerUndo(thread, "Unpinned", claim, plan, m(msg("Unpinned thread")));
   return true;
 }
 

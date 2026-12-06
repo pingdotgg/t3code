@@ -22765,5 +22765,9 @@
   "8a7fde7c3ead39fc": "Guia de revisão pronto",
   "6d7f7e9d1c304fbf": "O guia de revisão falhou",
   "3c0251c48f1b09b1": "Abrir guia",
-  "f105ebba00bd4f07": "Não foi possível iniciar um guia de revisão"
+  "f105ebba00bd4f07": "Não foi possível iniciar um guia de revisão",
+  "fe50b273069d5d9e": ["Adiada até ", ["time"]],
+  "29f20243c84c27e3": ["Adiada até amanhã, ", ["time"]],
+  "e8ae623b4634dd56": ["Adiada até ", ["day"], ", ", ["time"]],
+  "2d1ccdbc03164d39": "Adiada indefinidamente"
 }

@@ -22457,5 +22457,9 @@
   "8a7fde7c3ead39fc": "Review guide ready",
   "6d7f7e9d1c304fbf": "Review guide failed",
   "3c0251c48f1b09b1": "Open guide",
-  "f105ebba00bd4f07": "Could not start a review guide"
+  "f105ebba00bd4f07": "Could not start a review guide",
+  "fe50b273069d5d9e": ["Snoozed until ", ["time"]],
+  "29f20243c84c27e3": ["Snoozed until tomorrow, ", ["time"]],
+  "e8ae623b4634dd56": ["Snoozed until ", ["day"], ", ", ["time"]],
+  "2d1ccdbc03164d39": "Snoozed indefinitely"
 }

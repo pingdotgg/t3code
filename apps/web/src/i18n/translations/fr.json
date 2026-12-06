@@ -22860,5 +22860,9 @@
   "8a7fde7c3ead39fc": "Guide de revue prêt",
   "6d7f7e9d1c304fbf": "Échec du guide de revue",
   "3c0251c48f1b09b1": "Ouvrir le guide",
-  "f105ebba00bd4f07": "Impossible de démarrer un guide de revue"
+  "f105ebba00bd4f07": "Impossible de démarrer un guide de revue",
+  "fe50b273069d5d9e": ["Reporté jusqu’à ", ["time"]],
+  "29f20243c84c27e3": ["Reporté jusqu’à demain, ", ["time"]],
+  "e8ae623b4634dd56": ["Reporté jusqu’à ", ["day"], ", ", ["time"]],
+  "2d1ccdbc03164d39": "Reporté indéfiniment"
 }

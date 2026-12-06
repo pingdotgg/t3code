@@ -786,7 +786,6 @@
   "0494da6b334ce1dc": [["count"], "d"],
   "740d0e527a516259": [["count"], "w"],
   "b4ccae094c938f64": "Settled thread",
-  "a8fc51f0b2663813": "Snoozed thread",
   "01d4c303ea0528cd": "Unpinned thread",
   "c9d86f68f5e2e61f": "Undo",
   "dd633616606eb095": "Search labels",
@@ -13324,5 +13323,9 @@
   "83eb023509d8d7e6": "Videos over 50 MB cannot be shared directly. Save it to Photos instead, or share a temporary link (recipients must be able to reach this server).",
   "9c628cb3fde9da73": "Videos over 50 MB cannot be shared directly. Save it to your device instead, or share a temporary link (recipients must be able to reach this server).",
   "c8e72948aaef7156": "Saved",
-  "d7607321ec3bd1a8": "Save"
+  "d7607321ec3bd1a8": "Save",
+  "fe50b273069d5d9e": ["Snoozed until ", ["time"]],
+  "29f20243c84c27e3": ["Snoozed until tomorrow, ", ["time"]],
+  "e8ae623b4634dd56": ["Snoozed until ", ["day"], ", ", ["time"]],
+  "2d1ccdbc03164d39": "Snoozed indefinitely"
 }

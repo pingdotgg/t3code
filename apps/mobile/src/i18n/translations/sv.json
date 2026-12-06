@@ -785,7 +785,6 @@
   "0494da6b334ce1dc": [["count"], " d"],
   "740d0e527a516259": [["count"], " v"],
   "b4ccae094c938f64": "Klar tråd",
-  "a8fc51f0b2663813": "Snoozad tråd",
   "01d4c303ea0528cd": "Lossad tråd",
   "c9d86f68f5e2e61f": "Ångra",
   "dd633616606eb095": "Sök etiketter",
@@ -13397,5 +13396,9 @@
   "83eb023509d8d7e6": "Videor över 50 MB kan inte delas direkt. Spara den i Bilder i stället eller dela en tillfällig länk (mottagarna måste kunna nå den här servern).",
   "9c628cb3fde9da73": "Videor över 50 MB kan inte delas direkt. Spara den på enheten i stället eller dela en tillfällig länk (mottagarna måste kunna nå den här servern).",
   "c8e72948aaef7156": "Sparad",
-  "d7607321ec3bd1a8": "Spara"
+  "d7607321ec3bd1a8": "Spara",
+  "fe50b273069d5d9e": ["Snoozad till ", ["time"]],
+  "29f20243c84c27e3": ["Snoozad till i morgon, ", ["time"]],
+  "e8ae623b4634dd56": ["Snoozad till ", ["day"], ", ", ["time"]],
+  "2d1ccdbc03164d39": "Snoozad tills vidare"
 }
