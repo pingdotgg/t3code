@@ -705,6 +705,7 @@ describe("orchestration v2 provider switching", () => {
         assert.equal(blocked.messages.length, denied.messages.length);
         accessDenied = false;
         const recordRead = yield* makeRecordSessionRead;
+        assert.isFalse(yield* Effect.isSuccess(send("Unverified replacement", [], true)));
         const syncAccess = recordRead(
           modelSelection.instanceId,
           "existing",

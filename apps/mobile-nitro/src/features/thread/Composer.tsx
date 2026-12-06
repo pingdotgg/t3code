@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { isProviderSessionDisconnected } from "@t3tools/client-runtime/state/thread-status";
+import { disconnectedSessionMessage } from "@t3tools/shared/orchestrationV2ThreadError";
 import { formatComposerModelMention } from "@t3tools/client-runtime/composer-model-mentions";
 import {
   isProviderSkillUserInvocable,
@@ -599,9 +600,12 @@ export function Composer(props: {
   );
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const operateDenied = connected && !canOperate;
-  const disconnected = useAtomValue(
+  const disconnectedReason = useAtomValue(
     environmentThreadShells.threadShellAtom(props.threadRef),
-    (shell) => isProviderSessionDisconnected(shell?.runtime ?? null),
+    (shell) =>
+      isProviderSessionDisconnected(shell?.runtime ?? null)
+        ? (shell?.runtime?.lastError ?? disconnectedSessionMessage)
+        : null,
   );
   const modelUnavailable =
     connected && isModelSelectionUnavailable(picks.config, picks.selection, picks.projectId);
@@ -655,7 +659,7 @@ export function Composer(props: {
     !workspaceBlocked &&
     attachmentBlock === null &&
     !operateDenied &&
-    !disconnected &&
+    disconnectedReason === null &&
     !modelUnavailable &&
     !capturing &&
     !transcribing &&
@@ -1432,11 +1436,10 @@ export function Composer(props: {
           </View>
         </View>
       </View>
-      {operateDenied || disconnected ? (
+      {operateDenied || disconnectedReason !== null ? (
         <Text fontSize={12} color={theme.muted} layout={{ paddingLeft: 16, paddingRight: 16 }}>
-          {disconnected
-            ? m(msg("Reconnect"))
-            : m(msg("This connection cannot control this task. You can still edit your draft."))}
+          {disconnectedReason ??
+            m(msg("This connection cannot control this task. You can still edit your draft."))}
         </Text>
       ) : null}
     </View>

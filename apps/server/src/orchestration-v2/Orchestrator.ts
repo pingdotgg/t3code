@@ -26,6 +26,7 @@ import {
 } from "../sourceControl/threadPullRequests.ts";
 import {
   ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
+  PROVIDER_SESSION_ACCESS_DENIED_CODE,
   type ChatAttachment,
   CommandId,
   type GuestMessageId,
@@ -1822,8 +1823,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const adapter = yield* providerAdapters.get(binding.providerInstanceId).pipe(Effect.option);
     if (Option.isNone(adapter)) return null;
     const nativeId = binding.nativeThreadRef.nativeId;
-    if (adapter.value.canSendToSession)
-      return adapter.value.canSendToSession(nativeId) ? null : disconnectedSessionMessage;
+    if (adapter.value.canSendToSession) {
+      if (!adapter.value.canSendToSession(nativeId)) return disconnectedSessionMessage;
+      if (binding.appThreadId) {
+        const shell = yield* projectionStore.getThreadShell(binding.appThreadId).pipe(Effect.orDie);
+        if (
+          shell?.activeProviderThreadId === binding.id &&
+          shell.lastErrorCode === PROVIDER_SESSION_ACCESS_DENIED_CODE
+        )
+          return disconnectedSessionMessage;
+      }
+    }
     return adapter.value.isSessionAccessDenied?.(nativeId) ? disconnectedSessionMessage : null;
   });
   const continuationRequests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
