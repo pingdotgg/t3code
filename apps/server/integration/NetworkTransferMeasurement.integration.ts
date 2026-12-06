@@ -4,6 +4,10 @@ import * as NodeZlib from "node:zlib";
 
 import * as NodeWS from "@effect/platform-node/NodeWS";
 import { WsRpcGroup } from "@t3tools/contracts";
+import {
+  joinSocketFrameParts,
+  SOCKET_FRAME_PARTS_QUERY_PARAM,
+} from "@t3tools/shared/socketFrameParts";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
@@ -20,33 +24,84 @@ export class TransferHttpRequestError extends Schema.TaggedError<TransferHttpReq
   },
 ) {}
 
+class TransferWebSocketOpenError extends Schema.TaggedError<TransferWebSocketOpenError>()(
+  "TransferWebSocketOpenError",
+  {
+    cause: Schema.Defect(),
+  },
+) {}
+
 export interface HttpTransferMeasurement {
   readonly status: number;
   readonly contentEncoding: string | null;
+  readonly etag: string | null;
   readonly encodedBody: Uint8Array;
   readonly encodedBodyBytes: number;
   readonly decodedBody: Uint8Array;
   readonly decodedBodyBytes: number;
   readonly wireBytes: number;
+  readonly rxWireBytes: number;
+  readonly txWireBytes: number;
+  readonly totalWireBytes: number;
+  readonly txBodyBytes: number;
 }
 
-export const measureHttpGet = Effect.fn("TransferBudget.measureHttpGet")(function* (input: {
+function decompressHttpBody(encodedBody: Buffer, contentEncoding: string | null): Uint8Array {
+  if (encodedBody.byteLength === 0) return encodedBody;
+  switch (contentEncoding?.trim().toLowerCase()) {
+    case "gzip":
+      return NodeZlib.gunzipSync(encodedBody);
+    case "br":
+      return NodeZlib.brotliDecompressSync(encodedBody);
+    case "zstd":
+      return NodeZlib.zstdDecompressSync(encodedBody);
+    case "deflate":
+      return NodeZlib.inflateSync(encodedBody);
+    default:
+      return encodedBody;
+  }
+}
+
+const measureHttpRequest = Effect.fn("TransferBudget.measureHttpRequest")(function* (input: {
+  readonly method: "GET" | "POST";
   readonly url: string;
   readonly headers?: Readonly<Record<string, string>>;
+  readonly acceptEncoding?: string;
+  readonly body?: string | Uint8Array;
+  readonly contentType?: string;
 }) {
+  const requestBody =
+    input.body === undefined
+      ? undefined
+      : typeof input.body === "string"
+        ? Buffer.from(input.body, "utf8")
+        : Buffer.from(input.body.buffer, input.body.byteOffset, input.body.byteLength);
+  const txBodyBytes = requestBody?.byteLength ?? 0;
+
   return yield* Effect.tryPromise({
     try: () =>
       new Promise<HttpTransferMeasurement>((resolve, reject) => {
         let socketBytesBeforeResponse = 0;
-        const request = NodeHttp.get(
+        let socketBytesBeforeRequest = 0;
+        const requestHeaders: Record<string, string> = {
+          "accept-encoding": input.acceptEncoding ?? "gzip",
+          connection: "close",
+        };
+        if (requestBody !== undefined) {
+          requestHeaders["content-length"] = String(requestBody.byteLength);
+          requestHeaders["content-type"] = input.contentType ?? "application/json";
+        }
+        if (input.headers !== undefined) {
+          for (const [key, value] of Object.entries(input.headers)) {
+            requestHeaders[key.toLowerCase()] = value;
+          }
+        }
+        const request = NodeHttp.request(
           input.url,
           {
+            method: input.method,
             agent: false,
-            headers: {
-              "accept-encoding": "gzip",
-              connection: "close",
-              ...input.headers,
-            },
+            headers: requestHeaders,
           },
           (response) => {
             const chunks: Buffer[] = [];
@@ -55,20 +110,36 @@ export const measureHttpGet = Effect.fn("TransferBudget.measureHttpGet")(functio
             response.once("end", () => {
               try {
                 const encodedBody = Buffer.concat(chunks);
-                const header = response.headers["content-encoding"];
-                const contentEncoding = Array.isArray(header)
-                  ? (header[0] ?? null)
-                  : (header ?? null);
-                const decodedBody =
-                  contentEncoding === "gzip" ? NodeZlib.gunzipSync(encodedBody) : encodedBody;
+                const encodingHeader = response.headers["content-encoding"];
+                const contentEncoding = Array.isArray(encodingHeader)
+                  ? (encodingHeader[0] ?? null)
+                  : (encodingHeader ?? null);
+                const etagHeader = response.headers.etag;
+                const etag = Array.isArray(etagHeader)
+                  ? (etagHeader[0] ?? null)
+                  : (etagHeader ?? null);
+                const decodedBody = decompressHttpBody(encodedBody, contentEncoding);
+                const rxWireBytes = Math.max(
+                  0,
+                  response.socket.bytesRead - socketBytesBeforeResponse,
+                );
+                const txWireBytes = Math.max(
+                  0,
+                  response.socket.bytesWritten - socketBytesBeforeRequest,
+                );
                 resolve({
                   status: response.statusCode ?? 0,
                   contentEncoding,
+                  etag,
                   encodedBody,
                   encodedBodyBytes: encodedBody.byteLength,
                   decodedBody,
                   decodedBodyBytes: decodedBody.byteLength,
-                  wireBytes: Math.max(0, response.socket.bytesRead - socketBytesBeforeResponse),
+                  wireBytes: rxWireBytes,
+                  rxWireBytes,
+                  txWireBytes,
+                  totalWireBytes: rxWireBytes + txWireBytes,
+                  txBodyBytes,
                 });
               } catch (cause) {
                 reject(cause);
@@ -78,13 +149,48 @@ export const measureHttpGet = Effect.fn("TransferBudget.measureHttpGet")(functio
         );
         request.once("socket", (socket) => {
           socketBytesBeforeResponse = socket.bytesRead;
+          socketBytesBeforeRequest = socket.bytesWritten;
         });
         request.once("error", reject);
         request.setTimeout(10_000, () => {
           request.destroy(new Error(`Timed out reading ${input.url}`));
         });
+        if (requestBody !== undefined) {
+          request.write(requestBody);
+        }
+        request.end();
       }),
     catch: (cause) => new TransferHttpRequestError({ url: input.url, cause }),
+  });
+});
+
+export const measureHttpGet = Effect.fn("TransferBudget.measureHttpGet")(function* (input: {
+  readonly url: string;
+  readonly headers?: Readonly<Record<string, string>>;
+  readonly acceptEncoding?: string;
+}) {
+  return yield* measureHttpRequest({
+    method: "GET",
+    url: input.url,
+    ...(input.headers !== undefined ? { headers: input.headers } : {}),
+    ...(input.acceptEncoding !== undefined ? { acceptEncoding: input.acceptEncoding } : {}),
+  });
+});
+
+export const measureHttpPost = Effect.fn("TransferBudget.measureHttpPost")(function* (input: {
+  readonly url: string;
+  readonly body: string | Uint8Array;
+  readonly contentType?: string;
+  readonly headers?: Readonly<Record<string, string>>;
+  readonly acceptEncoding?: string;
+}) {
+  return yield* measureHttpRequest({
+    method: "POST",
+    url: input.url,
+    body: input.body,
+    ...(input.contentType !== undefined ? { contentType: input.contentType } : {}),
+    ...(input.headers !== undefined ? { headers: input.headers } : {}),
+    ...(input.acceptEncoding !== undefined ? { acceptEncoding: input.acceptEncoding } : {}),
   });
 });
 
@@ -94,22 +200,87 @@ export interface WebSocketTransferTotals {
   readonly messages: number;
 }
 
+export interface BidirectionalWebSocketTransferTotals extends WebSocketTransferTotals {
+  readonly rxWireBytes: number;
+  readonly txWireBytes: number;
+  readonly totalWireBytes: number;
+  readonly rxDecodedBytes: number;
+  readonly txDecodedBytes: number;
+  readonly rxMessages: number;
+  readonly txMessages: number;
+  readonly upgradeRxBytes: number;
+  readonly upgradeTxBytes: number;
+}
+
+function assertNonNegativeDelta(label: string, after: number, before: number): number {
+  const delta = after - before;
+  if (delta < 0) {
+    throw new Error(`WebSocket transfer counter ${label} moved backwards (${before} -> ${after})`);
+  }
+  return delta;
+}
+
+export function diffWebSocketTransferTotals(
+  after: BidirectionalWebSocketTransferTotals,
+  before: BidirectionalWebSocketTransferTotals,
+): BidirectionalWebSocketTransferTotals {
+  const rxWireBytes = assertNonNegativeDelta("rxWireBytes", after.rxWireBytes, before.rxWireBytes);
+  const txWireBytes = assertNonNegativeDelta("txWireBytes", after.txWireBytes, before.txWireBytes);
+  const rxDecodedBytes = assertNonNegativeDelta(
+    "rxDecodedBytes",
+    after.rxDecodedBytes,
+    before.rxDecodedBytes,
+  );
+  const txDecodedBytes = assertNonNegativeDelta(
+    "txDecodedBytes",
+    after.txDecodedBytes,
+    before.txDecodedBytes,
+  );
+  const rxMessages = assertNonNegativeDelta("rxMessages", after.rxMessages, before.rxMessages);
+  const txMessages = assertNonNegativeDelta("txMessages", after.txMessages, before.txMessages);
+  return {
+    wireBytes: rxWireBytes,
+    decodedBytes: rxDecodedBytes,
+    messages: rxMessages,
+    rxWireBytes,
+    txWireBytes,
+    totalWireBytes: rxWireBytes + txWireBytes,
+    rxDecodedBytes,
+    txDecodedBytes,
+    rxMessages,
+    txMessages,
+    upgradeRxBytes: 0,
+    upgradeTxBytes: 0,
+  };
+}
+
 export interface WebSocketTransferRecorder {
   readonly connect: (
     url: string,
     protocols: string | string[] | undefined,
     cookie: string,
   ) => globalThis.WebSocket;
-  readonly totals: () => WebSocketTransferTotals;
+  readonly totals: () => BidirectionalWebSocketTransferTotals;
   readonly negotiatedExtensions: () => string;
-  /** Resolves after upgrade; later totals exclude the upgrade response. */
+  /** Resolves after upgrade; later totals exclude the upgrade exchange. */
   readonly awaitOpen: Effect.Effect<void>;
+  /** Resolves once every queued ws.send frame has flushed to the underlying TCP socket. */
+  readonly awaitFlushed: Effect.Effect<void>;
 }
 
 interface NodeWebSocketWithTransport extends NodeWS.WebSocket {
   readonly _socket?: {
     readonly bytesRead: number;
+    readonly bytesWritten: number;
   };
+  setSocket?: (
+    socket: {
+      readonly bytesRead: number;
+      readonly bytesWritten: number;
+    },
+    head: Buffer,
+    options: unknown,
+  ) => void;
 }
 
 function rawDataBytes(data: NodeWS.RawData): number {
@@ -119,64 +290,264 @@ function rawDataBytes(data: NodeWS.RawData): number {
   return data.byteLength;
 }
 
-function makeWebSocketTransferRecorder(): WebSocketTransferRecorder {
+function outboundPayloadBytes(data: string | ArrayBuffer | ArrayBufferView): number {
+  if (typeof data === "string") {
+    return Buffer.byteLength(data, "utf8");
+  }
+  return data.byteLength;
+}
+
+function makeWebSocketTransferRecorder(options?: {
+  readonly perMessageDeflate?: boolean;
+  readonly headers?: Readonly<Record<string, string>>;
+}): WebSocketTransferRecorder {
+  const perMessageDeflate = options?.perMessageDeflate ?? true;
   let socket: NodeWebSocketWithTransport | null = null;
   // Keep wire totals after WebSocket close for reconnect measurements.
   let transport: NodeWebSocketWithTransport["_socket"] | null = null;
-  let decodedBytes = 0;
-  let messages = 0;
+  let bytesReadAtOpen = 0;
+  let bytesWrittenAtOpen = 0;
+  let rxDecodedBytes = 0;
+  let txDecodedBytes = 0;
+  let rxMessages = 0;
+  let txMessages = 0;
+  let pendingSends = 0;
+  let flushError: Error | null = null;
+  const flushWaiters = new Set<(error?: Error) => void>();
+  const notifyFlushWaiters = () => {
+    if (flushError !== null) {
+      const error = flushError;
+      for (const waiter of flushWaiters) waiter(error);
+      flushWaiters.clear();
+      return;
+    }
+    if (pendingSends > 0) return;
+    for (const waiter of flushWaiters) waiter();
+    flushWaiters.clear();
+  };
+  const recordFlushError = (error: Error) => {
+    if (flushError === null) flushError = error;
+    notifyFlushWaiters();
+  };
   let resolveOpen: () => void = () => {};
-  const opened = new Promise<void>((resolve) => {
+  let rejectOpen: (error: Error) => void = () => {};
+  const opened = new Promise<void>((resolve, reject) => {
     resolveOpen = resolve;
+    rejectOpen = reject;
   });
+  // awaitOpen may never run if layer construction fails first; prevent an unhandled rejection.
+  opened.catch(() => {});
 
   return {
     connect: (url, protocols, cookie) => {
+      const headers: Record<string, string> = {
+        ...options?.headers,
+        ...(cookie !== "" ? { cookie } : {}),
+      };
       const nextSocket = new NodeWS.WebSocket(url, protocols, {
-        headers: { cookie },
-        perMessageDeflate: true,
+        headers,
+        perMessageDeflate,
       }) as NodeWebSocketWithTransport;
       socket = nextSocket;
+      const rawSend: (
+        this: NodeWS.WebSocket,
+        data: string | ArrayBuffer | ArrayBufferView,
+        options: {
+          readonly mask?: boolean;
+          readonly binary?: boolean;
+          readonly compress?: boolean;
+          readonly fin?: boolean;
+        },
+        cb?: (err?: Error) => void,
+      ) => void = nextSocket.send;
+      Object.defineProperty(nextSocket, "send", {
+        configurable: true,
+        writable: true,
+        value: (
+          data: string | ArrayBuffer | ArrayBufferView,
+          optionsOrCallback?:
+            | {
+                readonly mask?: boolean;
+                readonly binary?: boolean;
+                readonly compress?: boolean;
+                readonly fin?: boolean;
+              }
+            | ((err?: Error) => void),
+          callback?: (err?: Error) => void,
+        ) => {
+          if (nextSocket.readyState === nextSocket.OPEN) {
+            txDecodedBytes += outboundPayloadBytes(data);
+            txMessages += 1;
+          }
+          let settled = false;
+          const onDone = (err?: Error) => {
+            if (settled) return;
+            settled = true;
+            pendingSends = Math.max(0, pendingSends - 1);
+            if (err) {
+              recordFlushError(err);
+              return;
+            }
+            notifyFlushWaiters();
+          };
+          pendingSends += 1;
+          try {
+            if (typeof optionsOrCallback === "function") {
+              rawSend.call(nextSocket, data, {}, (err) => {
+                onDone(err);
+                optionsOrCallback(err);
+              });
+            } else if (optionsOrCallback !== undefined) {
+              rawSend.call(nextSocket, data, optionsOrCallback, (err) => {
+                onDone(err);
+                callback?.(err);
+              });
+            } else {
+              rawSend.call(nextSocket, data, {}, (err) => {
+                onDone(err);
+                callback?.(err);
+              });
+            }
+          } catch (error) {
+            onDone(error instanceof Error ? error : new Error(String(error)));
+            throw error;
+          }
+        },
+      });
+      let isOpen = false;
+      let capturedUpgradeBoundary = false;
+      const rawSetSocket = nextSocket.setSocket;
+      if (typeof rawSetSocket === "function") {
+        nextSocket.setSocket = (rawSocket, head, setSocketOptions) => {
+          transport = rawSocket;
+          // Exclude any WebSocket frame bytes that arrived in the same TCP read as the HTTP 101 upgrade.
+          bytesReadAtOpen = Math.max(0, rawSocket.bytesRead - head.length);
+          bytesWrittenAtOpen = rawSocket.bytesWritten;
+          capturedUpgradeBoundary = true;
+          rawSetSocket.call(nextSocket, rawSocket, head, setSocketOptions);
+        };
+      }
       nextSocket.once("open", () => {
-        transport = nextSocket._socket ?? null;
+        isOpen = true;
+        if (!capturedUpgradeBoundary) {
+          transport = nextSocket._socket ?? null;
+          bytesReadAtOpen = transport?.bytesRead ?? 0;
+          bytesWrittenAtOpen = transport?.bytesWritten ?? 0;
+        }
         resolveOpen();
+      });
+      // Leave unexpected-response unhandled so ws runs abortHandshake, destroys the socket, and emits error/close.
+      nextSocket.once("error", (error) => {
+        if (!isOpen) {
+          rejectOpen(error instanceof Error ? error : new Error(String(error)));
+        }
+      });
+      nextSocket.once("close", (code, reason) => {
+        const detail = reason.length > 0 ? ` (${reason.toString("utf8")})` : "";
+        if (!isOpen) {
+          rejectOpen(new Error(`WebSocket closed before opening with code ${code}${detail}`));
+        }
+        if (pendingSends > 0) {
+          pendingSends = 0;
+          recordFlushError(
+            new Error(`WebSocket closed with code ${code}${detail} while sends were pending`),
+          );
+          return;
+        }
+        notifyFlushWaiters();
       });
       nextSocket.on("message", (data) => {
         const bytes = rawDataBytes(data);
-        decodedBytes += bytes;
-        messages += 1;
+        rxDecodedBytes += bytes;
+        rxMessages += 1;
       });
       return nextSocket as unknown as globalThis.WebSocket;
     },
-    totals: () => ({
-      wireBytes: transport?.bytesRead ?? socket?._socket?.bytesRead ?? 0,
-      decodedBytes,
-      messages,
-    }),
+    totals: () => {
+      const activeTransport = transport ?? socket?._socket ?? null;
+      const rxWireBytes = Math.max(0, (activeTransport?.bytesRead ?? 0) - bytesReadAtOpen);
+      const txWireBytes = Math.max(0, (activeTransport?.bytesWritten ?? 0) - bytesWrittenAtOpen);
+      return {
+        wireBytes: rxWireBytes,
+        decodedBytes: rxDecodedBytes,
+        messages: rxMessages,
+        rxWireBytes,
+        txWireBytes,
+        totalWireBytes: rxWireBytes + txWireBytes,
+        rxDecodedBytes,
+        txDecodedBytes,
+        rxMessages,
+        txMessages,
+        upgradeRxBytes: bytesReadAtOpen,
+        upgradeTxBytes: bytesWrittenAtOpen,
+      };
+    },
     negotiatedExtensions: () => socket?.extensions ?? "",
-    awaitOpen: Effect.promise(() => opened).pipe(
+    awaitOpen: Effect.tryPromise({
+      try: () => opened,
+      catch: (cause) => new TransferWebSocketOpenError({ cause }),
+    }).pipe(
+      Effect.orDie,
       Effect.timeoutOrElse({
         duration: "10 seconds",
         orElse: () => Effect.die(new Error("Timed out waiting for the WebSocket to open")),
       }),
     ),
+    awaitFlushed: Effect.callback<void>((resume) => {
+      if (flushError !== null) {
+        resume(Effect.die(flushError));
+        return;
+      }
+      if (pendingSends === 0) {
+        resume(Effect.void);
+        return;
+      }
+      const onFlush = (error?: Error) => {
+        resume(error ? Effect.die(error) : Effect.void);
+      };
+      flushWaiters.add(onFlush);
+      return Effect.sync(() => {
+        flushWaiters.delete(onFlush);
+      });
+    }).pipe(
+      Effect.timeoutOrElse({
+        duration: "10 seconds",
+        orElse: () => Effect.die(new Error("Timed out waiting for WebSocket sends to flush")),
+      }),
+    ),
   };
+}
+
+function withFramePartsQueryParam(url: string): string {
+  const parsed = new URL(url);
+  if (!parsed.searchParams.has(SOCKET_FRAME_PARTS_QUERY_PARAM)) {
+    parsed.searchParams.set(SOCKET_FRAME_PARTS_QUERY_PARAM, "1");
+  }
+  return parsed.toString();
 }
 
 function layerCountingWsRpcProtocol(input: {
   readonly url: string;
   readonly cookie: string;
   readonly recorder: WebSocketTransferRecorder;
+  readonly frameParts?: boolean;
 }) {
+  const socketUrl = input.frameParts === true ? withFramePartsQueryParam(input.url) : input.url;
   const layerWebSocketConstructor = Layer.succeed(Socket.WebSocketConstructor, (url, protocols) =>
     input.recorder.connect(url, protocols as string | string[] | undefined, input.cookie),
   );
+  const baseSocketLayer = Socket.layerWebSocket(socketUrl, { openTimeout: "10 seconds" }).pipe(
+    Layer.provide(layerWebSocketConstructor),
+  );
+  const socketLayer =
+    input.frameParts === true
+      ? Layer.effect(
+          Socket.Socket,
+          Effect.map(Effect.service(Socket.Socket), joinSocketFrameParts),
+        ).pipe(Layer.provide(baseSocketLayer))
+      : baseSocketLayer;
   return RpcClient.layerProtocolSocket().pipe(
-    Layer.provide(
-      Socket.layerWebSocket(input.url, { openTimeout: "10 seconds" }).pipe(
-        Layer.provide(layerWebSocketConstructor),
-      ),
-    ),
+    Layer.provide(socketLayer),
     Layer.provide(RpcSerialization.layerJson),
   );
 }
@@ -192,12 +563,28 @@ export interface MeasuredWsClient {
 }
 
 export const openMeasuredWsClient = Effect.fn("TransferBudget.openMeasuredWsClient")(
-  function* (input: { readonly url: string; readonly cookie: string }) {
-    const recorder = makeWebSocketTransferRecorder();
+  function* (input: {
+    readonly url: string;
+    readonly cookie: string;
+    readonly perMessageDeflate?: boolean;
+    readonly frameParts?: boolean;
+    readonly headers?: Readonly<Record<string, string>>;
+  }) {
+    const recorder = makeWebSocketTransferRecorder({
+      ...(input.perMessageDeflate !== undefined
+        ? { perMessageDeflate: input.perMessageDeflate }
+        : {}),
+      ...(input.headers !== undefined ? { headers: input.headers } : {}),
+    });
     const parent = yield* Effect.scope;
     const scope = yield* Scope.fork(parent);
     const protocol = yield* Layer.buildWithScope(
-      layerCountingWsRpcProtocol({ url: input.url, cookie: input.cookie, recorder }),
+      layerCountingWsRpcProtocol({
+        url: input.url,
+        cookie: input.cookie,
+        recorder,
+        ...(input.frameParts !== undefined ? { frameParts: input.frameParts } : {}),
+      }),
       scope,
     );
     const client = yield* makeCountingWsRpcClient.pipe(
