@@ -107,23 +107,25 @@ export const make = Effect.gen(function* () {
         NodeSqliteClient.readOnly,
         Effect.orElseSucceed(() => []),
       );
-      const projectWorktrees = new Map<string, ReadonlyArray<string>>();
+      const checkedWorktrees = new Map<string, boolean>();
       const isProjectWorktree = Effect.fnUntraced(function* (
         projectId: string,
         realWorktreePath: string,
       ) {
         const project = projects.find((candidate) => candidate.id === projectId);
         if (project === undefined) return false;
-        let listed = projectWorktrees.get(projectId);
-        if (listed === undefined) {
-          listed = yield* git.listWorktreePaths(project.workspaceRoot).pipe(
+        const key = `${projectId}\0${realWorktreePath}`;
+        const checked = checkedWorktrees.get(key);
+        if (checked !== undefined) return checked;
+        const listed = yield* git
+          .listWorktreePaths(project.workspaceRoot, { only: realWorktreePath })
+          .pipe(
             Effect.flatMap((paths) => Effect.forEach(paths, (root) => resolveRoot(root, false))),
-            Effect.map((paths) => paths.filter((listedPath) => listedPath !== null)),
-            Effect.orElseSucceed((): ReadonlyArray<string> => []),
+            Effect.map((paths) => paths.includes(realWorktreePath)),
+            Effect.orElseSucceed(() => false),
           );
-          projectWorktrees.set(projectId, listed);
-        }
-        return listed.includes(realWorktreePath);
+        checkedWorktrees.set(key, listed);
+        return listed;
       });
       for (const { worktreePath, projectId } of threads) {
         // Relative paths use server cwd; managed paths still need resolution to reject symlinks elsewhere.
