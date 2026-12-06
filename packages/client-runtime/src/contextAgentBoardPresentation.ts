@@ -437,14 +437,15 @@ export function transcriptToolStateLabel(
 /**
  * Whether a person archiving, settling or deleting the thread stops a Goal that has not finished.
  * Only context-agent stops its Goal then (the server's ThreadClosedReactor), so a thread on any
- * other provider is never asked about.
+ * other provider is never asked about. `driver` reads the thread's provider, only for a thread
+ * whose Goal has not finished.
  */
 export function goalStopsWithThread(
   thread: Pick<EnvironmentThreadShell, "goal">,
-  driver: ServerProvider["driver"] | undefined,
+  driver: () => ServerProvider["driver"] | undefined,
 ): boolean {
   if (thread.goal == null || thread.goal.status === "complete") return false;
-  return driver === "contextAgent";
+  return driver() === "contextAgent";
 }
 
 /** What a person does that puts a thread away and stops its Goal. */

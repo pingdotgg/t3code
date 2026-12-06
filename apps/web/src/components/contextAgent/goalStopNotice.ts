@@ -16,10 +16,13 @@ type GoalThread = Pick<EnvironmentThreadShell, "environmentId" | "providerInstan
 
 /** Whether a person archiving, settling or deleting the thread stops a Goal that has not finished. */
 export function stopsGoal(thread: GoalThread): boolean {
-  const provider = readEnvironmentProviders(thread.environmentId)?.find(
-    (candidate) => candidate.instanceId === thread.providerInstanceId,
+  return goalStopsWithThread(
+    thread,
+    () =>
+      readEnvironmentProviders(thread.environmentId)?.find(
+        (candidate) => candidate.instanceId === thread.providerInstanceId,
+      )?.driver,
   );
-  return goalStopsWithThread(thread, provider?.driver);
 }
 
 /** The sentence a delete confirmation adds when the delete stops a Goal; none when it stops none. */
