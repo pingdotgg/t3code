@@ -22,6 +22,12 @@ export const BotMcpConnectionId = TrimmedNonEmptyString.pipe(Schema.brand("BotMc
 export type BotMcpConnectionId = typeof BotMcpConnectionId.Type;
 export const BotSignInCardId = TrimmedNonEmptyString.pipe(Schema.brand("BotSignInCardId"));
 export type BotSignInCardId = typeof BotSignInCardId.Type;
+export const BotDecisionId = TrimmedNonEmptyString.pipe(Schema.brand("BotDecisionId"));
+export type BotDecisionId = typeof BotDecisionId.Type;
+export const BotTriggerId = TrimmedNonEmptyString.pipe(Schema.brand("BotTriggerId"));
+export type BotTriggerId = typeof BotTriggerId.Type;
+export const BotLoopRunId = TrimmedNonEmptyString.pipe(Schema.brand("BotLoopRunId"));
+export type BotLoopRunId = typeof BotLoopRunId.Type;
 
 export const BotAvatarShape = Schema.Literals([
   "circle",
@@ -103,6 +109,8 @@ export const BotProfile = Schema.Struct({
   instructions: Schema.String,
   avatar: BotAvatar,
   modelSelection: Schema.NullOr(ModelSelection),
+  loopModelSelection: Schema.optional(Schema.NullOr(ModelSelection)),
+  coderModelSelection: Schema.optional(Schema.NullOr(ModelSelection)),
   appAccess: Schema.optional(BotAppAccess),
   workspacePath: TrimmedNonEmptyString,
   sectionId: Schema.NullOr(BotSectionId),
@@ -349,6 +357,8 @@ export const BotCreateInput = Schema.Struct({
   instructions: Schema.optional(Schema.String),
   avatar: Schema.optional(BotAvatar),
   modelSelection: Schema.optional(Schema.NullOr(ModelSelection)),
+  loopModelSelection: Schema.optional(Schema.NullOr(ModelSelection)),
+  coderModelSelection: Schema.optional(Schema.NullOr(ModelSelection)),
   appAccess: Schema.optional(BotAppAccess),
   sectionId: Schema.optional(Schema.NullOr(BotSectionId)),
 });
@@ -361,6 +371,8 @@ export const BotUpdateInput = Schema.Struct({
   instructions: Schema.optional(Schema.String),
   avatar: Schema.optional(BotAvatar),
   modelSelection: Schema.optional(Schema.NullOr(ModelSelection)),
+  loopModelSelection: Schema.optional(Schema.NullOr(ModelSelection)),
+  coderModelSelection: Schema.optional(Schema.NullOr(ModelSelection)),
   appAccess: Schema.optional(BotAppAccess),
   sectionId: Schema.optional(Schema.NullOr(BotSectionId)),
 });
@@ -601,6 +613,326 @@ export const BotSignInListOutput = Schema.Struct({
   cards: Schema.Array(BotSignInCard),
 });
 export type BotSignInListOutput = typeof BotSignInListOutput.Type;
+
+export const BOT_STATE_KEY_MAX_CHARS = 128;
+export const BOT_STATE_VALUE_MAX_BYTES = 64 * 1024;
+export const BOT_COCKPIT_ENTRY_MAX_BYTES = 512 * 1024;
+
+export const BotStateKey = TrimmedNonEmptyString.check(
+  Schema.isMaxLength(BOT_STATE_KEY_MAX_CHARS),
+  Schema.isPattern(/^[a-zA-Z0-9][a-zA-Z0-9._:/-]*$/),
+);
+export type BotStateKey = typeof BotStateKey.Type;
+
+export const BotStateUpdatedBy = Schema.Literals(["bot", "user", "system"]);
+export type BotStateUpdatedBy = typeof BotStateUpdatedBy.Type;
+
+export const BotStateEntry = Schema.Struct({
+  botId: BotId,
+  key: BotStateKey,
+  valueJson: Schema.String,
+  updatedBy: BotStateUpdatedBy,
+  updatedAt: IsoDateTime,
+});
+export type BotStateEntry = typeof BotStateEntry.Type;
+
+export const BotCockpitAssetSummary = Schema.Struct({
+  path: TrimmedNonEmptyString,
+  sizeBytes: NonNegativeInt,
+  mimeType: TrimmedNonEmptyString,
+});
+export type BotCockpitAssetSummary = typeof BotCockpitAssetSummary.Type;
+
+export const BotCockpitAppSnapshot = Schema.Struct({
+  botId: BotId,
+  hasApp: Schema.Boolean,
+  entryHtml: Schema.NullOr(Schema.String),
+  versionHash: Schema.NullOr(TrimmedNonEmptyString),
+  updatedAt: Schema.NullOr(IsoDateTime),
+  assets: Schema.Array(BotCockpitAssetSummary),
+  state: Schema.Array(BotStateEntry),
+});
+export type BotCockpitAppSnapshot = typeof BotCockpitAppSnapshot.Type;
+
+export const BotStateListInput = Schema.Struct({
+  botId: BotId,
+  prefix: Schema.optional(TrimmedNonEmptyString),
+});
+export type BotStateListInput = typeof BotStateListInput.Type;
+
+export const BotStateListResult = Schema.Struct({
+  entries: Schema.Array(BotStateEntry),
+});
+export type BotStateListResult = typeof BotStateListResult.Type;
+
+export const BotStateSetInput = Schema.Struct({
+  botId: BotId,
+  key: BotStateKey,
+  valueJson: Schema.String,
+});
+export type BotStateSetInput = typeof BotStateSetInput.Type;
+
+export const BotStateDeleteInput = Schema.Struct({
+  botId: BotId,
+  key: BotStateKey,
+});
+export type BotStateDeleteInput = typeof BotStateDeleteInput.Type;
+
+export const BotCockpitReadInput = Schema.Struct({
+  botId: BotId,
+});
+export type BotCockpitReadInput = typeof BotCockpitReadInput.Type;
+
+export const BotAutonomyLevel = Schema.Literals(["co-build", "co-pilot", "autopilot"]);
+export type BotAutonomyLevel = typeof BotAutonomyLevel.Type;
+
+export const BotDecisionRisk = Schema.Literals(["low", "medium", "high"]);
+export type BotDecisionRisk = typeof BotDecisionRisk.Type;
+
+export const BotDecisionState = Schema.Literals([
+  "pending",
+  "approved",
+  "approved_auto",
+  "tweaked",
+  "rejected",
+  "expired",
+]);
+export type BotDecisionState = typeof BotDecisionState.Type;
+
+export const BotDecisionActionKind = Schema.Literals([
+  "mcp_tool",
+  "launch_thread",
+  "merge_pr",
+  "deploy",
+  "custom",
+]);
+export type BotDecisionActionKind = typeof BotDecisionActionKind.Type;
+
+export const BotDecisionResolution = Schema.Literals([
+  "approve",
+  "approve_auto",
+  "tweak",
+  "reject",
+]);
+export type BotDecisionResolution = typeof BotDecisionResolution.Type;
+
+export const DEFAULT_BOT_PROTECTED_DOMAINS: ReadonlyArray<string> = [
+  "billing",
+  "auth",
+  "credentials",
+];
+
+export const BotAutonomyPolicy = Schema.Struct({
+  botId: BotId,
+  level: BotAutonomyLevel,
+  autoAllowedClasses: Schema.Array(TrimmedNonEmptyString),
+  protectedDomains: Schema.Array(TrimmedNonEmptyString),
+  maxRunsPerDay: PositiveInt,
+  requireVerificationBeforeShip: Schema.Boolean,
+  updatedAt: IsoDateTime,
+});
+export type BotAutonomyPolicy = typeof BotAutonomyPolicy.Type;
+
+export const BotAutonomyPolicyGetInput = Schema.Struct({
+  botId: BotId,
+});
+export type BotAutonomyPolicyGetInput = typeof BotAutonomyPolicyGetInput.Type;
+
+export const BotAutonomyPolicySetInput = Schema.Struct({
+  botId: BotId,
+  level: Schema.optional(BotAutonomyLevel),
+  autoAllowedClasses: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
+  protectedDomains: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
+  maxRunsPerDay: Schema.optional(PositiveInt),
+  requireVerificationBeforeShip: Schema.optional(Schema.Boolean),
+});
+export type BotAutonomyPolicySetInput = typeof BotAutonomyPolicySetInput.Type;
+
+export const BotDecision = Schema.Struct({
+  id: BotDecisionId,
+  botId: BotId,
+  threadId: Schema.NullOr(ThreadId),
+  actionClass: TrimmedNonEmptyString,
+  actionKind: BotDecisionActionKind,
+  title: TrimmedNonEmptyString,
+  summary: Schema.String,
+  evidence: Schema.Array(Schema.String),
+  proposedActionJson: Schema.String,
+  risk: BotDecisionRisk,
+  state: BotDecisionState,
+  resolutionNote: Schema.NullOr(Schema.String),
+  createdAt: IsoDateTime,
+  expiresAt: Schema.NullOr(IsoDateTime),
+  resolvedAt: Schema.NullOr(IsoDateTime),
+});
+export type BotDecision = typeof BotDecision.Type;
+
+export const BotDecisionProposeInput = Schema.Struct({
+  botId: BotId,
+  threadId: Schema.optional(Schema.NullOr(ThreadId)),
+  actionClass: TrimmedNonEmptyString,
+  actionKind: BotDecisionActionKind,
+  title: TrimmedNonEmptyString,
+  summary: Schema.String,
+  evidence: Schema.optional(Schema.Array(Schema.String)),
+  proposedActionJson: Schema.String,
+  risk: BotDecisionRisk,
+  expiresAt: Schema.optional(Schema.NullOr(IsoDateTime)),
+});
+export type BotDecisionProposeInput = typeof BotDecisionProposeInput.Type;
+
+export const BotDecisionListInput = Schema.Struct({
+  botId: Schema.optional(BotId),
+  state: Schema.optional(BotDecisionState),
+  limit: Schema.optional(BotMemoryListLimit),
+});
+export type BotDecisionListInput = typeof BotDecisionListInput.Type;
+
+export const BotDecisionListResult = Schema.Struct({
+  decisions: Schema.Array(BotDecision),
+});
+export type BotDecisionListResult = typeof BotDecisionListResult.Type;
+
+export const BotDecisionResolveInput = Schema.Struct({
+  decisionId: BotDecisionId,
+  resolution: BotDecisionResolution,
+  note: Schema.optional(Schema.String),
+});
+export type BotDecisionResolveInput = typeof BotDecisionResolveInput.Type;
+
+export const BotDecisionMutationResult = Schema.Struct({
+  decision: BotDecision,
+  promotedActionClass: Schema.NullOr(TrimmedNonEmptyString),
+});
+export type BotDecisionMutationResult = typeof BotDecisionMutationResult.Type;
+
+export const BotTriggerKind = Schema.Literals([
+  "interval",
+  "fixed_time",
+  "webhook",
+  "worker_milestone",
+]);
+export type BotTriggerKind = typeof BotTriggerKind.Type;
+
+export const BotTrigger = Schema.Struct({
+  id: BotTriggerId,
+  botId: BotId,
+  name: TrimmedNonEmptyString,
+  kind: BotTriggerKind,
+  enabled: Schema.Boolean,
+  prompt: TrimmedNonEmptyString,
+  everyMinutes: Schema.NullOr(PositiveInt),
+  timeOfDay: Schema.NullOr(TrimmedNonEmptyString),
+  weekdays: Schema.Array(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 6 }))),
+  webhookKey: Schema.NullOr(TrimmedNonEmptyString),
+  cooldownSeconds: NonNegativeInt,
+  lastTriggeredAt: Schema.NullOr(IsoDateTime),
+  nextRunAt: Schema.NullOr(IsoDateTime),
+  createdAt: IsoDateTime,
+  updatedAt: IsoDateTime,
+});
+export type BotTrigger = typeof BotTrigger.Type;
+
+export const BotTriggerCreateInput = Schema.Struct({
+  botId: BotId,
+  name: TrimmedNonEmptyString,
+  kind: BotTriggerKind,
+  enabled: Schema.optional(Schema.Boolean),
+  prompt: TrimmedNonEmptyString,
+  everyMinutes: Schema.optional(Schema.NullOr(PositiveInt)),
+  timeOfDay: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
+  weekdays: Schema.optional(
+    Schema.Array(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 6 }))),
+  ),
+  webhookKey: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
+  cooldownSeconds: Schema.optional(NonNegativeInt),
+});
+export type BotTriggerCreateInput = typeof BotTriggerCreateInput.Type;
+
+export const BotTriggerUpdateInput = Schema.Struct({
+  triggerId: BotTriggerId,
+  name: Schema.optional(TrimmedNonEmptyString),
+  enabled: Schema.optional(Schema.Boolean),
+  prompt: Schema.optional(TrimmedNonEmptyString),
+  everyMinutes: Schema.optional(Schema.NullOr(PositiveInt)),
+  timeOfDay: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
+  weekdays: Schema.optional(
+    Schema.Array(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 6 }))),
+  ),
+  webhookKey: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
+  cooldownSeconds: Schema.optional(NonNegativeInt),
+});
+export type BotTriggerUpdateInput = typeof BotTriggerUpdateInput.Type;
+
+export const BotTriggerDeleteInput = Schema.Struct({
+  triggerId: BotTriggerId,
+});
+export type BotTriggerDeleteInput = typeof BotTriggerDeleteInput.Type;
+
+export const BotTriggerListInput = Schema.Struct({
+  botId: Schema.optional(BotId),
+});
+export type BotTriggerListInput = typeof BotTriggerListInput.Type;
+
+export const BotTriggerListResult = Schema.Struct({
+  triggers: Schema.Array(BotTrigger),
+});
+export type BotTriggerListResult = typeof BotTriggerListResult.Type;
+
+export const BotTrackedWorkerState = Schema.Literals([
+  "running",
+  "waiting_approval",
+  "completed",
+  "failed",
+  "cancelled",
+]);
+export type BotTrackedWorkerState = typeof BotTrackedWorkerState.Type;
+
+export const BotTrackedWorker = Schema.Struct({
+  botId: BotId,
+  workerThreadId: ThreadId,
+  projectId: Schema.NullOr(ProjectId),
+  purpose: TrimmedNonEmptyString,
+  state: BotTrackedWorkerState,
+  callbackDeliveredAt: Schema.NullOr(IsoDateTime),
+  lastSummary: Schema.NullOr(Schema.String),
+  createdAt: IsoDateTime,
+  updatedAt: IsoDateTime,
+});
+export type BotTrackedWorker = typeof BotTrackedWorker.Type;
+
+export const BotLoopRunStatus = Schema.Literals([
+  "started",
+  "completed",
+  "failed",
+  "skipped_cooldown",
+  "skipped_budget",
+]);
+export type BotLoopRunStatus = typeof BotLoopRunStatus.Type;
+
+export const BotLoopRun = Schema.Struct({
+  id: BotLoopRunId,
+  botId: BotId,
+  triggerId: Schema.NullOr(BotTriggerId),
+  workerThreadId: Schema.NullOr(ThreadId),
+  status: BotLoopRunStatus,
+  summary: Schema.NullOr(Schema.String),
+  notifiedUser: Schema.Boolean,
+  startedAt: IsoDateTime,
+  finishedAt: Schema.NullOr(IsoDateTime),
+});
+export type BotLoopRun = typeof BotLoopRun.Type;
+
+export const BotLoopRunListInput = Schema.Struct({
+  botId: BotId,
+  limit: Schema.optional(BotMemoryListLimit),
+});
+export type BotLoopRunListInput = typeof BotLoopRunListInput.Type;
+
+export const BotLoopRunListResult = Schema.Struct({
+  runs: Schema.Array(BotLoopRun),
+});
+export type BotLoopRunListResult = typeof BotLoopRunListResult.Type;
 
 export class BotPlatformError extends Schema.TaggedError<BotPlatformError>()("BotPlatformError", {
   detail: Schema.String,

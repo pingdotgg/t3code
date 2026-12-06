@@ -1,13 +1,16 @@
 # Agent Maintenance & CI Guide for `LieuGroup/t3code`
 
-This guide defines the engineering rules every coding agent (Claude Code, Antigravity, Devin, or future Pi agents) must follow when building the v1 Bot Platform on `LieuGroup/t3code` so we never break upstream T3 Code or block upstream merges.
+This guide defines the engineering rules every coding agent (SWE 2.1 / Devin, Pi, Antigravity, Claude Code, or advisor models) must follow when building the Bot Platform on `LieuGroup/t3code` so we never break upstream T3 Code or block upstream merges.
+
+See [docs/bots/README.md](./bots/README.md) for the platform's vision, custom ACP harness boundary, and model/reasoning allocation rules ([02_working_rules_and_models.md](./bots/02_working_rules_and_models.md)).
 
 ---
 
 ## 1. Engine Scope (Current Focus)
 
-- **Active engines:** Claude Code and Antigravity (ACP).
-- **Future engine:** Pi (`packages/provider-pi` already exists upstream).
+- **Active bot engines:** Claude Code, Antigravity (ACP), and Pi (including localhost models).
+- **Future bot engine:** Standalone local custom ACP harnesses plugged in via upstream `acpRegistry` (`source: "local"`). See [docs/bots/01_custom_harness.md](./bots/01_custom_harness.md).
+- **Repo agent routing:** Use SWE 2.1 for local (unconstrained by cloud cap) and cloud Devin (max 4 concurrent cloud sessions), Pi localhost models, Neon/Antigravity for design and general work, and stronger advisor models (such as Carbon) for hard problems, scaling reasoning effort to each task. See [docs/bots/02_working_rules_and_models.md](./bots/02_working_rules_and_models.md).
 - **Out of scope for now:** Codex (do not add Codex-specific bot work, memory hacks, or tests unless explicitly requested).
 
 ---
@@ -135,6 +138,6 @@ PR #1 is complete: the upstream workflow noise is gone, the lean inline-diff CI 
 
 Later bot-platform work should proceed in narrow waves:
 
-1. Wave 0: fork rules/CI alignment, `packages/bot-core` scaffolding, and `botPlatform` wire contracts.
-2. Later waves: SQLite persistence, bot/session services, memory compiler and review worker, lazy MCP gateway + OAuth credential store, thin upstream hooks, then web/mobile UI.
+1. Wave 0–1 (shipped): fork rules/CI alignment, `packages/bot-core`, `botPlatform` contracts, SQLite persistence, continuous sessions with in-place rotation, cache-safe memory + reviewer, lazy `/bot/mcp` gateway + Sign-in Cards, Pi isolation, `<t3_workspace>` ambient awareness, and `BotT3AppBridge`.
+2. Next waves (see [docs/bots/00_vision_and_architecture.md](./bots/00_vision_and_architecture.md)): Living Cockpit (`bot_state` + sandboxed workspace view), closed-loop triggers and worker callbacks, Decision/Approval Cards with the Autonomy Ladder, and optional local custom ACP enablement.
 3. Every wave keeps the architecture boundaries in section 2 and verifies both upstream regression surfaces and new bot behavior before review.

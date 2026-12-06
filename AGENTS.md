@@ -2,7 +2,9 @@
 
 ## LieuGroup Fork Rules
 
-Before making any change in this fork, read [docs/BOT_FORK_GUIDE.md](docs/BOT_FORK_GUIDE.md). Its non-negotiable rules are: focus on Claude Code and Antigravity (ACP), leave Codex bot work out unless explicitly requested, isolate fork code in `packages/bot-*`, keep contracts under the collision-safe `botPlatform` namespace, treat engines as execution-only with platform-owned memory and MCP access, touch upstream files only through the documented thin hook points, merge upstream without rebasing, and run the fork's targeted verification before opening a PR.
+Before making any change in this fork, read [docs/BOT_FORK_GUIDE.md](docs/BOT_FORK_GUIDE.md) and the bot platform docs in [docs/bots/README.md](docs/bots/README.md) (vision/architecture, custom ACP harness boundary, and [working rules & model routing](docs/bots/02_working_rules_and_models.md)). Non-negotiable rules: focus bot engines on Claude Code, Antigravity (ACP), and Pi (plus future local custom ACP harnesses); leave Codex bot work out unless explicitly requested; isolate fork code in `packages/bot-*` and `apps/server/src/botPlatform`; keep contracts under the collision-safe `botPlatform` namespace; treat engines as execution-only with platform-owned memory and `/bot/mcp` access; touch upstream files only through marked `LILBOT-HOOK` call sites; merge upstream without rebasing; and run targeted verification before opening a PR.
+
+Repo agent & model routing ([details](docs/bots/02_working_rules_and_models.md)): default to **SWE 2.1** for local (unconstrained by cloud cap) and cloud Devin work (**max 4 concurrent cloud sessions**); use **Pi** with available `localhost` models for lightweight local tasks; use **Neon** for design/UI/architecture and other **Antigravity** models as needed; escalate hard problems to stronger advisor models such as **Carbon**; and match **reasoning effort** (low/medium/high) to each task's complexity.
 
 Never run a bare `vp lint` or `vp run lint`: a full-repo lint with JS plugins has hit 4.4 GB on the 16 GB leader. Use `vp run check:changed` or `vp lint --threads=2 <changed files>` instead.
 

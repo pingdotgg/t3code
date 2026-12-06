@@ -5,7 +5,11 @@ import * as Schema from "effect/Schema";
 import {
   BOT_PLATFORM_PUSH_CHANNELS,
   BOT_PLATFORM_WS_METHODS,
+  BotAutonomyPolicy,
+  BotCockpitAppSnapshot,
+  BotDecision,
   BotId,
+  BotLoopRun,
   BotMemoryCreateInput,
   BotMemoryFact,
   BotMemoryKind,
@@ -16,12 +20,22 @@ import {
   BotPlatformRpcSchemas,
   BotProfile,
   BotSignInCard,
+  BotStateKey,
+  BotTrackedWorker,
+  BotTrigger,
 } from "./botPlatform.ts";
 
 const decodeBotId = Schema.decodeUnknownExit(BotId);
 const decodeBotProfile = Schema.decodeUnknownExit(BotProfile);
 const decodeBotMemoryFact = Schema.decodeUnknownExit(BotMemoryFact);
 const decodeBotMemoryCreateInput = Schema.decodeUnknownExit(BotMemoryCreateInput);
+const decodeStateKey = Schema.decodeUnknownExit(BotStateKey);
+const decodeCockpitSnapshot = Schema.decodeExit(BotCockpitAppSnapshot);
+const decodeAutonomyPolicy = Schema.decodeExit(BotAutonomyPolicy);
+const decodeDecision = Schema.decodeExit(BotDecision);
+const decodeTrigger = Schema.decodeExit(BotTrigger);
+const decodeTrackedWorker = Schema.decodeExit(BotTrackedWorker);
+const decodeLoopRun = Schema.decodeExit(BotLoopRun);
 const isBotMemoryKind = Schema.is(BotMemoryKind);
 const isBotMemoryScope = Schema.is(BotMemoryScope);
 const isBotMemoryTier = Schema.is(BotMemoryTier);
@@ -138,5 +152,123 @@ describe("bot platform contracts", () => {
       "botPlatform.connections.changed",
       "botPlatform.signInCard.changed",
     ]);
+  });
+
+  it("decodes Living Cockpit, Decision/Autonomy, and Closed-Loop contracts", () => {
+    expect(Exit.isSuccess(decodeStateKey("metrics/conversion.daily"))).toBe(true);
+    expect(Exit.isFailure(decodeStateKey("../escape"))).toBe(true);
+    expect(Exit.isFailure(decodeStateKey(" "))).toBe(true);
+
+    expect(
+      Exit.isSuccess(
+        decodeCockpitSnapshot({
+          botId: "bot-1",
+          hasApp: true,
+          entryHtml: "<html></html>",
+          versionHash: "sha256:abc",
+          updatedAt: now,
+          assets: [{ path: "index.html", sizeBytes: 13, mimeType: "text/html" }],
+          state: [
+            {
+              botId: "bot-1",
+              key: "funnel.summary",
+              valueJson: '{"rate":0.42}',
+              updatedBy: "bot",
+              updatedAt: now,
+            },
+          ],
+        }),
+      ),
+    ).toBe(true);
+
+    expect(
+      Exit.isSuccess(
+        decodeAutonomyPolicy({
+          botId: "bot-1",
+          level: "co-pilot",
+          autoAllowedClasses: ["ui-copy-tweak"],
+          protectedDomains: ["billing", "auth"],
+          maxRunsPerDay: 8,
+          requireVerificationBeforeShip: true,
+          updatedAt: now,
+        }),
+      ),
+    ).toBe(true);
+
+    expect(
+      Exit.isSuccess(
+        decodeDecision({
+          id: "dec-1",
+          botId: "bot-1",
+          threadId: null,
+          actionClass: "ui-copy-tweak",
+          actionKind: "launch_thread",
+          title: "Simplify onboarding step 2",
+          summary: "Drop-off is 41% on mobile.",
+          evidence: ["PostHog funnel: 41% drop-off"],
+          proposedActionJson: '{"projectId":"proj-1"}',
+          risk: "low",
+          state: "pending",
+          resolutionNote: null,
+          createdAt: now,
+          expiresAt: null,
+          resolvedAt: null,
+        }),
+      ),
+    ).toBe(true);
+
+    expect(
+      Exit.isSuccess(
+        decodeTrigger({
+          id: "trg-1",
+          botId: "bot-1",
+          name: "Morning metrics check",
+          kind: "fixed_time",
+          enabled: true,
+          prompt: "Check conversion metrics and update Cockpit.",
+          everyMinutes: null,
+          timeOfDay: "08:30",
+          weekdays: [1, 2, 3, 4, 5],
+          webhookKey: null,
+          cooldownSeconds: 300,
+          lastTriggeredAt: null,
+          nextRunAt: now,
+          createdAt: now,
+          updatedAt: now,
+        }),
+      ),
+    ).toBe(true);
+
+    expect(
+      Exit.isSuccess(
+        decodeTrackedWorker({
+          botId: "bot-1",
+          workerThreadId: "thread-1",
+          projectId: "proj-1",
+          purpose: "Fix onboarding drop-off",
+          state: "running",
+          callbackDeliveredAt: null,
+          lastSummary: null,
+          createdAt: now,
+          updatedAt: now,
+        }),
+      ),
+    ).toBe(true);
+
+    expect(
+      Exit.isSuccess(
+        decodeLoopRun({
+          id: "run-1",
+          botId: "bot-1",
+          triggerId: "trg-1",
+          workerThreadId: null,
+          status: "completed",
+          summary: "Updated cockpit state.",
+          notifiedUser: false,
+          startedAt: now,
+          finishedAt: now,
+        }),
+      ),
+    ).toBe(true);
   });
 });
