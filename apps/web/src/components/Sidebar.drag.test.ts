@@ -32,15 +32,23 @@ function layout(
   over: string,
   scale = 1,
   cardHeight = 82,
+  boundaries: { pinnedHeaderHeight: number; pinnedDividerHeight: number } = {
+    pinnedHeaderHeight: 0,
+    pinnedDividerHeight: 0,
+  },
 ) {
   let top = 100;
   const rects = items.map((item) => {
     const height =
       item.kind === "thread"
         ? (item.section === "pinned" || item.section === "active" ? cardHeight : 36) * scale
-        : item.marker === "pinned-header" || item.marker === "pinned-divider"
-          ? 0
-          : (item.marker.endsWith("placeholder") ? 0 : 32) * scale;
+        : (item.marker === "pinned-header"
+            ? boundaries.pinnedHeaderHeight
+            : item.marker === "pinned-divider"
+              ? boundaries.pinnedDividerHeight
+              : item.marker.endsWith("placeholder")
+                ? 0
+                : 32) * scale;
     const rect = { top, height, bottom: top + height, left: 0, right: 260, width: 260 };
     top += height + 1;
     return rect;
@@ -230,6 +238,30 @@ describe("sidebar drag projection", () => {
     settledHeader,
     thread("s1", "settled"),
   ];
+
+  it.each([
+    { pinnedDividerHeight: 0, scale: 1 },
+    { pinnedDividerHeight: 12, scale: 1 },
+    { pinnedDividerHeight: 0, scale: 0.75 },
+    { pinnedDividerHeight: 12, scale: 0.75 },
+  ])(
+    "keeps rows stationary with a $pinnedDividerHeight px divider at scale $scale",
+    ({ pinnedDividerHeight, scale }) => {
+      const strategy = createSidebarSortingStrategy({
+        items: pinned,
+        settledOrder: ["s1"],
+        settledExpanded: true,
+        boundaryLabelHeight: 24,
+      });
+      const args = layout(pinned, "p1", "p1", scale, 82, {
+        pinnedHeaderHeight: 24,
+        pinnedDividerHeight,
+      });
+      for (const [index] of pinned.entries()) {
+        expect(strategy({ ...args, index })).toEqual(stationary);
+      }
+    },
+  );
 
   it("keeps the pinned header above the gap when a lower pin moves to the top", () => {
     const result = preview(
