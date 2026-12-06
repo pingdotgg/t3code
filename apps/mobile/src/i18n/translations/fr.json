@@ -13583,5 +13583,18 @@
         "other": ["Tentative de vérification des serveurs MCP ", ["count"], " fois"]
       }
     ]
-  ]
+  ],
+  "78e42c000b7e9a64": "Brouillon",
+  "8b71c990ec24c8ee": "Associés récemment",
+  "ae85d5cf07fc237c": "Dépôt",
+  "c0ecb573a6e43cdf": "État",
+  "706a53222ae29ad3": "Rechercher dans les éléments associés",
+  "347c1aa78d55e4b6": "Dépôt",
+  "3e856c7815b1b0d0": "Filtrer par dépôt",
+  "86264df46e6c30e2": "Trier les éléments associés",
+  "dbdc5f81bc1a6cc8": "Aucun élément associé correspondant.",
+  "edbf20fd9c940163": "Effacer les filtres",
+  "0e59aa604cecfd47": [["shown"], " sur ", ["total"], " affichés"],
+  "b35f3e01cce70c76": "Réinitialiser",
+  "352a2ae7e27245df": "Réinitialiser les filtres et le tri"
 }

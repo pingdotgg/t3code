@@ -13526,5 +13526,18 @@
         "other": ["Tentou verificar os servidores MCP ", ["count"], " vezes"]
       }
     ]
-  ]
+  ],
+  "78e42c000b7e9a64": "Rascunho",
+  "8b71c990ec24c8ee": "Vinculados recentemente",
+  "ae85d5cf07fc237c": "Repositório",
+  "c0ecb573a6e43cdf": "Estado",
+  "706a53222ae29ad3": "Pesquisar itens vinculados",
+  "347c1aa78d55e4b6": "Repositório",
+  "3e856c7815b1b0d0": "Filtrar por repositório",
+  "86264df46e6c30e2": "Ordenar itens vinculados",
+  "dbdc5f81bc1a6cc8": "Nenhum item vinculado correspondente.",
+  "edbf20fd9c940163": "Limpar filtros",
+  "0e59aa604cecfd47": [["shown"], " de ", ["total"], " exibidos"],
+  "b35f3e01cce70c76": "Redefinir",
+  "352a2ae7e27245df": "Redefinir filtros e ordenação"
 }

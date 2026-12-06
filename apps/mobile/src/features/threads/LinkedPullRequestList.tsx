@@ -3,9 +3,10 @@ import type { ThreadPullRequestLink } from "@t3tools/contracts";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { changeRequestTermKind } from "../../lib/changeRequestTerm";
 import {
-  pullRequestListLines,
+  filterAndSortPullRequestListLines,
   resolveThreadPullRequestChains,
   threadPullRequestKeyOf,
+  type LinkedPullRequestListOptions,
   type PullRequestListLine,
 } from "@t3tools/client-runtime/thread-pull-requests";
 import { useGT, useMessages, select, part, plural } from "gt-react-native";
@@ -37,7 +38,7 @@ import {
 
 const NO_LINKS: ReadonlyArray<ThreadPullRequestLink> = [];
 
-export function useLinkedPullRequestLines(
+export function useLinkedPullRequests(
   thread: EnvironmentThreadShell | null,
   runtime: EnvironmentRuntimeState | null,
 ) {
@@ -46,16 +47,30 @@ export function useLinkedPullRequestLines(
     thread?.environmentId ?? null,
     thread?.pullRequests ?? NO_LINKS,
   );
-  return useMemo(() => {
-    const chains = resolveThreadPullRequestChains(supported ? pullRequests : []);
-    const open = chains.filter((chain) => chain.layers.some(isOpenLink));
-    const done = chains.filter((chain) => !chain.layers.some(isOpenLink));
-    return [...pullRequestListLines(open), ...pullRequestListLines(done)];
-  }, [pullRequests, supported]);
+  return supported ? pullRequests : NO_LINKS;
 }
 
-function isOpenLink(link: PullRequestListLine["link"]) {
-  return link.snapshot === null || link.snapshot.state === "open";
+export function useLinkedPullRequestLines(
+  thread: EnvironmentThreadShell | null,
+  runtime: EnvironmentRuntimeState | null,
+  options?: LinkedPullRequestListOptions,
+) {
+  const pullRequests = useLinkedPullRequests(thread, runtime);
+  const query = options?.query;
+  const state = options?.state;
+  const repository = options?.repository;
+  const sort = options?.sort;
+  const openFirst = options?.openFirst ?? true;
+  return useMemo(() => {
+    const chains = resolveThreadPullRequestChains(pullRequests);
+    return filterAndSortPullRequestListLines(chains, {
+      query: query ?? "",
+      state: state ?? "all",
+      repository: repository ?? null,
+      sort: sort ?? "updated",
+      openFirst,
+    });
+  }, [pullRequests, query, state, repository, sort, openFirst]);
 }
 
 export function linkedPullRequestKey(line: PullRequestListLine) {

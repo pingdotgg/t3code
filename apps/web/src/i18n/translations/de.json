@@ -22802,5 +22802,34 @@
       }
     ]
   ],
-  "4ffc7bec32e0b867": ["Navigationseinträge: ", ["enabled"], " von ", ["total"], " an"]
+  "4ffc7bec32e0b867": ["Navigationseinträge: ", ["enabled"], " von ", ["total"], " an"],
+  "8b71c990ec24c8ee": "Zuletzt verknüpft",
+  "093d5b4900e8179d": "Am längsten nicht aktualisiert",
+  "ae85d5cf07fc237c": "Repository",
+  "c0ecb573a6e43cdf": "Status",
+  "706a53222ae29ad3": "Verknüpfte Elemente durchsuchen",
+  "7396d44bd1e6a2d7": "Suche leeren",
+  "94420f8b8513354b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Filter, ", ["count"], " aktiv"],
+        "other": ["Filter, ", ["count"], " aktiv"]
+      }
+    ]
+  ],
+  "7ca67020ced5876a": "Verknüpfte Elemente filtern",
+  "6546888f0ecb18c5": ["Sortierung: ", ["sort"]],
+  "ee5cebdabbfefbd3": ["Statusfilter entfernen: ", ["state"]],
+  "179e0a6b750abd82": ["Repository-Filter entfernen: ", ["repository"]],
+  "3cf673721b364f36": ["Sortierung zurücksetzen: ", ["sort"]],
+  "0e59aa604cecfd47": [["shown"], " von ", ["total"], " angezeigt"],
+  "66e7fe4bdf19f6cc": "Status",
+  "e78b045e289a3cc8": "Repository",
+  "9d67576540538403": "Filter zurücksetzen",
+  "780e88e063c4279e": "Sortieren",
+  "b0ff57835d51b91a": "Keine passenden verknüpften Elemente",
+  "4b375c89f97ea250": "Passe deine Suche an oder lösche die aktiven Filter.",
+  "3fe9728594a7340c": "Filter löschen"
 }

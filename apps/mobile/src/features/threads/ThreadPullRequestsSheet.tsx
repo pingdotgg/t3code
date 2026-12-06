@@ -1,38 +1,138 @@
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { LegendList } from "@legendapp/list/react-native";
-import { useGT, select } from "gt-react-native";
+import {
+  linkedPullRequestRepositories,
+  visibleThreadPullRequests,
+  type LinkedPullRequestSort,
+  type LinkedPullRequestStateFilter,
+} from "@t3tools/client-runtime/thread-pull-requests";
+import { msg, useGT, useMessages, select, type Msg } from "gt-react-native";
 import { changeRequestTermKind } from "../../lib/changeRequestTerm";
-import { useMemo } from "react";
-import { View } from "react-native";
+import { useMemo, useRef, useState } from "react";
+import { ScrollView, type TextInputInstance, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppText as Text } from "../../components/ui/AppText";
+import { Button } from "../../components/ui/Button";
+import { Chip } from "../../components/ui/Chip";
 import { ScreenContent } from "../../components/ui/ScreenContent";
+import { SearchField } from "../../components/ui/SearchField";
 import { SheetHeader } from "../../components/ui/SheetHeader";
 import { useOpenPullRequest } from "../../native/useOpenPullRequest";
 import { useThreadSelection } from "../../state/use-thread-selection";
+import { ListFilterMenu } from "../layout/workspace/ListFilterMenu";
+import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import {
   LinkedPullRequestRow,
   linkedPullRequestKey,
   useLinkedPullRequestLines,
+  useLinkedPullRequests,
 } from "./LinkedPullRequestList";
 import { useLinkedPullRequestActions } from "./useLinkedPullRequestActions";
+
+const STATE_OPTIONS: ReadonlyArray<{
+  readonly value: LinkedPullRequestStateFilter;
+  readonly label: string | Msg;
+}> = [
+  { value: "all", label: msg("All states") },
+  { value: "open", label: msg({ context: "pull request state filter" })`Open` },
+  { value: "draft", label: msg({ context: "pull request state filter" })`Draft` },
+  { value: "merged", label: msg({ context: "pull request state filter" })`Merged` },
+  { value: "closed", label: msg({ context: "pull request state filter" })`Closed` },
+];
+
+const SORT_OPTIONS: ReadonlyArray<{
+  readonly value: LinkedPullRequestSort;
+  readonly label: string | Msg;
+}> = [
+  { value: "updated", label: msg("Recently updated") },
+  { value: "linked", label: msg("Recently linked") },
+  { value: "oldest", label: msg("Oldest updated") },
+  { value: "repository", label: msg({ context: "sort option" })`Repository` },
+  { value: "state", label: msg({ context: "sort option" })`State` },
+];
 
 export function ThreadPullRequestsSheet(
   _props: StaticScreenProps<{ readonly environmentId: string; readonly threadId: string }>,
 ) {
   const navigation = useNavigation();
   const gt = useGT();
+  const m = useMessages();
   const insets = useSafeAreaInsets();
+  const { themeAppearance } = useAppearancePreferences();
+  const searchInputRef = useRef<TextInputInstance | null>(null);
+  const [query, setQuery] = useState("");
+  const [stateFilter, setStateFilter] = useState<LinkedPullRequestStateFilter>("all");
+  const [repositoryFilter, setRepositoryFilter] = useState<string | null>(null);
+  const [sort, setSort] = useState<LinkedPullRequestSort>("updated");
+
   const { selectedThread, selectedThreadProject, selectedEnvironmentRuntime } =
     useThreadSelection();
-  const lines = useLinkedPullRequestLines(selectedThread, selectedEnvironmentRuntime);
+  const rawLinks = useLinkedPullRequests(selectedThread, selectedEnvironmentRuntime);
+  const allLinks = useMemo(() => visibleThreadPullRequests(rawLinks), [rawLinks]);
+  const repositories = useMemo(() => linkedPullRequestRepositories(rawLinks), [rawLinks]);
+  const lines = useLinkedPullRequestLines(selectedThread, selectedEnvironmentRuntime, {
+    query,
+    state: stateFilter,
+    repository: repositoryFilter,
+    sort,
+    openFirst: true,
+  });
+  const totalCount = allLinks.length;
   const openCount = useMemo(
     () =>
-      lines.filter((line) => line.link.snapshot === null || line.link.snapshot.state === "open")
-        .length,
-    [lines],
+      allLinks.filter((link) => link.snapshot === null || link.snapshot.state === "open").length,
+    [allLinks],
   );
+  const hasActiveFilter =
+    query.trim().length > 0 || stateFilter !== "all" || repositoryFilter !== null;
+  const hasCustomView = hasActiveFilter || sort !== "updated";
+  const clearAll = () => {
+    setQuery("");
+    setStateFilter("all");
+    setRepositoryFilter(null);
+    setSort("updated");
+  };
+
+  const stateOption =
+    STATE_OPTIONS.find((option) => option.value === stateFilter) ?? STATE_OPTIONS[0]!;
+  const sortOption = SORT_OPTIONS.find((option) => option.value === sort) ?? SORT_OPTIONS[0]!;
+  const activeRepoOption = repositories.find((repo) => repo.key === repositoryFilter) ?? null;
+
+  const stateActions = useMemo(
+    () =>
+      STATE_OPTIONS.map((option) => ({
+        id: option.value,
+        title: m(option.label),
+        state: option.value === stateFilter ? ("on" as const) : ("off" as const),
+      })),
+    [m, stateFilter],
+  );
+  const repositoryActions = useMemo(
+    () => [
+      {
+        id: "",
+        title: m(msg("All repositories")),
+        state: repositoryFilter === null ? ("on" as const) : ("off" as const),
+      },
+      ...repositories.map((repo) => ({
+        id: repo.key,
+        title: `${repo.label} (${repo.count})`,
+        state: repo.key === repositoryFilter ? ("on" as const) : ("off" as const),
+      })),
+    ],
+    [m, repositories, repositoryFilter],
+  );
+  const sortActions = useMemo(
+    () =>
+      SORT_OPTIONS.map((option) => ({
+        id: option.value,
+        title: m(option.label),
+        state: option.value === sort ? ("on" as const) : ("off" as const),
+      })),
+    [m, sort],
+  );
+
   const openPullRequest = useOpenPullRequest({
     replace: true,
     context: selectedThread ?? undefined,
@@ -55,6 +155,61 @@ export function ThreadPullRequestsSheet(
 
   const content = (
     <View className="flex-1 bg-screen">
+      {totalCount > 0 ? (
+        <View>
+          <View className="px-3 pt-2 pb-1.5">
+            <SearchField
+              inputRef={searchInputRef}
+              autoFocus={false}
+              accessibilityLabel={gt`Search linked items`}
+              clearAccessibilityLabel={gt`Clear search`}
+              placeholder={gt`Search linked items`}
+              value={query}
+              onChangeText={setQuery}
+            />
+          </View>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            style={{ overflow: "visible" }}
+            contentContainerStyle={{ paddingHorizontal: 12, paddingBottom: 8, gap: 8 }}
+          >
+            <ListFilterMenu
+              label={m(stateOption.label)}
+              active={stateFilter !== "all"}
+              accessibilityLabel={gt`Filter by state`}
+              actions={stateActions}
+              onSelect={(next) => setStateFilter(next as LinkedPullRequestStateFilter)}
+            />
+            {repositories.length > 1 ? (
+              <ListFilterMenu
+                label={activeRepoOption?.label ?? gt({ context: "filter menu" })`Repository`}
+                active={repositoryFilter !== null}
+                accessibilityLabel={gt`Filter by repository`}
+                actions={repositoryActions}
+                onSelect={(next) => setRepositoryFilter(next === "" ? null : next)}
+              />
+            ) : null}
+            <ListFilterMenu
+              label={m(sortOption.label)}
+              active={sort !== "updated"}
+              accessibilityLabel={gt`Sort linked items`}
+              actions={sortActions}
+              onSelect={(next) => setSort(next as LinkedPullRequestSort)}
+            />
+            {hasCustomView ? (
+              <Chip
+                label={gt`Reset`}
+                icon="xmark"
+                glass
+                colorScheme={themeAppearance}
+                accessibilityLabel={gt`Reset filters and sort`}
+                onPress={clearAll}
+              />
+            ) : null}
+          </ScrollView>
+        </View>
+      ) : null}
       {/* oxlint-disable-next-line t3code/require-registered-list-scroll -- Sheet content; sheets sit outside workspace columns and keep their own header handling. */}
       <LegendList
         data={lines}
@@ -72,6 +227,7 @@ export function ThreadPullRequestsSheet(
         estimatedItemSize={88}
         recycleItems
         alwaysBounceVertical
+        keyboardDismissMode="on-drag"
         style={{ flex: 1 }}
         contentInsetAdjustmentBehavior="automatic"
         showsVerticalScrollIndicator={false}
@@ -80,23 +236,39 @@ export function ThreadPullRequestsSheet(
           paddingHorizontal: 8,
         }}
         ListHeaderComponent={
-          lines.length > 0 ? (
+          totalCount > 0 && lines.length > 0 ? (
             <Text className="px-4 pt-2 pb-1 text-xs text-foreground-muted">
-              {gt`${{ open: openCount }} open · ${{ linked: lines.length }} linked`}
+              {hasActiveFilter
+                ? gt`${{ shown: lines.length }} of ${{ total: totalCount }} shown`
+                : gt`${{ open: openCount }} open · ${{ linked: totalCount }} linked`}
             </Text>
           ) : null
         }
         ListEmptyComponent={
-          <Text className="pt-6 text-center text-sm text-foreground-muted">
-            {gt`${select(
-              { term },
-              {
-                mr: "No linked merge requests.",
-                cr: "No linked change requests.",
-                other: "No linked pull requests.",
-              },
-            )}`}
-          </Text>
+          totalCount > 0 ? (
+            <View className="items-center gap-3 px-6 pt-8">
+              <Text className="text-center text-sm text-foreground-muted">
+                {gt`No matching linked items.`}
+              </Text>
+              <Button
+                label={gt`Clear filters`}
+                tone="secondary"
+                size="compact"
+                onPress={clearAll}
+              />
+            </View>
+          ) : (
+            <Text className="pt-6 text-center text-sm text-foreground-muted">
+              {gt`${select(
+                { term },
+                {
+                  mr: "No linked merge requests.",
+                  cr: "No linked change requests.",
+                  other: "No linked pull requests.",
+                },
+              )}`}
+            </Text>
+          )
         }
       />
     </View>

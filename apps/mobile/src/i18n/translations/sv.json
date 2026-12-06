@@ -13396,5 +13396,18 @@
         "other": ["Försökte kontrollera MCP-servrar ", ["count"], " gånger"]
       }
     ]
-  ]
+  ],
+  "78e42c000b7e9a64": "Utkast",
+  "8b71c990ec24c8ee": "Senast länkade",
+  "ae85d5cf07fc237c": "Repo",
+  "c0ecb573a6e43cdf": "Status",
+  "706a53222ae29ad3": "Sök länkade objekt",
+  "347c1aa78d55e4b6": "Repo",
+  "3e856c7815b1b0d0": "Filtrera efter repo",
+  "86264df46e6c30e2": "Sortera länkade objekt",
+  "dbdc5f81bc1a6cc8": "Inga matchande länkade objekt.",
+  "edbf20fd9c940163": "Rensa filter",
+  "0e59aa604cecfd47": [["shown"], " av ", ["total"], " visas"],
+  "b35f3e01cce70c76": "Återställ",
+  "352a2ae7e27245df": "Återställ filter och sortering"
 }

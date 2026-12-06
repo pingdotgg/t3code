@@ -1,5 +1,6 @@
 import type {
   OrchestrationV2AppThread,
+  ThreadIssueLink,
   ThreadLinkedPullRequest,
   ThreadPullRequestKey,
   ThreadPullRequestLink,
@@ -18,10 +19,166 @@ function isOpen(link: ThreadPullRequestLink): boolean {
   return link.snapshot === null || link.snapshot.state === "open";
 }
 
-function latestUpdatedAt(link: ThreadPullRequestLink): number {
-  const value = link.snapshot?.updatedAt ?? link.linkedAt;
+const UNDATED_PULL_REQUEST_UPDATED_AT = "1970-01-01T00:00:00.000Z";
+
+function parseTimestampMs(value: string | null | undefined): number {
+  if (!value) return 0;
   const ms = Date.parse(value);
   return Number.isNaN(ms) ? 0 : ms;
+}
+
+function latestUpdatedAt(link: ThreadPullRequestLink): number {
+  return parseTimestampMs(link.snapshot?.updatedAt ?? link.linkedAt);
+}
+
+export type LinkedPullRequestStateFilter = "all" | "open" | "draft" | "merged" | "closed";
+
+export type LinkedPullRequestSort = "updated" | "linked" | "oldest" | "repository" | "state";
+
+export interface LinkedPullRequestStatusOverride {
+  readonly state: NonNullable<ThreadPullRequestLink["snapshot"]>["state"];
+  readonly isDraft?: boolean | undefined;
+  readonly title?: string | undefined;
+  readonly headBranch?: string | undefined;
+  readonly baseBranch?: string | undefined;
+  readonly updatedAt?: string | null | undefined;
+  readonly author?: NonNullable<ThreadPullRequestLink["snapshot"]>["author"];
+}
+
+export interface LinkedPullRequestRepositoryOption {
+  readonly key: string;
+  readonly host: string;
+  readonly repository: string;
+  readonly label: string;
+  readonly count: number;
+}
+
+export interface LinkedPullRequestListOptions {
+  readonly query?: string;
+  readonly state?: LinkedPullRequestStateFilter;
+  readonly repository?: string | null;
+  readonly sort?: LinkedPullRequestSort;
+  readonly openFirst?: boolean;
+  readonly getStatus?: (
+    link: ThreadPullRequestLink,
+  ) => LinkedPullRequestStatusOverride | null | undefined;
+}
+
+function searchTokens(query: string | undefined): ReadonlyArray<string> {
+  const trimmed = query?.trim().toLowerCase() ?? "";
+  return trimmed.length === 0 ? [] : trimmed.split(/\s+/);
+}
+
+function resolvedLinkView(
+  link: ThreadPullRequestLink,
+  getStatus?: (link: ThreadPullRequestLink) => LinkedPullRequestStatusOverride | null | undefined,
+) {
+  const override = getStatus?.(link) ?? null;
+  const snapshot = link.snapshot;
+  const state = override?.state ?? snapshot?.state ?? "open";
+  const isDraft = override?.isDraft ?? snapshot?.isDraft ?? false;
+  const title = override?.title ?? snapshot?.title ?? "";
+  const headBranch = override?.headBranch ?? snapshot?.headBranch ?? "";
+  const baseBranch = override?.baseBranch ?? snapshot?.baseBranch ?? "";
+  const author = override?.author !== undefined ? override.author : snapshot?.author;
+  const updatedAt =
+    override?.updatedAt !== undefined && override.updatedAt !== UNDATED_PULL_REQUEST_UPDATED_AT
+      ? override.updatedAt
+      : snapshot?.updatedAt;
+  return {
+    state,
+    isDraft,
+    title,
+    headBranch,
+    baseBranch,
+    author,
+    updatedAtMs: parseTimestampMs(updatedAt ?? link.linkedAt),
+  };
+}
+
+function matchesStateFilter(
+  state: NonNullable<ThreadPullRequestLink["snapshot"]>["state"],
+  isDraft: boolean,
+  filter: LinkedPullRequestStateFilter,
+): boolean {
+  switch (filter) {
+    case "all":
+      return true;
+    case "open":
+      return state === "open";
+    case "draft":
+      return state === "open" && isDraft;
+    case "merged":
+      return state === "merged";
+    case "closed":
+      return state === "closed";
+  }
+}
+
+function stateSortRank(
+  state: NonNullable<ThreadPullRequestLink["snapshot"]>["state"],
+  isDraft: boolean,
+): number {
+  if (state === "open") return isDraft ? 1 : 0;
+  if (state === "merged") return 2;
+  return 3;
+}
+
+function matchesPullRequestTokens(
+  link: ThreadPullRequestLink,
+  view: ReturnType<typeof resolvedLinkView>,
+  tokens: ReadonlyArray<string>,
+): boolean {
+  if (tokens.length === 0) return true;
+  const fields = [
+    `#${link.number}`,
+    `${link.repository}#${link.number}`,
+    link.host,
+    link.url,
+    view.title,
+    view.headBranch,
+    view.baseBranch,
+    view.author ? `@${view.author.login}` : "",
+    view.author?.name ?? "",
+  ]
+    .filter((field) => field.length > 0)
+    .map((field) => field.toLowerCase());
+  return tokens.every((token) => fields.some((field) => field.includes(token)));
+}
+
+export function filterLinkedIssues(
+  issues: ReadonlyArray<ThreadIssueLink>,
+  options: {
+    readonly query?: string;
+    readonly state?: LinkedPullRequestStateFilter;
+    readonly repository?: string | null;
+  } = {},
+): ReadonlyArray<ThreadIssueLink> {
+  if (issues.length === 0) return issues;
+  const state = options.state ?? "all";
+  if (state !== "all") return [];
+  const repository = options.repository?.trim().toLowerCase() || null;
+  const tokens = searchTokens(options.query);
+  if (repository === null && tokens.length === 0) return issues;
+  return issues.filter((issue) => {
+    if (repository !== null) {
+      const issueRepoKey = `${issue.host.trim().toLowerCase()}/${issue.scope.trim().toLowerCase()}`;
+      if (issueRepoKey !== repository) return false;
+    }
+    if (tokens.length === 0) return true;
+    const fields = [
+      issue.displayKey,
+      issue.key,
+      issue.title,
+      issue.scope,
+      issue.host,
+      issue.tracker,
+      issue.url,
+    ]
+      .filter((field) => field.length > 0)
+      .map((field) => field.toLowerCase());
+    return tokens.every((token) => fields.some((field) => field.includes(token)));
+  });
 }
 
 /** A PR that landed on a branch before the PR from that branch was linked is not a layer on it. */
@@ -451,6 +608,204 @@ export function makeThreadPullRequests(
     };
   }
 
+  function linkedPullRequestRepositories(
+    links: ReadonlyArray<ThreadPullRequestLink>,
+  ): ReadonlyArray<LinkedPullRequestRepositoryOption> {
+    const visible = visibleThreadPullRequests(links);
+    if (visible.length === 0) return [];
+    const seenPullRequests = new Set<string>();
+    const byKey = new Map<
+      string,
+      {
+        readonly key: string;
+        readonly host: string;
+        readonly repository: string;
+        readonly displayRepository: string;
+        count: number;
+      }
+    >();
+    const hostsByRepo = new Map<string, Set<string>>();
+    for (const link of visible) {
+      const prKey = threadPullRequestKeyOf(link);
+      if (seenPullRequests.has(prKey)) continue;
+      seenPullRequests.add(prKey);
+      const normalized = normalizedKeyOf(link);
+      const key = `${normalized.host}/${normalized.repository}`;
+      const hosts = hostsByRepo.get(normalized.repository) ?? new Set<string>();
+      hosts.add(normalized.host);
+      hostsByRepo.set(normalized.repository, hosts);
+      const existing = byKey.get(key);
+      if (existing !== undefined) {
+        existing.count += 1;
+      } else {
+        byKey.set(key, {
+          key,
+          host: normalized.host,
+          repository: normalized.repository,
+          displayRepository: link.repository.trim() || normalized.repository,
+          count: 1,
+        });
+      }
+    }
+    return [...byKey.values()]
+      .map((entry): LinkedPullRequestRepositoryOption => {
+        const multipleHosts = (hostsByRepo.get(entry.repository)?.size ?? 0) > 1;
+        return {
+          key: entry.key,
+          host: entry.host,
+          repository: entry.repository,
+          label: multipleHosts
+            ? `${entry.host}/${entry.displayRepository}`
+            : entry.displayRepository,
+          count: entry.count,
+        };
+      })
+      .sort(
+        (left, right) =>
+          left.label.toLowerCase().localeCompare(right.label.toLowerCase()) ||
+          left.key.localeCompare(right.key),
+      );
+  }
+
+  function filterAndSortPullRequestListLines(
+    chains: ReadonlyArray<ThreadPullRequestChain>,
+    options: LinkedPullRequestListOptions = {},
+  ): ReadonlyArray<PullRequestListLine> {
+    const state = options.state ?? "all";
+    const repository = options.repository?.trim().toLowerCase() || null;
+    const sort = options.sort ?? "updated";
+    const openFirst = options.openFirst === true;
+    const getStatus = options.getStatus;
+    const tokens = searchTokens(options.query);
+    if (
+      tokens.length === 0 &&
+      state === "all" &&
+      repository === null &&
+      sort === "updated" &&
+      !openFirst &&
+      getStatus === undefined
+    ) {
+      return pullRequestListLines(chains);
+    }
+
+    type Unit = {
+      readonly kind: ThreadPullRequestChain["kind"];
+      readonly layers: ReadonlyArray<ThreadPullRequestLink>;
+      readonly depths: ReadonlyArray<number>;
+      readonly intactStack: boolean;
+      readonly index: number;
+      readonly updatedAt: number;
+      readonly linkedAt: number;
+      readonly repository: string;
+      readonly host: string;
+      readonly stateRank: number;
+      readonly hasOpen: boolean;
+    };
+
+    const units: Array<Unit> = [];
+    const buildUnit = (
+      kind: ThreadPullRequestChain["kind"],
+      layers: ReadonlyArray<ThreadPullRequestLink>,
+      depths: ReadonlyArray<number>,
+      intactStack: boolean,
+    ) => {
+      let updatedAt = Number.NEGATIVE_INFINITY;
+      let linkedAt = Number.NEGATIVE_INFINITY;
+      let stateRank = Number.POSITIVE_INFINITY;
+      let hasOpen = false;
+      for (const layer of layers) {
+        const view = resolvedLinkView(layer, getStatus);
+        if (view.updatedAtMs > updatedAt) updatedAt = view.updatedAtMs;
+        const linked = linkedAtMs(layer);
+        if (linked > linkedAt) linkedAt = linked;
+        const rank = stateSortRank(view.state, view.isDraft);
+        if (rank < stateRank) stateRank = rank;
+        if (view.state === "open") hasOpen = true;
+      }
+      const bottom = normalizedKeyOf(layers[0]!);
+      units.push({
+        kind,
+        layers,
+        depths,
+        intactStack,
+        index: units.length,
+        updatedAt,
+        linkedAt,
+        repository: bottom.repository,
+        host: bottom.host,
+        stateRank,
+        hasOpen,
+      });
+    };
+
+    for (const chain of chains) {
+      const matched: Array<ThreadPullRequestLink> = [];
+      for (const layer of chain.layers) {
+        if (repository !== null) {
+          const normalized = normalizedKeyOf(layer);
+          if (`${normalized.host}/${normalized.repository}` !== repository) continue;
+        }
+        const view = resolvedLinkView(layer, getStatus);
+        if (!matchesStateFilter(view.state, view.isDraft, state)) continue;
+        if (!matchesPullRequestTokens(layer, view, tokens)) continue;
+        matched.push(layer);
+      }
+      if (matched.length === 0) continue;
+      if (matched.length === chain.layers.length) {
+        buildUnit(chain.kind, chain.layers, chain.depths, chain.layers.length > 1);
+      } else {
+        // Partially filtered stacks flatten so surviving items never show an orphaned indent bar.
+        for (const layer of matched) {
+          buildUnit(chain.kind, [layer], [0], false);
+        }
+      }
+    }
+
+    units.sort((left, right) => {
+      switch (sort) {
+        case "updated":
+          return (
+            (openFirst ? Number(right.hasOpen) - Number(left.hasOpen) : 0) ||
+            right.updatedAt - left.updatedAt ||
+            left.index - right.index
+          );
+        case "linked":
+          return (
+            right.linkedAt - left.linkedAt ||
+            right.updatedAt - left.updatedAt ||
+            left.index - right.index
+          );
+        case "oldest":
+          return left.updatedAt - right.updatedAt || left.index - right.index;
+        case "repository":
+          return (
+            left.repository.localeCompare(right.repository) ||
+            left.host.localeCompare(right.host) ||
+            right.updatedAt - left.updatedAt ||
+            left.index - right.index
+          );
+        case "state":
+          return (
+            left.stateRank - right.stateRank ||
+            right.updatedAt - left.updatedAt ||
+            left.index - right.index
+          );
+      }
+    });
+
+    return units.flatMap((unit) => {
+      const bottom = unit.layers[0]!;
+      const chainKey = `${bottom.host}/${bottom.repository}#${bottom.number}`;
+      return unit.layers.map((link, index) => ({
+        link,
+        depth: unit.depths[index]!,
+        chainKey,
+        stack:
+          index === 0 && unit.intactStack ? { kind: unit.kind, size: unit.layers.length } : null,
+      }));
+    });
+  }
+
   return {
     normalizeThreadPullRequestKey,
     legacyThreadPullRequestKey,
@@ -463,6 +818,8 @@ export function makeThreadPullRequests(
     threadPullRequestsOf,
     isThreadPullRequestDismissed,
     applyThreadPullRequestLinkUpdate,
+    linkedPullRequestRepositories,
+    filterAndSortPullRequestListLines,
   };
 }
 

@@ -1,4 +1,5 @@
 import {
+  IssueTrackerKind,
   ProjectId,
   type ThreadPullRequestLink,
   type ThreadPullRequestSnapshot,
@@ -8,6 +9,9 @@ import { threadSearchPullRequests } from "@t3tools/shared/threadPullRequests";
 
 import {
   applyThreadPullRequestLinkUpdate,
+  filterAndSortPullRequestListLines,
+  filterLinkedIssues,
+  linkedPullRequestRepositories,
   pullRequestListLines,
   threadPullRequestSearchTerms,
   resolveThreadCurrentPullRequest,
@@ -290,5 +294,268 @@ describe("pullRequestListLines and derived caching", () => {
       [4, 0, null],
       [5, 0, null],
     ]);
+  });
+});
+
+describe("linkedPullRequestRepositories, filterAndSortPullRequestListLines, and filterLinkedIssues", () => {
+  it("groups repositories case-insensitively, excludes dismissed links, and disambiguates duplicate names across hosts", () => {
+    const repos = linkedPullRequestRepositories([
+      link(1, { repository: "PingDotGG/T3Code" }),
+      link(2, { repository: "pingdotgg/t3code" }),
+      link(3, { repository: "pingdotgg/relay", url: "https://github.com/pingdotgg/relay/pull/3" }),
+      link(4, {
+        host: "gitlab.com",
+        repository: "pingdotgg/relay",
+        url: "https://gitlab.com/pingdotgg/relay/-/merge_requests/4",
+      }),
+      link(5, {
+        repository: "acme/dismissed",
+        url: "https://github.com/acme/dismissed/pull/5",
+        source: "stack-dismissed",
+      }),
+    ]);
+
+    expect(repos).toEqual([
+      {
+        key: "github.com/pingdotgg/relay",
+        host: "github.com",
+        repository: "pingdotgg/relay",
+        label: "github.com/pingdotgg/relay",
+        count: 1,
+      },
+      {
+        key: "gitlab.com/pingdotgg/relay",
+        host: "gitlab.com",
+        repository: "pingdotgg/relay",
+        label: "gitlab.com/pingdotgg/relay",
+        count: 1,
+      },
+      {
+        key: "github.com/pingdotgg/t3code",
+        host: "github.com",
+        repository: "pingdotgg/t3code",
+        label: "PingDotGG/T3Code",
+        count: 2,
+      },
+    ]);
+  });
+
+  it("filters by multi-token search, state, repository, and live status overrides while preserving intact stacks and flattening partial matches", () => {
+    const base = link(10, {
+      repository: "pingdotgg/t3code",
+      linkedAt: "2026-01-01T00:00:00.000Z",
+      snapshot: snapshot({
+        state: "merged",
+        title: "Refactor auth core",
+        headBranch: "auth-core",
+        baseBranch: "main",
+        updatedAt: "2026-01-05T00:00:00.000Z",
+        author: { login: "maria", name: "Maria", avatarUrl: null },
+      }),
+    });
+    const stackedDraft = link(11, {
+      repository: "pingdotgg/t3code",
+      linkedAt: "2026-01-02T00:00:00.000Z",
+      snapshot: snapshot({
+        state: "open",
+        isDraft: true,
+        title: "Add auth panel filters",
+        headBranch: "auth-ui",
+        baseBranch: "auth-core",
+        updatedAt: "2026-01-06T00:00:00.000Z",
+        author: { login: "julius", name: "Julius", avatarUrl: null },
+      }),
+    });
+    const relayOpen = link(20, {
+      repository: "pingdotgg/relay",
+      url: "https://github.com/pingdotgg/relay/pull/20",
+      linkedAt: "2026-01-04T00:00:00.000Z",
+      snapshot: snapshot({
+        state: "open",
+        isDraft: false,
+        title: "Coalesce heartbeat frames",
+        headBranch: "perf/heartbeat",
+        baseBranch: "main",
+        updatedAt: "2026-01-04T00:00:00.000Z",
+        author: { login: "theo", name: "Theo", avatarUrl: null },
+      }),
+    });
+    const relayClosed = link(21, {
+      repository: "pingdotgg/relay",
+      url: "https://github.com/pingdotgg/relay/pull/21",
+      linkedAt: "2026-01-03T00:00:00.000Z",
+      snapshot: snapshot({
+        state: "closed",
+        title: "Experimental QUIC transport",
+        headBranch: "exp/quic",
+        baseBranch: "main",
+        updatedAt: "2026-01-02T00:00:00.000Z",
+      }),
+    });
+    const unsynced = link(30, {
+      repository: "acme/docs",
+      url: "https://github.com/acme/docs/pull/30",
+      linkedAt: "2026-01-07T00:00:00.000Z",
+      snapshot: null,
+    });
+
+    const chains = resolveThreadPullRequestChains([
+      base,
+      stackedDraft,
+      relayOpen,
+      relayClosed,
+      unsynced,
+    ]);
+
+    expect(
+      filterAndSortPullRequestListLines(chains, {
+        repository: "github.com/pingdotgg/t3code",
+      }).map((line) => [line.link.number, line.depth, line.stack?.size ?? null]),
+    ).toEqual([
+      [10, 0, 2],
+      [11, 1, null],
+    ]);
+
+    expect(
+      filterAndSortPullRequestListLines(chains, { state: "draft" }).map((line) => [
+        line.link.number,
+        line.depth,
+        line.stack,
+      ]),
+    ).toEqual([[11, 0, null]]);
+
+    expect(
+      filterAndSortPullRequestListLines(chains, { state: "open" }).map((line) => line.link.number),
+    ).toEqual([30, 11, 20]);
+
+    expect(
+      filterAndSortPullRequestListLines(chains, {
+        state: "merged",
+        getStatus: (entry) => (entry.number === 20 ? { state: "merged", isDraft: false } : null),
+      }).map((line) => line.link.number),
+    ).toEqual([10, 20]);
+
+    expect(
+      filterAndSortPullRequestListLines(chains, { query: "relay @theo heartbeat" }).map(
+        (line) => line.link.number,
+      ),
+    ).toEqual([20]);
+    expect(
+      filterAndSortPullRequestListLines(chains, { query: "#11 auth-ui" }).map(
+        (line) => line.link.number,
+      ),
+    ).toEqual([11]);
+    expect(
+      filterAndSortPullRequestListLines(chains, { query: "auth" }).map((line) => [
+        line.link.number,
+        line.depth,
+        line.stack?.size ?? null,
+      ]),
+    ).toEqual([
+      [10, 0, 2],
+      [11, 1, null],
+    ]);
+  });
+
+  it("sorts linked pull request lines by updated, linked, oldest, repository, and state", () => {
+    const a = link(1, {
+      repository: "zeta/api",
+      url: "https://github.com/zeta/api/pull/1",
+      linkedAt: "2026-01-05T00:00:00.000Z",
+      snapshot: snapshot({
+        state: "closed",
+        updatedAt: "2026-01-02T00:00:00.000Z",
+      }),
+    });
+    const b = link(2, {
+      repository: "alpha/web",
+      url: "https://github.com/alpha/web/pull/2",
+      linkedAt: "2026-01-01T00:00:00.000Z",
+      snapshot: snapshot({
+        state: "open",
+        isDraft: true,
+        updatedAt: "2026-01-04T00:00:00.000Z",
+      }),
+    });
+    const c = link(3, {
+      repository: "mid/core",
+      url: "https://github.com/mid/core/pull/3",
+      linkedAt: "2026-01-03T00:00:00.000Z",
+      snapshot: snapshot({
+        state: "merged",
+        updatedAt: "2026-01-05T00:00:00.000Z",
+      }),
+    });
+    const d = link(4, {
+      repository: "alpha/web",
+      url: "https://github.com/alpha/web/pull/4",
+      linkedAt: "2026-01-02T00:00:00.000Z",
+      snapshot: snapshot({
+        state: "open",
+        isDraft: false,
+        updatedAt: "2026-01-03T00:00:00.000Z",
+      }),
+    });
+
+    const chains = resolveThreadPullRequestChains([a, b, c, d]);
+
+    expect(
+      filterAndSortPullRequestListLines(chains, { sort: "updated" }).map((l) => l.link.number),
+    ).toEqual([3, 2, 4, 1]);
+    expect(
+      filterAndSortPullRequestListLines(chains, { sort: "updated", openFirst: true }).map(
+        (l) => l.link.number,
+      ),
+    ).toEqual([2, 4, 3, 1]);
+    expect(
+      filterAndSortPullRequestListLines(chains, { sort: "linked" }).map((l) => l.link.number),
+    ).toEqual([1, 3, 4, 2]);
+    expect(
+      filterAndSortPullRequestListLines(chains, { sort: "oldest" }).map((l) => l.link.number),
+    ).toEqual([1, 4, 2, 3]);
+    expect(
+      filterAndSortPullRequestListLines(chains, { sort: "repository" }).map((l) => l.link.number),
+    ).toEqual([2, 4, 3, 1]);
+    expect(
+      filterAndSortPullRequestListLines(chains, { sort: "state" }).map((l) => l.link.number),
+    ).toEqual([4, 2, 3, 1]);
+  });
+
+  it("filters linked issues by search query, repository scope, and PR state filter", () => {
+    const issues = [
+      {
+        tracker: IssueTrackerKind.make("github"),
+        host: "github.com",
+        scope: "pingdotgg/t3code",
+        key: "48210",
+        projectId: ProjectId.make("p1"),
+        url: "https://github.com/pingdotgg/t3code/issues/48210",
+        source: "agent" as const,
+        linkedAt: "2026-01-01T00:00:00.000Z",
+        displayKey: "#48210",
+        title: "Search linked items panel",
+      },
+      {
+        tracker: IssueTrackerKind.make("linear"),
+        host: "linear.app",
+        scope: "INFRA",
+        key: "INFRA-912",
+        projectId: ProjectId.make("p1"),
+        url: "https://linear.app/ping/issue/INFRA-912",
+        source: "manual" as const,
+        linkedAt: "2026-01-02T00:00:00.000Z",
+        displayKey: "INFRA-912",
+        title: "Relay backoff tuning",
+      },
+    ];
+
+    expect(filterLinkedIssues(issues)).toBe(issues);
+    expect(filterLinkedIssues(issues, { query: "infra backoff" }).map((i) => i.key)).toEqual([
+      "INFRA-912",
+    ]);
+    expect(
+      filterLinkedIssues(issues, { repository: "github.com/pingdotgg/t3code" }).map((i) => i.key),
+    ).toEqual(["48210"]);
+    expect(filterLinkedIssues(issues, { state: "open" })).toEqual([]);
   });
 });

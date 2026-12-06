@@ -22750,5 +22750,34 @@
       }
     ]
   ],
-  "4ffc7bec32e0b867": ["Itens de navegação: ", ["enabled"], " de ", ["total"], " ativados"]
+  "4ffc7bec32e0b867": ["Itens de navegação: ", ["enabled"], " de ", ["total"], " ativados"],
+  "8b71c990ec24c8ee": "Vinculados recentemente",
+  "093d5b4900e8179d": "Atualizados há mais tempo",
+  "ae85d5cf07fc237c": "Repositório",
+  "c0ecb573a6e43cdf": "Estado",
+  "706a53222ae29ad3": "Pesquisar itens vinculados",
+  "7396d44bd1e6a2d7": "Limpar pesquisa",
+  "94420f8b8513354b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Filtros, ", ["count"], " ativo"],
+        "other": ["Filtros, ", ["count"], " ativos"]
+      }
+    ]
+  ],
+  "7ca67020ced5876a": "Filtrar itens vinculados",
+  "6546888f0ecb18c5": ["Ordenar: ", ["sort"]],
+  "ee5cebdabbfefbd3": ["Remover filtro de estado: ", ["state"]],
+  "179e0a6b750abd82": ["Remover filtro de repositório: ", ["repository"]],
+  "3cf673721b364f36": ["Redefinir ordenação: ", ["sort"]],
+  "0e59aa604cecfd47": [["shown"], " de ", ["total"], " exibidos"],
+  "66e7fe4bdf19f6cc": "Estado",
+  "e78b045e289a3cc8": "Repositório",
+  "9d67576540538403": "Redefinir filtros",
+  "780e88e063c4279e": "Ordenar",
+  "b0ff57835d51b91a": "Nenhum item vinculado correspondente",
+  "4b375c89f97ea250": "Tente ajustar a pesquisa ou limpar os filtros ativos.",
+  "3fe9728594a7340c": "Limpar filtros"
 }

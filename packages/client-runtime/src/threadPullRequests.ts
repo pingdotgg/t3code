@@ -7,7 +7,13 @@ export {
   visibleThreadPullRequests,
 } from "@t3tools/shared/threadPullRequests";
 export {
+  filterLinkedIssues,
   pullRequestListLines,
+  type LinkedPullRequestListOptions,
+  type LinkedPullRequestRepositoryOption,
+  type LinkedPullRequestSort,
+  type LinkedPullRequestStateFilter,
+  type LinkedPullRequestStatusOverride,
   type PullRequestListLine,
   type ThreadCurrentPullRequest,
   type ThreadPullRequestBadge,
@@ -26,4 +32,6 @@ export const {
   threadPullRequestsOf,
   isThreadPullRequestDismissed,
   applyThreadPullRequestLinkUpdate,
+  linkedPullRequestRepositories,
+  filterAndSortPullRequestListLines,
 } = makeThreadPullRequests(sourceControlClients);

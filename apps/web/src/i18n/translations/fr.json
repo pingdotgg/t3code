@@ -22845,5 +22845,34 @@
       }
     ]
   ],
-  "4ffc7bec32e0b867": ["Éléments de navigation : ", ["enabled"], " sur ", ["total"], " activés"]
+  "4ffc7bec32e0b867": ["Éléments de navigation : ", ["enabled"], " sur ", ["total"], " activés"],
+  "8b71c990ec24c8ee": "Associés récemment",
+  "093d5b4900e8179d": "Mis à jour le plus anciennement",
+  "ae85d5cf07fc237c": "Dépôt",
+  "c0ecb573a6e43cdf": "État",
+  "706a53222ae29ad3": "Rechercher dans les éléments associés",
+  "7396d44bd1e6a2d7": "Effacer la recherche",
+  "94420f8b8513354b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Filtres, ", ["count"], " actif"],
+        "other": ["Filtres, ", ["count"], " actifs"]
+      }
+    ]
+  ],
+  "7ca67020ced5876a": "Filtrer les éléments associés",
+  "6546888f0ecb18c5": ["Tri : ", ["sort"]],
+  "ee5cebdabbfefbd3": ["Supprimer le filtre d'état : ", ["state"]],
+  "179e0a6b750abd82": ["Supprimer le filtre de dépôt : ", ["repository"]],
+  "3cf673721b364f36": ["Réinitialiser le tri : ", ["sort"]],
+  "0e59aa604cecfd47": [["shown"], " sur ", ["total"], " affichés"],
+  "66e7fe4bdf19f6cc": "État",
+  "e78b045e289a3cc8": "Dépôt",
+  "9d67576540538403": "Réinitialiser les filtres",
+  "780e88e063c4279e": "Trier",
+  "b0ff57835d51b91a": "Aucun élément associé correspondant",
+  "4b375c89f97ea250": "Essayez d'ajuster votre recherche ou d'effacer les filtres actifs.",
+  "3fe9728594a7340c": "Effacer les filtres"
 }
