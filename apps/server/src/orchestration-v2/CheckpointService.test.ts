@@ -1957,3 +1957,326 @@ it.live(
       ),
     ),
 );
+
+it.live(
+  "preserves directory modes, empty directories, initially-clean tracked files, ancestor symlinks, post-prepare edits, and newly-ignored untracked files across compensation",
+  () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const realVcsProcess = yield* VcsProcess.VcsProcess;
+      const git = (cwd: string, args: ReadonlyArray<string>) =>
+        realVcsProcess.run({ operation: "test.git", command: "git", cwd, args });
+
+      const parentDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-full-fid-" });
+      const repoA = path.join(parentDir, "repo-a");
+      const repoB = path.join(parentDir, "repo-b");
+      const outside = path.join(parentDir, "outside");
+      const outsideNewDir = path.join(outside, "newdir");
+      yield* fileSystem.makeDirectory(outsideNewDir, { recursive: true });
+      yield* fileSystem.writeFileString(path.join(outsideNewDir, "keep.txt"), "outside-precious\n");
+
+      const initRepo = Effect.fn("initFullFidelityRepo")(function* (cwd: string) {
+        yield* fileSystem.makeDirectory(cwd, { recursive: true });
+        yield* git(cwd, ["init", "-b", "main"]);
+        yield* git(cwd, ["config", "user.email", "test@example.com"]);
+        yield* git(cwd, ["config", "user.name", "Test"]);
+        yield* fileSystem.writeFileString(path.join(cwd, ".gitignore"), "*.log\n*.tmp\n");
+        yield* fileSystem.writeFileString(path.join(cwd, "clean-tracked.txt"), "clean-base\n");
+        yield* fileSystem.makeDirectory(path.join(cwd, "data", "newdir"), { recursive: true });
+        yield* fileSystem.writeFileString(
+          path.join(cwd, "data", "newdir", "target.txt"),
+          "target-data\n",
+        );
+        yield* git(cwd, ["add", "."]);
+        yield* git(cwd, ["commit", "-m", "initial"]);
+      });
+
+      yield* initRepo(repoA);
+      yield* initRepo(repoB);
+
+      const listRefs = (cwd: string, needle: string) =>
+        git(cwd, ["for-each-ref", "--format=%(refname)", "refs/t3/orchestration-v2/"]).pipe(
+          Effect.map((result) => result.stdout.split("\n").filter((line) => line.includes(needle))),
+        );
+
+      type VerifyTamperKind = "none" | "dir-mode" | "empty-dir" | "clean-tracked";
+      let verifyTamper: VerifyTamperKind = "none";
+      let compensationRestoreSeen = false;
+      const customVcsProcess = Layer.succeed(VcsProcess.VcsProcess, {
+        run: (input) =>
+          Effect.gen(function* () {
+            if (
+              verifyTamper !== "none" &&
+              input.cwd === repoA &&
+              input.args.includes("restore") &&
+              input.args.some((arg) => arg.includes("core.autocrlf=false"))
+            ) {
+              compensationRestoreSeen = true;
+            }
+            if (
+              verifyTamper !== "none" &&
+              compensationRestoreSeen &&
+              input.cwd === repoA &&
+              input.args.includes("ls-files") &&
+              input.args.includes("--others") &&
+              input.args.includes("--exclude-standard")
+            ) {
+              if (verifyTamper === "dir-mode") {
+                yield* fileSystem.chmod(path.join(repoA, "private"), 0o775).pipe(Effect.ignore);
+              } else if (verifyTamper === "empty-dir") {
+                yield* fileSystem
+                  .remove(path.join(repoA, "empty-dir"), { recursive: true, force: true })
+                  .pipe(Effect.ignore);
+              } else if (verifyTamper === "clean-tracked") {
+                yield* fileSystem
+                  .writeFileString(path.join(repoA, "clean-tracked.txt"), "tampered-clean\n")
+                  .pipe(Effect.ignore);
+              }
+            }
+            return yield* realVcsProcess.run(input);
+          }),
+      });
+
+      const layerService = makeRealCheckpointServiceLayer(
+        customVcsProcess,
+        repoA,
+        "t3-full-fid-svc-",
+      );
+
+      yield* Effect.gen(function* () {
+        const store = yield* CheckpointStore.CheckpointStore;
+        const checkpoints = yield* CheckpointService.CheckpointServiceV2;
+        const now = DateTime.makeUnsafe("2026-07-28T00:00:00.000Z");
+        const scopeA: OrchestrationV2CheckpointScope = {
+          id: CheckpointScopeId.make("checkpoint-scope:full-fid-a"),
+          threadId: ThreadId.make("thread:full-fid"),
+          runId: RunId.make("run:full-fid:1"),
+          nodeId: NodeId.make("node:full-fid:1"),
+          parentScopeId: null,
+          providerThreadId: ProviderThreadId.make("provider-thread:full-fid"),
+          kind: "root_run",
+          ordinalWithinParent: 0,
+          advancesAppRunCount: true,
+          cwd: repoA,
+          createdAt: now,
+        };
+        const scopeB: OrchestrationV2CheckpointScope = {
+          ...scopeA,
+          id: CheckpointScopeId.make("checkpoint-scope:full-fid-b"),
+          kind: "manual",
+          cwd: repoB,
+        };
+        const targetRefA = CheckpointRef.make("refs/t3/checkpoints/full-fid-a/0");
+        const targetRefB = CheckpointRef.make("refs/t3/checkpoints/full-fid-b/0");
+        // Target checkpoint has `.gitignore` covering `*.tmp`, real dir `data/newdir/target.txt`,
+        // clean `clean-tracked.txt`, and does NOT have `private/`, `readonly-dir/`, or `empty-dir/`.
+        yield* store.captureCheckpoint({
+          cwd: repoA,
+          checkpointRef: targetRefA,
+          strictSubmodules: true,
+        });
+        yield* store.captureCheckpoint({
+          cwd: repoB,
+          checkpointRef: targetRefB,
+          strictSubmodules: true,
+        });
+        const checkpointA: OrchestrationV2Checkpoint = {
+          id: CheckpointId.make("checkpoint:full-fid-a:0"),
+          threadId: scopeA.threadId,
+          scopeId: scopeA.id,
+          runId: null,
+          nodeId: scopeA.nodeId,
+          parentCheckpointId: null,
+          ordinalWithinScope: 0,
+          appRunOrdinal: null,
+          ref: targetRefA,
+          status: "ready",
+          files: [],
+          capturedAt: now,
+        };
+        const checkpointB: OrchestrationV2Checkpoint = {
+          ...checkpointA,
+          id: CheckpointId.make("checkpoint:full-fid-b:0"),
+          scopeId: scopeB.id,
+          ref: targetRefB,
+        };
+
+        // Evolve Repo A: drop `*.tmp` ignore, add `data -> ../outside`, private/readonly/empty dirs,
+        // ignored `debug.log`, and untracked `notes.tmp`, keeping `clean-tracked.txt` clean at HEAD.
+        yield* git(repoA, ["rm", "-r", "data"]);
+        yield* fileSystem.writeFileString(path.join(repoA, ".gitignore"), "*.log\n");
+        yield* fileSystem.symlink("../outside", path.join(repoA, "data"));
+        yield* fileSystem.makeDirectory(path.join(repoA, "private"), { recursive: true });
+        yield* fileSystem.writeFileString(
+          path.join(repoA, "private", "secret.txt"),
+          "top-secret\n",
+        );
+        yield* fileSystem.makeDirectory(path.join(repoA, "readonly-dir"), { recursive: true });
+        yield* fileSystem.writeFileString(
+          path.join(repoA, "readonly-dir", "item.txt"),
+          "readonly-item\n",
+        );
+        yield* git(repoA, [
+          "add",
+          ".gitignore",
+          "data",
+          "private/secret.txt",
+          "readonly-dir/item.txt",
+        ]);
+        yield* git(repoA, ["commit", "-m", "evolve repoA"]);
+
+        yield* fileSystem.chmod(path.join(repoA, "private"), 0o700);
+        yield* fileSystem.chmod(path.join(repoA, "readonly-dir"), 0o500);
+        yield* fileSystem.makeDirectory(path.join(repoA, "empty-dir"), { recursive: true });
+        yield* fileSystem.chmod(path.join(repoA, "empty-dir"), 0o700);
+        yield* fileSystem.writeFileString(path.join(repoA, "debug.log"), "keep-ignored-log\n");
+        yield* fileSystem.writeFileString(path.join(repoA, "notes.tmp"), "unsaved-notes\n");
+
+        const repoBLock = path.join(repoB, ".git", "index.lock");
+        const restoreTargets = [
+          { scope: scopeA, checkpoint: checkpointA },
+          { scope: scopeB, checkpoint: checkpointB },
+        ];
+        const scopes = [scopeA, scopeB];
+
+        yield* Effect.gen(function* () {
+          // 1. Clean compensation when Repo B is locked:
+          //    - Does NOT destroy `../outside/newdir/keep.txt` via `data -> ../outside`.
+          //    - Does NOT self-collide when target's `.gitignore` (`*.tmp`) covers `notes.tmp`.
+          //    - Recreates `empty-dir/` (0o700), restores `private/` (0o700) & `readonly-dir/` (0o500) bottom-up.
+          yield* fileSystem.writeFileString(repoBLock, "");
+          const compErr = yield* checkpoints
+            .restore({ targets: restoreTargets, scopes })
+            .pipe(Effect.flip);
+          assert.equal(compErr._tag, "CheckpointRestoreError");
+          if (compErr._tag === "CheckpointRestoreError") {
+            assert.isTrue(compErr.workspaceUnchanged);
+          }
+          assert.equal(
+            yield* fileSystem.readFileString(path.join(outsideNewDir, "keep.txt")),
+            "outside-precious\n",
+          );
+          assert.equal(yield* fileSystem.readLink(path.join(repoA, "data")), "../outside");
+          assert.equal(
+            yield* fileSystem.readFileString(path.join(repoA, "notes.tmp")),
+            "unsaved-notes\n",
+          );
+          assert.equal(
+            yield* fileSystem.readFileString(path.join(repoA, "debug.log")),
+            "keep-ignored-log\n",
+          );
+          assert.equal(yield* fileSystem.readFileString(path.join(repoA, ".gitignore")), "*.log\n");
+          assert.equal((yield* fileSystem.stat(path.join(repoA, "private"))).mode & 0o7777, 0o700);
+          assert.equal(
+            (yield* fileSystem.stat(path.join(repoA, "readonly-dir"))).mode & 0o7777,
+            0o500,
+          );
+          assert.equal(
+            yield* fileSystem.readFileString(path.join(repoA, "readonly-dir", "item.txt")),
+            "readonly-item\n",
+          );
+          assert.equal(
+            (yield* fileSystem.stat(path.join(repoA, "empty-dir"))).mode & 0o7777,
+            0o700,
+          );
+          assert.deepEqual(yield* listRefs(repoA, "/pre-rewind-attempts/"), []);
+          assert.deepEqual(yield* listRefs(repoA, "/pre-rewind-index-attempts/"), []);
+
+          // 2. A file created after `prepareRestore` (during provider rewind) must survive
+          //    when Repo B fails and compensation runs.
+          const prepared = yield* checkpoints.prepareRestore({ targets: restoreTargets, scopes });
+          const createdAfterPrepare = path.join(repoA, "created-after-prepare.txt");
+          yield* fileSystem.writeFileString(createdAfterPrepare, "must-survive\n");
+          const postPrepareErr = yield* checkpoints
+            .restore({ targets: restoreTargets, scopes, prepared })
+            .pipe(Effect.flip);
+          assert.equal(postPrepareErr._tag, "CheckpointRestoreError");
+          if (postPrepareErr._tag === "CheckpointRestoreError") {
+            assert.isTrue(postPrepareErr.workspaceUnchanged);
+          }
+          assert.equal(yield* fileSystem.readFileString(createdAfterPrepare), "must-survive\n");
+          assert.deepEqual(yield* listRefs(repoA, "/pre-rewind-attempts/"), []);
+          assert.deepEqual(yield* listRefs(repoA, "/pre-rewind-index-attempts/"), []);
+          yield* fileSystem.remove(createdAfterPrepare);
+
+          // 2b. Unsafe change (0o000 unreadable file) created AFTER `prepareRestore` fails closed
+          //     BEFORE mutating any repository and cleans up superseded prepared recovery refs.
+          const preparedForUnsafe = yield* checkpoints.prepareRestore({
+            targets: restoreTargets,
+            scopes,
+          });
+          const unreadableAfterPrepare = path.join(repoA, "unreadable-after-prepare.txt");
+          yield* fileSystem.writeFileString(unreadableAfterPrepare, "secret-after-prepare\n");
+          yield* fileSystem.chmod(unreadableAfterPrepare, 0o000);
+          const unsafeAfterPrepareErr = yield* checkpoints
+            .restore({ targets: restoreTargets, scopes, prepared: preparedForUnsafe })
+            .pipe(
+              Effect.flip,
+              Effect.ensuring(fileSystem.chmod(unreadableAfterPrepare, 0o644).pipe(Effect.ignore)),
+            );
+          assert.equal(unsafeAfterPrepareErr._tag, "CheckpointRestoreError");
+          if (unsafeAfterPrepareErr._tag === "CheckpointRestoreError") {
+            assert.isTrue(unsafeAfterPrepareErr.workspaceUnchanged);
+          }
+          assert.equal(
+            yield* fileSystem.readFileString(unreadableAfterPrepare),
+            "secret-after-prepare\n",
+          );
+          assert.deepEqual(yield* listRefs(repoA, "/pre-rewind-attempts/"), []);
+          assert.deepEqual(yield* listRefs(repoA, "/pre-rewind-index-attempts/"), []);
+          yield* fileSystem.remove(unreadableAfterPrepare);
+
+          // 3. Drift right before verification (0700->0775 dir mode, missing empty dir, or clean
+          //    tracked file edit) must return workspaceUnchanged: false and retain recovery refs.
+          for (const tamperKind of ["dir-mode", "empty-dir", "clean-tracked"] as const) {
+            // Reset any prior tamper and prior retained recovery refs before each case.
+            for (const ref of yield* listRefs(repoA, "/pre-rewind-")) {
+              yield* git(repoA, ["update-ref", "-d", ref]);
+            }
+            yield* fileSystem.chmod(path.join(repoA, "private"), 0o700);
+            yield* fileSystem.makeDirectory(path.join(repoA, "empty-dir"), { recursive: true });
+            yield* fileSystem.chmod(path.join(repoA, "empty-dir"), 0o700);
+            yield* fileSystem.writeFileString(
+              path.join(repoA, "clean-tracked.txt"),
+              "clean-base\n",
+            );
+
+            verifyTamper = tamperKind;
+            compensationRestoreSeen = false;
+            const driftErr = yield* checkpoints
+              .restore({ targets: restoreTargets, scopes })
+              .pipe(Effect.flip);
+            verifyTamper = "none";
+
+            assert.isTrue(compensationRestoreSeen);
+            assert.equal(driftErr._tag, "CheckpointRestoreError");
+            if (driftErr._tag === "CheckpointRestoreError") {
+              assert.isFalse(driftErr.workspaceUnchanged);
+            }
+            assert.lengthOf(yield* listRefs(repoA, "/pre-rewind-attempts/"), 1);
+            assert.lengthOf(yield* listRefs(repoA, "/pre-rewind-index-attempts/"), 1);
+          }
+        }).pipe(
+          Effect.ensuring(
+            Effect.all([
+              fileSystem.chmod(path.join(repoA, "readonly-dir"), 0o755).pipe(Effect.ignore),
+              fileSystem.chmod(path.join(repoA, "private"), 0o755).pipe(Effect.ignore),
+              fileSystem.remove(repoBLock, { force: true }).pipe(Effect.ignore),
+            ]),
+          ),
+        );
+      }).pipe(Effect.provide(layerService));
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          NodeServices.layer,
+          NodeCrypto.layer,
+          VcsProcess.layer.pipe(
+            Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+          ),
+        ),
+      ),
+    ),
+);

@@ -30,6 +30,7 @@ import * as Path from "effect/Path";
 import * as Option from "effect/Option";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -52,6 +53,7 @@ import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import { GIT_INDEX_LOCKED_DETAIL } from "../vcs/VcsProcess.ts";
+import * as TaskFolders from "../workspace/TaskFolders.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProjectionMaintenance from "./ProjectionMaintenance.ts";
@@ -3057,6 +3059,29 @@ it.live(
         assert.deepEqual(yield* listRecoveryRefs(), []);
         yield* fileSystem.remove(gitmodulesPath);
 
+        // 2b. Staged-only `.gitmodules` (`path = ../sibling`, removed from worktree) also fails
+        //     BEFORE invoking provider rollback and leaves sibling untouched.
+        yield* fileSystem.writeFileString(
+          gitmodulesPath,
+          '[submodule "staged-escape"]\n\tpath = ../sibling\n\turl = https://example.com/escape.git\n',
+        );
+        yield* git(repo, ["add", ".gitmodules"]);
+        yield* fileSystem.remove(gitmodulesPath);
+        const stagedEscapeErr = yield* rollbackService
+          .execute({
+            threadId,
+            providerThreadId,
+            checkpointId: checkpoint0Id,
+            scopeId,
+            restoreFiles: true,
+            requestId: CommandId.make("cmd:real-precap:staged-escape"),
+          })
+          .pipe(Effect.flip);
+        assert.equal(stagedEscapeErr.reason, "unexpected-failure");
+        assert.equal(providerRollbackCalls, 0);
+        assert.deepEqual(yield* listRecoveryRefs(), []);
+        yield* git(repo, ["rm", "--cached", ".gitmodules"]);
+
         // 3. When provider rollback fails after recovery snapshots are prepared, unused prepared
         //    recovery refs are cleaned up cleanly.
         failProviderRollback = true;
@@ -3093,6 +3118,646 @@ it.live(
             serviceLayer,
             projectionStoreLayer,
             checkpointStoreLayer,
+            IdAllocator.layer,
+            NodeServices.layer,
+          ),
+        ),
+      );
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          NodeServices.layer,
+          NodeCrypto.layer,
+          VcsProcess.layer.pipe(
+            Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+          ),
+        ),
+      ),
+    ),
+);
+
+it.live(
+  "blocks regular .git redirects and target-tree symlink submodules before provider rewind, and preserves files created during provider rewind on multi-repo compensation",
+  () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const vcsProcess = yield* VcsProcess.VcsProcess;
+      const git = (cwd: string, args: ReadonlyArray<string>) =>
+        vcsProcess.run({ operation: "test.git", command: "git", cwd, args });
+
+      const parentDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-rb-rewind-gap-" });
+      const repoA = path.join(parentDir, "repo-a");
+      const repoB = path.join(parentDir, "repo-b");
+      const subSrc = path.join(parentDir, "sub-src");
+      const sibling = path.join(parentDir, "sibling");
+      const outside = path.join(parentDir, "outside");
+      yield* fileSystem.makeDirectory(outside, { recursive: true });
+
+      const initRepo = Effect.fn("initRollbackGapRepo")(function* (cwd: string, file: string) {
+        yield* fileSystem.makeDirectory(cwd, { recursive: true });
+        yield* git(cwd, ["init", "-b", "main"]);
+        yield* git(cwd, ["config", "user.email", "test@example.com"]);
+        yield* git(cwd, ["config", "user.name", "Test"]);
+        yield* fileSystem.writeFileString(path.join(cwd, file), "v0\n");
+        yield* git(cwd, ["add", "."]);
+        yield* git(cwd, ["commit", "-m", "initial"]);
+      });
+
+      yield* initRepo(subSrc, "sub.txt");
+      yield* initRepo(repoA, "a.txt");
+      yield* initRepo(repoB, "b.txt");
+      yield* initRepo(sibling, "sib.txt");
+
+      // Sibling staged-only edit that must never be touched.
+      yield* fileSystem.writeFileString(path.join(sibling, "staged-only.txt"), "sib-staged\n");
+      yield* git(sibling, ["add", "staged-only.txt"]);
+      yield* fileSystem.remove(path.join(sibling, "staged-only.txt"));
+
+      yield* git(repoA, ["-c", "protocol.file.allow=always", "submodule", "add", subSrc, "sub"]);
+      yield* git(repoA, ["commit", "-m", "add submodule"]);
+
+      const listRecoveryRefs = (cwd: string) =>
+        git(cwd, ["for-each-ref", "--format=%(refname)", "refs/t3/orchestration-v2/"]).pipe(
+          Effect.map((result) =>
+            result.stdout
+              .split("\n")
+              .filter(
+                (line) =>
+                  line.includes("/pre-rewind-attempts/") ||
+                  line.includes("/pre-rewind-index-attempts/"),
+              ),
+          ),
+        );
+
+      const sqliteLayer = SqlitePersistence.layerMemory.pipe(
+        Layer.provideMerge(NodeServices.layer),
+      );
+      const projectionStoreLayer = ProjectionStore.layer.pipe(
+        Layer.provide(Layer.mergeAll(sqliteLayer, NodeCrypto.layerDigest)),
+        Layer.provideMerge(NodeServices.layer),
+      );
+      const outboxLayer = EffectOutbox.layer.pipe(Layer.provide(sqliteLayer));
+      const eventSinkLayer = Layer.unwrap(
+        Effect.gen(function* () {
+          const store = yield* ProjectionStore.ProjectionStoreV2;
+          return Layer.mock(EventSink.EventSinkV2)({
+            write: ({ events }) =>
+              Effect.forEach(events, (event) => store.apply(event)).pipe(
+                Effect.orDie,
+                Effect.as(
+                  events.map((event, index) => ({
+                    sequence: index + 1,
+                    commandId: null,
+                    event,
+                  })),
+                ),
+              ),
+          });
+        }),
+      ).pipe(Layer.provide(projectionStoreLayer));
+      const checkpointStoreLayer = CheckpointStore.layer.pipe(
+        Layer.provide(
+          VcsDriverRegistry.layer.pipe(
+            Layer.provide(
+              Layer.mergeAll(
+                Layer.succeed(VcsProcess.VcsProcess, vcsProcess),
+                ServerConfig.ServerConfig.layerTest(repoA, { prefix: "t3-rb-gap-cfg-" }),
+              ).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+            ),
+          ),
+        ),
+      );
+      const realCheckpointServiceLayer = CheckpointService.layer.pipe(
+        Layer.provideMerge(
+          Layer.mergeAll(
+            checkpointStoreLayer,
+            IdAllocator.layer,
+            Layer.mock(WorkspaceFolders.WorkspaceFolders)({
+              forThread: () =>
+                Effect.succeed({
+                  folders: [
+                    {
+                      name: "repo-b",
+                      path: repoB,
+                      repositoryPath: repoB,
+                      isGitRepository: true,
+                    },
+                  ],
+                  extraRoots: [],
+                }),
+              submodules: () => Effect.succeed([]),
+            }),
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      );
+
+      let providerRollbackCalls = 0;
+      let onDuringProviderRollback: (() => Effect.Effect<void>) | undefined;
+      const driver = ProviderDriverKind.make("codex");
+      const providerInstanceId = ProviderInstanceId.make("codex");
+      const threadId = ThreadId.make("thread:rb-gap");
+      const providerThreadId = ProviderThreadId.make("pt:rb-gap");
+      const providerSessionId = ProviderSessionId.make("ps:rb-gap");
+      const projectId = ProjectId.make("project:rb-gap");
+      const scopeAId = CheckpointScopeId.make("scope:rb-gap:a");
+      const cpA0Id = CheckpointId.make("cp:rb-gap:a:0");
+      const cpA1Id = CheckpointId.make("cp:rb-gap:a:1");
+      const cpB0Id = CheckpointId.make("cp:rb-gap:b:0");
+      const cpASymlinkId = CheckpointId.make("cp:rb-gap:a:symlink");
+      const run1Id = RunId.make("run:rb-gap:1");
+      const node1Id = NodeId.make("node:rb-gap:1");
+      const attempt1Id = RunAttemptId.make("attempt:rb-gap:1");
+      const providerTurn1Id = ProviderTurnId.make("turn:rb-gap:1");
+      const targetRefA = CheckpointRef.make("refs/t3/checkpoints/rb-gap/a/0");
+      const targetRefB = CheckpointRef.make("refs/t3/checkpoints/rb-gap/b/0");
+      const targetRefASymlink = CheckpointRef.make("refs/t3/checkpoints/rb-gap/a/symlink");
+      const now = DateTime.makeUnsafe("2026-07-28T00:00:00.000Z");
+
+      const serviceLayer = CheckpointRollbackService.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            NodeServices.layer,
+            NodeCrypto.layer,
+            ThreadCommandExecutor.layer,
+            sqliteLayer,
+            projectionStoreLayer,
+            outboxLayer,
+            eventSinkLayer,
+            realCheckpointServiceLayer,
+            IdAllocator.layer,
+            Layer.mock(TaskFolders.TaskFolders)({
+              find: () =>
+                Effect.succeed({
+                  repositories: [
+                    {
+                      name: "repo-b",
+                      repositoryPath: repoB,
+                      worktreePath: repoB,
+                    },
+                  ],
+                } as never),
+              restore: () => Effect.void,
+            }),
+            Layer.mock(ServerConfig.ServerConfig)({ worktreesDir: parentDir } as never),
+            ServerSettings.layerTest(),
+            Layer.mock(GitWorkflow.GitWorkflowService)({}),
+            Layer.mock(ProjectStore.ProjectStoreV2)({
+              get: () => Effect.succeedSome({ workspaceRoot: repoA } as never),
+            }),
+            Layer.mock(RuntimePolicy.RuntimePolicyV2)({
+              resolve: () => Effect.succeed({} as never),
+            }),
+            Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
+              checkCompatible: () => Effect.void,
+              open: () =>
+                Effect.succeed({
+                  rollbackThread: (
+                    rollbackInput: Parameters<
+                      ProviderAdapter.ProviderAdapterV2SessionRuntime["rollbackThread"]
+                    >[0],
+                  ) =>
+                    Effect.gen(function* () {
+                      providerRollbackCalls += 1;
+                      if (onDuringProviderRollback !== undefined) {
+                        yield* onDuringProviderRollback();
+                      }
+                      return {
+                        providerThread: {
+                          ...rollbackInput.providerThread,
+                          nativeThreadRef: {
+                            driver,
+                            nativeId: `rewound:rb-gap:${providerRollbackCalls}`,
+                            strength: "strong" as const,
+                          },
+                        },
+                      };
+                    }),
+                } as unknown as ProviderAdapter.ProviderAdapterV2SessionRuntime),
+            }),
+          ),
+        ),
+      );
+
+      yield* Effect.gen(function* () {
+        const store = yield* ProjectionStore.ProjectionStoreV2;
+        const checkpointStore = yield* CheckpointStore.CheckpointStore;
+        const rollbackService = yield* CheckpointRollbackService.CheckpointRollbackServiceV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const scopeBId = yield* idAllocator.allocate.checkpointScope({
+          threadId,
+          name: `repository:${repoB}`,
+        });
+
+        // Capture a target checkpoint containing symlink `linked -> ../outside` + `path = linked/missing`.
+        const originalGitmodules = yield* fileSystem.readFileString(
+          path.join(repoA, ".gitmodules"),
+        );
+        yield* fileSystem.symlink("../outside", path.join(repoA, "linked"));
+        yield* fileSystem.writeFileString(
+          path.join(repoA, ".gitmodules"),
+          `${originalGitmodules}\n[submodule "bad"]\n\tpath = linked/missing\n\turl = https://example.com/bad.git\n`,
+        );
+        yield* checkpointStore.captureCheckpoint({
+          cwd: repoA,
+          checkpointRef: targetRefASymlink,
+        });
+        yield* fileSystem.remove(path.join(repoA, "linked"));
+        yield* fileSystem.writeFileString(path.join(repoA, ".gitmodules"), originalGitmodules);
+
+        // Capture clean baseline checkpoints for Repo A and Repo B.
+        yield* checkpointStore.captureCheckpoint({
+          cwd: repoA,
+          checkpointRef: targetRefA,
+          strictSubmodules: true,
+        });
+        yield* checkpointStore.captureCheckpoint({
+          cwd: repoB,
+          checkpointRef: targetRefB,
+          strictSubmodules: true,
+        });
+        yield* fileSystem.writeFileString(path.join(repoA, "a.txt"), "edited-a\n");
+
+        const seedEvents: ReadonlyArray<OrchestrationV2DomainEvent> = [
+          {
+            id: EventId.make("evt:rb-gap:thread"),
+            type: "thread.created",
+            threadId,
+            providerInstanceId,
+            occurredAt: now,
+            payload: {
+              id: threadId,
+              createdBy: "user",
+              creationSource: "web",
+              projectId,
+              title: "Rollback gap safety",
+              providerInstanceId,
+              modelSelection: { instanceId: providerInstanceId, model: "gpt-5" },
+              runtimeMode: "full-access",
+              interactionMode: "default",
+              branch: "main",
+              worktreePath: repoA,
+              activeProviderThreadId: providerThreadId,
+              lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+              forkedFrom: null,
+              createdAt: now,
+              updatedAt: now,
+              archivedAt: null,
+              settledOverride: null,
+              settledAt: null,
+              lastVisitedAt: null,
+              deletedAt: null,
+            },
+          },
+          {
+            id: EventId.make("evt:rb-gap:pt"),
+            type: "provider-thread.updated",
+            threadId,
+            driver,
+            providerInstanceId,
+            occurredAt: now,
+            payload: {
+              id: providerThreadId,
+              driver,
+              providerInstanceId,
+              providerSessionId,
+              appThreadId: threadId,
+              ownerNodeId: null,
+              nativeThreadRef: { driver, nativeId: "native:rb-gap", strength: "strong" },
+              nativeConversationHeadRef: null,
+              status: "idle",
+              firstRunOrdinal: 1,
+              lastRunOrdinal: 1,
+              handoffIds: [],
+              forkedFrom: null,
+              createdAt: now,
+              updatedAt: now,
+            },
+          },
+          {
+            id: EventId.make("evt:rb-gap:run"),
+            type: "run.created",
+            threadId,
+            runId: run1Id,
+            providerInstanceId,
+            occurredAt: now,
+            payload: {
+              id: run1Id,
+              threadId,
+              ordinal: 1,
+              providerInstanceId,
+              modelSelection: { instanceId: providerInstanceId, model: "gpt-5" },
+              providerThreadId,
+              userMessageId: MessageId.make("msg:rb-gap:1"),
+              rootNodeId: node1Id,
+              activeAttemptId: attempt1Id,
+              status: "completed",
+              requestedAt: now,
+              startedAt: now,
+              completedAt: now,
+              checkpointId: cpA1Id,
+              contextHandoffId: null,
+            },
+          },
+          {
+            id: EventId.make("evt:rb-gap:node"),
+            type: "node.updated",
+            threadId,
+            runId: run1Id,
+            nodeId: node1Id,
+            providerInstanceId,
+            occurredAt: now,
+            payload: {
+              id: node1Id,
+              threadId,
+              runId: run1Id,
+              parentNodeId: null,
+              rootNodeId: node1Id,
+              kind: "root_turn",
+              status: "completed",
+              countsForRun: true,
+              providerThreadId,
+              providerTurnId: providerTurn1Id,
+              nativeItemRef: null,
+              runtimeRequestId: null,
+              checkpointScopeId: scopeAId,
+              startedAt: now,
+              completedAt: now,
+            },
+          },
+          {
+            id: EventId.make("evt:rb-gap:attempt"),
+            type: "run-attempt.created",
+            threadId,
+            runId: run1Id,
+            nodeId: node1Id,
+            providerInstanceId,
+            occurredAt: now,
+            payload: {
+              id: attempt1Id,
+              runId: run1Id,
+              attemptOrdinal: 1,
+              rootNodeId: node1Id,
+              providerInstanceId,
+              providerThreadId,
+              providerTurnId: providerTurn1Id,
+              reason: "initial",
+              status: "completed",
+              startedAt: now,
+              completedAt: now,
+            },
+          },
+          {
+            id: EventId.make("evt:rb-gap:turn"),
+            type: "provider-turn.updated",
+            threadId,
+            runId: run1Id,
+            nodeId: node1Id,
+            providerInstanceId,
+            occurredAt: now,
+            payload: {
+              id: providerTurn1Id,
+              providerThreadId,
+              nodeId: node1Id,
+              runAttemptId: attempt1Id,
+              nativeTurnRef: { driver, nativeId: "native-turn:rb-gap:1", strength: "strong" },
+              ordinal: 1,
+              status: "completed",
+              startedAt: now,
+              completedAt: now,
+            },
+          },
+          {
+            id: EventId.make("evt:rb-gap:scope-a"),
+            type: "checkpoint-scope.created",
+            threadId,
+            runId: run1Id,
+            nodeId: node1Id,
+            providerInstanceId,
+            occurredAt: now,
+            payload: {
+              id: scopeAId,
+              threadId,
+              runId: run1Id,
+              nodeId: node1Id,
+              parentScopeId: null,
+              providerThreadId,
+              kind: "root_run",
+              ordinalWithinParent: 0,
+              advancesAppRunCount: true,
+              cwd: repoA,
+              createdAt: now,
+            },
+          },
+          {
+            id: EventId.make("evt:rb-gap:scope-b"),
+            type: "checkpoint-scope.created",
+            threadId,
+            runId: run1Id,
+            nodeId: node1Id,
+            providerInstanceId,
+            occurredAt: now,
+            payload: {
+              id: scopeBId,
+              threadId,
+              runId: run1Id,
+              nodeId: node1Id,
+              parentScopeId: scopeAId,
+              providerThreadId,
+              kind: "manual",
+              ordinalWithinParent: 1,
+              advancesAppRunCount: false,
+              cwd: repoB,
+              label: "repo-b",
+              repositoryPath: repoB,
+              createdAt: now,
+            },
+          },
+          {
+            id: EventId.make("evt:rb-gap:cp-a-symlink"),
+            type: "checkpoint.captured",
+            threadId,
+            nodeId: node1Id,
+            providerInstanceId,
+            occurredAt: now,
+            payload: {
+              id: cpASymlinkId,
+              threadId,
+              scopeId: scopeAId,
+              runId: null,
+              nodeId: node1Id,
+              parentCheckpointId: null,
+              ordinalWithinScope: 0,
+              appRunOrdinal: null,
+              ref: targetRefASymlink,
+              status: "ready",
+              files: [],
+              capturedAt: now,
+            },
+          },
+          {
+            id: EventId.make("evt:rb-gap:cp-a0"),
+            type: "checkpoint.captured",
+            threadId,
+            nodeId: node1Id,
+            providerInstanceId,
+            occurredAt: now,
+            payload: {
+              id: cpA0Id,
+              threadId,
+              scopeId: scopeAId,
+              runId: null,
+              nodeId: node1Id,
+              parentCheckpointId: cpASymlinkId,
+              ordinalWithinScope: 1,
+              appRunOrdinal: null,
+              ref: targetRefA,
+              status: "ready",
+              files: [],
+              capturedAt: now,
+            },
+          },
+          {
+            id: EventId.make("evt:rb-gap:cp-b0"),
+            type: "checkpoint.captured",
+            threadId,
+            nodeId: node1Id,
+            providerInstanceId,
+            occurredAt: now,
+            payload: {
+              id: cpB0Id,
+              threadId,
+              scopeId: scopeBId,
+              runId: null,
+              nodeId: node1Id,
+              parentCheckpointId: null,
+              ordinalWithinScope: 1,
+              appRunOrdinal: null,
+              ref: targetRefB,
+              status: "ready",
+              files: [],
+              capturedAt: now,
+            },
+          },
+          {
+            id: EventId.make("evt:rb-gap:cp-a1"),
+            type: "checkpoint.captured",
+            threadId,
+            runId: run1Id,
+            nodeId: node1Id,
+            providerInstanceId,
+            occurredAt: now,
+            payload: {
+              id: cpA1Id,
+              threadId,
+              scopeId: scopeAId,
+              runId: run1Id,
+              nodeId: node1Id,
+              parentCheckpointId: cpA0Id,
+              ordinalWithinScope: 2,
+              appRunOrdinal: 1,
+              ref: CheckpointRef.make("refs/t3/checkpoints/rb-gap/a/1"),
+              status: "ready",
+              files: [],
+              capturedAt: now,
+            },
+          },
+        ];
+        for (const event of seedEvents) {
+          yield* store.apply(event);
+        }
+
+        // 1. Target tree containing symlink `linked -> ../outside` + `path = linked/missing` fails
+        //    BEFORE provider rewind (0 provider calls) without checking out `linked`.
+        const symlinkTargetErr = yield* rollbackService
+          .execute({
+            threadId,
+            providerThreadId,
+            checkpointId: cpASymlinkId,
+            scopeId: scopeAId,
+            restoreFiles: true,
+            requestId: CommandId.make("cmd:rb-gap:symlink-target"),
+          })
+          .pipe(Effect.flip);
+        assert.equal(symlinkTargetErr.reason, "unexpected-failure");
+        assert.equal(providerRollbackCalls, 0);
+        assert.isFalse(yield* fileSystem.exists(path.join(repoA, "linked")));
+        assert.deepEqual(yield* listRecoveryRefs(repoA), []);
+
+        // 2. Regular `.git` file pointing to unrelated sibling repo (`gitdir: <sibling>/.git`)
+        //    fails BEFORE provider rewind and leaves sibling staged-only edits untouched.
+        const subDotGit = path.join(repoA, "sub", ".git");
+        const originalSubDotGit = yield* fileSystem.readFileString(subDotGit);
+        yield* fileSystem.writeFileString(subDotGit, `gitdir: ${path.join(sibling, ".git")}\n`);
+        const redirectErr = yield* rollbackService
+          .execute({
+            threadId,
+            providerThreadId,
+            checkpointId: cpA0Id,
+            scopeId: scopeAId,
+            restoreFiles: true,
+            requestId: CommandId.make("cmd:rb-gap:gitdir-redirect"),
+          })
+          .pipe(
+            Effect.flip,
+            Effect.ensuring(
+              fileSystem.writeFileString(subDotGit, originalSubDotGit).pipe(Effect.ignore),
+            ),
+          );
+        assert.equal(redirectErr.reason, "unexpected-failure");
+        assert.equal(providerRollbackCalls, 0);
+        assert.equal((yield* git(sibling, ["show", ":staged-only.txt"])).stdout, "sib-staged\n");
+        assert.deepEqual(yield* listRecoveryRefs(repoA), []);
+
+        // 3. File created DURING provider rewind (inside `rollbackThread`) is preserved when
+        //    Repo B fails (`index.lock`) and compensation runs, with retryable `rollback-commit-failed`.
+        const createdDuringRewind = path.join(repoA, "created-during-provider-rewind.txt");
+        const repoBLock = path.join(repoB, ".git", "index.lock");
+        onDuringProviderRollback = () =>
+          Effect.gen(function* () {
+            yield* fileSystem.writeFileString(
+              createdDuringRewind,
+              "written-during-provider-rewind\n",
+            );
+            yield* fileSystem.writeFileString(repoBLock, "");
+          }).pipe(Effect.orDie);
+        const duringRewindErr = yield* rollbackService
+          .execute({
+            threadId,
+            providerThreadId,
+            checkpointId: cpA0Id,
+            scopeId: scopeAId,
+            restoreFiles: true,
+            requestId: CommandId.make("cmd:rb-gap:during-rewind"),
+          })
+          .pipe(
+            Effect.flip,
+            Effect.ensuring(fileSystem.remove(repoBLock, { force: true }).pipe(Effect.ignore)),
+          );
+        onDuringProviderRollback = undefined;
+        assert.equal(providerRollbackCalls, 1);
+        const isRestoreError = Schema.is(CheckpointService.CheckpointRestoreError);
+        assert.isTrue(isRestoreError(duringRewindErr.cause));
+        if (isRestoreError(duringRewindErr.cause)) {
+          assert.isTrue(duringRewindErr.cause.workspaceUnchanged);
+        }
+        assert.equal(
+          yield* fileSystem.readFileString(createdDuringRewind),
+          "written-during-provider-rewind\n",
+        );
+        assert.equal(yield* fileSystem.readFileString(path.join(repoA, "a.txt")), "edited-a\n");
+        assert.deepEqual(yield* listRecoveryRefs(repoA), []);
+        assert.deepEqual(yield* listRecoveryRefs(repoB), []);
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            serviceLayer,
+            projectionStoreLayer,
+            checkpointStoreLayer,
+            IdAllocator.layer,
             NodeServices.layer,
           ),
         ),

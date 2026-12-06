@@ -24,6 +24,11 @@ import { gitCommandDuration, gitCommandsTotal } from "../observability/Metrics.t
 import * as ProcessLauncher from "../process/ProcessLauncher.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as GitVcsDriver from "./GitVcsDriver.ts";
+import {
+  restoreRepoFidelityWorktree,
+  verifyRepoFidelity,
+  type RepoFidelitySnapshot,
+} from "./checkpointRecoveryFidelity.ts";
 import * as VcsProcess from "./VcsProcess.ts";
 import { runVcsDriverContractSuite } from "./testing/VcsDriverContractHarness.ts";
 
@@ -2946,6 +2951,417 @@ it.live(
       assert.strictEqual(
         yield* fileSystem.readFileString(path.join(cwd, "config", "prod.env")),
         "KEEP_PROD=3\n",
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
+it.live(
+  "rejects regular .git files pointing outside owned submodule gitdirs and leaves sibling staged-only edits intact",
+  () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const driver = yield* GitVcsDriver.makeVcsDriverShape();
+      const git = (cwd: string, args: ReadonlyArray<string>) =>
+        driver.execute({ operation: "test.git", cwd, args });
+
+      const parentDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-gitdir-own-" });
+      const repo = path.join(parentDir, "repo");
+      const subSrc = path.join(parentDir, "sub-src");
+      const sibling = path.join(parentDir, "sibling");
+      const linkedWt = path.join(parentDir, "linked-wt");
+
+      const initRepo = Effect.fn("initGitdirOwnRepo")(function* (cwd: string, initialFile: string) {
+        yield* fileSystem.makeDirectory(cwd, { recursive: true });
+        yield* git(cwd, ["init", "-b", "main"]);
+        yield* git(cwd, ["config", "user.email", "test@example.com"]);
+        yield* git(cwd, ["config", "user.name", "Test"]);
+        yield* fileSystem.writeFileString(path.join(cwd, initialFile), "v0\n");
+        yield* git(cwd, ["add", "."]);
+        yield* git(cwd, ["commit", "-m", "initial"]);
+      });
+
+      yield* initRepo(subSrc, "sub.txt");
+      yield* initRepo(repo, "root.txt");
+      yield* initRepo(sibling, "sib.txt");
+
+      // Create staged-only edit in the unrelated sibling repository.
+      yield* fileSystem.writeFileString(path.join(sibling, "staged-only.txt"), "precious-staged\n");
+      yield* git(sibling, ["add", "staged-only.txt"]);
+      yield* fileSystem.remove(path.join(sibling, "staged-only.txt"));
+
+      // Add a real submodule, capture an ordinary checkpoint, then tamper `sub/.git` to redirect into sibling.
+      yield* git(repo, ["-c", "protocol.file.allow=always", "submodule", "add", subSrc, "sub"]);
+      yield* git(repo, ["commit", "-m", "add submodule"]);
+      yield* git(repo, ["worktree", "add", "-b", "wt-branch", linkedWt, "HEAD"]);
+
+      const targetRef = CheckpointRef.make("refs/t3/checkpoints/gitdir-own/0");
+      yield* driver.checkpoints.captureCheckpoint({
+        cwd: repo,
+        checkpointRef: targetRef,
+        strictSubmodules: true,
+      });
+      yield* fileSystem.writeFileString(path.join(repo, "root.txt"), "root-edited\n");
+
+      const subDotGit = path.join(repo, "sub", ".git");
+      const originalDotGit = yield* fileSystem.readFileString(subDotGit);
+
+      const assertRejectedAndSiblingIntact = Effect.gen(function* () {
+        const preflightErr = yield* driver.checkpoints
+          .hasCheckpointRef({
+            cwd: repo,
+            checkpointRef: targetRef,
+            strictSubmodules: true,
+            preserveIgnoredFiles: true,
+          })
+          .pipe(Effect.flip);
+        assert.strictEqual(preflightErr._tag, "VcsProcessExitError");
+
+        let unchanged = false;
+        const restoreErr = yield* driver.checkpoints
+          .restoreCheckpoint({
+            cwd: repo,
+            checkpointRef: targetRef,
+            fallbackToHead: false,
+            strictSubmodules: true,
+            preserveIgnoredFiles: true,
+            onConfirmedWorkspaceUnchanged: () => {
+              unchanged = true;
+            },
+          })
+          .pipe(Effect.flip);
+        assert.strictEqual(restoreErr._tag, "VcsProcessExitError");
+        assert.isTrue(unchanged);
+        assert.strictEqual(
+          (yield* git(sibling, ["show", ":staged-only.txt"])).stdout,
+          "precious-staged\n",
+        );
+        assert.isFalse(yield* fileSystem.exists(path.join(sibling, "staged-only.txt")));
+        assert.strictEqual(
+          yield* fileSystem.readFileString(path.join(repo, "root.txt")),
+          "root-edited\n",
+        );
+      });
+
+      // 1. Absolute `gitdir:` pointing to unrelated sibling repo `.git`.
+      yield* fileSystem.writeFileString(subDotGit, `gitdir: ${path.join(sibling, ".git")}\n`);
+      yield* assertRejectedAndSiblingIntact;
+
+      // 2. Relative `gitdir:` pointing to unrelated sibling repo `.git`.
+      yield* fileSystem.writeFileString(subDotGit, "gitdir: ../../sibling/.git\n");
+      yield* assertRejectedAndSiblingIntact;
+
+      // 3. `gitdir:` pointing to another linked worktree's gitdir.
+      const linkedWtGitDir = (yield* git(linkedWt, [
+        "rev-parse",
+        "--absolute-git-dir",
+      ])).stdout.trim();
+      yield* fileSystem.writeFileString(subDotGit, `gitdir: ${linkedWtGitDir}\n`);
+      yield* assertRejectedAndSiblingIntact;
+
+      // 4. Two sibling submodules sharing the same owned module gitdir are rejected.
+      yield* fileSystem.writeFileString(subDotGit, originalDotGit);
+      yield* git(repo, ["-c", "protocol.file.allow=always", "submodule", "add", subSrc, "sub2"]);
+      yield* git(repo, ["commit", "-m", "add second submodule"]);
+      const sharedTargetRef = CheckpointRef.make("refs/t3/checkpoints/gitdir-own/shared");
+      yield* driver.checkpoints.captureCheckpoint({
+        cwd: repo,
+        checkpointRef: sharedTargetRef,
+        strictSubmodules: true,
+      });
+      // Strip core.worktree from sub's gitdir and point sub2/.git at sub's gitdir.
+      const subGitDir = (yield* git(path.join(repo, "sub"), [
+        "rev-parse",
+        "--absolute-git-dir",
+      ])).stdout.trim();
+      yield* git(repo, ["--git-dir", subGitDir, "config", "--unset", "core.worktree"]);
+      yield* fileSystem.writeFileString(path.join(repo, "sub2", ".git"), `gitdir: ${subGitDir}\n`);
+
+      const sharedErr = yield* driver.checkpoints
+        .hasCheckpointRef({
+          cwd: repo,
+          checkpointRef: sharedTargetRef,
+          strictSubmodules: true,
+          preserveIgnoredFiles: true,
+        })
+        .pipe(Effect.flip);
+      assert.strictEqual(sharedErr._tag, "VcsProcessExitError");
+    }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
+it.live(
+  "rejects target-tree symlink submodule ancestors, staged-only .gitmodules traversals, embedded NULs, and non-canonical aliases in preflight",
+  () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const driver = yield* GitVcsDriver.makeVcsDriverShape();
+      const git = (cwd: string, args: ReadonlyArray<string>) =>
+        driver.execute({ operation: "test.git", cwd, args });
+
+      const parentDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-sub-preflight-" });
+      const repo = path.join(parentDir, "repo");
+      const outside = path.join(parentDir, "outside");
+      yield* fileSystem.makeDirectory(repo, { recursive: true });
+      yield* fileSystem.makeDirectory(outside, { recursive: true });
+      yield* fileSystem.writeFileString(path.join(outside, "keep.txt"), "outside-keep\n");
+
+      yield* git(repo, ["init", "-b", "main"]);
+      yield* git(repo, ["config", "user.email", "test@example.com"]);
+      yield* git(repo, ["config", "user.name", "Test"]);
+      yield* fileSystem.writeFileString(path.join(repo, "base.txt"), "v0\n");
+      yield* git(repo, ["add", "."]);
+      yield* git(repo, ["commit", "-m", "initial"]);
+
+      // 1. Target checkpoint contains symlink `linked -> ../outside` and `.gitmodules` `path = linked/missing`,
+      //    while current filesystem/HEAD has neither. Preflight must fail BEFORE checking out `linked`.
+      yield* fileSystem.symlink("../outside", path.join(repo, "linked"));
+      yield* fileSystem.writeFileString(
+        path.join(repo, ".gitmodules"),
+        '[submodule "bad"]\n\tpath = linked/missing\n\turl = https://example.com/bad.git\n',
+      );
+      yield* git(repo, ["add", "linked", ".gitmodules"]);
+      yield* git(repo, ["commit", "-m", "target with symlink ancestor"]);
+      const targetSymlinkRef = CheckpointRef.make("refs/t3/checkpoints/sub-preflight/symlink-tree");
+      yield* driver.checkpoints.captureCheckpoint({
+        cwd: repo,
+        checkpointRef: targetSymlinkRef,
+      });
+
+      yield* git(repo, ["rm", "linked", ".gitmodules"]);
+      yield* fileSystem.writeFileString(path.join(repo, "base.txt"), "v1\n");
+      yield* git(repo, ["add", "base.txt"]);
+      yield* git(repo, ["commit", "-m", "clean without symlink"]);
+
+      const symlinkTreePreflightErr = yield* driver.checkpoints
+        .hasCheckpointRef({
+          cwd: repo,
+          checkpointRef: targetSymlinkRef,
+          strictSubmodules: true,
+          preserveIgnoredFiles: true,
+        })
+        .pipe(Effect.flip);
+      assert.strictEqual(symlinkTreePreflightErr._tag, "VcsProcessExitError");
+
+      let symlinkTreeUnchanged = false;
+      const symlinkTreeRestoreErr = yield* driver.checkpoints
+        .restoreCheckpoint({
+          cwd: repo,
+          checkpointRef: targetSymlinkRef,
+          fallbackToHead: false,
+          strictSubmodules: true,
+          preserveIgnoredFiles: true,
+          onConfirmedWorkspaceUnchanged: () => {
+            symlinkTreeUnchanged = true;
+          },
+        })
+        .pipe(Effect.flip);
+      assert.strictEqual(symlinkTreeRestoreErr._tag, "VcsProcessExitError");
+      assert.isTrue(symlinkTreeUnchanged);
+      assert.isFalse(yield* fileSystem.exists(path.join(repo, "linked")));
+      assert.strictEqual(yield* fileSystem.readFileString(path.join(repo, "base.txt")), "v1\n");
+
+      // Capture a clean target ref for staged/worktree `.gitmodules` rejection tests.
+      const cleanRef = CheckpointRef.make("refs/t3/checkpoints/sub-preflight/clean");
+      yield* driver.checkpoints.captureCheckpoint({
+        cwd: repo,
+        checkpointRef: cleanRef,
+        strictSubmodules: true,
+      });
+      yield* fileSystem.writeFileString(path.join(repo, "base.txt"), "v2-dirty\n");
+
+      const assertCleanRefRejected = Effect.gen(function* () {
+        const preErr = yield* driver.checkpoints
+          .hasCheckpointRef({
+            cwd: repo,
+            checkpointRef: cleanRef,
+            strictSubmodules: true,
+            preserveIgnoredFiles: true,
+          })
+          .pipe(Effect.flip);
+        assert.strictEqual(preErr._tag, "VcsProcessExitError");
+        let unchanged = false;
+        const resErr = yield* driver.checkpoints
+          .restoreCheckpoint({
+            cwd: repo,
+            checkpointRef: cleanRef,
+            fallbackToHead: false,
+            strictSubmodules: true,
+            preserveIgnoredFiles: true,
+            onConfirmedWorkspaceUnchanged: () => {
+              unchanged = true;
+            },
+          })
+          .pipe(Effect.flip);
+        assert.strictEqual(resErr._tag, "VcsProcessExitError");
+        assert.isTrue(unchanged);
+        assert.strictEqual(
+          yield* fileSystem.readFileString(path.join(repo, "base.txt")),
+          "v2-dirty\n",
+        );
+      });
+
+      // 2. Staged-only `.gitmodules` (in Git index ONLY, removed from worktree) with `path = ../sibling`.
+      yield* fileSystem.writeFileString(
+        path.join(repo, ".gitmodules"),
+        '[submodule "staged-escape"]\n\tpath = ../sibling\n\turl = https://example.com/e.git\n',
+      );
+      yield* git(repo, ["add", ".gitmodules"]);
+      yield* fileSystem.remove(path.join(repo, ".gitmodules"));
+      yield* assertCleanRefRejected;
+      yield* git(repo, ["rm", "--cached", ".gitmodules"]);
+
+      // 3. Embedded NUL byte in worktree `.gitmodules` and staged-only `.gitmodules`.
+      const nulBytes = Buffer.from(
+        '[submodule "nul"]\n\tpath = sub\0../sibling\n\turl = https://example.com/n.git\n',
+        "binary",
+      );
+      yield* fileSystem.writeFile(path.join(repo, ".gitmodules"), nulBytes);
+      yield* assertCleanRefRejected;
+      yield* git(repo, ["add", ".gitmodules"]);
+      yield* fileSystem.remove(path.join(repo, ".gitmodules"));
+      yield* assertCleanRefRejected;
+      yield* git(repo, ["rm", "--cached", ".gitmodules"]);
+
+      // 4. Non-canonical aliases (`./sub`, `sub/`, `a//b`) and duplicate canonical paths in `.gitmodules`.
+      for (const content of [
+        '[submodule "dot"]\n\tpath = ./sub\n\turl = https://example.com/a.git\n',
+        '[submodule "trailing"]\n\tpath = sub/\n\turl = https://example.com/a.git\n',
+        '[submodule "double"]\n\tpath = a//b\n\turl = https://example.com/a.git\n',
+        '[submodule "a"]\n\tpath = sub\n\turl = https://example.com/a.git\n[submodule "b"]\n\tpath = sub\n\turl = https://example.com/b.git\n',
+      ]) {
+        yield* fileSystem.writeFileString(path.join(repo, ".gitmodules"), content);
+        yield* assertCleanRefRejected;
+      }
+      yield* fileSystem.remove(path.join(repo, ".gitmodules"));
+    }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
+it.live(
+  "cleans up the first recovery ref immediately when the second update-ref fails during captureCheckpoint",
+  () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const realVcsProcess = yield* VcsProcess.VcsProcess;
+      const worktreeRef = CheckpointRef.make("refs/t3/checkpoints/update-ref-cleanup/worktree");
+      const indexRef = CheckpointRef.make("refs/t3/checkpoints/update-ref-cleanup/index");
+
+      let failedSecondUpdateRef = false;
+      const driver = yield* GitVcsDriver.makeVcsDriverShape().pipe(
+        Effect.provideService(VcsProcess.VcsProcess, {
+          run: (input) => {
+            if (input.args.includes("update-ref") && input.args.includes(indexRef)) {
+              failedSecondUpdateRef = true;
+              return Effect.fail(
+                new VcsProcessExitError({
+                  operation: input.operation,
+                  command: "git update-ref",
+                  cwd: input.cwd,
+                  exitCode: 128,
+                  detail: "simulated second update-ref failure",
+                  failureKind: "command-failed",
+                }),
+              );
+            }
+            return realVcsProcess.run(input);
+          },
+        }),
+      );
+      const git = (cwd: string, args: ReadonlyArray<string>) =>
+        realVcsProcess.run({ operation: "test.git", command: "git", cwd, args });
+
+      const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-updateref-cleanup-" });
+      yield* git(cwd, ["init", "-b", "main"]);
+      yield* git(cwd, ["config", "user.email", "test@example.com"]);
+      yield* git(cwd, ["config", "user.name", "Test"]);
+      yield* fileSystem.writeFileString(path.join(cwd, "a.txt"), "hello\n");
+      yield* git(cwd, ["add", "."]);
+      yield* git(cwd, ["commit", "-m", "initial"]);
+
+      const err = yield* driver.checkpoints
+        .captureCheckpoint({
+          cwd,
+          checkpointRef: worktreeRef,
+          indexCheckpointRef: indexRef,
+          requireCompleteSnapshot: true,
+          strictSubmodules: true,
+        })
+        .pipe(Effect.flip);
+
+      assert.strictEqual(err._tag, "VcsProcessExitError");
+      assert.isTrue(failedSecondUpdateRef);
+      const refs = (yield* git(cwd, [
+        "for-each-ref",
+        "--format=%(refname)",
+        "refs/t3/checkpoints/update-ref-cleanup/",
+      ])).stdout
+        .split("\n")
+        .filter((line) => line.length > 0);
+      assert.deepStrictEqual(refs, []);
+    }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
+it.live(
+  "refuses ancestor symlink traversal during fidelity restore and verification without touching external directories",
+  () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const platform = yield* HostProcess.Platform;
+
+      const parentDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-fid-ancestor-" });
+      const repo = path.join(parentDir, "repo");
+      const outside = path.join(parentDir, "outside");
+      const outsideNewDir = path.join(outside, "newdir");
+      yield* fileSystem.makeDirectory(repo, { recursive: true });
+      yield* fileSystem.makeDirectory(outsideNewDir, { recursive: true });
+      yield* fileSystem.writeFileString(path.join(outsideNewDir, "precious.txt"), "keep-outside\n");
+      yield* fileSystem.symlink("../outside", path.join(repo, "data"));
+
+      const realRepo = yield* fileSystem.realPath(repo);
+      const rootStat = yield* fileSystem.stat(realRepo);
+      const snapshot: RepoFidelitySnapshot = {
+        cwd: repo,
+        realCwd: realRepo,
+        workspaceRoot: realRepo,
+        topLevel: realRepo,
+        rootMode: rootStat.mode & 0o7777,
+        headCommit: null,
+        indexPath: path.join(realRepo, ".git", "index"),
+        index: { exists: false },
+        entries: new Map([["data/newdir", { kind: "absent" }]]),
+        untrackedPaths: [],
+        ignoredDirs: new Set(),
+        ignoredFiles: new Set(),
+        preRestoreIgnoredRepoPaths: [],
+        preRestoreIgnoredCwdPaths: [],
+        excludePaths: [],
+        nestedRepoDirs: new Set(),
+        submoduleRealPaths: new Set(),
+      };
+
+      const restoreErr = yield* restoreRepoFidelityWorktree({
+        operation: "test.fidelity.ancestor-symlink",
+        snapshot,
+        platform,
+      }).pipe(Effect.flip);
+      assert.strictEqual(restoreErr._tag, "VcsProcessExitError");
+      assert.strictEqual(
+        yield* fileSystem.readFileString(path.join(outsideNewDir, "precious.txt")),
+        "keep-outside\n",
+      );
+
+      const verified = yield* verifyRepoFidelity({
+        snapshot,
+        currentHead: null,
+        currentUntrackedPaths: [],
+        platform,
+      });
+      assert.isFalse(verified);
+      assert.strictEqual(
+        yield* fileSystem.readFileString(path.join(outsideNewDir, "precious.txt")),
+        "keep-outside\n",
       );
     }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );

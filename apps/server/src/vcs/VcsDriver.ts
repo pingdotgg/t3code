@@ -125,6 +125,14 @@ export interface VcsDeleteCheckpointRefsInput {
   readonly submoduleContextRefs?: ReadonlyArray<CheckpointRef>;
 }
 
+export interface VcsVerifyRecoveryFidelityInput {
+  readonly cwd: string;
+  readonly recoveryFidelity: VcsCheckpointRecoveryFidelity;
+  readonly excludePaths?: ReadonlyArray<string>;
+  readonly strictSubmodules?: boolean;
+  readonly submoduleContextRefs?: ReadonlyArray<CheckpointRef>;
+}
+
 export interface VcsCheckpointOps {
   /** The range from `previousCheckpointRef`, or null when there is none to compare with. */
   readonly captureCheckpoint: (
@@ -179,6 +187,9 @@ export interface VcsCheckpointOps {
   readonly deleteCheckpointRefs: (
     input: VcsDeleteCheckpointRefsInput,
   ) => Effect.Effect<void, VcsError>;
+  readonly verifyRecoveryFidelity: (
+    input: VcsVerifyRecoveryFidelityInput,
+  ) => Effect.Effect<boolean, VcsError>;
 }
 
 export class VcsDriver extends Context.Service<

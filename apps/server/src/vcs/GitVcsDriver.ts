@@ -54,9 +54,13 @@ import * as CheckpointCaptureIndex from "./checkpointCaptureIndex.ts";
 import {
   captureRepoFidelity,
   getRepoFidelitySnapshot,
+  inspectPathNoFollow,
+  readRegularFileBytesNoFollow,
   restoreRepoFidelityIndex,
   restoreRepoFidelityWorktree,
   verifyRepoFidelity,
+  type RepoFidelitySnapshot,
+  type VcsCheckpointRecoveryFidelity,
 } from "./checkpointRecoveryFidelity.ts";
 import * as VcsDriver from "./VcsDriver.ts";
 import * as VcsProcess from "./VcsProcess.ts";
@@ -1282,7 +1286,10 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         "Submodule path must be relative to the repository.",
       );
     }
-    const segments = rawPath.split(/[/\\]/);
+    if (rawPath.includes("\\")) {
+      return yield* submodulePathError(operation, cwd, "Submodule path must use '/' separators.");
+    }
+    const segments = rawPath.split("/");
     if (segments.some((segment) => segment === "..")) {
       return yield* submodulePathError(
         operation,
@@ -1290,16 +1297,18 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         "Submodule path must not traverse parent directories.",
       );
     }
-    const trimmed = rawPath.replace(/[/\\]+$/, "");
-    if (
-      trimmed.length === 0 ||
-      trimmed === "." ||
-      segments.every((segment) => segment === "" || segment === ".")
-    ) {
+    if (segments.some((segment) => segment === "" || segment === ".")) {
       return yield* submodulePathError(
         operation,
         cwd,
-        "Submodule path must point inside the repository.",
+        "Submodule path must be canonical without '.', empty, or trailing slash segments.",
+      );
+    }
+    if (segments.some((segment) => segment.toLowerCase() === ".git")) {
+      return yield* submodulePathError(
+        operation,
+        cwd,
+        "Submodule path must not reference a .git directory.",
       );
     }
     return rawPath;
@@ -1372,23 +1381,166 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     }
   });
 
-  const resolveGitDirRealPath = Effect.fnUntraced(function* (operation: string, cwd: string) {
+  const normalizeCollisionPath = (value: string, caseInsensitive: boolean): string =>
+    caseInsensitive ? value.toLowerCase() : value;
+
+  const resolveGitDirsRealPaths = Effect.fnUntraced(function* (
+    operation: string,
+    cwd: string,
+    physicalCwd?: string,
+  ) {
     const result = yield* execute({
       operation,
       cwd,
-      args: ["rev-parse", "--absolute-git-dir"],
+      args: ["rev-parse", "--absolute-git-dir", "--git-common-dir"],
     });
-    const gitDir = result.stdout.replace(/\n$/, "");
-    if (gitDir.length === 0) {
+    const lines = result.stdout.replace(/\n$/, "").split("\n");
+    const rawGitDir = lines[0] ?? "";
+    const rawGitCommonDir = lines[1] ?? "";
+    if (rawGitDir.length === 0 || rawGitCommonDir.length === 0) {
       return yield* submodulePathError(operation, cwd, "Could not resolve repository git dir.");
     }
-    return yield* fileSystem
-      .realPath(gitDir)
+    const baseCwd =
+      physicalCwd ??
+      (yield* fileSystem.realPath(cwd).pipe(Effect.orElseSucceed(() => path.resolve(cwd))));
+    const resolvedGitCommonDir = path.isAbsolute(rawGitCommonDir)
+      ? path.resolve(rawGitCommonDir)
+      : path.resolve(baseCwd, rawGitCommonDir);
+    const gitDirRealPath = yield* fileSystem
+      .realPath(rawGitDir)
       .pipe(
         Effect.mapError(() =>
           submodulePathError(operation, cwd, "Could not resolve canonical repository git dir."),
         ),
       );
+    const gitCommonDirRealPath = yield* fileSystem
+      .realPath(resolvedGitCommonDir)
+      .pipe(
+        Effect.mapError(() =>
+          submodulePathError(
+            operation,
+            cwd,
+            "Could not resolve canonical repository common git dir.",
+          ),
+        ),
+      );
+    return { gitDirRealPath, gitCommonDirRealPath };
+  });
+
+  const parseDotGitFileTarget = Effect.fnUntraced(function* (
+    operation: string,
+    cwd: string,
+    bytes: Uint8Array,
+  ) {
+    if (bytes.includes(0)) {
+      return yield* submodulePathError(
+        operation,
+        cwd,
+        "Submodule .git file contains embedded NUL bytes.",
+      );
+    }
+    const buffer = Buffer.from(bytes);
+    if (!NodeBuffer.isUtf8(buffer)) {
+      return yield* submodulePathError(operation, cwd, "Submodule .git file is not valid UTF-8.");
+    }
+    const trimmed = buffer.toString("utf8").replace(/\r?\n$/, "");
+    if (trimmed.includes("\n") || trimmed.includes("\r")) {
+      return yield* submodulePathError(
+        operation,
+        cwd,
+        "Submodule .git file contains multiple lines.",
+      );
+    }
+    const match = /^gitdir:[ \t]*(.+)$/.exec(trimmed);
+    const target = match?.[1] ?? "";
+    if (target.length === 0 || target.trim().length === 0) {
+      return yield* submodulePathError(
+        operation,
+        cwd,
+        "Submodule .git file does not contain a valid gitdir pointer.",
+      );
+    }
+    return target;
+  });
+
+  const assertGitBlobHasNoNul = Effect.fnUntraced(function* (
+    operation: string,
+    cwd: string,
+    blobSpec: string,
+  ) {
+    let hasNul = false;
+    yield* vcsProcess.run({
+      operation,
+      command: "git",
+      cwd,
+      args: ["cat-file", "blob", blobSpec],
+      maxOutputBytes: 1,
+      outputMode: "truncate",
+      onStdoutChunk: (chunk) => {
+        if (!hasNul && chunk.includes(0)) {
+          hasNul = true;
+        }
+      },
+    });
+    if (hasNul) {
+      return yield* submodulePathError(operation, cwd, ".gitmodules contains embedded NUL bytes.");
+    }
+  });
+
+  const assertNoKnownSymlinkPrefix = Effect.fnUntraced(function* (
+    operation: string,
+    cwd: string,
+    repoRelPath: string,
+    knownSymlinkRepoPaths: ReadonlySet<string>,
+  ) {
+    if (knownSymlinkRepoPaths.size === 0) return;
+    const segments = repoRelPath.split("/");
+    let current = "";
+    for (const segment of segments) {
+      current = current.length === 0 ? segment : `${current}/${segment}`;
+      if (knownSymlinkRepoPaths.has(current)) {
+        return yield* submodulePathError(
+          operation,
+          cwd,
+          "Submodule path or an ancestor is a symlink in the repository index, HEAD, or checkpoint tree.",
+        );
+      }
+    }
+  });
+
+  const assertNoFilesystemSymlinkSegments = Effect.fnUntraced(function* (
+    operation: string,
+    parentRoot: string,
+    parentRealPath: string,
+    relFromCwd: string,
+  ) {
+    const segments = relFromCwd.split("/");
+    let current = parentRealPath;
+    for (let i = 0; i < segments.length; i += 1) {
+      current = path.join(current, segments[i]!);
+      const inspected = yield* inspectPathNoFollow(current, {
+        operation,
+        cwd: parentRoot,
+        detail: "Could not inspect submodule path segments on disk.",
+      });
+      if (inspected.kind === "symlink") {
+        return yield* submodulePathError(
+          operation,
+          parentRoot,
+          "Submodule path or an ancestor is a symlink.",
+        );
+      }
+      if (inspected.kind === "absent") {
+        return { exists: false as const };
+      }
+      if (i < segments.length - 1 && inspected.kind !== "directory") {
+        return { exists: false as const };
+      }
+      if (i === segments.length - 1) {
+        return { exists: true as const, leafKind: inspected.kind };
+      }
+    }
+    return { exists: false as const };
   });
 
   const createSubmoduleTraversal = Effect.fnUntraced(function* (
@@ -1405,34 +1557,56 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           submodulePathError(operation, cwd, "Could not resolve canonical workspace root."),
         ),
       );
-    const rootGitDir = yield* resolveGitDirRealPath(operation, cwd);
+    const { gitDirRealPath, gitCommonDirRealPath } = yield* resolveGitDirsRealPaths(
+      operation,
+      cwd,
+      workspaceRootRealPath,
+    );
     return {
       workspaceRoot,
       workspaceRootRealPath,
       visitedRealPaths: new Set([workspaceRootRealPath]),
-      visitedGitDirs: new Set([rootGitDir]),
+      visitedGitDirs: new Set([gitDirRealPath, gitCommonDirRealPath]),
     };
   });
 
   const childSubmoduleTraversal = (
     traversal: SubmoduleTraversalContext,
     sub: PopulatedSubmodule,
+    siblingSubmodules?: ReadonlyArray<PopulatedSubmodule>,
   ): SubmoduleTraversalContext => ({
     workspaceRoot: traversal.workspaceRoot,
     workspaceRootRealPath: traversal.workspaceRootRealPath,
     visitedRealPaths: new Set([...traversal.visitedRealPaths, sub.realPath]),
-    visitedGitDirs: new Set([...traversal.visitedGitDirs, sub.gitDirRealPath]),
+    visitedGitDirs: new Set([
+      ...traversal.visitedGitDirs,
+      ...(siblingSubmodules ?? []).map((sibling) => sibling.gitDirRealPath),
+      sub.gitDirRealPath,
+    ]),
   });
 
   const validateAndInspectSubmoduleCandidate = Effect.fnUntraced(function* (input: {
     readonly operation: string;
     readonly parentRoot: string;
     readonly parentRealPath: string;
+    readonly parentGitDirRealPath: string;
+    readonly parentGitCommonDirRealPath: string;
+    readonly prefix: string;
+    readonly knownSymlinkRepoPaths: ReadonlySet<string>;
     readonly traversal: SubmoduleTraversalContext;
     readonly relFromCwd: string;
     readonly seenCanonical: Map<string, string>;
+    readonly seenGitDirs: Set<string>;
   }): Effect.fn.Return<PopulatedSubmodule | null, VcsError> {
     yield* validateRawSubmoduleRelPath(input.operation, input.parentRoot, input.relFromCwd);
+    const repoRelPath =
+      input.prefix === "" ? input.relFromCwd : `${input.prefix}${input.relFromCwd}`;
+    yield* assertNoKnownSymlinkPrefix(
+      input.operation,
+      input.parentRoot,
+      repoRelPath,
+      input.knownSymlinkRepoPaths,
+    );
     const candidatePath = path.resolve(input.parentRoot, input.relFromCwd);
     if (
       !isStrictDescendantPath(input.parentRoot, candidatePath) ||
@@ -1444,6 +1618,12 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         "Submodule path escapes the workspace root.",
       );
     }
+    const fsSegments = yield* assertNoFilesystemSymlinkSegments(
+      input.operation,
+      input.parentRoot,
+      input.parentRealPath,
+      input.relFromCwd,
+    );
     const { exists, realPath: candidateRealPath } = yield* resolveCanonicalPathOrDeepestAncestor(
       input.operation,
       input.parentRoot,
@@ -1475,57 +1655,190 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       );
     }
     input.seenCanonical.set(candidateRealPath, candidatePath);
-    if (!exists) return null;
+    if (!exists || !fsSegments.exists || fsSegments.leafKind !== "directory") return null;
 
-    const dotGitPath = path.join(candidatePath, ".git");
-    const hasGit = yield* fileSystem.exists(dotGitPath).pipe(Effect.orElseSucceed(() => false));
-    if (!hasGit) {
-      // A dangling symlink at `<subCwd>/.git` fails exists() — reject it explicitly.
-      const danglingGitLink = yield* fileSystem.readLink(dotGitPath).pipe(
-        Effect.as(true),
-        Effect.orElseSucceed(() => false),
-      );
-      if (danglingGitLink) {
-        return yield* submodulePathError(
-          input.operation,
-          input.parentRoot,
-          "Submodule .git entry is a dangling symlink.",
-        );
-      }
+    const dotGitPath = path.join(candidateRealPath, ".git");
+    const dotGitEntry = yield* inspectPathNoFollow(dotGitPath, {
+      operation: input.operation,
+      cwd: input.parentRoot,
+      detail: "Could not inspect submodule .git entry.",
+    });
+    if (dotGitEntry.kind === "absent") {
       return null;
     }
+    if (dotGitEntry.kind === "symlink") {
+      return yield* submodulePathError(
+        input.operation,
+        input.parentRoot,
+        "Submodule .git entry must not be a symlink.",
+      );
+    }
+    if (dotGitEntry.kind === "other") {
+      return yield* submodulePathError(
+        input.operation,
+        input.parentRoot,
+        "Submodule .git entry has an unsupported file type.",
+      );
+    }
 
-    const dotGitIsSymlink = yield* fileSystem.readLink(dotGitPath).pipe(
-      Effect.as(true),
-      Effect.orElseSucceed(() => false),
-    );
-    if (dotGitIsSymlink) {
-      const dotGitReal = yield* fileSystem
+    const parentModulesDir = path.join(input.parentGitDirRealPath, "modules");
+    const parentCommonModulesDir = path.join(input.parentGitCommonDirRealPath, "modules");
+    let expectedGitDirReal: string;
+
+    if (dotGitEntry.kind === "directory") {
+      expectedGitDirReal = yield* fileSystem
         .realPath(dotGitPath)
         .pipe(
           Effect.mapError(() =>
             submodulePathError(
               input.operation,
               input.parentRoot,
-              "Could not resolve submodule .git symlink.",
+              "Could not resolve canonical submodule .git directory.",
             ),
           ),
         );
-      if (!isStrictDescendantPath(candidateRealPath, dotGitReal)) {
+      if (expectedGitDirReal !== path.join(candidateRealPath, ".git")) {
         return yield* submodulePathError(
           input.operation,
           input.parentRoot,
-          "Submodule .git symlink escapes the submodule directory.",
+          "Submodule .git directory does not match its validated directory.",
+        );
+      }
+    } else {
+      // Regular `.git` file: strictly validate gitdir ownership before running any Git command on it.
+      const dotGitBytes = yield* readRegularFileBytesNoFollow(
+        dotGitPath,
+        {
+          operation: input.operation,
+          cwd: input.parentRoot,
+          detail: "Could not read submodule .git file.",
+        },
+        64 * 1024,
+      );
+      const rawGitDirTarget = yield* parseDotGitFileTarget(
+        input.operation,
+        input.parentRoot,
+        dotGitBytes,
+      );
+      const resolvedGitDir = path.isAbsolute(rawGitDirTarget)
+        ? path.resolve(rawGitDirTarget)
+        : path.resolve(candidateRealPath, rawGitDirTarget);
+      expectedGitDirReal = yield* fileSystem
+        .realPath(resolvedGitDir)
+        .pipe(
+          Effect.mapError(() =>
+            submodulePathError(
+              input.operation,
+              input.parentRoot,
+              "Could not resolve submodule gitdir target.",
+            ),
+          ),
+        );
+      const targetEntry = yield* inspectPathNoFollow(expectedGitDirReal, {
+        operation: input.operation,
+        cwd: input.parentRoot,
+        detail: "Could not inspect submodule gitdir directory.",
+      });
+      if (targetEntry.kind !== "directory") {
+        return yield* submodulePathError(
+          input.operation,
+          input.parentRoot,
+          "Submodule gitdir target must be a directory.",
+        );
+      }
+      const ownedByParent =
+        isStrictDescendantPath(parentModulesDir, expectedGitDirReal) ||
+        isStrictDescendantPath(parentCommonModulesDir, expectedGitDirReal);
+      if (!ownedByParent) {
+        return yield* submodulePathError(
+          input.operation,
+          input.parentRoot,
+          "Submodule .git file points outside the parent repository's owned modules directory.",
         );
       }
     }
 
-    const subTopLevelResult = yield* execute({
+    if (
+      input.traversal.visitedGitDirs.has(expectedGitDirReal) ||
+      input.seenGitDirs.has(expectedGitDirReal)
+    ) {
+      return yield* submodulePathError(
+        input.operation,
+        candidatePath,
+        "Submodule gitdir is already claimed by another repository or submodule.",
+      );
+    }
+
+    const configuredWorktree = yield* execute({
       operation: input.operation,
-      cwd: candidatePath,
-      args: ["rev-parse", "--show-toplevel"],
+      cwd: input.parentRoot,
+      args: ["--git-dir", expectedGitDirReal, "config", "--get", "core.worktree"],
+      allowNonZeroExit: true,
     });
-    const subTopLevel = subTopLevelResult.stdout.replace(/\n$/, "");
+    if (configuredWorktree.exitCode === 0) {
+      const rawWorktree = configuredWorktree.stdout.replace(/\n$/, "");
+      if (rawWorktree.length === 0) {
+        return yield* submodulePathError(
+          input.operation,
+          candidatePath,
+          "Submodule core.worktree is empty.",
+        );
+      }
+      const resolvedWorktree = path.isAbsolute(rawWorktree)
+        ? path.resolve(rawWorktree)
+        : path.resolve(expectedGitDirReal, rawWorktree);
+      const worktreeReal = yield* fileSystem
+        .realPath(resolvedWorktree)
+        .pipe(
+          Effect.mapError(() =>
+            submodulePathError(
+              input.operation,
+              candidatePath,
+              "Could not resolve canonical submodule core.worktree.",
+            ),
+          ),
+        );
+      if (worktreeReal !== candidateRealPath) {
+        return yield* submodulePathError(
+          input.operation,
+          candidatePath,
+          "Submodule core.worktree does not match its validated directory.",
+        );
+      }
+    } else if (configuredWorktree.exitCode !== 1) {
+      return yield* submodulePathError(
+        input.operation,
+        candidatePath,
+        "Could not inspect submodule core.worktree configuration.",
+      );
+    } else if (
+      dotGitEntry.kind === "file" &&
+      input.parentGitDirRealPath !== input.parentGitCommonDirRealPath &&
+      !isStrictDescendantPath(parentModulesDir, expectedGitDirReal)
+    ) {
+      return yield* submodulePathError(
+        input.operation,
+        candidatePath,
+        "Shared common-dir submodule gitdir must declare core.worktree matching this worktree.",
+      );
+    }
+
+    const subRevParse = yield* execute({
+      operation: input.operation,
+      cwd: candidateRealPath,
+      args: ["rev-parse", "--show-toplevel", "--absolute-git-dir", "--git-common-dir"],
+    });
+    const revLines = subRevParse.stdout.replace(/\n$/, "").split("\n");
+    const subTopLevel = revLines[0] ?? "";
+    const subGitDir = revLines[1] ?? "";
+    const subGitCommonDir = revLines[2] ?? "";
+    if (subTopLevel.length === 0 || subGitDir.length === 0 || subGitCommonDir.length === 0) {
+      return yield* submodulePathError(
+        input.operation,
+        candidatePath,
+        "Could not resolve submodule repository roots.",
+      );
+    }
     const subTopLevelReal = yield* fileSystem
       .realPath(subTopLevel)
       .pipe(
@@ -1544,14 +1857,39 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         "Submodule worktree root does not match its validated directory.",
       );
     }
-    const subGitDirReal = yield* resolveGitDirRealPath(input.operation, candidatePath);
-    if (input.traversal.visitedGitDirs.has(subGitDirReal)) {
+    const subGitDirReal = yield* fileSystem
+      .realPath(subGitDir)
+      .pipe(
+        Effect.mapError(() =>
+          submodulePathError(
+            input.operation,
+            candidatePath,
+            "Could not resolve canonical submodule git dir.",
+          ),
+        ),
+      );
+    const resolvedSubGitCommonDir = path.isAbsolute(subGitCommonDir)
+      ? path.resolve(subGitCommonDir)
+      : path.resolve(candidateRealPath, subGitCommonDir);
+    const subGitCommonDirReal = yield* fileSystem
+      .realPath(resolvedSubGitCommonDir)
+      .pipe(
+        Effect.mapError(() =>
+          submodulePathError(
+            input.operation,
+            candidatePath,
+            "Could not resolve canonical submodule common git dir.",
+          ),
+        ),
+      );
+    if (subGitDirReal !== expectedGitDirReal || subGitCommonDirReal !== expectedGitDirReal) {
       return yield* submodulePathError(
         input.operation,
         candidatePath,
-        "Detected gitdir cycle while traversing submodules.",
+        "Submodule gitdir or commondir does not match its validated ownership.",
       );
     }
+    input.seenGitDirs.add(expectedGitDirReal);
     return {
       cwd: candidatePath,
       realPath: candidateRealPath,
@@ -1574,6 +1912,10 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           submodulePathError(operation, cwd, "Could not resolve canonical parent directory."),
         ),
       );
+    const {
+      gitDirRealPath: parentGitDirRealPath,
+      gitCommonDirRealPath: parentGitCommonDirRealPath,
+    } = yield* resolveGitDirsRealPaths(operation, cwd, parentRealPath);
     const prefixResult = yield* execute({
       operation,
       cwd,
@@ -1582,24 +1924,36 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     const prefix = prefixResult.stdout.replace(/\n$/, "");
 
     const candidateRelPaths = new Set<string>();
+    const knownSymlinkRepoPaths = new Set<string>();
     let invalidUtf8 = false;
     const indexGitlinkPrefix = Buffer.from("160000 ");
+    const indexSymlinkPrefix = Buffer.from("120000 ");
     yield* streamNullSeparatedGitRecords({
       operation,
       cwd,
       args: [...longPaths, "ls-files", "--full-name", "--stage", "-z", "--", "."],
       onRecord: (record) => {
-        if (record.length < 7 || !record.subarray(0, 7).equals(indexGitlinkPrefix)) return;
+        if (record.length < 7) return;
+        const modePrefix = record.subarray(0, 7);
+        const isGitlink = modePrefix.equals(indexGitlinkPrefix);
+        const isSymlink = !isGitlink && modePrefix.equals(indexSymlinkPrefix);
+        if (!isGitlink && !isSymlink) return;
         const tab = record.indexOf(9);
         if (tab === -1) return;
         const pathBytes = record.subarray(tab + 1);
+        if (isSymlink) {
+          if (NodeBuffer.isUtf8(pathBytes)) {
+            knownSymlinkRepoPaths.add(pathBytes.toString("utf8"));
+          }
+          return;
+        }
         if (!NodeBuffer.isUtf8(pathBytes)) {
           invalidUtf8 = true;
           return;
         }
         const repoRelPath = pathBytes.toString("utf8");
         if (prefix !== "" && !repoRelPath.startsWith(prefix)) return;
-        const relFromCwd = repoRelPath.slice(prefix.length).replace(/\/+$/, "");
+        const relFromCwd = repoRelPath.slice(prefix.length);
         if (relFromCwd.length > 0) {
           candidateRelPaths.add(relFromCwd);
         }
@@ -1614,15 +1968,21 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     }
 
     const seenCanonical = new Map<string, string>();
+    const seenGitDirs = new Set<string>();
     const populated: Array<PopulatedSubmodule> = [];
     for (const relFromCwd of Array.from(candidateRelPaths).toSorted()) {
       const sub = yield* validateAndInspectSubmoduleCandidate({
         operation,
         parentRoot,
         parentRealPath,
+        parentGitDirRealPath,
+        parentGitCommonDirRealPath,
+        prefix,
+        knownSymlinkRepoPaths,
         traversal,
         relFromCwd,
         seenCanonical,
+        seenGitDirs,
       });
       if (sub !== null) {
         populated.push(sub);
@@ -1662,7 +2022,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     );
   };
 
-  // Union of populated submodules across current index, HEAD, checkpoint trees, and .gitmodules.
+  // Union of populated submodules across current index, HEAD, checkpoint trees, and all .gitmodules sources.
   const listStrictSubmodules = Effect.fn("GitVcsDriver.listStrictSubmodules")(function* (input: {
     readonly cwd: string;
     readonly excludePaths?: ReadonlyArray<string>;
@@ -1680,6 +2040,10 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           submodulePathError(operation, input.cwd, "Could not resolve canonical parent directory."),
         ),
       );
+    const {
+      gitDirRealPath: parentGitDirRealPath,
+      gitCommonDirRealPath: parentGitCommonDirRealPath,
+    } = yield* resolveGitDirsRealPaths(operation, input.cwd, parentRealPath);
     const scope = [".", ...excludedPathspecs(input.excludePaths)];
     const topLevelResult = yield* execute({
       operation,
@@ -1691,6 +2055,13 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       cwd: input.cwd,
       args: ["rev-parse", "--show-prefix"],
     });
+    const ignoreCaseConfig = yield* execute({
+      operation,
+      cwd: input.cwd,
+      args: ["config", "--bool", "core.ignorecase"],
+      allowNonZeroExit: true,
+    });
+    const caseInsensitive = ignoreCaseConfig.stdout.trim() === "true";
     const topLevel = topLevelResult.stdout.replace(/\n$/, "");
     const prefix = prefixResult.stdout.replace(/\n$/, "");
     const topLevelRealPath =
@@ -1709,18 +2080,32 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
             );
 
     const rawRepoRelPaths: Array<string> = [];
+    const knownSymlinkRepoPaths = new Set<string>();
+    const stagedGitmodulesOids = new Set<string>();
     let invalidSubmoduleUtf8 = false;
     let invalidGitmodulesEntry = false;
+    let invalidStagedGitmodulesMode = false;
     const indexGitlinkPrefix = Buffer.from("160000 ");
+    const indexSymlinkPrefix = Buffer.from("120000 ");
     yield* streamNullSeparatedGitRecords({
       operation,
       cwd: input.cwd,
       args: [...longPaths, "ls-files", "--full-name", "--stage", "-z", "--", ...scope],
       onRecord: (record) => {
-        if (record.length < 7 || !record.subarray(0, 7).equals(indexGitlinkPrefix)) return;
+        if (record.length < 7) return;
+        const modePrefix = record.subarray(0, 7);
+        const isGitlink = modePrefix.equals(indexGitlinkPrefix);
+        const isSymlink = !isGitlink && modePrefix.equals(indexSymlinkPrefix);
+        if (!isGitlink && !isSymlink) return;
         const tab = record.indexOf(9);
         if (tab === -1) return;
         const pathBytes = record.subarray(tab + 1);
+        if (isSymlink) {
+          if (NodeBuffer.isUtf8(pathBytes)) {
+            knownSymlinkRepoPaths.add(pathBytes.toString("utf8"));
+          }
+          return;
+        }
         if (!NodeBuffer.isUtf8(pathBytes)) {
           invalidSubmoduleUtf8 = true;
           return;
@@ -1728,6 +2113,69 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         rawRepoRelPaths.push(pathBytes.toString("utf8"));
       },
     });
+
+    // Always inspect staged index `.gitmodules` (even when absent from worktree/HEAD or under a prefix).
+    yield* streamNullSeparatedGitRecords({
+      operation,
+      cwd: input.cwd,
+      args: [
+        ...longPaths,
+        "ls-files",
+        "--full-name",
+        "--stage",
+        "-z",
+        "--",
+        ":(top,literal).gitmodules",
+      ],
+      onRecord: (record) => {
+        const tab = record.indexOf(9);
+        if (tab === -1) return;
+        const meta = record.subarray(0, tab).toString("utf8").split(" ");
+        const mode = meta[0] ?? "";
+        const oid = meta[1] ?? "";
+        if (mode === "120000" || (mode !== "100644" && mode !== "100755")) {
+          invalidStagedGitmodulesMode = true;
+          return;
+        }
+        if (oid.length > 0) {
+          stagedGitmodulesOids.add(oid);
+        }
+      },
+    });
+    if (invalidStagedGitmodulesMode) {
+      return yield* submodulePathError(
+        operation,
+        input.cwd,
+        "Refusing symlinked or non-regular .gitmodules entry in Git index.",
+      );
+    }
+
+    // When cwd is a subdirectory, also check all index entries at or above prefix for symlinks.
+    if (prefix !== "") {
+      const prefixSegments = prefix.replace(/\/+$/, "").split("/");
+      const ancestorSpecs: Array<string> = [];
+      let acc = "";
+      for (const seg of prefixSegments) {
+        acc = acc.length === 0 ? seg : `${acc}/${seg}`;
+        ancestorSpecs.push(`:(top,literal)${acc}`);
+      }
+      if (ancestorSpecs.length > 0) {
+        yield* streamNullSeparatedGitRecords({
+          operation,
+          cwd: input.cwd,
+          args: [...longPaths, "ls-files", "--full-name", "--stage", "-z", "--", ...ancestorSpecs],
+          onRecord: (record) => {
+            if (record.length < 7 || !record.subarray(0, 7).equals(indexSymlinkPrefix)) return;
+            const tab = record.indexOf(9);
+            if (tab === -1) return;
+            const pathBytes = record.subarray(tab + 1);
+            if (NodeBuffer.isUtf8(pathBytes)) {
+              knownSymlinkRepoPaths.add(pathBytes.toString("utf8"));
+            }
+          },
+        });
+      }
+    }
 
     const treeCommits = new Set<string>(input.commitOids ?? []);
     const headCommit = yield* resolveHeadCommit(input.cwd);
@@ -1749,18 +2197,25 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       yield* streamNullSeparatedGitRecords({
         operation,
         cwd: input.cwd,
-        // git ls-tree rejects :(exclude) pathspecs; excludePaths are filtered below.
-        args: [...longPaths, "ls-tree", "-r", "--full-name", "-z", commitOid, "--", "."],
+        // --full-tree scans the entire tree from repo root so root .gitmodules and all 120000 symlinks are captured.
+        args: [...longPaths, "ls-tree", "-r", "--full-tree", "-z", commitOid],
         onRecord: (record) => {
           const tab = record.indexOf(9);
           if (tab === -1) return;
           const pathBytes = record.subarray(tab + 1);
+          const isSymlink = record.length >= 12 && record.subarray(0, 12).equals(treeSymlinkPrefix);
           if (pathBytes.length === 11 && pathBytes.toString("utf8") === ".gitmodules") {
-            if (record.length >= 12 && record.subarray(0, 12).equals(treeSymlinkPrefix)) {
+            if (isSymlink) {
               symlinkGitmodulesInCommit = true;
             } else {
               sawGitmodules = true;
             }
+          }
+          if (isSymlink) {
+            if (NodeBuffer.isUtf8(pathBytes)) {
+              knownSymlinkRepoPaths.add(pathBytes.toString("utf8"));
+            }
+            return;
           }
           if (record.length < 14 || !record.subarray(0, 14).equals(treeGitlinkPrefix)) return;
           if (!NodeBuffer.isUtf8(pathBytes)) {
@@ -1770,22 +2225,6 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           rawRepoRelPaths.push(pathBytes.toString("utf8"));
         },
       });
-      if (!sawGitmodules && prefix !== "") {
-        // When cwd is a subdirectory, check root `.gitmodules` in the commit explicitly.
-        const rootGitmodules = yield* execute({
-          operation,
-          cwd: input.cwd,
-          args: ["ls-tree", "-z", commitOid, "--", ".gitmodules"],
-          allowNonZeroExit: true,
-        });
-        if (rootGitmodules.exitCode === 0 && rootGitmodules.stdout.length > 0) {
-          if (rootGitmodules.stdout.startsWith("120000 blob ")) {
-            symlinkGitmodulesInCommit = true;
-          } else {
-            sawGitmodules = true;
-          }
-        }
-      }
       if (sawGitmodules) {
         commitsWithGitmodules.push(commitOid);
       }
@@ -1800,6 +2239,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     }
 
     const readGitmodulesPaths = Effect.fnUntraced(function* (configArgs: ReadonlyArray<string>) {
+      const sourceEntries: Array<string> = [];
       const result = yield* streamNullSeparatedGitRecords({
         operation,
         cwd: input.cwd,
@@ -1815,7 +2255,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
             invalidGitmodulesEntry = true;
             return;
           }
-          rawRepoRelPaths.push(record.subarray(newline + 1).toString("utf8"));
+          sourceEntries.push(record.subarray(newline + 1).toString("utf8"));
         },
       });
       if (result.exitCode !== 0 && result.exitCode !== 1) {
@@ -1828,14 +2268,45 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           failureKind: "command-failed",
         });
       }
+      const seenInSource = new Set<string>();
+      for (const rawEntry of sourceEntries) {
+        const validated = yield* validateRawSubmoduleRelPath(operation, input.cwd, rawEntry);
+        const normalizedKey = normalizeCollisionPath(validated, caseInsensitive);
+        if (seenInSource.has(normalizedKey)) {
+          return yield* submodulePathError(
+            operation,
+            input.cwd,
+            "Detected duplicate canonical submodule path in .gitmodules.",
+          );
+        }
+        seenInSource.add(normalizedKey);
+        rawRepoRelPaths.push(validated);
+      }
     });
 
+    // Source 1: Worktree `.gitmodules` (regular file only, no symlinks, no embedded NUL bytes).
     if (topLevel.length > 0) {
       const gitmodulesPath = path.join(topLevel, ".gitmodules");
-      const gitmodulesExists = yield* fileSystem
-        .exists(gitmodulesPath)
-        .pipe(Effect.orElseSucceed(() => false));
-      if (gitmodulesExists) {
+      const gitmodulesEntry = yield* inspectPathNoFollow(gitmodulesPath, {
+        operation,
+        cwd: input.cwd,
+        detail: "Could not inspect .gitmodules.",
+      });
+      if (gitmodulesEntry.kind === "symlink") {
+        return yield* submodulePathError(
+          operation,
+          input.cwd,
+          ".gitmodules must not be a symlink.",
+        );
+      }
+      if (gitmodulesEntry.kind === "directory" || gitmodulesEntry.kind === "other") {
+        return yield* submodulePathError(
+          operation,
+          input.cwd,
+          ".gitmodules must be a regular file.",
+        );
+      }
+      if (gitmodulesEntry.kind === "file") {
         const realGitmodules = yield* fileSystem
           .realPath(gitmodulesPath)
           .pipe(
@@ -1850,23 +2321,31 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
             ".gitmodules escapes the repository root.",
           );
         }
-        yield* readGitmodulesPaths(["--file", gitmodulesPath]);
-      } else {
-        const danglingGitmodules = yield* fileSystem.readLink(gitmodulesPath).pipe(
-          Effect.as(true),
-          Effect.orElseSucceed(() => false),
-        );
-        if (danglingGitmodules) {
+        const gitmodulesBytes = yield* readRegularFileBytesNoFollow(gitmodulesPath, {
+          operation,
+          cwd: input.cwd,
+          detail: "Could not read .gitmodules.",
+        });
+        if (gitmodulesBytes.includes(0)) {
           return yield* submodulePathError(
             operation,
             input.cwd,
-            ".gitmodules is a dangling symlink.",
+            ".gitmodules contains embedded NUL bytes.",
           );
         }
+        yield* readGitmodulesPaths(["--file", gitmodulesPath]);
       }
     }
 
+    // Source 2: Staged index `.gitmodules` blobs.
+    for (const stagedOid of stagedGitmodulesOids) {
+      yield* assertGitBlobHasNoNul(operation, input.cwd, stagedOid);
+      yield* readGitmodulesPaths(["--blob", stagedOid]);
+    }
+
+    // Sources 3 & 4: HEAD and target/context checkpoint `.gitmodules` blobs.
     for (const commitOid of commitsWithGitmodules) {
+      yield* assertGitBlobHasNoNul(operation, input.cwd, `${commitOid}:.gitmodules`);
       yield* readGitmodulesPaths(["--blob", `${commitOid}:.gitmodules`]);
     }
 
@@ -1890,10 +2369,16 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
 
     const candidateRelPaths = new Set<string>();
     for (const rawRepoRelPath of rawRepoRelPaths) {
-      // Validate every discovered path against traversal/absolute/NUL/empty before prefix filtering.
+      // Validate every discovered path against traversal, non-canonical aliases, and symlink ancestors before prefix filtering.
       yield* validateRawSubmoduleRelPath(operation, input.cwd, rawRepoRelPath);
+      yield* assertNoKnownSymlinkPrefix(
+        operation,
+        input.cwd,
+        rawRepoRelPath,
+        knownSymlinkRepoPaths,
+      );
       if (prefix !== "" && !rawRepoRelPath.startsWith(prefix)) continue;
-      const relFromCwd = rawRepoRelPath.slice(prefix.length).replace(/\/+$/, "");
+      const relFromCwd = rawRepoRelPath.slice(prefix.length);
       if (relFromCwd.length === 0) {
         if (prefix !== "") continue;
         return yield* submodulePathError(
@@ -1907,15 +2392,21 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     }
 
     const seenCanonical = new Map<string, string>();
+    const seenGitDirs = new Set<string>();
     const populated: Array<PopulatedSubmodule> = [];
     for (const relFromCwd of Array.from(candidateRelPaths).toSorted()) {
       const sub = yield* validateAndInspectSubmoduleCandidate({
         operation,
         parentRoot,
         parentRealPath,
+        parentGitDirRealPath,
+        parentGitCommonDirRealPath,
+        prefix,
+        knownSymlinkRepoPaths,
         traversal,
         relFromCwd,
         seenCanonical,
+        seenGitDirs,
       });
       if (sub !== null) {
         populated.push(sub);
@@ -1924,9 +2415,6 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     return { traversal, submodules: populated };
   });
 
-  const normalizeCollisionPath = (value: string, caseInsensitive: boolean): string =>
-    caseInsensitive ? value.toLowerCase() : value;
-
   const inspectIgnoredFilesForRestore = Effect.fn(
     "GitVcsDriver.checkpoints.inspectIgnoredFilesForRestore",
   )(function* (input: {
@@ -1934,48 +2422,55 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     readonly cwd: string;
     readonly commitOid: string;
     readonly excludePaths?: ReadonlyArray<string>;
+    readonly compensationSnapshot?: RepoFidelitySnapshot;
   }) {
     const scope = [".", ...excludedPathspecs(input.excludePaths)];
     const ignoredPaths: Array<string> = [];
-    let invalidIgnoredUtf8 = false;
-    // Stream NUL-delimited ignored file paths without `--directory` (avoiding collapsed parent
-    // directories) and without a fixed stdout buffer cap.
-    yield* streamNullSeparatedGitRecords({
-      operation: input.operation,
-      cwd: input.cwd,
-      args: [
-        ...longPaths,
-        "ls-files",
-        "--full-name",
-        "--others",
-        "--ignored",
-        "--exclude-standard",
-        "-z",
-        "--",
-        ...scope,
-      ],
-      onRecord: (record) => {
-        if (invalidIgnoredUtf8) return;
-        if (!NodeBuffer.isUtf8(record)) {
-          invalidIgnoredUtf8 = true;
-          return;
-        }
-        const entry = record.toString("utf8");
-        if (entry.length > 0) {
-          ignoredPaths.push(entry);
-        }
-      },
-    });
-    if (invalidIgnoredUtf8) {
-      return yield* new VcsProcessExitError({
+    if (input.compensationSnapshot !== undefined) {
+      // During compensation, protect pre-restore ignored files instead of letting a newly
+      // introduced `.gitignore` rule from the failed target collide with our own recovery snapshot.
+      ignoredPaths.push(...input.compensationSnapshot.preRestoreIgnoredRepoPaths);
+    } else {
+      let invalidIgnoredUtf8 = false;
+      // Stream NUL-delimited ignored file paths without `--directory` (avoiding collapsed parent
+      // directories) and without a fixed stdout buffer cap.
+      yield* streamNullSeparatedGitRecords({
         operation: input.operation,
-        command: "git ls-files",
         cwd: input.cwd,
-        exitCode: 1,
-        detail:
-          "Cannot safely preserve pre-existing ignored files with non-UTF-8 paths during checkpoint restore.",
-        failureKind: "command-failed",
+        args: [
+          ...longPaths,
+          "ls-files",
+          "--full-name",
+          "--others",
+          "--ignored",
+          "--exclude-standard",
+          "-z",
+          "--",
+          ...scope,
+        ],
+        onRecord: (record) => {
+          if (invalidIgnoredUtf8) return;
+          if (!NodeBuffer.isUtf8(record)) {
+            invalidIgnoredUtf8 = true;
+            return;
+          }
+          const entry = record.toString("utf8");
+          if (entry.length > 0) {
+            ignoredPaths.push(entry);
+          }
+        },
       });
+      if (invalidIgnoredUtf8) {
+        return yield* new VcsProcessExitError({
+          operation: input.operation,
+          command: "git ls-files",
+          cwd: input.cwd,
+          exitCode: 1,
+          detail:
+            "Cannot safely preserve pre-existing ignored files with non-UTF-8 paths during checkpoint restore.",
+          failureKind: "command-failed",
+        });
+      }
     }
     if (ignoredPaths.length === 0) {
       return ignoredPaths;
@@ -2133,6 +2628,155 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     return paths.toSorted();
   });
 
+  const collectRepoFidelityStatus = Effect.fnUntraced(function* (input: {
+    readonly operation: string;
+    readonly cwd: string;
+    readonly prefix: string;
+    readonly scope: ReadonlyArray<string>;
+    readonly excludePaths?: ReadonlyArray<string>;
+  }) {
+    const ignoredDirs = new Set<string>();
+    const ignoredFiles = new Set<string>();
+    const dirtyCwdPaths = new Set<string>();
+    let invalidUtf8 = false;
+    let expectRenameOrigin = false;
+    const toCwdRel = (rawPath: string): string | null => {
+      const cleaned = rawPath.replace(/\/+$/, "");
+      if (cleaned.length === 0) return null;
+      if (input.prefix !== "" && !cleaned.startsWith(input.prefix)) return null;
+      const relFromCwd = cleaned.slice(input.prefix.length);
+      if (relFromCwd.length === 0 || isExcludedRelativePath(relFromCwd, input.excludePaths)) {
+        return null;
+      }
+      return relFromCwd;
+    };
+    yield* streamNullSeparatedGitRecords({
+      operation: input.operation,
+      cwd: input.cwd,
+      args: [
+        ...longPaths,
+        "-c",
+        "core.fsmonitor=false",
+        "status",
+        "--porcelain=v1",
+        "-z",
+        "--untracked-files=all",
+        "--ignored=matching",
+        "--",
+        ...input.scope,
+      ],
+      env: { GIT_OPTIONAL_LOCKS: "0" },
+      onRecord: (record) => {
+        if (invalidUtf8) return;
+        if (!NodeBuffer.isUtf8(record)) {
+          invalidUtf8 = true;
+          return;
+        }
+        if (expectRenameOrigin) {
+          expectRenameOrigin = false;
+          const rel = toCwdRel(record.toString("utf8"));
+          if (rel !== null) dirtyCwdPaths.add(rel);
+          return;
+        }
+        if (record.length <= 3) return;
+        const x = record[0]!;
+        const y = record[1]!;
+        // 'R' = 82, 'C' = 67: porcelain -z emits an extra NUL-terminated origin path next.
+        expectRenameOrigin = x === 82 || x === 67 || y === 82 || y === 67;
+        const rawPath = record.subarray(3).toString("utf8");
+        // '!' = 33: ignored entry (`!! path/` for collapsed ignored directory, `!! path` for file).
+        if (x === 33 && y === 33) {
+          const rel = toCwdRel(rawPath);
+          if (rel === null) return;
+          if (rawPath.endsWith("/")) {
+            ignoredDirs.add(rel);
+          } else {
+            ignoredFiles.add(rel);
+          }
+          return;
+        }
+        const rel = toCwdRel(rawPath);
+        if (rel !== null) {
+          dirtyCwdPaths.add(rel);
+        }
+      },
+    });
+    if (invalidUtf8) {
+      return yield* new VcsProcessExitError({
+        operation: input.operation,
+        command: "git status",
+        cwd: input.cwd,
+        exitCode: 1,
+        detail: "Cannot capture recovery fidelity for non-UTF-8 paths.",
+        failureKind: "command-failed",
+      });
+    }
+    const untrackedPaths = yield* collectUntrackedPathsForFidelity({
+      operation: input.operation,
+      cwd: input.cwd,
+      scope: input.scope,
+    });
+    return { untrackedPaths, ignoredDirs, ignoredFiles, dirtyCwdPaths };
+  });
+
+  const collectPreRestoreIgnoredPaths = Effect.fnUntraced(function* (input: {
+    readonly operation: string;
+    readonly cwd: string;
+    readonly prefix: string;
+    readonly scope: ReadonlyArray<string>;
+    readonly excludePaths?: ReadonlyArray<string>;
+  }) {
+    const repoPaths: Array<string> = [];
+    const cwdPaths: Array<string> = [];
+    let invalidUtf8 = false;
+    yield* streamNullSeparatedGitRecords({
+      operation: input.operation,
+      cwd: input.cwd,
+      args: [
+        ...longPaths,
+        "-c",
+        "core.fsmonitor=false",
+        "ls-files",
+        "--full-name",
+        "--others",
+        "--ignored",
+        "--exclude-standard",
+        "-z",
+        "--",
+        ...input.scope,
+      ],
+      env: { GIT_OPTIONAL_LOCKS: "0" },
+      onRecord: (record) => {
+        if (invalidUtf8) return;
+        if (!NodeBuffer.isUtf8(record)) {
+          invalidUtf8 = true;
+          return;
+        }
+        const entry = record.toString("utf8");
+        if (entry.length === 0) return;
+        repoPaths.push(entry);
+        if (input.prefix !== "" && !entry.startsWith(input.prefix)) return;
+        const relFromCwd = entry.slice(input.prefix.length);
+        const stripped = relFromCwd.endsWith("/") ? relFromCwd.slice(0, -1) : relFromCwd;
+        if (stripped.length === 0 || isExcludedRelativePath(stripped, input.excludePaths)) {
+          return;
+        }
+        cwdPaths.push(relFromCwd);
+      },
+    });
+    if (invalidUtf8) {
+      return yield* new VcsProcessExitError({
+        operation: input.operation,
+        command: "git ls-files",
+        cwd: input.cwd,
+        exitCode: 1,
+        detail: "Cannot capture recovery fidelity for non-UTF-8 ignored paths.",
+        failureKind: "command-failed",
+      });
+    }
+    return { repoPaths, cwdPaths };
+  });
+
   const collectRepoFidelityInputs = Effect.fn("GitVcsDriver.collectRepoFidelityInputs")(
     function* (input: {
       readonly operation: string;
@@ -2145,7 +2789,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       readonly submoduleContextRefs?: ReadonlyArray<string>;
     }) {
       const scope = [".", ...excludedPathspecs(input.excludePaths)];
-      const candidatePaths = new Set<string>();
+      const preserveContentPaths = new Set<string>();
       let invalidUtf8 = false;
       const addRepoPath = (rawPath: string) => {
         const cleaned = rawPath.replace(/\/+$/, "");
@@ -2155,7 +2799,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         if (relFromCwd.length === 0 || isExcludedRelativePath(relFromCwd, input.excludePaths)) {
           return;
         }
-        candidatePaths.add(cleaned);
+        preserveContentPaths.add(relFromCwd);
       };
       const streamPaths = (args: ReadonlyArray<string>) =>
         streamNullSeparatedGitRecords({
@@ -2207,43 +2851,17 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         ]);
       }
 
-      // Status captures all modified, staged, deleted, renamed, intent-to-add, and untracked paths.
-      let expectRenameOrigin = false;
-      yield* streamNullSeparatedGitRecords({
-        operation: input.operation,
-        cwd: input.cwd,
-        args: [
-          ...longPaths,
-          "-c",
-          "core.fsmonitor=false",
-          "status",
-          "--porcelain=v1",
-          "-z",
-          "--untracked-files=all",
-          "--ignored=no",
-          "--",
-          ...scope,
-        ],
-        env: { GIT_OPTIONAL_LOCKS: "0" },
-        onRecord: (record) => {
-          if (invalidUtf8) return;
-          if (!NodeBuffer.isUtf8(record)) {
-            invalidUtf8 = true;
-            return;
-          }
-          if (expectRenameOrigin) {
-            expectRenameOrigin = false;
-            addRepoPath(record.toString("utf8"));
-            return;
-          }
-          if (record.length <= 3) return;
-          const x = record[0]!;
-          const y = record[1]!;
-          // 'R' = 82, 'C' = 67: porcelain -z emits an extra NUL-terminated origin path next.
-          expectRenameOrigin = x === 82 || x === 67 || y === 82 || y === 67;
-          addRepoPath(record.subarray(3).toString("utf8"));
-        },
-      });
+      const { untrackedPaths, ignoredDirs, ignoredFiles, dirtyCwdPaths } =
+        yield* collectRepoFidelityStatus({
+          operation: input.operation,
+          cwd: input.cwd,
+          prefix: input.prefix,
+          scope,
+          ...(input.excludePaths === undefined ? {} : { excludePaths: input.excludePaths }),
+        });
+      for (const dirtyPath of dirtyCwdPaths) {
+        preserveContentPaths.add(dirtyPath);
+      }
 
       if (input.headCommit !== null) {
         yield* streamPaths([
@@ -2292,14 +2910,18 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         });
       }
 
-      const untrackedPaths = yield* collectUntrackedPathsForFidelity({
-        operation: input.operation,
-        cwd: input.cwd,
-        scope,
-      });
       for (const untrackedPath of untrackedPaths) {
         addRepoPath(untrackedPath);
       }
+
+      const { repoPaths: preRestoreIgnoredRepoPaths, cwdPaths: preRestoreIgnoredCwdPaths } =
+        yield* collectPreRestoreIgnoredPaths({
+          operation: input.operation,
+          cwd: input.cwd,
+          prefix: input.prefix,
+          scope,
+          ...(input.excludePaths === undefined ? {} : { excludePaths: input.excludePaths }),
+        });
 
       if (invalidUtf8) {
         return yield* new VcsProcessExitError({
@@ -2311,7 +2933,14 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           failureKind: "command-failed",
         });
       }
-      return { candidatePaths, untrackedPaths };
+      return {
+        preserveContentPaths,
+        untrackedPaths,
+        ignoredDirs,
+        ignoredFiles,
+        preRestoreIgnoredRepoPaths,
+        preRestoreIgnoredCwdPaths,
+      };
     },
   );
 
@@ -2515,11 +3144,15 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
   };
   type HasCheckpointRefInput = Parameters<VcsDriver.VcsCheckpointOps["hasCheckpointRef"]>[0] & {
     readonly traversal?: SubmoduleTraversalContext;
+    readonly recoveryFidelity?: VcsCheckpointRecoveryFidelity;
   };
   type RestoreCheckpointInternalInput = VcsDriver.VcsRestoreCheckpointInput & {
     readonly traversal?: SubmoduleTraversalContext;
   };
   type DeleteCheckpointRefsInternalInput = VcsDriver.VcsDeleteCheckpointRefsInput & {
+    readonly traversal?: SubmoduleTraversalContext;
+  };
+  type VerifyRecoveryFidelityInternalInput = VcsDriver.VcsVerifyRecoveryFidelityInput & {
     readonly traversal?: SubmoduleTraversalContext;
   };
   type CaptureHeadCheckpointInternalInput = VcsDriver.VcsCaptureHeadCheckpointInput & {
@@ -3437,6 +4070,21 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           ),
         );
 
+        // Validate strict submodules before capturing fidelity or publishing refs so invalid
+        // submodule layouts fail closed cleanly and fidelity knows every submodule boundary.
+        const strictSubmodulesResult =
+          input.strictSubmodules === true
+            ? yield* listStrictSubmodules({
+                cwd: input.cwd,
+                commitOids: [commitOid],
+                ...(input.excludePaths === undefined ? {} : { excludePaths: input.excludePaths }),
+                ...(input.submoduleContextRefs === undefined
+                  ? {}
+                  : { checkpointRefs: input.submoduleContextRefs }),
+                ...(input.traversal === undefined ? {} : { traversal: input.traversal }),
+              })
+            : null;
+
         let rootFidelityCaptured = false;
         if (input.recoveryFidelity !== undefined) {
           const userIndexPath = indexPath ?? (yield* resolveIndexPath(operation, input.cwd));
@@ -3477,7 +4125,14 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
             ),
           );
           const resolvedHead = headExists ? (head ?? (yield* resolveHeadCommit(input.cwd))) : null;
-          const { candidatePaths, untrackedPaths } = yield* collectRepoFidelityInputs({
+          const {
+            preserveContentPaths,
+            untrackedPaths,
+            ignoredDirs,
+            ignoredFiles,
+            preRestoreIgnoredRepoPaths,
+            preRestoreIgnoredCwdPaths,
+          } = yield* collectRepoFidelityInputs({
             operation,
             cwd: input.cwd,
             prefix,
@@ -3489,6 +4144,61 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
               ? {}
               : { submoduleContextRefs: input.submoduleContextRefs }),
           });
+          const autocrlfValue = CheckpointCaptureIndex.lastConfigValue(
+            config.stdout,
+            "core.autocrlf",
+          );
+          const eolValue = CheckpointCaptureIndex.lastConfigValue(config.stdout, "core.eol");
+          const attributesFileValue = CheckpointCaptureIndex.lastConfigValue(
+            config.stdout,
+            "core.attributesfile",
+          );
+          const hasFilterConfig = /(?:^|\0)filter\./.test(config.stdout);
+          const hasRepoAttributes =
+            (yield* fileSystem
+              .exists(path.join(gitCommonDir, "info", "attributes"))
+              .pipe(Effect.orElseSucceed(() => false))) ||
+            (yield* execute({
+              operation,
+              cwd: input.cwd,
+              args: [
+                ...longPaths,
+                "-c",
+                "core.fsmonitor=false",
+                "ls-files",
+                "--cached",
+                "--others",
+                "--exclude-standard",
+                "-z",
+                "--",
+                ":(top,literal).gitattributes",
+                ":(top,glob)**/.gitattributes",
+              ],
+              env: { GIT_OPTIONAL_LOCKS: "0" },
+              maxOutputBytes: 1,
+              outputMode: "truncate",
+              allowNonZeroExit: true,
+            }).pipe(
+              Effect.map((result) => result.exitCode === 0 && result.stdout.length > 0),
+              Effect.orElseSucceed(() => true),
+            ));
+          const preserveAllContent =
+            hasFilterConfig ||
+            hasRepoAttributes ||
+            (autocrlfValue != null &&
+              (autocrlfValue.toLowerCase() === "input" ||
+                CheckpointCaptureIndex.gitBool(autocrlfValue))) ||
+            (eolValue != null && eolValue.trim().length > 0) ||
+            (attributesFileValue != null && attributesFileValue.trim().length > 0);
+          const submoduleRelPaths = new Set<string>();
+          const submoduleRealPaths = new Set<string>();
+          for (const sub of strictSubmodulesResult?.submodules ?? []) {
+            submoduleRealPaths.add(sub.realPath);
+            const rel = path.relative(realCwd, sub.realPath).split(path.sep).join("/");
+            if (rel.length > 0 && !rel.startsWith("..") && !path.isAbsolute(rel)) {
+              submoduleRelPaths.add(rel);
+            }
+          }
           yield* captureRepoFidelity({
             handle: input.recoveryFidelity,
             operation,
@@ -3497,8 +4207,16 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
             topLevel: realTopLevel,
             headCommit: resolvedHead,
             indexPath: userIndexPath,
-            candidatePaths,
+            preserveContentPaths,
+            preserveAllContent,
             untrackedPaths,
+            ignoredDirs,
+            ignoredFiles,
+            preRestoreIgnoredRepoPaths,
+            preRestoreIgnoredCwdPaths,
+            excludePaths: input.excludePaths ?? [],
+            submoduleRelPaths,
+            submoduleRealPaths,
           });
           rootFidelityCaptured = true;
         }
@@ -3513,7 +4231,16 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
             operation,
             cwd: input.cwd,
             args: [...durableWrite, "update-ref", input.indexCheckpointRef, rootIndexCommitOid],
-          });
+          }).pipe(
+            Effect.onError(() =>
+              execute({
+                operation,
+                cwd: input.cwd,
+                args: ["update-ref", "-d", input.checkpointRef, commitOid],
+                allowNonZeroExit: true,
+              }).pipe(Effect.ignore),
+            ),
+          );
         }
         if (captureIndex !== undefined && keptIndex) {
           yield* captureIndexes.save({
@@ -3528,6 +4255,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
             commitOid,
             rootIndexCaptured: rootIndexCommitOid !== null,
             rootFidelityCaptured,
+            strictSubmodulesResult,
           };
         }
         // A turn start is committed at the previous checkpoint's time, after `landedOn`.
@@ -3543,73 +4271,65 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           commitOid,
           rootIndexCaptured: rootIndexCommitOid !== null,
           rootFidelityCaptured,
+          strictSubmodulesResult,
         };
       }).pipe(Effect.ensuring(cleanupTempIndex));
 
-      const { range, commitOid, rootIndexCaptured, rootFidelityCaptured } = captureResult;
+      const { range, rootIndexCaptured, rootFidelityCaptured, strictSubmodulesResult } =
+        captureResult;
 
       // The tree records only each submodule's HEAD, so submodules keep their own ref.
-      if (input.strictSubmodules === true) {
+      if (input.strictSubmodules === true && strictSubmodulesResult !== null) {
         let allSubmodulesIndexCaptured = rootIndexCaptured;
         let allSubmodulesFidelityCaptured = rootFidelityCaptured;
-        yield* listStrictSubmodules({
-          cwd: input.cwd,
-          commitOids: [commitOid],
-          ...(input.excludePaths === undefined ? {} : { excludePaths: input.excludePaths }),
-          ...(input.submoduleContextRefs === undefined
-            ? {}
-            : { checkpointRefs: input.submoduleContextRefs }),
-          ...(input.traversal === undefined ? {} : { traversal: input.traversal }),
-        }).pipe(
-          Effect.flatMap(({ traversal, submodules }) =>
-            Effect.forEach(
-              submodules,
-              (sub) => {
-                let subIndexCaptured = false;
-                let subFidelityCaptured = false;
-                return captureCheckpointWithTraversal({
-                  cwd: sub.cwd,
-                  checkpointRef: input.checkpointRef,
-                  ...(input.indexCheckpointRef === undefined
-                    ? {}
-                    : {
-                        indexCheckpointRef: input.indexCheckpointRef,
-                        onConfirmedIndexCaptured: () => {
-                          subIndexCaptured = true;
-                        },
-                      }),
-                  ...(input.recoveryFidelity === undefined
-                    ? {}
-                    : {
-                        recoveryFidelity: input.recoveryFidelity,
-                        onConfirmedFidelityCaptured: () => {
-                          subFidelityCaptured = true;
-                        },
-                      }),
-                  ...(input.requireCompleteSnapshot === undefined
-                    ? {}
-                    : { requireCompleteSnapshot: input.requireCompleteSnapshot }),
-                  ...(input.submoduleContextRefs === undefined
-                    ? {}
-                    : { submoduleContextRefs: input.submoduleContextRefs }),
-                  strictSubmodules: true,
-                  traversal: childSubmoduleTraversal(traversal, sub),
-                }).pipe(
-                  Effect.tap(() =>
-                    Effect.sync(() => {
-                      if (input.indexCheckpointRef !== undefined && !subIndexCaptured) {
-                        allSubmodulesIndexCaptured = false;
-                      }
-                      if (input.recoveryFidelity !== undefined && !subFidelityCaptured) {
-                        allSubmodulesFidelityCaptured = false;
-                      }
-                    }),
-                  ),
-                );
-              },
-              { discard: true },
-            ),
-          ),
+        const { traversal, submodules } = strictSubmodulesResult;
+        yield* Effect.forEach(
+          submodules,
+          (sub) => {
+            let subIndexCaptured = false;
+            let subFidelityCaptured = false;
+            return captureCheckpointWithTraversal({
+              cwd: sub.cwd,
+              checkpointRef: input.checkpointRef,
+              ...(input.indexCheckpointRef === undefined
+                ? {}
+                : {
+                    indexCheckpointRef: input.indexCheckpointRef,
+                    onConfirmedIndexCaptured: () => {
+                      subIndexCaptured = true;
+                    },
+                  }),
+              ...(input.recoveryFidelity === undefined
+                ? {}
+                : {
+                    recoveryFidelity: input.recoveryFidelity,
+                    onConfirmedFidelityCaptured: () => {
+                      subFidelityCaptured = true;
+                    },
+                  }),
+              ...(input.requireCompleteSnapshot === undefined
+                ? {}
+                : { requireCompleteSnapshot: input.requireCompleteSnapshot }),
+              ...(input.submoduleContextRefs === undefined
+                ? {}
+                : { submoduleContextRefs: input.submoduleContextRefs }),
+              strictSubmodules: true,
+              traversal: childSubmoduleTraversal(traversal, sub, submodules),
+            }).pipe(
+              Effect.tap(() =>
+                Effect.sync(() => {
+                  if (input.indexCheckpointRef !== undefined && !subIndexCaptured) {
+                    allSubmodulesIndexCaptured = false;
+                  }
+                  if (input.recoveryFidelity !== undefined && !subFidelityCaptured) {
+                    allSubmodulesFidelityCaptured = false;
+                  }
+                }),
+              ),
+            );
+          },
+          { discard: true },
+        ).pipe(
           Effect.onError(() =>
             deleteCheckpointRefsWithTraversal({
               cwd: input.cwd,
@@ -3653,7 +4373,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
               captureCheckpointWithTraversal({
                 cwd: sub.cwd,
                 checkpointRef: input.checkpointRef,
-                traversal: childSubmoduleTraversal(traversal, sub),
+                traversal: childSubmoduleTraversal(traversal, sub, submodules),
               }).pipe(
                 Effect.catch((cause) =>
                   Effect.logWarning("submodule checkpoint capture failed", {
@@ -3664,7 +4384,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
                       deleteCheckpointRefsWithTraversal({
                         cwd: sub.cwd,
                         checkpointRefs: [input.checkpointRef],
-                        traversal: childSubmoduleTraversal(traversal, sub),
+                        traversal: childSubmoduleTraversal(traversal, sub, submodules),
                       }).pipe(Effect.ignore),
                     ),
                   ),
@@ -3755,7 +4475,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
             checkpointRef: input.checkpointRef,
             head: subHead,
             ...(input.seenAt === undefined ? {} : { seenAt: input.seenAt }),
-            traversal: childSubmoduleTraversal(traversal, sub),
+            traversal: childSubmoduleTraversal(traversal, sub, submodules),
           });
         }
       }).pipe(
@@ -3776,12 +4496,23 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     function* (input) {
       const commit = yield* resolveCheckpointCommit(input.cwd, input.checkpointRef);
       if (commit === null) return false;
+      const realCwd =
+        input.recoveryFidelity === undefined
+          ? undefined
+          : yield* fileSystem
+              .realPath(input.cwd)
+              .pipe(Effect.orElseSucceed(() => path.resolve(input.cwd)));
+      const compensationSnapshot =
+        realCwd === undefined
+          ? undefined
+          : getRepoFidelitySnapshot(input.recoveryFidelity, realCwd);
       if (input.preserveIgnoredFiles === true) {
         yield* inspectIgnoredFilesForRestore({
           operation: "GitVcsDriver.checkpoints.hasCheckpointRef",
           cwd: input.cwd,
           commitOid: commit,
           ...(input.excludePaths === undefined ? {} : { excludePaths: input.excludePaths }),
+          ...(compensationSnapshot === undefined ? {} : { compensationSnapshot }),
         });
       }
       if (input.strictSubmodules !== true) return true;
@@ -3805,7 +4536,10 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           ...(input.preserveIgnoredFiles === undefined
             ? {}
             : { preserveIgnoredFiles: input.preserveIgnoredFiles }),
-          traversal: childSubmoduleTraversal(traversal, sub),
+          ...(input.recoveryFidelity === undefined
+            ? {}
+            : { recoveryFidelity: input.recoveryFidelity }),
+          traversal: childSubmoduleTraversal(traversal, sub, submodules),
         });
         if (!subExists) return false;
       }
@@ -3879,7 +4613,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           cwd: sub.cwd,
           fromCheckpointRef: from,
           toCheckpointRef: input.toCheckpointRef,
-          traversal: childSubmoduleTraversal(traversal, sub),
+          traversal: childSubmoduleTraversal(traversal, sub, submodules),
         });
         if (!copied) return false;
       }
@@ -3941,6 +4675,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
             cwd: input.cwd,
             commitOid,
             ...(input.excludePaths === undefined ? {} : { excludePaths: input.excludePaths }),
+            ...(fidelitySnapshot === undefined ? {} : { compensationSnapshot: fidelitySnapshot }),
           });
           allIgnoredProtected = true;
         }
@@ -3960,7 +4695,11 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         const preRestoreSubmodules = preRestoreResult?.submodules ?? [];
         if (input.strictSubmodules === true && preRestoreResult !== null) {
           for (const sub of preRestoreSubmodules) {
-            const subTraversal = childSubmoduleTraversal(preRestoreResult.traversal, sub);
+            const subTraversal = childSubmoduleTraversal(
+              preRestoreResult.traversal,
+              sub,
+              preRestoreSubmodules,
+            );
             const subExists = yield* hasCheckpointRefWithTraversal({
               cwd: sub.cwd,
               checkpointRef: input.checkpointRef,
@@ -3971,6 +4710,9 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
               ...(input.preserveIgnoredFiles === undefined
                 ? {}
                 : { preserveIgnoredFiles: input.preserveIgnoredFiles }),
+              ...(input.recoveryFidelity === undefined
+                ? {}
+                : { recoveryFidelity: input.recoveryFidelity }),
               traversal: subTraversal,
             });
             if (!subExists) {
@@ -4417,7 +5159,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
               },
               fallbackToHead: false,
               strictSubmodules: true,
-              traversal: childSubmoduleTraversal(postRestoreResult.traversal, sub),
+              traversal: childSubmoduleTraversal(postRestoreResult.traversal, sub, submodules),
             }).pipe(
               Effect.tapError(() =>
                 Effect.sync(() => {
@@ -4483,7 +5225,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
                     ? {}
                     : { preserveIgnoredFiles: input.preserveIgnoredFiles }),
                   fallbackToHead: false,
-                  traversal: childSubmoduleTraversal(traversal, sub),
+                  traversal: childSubmoduleTraversal(traversal, sub, submodules),
                 }).pipe(
                   Effect.catch((cause) =>
                     Effect.logWarning("submodule checkpoint restore failed", {
@@ -4555,11 +5297,87 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           ...(input.submoduleContextRefs === undefined
             ? {}
             : { submoduleContextRefs: input.submoduleContextRefs }),
-          traversal: childSubmoduleTraversal(listed.traversal, sub),
+          traversal: childSubmoduleTraversal(listed.traversal, sub, listed.submodules),
         });
       }
     },
   );
+
+  const verifyRecoveryFidelityWithTraversal: (
+    input: VerifyRecoveryFidelityInternalInput,
+  ) => Effect.Effect<boolean, VcsError> = Effect.fn(
+    "GitVcsDriver.checkpoints.verifyRecoveryFidelity",
+  )(function* (input) {
+    const operation = "GitVcsDriver.checkpoints.verifyRecoveryFidelity";
+    const realCwd = yield* fileSystem
+      .realPath(input.cwd)
+      .pipe(Effect.orElseSucceed(() => path.resolve(input.cwd)));
+    const snapshot = getRepoFidelitySnapshot(input.recoveryFidelity, realCwd);
+    if (snapshot === undefined) {
+      return false;
+    }
+    const prefixResult = yield* execute({
+      operation,
+      cwd: input.cwd,
+      args: ["rev-parse", "--show-prefix"],
+    });
+    const prefix = prefixResult.stdout.replace(/\n$/, "");
+    const scope = [".", ...excludedPathspecs(input.excludePaths)];
+    const currentHead = yield* resolveHeadCommit(input.cwd);
+    const { untrackedPaths, ignoredDirs, ignoredFiles } = yield* collectRepoFidelityStatus({
+      operation,
+      cwd: input.cwd,
+      prefix,
+      scope,
+      ...(input.excludePaths === undefined ? {} : { excludePaths: input.excludePaths }),
+    });
+    const rootMatches = yield* verifyRepoFidelity({
+      snapshot,
+      currentHead,
+      currentUntrackedPaths: untrackedPaths,
+      currentIgnoredDirs: ignoredDirs,
+      currentIgnoredFiles: ignoredFiles,
+      requireExactIgnoredSets: true,
+      platform: hostPlatform,
+    });
+    if (!rootMatches) {
+      return false;
+    }
+    if (input.strictSubmodules !== true) {
+      return true;
+    }
+    const { traversal, submodules } = yield* listStrictSubmodules({
+      cwd: input.cwd,
+      ...(input.excludePaths === undefined ? {} : { excludePaths: input.excludePaths }),
+      ...(input.submoduleContextRefs === undefined
+        ? {}
+        : { checkpointRefs: input.submoduleContextRefs }),
+      ...(input.traversal === undefined ? {} : { traversal: input.traversal }),
+    });
+    if (submodules.length !== snapshot.submoduleRealPaths.size) {
+      return false;
+    }
+    for (const sub of submodules) {
+      if (!snapshot.submoduleRealPaths.has(sub.realPath)) {
+        return false;
+      }
+    }
+    for (const sub of submodules) {
+      const subMatches = yield* verifyRecoveryFidelityWithTraversal({
+        cwd: sub.cwd,
+        recoveryFidelity: input.recoveryFidelity,
+        strictSubmodules: true,
+        ...(input.submoduleContextRefs === undefined
+          ? {}
+          : { submoduleContextRefs: input.submoduleContextRefs }),
+        traversal: childSubmoduleTraversal(traversal, sub, submodules),
+      });
+      if (!subMatches) {
+        return false;
+      }
+    }
+    return true;
+  });
 
   const checkpoints: VcsDriver.VcsCheckpointOps = {
     // A kept index that turns out stale costs one more capture, rebuilt as before.
@@ -4956,6 +5774,8 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     }),
 
     deleteCheckpointRefs: (input) => deleteCheckpointRefsWithTraversal(input),
+
+    verifyRecoveryFidelity: (input) => verifyRecoveryFidelityWithTraversal(input),
   };
 
   return {
