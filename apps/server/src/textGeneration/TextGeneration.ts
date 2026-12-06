@@ -42,6 +42,7 @@ export class TextGeneration extends Context.Service<TextGeneration, ProviderText
 ) {}
 
 type TextGenerationOp =
+  | "generateThreadGroups"
   | "generateCommitMessage"
   | "generatePrContent"
   | "generateBranchName"
@@ -174,6 +175,14 @@ export const make = Effect.gen(function* () {
     );
   });
   return TextGeneration.of({
+    generateThreadGroups: Effect.fn("TextGeneration.generateThreadGroups")(function (input) {
+      return generate(
+        "generateThreadGroups",
+        input.modelSelection,
+        null,
+        (service, modelSelection) => service.generateThreadGroups({ ...input, modelSelection }),
+      );
+    }),
     generateCommitMessage: Effect.fn("TextGeneration.generateCommitMessage")(function (input) {
       return generate(
         "generateCommitMessage",

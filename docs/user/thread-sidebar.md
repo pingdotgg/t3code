@@ -45,6 +45,18 @@ Enabled by default (**Settings → General → Working section**, per device). U
 
 While enabled, Active is sorted by most recent return (manual reordering is paused until you turn it off).
 
+### Thread groups
+
+A group keeps threads with a shared goal together in the sidebar. Its threads can be in different projects and on different machines.
+
+- **Add threads** (web/desktop): Open **Add to group** in a thread's menu and pick a group, or choose **New group…** to name one. Select several threads first to add them together. **Remove from group** takes a thread out.
+- **Organize** (web/desktop): **Organize** at the top of the sidebar sends the titles of your ungrouped threads to the text generation model on the machine you pick. Review the suggested groups before you apply them. Agents can group threads too, so a scheduled task can keep your sidebar organized.
+- **What each row shows**: Only the details that differ between the group's threads: machine, model, pull request, or project. Details that all threads share are left out.
+- **Act on the group** (web/desktop): The group's **⋯** menu settles, reopens, snoozes, wakes, renames, or ungroups all of its threads. Each thread still has its own menu and hover controls.
+- **Working section**: While one thread in a group is running, the whole group waits in **Working**. It returns when every thread finishes or one needs your input. Pin any thread in the group to keep the group in view.
+
+Mobile shows groups. Create and edit them on web or desktop. Threads on a machine with an older server cannot join a group until you update it.
+
 ### Group threads by project (beta)
 
 Enable **Settings → Labs → Boring sidebar (group by project)** on web, desktop, or mobile (per device) to group active threads into collapsible project folders. Pinned threads stay above; Snoozed and Settled stay below. In this mode, the Working section and active thread reordering are disabled (dragging a thread onto the composer on web/desktop still works).
