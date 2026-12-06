@@ -549,12 +549,14 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     const offersLogin = process.argv[3] && (params.clientInfo?.name !== "t3-code-session-manager" || params.clientCapabilities?.auth?.terminal);
     send({
       id,
-      result: { protocolVersion: 1, agentCapabilities: { loadSession: !!process.argv[3] }, authMethods: offersLogin ? [{id:"login", name:"Sign in", type:"terminal"}] : [], agentInfo: { name: "fake", version: "1.5.9" } },
+      result: { protocolVersion: 1, agentCapabilities: { loadSession: !!process.argv[3], sessionCapabilities:{list:{}} }, authMethods: offersLogin ? [{id:"login", name:"Sign in", type:"terminal"}] : [], agentInfo: { name: "fake", version: "1.5.9" } },
     });
   } else if (method === "session/load") {
-    send(readFileSync(process.argv[3], "utf8") === "valid"
+    send(readFileSync(process.argv[3], "utf8") === "valid" && params.sessionId !== "excluded"
       ? { id, result: {} }
       : { id, error: { code: -32000, message: "Authorization required" } });
+  } else if (method === "session/list") {
+    send({id,result:{sessions:[]}});
   } else if (method === "session/new") {
     if (process.argv[3]) appendFileSync(process.argv[3] + ".created", "session\\n");
     const modelIds = JSON.parse(readFileSync(process.argv[2], "utf8"));
@@ -855,6 +857,7 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
     spawn: { readonly command: string; readonly args: ReadonlyArray<string> },
     version: string,
     token?: string,
+    local = false,
   ) =>
     AcpRegistryDriver.create({
       instanceId,
@@ -862,6 +865,7 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
       enabled: true,
       environment: token === undefined ? [] : [{ name: "TOKEN", value: token, sensitive: true }],
       config: decodeSettings({
+        ...(local ? { source: "local", commandPath: spawn.command } : {}),
         agentId: "test-agent",
         authMethodId: token === undefined ? "" : "login",
       }),
@@ -903,9 +907,11 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
         let viewed: ReadonlyArray<{ nativeId: string; cwd: string }> | null =
           mode === "credentials" ? [] : null;
         const instance = yield* createRegistryInstance(
-          identity.instanceId,
+          ProviderInstanceId.make(mode === "credentials" ? "credentials" : "lookup"),
           { command: process.execPath, args: [agent, path.join(cwd, "models"), credential] },
           "1.0.0",
+          undefined,
+          true,
         ).pipe(
           Effect.provideService(ProviderHost.ProviderHost, {
             ...host,
@@ -925,14 +931,26 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
         );
         const snapshot = yield* Fiber.join(initialized);
         expect(Option.getOrThrow(snapshot).message).toBeUndefined();
+        expect(Option.getOrThrow(snapshot).version).toBe("1.5.9");
         expect(yield* fs.exists(credential + ".created")).toBe(false);
         viewed = [
-          { nativeId: "primary", cwd },
+          { nativeId: "excluded", cwd },
           { nativeId: "secondary", cwd },
         ];
+        const denied = yield* instance.snapshot.streamChanges.pipe(
+          Stream.filter(
+            (snapshot) => snapshot.message === "The ACP agent could not reopen the conversation.",
+          ),
+          Stream.runHead,
+          Effect.forkScoped({ startImmediately: true }),
+        );
         yield* instance.snapshot.refresh.pipe(Effect.provideService(ExplicitProviderRefresh, true));
         const reads = yield* changes.pipe(Stream.take(2), Stream.runCollect);
-        expect(reads.map((read) => read.nativeId).sort()).toEqual(["primary", "secondary"]);
+        expect(reads.map((read) => read.nativeId).sort()).toEqual(["excluded", "secondary"]);
+        expect(reads[0]?.isSessionAccessDenied("excluded")).toBe(true);
+        expect(Option.getOrThrow(yield* Fiber.join(denied)).auth.status).not.toBe(
+          "unauthenticated",
+        );
         expect(yield* fs.exists(credential + ".created")).toBe(false);
       }),
   );

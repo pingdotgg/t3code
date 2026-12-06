@@ -68,6 +68,7 @@ import {
   probeAcpRegistryConfiguration,
   makeAcpRegistryManagementRuntime,
   nativeSessionCapabilities,
+  reportedAgentVersion,
   setAcpRegistryProvider,
 } from "./probe.ts";
 import { makeAcpRegistrySessionPages } from "./sessionPages.ts";
@@ -932,6 +933,10 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
         return {
           provider: {
             ...ready,
+            version:
+              effectiveConfig.source === "local"
+                ? (reportedAgentVersion(initialized.value).agentVersion ?? ready.version)
+                : ready.version,
             setup: {
               ...base.setup,
               canInstall: false,

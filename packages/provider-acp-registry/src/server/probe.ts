@@ -357,9 +357,7 @@ export function acpRegistryProbeResult(
     instanceId,
     ready: true,
     icon,
-    ...(started.initializeResult.agentInfo?.version?.trim()
-      ? { agentVersion: boundedText(started.initializeResult.agentInfo.version, MAX_ID_LENGTH) }
-      : {}),
+    ...reportedAgentVersion(started.initializeResult),
     authMethods: normalizeAcpRegistryAuthMethods(started.initializeResult.authMethods, spawn),
     sessionManagement: {
       ...nativeSessionCapabilities(started.initializeResult),
@@ -369,6 +367,11 @@ export function acpRegistryProbeResult(
     },
     ...configuration,
   });
+}
+
+export function reportedAgentVersion(initialized: EffectAcpSchema.InitializeResponse) {
+  const version = initialized.agentInfo?.version;
+  return version?.trim() ? { agentVersion: boundedText(version, MAX_ID_LENGTH) } : {};
 }
 
 export function nativeSessionCapabilities(initialized: EffectAcpSchema.InitializeResponse) {
@@ -687,7 +690,6 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
         const read =
           startResult.failure._tag === "AcpRequestError" &&
           startResult.failure.code === -32000 &&
-          !input.existingSessionId &&
           initialized?.agentCapabilities?.sessionCapabilities?.list != null
             ? yield* Effect.result(runtime.listSessions())
             : undefined;
