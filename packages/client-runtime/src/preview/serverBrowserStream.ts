@@ -274,6 +274,8 @@ export function createPreviewStreamClient(
   let control: PreviewStreamControl | null = null;
   let fileChooser: string | null = null;
   let selectMenu: string | null = null;
+  // Older servers ignore pause; their latest frame paints on resume so an idle page is not stale.
+  let pausedFrame: ArrayBuffer | null = null;
 
   // The server re-offers a picker still open, under a new id, when this viewer reattaches.
   const withdrawFileChooser = () => {
@@ -308,7 +310,9 @@ export function createPreviewStreamClient(
         failures = 0;
         ws.send(ACK_MESSAGE);
         // An empty message is the server timing the link by its ack.
-        if (!paused && event.data.byteLength > 0) events.onFrame(event.data);
+        if (event.data.byteLength === 0) return;
+        if (paused) pausedFrame = event.data;
+        else events.onFrame(event.data);
         return;
       }
       if (typeof event.data !== "string") return;
@@ -432,6 +436,7 @@ export function createPreviewStreamClient(
       if (socket !== ws) return;
       socket = null;
       control = null;
+      pausedFrame = null;
       withdrawFileChooser();
       withdrawSelectMenu();
       if (opened) events.onConnectedChange(false);
@@ -473,6 +478,9 @@ export function createPreviewStreamClient(
       if (socket?.readyState === WebSocket.OPEN) {
         socket.send(nextPaused ? PAUSE_MESSAGE : RESUME_MESSAGE);
       }
+      const frame = pausedFrame;
+      pausedFrame = null;
+      if (!nextPaused && frame) events.onFrame(frame);
     },
     stop: () => {
       stopped = true;
@@ -480,6 +488,7 @@ export function createPreviewStreamClient(
       const ws = socket;
       socket = null;
       control = null;
+      pausedFrame = null;
       withdrawFileChooser();
       withdrawSelectMenu();
       ws?.close();
