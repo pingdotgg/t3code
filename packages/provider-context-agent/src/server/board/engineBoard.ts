@@ -57,6 +57,11 @@ export interface EngineBoardAgent {
   readonly name: string;
   readonly goalInstanceId: string;
   readonly cardId: string | null;
+  /**
+   * The card's title as the app names it; null when the card is not in the current Goal's Plan,
+   * undefined when the answer does not say (a transcript's agent).
+   */
+  readonly cardTitle?: string | null;
   readonly role: ContextAgentBoardAgentRole;
   readonly status: ContextAgentBoardAgentStatus;
   readonly createdAt: number;
@@ -92,6 +97,8 @@ const EngineSubagent = Schema.Struct({
         goalInstanceId: Schema.String,
         cardId: Schema.NullOr(Schema.String),
         role: Schema.String,
+        // The status list names the card when it belongs to the conversation's current Goal.
+        cardTitle: Schema.optional(Schema.NullOr(Schema.String)),
       }),
     ),
   ),
@@ -120,6 +127,7 @@ const boardAgent = (item: unknown): Option.Option<EngineBoardAgent> =>
       name: agent.name,
       goalInstanceId: board.goalInstanceId,
       cardId: board.cardId,
+      ...(board.cardTitle === undefined ? {} : { cardTitle: board.cardTitle }),
       role: board.role,
       status: AGENT_STATUSES[agent.status],
       createdAt: agent.createdAt,
@@ -171,16 +179,15 @@ const readSession = <A>(
   );
 
 /**
- * The conversation's agents that its board started, oldest first. The brief list leaves out all but
- * the start of each task and answer, which the board does not show and which make the full list
- * hundreds of kilobytes; an app older than the option answers the full list.
+ * The conversation's agents that its board started, oldest first, from the app's status list:
+ * each agent's state and card without its task or answer, which the board does not show.
  */
 export const readBoardAgents = (
   httpClient: HttpClient.HttpClient,
   appUrl: string,
   sessionId: string,
 ): Effect.Effect<EngineRead<ReadonlyArray<EngineBoardAgent>>> =>
-  readSession(httpClient, appUrl, sessionId, "subagents?brief=1", (body) =>
+  readSession(httpClient, appUrl, sessionId, "subagents/status", (body) =>
     Option.map(decodeSubagentList(body), (items) =>
       items.flatMap((item) => Option.toArray(boardAgent(item))),
     ),
