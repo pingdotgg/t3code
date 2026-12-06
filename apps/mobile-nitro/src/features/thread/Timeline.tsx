@@ -1243,9 +1243,10 @@ function ProposedPlan(props: { readonly markdown: string }) {
 
   return (
     <View layout={{ paddingLeft: 16, paddingRight: 16, paddingBottom: 12 }}>
-      <View
-        layout={{ gap: 12, padding: 16, borderWidth: 1 }}
-        style={{ background: theme.cardAlt, cornerRadius: 20, borderColor: theme.border }}
+      <SurfaceFrame
+        tokens={theme.surfaceTokens.panel}
+        cornerRadius={20}
+        contentLayout={{ gap: 12, padding: 16 }}
       >
         <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
           <Text fontSize={16} fontWeight="bold" color={theme.foreground} layout={{ flex: 1 }}>
@@ -1271,7 +1272,7 @@ function ProposedPlan(props: { readonly markdown: string }) {
             }}
           />
         </View>
-      </View>
+      </SurfaceFrame>
     </View>
   );
 }

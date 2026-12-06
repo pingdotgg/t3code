@@ -3,7 +3,10 @@ import {
   sourceControlClients,
 } from "@t3tools/client-runtime/source-control-clients";
 import { INLINE_CODE_FILE_LINK_REGEX } from "@t3tools/shared/markdownLinks";
-import { MOBILE_TABLE_LAYOUT } from "@t3tools/shared/mobileSurfaceStyle";
+import {
+  MOBILE_TABLE_LAYOUT,
+  type MarkdownTableAlignment,
+} from "@t3tools/shared/mobileSurfaceStyle";
 import {
   flattenThemeColor,
   isDarkThemeColor,
@@ -105,6 +108,21 @@ function hostLinkVariants(linkColor: string) {
 // Keyed by theme, resolver, and typography key so mounting a row costs no serialization.
 const styleJsons = new WeakMap<Theme, WeakMap<MessageResolver, Map<string, string>>>();
 
+type MarkdownStyleOptions =
+  | "plain"
+  | "framed-table"
+  | "framed-code"
+  | {
+      readonly mode: "table-cell";
+      readonly isHeader: boolean;
+      readonly alignment?: MarkdownTableAlignment;
+    };
+
+function styleOptionsKey(options: MarkdownStyleOptions): string {
+  if (typeof options === "string") return options;
+  return `table-cell:${options.isHeader ? "h" : "b"}:${options.alignment ?? "left"}`;
+}
+
 /**
  * The renderer's StyleConfig as flat keys, mirroring apps/mobile's `enrichedStyle()` for an
  * assistant message. Every color the renderer reads is set: the native side has no defaults.
@@ -114,7 +132,7 @@ export function markdownStyleJson(
   theme: Theme,
   resolve: MessageResolver,
   typography?: AppearanceTypography,
-  framedTable = false,
+  options: MarkdownStyleOptions = "plain",
 ): string {
   let byResolver = styleJsons.get(theme);
   if (byResolver === undefined) {
@@ -126,11 +144,11 @@ export function markdownStyleJson(
     byTypography = new Map();
     byResolver.set(resolve, byTypography);
   }
-  const cacheKey = `${typography?.key ?? "default"}:${framedTable ? "framed" : "plain"}`;
+  const cacheKey = `${typography?.key ?? "default"}:${styleOptionsKey(options)}`;
   let json = byTypography.get(cacheKey);
   if (json === undefined) {
-    if (byTypography.size >= 16) byTypography.clear();
-    json = buildStyleJson(theme, resolve, typography, framedTable);
+    if (byTypography.size >= 32) byTypography.clear();
+    json = buildStyleJson(theme, resolve, typography, options);
     byTypography.set(cacheKey, json);
   }
   return json;
@@ -140,12 +158,18 @@ function buildStyleJson(
   theme: Theme,
   resolve: MessageResolver,
   typography?: AppearanceTypography,
-  framedTable = false,
+  options: MarkdownStyleOptions = "plain",
 ): string {
+  const mode = typeof options === "string" ? options : options.mode;
+  const framedTable = mode === "framed-table";
+  const framedCode = mode === "framed-code";
+  const tableCell = typeof options === "object" ? options : null;
   const sizes = resolveMarkdownFontSizes(
     typography?.appearance.baseFontSize ?? DEFAULT_BASE_FONT_SIZE,
     typography?.appearance.isCodeFontSizeCustom ? typography.appearance.codeFontSize : null,
   );
+  const tableFontSize = Math.max(12, Math.round(sizes.body * 0.93));
+  const tableLineHeight = Math.round(sizes.bodyLineHeight * 0.93);
   const uiFamily = typography?.nativeUiFonts.regular ?? SYSTEM;
   const uiMediumFamily = typography?.nativeUiFonts.medium ?? uiFamily;
   const uiBoldFamily = typography?.nativeUiFonts.bold ?? "";
@@ -157,6 +181,8 @@ function buildStyleJson(
   const dividerColor = hex(theme, v["--color-md-hr"]);
   const codeBlockSurface = theme.surfaceTokens.codeBlockSurface;
   const codeBackground = hex(theme, codeBlockSurface.backgroundColor);
+  // Zero-alpha dark/light RGB preserves ENRMColorIsDark() polarity for iOS scroll indicator contrast.
+  const framedCodeBackground = theme.appearance === "dark" ? "#00000000" : "#ffffff00";
   const codeBorderColor =
     codeBlockSurface.borderColor === "transparent"
       ? dividerColor
@@ -172,6 +198,24 @@ function buildStyleJson(
     MarginBottom: 8,
     LineHeight: sizes.bodyLineHeight,
   };
+  const paragraph =
+    tableCell === null
+      ? body
+      : {
+          FontSize: tableFontSize,
+          FontFamily: tableCell.isHeader
+            ? table.headerBold
+              ? uiBoldFamily || uiFamily
+              : uiMediumFamily
+            : uiFamily,
+          FontWeight: tableCell.isHeader ? (table.headerBold ? "600" : "500") : "",
+          Color: tableCell.isHeader && table.headerBold ? strongColor : bodyColor,
+          MarginTop: 0,
+          MarginBottom: 0,
+          LineHeight: tableLineHeight,
+          // NSTextAlignment: Left = 0, Center = 1, Right = 2.
+          TextAlign: tableCell.alignment === "center" ? 1 : tableCell.alignment === "right" ? 2 : 0,
+        };
   const block = {
     MarginTop: 4,
     MarginBottom: 12,
@@ -192,7 +236,7 @@ function buildStyleJson(
     };
   };
   const groups: Record<string, Record<string, string | number | boolean>> = {
-    paragraph: body,
+    paragraph,
     h1: heading(1),
     h2: heading(2),
     h3: heading(3),
@@ -206,7 +250,7 @@ function buildStyleJson(
     underline: { Color: bodyColor },
     code: {
       FontFamily: monoFamily,
-      FontSize: sizes.inlineCode,
+      FontSize: tableCell === null ? sizes.inlineCode : Math.min(sizes.inlineCode, tableFontSize),
       Color: hex(theme, v["--color-foreground-secondary"]),
       BackgroundColor: TRANSPARENT,
       BorderColor: TRANSPARENT,
@@ -214,11 +258,16 @@ function buildStyleJson(
     codeBlock: {
       ...body,
       ...block,
+      MarginTop: framedCode ? 0 : block.MarginTop,
+      MarginBottom: framedCode ? 0 : block.MarginBottom,
+      BorderRadius: framedCode ? 0 : block.BorderRadius,
+      BorderWidth: framedCode ? 0 : block.BorderWidth,
+      BorderColor: framedCode ? TRANSPARENT : block.BorderColor,
       FontFamily: monoFamily,
       FontSize: sizes.codeBlock,
       LineHeight: sizes.codeBlockLineHeight,
       Color: hex(theme, v["--color-md-code-text"]),
-      BackgroundColor: codeBackground,
+      BackgroundColor: framedCode ? framedCodeBackground : codeBackground,
       Padding: 12,
     },
     blockquote: {
@@ -248,8 +297,8 @@ function buildStyleJson(
       ...block,
       MarginTop: framedTable ? 0 : block.MarginTop,
       MarginBottom: framedTable ? 0 : block.MarginBottom,
-      FontSize: Math.max(12, Math.round(sizes.body * 0.93)),
-      LineHeight: Math.round(sizes.bodyLineHeight * 0.93),
+      FontSize: tableFontSize,
+      LineHeight: tableLineHeight,
       BorderWidth: HAIRLINE,
       BorderColor: table.hairline,
       BorderRadius: framedTable ? 0 : MOBILE_TABLE_LAYOUT.borderRadius,

@@ -1,4 +1,4 @@
-import type { SurfaceShadowToken, SurfaceTokens } from "@t3tools/shared/mobileSurfaceStyle";
+import type { SurfaceTokens } from "@t3tools/shared/mobileSurfaceStyle";
 import type { ComponentProps, ReactNode } from "react";
 import { View } from "nitro-ui-renderer";
 
@@ -30,23 +30,20 @@ function nitroSurfaceRimBackground(tokens: SurfaceTokens): NitroStyle["backgroun
   };
 }
 
-function nitroSurfaceBoxShadow(
-  shadow: SurfaceShadowToken | null,
-): NitroStyle["boxShadow"] | undefined {
-  if (shadow === null) return undefined;
-  return [
-    {
-      offsetX: 0,
-      offsetY: shadow.offsetY,
-      blurRadius: shadow.radius,
-      color: shadow.cssColor,
-    },
-  ];
+function nitroSurfaceBoxShadow(tokens: SurfaceTokens): NitroStyle["boxShadow"] | undefined {
+  const shadows = tokens.shadows ?? (tokens.shadow ? [tokens.shadow] : []);
+  if (shadows.length === 0) return undefined;
+  return shadows.map((shadow) => ({
+    offsetX: 0,
+    offsetY: shadow.offsetY,
+    blurRadius: shadow.radius,
+    color: shadow.cssColor,
+  }));
 }
 
 /**
- * Mirrors apps/mobile's SurfaceFrame in Nitro: drop shadow, 1pt vertical gradient rim, vertical
- * surface fill gradient, and optional inset top specular highlight.
+ * Mirrors apps/mobile's SurfaceFrame in Nitro: multi-layer drop shadows, 1pt vertical gradient rim,
+ * and vertical surface fill gradient.
  */
 export function SurfaceFrame(props: {
   readonly tokens: SurfaceTokens;
@@ -61,7 +58,7 @@ export function SurfaceFrame(props: {
   const rimWidth = props.rimWidth ?? 1;
   const hasGradientRim = tokens.rimColors !== null;
   const hasSolidBorder = !hasGradientRim && tokens.borderColor !== "transparent";
-  const boxShadow = nitroSurfaceBoxShadow(tokens.shadow);
+  const boxShadow = nitroSurfaceBoxShadow(tokens);
   const innerRadius = hasGradientRim ? Math.max(0, cornerRadius - rimWidth) : cornerRadius;
 
   const face = (
@@ -78,13 +75,6 @@ export function SurfaceFrame(props: {
       }}
     >
       {props.children}
-      {tokens.topHighlightColor ? (
-        <View
-          isUserInteractionEnabled={false}
-          layout={{ position: "absolute", top: 0, left: 0, right: 0, height: 1 }}
-          style={{ background: tokens.topHighlightColor }}
-        />
-      ) : null}
     </View>
   );
 

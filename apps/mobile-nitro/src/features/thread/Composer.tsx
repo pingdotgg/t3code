@@ -249,15 +249,8 @@ function ComposerSendPillSlot(props: {
         <Icon
           name={props.icon}
           size={iconSize}
-          color={
-            props.kind === "mic"
-              ? enabled
-                ? pill.iconColor
-                : pill.mutedForegroundColor
-              : enabled
-                ? pill.foregroundColor
-                : pill.mutedForegroundColor
-          }
+          color={props.kind === "mic" ? pill.iconColor : pill.foregroundColor}
+          opacity={enabled ? 1 : 0.58}
         />
       ) : null}
       {props.menu}
@@ -1371,7 +1364,7 @@ export function Composer(props: {
           </Text>
         </SurfaceFrame>
       )}
-      {/* Mirrors apps/mobile's ComposerSurface: gradient rim, vertical fill, specular edge, shadow. */}
+      {/* Mirrors apps/mobile's ComposerSurface: active surface style fill, rim, and shadow. */}
       <SurfaceFrame tokens={theme.surfaceTokens.composer} cornerRadius={pillRadius}>
         {/* One-line drafts carry their attachments in the bar, like apps/mobile. */}
         {(expanded && attachments.length > 0) || keptAttachments.length > 0 ? (

@@ -29,6 +29,7 @@ import {
 import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
+import { SurfaceFrame } from "../../ui/SurfaceFrame.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { MessageMarkdown } from "./MessageMarkdown.tsx";
 
@@ -39,12 +40,13 @@ const NO_LONGER_AVAILABLE = msg(
 export function Card(props: { readonly children: React.ReactNode }) {
   const theme = useTheme();
   return (
-    <View
-      layout={{ gap: 10, padding: 16, borderWidth: 1 }}
-      style={{ background: theme.cardAlt, cornerRadius: 20, borderColor: theme.border }}
+    <SurfaceFrame
+      tokens={theme.surfaceTokens.panel}
+      cornerRadius={20}
+      contentLayout={{ gap: 10, padding: 16 }}
     >
       {props.children}
-    </View>
+    </SurfaceFrame>
   );
 }
 
@@ -302,8 +304,10 @@ export function PendingUserInputCard(props: {
 
   if (collapsed) {
     return (
-      <View
-        layout={{
+      <SurfaceFrame
+        tokens={theme.surfaceTokens.panel}
+        cornerRadius={26}
+        contentLayout={{
           flexDirection: "row",
           alignItems: "center",
           gap: 8,
@@ -311,9 +315,7 @@ export function PendingUserInputCard(props: {
           paddingBottom: 6,
           paddingLeft: 16,
           paddingRight: 6,
-          borderWidth: 1,
         }}
-        style={{ background: theme.cardAlt, cornerRadius: 26, borderColor: theme.border }}
       >
         <Pressable
           onPress={() => setCollapsed(false)}
@@ -329,7 +331,7 @@ export function PendingUserInputCard(props: {
           <Icon name="chevron.up" size={12} color={theme.iconSubtle} />
         </Pressable>
         {stop}
-      </View>
+      </SurfaceFrame>
     );
   }
 
