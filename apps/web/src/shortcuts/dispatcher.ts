@@ -68,25 +68,43 @@ export function isInsideKeybindingCapture(target: EventTarget | null): boolean {
   return target instanceof Element && target.closest("[data-keybinding-capture]") !== null;
 }
 
-function scopeCommandHandler(scope: CommandScope, event: KeyboardEvent) {
+function scopeCommandHandler(
+  scope: CommandScope,
+  event: KeyboardEvent,
+  getFocusContext: () => Partial<ShortcutMatchContext>,
+) {
   if (event.isComposing || event.keyCode === 229) return undefined;
   const { commands, options } = scope;
   const command = resolveShortcutCommand(
     event,
     options.keybindings?.() ?? appAtomRegistry.get(primaryServerKeybindingsAtom),
-    { context: { ...readFocusContext(event), ...options.context?.() } },
+    {
+      getContext: () => ({ ...getFocusContext(), ...options.context?.() }),
+    },
   );
   return command === null ? undefined : commands[command];
 }
 
-function runScope(scope: CommandScope, event: KeyboardEvent): boolean {
+function runScope(
+  scope: CommandScope,
+  event: KeyboardEvent,
+  getFocusContext: () => Partial<ShortcutMatchContext>,
+): boolean {
   const { options } = scope;
   if (options.when && !options.when(event)) return false;
   if (options.onKeyDown && options.onKeyDown(event) !== false) return true;
-  const handler = scopeCommandHandler(scope, event);
+  const handler = scopeCommandHandler(scope, event, getFocusContext);
   if (handler === undefined) return false;
   if (blockConfirmationShortcut(event)) return true;
   return handler(event) !== false;
+}
+
+function createFocusContextReader(event: KeyboardEvent): () => Partial<ShortcutMatchContext> {
+  let cached: Partial<ShortcutMatchContext> | undefined;
+  return () => {
+    cached ??= readFocusContext(event);
+    return cached;
+  };
 }
 
 /**
@@ -94,18 +112,20 @@ function runScope(scope: CommandScope, event: KeyboardEvent): boolean {
  * consume it. Capture scopes have already run (and declined) by the time a widget sees it.
  */
 export function hasCommandForKeyDown(event: KeyboardEvent): boolean {
+  const getFocusContext = createFocusContextReader(event);
   return globalScopes.some(
     (scope) =>
       (!scope.options.when || scope.options.when(event)) &&
-      scopeCommandHandler(scope, event) !== undefined,
+      scopeCommandHandler(scope, event, getFocusContext) !== undefined,
   );
 }
 
 function runScopes(scopes: readonly CommandScope[], event: KeyboardEvent): boolean {
+  const getFocusContext = createFocusContextReader(event);
   for (let index = scopes.length - 1; index >= 0; index -= 1) {
     if (event.defaultPrevented) return true;
     const scope = scopes[index];
-    if (scope && runScope(scope, event)) return true;
+    if (scope && runScope(scope, event, getFocusContext)) return true;
   }
   return false;
 }

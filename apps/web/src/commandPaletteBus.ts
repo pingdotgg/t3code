@@ -38,9 +38,16 @@ export function openCommandPalette(detail: CommandPaletteOpenDetail = {}): void 
   }
 }
 
+let openCommandPalettePopups = 0;
+
+export function registerCommandPalettePopup(): () => void {
+  openCommandPalettePopups += 1;
+  return () => {
+    openCommandPalettePopups = Math.max(0, openCommandPalettePopups - 1);
+  };
+}
+
 /** True while the palette popup is on screen, including its closing animation. */
 export function isCommandPaletteOpen(): boolean {
-  return (
-    typeof document !== "undefined" && document.querySelector("[data-command-palette]") !== null
-  );
+  return openCommandPalettePopups > 0;
 }

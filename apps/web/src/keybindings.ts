@@ -12,7 +12,6 @@ import {
 import {
   duplicateSymbolLetterKey,
   isMacPlatform,
-  matchesKeybindingShortcut,
   matchesKeybindingShortcutModifiers,
   normalizeEventKey,
   resolveEventKeys,
@@ -61,6 +60,7 @@ interface ShortcutMatchOptions {
   platform?: string;
   keyboardLayoutMap?: ShortcutKeyboardLayoutMap;
   context?: Partial<ShortcutMatchContext>;
+  getContext?: () => Partial<ShortcutMatchContext>;
 }
 
 interface ResolvedShortcutLabelOptions extends ShortcutMatchOptions {
@@ -76,7 +76,10 @@ function resolvePlatform(options: ShortcutMatchOptions | undefined): string {
   return options?.platform ?? navigator.platform;
 }
 
-function resolveContext(options: ShortcutMatchOptions | undefined): ShortcutMatchContext {
+function resolveContext(
+  options: ShortcutMatchOptions | undefined,
+  providedContext: Partial<ShortcutMatchContext> | undefined = options?.context,
+): ShortcutMatchContext {
   return {
     terminalFocus: false,
     terminalOpen: false,
@@ -86,7 +89,7 @@ function resolveContext(options: ShortcutMatchOptions | undefined): ShortcutMatc
     isDesktop: isElectron,
     editableFocus: false,
     isMac: isMacPlatform(resolvePlatform(options)),
-    ...options?.context,
+    ...providedContext,
   };
 }
 
@@ -212,6 +215,101 @@ export function resolveShortcutCommand(
   return match(false) ?? (event.key.toLowerCase() === "i\u0307" ? match(true) : null);
 }
 
+interface ShortcutIndex {
+  readonly buckets: Array<Map<string, number[]> | undefined>;
+}
+
+const shortcutIndexCache = new WeakMap<
+  ResolvedKeybindingsConfig,
+  { mac?: ShortcutIndex; nonMac?: ShortcutIndex }
+>();
+
+function eventModifierMask(event: ShortcutModifierStateLike): number {
+  return (
+    (event.metaKey ? 1 : 0) |
+    (event.ctrlKey ? 2 : 0) |
+    (event.shiftKey ? 4 : 0) |
+    (event.altKey ? 8 : 0)
+  );
+}
+
+function shortcutModifierMask(shortcut: KeybindingShortcut, isMac: boolean): number {
+  const metaKey = shortcut.metaKey || (shortcut.modKey && isMac);
+  const ctrlKey = shortcut.ctrlKey || (shortcut.modKey && !isMac);
+  return (
+    (metaKey ? 1 : 0) |
+    (ctrlKey ? 2 : 0) |
+    (shortcut.shiftKey ? 4 : 0) |
+    (shortcut.altKey ? 8 : 0)
+  );
+}
+
+function isComposerModifierRewritable(binding: ResolvedKeybindingRule): boolean {
+  const { shortcut } = binding;
+  return (
+    (binding.command === "composer.sendAlternate" ||
+      binding.command === "composer.sendBackground" ||
+      binding.command === "composer.sendAndNextThread") &&
+    shortcut.key === "enter" &&
+    shortcut.modKey &&
+    !shortcut.metaKey &&
+    !shortcut.ctrlKey &&
+    !shortcut.altKey &&
+    !shortcut.shiftKey
+  );
+}
+
+function pushBucketIndex(
+  buckets: Array<Map<string, number[]> | undefined>,
+  mask: number,
+  key: string,
+  index: number,
+): void {
+  let byKey = buckets[mask];
+  if (!byKey) {
+    byKey = new Map();
+    buckets[mask] = byKey;
+  }
+  const list = byKey.get(key);
+  if (list) {
+    list.push(index);
+  } else {
+    byKey.set(key, [index]);
+  }
+}
+
+function buildShortcutIndex(
+  keybindings: ResolvedKeybindingsConfig,
+  isMac: boolean,
+): ShortcutIndex {
+  const buckets: Array<Map<string, number[]> | undefined> = new Array(16);
+  for (let index = keybindings.length - 1; index >= 0; index -= 1) {
+    const binding = keybindings[index];
+    if (!binding) continue;
+    const baseMask = shortcutModifierMask(binding.shortcut, isMac);
+    pushBucketIndex(buckets, baseMask, binding.shortcut.key, index);
+    if (isComposerModifierRewritable(binding)) {
+      pushBucketIndex(buckets, baseMask | 4, binding.shortcut.key, index);
+    }
+  }
+  return { buckets };
+}
+
+function getShortcutIndex(
+  keybindings: ResolvedKeybindingsConfig,
+  isMac: boolean,
+): ShortcutIndex {
+  let entry = shortcutIndexCache.get(keybindings);
+  if (!entry) {
+    entry = {};
+    shortcutIndexCache.set(keybindings, entry);
+  }
+  if (isMac) {
+    return (entry.mac ??= buildShortcutIndex(keybindings, true));
+  }
+  return (entry.nonMac ??= buildShortcutIndex(keybindings, false));
+}
+
 function matchShortcutCommand(
   event: ShortcutEventLike,
   keybindings: ResolvedKeybindingsConfig,
@@ -219,28 +317,94 @@ function matchShortcutCommand(
   allowDottedIFallback: boolean,
 ): KeybindingCommand | null {
   const platform = resolvePlatform(options);
-  const context = resolveContext(options);
-  if (options?.context?.editableFocus === undefined && typeof document !== "undefined") {
+  const isMac = isMacPlatform(platform);
+  if (
+    !isMac &&
+    event.getModifierState?.("AltGraph") &&
+    !/^[a-z0-9]$/i.test(event.key)
+  ) {
+    return null;
+  }
+  const mask = eventModifierMask(event);
+  const byKey = getShortcutIndex(keybindings, isMac).buckets[mask];
+  if (!byKey) return null;
+
+  const layoutMap = options?.keyboardLayoutMap ?? getKeyboardLayoutMap();
+  const letterKey = duplicateSymbolLetterKey(event, layoutMap);
+
+  let singleList: number[] | undefined;
+  let extraLists: number[][] | undefined;
+  if (letterKey) {
+    singleList = byKey.get(letterKey);
+  } else {
+    const eventKeys = resolveEventKeys(
+      event,
+      isMac && event.altKey ? layoutMap : undefined,
+      allowDottedIFallback,
+    );
+    for (const key of eventKeys) {
+      const list = byKey.get(key);
+      if (!list) continue;
+      if (singleList === undefined) {
+        singleList = list;
+      } else {
+        extraLists ??= [singleList];
+        extraLists.push(list);
+      }
+    }
+  }
+  if (singleList === undefined) return null;
+
+  const providedContext = options?.getContext ? options.getContext() : options?.context;
+  const context = resolveContext(options, providedContext);
+  if (providedContext?.editableFocus === undefined && typeof document !== "undefined") {
     context.editableFocus = isEditableFocused(event.target ?? document.activeElement);
   }
 
-  for (let index = keybindings.length - 1; index >= 0; index -= 1) {
-    const binding = keybindings[index];
-    if (!binding) continue;
-    if (!matchesWhenClause(binding.whenAst, context)) continue;
-    if (
-      !matchesKeybindingShortcut(
-        event,
-        shortcutForContext(binding, context),
-        platform,
-        options?.keyboardLayoutMap ?? getKeyboardLayoutMap(),
-        allowDottedIFallback,
-      )
-    )
-      continue;
-    return binding.command;
+  if (extraLists === undefined) {
+    for (let i = 0; i < singleList.length; i += 1) {
+      const binding = keybindings[singleList[i]!];
+      if (!binding) continue;
+      if (!matchesWhenClause(binding.whenAst, context)) continue;
+      if (
+        !matchesKeybindingShortcutModifiers(
+          event,
+          shortcutForContext(binding, context),
+          platform,
+        )
+      ) {
+        continue;
+      }
+      return binding.command;
+    }
+    return null;
   }
-  return null;
+
+  let bestIndex = -1;
+  let bestCommand: KeybindingCommand | null = null;
+  for (let listIdx = 0; listIdx < extraLists.length; listIdx += 1) {
+    const list = extraLists[listIdx]!;
+    for (let i = 0; i < list.length; i += 1) {
+      const bindingIndex = list[i]!;
+      if (bindingIndex <= bestIndex) break;
+      const binding = keybindings[bindingIndex];
+      if (!binding) continue;
+      if (!matchesWhenClause(binding.whenAst, context)) continue;
+      if (
+        !matchesKeybindingShortcutModifiers(
+          event,
+          shortcutForContext(binding, context),
+          platform,
+        )
+      ) {
+        continue;
+      }
+      bestIndex = bindingIndex;
+      bestCommand = binding.command;
+      break;
+    }
+  }
+  return bestCommand;
 }
 
 export function resolveChatShortcutCommand(

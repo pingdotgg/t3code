@@ -641,4 +641,40 @@ describe("composer and pull request shortcuts", () => {
       );
     }
   });
+
+  it("skips getContext on unmatched keys and preserves precedence across multiple event keys", () => {
+    let contextReads = 0;
+    const unmatched = resolveShortcutCommand(event({ key: "a" }), DEFAULT_RESOLVED_KEYBINDINGS, {
+      platform: "MacIntel",
+      getContext: () => {
+        contextReads += 1;
+        return {};
+      },
+    });
+    assert.isNull(unmatched);
+    assert.strictEqual(contextReads, 0);
+
+    const matched = resolveShortcutCommand(event({ key: "c" }), DEFAULT_RESOLVED_KEYBINDINGS, {
+      platform: "MacIntel",
+      getContext: () => {
+        contextReads += 1;
+        return { usagePageOpen: true };
+      },
+    });
+    assert.strictEqual(matched, "usage.cost");
+    assert.strictEqual(contextReads, 1);
+
+    const shadowed = compileResolvedKeybindingsConfig([
+      { key: "mod+d", command: "chat.new" },
+      { key: "mod+в", command: "commandPalette.toggle" },
+    ]);
+    assert.strictEqual(
+      resolveShortcutCommand(
+        event({ key: "в", code: "KeyD", metaKey: true }),
+        shadowed,
+        { platform: "MacIntel" },
+      ),
+      "commandPalette.toggle",
+    );
+  });
 });
