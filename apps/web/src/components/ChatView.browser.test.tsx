@@ -30,6 +30,7 @@ import { AppRoot } from "~/AppRoot";
 // The route loads ChatView lazily, and its first transform (React Compiler over ~4k lines)
 // takes 6-11s; importing it here keeps that out of the test's timeout.
 import "~/components/ChatView";
+import { startMainAppLocationTracking } from "~/components/sidebar/mainAppLocation";
 import { DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import { selectThreadDiffPanelSelection, useDiffPanelStore } from "~/diffPanelStore";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
@@ -40,6 +41,7 @@ import { usePromptStashStore } from "~/promptStashStore";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { getRouter } from "~/router";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { dispatchMenuAction } from "~/shortcuts/dispatcher";
 import { environmentThreadDetails } from "~/state/threads";
 import {
   ENVIRONMENT_ID,
@@ -1258,7 +1260,11 @@ it("/side sends the draft's attachments and context, and keeps them when it does
   );
 });
 
-it("opening Settings without a page event closes the composer model picker and permissions menu", async () => {
+it("reopens Settings from the desktop menu and closes composer popups", async () => {
+  const style = document.createElement("style");
+  style.textContent = stylesheet;
+  document.head.append(style);
+  using _style = { [Symbol.dispose]: () => style.remove() };
   using _environment = installFakeEnvironment([]);
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
@@ -1273,6 +1279,7 @@ it("opening Settings without a page event closes the composer model picker and p
 
   const router = getRouter(createMemoryHistory({ initialEntries: [`/draft/${draftId}`] }));
   await router.load();
+  using _tracking = { [Symbol.dispose]: startMainAppLocationTracking(router) };
   await using _app = await render(<AppRoot router={router} />, {
     // AppRoot brings its own router.
     router: false,
@@ -1285,18 +1292,35 @@ it("opening Settings without a page event closes the composer model picker and p
   await expect.element(search).toBeVisible();
 
   // The desktop menu's open-settings accelerator navigates with no key or pointer event in the page.
-  await act(() => router.navigate({ to: "/settings" }));
-  await expect.element(page.getByRole("dialog", { name: "Settings" })).toBeVisible();
+  await act(() => dispatchMenuAction("open-settings"));
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  await expect.element(settings).toBeVisible();
   await expect.element(search).not.toBeInTheDocument();
 
-  await act(() => router.navigate({ to: "/draft/$draftId", params: { draftId } }));
+  await act(() =>
+    router.navigate({ to: "/settings/keybindings", search: { machine: ENVIRONMENT_ID } }),
+  );
+  const settingsScroll = () =>
+    settings.element().querySelector<HTMLElement>("[data-settings-page-scroll]")!;
+  await expect
+    .poll(() => settingsScroll().scrollHeight - settingsScroll().clientHeight)
+    .toBeGreaterThan(200);
+  settingsScroll().scrollTop = 200;
+  await new Promise<void>((resolve) => {
+    settingsScroll().addEventListener("scroll", () => resolve(), { once: true });
+  });
+  await userEvent.keyboard("{Escape}");
+  await expect.element(settings).not.toBeInTheDocument();
   await page.getByRole("button", { name: /^Permissions: / }).click();
   // The modal Settings dialog aria-hides everything outside it, so match text, not role.
   const permissions = page.getByText("Allow commands and edits without prompts.").last();
   await expect.element(permissions).toBeVisible();
-  await act(() => router.navigate({ to: "/settings" }));
-  await expect.element(page.getByRole("dialog", { name: "Settings" })).toBeVisible();
+  await act(() => dispatchMenuAction("open-settings"));
+  await expect.element(settings).toBeVisible();
   await expect.element(permissions).not.toBeInTheDocument();
+  expect(router.state.location.pathname).toBe("/settings/keybindings");
+  expect(router.state.location.search).toMatchObject({ machine: ENVIRONMENT_ID });
+  await expect.poll(() => settingsScroll().scrollTop).toBe(200);
 });
 
 it("a new thread on a branch with changes opens them from thread details", async () => {

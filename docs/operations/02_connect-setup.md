@@ -15,6 +15,8 @@ T3CODE_RELAY_URL=https://relay.example.com
 
 `CLERK_SECRET_KEY` belongs only in relay secrets, never in client config. Client and bundled-server builds embed these values at build time; EAS preview/production environments need the publishable key, JWT template, and relay URL.
 
+macOS artifact packaging and production mobile builds, including TestFlight, require the Clerk publishable key, JWT template, and HTTPS relay URL. Supply them in the build checkout's `.env` or through the build environment.
+
 ## Clerk setup
 
 ### CLI OAuth application

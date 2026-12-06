@@ -101,6 +101,34 @@ export function loadRepoEnv({
   };
 }
 
+export function assertConnectBuildConfig(
+  env: Environment,
+  isSecureRelayUrl: (value: string) => boolean,
+): void {
+  const invalid = [
+    !isClerkPublishableKey(env.T3CODE_CLERK_PUBLISHABLE_KEY ?? "") &&
+      "T3CODE_CLERK_PUBLISHABLE_KEY",
+    !env.T3CODE_CLERK_JWT_TEMPLATE && "T3CODE_CLERK_JWT_TEMPLATE",
+    !isSecureRelayUrl(env.T3CODE_RELAY_URL ?? "") && "T3CODE_RELAY_URL",
+  ].filter(Boolean);
+  if (invalid.length > 0) {
+    throw new Error(
+      `T3 Connect build configuration is missing or invalid: ${invalid.join(", ")}. ` +
+        "Use the public values from .env.example in the checkout's .env, or set them in the build environment.",
+    );
+  }
+}
+
+function isClerkPublishableKey(value: string): boolean {
+  const encodedHost = /^pk_(?:live|test)_(.+)$/u.exec(value)?.[1];
+  if (!encodedHost) return false;
+  try {
+    return /^[a-z0-9-]+(?:\.[a-z0-9-]+)+\$$/iu.test(atob(encodedHost));
+  } catch {
+    return false;
+  }
+}
+
 function resolvePublicConfig(...sources: readonly Environment[]): T3CodePublicConfig {
   return {
     clerkPublishableKey: firstNonEmpty(

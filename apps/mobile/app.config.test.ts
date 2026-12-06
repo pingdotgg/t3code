@@ -5,8 +5,14 @@ import appleAppSiteAssociation from "../web/public/.well-known/apple-app-site-as
 import assetLinks from "../web/public/.well-known/assetlinks.json";
 
 // Keep config parsing independent of local env files and build credentials.
-vi.mock("../../scripts/lib/public-config.ts", () => ({
-  loadRepoEnv: () => ({ APP_VARIANT: process.env.APP_VARIANT }),
+vi.mock(import("../../scripts/lib/public-config.ts"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  loadRepoEnv: () => ({
+    APP_VARIANT: process.env.APP_VARIANT,
+    T3CODE_CLERK_PUBLISHABLE_KEY: `pk_test_${btoa("clerk.example.test$")}`,
+    T3CODE_CLERK_JWT_TEMPLATE: "t3-relay",
+    T3CODE_RELAY_URL: "https://relay.example.test",
+  }),
 }));
 
 afterEach(() => {

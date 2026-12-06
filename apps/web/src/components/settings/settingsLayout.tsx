@@ -11,7 +11,7 @@ import {
 } from "@t3tools/contracts";
 import * as Equal from "effect/Equal";
 import { useGT } from "gt-react";
-import { useLocation, useNavigate } from "@tanstack/react-router";
+import { useLocation, useNavigate, useRouter } from "@tanstack/react-router";
 import { createContext, type ComponentPropsWithoutRef, type ReactNode, useContext } from "react";
 
 import {
@@ -20,6 +20,7 @@ import {
 } from "../../hooks/useSettings";
 import { cn } from "../../lib/utils";
 import { WorkspacePageContainer, type WorkspacePageWidth } from "../WorkspacePageContainer";
+import { recordSettingsScroll } from "../sidebar/mainAppLocation";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -632,7 +633,12 @@ export function SettingsPageContainer({
   width?: WorkspacePageWidth;
   searchTargetFallbacks?: Readonly<Record<string, string | undefined>>;
 }) {
+  const router = useRouter();
   const navigate = useNavigate();
+  const href = useLocation({ select: (location) => location.href });
+  const resumeScrollTop = useLocation({
+    select: (location) => location.state.settingsResumeScrollTop,
+  });
   const hash = useLocation({ select: (location) => location.hash });
   const highlightTarget = useLocation({
     select: (location) => location.state.settingsTargetHighlight !== false,
@@ -655,6 +661,10 @@ export function SettingsPageContainer({
       onTargetHandled={clearTargetHash}
     >
       <div
+        ref={(element) => {
+          if (element && resumeScrollTop !== undefined) element.scrollTop = resumeScrollTop;
+        }}
+        onScroll={(event) => recordSettingsScroll(router, href, event.currentTarget.scrollTop)}
         className="topbar-scroll-fade scrollbar-gutter-both flex-1 overflow-y-auto"
         data-settings-page-scroll
       >

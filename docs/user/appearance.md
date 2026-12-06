@@ -39,6 +39,8 @@ Sidebars, the right panel, and the terminal drawer open immediately by default. 
 
 On web and desktop, choose **Create theme** in **Settings → Appearance** to edit a palette, import a T3 Code or VS Code theme, or export your theme as JSON.
 
+Turn on **Advanced** in the theme editor and find **Local machine label** and **Remote machine label** under **Context**. These fields color the machine names and icons in the thread sidebar. Threads from other machines share the remote color.
+
 ### Custom CSS
 
 Open **Custom CSS** in the theme editor for styling beyond palette colors. Custom CSS is saved with the theme and included in exports.

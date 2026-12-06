@@ -63,6 +63,8 @@ const THEME_UTILITY_ROLES: Readonly<Partial<Record<string, ThemeColorRole>>> = {
   sidebar: "sidebar",
   "sidebar-foreground": "sidebarForeground",
   "sidebar-muted-foreground": "sidebarMutedForeground",
+  "sidebar-local-machine-label": "sidebarLocalMachineLabel",
+  "sidebar-remote-machine-label": "sidebarRemoteMachineLabel",
   "sidebar-control-surface": "sidebarControlSurface",
   "sidebar-row-hover": "sidebarRowHover",
   "sidebar-row-active": "sidebarRowActive",

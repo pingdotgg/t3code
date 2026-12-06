@@ -2,9 +2,10 @@
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import { isSecureRelayUrl } from "@t3tools/shared/relayUrl";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 
-import { loadRepoEnv } from "./public-config.ts";
+import { assertConnectBuildConfig, loadRepoEnv } from "./public-config.ts";
 
 const temporaryDirectories: string[] = [];
 
@@ -50,6 +51,34 @@ describe("loadRepoEnv", () => {
       T3CODE_RELAY_URL: "https://ci.example.test",
       VITE_T3CODE_RELAY_URL: "https://ci.example.test",
     });
+  });
+});
+
+describe("assertConnectBuildConfig", () => {
+  it("rejects missing and malformed settings and accepts the public build configuration", () => {
+    const repoRoot = makeTemporaryDirectory();
+    const validate = (env: ReturnType<typeof loadRepoEnv>) =>
+      assertConnectBuildConfig(env, isSecureRelayUrl);
+    expect(() => validate(loadRepoEnv({ baseEnv: {}, repoRoot }))).toThrow(
+      /T3CODE_CLERK_PUBLISHABLE_KEY, T3CODE_CLERK_JWT_TEMPLATE, T3CODE_RELAY_URL/,
+    );
+
+    const config = loadRepoEnv({
+      baseEnv: {
+        EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY: `pk_test_${btoa("clerk.example.test$")}`,
+        EXPO_PUBLIC_CLERK_JWT_TEMPLATE: "t3-relay",
+        T3CODE_RELAY_URL: "https://relay.example.test",
+      },
+      repoRoot,
+    });
+    expect(() => validate(config)).not.toThrow();
+    expect(() =>
+      validate({
+        ...config,
+        T3CODE_CLERK_PUBLISHABLE_KEY: "pk_test_placeholder",
+        T3CODE_RELAY_URL: "http://relay.example.test",
+      }),
+    ).toThrow(/T3CODE_CLERK_PUBLISHABLE_KEY, T3CODE_RELAY_URL/);
   });
 });
 

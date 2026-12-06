@@ -22,6 +22,7 @@ import {
 
 import { getClientSettings, subscribeClientSettings } from "../hooks/useSettings";
 import { isWindowsPlatform } from "../lib/utils";
+import { registerCommands } from "../shortcuts/dispatcher";
 import { environmentSummaries } from "../state/presentation";
 import { environmentShell } from "../state/shell";
 import { environmentThreadShells } from "../state/threads";
@@ -175,6 +176,7 @@ export function startThreadNotifications(
         description: thread.title,
         data: {
           hideCopyButton: true,
+          openThreadNotification: true,
           leadingIcon:
             kind === "completion" ? (
               <CircleCheckIcon aria-hidden className="size-4 text-success-foreground" />
@@ -442,7 +444,25 @@ export function startThreadNotifications(
   const unsubscribeRoute = router.subscribe("onResolved", closeOpenedThreadToasts);
   onSettings();
 
+  const visibleOpenThreadAction = () =>
+    document.querySelector<HTMLButtonElement>(
+      "[data-open-thread-notification]:not([data-ending-style], [data-limited]) " +
+        '> :is(:not([data-action-collapsed]), [data-expanded]) [data-slot="toast-action"]',
+    );
+  const unregisterShortcut = registerCommands(
+    {
+      "thread.openNotification": (event) => {
+        const action = visibleOpenThreadAction();
+        if (!action || event.repeat) return false;
+        event.preventDefault();
+        action.click();
+      },
+    },
+    { context: () => ({ threadNotificationVisible: visibleOpenThreadAction() !== null }) },
+  );
+
   return () => {
+    unregisterShortcut();
     unsubscribeSettings();
     unsubscribeEnvironmentIds();
     for (const unsubscribe of unsubscribeHidden) unsubscribe();

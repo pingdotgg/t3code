@@ -209,6 +209,18 @@ const THEME_EDITOR_ROLE_GROUPS: ReadonlyArray<{
         roles: ["sidebarRowHover", "sidebarRowActive", "sidebarRowSelected"],
       },
       {
+        id: "local-machine-label",
+        label: msg("Local machine label"),
+        role: "sidebarLocalMachineLabel",
+        roles: ["sidebarLocalMachineLabel"],
+      },
+      {
+        id: "remote-machine-label",
+        label: msg("Remote machine label"),
+        role: "sidebarRemoteMachineLabel",
+        roles: ["sidebarRemoteMachineLabel"],
+      },
+      {
         id: "terminal-background",
         label: msg("Terminal background"),
         role: "terminalBackground",

@@ -3,9 +3,11 @@ import { EnvironmentId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import { Atom, AtomRegistry } from "effect/reactivity";
+import { createElement } from "react";
 import { expect, it, vi } from "vite-plus/test";
+import { page } from "vite-plus/test/browser";
 
-import { fakeTimers, stubGlobal } from "../../test/render";
+import { fakeTimers, render, stubGlobal } from "../../test/render";
 import { RELEASED_COMPLETION_GRACE_MS } from "./ThreadNotificationCoordinator.logic";
 
 const state = vi.hoisted(() => ({
@@ -26,8 +28,8 @@ vi.mock(import("./ui/toast"), async (original) => {
     ...actual,
     toastManager: {
       ...actual.toastManager,
-      add: state.toast as never,
-      close: state.closeToast as never,
+      add: state.toast.mockImplementation(actual.toastManager.add) as never,
+      close: state.closeToast.mockImplementation(actual.toastManager.close) as never,
     },
   };
 });
@@ -86,6 +88,7 @@ vi.mock(import("../threadNotifications"), async (original) => ({
 }));
 
 import { startThreadNotifications } from "./ThreadNotificationCoordinator";
+import { ToastProvider } from "./ui/toast";
 
 let registry: AtomRegistry.AtomRegistry;
 const shellAtom = Atom.family((_id: string) => Atom.make<unknown>(null));
@@ -466,4 +469,44 @@ it("opening a thread or removing its environment closes only its in-app toasts, 
   state.inApp = false;
   app.changeSettings();
   expect(state.closeToast.mock.calls.slice(3)).toEqual([["one-other"]]);
+});
+
+it("opens the visible completion toast with Ctrl+O", async () => {
+  await using app = setup();
+  using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
+  const pressOpenThread = () =>
+    document.body.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "o",
+        code: "KeyO",
+        ctrlKey: true,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  state.inApp = true;
+  focused = true;
+  app.start();
+
+  pressOpenThread();
+  expect(state.navigate).not.toHaveBeenCalled();
+
+  state.shells.set(
+    "one",
+    shell({
+      latestTurn: { turnId: "turn", state: "completed", completedAt: "2026-09-13T07:01:00Z" },
+    }),
+  );
+  expect(state.toast).toHaveBeenCalledOnce();
+  await using _screen = await render(createElement(ToastProvider));
+  const open = page.getByRole("button", { name: "Open thread" });
+  await expect.element(open).toBeVisible();
+  pressOpenThread();
+  expect(state.navigate).toHaveBeenCalledExactlyOnceWith({
+    to: "/$environmentId/$threadId",
+    params: { environmentId: EnvironmentId.make("one"), threadId: "thread" },
+  });
+  await expect.element(open).not.toBeInTheDocument();
+  pressOpenThread();
+  expect(state.navigate).toHaveBeenCalledTimes(1);
 });

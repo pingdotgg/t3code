@@ -105,5 +105,7 @@ export function useCommandPaletteThreadActions(input: {
     };
   };
 
-  return menu.items.flatMap((item) => toPaletteItem(item) ?? []);
+  return menu.items
+    .filter((item) => item.id !== "copy-thread")
+    .flatMap((item) => toPaletteItem(item) ?? []);
 }

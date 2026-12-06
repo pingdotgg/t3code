@@ -169,7 +169,7 @@ const make = Effect.gen(function* () {
         operation: "HandoffGit",
         command: "git",
         cwd,
-        args,
+        args: ["-c", "submodule.recurse=false", ...args],
         timeoutMs: 120_000,
         ...(options.env === undefined ? {} : { env: options.env }),
         ...(options.onStdoutChunk === undefined ? {} : { onStdoutChunk: options.onStdoutChunk }),
@@ -197,26 +197,103 @@ const make = Effect.gen(function* () {
   const ok = (cwd: string, args: ReadonlyArray<string>) =>
     git(cwd, args, { allowNonZeroExit: true }).pipe(Effect.map((result) => result.exitCode === 0));
 
-  const requirePortableTree = Effect.fn("HandoffGit.requirePortableTree")(function* (
+  const readPortableGitlinks = Effect.fn("HandoffGit.readPortableGitlinks")(function* (
     cwd: string,
     tree: string,
   ) {
-    let hasSubmodule = false;
-    let partial = "";
-    yield* git(cwd, ["ls-tree", "-r", "--format=%(objectmode)", tree], {
+    const links = new Map<string, string>();
+    const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+    let hasRootGitmodules = false;
+    let invalidGitlinkPath = false;
+    let partial = Buffer.alloc(0);
+    yield* git(cwd, ["ls-tree", "-rz", tree], {
       onStdoutChunk: (chunk) => {
-        if (hasSubmodule) return;
-        const modes = (partial + Buffer.from(chunk).toString("ascii")).split("\n");
-        partial = modes.pop() ?? "";
-        hasSubmodule = modes.includes("160000");
+        const bytes = Buffer.concat([partial, chunk]);
+        let start = 0;
+        let end = bytes.indexOf(0, start);
+        while (end !== -1) {
+          const entry = bytes.subarray(start, end);
+          const separator = entry.indexOf(9);
+          const name = entry.subarray(separator + 1);
+          if (entry.toString("ascii", 0, 7) === "160000 ") {
+            try {
+              links.set(decoder.decode(name), entry.toString("ascii", 0, separator));
+            } catch {
+              invalidGitlinkPath = true;
+            }
+          }
+          if (name.length === 11 && name.toString().toLowerCase() === ".gitmodules") {
+            hasRootGitmodules = true;
+          }
+          start = end + 1;
+          end = bytes.indexOf(0, start);
+        }
+        partial = bytes.subarray(start);
       },
     });
-    if (hasSubmodule) {
+    if (invalidGitlinkPath) {
       return yield* new HandoffGitStepError({
         step: "ls-tree",
-        detail: "Thread moves do not support repositories with Git submodules.",
+        detail: "A Git submodule path could not be decoded before moving the thread.",
       });
     }
+    // Vendored trees can contain gitlinks without registering any submodule in this repo.
+    if (hasRootGitmodules && links.size > 0) {
+      return yield* new HandoffGitStepError({
+        step: "ls-tree",
+        detail: "Thread moves do not support repositories with configured Git submodules.",
+      });
+    }
+    return links;
+  });
+
+  const requireUnchangedGitlinks = Effect.fn("HandoffGit.requireUnchangedGitlinks")(function* (
+    cwd: string,
+    tree: string,
+    tipLinks: ReadonlyMap<string, string>,
+  ) {
+    const links = yield* readPortableGitlinks(cwd, tree);
+    if (
+      links.size !== tipLinks.size ||
+      [...links].some(([name, entry]) => entry !== tipLinks.get(name))
+    ) {
+      return yield* new HandoffGitStepError({
+        step: "ls-tree",
+        detail: "Thread moves do not support uncommitted changes to Git submodule links.",
+      });
+    }
+  });
+
+  const requireEmptyGitlinkDirectories = Effect.fn("HandoffGit.requireEmptyGitlinkDirectories")(
+    function* (cwd: string, links: ReadonlyMap<string, string>) {
+      if (links.size === 0) return;
+      const root = yield* out(cwd, ["rev-parse", "--show-toplevel"]);
+      for (const name of links.keys()) {
+        const entries = yield* fileSystem.readDirectory(path.join(root, name)).pipe(
+          Effect.catchIf(
+            (error) => error.reason._tag === "NotFound",
+            () => Effect.succeed([]),
+          ),
+          Effect.mapError(
+            (cause) =>
+              new HandoffGitStepError({
+                step: "ls-tree",
+                detail: "A Git submodule directory could not be checked before moving the thread.",
+                cause,
+              }),
+          ),
+        );
+        if (entries.length > 0) {
+          return yield* new HandoffGitStepError({
+            step: "ls-tree",
+            detail: "Thread moves do not support populated Git submodule directories.",
+          });
+        }
+      }
+    },
+  );
+
+  const requireNoLfs = Effect.fn("HandoffGit.requireNoLfs")(function* (cwd: string, tree: string) {
     const lfs = yield* git(
       cwd,
       [
@@ -251,7 +328,8 @@ const make = Effect.gen(function* () {
       return yield* new HandoffNotARepositoryError({ cwd: input.cwd });
     }
     const tip = yield* out(input.cwd, ["rev-parse", "HEAD"]);
-    yield* requirePortableTree(input.cwd, tip);
+    const tipLinks = yield* readPortableGitlinks(input.cwd, tip);
+    yield* requireNoLfs(input.cwd, tip);
     const branchName = yield* git(input.cwd, ["symbolic-ref", "--quiet", "--short", "HEAD"], {
       allowNonZeroExit: true,
     });
@@ -266,7 +344,9 @@ const make = Effect.gen(function* () {
       // `:/` is the whole working tree, wherever in it the thread's checkout sits.
       yield* git(input.cwd, ["add", "--all", "--", ":/"], { env });
       const tree = (yield* git(input.cwd, ["write-tree"], { env })).stdout.trim();
-      yield* requirePortableTree(input.cwd, tree);
+      yield* requireUnchangedGitlinks(input.cwd, tree, tipLinks);
+      yield* requireEmptyGitlinkDirectories(input.cwd, tipLinks);
+      yield* requireNoLfs(input.cwd, tree);
       return (yield* git(
         input.cwd,
         ["commit-tree", tree, "-p", tip, "-m", `T3 Code handoff ${input.handoffId}`],
@@ -360,7 +440,9 @@ const make = Effect.gen(function* () {
           detail: "The snapshot was not made on the commit it was sent with.",
         });
       }
-      yield* requirePortableTree(input.repoRoot, input.snapshot);
+      const tipLinks = yield* readPortableGitlinks(input.repoRoot, input.tip);
+      yield* requireUnchangedGitlinks(input.repoRoot, input.snapshot, tipLinks);
+      yield* requireNoLfs(input.repoRoot, input.snapshot);
       // The branch here may only move forward to the tip, and only when no
       // checkout has it, so nobody's work is overwritten.
       let branch = input.branch;

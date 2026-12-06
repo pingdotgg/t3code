@@ -874,6 +874,16 @@ export function createVividThemeColors(
 
   const sidebar = surfaceAt(0.045, tintC * 1.4);
   const sidebarRgb = themeOklchToRgb(sidebar);
+  const sidebarRowSelected = surfaceAt(dark ? 0.14 : 0.1, Math.min(0.11, accent.C * 0.6));
+  const machineLabelColor = (color: ThemeOklch) =>
+    themeColor(
+      solveOklchLightness(
+        color,
+        [sidebarRgb, themeOklchToRgb(sidebarRowSelected)],
+        4.6,
+        dark ? "lighter" : "darker",
+      ),
+    );
   const surface = surfaceAt(0.015);
   const surfaceRaised = surfaceAt(0.05);
   const surfaceRaisedRgb = themeOklchToRgb(surfaceRaised);
@@ -950,10 +960,12 @@ export function createVividThemeColors(
     sidebar: themeColor(sidebar),
     sidebarForeground: foregroundOn(sidebarRgb),
     sidebarMutedForeground: themeRgbToThemeColor(standardMutedThemeText(sidebarRgb, textRgb)),
+    sidebarLocalMachineLabel: machineLabelColor(themeRgbToOklch(textMutedRgb)),
+    sidebarRemoteMachineLabel: machineLabelColor({ ...accent, C: Math.max(accent.C, 0.08) }),
     sidebarControlSurface: themeColor(surfaceAt(dark ? 0.1 : 0.07, tintC * 1.5)),
     sidebarRowHover: themeColor(surfaceAt(dark ? 0.08 : 0.06, Math.min(0.08, accent.C * 0.45))),
     sidebarRowActive: themeColor(surfaceAt(dark ? 0.12 : 0.09, Math.min(0.1, accent.C * 0.55))),
-    sidebarRowSelected: themeColor(surfaceAt(dark ? 0.14 : 0.1, Math.min(0.11, accent.C * 0.6))),
+    sidebarRowSelected: themeColor(sidebarRowSelected),
     sidebarBorder: themeColor(surfaceAt(dark ? 0.17 : 0.12, Math.min(0.08, accent.C * 0.4))),
     terminalBackground: themeRgbToThemeColor(canvasRgb),
     terminalForeground: themeRgbToThemeColor(textRgb),
@@ -1701,6 +1713,8 @@ const APP_THEME_VARIABLES: Readonly<Record<ThemeColorRole, string>> = {
   sidebar: "--app-theme-sidebar",
   sidebarForeground: "--app-theme-sidebar-foreground",
   sidebarMutedForeground: "--app-theme-sidebar-muted-foreground",
+  sidebarLocalMachineLabel: "--app-theme-sidebar-local-machine-label",
+  sidebarRemoteMachineLabel: "--app-theme-sidebar-remote-machine-label",
   sidebarControlSurface: "--app-theme-sidebar-control-surface",
   sidebarRowHover: "--app-theme-sidebar-row-hover",
   sidebarRowActive: "--app-theme-sidebar-row-active",

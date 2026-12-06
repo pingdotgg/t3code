@@ -287,6 +287,14 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --color-sidebar: var(--sidebar);
   --color-sidebar-foreground: var(--contrast-sidebar-foreground);
   --color-sidebar-muted-foreground: var(--contrast-sidebar-muted-foreground);
+  --color-sidebar-local-machine-label: var(
+    --app-theme-sidebar-local-machine-label,
+    light-dark(#305746, #b4d5c5)
+  );
+  --color-sidebar-remote-machine-label: var(
+    --app-theme-sidebar-remote-machine-label,
+    light-dark(#3248a0, #bac9ff)
+  );
   --color-sidebar-control-surface: var(--sidebar-control-surface);
   --color-sidebar-row-hover: var(--sidebar-row-hover);
   --color-sidebar-row-active: var(--sidebar-row-active);

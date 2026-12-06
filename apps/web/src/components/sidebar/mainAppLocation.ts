@@ -6,7 +6,7 @@ import { resolveThreadRouteTarget, type ThreadRouteTarget } from "../../threadRo
 
 /** Settings and Usage open as modals over the last main-app view. */
 export function isAppModalPage(pathname: string) {
-  return pathname === "/settings" || pathname.startsWith("/settings/") || pathname === "/usage";
+  return isSettingsPage(pathname) || pathname === "/usage";
 }
 
 export function isSidebarUtilityPage(pathname: string) {
@@ -29,11 +29,70 @@ let appModalReturnHistoryIndex: number | null = null;
 let appModalReturnThreadTarget: ThreadRouteTarget | null = null;
 let initialHistoryIndex = 0;
 
+declare module "@tanstack/react-router" {
+  interface HistoryState {
+    settingsResumeScrollTop?: number;
+  }
+}
+
+const settingsLocations = new WeakMap<
+  AnyRouter,
+  { href: string; sourceHref: string; scrollTop: number }
+>();
+
+function isSettingsPage(pathname: string) {
+  return pathname === "/settings" || pathname.startsWith("/settings/");
+}
+
+export function openSettings(router: AnyRouter) {
+  if (isSettingsPage(router.state.location.pathname)) return;
+  const location = settingsLocations.get(router);
+  return location
+    ? router.navigate({
+        href: location.href,
+        state: { settingsResumeScrollTop: location.scrollTop },
+      })
+    : router.navigate({ to: "/settings" });
+}
+
+export function recordSettingsScroll(router: AnyRouter, href: string, scrollTop: number) {
+  const location = settingsLocations.get(router);
+  if (location?.sourceHref === href) location.scrollTop = scrollTop;
+}
+
 /** Remembers where Settings, Usage, and the utility pages lead back to. */
 export function startMainAppLocationTracking(router: AnyRouter): () => void {
   initialHistoryIndex = router.state.location.state.__TSR_index;
-  const record = () => {
-    const { pathname } = router.state.location;
+  const record = (fromHref?: string) => {
+    const location = router.state.location;
+    const { pathname } = location;
+    if (pathname.startsWith("/settings/")) {
+      // Keep the section and its selected scope without replaying a one-time setting link.
+      const search = new URLSearchParams(location.searchStr);
+      const selection = new URLSearchParams();
+      for (const key of [
+        "project",
+        "machine",
+        "checkout",
+        "environmentId",
+        "instanceId",
+        "taskId",
+      ]) {
+        const value = search.get(key);
+        if (value !== null) selection.set(key, value);
+      }
+      const href = selection.size > 0 ? `${pathname}?${selection}` : pathname;
+      const previous = settingsLocations.get(router);
+      settingsLocations.set(router, {
+        href,
+        sourceHref: location.href,
+        scrollTop:
+          previous?.href === href && previous.sourceHref === fromHref
+            ? previous.scrollTop
+            : (location.state.settingsResumeScrollTop ?? 0),
+      });
+      return;
+    }
     if (isAppModalPage(pathname) || SHELL_LESS_PATHS.has(pathname)) return;
     const href = withoutAssistantCitationHash(router.state.location.href);
     appModalReturnHref = href;
@@ -46,7 +105,7 @@ export function startMainAppLocationTracking(router: AnyRouter): () => void {
     if (!isSidebarUtilityPage(pathname)) mainAppHref = href;
   };
   record();
-  return router.subscribe("onResolved", record);
+  return router.subscribe("onResolved", ({ fromLocation }) => record(fromLocation?.href));
 }
 
 /** The thread Settings or Usage opened over, for views mounted while the modal is open. */

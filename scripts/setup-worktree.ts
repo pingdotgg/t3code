@@ -46,6 +46,22 @@ if (!projectRoot) {
   throw new Error("T3CODE_PROJECT_ROOT is not set. Run this through the t3.json setup action.");
 }
 
+// Worktrees link main-checkout env files; replace only symlinks so real files always survive.
+for (const file of ENV_FILES) {
+  const source = NodePath.join(projectRoot, file);
+  const sourceStat = NodeFS.lstatSync(source, { throwIfNoEntry: false });
+  if (!sourceStat) continue;
+  if (!sourceStat.isFile()) {
+    process.stderr.write(`Skipping ${file}: ${source} is not a regular file.\n`);
+    continue;
+  }
+  const target = NodePath.join(worktree, file);
+  const existing = NodeFS.lstatSync(target, { throwIfNoEntry: false });
+  if (existing && !existing.isSymbolicLink()) continue;
+  if (existing) NodeFS.rmSync(target);
+  NodeFS.symlinkSync(source, target);
+}
+
 // Use the shell for Windows vp shims. Unattended installs need pnpm's confirmation
 // flag and closed stdin so other prompts fail. A stale lockfile must fail, not be rewritten.
 // Pipe output so the failure marker can keep its tail.
@@ -97,20 +113,4 @@ if (
       "",
     ].join("\n"),
   );
-}
-
-// Worktrees link main-checkout env files; replace only symlinks so real files always survive.
-for (const file of ENV_FILES) {
-  const source = NodePath.join(projectRoot, file);
-  const sourceStat = NodeFS.lstatSync(source, { throwIfNoEntry: false });
-  if (!sourceStat) continue;
-  if (!sourceStat.isFile()) {
-    process.stderr.write(`Skipping ${file}: ${source} is not a regular file.\n`);
-    continue;
-  }
-  const target = NodePath.join(worktree, file);
-  const existing = NodeFS.lstatSync(target, { throwIfNoEntry: false });
-  if (existing && !existing.isSymbolicLink()) continue;
-  if (existing) NodeFS.rmSync(target);
-  NodeFS.symlinkSync(source, target);
 }

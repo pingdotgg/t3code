@@ -556,6 +556,60 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     ),
   );
 
+  it.effect("prefers an explicit HTTPS update feed for a release build", () =>
+    Effect.gen(function* () {
+      const release = yield* createBuildConfig(
+        "mac",
+        "dmg",
+        "0.1.14",
+        false,
+        false,
+        undefined,
+        undefined,
+      );
+      assert.deepStrictEqual(release.publish, [
+        {
+          provider: "generic",
+          url: "https://willc.sh/releases/t3code-williamconnolly/updates/",
+        },
+      ]);
+    }).pipe(
+      Effect.provide(
+        ConfigProvider.layer(
+          ConfigProvider.fromEnv({
+            env: {
+              GITHUB_REPOSITORY: "pingdotgg/t3code",
+              T3CODE_DESKTOP_UPDATE_FEED_URL:
+                "https://willc.sh/releases/t3code-williamconnolly/updates/",
+            },
+          }),
+        ),
+      ),
+    ),
+  );
+
+  it.effect("keeps the Knightley bundle name distinct from its display name", () =>
+    Effect.gen(function* () {
+      const release = yield* createBuildConfig(
+        "mac",
+        "dmg",
+        "0.2.0",
+        false,
+        false,
+        undefined,
+        undefined,
+      );
+      assert.equal(release.appId, "dev.willconnolly.t3code");
+      assert.equal(release.productName, "T3 Code Knightley");
+      assert.equal(release.artifactName, "t3code-knightley-${version}-${arch}.${ext}");
+      assert.propertyVal(release.mac, "executableName", "T3 Code Knightley");
+    }).pipe(
+      Effect.provide(
+        ConfigProvider.layer(ConfigProvider.fromEnv({ env: { T3CODE_DESKTOP_KNIGHTLEY: "true" } })),
+      ),
+    ),
+  );
+
   it.effect("unpacks web fonts and device models for macOS differential updates", () =>
     Effect.gen(function* () {
       for (const [platform, target] of [

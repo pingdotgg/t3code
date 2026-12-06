@@ -3957,7 +3957,7 @@ it.effect("stops an in-flight branch rename when tracked setup is cancelled", ()
   }),
 );
 
-it.effect("starts the agent of a new worktree thread only after its branch is renamed", () =>
+it.effect("starts the agent only after even a slow worktree branch rename completes", () =>
   Effect.gen(function* () {
     const branchNameStarted = yield* Deferred.make<void>();
     const allowBranchName = yield* Deferred.make<void>();
@@ -3999,7 +3999,10 @@ it.effect("starts the agent of a new worktree thread only after its branch is re
         ),
         Stream.runHead,
       );
+      yield* TestClock.adjust("30 seconds");
       yield* Deferred.succeed(allowBranchName, undefined);
+      const projection = yield* preparationSettled(launched.threadId);
+      assert.equal(projection.thread.branch, "generated-branch");
       assert.isFalse(
         yield* Deferred.await(releasedAtRename),
         "the agent's run was released while its branch still had the temporary name",
@@ -4104,7 +4107,7 @@ it.effect("starts the agent on the temporary branch when branch naming hangs", (
         }),
       );
       yield* Deferred.await(branchNameStarted);
-      yield* TestClock.adjust("20 seconds");
+      yield* TestClock.adjust("45 seconds");
       yield* tracker.stream(launched.threadId).pipe(
         Stream.filter((snapshot) => snapshot?.phase === "done"),
         Stream.runHead,
@@ -4114,7 +4117,7 @@ it.effect("starts the agent on the temporary branch when branch naming hangs", (
       const notice = projection.turnItems.find((item) => item.type === "system_notice");
       assert.include(
         notice?.type === "system_notice" ? notice.message : "",
-        `stays ${projection.thread.branch}. Text generation failed in generateBranchName: Timed out after 20 seconds.`,
+        `stays ${projection.thread.branch}. Text generation failed in generateBranchName: Timed out after 45 seconds.`,
       );
     }).pipe(Effect.provide(harness.layer));
   }),

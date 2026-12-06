@@ -1,3 +1,4 @@
+import { dispatchMenuAction } from "../shortcuts/dispatcher";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { m, type MessageResolver } from "../i18n/messages";
@@ -92,6 +93,7 @@ import {
 import { openThreadFind } from "./chat/threadFindStore";
 import { dispatchPreviewAction } from "./preview/previewActionBus";
 import { previewBridge } from "./preview/previewBridge";
+import { openSettings } from "./sidebar/mainAppLocation";
 import {
   useDeferredValue,
   useEffect,
@@ -1890,6 +1892,20 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
+  if (pathname !== "/welcome" && !/^\/settings(\/|$)/.test(pathname)) {
+    actionItems.push({
+      kind: "action",
+      value: "action:focus-thread-search",
+      title: gt("Focus thread search"),
+      searchTerms: ["sidebar", "search threads", "find threads"],
+      icon: <TextSearchIcon className={ITEM_ICON_CLASS} />,
+      shortcutCommand: "thread.focusSearch",
+      run: async () => {
+        queueWorkspaceFocusFromPalette(() => dispatchMenuAction("thread.focusSearch"));
+      },
+    });
+  }
+
   for (const direction of [1, -1] as const) {
     const title =
       direction === 1 ? gt("Focus Next Workspace Area") : gt("Focus Previous Workspace Area");
@@ -1913,7 +1929,7 @@ function OpenCommandPaletteDialog(props: {
     title: gt("Open settings"),
     icon: <SettingsIcon className={ITEM_ICON_CLASS} />,
     run: async () => {
-      await navigate({ to: "/settings" });
+      await openSettings(router);
     },
   });
 

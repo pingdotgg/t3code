@@ -66,6 +66,25 @@ function contrastRatio(first: string, second: string): number {
 }
 
 describe("theme files", () => {
+  it("defaults and round-trips the machine label colors independently", () => {
+    const file = {
+      version: THEME_FILE_VERSION,
+      name: "Machines",
+      appearance: "dark",
+      colors: { canvas: "#101820" },
+    };
+    const { colors } = parseThemeFile(file);
+    expect(colors.sidebarLocalMachineLabel).not.toBe(colors.sidebarRemoteMachineLabel);
+
+    const theme = parseThemeFile({
+      ...file,
+      colors: { ...file.colors, sidebarRemoteMachineLabel: "#bb99ff" },
+    });
+    const saved = parseThemeFile(JSON.parse(serializeThemeFile(theme)));
+    expect(saved.colors.sidebarLocalMachineLabel).toBe(colors.sidebarLocalMachineLabel);
+    expect(asHex(saved.colors.sidebarRemoteMachineLabel)).toBe("#bb99ff");
+  });
+
   it("gives non-Latin theme names distinct stable ids", () => {
     const file = {
       version: THEME_FILE_VERSION,

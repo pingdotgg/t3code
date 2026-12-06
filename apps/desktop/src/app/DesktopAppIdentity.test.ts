@@ -189,6 +189,11 @@ describe("DesktopAppIdentity", () => {
       environment: { packagedProductName: "T3 Code Knightley" },
     },
     {
+      displayName: "T3 Code (Knightley)",
+      runtimeName: "T3 Code Knightley",
+      environment: { packagedProductName: "T3 Code (Knightley)" },
+    },
+    {
       displayName: "T3 Code (Dev)",
       runtimeName: "T3 Code Dev",
       environment: {

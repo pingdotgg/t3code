@@ -55,6 +55,24 @@ Configure `t3` on npm with GitHub Actions Trusted Publishing for `.github/workfl
 - **Variables:** `APPLE_TEAM_ID`, optional `CLERK_PASSKEY_RP_DOMAINS`.
 - The packager only enables passkey entitlements (`keychain-access-groups`, `com.apple.developer.web-browser.public-key-credential`) present in the provisioning profile; regenerate and re-upload `MACOS_PROVISIONING_PROFILE` after Apple approves managed capabilities. Complete Clerk AASA setup per [Connect setup](./02_connect-setup.md#desktop-passkeys).
 
+### Knightley releases (Apple Silicon)
+
+Build the fork with the Knightley bundle identity and its stable feed:
+
+```sh
+T3CODE_DESKTOP_KNIGHTLEY=true \
+T3CODE_DESKTOP_UPDATE_FEED_URL=https://willc.sh/releases/t3code-knightley/updates/ \
+vp run dist:desktop:artifact --platform mac --arch arm64 --target dmg --build-version VERSION --signed
+```
+
+Sign both the bundled app and the outer DMG with the same Developer ID as the
+preceding Knightley release. Verify the DMG signature before submitting it for
+notarization. Staple the accepted DMG, then staple the app from inside it and
+archive it as the update ZIP. Publish both under `/releases/t3code-knightley/VERSION/` and verify
+the public downloads. Publish `updates/latest-mac.yml` last, using the ZIP's
+final size and base64 SHA-512. Update the `t3code-knightley` cask with the DMG's
+final SHA-256.
+
 ### Azure Trusted Signing (Windows)
 
 Set secrets `AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET`, `AZURE_TRUSTED_SIGNING_ENDPOINT`, `AZURE_TRUSTED_SIGNING_ACCOUNT_NAME`, `AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE_NAME`, and `AZURE_TRUSTED_SIGNING_PUBLISHER_NAME` with an Entra service principal granted Trusted Signing permissions.

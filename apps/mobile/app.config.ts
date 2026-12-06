@@ -1,7 +1,8 @@
 import type { ExpoConfig } from "expo/config";
 
+import { isSecureRelayUrl } from "../../packages/shared/src/relayUrl.ts";
 import { BRAND_ASSET_PATHS } from "../../scripts/lib/brand-assets.ts";
-import { loadRepoEnv } from "../../scripts/lib/public-config.ts";
+import { assertConnectBuildConfig, loadRepoEnv } from "../../scripts/lib/public-config.ts";
 
 type AppVariant = "development" | "preview" | "production";
 
@@ -11,6 +12,9 @@ Object.assign(process.env, repoEnv);
 process.env.EXPO_NO_TYPESCRIPT_SETUP = "1";
 
 const APP_VARIANT = resolveAppVariant(repoEnv.APP_VARIANT);
+if (repoEnv.APP_VARIANT === "production") {
+  assertConnectBuildConfig(repoEnv, isSecureRelayUrl);
+}
 const isIosPersonalTeamBuild = repoEnv.T3CODE_IOS_PERSONAL_TEAM === "1";
 const runtimeVersionPolicy =
   process.env.MOBILE_VERSION_POLICY ??

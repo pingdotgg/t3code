@@ -101,6 +101,24 @@ const workOnLaptop = (laptop: string) =>
     yield* sh(laptop, ["add", "new.ts"]);
   });
 
+const vendoredGitlink = "vendor/reference/submodule";
+
+const addVendoredGitlink = Effect.fn("HandoffGit.test.addVendoredGitlink")(function* (cwd: string) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const tip = yield* sh(cwd, ["rev-parse", "HEAD"]);
+  // The referenced object belongs to the vendored repository, not the parent.
+  const target = "1".repeat(tip.length);
+  yield* sh(cwd, ["update-index", "--add", "--cacheinfo", `160000,${target},${vendoredGitlink}`]);
+  yield* fileSystem.makeDirectory(path.join(cwd, vendoredGitlink), { recursive: true });
+  yield* fileSystem.writeFileString(
+    path.join(cwd, "vendor/reference/.gitmodules"),
+    '[submodule "submodule"]\n    path = submodule\n    url = ../submodule\n',
+  );
+  yield* sh(cwd, ["add", "vendor/reference/.gitmodules"]);
+  yield* sh(cwd, ["commit", "--quiet", "-m", "Vendor a reference tree"]);
+});
+
 it.layer(layer)("handing a thread's git work to another checkout", (it) => {
   it.effect("refuses to move a checkout containing Git submodules", () =>
     Effect.scoped(
@@ -118,14 +136,14 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
         const added = yield* Effect.flip(
           handoff.pack({ cwd: laptop, handoffId: "added-module", outDir }),
         );
-        assert.match(added.message, /repositories with Git submodules/);
+        assert.match(added.message, /repositories with configured Git submodules/);
 
         yield* sh(laptop, ["commit", "--quiet", "-m", "Add submodule"]);
         yield* sh(laptop, ["submodule", "deinit", "--", "module"]);
         const inactive = yield* Effect.flip(
           handoff.pack({ cwd: laptop, handoffId: "inactive-module", outDir }),
         );
-        assert.match(inactive.message, /repositories with Git submodules/);
+        assert.match(inactive.message, /repositories with configured Git submodules/);
       }),
     ),
   );
@@ -166,8 +184,33 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
             snapshot,
           }),
         );
-        assert.match(refused.message, /repositories with Git submodules/);
+        assert.match(refused.message, /repositories with configured Git submodules/);
         assert.isFalse(yield* fileSystem.exists(worktreePath));
+      }),
+    ),
+  );
+
+  it.effect("refuses to drop local contents or changes in a vendored Git link", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const handoff = yield* HandoffGit.HandoffGit;
+        const { laptop, outDir } = yield* repos;
+        yield* addVendoredGitlink(laptop);
+
+        const directory = path.join(laptop, vendoredGitlink);
+        yield* fileSystem.writeFileString(path.join(directory, "uncommitted.txt"), "local work");
+        const populated = yield* Effect.flip(
+          handoff.pack({ cwd: laptop, handoffId: "populated-link", outDir }),
+        );
+        assert.match(populated.message, /populated Git submodule directories/);
+
+        yield* fileSystem.remove(directory, { recursive: true });
+        const removed = yield* Effect.flip(
+          handoff.pack({ cwd: laptop, handoffId: "removed-link", outDir }),
+        );
+        assert.match(removed.message, /uncommitted changes to Git submodule links/);
       }),
     ),
   );
@@ -191,13 +234,14 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
     ),
   );
 
-  it.effect("carries an unpushed commit, edits, deletes and new files exactly", () =>
+  it.effect("carries unpushed work and preserves a vendored Git link", () =>
     Effect.scoped(
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const handoff = yield* HandoffGit.HandoffGit;
         const { laptop, box, outDir, root } = yield* repos;
+        yield* addVendoredGitlink(laptop);
         yield* workOnLaptop(laptop);
         const stagedBefore = yield* sh(laptop, ["diff", "--cached", "--name-only"]);
 
@@ -218,6 +262,10 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
           snapshot: packed.snapshot,
         });
         assert.equal(applied.branch, "fix/login");
+        const link = yield* sh(laptop, ["ls-files", "--stage", vendoredGitlink]);
+        assert.match(link, /^160000 /);
+        assert.equal(yield* sh(worktree, ["ls-files", "--stage", vendoredGitlink]), link);
+        assert.deepEqual(yield* fileSystem.readDirectory(path.join(worktree, vendoredGitlink)), []);
         // The committed work, unpushed on the laptop, is the branch here.
         assert.equal(yield* sh(worktree, ["rev-parse", "HEAD"]), packed.tip);
         assert.equal(yield* sh(worktree, ["log", "-1", "--format=%s"]), "unpushed: bump version");

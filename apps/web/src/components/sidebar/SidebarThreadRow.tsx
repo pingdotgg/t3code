@@ -85,6 +85,7 @@ import { useNowSecond } from "../../hooks/useNowSecond";
 import { vcsEnvironment, vcsBranchRevalidation } from "../../state/vcs";
 import { useSidebarLinkedIssueState } from "../../state/issues";
 import { useEnvironmentQuery } from "../../state/query";
+import { localEnvironmentIdAtom } from "../../state/primaryEnvironment";
 import { threadEnvironment } from "../../state/threads";
 import {
   readEnvironmentScope,
@@ -300,6 +301,13 @@ function SidebarProviderStack(props: {
   );
 }
 
+function useMachineLabelColorClass(environmentId: SidebarThreadSummary["environmentId"]) {
+  const localEnvironmentId = useAtomValue(localEnvironmentIdAtom);
+  return environmentId === localEnvironmentId
+    ? "text-sidebar-local-machine-label"
+    : "text-sidebar-remote-machine-label";
+}
+
 function SidebarThreadTooltip({
   thread,
   project,
@@ -332,6 +340,7 @@ function SidebarThreadTooltip({
   terminalStatus: TerminalStatusIndicator | null;
   terminalProcessCount: number;
 }) {
+  const machineLabelColorClass = useMachineLabelColorClass(thread.environmentId);
   const driverKind = providerEntry?.driverKind ?? null;
   const worktreePath = thread.worktreePath?.trim();
   const previousProviderNames = thread.providerInstanceHistory
@@ -359,12 +368,9 @@ function SidebarThreadTooltip({
           </div>
         ) : null}
         {environmentLabel ? (
-          <div className="flex min-w-0 items-center gap-2">
-            <EnvironmentMachineIcon
-              kind={environmentMachine}
-              className="size-3 shrink-0 stroke-muted-foreground"
-            />
-            <div className="min-w-0 truncate text-foreground/75">{environmentLabel}</div>
+          <div className={cn("flex min-w-0 items-center gap-2", machineLabelColorClass)}>
+            <EnvironmentMachineIcon kind={environmentMachine} className="size-3 shrink-0" />
+            <div className="min-w-0 truncate">{environmentLabel}</div>
           </div>
         ) : null}
         {thread.branch ? (
@@ -798,6 +804,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   } = props;
   const threadRef = scopeThreadRef(thread.environmentId, thread.id);
   const threadKey = scopedThreadKey(threadRef);
+  const machineLabelColorClass = useMachineLabelColorClass(thread.environmentId);
   const canOperateThread = useEnvironmentScope(thread.environmentId, AuthOrchestrationOperateScope);
   const canTriageThread = !useEnvironmentScopeDenied(
     thread.environmentId,
@@ -1414,7 +1421,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     <EnvironmentMachineIcon
       aria-hidden
       kind={props.environmentMachine}
-      className="size-3.5 shrink-0 text-icon-muted"
+      className="size-3.5 shrink-0"
     />
   );
   // Components are created here rather than in itemNode, where the compiler cannot cache them:
@@ -1429,7 +1436,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           <span
             role="img"
             aria-label={props.environmentLabel}
-            className="inline-flex shrink-0 items-center"
+            className={cn("inline-flex shrink-0 items-center", machineLabelColorClass)}
           />
         }
         side="top"
@@ -1565,7 +1572,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         ) : (
           <span
             className={cn(
-              "flex items-center gap-1.5 text-secondary-label text-xs",
+              "flex items-center gap-1.5 text-xs",
+              machineLabelColorClass,
               sidebarRowItemFlexClassName(token, titleStretches),
             )}
           >
