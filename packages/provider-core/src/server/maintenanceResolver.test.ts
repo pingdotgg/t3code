@@ -776,6 +776,36 @@ it.layer(
       latestVersion: "1.1.0",
     },
     {
+      case: "no prerelease for a stable install",
+      outdated: {
+        "@example/package-tool": { current: "1.0.0", latest: "1.2.0-alpha.4-win32-x64" },
+      },
+      exitCode: 1,
+      installExitCode: 0,
+      status: "unknown",
+      latestVersion: null,
+    },
+    {
+      case: "no uninstallable prerelease for a prerelease install",
+      outdated: {
+        "@example/package-tool": { current: "1.0.0-beta.1", latest: "1.2.0-beta.2" },
+      },
+      exitCode: 1,
+      installExitCode: 1,
+      status: "unknown",
+      latestVersion: null,
+    },
+    {
+      case: "an installable prerelease for a prerelease install",
+      outdated: {
+        "@example/package-tool": { current: "1.0.0-beta.1", latest: "1.2.0-beta.2" },
+      },
+      exitCode: 1,
+      installExitCode: 0,
+      status: "behind_latest",
+      latestVersion: "1.2.0-beta.2",
+    },
+    {
       case: "no update during cooldown",
       outdated: {},
       exitCode: 0,
@@ -824,6 +854,14 @@ it.layer(
               (command, args) => {
                 expect(command).toBe(npmPath);
                 expect(args.slice(1, 4)).toEqual(["-g", "--prefix", tempDir]);
+                if (args[0] === "install") {
+                  expect(args.slice(4)).toEqual([
+                    "--dry-run",
+                    "--ignore-scripts",
+                    "@example/package-tool@latest",
+                  ]);
+                  return "";
+                }
                 return JSON.stringify(
                   args[0] === "outdated"
                     ? fixture.outdated
@@ -832,7 +870,11 @@ it.layer(
                       },
                 );
               },
-              (args) => (args[0] === "outdated" ? fixture.exitCode : (fixture.listExitCode ?? 0)),
+              (args) => {
+                if (args[0] === "outdated") return fixture.exitCode;
+                if (args[0] === "install") return fixture.installExitCode ?? 1;
+                return fixture.listExitCode ?? 0;
+              },
             ),
           ),
         );
