@@ -104,10 +104,10 @@ export class EnvironmentRegistry extends Context.Service<
     readonly networkStatus: SubscriptionRef.SubscriptionRef<NetworkStatus>;
     readonly start: Effect.Effect<void>;
     /**
-     * Succeeds with `false` and changes nothing when the environment is
-     * platform-managed, since the host owns that entry. With `knownAddressOnly`, it fails like
-     * `assertKnownAddress`, checked under the environment's lease. A route added to a saved
-     * environment keeps the saved label unless `useRegistrationLabel` marks it as a requested edit.
+     * Succeeds with `false` and changes nothing for a platform-managed environment, which the host
+     * owns. `adopt` is the `relayGeneration` of a T3 Connect listing: it also changes nothing for an
+     * environment that is saved or was removed on this device, or after a later sign-out cleanup.
+     * `knownAddressOnly` fails like `assertKnownAddress`. `useRegistrationLabel` replaces a saved label.
      */
     readonly register: (
       registration: ConnectionRegistration,
@@ -115,8 +115,11 @@ export class EnvironmentRegistry extends Context.Service<
         readonly knownAddressOnly?: boolean;
         readonly useRegistrationLabel?: boolean;
         readonly sshTunnelClaim?: string;
+        readonly adopt?: number;
       },
     ) => Effect.Effect<boolean, Persistence.ConnectionPersistenceError | ConnectionBlockedError>;
+    /** Counts sign-out cleanups, each of which ends the T3 Connect listings before it. */
+    readonly relayGeneration: Effect.Effect<number>;
     /**
      * Fails when the route would add a new address to a saved user environment. Pairing that does
      * not target an environment checks this, because the server reports its own environment id.
@@ -576,18 +579,23 @@ export const make = Effect.gen(function* () {
     }
   });
 
+  // A sign-out cleanup waits for an adoption save in flight, then ends that listing's generation.
+  const relayGeneration = yield* Ref.make(0);
+  const relayAdoptionLock = yield* Semaphore.make(1);
+
   const register = Effect.fn("EnvironmentRegistry.register")(function* (
     registration: ConnectionRegistration,
     options?: {
       readonly knownAddressOnly?: boolean;
       readonly useRegistrationLabel?: boolean;
       readonly sshTunnelClaim?: string;
+      readonly adopt?: number;
     },
   ) {
     const registered = connectionRegistrationCatalogEntry(registration);
     const environmentId = registered.target.environmentId;
     const incoming: ConnectionRoute = { target: registered.target, profile: registered.profile };
-    return yield* withLeaseLock(
+    const save = withLeaseLock(
       environmentId,
       Effect.gen(function* () {
         if ((yield* Ref.get(platformEnvironmentIds)).has(environmentId)) {
@@ -597,6 +605,14 @@ export const make = Effect.gen(function* () {
           yield* assertKnownAddress(incoming);
         }
         const previous = (yield* SubscriptionRef.get(entries)).get(environmentId);
+        if (
+          options?.adopt !== undefined &&
+          (options.adopt !== (yield* Ref.get(relayGeneration)) ||
+            previous !== undefined ||
+            (yield* storage.listRemoved).includes(environmentId))
+        ) {
+          return false;
+        }
         let entry = registered;
         if (previous !== undefined) {
           // Keep the saved label (a local rename) unless T3 Connect, which owns relay labels, sent it.
@@ -630,6 +646,7 @@ export const make = Effect.gen(function* () {
         return true;
       }),
     );
+    return yield* options?.adopt === undefined ? save : relayAdoptionLock.withPermits(1)(save);
   });
 
   const replaceRoutesLocked = Effect.fn("EnvironmentRegistry.replaceRoutesLocked")(function* (
@@ -1098,6 +1115,7 @@ export const make = Effect.gen(function* () {
 
   const removeRelayEnvironments = Effect.fn("EnvironmentRegistry.removeRelayEnvironments")(
     function* () {
+      yield* Ref.update(relayGeneration, (current) => current + 1);
       const relayEnvironmentIds = [...(yield* SubscriptionRef.get(entries)).values()]
         .filter((entry) =>
           connectionRoutes(entry).some((route) => route.target._tag === "RelayConnectionTarget"),
@@ -1115,7 +1133,10 @@ export const make = Effect.gen(function* () {
           discard: true,
         },
       );
+      // The next sign-in adds every account environment again, removed ones included.
+      if ((yield* storage.listRemoved).length > 0) yield* registrations.forgetRemoved;
     },
+    (cleanup) => relayAdoptionLock.withPermits(1)(cleanup),
   );
 
   const retryNow = (environmentId: EnvironmentId) =>
@@ -1264,6 +1285,7 @@ export const make = Effect.gen(function* () {
     networkStatus,
     start,
     register,
+    relayGeneration: Ref.get(relayGeneration),
     assertKnownAddress,
     reconcilePlatform,
     remove,
