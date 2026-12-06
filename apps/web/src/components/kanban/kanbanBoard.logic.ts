@@ -1,0 +1,221 @@
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
+import {
+  hasUnseenCompletion,
+  resolveThreadListRowStatus,
+} from "@t3tools/client-runtime/state/thread-status";
+import { effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
+import { isListedThreadLineage, type ThreadPullRequestLink } from "@t3tools/contracts";
+
+import type { KanbanCardKey, KanbanCardOverride, KanbanManualCard } from "./kanbanStore";
+
+/** NoeHarness kanban: the home page's columns, in display order. Ids are stored, never rename. */
+export const KANBAN_COLUMNS = [
+  "backlog",
+  "in_progress",
+  "your_turn",
+  "need_review",
+  "waiting",
+  "done",
+] as const;
+export type KanbanColumnId = (typeof KANBAN_COLUMNS)[number];
+
+/** Done keeps settled threads and merged requests this long, so the column stays short. */
+export const KANBAN_DONE_WINDOW_MS = 7 * 24 * 60 * 60 * 1_000;
+
+export function isKanbanColumnId(value: unknown): value is KanbanColumnId {
+  return typeof value === "string" && (KANBAN_COLUMNS as readonly string[]).includes(value);
+}
+
+type KanbanThread = Pick<
+  EnvironmentThreadShell,
+  | "archivedAt"
+  | "deletedAt"
+  | "lineage"
+  | "settledOverride"
+  | "settledAt"
+  | "snoozedUntil"
+  | "snoozedAt"
+  | "pullRequests"
+  | "latestRun"
+  | "lastVisitedAt"
+  | "hasPendingApprovals"
+  | "hasPendingUserInput"
+  | "pendingSubagentRequest"
+  | "pendingGuestMessageCount"
+  | "runtime"
+  | "blockedOnThreadWait"
+  | "connectionPhase"
+  | "remoteWorking"
+  | "pendingBackgroundTasks"
+  | "updatedAt"
+> &
+  Parameters<typeof effectiveSnoozed>[0];
+
+function withinDoneWindow(iso: string | null | undefined, nowMs: number): boolean {
+  if (!iso) return false;
+  const ms = Date.parse(iso);
+  return !Number.isNaN(ms) && nowMs - ms <= KANBAN_DONE_WINDOW_MS;
+}
+
+/** The thread's open merge request, if any: its own or a colleague's it reviews. */
+export function openPullRequestOf(
+  links: ReadonlyArray<ThreadPullRequestLink>,
+): ThreadPullRequestLink | null {
+  return links.find((link) => link.snapshot?.state === "open") ?? null;
+}
+
+/**
+ * A finished run the user has not looked at since. Unlike the sidebar's dot, a thread never
+ * opened counts too: a run it finished is still a reply nobody read.
+ */
+export function hasUnseenKanbanReply(
+  thread: Pick<KanbanThread, "latestRun" | "lastVisitedAt">,
+): boolean {
+  if (hasUnseenCompletion(thread)) return true;
+  const run = thread.latestRun;
+  return (
+    thread.lastVisitedAt === null &&
+    !!run?.completedAt &&
+    run.status !== "interrupted" &&
+    run.status !== "cancelled"
+  );
+}
+
+/** A drag holds until the thread finishes a newer run; then its state places the card again. */
+function overrideStillHolds(override: KanbanCardOverride, thread: KanbanThread | null): boolean {
+  const completedAt = thread?.latestRun?.completedAt;
+  if (!completedAt) return true;
+  // Drags saved before placedAt existed keep holding.
+  if (override.placedAt === undefined) return true;
+  return Date.parse(completedAt) <= Date.parse(override.placedAt);
+}
+
+/**
+ * Where a thread sits on the board when nothing was dragged by hand, or null when it has no card:
+ * archived, deleted, a subagent or side chat, or done for longer than the Done window.
+ */
+export function resolveThreadKanbanColumn(
+  thread: KanbanThread,
+  now: string,
+): KanbanColumnId | null {
+  if (thread.archivedAt !== null || thread.deletedAt !== null) return null;
+  if (!isListedThreadLineage(thread.lineage)) return null;
+  const nowMs = Date.parse(now);
+  if (thread.settledOverride === "settled") {
+    return withinDoneWindow(thread.settledAt, nowMs) ? "done" : null;
+  }
+  const status = resolveThreadListRowStatus(thread);
+  if (
+    status === "approval" ||
+    status === "input" ||
+    status === "request" ||
+    status === "failed" ||
+    status === "limited"
+  ) {
+    return "your_turn";
+  }
+  if (status === "working" || status === "preparing" || status === "waiting") {
+    return "in_progress";
+  }
+  // A finished run nobody opened yet, such as a reply to new merge request feedback.
+  if (hasUnseenKanbanReply(thread)) return "your_turn";
+  if (effectiveSnoozed(thread, { now })) return "waiting";
+  if (openPullRequestOf(thread.pullRequests) !== null) return "need_review";
+  const merged = thread.pullRequests.find((link) => link.snapshot?.state === "merged");
+  if (merged !== undefined) {
+    return withinDoneWindow(merged.snapshot?.mergedAt ?? merged.snapshot?.syncedAt, nowMs)
+      ? "done"
+      : null;
+  }
+  return "in_progress";
+}
+
+export interface KanbanBoardCard<T> {
+  readonly key: KanbanCardKey;
+  readonly column: KanbanColumnId;
+  /** The card written by hand, if it is one. */
+  readonly manual: KanbanManualCard | null;
+  /** The thread the card shows, if it has one and the thread is loaded. */
+  readonly thread: T | null;
+  /** The column comes from a drag, not from the thread's state. */
+  readonly placedByHand: boolean;
+  readonly sortAt: string;
+}
+
+export interface KanbanBoard<T> {
+  readonly columns: Readonly<Record<KanbanColumnId, ReadonlyArray<KanbanBoardCard<T>>>>;
+  readonly archived: ReadonlyArray<KanbanBoardCard<T>>;
+}
+
+/**
+ * Lays out the board: one card per manual card (following its thread once it has one) and one
+ * per other listed thread. A dragged column wins over the state; archived cards leave the board.
+ */
+export function buildKanbanBoard<T extends KanbanThread>(input: {
+  readonly threads: ReadonlyArray<T>;
+  readonly threadKeyOf: (thread: T) => string;
+  readonly cards: ReadonlyArray<KanbanManualCard>;
+  readonly overrides: Readonly<Record<string, KanbanCardOverride>>;
+  readonly now: string;
+}): KanbanBoard<T> {
+  const threadsByKey = new Map(input.threads.map((thread) => [input.threadKeyOf(thread), thread]));
+  const claimed = new Set<string>();
+  const entries: Array<{ card: KanbanBoardCard<T>; archived: boolean }> = [];
+
+  const place = (
+    key: KanbanCardKey,
+    manual: KanbanManualCard | null,
+    thread: T | null,
+    stateColumn: KanbanColumnId | null,
+    sortAt: string,
+  ) => {
+    const override = input.overrides[key];
+    const handColumn =
+      override?.column !== undefined && overrideStillHolds(override, thread)
+        ? override.column
+        : undefined;
+    const column = handColumn ?? stateColumn;
+    if (column === null) return;
+    entries.push({
+      card: {
+        key,
+        column,
+        manual,
+        thread,
+        placedByHand: handColumn !== undefined,
+        sortAt,
+      },
+      archived: override?.archivedAt !== undefined,
+    });
+  };
+
+  for (const manual of input.cards) {
+    const thread = manual.threadKey === null ? null : (threadsByKey.get(manual.threadKey) ?? null);
+    if (manual.threadKey !== null) claimed.add(manual.threadKey);
+    // A deleted or archived thread leaves its card where the card was before it started.
+    const stateColumn =
+      thread === null ? "backlog" : (resolveThreadKanbanColumn(thread, input.now) ?? "done");
+    place(`card:${manual.id}`, manual, thread, stateColumn, thread?.updatedAt ?? manual.createdAt);
+  }
+  for (const [threadKey, thread] of threadsByKey) {
+    if (claimed.has(threadKey)) continue;
+    const stateColumn = resolveThreadKanbanColumn(thread, input.now);
+    // Archived or deleted threads never come back by hand placement.
+    if (stateColumn === null && (thread.archivedAt !== null || thread.deletedAt !== null)) continue;
+    if (stateColumn === null && !isListedThreadLineage(thread.lineage)) continue;
+    place(`thread:${threadKey}`, null, thread, stateColumn, thread.updatedAt);
+  }
+
+  const columns = Object.fromEntries(
+    KANBAN_COLUMNS.map((column) => [column, [] as KanbanBoardCard<T>[]]),
+  ) as Record<KanbanColumnId, KanbanBoardCard<T>[]>;
+  const archived: KanbanBoardCard<T>[] = [];
+  for (const { card, archived: isArchived } of entries) {
+    (isArchived ? archived : columns[card.column]).push(card);
+  }
+  const newestFirst = (a: KanbanBoardCard<T>, b: KanbanBoardCard<T>) =>
+    b.sortAt.localeCompare(a.sortAt);
+  for (const column of KANBAN_COLUMNS) columns[column].sort(newestFirst);
+  archived.sort(newestFirst);
+  return { columns, archived };
+}

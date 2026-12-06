@@ -1,0 +1,233 @@
+import { create } from "zustand";
+import { createJSONStorage, persist } from "zustand/middleware";
+
+import { resolveStorage } from "../../lib/storage";
+import { randomUUID } from "../../lib/utils";
+import { isKanbanColumnId, type KanbanColumnId } from "./kanbanBoard.logic";
+
+/**
+ * NoeHarness kanban: cards written by hand (such as a Trello card copied over) and what was
+ * changed by hand on any card. Kept on this device only.
+ */
+export interface KanbanCardImage {
+  readonly id: string;
+  readonly name: string;
+  readonly mimeType: string;
+  readonly dataUrl: string;
+}
+
+export interface KanbanManualCard {
+  readonly id: string;
+  readonly title: string;
+  readonly notes: string;
+  /** Pasted images, already shrunk so the board fits in local storage. */
+  readonly images: ReadonlyArray<KanbanCardImage>;
+  readonly createdAt: string;
+  /** The thread started from this card, as a scoped thread key, once there is one. */
+  readonly threadKey: string | null;
+}
+
+export interface KanbanCardOverride {
+  /** The column the card was dragged to; it stays there until reset or the thread replies again. */
+  readonly column?: KanbanColumnId;
+  readonly placedAt?: string;
+  readonly archivedAt?: string;
+}
+
+/** `card:<id>` for a manual card, `thread:<scoped thread key>` for a thread's own card. */
+export type KanbanCardKey = `card:${string}` | `thread:${string}`;
+
+export const manualCardKey = (id: string): KanbanCardKey => `card:${id}`;
+export const threadCardKey = (threadKey: string): KanbanCardKey => `thread:${threadKey}`;
+
+export interface KanbanCardContent {
+  readonly title: string;
+  readonly notes: string;
+  readonly images: ReadonlyArray<KanbanCardImage>;
+}
+
+interface KanbanStoreState {
+  readonly cards: ReadonlyArray<KanbanManualCard>;
+  readonly overrides: Readonly<Record<string, KanbanCardOverride>>;
+  addCard: (input: KanbanCardContent) => string;
+  updateCard: (id: string, input: KanbanCardContent) => void;
+  linkThread: (id: string, threadKey: string) => void;
+  deleteCard: (id: string) => void;
+  moveCard: (key: KanbanCardKey, column: KanbanColumnId) => void;
+  resetColumn: (key: KanbanCardKey) => void;
+  archiveCard: (key: KanbanCardKey) => void;
+  unarchiveCard: (key: KanbanCardKey) => void;
+}
+
+function withOverride(
+  overrides: Readonly<Record<string, KanbanCardOverride>>,
+  key: KanbanCardKey,
+  update: (current: KanbanCardOverride) => KanbanCardOverride,
+): Readonly<Record<string, KanbanCardOverride>> {
+  const next = update(overrides[key] ?? {});
+  const { [key]: _removed, ...rest } = overrides;
+  return next.column === undefined && next.archivedAt === undefined
+    ? rest
+    : { ...rest, [key]: next };
+}
+
+function decodeCardImage(value: unknown): KanbanCardImage | null {
+  if (typeof value !== "object" || value === null) return null;
+  const image = value as Record<string, unknown>;
+  if (
+    typeof image.name !== "string" ||
+    typeof image.mimeType !== "string" ||
+    typeof image.dataUrl !== "string" ||
+    !image.dataUrl.startsWith("data:image/")
+  ) {
+    return null;
+  }
+  return {
+    id: typeof image.id === "string" ? image.id : randomUUID(),
+    name: image.name,
+    mimeType: image.mimeType,
+    dataUrl: image.dataUrl,
+  };
+}
+
+/** Cards saved before images existed come back with none. */
+function decodeManualCard(value: unknown): KanbanManualCard | null {
+  if (typeof value !== "object" || value === null) return null;
+  const card = value as Record<string, unknown>;
+  if (
+    typeof card.id !== "string" ||
+    typeof card.title !== "string" ||
+    typeof card.notes !== "string" ||
+    typeof card.createdAt !== "string" ||
+    (card.threadKey !== null && typeof card.threadKey !== "string")
+  ) {
+    return null;
+  }
+  return {
+    id: card.id,
+    title: card.title,
+    notes: card.notes,
+    images: Array.isArray(card.images)
+      ? card.images.flatMap((entry) => {
+          const image = decodeCardImage(entry);
+          return image === null ? [] : [image];
+        })
+      : [],
+    createdAt: card.createdAt,
+    threadKey: card.threadKey,
+  };
+}
+
+function decodeManualCards(value: unknown): KanbanManualCard[] | null {
+  if (!Array.isArray(value)) return null;
+  return value.flatMap((entry) => {
+    const card = decodeManualCard(entry);
+    return card === null ? [] : [card];
+  });
+}
+
+function decodeOverrides(value: unknown): Record<string, KanbanCardOverride> {
+  if (typeof value !== "object" || value === null) return {};
+  const result: Record<string, KanbanCardOverride> = {};
+  for (const [key, raw] of Object.entries(value as Record<string, unknown>)) {
+    if (typeof raw !== "object" || raw === null) continue;
+    const { column, placedAt, archivedAt } = raw as Record<string, unknown>;
+    const override: KanbanCardOverride = {
+      ...(isKanbanColumnId(column) ? { column } : {}),
+      ...(isKanbanColumnId(column) && typeof placedAt === "string" ? { placedAt } : {}),
+      ...(typeof archivedAt === "string" ? { archivedAt } : {}),
+    };
+    if (override.column !== undefined || override.archivedAt !== undefined) result[key] = override;
+  }
+  return result;
+}
+
+export const useKanbanStore = create<KanbanStoreState>()(
+  persist(
+    (set) => ({
+      cards: [],
+      overrides: {},
+      addCard: ({ title, notes, images }) => {
+        const id = randomUUID();
+        set((state) => ({
+          cards: [
+            ...state.cards,
+            { id, title, notes, images, createdAt: new Date().toISOString(), threadKey: null },
+          ],
+        }));
+        return id;
+      },
+      updateCard: (id, { title, notes, images }) =>
+        set((state) => ({
+          cards: state.cards.map((card) =>
+            card.id === id ? { ...card, title, notes, images } : card,
+          ),
+        })),
+      linkThread: (id, threadKey) =>
+        set((state) => ({
+          cards: state.cards.map((card) => (card.id === id ? { ...card, threadKey } : card)),
+          // The card now follows its thread, so a hand-placed column would hide that.
+          overrides: withOverride(
+            state.overrides,
+            manualCardKey(id),
+            ({ column: _c, placedAt: _p, ...rest }) => rest,
+          ),
+        })),
+      deleteCard: (id) =>
+        set((state) => ({
+          cards: state.cards.filter((card) => card.id !== id),
+          overrides: withOverride(state.overrides, manualCardKey(id), () => ({})),
+        })),
+      moveCard: (key, column) =>
+        set((state) => ({
+          overrides: withOverride(state.overrides, key, (current) => ({
+            ...current,
+            column,
+            placedAt: new Date().toISOString(),
+          })),
+        })),
+      resetColumn: (key) =>
+        set((state) => ({
+          overrides: withOverride(
+            state.overrides,
+            key,
+            ({ column: _c, placedAt: _p, ...rest }) => rest,
+          ),
+        })),
+      archiveCard: (key) =>
+        set((state) => ({
+          overrides: withOverride(state.overrides, key, (current) => ({
+            ...current,
+            archivedAt: new Date().toISOString(),
+          })),
+        })),
+      unarchiveCard: (key) =>
+        set((state) => ({
+          overrides: withOverride(state.overrides, key, ({ archivedAt: _a, ...rest }) => rest),
+        })),
+    }),
+    {
+      name: "noeharness:kanban:v1",
+      storage: createJSONStorage(() =>
+        resolveStorage(typeof window !== "undefined" ? window.localStorage : undefined),
+      ),
+      version: 1,
+      migrate: (persisted) => {
+        const value = (persisted ?? {}) as Record<string, unknown>;
+        return {
+          cards: decodeManualCards(value.cards) ?? [],
+          overrides: decodeOverrides(value.overrides),
+        };
+      },
+      merge: (persisted, current) => {
+        const value = (persisted ?? {}) as Record<string, unknown>;
+        return {
+          ...current,
+          cards: decodeManualCards(value.cards) ?? current.cards,
+          overrides: decodeOverrides(value.overrides),
+        };
+      },
+      partialize: ({ cards, overrides }) => ({ cards, overrides }),
+    },
+  ),
+);
