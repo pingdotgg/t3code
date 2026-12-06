@@ -91,14 +91,16 @@ describe("DesktopUpdates", () => {
       false,
     ],
     ["fork feed", 'provider: github\nowner: "luinbytes"\nrepo: l3code', false, true],
-    ["packaged mock feed", "provider: generic\nurl: http://localhost:4141", false, true],
-    ["mock override", undefined, true, true],
+    ["packaged mock feed", "provider: generic\nurl: http://localhost:4141", false, false],
+    ["mock override", undefined, true, false],
+    ["mock with fork feed", 'provider: github\nowner: "luinbytes"\nrepo: l3code', true, true],
   ] as const)(
     "checks for updates only with an allowed feed (%s)",
     ([, appUpdateYml, mock, enabled]) => {
       const harness = makeHarness({
         ...(appUpdateYml === undefined ? {} : { appUpdateYml }),
         platform: "linux",
+        isPackaged: true,
         packageType: "deb",
         env: { L3CODE_DESKTOP_MOCK_UPDATES: String(mock) },
       });
@@ -119,6 +121,8 @@ describe("DesktopUpdates", () => {
           );
           assert.equal((yield* updates.check("menu")).checked, enabled);
           assert.equal(harness.checkCount(), enabled ? 1 : 0);
+          if (enabled) assert.deepInclude(harness.configuredFeed(), { provider: "github" });
+          assert.isUndefined(harness.mockFeedConfig());
         }),
       ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
     },
@@ -131,9 +135,10 @@ describe("DesktopUpdates", () => {
   ] as const)("asks %s installs to update manually: %s", ([platform, manual]) => {
     const harness = makeHarness({
       platform,
+      isPackaged: true,
       packageType: "deb",
       appUpdateYml: "provider: github\nowner: luinbytes\nrepo: l3code",
-      env: { L3CODE_DESKTOP_MOCK_UPDATES: "false" },
+      env: { L3CODE_DESKTOP_MOCK_UPDATES: "true" },
     });
     return Effect.scoped(
       Effect.gen(function* () {
@@ -152,9 +157,29 @@ describe("DesktopUpdates", () => {
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
   });
 
+  it.effect("checks the local mock feed in an unpackaged build", () => {
+    const harness = makeHarness();
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* updates.configure;
+        assert.deepEqual(harness.configuredFeed(), {
+          provider: "generic",
+          url: "http://localhost:4141",
+        });
+        assert.equal(
+          harness.mockFeedConfig(),
+          "provider: generic\nurl: http://localhost:4141\nupdaterCacheDirName: l3code-mock-updater\n",
+        );
+        assert.isTrue((yield* updates.check("menu")).checked);
+      }),
+    ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+  });
+
   it.effect("keeps a managed policy's reason over the manual-update state", () => {
     const harness = makeHarness({
       platform: "darwin",
+      isPackaged: true,
       env: { L3CODE_DESKTOP_MOCK_UPDATES: "false" },
       policy: { mode: "off", message: "Your organization manages updates." },
     });
@@ -178,7 +203,16 @@ describe("DesktopUpdates", () => {
             yield* updates.configure;
             return yield* updates.getState;
           }),
-        ).pipe(Effect.provide(makeHarness({ platform: "linux", packageType }).layer));
+        ).pipe(
+          Effect.provide(
+            makeHarness({
+              platform: "linux",
+              isPackaged: true,
+              packageType,
+              appUpdateYml: "provider: github\nowner: luinbytes\nrepo: l3code",
+            }).layer,
+          ),
+        );
 
       const deb = yield* linuxState("deb\n");
       assert.equal(deb.status, "idle");

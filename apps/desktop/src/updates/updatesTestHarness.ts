@@ -34,6 +34,7 @@ export interface UpdatesHarnessOptions {
   readonly backendInstances?: ReadonlyArray<DesktopBackendPool.DesktopBackendInstance>;
   readonly env?: Record<string, string | undefined>;
   readonly platform?: NodeJS.Platform;
+  readonly isPackaged?: boolean;
   readonly appUpdateYml?: string;
   readonly packageType?: string | undefined;
   readonly installRecord?: string | undefined;
@@ -47,6 +48,8 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
   let checkCount = 0;
   let quitAndInstallCount = 0;
   let downloadCount = 0;
+  let configuredFeed: ElectronUpdater.ElectronUpdaterFeedUrl | undefined;
+  let mockConfigPath: string | undefined;
   let fullChangelog = false;
   const listeners = new Map<string, Set<(...args: readonly unknown[]) => void>>();
   const sentStates: DesktopUpdateState[] = [];
@@ -70,7 +73,11 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
   };
 
   const layerUpdater = Layer.succeed(ElectronUpdater.ElectronUpdater, {
-    setFeedURL: () => Effect.void,
+    setFeedURL: (feed, configPath) =>
+      Effect.sync(() => {
+        configuredFeed = feed;
+        mockConfigPath = configPath;
+      }),
     setAutoDownload: () => Effect.void,
     setAutoInstallOnAppQuit: () => Effect.void,
     setChannel: () => Effect.void,
@@ -181,7 +188,7 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
     processArch: "x64",
     appVersion: options.appVersion ?? "1.2.3",
     appPath: "/repo",
-    isPackaged: true,
+    isPackaged: options.isPackaged ?? false,
     resourcesPath: "/missing/resources",
     runningUnderArm64Translation: false,
   }).pipe(
@@ -205,6 +212,7 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
   const isInstallRecord = (path: string) =>
     path.endsWith(DesktopUpdates.DESKTOP_UPDATE_INSTALL_RECORD_FILE);
   const layerFileSystem = FileSystem.layerNoop({
+    makeTempFileScoped: () => Effect.succeed("/mock-updater.yml"),
     readFileString: (path) => {
       if (path === "/missing/resources/app-update.yml" && options.appUpdateYml !== undefined) {
         return Effect.succeed(options.appUpdateYml);
@@ -271,6 +279,9 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
   return {
     layer,
     checkCount: () => checkCount,
+    configuredFeed: () => configuredFeed,
+    mockFeedConfig: () =>
+      mockConfigPath === undefined ? undefined : updateMarkerContents.get(mockConfigPath),
     quitAndInstalls: () => quitAndInstallCount,
     installSteps,
     updateInProgressMarker: () =>

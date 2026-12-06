@@ -1594,16 +1594,24 @@ it.effect("checks the release on connection and rechecks on session replacement"
         capabilities: { repositoryIdentity: true, serverUpdateStatus: true },
       },
     };
+    yield* Effect.acquireRelease(
+      Effect.sync(() => vi.useFakeTimers()),
+      () => Effect.sync(() => vi.useRealTimers()),
+    );
+    let checks = 0;
     const makeSession = (latestVersion: string) =>
       session({
         [WS_METHODS.subscribeServerConfig]: () => Stream.never,
         [WS_METHODS.serverGetUpdateStatus]: () =>
-          Effect.succeed({
-            currentVersion: "0.0.30",
-            latestVersion,
-            updateAvailable: true,
-            updater: "boot-service",
-          } satisfies ServerUpdateStatus),
+          Effect.sync(() => {
+            checks++;
+            return {
+              currentVersion: "0.0.30",
+              latestVersion,
+              updateAvailable: true,
+              updater: "boot-service",
+            } satisfies ServerUpdateStatus;
+          }),
       } as unknown as WsRpcProtocolClient);
     const first = makeSession("0.0.31");
     const next = makeSession("0.0.32");
@@ -1644,6 +1652,9 @@ it.effect("checks the release on connection and rechecks on session replacement"
     yield* AtomRegistry.mount(registry, status);
     const initial = yield* AtomRegistry.getResult(registry, status, { suspendOnWaiting: true });
     expect(initial.latestVersion).toBe("0.0.31");
+    yield* Effect.promise(() => vi.advanceTimersByTimeAsync(10 * 60_000));
+    expect(checks).toBe(1);
+    yield* Effect.sync(() => vi.useRealTimers());
     yield* SubscriptionRef.set(supervisor.session, Option.some(next));
     const refreshed = yield* AtomRegistry.toStream(registry, status).pipe(
       Stream.filter(

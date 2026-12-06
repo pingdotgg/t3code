@@ -21,9 +21,11 @@ The fork publishes only from [release.yml](../../.github/workflows/release.yml):
 `server.getUpdateStatus` take the highest stable semver in `luinbytes/l3code`'s GitHub releases,
 skipping drafts and prereleases, and never install an older or equal version. A missing archive or
 checksum mismatch fails closed. Other platforms report a manual-update reason because no archive
-exists for them; renaming the archive or checksum file breaks every installed updater. Only Linux
-desktop packages have an update feed, so a desktop-managed server hands its update to the desktop
-app there and reports the manual reason elsewhere; the desktop app shows the same manual state.
+exists for them; renaming the archive or checksum file breaks every installed updater.
+
+Runtime downloads are pinned to `luinbytes/l3code` and every redirect must stay on the GitHub release
+host allowlist. Staged runtimes are reused only when their provenance record matches the release.
+macOS and Windows desktop packages require manual updates. Packaged builds ignore mock feeds.
 
 ## Commit boundary and database rollback
 

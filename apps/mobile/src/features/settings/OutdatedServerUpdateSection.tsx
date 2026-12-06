@@ -45,7 +45,6 @@ export function OutdatedServerUpdateSection({
 }) {
   const gt = useGT();
   const messages = useMessages();
-  const status = useAtomValue(serverEnvironment.updateStatusAtom(environmentId));
   const state = useAtomValue(serverEnvironment.updateStateAtom(environmentId));
   const canMaintain = useAtomValue(serverEnvironment.updateServer.permissionAtom(environmentId));
   const canRead = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
@@ -60,13 +59,10 @@ export function OutdatedServerUpdateSection({
   const policy = config?.managedPolicy;
   const supportUrl = policy?.supportUrl;
   const denial = managedUpdatesDenial(policy, messages);
+  const canCheck = connected && canRead && supported && denial === undefined;
+  const status = useAtomValue(serverEnvironment.updateStatusAtom(canCheck ? environmentId : null));
   const offer = resolveServerUpdateOffer(status, version, canMaintain);
-  const actions = mobileServerUpdateActions(
-    offer,
-    state,
-    connected && canRead && supported && denial === undefined,
-    busy || status.waiting,
-  );
+  const actions = mobileServerUpdateActions(offer, state, canCheck, busy || status.waiting);
 
   function requestUpdate(targetVersion: string) {
     Dialog.alert(
