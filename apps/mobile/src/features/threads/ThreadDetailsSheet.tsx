@@ -51,6 +51,7 @@ import { limitsNotice } from "@t3tools/shared/usageLimitsCopy";
 import {
   CommonActions,
   StackActions,
+  useIsFocused,
   useNavigation,
   type StaticScreenProps,
 } from "@react-navigation/native";
@@ -571,6 +572,7 @@ function ThreadDetailsMachineLoadSection(props: {
 
 export function ThreadDetailsSheet(props: ThreadDetailsSheetProps) {
   const navigation = useNavigation();
+  const focused = useIsFocused();
   const { environmentId, threadId } = props.route.params;
   const isBlankLink = environmentId.trim().length === 0 || threadId.trim().length === 0;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pops the navigator when the route link names a blank environment or thread
@@ -578,7 +580,7 @@ export function ThreadDetailsSheet(props: ThreadDetailsSheetProps) {
     if (isBlankLink) navigation.goBack();
   }, [isBlankLink, navigation]);
   if (isBlankLink) return null;
-  return <ThreadDetailsSheetContent {...props} />;
+  return <ThreadDetailsSheetContent {...props} active={props.active ?? focused} />;
 }
 
 function ThreadDetailsSheetContent(props: ThreadDetailsSheetProps) {
