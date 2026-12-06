@@ -3,6 +3,7 @@ import type {
   ProviderUserInputAnswers,
   UserInputQuestion,
 } from "@t3tools/contracts";
+import { formatReadToolLabel } from "@t3tools/shared/toolActivity";
 import { isWorkspaceImagePreviewPath } from "@t3tools/shared/filePreview";
 import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
 import {
@@ -21,11 +22,14 @@ import {
 } from "@t3tools/provider-acp/server/clientPolicy";
 import type {
   AcpAdapterV2Flavor,
+  AcpApprovalPresentation,
   AcpPromptSteerBoundary,
 } from "@t3tools/provider-acp/server/adapter";
 import { parseElicitationForm } from "@t3tools/provider-acp/server/elicitationForm";
 import {
   extractMcpToolCallIdentity,
+  extractPermissionFilePaths,
+  type AcpPermissionRequest,
   type AcpToolCallState,
 } from "@t3tools/provider-acp/server/runtimeModel";
 
@@ -745,21 +749,89 @@ function withAntigravityEditPatches(
   });
 }
 
+const ANTIGRAVITY_COMMAND_INPUT_KEYS = [
+  "CommandLine",
+  "command_line",
+  "commandLine",
+  "command",
+] as const;
+const ANTIGRAVITY_COMMAND_OUTPUT_KEYS = ["commandLine", "command_line"] as const;
+const ANTIGRAVITY_EDIT_PATH_KEYS = [
+  "TargetFile",
+  "target_file",
+  "AbsolutePath",
+  "absolute_path",
+  "Path",
+] as const;
+const ANTIGRAVITY_READ_PATH_KEYS = [
+  "AbsolutePath",
+  "absolute_path",
+  "Path",
+  "File",
+  "DirectoryPath",
+] as const;
+
+function firstNonBlankString(record: unknown, keys: ReadonlyArray<string>): string | undefined {
+  if (!Predicate.isObject(record) || Array.isArray(record)) return undefined;
+  for (const key of keys) {
+    const value = (record as Record<string, unknown>)[key];
+    if (typeof value === "string" && value.trim().length > 0) return value;
+  }
+  return undefined;
+}
+
+/** Extracts Antigravity's native command string verbatim, skipping blank aliases. */
+export function extractAntigravityCommand(
+  toolCall: Pick<AcpToolCallState, "command"> & {
+    readonly data: { readonly rawInput?: unknown; readonly rawOutput?: unknown };
+  },
+): string | undefined {
+  return (
+    firstNonBlankString(toolCall.data.rawInput, ANTIGRAVITY_COMMAND_INPUT_KEYS) ??
+    firstNonBlankString(toolCall.data.rawOutput, ANTIGRAVITY_COMMAND_OUTPUT_KEYS) ??
+    (typeof toolCall.command === "string" && toolCall.command.trim().length > 0
+      ? toolCall.command
+      : undefined)
+  );
+}
+
+/** Surfaces Antigravity's native command and file-path fields in approval cards without truncation. */
+export function antigravityApprovalPresentation(
+  request: EffectAcpSchema.RequestPermissionRequest,
+  parsed: AcpPermissionRequest,
+): AcpApprovalPresentation | undefined {
+  const command = extractAntigravityCommand({
+    data: { rawInput: request.toolCall.rawInput, rawOutput: request.toolCall.rawOutput },
+  });
+  if (command !== undefined) {
+    return { prompt: command };
+  }
+  if (
+    (parsed.kind === "edit" || parsed.kind === "delete" || parsed.kind === "move") &&
+    extractPermissionFilePaths(request.toolCall).length === 0
+  ) {
+    const path = firstNonBlankString(request.toolCall.rawInput, ANTIGRAVITY_EDIT_PATH_KEYS);
+    if (path !== undefined) {
+      return { prompt: path };
+    }
+  }
+  if (parsed.kind === "read" && extractPermissionFilePaths(request.toolCall).length === 0) {
+    const path = firstNonBlankString(request.toolCall.rawInput, ANTIGRAVITY_READ_PATH_KEYS);
+    if (path !== undefined) {
+      return { prompt: formatReadToolLabel(path) };
+    }
+  }
+  return undefined;
+}
+
 export function normalizeAntigravityToolCall(
   toolCall: AcpToolCallState,
   readPreEditFile = readAntigravityPreEditFile,
 ): AcpToolCallState {
   const input = Option.getOrUndefined(decodeNativeToolFields(toolCall.data.rawInput));
   const output = Option.getOrUndefined(decodeNativeToolFields(toolCall.data.rawOutput));
-  const nativeCommand =
-    input?.CommandLine ??
-    input?.command_line ??
-    input?.commandLine ??
-    input?.command ??
-    output?.commandLine ??
-    output?.command_line ??
-    toolCall.command;
-  const command = nativeCommand?.trim() ? boundCommandLine(nativeCommand.trim()) : undefined;
+  const nativeCommand = extractAntigravityCommand(toolCall);
+  const command = nativeCommand ? boundCommandLine(nativeCommand.trim()) : undefined;
   const nativeCwd =
     input?.Cwd ??
     input?.WorkingDirectory ??

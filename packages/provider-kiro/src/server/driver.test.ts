@@ -1,4 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
+import { parsePermissionRequest } from "@t3tools/provider-acp/server/runtimeModel";
+import { kiroApprovalPresentation } from "./acpSupport.ts";
 import { kiroAuthFromWhoami } from "./status.ts";
 
 describe("KiroDriver", () => {
@@ -22,5 +24,47 @@ describe("KiroDriver", () => {
       status: "unknown",
     });
     assert.deepEqual(kiroAuthFromWhoami(undefined, {}), { status: "unknown" });
+  });
+
+  it("extracts Kiro file-change approval details from _meta.kiro.files and consent resources", () => {
+    const turnReview = {
+      sessionId: "sess-1",
+      toolCall: {
+        toolCallId: "turn_approval_1",
+        status: "pending" as const,
+        title: "Review changes",
+      },
+      options: [{ optionId: "accept", name: "Accept changes", kind: "allow_once" as const }],
+      _meta: {
+        kiro: {
+          type: "turn_approval",
+          files: [
+            { path: "/repo/a.ts", toolCallId: "tool-1" },
+            { path: "file:///repo/a.ts", toolCallId: "tool-1" },
+            { path: "/repo/b.ts", toolCallId: "tool-2" },
+          ],
+        },
+      },
+    };
+    assert.deepEqual(kiroApprovalPresentation(turnReview, parsePermissionRequest(turnReview)), {
+      requestKind: "file-change",
+      prompt: "/repo/a.ts\n/repo/b.ts",
+    });
+
+    const consentOnly = {
+      sessionId: "sess-1",
+      toolCall: { toolCallId: "tool-1", status: "pending" as const, title: "Write File" },
+      options: [{ optionId: "accept", name: "Allow", kind: "allow_once" as const }],
+      _meta: {
+        kiro: {
+          toolId: "fs_write",
+          consent: { capability: "fs_write", resource: "probe.txt" },
+        },
+      },
+    };
+    assert.deepEqual(kiroApprovalPresentation(consentOnly, parsePermissionRequest(consentOnly)), {
+      requestKind: "file-change",
+      prompt: "probe.txt",
+    });
   });
 });

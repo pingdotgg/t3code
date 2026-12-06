@@ -4,9 +4,11 @@ import type * as EffectAcpSchema from "effect-acp/compat";
 import * as AcpWireSchema from "effect-acp/schema-v1";
 
 import {
+  extractAntigravityCommand,
   extractAntigravityElicitationForm,
   extractAntigravityUserInputQuestion,
   antigravityApprovalOptions,
+  antigravityApprovalPresentation,
   antigravitySubagentOutput,
   antigravityToolOutlivesPrompt,
   classifyAntigravitySubagentToolCall,
@@ -19,6 +21,7 @@ import {
 } from "./AntigravityProtocol.ts";
 import {
   mergeToolCallState,
+  parsePermissionRequest,
   parseSessionUpdateEvent,
 } from "@t3tools/provider-acp/server/runtimeModel";
 import { acpToolCallDiffPatch } from "@t3tools/provider-acp/server/adapter";
@@ -174,6 +177,69 @@ describe("Antigravity permissions and questions", () => {
       { decision: "cancel", label: "Cancel" },
     ]);
     expect(antigravityApprovalOptions(permissionRequest)[1]).not.toHaveProperty("warning");
+  });
+
+  it("extracts Antigravity native command and file-path approval prompts verbatim", () => {
+    const longCommand = `echo start\n${"# padding\n".repeat(1_000)}echo end`;
+    const present = (toolCall: EffectAcpSchema.ToolCallUpdate) => {
+      const request = {
+        ...permissionRequest,
+        toolCall,
+      } satisfies EffectAcpSchema.RequestPermissionRequest;
+      return antigravityApprovalPresentation(request, parsePermissionRequest(request));
+    };
+
+    expect(
+      present({
+        toolCallId: "cmd-1",
+        kind: "execute",
+        title: "Run command",
+        rawInput: { CommandLine: " ", command_line: "git status --short\r", cwd: null },
+      }),
+    ).toEqual({ prompt: "git status --short\r" });
+
+    expect(
+      present({
+        toolCallId: "cmd-long",
+        kind: "execute",
+        title: "Run command",
+        rawInput: { CommandLine: longCommand },
+      }),
+    ).toEqual({ prompt: longCommand });
+
+    expect(
+      present({
+        toolCallId: "edit-native",
+        kind: "edit",
+        title: "Run write_to_file?",
+        rawInput: { TargetFile: "/repo/src/app.ts", CodeContent: "x".repeat(20_000) },
+      }),
+    ).toEqual({ prompt: "/repo/src/app.ts" });
+
+    expect(
+      present({
+        toolCallId: "edit-standard",
+        kind: "edit",
+        title: "Run edit_file?",
+        locations: [{ path: "/repo/src/a.ts" }],
+        rawInput: { TargetFile: "/repo/src/a.ts" },
+      }),
+    ).toBeUndefined();
+
+    expect(
+      present({
+        toolCallId: "read-native",
+        kind: "read",
+        title: "Run view_file?",
+        rawInput: { AbsolutePath: "/repo/README.md" },
+      }),
+    ).toEqual({ prompt: "Read /repo/README.md" });
+
+    expect(
+      extractAntigravityCommand({
+        data: { rawInput: { CommandLine: "  ", commandLine: "ls -la" } },
+      }),
+    ).toBe("ls -la");
   });
 
   it("routes the captured native question to single-choice input, not approval", () => {

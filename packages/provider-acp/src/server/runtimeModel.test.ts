@@ -352,6 +352,143 @@ describe("AcpRuntimeModel", () => {
     expect(parsePermissionRequest(request)).toMatchObject({ kind: "read", detail: "git status" });
   });
 
+  it("names files, commands, and plain request titles instead of generic summaries in approvals", () => {
+    const parse = (
+      request: Partial<EffectAcpSchema.RequestPermissionRequest> & {
+        readonly toolCall: EffectAcpSchema.ToolCallUpdate;
+      },
+    ) =>
+      parsePermissionRequest({
+        sessionId: "session-1",
+        options: [{ optionId: "allow-once", name: "Allow once", kind: "allow_once" }],
+        ...request,
+      });
+
+    expect(
+      parse({
+        toolCall: {
+          toolCallId: "edit-1",
+          kind: "edit",
+          title: "Write File",
+          locations: [{ path: "src/app.ts" }, { path: "src/routes.ts" }],
+          content: [{ type: "diff", path: "file://src/app.ts", newText: "x".repeat(200_000) }],
+        },
+      }),
+    ).toMatchObject({ kind: "edit", detail: "src/app.ts\nsrc/routes.ts" });
+
+    expect(
+      parse({
+        toolCall: {
+          toolCallId: "move-1",
+          kind: "move",
+          content: [
+            {
+              type: "diff",
+              changes: [{ operation: "move", oldPath: "src/old.ts", path: "src/new.ts" }],
+            },
+          ],
+          locations: [{ path: "src/new.ts" }],
+        },
+      }),
+    ).toMatchObject({ kind: "move", detail: "src/old.ts -> src/new.ts" });
+
+    expect(
+      parse({
+        toolCall: {
+          toolCallId: "delete-1",
+          kind: "delete",
+          rawInput: { file_path: "tmp/stale.txt\r" },
+        },
+      }),
+    ).toMatchObject({ kind: "delete", detail: "tmp/stale.txt\r" });
+
+    expect(
+      parse({
+        title: "Run command",
+        subject: { type: "command", command: "git status --short\r", cwd: "/repo" },
+        toolCall: { toolCallId: "cmd-v2", kind: "execute", title: "Run command" },
+      }),
+    ).toMatchObject({ kind: "execute", detail: "git status --short\r" });
+
+    expect(
+      parse({
+        toolCall: { toolCallId: "edit-title", kind: "edit", title: "Approve plan changes" },
+      }),
+    ).toMatchObject({ kind: "edit", detail: "Approve plan changes" });
+
+    expect(
+      parse({
+        toolCall: { toolCallId: "cmd-title", kind: "execute", title: "node analyze.mjs" },
+      }),
+    ).toMatchObject({ kind: "execute", detail: "node analyze.mjs" });
+
+    expect(
+      parse({
+        toolCall: { toolCallId: "read-1", kind: "read", rawInput: { filename: "notes.md" } },
+      }),
+    ).toMatchObject({ kind: "read", detail: "Read notes.md" });
+
+    expect(
+      parse({
+        toolCall: {
+          toolCallId: "search-1",
+          kind: "search",
+          rawInput: { query: "needle", path: "/repo/src" },
+        },
+      }),
+    ).toMatchObject({ kind: "search", detail: "Searched needle in src" });
+
+    expect(
+      parse({
+        toolCall: { toolCallId: "blank-cmd", kind: "execute", rawInput: { command: " \r\n" } },
+      }),
+    ).toMatchObject({ kind: "execute", detail: "Ran command" });
+  });
+
+  it("carries tracked edit kind, locations, content, and rawInput into omitted permission fields", () => {
+    const tracked: AcpToolCallState = {
+      toolCallId: "tool-1",
+      kind: "edit",
+      data: {
+        toolCallId: "tool-1",
+        title: "Write File",
+        locations: [{ path: "/repo/probe.txt" }],
+        rawInput: { path: "/repo/probe.txt", text: "hello" },
+      },
+    };
+    const merged = withTrackedPermissionToolCall(
+      {
+        sessionId: "session-1",
+        options: [{ optionId: "allow-once", name: "Allow once", kind: "allow_once" }],
+        toolCall: { toolCallId: "tool-1", title: "Write File", rawInput: {} },
+      },
+      tracked,
+    );
+    expect(parsePermissionRequest(merged)).toMatchObject({
+      kind: "edit",
+      detail: "/repo/probe.txt",
+    });
+
+    const cleared = withTrackedPermissionToolCall(
+      {
+        sessionId: "session-1",
+        options: [{ optionId: "allow-once", name: "Allow once", kind: "allow_once" }],
+        toolCall: {
+          toolCallId: "tool-1",
+          title: "Approve plan changes",
+          kind: null,
+          locations: null,
+          rawInput: null,
+        },
+      },
+      tracked,
+    );
+    expect(parsePermissionRequest(cleared)).toMatchObject({
+      kind: "unknown",
+      detail: "Approve plan changes",
+    });
+  });
+
   const trackedToolCall = (
     ...updates: ReadonlyArray<Record<string, unknown>>
   ): AcpToolCallState | undefined => {
