@@ -8,10 +8,12 @@ import {
   type OrchestrationV2TurnItem,
   MessageId,
   ProjectId,
+  ProviderSessionId,
   ProviderInstanceId,
   NodeId,
   ProviderThreadId,
   RunId,
+  RuntimeRequestId,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
@@ -427,6 +429,76 @@ describe("applyOrchestrationV2ProjectionEvent", () => {
       } else {
         expect(next).toBe(projection);
       }
+    });
+
+    it("keeps a pending question asked between turns", () => {
+      const first = runItem("item-first", steerRunId, 3_000_001);
+      const later = runItem("item-later", steerRunId, 3_000_002);
+      const requestId = RuntimeRequestId.make("request-between-turns");
+      const nodeId = NodeId.make("node-between-turns");
+      const question: OrchestrationV2TurnItem = {
+        id: TurnItemId.make("item-between-turns-question"),
+        threadId,
+        runId: null,
+        nodeId,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 0,
+        status: "waiting",
+        title: "Pick one",
+        startedAt: now,
+        completedAt: null,
+        updatedAt: now,
+        type: "user_input_request",
+        requestId,
+        questions: [
+          {
+            id: "q",
+            header: "Question",
+            question: "Pick one",
+            required: true,
+            allowCustomAnswer: false,
+            options: [{ label: "A", description: "A" }],
+          },
+        ],
+      };
+      const requestEvent = {
+        id: "event-request-between-turns",
+        type: "runtime-request.updated",
+        threadId,
+        occurredAt: now,
+        payload: {
+          id: requestId,
+          nodeId,
+          providerTurnId: null,
+          nativeRequestRef: null,
+          kind: "user_input",
+          status: "pending",
+          responseCapability: {
+            type: "live",
+            providerSessionId: ProviderSessionId.make("session-between-turns"),
+          },
+          createdAt: now,
+          resolvedAt: null,
+        },
+      } as OrchestrationV2DomainEvent;
+
+      const next = [
+        requestEvent,
+        itemEvent(question),
+      ].reduce<OrchestrationV2ThreadProjection | null>(
+        (projection, event) =>
+          applyOrchestrationV2ProjectionEvent(projection, event, {
+            partialTimeline: true,
+            latestLocalTurnOrdinal: later.ordinal,
+          }),
+        windowOf([run, steerRun], [first, later]),
+      );
+
+      expect(next?.runtimeRequests.map((request) => request.status)).toEqual(["pending"]);
+      expect(next?.turnItems.map((item) => item.id)).toContain(question.id);
     });
   });
 
