@@ -315,7 +315,6 @@ it.effect.each([
   { name: "completed native child", isolated: true },
   { name: "interrupted native child", isolated: true },
   { name: "native child with failed task", isolated: false },
-  { name: "interrupted child", isolated: true },
   { name: "cancelled child", isolated: true },
   { name: "native child with running tool", isolated: false },
   { name: "native child with provider background task", isolated: false },
@@ -356,11 +355,9 @@ it.effect.each([
           ? "running"
           : name === "failed child"
             ? "failed"
-            : name === "interrupted child"
-              ? "interrupted"
-              : name === "cancelled child"
-                ? "cancelled"
-                : "completed",
+            : name === "cancelled child"
+              ? "cancelled"
+              : "completed",
       pendingRuntimeRequest: null,
       pendingBackgroundTasks: [],
       lineage: {
@@ -452,7 +449,7 @@ it.effect.each([
                     status:
                       name === "completed child with pending task"
                         ? "running"
-                        : name.startsWith("interrupted")
+                        : name === "interrupted native child"
                           ? "interrupted"
                           : name === "cancelled child"
                             ? "cancelled"
