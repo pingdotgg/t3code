@@ -140,6 +140,17 @@ export const contextAgentSteersWithPrompt = (
   initializeResult: EffectAcpSchema.InitializeResponse,
 ): boolean => Option.isSome(decodeBridgeSteering(initializeResult.agentCapabilities?._meta));
 
+/**
+ * The bridge's report that a run the engine started by itself, which it relays outside a prompt,
+ * began (`running`) or ended (`idle`). Such a run shows as a continuation turn that no prompt
+ * answer ends; its `idle` does.
+ */
+export const CONTEXT_AGENT_WORK_NOTIFICATION = "_context-agent/work";
+export const ContextAgentWork = Schema.Struct({
+  sessionId: Schema.String,
+  state: Schema.Literals(["running", "idle"]),
+});
+
 /** context-agent answers a cancelled prompt only when the next prompt arrives. */
 export const CONTEXT_AGENT_ACP_CANCEL_BEHAVIOR = "wait-for-prompt" as const;
 

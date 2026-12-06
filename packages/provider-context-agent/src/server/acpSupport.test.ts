@@ -7,7 +7,10 @@ import {
   contextAgentModeForPolicy,
   contextAgentReportedGoal,
   contextAgentSteersWithPrompt,
+  ContextAgentWork,
 } from "./acpSupport.ts";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 
 const policy = (runtimeMode: ProviderAdapterV2RuntimePolicy["runtimeMode"]) =>
   ProviderAdapterV2RuntimePolicy.make({ runtimeMode, interactionMode: "default", cwd: "/work" });
@@ -81,5 +84,18 @@ describe("context-agent prompt steering", () => {
     // An older bridge refuses a prompt sent while one runs.
     assert.isFalse(contextAgentSteersWithPrompt(initialize(undefined)));
     assert.isFalse(contextAgentSteersWithPrompt(initialize({ "context-agent": {} })));
+  });
+});
+
+describe("context-agent work reports", () => {
+  const decode = Schema.decodeUnknownOption(ContextAgentWork);
+
+  it("reads the bridge's start and end of a relayed run", () => {
+    assert.deepEqual(Option.getOrNull(decode({ sessionId: "s", state: "running" })), {
+      sessionId: "s",
+      state: "running",
+    });
+    assert.isTrue(Option.isSome(decode({ sessionId: "s", state: "idle" })));
+    assert.isTrue(Option.isNone(decode({ sessionId: "s", state: "done" })));
   });
 });
