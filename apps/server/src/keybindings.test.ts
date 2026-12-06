@@ -130,11 +130,18 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
         }
         assert.deepEqual(expected?.whenAst, { type: "identifier", name: alias });
         for (const when of [
-          expression.replace("modelPickerOpen", "model PickerOpen"),
+          expression.replace(/([A-Za-z]{2})([A-Za-z]+)/, "$1 $2"),
           expression.replace("&&", "& &"),
         ]) {
           assert.isNull(SharedKeybindings.compileResolvedKeybindingRule({ ...rule, when }));
         }
+      }
+      for (const rule of SharedKeybindings.DEFAULT_KEYBINDINGS) {
+        if (rule.when === undefined) continue;
+        assert.isFalse(
+          SharedKeybindings.KEYBINDING_WHEN_ALIASES.has(rule.when),
+          `DEFAULT_KEYBINDINGS should use readable when expressions, found alias ${rule.when}`,
+        );
       }
     }),
   );

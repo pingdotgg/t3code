@@ -82,22 +82,22 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
   {
     key: "ctrl+shift+tab",
     command: "rightPanel.previous",
-    when: "previewTabFocus",
+    when: "rightPanelFocus && !terminalFocus",
   },
   {
     key: "ctrl+tab",
     command: "rightPanel.next",
-    when: "previewTabFocus",
+    when: "rightPanelFocus && !terminalFocus",
   },
   {
     key: "ctrl+pageup",
     command: "rightPanel.previous",
-    when: "previewTabFocus",
+    when: "rightPanelFocus && !terminalFocus",
   },
   {
     key: "ctrl+pagedown",
     command: "rightPanel.next",
-    when: "previewTabFocus",
+    when: "rightPanelFocus && !terminalFocus",
   },
   { key: "mod+shift+t", command: "view.reopenClosed" },
   { key: "mod+d", command: "diff.toggle", when: "!terminalFocus" },
@@ -168,22 +168,22 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
   {
     key: "cmd+shift+[",
     command: "rightPanel.previous",
-    when: "macPreviewTabFocus",
+    when: "rightPanelFocus && !terminalFocus && isMac",
   },
   {
     key: "cmd+shift+]",
     command: "rightPanel.next",
-    when: "macPreviewTabFocus",
+    when: "rightPanelFocus && !terminalFocus && isMac",
   },
   {
     key: "cmd+alt+arrowleft",
     command: "rightPanel.previous",
-    when: "macPreviewTabFocus",
+    when: "rightPanelFocus && !terminalFocus && isMac",
   },
   {
     key: "cmd+alt+arrowright",
     command: "rightPanel.next",
-    when: "macPreviewTabFocus",
+    when: "rightPanelFocus && !terminalFocus && isMac",
   },
   { key: "mod+shift+c", command: "thread.copyReference", when: "!terminalFocus" },
   { key: "mod+shift+s", command: "thread.settle", when: "!terminalFocus" },
@@ -202,7 +202,7 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
   ...RIGHT_PANEL_JUMP_KEYBINDING_COMMANDS.map((command, index) => ({
     key: `mod+${index + 1}`,
     command,
-    when: "desktopTabFocus",
+    when: "rightPanelFocus && !terminalFocus && !modelPickerOpen && isDesktop",
   })),
   { key: "c", command: "usage.cost", when: "usagePageOpen" },
   { key: "t", command: "usage.tokens", when: "usagePageOpen" },
@@ -422,7 +422,34 @@ export function parseKeybindingWhenExpression(expression: string): KeybindingWhe
 export const KEYBINDING_WHEN_ALIASES: ReadonlyMap<string, string> = new Map([
   ["desktopThreadJump", "!modelPickerOpen && isDesktop"],
   ["desktopModelJump", "modelPickerOpen && isDesktop"],
+  ["previewTabFocus", "rightPanelFocus && !terminalFocus"],
+  ["macPreviewTabFocus", "rightPanelFocus && !terminalFocus && isMac"],
+  ["desktopTabFocus", "rightPanelFocus && !terminalFocus && !modelPickerOpen && isDesktop"],
 ]);
+
+const KEYBINDING_WHEN_ALIAS_ASTS: ReadonlyMap<string, KeybindingWhenNode> = new Map(
+  [...KEYBINDING_WHEN_ALIASES].flatMap(([name, expression]) => {
+    const ast = parseKeybindingWhenExpression(expression);
+    return ast ? [[name, ast] as const] : [];
+  }),
+);
+
+export function expandKeybindingWhenNode(node: KeybindingWhenNode): KeybindingWhenNode {
+  switch (node.type) {
+    case "identifier":
+      return KEYBINDING_WHEN_ALIAS_ASTS.get(node.name) ?? node;
+    case "not": {
+      const inner = expandKeybindingWhenNode(node.node);
+      return inner === node.node ? node : { type: "not", node: inner };
+    }
+    case "and":
+    case "or": {
+      const left = expandKeybindingWhenNode(node.left);
+      const right = expandKeybindingWhenNode(node.right);
+      return left === node.left && right === node.right ? node : { type: node.type, left, right };
+    }
+  }
+}
 
 export function compileResolvedKeybindingRule(rule: KeybindingRule): ResolvedKeybindingRule | null {
   const shortcut = parseKeybindingShortcut(rule.key);

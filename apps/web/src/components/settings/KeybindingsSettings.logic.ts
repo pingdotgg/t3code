@@ -10,6 +10,7 @@ import {
 import {
   DEFAULT_RESOLVED_KEYBINDINGS,
   duplicateSymbolLetterKey,
+  expandKeybindingWhenNode,
   parseKeybindingShortcut,
   parseKeybindingWhenExpression,
   US_SHIFTED_TO_UNSHIFTED_KEYS,
@@ -73,6 +74,7 @@ const CORE_WHEN_VARIABLES = [
   "terminalFocus",
   "terminalOpen",
   "previewOpen",
+  "rightPanelFocus",
   "composerEmpty",
   "isWeb",
   "isDesktop",
@@ -106,18 +108,22 @@ export function shortcutToKeybindingInput(shortcut: KeybindingShortcut): string 
   return shortcutToKeybindingParts(shortcut).join("+");
 }
 
-export function whenAstToExpression(node: KeybindingWhenNode | undefined): string {
-  if (!node) return "";
+function formatWhenNode(node: KeybindingWhenNode): string {
   switch (node.type) {
     case "identifier":
       return node.name;
     case "not":
-      return `!${wrapWhenExpression(node.node)}`;
+      return `!${wrapWhenExpression(node.node, "not")}`;
     case "and":
-      return `${wrapWhenExpression(node.left)} && ${wrapWhenExpression(node.right)}`;
+      return `${wrapWhenExpression(node.left, "and")} && ${wrapWhenExpression(node.right, "and")}`;
     case "or":
-      return `${wrapWhenExpression(node.left)} || ${wrapWhenExpression(node.right)}`;
+      return `${wrapWhenExpression(node.left, "or")} || ${wrapWhenExpression(node.right, "or")}`;
   }
+}
+
+export function whenAstToExpression(node: KeybindingWhenNode | undefined): string {
+  if (!node) return "";
+  return formatWhenNode(expandKeybindingWhenNode(node));
 }
 
 export function whenNodeRemoveLabel(
@@ -132,9 +138,11 @@ export function whenNodeRemoveLabel(
   return resolve(msg("Remove group and its conditions"));
 }
 
-function wrapWhenExpression(node: KeybindingWhenNode): string {
-  if (node.type === "identifier" || node.type === "not") return whenAstToExpression(node);
-  return `(${whenAstToExpression(node)})`;
+function wrapWhenExpression(node: KeybindingWhenNode, parentType: "not" | "and" | "or"): string {
+  if (node.type === "identifier" || node.type === "not" || node.type === parentType) {
+    return formatWhenNode(node);
+  }
+  return `(${formatWhenNode(node)})`;
 }
 
 export function parseWhenExpressionDraft(
@@ -431,17 +439,18 @@ function collectWhenIdentifiersFromNode(
   identifiers: Set<string>,
 ): void {
   if (!node) return;
-  switch (node.type) {
+  const expanded = expandKeybindingWhenNode(node);
+  switch (expanded.type) {
     case "identifier":
-      identifiers.add(node.name);
+      identifiers.add(expanded.name);
       return;
     case "not":
-      collectWhenIdentifiersFromNode(node.node, identifiers);
+      collectWhenIdentifiersFromNode(expanded.node, identifiers);
       return;
     case "and":
     case "or":
-      collectWhenIdentifiersFromNode(node.left, identifiers);
-      collectWhenIdentifiersFromNode(node.right, identifiers);
+      collectWhenIdentifiersFromNode(expanded.left, identifiers);
+      collectWhenIdentifiersFromNode(expanded.right, identifiers);
       return;
   }
 }

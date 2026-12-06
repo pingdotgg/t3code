@@ -247,9 +247,11 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     }
     if (!previewBridge) return;
     const desktopOverlay = activePreviewState.desktopByTabId[surface.resourceId] ?? null;
+    const navStatus = previewNavStatus(snapshot, desktopOverlay);
     if (
       desktopOverlay?.hasWebContents &&
-      previewNavStatus(snapshot, desktopOverlay)._tag !== "Idle"
+      navStatus._tag !== "Idle" &&
+      navStatus._tag !== "LoadFailed"
     ) {
       const runtimeTabId = previewRuntimeTabId(
         activeThreadRef,

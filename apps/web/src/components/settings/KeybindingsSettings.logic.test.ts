@@ -2,6 +2,8 @@ import { assert, describe, expect, it } from "vite-plus/test";
 import { type ResolvedKeybindingsConfig } from "@t3tools/contracts";
 import {
   compileResolvedKeybindingsConfig,
+  DEFAULT_RESOLVED_KEYBINDINGS,
+  KEYBINDING_WHEN_ALIASES,
   parseKeybindingShortcut,
 } from "@t3tools/shared/keybindings";
 import { resolveShortcutCommand } from "../../keybindings";
@@ -267,5 +269,38 @@ describe("KeybindingsSettings.logic", () => {
         when: "",
       }),
     ).toEqual(["Chat: New Local"]);
+  });
+
+  it("expands wire-compacted when aliases and recognizes rightPanelFocus without leaking aliases", () => {
+    const options = buildWhenVariableOptions();
+    expect(options).toContain("rightPanelFocus");
+    for (const [alias, expression] of KEYBINDING_WHEN_ALIASES) {
+      expect(options).not.toContain(alias);
+      expect(whenAstToExpression({ type: "identifier", name: alias })).toBe(expression);
+    }
+
+    const defaultRows = buildKeybindingRows(DEFAULT_RESOLVED_KEYBINDINGS, "MacIntel");
+    for (const [alias] of KEYBINDING_WHEN_ALIASES) {
+      expect(defaultRows.some((row) => row.when === alias || row.defaultWhen === alias)).toBe(
+        false,
+      );
+    }
+    expect(
+      defaultRows.find((row) => row.command === "thread.jump.1" && row.key === "mod+1")?.when,
+    ).toBe("!modelPickerOpen && isDesktop");
+    expect(
+      defaultRows.find((row) => row.command === "rightPanel.next" && row.key === "ctrl+tab")?.when,
+    ).toBe("rightPanelFocus && !terminalFocus");
+    expect(
+      defaultRows.find((row) => row.command === "rightPanel.next" && row.key === "meta+shift+]")
+        ?.when,
+    ).toBe("rightPanelFocus && !terminalFocus && isMac");
+    expect(
+      defaultRows.find((row) => row.command === "rightPanel.jump.1" && row.key === "mod+1")?.when,
+    ).toBe("rightPanelFocus && !terminalFocus && !modelPickerOpen && isDesktop");
+
+    const draft = parseWhenExpressionDraft("rightPanelFocus && !terminalFocus");
+    assert(draft.ok);
+    expect(unknownWhenVariables(draft.value)).toEqual([]);
   });
 });

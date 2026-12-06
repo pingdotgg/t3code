@@ -109,3 +109,48 @@ it("re-enables Save when a When editor closes on an expression it could not pars
   await expect.element(expression).toHaveValue("terminalFocus");
   await expect.element(screen.getByRole("button", { name: "Save" })).toBeEnabled();
 });
+
+it("expands compacted when aliases in the visual editor so individual conditions can be removed and saved", async () => {
+  const mutate = vi.fn(async () => ({ _tag: "Success", value: [] }));
+  await vi.mocked(atomCommands.useAtomCommand).withImplementation(
+    () => mutate as never,
+    async () => {
+      await using screen = await render(
+        <RegistryProvider>
+          <KeybindingsSettingsPanel />
+        </RegistryProvider>,
+      );
+
+      const whenTrigger = screen.getByRole("button", {
+        name: "Edit when clause for Thread: Jump: 1",
+      });
+      await expect.element(whenTrigger).toHaveTextContent("!modelPickerOpen && isDesktop");
+      await whenTrigger.click();
+
+      const expression = screen.getByRole("textbox", { name: "When expression" });
+      await expect.element(expression).toHaveValue("!modelPickerOpen && isDesktop");
+
+      const removeButtons = screen.getByRole("button", { name: "Remove condition" });
+      await expect.element(removeButtons.nth(1)).toBeVisible();
+      await removeButtons.nth(1).click();
+      await expect.element(expression).toHaveValue("!modelPickerOpen");
+
+      await userEvent.keyboard("{Escape}");
+      await screen.getByRole("button", { name: "Save" }).click();
+
+      expect(mutate).toHaveBeenLastCalledWith({
+        environmentId: "env",
+        input: {
+          command: "thread.jump.1",
+          key: "mod+1",
+          when: "!modelPickerOpen",
+          replace: {
+            command: "thread.jump.1",
+            key: "mod+1",
+            when: "!modelPickerOpen && isDesktop",
+          },
+        },
+      });
+    },
+  );
+});
