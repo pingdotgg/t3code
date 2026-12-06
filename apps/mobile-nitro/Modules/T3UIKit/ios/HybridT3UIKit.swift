@@ -1160,8 +1160,8 @@ final class ComposeTab: UIView, UITabBarDelegate {
     guard controller.traitCollection.horizontalSizeClass == .regular,
       controller.view.bounds.width >= 640
     else { return nil }
-    let maxReasonable = min(440, controller.view.bounds.width * 0.5)
     let isDuoPortrait = posture == "duo-unfolded-portrait"
+    let maxReasonable = isDuoPortrait ? 440 : min(440, controller.view.bounds.width * 0.5)
     if let selected = controller.selectedViewController,
       let split = Self.firstSplitViewController(in: selected),
       !split.isCollapsed
@@ -1230,7 +1230,7 @@ final class ComposeTab: UIView, UITabBarDelegate {
     appliedShowsCompose = showsCompose
 
     composeButton.isHidden = !showsCompose
-    tabBarTrailing.constant = posture == "duo-unfolded-portrait" ? -76 : showsCompose ? -64 : 0
+    tabBarTrailing.constant = posture == "duo-unfolded-portrait" ? -74 : showsCompose ? -64 : 0
 
     if let leadingConstraint, let trailingConstraint, let widthConstraint {
       if let sidebarPlacement {

@@ -574,7 +574,7 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
           button.accessibilityLabel = action.title
           button.sharesBackground = false
           toolbarComposeButton = button
-          desiredItems = [searchSlot, UIBarButtonItem.fixedSpace(8), button]
+          desiredItems = [searchSlot, UIBarButtonItem.fixedSpace(0), button]
         } else {
           desiredItems = [searchSlot]
         }

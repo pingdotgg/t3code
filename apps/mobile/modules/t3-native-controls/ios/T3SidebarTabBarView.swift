@@ -47,14 +47,14 @@ final class T3SidebarTabBarView: ExpoView, UITabBarDelegate {
   var selectedColor: UIColor = .systemBlue { didSet { tabBar.tintColor = selectedColor } }
   var compact = false {
     didSet {
-      tabBarTrailing.constant = showsCompose ? (compact ? -64 : -76) : 0
+      tabBarTrailing.constant = showsCompose ? (compact ? -64 : -74) : 0
       tabBar.setNeedsLayout()
     }
   }
   var showsCompose = false {
     didSet {
       composeButton.isHidden = !showsCompose
-      tabBarTrailing.constant = showsCompose ? (compact ? -64 : -76) : 0
+      tabBarTrailing.constant = showsCompose ? (compact ? -64 : -74) : 0
       setNeedsLayout()
       // JS moves this view's edge by the same amount, so the bar keeps its frame and won't lay
       // itself out; compose is placed only from that layout.

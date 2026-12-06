@@ -250,7 +250,7 @@ export function WorkspaceToolbar(props: {
       <Toolbar placement="bottom">
         {sidebarTabs === "toolbar" ? <WorkspaceTabToolbarButtons /> : null}
         {bottomSearch && searchVisible ? <Toolbar.SearchBarSlot /> : null}
-        {bottomCompose ? <Toolbar.Spacer width={8} /> : null}
+        {bottomCompose ? <Toolbar.Spacer width={0} /> : null}
         {bottomCompose ? composeButton : null}
       </Toolbar>
     </>
