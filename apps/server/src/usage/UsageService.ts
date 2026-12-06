@@ -2108,6 +2108,9 @@ export const make = Effect.gen(function* () {
 
     const seenImportedKeys = new Set<string>();
     const nativeSharedEventCounts = new Map<string, number>();
+    const nativeUnkeyedSharedEventCounts = new Map<string, number>();
+    const nativeSharedExplicitKeys = new Set<string>();
+    const nativeSharedKeyCounts = new Map<string, number>();
 
     for (const [
       index,
@@ -2211,7 +2214,18 @@ export const make = Effect.gen(function* () {
               ])
             : null;
           if (imported && sharedEventIdentity !== null) {
-            const nativeCount = nativeSharedEventCounts.get(sharedEventIdentity) ?? 0;
+            const hasComparableExplicitKey =
+              record.dedupeKey !== null && !record.dedupeKey.startsWith("import:");
+            if (
+              hasComparableExplicitKey &&
+              nativeSharedExplicitKeys.has(`${record.provider}\u0000${record.dedupeKey}`)
+            ) {
+              continue;
+            }
+            const nativeCount =
+              (hasComparableExplicitKey
+                ? nativeUnkeyedSharedEventCounts.get(sharedEventIdentity)
+                : nativeSharedEventCounts.get(sharedEventIdentity)) ?? 0;
             if (nativeCount > 0) {
               const overlapIndex = (importedNativeOverlap.get(sharedEventIdentity) ?? 0) + 1;
               importedNativeOverlap.set(sharedEventIdentity, overlapIndex);
@@ -2219,18 +2233,24 @@ export const make = Effect.gen(function* () {
             }
           }
           let usageRecord = record;
+          let sharedSynthesisKey: string | null = null;
           if (isSharedSessionRecord) {
             // Dedupe moved copies but retain repeated equal events within a file, including second-precision timestamps.
-            const key = encodeUsageRecordKey([
+            sharedSynthesisKey = encodeUsageRecordKey([
               record.provider,
               record.sessionId,
               record.timestampMs,
               record.model,
               record.totals,
             ]);
-            const occurrence = (eventOccurrences.get(key) ?? 0) + 1;
-            eventOccurrences.set(key, occurrence);
-            usageRecord = { ...record, dedupeKey: key + ":" + occurrence };
+            const occurrence = (eventOccurrences.get(sharedSynthesisKey) ?? 0) + 1;
+            eventOccurrences.set(sharedSynthesisKey, occurrence);
+            // Reserve native occurrence slots so non-overlapping imported occurrences do not collide with native keys.
+            const slotOffset = imported ? (nativeSharedKeyCounts.get(sharedSynthesisKey) ?? 0) : 0;
+            usageRecord = {
+              ...record,
+              dedupeKey: sharedSynthesisKey + ":" + (slotOffset + occurrence),
+            };
           }
           if (aggregator.add(usageRecord, dir, imported ? { fallback: true } : undefined)) {
             counted = true;
@@ -2240,6 +2260,20 @@ export const make = Effect.gen(function* () {
                 sharedEventIdentity,
                 (nativeSharedEventCounts.get(sharedEventIdentity) ?? 0) + 1,
               );
+              if (record.dedupeKey === null) {
+                nativeUnkeyedSharedEventCounts.set(
+                  sharedEventIdentity,
+                  (nativeUnkeyedSharedEventCounts.get(sharedEventIdentity) ?? 0) + 1,
+                );
+              } else {
+                nativeSharedExplicitKeys.add(`${record.provider}\u0000${record.dedupeKey}`);
+              }
+              if (sharedSynthesisKey !== null) {
+                nativeSharedKeyCounts.set(
+                  sharedSynthesisKey,
+                  (nativeSharedKeyCounts.get(sharedSynthesisKey) ?? 0) + 1,
+                );
+              }
             }
           }
         }

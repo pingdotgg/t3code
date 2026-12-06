@@ -3154,6 +3154,20 @@ describe("UsageService", () => {
                   },
                   {
                     provider: "codex",
+                    timestampMs: codexNativeTs,
+                    model: "gpt-5.6-sol",
+                    sessionId: "codex-native-session",
+                    totals: {
+                      uncachedInputTokens: 100,
+                      cachedInputTokens: 0,
+                      cacheCreationTokens: 0,
+                      outputTokens: 20,
+                      reasoningTokens: 5,
+                    },
+                    importId: "aiusage:native-codex-extra-same-ts",
+                  },
+                  {
+                    provider: "codex",
                     timestampMs: olderTs,
                     model: "gpt-5.6-sol",
                     sessionId: "msi-codex-shared-session",
@@ -3260,10 +3274,11 @@ describe("UsageService", () => {
 
           const service = yield* UsageService.make;
           const first = yield* service.readSummary(longWindow);
-          // 5 native Claude + 20 native Codex + 37 imported MSI Claude (30 + 7) + 10 imported MSI Codex
+          // 5 native Claude + 20 native Codex + 20 extra imported Codex at same timestamp
+          // + 37 imported MSI Claude (30 + 7) + 10 imported MSI Codex
           // + 7 hostless (3 Claude + 4 Codex sharing importId "shared-req-1" across providers).
           // Overlapping native copies (including Codex with differing totals) and repeated importIds drop.
-          assert.strictEqual(totalOutputTokens(first), 79);
+          assert.strictEqual(totalOutputTokens(first), 99);
           const msiClaudeSources = first.sources.filter(
             (source) =>
               source.fingerprint.provider === "claude" &&
@@ -3300,7 +3315,7 @@ describe("UsageService", () => {
             await NodeFSP.mkdir(msiPart2File);
           });
           const afterDirReplacement = yield* service.readSummary(longWindow);
-          assert.strictEqual(totalOutputTokens(afterDirReplacement), 72);
+          assert.strictEqual(totalOutputTokens(afterDirReplacement), 92);
 
           // Deleting the scan cache and restarting under default 92-day retention still preserves July imported history.
           yield* service.awaitPersisted;
@@ -3310,7 +3325,7 @@ describe("UsageService", () => {
           });
           const restarted = yield* UsageService.make;
           const afterRestart = yield* restarted.readSummary(longWindow);
-          assert.strictEqual(totalOutputTokens(afterRestart), 72);
+          assert.strictEqual(totalOutputTokens(afterRestart), 92);
           assert.isFalse(
             afterRestart.sources.some(
               (source) => source.fingerprint.resolvedHomePath === "imported:failed:03-corrupt.json",
