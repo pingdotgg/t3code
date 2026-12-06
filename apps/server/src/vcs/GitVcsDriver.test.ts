@@ -987,9 +987,11 @@ it.effect("checkpoint recovery staging is not cut off by the 5-second scan timeo
 
     const retryStarted = yield* Deferred.make<void>();
     const releaseRetry = yield* Deferred.make<void>();
+    const stagingTimeouts: Array<number | undefined> = [];
     const driver = yield* GitVcsDriver.makeVcsDriverShape().pipe(
       Effect.provideService(VcsProcess.VcsProcess, {
         run: (input) => {
+          if (input.args.includes("add")) stagingTimeouts.push(input.timeoutMs);
           if (input.args.includes("add") && input.args.includes("--ignore-errors")) {
             return Deferred.succeed(retryStarted, undefined).pipe(
               Effect.andThen(Deferred.await(releaseRetry)),
@@ -1001,7 +1003,7 @@ it.effect("checkpoint recovery staging is not cut off by the 5-second scan timeo
       }),
     );
     const fiber = yield* driver.checkpoints
-      .captureCheckpoint({ cwd, checkpointRef })
+      .captureCheckpoint({ cwd, checkpointRef, stagingTimeoutMs: 600_000 })
       .pipe(Effect.forkChild);
     yield* Deferred.await(retryStarted);
     // Advance past CHECKPOINT_RECOVERY_TIMEOUT (5s) while retry staging is running.
@@ -1010,6 +1012,7 @@ it.effect("checkpoint recovery staging is not cut off by the 5-second scan timeo
     yield* Fiber.join(fiber);
 
     assert.strictEqual((yield* git(["show", `${checkpointRef}:work.txt`])).stdout, "data\n");
+    assert.deepStrictEqual(stagingTimeouts, [600_000, 600_000]);
   }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 

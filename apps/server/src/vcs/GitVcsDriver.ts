@@ -1821,6 +1821,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
               ...exclusions,
             ],
             env: commitEnv,
+            ...(input.stagingTimeoutMs === undefined ? {} : { timeoutMs: input.stagingTimeoutMs }),
           }).pipe(
             // With --ignore-errors, exit 1 only reports the files it skipped.
             Effect.catchIf(

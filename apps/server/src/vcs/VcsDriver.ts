@@ -20,6 +20,8 @@ export interface VcsCaptureCheckpointInput {
   readonly previousCheckpointRef?: CheckpointRef;
   /** Folders below `cwd` (relative, `/`-separated) that other checkpoints own, such as nested clones. */
   readonly excludePaths?: ReadonlyArray<string>;
+  /** Overrides the default Git timeout for staging, the step that hashes every changed file. */
+  readonly stagingTimeoutMs?: number;
 }
 
 /**

@@ -41,6 +41,10 @@ const ROOT_CHECKPOINT_SCOPE_NAME = "root";
 const BASELINE_CAPTURE_BUDGET = "5 seconds";
 const POST_TURN_TIMEOUT_BACKOFF_INITIAL_MS = 5 * 60 * 1000;
 const POST_TURN_TIMEOUT_BACKOFF_MAX_MS = 30 * 60 * 1000;
+// A timed-out `git add` keeps none of its hashing, so a workspace whose first capture outgrows the
+// default budget would never get one. The probe after a cooldown may run this long; once it saves
+// a kept index, later captures only rehash what changed.
+const BACKOFF_PROBE_STAGING_TIMEOUT_MS = 10 * 60 * 1000;
 // Git processes are already capped server-wide; this keeps one thread from taking every slot.
 const REPOSITORY_SCOPE_CONCURRENCY = 6;
 
@@ -787,6 +791,9 @@ export const layer: Layer.Layer<
                   checkpointRef,
                   ...(input.ordinalWithinScope > 0 ? { previousCheckpointRef } : {}),
                   ...(input.excludePaths === undefined ? {} : { excludePaths: input.excludePaths }),
+                  ...(Option.isSome(timeoutState) && timeoutState.value.fullTimeouts >= 2
+                    ? { stagingTimeoutMs: BACKOFF_PROBE_STAGING_TIMEOUT_MS }
+                    : {}),
                 }).pipe(Effect.map((range) => ({ status: "ready" as const, range })))
               : checkpointStore
                   .captureHeadCheckpoint({
