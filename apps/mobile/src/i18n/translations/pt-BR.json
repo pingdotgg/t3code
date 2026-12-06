@@ -13570,5 +13570,15 @@
   "84efc629c189806a": [["project"], ", precisa de você"],
   "0b27c2ea7684e0ce": [["project"], ", falhou"],
   "14f5d6a341385b4b": [["project"], ", pronto"],
-  "330909a8f9f827e3": [["project"], ", trabalhando"]
+  "330909a8f9f827e3": [["project"], ", trabalhando"],
+  "ef49c6f22f633457": "Fixados",
+  "aeb972e11dbabcdc": "Outros ambientes",
+  "58781dc210c29b9b": "Fixar",
+  "7e5ae6b7615b70f6": "Os ambientes fixados aparecem primeiro nos seletores de ambiente.",
+  "5ad6230195833b32": ["Desafixar ", ["environment"]],
+  "d386d27d93fd803a": ["Fixar ", ["environment"]],
+  "3f48a92617b7e6ce": "Fixados",
+  "f505b62311ba6476": "Outros ambientes",
+  "3b4b7b3a42fdd919": ["Desafixar ", ["title"]],
+  "d026e4c5624bd14c": ["Fixar ", ["title"]]
 }
