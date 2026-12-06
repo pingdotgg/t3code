@@ -40,7 +40,7 @@ describe("icalGenerator.core", () => {
     ];
     const expected = {
       "SUMMARY:[cx] Slash": "wl-run-x-y@t3.codes",
-      "SUMMARY:[cx] Question": "0077006c002d00720075006e002d0078003f0079:env:0061@env.t3.codes",
+      "SUMMARY:[cx] Question": "0077006c002d00720075006e002d0078003f0079:env:0061@local.t3.codes",
       "SUMMARY:[cx] Peer": "0077006c002d00720075006e002d0078002f0079:env:0062@env.t3.codes",
     };
     for (const rows of [winningEvents, winningEvents.toReversed()]) {
@@ -232,4 +232,30 @@ describe("icalGenerator.core", () => {
     expect(unfolded).toContain("URL:https://app.t3.codes/threads/thread-101\r\n");
     expect(unfolded).toContain("END:VEVENT\r\nEND:VCALENDAR\r\n");
   });
+});
+
+it("separates local sanitization fallbacks from matching peer UIDs through outage and recovery", () => {
+  const base = { environmentId: "env-b", provider: "codex", startedAt: 0, endedAt: 1000 };
+  const local = [
+    { ...base, id: "x/y", title: "Slash", uidOwnership: "legacy" as const },
+    { ...base, id: "x?y", title: "Question", uidOwnership: "legacy" as const },
+  ];
+  const peer = { ...base, id: "x?y", title: "Peer", uidOwnership: "scoped" as const };
+  const identities = (events: Parameters<typeof generateWorklogIcalFeed>[0]) =>
+    Object.fromEntries(
+      generateWorklogIcalFeed(events)
+        .replace(/\r\n /g, "")
+        .split("BEGIN:VEVENT\r\n")
+        .slice(1)
+        .map((event) => [event.match(/^SUMMARY:(.*)\r$/m)![1], event.match(/^UID:(.*)\r$/m)![1]]),
+    );
+  const before = identities([...local, peer]);
+  expect(new Set(Object.values(before)).size).toBe(3);
+  expect(before["[cx] Question"]).toMatch(/@local\.t3\.codes$/);
+  expect(identities(local)).toEqual({
+    "[cx] Slash": before["[cx] Slash"],
+    "[cx] Question": before["[cx] Question"],
+  });
+  expect(identities([peer])["[cx] Peer"]).toBe(before["[cx] Peer"]);
+  expect(identities([peer, ...local])).toEqual(before);
 });

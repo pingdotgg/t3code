@@ -230,7 +230,7 @@ function resolveUids(
         encodeUidComponent(event.id) +
         ":env:" +
         encodeUidComponent(event.environmentId ?? "") +
-        "@env." +
+        "@local." +
         uidDomain;
     }
   }

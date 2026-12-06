@@ -251,15 +251,23 @@ export function mergeEnvironmentWorklogs(input: {
   const byCompositeKey = new Map<string, WorklogCoreEntry>();
   for (const { environmentId, entries: envEntries } of input.entriesByEnvironment) {
     for (const entry of envEntries) {
-      const core = agentWorklogEntryToCore(
-        entry.environmentId === DEFAULT_LOCAL_WORKLOG_ENVIRONMENT_ID
-          ? { ...entry, environmentId }
-          : entry,
-      );
+      const core: WorklogCoreEntry = {
+        queriedEnvironmentId: environmentId,
+        ...agentWorklogEntryToCore(
+          entry.environmentId === DEFAULT_LOCAL_WORKLOG_ENVIRONMENT_ID
+            ? { ...entry, environmentId }
+            : entry,
+        ),
+      };
       if (!matchesClientWorklogFilter(core, input.filter)) {
         continue;
       }
-      const key = `${core.environmentId}:${core.source}:${core.runId ?? core.id}`;
+      const key = JSON.stringify([
+        core.queriedEnvironmentId,
+        core.environmentId,
+        core.source,
+        core.runId ?? core.id,
+      ]);
       const existing = byCompositeKey.get(key);
       if (!existing || core.endedAt >= existing.endedAt) {
         byCompositeKey.set(key, core);

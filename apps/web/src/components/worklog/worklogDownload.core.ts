@@ -12,20 +12,29 @@ export function generateWorklogDownload(
     readonly localStoreEntries: ReadonlyArray<{
       readonly id: string;
       readonly environmentId: string;
+      readonly queriedEnvironmentId?: string | undefined;
     }>;
   },
 ): string {
-  const singleEnvironment = new Set(blocks.map((block) => block.environmentId)).size === 1;
+  const singleEnvironment =
+    new Set(blocks.map((block) => block.queriedEnvironmentId ?? block.environmentId)).size === 1;
   const localEntryIds = new Set(
-    options.localStoreEntries.map((entry) => JSON.stringify([entry.environmentId, entry.id])),
+    options.localStoreEntries.map((entry) =>
+      JSON.stringify([entry.queriedEnvironmentId, entry.environmentId, entry.id]),
+    ),
   );
   return generateWorklogIcalFeed(
     blocks.map((block) => ({
       id: getWorklogBlockCalendarId(block),
-      environmentId: block.environmentId,
+      environmentId:
+        block.queriedEnvironmentId === undefined
+          ? block.environmentId
+          : JSON.stringify([block.queriedEnvironmentId, block.environmentId]),
       uidOwnership:
         singleEnvironment ||
-        block.entryIds.every((id) => localEntryIds.has(JSON.stringify([block.environmentId, id])))
+        block.entryIds.every((id) =>
+          localEntryIds.has(JSON.stringify([block.queriedEnvironmentId, block.environmentId, id])),
+        )
           ? "legacy"
           : "scoped",
       provider: block.provider,

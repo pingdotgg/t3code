@@ -31,6 +31,8 @@ export interface WorklogCoreEntry {
   readonly id: string;
   readonly source: WorklogCoreSource;
   readonly environmentId: string;
+  /** Server queried for this row; independent of historical environment labels. */
+  readonly queriedEnvironmentId?: string | undefined;
   readonly projectId: string | null;
   readonly projectTitle?: string | undefined;
   readonly threadId: string | null;
@@ -55,6 +57,8 @@ export interface MergedWorklogCoreBlock {
   readonly entryIds: ReadonlyArray<string>;
   readonly source: WorklogCoreSource;
   readonly environmentId: string;
+  /** Server queried for this row; independent of historical environment labels. */
+  readonly queriedEnvironmentId?: string | undefined;
   readonly projectId: string | null;
   readonly projectTitle?: string | undefined;
   readonly threadId: string | null;
@@ -272,7 +276,7 @@ export function deduplicateWorklogEntries(
   const seenIds = new Set<string>();
 
   for (const entry of entries) {
-    const key = JSON.stringify([entry.environmentId, entry.id]);
+    const key = JSON.stringify([entry.queriedEnvironmentId, entry.environmentId, entry.id]);
     if (seenIds.has(key)) {
       excludedEntryIds.push(entry.id);
       continue;
@@ -286,6 +290,7 @@ export function deduplicateWorklogEntries(
 
     const { startMs, endMs } = parseTimestampBounds(entry);
     const isOverlappingWithT3Run = t3Runs.some((t3) => {
+      if (entry.queriedEnvironmentId !== t3.entry.queriedEnvironmentId) return false;
       if (
         entry.environmentId.length > 0 &&
         t3.entry.environmentId.length > 0 &&
@@ -350,11 +355,18 @@ export function getWorklogBlockCalendarId(block: MergedWorklogCoreBlock): string
 }
 
 export function getWorklogBlockEntries<
-  T extends { readonly id: string; readonly environmentId: string },
+  T extends {
+    readonly id: string;
+    readonly environmentId: string;
+    readonly queriedEnvironmentId?: string | undefined;
+  },
 >(entries: ReadonlyArray<T>, block: MergedWorklogCoreBlock): ReadonlyArray<T> {
   const entryIds = new Set(block.entryIds);
   return entries.filter(
-    (entry) => entry.environmentId === block.environmentId && entryIds.has(entry.id),
+    (entry) =>
+      entry.queriedEnvironmentId === block.queriedEnvironmentId &&
+      entry.environmentId === block.environmentId &&
+      entryIds.has(entry.id),
   );
 }
 
@@ -422,7 +434,13 @@ function buildBlockFromCluster(
   const blockId = JSON.stringify([first.entry.environmentId, first.entry.id, cluster.length]);
 
   return {
-    id: blockId,
+    id:
+      first.entry.queriedEnvironmentId === undefined
+        ? blockId
+        : JSON.stringify([first.entry.queriedEnvironmentId, blockId]),
+    ...(first.entry.queriedEnvironmentId !== undefined
+      ? { queriedEnvironmentId: first.entry.queriedEnvironmentId }
+      : {}),
     entryIds,
     source: first.entry.source,
     environmentId: first.entry.environmentId,
@@ -493,7 +511,12 @@ export function groupWorklogEntries(
       standaloneBlocks.push(buildBlockFromCluster([item], gapToleranceMinutes));
       continue;
     }
-    const key = `${item.entry.environmentId}\0${item.entry.provider}\0${item.entry.threadId}`;
+    const key = JSON.stringify([
+      item.entry.queriedEnvironmentId,
+      item.entry.environmentId,
+      item.entry.provider,
+      item.entry.threadId,
+    ]);
     const bucket = groupsByThreadKey.get(key);
     if (bucket) {
       bucket.push(item);
