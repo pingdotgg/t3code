@@ -188,7 +188,7 @@ export function EnvironmentListToolbar({ controls }: { controls: Controls }) {
 
 type Actions = Pick<
   SavedBackendListRowProps,
-  "onRemove" | "onSetEnabled" | "onAddRoute" | "removingEnvironmentId"
+  "onRemove" | "onSetEnabled" | "onSetPinned" | "onAddRoute" | "removingEnvironmentId"
 >;
 type Item = EnvironmentListItem & { readonly environment: EnvironmentPresentation };
 
@@ -267,6 +267,7 @@ export function EnvironmentList({
       status,
       statusText: savedBackendStatus(environment, messages).text,
       always: marked,
+      pinned: environment.pinned,
       resources,
       memoryBytes: resources?.totalMemoryBytes ?? specs[id]?.ram ?? null,
       cores: resources?.cpuCount ?? specs[id]?.cores ?? null,
@@ -438,7 +439,12 @@ function Detail({
   ...view
 }: EntryProps & { wallpaper: string | null; wallpaperControls: ReactNode }) {
   const detail = (row?: ComponentProps<typeof EnvironmentRow>) => (
-    <EnvironmentDetail item={item} row={row} {...view} />
+    <EnvironmentDetail
+      item={item}
+      row={row}
+      onPin={(pinned) => actions.onSetPinned(item.id, pinned)}
+      {...view}
+    />
   );
   return item.local ? (
     detail()

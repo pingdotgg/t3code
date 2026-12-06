@@ -46,6 +46,8 @@ export interface EnvironmentListItem {
   /** The connection's own wording, such as a failure reason. */
   readonly statusText: string;
   readonly always: boolean;
+  /** Pinned machines come first in every list of machines in the app. */
+  readonly pinned: boolean;
   readonly route: ConnectionRouteKind | null;
   /** The address or name of the route in use. */
   readonly routeDetail: string | null;
@@ -85,6 +87,7 @@ type Sortable = Pick<
   | "status"
   | "route"
   | "always"
+  | "pinned"
   | "resources"
   | "memoryBytes"
   | "threads"
@@ -150,6 +153,8 @@ export function orderEnvironments<T extends Sortable>(
 ) {
   const direction = reverse ? -1 : 1;
   return items.toSorted((left, right) => {
+    // A pin outranks the chosen sort, in either direction.
+    if (left.pinned !== right.pinned) return left.pinned ? -1 : 1;
     const byName = names.compare(left.label, right.label);
     if (sort === "name") return byName * direction;
     const a = rank(left, sort);

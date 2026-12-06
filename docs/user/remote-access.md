@@ -93,7 +93,7 @@ This installs an AppArmor profile for Chrome's sandbox plus missing libraries an
 
 In the web or desktop app, go to **Settings → Environments → List**. Each machine shows its status, connection, CPU, memory, disk, uptime, and running threads. Select a column header to sort by it. Select it again to reverse the order. A narrow window hides the headers, so sort from **Sort and group** there.
 
-Use **Sort and group** to group machines by type, by network, or by availability. **Network** uses the connection in use, so a nearby machine reached through Tailscale counts as remote. Sort by **Total RAM** to find the largest machine. A machine that is offline keeps the memory size from its last connection.
+Use **Sort and group** to group machines by type, by network, or by availability. **Network** uses the connection in use, so a nearby machine reached through Tailscale counts as remote. Pinned machines stay first in each group, whatever the sort. Sort by **Total RAM** to find the largest machine. A machine that is offline keeps the memory size from its last connection.
 
 Open a machine and turn on **Always online** for machines that must stay up. If one of them disconnects, it shows **Unreachable** instead of **Offline**. This setting stays on this device and does not change the machine's sleep settings.
 
