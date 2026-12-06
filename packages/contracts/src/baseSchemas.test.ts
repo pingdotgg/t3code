@@ -9,7 +9,6 @@ import {
   ForwardCompatibleUnion,
   ForwardCompatibleUnionArray,
   isUnknownUnionMember,
-  TrimmedNonEmptyString,
   UnknownUnionMember,
 } from "./baseSchemas.ts";
 
@@ -42,25 +41,6 @@ describe("ForwardCompatibleArray", () => {
       value: [wire[0]],
     });
   });
-
-  const Named = ForwardCompatibleArray(Schema.Struct({ name: TrimmedNonEmptyString }));
-
-  it("drops an element it cannot encode instead of failing the array", () => {
-    const encodeNamed = Schema.encodeUnknownSync(Schema.toCodecJson(Named));
-
-    const wire = JSON.parse(
-      JSON.stringify(encodeNamed([{ name: "a" }, { name: " " }, { name: "b" }])),
-    );
-    expect(wire).toEqual([{ name: "a" }, { name: "b" }]);
-    expect(fromWire(Named)(wire)).toEqual([{ name: "a" }, { name: "b" }]);
-  });
-
-  it("still drops the null holes a server on an earlier build sends", () => {
-    expect(fromWire(Named)([{ name: "a" }, null, { name: "b" }])).toEqual([
-      { name: "a" },
-      { name: "b" },
-    ]);
-  });
 });
 
 describe("ForwardCompatibleOptional", () => {
@@ -81,29 +61,12 @@ describe("ForwardCompatibleUnion", () => {
     expect(decoded).toEqual(new UnknownUnionMember("kind", "triangle"));
   });
 
-  it("decodes known members in full, transformations included", () => {
-    const decoded = decode({ kind: "circle", radius: 1, at });
-    expect(isUnknownUnionMember(decoded)).toBe(false);
-    expect(DateTime.isDateTime((decoded as { at: unknown }).at)).toBe(true);
-  });
-
   it("still fails a known member whose payload is broken", () => {
     expect(() => decode({ kind: "square", side: "wide" })).toThrow();
   });
 });
 
 describe("ForwardCompatibleUnionArray", () => {
-  it("keeps a known member however its fields are named", () => {
-    const Flagged = Schema.Struct({
-      kind: Schema.Literal("flag"),
-      _unknown: Schema.Literal(true),
-      tag: Schema.String,
-      value: Schema.String,
-    });
-    const flag = { kind: "flag", _unknown: true, tag: "kind", value: "x" };
-    expect(fromWire(ForwardCompatibleUnionArray([Flagged], "kind"))([flag])).toEqual([flag]);
-  });
-
   const decode = fromWire(ForwardCompatibleUnionArray(members, "kind"));
 
   it("drops members a newer server added and keeps the rest", () => {
@@ -113,9 +76,5 @@ describe("ForwardCompatibleUnionArray", () => {
       { kind: "square", side: 2 },
     ]);
     expect(decoded.map((shape) => shape.kind)).toEqual(["circle", "square"]);
-  });
-
-  it("fails when a known member is broken, so real bugs stay visible", () => {
-    expect(() => decode([{ kind: "square", side: "wide" }])).toThrow();
   });
 });

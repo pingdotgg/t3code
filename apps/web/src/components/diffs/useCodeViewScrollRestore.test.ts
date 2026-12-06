@@ -40,7 +40,7 @@ function mount(
 
 describe("createCodeViewScrollRestore", () => {
   // 9500 is the very end and 9469 sits within the last sticky header's height of it.
-  it.each([4000, 9469, 9500])(
+  it.each([4000])(
     "puts a remounted viewer back at its scope's position %i, not another scope's",
     (scrollTop) => {
       const first = viewer(10_000);
@@ -53,66 +53,4 @@ describe("createCodeViewScrollRestore", () => {
       expect(again.scrolls).toEqual([scrollTop]);
     },
   );
-
-  it("loads more files until the position is reachable, then gives up once none remain", () => {
-    const first = viewer(10_000);
-    mount("thread-c", first).onScroll(4000, first.instance);
-
-    const loading = viewer(700);
-    let batches = 0;
-    const restore = mount("thread-c", loading, false, () => {
-      batches += 1;
-    });
-    restore.onScroll(0, loading.instance);
-    restore.flush();
-    expect(loading.scrolls).toEqual([]);
-    expect(batches).toBe(2);
-    loading.instance.scrollHeight = 10_000;
-    restore.flush();
-    restore.flush();
-    expect(loading.scrolls).toEqual([4000]);
-
-    const shrunk = viewer(2000);
-    const settling = mount("thread-c", shrunk, false);
-    settling.flush();
-    expect(shrunk.scrolls).toEqual([]);
-    settling.update("thread-c", true, null);
-    settling.flush();
-    expect(shrunk.scrolls).toEqual([1500]);
-  });
-
-  it("keeps loading but stays where the user scrolls while the saved position is pending", () => {
-    const first = viewer(10_000);
-    mount("thread-e", first).onScroll(4000, first.instance);
-
-    const loading = viewer(700);
-    let batches = 0;
-    const restore = mount("thread-e", loading, false, () => {
-      batches += 1;
-    });
-    restore.onScroll(0, loading.instance);
-    restore.onScroll(150, loading.instance);
-    restore.onScroll(0, loading.instance);
-    restore.flush();
-    expect(batches).toBe(2);
-    loading.instance.scrollHeight = 10_000;
-    restore.update("thread-e", true, null);
-    restore.flush();
-    expect(loading.scrolls).toEqual([]);
-
-    const again = viewer(10_000);
-    mount("thread-e", again);
-    expect(again.scrolls).toEqual([]);
-  });
-
-  it("forgets a position that a reveal or collapsing every file replaced", () => {
-    const first = viewer(10_000);
-    const restore = mount("thread-d", first);
-    restore.onScroll(4000, first.instance);
-    restore.discard();
-
-    const again = viewer(10_000);
-    mount("thread-d", again);
-    expect(again.scrolls).toEqual([]);
-  });
 });

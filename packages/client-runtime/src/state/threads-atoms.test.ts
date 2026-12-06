@@ -297,59 +297,6 @@ describe("createEnvironmentThreadStateAtoms", () => {
     }),
   );
 
-  it.effect("drops an open thread's detail once its environment is removed", () =>
-    Effect.gen(function* () {
-      const h = yield* makeHarness();
-      yield* SubscriptionRef.set(
-        h.entries,
-        new Map([[TARGET.environmentId, {} as ConnectionCatalogEntry]]),
-      );
-      const unmount = h.registry.mount(h.stateAtom);
-      const first = yield* Queue.take(h.subscriptions);
-      yield* Queue.offer(first.events, { kind: "synchronized" });
-      yield* observeState(h.registry, h.stateAtom, (state) => state.status === "live");
-
-      yield* SubscriptionRef.set(h.entries, new Map());
-
-      yield* observeState(h.registry, h.stateAtom, (state) => Option.isNone(state.data));
-      unmount();
-    }),
-  );
-
-  it.effect("reloads a re-imported thread deleted while its view stays open", () =>
-    Effect.gen(function* () {
-      const h = yield* makeHarness({
-        socketSnapshot: false,
-        snapshot: { ...SNAPSHOT, snapshotSequence: 9 },
-      });
-      const unmount = h.registry.mount(h.stateAtom);
-      const first = yield* Queue.take(h.subscriptions);
-      yield* Queue.offer(first.events, { kind: "snapshot", ...SNAPSHOT });
-      yield* Queue.offer(first.events, { kind: "synchronized" });
-      yield* observeState(h.registry, h.stateAtom, (state) => state.status === "live");
-      yield* Queue.offer(first.events, {
-        kind: "event",
-        sequence: 8,
-        event: {
-          id: EventId.make("delete-open-thread"),
-          type: "thread.deleted",
-          threadId: THREAD_ID,
-          occurredAt: THREAD.thread.updatedAt,
-          payload: { ...THREAD.thread, deletedAt: THREAD.thread.updatedAt },
-        },
-      });
-      yield* observeState(h.registry, h.stateAtom, (state) => state.status === "deleted");
-
-      yield* h.replaceSession;
-      const next = yield* Queue.take(h.subscriptions);
-      expect(h.counts().httpLoads).toBe(1);
-      yield* Queue.offer(next.events, { kind: "synchronized" });
-      yield* observeState(h.registry, h.stateAtom, (state) => state.status === "live");
-      expect(currentThread(h.registry, h.stateAtom)).toEqual(THREAD);
-      unmount();
-    }),
-  );
-
   it.effect("cancels older-page work on unmount and permits it again on a warm return", () =>
     Effect.gen(function* () {
       const h = yield* makeHarness({

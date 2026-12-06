@@ -422,8 +422,10 @@ const ONLINE_BACKUP_WAL_HEADROOM_BYTES = 2 * 128 * 1024 ** 2;
 
 async function statDatabaseFiles(dbPath: string): Promise<ReadonlyArray<NodeFS.Stats>> {
   const stats: Array<NodeFS.Stats> = [];
+  // SQLite keeps -wal and -shm beside the resolved file, not beside a symlink to it.
+  const resolved = await NodeFSP.realpath(dbPath);
   for (const suffix of DB_FILE_SUFFIXES) {
-    const stat = await NodeFSP.stat(`${dbPath}${suffix}`).catch((cause: unknown) => {
+    const stat = await NodeFSP.stat(`${resolved}${suffix}`).catch((cause: unknown) => {
       if (suffix !== "" && (cause as NodeJS.ErrnoException).code === "ENOENT") return undefined;
       throw cause;
     });
@@ -450,8 +452,9 @@ async function backupCanClone(dbPath: string, backupRoot: string): Promise<boole
   if (platform !== "linux") return false;
   const probe = NodePath.join(backupRoot, `.clone-probe-${NodeCrypto.randomUUID()}`);
   try {
+    const resolved = await NodeFSP.realpath(dbPath);
     for (const suffix of DB_FILE_SUFFIXES) {
-      const source = `${dbPath}${suffix}`;
+      const source = `${resolved}${suffix}`;
       if (suffix !== "" && !(await pathExists(source))) continue;
       if (!(await runCp(["--reflink=always", source, `${probe}${suffix}`]))) return false;
     }
@@ -602,9 +605,11 @@ async function backupDatabaseOnce(
   await NodeFSP.rm(stagingDir, { recursive: true, force: true });
   await NodeFSP.mkdir(stagingDir, { recursive: true, mode: 0o700 });
   try {
+    // SQLite keeps -wal and -shm beside the resolved file, not beside a symlink to it.
+    const dbPath = await NodeFSP.realpath(pending.dbPath);
     for (const suffix of DB_FILE_SUFFIXES) {
       signal.throwIfAborted();
-      const source = `${pending.dbPath}${suffix}`;
+      const source = `${dbPath}${suffix}`;
       if (suffix !== "" && !(await pathExists(source))) continue;
       const destination = databaseBackupFile(stagingDir, suffix);
       await copyDatabaseFile(source, destination, signal);

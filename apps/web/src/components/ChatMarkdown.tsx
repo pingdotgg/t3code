@@ -1317,6 +1317,22 @@ const CHAT_MARKDOWN_COMPONENTS = {
       </li>
     );
   },
+  th: function MarkdownTableHeaderCell({ node: _node, children, ...props }) {
+    const { skills, threadRef, environmentId } = use(ChatMarkdownRendererContext);
+    return (
+      <th {...props}>
+        {renderSkillInlineMarkdownChildren(children, skills, threadRef, environmentId)}
+      </th>
+    );
+  },
+  td: function MarkdownTableCell({ node: _node, children, ...props }) {
+    const { skills, threadRef, environmentId } = use(ChatMarkdownRendererContext);
+    return (
+      <td {...props}>
+        {renderSkillInlineMarkdownChildren(children, skills, threadRef, environmentId)}
+      </td>
+    );
+  },
   input: function MarkdownInput({ node: _node, type, checked, disabled: _disabled, ...props }) {
     const gt = useGT();
     const { onTaskListChange } = use(ChatMarkdownRendererContext);

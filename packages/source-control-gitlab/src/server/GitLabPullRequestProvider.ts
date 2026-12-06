@@ -71,7 +71,7 @@ const MERGE_ACTIONS: ReadonlySet<string> = new Set([
 ]);
 
 /** Authors may close/reopen/change draft state regardless of role; REST omits authorship. */
-export function gitLabViewerPermissions(input: {
+function gitLabViewerPermissions(input: {
   readonly viewerCanMerge: boolean;
   readonly viewerCanEditMaintainerEdits?: boolean | undefined;
   readonly viewerCanDeleteBranch?: boolean;

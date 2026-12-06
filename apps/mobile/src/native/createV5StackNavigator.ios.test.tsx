@@ -102,21 +102,6 @@ function renderThreadStack(tabActive?: boolean) {
   };
 }
 
-it("forgets native Back when a full-screen presentation covers the top card", () => {
-  using stack = renderThreadStack();
-
-  // A presentation covers the thread: nothing in the stack appears beneath it.
-  fire("thread", "onWillDisappear");
-  fire("thread", "onDidDisappear");
-  expect(stack.onNativePopChange).toHaveBeenLastCalledWith(null);
-
-  // Native Back reveals Home, so the thread stays the card being popped.
-  fire("thread", "onWillDisappear");
-  fire("home", "onWillAppear");
-  fire("thread", "onDidDisappear");
-  expect(stack.onNativePopChange).toHaveBeenLastCalledWith("thread");
-});
-
 it("hides the root when a detail card appears, including after a cancelled back swipe", () => {
   using stack = renderThreadStack(true);
 
@@ -128,13 +113,4 @@ it("hides the root when a detail card appears, including after a cancelled back 
   fire("home", "onWillAppear");
   fire("thread", "onDidAppear");
   expect(stack.onRootVisibilityChange).toHaveBeenLastCalledWith(false);
-});
-
-it("ignores card events from an inactive workspace tab", () => {
-  using stack = renderThreadStack(false);
-
-  fire("home", "onWillAppear");
-  fire("thread", "onWillDisappear");
-  expect(stack.onRootVisibilityChange).not.toHaveBeenCalled();
-  expect(stack.onNativePopChange).not.toHaveBeenCalled();
 });

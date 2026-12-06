@@ -40,7 +40,7 @@ const mapDpopFailureReason = (code: DpopVerificationFailureCodeType): DpopFailur
   }
 };
 
-export const mapDpopReplayStoreError = (
+const mapDpopReplayStoreError = (
   error: ServerSecretStore.SecretStoreError,
 ): ServerAuthInvalidCredentialError | ServerAuthInternalError =>
   ServerSecretStore.isSecretAlreadyExistsError(error)

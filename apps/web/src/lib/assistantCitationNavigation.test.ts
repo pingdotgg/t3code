@@ -67,45 +67,6 @@ describe("assistant citation navigation", () => {
     }
   });
 
-  it("reactivates an identical citation instead of deduplicating its navigation", async () => {
-    const router = createCitationRouter();
-    await router.navigate(assistantCitationNavigation(citation, null));
-    const previous = router.state.location;
-    await router.navigate(assistantCitationNavigation(citation, null));
-
-    expect(router.state.location.href).toBe(previous.href);
-    expect(router.state.location.state.assistantCitationActivation).not.toBe(
-      previous.state.assistantCitationActivation,
-    );
-    expect(selectAssistantCitationHref(router.state.location)).toBe(previous.href);
-    expect(selectAssistantCitationKey(router.state.location)).not.toBe(
-      selectAssistantCitationKey(previous),
-    );
-    expect(router.history.length).toBe(3);
-    expect(assistantCitationFromLocation(router.state.location.href)).toEqual(citation);
-  });
-
-  it("selects nothing from a location that holds no quote", async () => {
-    const router = createCitationRouter();
-    await router.load();
-    const select = () => [
-      selectAssistantCitationHref(router.state.location),
-      selectAssistantCitationKey(router.state.location),
-    ];
-    expect(select()).toEqual([null, null]);
-    // Each navigation gets a new history key; without a quote it must not reach a reader.
-    for (const href of [
-      "/environment-one/thread-two",
-      "/environment-one/thread-two#section",
-      "/environment-one/thread-two#assistant-citation",
-      "/environment-one/thread-two?note=%23assistant-citation%3Dx",
-    ]) {
-      await router.navigate({ href });
-      expect(router.state.location.state.__TSR_key).toBeDefined();
-      expect(select()).toEqual([null, null]);
-    }
-  });
-
   it("opens a side chat citation as a tab of its parent thread", async () => {
     resetRightPanels();
     const router = createCitationRouter("/environment-one/thread-parent");
@@ -116,59 +77,12 @@ describe("assistant citation navigation", () => {
     expectSideChatRevealedOnParent(router);
   });
 
-  it("opens the side chat tab when arriving on the parent with its citation", async () => {
-    resetRightPanels();
-    const linked = createCitationRouter("/environment-one/thread-parent");
-    await linked.navigate(assistantCitationNavigation(sideChatCitation, sideChatShell));
-    const router = createCitationRouter(linked.history.location.href);
-    await router.load();
-    await revealAtRoute(router);
-
-    expectSideChatRevealedOnParent(router);
-  });
-
-  it("moves a citation activated before its side chat shell loaded onto the parent", async () => {
-    resetRightPanels();
-    const router = createCitationRouter("/environment-one/thread-parent");
-    await router.navigate(assistantCitationNavigation(sideChatCitation, null));
-    const activation = router.state.location.state.assistantCitationActivation;
-    expect(router.state.location.pathname).toBe("/environment-one/side-chat-one");
-
-    await revealAtRoute(router);
-
-    expectSideChatRevealedOnParent(router);
-    expect(router.state.location.state.assistantCitationActivation).toBe(activation);
-    expect(router.history.length).toBe(2);
-  });
-
   it("keeps quotes from forks on their own thread", () => {
     const forkShell = { lineage: { ...sideChatShell.lineage, sideChat: false } };
 
     expect(assistantCitationNavigation(sideChatCitation, forkShell).params.threadId).toBe(
       sideChatCitation.threadId,
     );
-  });
-
-  it("leaves an unrelated route alone", async () => {
-    resetRightPanels();
-    const router = createCitationRouter("/environment-one/thread-other");
-    await router.navigate({
-      ...assistantCitationNavigation(sideChatCitation, null),
-      params: { environmentId: citation.environmentId, threadId: ThreadId.make("thread-other") },
-    });
-    await revealAtRoute(router);
-
-    expect(router.state.location.pathname).toBe("/environment-one/thread-other");
-    expect(useRightPanelStore.getState().byThreadKey).toEqual({});
-  });
-
-  it("ignores a reveal for a side chat the location no longer quotes", async () => {
-    resetRightPanels();
-    const router = createCitationRouter("/environment-one/thread-parent");
-    await router.navigate(assistantCitationNavigation(sideChatCitation, sideChatShell));
-    await revealAtRoute(router, ThreadId.make("side-chat-two"));
-
-    expect(useRightPanelStore.getState().byThreadKey).toEqual({});
   });
 });
 

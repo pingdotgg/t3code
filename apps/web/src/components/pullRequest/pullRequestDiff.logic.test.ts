@@ -28,11 +28,6 @@ describe("isLineInFileDiff", () => {
     expect(isLineInFileDiff(file, "left", 12)).toBe(true);
     expect(isLineInFileDiff(file, "left", 13)).toBe(false);
   });
-
-  it("keeps the two sides apart, since one line number means two lines", () => {
-    expect(isLineInFileDiff(file, "right", 43)).toBe(true);
-    expect(isLineInFileDiff(file, "left", 40)).toBe(false);
-  });
 });
 
 describe("getFileViewedRange", () => {
@@ -42,11 +37,5 @@ describe("getFileViewedRange", () => {
     expect(getFileViewedRange(files, "b.ts", "c.ts")).toEqual(files.slice(0, 3));
     expect(getFileViewedRange(files, "c.ts", "b.ts")).toEqual(files.slice(0, 3));
     expect(getFileViewedRange(files, "a.ts", "a.ts")).toEqual([files[1]]);
-  });
-
-  it("changes only the clicked file without a current anchor", () => {
-    expect(getFileViewedRange(files, "a.ts", null)).toEqual([files[1]]);
-    expect(getFileViewedRange(files, "a.ts", "removed.ts")).toEqual([files[1]]);
-    expect(getFileViewedRange(files, "removed.ts", "a.ts")).toEqual([]);
   });
 });

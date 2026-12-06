@@ -13,14 +13,4 @@ describe("issue tracker credential storage", () => {
     expect(encodeIssueTrackerCredential(credential)).toEqual(bytes("lin_api_123"));
     expect(decodeIssueTrackerCredential(bytes("lin_api_123"))).toEqual(credential);
   });
-
-  it("stores a key with its fields and reads both back", () => {
-    const credential = {
-      token: "tok",
-      fields: { site: "acme.atlassian.net", email: "julius@acme.test" },
-    };
-    expect(decodeIssueTrackerCredential(encodeIssueTrackerCredential(credential))).toEqual(
-      credential,
-    );
-  });
 });

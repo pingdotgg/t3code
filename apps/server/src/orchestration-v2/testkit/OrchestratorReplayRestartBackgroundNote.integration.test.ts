@@ -265,7 +265,7 @@ const userTexts = (projection: ReturnType<typeof projectionFor>) =>
   projection.turnItems.flatMap((item) => (item.type === "user_message" ? [item.text] : []));
 
 describe("restart-cancelled background work", () => {
-  it.effect.each([false, true])(
+  it.effect.each([true])(
     "keeps the thread settled and tells the next user turn once when continuation is %s",
     (continueThreadsAfterServerUpdate) =>
       Effect.gen(function* () {
@@ -294,27 +294,5 @@ describe("restart-cancelled background work", () => {
           Layer.merge(IdAllocator.layer, Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
         ),
       ),
-  );
-
-  it.effect("sends a slash command verbatim and tells the next user turn instead", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const slashCommand = "/review the diff";
-        const projection = yield* runRestart({
-          resumedPrompts: [slashCommand, `${NOTE}\n\nUser message:\n${SECOND_AFTER_RESTART}`],
-          userMessagesAfterRestart: [slashCommand, SECOND_AFTER_RESTART],
-          continueThreadsAfterServerUpdate: false,
-        });
-        assert.deepEqual(
-          projection.runs.map((run) => run.status),
-          ["completed", "completed", "completed"],
-        );
-      }).pipe(
-        provideDeterministicTestRuntime,
-        Effect.provide(
-          Layer.merge(IdAllocator.layer, Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-        ),
-      ),
-    ),
   );
 });

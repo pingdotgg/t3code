@@ -164,12 +164,14 @@ export function retainedTerminalHistory(history: string, maxBytes: number): stri
     return "";
   }
 
-  const encoded = historyEncoder.encode(history);
-  if (encoded.byteLength <= maxBytes) {
+  // Each UTF-16 unit encodes to at least one UTF-8 byte; +1 ensures a split leading surrogate falls outside maxBytes.
+  const suffix = history.length > maxBytes + 1 ? history.slice(-(maxBytes + 1)) : history;
+  const encoded = historyEncoder.encode(suffix);
+  if (suffix.length === history.length && encoded.byteLength <= maxBytes) {
     return history;
   }
 
-  let start = encoded.byteLength - maxBytes;
+  let start = Math.max(0, encoded.byteLength - maxBytes);
   while (start < encoded.length) {
     const byte = encoded[start];
     if (byte === undefined || (byte & 0b1100_0000) !== 0b1000_0000) {
@@ -259,6 +261,8 @@ export const TerminalObserveInput = Schema.Struct({
   ...TerminalSessionInput.fields,
   // The viewer can skip a discarded prefix using the snapshot's parser state.
   supportsSnapshotSequenceState: Schema.optional(Schema.Boolean),
+  // Snapshots carry only the history a client this bounded keeps; older servers ignore it.
+  maxHistoryBytes: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
 });
 export type TerminalObserveInput = Schema.Codec.Encoded<typeof TerminalObserveInput>;
 
@@ -274,8 +278,6 @@ export const TerminalAttachInput = Schema.Struct({
   restartIfNotRunning: Schema.optional(Schema.Boolean),
   // Resubscriptions preserve stopped terminals; unknown IDs recover after a server restart.
   resume: Schema.optional(Schema.Boolean),
-  // Snapshots carry only the history a client this bounded keeps; older servers ignore it.
-  maxHistoryBytes: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
 });
 export type TerminalAttachInput = typeof TerminalAttachInput.Type;
 

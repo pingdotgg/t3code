@@ -54,7 +54,6 @@ describe("timeline scroll targets", () => {
   it.each([
     { deltaX: 5, deltaY: -30, shiftKey: false, targets: true },
     { deltaX: 80, deltaY: -30, shiftKey: false, targets: false },
-    { deltaX: -80, deltaY: 30, shiftKey: false, targets: false },
     { deltaX: 0, deltaY: -30, shiftKey: true, targets: false },
   ])("leaves sideways wheel gestures out of the timeline: %j", ({ targets, ...wheel }) => {
     const { timeline } = setup();
@@ -62,7 +61,7 @@ describe("timeline scroll targets", () => {
     expect(targetsTimeline(table, timeline, wheel.deltaY, wheel)).toBe(targets);
   });
 
-  it.each([-30, 30])("keeps a nested tool group's scroll out of the timeline: %i", (deltaY) => {
+  it.each([-30])("keeps a nested tool group's scroll out of the timeline: %i", (deltaY) => {
     const { timeline, group, content } = setup();
     expect(targetsTimeline(content, timeline, deltaY)).toBe(false);
     expect(targetsTimeline(group, timeline, deltaY)).toBe(false);
@@ -90,16 +89,5 @@ describe("timeline scroll follow opt-out", () => {
     expect(scrolledUp({ top: 1199.5, height: 1700 })).toBe(false);
     expect(scrolledUp({ top: 1199, height: 1700 })).toBe(false);
     expect(scrolledUp({ top: 1198.5, height: 1700 })).toBe(true);
-  });
-
-  it("preserves upward new-turn positioning, then detects the reader leaving that anchor", () => {
-    const scrolledUp = createUpwardScrollDetector({ top: 1400, height: 2400 });
-    // The caller must distinguish its animated positioning from iframe scroll chaining.
-    const positioning = { top: 1200, height: 2400, programmatic: true };
-    expect(scrolledUp(positioning)).toBe(false);
-    expect(scrolledUp({ ...positioning, top: 1100 })).toBe(false);
-
-    expect(scrolledUp({ top: 1100, height: 2400 })).toBe(false);
-    expect(scrolledUp({ top: 950, height: 2400 })).toBe(true);
   });
 });

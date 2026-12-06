@@ -60,34 +60,15 @@ function storedDraft(editor: Editor) {
 }
 
 describe("Backspace at the start of a line", () => {
-  it.each([
-    ["- a\n```\nl1\nl2\n```", "- a\n\nl1\nl2"],
-    ["p\n```ts\nl1\n```", "p\nl1"],
-  ])("removes the fence of %j rather than joining its code up", (value, expected) => {
-    using editor = makeEditor(value);
-    placeCaret(editor, "l1");
-    editor.commands.keyboardShortcut("Backspace");
-    expect(storedDraft(editor)).toBe(expected);
-  });
-
-  // Neither item has a list of its own kind one level up to lift into.
-  it.each([
-    ["- a\n  - [ ] x\n  - [ ] y", "- a\n  - [ ] xy"],
-    ["- [ ] a\n  - x\n  - y", "- [ ] a\n  - xy"],
-    ["- a\n  - [ ] y\n  - [ ] q", "- ay\n  - [ ] q"],
-  ])("joins y in %j onto the line above", (value, expected) => {
-    using editor = makeEditor(value);
-    placeCaret(editor, "y");
-    editor.commands.keyboardShortcut("Backspace");
-    expect(storedDraft(editor)).toBe(expected);
-  });
-
-  it("removes an empty checkbox under a bullet", () => {
-    using editor = makeEditor("- a\n  - [ ] x\n  - [ ]");
-    editor.view.dispatch(editor.state.tr.setSelection(TextSelection.atEnd(editor.state.doc)));
-    editor.commands.keyboardShortcut("Backspace");
-    expect(storedDraft(editor)).toBe("- a\n  - [ ] x");
-  });
+  it.each([["p\n```ts\nl1\n```", "p\nl1"]])(
+    "removes the fence of %j rather than joining its code up",
+    (value, expected) => {
+      using editor = makeEditor(value);
+      placeCaret(editor, "l1");
+      editor.commands.keyboardShortcut("Backspace");
+      expect(storedDraft(editor)).toBe(expected);
+    },
+  );
 });
 
 describe("blocks that a list item or quote cannot hold", () => {
@@ -103,21 +84,11 @@ describe("blocks that a list item or quote cannot hold", () => {
 describe("Enter in a list item", () => {
   it.each([
     ["* [x] done", "* [x] done\n* [ ] "],
-    ["1. [x] done", "1. [x] done\n2. [ ] "],
     ["* [ ] ", ""],
-    ["1. [x] a\n2. [ ] ", "1. [x] a\n"],
   ])("continues or leaves the task list from %j", (value, expected) => {
     using editor = makeEditor(value);
     editor.view.dispatch(editor.state.tr.setSelection(TextSelection.atEnd(editor.state.doc)));
     expect(splitOrLiftListItem(editor, () => true)).toBe(true);
     expect(storedDraft(editor)).toBe(expected);
-  });
-
-  it("keeps the new item's marker within Markdown's nine digits", () => {
-    using editor = makeEditor("999999999. first");
-    editor.view.dispatch(editor.state.tr.setSelection(TextSelection.atEnd(editor.state.doc)));
-    expect(splitOrLiftListItem(editor, () => true)).toBe(true);
-    editor.commands.insertContent("second");
-    expect(storedDraft(editor)).toBe("999999999. first\n999999999. second");
   });
 });

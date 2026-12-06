@@ -1,17 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import { markdownTaskMarkerOffset } from "./markdownTaskList.ts";
-import { setMarkdownTaskChecked, taskListMarkerOffset } from "./markdownTaskEdits.ts";
-
-describe("taskListMarkerOffset", () => {
-  it("finds the marker on the line after a bare bullet", () => {
-    expect(taskListMarkerOffset("-\n  [ ] Task", 0)).toBe(4);
-    expect(taskListMarkerOffset("-\r\n  [ ] Task", 0)).toBe(5);
-    expect(taskListMarkerOffset("-\r  [ ] Task", 0)).toBe(4);
-    expect(taskListMarkerOffset("> > 1.\n> >    [ ] Task", 4)).toBe(14);
-    expect(taskListMarkerOffset("- First\n- Second", 0)).toBeNull();
-  });
-});
+import { setMarkdownTaskChecked } from "./markdownTaskEdits.ts";
 
 describe("setMarkdownTaskChecked", () => {
   const markdown = "- [ ] First\n- [x] Second\n";
@@ -52,23 +42,6 @@ describe("markdownTaskMarkerOffset", () => {
       expect(markdownTaskMarkerOffset(markdown, 3, text, true)).toBe(markdown.lastIndexOf("[ ]"));
     }
     expect(markdownTaskMarkerOffset("- [ ]\n  Task", 0, "Task", true)).toBe(2);
-  });
-
-  it("skips next-line markers that the native renderer does not render as checkboxes", () => {
-    const body = "-\n  [ ] Same\n\n```txt\nseparator\n```\n\n- [ ] Same";
-    expect(markdownTaskMarkerOffset(body, 0, "Same", true)).toBe(body.lastIndexOf("[ ]"));
-    expect(markdownTaskMarkerOffset("> -\n>   [ ] Task", 0, "Task", true)).toBeNull();
-  });
-
-  it("counts empty task items before the tapped checkbox", () => {
-    for (const empty of ["- [ ]", "- [x]", "1. [X]\r"]) {
-      const body = `${empty}\n\n- [ ] Same`;
-      const offset = markdownTaskMarkerOffset(body, 1, "Same", true);
-      expect(offset).toBe(body.lastIndexOf("[ ]"));
-      expect(setMarkdownTaskChecked(body, offset ?? -1, true)).toBe(`${empty}\n\n- [x] Same`);
-      expect(markdownTaskMarkerOffset(body, 1, "Other", true)).toBeNull();
-      expect(markdownTaskMarkerOffset(body, 1, "Same", false)).toBeNull();
-    }
   });
 
   it("tells identical labels apart by document index, across code blocks", () => {

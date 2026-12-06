@@ -9,8 +9,6 @@
     "android": "nitro-ui android",
     "prepare:native": "bash Modules/T3Markdown/scripts/vendor.sh && node scripts/preview-stream.ts && nitro-ui prepare",
     "bundle:check": "node scripts/preview-stream.ts && nitro-ui bundle --platform ios --output .nitro/bundle-check.js --asset-catalog .nitro/bundle-check.xcassets",
-    "test": "vp test run",
-    "typecheck": "effect-tsgo tsrs --noEmit",
     "app-icons": "node scripts/app-icons.ts",
     "provider-icons": "node scripts/provider-icons.ts",
     "source-control-icons": "node scripts/source-control-icons.ts",

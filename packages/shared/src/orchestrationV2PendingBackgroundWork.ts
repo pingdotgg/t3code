@@ -343,6 +343,64 @@ export function derivePendingBackgroundWork(input: {
   });
 }
 
+/** Active subagents currently running on a thread, whether or not the parent run is still active. */
+export function deriveRunningSubagentCount(input: {
+  readonly latestRun?: PendingBackgroundWorkRun | null | undefined;
+  readonly providerThreads: ReadonlyArray<PendingBackgroundWorkProviderThread>;
+  readonly turnItems: ReadonlyArray<PendingBackgroundWorkTurnItem>;
+  readonly activeProviderThreadId?: string | null;
+  /** Excludes rolled-back runs; optional only when the caller already filtered them, as SQL shell reads do. */
+  readonly runs?: ReadonlyArray<PendingBackgroundWorkRun>;
+}): number {
+  if (input.latestRun?.status === "rolled_back") {
+    return 0;
+  }
+
+  const byTaskId = new Map<string, ThreadId | null>();
+  const providerThreads =
+    input.activeProviderThreadId === undefined || input.activeProviderThreadId === null
+      ? input.providerThreads
+      : input.providerThreads.filter((thread) => thread.id === input.activeProviderThreadId);
+
+  for (const providerThread of providerThreads) {
+    for (const task of providerThread.pendingBackgroundTasks ?? []) {
+      if (task.kind !== "subagent" || task.taskId.length === 0) {
+        continue;
+      }
+      const existing = byTaskId.get(task.taskId);
+      if (existing === undefined) {
+        byTaskId.set(task.taskId, task.childThreadId ?? null);
+      } else if (existing === null && task.childThreadId != null) {
+        byTaskId.set(task.taskId, task.childThreadId);
+      }
+    }
+  }
+
+  for (const item of pendingBackgroundTurnItems(input)) {
+    if (item.type !== "subagent") {
+      continue;
+    }
+    const taskId = nativeTaskIdFromTurnItem(item);
+    const existing = byTaskId.get(taskId);
+    if (existing === undefined) {
+      byTaskId.set(taskId, item.childThreadId ?? null);
+    } else if (existing === null && item.childThreadId != null) {
+      byTaskId.set(taskId, item.childThreadId);
+    }
+  }
+
+  const childThreadIds = new Set<ThreadId>();
+  let count = 0;
+  for (const childThreadId of byTaskId.values()) {
+    if (childThreadId !== null) {
+      if (childThreadIds.has(childThreadId)) continue;
+      childThreadIds.add(childThreadId);
+    }
+    count += 1;
+  }
+  return count;
+}
+
 function pullRequestWatchTasks(
   pullRequests: ReadonlyArray<PendingBackgroundWorkPullRequest> | undefined,
 ): Array<PendingBackgroundWorkTask> {

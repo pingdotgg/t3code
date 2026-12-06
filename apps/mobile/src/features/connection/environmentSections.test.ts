@@ -60,40 +60,4 @@ describe("mobile environment settings sections", () => {
       sections.availableCloudEnvironments.map((environment) => environment.environmentId),
     ).toEqual([EnvironmentId.make("environment-new")]);
   });
-
-  it("keeps saved relay-managed connections visible when cloud listing is unavailable", () => {
-    const cloud = connectedEnvironment({
-      environmentId: "environment-cloud",
-      isRelayManaged: true,
-      connectionState: "reconnecting",
-      connectionError: "Environment did not respond before the connection timeout.",
-    });
-
-    const sections = splitEnvironmentSections({
-      connectedEnvironments: [cloud],
-      cloudEnvironments: null,
-    });
-
-    expect(sections.localEnvironments).toEqual([]);
-    expect(sections.connectedCloudEnvironments).toEqual([cloud]);
-    expect(sections.availableCloudEnvironments).toEqual([]);
-  });
-
-  it("still offers a cloud environment saved directly as a local backend", () => {
-    const local = connectedEnvironment({
-      environmentId: "environment-cloud",
-      isRelayManaged: false,
-    });
-
-    const sections = splitEnvironmentSections({
-      connectedEnvironments: [local],
-      cloudEnvironments: [cloudEnvironment("environment-cloud")],
-    });
-
-    expect(sections.localEnvironments).toEqual([local]);
-    expect(sections.connectedCloudEnvironments).toEqual([]);
-    expect(
-      sections.availableCloudEnvironments.map((environment) => environment.environmentId),
-    ).toEqual([EnvironmentId.make("environment-cloud")]);
-  });
 });

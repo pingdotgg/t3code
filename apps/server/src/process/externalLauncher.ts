@@ -298,9 +298,14 @@ const hasUsableLinuxDirectoryHandler = Effect.fn("externalLauncher.hasUsableLinu
     }
 
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+    // On desktops xdg-utils does not recognize, xdg-mime runs `xprop -root`, and a compositor
+    // with on-demand Xwayland then starts an X server. The query only reads mimeapps.list.
+    const { DISPLAY: _display, ...hostEnv } = yield* HostProcess.Environment;
     return yield* spawner
       .spawn(
         ChildProcess.make("xdg-mime", ["query", "default", "inode/directory"], {
+          env: hostEnv,
+          extendEnv: false,
           stdin: "ignore",
           stderr: "ignore",
         }),

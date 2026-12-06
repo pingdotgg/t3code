@@ -907,6 +907,7 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
     search.obscuresBackgroundDuringPresentation = false
     search.hidesNavigationBarDuringPresentation = false
     search.searchBar.autocapitalizationType = .none
+    SearchFieldTint.track(search.searchBar)
     search.searchResultsUpdater = self
     searchController = search
     return search

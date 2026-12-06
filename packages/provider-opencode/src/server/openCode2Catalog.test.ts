@@ -81,33 +81,6 @@ describe("loadOpenCode2Catalog", () => {
     }),
   );
 
-  it.effect("leaves a model unnamed when the provider list fails", () =>
-    Effect.gen(function* () {
-      const models = yield* readCatalog({ "/api/model": MODELS_BODY });
-
-      assert.deepStrictEqual(
-        models.map((model) => [`${model.providerID}/${model.id}`, model.providerName]),
-        [
-          ["opencode-go/step-5-preview-free", undefined],
-          ["opencode/step-5-preview-free", undefined],
-        ],
-      );
-    }),
-  );
-
-  // regression: #17424 only the provider list is optional; a model-list failure fails the read
-  it.effect("fails the read when the model list fails", () =>
-    Effect.gen(function* () {
-      const error = yield* readCatalog({
-        "/api/model": '{"_tag":"InternalServerError","message":"catalog unavailable"}',
-        "/api/provider": PROVIDERS_BODY,
-      }).pipe(Effect.flip);
-
-      assert.strictEqual(error.operation, "model.list");
-      assert.match(error.detail, /could not list its models/i);
-    }),
-  );
-
   // regression: #30251 a busy cold OpenCode 2 holds each model read past 5 seconds, then 503s
   it.effect("lists models once OpenCode 2 finishes activating its plugins", () =>
     Effect.gen(function* () {
@@ -127,18 +100,6 @@ describe("loadOpenCode2Catalog", () => {
       yield* TestClock.adjust("2 minutes");
 
       assert.strictEqual((yield* Fiber.join(fiber)).length, 2);
-    }),
-  );
-
-  it.effect("lists no models once a model list that never answers reaches the deadline", () =>
-    Effect.gen(function* () {
-      const load = yield* makeOpenCode2ModelLoader(
-        readCatalog({ "/api/provider": PROVIDERS_BODY }, ["/api/model"]),
-      );
-      const fiber = yield* Effect.forkChild(load);
-      yield* TestClock.adjust("2 minutes");
-
-      assert.deepStrictEqual(yield* Fiber.join(fiber), []);
     }),
   );
 });

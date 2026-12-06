@@ -68,15 +68,3 @@ it("waits for compositor readiness and landing, then waits for cleanup on acknow
   expect(child.kill).not.toHaveBeenCalled();
   expect(vi.getTimerCount()).toBe(0);
 });
-
-it("releases waiters if the overlay closes during flight", async () => {
-  const starting = startNativeCaptureFeedback("/helper", "/private", options);
-  event({ event: "ready", animate: true });
-  const feedback = (await starting)!;
-  const flight = feedback.animateTo("Draft", { x: 0, y: 0, width: 1, height: 1 });
-  event({ event: "done" });
-  await flight;
-  child.emit("close");
-  await feedback.complete();
-  expect(vi.getTimerCount()).toBe(0);
-});

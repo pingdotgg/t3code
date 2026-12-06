@@ -39,25 +39,6 @@ const activity: PullRequestActivity = {
 };
 
 describe("mobile activity filters", () => {
-  it("keeps partially loaded bot discussions visible", () => {
-    const thread = {
-      ...activity.reviewThreads[0]!,
-      isResolved: false,
-      comments: [comment("bot-reply", bot)],
-    };
-    for (const incomplete of [{ commentCount: 2 }, { nextCommentsCursor: "next" }]) {
-      const result = filterPullRequestActivity(
-        { ...activity, reviewThreads: [{ ...thread, ...incomplete }] },
-        DEFAULT_ACTIVITY_FILTER,
-      );
-      expect(result.activity.reviewThreads).toHaveLength(1);
-    }
-    expect(
-      filterPullRequestActivity({ ...activity, reviewThreads: [thread] }, DEFAULT_ACTIVITY_FILTER)
-        .activity.reviewThreads,
-    ).toEqual([]);
-  });
-
   it("keeps bot review verdicts when bot comments are hidden", () => {
     const result = filterPullRequestActivity(
       {

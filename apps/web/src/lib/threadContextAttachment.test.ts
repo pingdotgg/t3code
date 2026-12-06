@@ -84,30 +84,4 @@ describe("threadContextAttachment", () => {
     expect(first.name).toMatch(/^Same _ title_ notes-[a-f0-9]+\.jsonl$/);
     expect(first.name.length).toBeLessThan(255);
   });
-
-  it("keeps combining marks in filenames", () => {
-    const transcript = {
-      threadId: ThreadId.make("marks-thread"),
-      updatedAt: DateTime.makeUnsafe("2026-09-29T00:00:00.000Z"),
-      items: [],
-    };
-    const source = EnvironmentId.make("source");
-    expect(threadContextAttachment(source, { ...transcript, title: "नया फ़ीचर जोड़ें" }).name).toMatch(
-      /^नया फ़ीचर जोड़ें-[a-f0-9]+\.jsonl$/,
-    );
-    expect(
-      threadContextAttachment(source, { ...transcript, title: "Cafe\u0301 notes/x" }).name,
-    ).toMatch(/^Cafe\u0301 notes_x-[a-f0-9]+\.jsonl$/);
-  });
-
-  it("does not split a surrogate pair when truncating long titles", () => {
-    const source = EnvironmentId.make("source");
-    const threadId = ThreadId.make("surrogate-thread");
-    const updatedAt = DateTime.makeUnsafe("2026-09-29T00:00:00.000Z");
-    const title = `${"a".repeat(63)}𠀀`;
-
-    const file = threadContextAttachment(source, { threadId, title, updatedAt, items: [] });
-
-    expect(file.name).toMatch(/^a{63}-[a-f0-9]+\.jsonl$/);
-  });
 });

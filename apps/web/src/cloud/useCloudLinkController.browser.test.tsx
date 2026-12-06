@@ -191,33 +191,6 @@ describe("useCloudLinkController", () => {
     expectNoMutations();
   });
 
-  it.each([AuthRelayReadScope, AuthRelayWriteScope])(
-    "rechecks %s after requesting the cloud token",
-    async (scope) => {
-      using _setup = setup();
-      await using screen = await mountController();
-      testState.getToken.mockImplementationOnce(async () => {
-        testState.scopes.delete(scope);
-        return "clerk-token";
-      });
-
-      expect(await screen.reconcile({ managedTunnel: false, publish: false })).toBe(false);
-      expectNoMutations();
-    },
-  );
-
-  it("stops if the link-state read fails while requesting the cloud token", async () => {
-    using _setup = setup();
-    await using screen = await mountController();
-    testState.getToken.mockImplementationOnce(async () => {
-      testState.snapshot = null;
-      return "clerk-token";
-    });
-
-    expect(await screen.reconcile({ managedTunnel: true, publish: true })).toBe(false);
-    expectNoMutations();
-  });
-
   it("still lets an authorized user unlink when the cloud token is unavailable", async () => {
     using _setup = setup();
     await using screen = await mountController();

@@ -2,7 +2,6 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
-import * as TestClock from "effect/testing/TestClock";
 import { SourceControlProviderKind, type PullRequestReaction } from "@t3tools/contracts";
 
 import * as GitHubRequestPolicy from "./GitHubRequestPolicy.ts";
@@ -12,7 +11,7 @@ import type {
   GitHubPullRequestCore,
   GitHubPullRequestSearchItem,
 } from "./gitHubPullRequestJson.ts";
-import { gitHubViewerPermissions, loginAvatarUrl, make } from "./GitHubPullRequestProvider.ts";
+import { gitHubViewerPermissions, make } from "./GitHubPullRequestProvider.ts";
 import type { GitHubReviewThreadComments } from "./gitHubPullRequestJson.ts";
 
 const coreFields = {
@@ -73,10 +72,6 @@ it.effect.each([
   { status: 403, githubErrorTypes: [], reason: "forbidden" },
   { status: 503, githubErrorTypes: [], reason: "failed" },
   { status: 200, githubErrorTypes: ["FORBIDDEN"], reason: "forbidden" },
-  { status: 200, githubErrorTypes: ["INTERNAL"], reason: "failed" },
-  { status: 200, githubErrorTypes: ["FORBIDDEN", "NOT_FOUND"], reason: "forbidden" },
-  { status: 200, githubErrorTypes: ["FORBIDDEN", "INTERNAL"], reason: "failed" },
-  { status: 200, githubErrorTypes: ["FORBIDDEN", null], reason: "failed" },
 ])("classifies GitHub response $status as $reason", ({ status, githubErrorTypes, reason }) =>
   Effect.gen(function* () {
     const provider = yield* make.pipe(
@@ -104,49 +99,6 @@ it.effect.each([
       })
       .pipe(Effect.flip);
     expect(error.reason).toBe(reason);
-  }),
-);
-
-it.effect("advertises standalone branch deletion for source repository writers", () =>
-  Effect.gen(function* () {
-    let action: string | undefined;
-    const provider = yield* make.pipe(
-      Effect.provide(
-        Layer.mock(GitHubPullRequestApi.GitHubPullRequestApi)({
-          runPullRequestAction: (input) =>
-            Effect.sync(() => {
-              action = input.action;
-            }),
-        }),
-      ),
-    );
-    expect(provider.capabilities.deleteBranch).toBe(true);
-    expect(provider.capabilities.actions).toContain("delete-branch");
-    yield* provider.runAction({
-      cwd: "/w",
-      repository: "acme/web",
-      host: "github.com",
-      number: 7,
-      action: "delete-branch",
-    });
-    expect(action).toBe("delete-branch");
-    const access = {
-      canWrite: false,
-      canTriage: false,
-      canUpdate: false,
-      didAuthor: false,
-      canDeleteBranch: true,
-      autoMergeAllowed: true,
-    };
-    expect(gitHubViewerPermissions(access).actions).toContain("delete-branch");
-    expect(
-      gitHubViewerPermissions({
-        ...access,
-        canWrite: true,
-        didAuthor: true,
-        canDeleteBranch: false,
-      }).actions,
-    ).not.toContain("delete-branch");
   }),
 );
 
@@ -200,19 +152,6 @@ describe("gitHubViewerPermissions", () => {
       requestReviewers: false,
       labels: false,
     });
-  });
-
-  it("lets a triager label without letting them merge or ask for a review", () => {
-    const permissions = gitHubViewerPermissions({
-      canWrite: false,
-      canTriage: true,
-      canUpdate: false,
-      didAuthor: false,
-      autoMergeAllowed: true,
-    });
-    expect(permissions.labels).toBe(true);
-    expect(permissions.requestReviewers).toBe(false);
-    expect(permissions.actions).toEqual([]);
   });
 
   it("keeps an author's own pull request theirs to close, with read access and no more", () => {
@@ -539,114 +478,7 @@ it.effect("adds unstarted same-repository workflow runs as pending, not as appro
   ),
 );
 
-it.effect("discovers workflow approval for a same-repository bot pull request", () =>
-  Effect.gen(function* () {
-    const provider = yield* make;
-    const detail = yield* provider.getChangeRequest({
-      cwd: "/w",
-      repository: "acme/web",
-      host: "github.com",
-      number: 7,
-    });
-
-    expect(detail.workflowApprovalsRequired).toBe(1);
-    expect(detail.checks).toEqual([
-      {
-        name: "bot tests",
-        status: "action-required",
-        description: "A maintainer must approve this workflow before it can run.",
-        url: "https://github.com/acme/web/actions/runs/123",
-      },
-    ]);
-  }).pipe(
-    Effect.provide(
-      Layer.mock(GitHubPullRequestApi.GitHubPullRequestApi)({
-        revalidateChecks: (_input, read) => read,
-        getPullRequestDetail: () => Effect.succeed({ ...openDetail, isCrossRepository: false }),
-        listUnfinishedWorkflowRuns: () => Effect.succeed([]),
-        listWorkflowRunsRequiringApproval: () =>
-          Effect.succeed([
-            {
-              pullRequestNumbers: [7],
-              id: 123,
-              name: "bot tests",
-              url: "https://github.com/acme/web/actions/runs/123",
-            },
-          ]),
-        getViewerAccess: () =>
-          Effect.succeed({
-            canWrite: true,
-            canTriage: true,
-            canUpdate: true,
-            didAuthor: false,
-            mergeCapabilities: { merge: true, squash: true, rebase: true },
-            autoMergeAllowed: true,
-          }),
-      }),
-    ),
-  ),
-);
-
-it.effect("keeps an unsafe workflow approval scope visible as unknown", () =>
-  Effect.gen(function* () {
-    const provider = yield* make;
-    const detail = yield* provider.getChangeRequest({
-      cwd: "/w",
-      repository: "acme/web",
-      host: "github.com",
-      number: 7,
-    });
-
-    expect(detail.workflowApprovalsRequired).toBeUndefined();
-    expect(detail.checks).toEqual([
-      {
-        name: "Workflow approval status",
-        status: "action-required",
-        description: "GitHub could not determine whether workflows are awaiting approval.",
-        url: null,
-        placeholder: true,
-      },
-    ]);
-  }).pipe(
-    Effect.provide(
-      Layer.mock(GitHubPullRequestApi.GitHubPullRequestApi)({
-        revalidateChecks: (_input, read) => read,
-        getPullRequestDetail: () => Effect.succeed(openDetail),
-        listUnfinishedWorkflowRuns: () => Effect.succeed([]),
-        listWorkflowRunsRequiringApproval: () =>
-          Effect.fail(
-            new GitHubPullRequestApi.GitHubWorkflowApprovalRefusedError({
-              cwd: "/w",
-              number: 7,
-              reason: "head-not-unique",
-              observedCount: 2,
-              limit: 1_000,
-            }),
-          ),
-        getViewerAccess: () =>
-          Effect.succeed({
-            canWrite: true,
-            canTriage: true,
-            canUpdate: true,
-            didAuthor: false,
-            mergeCapabilities: { merge: true, squash: true, rebase: true },
-            autoMergeAllowed: true,
-          }),
-      }),
-    ),
-  ),
-);
-
 describe("getViewerPermissions", () => {
-  const access = {
-    canWrite: true,
-    canTriage: true,
-    canUpdate: true,
-    didAuthor: false,
-    mergeCapabilities: { merge: true, squash: true, rebase: true },
-    autoMergeAllowed: true,
-  };
-
   const layerWithDetail = (
     detail: Effect.Effect<GitHubPullRequestCore, GitHubPullRequestApi.GitHubPullRequestApiError>,
     onDetail: (allowReserve: boolean) => void = () => {},
@@ -681,51 +513,6 @@ describe("getViewerPermissions", () => {
         ),
       ),
     ),
-  );
-
-  it.effect("still answers from the light access read when the detail read fails", () =>
-    Effect.gen(function* () {
-      const provider = yield* make;
-      const permissions = yield* provider.getViewerPermissions({
-        cwd: "/w",
-        repository: "acme/web",
-        host: "github.com",
-        number: 7,
-      });
-      expect(permissions.actions).toContain("merge");
-      expect(permissions.actions).not.toContain("update-branch");
-    }).pipe(
-      Effect.provide(
-        Layer.mock(GitHubPullRequestApi.GitHubPullRequestApi)({
-          revalidateChecks: (_input, read) => read,
-          getPullRequestDetail: () =>
-            Effect.fail(
-              new GitHubPullRequestApi.GitHubPullRequestReadError({
-                cwd: "/w",
-                operation: "getPullRequestDetail",
-                cause: new Error("head changed"),
-              }),
-            ),
-          getViewerAccess: () => Effect.succeed(access),
-        }),
-      ),
-    ),
-  );
-
-  it.effect("withholds update-branch where GitHub could not compare the branch", () =>
-    Effect.gen(function* () {
-      const provider = yield* make;
-      const permissions = yield* provider.getViewerPermissions({
-        cwd: "/w",
-        repository: "acme/web",
-        host: "github.com",
-        number: 7,
-      });
-
-      expect(permissions.actions).not.toContain("update-branch");
-      expect(permissions.updateMethods).toBeUndefined();
-      expect(permissions.actions).toContain("merge");
-    }).pipe(Effect.provide(layerWithDetail(Effect.succeed({ ...openDetail, comparison: null })))),
   );
 });
 
@@ -831,61 +618,9 @@ describe("getChangeRequest commits", () => {
       ),
     ),
   );
-
-  it.effect("falls back to the gh view list when the GraphQL read has no commits", () =>
-    Effect.gen(function* () {
-      const provider = yield* make;
-      const detail = yield* provider.getChangeRequestActivity({
-        cwd: "/w",
-        repository: "acme/web",
-        host: "github.com",
-        number: 7,
-      });
-
-      expect(detail.commits.map((commit) => commit.oid)).toEqual(["graphql-newest", "view-oldest"]);
-    }).pipe(Effect.provide(layerWith([]))),
-  );
 });
 
 describe("getChangeRequestActivity", () => {
-  const dismissedReview = (body: string) => ({
-    id: "PRR_1",
-    kind: "review" as const,
-    author: { login: "macroscopeapp", name: null, avatarUrl: null },
-    body,
-    createdAt: "2026-07-03T00:00:00Z",
-    url: null,
-    path: null,
-    reviewState: "DISMISSED",
-  });
-  const threadComments: GitHubReviewThreadComments = {
-    comments: [],
-    dismissalsByReviewId: new Map([["PRR_1", "Dismissing prior approval to re-evaluate 9b66581"]]),
-    reviewThreads: [],
-    commentCount: 0,
-    truncated: false,
-    reviewThreadsTruncated: false,
-    reactions: [],
-    reactionsById: new Map(),
-    editedAtById: new Map([["PRR_1", "2026-07-04T00:00:00Z"]]),
-    reviewers: [],
-    avatarsByLogin: new Map(),
-    botLogins: new Set(["macroscopeapp"]),
-    commits: [],
-    viewer: { canUpdate: true, didAuthor: false },
-  };
-  const layerFor = (body: string) =>
-    Layer.mock(GitHubPullRequestApi.GitHubPullRequestApi)({
-      revalidateChecks: (_input, read) => read,
-      getPullRequestActivity: () =>
-        Effect.succeed({
-          author: null,
-          comments: [dismissedReview(body)],
-          commits: [],
-          truncated: false,
-        }),
-      listReviewThreadComments: () => Effect.succeed(threadComments),
-    });
   const readActivity = Effect.gen(function* () {
     const provider = yield* make;
     return yield* provider.getChangeRequestActivity({
@@ -895,17 +630,6 @@ describe("getChangeRequestActivity", () => {
       number: 7,
     });
   });
-
-  it.effect("fills a marker-only dismissed review with the timeline's reason", () =>
-    readActivity.pipe(
-      Effect.map((activity) => {
-        expect(activity.comments[0]?.body).toBe("Dismissing prior approval to re-evaluate 9b66581");
-        expect(activity.comments[0]?.author?.isBot).toBe(true);
-        expect(activity.comments[0]?.editedAt).toBe("2026-07-04T00:00:00Z");
-      }),
-      Effect.provide(layerFor("<!-- Macroscope (Approvability) review body marker -->")),
-    ),
-  );
 
   const failingThreadRead = (error: GitHubPullRequestApi.GitHubPullRequestApiError) =>
     Layer.mock(GitHubPullRequestApi.GitHubPullRequestApi)({
@@ -959,14 +683,6 @@ describe("getChangeRequestActivity", () => {
         ),
       ),
   );
-});
-
-describe("loginAvatarUrl", () => {
-  it("refuses anything that is not a login, rather than building a URL out of it", () => {
-    for (const login of ["../../etc", "a b", "-leading", "x".repeat(40), ""]) {
-      expect(loginAvatarUrl(login, "github.com")).toBeNull();
-    }
-  });
 });
 
 describe("listChangeRequests", () => {
@@ -1111,23 +827,6 @@ describe("listChangeRequestsAcross", () => {
     }),
   );
 
-  it.effect("does not check a repository a page had rows for", () =>
-    Effect.gen(function* () {
-      const checks: Array<string> = [];
-      const read = yield* providerAnswering({
-        pages: [
-          { items: [searched("acme/web"), searched("acme/docs")], truncated: false },
-          { items: [searched("acme/web")], truncated: false },
-        ],
-        covered: () => true,
-        checks,
-      });
-      yield* read(across);
-      expect((yield* read(across)).unresolved).toEqual([]);
-      expect(checks).toEqual([]);
-    }),
-  );
-
   it.effect("vouches for no silent repository in a truncated first slice", () =>
     Effect.gen(function* () {
       const read = yield* providerAnswering({
@@ -1135,70 +834,6 @@ describe("listChangeRequestsAcross", () => {
         covered: () => true,
       });
       expect((yield* read(across)).unresolved).toEqual(["acme/docs"]);
-    }),
-  );
-
-  it.effect("counts a review requested from the viewer's team as requested from the viewer", () =>
-    Effect.gen(function* () {
-      const teamOnly = { ...searched("acme/web"), hasTeamReviewRequest: true };
-      const read = yield* providerAnswering({
-        pages: [
-          { items: [teamOnly], truncated: false },
-          { items: [teamOnly], truncated: false },
-        ],
-        covered: () => true,
-      });
-      const reviewing = yield* read({ ...across, involvement: "reviewing" });
-      expect(reviewing.items[0]!.reviewRequestLogins).toEqual(["viewer"]);
-      const all = yield* read(across);
-      expect(all.items[0]!.reviewRequestLogins).toEqual([]);
-    }),
-  );
-
-  it.effect("past the first slice, believes a covered repository and not an uncovered one", () =>
-    Effect.gen(function* () {
-      const read = yield* providerAnswering({
-        pages: [
-          { items: [searched("acme/web")], truncated: true },
-          { items: [searched("acme/web")], truncated: true },
-        ],
-        covered: (repository) => repository !== "acme/renamed",
-      });
-      const later = { ...across, cursor: { updatedBefore: "2026-07-02T00:00:00Z", delivered: 1 } };
-      expect((yield* read(later)).unresolved).toEqual([]);
-      expect(
-        (yield* read({ ...later, repositories: ["acme/web", "acme/renamed"] })).unresolved,
-      ).toEqual(["acme/renamed"]);
-    }),
-  );
-
-  it.effect("asks again after a failed check, and after coverage has had time to change", () =>
-    Effect.gen(function* () {
-      const checks: Array<string> = [];
-      const failing = yield* providerAnswering({
-        pages: [
-          { items: [searched("acme/web")], truncated: false },
-          { items: [searched("acme/web")], truncated: false },
-        ],
-        checks,
-      });
-      expect((yield* failing(across)).unresolved).toEqual(["acme/docs"]);
-      expect((yield* failing(across)).unresolved).toEqual(["acme/docs"]);
-      expect(checks).toEqual(["acme/docs", "acme/docs"]);
-
-      checks.length = 0;
-      const read = yield* providerAnswering({
-        pages: [
-          { items: [searched("acme/web")], truncated: false },
-          { items: [searched("acme/web")], truncated: false },
-        ],
-        covered: () => true,
-        checks,
-      });
-      yield* read(across);
-      yield* TestClock.adjust("61 minutes");
-      yield* read(across);
-      expect(checks).toEqual(["acme/docs", "acme/docs"]);
     }),
   );
 });

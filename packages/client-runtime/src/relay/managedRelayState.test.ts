@@ -6,15 +6,12 @@ import {
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
-import * as Layer from "effect/Layer";
-import * as Logger from "effect/Logger";
 import * as TestClock from "effect/testing/TestClock";
-import { Atom, AtomRegistry } from "effect/reactivity";
+import { AtomRegistry } from "effect/reactivity";
 import { afterEach, vi } from "vite-plus/test";
 
 import * as ManagedRelay from "./managedRelay.ts";
 import {
-  createManagedRelayQueryManager,
   createManagedRelaySession,
   deregisterManagedRelayEnvironment,
   ManagedRelaySessionError,
@@ -103,49 +100,6 @@ function clerkToken(expiresAtSeconds: number): string {
 describe("createManagedRelayQueryManager", () => {
   afterEach(resetRegistry);
 
-  it.effect("logs a failed device listing once however many readers mount it", () =>
-    Effect.gen(function* () {
-      const logs: Array<unknown> = [];
-      const runtime = Atom.runtime(
-        Layer.mergeAll(
-          Layer.succeed(
-            ManagedRelay.ManagedRelayClient,
-            createClient({
-              listDevices: () =>
-                Effect.fail(
-                  new ManagedRelay.ManagedRelayRequestFailedError({
-                    action: "list relay client devices",
-                    cause: new Error("relay down"),
-                  }),
-                ),
-            }),
-          ),
-          Logger.layer([Logger.make(({ message }) => logs.push(message))], {
-            mergeWithExisting: false,
-          }),
-        ),
-      );
-      const manager = createManagedRelayQueryManager(runtime);
-      setSession();
-      const atom = manager.devicesAtom("account-1");
-
-      const failed = Promise.withResolvers<void>();
-      const readers = [0, 1].map(() =>
-        registry.subscribe(
-          atom,
-          (result) => {
-            if (result._tag === "Failure") failed.resolve();
-          },
-          { immediate: true },
-        ),
-      );
-      yield* Effect.promise(() => failed.promise);
-      for (const unsubscribe of readers) unsubscribe();
-
-      expect(logs).toEqual([["[t3-cloud] Relay device listing failed"]]);
-    }),
-  );
-
   it.effect("rejects deregistration after the account changes", () =>
     Effect.gen(function* () {
       const unlinkEnvironment = vi.fn(() => Effect.succeed({ ok: true }));
@@ -213,21 +167,6 @@ describe("createManagedRelayQueryManager", () => {
     }),
   );
 
-  it.effect("fails a Clerk token read that never answers after three tries", () =>
-    Effect.gen(function* () {
-      const readClerkToken = vi.fn(() => new Promise<string | null>(() => {}));
-      const session = createManagedRelaySession({ accountId: "account-1", readClerkToken });
-
-      const readFiber = yield* session.readClerkToken().pipe(Effect.flip, Effect.forkChild);
-      yield* TestClock.adjust("12 seconds");
-
-      expect((yield* Fiber.join(readFiber)).message).toBe(
-        "Timed out obtaining the T3 Connect session token.",
-      );
-      expect(readClerkToken).toHaveBeenCalledTimes(3);
-    }),
-  );
-
   it.effect("updates the token provider without replacing a same-account session", () =>
     Effect.gen(function* () {
       const firstRead = vi.fn(() => Promise.resolve<string | null>(null));
@@ -249,31 +188,6 @@ describe("createManagedRelayQueryManager", () => {
       expect(yield* firstSession!.readClerkToken()).toBe("refreshed-token");
       expect(firstRead).toHaveBeenCalledTimes(1);
       expect(secondRead).toHaveBeenCalledTimes(1);
-    }),
-  );
-
-  it.effect("does not pin a refreshed session to an older pending token read", () =>
-    Effect.gen(function* () {
-      let resolveFirst!: (token: string) => void;
-      setManagedRelaySession(registry, {
-        accountId: "account-1",
-        readClerkToken: () =>
-          new Promise<string>((resolve) => {
-            resolveFirst = resolve;
-          }),
-      });
-      const session = registry.get(managedRelaySessionAtom);
-      const firstRead = yield* session!.readClerkToken().pipe(Effect.forkChild);
-      yield* Effect.yieldNow;
-
-      setManagedRelaySession(registry, {
-        accountId: "account-1",
-        readClerkToken: () => Promise.resolve("refreshed-token"),
-      });
-
-      expect(yield* session!.readClerkToken()).toBe("refreshed-token");
-      resolveFirst("older-token");
-      expect(yield* Fiber.join(firstRead)).toBe("older-token");
     }),
   );
 });

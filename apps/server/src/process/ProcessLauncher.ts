@@ -21,7 +21,7 @@ export class ProcessLauncher extends Context.Reference<{
 
 // On Linux, libuv forks the whole server for every spawn and blocks the event loop while the
 // kernel copies its page tables, so commands are launched by a small long-lived helper instead.
-export const make = Effect.fn("ProcessLauncher.make")(function* (responseTimeout?: Duration.Input) {
+const make = Effect.fn("ProcessLauncher.make")(function* (responseTimeout?: Duration.Input) {
   const fallback = Context.make(
     ChildProcessSpawner.ChildProcessSpawner,
     yield* ChildProcessSpawner.ChildProcessSpawner,

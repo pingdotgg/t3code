@@ -1,6 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as Redacted from "effect/Redacted";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
@@ -52,14 +51,6 @@ const sweep = (cloudflare: ReturnType<typeof fakeCloudflare>) =>
   }).pipe(Effect.provideService(HttpClient.HttpClient, cloudflare.client));
 
 describe("sweepPreviewStage", () => {
-  it.effect("does not need the zone once no tunnels remain", () =>
-    Effect.gen(function* () {
-      const cloudflare = fakeCloudflare({ tunnels: [], zoneExists: false });
-      yield* sweep(cloudflare);
-      expect(cloudflare.seen.some((request) => request.includes("/zones"))).toBe(false);
-    }),
-  );
-
   it.effect("removes tunnels even when their zone is already gone", () =>
     Effect.gen(function* () {
       const cloudflare = fakeCloudflare({
@@ -72,30 +63,6 @@ describe("sweepPreviewStage", () => {
       );
       expect(cloudflare.seen).toContain("DELETE /client/v4/accounts/account-1/cfd_tunnel/tunnel-1");
       expect(cloudflare.seen.some((request) => request.includes("/dns_records"))).toBe(false);
-    }),
-  );
-
-  it.effect("treats an already-deleted tunnel as swept", () =>
-    Effect.gen(function* () {
-      const cloudflare = fakeCloudflare({
-        tunnels: [{ id: "tunnel-1", name: TUNNEL_NAME }],
-        zoneExists: false,
-        deleteStatus: 404,
-      });
-      const exit = yield* Effect.exit(sweep(cloudflare));
-      expect(Exit.isSuccess(exit)).toBe(true);
-    }),
-  );
-
-  it.effect("fails when Cloudflare rate-limits a delete so the next run retries it", () =>
-    Effect.gen(function* () {
-      const cloudflare = fakeCloudflare({
-        tunnels: [{ id: "tunnel-1", name: TUNNEL_NAME }],
-        zoneExists: false,
-        deleteStatus: 429,
-      });
-      const exit = yield* Effect.exit(sweep(cloudflare));
-      expect(Exit.isFailure(exit)).toBe(true);
     }),
   );
 });

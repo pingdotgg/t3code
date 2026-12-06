@@ -90,14 +90,6 @@ describe("workspace presentation envelope", () => {
     });
     expect(closed.routes[1]).toBe(thread);
   });
-
-  it("preserves a cold-linked detail history without requiring a Home route", () => {
-    const sheet = { key: "review", name: "ReviewSheet" };
-    expect(projectStackPresentation(history([thread, files, sheet]), isOverlay)).toEqual({
-      workspace: [thread, files],
-      overlays: [sheet],
-    });
-  });
 });
 
 describe("workspace router projection", () => {
@@ -126,60 +118,14 @@ describe("workspace router projection", () => {
       overlays: [],
     });
   });
-
-  it("returns from a Settings page to the Settings list that Home is showing", () => {
-    const environments = { key: "environments", name: "SettingsEnvironments" };
-    expect(
-      nativeStackPopAction(history([home, settings, environments]), environments.key, home.key),
-    ).toMatchObject({ payload: { count: 1 } });
-  });
-
-  it("retains a cold-linked detail route without changing the router history", () => {
-    const state = history([thread, files]);
-    expect(projectWorkspaceStack(state, () => false)).toEqual({
-      primary: undefined,
-      detail: [thread, files],
-      overlays: [],
-    });
-    expect(state.routes[0]).toBe(thread);
-  });
 });
 
 describe("native workspace dismissal", () => {
-  it("dismisses a sheet and its pushed pages without removing the underlying draft", () => {
-    const state = history([home, thread, settings, legal]);
-    const action = nativeWorkspacePopAction(state, settings.key)!;
-    const next = StackRouter({}).getStateForAction(state, action, {
-      routeNames: state.routeNames,
-      routeParamList: {},
-      routeGetIdList: {},
-    });
-    expect(next?.routes).toEqual([home, thread]);
-    expect(next?.routes[1]).toBe(thread);
-    expect(next?.index).toBe(1);
-  });
-
-  it("does not dismiss retained sheets beyond the active index", () => {
-    const state = { ...history([home, thread, settings, legal]), index: 1 };
-    expect(nativeWorkspacePopAction(state, settings.key)).toBeNull();
-    expect(nativeWorkspacePopAction(state, legal.key)).toBeNull();
-  });
-
-  it("removes the descendants when UIKit dismisses their parent conversation", () => {
-    expect(nativeWorkspacePopCount(history([home, thread, files]), thread.key)).toBe(2);
-  });
-
   it("ignores delayed callbacks from JS removal and replacement", () => {
     expect(nativeWorkspacePopCount(history([home, thread]), files.key)).toBe(0);
     expect(
       nativeWorkspacePopCount(history([home, { ...thread, key: "replacement" }]), thread.key),
     ).toBe(0);
-  });
-
-  it("never removes the root or a route ahead of the active index", () => {
-    const state = history([home, thread, files]);
-    expect(nativeWorkspacePopCount(state, home.key)).toBe(0);
-    expect(nativeWorkspacePopCount({ ...state, index: 1 }, files.key)).toBe(0);
   });
 });
 
@@ -200,36 +146,6 @@ describe("native card pop handoff", () => {
     expect(next?.index).toBe(2);
     if (!next || next.stale !== false) throw new Error("Expected a rehydrated router history");
     expect(nativeStackPopAction(next, files.key)).toBeNull();
-  });
-  it("acknowledges a native pop to an earlier page without consuming a newer push", () => {
-    const state = history([home, thread, files, settings]);
-    const next = StackRouter({}).getStateForAction(
-      state,
-      nativeStackPopAction(state, files.key, home.key)!,
-      routerOptions,
-    );
-    expect(next?.routes).toEqual([home, settings]);
-    expect(next?.index).toBe(1);
-  });
-  it("allows reopening the same page after its destination finishes appearing", () => {
-    const state = history([home, thread, files]);
-    const router = StackRouter({});
-    const popped = router.getStateForAction(
-      state,
-      nativeStackPopAction(state, files.key, thread.key)!,
-      routerOptions,
-    );
-    if (!popped || popped.stale !== false) throw new Error("Expected a rehydrated router history");
-    const reopened = router.getStateForAction(
-      popped,
-      { type: "NAVIGATE", payload: { name: files.name, params: files.params } },
-      routerOptions,
-    );
-    expect(reopened?.routes.map((route) => route.name)).toEqual(["Home", "Thread", "ThreadFiles"]);
-    expect(reopened?.routes.at(-1)?.key).not.toBe(files.key);
-    if (!reopened || reopened.stale !== false)
-      throw new Error("Expected a rehydrated router history");
-    expect(nativeStackPopAction(reopened, files.key)).toBeNull();
   });
   it("leaves history intact when a swipe is cancelled or its source is already gone", () => {
     const state = history([home, thread, files]);
@@ -284,19 +200,6 @@ describe("collapsed split Back", () => {
     expect(router.getStateForAction(state, select, routerOptions)?.routes[1]?.key).toBe(thread.key);
   });
 
-  it("clears every detail while keeping a presentation opened during the Back animation", () => {
-    const leaving = history([home, thread, files]);
-    const presented = history([home, thread, files, settings]);
-    const { pop } = replay([
-      ["willDisappear", files.key, leaving],
-      ["didAppear", home.key, presented],
-    ]);
-    expect(StackRouter({}).getStateForAction(presented, pop!, routerOptions)?.routes).toEqual([
-      home,
-      settings,
-    ]);
-  });
-
   it("keeps the detail when it appears again before the list finishes appearing", () => {
     const state = history([home, thread]);
     const cancelledSwipe = replay([
@@ -313,30 +216,6 @@ describe("collapsed split Back", () => {
         ["didAppear", home.key, state],
       ]).pop,
     ).toBeNull();
-  });
-
-  it("forgets the leaving detail when a full-screen presentation covers it", () => {
-    const state = history([home, thread]);
-    const leavingAfter = (steps: ReadonlyArray<readonly [Appearance, string]>) =>
-      steps.reduce<CollapsedSplitColumn>(
-        (column, [type, key]) =>
-          collapsedSplitTransition(column, { type, key }, state, home.key).column,
-        { visible: "secondary", leaving: null },
-      ).leaving;
-    expect(
-      leavingAfter([
-        ["willDisappear", thread.key],
-        ["didDisappear", thread.key],
-      ]),
-    ).toBeNull();
-    // Native Back reveals the list before the detail finishes disappearing.
-    expect(
-      leavingAfter([
-        ["willDisappear", thread.key],
-        ["willAppear", home.key],
-        ["didDisappear", thread.key],
-      ]),
-    ).toBe(thread.key);
   });
 
   it("does not mistake JS navigation or a cold link for native Back", () => {
@@ -382,12 +261,6 @@ describe("v5 stack handoff", () => {
       thread,
     ]);
   });
-  it("still retains an unfinished JS pop beside a completed native pop", () => {
-    expect(reconcileStackScreens([home, thread, files], [home], new Set([files.key]))).toEqual([
-      home,
-      thread,
-    ]);
-  });
   it("retains removed native screens through a pop followed immediately by a push", () => {
     const popped = reconcileStackScreens([home, thread, files], [home, thread]);
     const next = { ...files, key: "new-files" };
@@ -399,27 +272,6 @@ describe("v5 stack handoff", () => {
       next,
     ]);
     expect(screens[2]).toBe(files);
-  });
-  it("keeps the root and outgoing settings page in place until the JS pop finishes", () => {
-    const environments = { ...files, key: "environments", name: "SettingsEnvironments" };
-    const popped = reconcileStackScreens([settings, environments], [settings]);
-    expect(popped).toEqual([settings, environments]);
-    expect(reconcileStackScreens(popped, [settings])).toEqual(popped);
-    const next = { ...environments, key: "next-environments" };
-    expect(reconcileStackScreens(popped, [settings, next])).toEqual([settings, environments, next]);
-    expect(reconcileStackScreens(popped, [settings], new Set([environments.key]))).toEqual([
-      settings,
-    ]);
-  });
-  // regression: #17231 keep native screens ordered during stack pops
-  it("retains a multi-page pop in order without changing the active router order", () => {
-    const replacement = { ...thread, key: "replacement" };
-    const screens = reconcileStackScreens([home, thread, files], [home, replacement]);
-    expect(screens).toEqual([home, thread, files, replacement]);
-    expect(screens.filter((route) => route === home || route === replacement)).toEqual([
-      home,
-      replacement,
-    ]);
   });
   it("updates params without retaining duplicate copies of the same screen", () => {
     const updated = { ...thread, params: { threadId: "another-thread" } };

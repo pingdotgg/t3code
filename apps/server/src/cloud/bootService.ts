@@ -1463,7 +1463,9 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
               );
             }
             // Read the final version after stopping the launcher; a remote update may finish after the status check.
+            // Uninstall keeps the state file, so without a unit there is no service to downgrade.
             if (
+              currentlyInstalled &&
               installedVersion !== undefined &&
               options?.allowDowngrade !== true &&
               compareExactServiceVersions(input.cliVersion, installedVersion) < 0

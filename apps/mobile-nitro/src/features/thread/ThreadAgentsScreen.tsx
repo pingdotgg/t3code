@@ -60,7 +60,10 @@ const NO_LINK_NAMES = Atom.make(AsyncResult.initial<{ readonly links: [] }>());
  * apps/mobile's useLinkedThreadReach: this app's own connections, and the links `environmentId`
  * holds, read only while a task runs somewhere this app is not connected to.
  */
-function useLinkedThreadReach(environmentId: EnvironmentId, subagents: ReadonlyArray<Subagent>) {
+export function useLinkedThreadReach(
+  environmentId: EnvironmentId,
+  subagents: ReadonlyArray<Pick<Subagent, "childThreadId" | "remoteChild">>,
+) {
   const presentations = useAtomValue(environmentPresentations.presentationsAtom);
   const ownConnection = (id: EnvironmentId) => {
     const own = presentations.get(id);

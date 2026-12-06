@@ -4,16 +4,19 @@ import {
   resolveThreadPullRequestBadge,
 } from "@t3tools/client-runtime/thread-pull-requests";
 
+import { reconciledThreadPullRequests } from "../../state/pullRequestObservations.ts";
 import { pullRequestStatus } from "../pull-requests/pullRequestPresentation.ts";
+
+type BadgeThread = Pick<EnvironmentThreadShell, "environmentId" | "pullRequests">;
 
 /**
  * A thread row's pull request badge from its linked pull requests, as apps/mobile's
  * presentThreadLinkedPullRequests labels it: the number, a stack's layer count, or `+N` linked.
  * Branch pull requests the server has not linked are not looked up.
  */
-export function threadPrBadge(thread: Pick<EnvironmentThreadShell, "pullRequests">) {
-  const link = resolveThreadCurrentPullRequestLink(thread.pullRequests);
-  const badge = resolveThreadPullRequestBadge(thread.pullRequests);
+function presentThreadPrBadge(pullRequests: BadgeThread["pullRequests"]) {
+  const link = resolveThreadCurrentPullRequestLink(pullRequests);
+  const badge = resolveThreadPullRequestBadge(pullRequests);
   if (link === null || badge === null) return null;
   const linkedCount = badge.kind === "pull-request" && badge.others > 0 ? badge.others + 1 : null;
   const multiple = badge.kind === "stack" || linkedCount !== null;
@@ -47,4 +50,15 @@ export function threadPrBadge(thread: Pick<EnvironmentThreadShell, "pullRequests
           ? "arrow.triangle.pull"
           : pullRequestStatus({ state, isDraft }).icon,
   };
+}
+
+/**
+ * The badge with any newer host answer this client holds laid over the saved links. It reads
+ * those answers once: a row that must follow them while mounted also subscribes with
+ * `useReconciledThreadPullRequests`.
+ */
+export function threadPrBadge(thread: BadgeThread) {
+  return presentThreadPrBadge(
+    reconciledThreadPullRequests(thread.environmentId, thread.pullRequests),
+  );
 }

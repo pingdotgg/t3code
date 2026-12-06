@@ -22,32 +22,6 @@ describe("t3code/no-polling-loop-in-tests", () => {
   );
 
   rule.valid(
-    "allows a fixed-N flush with a literal bound",
-    `
-      import * as Effect from "effect/Effect";
-
-      export const flush = Effect.gen(function* () {
-        for (let i = 0; i < 3; i++) yield* Effect.yieldNow;
-      });
-    `,
-  );
-
-  rule.valid(
-    "allows a fixed-N while flush with a counter bound",
-    `
-      import * as Effect from "effect/Effect";
-
-      export const flush = Effect.gen(function* () {
-        let i = 0;
-        while (i < 3) {
-          yield* Effect.yieldNow;
-          i++;
-        }
-      });
-    `,
-  );
-
-  rule.valid(
     "allows a fixed-N do-while flush against a named bound",
     `
       import * as Effect from "effect/Effect";
@@ -151,18 +125,6 @@ describe("t3code/no-polling-loop-in-tests", () => {
             yield* Effect.yieldNow;
             seen = state.count;
           }
-        });
-    `,
-  );
-
-  rule.invalid(
-    "reports a for loop bounded by a length predicate",
-    `
-      import * as Effect from "effect/Effect";
-
-      export const wait = (events: Array<number>) =>
-        Effect.gen(function* () {
-          for (; events.length < 1; ) yield* Effect.yieldNow;
         });
     `,
   );

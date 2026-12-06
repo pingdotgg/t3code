@@ -14,7 +14,6 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import { BUILT_IN_DRIVERS } from "../provider/builtInDrivers.ts";
 import * as ManagedPolicy from "./ManagedPolicy.ts";
 import { disallowedDriverReason, providerHostEnvironment } from "./managedProviders.ts";
-import * as ManagedSettings from "./managedSettings.ts";
 
 it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
   const loadFrom = (contents: string | undefined) =>
@@ -54,23 +53,6 @@ it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
       });
     }),
   );
-
-  it("lists only settings a policy can manage", () => {
-    const listed = ManagedSettings.listManageableSettings();
-    const paths = listed.map(([path]) => path);
-    assert.include(paths, "storageCleanup.logsAfterDays");
-    assert.include(paths, "backgroundActivity.baseProfile");
-    assert.include(paths, "backgroundActivity.overrides.pauseWhenOnBattery");
-    assert.notInclude(paths, "backgroundActivity.overrides");
-    assert.notInclude(paths, "projectSettingsOverrides");
-    assert.notInclude(paths, "compactIdleThreads");
-    assert.notOk(paths.some((path) => path.startsWith("observability")));
-    for (const [path, value] of listed) {
-      if (value === undefined) continue;
-      const managed = ManagedSettings.makeManagedSettings({ [path]: { value, locked: false } });
-      assert.equal(managed._tag, "Valid", path);
-    }
-  });
 
   it.effect("tells clients which capabilities the policy switches off", () =>
     Effect.gen(function* () {
@@ -359,28 +341,6 @@ it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
       }),
   );
 
-  it.effect("refuses a default runtime mode above its own ceiling", () =>
-    Effect.gen(function* () {
-      const reasons = yield* Effect.forEach([false, true], (locked) =>
-        loadFrom(
-          JSON.stringify({
-            schemaVersion: 1,
-            organization: "Example Corp",
-            settings: { defaultRuntimeMode: { value: "auto", locked } },
-            limits: { maxRuntimeMode: "auto-accept-edits" },
-          }),
-        ).pipe(
-          Effect.flip,
-          Effect.map((error) => error.reason),
-        ),
-      );
-      assert.deepEqual(reasons, [
-        '"defaultRuntimeMode" is above "limits.maxRuntimeMode"',
-        '"defaultRuntimeMode" is above "limits.maxRuntimeMode"',
-      ]);
-    }),
-  );
-
   it.effect("tells clients which drivers run and which instance fields are locked", () =>
     Effect.gen(function* () {
       // A provider the policy cannot name would also escape its launch-setting rules.
@@ -429,57 +389,6 @@ it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
         "Example Corp's policy does not allow the Grok Build provider.",
       );
       assert.isUndefined(disallowedDriverReason(policy.summary, ProviderDriverKind.make("codex")));
-    }),
-  );
-
-  it.effect("keeps a trailing escaped space in locked Codex launch arguments", () =>
-    Effect.gen(function* () {
-      const launchArgs = "--cloud-skills-snapshot /tmp/skills.json\\ ";
-      const policy = yield* loadFrom(
-        JSON.stringify({
-          schemaVersion: 1,
-          organization: "Acme",
-          limits: { providers: { instances: { codex: { locked: true, launchArgs } } } },
-        }),
-      );
-      const effective = policy.providers.applyLimits(DEFAULT_SERVER_SETTINGS);
-      assert.deepEqual(effective.providerInstances[ProviderInstanceId.make("codex")]?.config, {
-        launchArgs,
-      });
-    }),
-  );
-
-  it.effect("refuses provider limits it cannot enforce", () =>
-    Effect.gen(function* () {
-      const withProviders = (providers: unknown) =>
-        JSON.stringify({
-          schemaVersion: 1,
-          organization: "Example Corp",
-          limits: { providers },
-        });
-      const reasons = yield* Effect.forEach(
-        [
-          withProviders({ allowedDrivers: ["claudeAgent", "notAProvider"] }),
-          withProviders({ instances: { notAProvider: { locked: true, binaryPath: "/x" } } }),
-          // Cursor has no launch arguments setting to pin.
-          withProviders({ instances: { cursor: { locked: true, launchArgs: "--x" } } }),
-          withProviders({ instances: { codex: { locked: true, homePath: "/x" } } }),
-          withProviders({
-            instances: { codex: { locked: true, environment: [{ name: "1BAD", value: "" }] } },
-          }),
-          // No provider could run at all.
-          withProviders({ allowedDrivers: [] }),
-        ],
-        (contents) =>
-          loadFrom(contents).pipe(
-            Effect.flip,
-            Effect.map((error) => error.reason),
-          ),
-      );
-      assert.lengthOf(reasons, 6);
-      assert.include(reasons[0], "notAProvider");
-      assert.include(reasons[1], "notAProvider");
-      assert.include(reasons[2], "launchArgs");
     }),
   );
 

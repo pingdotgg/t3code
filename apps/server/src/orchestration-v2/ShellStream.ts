@@ -310,24 +310,6 @@ export function omitIdleSubagentShells(
 }
 
 /**
- * The active rows a shell subscriber gets, and the subagent ids whose transcript events its stream
- * drops. The ids come from every row, so an omitted child that wakes keeps that filter.
- */
-export function activeShellRowsForSubscriber(
-  threads: ReadonlyArray<OrchestrationV2ThreadShell>,
-  omitIdleSubagents: boolean,
-): {
-  readonly threads: ReadonlyArray<OrchestrationV2ThreadShell>;
-  readonly subagentThreadIds: Set<string>;
-} {
-  const facts = shellTrimFacts(threads);
-  return {
-    threads: omitIdleSubagents ? omitIdleSubagentShellsWith(threads, facts) : threads,
-    subagentThreadIds: facts.subagentThreadIds,
-  };
-}
-
-/**
  * Opted-in snapshots keep the 25 newest settled top-level threads (and ties) and count the rest per
  * project in `olderSettled`; clients page them with `getOlderSettledThreads`. Older rows stay while
  * pinned, snoozed, live, above a kept subagent or side chat, or the parent of a task in a linked

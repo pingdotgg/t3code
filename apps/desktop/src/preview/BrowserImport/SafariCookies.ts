@@ -140,7 +140,7 @@ export function parseBinaryCookies(buffer: Buffer): ReadonlyArray<ImportedCookie
   return cookies;
 }
 
-export const isPermissionDenied = (error: PlatformError.PlatformError): boolean => {
+const isPermissionDenied = (error: PlatformError.PlatformError): boolean => {
   // TCC returns EPERM (Effect Unknown); EACCES is a POSIX denial that Full Disk Access cannot fix.
   const code = (error.reason as { cause?: { code?: unknown } }).cause?.code;
   return code === "EPERM";

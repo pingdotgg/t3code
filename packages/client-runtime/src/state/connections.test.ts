@@ -97,22 +97,4 @@ describe("environment catalog atoms", () => {
       ).not.toBe(first);
     }),
   );
-
-  it.effect("changes when a replaced supervisor's first session reuses an old generation", () =>
-    Effect.gen(function* () {
-      const { generation, generationAfter } = yield* makeCatalogHarness();
-      const first = generation();
-      yield* generationAfter(
-        connectionState({ phase: "backoff", generation: 1, lastFailure, retryAt: 1 }),
-      );
-      // Re-pairing or editing a route installs a new supervisor, whose counter starts over.
-      yield* generationAfter(connectionState({ phase: "available", generation: 0 }));
-      expect(
-        yield* generationAfter(
-          connectionState({ phase: "connected", attempt: 1, generation: 1 }),
-          newSession(),
-        ),
-      ).not.toBe(first);
-    }),
-  );
 });

@@ -12,7 +12,23 @@ const DOWNLOAD_RETENTION_MS = 24 * 60 * 60_000;
 const DOWNLOAD_DIRECTORY_NAME = /^(\d+)-[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i;
 const activeDirectories = new Set<string>();
 
-function downloadFileName(name: string): string {
+const EXTENSION_BY_MIME_TYPE: Readonly<Record<string, string>> = {
+  "video/mp4": ".mp4",
+  "video/quicktime": ".mov",
+  "video/x-m4v": ".m4v",
+  "video/webm": ".webm",
+  "video/x-matroska": ".mkv",
+  "video/3gpp": ".3gp",
+  "image/png": ".png",
+  "image/jpeg": ".jpg",
+  "image/gif": ".gif",
+  "image/webp": ".webp",
+  "image/heic": ".heic",
+  "image/heif": ".heif",
+  "application/pdf": ".pdf",
+};
+
+function downloadFileName(name: string, mimeType?: string): string {
   const basename = name.split(/[\\/]/).at(-1) ?? "";
   const sanitized = Array.from(basename, (character) => {
     const codePoint = character.codePointAt(0)!;
@@ -24,16 +40,19 @@ function downloadFileName(name: string): string {
   })
     .join("")
     .trim();
-  if (!sanitized || /^\.+$/.test(sanitized)) {
-    return "attachment";
-  }
+  const baseName = !sanitized || /^\.+$/.test(sanitized) ? "attachment" : sanitized;
+  const extensionMatch = /\.[a-z0-9]{1,16}$/i.exec(baseName);
+  const hasExtension = extensionMatch !== null && extensionMatch.index > 0;
+  const baseMimeType = mimeType?.split(";", 1)[0]?.trim().toLowerCase() ?? "";
+  // iOS Photos and the share sheet inspect the file URL extension to recognize video containers.
+  const fallbackExtension = hasExtension ? "" : (EXTENSION_BY_MIME_TYPE[baseMimeType] ?? "");
+  const resolved = `${baseName}${fallbackExtension}`;
   const encoder = new TextEncoder();
-  if (encoder.encode(sanitized).byteLength <= 255) {
-    return sanitized;
+  if (encoder.encode(resolved).byteLength <= 255) {
+    return resolved;
   }
-  const extensionMatch = /\.[a-z0-9]{1,16}$/i.exec(sanitized);
-  const extension = extensionMatch && extensionMatch.index > 0 ? extensionMatch[0] : "";
-  const stem = extension ? sanitized.slice(0, -extension.length) : sanitized;
+  const extension = hasExtension ? extensionMatch[0] : fallbackExtension;
+  const stem = hasExtension ? baseName.slice(0, -extension.length) : baseName;
   let remainingBytes = 255 - encoder.encode(extension).byteLength;
   let shortStem = "";
   for (const character of stem) {
@@ -99,7 +118,7 @@ async function createCachedAttachmentFile(attachment: AttachmentFileMetadata) {
   directory.create();
   let file: InstanceType<typeof File>;
   try {
-    file = new File(directory, downloadFileName(attachment.name));
+    file = new File(directory, downloadFileName(attachment.name, attachment.mimeType));
   } catch (error) {
     removeDownloadDirectory(directory);
     throw error;

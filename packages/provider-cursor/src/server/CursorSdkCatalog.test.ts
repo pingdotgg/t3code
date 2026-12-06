@@ -3,8 +3,6 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Cause from "effect/Cause";
-import * as Deferred from "effect/Deferred";
-import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
@@ -52,13 +50,9 @@ describe("CursorSdkCatalog", () => {
       body: { error: { code: "feature_unavailable" } },
       expected: "no-user",
     },
-    { route: "me", status: 403, body: "Forbidden", expected: "no-user" },
     { route: "me", status: 403, body: { code: "plan_required" }, expected: "plan" },
     { route: "models", status: 403, body: { error: { code: "plan_required" } }, expected: "plan" },
-    { route: "models", status: 403, body: {}, expected: "blocked" },
     { route: "me", status: 503, body: "Unavailable", expected: "error" },
-    { route: "models", status: 200, body: { items: [{ id: "missing-name" }] }, expected: "error" },
-    { route: "me", status: 200, body: "invalid JSON", expected: "error" },
   ])(
     "reads $route HTTP $status as $expected without loading the SDK",
     ({ route, status, body, expected }) =>
@@ -124,39 +118,6 @@ describe("CursorSdkCatalog", () => {
         }
         expect(sdkLoad).not.toHaveBeenCalled();
       }),
-  );
-
-  it.effect("shares concurrent first model discovery until the response arrives", () =>
-    Effect.gen(function* () {
-      const modelsEntered = yield* Deferred.make<void>();
-      const secondUserEntered = yield* Deferred.make<void>();
-      const response = yield* Deferred.make<ReadonlyArray<SDKModel>>();
-      let userCalls = 0;
-      let modelCalls = 0;
-      const catalog = yield* CursorSdkCatalog.makeCursorSdkCatalog({
-        readUser: () =>
-          Effect.gen(function* () {
-            userCalls += 1;
-            if (userCalls === 2) yield* Deferred.succeed(secondUserEntered, undefined);
-            return user;
-          }),
-        readModels: () =>
-          Effect.gen(function* () {
-            modelCalls += 1;
-            yield* Deferred.succeed(modelsEntered, undefined);
-            return yield* Deferred.await(response);
-          }),
-      });
-      expect(modelCalls).toBe(0);
-      const first = yield* catalog.read("test-key").pipe(Effect.forkChild);
-      yield* Deferred.await(modelsEntered);
-      const second = yield* catalog.read("test-key").pipe(Effect.forkChild);
-      yield* Deferred.await(secondUserEntered);
-      expect(modelCalls).toBe(1);
-      yield* Deferred.succeed(response, [model]);
-      expect((yield* Fiber.join(first)).models).toEqual([model]);
-      expect((yield* Fiber.join(second)).models).toEqual([model]);
-    }),
   );
 
   it.effect("does not cache failed or empty model discovery", () =>

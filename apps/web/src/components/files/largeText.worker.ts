@@ -1,3 +1,4 @@
+import { filePreviewResponseSize } from "@t3tools/client-runtime/file-preview";
 import { createCsvPreviewDetector, parseDelimitedPreview } from "@t3tools/shared/delimitedPreview";
 import {
   LARGE_TEXT_MAX_BYTES,
@@ -10,7 +11,7 @@ import {
 import { PreviewError, previewFailure } from "./previewFailure";
 
 const chunks: { start: number; blob: Blob }[] = [];
-const offsets: Uint32Array[] = [new Uint32Array(65536)];
+const offsets: Float64Array[] = [new Float64Array(65536)];
 let entries = 1;
 let size = 0;
 let delimiter: "," | ";" | "\t" | null = null;
@@ -38,7 +39,7 @@ function at(index: number) {
   return offsets[index >>> 16]![index & 65535]!;
 }
 function set(index: number, value: number) {
-  offsets[index >>> 16] ??= new Uint32Array(65536);
+  offsets[index >>> 16] ??= new Float64Array(65536);
   offsets[index >>> 16]![index & 65535] = value;
 }
 async function read(start: number, end: number, as = encoding) {
@@ -86,26 +87,28 @@ async function page(index: number) {
 }
 async function open(input: Extract<TextPreviewRequest, { type: "open" }>) {
   delimiter = input.delimiter;
+  const limit = input.allowLargeFile ? Infinity : LARGE_TEXT_MAX_BYTES;
+  if (input.sizeBytes !== undefined && input.sizeBytes > limit)
+    throw new PreviewError({ code: "document-too-large", sizeBytes: input.sizeBytes });
   let response =
     input.sizeBytes === 0
       ? new Response(new Blob([]))
       : input.text !== undefined
         ? new Response(new Blob([input.text]))
         : await fetch(input.src!, {
-            headers: { Range: `bytes=0-${LARGE_TEXT_MAX_BYTES}` },
+            headers: input.allowLargeFile ? {} : { Range: `bytes=0-${limit}` },
             cache: "no-store",
           });
   if (response.status === 416 && response.headers.get("content-range") === "bytes */0") {
     await response.body?.cancel();
     response = new Response(new Blob([]));
   }
-  if (!response.ok || !response.body) throw new PreviewError({ code: "file-load-failed" });
-  const total = Number(
-    response.headers.get("content-range")?.split("/")[1] ?? response.headers.get("content-length"),
-  );
-  if (total > LARGE_TEXT_MAX_BYTES) {
+  if (response.status === 413) throw new PreviewError({ code: "document-too-large" });
+  if (!response.ok || !response.body) throw new PreviewError({ code: "document-unavailable" });
+  const total = filePreviewResponseSize(response);
+  if (total !== undefined && total > limit) {
     await response.body.cancel();
-    throw new PreviewError({ code: "text-too-large" });
+    throw new PreviewError({ code: "document-too-large", sizeBytes: total });
   }
   const reader = response.body.getReader();
   let state = 0;
@@ -151,8 +154,7 @@ async function open(input: Extract<TextPreviewRequest, { type: "open" }>) {
       const { value, done } = prefix ? { value: prefix, done: false } : await reader.read();
       prefix = undefined;
       if (done) break;
-      if (size + value.length > LARGE_TEXT_MAX_BYTES)
-        throw new PreviewError({ code: "text-too-large" });
+      if (size + value.length > limit) throw new PreviewError({ code: "document-too-large" });
       chunks.push({ start: size, blob: new Blob([value]) });
       await checkUtf8(value);
       for (let i = 0; i < value.length; i++) {
@@ -223,7 +225,8 @@ async function open(input: Extract<TextPreviewRequest, { type: "open" }>) {
       }
     }
     await checkUtf8();
-    if (total > 0 && size !== total) throw new PreviewError({ code: "text-download-incomplete" });
+    if (total !== undefined && size !== total)
+      throw new PreviewError({ code: "text-download-incomplete" });
     if (size > at(entries - 1)) {
       if (size - at(entries - 1) > MAX_RECORD_BYTES)
         throw new PreviewError({ code: "text-line-too-long" });

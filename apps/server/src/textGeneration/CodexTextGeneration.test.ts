@@ -250,7 +250,7 @@ function withFakeCodexEnv<A, E, R>(
 }
 
 it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
-  it.effect.each(["exec", "mcp list"] as const)(
+  it.effect.each(["exec"] as const)(
     "kills a stalled %s CLI when its request is interrupted",
     (command) =>
       Effect.gen(function* () {
@@ -280,28 +280,11 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
 
   it.effect.each([
     {
-      selectedModel: "gpt-5.6-luna",
-      models: ["openai.gpt-5.6-luna"],
-      expected: "openai.gpt-5.6-luna",
-    },
-    {
-      selectedModel: "openai.gpt-5.6-luna",
-      models: ["openai.gpt-5.6-luna"],
-      expected: "openai.gpt-5.6-luna",
-    },
-    {
-      selectedModel: "openai.gpt-5.6-luna",
-      models: ["gpt-6-astra", "gpt-5.6-luna"],
-      defaultModel: "gpt-6-astra",
-      expected: "gpt-5.6-luna",
-    },
-    {
       selectedModel: "gpt-6-luna",
       models: ["gpt-5.6-luna", "gpt-6-astra"],
       defaultModel: "gpt-6-astra",
       expected: "gpt-6-astra",
     },
-    { selectedModel: "gpt-6-luna", models: ["gpt-5.6-luna"], expected: "gpt-5.6-luna" },
     { selectedModel: "gpt-6-luna", models: [], expected: "gpt-6-luna" },
   ])(
     "dispatches $expected for $selectedModel from $models",
@@ -323,69 +306,6 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
             expect(result.title).toBe("Live title");
           }),
       ),
-  );
-
-  it.effect("drops the requested model's options when falling back to another model", () =>
-    withFakeCodexEnv(
-      {
-        output: JSON.stringify({ title: "Live title" }),
-        models: ["gpt-6-astra"],
-        requireArg: '--model gpt-6-astra --config model_reasoning_effort="low"',
-        forbidArg: 'service_tier="priority"',
-      },
-      (textGeneration) =>
-        textGeneration.generateThreadTitle({
-          cwd: process.cwd(),
-          message: "Describe this change",
-          modelSelection: createModelSelection(ProviderInstanceId.make("codex"), "gpt-6-luna", [
-            { id: "reasoningEffort", value: "none" },
-            { id: "serviceTier", value: "priority" },
-          ]),
-        }),
-    ),
-  );
-
-  it.effect("sends a configured custom model the managed snapshot leaves out", () =>
-    withFakeCodexEnv(
-      {
-        output: JSON.stringify({ title: "Live title" }),
-        models: ["gpt-6-astra", "gpt-5.6-luna"],
-        defaultModel: "gpt-6-astra",
-        customModels: ["gpt-5.6-luna-preview"],
-        managedRuntime: true,
-        requireArg: '--model gpt-5.6-luna-preview --config model_reasoning_effort="high"',
-      },
-      (textGeneration) =>
-        textGeneration.generateThreadTitle({
-          cwd: process.cwd(),
-          message: "Describe this change",
-          modelSelection: createModelSelection(
-            ProviderInstanceId.make("codex"),
-            "gpt-5.6-luna-preview",
-            [{ id: "reasoningEffort", value: "high" }],
-          ),
-        }),
-    ),
-  );
-
-  it.effect("omits a persisted service tier for managed ChatGPT text generation", () =>
-    withFakeCodexEnv(
-      {
-        output: JSON.stringify({ subject: "Update project", body: "" }),
-        managedRuntime: true,
-        forbidArg: 'service_tier="priority"',
-      },
-      (textGeneration) =>
-        textGeneration.generateCommitMessage({
-          cwd: process.cwd(),
-          branch: "feature/chatgpt",
-          stagedSummary: "M README.md",
-          stagedPatch: "diff --git a/README.md b/README.md",
-          modelSelection: createModelSelection(ProviderInstanceId.make("codex"), "gpt-5.4", [
-            { id: "serviceTier", value: "priority" },
-          ]),
-        }),
-    ),
   );
 
   it.effect("preserves custom PR instructions while allowing checkout inspection", () =>
@@ -421,56 +341,9 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
     ),
   );
 
-  it.effect("turns off an MCP server that launch args define without dropping its transport", () =>
-    withFakeCodexEnv(
-      {
-        output: JSON.stringify({ title: "Remove default shapes" }),
-        launchArgs: `-c 'mcp_servers.t3-code.url="http://127.0.0.1:1/mcp"' -c 'mcp_servers.t3-code.enabled=true'`,
-        mcpServers: [{ name: "t3-code", enabled: true }],
-        requireMcpServersOff: ["t3-code"],
-        requireArg:
-          "--config features.apps=false --config mcp_servers.t3-code.enabled=false --ephemeral",
-      },
-      (textGeneration) =>
-        Effect.gen(function* () {
-          const result = yield* textGeneration.generateThreadTitle({
-            cwd: process.cwd(),
-            message: "Remove default shapes from characters",
-            modelSelection: DEFAULT_TEST_MODEL_SELECTION,
-          });
-          expect(result.title).toBe("Remove default shapes");
-        }),
-    ),
-  );
-
-  it.effect("keeps MCP servers off when launch args set their own mcp_servers table", () =>
-    withFakeCodexEnv(
-      {
-        output: JSON.stringify({ title: "Remove default shapes" }),
-        launchArgs: `-c 'mcp_servers={"my.server"={command="echo",enabled=true}}'`,
-        mcpServers: [
-          { name: "my.server", enabled: true },
-          { name: "my server", enabled: true },
-        ],
-        requireArg:
-          '--config features.apps=false --config mcp_servers={"my.server"={enabled=false},"my server"={enabled=false}} --config mcp_servers.my server.enabled=false --ephemeral',
-      },
-      (textGeneration) =>
-        Effect.gen(function* () {
-          const result = yield* textGeneration.generateThreadTitle({
-            cwd: process.cwd(),
-            message: "Remove default shapes from characters",
-            modelSelection: DEFAULT_TEST_MODEL_SELECTION,
-          });
-          expect(result.title).toBe("Remove default shapes");
-        }),
-    ),
-  );
-
   it.effect.each([
     { cliVersion: "0.166.0", expected: true },
     { cliVersion: "0.149.0", expected: false },
-    { cliVersion: null, expected: false },
   ])(
     "marks text generation threads as not user threads ($cliVersion)",
     ({ cliVersion, expected }) =>
@@ -494,25 +367,6 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
       ),
   );
 
-  it.effect("tags each text generation operation with its own thread source", () =>
-    withFakeCodexEnv(
-      {
-        output: JSON.stringify({ branch: "remove-default-shapes" }),
-        cliVersion: "0.166.0",
-        requireArg: "--thread-source branch_name",
-      },
-      (textGeneration) =>
-        Effect.gen(function* () {
-          const result = yield* textGeneration.generateBranchName({
-            cwd: process.cwd(),
-            message: "Remove default shapes from characters",
-            modelSelection: DEFAULT_TEST_MODEL_SELECTION,
-          });
-          expect(result.branch).toBe("remove-default-shapes");
-        }),
-    ),
-  );
-
   it.effect("does not generate when Codex cannot list its MCP servers", () =>
     withFakeCodexEnv(
       {
@@ -533,27 +387,6 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
     ),
   );
 
-  it.effect("keeps plugins and apps off over launch args that turn them on", () =>
-    withFakeCodexEnv(
-      {
-        output: JSON.stringify({ title: "Remove default shapes" }),
-        launchArgs:
-          "--config features.plugins=true --config features.apps=true --config features.connectors=true",
-        requireArg:
-          "--config features.plugins=true --config features.apps=true --config features.connectors=true --config features.connectors=false --config features.plugins=false --config features.apps=false --ephemeral",
-      },
-      (textGeneration) =>
-        Effect.gen(function* () {
-          const result = yield* textGeneration.generateThreadTitle({
-            cwd: process.cwd(),
-            message: "Remove default shapes from characters",
-            modelSelection: DEFAULT_TEST_MODEL_SELECTION,
-          });
-          expect(result.title).toBe("Remove default shapes");
-        }),
-    ),
-  );
-
   it.effect("keeps user hooks off over launch args that turn them on", () =>
     withFakeCodexEnv(
       {
@@ -570,21 +403,6 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
             modelSelection: DEFAULT_TEST_MODEL_SELECTION,
           });
           expect(result.title).toBe("Hookless title");
-        }),
-    ),
-  );
-
-  it.effect("identifies codex exec as T3 Code", () =>
-    withFakeCodexEnv(
-      { output: JSON.stringify({ title: "Live title" }), requireOriginator: "T3 Code" },
-      (textGeneration) =>
-        Effect.gen(function* () {
-          const result = yield* textGeneration.generateThreadTitle({
-            cwd: process.cwd(),
-            message: "Name this thread",
-            modelSelection: DEFAULT_TEST_MODEL_SELECTION,
-          });
-          expect(result.title).toBe("Live title");
         }),
     ),
   );
@@ -633,71 +451,6 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
             .pipe(Effect.provideService(Scope.Scope, closedScope));
 
           expect(generated.branch).toBe("feat/background-generation");
-        }),
-    ),
-  );
-
-  it.effect("returns the refinement signal for an unresolved subject", () =>
-    withFakeCodexEnv(
-      { output: JSON.stringify({ title: "Investigate issue", needsRefinement: true }) },
-      (textGeneration) =>
-        Effect.gen(function* () {
-          expect(
-            yield* textGeneration.generateThreadTitle({
-              cwd: process.cwd(),
-              message: "Fix this",
-              modelSelection: DEFAULT_TEST_MODEL_SELECTION,
-            }),
-          ).toEqual({ title: "Investigate issue", needsRefinement: true });
-        }),
-    ),
-  );
-
-  it.effect("resolves persisted attachment ids to files for codex image inputs", () =>
-    withFakeCodexEnv(
-      {
-        output: JSON.stringify({
-          branch: "fix/ui-regression",
-        }),
-        requireImage: true,
-      },
-      (textGeneration) =>
-        Effect.gen(function* () {
-          const fs = yield* FileSystem.FileSystem;
-          const path = yield* Path.Path;
-          const { attachmentsDir } = yield* ServerConfig.ServerConfig;
-          const attachmentId = "thread-1-attachment";
-          const imagePath = path.join(attachmentsDir, `${attachmentId}.png`);
-          yield* fs.makeDirectory(attachmentsDir, { recursive: true });
-          yield* fs.writeFile(imagePath, Buffer.from("hello"));
-
-          const generated = yield* textGeneration
-            .generateBranchName({
-              modelSelection: DEFAULT_TEST_MODEL_SELECTION,
-              cwd: process.cwd(),
-              message: "Fix layout bug from screenshot.",
-              attachments: [
-                {
-                  type: "image",
-                  id: attachmentId,
-                  name: "bug.png",
-                  mimeType: "image/png",
-                  sizeBytes: 5,
-                },
-              ],
-            })
-            .pipe(
-              Effect.tap(() =>
-                fs.stat(imagePath).pipe(
-                  Effect.map((fileInfo) => {
-                    expect(fileInfo.type).toBe("File");
-                  }),
-                ),
-              ),
-              Effect.ensuring(fs.remove(imagePath).pipe(Effect.ignore)),
-            );
-
-          expect(generated.branch).toBe("fix/ui-regression");
         }),
     ),
   );

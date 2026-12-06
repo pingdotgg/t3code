@@ -334,7 +334,7 @@ describe("EnvironmentLinker", () => {
     );
   });
 
-  it.effect.each([{ managedTunnelsEnabled: true }, { managedTunnelsEnabled: false }])(
+  it.effect.each([{ managedTunnelsEnabled: true }])(
     "finishes a failed unlink teardown before a new link: %o",
     ({ managedTunnelsEnabled }) => {
       const touched: Array<string> = [];

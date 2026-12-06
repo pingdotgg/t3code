@@ -19,7 +19,7 @@ export class PullRequestUrlInvalidError extends Schema.TaggedError<PullRequestUr
   {},
 ) {
   override get message(): string {
-    return "This is not a recognised pull request URL. Pass repository and number instead.";
+    return "This is not a recognised pull request URL. For other HTTP(S) URLs, also pass repository and number.";
   }
 }
 
@@ -86,6 +86,13 @@ function projectHostAndProvider(project: OrchestrationProjectShell | undefined):
   };
 }
 
+// A known forge's change request URLs all parse, so anything else on its host is not one.
+function hasKnownForge(host: string, project: OrchestrationProjectShell | undefined): boolean {
+  if (sourceControlDefinitions.recognizeRemote(`https://${host}`)?.kind !== "unknown") return true;
+  const projectHost = projectHostAndProvider(project);
+  return projectHost.kind !== "unknown" && projectHost.host?.toLowerCase() === host;
+}
+
 export const resolveTarget = Effect.fn("PullRequestsToolkit.resolveTarget")(function* (
   input: PullRequestTarget,
   project: OrchestrationProjectShell | undefined,
@@ -93,7 +100,24 @@ export const resolveTarget = Effect.fn("PullRequestsToolkit.resolveTarget")(func
   if (input.url !== undefined) {
     const parsed = sourceControlDefinitions.parseChangeRequestUrl(input.url)?.link;
     if (parsed === undefined) {
-      return yield* new PullRequestUrlInvalidError({});
+      const url = URL.parse(input.url);
+      if (
+        url === null ||
+        (url.protocol !== "https:" && url.protocol !== "http:") ||
+        hasKnownForge(url.host.toLowerCase(), project) ||
+        input.repository === undefined ||
+        input.number === undefined
+      ) {
+        return yield* new PullRequestUrlInvalidError({});
+      }
+      return {
+        ...normalizeThreadPullRequestKey({
+          host: url.host,
+          repository: input.repository,
+          number: input.number,
+        }),
+        url: input.url,
+      } satisfies ResolvedTarget;
     }
     return {
       ...normalizeThreadPullRequestKey(parsed),

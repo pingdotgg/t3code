@@ -11,6 +11,39 @@ import {
 
 // apps/mobile's useEnrichedLinkVariants pill geometry.
 const PILL = { radius: 6, paddingHorizontal: 5, paddingVertical: 2 };
+
+/**
+ * One entry of the native view's `linksJson`. `icon` is a path in the module's bundled `icons`
+ * folder. With a `pill` the link is one unbreakable box showing `label`; without, it keeps its
+ * own text behind the icon and wraps.
+ */
+export interface MarkdownLinkEntry {
+  readonly url: string;
+  /** An ICU regex over the link's URL, which the iOS view prefers to `url`. */
+  readonly pattern?: string;
+  readonly color: string;
+  readonly fontFamily?: string;
+  readonly icon?: string;
+  readonly iconTint?: string;
+  readonly pill?: {
+    readonly label: string;
+    readonly radius: number;
+    readonly paddingHorizontal: number;
+    readonly paddingVertical: number;
+  };
+}
+
+/** A pill showing `label` in place of the link's text. */
+export function markdownLinkPill(label: string): NonNullable<MarkdownLinkEntry["pill"]> {
+  return { label, ...PILL };
+}
+
+/** Two `linksJson` arrays as one, `first`'s entries in front; neither is parsed. */
+export function joinLinksJson(first: string, second: string): string {
+  if (first === "") return second;
+  if (second === "") return first;
+  return `${first.slice(0, -1)},${second.slice(1)}`;
+}
 const SCHEME = /^[a-z][a-z\d+.-]*:/i;
 const MAX_CACHED = 256;
 
@@ -142,6 +175,9 @@ function linkUrls(markdown: string): ReadonlySet<string> {
   return urls;
 }
 
+/** The URLs of the document's markdown links and linked inline code spans. */
+export const markdownLinkUrls = cached(linkUrls);
+
 const fileLinksByColor = new Map<string, (markdown: string) => string>();
 
 /**
@@ -153,8 +189,8 @@ export function markdownLinksJson(markdown: string, fileColor: string): string {
   let compute = fileLinksByColor.get(fileColor);
   if (compute === undefined) {
     compute = cached((text) => {
-      const entries = [];
-      for (const url of linkUrls(text)) {
+      const entries: MarkdownLinkEntry[] = [];
+      for (const url of markdownLinkUrls(text)) {
         const href = normalizeMarkdownLinkDestination(url);
         const target =
           SCHEME.test(href) && !/^file:/i.test(href) ? null : parseMarkdownFileLink(href);
@@ -163,7 +199,7 @@ export function markdownLinksJson(markdown: string, fileColor: string): string {
           url,
           color: fileColor,
           icon: `file-icons/pierre_${resolveMarkdownFileIcon(target.path)}.png`,
-          pill: { label: fileLinkLabel(target, new Map()), ...PILL },
+          pill: markdownLinkPill(fileLinkLabel(target, new Map())),
         });
       }
       return entries.length === 0 ? "" : JSON.stringify(entries);

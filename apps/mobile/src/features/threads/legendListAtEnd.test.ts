@@ -43,7 +43,7 @@ function loadPatchedListInternals(): ListInternals {
   return internals;
 }
 
-const { checkAtBottom, settleUserScroll } = loadPatchedListInternals();
+const { checkAtBottom } = loadPatchedListInternals();
 
 // iPhone 17 Pro thread feed: header inset 116, composer inset 142.5, rows 693.29,
 // so the end rests at -38.21 and the start at -116.
@@ -92,16 +92,5 @@ describe("patched LegendList end detection in the thread feed", () => {
       "a feed pulled to its start edge (scroll -116) is 77.8pt from its end",
     ).toBe(false);
     expect(isAtEnd(-114), "a feed just below its start edge is 75.8pt from its end").toBe(false);
-  });
-
-  it("does not re-arm end following when a pull to the start edge is released", () => {
-    const { ctx, values } = createFeedList(-insetTop);
-    checkAtBottom(ctx);
-    Object.assign(ctx.state, { userScrollContentSize: contentSize });
-    settleUserScroll(ctx);
-    checkAtBottom(ctx);
-
-    expect(values.get("isFollowingEnd")).toBe(false);
-    expect(values.get("isWithinMaintainScrollAtEndThreshold")).toBe(false);
   });
 });

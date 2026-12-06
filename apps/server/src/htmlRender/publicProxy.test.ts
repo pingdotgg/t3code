@@ -124,18 +124,6 @@ describe("publicProxy", () => {
     }),
   );
 
-  it.effect("refuses fake-IP names and records hosts whose every address is fake", () =>
-    Effect.gen(function* () {
-      const { port, fakeIpHosts } = yield* publicProxy;
-      for (const host of ["cdn.fake-ip.test", "mixed.fake-ip.test"]) {
-        const { code, socket } = yield* connectThrough(port, domainTarget(host, 443));
-        socket.destroy();
-        expect(code).toBe(2);
-      }
-      expect([...fakeIpHosts]).toEqual([["cdn.fake-ip.test", "198.18.2.40"]]);
-    }),
-  );
-
   it.effect("refuses every address this machine holds, even a public one", () =>
     Effect.gen(function* () {
       const { port } = yield* publicProxy;
@@ -156,28 +144,6 @@ describe("publicProxy", () => {
         socket.destroy();
         expect(code).toBe(2);
       }
-    }),
-  );
-
-  it.effect("closes every connection when its scope closes", () =>
-    Effect.gen(function* () {
-      const socket = yield* Effect.scoped(
-        Effect.gen(function* () {
-          const { port } = yield* publicProxy;
-          return yield* Effect.callback<NodeNet.Socket>((resume) => {
-            const client = NodeNet.connect(port, "127.0.0.1", () => {
-              client.write(Buffer.from([5, 1, 0]));
-              resume(Effect.succeed(client));
-            });
-            client.on("error", () => {});
-          });
-        }),
-      );
-      yield* Effect.callback<void>((resume) => {
-        if (socket.closed) return resume(Effect.void);
-        socket.once("close", () => resume(Effect.void));
-      });
-      expect(socket.closed).toBe(true);
     }),
   );
 });

@@ -25,6 +25,7 @@ import {
   Tooltip,
   TooltipPopup,
   TooltipTrigger,
+  type TooltipVariant,
   useTooltipHoldPositionOnExit,
   useTooltipScrollTracker,
 } from "./tooltip";
@@ -43,7 +44,7 @@ interface SharedTooltipContent {
   readonly align?: "start" | "center" | "end";
   readonly sideOffset?: number;
   readonly holdPositionOnExit?: boolean;
-  readonly variant?: "default" | "glass" | "code";
+  readonly variant?: TooltipVariant;
   readonly className?: string;
 }
 

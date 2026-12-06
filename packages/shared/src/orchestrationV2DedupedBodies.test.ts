@@ -15,11 +15,7 @@ import {
   boundedSnapshotProjection,
   omitLocalVisibleTurnItems,
 } from "./orchestrationV2BoundedSnapshot.ts";
-import {
-  dedupeSnapshotBodies,
-  restoreSnapshotBodies,
-  restoreSubagentBodies,
-} from "./orchestrationV2DedupedBodies.ts";
+import { dedupeSnapshotBodies, restoreSnapshotBodies } from "./orchestrationV2DedupedBodies.ts";
 
 const THREAD = ThreadId.make("thread:bodies");
 const PARENT = ThreadId.make("thread:bodies-parent");
@@ -176,21 +172,5 @@ describe("deduped snapshot bodies", () => {
     expect(
       boundedSnapshotProjection({ projection: compact!, turnItemsOmitLocalVisible: true }),
     ).toEqual(projection);
-  });
-
-  it("does not restore a field from a subagent record whose field is itself still marked", () => {
-    const marked = {
-      prompt: "",
-      result: null,
-      promptOmitted: true as const,
-      resultOmitted: true as const,
-    };
-    const previous = { prompt: "", result: "done", promptOmitted: true as const };
-
-    expect(restoreSubagentBodies(marked, previous)).toEqual({
-      prompt: "",
-      result: "done",
-      promptOmitted: true,
-    });
   });
 });

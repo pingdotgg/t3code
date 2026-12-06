@@ -42,9 +42,9 @@ export function useThreadHostPressureNote(
   const usage = hostPressureAgentUsage(m, agent, rankedBy);
   return rankedBy === "memory"
     ? {
-        title: m(msg("Memory is slowing agents down")),
+        title: m(msg("Low on memory")),
         detail: m(
-          msg`Using ${{ usage }} while memory is slowing agents down. Stopping it helps the rest.`,
+          msg`Using ${{ usage }} while this machine is low on memory. Stopping it helps the rest.`,
         ),
       }
     : {

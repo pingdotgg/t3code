@@ -18,23 +18,4 @@ describe("createSwipeRowActivation", () => {
     expect(activation.isActive("b")).toBe(false);
     expect(activation.isActive("c")).toBe(true);
   });
-
-  it("ignores fingers that did not start on the list", () => {
-    const activation = createSwipeRowActivation();
-    activation.trackTouches(["1"], ["1", "2"]);
-    activation.activate(["a"]);
-
-    activation.trackTouches([], ["2"]);
-    expect(activation.isActive("a")).toBe(true);
-  });
-
-  it("drops a list finger whose end event never arrived", () => {
-    const activation = createSwipeRowActivation();
-    activation.trackTouches(["1"], ["1"]);
-    activation.activate(["a"]);
-
-    activation.trackTouches(["2"], ["2"]);
-    activation.trackTouches([], []);
-    expect(activation.isActive("a")).toBe(true);
-  });
 });

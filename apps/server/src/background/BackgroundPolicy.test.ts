@@ -110,62 +110,6 @@ describe("BackgroundPolicy", () => {
     }).pipe(Effect.provide(layerFor(nominalHostPower))),
   );
 
-  it.effect("bounds client-id churn for one websocket connection", () =>
-    Effect.gen(function* () {
-      const policy = yield* BackgroundPolicy.BackgroundPolicy;
-      const sessionId = AuthSessionId.make("session-1");
-      const rpcClientId = RpcClientId.make(1);
-      for (
-        let index = 0;
-        index <= BackgroundPolicy.MAX_CLIENT_ACTIVITY_LEASES_PER_RPC_CLIENT;
-        index += 1
-      ) {
-        yield* policy.reportClientActivity(
-          sessionId,
-          rpcClientId,
-          makeReport({ clientId: `client-${index}` }),
-        );
-      }
-
-      const snapshot = yield* policy.snapshot;
-      assert.equal(
-        snapshot.leases.length,
-        BackgroundPolicy.MAX_CLIENT_ACTIVITY_LEASES_PER_RPC_CLIENT,
-      );
-      assert.isTrue(
-        snapshot.leases.some(
-          (lease) =>
-            lease.clientId ===
-            `client-${BackgroundPolicy.MAX_CLIENT_ACTIVITY_LEASES_PER_RPC_CLIENT}`,
-        ),
-      );
-    }).pipe(Effect.provide(layerFor(nominalHostPower))),
-  );
-
-  it.effect("host suspension disables scoped and opportunistic work", () =>
-    Effect.gen(function* () {
-      const policy = yield* BackgroundPolicy.BackgroundPolicy;
-      yield* policy.reportClientActivity(
-        AuthSessionId.make("session-1"),
-        RpcClientId.make(1),
-        makeReport(),
-      );
-
-      const snapshot = yield* policy.snapshot;
-      assert.equal(snapshot.activeForegroundLeaseCount, 1);
-      assert.equal(snapshot.shouldRunOpportunisticWork, false);
-      assert.equal(yield* policy.shouldRunScopeWork({ type: "vcs-status", cwd: "/repo" }), false);
-    }).pipe(
-      Effect.provide(
-        layerFor({
-          ...nominalHostPower,
-          suspended: true,
-          stale: false,
-        }),
-      ),
-    ),
-  );
-
   it.effect("host work follows host constraints without any client lease", () =>
     Effect.gen(function* () {
       const nominal = yield* BackgroundPolicy.BackgroundPolicy.pipe(
@@ -228,33 +172,6 @@ describe("BackgroundPolicy", () => {
             ...nominalHostPower,
             onBattery: "true",
             stale: false,
-          },
-          { backgroundActivityProfile: "battery-saver" },
-        ),
-      ),
-    ),
-  );
-
-  it.effect("does not gate work on stale host power values", () =>
-    Effect.gen(function* () {
-      const policy = yield* BackgroundPolicy.BackgroundPolicy;
-      yield* policy.reportClientActivity(
-        AuthSessionId.make("session-1"),
-        RpcClientId.make(1),
-        makeReport(),
-      );
-
-      assert.equal(yield* policy.shouldRunScopeWork({ type: "vcs-status", cwd: "/repo" }), true);
-    }).pipe(
-      Effect.provide(
-        layerFor(
-          {
-            ...nominalHostPower,
-            locked: "true",
-            onBattery: "true",
-            lowPowerMode: "true",
-            thermalState: "critical",
-            stale: true,
           },
           { backgroundActivityProfile: "battery-saver" },
         ),

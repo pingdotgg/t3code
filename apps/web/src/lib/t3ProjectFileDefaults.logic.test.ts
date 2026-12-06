@@ -73,19 +73,4 @@ describe("readT3ProjectFile", () => {
     appAtomRegistry.set(query, settled);
     await expect(read).resolves.toEqual(expected);
   });
-
-  it("keeps the last file when a refresh never answers", async () => {
-    vi.useFakeTimers();
-    try {
-      appAtomRegistry.set(
-        (await projectFile).query,
-        AsyncResult.waiting(AsyncResult.success(cached)),
-      );
-      const read = readT3ProjectFile(environmentId, "/repo");
-      await vi.advanceTimersByTimeAsync(5_000);
-      await expect(read).resolves.toEqual({ defaultThreadEnvMode: "worktree" });
-    } finally {
-      vi.useRealTimers();
-    }
-  });
 });

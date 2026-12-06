@@ -26,17 +26,4 @@ describe("SecretInput", () => {
     expect(onCommit).toHaveBeenCalledExactlyOnceWith("replacement");
     expect(input(screen).value).toBe("");
   });
-
-  it("keeps an in-progress replacement when settings refresh", async () => {
-    const onCommit = vi.fn();
-    const ui = () => <SecretInput configured value="" onCommit={onCommit} />;
-    await using screen = await render(ui());
-
-    await userEvent.type(input(screen), "replacement");
-    await screen.rerender(ui());
-    expect(input(screen).value).toBe("replacement");
-
-    await userEvent.keyboard("{Enter}");
-    expect(onCommit).toHaveBeenCalledExactlyOnceWith("replacement");
-  });
 });

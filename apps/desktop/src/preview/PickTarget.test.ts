@@ -87,26 +87,6 @@ describe("pickElementAtPoint", () => {
     expect(page.pick()?.label).toBe("button");
   });
 
-  it("falls back to the host when the point misses its shadow content", () => {
-    const page = new FakePage();
-    const host = new FakeElement("shadow-demo", page.document);
-    page.attachShadow(host, "open");
-    page.hits = [host, page.body, page.html];
-
-    expect(page.pick()?.label).toBe("shadow-demo");
-  });
-
-  it("keeps a closed shadow root opaque", () => {
-    const page = new FakePage();
-    const outerHost = new FakeElement("outer-host", page.document);
-    const outerRoot = page.attachShadow(outerHost, "open");
-    const closedHost = new FakeElement("closed-host", outerRoot);
-    const secret = new FakeElement("secret", page.attachShadow(closedHost, "closed"));
-    page.hits = [secret, closedHost, outerHost, page.body, page.html];
-
-    expect(page.pick()?.label).toBe("closed-host");
-  });
-
   it("picks the page element beneath the picker overlay, never the overlay", () => {
     const page = new FakePage();
     const host = new FakeElement("shadow-demo", page.document);

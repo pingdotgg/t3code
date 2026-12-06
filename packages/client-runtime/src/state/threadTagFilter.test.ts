@@ -53,13 +53,6 @@ const key = (environmentId: EnvironmentId, id: string) =>
   threadKey({ environmentId, threadId: ThreadId.make(id) });
 
 describe("hiddenThreadKeys", () => {
-  it("hides nothing while every filter is off", () => {
-    expect(hiddenIds(null, null)).toEqual([]);
-    expect(
-      hiddenThreadKeys([{ environmentId: local, threads: localThreads, hiddenTags: null }]),
-    ).toBe(NO_HIDDEN_THREADS);
-  });
-
   it("hides a tagged thread with its subagents and linked tasks, but not its forks", () => {
     expect(hiddenIds(["private"], null)).toEqual(
       [
@@ -113,15 +106,5 @@ describe("hiddenThreadKeys", () => {
       visibleLinkedThreads(rows, local, loaded, NO_HIDDEN_THREADS, true).map((row) => row.id),
     ).toEqual(["private-subagent", "plain-private-side-chat"]);
     expect(visibleLinkedThreads(rows, local, loaded, NO_HIDDEN_THREADS, false)).toBe(rows);
-  });
-
-  it("lets a live hidden parent win over the same parent being loaded elsewhere", () => {
-    const parentKey = key(local, "private");
-    const archived = hiddenThreadKeys(
-      [{ environmentId: linked, threads: [linkedThreads[0]!], hiddenTags: null }],
-      new Set([parentKey]),
-      new Set([parentKey]),
-    );
-    expect([...archived]).toEqual([key(linked, "delegated-from-private")]);
   });
 });

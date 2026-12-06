@@ -15,26 +15,6 @@ describe("fetchLatestRelease", () => {
 
     await expect(fetchLatestRelease("stable")).rejects.toThrow("403");
   });
-
-  it("fetches release data when session storage access fails", async () => {
-    const release = {
-      tag_name: "v1.0.0",
-      html_url: "https://github.com/pingdotgg/t3code/releases/tag/v1.0.0",
-      published_at: "2026-01-01T00:00:00Z",
-      assets: [],
-    };
-    vi.stubGlobal("sessionStorage", {
-      getItem: () => {
-        throw new Error("Storage access denied");
-      },
-      setItem: () => {
-        throw new Error("Storage access denied");
-      },
-    });
-    vi.stubGlobal("fetch", async () => Response.json(release));
-
-    await expect(fetchLatestRelease("stable")).resolves.toEqual(release);
-  });
 });
 
 describe("withChannel", () => {

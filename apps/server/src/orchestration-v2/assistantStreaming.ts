@@ -163,15 +163,6 @@ function readyBoundary(scan: AssistantTextScan): number {
   return scan.boundary;
 }
 
-/** Emit terminated lines only, except partial list-start lookahead for tight lists. Hold section titles until content follows. */
-export function splitBufferedAssistantText(text: string): { ready: string; rest: string } {
-  const boundary = readyBoundary(advanceScan(EMPTY_SCAN, text));
-  if (boundary === -1) {
-    return { ready: "", rest: text };
-  }
-  return { ready: text.slice(0, boundary), rest: text.slice(boundary) };
-}
-
 // Long enough to ride out normal gaps between chunks; short enough that text written before a
 // long tool call or background wait does not look lost.
 const ASSISTANT_IDLE_FLUSH_MS = 800;

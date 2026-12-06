@@ -30,7 +30,10 @@ import { Button } from "../../components/ui/Button";
 import { useBarInset } from "../../components/ui/useBarInset";
 import { scopedProjectKey, scopedThreadKey } from "../../lib/scopedEntities";
 import { useProjects } from "../../state/entities";
-import { steadyNavigationThreadShellsAtom } from "../../state/threads";
+import {
+  steadyLiveNavigationThreadShellsAtom,
+  steadyNavigationThreadShellsAtom,
+} from "../../state/threads";
 import { useThreadListV2ShelfPreferences } from "./use-thread-list-v2-shelf-preferences";
 import { useThreadListNow } from "./use-thread-list-now";
 import { usePendingThreadOrder } from "../../state/thread-order";
@@ -156,7 +159,9 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   const listRef = useRef<LegendListRef>(null);
   const projects = useProjects();
   const threads = useAtomValueWhileVisible(
-    steadyNavigationThreadShellsAtom,
+    props.searchQuery.trim().length > 0
+      ? steadyLiveNavigationThreadShellsAtom
+      : steadyNavigationThreadShellsAtom,
     use(NativeWorkspaceTabActivityContext)?.active ?? true,
   );
   const selectedThreadKey = useSidebarRowThreadKey(props.selectedThreadKey);

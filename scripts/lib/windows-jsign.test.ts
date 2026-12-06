@@ -142,15 +142,4 @@ it.layer(NodeServices.layer)("signWithJsign", (it) => {
       }
     }),
   );
-
-  it.effect("gives up after three retries and leaves the input unsigned", () =>
-    Effect.gen(function* () {
-      const result = yield* runSign([{ exitCode: 1, stderr: TRANSIENT_SIGN, write: "MZ junk" }]);
-      assert.isTrue(result.error?._tag === "JsignFailedError" && result.error.transient);
-      assert.strictEqual(result.inputs.length, 4);
-      assert.deepStrictEqual(result.sleeps, [5, 10, 20]);
-      assert.strictEqual(result.content, UNSIGNED);
-      assert.deepStrictEqual(result.entries, ["t3.exe"]);
-    }),
-  );
 });

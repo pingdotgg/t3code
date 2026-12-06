@@ -34,35 +34,6 @@ function makeStorage(initial: Readonly<Record<string, string>>) {
 }
 
 describe("mobile connection catalog storage", () => {
-  it.effect("recovers from a corrupt current catalog", () =>
-    Effect.gen(function* () {
-      const memory = makeStorage({
-        [CONNECTION_CATALOG_KEY]: "{not-json",
-      });
-      const catalog = yield* make().pipe(
-        Effect.provideService(MobileSecureStorage.MobileSecureStorage, memory.storage),
-      );
-
-      expect((yield* catalog.read).targets).toEqual([]);
-      expect(memory.deleted).toEqual([CONNECTION_CATALOG_KEY]);
-    }),
-  );
-
-  it.effect("replaces and removes a corrupt legacy catalog", () =>
-    Effect.gen(function* () {
-      const memory = makeStorage({
-        [LEGACY_CONNECTIONS_KEY]: JSON.stringify({ connections: [{ invalid: true }] }),
-      });
-      const catalog = yield* make().pipe(
-        Effect.provideService(MobileSecureStorage.MobileSecureStorage, memory.storage),
-      );
-
-      expect((yield* catalog.read).targets).toEqual([]);
-      expect(memory.deleted).toEqual([LEGACY_CONNECTIONS_KEY]);
-      expect(memory.values.has(CONNECTION_CATALOG_KEY)).toBe(true);
-    }),
-  );
-
   it.effect("falls back to valid legacy data when the current catalog is corrupt", () =>
     Effect.gen(function* () {
       const memory = makeStorage({

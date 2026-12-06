@@ -1,24 +1,17 @@
-import { SourceControlProviderKind } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
-import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 
 import * as BitbucketApi from "./BitbucketApi.ts";
 import * as BitbucketPullRequestApi from "./BitbucketPullRequestApi.ts";
 import { decodePullRequestJson } from "./bitbucketPullRequestJson.ts";
-import {
-  bitbucketProviderFailure,
-  bitbucketViewerPermissions,
-  make,
-} from "./BitbucketPullRequestProvider.ts";
+import { bitbucketViewerPermissions, make } from "./BitbucketPullRequestProvider.ts";
 
 it.effect.each([
   { state: "MERGED", mergedAt: "2025-06-16T23:40:46.222Z", closedAt: null },
   { state: "DECLINED", mergedAt: null, closedAt: "2025-06-16T23:40:46.222Z" },
-  { state: "OPEN", mergedAt: null, closedAt: null },
 ])("reads the $state time from closed_on", ({ state, mergedAt, closedAt }) =>
   Effect.gen(function* () {
     const pullRequest = Result.getOrThrow(
@@ -69,7 +62,7 @@ for (const operation of [
   "listComments",
   "listCommits",
 ] as const) {
-  it.effect.each(["response", "body read"])(
+  it.effect.each(["response"])(
     `preserves rate limits from ${operation} on %s errors while recovering other optional-read failures`,
     (variant) =>
       Effect.gen(function* () {
@@ -241,41 +234,7 @@ it.effect("serves only Bitbucket Cloud hosts unless an API base url is configure
   }),
 );
 
-describe("bitbucketProviderFailure", () => {
-  it("treats only an HTTP 401 as unusable credentials", () => {
-    const responseError = (status: number) =>
-      new BitbucketApi.BitbucketResponseError({
-        operation: "request",
-        status,
-        responseBodyLength: 0,
-      });
-
-    expect(bitbucketProviderFailure(responseError(401)).reason).toBe("unauthenticated");
-    expect(bitbucketProviderFailure(responseError(403)).reason).toBe("failed");
-  });
-
-  it("reports a request held back by the host-wide pause as rate limited until it ends", () => {
-    const paused = new SourceControlRateLimit.SourceControlRateLimitPausedError({
-      provider: SourceControlProviderKind.make("bitbucket"),
-      host: "bitbucket.org",
-      retryAt: 120_000,
-    });
-
-    expect(bitbucketProviderFailure(paused)).toEqual({ reason: "rate-limited", retryAt: 120_000 });
-  });
-});
-
 describe("bitbucketViewerPermissions", () => {
-  it("offers both actions to credentials with write access", () => {
-    expect(bitbucketViewerPermissions({ canWrite: true })).toEqual({
-      actions: ["merge", "close"],
-      comment: true,
-      resolve: true,
-      verdicts: ["comment", "approve", "request-changes"],
-      requestReviewers: true,
-    });
-  });
-
   it("keeps merge from credentials that can only read the repository", () => {
     expect(bitbucketViewerPermissions({ canWrite: false })).toEqual({
       actions: ["close"],

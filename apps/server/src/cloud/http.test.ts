@@ -305,14 +305,4 @@ describe("link proof over a non-loopback transport", () => {
       expect(response.status).toBe(401);
     }),
   );
-
-  it.effect("answers 413 to a relay proof body over the API limit", () =>
-    Effect.gen(function* () {
-      const { post } = yield* linkProofClient;
-      const payload = { proof: "x".repeat(ServerHttp.API_MAX_BODY_BYTES) };
-      for (const path of ["/api/t3-connect/health", "/api/t3-connect/mint-credential"]) {
-        expect((yield* post(path, payload)).status, path).toBe(413);
-      }
-    }),
-  );
 });

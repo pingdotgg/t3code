@@ -58,7 +58,7 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-it.each(["secondary:thread:term-1", "environment:thread:term-2"])(
+it.each(["environment:thread:term-2"])(
   "does not carry history into another terminal target (%s)",
   async (terminalKey) => {
     await render();

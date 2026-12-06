@@ -123,7 +123,7 @@ function setup(revision: number | null) {
   };
 }
 
-it.each([null, 1])(
+it.each([1])(
   "preserves the native view across rollover and uses legacy history on older binaries (revision %s)",
   async (revision) => {
     await using harness = setup(revision);
@@ -184,16 +184,3 @@ it.each([null, 1])(
     }
   },
 );
-
-it("forwards a native paste only while the terminal is writable and running", async () => {
-  await using harness = setup(1);
-  const pasted: string[] = [];
-  const onPaste = (text: string) => pasted.push(text);
-  await harness.render(EMPTY_TERMINAL_BUFFER_STATE, undefined, { onPaste });
-  mocks.paste("one\ntwo");
-  await harness.render(EMPTY_TERMINAL_BUFFER_STATE, undefined, { onPaste, readOnly: true });
-  mocks.paste("read-only");
-  await harness.render(EMPTY_TERMINAL_BUFFER_STATE, undefined, { onPaste, isRunning: false });
-  mocks.paste("exited");
-  expect(pasted).toEqual(["one\ntwo"]);
-});

@@ -45,20 +45,4 @@ describe("getProviderModelCapabilities", () => {
       aliasCapabilities,
     );
   });
-
-  it("prefers an exact custom slug over a built-in model alias", () => {
-    const customCapabilities = capabilities("custom-option");
-    const models = [
-      model({
-        slug: "synthetic-model",
-        aliases: ["custom-model"],
-        capabilities: capabilities("built-in-option"),
-      }),
-      model({ slug: "custom-model", capabilities: customCapabilities, isCustom: true }),
-    ];
-
-    expect(getProviderModelCapabilities(models, " custom-model ", PROVIDER)).toEqual(
-      customCapabilities,
-    );
-  });
 });

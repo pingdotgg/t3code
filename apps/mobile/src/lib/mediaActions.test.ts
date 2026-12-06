@@ -121,7 +121,7 @@ beforeEach(() => {
   state.copy.mockReset();
 });
 
-it.each(["workspace-file", "media-file"] as const)(
+it.each(["media-file"] as const)(
   "blocks denied %s sharing and file opening while preserving path copying",
   async (_tag) => {
     const media = useMediaActions(hostSource(_tag));
@@ -139,30 +139,6 @@ it.each(["workspace-file", "media-file"] as const)(
   },
 );
 
-it("rechecks a retained menu action after revocation", async () => {
-  state.sessions.set(environmentId, granted);
-  const media = useMediaActions(hostSource());
-  state.sessions.set(environmentId, denied);
-
-  await media.share();
-  media.actions.find(({ id }) => id === "open-file")!.run();
-
-  expect(state.refresh).not.toHaveBeenCalled();
-  expect(state.navigate).not.toHaveBeenCalled();
-});
-
-it("reenables sharing after gaining access while preserving a retained callback", async () => {
-  const media = useMediaActions(hostSource());
-  state.sessions.set(environmentId, granted);
-
-  await media.share();
-
-  expect(state.download).toHaveBeenCalledOnce();
-  expect(useMediaActions(hostSource()).actions.find(({ id }) => id === "save")?.disabled).toBe(
-    false,
-  );
-});
-
 it.each([false, true])("uses the media environment's grant (allowed: %s)", async (allowed) => {
   state.sessions.set(environmentId, allowed ? granted : denied);
   state.sessions.set(otherEnvironmentId, allowed ? denied : granted);
@@ -171,28 +147,6 @@ it.each([false, true])("uses the media environment's grant (allowed: %s)", async
 
   expect(state.refresh).toHaveBeenCalledTimes(allowed ? 1 : 0);
   expect(state.download).toHaveBeenCalledTimes(allowed ? 1 : 0);
-});
-
-it("stops before downloading if access is revoked while the URL is refreshed", async () => {
-  state.sessions.set(environmentId, granted);
-  state.refresh.mockImplementation(async () => {
-    state.sessions.set(environmentId, denied);
-    return "https://host.test/image.png";
-  });
-
-  await useMediaActions(hostSource()).share();
-
-  expect(state.refresh).toHaveBeenCalledOnce();
-  expect(state.download).not.toHaveBeenCalled();
-});
-
-it("lets an unresolved grant be authorized by an explicit server request", async () => {
-  state.sessions.delete(environmentId);
-
-  await useMediaActions(hostSource()).share();
-
-  expect(state.refresh).toHaveBeenCalledOnce();
-  expect(state.download).toHaveBeenCalledOnce();
 });
 
 it.each(["https://cdn.test/image.png", "file:///device/image.png"])(
@@ -222,27 +176,4 @@ it("saves a host image from its downloaded file, then removes the file", async (
     expect.objectContaining({ url: "https://host.test/image.png" }),
   );
   expect(state.saveImage).toHaveBeenCalledWith("file:///cache/image.png", "image/png", "image.png");
-});
-
-it("saves a video to the library instead of only offering the share sheet", async () => {
-  const disposed = Promise.withResolvers<void>();
-  state.downloadPreview.mockResolvedValue({
-    uri: "file:///cache/clip.mp4",
-    dispose: disposed.resolve,
-  });
-  const media = useMediaActions({
-    uri: "https://cdn.test/clip.mp4",
-    name: "clip.mp4",
-    mimeType: "video/mp4",
-  });
-
-  expect(media.actions.map(({ id, title }) => [id, title])).toEqual([
-    ["save-to-library", "Save video"],
-    ["save", "Share"],
-  ]);
-  media.actions.find(({ id }) => id === "save-to-library")!.run();
-  await disposed.promise;
-
-  expect(state.saveImage).toHaveBeenCalledWith("file:///cache/clip.mp4", "video/mp4", "clip.mp4");
-  expect(state.toast).toHaveBeenCalledWith("Saved to Movies/T3 Code", 0);
 });

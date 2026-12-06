@@ -305,6 +305,8 @@ const receiveUpload = Effect.fnUntraced(
           maxParts: UPLOAD_MAX_FILES,
           maxFileSize: UPLOAD_MAX_FILE_BYTES,
           maxTotalSize: UPLOAD_MAX_FILE_BYTES,
+          // By default a JSON part is read as a field, which would drop an uploaded `.json` file.
+          fieldMimeTypes: [],
         }),
       ),
     );

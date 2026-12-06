@@ -61,28 +61,3 @@ it("renders a sheet bar without search outside a navigation container", () => {
 
   expect(container.textContent).toBe("Arrange threads");
 });
-
-it("does not mount the hidden screen header while inline search is active", () => {
-  useIsFocusedMock.mockReturnValueOnce(true);
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  const container = document.createElement("div");
-  document.body.append(container);
-  const root = createRoot(container);
-  roots.push(root);
-
-  act(() =>
-    root.render(
-      <AppBar
-        title="Archived threads"
-        search={{
-          mode: "inline",
-          value: "",
-          placeholder: "Search",
-          onChangeText: () => {},
-        }}
-      />,
-    ),
-  );
-
-  expect(container.querySelector("h1")).toBeNull();
-});

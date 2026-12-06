@@ -53,6 +53,13 @@ against Metro). Without a cached build for this checkout it builds first, which 
 outlast the lease, so run `vp run mobile:install <ios|android> --prepare` (with
 the same `--abi`) before you open the device.
 
+For the Nitro UI client (`apps/mobile-nitro`), add `--app nitro` to the same
+commands instead of building it with Xcode or Gradle. It installs
+`com.t3tools.nitrotrial.dev` (Android: `com.t3tools.nitrotrial`); run
+`vp run start` in `apps/mobile-nitro` and pass the dev server as launch
+arguments: `-NitroUIDevServerURL <url>` on iOS, `--es NitroUIDevServerURL <url>`
+on Android (`--metro <url>` does this for a session).
+
 Start `vp run dev:client` from `apps/mobile`, or reuse a healthy Metro belonging
 to this checkout. Open its printed development-client URL with AgentDevice
 `open com.t3tools.t3code.dev <url>` and all returned target arguments.

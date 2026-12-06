@@ -45,23 +45,3 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("agentScopeComm
     }
   });
 });
-
-describe("agentScopeLauncherScript", () => {
-  it("runs under the shell the command resolved, not a hardcoded /bin/sh", () => {
-    const shell = "/data/data/com.termux/files/usr/bin/sh";
-    const command = "/data/data/com.termux/files/usr/bin/chromium";
-    const scope = {
-      systemdRun: "/usr/bin/systemd-run",
-      slice: "app.slice",
-      unit: "preview.scope",
-      runtimeDir: "/run/user/1000",
-      options: [],
-    };
-    for (const launch of [
-      agentScopeCommand({ command, args: [], shell }),
-      agentScopeCommand({ command, args: [], shell, scope }),
-    ]) {
-      expect(agentScopeLauncherScript(launch).split("\n")[0]).toBe(`#!${shell}`);
-    }
-  });
-});

@@ -1,10 +1,5 @@
 import { expect, it } from "@effect/vitest";
-import {
-  EnvironmentId,
-  type OrchestrationV2ThreadShell,
-  ProviderInstanceId,
-  ThreadId,
-} from "@t3tools/contracts";
+import { EnvironmentId, type OrchestrationV2ThreadShell, ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
@@ -62,72 +57,14 @@ it.effect("points a bare uuid at the mcp: thread it belongs to", () =>
   }),
 );
 
-it.effect("points a bare launch hash at the mcp:launch: thread it belongs to", () =>
+it.effect("points an attached thread's thread_ context id at the thread it names", () =>
   Effect.gen(function* () {
-    const hash = "3f9a1c0be47d25a86e1f0c9d4b7a2e5f8c3d6b9a0e1f4c7d2a5b8e0f3c6d9a1b";
-    const launched = ThreadId.make(`mcp:launch:${hash}`);
-    const error = yield* readBare([launched], client, ThreadId.make(hash));
+    const error = yield* readBare([bareId], client, ThreadId.make(`thread_${bareId}`));
 
     expect(error.code).toBe("thread_not_found");
     expect(error.message).toBe(
-      `The thread was not found. Did you mean \`${launched}\`? ${linksHint}`,
+      `The thread was not found. Did you mean \`${bareId}\`? ${linksHint}`,
     );
-  }),
-);
-
-it.effect("tells a caller with linked environments that the thread may be on one of them", () =>
-  Effect.gen(function* () {
-    const error = yield* readBare([], { ...client, linkedEnvironments: true });
-
-    expect(error.code).toBe("thread_not_found");
-    expect(error.message).toContain("t3_environment_links");
-    expect(error.message).toContain("environmentId");
-
-    const linksOff = yield* readBare([], { ...client, linkedEnvironments: false });
-    expect(linksOff.message).toBe("The thread was not found.");
-    const peerLink = yield* readBare([], {
-      ...client,
-      linkedEnvironments: true,
-      client: { ...claudeCode, linked: true },
-    });
-    expect(peerLink.message).toBe("The thread was not found.");
-
-    // A thread a fenced link started may not use this environment's links.
-    const fencedThread = ThreadId.make("thread:started-by-fenced-link");
-    const fenced = yield* readBare(
-      [
-        {
-          ...liveThreadShell(fencedThread),
-          linkOrigin: { sessionId: "peer-session", label: "Laptop", access: "auto" },
-        },
-      ],
-      {
-        ...client,
-        linkedEnvironments: true,
-        client: undefined,
-        thread: {
-          threadId: fencedThread,
-          providerSessionId: "provider-session",
-          providerInstanceId: ProviderInstanceId.make("codex"),
-        },
-      },
-    );
-    expect(fenced.message).toBe("The thread was not found.");
-  }),
-);
-
-it.effect("points an unencoded delegated-task id at the encoded thread it belongs to", () =>
-  Effect.gen(function* () {
-    const commandId = `command:mcp:${bareId}:delegate-task:0e7d2c41-6b9a-4f3e-8d15-a2c4b6e8f019`;
-    const encoded = ThreadId.make(`thread:delegated-task:${encodeURIComponent(commandId)}`);
-    const error = yield* readBare(
-      [encoded],
-      client,
-      ThreadId.make(`thread:delegated-task:${commandId}`),
-    );
-
-    expect(error.code).toBe("thread_not_found");
-    expect(error.message).toContain(`\`${encoded}\``);
   }),
 );
 

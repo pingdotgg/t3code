@@ -13,6 +13,7 @@ To free a default shortcut, choose **Unassign** from its row menu (**Reset to de
 | Start / finish dictation    | `mod+shift+d`     | `Esc` discards. See [Voice input](./voice-input.md).               |
 | Opposite queue/steer action | `mod+Enter`       | Uses the non-default follow-up behavior while a turn runs.         |
 | Start thread in background  | `mod+Alt+Enter`   | Also `mod+Enter` in a new thread; opens a fresh draft immediately. |
+| Send and go to next thread  | `mod+Enter`       | In an idle thread. Add `Shift` if sending needs `mod+Enter`.       |
 | Send first queued message   | `mod+Shift+Enter` | Steers if running, or starts a turn if stopped.                    |
 | Pick model                  | `mod+shift+m`     | `mod+shift+up/down` switches providers inside the picker.          |
 | Pick host / environment     | `mod+shift+h`     | Bind **Composer: Cycle Host** to step without a menu.              |
@@ -36,6 +37,7 @@ Remap under **Copy Link or Thread** and **Copy Number** in **Settings → Keybin
 
 - **Current thread** (`chat.find`, default `mod+f` outside terminals/previews): Searches all messages and plans in the thread (requires an up-to-date server). Use `Enter` / `Shift+Enter` to step through matches and `Esc` to close.
 - **Diffs** (`mod+f` inside a diff or PR Code tab): Searches all loaded files in the diff, unfolding matching files. Not configurable. Very large uncommitted diffs only search files loaded so far.
+- **PDF** (`preview.find`, default `mod+f`): Search the loaded document with the PDF pane focused. Press Esc to close Find.
 - **Browser page** (`preview.find`, default `mod+f` in a desktop browser tab): Searches the open page. If a page handles `mod+f` itself, use the browser's **⋮** menu. Not supported in web clients or streamed browser tabs.
 
 ## Hardware keyboards on iPad and Android

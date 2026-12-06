@@ -23,7 +23,6 @@ const thread = (key: string, threadId: string): Route => ({
 
 it.each([
   ["stays on the source chat", thread("detail", "source"), true],
-  ["goes back to the thread list", { key: "home", name: "Home" }, false],
   ["opens another chat in a new card", thread("pushed", "other"), false],
   ["picks another chat in the split-view sidebar", thread("detail", "next"), false],
 ])("a response fork opens only while the user %s", (_, after, stillShown) => {

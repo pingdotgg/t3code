@@ -680,3 +680,26 @@ internal object AndroidHitchMonitor {
     attachedActivity = null
   }
 }
+
+private val fontAssets = mutableMapOf<String, android.graphics.Typeface>()
+
+/**
+ * A font imported in JS, by its asset name: a `res/font` entry in a built app, or the file the
+ * dev server's copy was written to (nitro-ui-renderer's AssetFonts, which is internal to it).
+ */
+internal fun loadFontAsset(context: Context, name: String): android.graphics.Typeface? {
+  if (name.isEmpty()) return null
+  fontAssets[name]?.let { return it }
+  val id = context.resources.getIdentifier(name, "font", context.packageName)
+  val typeface =
+    runCatching {
+      if (id != 0) {
+        context.resources.getFont(id)
+      } else {
+        val file = java.io.File(java.io.File(context.cacheDir, "fonts"), name)
+        if (file.exists()) android.graphics.Typeface.createFromFile(file) else null
+      }
+    }.getOrNull()
+  if (typeface != null) fontAssets[name] = typeface
+  return typeface
+}

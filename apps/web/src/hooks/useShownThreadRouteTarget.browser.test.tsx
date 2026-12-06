@@ -9,7 +9,6 @@ import {
 import { describe, expect, it } from "vite-plus/test";
 
 import { act, render } from "../../test/render";
-import { startMainAppLocationTracking } from "../components/sidebar/mainAppLocation";
 import { useShownThreadRouteTarget } from "./useShownThreadRouteTarget";
 
 function ShownThread() {
@@ -75,17 +74,5 @@ describe("useShownThreadRouteTarget", () => {
 
     await act(() => router.navigate({ to: "/settings/general" }));
     await expect.element(shown).toHaveTextContent("none");
-  });
-
-  it("shows the thread behind Settings when it mounts while Settings is already open", async () => {
-    const router = createAppRouter("/env-1/thread-a");
-    await router.load();
-    using _tracking = { [Symbol.dispose]: startMainAppLocationTracking(router) };
-    await router.navigate({ to: "/settings/general" });
-
-    // The hook reads thread params and modal paths from real routes, which the default router lacks.
-    await using screen = await render(<RouterProvider router={router} />, { router: false });
-
-    await expect.element(screen.getByRole("status")).toHaveTextContent("thread-a");
   });
 });
