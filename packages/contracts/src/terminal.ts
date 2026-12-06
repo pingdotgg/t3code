@@ -164,12 +164,14 @@ export function retainedTerminalHistory(history: string, maxBytes: number): stri
     return "";
   }
 
-  const encoded = historyEncoder.encode(history);
-  if (encoded.byteLength <= maxBytes) {
+  // Each UTF-16 unit encodes to at least one UTF-8 byte; +1 ensures a split leading surrogate falls outside maxBytes.
+  const suffix = history.length > maxBytes + 1 ? history.slice(-(maxBytes + 1)) : history;
+  const encoded = historyEncoder.encode(suffix);
+  if (suffix.length === history.length && encoded.byteLength <= maxBytes) {
     return history;
   }
 
-  let start = encoded.byteLength - maxBytes;
+  let start = Math.max(0, encoded.byteLength - maxBytes);
   while (start < encoded.length) {
     const byte = encoded[start];
     if (byte === undefined || (byte & 0b1100_0000) !== 0b1000_0000) {
@@ -185,8 +187,17 @@ export function retainedTerminalHistory(history: string, maxBytes: number): stri
     0,
     history.length - retained.length,
   );
-  const { end, control, replacementCount } = scanSnapshotContinuation(state, retained);
-  const tail = retained.slice(end);
+  if (state === TERMINAL_SEQUENCE_GROUND) return retained;
+  const escape = retained.indexOf("\u001b");
+  const {
+    state: next,
+    end,
+    control,
+    replacementCount,
+  } = scanSnapshotContinuation(state, retained, escape < 0 ? retained.length : escape);
+  const tail = retained.slice(
+    next !== TERMINAL_SEQUENCE_GROUND && retained[end + 1] === "\\" ? end + 2 : end,
+  );
   if (replacementCount === 0) return control + tail;
   // The two-byte ESC form fits where the consumed code point did. Each replacement
   // glyph takes three bytes, so keep only as many as fit alongside the control and tail.
@@ -203,13 +214,7 @@ export function retainTerminalSnapshotHistory(history: string, maxBytes: number)
   if (start < 0 || retained.includes("\u001b")) return { history: retained };
   const state = terminalSequenceStateAfter(TERMINAL_SEQUENCE_GROUND, history, start);
   if (state === TERMINAL_SEQUENCE_GROUND) return { history: retained };
-  const pending = history.slice(start);
-  const pendingBytes = historyEncoder.encode(pending).byteLength;
-  if (pendingBytes > maxBytes) return { history: retained, historySequenceState: state };
-  // Keep controls recovered from the clipped prefix that still fit beside the pending sequence.
-  return {
-    history: retainedTerminalHistory(history.slice(0, start), maxBytes - pendingBytes) + pending,
-  };
+  return { history: retained, historySequenceState: state };
 }
 
 const TrimmedNonEmptyStringSchema = TrimmedNonEmptyString;
@@ -256,6 +261,8 @@ export const TerminalObserveInput = Schema.Struct({
   ...TerminalSessionInput.fields,
   // The viewer can skip a discarded prefix using the snapshot's parser state.
   supportsSnapshotSequenceState: Schema.optional(Schema.Boolean),
+  // Snapshots carry only the history a client this bounded keeps; older servers ignore it.
+  maxHistoryBytes: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
 });
 export type TerminalObserveInput = Schema.Codec.Encoded<typeof TerminalObserveInput>;
 
@@ -271,8 +278,6 @@ export const TerminalAttachInput = Schema.Struct({
   restartIfNotRunning: Schema.optional(Schema.Boolean),
   // Resubscriptions preserve stopped terminals; unknown IDs recover after a server restart.
   resume: Schema.optional(Schema.Boolean),
-  // Snapshots carry only the history a client this bounded keeps; older servers ignore it.
-  maxHistoryBytes: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
 });
 export type TerminalAttachInput = typeof TerminalAttachInput.Type;
 

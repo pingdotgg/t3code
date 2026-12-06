@@ -74,10 +74,9 @@ export function displayedPlanMarkdown(planMarkdown: string): {
   }
   const body = lines.slice(start).join("\n");
   if (title && title.index > contentStart) {
-    const before = lines
-      .slice(firstPreambleBlock?.start ?? contentStart, title.index)
-      .join("\n")
-      .trimEnd();
+    const beforeLines = lines.slice(firstPreambleBlock?.start ?? contentStart, title.index);
+    while (beforeLines.at(-1)?.trim() === "") beforeLines.pop();
+    const before = beforeLines.join("\n");
     if (!body) return { markdown: before };
     // A link definition keeps adjacent lists separate even when mobile strips HTML comments.
     // Use a label absent from the plan so the definition cannot resolve an authored reference.
