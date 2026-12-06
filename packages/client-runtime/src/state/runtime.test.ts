@@ -3,6 +3,10 @@ import { vi } from "vite-plus/test";
 import {
   DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
   EnvironmentId,
+  IssueTrackerKind,
+  ProjectId,
+  type IssueCandidates,
+  type IssueCandidatesInput,
   type ReviewDiffPreviewInput,
   type ReviewDiffPreviewResult,
   type PreviewEvent,
@@ -38,6 +42,7 @@ import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { EnvironmentRpcUnavailableError } from "../rpc/client.ts";
 import type * as RpcSession from "../rpc/session.ts";
+import { createIssueEnvironmentAtoms } from "./issues.ts";
 import { createReviewEnvironmentAtoms } from "./review.ts";
 import { createPreviewEnvironmentAtoms } from "./preview.ts";
 import type { QueryPersistence } from "./queryPersistence.ts";
@@ -238,6 +243,81 @@ it.effect("keeps complete review metadata visible while a refresh is held", () =
       expect(value?.sources[0]!.files).toHaveLength(2);
     }).pipe(Effect.ensuring(Deferred.succeed(release, undefined)));
     expect((yield* readEnvironmentQuery(registry, atom)).sources[0]!.diffHash).toBe("2");
+  }),
+);
+
+it.effect("reuses issue picker candidates within the same repository and project", () =>
+  Effect.gen(function* () {
+    const reads: IssueCandidatesInput[] = [];
+    const answer: IssueCandidates = {
+      labels: [{ name: "bug", description: "Something went wrong", color: "f00" }],
+      assignees: [],
+      truncated: false,
+    };
+    const rpcSession = {
+      client: {
+        [WS_METHODS.issuesCandidates]: (input: IssueCandidatesInput) =>
+          Effect.sync(() => {
+            reads.push(input);
+            return answer;
+          }),
+      },
+    } as unknown as RpcSession.RpcSession;
+    const { runtime } = yield* makeEnvironmentQueryHarness(Effect.void, { rpcSession });
+    const { candidates } = createIssueEnvironmentAtoms(runtime);
+    const environmentId = QUERY_ENVIRONMENT.environmentId;
+    const input = {
+      projectId: ProjectId.make("app"),
+      tracker: IssueTrackerKind.make("github"),
+      host: "github.com",
+      scope: "acme/app",
+    };
+    const first = { ...input, key: "1" };
+    const second = { ...input, key: "2", url: "https://github.com/acme/app/issues/2" };
+    const listScope = {
+      scope: input.scope,
+      host: input.host,
+      tracker: input.tracker,
+      projectId: input.projectId,
+    };
+
+    const registry = yield* mountEnvironmentQuery(candidates({ environmentId, input: first }));
+    expect(
+      yield* readEnvironmentQuery(registry, candidates({ environmentId, input: first })),
+    ).toEqual(answer);
+    expect(
+      yield* readEnvironmentQuery(registry, candidates({ environmentId, input: second })),
+    ).toEqual(answer);
+    expect(
+      yield* readEnvironmentQuery(registry, candidates({ environmentId, input: listScope })),
+    ).toEqual(answer);
+    expect(reads).toEqual([input]);
+
+    const search = { ...input, query: "someone outside the first page" };
+    const otherSearch = { ...input, query: "another assignee" };
+    for (const target of [
+      { ...first, query: search.query },
+      { ...second, query: search.query },
+      otherSearch,
+    ]) {
+      expect(
+        yield* readEnvironmentQuery(registry, candidates({ environmentId, input: target })),
+      ).toEqual(answer);
+    }
+    expect(reads).toEqual([input, search, otherSearch]);
+
+    const otherTargets = [
+      { environmentId, input: { ...input, projectId: ProjectId.make("another") } },
+      { environmentId, input: { ...input, host: "enterprise.example.test" } },
+      { environmentId, input: { ...input, scope: "acme/other" } },
+      { environmentId, input: { ...input, tracker: IssueTrackerKind.make("forgejo") } },
+      { environmentId: EnvironmentId.make("another-environment"), input },
+    ];
+    for (const target of otherTargets) {
+      const count = reads.length;
+      expect(yield* readEnvironmentQuery(registry, candidates(target))).toEqual(answer);
+      expect(reads).toHaveLength(count + 1);
+    }
   }),
 );
 
