@@ -1,4 +1,5 @@
 import * as NodeModule from "node:module";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 
 const requireFromNative = NodeModule.createRequire(
@@ -73,6 +74,7 @@ vi.mock("../../../state/threads", () => ({
 }));
 
 import {
+  forgetWorkspaceThread,
   lastOpenedThreadKeyAtom,
   launchWorkspaceURL,
   recordWorkspaceSelections,
@@ -142,4 +144,10 @@ it("remembers the last opened thread across returning to Home and ignores drafts
     ]),
   );
   expect(mockRegistry.get(lastOpenedThreadKeyAtom)).toBe(`${ENVIRONMENT_ID}:thread-2`);
+
+  // Forgetting a different thread keeps the remembered key; forgetting the matching one clears it.
+  forgetWorkspaceThread(EnvironmentId.make(ENVIRONMENT_ID), ThreadId.make(MCP_THREAD_ID));
+  expect(mockRegistry.get(lastOpenedThreadKeyAtom)).toBe(`${ENVIRONMENT_ID}:thread-2`);
+  forgetWorkspaceThread(EnvironmentId.make(ENVIRONMENT_ID), ThreadId.make("thread-2"));
+  expect(mockRegistry.get(lastOpenedThreadKeyAtom)).toBeNull();
 });

@@ -196,6 +196,9 @@ export function forgetWorkspaceThread(environmentId: EnvironmentId, threadId: Th
   const { threads, ...rest } = selections;
   if (threads && sameThread(threads, { environmentId, threadId })) selections = rest;
   if (reopened && sameThread(reopened, { environmentId, threadId })) reopened = undefined;
+  if (appAtomRegistry.get(lastOpenedThreadKeyAtom) === scopedThreadKey(environmentId, threadId)) {
+    appAtomRegistry.set(lastOpenedThreadKeyAtom, null);
+  }
 }
 
 /** Whether the window lays the workspace out in columns, by the rule the layout itself uses. */

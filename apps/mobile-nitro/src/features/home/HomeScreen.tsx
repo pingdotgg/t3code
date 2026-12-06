@@ -1,8 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
+import { parseScopedThreadKey, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type {
   EnvironmentProject,
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
+import { resolveListedAncestorThreadRef } from "@t3tools/client-runtime/state/threads";
 import {
   buildThreadListV2Items,
   buildThreadListV2ListItems,
@@ -47,6 +49,7 @@ import {
   THREAD_JUMP_KEYBINDING_COMMANDS,
 } from "@t3tools/contracts";
 import { foldSearchQuery, rankMessageMatches } from "@t3tools/shared/paletteSearch";
+import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { Platform } from "nitro-ui-core";
@@ -98,7 +101,11 @@ import {
 import { useTheme } from "../../ui/theme.ts";
 import { isListScrolling, waitForScrollIdle } from "../../ui/uikit.ts";
 import { HostPressurePill } from "./HostPressurePill.tsx";
-import { openAppLink, useSelectedSplitDetail } from "../../navigation/rootNavigation.ts";
+import {
+  openAppLink,
+  useLastOpenedThreadKey,
+  useSelectedSplitDetail,
+} from "../../navigation/rootNavigation.ts";
 import { selectSplitDetail, useIsSplitExpanded, useSplitRole } from "../../navigation/splitView.ts";
 import {
   nextEnvironmentId,
@@ -348,6 +355,26 @@ function ChatsStartupTrace() {
   return null;
 }
 
+const NULL_LISTED_THREAD_KEY_ATOM = Atom.make<string | null>(null).pipe(Atom.keepAlive);
+
+const listedRowThreadKeyAtom = Atom.family((threadKey: string) =>
+  Atom.make((get): string | null => {
+    const ref = parseScopedThreadKey(threadKey);
+    if (ref === null) return threadKey;
+    const rowRef = resolveListedAncestorThreadRef(
+      ref,
+      get(environmentThreadShells.quietThreadShellsAtom),
+    );
+    return scopedThreadKey(rowRef);
+  }),
+);
+
+function useListedRowThreadKey(threadKey: string | null): string | null {
+  return useAtomValue(
+    threadKey === null ? NULL_LISTED_THREAD_KEY_ATOM : listedRowThreadKeyAtom(threadKey),
+  );
+}
+
 function ChatsContent() {
   const focused = useIsFocused();
   const theme = useTheme();
@@ -358,13 +385,16 @@ function ChatsContent() {
   const splitExpanded = useIsSplitExpanded();
   const inSidebar = splitRole === "sidebar" && splitExpanded;
   const selectedSplitDetail = useSelectedSplitDetail("Chats");
-  const selectedThreadKey =
-    splitRole === "sidebar" &&
+  const openThreadKey =
+    inSidebar &&
     selectedSplitDetail?.name === "Thread" &&
     typeof selectedSplitDetail.params.environmentId === "string" &&
     typeof selectedSplitDetail.params.threadId === "string"
       ? `${selectedSplitDetail.params.environmentId}:${selectedSplitDetail.params.threadId}`
       : null;
+  const lastOpenedThreadKey = useLastOpenedThreadKey();
+  const shelfSelectedThreadKey = useListedRowThreadKey(openThreadKey);
+  const selectedThreadKey = useListedRowThreadKey(inSidebar ? openThreadKey : lastOpenedThreadKey);
   const [query, setQuery] = useState("");
   const searchQuery = query.trim();
   const shells = useAtomValue(
@@ -650,7 +680,7 @@ function ChatsContent() {
         isWorking: inbox.isWorking,
         snoozedShelfExpanded,
         settledShelfExpanded,
-        selectedThreadKey,
+        selectedThreadKey: shelfSelectedThreadKey,
       }),
     [
       pendingOrder,
@@ -661,7 +691,7 @@ function ChatsContent() {
       searchMatches,
       searchProjectTitleByKey,
       searchEnvironmentLabelById,
-      selectedThreadKey,
+      shelfSelectedThreadKey,
       settlementEnvironmentIds,
       snoozeEnvironmentIds,
       settledVisibleCount,
