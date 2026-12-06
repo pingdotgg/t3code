@@ -1,7 +1,9 @@
 import { RunId } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  isProjectionBehindShell,
   nextThreadAnnouncement,
   type ThreadActivitySnapshot,
   type ThreadAnnouncementMemory,
@@ -55,5 +57,90 @@ describe("nextThreadAnnouncement", () => {
         idle(secondRun, "completed"),
       ]),
     ).toEqual(["Needs approval", "Needs your input", "Done"]);
+  });
+});
+
+describe("isProjectionBehindShell", () => {
+  const makeProjection = (
+    runs: ReadonlyArray<{ readonly id: RunId; readonly status: ThreadActivitySnapshot["runStatus"] }>,
+  ) =>
+    ({
+      thread: { id: "thread-1", providerInstanceId: "claude" },
+      runs: runs.map((run, index) => ({
+        id: run.id,
+        ordinal: index + 1,
+        status: run.status,
+        requestedAt: DateTime.makeUnsafe("2026-12-03T10:26:14Z"),
+        startedAt: DateTime.makeUnsafe("2026-12-03T10:26:14Z"),
+        completedAt:
+          run.status === "completed" ? DateTime.makeUnsafe("2026-12-03T10:27:10Z") : null,
+        activeAttemptId: null,
+        providerInstanceId: "claude",
+      })),
+      turnItems: [],
+      providerSessions: [],
+      providerTurns: [],
+      messages: [],
+    }) as unknown as Parameters<typeof isProjectionBehindShell>[0];
+
+  it("detects when a cached projection lags behind the shell without mistaking an ahead detail", () => {
+    const staleRunning = makeProjection([{ id: firstRun, status: "running" }]);
+    const aheadRunning = makeProjection([
+      { id: firstRun, status: "completed" },
+      { id: secondRun, status: "running" },
+    ]);
+    const shellCompletedFirst = {
+      latestRun: {
+        runId: firstRun,
+        status: "completed" as const,
+        requestedAt: "2026-12-03T10:26:14Z",
+        startedAt: "2026-12-03T10:26:14Z",
+        completedAt: "2026-12-03T10:27:10Z",
+        assistantMessageId: null,
+      },
+    };
+    const shellCompletedSecond = {
+      latestRun: {
+        runId: secondRun,
+        status: "completed" as const,
+        requestedAt: "2026-12-06T11:03:50Z",
+        startedAt: "2026-12-06T11:03:50Z",
+        completedAt: "2026-12-06T11:03:54Z",
+        assistantMessageId: null,
+      },
+    };
+
+    expect(isProjectionBehindShell(staleRunning, shellCompletedFirst)).toBe(true);
+    expect(isProjectionBehindShell(staleRunning, shellCompletedSecond)).toBe(true);
+    expect(isProjectionBehindShell(aheadRunning, shellCompletedFirst)).toBe(false);
+    expect(isProjectionBehindShell(aheadRunning, { latestRun: null })).toBe(false);
+
+    const boundedNewer = makeProjection([{ id: secondRun, status: "running" }]);
+    expect(
+      isProjectionBehindShell(
+        {
+          ...boundedNewer!,
+          runs: boundedNewer!.runs.map((run) => ({
+            ...run,
+            requestedAt: DateTime.makeUnsafe("2026-12-06T12:00:00Z"),
+          })),
+        } as unknown as Parameters<typeof isProjectionBehindShell>[0],
+        shellCompletedFirst,
+      ),
+    ).toBe(false);
+
+    const retriedFirst = makeProjection([{ id: firstRun, status: "preparing" }]);
+    expect(
+      isProjectionBehindShell(
+        {
+          ...retriedFirst!,
+          runs: retriedFirst!.runs.map((run) => ({
+            ...run,
+            requestedAt: DateTime.makeUnsafe("2026-12-06T12:00:00Z"),
+          })),
+        } as unknown as Parameters<typeof isProjectionBehindShell>[0],
+        shellCompletedFirst,
+      ),
+    ).toBe(false);
   });
 });

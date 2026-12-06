@@ -1449,8 +1449,11 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   // A subagent can settle on the server without an event a replay would carry, so a cached
   // live subagent opens with a snapshot rather than resuming from the saved cursor.
   const forceSnapshot = yield* Ref.make(
-    Option.exists(cachedThread, (thread) =>
-      thread.subagents.some((subagent) => isOrchestrationV2WorkActive(subagent.status)),
+    Option.exists(
+      cachedThread,
+      (thread) =>
+        thread.subagents.some((subagent) => isOrchestrationV2WorkActive(subagent.status)) ||
+        pendingBackgroundTurnItems(thread).length > 0,
     ),
   );
   const deltaResyncs = yield* Ref.make(0);
