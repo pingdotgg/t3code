@@ -43,6 +43,7 @@ import {
 } from "@t3tools/source-control-core/server/PullRequestProvider";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import { forkParked } from "../serverActivation.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { isTerminalRunStatus } from "./ThreadManagementService.ts";
@@ -53,6 +54,8 @@ import {
   pullRequestWatchEndMessage,
   pullRequestWatchMessage,
 } from "./pullRequestWatch.ts";
+
+import { remarkActiveAt, requiresOwnPostsSettings } from "./pullRequestWatch.core.ts";
 
 /** Checks take minutes; faster sweeps waste the account's shared host quota. */
 const SWEEP_MINUTES = 2;
@@ -223,6 +226,8 @@ function watchesEqual(left: ThreadPullRequestWatch, right: ThreadPullRequestWatc
     (left.approvalAnnounced ?? false) === (right.approvalAnnounced ?? false) &&
     left.remarksThrough === right.remarksThrough &&
     left.remarkIds.join("\n") === right.remarkIds.join("\n") &&
+    JSON.stringify(left.suppressedRemarks ?? []) ===
+      JSON.stringify(right.suppressedRemarks ?? []) &&
     left.conflicting === right.conflicting &&
     left.rebaseRequired === right.rebaseRequired &&
     left.mergeQueueRemovalId === right.mergeQueueRemovalId &&
@@ -247,6 +252,7 @@ export const make = Effect.gen(function* () {
   const engine = yield* Orchestrator.OrchestratorV2;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const pullRequests = yield* PullRequestService.PullRequestService;
+  const settingsService = yield* ServerSettings.ServerSettingsService;
   const random = yield* SecureRandom.SecureRandom;
   const bootedAt = yield* Clock.currentTimeMillis;
   const lives = new Map<string, WatchLife>();
@@ -395,7 +401,7 @@ export const make = Effect.gen(function* () {
       if (activity.commentsTruncated && activity.reviewThreadsTruncated !== false) return null;
 
       const visibleThrough = activity.comments.reduce(
-        (latest, comment) => Math.max(latest, Date.parse(comment.editedAt ?? comment.createdAt)),
+        (latest, comment) => Math.max(latest, Date.parse(remarkActiveAt(comment))),
         0,
       );
       const paginated = activity.reviewThreads.filter(
@@ -732,6 +738,22 @@ export const make = Effect.gen(function* () {
           fingerprint === null ? QUIET_REREAD_MS : FINGERPRINT_REREAD_MS,
         )
       : null;
+    const needsSettings = group.targets.some((target) =>
+      requiresOwnPostsSettings(target.watch, detail, remarks),
+    );
+    const settings = needsSettings
+      ? yield* settingsService.getTrustedSettings.pipe(Effect.orElseSucceed(() => null))
+      : null;
+    const settingsUnavailable = needsSettings && settings === null;
+    const since = settings?.pullRequestWatchOwnPostsSince;
+    const ownPostsSince = {
+      ...(settings?.pullRequestWatchOwnPostsInOwnedRepos && since?.ownedRepos !== undefined
+        ? { ownedRepos: since.ownedRepos }
+        : {}),
+      ...(settings?.pullRequestWatchOwnPostsEverywhere && since?.everywhere !== undefined
+        ? { everywhere: since.everywhere }
+        : {}),
+    };
     lastReads.set(group.key, {
       at:
         plan.activity || last === undefined
@@ -741,13 +763,25 @@ export const make = Effect.gen(function* () {
       inFlight:
         detail.mergeability === "unknown" ||
         detail.checks.some((check) => check.status === "pending"),
-      remarksComplete: plan.activity ? remarks !== null : (last?.remarksComplete ?? false),
+      remarksComplete: settingsUnavailable
+        ? false
+        : plan.activity
+          ? remarks !== null
+          : (last?.remarksComplete ?? false),
       watches: new Set(group.targets.map(watchKey)),
       status: fingerprint?.status ?? null,
       remarks: fingerprint?.remarks ?? null,
     });
     yield* eachTarget(group, (target) => {
-      const report = evaluatePullRequestWatch(target.watch, detail, remarks, now);
+      const deferred =
+        settingsUnavailable && requiresOwnPostsSettings(target.watch, detail, remarks);
+      const report = evaluatePullRequestWatch(
+        target.watch,
+        detail,
+        deferred ? null : remarks,
+        now,
+        ownPostsSince,
+      );
       if (report.changes.length > 0) {
         const wake = {
           ...pullRequestWatchMessage({

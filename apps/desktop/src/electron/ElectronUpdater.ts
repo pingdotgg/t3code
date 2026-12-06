@@ -6,7 +6,14 @@ import * as Scope from "effect/Scope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { app } from "electron";
 
-import { AppImageUpdater, NsisUpdater, autoUpdater } from "electron-updater";
+import { AppImageUpdater, MacUpdater, NsisUpdater, autoUpdater } from "electron-updater";
+
+import {
+  macAppBundlePath,
+  needsBundleSwap,
+  resolveMacUpdateArchitecture,
+  stageBundleSwap,
+} from "./macBundleUpdate.ts";
 
 type AutoUpdater = typeof autoUpdater;
 type SpawnLog = (cmd: string, args?: Array<string>, ...rest: Array<unknown>) => Promise<boolean>;
@@ -218,23 +225,54 @@ export const make = ElectronUpdater.of({
     isForceRunAfter,
   }) {
     const executable = yield* HostProcess.ExecutablePath;
+    const arch = yield* HostProcess.Architecture;
     const environment = yield* HostProcess.Environment;
-    return yield* Effect.suspend(() => {
-      const channel = autoUpdater.channel;
-      if (autoUpdater instanceof AppImageUpdater) relaunchWithoutInheritedDescriptors(autoUpdater);
-      if (autoUpdater instanceof NsisUpdater) {
-        relaunchWithWindowsEnvironment(autoUpdater, executable, environment);
-      }
-      return Effect.try({
-        try: () => autoUpdater.quitAndInstall(isSilent, isForceRunAfter),
-        catch: (cause) =>
-          new ElectronUpdaterQuitAndInstallError({
-            channel,
-            isSilent,
-            isForceRunAfter,
-            cause,
-          }),
-      });
+    const channel = autoUpdater.channel;
+    if (autoUpdater instanceof AppImageUpdater) relaunchWithoutInheritedDescriptors(autoUpdater);
+    if (autoUpdater instanceof NsisUpdater) {
+      relaunchWithWindowsEnvironment(autoUpdater, executable, environment);
+    }
+    const toError = (cause: unknown) =>
+      new ElectronUpdaterQuitAndInstallError({ channel, isSilent, isForceRunAfter, cause });
+    const bundlePath = autoUpdater instanceof MacUpdater ? macAppBundlePath(executable) : null;
+    if (
+      bundlePath !== null &&
+      (yield* Effect.try({ try: () => needsBundleSwap(bundlePath, environment), catch: toError }))
+    ) {
+      const downloaded = (
+        autoUpdater as unknown as {
+          downloadedUpdateHelper: {
+            file: string | null;
+            versionInfo: { version: string } | null;
+            fileInfo: { info: { url: string; signature?: string } } | null;
+          } | null;
+        }
+      ).downloadedUpdateHelper;
+      return yield* Effect.tryPromise({
+        try: () => {
+          const zipPath = downloaded?.file;
+          const version = downloaded?.versionInfo?.version;
+          const file = downloaded?.fileInfo?.info;
+          if (!zipPath || !version || !file) throw new Error("No downloaded update to install.");
+          return stageBundleSwap({
+            zipPath,
+            bundlePath,
+            version,
+            signature: file.signature,
+            arch: resolveMacUpdateArchitecture(
+              file.url,
+              arch,
+              app.runningUnderARM64Translation === true,
+            ),
+            relaunch: isForceRunAfter,
+          });
+        },
+        catch: toError,
+      }).pipe(Effect.andThen(Effect.sync(() => app.quit())));
+    }
+    return yield* Effect.try({
+      try: () => autoUpdater.quitAndInstall(isSilent, isForceRunAfter),
+      catch: toError,
     });
   }),
   on: Effect.fn("ElectronUpdater.on")(function (eventName, listener) {

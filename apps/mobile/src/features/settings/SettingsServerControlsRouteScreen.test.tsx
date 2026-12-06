@@ -61,7 +61,9 @@ vi.mock("../../state/session", () => ({
     ),
 }));
 vi.mock("../../state/server", () => ({ serverEnvironment: { updateSettings: {} } }));
-vi.mock("../../state/environments", () => ({ useEnvironments: () => ({ environments: [] }) }));
+vi.mock("../../state/environments", () => ({
+  useEnvironments: () => ({ environments: mocks.targets }),
+}));
 vi.mock("../../state/use-atom-command", () => ({
   useAtomCommand: () => mocks.updateSettings,
 }));
@@ -147,6 +149,8 @@ import {
   SettingsWorktreesRouteScreen,
 } from "./SettingsServerControlsRouteScreen";
 
+import { SettingsLabsRouteScreen } from "./ThreadSettingsSections";
+
 function environment(environmentId: string, label: string) {
   return {
     environmentId,
@@ -159,7 +163,11 @@ function environment(environmentId: string, label: string) {
         sidebarAutoSettleOnMerge: false,
       },
       environment: {
-        capabilities: { projectSettingsOverrides: true, threadAutoSettlement: true },
+        capabilities: {
+          projectSettingsOverrides: true,
+          threadAutoSettlement: true,
+          pullRequestWatchOwnPosts: undefined as boolean | undefined,
+        },
       },
     },
   };
@@ -185,6 +193,19 @@ afterEach(() => {
 });
 
 describe("SettingsServerControlsRouteScreen", () => {
+  it("hides own-post Labs switches on an older server", () => {
+    act(() => root.render(<SettingsLabsRouteScreen />));
+    expect(container.textContent).not.toContain("Include posts from the monitoring GitHub account");
+    mocks.targets[0]!.serverConfig.environment.capabilities = {
+      ...mocks.targets[0]!.serverConfig.environment.capabilities,
+      pullRequestWatchOwnPosts: true,
+    };
+    act(() => root.render(<SettingsLabsRouteScreen key="supported" />));
+    expect(container.textContent).toContain(
+      "Include posts from the monitoring GitHub account on every watched GitHub PR",
+    );
+  });
+
   it("sends a draft saved during a pending write once that write settles", async () => {
     const pending = Promise.withResolvers<AsyncResult.Success<void>>();
     mocks.updateSettings.mockReturnValueOnce(pending.promise);

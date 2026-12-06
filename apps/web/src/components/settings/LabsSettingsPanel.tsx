@@ -7,6 +7,7 @@ import { hasCloudPublicConfig } from "~/cloud/publicConfig";
 import { useT3ConnectAuthPrompt } from "../clerk/useT3ConnectAuthPrompt";
 import { Button } from "../ui/button";
 import { Switch } from "../ui/switch";
+import { supportsPullRequestWatchOwnPosts } from "./scopedSettings";
 import { ScopedSwitch } from "./ScopedSwitch";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
@@ -25,11 +26,61 @@ export function LabsSettingsPanel() {
         {hasCloudPublicConfig() ? <GuestLinksRowWithSignIn /> : <GuestLinksRow />}
         <LinkedEnvironmentsRow />
         <PromptSuggestionsRow />
+        <PullRequestWatchOwnPostsRows />
         <SimlockHostsRow />
         <FastWorktreeCheckoutRow />
       </SettingsSection>
     </SettingsPageContainer>
   );
+}
+
+function PullRequestWatchOwnPostsRows() {
+  const { scope, connectedEnvironments } = useSettingsScope();
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  const rows = [
+    {
+      id: "pr-watch-own-posts-owned",
+      setting: "pullRequestWatchOwnPostsInOwnedRepos",
+      title: gt("Detect my posts in repositories I own"),
+      description: gt(
+        "Include posts from the monitoring GitHub account when it directly owns the PR’s merge target.",
+      ),
+    },
+    {
+      id: "pr-watch-own-posts-everywhere",
+      setting: "pullRequestWatchOwnPostsEverywhere",
+      title: gt("Detect my posts in all repositories"),
+      description: gt(
+        "Include posts from the monitoring GitHub account on every watched GitHub PR, regardless of who owns the repository.",
+      ),
+    },
+  ] as const;
+  if (
+    scope.kind === "project" ||
+    scope.kind === "checkout" ||
+    !supportsPullRequestWatchOwnPosts(connectedEnvironments)
+  )
+    return null;
+  return rows.map(({ id, setting, title, description }) => (
+    <SettingsRow
+      key={id}
+      serverScoped
+      {...searchableSetting(id)}
+      settingKeys={[setting]}
+      description={description}
+      control={
+        <ScopedSwitch
+          settingKeys={[setting]}
+          checked={settings[setting]}
+          onCheckedChange={(checked) => updateSettings({ [setting]: Boolean(checked) })}
+          aria-label={title}
+        />
+      }
+    />
+  ));
 }
 
 function BoringSidebarMultilineRow() {
