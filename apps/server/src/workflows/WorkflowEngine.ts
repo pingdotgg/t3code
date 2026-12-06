@@ -14,6 +14,7 @@ import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -284,6 +285,21 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     if (wait !== undefined) yield* seeTurn(wait);
   });
 
+  // A start cut off between its row and the engine left a run nothing executes. Executing one
+  // the engine has is a no-op.
+  const dispatch = (row: WorkflowStore.RunRow) => {
+    const engine = byTag.get(row.engine_tag);
+    if (engine === undefined || row.input_json === null) return Effect.void;
+    return withEngine(
+      engine.execute(
+        { idempotencyKey: row.idempotency_key, input: WorkflowStore.jsonValue(row.input_json) },
+        { discard: true },
+      ),
+    );
+  };
+  const dispatched = new Set<string>();
+  const handingOver = new Map<string, Deferred.Deferred<void>>();
+
   const start: Workflows["Service"]["start"] = Effect.fn("Workflows.start")(
     function* (name, input, options) {
       // A parent written against one version of a child must not get another one's payload.
@@ -312,20 +328,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
             problem: `Run ${earlier.run_id} of ${name} was started by something else under this key, so it cannot be invoked. Give the invoke a key of its own.`,
           });
         }
-        // A start cut off between its row and the engine left a run nothing executes. Executing
-        // one the engine has is a no-op.
-        const its = byTag.get(earlier.engine_tag);
-        if (earlier.ended_at === null && its !== undefined && earlier.input_json !== null) {
-          yield* withEngine(
-            its.execute(
-              {
-                idempotencyKey: earlier.idempotency_key,
-                input: WorkflowStore.jsonValue(earlier.input_json),
-              },
-              { discard: true },
-            ),
-          );
-        }
+        if (earlier.ended_at === null) yield* dispatch(earlier);
         return { runId: earlier.run_id };
       });
       const earlier = yield* store.runByKey(name, options.idempotencyKey);
@@ -787,6 +790,30 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     // Resumed already, and held back until it has its places again or its engine is resumed.
     if (yield* store.placesPending(row.run_id)) return;
     const result = yield* withEngine(engine.poll(row.run_id));
+    // No result may be a start cut off before the engine got it: once a process is enough,
+    // but a dispatch that failed is tried again by the next sweep.
+    if (Option.isNone(result) && !dispatched.has(row.run_id)) {
+      // A cancel's interrupt finds nothing the engine has not got yet, so a cancel waits for a
+      // hand-off in flight, and a run being cancelled or ended since this row was read is not
+      // handed over. Checked and marked with no yield between, as `cancelRun` marks and checks.
+      if (cancelling.has(row.run_id) || handingOver.has(row.run_id)) return;
+      const handedOver = Deferred.makeUnsafe<void>();
+      handingOver.set(row.run_id, handedOver);
+      yield* Effect.gen(function* () {
+        const now = yield* store.run(row.run_id);
+        if (now === undefined || now.ended_at !== null) return;
+        yield* dispatch(row);
+        dispatched.add(row.run_id);
+      }).pipe(
+        Effect.ensuring(
+          Effect.suspend(() => {
+            handingOver.delete(row.run_id);
+            return Deferred.succeed(handedOver, undefined);
+          }),
+        ),
+      );
+      return;
+    }
     if (Option.isNone(result) || result.value._tag !== "Suspended") return;
     if (result.value.failed !== true) return;
     const cause = result.value.cause;
@@ -1357,6 +1384,8 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     const engine = byTag.get(row.engine_tag);
     cancelling.add(runId);
     const cancelled = yield* Effect.gen(function* () {
+      const handedOver = handingOver.get(runId);
+      if (handedOver !== undefined) yield* Deferred.await(handedOver);
       // Ended first, so nothing the run still does can be recorded as its outcome. A run that
       // finished in the meantime keeps its own ending, and its cleanup is its own. Not cut off
       // midway: the engine would go on with a cancelled run, or its parent wait forever.
