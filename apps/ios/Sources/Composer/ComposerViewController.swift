@@ -424,7 +424,10 @@ final class ComposerViewController: UIViewController, UITextViewDelegate {
         add.accessibilityLabel = String(localized: "Attach")
         add.showsMenuAsPrimaryAction = true
         models.accessibilityIdentifier = "composer.model"
-        models.showsMenuAsPrimaryAction = true
+        models.addAction(UIAction { [weak self] _ in
+            guard let self, !models.showsMenuAsPrimaryAction else { return }
+            showModels()
+        }, for: .touchUpInside)
         models.menu = UIMenu(children: [UIDeferredMenuElement.uncached { [weak self] done in
             done(self?.modelItems() ?? [])
         }])
@@ -700,13 +703,10 @@ final class ComposerViewController: UIViewController, UITextViewDelegate {
 
     private func renderControls() {
         let choice = selection
-        let name: String
-        if threadID == nil, enabled, !canLaunch {
-            let checking = provider?.checkingModels ?? (current == nil && catalog?.providers.contains(where: \.checkingModels) == true)
-            name = checking ? draft.modelHint.map { $0.name + "…" } ?? String(localized: "Loading…") : String(localized: "Select model")
-        } else {
-            name = model?.name ?? draft.modelHint?.name ?? choice?.model ?? String(localized: "Model")
-        }
+        // A host can interrupt discovery to resume a turn and never send another model list.
+        let needsChoice = threadID == nil && enabled && !canLaunch
+        let name = needsChoice ? String(localized: "Select model")
+            : model?.name ?? draft.modelHint?.name ?? choice?.model ?? String(localized: "Model")
         let plan = choice?.interactionMode == "plan"
         let access = choice?.runtimeMode ?? ""
         let settings = model?.options ?? []
@@ -715,9 +715,11 @@ final class ComposerViewController: UIViewController, UITextViewDelegate {
             let value = choice?.options[option.id] ?? option.defaultValue
             return option.choices.first { $0.value == value }?.name ?? option.name
         }
-        models.configuration = modelLabel(name, effort: effort, plan: plan, fullAccess: access == "full-access")
+        let detail = needsChoice ? draft.modelHint?.name : effort
+        models.showsMenuAsPrimaryAction = !needsChoice
+        models.configuration = modelLabel(name, detail: detail, plan: plan, fullAccess: access == "full-access")
         models.accessibilityLabel = String(localized: "Model, \(name)")
-        models.accessibilityValue = [provider?.name ?? draft.modelHint?.providerName, effort, plan ? String(localized: "Plan") : nil, accessLabel(access)]
+        models.accessibilityValue = [provider?.name ?? draft.modelHint?.providerName, detail, plan ? String(localized: "Plan") : nil, accessLabel(access)]
             .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
         models.isEnabled = !savingEdit && catalog?.providers.isEmpty == false
         stop.isHidden = !running || draft.edit != nil
@@ -742,7 +744,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate {
         updateSend()
     }
 
-    private func modelLabel(_ name: String, effort: String?, plan: Bool, fullAccess: Bool) -> UIButton.Configuration {
+    private func modelLabel(_ name: String, detail: String?, plan: Bool, fullAccess: Bool) -> UIButton.Configuration {
         let font = UIFontMetrics(forTextStyle: .subheadline).scaledFont(for: .systemFont(ofSize: 14, weight: .medium))
         let title = NSMutableAttributedString(string: "")
         func icon(_ image: UIImage) {
@@ -761,8 +763,8 @@ final class ComposerViewController: UIViewController, UITextViewDelegate {
         }
         if let mark = provider?.mark { icon(mark) }
         title.append(NSAttributedString(string: name))
-        if let effort {
-            title.append(NSAttributedString(string: "  " + effort, attributes: [.foregroundColor: UIColor.secondaryLabel]))
+        if let detail {
+            title.append(NSAttributedString(string: "  " + detail, attributes: [.foregroundColor: UIColor.secondaryLabel]))
         }
         title.addAttribute(.font, value: font, range: NSRange(location: 0, length: title.length))
         var config = UIButton.Configuration.plain()
