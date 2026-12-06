@@ -34,7 +34,6 @@ it("preserves legacy UIDs for single-environment downloads and local entries alo
   const options = {
     timeZone: "UTC",
     generatedAt: 0,
-    localStoreEntries: [{ id: "existing", environmentId: "backfilled-label" }],
   };
   for (const block of blocks) {
     expect(generateWorklogDownload([block], options)).toContain("UID:existing@t3.codes");
@@ -42,11 +41,65 @@ it("preserves legacy UIDs for single-environment downloads and local entries alo
   const combined = generateWorklogDownload(blocks, options).replace(/\r\n /g, "");
   expect(combined.match(/^UID:.*$/gm)).toEqual([
     "UID:existing@t3.codes",
-    "UID:006500780069007300740069006e0067:env:0070006500650072@env.t3.codes",
+    "UID:006500780069007300740069006e0067:env:0070006500650072@local.t3.codes",
   ]);
 });
 
 const decodeWorklogEntry = Schema.decodeUnknownSync(AgentWorklogEntry);
+
+it.each(["raw", "merged"] as const)(
+  "keeps a non-colliding secondary UID across secondary/all/secondary %s exports",
+  (mode) => {
+    const entriesByEnvironment = ["env-a", "env-b"].map((environmentId, index) => ({
+      environmentId: EnvironmentId.make(environmentId),
+      entries: [
+        decodeWorklogEntry({
+          id: index === 0 ? "wl-run-a" : "wl-run-b",
+          environmentId,
+          source: "t3_run",
+          projectId: null,
+          threadId: "thread",
+          runId: index === 0 ? "a" : "b",
+          threadRole: "standard",
+          provider: "codex",
+          title: environmentId,
+          status: "completed",
+          startedAt: "2026-11-22T09:00:00.000Z",
+          endedAt: "2026-11-22T10:00:00.000Z",
+          durationMs: 3600000,
+          turnCount: 1,
+          stats: {
+            changedFilesCount: 0,
+            commandsCount: 0,
+            inputTokens: 0,
+            outputTokens: 0,
+            cachedTokens: 0,
+            estimatedCostUsd: 0,
+          },
+        }),
+      ],
+    }));
+    const options = { timeZone: "UTC", generatedAt: 0 };
+    const uids = [
+      entriesByEnvironment.slice(1),
+      entriesByEnvironment,
+      entriesByEnvironment.slice(1),
+    ].map((selection) => {
+      const { blocks } = mergeEnvironmentWorklogs({
+        entriesByEnvironment: selection,
+        mode,
+        timeZone: "UTC",
+      });
+      const ics = generateWorklogDownload(blocks, options).replace(/\r\n /g, "");
+      const event = ics
+        .split("BEGIN:VEVENT\r\n")
+        .find((value) => value.includes("SUMMARY:[cx] env-b\r\n"));
+      expect(event).toBeDefined();
+      return event!.match(/^UID:(.*)\r$/m)![1];
+    });
+    expect(uids).toEqual(Array(3).fill("wl-run-b@t3.codes"));
+  },
+);
 
 it.each([
   ["raw", "env-c"],
@@ -99,11 +152,6 @@ it.each([
     const feed = generateWorklogDownload(merged.blocks, {
       timeZone: "UTC",
       generatedAt: 0,
-      localStoreEntries: mergeEnvironmentWorklogs({
-        entriesByEnvironment: entriesByEnvironment.slice(0, 1),
-        mode: "raw",
-        timeZone: "UTC",
-      }).entries,
     }).replace(/\r\n /g, "");
     const uids = Object.fromEntries(
       feed
@@ -112,7 +160,7 @@ it.each([
         .map((event) => [event.match(/^SUMMARY:(.*)\r$/m)![1], event.match(/^UID:(.*)\r$/m)![1]]),
     );
     expect(uids["[cx] env-a"]).toBe("existing@t3.codes");
-    expect(uids["[cx] env-b"]).toMatch(/@env\.t3\.codes$/);
+    expect(uids["[cx] env-b"]).toMatch(/@local\.t3\.codes$/);
     expect(new Set(Object.values(uids)).size).toBe(3);
   },
 );
