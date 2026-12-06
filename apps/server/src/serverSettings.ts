@@ -605,6 +605,14 @@ function readMcpServerSnippets(file: unknown): unknown {
   });
 }
 
+/** Settings written before fallbacks became a list keep their single fallback as the first. */
+function readLegacyFallbackModels(file: unknown): unknown {
+  if (!Predicate.isObject(file) || !("fallbackModelSelection" in file)) return file;
+  const { fallbackModelSelection, ...rest } = file;
+  if (rest.fallbackModelSelections !== undefined || fallbackModelSelection === null) return rest;
+  return { ...rest, fallbackModelSelections: [fallbackModelSelection] };
+}
+
 /** Drivers read `config.binaryPath` only, so one written beside `driver` moves into `config`. */
 function readInstanceBinaryPaths(file: unknown): unknown {
   if (!Predicate.isObject(file) || !Predicate.isObject(file.providerInstances)) return file;
@@ -636,7 +644,9 @@ function decodeSettingsFile(
   const decoded = Exit.isFailure(parsed)
     ? parsed
     : decodePersistedServerSettingsExit(
-        managed.withDefaults(readInstanceBinaryPaths(readMcpServerSnippets(parsed.value))),
+        managed.withDefaults(
+          readLegacyFallbackModels(readInstanceBinaryPaths(readMcpServerSnippets(parsed.value))),
+        ),
       );
   const legacy = decodeLegacyProviderSettingsJsonExit(raw);
   const failure = Exit.isFailure(decoded)
@@ -821,7 +831,7 @@ const ATOMIC_SETTINGS_KEYS: ReadonlySet<string> = new Set([
   "sourceControlWriterModelSelection",
   "reviewGuideModelSelection",
   "textGenerationModelSelection",
-  "fallbackModelSelection",
+  "fallbackModelSelections",
   "pullRequestMergeMethod",
   // Empty by default, these hold one whole value, which a managed policy can default.
   ...Object.entries(DEFAULT_SERVER_SETTINGS).flatMap(([key, value]) =>
@@ -996,7 +1006,7 @@ const make = Effect.gen(function* () {
   const readStoredSettings = Effect.gen(function* () {
     if (!(yield* readConfigExists)) return undefined;
     const parsed = decodeSettingsFileJsonExit(yield* readRawConfig);
-    return Exit.isSuccess(parsed) ? parsed.value : undefined;
+    return Exit.isSuccess(parsed) ? readLegacyFallbackModels(parsed.value) : undefined;
   });
 
   const writeSettingsAtomically = Effect.fnUntraced(

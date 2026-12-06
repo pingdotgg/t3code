@@ -161,7 +161,7 @@ export function defaultNewThreadModel(
     null;
   return resolveNewThreadModelSelection({
     defaultSelection,
-    fallbackSelection: config?.settings.fallbackModelSelection ?? null,
+    fallbackSelections: config?.settings.fallbackModelSelections ?? [],
     providers: config?.providers ?? [],
     now: Date.now(),
     ...(config ? { settings: config.settings } : {}),
