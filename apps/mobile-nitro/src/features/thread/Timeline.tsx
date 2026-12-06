@@ -30,6 +30,7 @@ import {
   isContextHandoffActivityGroup,
   type ThreadFeedActivity,
   type ThreadFeedEntry,
+  type WorkRowCopyRequest,
   workEntryRowLabel,
 } from "@t3tools/client-runtime/work-log/thread-feed";
 import {
@@ -59,7 +60,7 @@ import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "@t3tools/shared/p
 import { hostedThreadLink } from "@t3tools/shared/threadLinks";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg, plural, part } from "gt-i18n";
-import { createContext, memo, useContext, useRef, useState } from "react";
+import { createContext, memo, useContext, useEffect, useRef, useState } from "react";
 import { useSecondClock } from "../../lib/useSecondClock.ts";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Image, Text, View } from "nitro-ui-renderer";
@@ -108,6 +109,10 @@ export interface TimelineActions {
   readonly workspaceRoot: string | null;
   readonly canQuote: boolean;
   readonly onQuote: (citation: AssistantCitation) => void;
+  readonly copyWorkRow: (
+    request: Omit<WorkRowCopyRequest, "fetchTurnItem">,
+    onCopied?: (rowId: string) => void,
+  ) => void;
   readonly toggleRow: (rowId: string, groupId?: string) => void;
   readonly toggleGroup: (groupId: string) => void;
   readonly toggleFold: (runId: RunId) => void;
@@ -830,9 +835,20 @@ function WorkRowDetail(props: {
     AsyncResult.isSuccess(fetched) && fetched.value !== null ? (fetched.value.item ?? null) : null;
   const reasoning = row.projectedItem.item.type === "reasoning" ? row.projectedItem.item : null;
   if (reasoning) {
+    const fetchedReasoning = fetchedItem?.type === "reasoning" ? fetchedItem : null;
+    const text = fetchedReasoning !== null ? fetchedReasoning.text : reasoning.text;
+    const status =
+      !row.fetchesDetail || fetchedReasoning !== null
+        ? null
+        : AsyncResult.isFailure(fetched)
+          ? m(msg("Couldn't load output."))
+          : AsyncResult.isSuccess(fetched)
+            ? m(msg("Output is no longer available."))
+            : m(msg("Loading output…"));
     return (
-      <View layout={{ paddingLeft: 28, paddingTop: 4, paddingBottom: 4 }}>
-        <MessageMarkdown threadRef={threadRef} text={reasoning.text} />
+      <View layout={{ paddingLeft: 28, paddingTop: 4, paddingBottom: 4, gap: 6 }}>
+        {text ? <MessageMarkdown threadRef={threadRef} text={text} /> : null}
+        {status ? <DetailText text={status} /> : null}
       </View>
     );
   }
@@ -849,7 +865,7 @@ function WorkRowDetail(props: {
             ? toolCallLines({ args: { query: shown.patterns?.join(", ") } })
             : null;
   const fullDetail =
-    !call && !row.workEntry.questionAnswer
+    !call && !row.workEntry.questionAnswer && !(shown.type === "notification" && row.fetchesDetail)
       ? fetchedItem && !isRead
         ? formatItemFullDetail(row.projectedItem, fetchedItem)
         : row.getFullDetail()
@@ -858,7 +874,12 @@ function WorkRowDetail(props: {
     shown.type === "file_search" || shown.type === "web_search"
       ? turnItemOutputText(shown)
       : fetchedItem
-        ? (turnItemOutputText(fetchedItem) ?? m(msg("No output.")))
+        ? (turnItemOutputText(fetchedItem) ??
+          (fetchedItem.type === "notification"
+            ? fetchedItem.summary
+            : fullDetail
+              ? null
+              : m(msg("No output."))))
         : AsyncResult.isFailure(fetched)
           ? m(msg("Couldn't load output."))
           : row.fetchesDetail
@@ -892,6 +913,7 @@ function WorkRowDetail(props: {
 function ErrorRow(props: { readonly row: ThreadFeedActivity }) {
   const theme = useTheme();
   const m = useMessages();
+  const { copyWorkRow } = useActions();
   const item = props.row.projectedItem.item;
   if (item.type !== "error") return null;
   const warning = item.failure.class === "usage_limit";
@@ -909,7 +931,7 @@ function ErrorRow(props: { readonly row: ThreadFeedActivity }) {
   const errorRow = (
     <Pressable
       onPress={() => {}}
-      onLongPress={() => t3Platform().copyText(props.row.getCopyText())}
+      onLongPress={() => copyWorkRow({ row: props.row, fetchedItem: null, isRead: false })}
       layout={{ paddingTop: 4, paddingBottom: 4, gap: 2 }}
     >
       <View layout={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
@@ -988,9 +1010,21 @@ const WorkRow = memo(function WorkRow(props: {
 }) {
   const theme = useTheme();
   const m = useMessages();
-  const { toggleRow, threadRef } = useActions();
+  const { copyWorkRow, toggleRow, threadRef } = useActions();
   const { row, expanded } = props;
   const [copiedRowId, setCopiedRowId] = useState<string | null>(null);
+  const copyFeedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (copyFeedbackTimerRef.current !== null) {
+        clearTimeout(copyFeedbackTimerRef.current);
+        copyFeedbackTimerRef.current = null;
+      }
+    };
+  }, []);
   const copied = copiedRowId === row.id;
   const item = row.projectedItem.item;
   const mcpSignIn = useMcpSignIn(threadRef.environmentId, item);
@@ -1036,12 +1070,33 @@ const WorkRow = memo(function WorkRow(props: {
         else if (canExpand) toggleRow(row.id, row.groupStandIn?.groupId);
       }}
       onLongPress={() => {
-        const id = row.id;
-        t3Platform().copyText(row.getCopyText());
-        setCopiedRowId(id);
-        setTimeout(
-          () => setCopiedRowId((current) => (current === id ? null : current)),
-          COPY_FEEDBACK_MS,
+        const cached =
+          expanded && row.fetchesDetail
+            ? appAtomRegistry.get(detailTarget(threadRef.environmentId, row.projectedItem))
+            : null;
+        const fetchedItem =
+          cached !== null && AsyncResult.isSuccess(cached) && cached.value !== null
+            ? (cached.value.item ?? null)
+            : null;
+        copyWorkRow(
+          {
+            row,
+            fetchedItem,
+            isRead: toolGroupAction(row.workEntry) === "read",
+          },
+          (copiedId) => {
+            if (!mountedRef.current) return;
+            setCopiedRowId(copiedId);
+            if (copyFeedbackTimerRef.current !== null) {
+              clearTimeout(copyFeedbackTimerRef.current);
+            }
+            copyFeedbackTimerRef.current = setTimeout(() => {
+              copyFeedbackTimerRef.current = null;
+              if (mountedRef.current) {
+                setCopiedRowId((current) => (current === copiedId ? null : current));
+              }
+            }, COPY_FEEDBACK_MS);
+          },
         );
       }}
       layout={readTarget !== null && readTitle ? WORK_READ_ROW : WORK_TOGGLE_ROW}

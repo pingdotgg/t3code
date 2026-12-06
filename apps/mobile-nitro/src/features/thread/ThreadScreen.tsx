@@ -10,6 +10,7 @@ import {
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { resolveProjectDisplayTitle } from "@t3tools/client-runtime/state/project-grouping";
 import {
+  executeAtomQuery,
   isAtomCommandInterrupted,
   runAtomCommand,
   squashAtomCommandFailure,
@@ -29,10 +30,12 @@ import { workspacePreparationRetryRunIds } from "@t3tools/client-runtime/state/t
 import {
   buildThreadFeed,
   createThreadFeedCache,
+  createWorkRowCopyCoordinator,
   deriveThreadFeedPresentation,
   failedFeedRunIds,
   isContextCompactionActivityGroup,
   type ThreadFeedEntry,
+  type WorkRowCopyCoordinator,
   threadFeedRunIsUnsettled,
 } from "@t3tools/client-runtime/work-log/thread-feed";
 import {
@@ -57,7 +60,7 @@ import {
   View,
 } from "nitro-ui-renderer";
 
-import { useLocale, useMessages } from "../../i18n/messages.ts";
+import { m as mNow, useLocale, useMessages } from "../../i18n/messages.ts";
 import {
   SplitInspector,
   type SplitInspectorConfig,
@@ -67,6 +70,7 @@ import {
 } from "../../navigation/splitView.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { useThreadDevicePreviewCount } from "../../state/device.ts";
+import { orchestrationEnvironment } from "../../state/orchestration.ts";
 import { useCanMoveThreads } from "../../state/peerLinks.ts";
 import { useServerBrowserEnabled, useThreadServerBrowserTabCount } from "../../state/preview.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
@@ -93,7 +97,13 @@ import { KeyboardInset } from "../../ui/KeyboardInset.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
-import { confirm, isListScrolling, showAlert, waitForScrollIdle } from "../../ui/uikit.ts";
+import {
+  confirm,
+  copyText,
+  isListScrolling,
+  showAlert,
+  waitForScrollIdle,
+} from "../../ui/uikit.ts";
 import { BrowserPreviewScreen, useOpenBrowserPreview } from "../browser/BrowserPreviewScreen.tsx";
 import { LocalPreviewScreen } from "../browser/LocalPreviewScreen.tsx";
 import { ThreadBrowserFloat } from "../browser/ThreadBrowserFloat.tsx";
@@ -394,8 +404,12 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const projectTitle =
     useAtomValue(environmentProjects.projectsAtom, selectProjectTitle) ?? params.subtitle;
 
+  const workRowCopyRef = useRef<WorkRowCopyCoordinator | null>(null);
   useEffect(() => {
     void visitThread(threadRef);
+    return () => {
+      workRowCopyRef.current?.cancel();
+    };
   }, [threadRef]);
 
   useEffect(() => {
@@ -1209,6 +1223,10 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   ]);
 
   const canQuote = !isProviderSubagent && !handoffClosesComposer && canOperate;
+  useEffect(
+    () => navigation.addListener("blur", () => workRowCopyRef.current?.cancel()),
+    [navigation],
+  );
 
   const actions = useMemo<TimelineActions>(
     () => ({
@@ -1216,6 +1234,30 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       workspaceRoot: cwd,
       canQuote,
       onQuote: (citation) => insertComposerCitation(threadRef, citation),
+      copyWorkRow: (request, onCopied) => {
+        let coordinator = workRowCopyRef.current;
+        if (coordinator === null) {
+          coordinator = createWorkRowCopyCoordinator();
+          workRowCopyRef.current = coordinator;
+        }
+        void coordinator.copy({
+          ...request,
+          resolve: mNow,
+          fetchTurnItem: async (input, signal) => {
+            const atom = orchestrationEnvironment.turnItem({ environmentId, input });
+            const result = await executeAtomQuery(appAtomRegistry, atom, {
+              label: atom.label?.[0] ?? "turn-item",
+              reportFailure: false,
+              signal,
+            });
+            return result._tag === "Success" ? result.value.item : null;
+          },
+          onCopy: (rowId, value) => {
+            copyText(value);
+            onCopied?.(rowId);
+          },
+        });
+      },
       toggleRow: (rowId, groupId) => {
         setExpandedRows((current) => toggled(current, rowId));
         // A lone call stands in for its group: they open and close together.

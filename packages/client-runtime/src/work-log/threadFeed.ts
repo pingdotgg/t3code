@@ -925,7 +925,7 @@ export function formatItemFullDetail(
 export function formatItemCopyText(
   row: OrchestrationV2ProjectedTurnItem,
   item: OrchestrationV2TurnItem,
-  resolve: MessageResolver = m,
+  resolve: M = mFallback,
   options?: { readonly isRead?: boolean },
 ): string {
   if (item.type === "proposed_plan") {
@@ -957,12 +957,12 @@ export async function resolveWorkRowCopyText(input: {
   readonly row: ThreadFeedActivity;
   readonly fetchedItem: OrchestrationV2TurnItem | null;
   readonly isRead: boolean;
-  readonly resolve?: MessageResolver;
+  readonly resolve?: M;
   readonly fetchTurnItem: WorkRowTurnItemFetcher;
   readonly signal?: AbortSignal;
   readonly timeoutMs?: number;
 }): Promise<string | null> {
-  const resolve = input.resolve ?? m;
+  const resolve = input.resolve ?? mFallback;
   if (input.fetchedItem !== null) {
     return formatItemCopyText(input.row.projectedItem, input.fetchedItem, resolve, {
       isRead: input.isRead,
@@ -978,6 +978,7 @@ export async function resolveWorkRowCopyText(input: {
   const abortFetch = () => fetchController.abort();
   input.signal?.addEventListener("abort", abortFetch, { once: true });
   const timeoutMs = input.timeoutMs ?? COPY_DETAIL_FETCH_TIMEOUT_MS;
+  // @effect-diagnostics-next-line globalTimers:off - Plain promise timeout for UI clipboard fetch, outside an Effect runtime.
   const timer = timeoutMs > 0 ? setTimeout(() => fetchController.abort(), timeoutMs) : undefined;
   try {
     const item = await input.fetchTurnItem(
@@ -1012,7 +1013,7 @@ export interface WorkRowCopyRequest {
 export interface WorkRowCopyCoordinator {
   copy(
     input: WorkRowCopyRequest & {
-      readonly resolve?: MessageResolver;
+      readonly resolve?: M;
       readonly onCopy: (rowId: string, value: string) => void;
       readonly timeoutMs?: number;
     },
@@ -1036,7 +1037,7 @@ export function createWorkRowCopyCoordinator(): WorkRowCopyCoordinator {
     activeController?.abort();
     activeController = null;
 
-    const resolve = input.resolve ?? m;
+    const resolve = input.resolve ?? mFallback;
     if (input.fetchedItem !== null) {
       input.onCopy(
         input.row.id,
