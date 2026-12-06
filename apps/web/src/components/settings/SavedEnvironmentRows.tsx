@@ -1,3 +1,6 @@
+import { ServerUpdateAction, ServerUpdateProgress } from "../ServerUpdateAction";
+import { useAtomValue } from "@effect/atom-react";
+import { serverEnvironment } from "~/state/server";
 import { SessionPermissions } from "./SessionPermissions";
 import { ChevronRightIcon, EllipsisIcon, PencilIcon, RouteIcon } from "lucide-react";
 import { useState } from "react";
@@ -129,6 +132,7 @@ export function SavedBackendListRow({
   const [diagnosisOpen, setDiagnosisOpen] = useState(false);
   const [renameOpen, setRenameOpen] = useState(false);
   const environmentId = environment.environmentId;
+  const updateState = useAtomValue(serverEnvironment.updateStateAtom(environmentId));
   const unsupported = environment.connection.phase === "unsupported";
   const blocked = unsupported && !hasSavedBearerRoute(environment.entry);
   const enabled = environment.entry.enabled && !unsupported;
@@ -262,6 +266,12 @@ export function SavedBackendListRow({
       }
       below={
         <>
+          {environment.entry.serverUpdateRequired === true ? (
+            <span className="text-xs text-muted-foreground">
+              <T>Update manually</T>
+            </span>
+          ) : null}
+          {updateState.status === "failed" ? <ServerUpdateProgress state={updateState} /> : null}
           {diagnosis ? (
             <ConnectionDiagnosisSummary
               diagnosis={diagnosis}
@@ -303,6 +313,7 @@ export function SavedBackendListRow({
         </>
       }
     >
+      <ServerUpdateAction environment={environment} appearance="icon" />
       <SharedTooltipTrigger
         render={
           <Switch

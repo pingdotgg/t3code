@@ -1,5 +1,6 @@
+import { OutdatedServerUpdateSection } from "./OutdatedServerUpdateSection";
 import { errorDisplayMessage } from "@l3tools/client-runtime/errors";
-import { T, useGT, useMessages, Var } from "gt-react-native";
+import { T, useGT, useMessages } from "gt-react-native";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import {
@@ -13,7 +14,6 @@ import { sessionPermissionsUnavailableMessage } from "@l3tools/shared/authScopeO
 import { AsyncResult } from "effect/reactivity";
 import { useRef, useState } from "react";
 import { View } from "react-native";
-import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { m } from "../../i18n/messages";
 
@@ -82,11 +82,10 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
   const canManageProviders = useEnvironmentScope(environmentId, AuthProvidersManageScope);
   const canRead = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
   // Provider updates run concurrently on the server; only environment-wide actions wait for them.
-  const providerUpdateBlocked = !connected || pending !== null;
+  const serverUpdating =
+    useAtomValue(serverEnvironment.updateStateAtom(environmentId)).status === "running";
+  const providerUpdateBlocked = !connected || pending !== null || serverUpdating;
   const busy = providerUpdateBlocked || providerBusy || updatingProviders.size > 0;
-  const version = config?.environment.serverVersion;
-  const managedPolicy = config?.managedPolicy;
-  const supportUrl = managedPolicy?.supportUrl;
 
   async function run(label: string, action: () => Promise<void>) {
     if (pendingRef.current) return;
@@ -199,31 +198,18 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
               </Text>
             ) : null}
             {notice ? <Text className="px-2 text-sm text-foreground-muted">{notice}</Text> : null}
+            {config || outdated || serverUpdating ? (
+              <OutdatedServerUpdateSection
+                environmentId={environmentId}
+                label={environment.environmentLabel}
+                config={config}
+                connected={connected}
+                outdated={outdated}
+                busy={busy}
+              />
+            ) : null}
             {config && !outdated ? (
               <>
-                <SettingsSection title="L3 Code">
-                  <View className="gap-1 p-4">
-                    <Text className="text-base text-foreground">
-                      <T>
-                        Version <Var>{version}</Var>
-                      </T>
-                    </Text>
-                    {managedPolicy ? (
-                      <Text className="text-sm text-foreground-muted">
-                        <T>
-                          Managed by <Var>{managedPolicy.organization}</Var>
-                        </T>
-                      </Text>
-                    ) : null}
-                  </View>
-                  {supportUrl ? (
-                    <SettingsActionRow
-                      icon="questionmark.bubble"
-                      label={gt`Get help from ${{ organization: managedPolicy.organization }}`}
-                      onPress={() => void tryOpenExternalUrl(supportUrl)}
-                    />
-                  ) : null}
-                </SettingsSection>
                 <SettingsSection title={gt`Providers`}>
                   <SettingsActionRow
                     icon="arrow.clockwise"

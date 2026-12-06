@@ -1545,6 +1545,12 @@ export default function ChatView(props: ChatViewProps) {
     activeEnvironment,
     activeEnvironmentUnavailable,
     activeEnvironmentUnavailableState,
+    updateEnvironment: activeThread
+      ? activeEnvironment
+      : (environmentById.get(environmentId) ?? primaryEnvironment ?? null),
+    autoUpdateEnvironmentIds: automaticEnvironment
+      ? logicalProjectEnvironments.map(({ environmentId }) => environmentId)
+      : [],
   });
   const providerInstanceEntries = providerInstanceEntriesFor(
     providerStatuses,
