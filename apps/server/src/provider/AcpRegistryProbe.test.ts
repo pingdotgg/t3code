@@ -479,9 +479,12 @@ describe("ACP Registry probe", () => {
       code: -32000,
       errorMessage: "login required",
     });
-    const authFailure = acpRegistryProbeFailure(cause, advertised, undefined, {
-      protocolVersion: 1,
-      agentCapabilities: { loadSession: true, sessionCapabilities: { list: {} } },
+    const authFailure = acpRegistryProbeFailure(cause, {
+      authMethods: advertised,
+      initialized: {
+        protocolVersion: 1,
+        agentCapabilities: { loadSession: true, sessionCapabilities: { list: {} } },
+      },
     });
     expect(authFailure.nativeSessions).toEqual({ canList: true, canLoad: true, canResume: false });
     expect(authFailure.reason).toBe("authentication_failed");
@@ -491,13 +494,13 @@ describe("ACP Registry probe", () => {
         code: -32000,
         errorMessage: "Insufficient credentials",
       }),
-      [],
-      undefined,
       {
-        protocolVersion: 1,
-        agentCapabilities: { loadSession: true, sessionCapabilities: { list: {} } },
+        initialized: {
+          protocolVersion: 1,
+          agentCapabilities: { loadSession: true, sessionCapabilities: { list: {} } },
+        },
+        canReadSessions: true,
       },
-      true,
     );
     expect(readOnly.reason).toBe("probe_failed");
     expect(readOnly.nativeSessions).toEqual({ canList: true, canLoad: true, canResume: false });
@@ -527,6 +530,9 @@ describe("ACP Registry probe", () => {
     expect(genericFailure.reason).toBe("probe_failed");
     expect(genericFailure.message).toBe("The ACP agent could not create a test session.");
     expect(genericFailure.cause).toBe(genericCause);
+    expect(acpRegistryProbeFailure(genericCause, { operation: "reopen" }).message).toBe(
+      "The ACP agent could not reopen the conversation.",
+    );
     expect(
       acpRegistryProbeFailure(
         new EffectAcpErrors.AcpTransportError({

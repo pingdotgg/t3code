@@ -382,10 +382,19 @@ export function nativeSessionCapabilities(initialized: EffectAcpSchema.Initializ
 
 export function acpRegistryProbeFailure(
   error: EffectAcpErrors.AcpError,
-  authMethods: ReadonlyArray<AcpRegistryProbeAuthMethod> = [],
-  authAction?: AcpRegistryUrlAuthAction,
-  initialized?: EffectAcpSchema.InitializeResponse,
-  canReadSessions = false,
+  {
+    authMethods = [],
+    authAction,
+    initialized,
+    canReadSessions = false,
+    operation = "create",
+  }: {
+    authMethods?: ReadonlyArray<AcpRegistryProbeAuthMethod>;
+    authAction?: AcpRegistryUrlAuthAction | undefined;
+    initialized?: EffectAcpSchema.InitializeResponse | undefined;
+    canReadSessions?: boolean;
+    operation?: "create" | "reopen";
+  } = {},
 ): AcpRegistryOperationError {
   const detail = error._tag === "AcpTransportError" && error.detail ? error.detail : error.message;
   const authenticationFailed =
@@ -396,7 +405,9 @@ export function acpRegistryProbeFailure(
     reason: authenticationFailed ? "authentication_failed" : "probe_failed",
     message: authenticationFailed
       ? "The ACP agent could not complete authentication."
-      : "The ACP agent could not create a test session.",
+      : operation === "reopen"
+        ? "The ACP agent could not reopen the conversation."
+        : "The ACP agent could not create a test session.",
     cause: error,
     ...(authMethods.length > 0 ? { authMethods } : {}),
     ...(authAction === undefined ? {} : { authAction }),
@@ -673,10 +684,13 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
             : undefined;
         return yield* acpRegistryProbeFailure(
           read && Result.isFailure(read) ? read.failure : startResult.failure,
-          normalizeAcpRegistryAuthMethods(initialized?.authMethods, resolved.spawn),
-          yield* Ref.get(authActionRef),
-          initialized,
-          read !== undefined && Result.isSuccess(read),
+          {
+            authMethods: normalizeAcpRegistryAuthMethods(initialized?.authMethods, resolved.spawn),
+            authAction: yield* Ref.get(authActionRef),
+            initialized,
+            canReadSessions: read !== undefined && Result.isSuccess(read),
+            operation: input.existingSessionId ? "reopen" : "create",
+          },
         );
       }
       const started = startResult.success;
@@ -762,7 +776,11 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
       return result;
     }).pipe(
       Effect.mapError((error) =>
-        error._tag === "AcpRegistryOperationError" ? error : acpRegistryProbeFailure(error),
+        error._tag === "AcpRegistryOperationError"
+          ? error
+          : acpRegistryProbeFailure(error, {
+              operation: input.existingSessionId ? "reopen" : "create",
+            }),
       ),
     );
   },
