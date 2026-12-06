@@ -94,7 +94,8 @@ describe("renderCliShim", () => {
   it.skipIf(!hasSetsid)("tears down the whole mounter session on exit", () => {
     const root = tempRoot();
     const image = NodePath.join(root, "image");
-    writeExecutable(NodePath.join(image, "t3code"), REPORTER);
+    // The CLI empties the mount, as the server's files leave it once the image is unmounted.
+    writeExecutable(NodePath.join(image, "t3code"), '#!/bin/sh\nrm -f "$0"\nexit 3\n');
     const runtime = NodePath.join(root, "runtime");
     writeExecutable(
       runtime,
@@ -128,6 +129,7 @@ describe("renderCliShim", () => {
         pids.push(Number(NodeFS.readFileSync(NodePath.join(root, name), "utf8")));
       }
       expect(pids.filter(isAlive)).toEqual([]);
+      expect(NodeFS.existsSync(image)).toBe(false);
     } finally {
       for (const pid of pids) {
         try {

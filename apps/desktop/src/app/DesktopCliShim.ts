@@ -113,6 +113,8 @@ export const renderCliShim = (input: {
     "      sleep 0.05",
     "      i=$((i + 1))",
     "    done",
+    // A killed runtime cannot remove its mount point; rmdir leaves it if anything is still in it.
+    '    [ -z "$mount" ] || rmdir "$mount" 2>/dev/null',
     "  fi",
     '  rm -rf "$work"',
     "}",
