@@ -651,6 +651,7 @@ describe("orchestration v2 provider switching", () => {
           driver: CLAUDE_DRIVER,
           modelSelection: CLAUDE_MODEL_SELECTION,
           capturedTurns,
+          injectedHistory,
           capabilities: ClaudeProviderCapabilitiesV2,
           responseByRunOrdinal: {},
         }),
@@ -754,6 +755,13 @@ describe("orchestration v2 provider switching", () => {
           [{ nativeThreadId: "existing", text: "Continue", attachments: [] }],
         );
         assert.deepEqual(yield* Ref.get(injectedHistory), []);
+        yield* send("Continue elsewhere", [], false, CLAUDE_MODEL_SELECTION);
+        assert.equal((yield* waitForIdle(threadId)).runs.at(-1)?.status, "completed");
+        const switched = (yield* Ref.get(capturedTurns)).at(-1);
+        assert.include(switched?.text ?? "", "Continue elsewhere");
+        const delivered = yield* encodeJson([switched, yield* Ref.get(injectedHistory)]);
+        assert.notInclude(delivered, "Unsent");
+        assert.notInclude(delivered, "private.png");
       }).pipe(
         Effect.provide(
           Layer.mergeAll(

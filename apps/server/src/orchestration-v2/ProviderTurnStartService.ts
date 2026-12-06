@@ -1,11 +1,11 @@
 import {
   PROVIDER_SESSION_ACCESS_DENIED_CODE,
-  PROVIDER_PROMPT_ACCESS_DENIED_CODE,
   WORKSPACE_MISSING_ERROR_CODE,
   missingWorkspaceMessage,
 } from "@t3tools/contracts";
 import { classifyCodexManagedError } from "../provider/CodexManagedErrors.ts";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
+import { withoutDeniedRuns } from "@t3tools/shared/orchestrationV2ThreadError";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
 import {
@@ -293,19 +293,6 @@ const isAcpRequestError = Schema.is(EffectAcpErrors.AcpRequestError);
 
 const sessionAccessDenied = (error: unknown): boolean =>
   makeProviderFailure({ cause: error }).code === PROVIDER_SESSION_ACCESS_DENIED_CODE;
-
-function withoutDeniedRuns(history: ReadonlyArray<OrchestrationV2TurnItem>) {
-  const denied = new Set(
-    history.flatMap((item) =>
-      item.type === "error" &&
-      (item.failure.code === PROVIDER_SESSION_ACCESS_DENIED_CODE ||
-        item.failure.code === PROVIDER_PROMPT_ACCESS_DENIED_CODE)
-        ? [item.runId]
-        : [],
-    ),
-  );
-  return history.filter((item) => !denied.has(item.runId));
-}
 
 // A lost connection names no method; startTurn fails before the prompt, so the reload never finished.
 const ACP_CONNECTION_LOST_TAGS = [

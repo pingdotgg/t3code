@@ -1,6 +1,7 @@
 import * as DateTime from "effect/DateTime";
 import {
   PROVIDER_SESSION_ACCESS_DENIED_CODE,
+  PROVIDER_PROMPT_ACCESS_DENIED_CODE,
   type OrchestrationV2AppThread,
   type OrchestrationV2ProviderFailure,
   type OrchestrationV2Run,
@@ -9,6 +10,19 @@ import {
 
 export const disconnectedSessionMessage =
   "Disconnected. You can still read local history. Reconnect the provider in Settings to continue this conversation.";
+
+export function withoutDeniedRuns(history: ReadonlyArray<OrchestrationV2TurnItem>) {
+  const denied = new Set(
+    history.flatMap((item) =>
+      item.type === "error" &&
+      (item.failure.code === PROVIDER_SESSION_ACCESS_DENIED_CODE ||
+        item.failure.code === PROVIDER_PROMPT_ACCESS_DENIED_CODE)
+        ? [item.runId]
+        : [],
+    ),
+  );
+  return denied.size ? history.filter((item) => !denied.has(item.runId)) : history;
+}
 
 export function nativeSessionAccessSummary(
   thread: Pick<

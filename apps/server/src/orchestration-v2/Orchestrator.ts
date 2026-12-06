@@ -10,6 +10,8 @@ import type {
 import {
   latestExecutedRun,
   disconnectedSessionMessage,
+  nativeSessionAccessSummary,
+  withoutDeniedRuns,
   latestRootProviderFailure,
   orchestrationV2WorktreePending,
   runRanAfter,
@@ -1818,16 +1820,35 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const providerAdapters = yield* ProviderAdapterRegistryV2;
   const sessionSendError = Effect.fn("Orchestrator.sessionSendError")(function* (
     binding: OrchestrationV2ProviderThread | undefined,
+    thread: OrchestrationV2AppThread,
+    runs: ReadonlyArray<OrchestrationV2Run>,
   ) {
     if (!binding?.nativeThreadRef?.nativeId) return null;
-    const threadId = binding.appThreadId;
-    if (threadId) {
-      const shell = yield* projectionStore
-        .getThreadShell(threadId)
-        .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
+    const latest = latestExecutedRun(runs);
+    const access = nativeSessionAccessSummary(
+      thread,
+      latest?.id ?? null,
+      latest?.completedAt ?? null,
+    );
+    if (access?.lastErrorCode === PROVIDER_SESSION_ACCESS_DENIED_CODE)
+      return disconnectedSessionMessage;
+    if (
+      access === undefined &&
+      latest?.status === "failed" &&
+      latest.providerThreadId === binding.id
+    ) {
+      const { turnItems } = yield* projectionStore
+        .getThreadRecords(thread.id, ["turnItems"], {
+          turnItemRunIds: [latest.id],
+          turnItemTypes: ["error"],
+        })
+        .pipe(
+          Effect.mapError(
+            (cause) => new OrchestratorProjectionError({ threadId: thread.id, cause }),
+          ),
+        );
       if (
-        shell?.activeProviderThreadId === binding.id &&
-        shell.lastErrorCode === PROVIDER_SESSION_ACCESS_DENIED_CODE
+        latestRootProviderFailure(latest, turnItems)?.code === PROVIDER_SESSION_ACCESS_DENIED_CODE
       )
         return disconnectedSessionMessage;
     }
@@ -2089,7 +2110,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         runIds === undefined ? undefined : { turnItemRunIds: runIds },
       )
       .pipe(
-        Effect.map((records) => records.turnItems),
+        Effect.map((records) => withoutDeniedRuns(records.turnItems)),
         Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })),
       );
 
@@ -2838,6 +2859,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         projection.providerThreads.find(
           (candidate) => candidate.id === projection.thread.activeProviderThreadId,
         ),
+        projection.thread,
+        projection.runs,
       );
       if (worktreeMissing || instanceDisabled || providerFailed || sendError) {
         // A buffered wake prompts nothing: it replays output the CLI already produced.
@@ -7811,7 +7834,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       (candidate) => candidate.id === projection.thread.activeProviderThreadId,
     );
     const activeProviderInstanceId = activeBinding?.providerInstanceId;
-    const sendError = yield* sessionSendError(activeBinding);
+    const sendError = yield* sessionSendError(activeBinding, projection.thread, projection.runs);
     if (sendError) {
       return yield* new OrchestratorDispatchError({
         commandId: command.commandId,
@@ -17410,6 +17433,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         const queued = runs.filter((run) => run.status === "queued");
         const sendError = yield* sessionSendError(
           providerThreads.find((candidate) => candidate.id === thread.activeProviderThreadId),
+          thread,
+          runs,
         );
         if (sendError) {
           return yield* new OrchestratorDispatchError({
