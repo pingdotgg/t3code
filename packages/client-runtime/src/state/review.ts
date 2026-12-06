@@ -178,8 +178,7 @@ export function createReviewEnvironmentAtoms<R, E>(
     ...(options.onDiffPreviewAnswer === undefined ? {} : { onAnswer: options.onDiffPreviewAnswer }),
   });
   // A file patch is a slice of the comparison its preview generated, so a preview revision
-  // requested after the patch was read makes it stale. A read that overlaps the revision's own
-  // read, such as the Diff panel's patches requested as it revalidates on show, is as fresh as it.
+  // whose file key changed makes it stale. Unchanged keys keep loaded patches until a Refresh.
   const previewRevision = (
     target: Parameters<typeof diffPreview>[0],
     file: NonNullable<ReviewDiffPreviewInput["file"]>,
@@ -197,15 +196,17 @@ export function createReviewEnvironmentAtoms<R, E>(
       });
       const previous = states.get(get.registry);
       const refreshes = get(userRefreshes(previewKey(target)));
+      const userRefreshed = previous !== undefined && refreshes !== previous.userRefreshes;
       // A user Refresh counts as a key change once its preview settles: edits that cancel out
       // (A → B → A) leave the key unchanged while a patch read at B stays cached.
       const userRefreshPending =
-        previous !== undefined &&
-        (previous.userRefreshPending || refreshes !== previous.userRefreshes);
+        previous !== undefined && (previous.userRefreshPending || userRefreshed);
       const userRefreshSettled = userRefreshPending && !result.waiting && key !== null;
+      // A Refresh restarts the clock, so a patch read during an older pending preview is stale.
+      const priorRequestedAt = userRefreshed ? undefined : previous?.requestedAt;
       const requestedAt = result.waiting
         ? // @effect-diagnostics-next-line globalDate:off - Compared with `AsyncResult` timestamps, which come from `Date.now`.
-          (previous?.requestedAt ?? Date.now())
+          (priorRequestedAt ?? Date.now())
         : undefined;
       const initialLoad =
         (previous?.initialLoad ?? true) &&
@@ -218,18 +219,22 @@ export function createReviewEnvironmentAtoms<R, E>(
         // A Refresh seen after its preview already settled re-reads patches read before it.
         const since =
           requestedAt ??
-          previous.requestedAt ??
+          priorRequestedAt ??
           // @effect-diagnostics-next-line globalDate:off - Compared with patch read starts, which come from `Date.now`.
           (userRefreshSettled ? Date.now() : undefined);
         const read = get.once(patch);
-        // Only a settled read started at/after `since` is known to reflect a key change; an
-        // in-flight or pre-refresh read may hold pre-edit content, except when cold load
-        // establishes the first baseline key.
+        // A changed key re-reads every loaded patch: one that overlapped the preview's read may
+        // predate an edit the preview saw. On the first key or a Refresh with an unchanged key, a
+        // settled read started at/after `since` is fresh, and cold load keeps its waiting reads.
         const startedAt =
           !read.waiting && read._tag === "Success"
             ? (patchReadStartedAt.get(read.value) ?? read.timestamp)
             : undefined;
-        const fresh = since !== undefined && startedAt !== undefined && startedAt >= since;
+        const fresh =
+          (previous.key === null || key === previous.key) &&
+          since !== undefined &&
+          startedAt !== undefined &&
+          startedAt >= since;
         const initialColdRead =
           previous.key === null && previous.initialLoad && read._tag === "Initial" && read.waiting;
         if (!fresh && !initialColdRead) revision = previous.revision + 1;

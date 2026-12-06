@@ -241,7 +241,7 @@ it.effect("keeps complete review metadata visible while a refresh is held", () =
   }),
 );
 
-it.effect("does not re-read a file patch read while its preview was revalidating", () =>
+it.effect("re-reads a file patch read while its preview revalidated to a new fingerprint", () =>
   Effect.gen(function* () {
     let now = 0;
     using _now = vi.spyOn(Date, "now").mockImplementation(() => now);
@@ -269,7 +269,7 @@ it.effect("does not re-read a file patch read while its preview was revalidating
                   title: "Uncommitted",
                   baseRef: "HEAD",
                   headRef: null,
-                  diff: "",
+                  diff: input.file ? `diff-${fileVersion}` : "",
                   diffHash: fileVersion,
                   truncated: false,
                   patchesDeferred: true,
@@ -303,7 +303,6 @@ it.effect("does not re-read a file patch read while its preview was revalidating
     yield* readEnvironmentQuery(registry, preview);
 
     // Opening the Diff panel revalidates the preview and reads the visible patches at once.
-    fileVersion = "v2";
     registry.refresh(preview);
     yield* Deferred.await(previewStarted);
     const patch = review.diffFilePatch({
@@ -319,20 +318,22 @@ it.effect("does not re-read a file patch read while its preview was revalidating
       },
     });
     registry.mount(patch);
-    yield* readEnvironmentQuery(registry, patch);
+    expect((yield* readEnvironmentQuery(registry, patch)).diff).toBe("diff-v1");
     expect(patchReads).toBe(1);
 
+    // The file is edited after the patch read but before the preview's read sees it.
+    fileVersion = "v2";
     yield* Deferred.succeed(releasePreview, undefined);
     yield* readEnvironmentQuery(registry, preview);
-    yield* readEnvironmentQuery(registry, patch);
-    expect(patchReads).toBe(1);
+    expect((yield* readEnvironmentQuery(registry, patch)).diff).toBe("diff-v2");
+    expect(patchReads).toBe(2);
 
     // An unchanged revalidation with a newer generatedAt keeps the cached patch.
     now = 1;
     registry.refresh(preview);
     yield* readEnvironmentQuery(registry, preview);
     yield* readEnvironmentQuery(registry, patch);
-    expect(patchReads).toBe(1);
+    expect(patchReads).toBe(2);
 
     // A revalidation whose file fingerprint changed after the patch was read still refreshes it.
     now = 2;
@@ -340,7 +341,7 @@ it.effect("does not re-read a file patch read while its preview was revalidating
     registry.refresh(preview);
     yield* readEnvironmentQuery(registry, preview);
     yield* readEnvironmentQuery(registry, patch);
-    expect(patchReads).toBe(2);
+    expect(patchReads).toBe(3);
   }),
 );
 
@@ -1380,6 +1381,102 @@ it.effect("re-reads a patch on user Refresh after edits that cancel out (A → B
     yield* readEnvironmentQuery(registry, preview);
     expect((yield* readEnvironmentQuery(registry, patch)).diff).toBe("diff-C");
     expect(patchReads).toBe(3);
+  }),
+);
+
+it.effect("re-reads a patch read during a pending preview once the user Refreshes", () =>
+  Effect.gen(function* () {
+    let now = 0;
+    using _now = vi.spyOn(Date, "now").mockImplementation(() => now);
+    const previewStarted = yield* Deferred.make<void>();
+    const releasePreview = yield* Deferred.make<void>();
+    let fileVersion = "A";
+    let previewReads = 0;
+    let patchReads = 0;
+    const rpcSession = {
+      client: {
+        [WS_METHODS.reviewGetDiffPreview]: (input: ReviewDiffPreviewInput) =>
+          Effect.gen(function* () {
+            if (input.file) patchReads += 1;
+            else if (++previewReads >= 2) {
+              yield* Deferred.succeed(previewStarted, undefined);
+              yield* Deferred.await(releasePreview);
+            }
+            return {
+              cwd: input.cwd,
+              generatedAt: DateTime.makeUnsafe(now),
+              sources: [
+                {
+                  id: "working-tree",
+                  kind: "working-tree" as const,
+                  title: "Uncommitted",
+                  baseRef: "HEAD",
+                  headRef: null,
+                  diff: input.file ? `diff-${fileVersion}` : "",
+                  diffHash: fileVersion,
+                  truncated: false,
+                  patchesDeferred: input.file === undefined,
+                  files: [
+                    {
+                      path: "a.ts",
+                      previousPath: null,
+                      additions: 1,
+                      deletions: 0,
+                      fingerprint: fileVersion,
+                    },
+                  ],
+                },
+              ],
+            };
+          }),
+      },
+    } as unknown as RpcSession.RpcSession;
+    const harness = yield* makeEnvironmentQueryHarness(Effect.void, { rpcSession });
+    const review = createReviewEnvironmentAtoms(harness.runtime);
+    const previewTarget = {
+      environmentId: QUERY_ENVIRONMENT.environmentId,
+      input: { cwd: "/project", sourceKind: "working-tree", metadataOnly: true },
+    } as const;
+    const preview = review.diffPreview(previewTarget);
+    const patch = review.diffFilePatch({
+      environmentId: QUERY_ENVIRONMENT.environmentId,
+      input: {
+        request: {
+          cwd: "/project",
+          sourceKind: "working-tree",
+          file: { sourceKind: "working-tree", path: "a.ts", previousPath: null },
+        },
+        cacheKey: "a.ts",
+        preview: previewTarget.input,
+      },
+    });
+    const registry = yield* mountEnvironmentQuery(preview);
+    yield* readEnvironmentQuery(registry, preview);
+
+    // An automatic refresh is pending while the patch is first read at B.
+    now = 1;
+    registry.refresh(preview);
+    yield* Deferred.await(previewStarted);
+    now = 2;
+    fileVersion = "B";
+    registry.mount(patch);
+    expect((yield* readEnvironmentQuery(registry, patch)).diff).toBe("diff-B");
+
+    // The file returns to A, then the user clicks Refresh while the preview still waits.
+    now = 3;
+    fileVersion = "A";
+    registry.refresh(preview);
+    review.markDiffPreviewUserRefresh(registry, previewTarget);
+    yield* Deferred.succeed(releasePreview, undefined);
+    yield* readEnvironmentQuery(registry, preview);
+    expect((yield* readEnvironmentQuery(registry, patch)).diff).toBe("diff-A");
+    expect(patchReads).toBe(2);
+
+    now = 4;
+    registry.refresh(preview);
+    yield* readEnvironmentQuery(registry, preview);
+    yield* readEnvironmentQuery(registry, patch);
+    expect(patchReads).toBe(2);
   }),
 );
 
