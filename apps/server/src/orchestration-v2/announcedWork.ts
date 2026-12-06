@@ -19,7 +19,12 @@ const CHOICE_BETWEEN = /\b(or|which|recommended)\b/i;
  * what comes next.
  */
 export function announcedWork(text: string): string | null {
-  const tail = text.slice(-900).replace(/```[\s\S]*?```/g, " ");
+  // Quoted text describes someone's words, not this agent's plan.
+  const tail = text
+    .slice(-900)
+    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/^\s*>.*$/gm, " ")
+    .replace(/"[^"\n]*"|\u201c[^\u201d\n]*\u201d|`[^`\n]*`/g, " ");
   const sentences = tail
     .split(/(?<=[.?!])\s+|\n+/)
     .map((sentence) => sentence.trim())

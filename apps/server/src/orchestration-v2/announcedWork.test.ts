@@ -24,6 +24,8 @@ const LEGITIMATE_ENDINGS = [
   "The build is green and the release is out. Ctrl+K lists threads first.",
   "I'll start on the parser now.\n\n" + "The parser is done and its tests pass. ".repeat(40),
   "",
+  'The hook refused my ending because it quoted "I\'ll do X next" while describing your reactor.',
+  "> I'll start on the monitor now.\n\nThat is what the session wrote before it stopped.",
 ];
 
 it("finds announced work an agent could start itself", () => {
