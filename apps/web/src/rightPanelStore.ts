@@ -10,6 +10,7 @@ import { createJSONStorage, persist } from "zustand/middleware";
 
 import { useClosedViewStore } from "./closedViewStore";
 import {
+  contextAgentBoardSurface,
   contextAgentSurface,
   decodeContextAgentSurface,
   type ContextAgentSurface,
@@ -130,7 +131,7 @@ export type RightPanelSurface =
       runId: string;
       title: string;
     }
-  /** A context-agent board agent of the panel's thread, opened from its Card agents block. */
+  /** The panel's thread's context-agent Goal board, or one agent of it. */
   | ContextAgentSurface;
 
 export type ThreadSurface = { id: `thread:${string}`; kind: "thread"; threadId: ThreadId };
@@ -263,6 +264,8 @@ interface RightPanelStoreState {
   ) => void;
   openIssue: (ref: ScopedThreadRef, target: IssueSurfaceTarget) => void;
   openContextAgent: (ref: ScopedThreadRef, target: ContextAgentSurfaceTarget) => void;
+  /** Opens the thread's context-agent Goal board, or focuses it. */
+  openContextAgentBoard: (ref: ScopedThreadRef) => void;
   /**
    * Makes `target` the panel's one tab, in place of the run it held. The panel opens only the
    * first time; after that it stays as the user left it.
@@ -1184,6 +1187,12 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
               surfaces: next.surfaces.map((entry) => (entry.id === surface.id ? surface : entry)),
             };
           }),
+        ),
+      openContextAgentBoard: (ref) =>
+        set((state) =>
+          userAction(state, scopedThreadKey(ref), (current) =>
+            upsertSurface(current, contextAgentBoardSurface),
+          ),
         ),
       openWorkflowRun: (ref, target) =>
         set((state) =>

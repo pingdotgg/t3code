@@ -81,6 +81,7 @@ import {
   runStopNowItem,
 } from "./ThreadActivityBanners";
 import { useForceStopThread } from "./useForceStopThread";
+import { useGoalBoardOpener } from "../contextAgent/contextAgentThread";
 import { useAtomValue } from "@effect/atom-react";
 import type { RunStopPresentation } from "@t3tools/client-runtime/state/thread-execution";
 import { Atom } from "effect/reactivity";
@@ -611,6 +612,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
   };
   const sendStandaloneCommandStable = useStableCallback(sendStandaloneCommand);
   const activeGoal = activeThreadShell?.goal ?? null;
+  const openGoalBoard = useGoalBoardOpener(environmentId, activeThread);
   const goalNow =
     activeThread && activeGoal !== null
       ? goalNowItem(
@@ -620,6 +622,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
             driver: threadDriver,
             isWorking,
             onSendCommand: sendStandaloneCommandStable,
+            onOpenBoard: openGoalBoard,
           },
           messages,
         )

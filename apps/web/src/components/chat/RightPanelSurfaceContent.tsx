@@ -14,6 +14,8 @@ import type {
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { lazy, Suspense } from "react";
 import { CardAgentView } from "../contextAgent/CardAgentView";
+import { isContextAgentBoardSurface } from "../contextAgent/contextAgentSurface";
+import { GoalBoardView } from "../contextAgent/GoalBoardView";
 import { LinkedThreadPane } from "./LinkedThreadPane";
 import SideThreadPane from "./SideThreadPane";
 import type { ComposerImageAttachment, DraftId } from "../../composerDraftStore";
@@ -268,7 +270,14 @@ export function RightPanelSurfaceContent(props: {
         />
       );
     case "context-agent":
-      return (
+      return isContextAgentBoardSurface(surface) ? (
+        <GoalBoardView
+          // Opened cards and folded groups belong to one thread's board.
+          key={scopedThreadKey(threadRef)}
+          environmentId={threadRef.environmentId}
+          threadId={threadRef.threadId}
+        />
+      ) : (
         <CardAgentView
           key={surface.id}
           environmentId={threadRef.environmentId}

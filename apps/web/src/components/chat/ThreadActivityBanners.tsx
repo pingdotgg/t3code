@@ -104,6 +104,8 @@ export function goalNowItem(
     readonly driver: ProviderDriverKind | null;
     readonly isWorking: boolean;
     readonly onSendCommand: (text: string, failureMessage: string) => Promise<void>;
+    /** Opens the Goal's board; only a context-agent Goal has one. */
+    readonly onOpenBoard?: (() => void) | undefined;
   },
   resolve: MessageResolver = m,
 ): ThreadNowItem {
@@ -136,6 +138,14 @@ export function goalNowItem(
     description: presentation.objective,
     actions: controls.canClear ? (
       <>
+        {input.onOpenBoard === undefined ? null : (
+          <>
+            <InlineButton onClick={input.onOpenBoard}>
+              <T context="opens a context-agent Goal's board">Board</T>
+            </InlineButton>
+            <span aria-hidden>·</span>
+          </>
+        )}
         {controls.canResume ? (
           <>
             <InlineButton
