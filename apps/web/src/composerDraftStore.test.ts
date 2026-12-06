@@ -18,15 +18,18 @@ import {
 } from "@t3tools/client-runtime/environment";
 import { DEFAULT_UNIFIED_SETTINGS } from "@t3tools/contracts/settings";
 import {
+  ChatAttachmentId,
   defaultInstanceIdForDriver,
   DEFAULT_MODEL_BY_PROVIDER,
   EnvironmentId,
+  MessageId,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   RunId,
   ThreadId,
+  TurnItemId,
   type OrchestrationV2ThreadShell,
   type OrchestrationV2ShellSnapshot,
   type ModelSelection,
@@ -89,12 +92,16 @@ import {
   environmentContextReference,
   fileContextReference,
   previewAnnotationContextReference,
+  responseContextRecord,
   reviewCommentContextReference,
   terminalContextReference,
   threadContextReference,
 } from "./lib/composerContextRecords";
 import { questionAttachmentDraftId } from "./questionAttachments";
-import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
+import {
+  threadContextRecord,
+  toKindScopedComposerContextId,
+} from "@t3tools/shared/composerContextReferences";
 import { formatTerminalContextReference, type TerminalContextDraft } from "./lib/terminalContext";
 import { createDeferredStorage } from "./lib/storage";
 
@@ -6689,5 +6696,642 @@ describe("composerDraftStore merged limits, quota rollbacks, and concurrent prom
     const parsed = mod.parseQueuedRunEditDraftKey(childKey);
     expect(parsed).toEqual({ threadRef: childRef, runId: "run:1" });
     expect(parsed?.threadRef.threadId).not.toBe(parentRef.threadId);
+  });
+
+  it("preserves restored stash prompt, files, photos, contexts, and replyTo even when Tab B cleared the same draft, and fails closed if readback drops intended content", async () => {
+    const sharedStorage = createMemoryStorage();
+    let dropDraftAfterNextWrite = false;
+    let dropDraftOnNextRead = false;
+    const storage = {
+      getItem: (key: string) => {
+        if (dropDraftOnNextRead && key === COMPOSER_DRAFT_STORAGE_KEY) {
+          dropDraftOnNextRead = false;
+          return JSON.stringify({
+            state: {
+              draftsByThreadKey: {},
+              draftThreadsByThreadKey: {},
+              logicalProjectDraftThreadKeyByLogicalProjectKey: {},
+            },
+            version: 1,
+          });
+        }
+        return sharedStorage.getItem(key);
+      },
+      setItem: (key: string, value: string) => {
+        sharedStorage.setItem(key, value);
+        if (dropDraftAfterNextWrite && key === COMPOSER_DRAFT_STORAGE_KEY) {
+          dropDraftAfterNextWrite = false;
+          dropDraftOnNextRead = true;
+        }
+      },
+      removeItem: (key: string) => sharedStorage.removeItem(key),
+    };
+    vi.stubGlobal("localStorage", storage);
+    vi.stubGlobal("window", new EventTarget());
+    vi.useFakeTimers();
+    vi.resetModules();
+    try {
+      const mod = await import("./composerDraftStore");
+      const store = mod.useComposerDraftStore.getState();
+      const threadRef = scopeThreadRef(TEST_ENVIRONMENT_ID, ThreadId.make("stash-tab-b-clear"));
+      const threadKey = scopedThreadKey(threadRef);
+      const photoRecord = {
+        id: "shared-photo-1",
+        name: "shared.png",
+        mimeType: "image/png",
+        sizeBytes: 3,
+        dataUrl: "data:image/png;base64,QUFB",
+      };
+      const [photoImg] = mod.hydrateImagesFromPersisted([photoRecord]);
+      const uploadedFile: ComposerFileAttachment = {
+        type: "file",
+        id: "shared-file-1",
+        name: "shared.pdf",
+        mimeType: "application/pdf",
+        sizeBytes: 12,
+        file: null,
+        uploadedAttachmentId: ChatAttachmentId.make("att-shared-1"),
+        uploadEnvironmentId: TEST_ENVIRONMENT_ID,
+      };
+      const terminalContext = {
+        id: "term-shared-1",
+        threadId: threadRef.threadId,
+        createdAt: "2026-07-01T00:00:00.000Z",
+        terminalId: "default",
+        terminalLabel: "Terminal 1",
+        lineStart: 1,
+        lineEnd: 2,
+        text: "output",
+      };
+      const reply = responseContextRecord({
+        citation: {
+          version: 1,
+          environmentId: TEST_ENVIRONMENT_ID,
+          threadId: threadRef.threadId,
+          messageId: MessageId.make("msg-shared-1"),
+          text: "quoted",
+          start: 0,
+          end: 6,
+          prefix: "",
+          suffix: "",
+        },
+        itemId: TurnItemId.make("item-shared-1"),
+        subagents: [],
+      });
+
+      // Both tabs start with the exact same draft persisted.
+      store.setPrompt(threadRef, "Shared draft");
+      store.addFiles(threadRef, [uploadedFile], { appendReference: true });
+      store.addImages(threadRef, [photoImg!]);
+      store.addTerminalContexts(threadRef, [terminalContext], { appendReference: false });
+      store.setReplyTo(threadRef, reply);
+      expect(await store.syncPersistedAttachments(threadRef, [photoRecord])).toBe("ok");
+      await vi.advanceTimersByTimeAsync(400);
+
+      const draftBeforeRestore = store.getComposerDraft(threadRef)!;
+      const promptWithFileRef = draftBeforeRestore.prompt;
+
+      // Tab B stashes the draft and clears it in durable storage.
+      const cleared = JSON.parse(sharedStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY) as string);
+      delete cleared.state.draftsByThreadKey[threadKey];
+      sharedStorage.setItem(COMPOSER_DRAFT_STORAGE_KEY, JSON.stringify(cleared));
+
+      // Tab A restores that stash entry: all restored fields must survive the 3-way merge.
+      const [restoredImg] = mod.hydrateImagesFromPersisted([photoRecord]);
+      const result = store.commitStashRestore({
+        threadRef,
+        draftBeforeRestore,
+        localPromptBeforeRestore: promptWithFileRef,
+        restoredPrompt: promptWithFileRef,
+        candidateReplyTo: reply,
+        restoredContextIds: [toKindScopedComposerContextId("terminal", terminalContext.id)],
+        stashedFiles: [{ file: uploadedFile, expired: false }],
+        stashedImages: [{ image: restoredImg!, persisted: photoRecord }],
+        reservedAttachments: 0,
+      });
+      expect(result.status).toBe("ok");
+
+      const storedAfter = JSON.parse(sharedStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY) as string);
+      expect(storedAfter.state.draftsByThreadKey[threadKey]?.prompt).toBe(promptWithFileRef);
+      expect(storedAfter.state.draftsByThreadKey[threadKey]?.attachments).toEqual([photoRecord]);
+      expect(storedAfter.state.draftsByThreadKey[threadKey]?.files).toEqual([
+        expect.objectContaining({
+          id: uploadedFile.id,
+          attachmentId: uploadedFile.uploadedAttachmentId,
+        }),
+      ]);
+      expect(storedAfter.state.draftsByThreadKey[threadKey]?.terminalContexts).toEqual([
+        terminalContext,
+      ]);
+      expect(storedAfter.state.draftsByThreadKey[threadKey]?.replyTo).toEqual(reply);
+
+      // Independent verification: if readback misses restored content, fail closed without returning ok.
+      const clearedAgain = JSON.parse(sharedStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY) as string);
+      delete clearedAgain.state.draftsByThreadKey[threadKey];
+      sharedStorage.setItem(COMPOSER_DRAFT_STORAGE_KEY, JSON.stringify(clearedAgain));
+      const [restoredImg2] = mod.hydrateImagesFromPersisted([photoRecord]);
+      dropDraftAfterNextWrite = true;
+      const failedVerify = store.commitStashRestore({
+        threadRef,
+        draftBeforeRestore: store.getComposerDraft(threadRef) ?? undefined,
+        localPromptBeforeRestore: promptWithFileRef,
+        restoredPrompt: promptWithFileRef,
+        candidateReplyTo: reply,
+        restoredContextIds: [toKindScopedComposerContextId("terminal", terminalContext.id)],
+        stashedFiles: [{ file: uploadedFile, expired: false }],
+        stashedImages: [{ image: restoredImg2!, persisted: photoRecord }],
+        reservedAttachments: 0,
+      });
+      expect(failedVerify).toEqual({ status: "storage", writeFailed: false });
+    } finally {
+      dropDraftAfterNextWrite = false;
+      dropDraftOnNextRead = false;
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    }
+  });
+
+  it("fails closed on same-id files with different uploadIds instead of keeping an expired upload and releasing a valid one", async () => {
+    const sharedStorage = createMemoryStorage();
+    vi.stubGlobal("localStorage", sharedStorage);
+    vi.stubGlobal("window", new EventTarget());
+    vi.useFakeTimers();
+    vi.resetModules();
+    try {
+      const mod = await import("./composerDraftStore");
+      const store = mod.useComposerDraftStore.getState();
+      const threadRef = scopeThreadRef(TEST_ENVIRONMENT_ID, ThreadId.make("upload-id-conflict"));
+      const expiredExistingFile: ComposerFileAttachment = {
+        type: "file",
+        id: "same-local-file-id",
+        name: "report.pdf",
+        mimeType: "application/pdf",
+        sizeBytes: 42,
+        file: null,
+        uploadedAttachmentId: ChatAttachmentId.make("att-expired"),
+        uploadEnvironmentId: TEST_ENVIRONMENT_ID,
+      };
+      const validStashedFile: ComposerFileAttachment = {
+        ...expiredExistingFile,
+        uploadedAttachmentId: ChatAttachmentId.make("att-valid"),
+      };
+      store.addFiles(threadRef, [expiredExistingFile]);
+      await vi.advanceTimersByTimeAsync(400);
+
+      const draftBefore = store.getComposerDraft(threadRef)!;
+      const result = store.commitStashRestore({
+        threadRef,
+        draftBeforeRestore: draftBefore,
+        localPromptBeforeRestore: draftBefore.prompt,
+        restoredPrompt: "Restored report",
+        candidateReplyTo: null,
+        stashedFiles: [{ file: validStashedFile, expired: false }],
+        stashedImages: [],
+        reservedAttachments: 0,
+      });
+      expect(result).toEqual({ status: "storage", writeFailed: false });
+      expect(store.getComposerDraft(threadRef)?.files).toEqual([expiredExistingFile]);
+
+      // Different local IDs with different uploadIds preserve both files without releasing either.
+      const distinctIdStashedFile: ComposerFileAttachment = {
+        ...validStashedFile,
+        id: "distinct-local-file-id",
+      };
+      const distinctResult = store.commitStashRestore({
+        threadRef,
+        draftBeforeRestore: draftBefore,
+        localPromptBeforeRestore: draftBefore.prompt,
+        restoredPrompt: "Restored distinct report",
+        candidateReplyTo: null,
+        stashedFiles: [{ file: distinctIdStashedFile, expired: false }],
+        stashedImages: [],
+        reservedAttachments: 0,
+      });
+      expect(distinctResult).toMatchObject({ status: "ok", redundantUploadsToRelease: [] });
+      expect(
+        store.getComposerDraft(threadRef)?.files.map((file) => file.uploadedAttachmentId),
+      ).toEqual(["att-expired", "att-valid"]);
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    }
+  });
+
+  it("moves Tab B's newer queued edit instead of deleting it and rolls back destination cleanly when move verification throws", async () => {
+    const sharedStorage = createMemoryStorage();
+    let throwNextReadCount = 0;
+    const flakyStorage = {
+      getItem: (key: string) => {
+        if (throwNextReadCount > 0 && key === COMPOSER_DRAFT_STORAGE_KEY) {
+          throwNextReadCount -= 1;
+          throw new DOMException("Transient read error", "SecurityError");
+        }
+        return sharedStorage.getItem(key);
+      },
+      setItem: (key: string, value: string) => sharedStorage.setItem(key, value),
+      removeItem: (key: string) => sharedStorage.removeItem(key),
+    };
+    vi.stubGlobal("localStorage", flakyStorage);
+    vi.stubGlobal("window", new EventTarget());
+    vi.useFakeTimers();
+    vi.resetModules();
+    try {
+      const mod = await import("./composerDraftStore");
+      const store = mod.useComposerDraftStore.getState();
+
+      // 1. Tab A loads "old draft", Tab B saves "newer edit" under the same queued edit key.
+      const destRef = scopeThreadRef(TEST_ENVIRONMENT_ID, ThreadId.make("move-tab-b-newer"));
+      const destKey = scopedThreadKey(destRef);
+      const srcKey = mod.queuedRunEditDraftId(destRef, "run-newer");
+      store.setPrompt(srcKey, "old draft");
+      await vi.advanceTimersByTimeAsync(400);
+
+      const savedNewer = JSON.parse(sharedStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY) as string);
+      const tabBPhoto = {
+        id: "tab-b-newer-photo",
+        name: "newer.png",
+        mimeType: "image/png",
+        sizeBytes: 3,
+        dataUrl: "data:image/png;base64,QkJC",
+      };
+      savedNewer.state.draftsByThreadKey[srcKey] = {
+        prompt: "newer edit",
+        attachments: [tabBPhoto],
+      };
+      sharedStorage.setItem(COMPOSER_DRAFT_STORAGE_KEY, JSON.stringify(savedNewer));
+
+      expect(store.moveComposerContent(srcKey, destRef)).toBe("ok");
+      expect(store.getComposerDraft(srcKey)).toBeNull();
+      expect(store.getComposerDraft(destRef)?.prompt).toBe("newer edit");
+      expect(store.getComposerDraft(destRef)?.persistedAttachments).toEqual([tabBPhoto]);
+      const afterMove = JSON.parse(sharedStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY) as string);
+      expect(afterMove.state.draftsByThreadKey[srcKey]).toBeUndefined();
+      expect(afterMove.state.draftsByThreadKey[destKey]?.prompt).toBe("newer edit");
+      expect(afterMove.state.draftsByThreadKey[destKey]?.attachments).toEqual([tabBPhoto]);
+
+      // 2. Throw once during photo verification readback: rollback removes destination copy so retry succeeds.
+      const destRef2 = scopeThreadRef(TEST_ENVIRONMENT_ID, ThreadId.make("move-verify-throw"));
+      const destKey2 = scopedThreadKey(destRef2);
+      const srcKey2 = mod.queuedRunEditDraftId(destRef2, "run-throw");
+      const movePhoto = {
+        id: "move-throw-photo",
+        name: "throw.png",
+        mimeType: "image/png",
+        sizeBytes: 3,
+        dataUrl: "data:image/png;base64,QUFB",
+      };
+      const [moveImg] = mod.hydrateImagesFromPersisted([movePhoto]);
+      store.setPrompt(srcKey2, "Retryable move");
+      store.addImages(srcKey2, [moveImg!]);
+      expect(await store.syncPersistedAttachments(srcKey2, [movePhoto])).toBe("ok");
+      await vi.advanceTimersByTimeAsync(400);
+
+      // Fail only the verification readback (2nd getItem call: 1st is pre-move snapshot, 2nd is verification, 3rd is rollback read).
+      let readCalls = 0;
+      const origGet = flakyStorage.getItem;
+      flakyStorage.getItem = (key: string) => {
+        if (key === COMPOSER_DRAFT_STORAGE_KEY) {
+          readCalls += 1;
+          if (readCalls === 2) {
+            throw new DOMException("Readback threw once", "SecurityError");
+          }
+        }
+        return origGet(key);
+      };
+      expect(store.moveComposerContent(srcKey2, destRef2)).toBe("storage");
+      flakyStorage.getItem = origGet;
+
+      const afterRollback = JSON.parse(sharedStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY) as string);
+      expect(afterRollback.state.draftsByThreadKey[srcKey2]?.prompt).toBe("Retryable move");
+      expect(afterRollback.state.draftsByThreadKey[destKey2]).toBeUndefined();
+
+      // Immediate retry must succeed cleanly instead of returning "occupied".
+      expect(store.moveComposerContent(srcKey2, destRef2)).toBe("ok");
+      expect(store.getComposerDraft(destRef2)?.prompt).toBe("Retryable move");
+      expect(store.getComposerDraft(destRef2)?.persistedAttachments).toEqual([movePhoto]);
+
+      // 3. Even if BOTH verification AND rollback fail to read storage, retry still recovers instead of returning "occupied".
+      const destRef3 = scopeThreadRef(TEST_ENVIRONMENT_ID, ThreadId.make("move-double-throw"));
+      const srcKey3 = mod.queuedRunEditDraftId(destRef3, "run-double-throw");
+      const [moveImg3] = mod.hydrateImagesFromPersisted([movePhoto]);
+      store.setPrompt(srcKey3, "Double throw move");
+      store.addImages(srcKey3, [moveImg3!]);
+      expect(await store.syncPersistedAttachments(srcKey3, [movePhoto])).toBe("ok");
+      await vi.advanceTimersByTimeAsync(400);
+
+      let doubleReadCalls = 0;
+      flakyStorage.getItem = (key: string) => {
+        if (key === COMPOSER_DRAFT_STORAGE_KEY) {
+          doubleReadCalls += 1;
+          if (doubleReadCalls === 2 || doubleReadCalls === 3) {
+            throw new DOMException("Storage unavailable during verify + rollback", "SecurityError");
+          }
+        }
+        return origGet(key);
+      };
+      expect(store.moveComposerContent(srcKey3, destRef3)).toBe("storage");
+      flakyStorage.getItem = origGet;
+
+      expect(store.moveComposerContent(srcKey3, destRef3)).toBe("ok");
+      expect(store.getComposerDraft(destRef3)?.prompt).toBe("Double throw move");
+      expect(store.getComposerDraft(destRef3)?.persistedAttachments).toEqual([movePhoto]);
+    } finally {
+      throwNextReadCount = 0;
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    }
+  });
+
+  it("rebuilds replaced live photo bytes and drops removed live photos in addFiles, commitStashRestore, transferAttachments, and carryDisplacedAnswers", async () => {
+    const sharedStorage = createMemoryStorage();
+    vi.stubGlobal("localStorage", sharedStorage);
+    vi.stubGlobal("window", new EventTarget());
+    vi.useFakeTimers();
+    vi.resetModules();
+    try {
+      const mod = await import("./composerDraftStore");
+      const store = mod.useComposerDraftStore.getState();
+
+      const photoA = {
+        id: "shared-photo",
+        name: "shot.png",
+        mimeType: "image/png",
+        sizeBytes: 3,
+        dataUrl: "data:image/png;base64,QUFB", // "AAA"
+      };
+      const photoB = {
+        ...photoA,
+        dataUrl: "data:image/png;base64,QkJC", // "BBB"
+      };
+      const photoRemoved = {
+        id: "removed-photo",
+        name: "gone.png",
+        mimeType: "image/png",
+        sizeBytes: 3,
+        dataUrl: "data:image/png;base64,Q0ND", // "CCC"
+      };
+
+      // 1. addFiles: Tab B replaces photoA ("AAA" -> "BBB") and removes photoRemoved.
+      const refAddFiles = scopeThreadRef(TEST_ENVIRONMENT_ID, ThreadId.make("live-sync-add-files"));
+      const keyAddFiles = scopedThreadKey(refAddFiles);
+      const [imgA1, imgGone1] = mod.hydrateImagesFromPersisted([photoA, photoRemoved]);
+      store.addImages(refAddFiles, [imgA1!, imgGone1!]);
+      expect(await store.syncPersistedAttachments(refAddFiles, [photoA, photoRemoved])).toBe("ok");
+      await vi.advanceTimersByTimeAsync(400);
+
+      const raw1 = JSON.parse(sharedStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY) as string);
+      raw1.state.draftsByThreadKey[keyAddFiles].attachments = [photoB];
+      sharedStorage.setItem(COMPOSER_DRAFT_STORAGE_KEY, JSON.stringify(raw1));
+
+      store.addFiles(refAddFiles, [makeFile("extra-f", "extra.txt")]);
+      const draft1 = store.getComposerDraft(refAddFiles)!;
+      expect(draft1.images.map((i) => i.id)).toEqual(["shared-photo"]);
+      expect(await draft1.images[0]!.file.text()).toBe("BBB");
+      expect(draft1.persistedAttachments).toEqual([photoB]);
+
+      // 2. commitStashRestore: Tab B replaces photoA -> photoB and removes photoRemoved.
+      const refRestore = scopeThreadRef(TEST_ENVIRONMENT_ID, ThreadId.make("live-sync-restore"));
+      const keyRestore = scopedThreadKey(refRestore);
+      const [imgA2, imgGone2] = mod.hydrateImagesFromPersisted([photoA, photoRemoved]);
+      store.addImages(refRestore, [imgA2!, imgGone2!]);
+      expect(await store.syncPersistedAttachments(refRestore, [photoA, photoRemoved])).toBe("ok");
+      await vi.advanceTimersByTimeAsync(400);
+
+      const raw2 = JSON.parse(sharedStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY) as string);
+      raw2.state.draftsByThreadKey[keyRestore].attachments = [photoB];
+      sharedStorage.setItem(COMPOSER_DRAFT_STORAGE_KEY, JSON.stringify(raw2));
+
+      const restoreRes = store.commitStashRestore({
+        threadRef: refRestore,
+        draftBeforeRestore: store.getComposerDraft(refRestore) ?? undefined,
+        localPromptBeforeRestore: "",
+        restoredPrompt: "Restored note",
+        candidateReplyTo: null,
+        stashedFiles: [],
+        stashedImages: [],
+        reservedAttachments: 0,
+      });
+      expect(restoreRes.status).toBe("ok");
+      const draft2 = store.getComposerDraft(refRestore)!;
+      expect(draft2.images.map((i) => i.id)).toEqual(["shared-photo"]);
+      expect(await draft2.images[0]!.file.text()).toBe("BBB");
+
+      // 3. transferAttachments: Tab B replaces photoA -> photoB and removes photoRemoved on dest.
+      const refTransfer = scopeThreadRef(TEST_ENVIRONMENT_ID, ThreadId.make("live-sync-transfer"));
+      const keyTransfer = scopedThreadKey(refTransfer);
+      const srcTransfer = mod.DraftId.make("live-sync-transfer-src");
+      const [imgA3, imgGone3] = mod.hydrateImagesFromPersisted([photoA, photoRemoved]);
+      store.addImages(refTransfer, [imgA3!, imgGone3!]);
+      expect(await store.syncPersistedAttachments(refTransfer, [photoA, photoRemoved])).toBe("ok");
+      store.addFiles(srcTransfer, [makeFile("moved-f", "moved.txt")]);
+      await vi.advanceTimersByTimeAsync(400);
+
+      const raw3 = JSON.parse(sharedStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY) as string);
+      raw3.state.draftsByThreadKey[keyTransfer].attachments = [photoB];
+      sharedStorage.setItem(COMPOSER_DRAFT_STORAGE_KEY, JSON.stringify(raw3));
+
+      expect(store.transferAttachments({ from: [srcTransfer], to: refTransfer }).ok).toBe(true);
+      const draft3 = store.getComposerDraft(refTransfer)!;
+      expect(draft3.images.map((i) => i.id)).toEqual(["shared-photo"]);
+      expect(await draft3.images[0]!.file.text()).toBe("BBB");
+
+      // 4. carryDisplacedAnswers: Tab B adds a file reference + file record and replaces/adds a photo.
+      const refCarry = scopeThreadRef(TEST_ENVIRONMENT_ID, ThreadId.make("live-sync-carry"));
+      const keyCarry = scopedThreadKey(refCarry);
+      const [imgA4] = mod.hydrateImagesFromPersisted([photoA]);
+      store.setPrompt(refCarry, "Start");
+      store.addImages(refCarry, [imgA4!]);
+      expect(await store.syncPersistedAttachments(refCarry, [photoA])).toBe("ok");
+      await vi.advanceTimersByTimeAsync(400);
+
+      const raw4 = JSON.parse(sharedStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY) as string);
+      const tabBFile = {
+        id: "tab-b-carried-file",
+        name: "spec.md",
+        mimeType: "text/markdown",
+        sizeBytes: 10,
+        attachmentId: ChatAttachmentId.make("att-tab-b-file"),
+        environmentId: TEST_ENVIRONMENT_ID,
+      };
+      const tabBAddedPhoto = {
+        id: "tab-b-added-photo",
+        name: "added.png",
+        mimeType: "image/png",
+        sizeBytes: 3,
+        dataUrl: "data:image/png;base64,RERE", // "DDD"
+      };
+      raw4.state.draftsByThreadKey[keyCarry] = {
+        prompt: "Start [spec.md](t3-context://v1/file/tab-b-carried-file)",
+        attachments: [photoB, tabBAddedPhoto],
+        files: [tabBFile],
+      };
+      sharedStorage.setItem(COMPOSER_DRAFT_STORAGE_KEY, JSON.stringify(raw4));
+
+      const carried = store.carryDisplacedAnswers(refCarry, ["Displaced answer"]);
+      expect(carried.changed).toBe(true);
+      const draft4 = store.getComposerDraft(refCarry)!;
+      expect(draft4.files.map((f) => f.id)).toEqual(["tab-b-carried-file"]);
+      expect(draft4.files[0]?.uploadedAttachmentId).toBe(tabBFile.attachmentId);
+      expect(draft4.images.map((i) => i.id)).toEqual(["shared-photo", "tab-b-added-photo"]);
+      expect(await draft4.images[0]!.file.text()).toBe("BBB");
+      expect(await draft4.images[1]!.file.text()).toBe("DDD");
+      expect(draft4.persistedAttachments).toEqual([photoB, tabBAddedPhoto]);
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    }
+  });
+
+  it("never truncates another tab's replacement prompt that happens to end with the restored text during rollback", async () => {
+    const sharedStorage = createMemoryStorage();
+    let interceptWrite = false;
+    let onIntercept: (() => void) | null = null;
+    const racingStorage = {
+      getItem: (key: string) => sharedStorage.getItem(key),
+      setItem: (key: string, value: string) => {
+        sharedStorage.setItem(key, value);
+        if (interceptWrite && key === COMPOSER_DRAFT_STORAGE_KEY) {
+          interceptWrite = false;
+          onIntercept?.();
+        }
+      },
+      removeItem: (key: string) => sharedStorage.removeItem(key),
+    };
+    vi.stubGlobal("localStorage", racingStorage);
+    vi.stubGlobal("window", new EventTarget());
+    vi.useFakeTimers();
+    vi.resetModules();
+    try {
+      const mod = await import("./composerDraftStore");
+      const store = mod.useComposerDraftStore.getState();
+      const threadRef = scopeThreadRef(TEST_ENVIRONMENT_ID, ThreadId.make("rollback-exact-prompt"));
+      const threadKey = scopedThreadKey(threadRef);
+      store.setPrompt(threadRef, "Existing");
+      await vi.advanceTimersByTimeAsync(400);
+
+      // Before verification reads back, Tab B replaces the prompt with a sentence ending in "restored".
+      onIntercept = () => {
+        const current = JSON.parse(sharedStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY) as string);
+        current.state.draftsByThreadKey[threadKey].prompt = "Tab B wants this restored";
+        sharedStorage.setItem(COMPOSER_DRAFT_STORAGE_KEY, JSON.stringify(current));
+      };
+      interceptWrite = true;
+
+      const res = store.commitStashRestore({
+        threadRef,
+        draftBeforeRestore: store.getComposerDraft(threadRef) ?? undefined,
+        localPromptBeforeRestore: "Existing",
+        restoredPrompt: "restored",
+        candidateReplyTo: null,
+        stashedFiles: [],
+        stashedImages: [],
+        reservedAttachments: 0,
+      });
+      expect(res).toEqual({ status: "storage", writeFailed: false });
+
+      const afterRollback = JSON.parse(sharedStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY) as string);
+      expect(afterRollback.state.draftsByThreadKey[threadKey]?.prompt).toBe(
+        "Tab B wants this restored",
+      );
+    } finally {
+      interceptWrite = false;
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    }
+  });
+
+  it("prefers an already-durably-saved equivalent photo over an unsaved same-ID photo candidate", async () => {
+    const sharedStorage = createMemoryStorage();
+    let rejectSameIdWrite = false;
+    const destRef = scopeThreadRef(TEST_ENVIRONMENT_ID, ThreadId.make("prefer-saved-over-same-id"));
+    const destKey = scopedThreadKey(destRef);
+    const quotaStorage = {
+      getItem: (key: string) => sharedStorage.getItem(key),
+      setItem: (key: string, value: string) => {
+        if (rejectSameIdWrite && key === COMPOSER_DRAFT_STORAGE_KEY) {
+          const parsed = JSON.parse(value) as {
+            state?: { draftsByThreadKey?: Record<string, { attachments?: Array<{ id: string }> }> };
+          };
+          if (
+            parsed.state?.draftsByThreadKey?.[destKey]?.attachments?.some(
+              (a) => a.id === "unsaved-same-id",
+            )
+          ) {
+            throw new DOMException("Quota exceeded", "QuotaExceededError");
+          }
+        }
+        sharedStorage.setItem(key, value);
+      },
+      removeItem: (key: string) => sharedStorage.removeItem(key),
+    };
+    vi.stubGlobal("localStorage", quotaStorage);
+    vi.stubGlobal("window", new EventTarget());
+    vi.useFakeTimers();
+    vi.resetModules();
+    try {
+      const mod = await import("./composerDraftStore");
+      const store = mod.useComposerDraftStore.getState();
+      const srcDraft = mod.DraftId.make("prefer-saved-src");
+      const dataUrl = "data:image/png;base64,U0FWRURfU0FNRQ==";
+      const savedEquivalent = {
+        id: "already-saved-id",
+        name: "same.png",
+        mimeType: "image/png",
+        sizeBytes: 10,
+        dataUrl,
+      };
+      const unsavedSameId = {
+        id: "unsaved-same-id",
+        name: "same.png",
+        mimeType: "image/png",
+        sizeBytes: 10,
+        dataUrl,
+      };
+      const [savedImg, unsavedSameImg, stashSameImg, transferSameImg] =
+        mod.hydrateImagesFromPersisted([
+          savedEquivalent,
+          unsavedSameId,
+          unsavedSameId,
+          unsavedSameId,
+        ]);
+
+      store.addImages(destRef, [savedImg!]);
+      expect(await store.syncPersistedAttachments(destRef, [savedEquivalent])).toBe("ok");
+      store.addImages(destRef, [unsavedSameImg!], { allowDuplicates: true });
+      store.addImages(srcDraft, [transferSameImg!]);
+      expect(await store.syncPersistedAttachments(srcDraft, [unsavedSameId])).toBe("ok");
+      await vi.advanceTimersByTimeAsync(400);
+
+      rejectSameIdWrite = true;
+      // 1. commitStashRestore prefers already-saved-id instead of trying to persist unsaved-same-id.
+      const restoreRes = store.commitStashRestore({
+        threadRef: destRef,
+        draftBeforeRestore: store.getComposerDraft(destRef) ?? undefined,
+        localPromptBeforeRestore: "",
+        restoredPrompt: "Prefer saved",
+        candidateReplyTo: null,
+        stashedFiles: [],
+        stashedImages: [{ image: stashSameImg!, persisted: unsavedSameId }],
+        reservedAttachments: 0,
+      });
+      expect(restoreRes.status).toBe("ok");
+      expect(store.getComposerDraft(destRef)?.persistedAttachments).toEqual([savedEquivalent]);
+
+      // 2. transferAttachments (planDraftImageAdditions) likewise prefers already-saved-id.
+      const transferRes = store.transferAttachments({ from: [srcDraft], to: destRef });
+      expect(transferRes.ok).toBe(true);
+      expect(store.getComposerDraft(destRef)?.persistedAttachments).toEqual([savedEquivalent]);
+      expect(store.getComposerDraft(srcDraft)).toBeNull();
+    } finally {
+      rejectSameIdWrite = false;
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    }
   });
 });

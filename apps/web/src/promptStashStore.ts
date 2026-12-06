@@ -87,19 +87,25 @@ const { storage: baseStashStorage, durable: storageIsDurable } = resolveBaseStor
 
 const unpersistedFinalizedEntryIds = new Set<string>();
 
+type StoredEntriesReadResult =
+  | { readonly status: "ok"; readonly entries: ReadonlyArray<PromptStashEntry> }
+  | { readonly status: "missing" }
+  | { readonly status: "error" };
+
+function serializeStashEntries(entries: ReadonlyArray<PromptStashEntry>): string {
+  return JSON.stringify({
+    version: PROMPT_STASH_STORAGE_VERSION,
+    state: { entries },
+  });
+}
+
 // Clear the composer only after a durable write; debounce cannot confirm durability.
 function persistEntries(entries: ReadonlyArray<PromptStashEntry>): {
   written: boolean;
   durable: boolean;
 } {
   try {
-    baseStashStorage.setItem(
-      PROMPT_STASH_STORAGE_KEY,
-      JSON.stringify({
-        version: PROMPT_STASH_STORAGE_VERSION,
-        state: { entries },
-      }),
-    );
+    baseStashStorage.setItem(PROMPT_STASH_STORAGE_KEY, serializeStashEntries(entries));
     unpersistedFinalizedEntryIds.clear();
     return { written: true, durable: storageIsDurable };
   } catch (error) {
@@ -108,21 +114,22 @@ function persistEntries(entries: ReadonlyArray<PromptStashEntry>): {
   }
 }
 
-function readStoredEntries(): ReadonlyArray<PromptStashEntry> | null {
+function readStoredEntriesResult(): StoredEntriesReadResult {
   try {
     const raw = baseStashStorage.getItem(PROMPT_STASH_STORAGE_KEY);
-    if (typeof raw !== "string" || raw.length === 0) return null;
+    if (typeof raw !== "string" || raw.length === 0) return { status: "missing" };
     const parsed: unknown = JSON.parse(raw);
     const state = (parsed as { state?: unknown } | null)?.state;
-    if (!state) return null;
-    return decodePersistedPromptStashState(state).entries;
+    if (!state) return { status: "error" };
+    return { status: "ok", entries: decodePersistedPromptStashState(state).entries };
   } catch {
-    return null;
+    return { status: "error" };
   }
 }
 
 function readPersistedEntries(): ReadonlyArray<PromptStashEntry> | null {
-  return readStoredEntries()?.map(clearOrphanedPendingImages) ?? null;
+  const read = readStoredEntriesResult();
+  return read.status === "ok" ? read.entries.map(clearOrphanedPendingImages) : null;
 }
 
 /**
@@ -130,8 +137,13 @@ function readPersistedEntries(): ReadonlyArray<PromptStashEntry> | null {
  * Local encoding and failed finalize writes retain ownership while the stored entry exists.
  */
 function latestEntries(memory: ReadonlyArray<PromptStashEntry>): ReadonlyArray<PromptStashEntry> {
-  const stored = readStoredEntries();
-  if (!stored) return memory;
+  const read = readStoredEntriesResult();
+  if (read.status === "error") return memory;
+  if (read.status === "missing") {
+    unpersistedFinalizedEntryIds.clear();
+    return [];
+  }
+  const stored = read.entries;
   const storedIds = new Set(stored.map((entry) => entry.id));
   for (const id of unpersistedFinalizedEntryIds) {
     if (!storedIds.has(id)) unpersistedFinalizedEntryIds.delete(id);
@@ -222,57 +234,87 @@ export const usePromptStashStore = create<PromptStashStoreState>()((set, get) =>
   },
   tryRestoreWithFreedEntry: (entryId, restore, isCommitted) => {
     if (!storageIsDurable) return null;
-    let originalRaw: string | null = null;
-    try {
-      const candidate = baseStashStorage.getItem(PROMPT_STASH_STORAGE_KEY);
-      originalRaw = typeof candidate === "string" ? candidate : null;
-    } catch {
-      return null;
-    }
-    const storedEntries = readStoredEntries();
-    if (!storedEntries) return null;
-    const entry = storedEntries.find((candidate) => candidate.id === entryId) ?? null;
-    if (!entry) return null;
+    const initialRead = readStoredEntriesResult();
+    if (initialRead.status !== "ok") return null;
+    const storedEntries = initialRead.entries;
+    const originalIndex = storedEntries.findIndex((candidate) => candidate.id === entryId);
+    const storedEntry = originalIndex === -1 ? null : (storedEntries[originalIndex] ?? null);
+    if (!storedEntry) return null;
+    const takenEntry =
+      latestEntries(get().entries).find((candidate) => candidate.id === entryId) ??
+      clearOrphanedPendingImages(storedEntry);
     const withoutEntry = storedEntries.filter((candidate) => candidate.id !== entryId);
+    const trailingOriginalIds = new Set(
+      storedEntries.slice(originalIndex + 1).map((candidate) => candidate.id),
+    );
+    let removedKeyForQuota = false;
     try {
       if (withoutEntry.length === 0) {
-        baseStashStorage.removeItem(PROMPT_STASH_STORAGE_KEY);
+        try {
+          baseStashStorage.setItem(PROMPT_STASH_STORAGE_KEY, serializeStashEntries([]));
+        } catch {
+          baseStashStorage.removeItem(PROMPT_STASH_STORAGE_KEY);
+          removedKeyForQuota = true;
+        }
       } else {
-        baseStashStorage.setItem(
-          PROMPT_STASH_STORAGE_KEY,
-          JSON.stringify({
-            version: PROMPT_STASH_STORAGE_VERSION,
-            state: { entries: withoutEntry },
-          }),
-        );
+        baseStashStorage.setItem(PROMPT_STASH_STORAGE_KEY, serializeStashEntries(withoutEntry));
       }
     } catch {
       return null;
     }
-    const restoreOriginalStash = () => {
+    const restoreFreedEntry = () => {
+      let rollbackPersisted = false;
       try {
-        if (typeof originalRaw === "string") {
-          baseStashStorage.setItem(PROMPT_STASH_STORAGE_KEY, originalRaw);
+        const currentRead = readStoredEntriesResult();
+        if (currentRead.status === "error") {
+          unpersistedFinalizedEntryIds.add(entryId);
         } else {
-          persistEntries(storedEntries);
+          const currentEntries = currentRead.status === "ok" ? [...currentRead.entries] : [];
+          if (!currentEntries.some((candidate) => candidate.id === entryId)) {
+            const insertAt = currentEntries.findIndex((candidate) =>
+              trailingOriginalIds.has(candidate.id),
+            );
+            if (insertAt === -1) {
+              currentEntries.push(storedEntry);
+            } else {
+              currentEntries.splice(insertAt, 0, storedEntry);
+            }
+            baseStashStorage.setItem(
+              PROMPT_STASH_STORAGE_KEY,
+              serializeStashEntries(currentEntries),
+            );
+          }
+          rollbackPersisted = true;
         }
       } catch {
         unpersistedFinalizedEntryIds.add(entryId);
+      }
+      if (rollbackPersisted) {
+        set((state) => ({ entries: latestEntries(state.entries) }));
       }
     };
     let result: ReturnType<typeof restore>;
     try {
       result = restore();
     } catch (error) {
-      restoreOriginalStash();
+      restoreFreedEntry();
       throw error;
     }
     if (isCommitted(result)) {
+      if (removedKeyForQuota && readStoredEntriesResult().status === "missing") {
+        try {
+          baseStashStorage.setItem(PROMPT_STASH_STORAGE_KEY, serializeStashEntries([]));
+        } catch {
+          // Storage is full; latestEntries treats a missing key as empty so no tab can resurrect it.
+        }
+      }
       unpersistedFinalizedEntryIds.delete(entryId);
-      set(() => ({ entries: withoutEntry }));
-      return { result, taken: entry, durable: true };
+      set((state) => ({
+        entries: latestEntries(state.entries).filter((candidate) => candidate.id !== entryId),
+      }));
+      return { result, taken: takenEntry, durable: true };
     }
-    restoreOriginalStash();
+    restoreFreedEntry();
     return { result, taken: null, durable: false };
   },
   finalizeEntryImages: (entryId, images) => {
@@ -313,6 +355,7 @@ export const usePromptStashStore = create<PromptStashStoreState>()((set, get) =>
 }
 
 export function writePromptStashStorageForTest(raw: string): void {
+  unpersistedFinalizedEntryIds.clear();
   baseStashStorage.setItem(PROMPT_STASH_STORAGE_KEY, raw);
   usePromptStashStore.setState({ entries: readPersistedEntries() ?? [] });
 }

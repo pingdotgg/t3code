@@ -138,11 +138,13 @@ export function recoverQueuedMessageEdit(input: {
       !composerDraftHasUserContent(store.getComposerDraft(input.threadTarget)),
   });
   if (recovery === "kept") {
+    const shouldPreserveModel =
+      modelSelection !== undefined && (modelChanged || draft?.modelSelectionExplicit === true);
     const moveOptions = {
       ...(draft && strippedPrompt !== undefined && strippedPrompt !== draft.prompt
         ? { promptOverride: strippedPrompt }
         : {}),
-      ...(modelChanged ? { explicitModelSelection: modelSelection } : {}),
+      ...(shouldPreserveModel ? { explicitModelSelection: modelSelection } : {}),
     };
     const moveResult = store.moveComposerContent(
       input.editTarget,
@@ -195,9 +197,8 @@ export function retryPendingQueuedMessageEdit(input: {
     : undefined;
   const shouldPreserveModel =
     modelSelection !== undefined &&
-    (input.preserveExplicitModelSelection === true
-      ? draft.modelSelectionExplicit === true
-      : !Equal.equals(modelSelection, input.originalModelSelection));
+    (draft.modelSelectionExplicit === true ||
+      !Equal.equals(modelSelection, input.originalModelSelection));
   const moveOptions = {
     ...(strippedPrompt !== draft.prompt ? { promptOverride: strippedPrompt } : {}),
     ...(shouldPreserveModel ? { explicitModelSelection: modelSelection } : {}),

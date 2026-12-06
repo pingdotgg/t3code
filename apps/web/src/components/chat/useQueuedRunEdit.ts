@@ -141,9 +141,11 @@ function writePendingQueuedEditRecovery(
 
 function retryStoredPendingRecovery(
   threadKey: string,
+  expectedRunId?: RunId,
 ): "kept" | "clean" | "occupied" | "limit" | "storage" | null {
   const pending = appAtomRegistry.get(pendingQueuedEditRecoveriesAtom)[threadKey];
   if (!pending) return null;
+  if (expectedRunId !== undefined && pending.runId !== expectedRunId) return null;
   const result = retryPendingQueuedMessageEdit(pending);
   if (result === "kept" || result === "clean") {
     writePendingQueuedEditRecovery(threadKey, null);
@@ -316,6 +318,23 @@ export function useQueuedRunEdit(input: {
   const syncRecoveredDraftPrompt = useStableCallback(
     (targetThreadKey: string, target: ComposerThreadTarget) => {
       if (currentRouteThreadKeyRef.current !== targetThreadKey) return;
+      const activeEdit = appAtomRegistry.get(queuedRunEdits.atom)[targetThreadKey] ?? null;
+      if (activeEdit !== null) {
+        const activeEditTarget = queuedRunEditDraftId(routeThreadRef, activeEdit.runId);
+        if (target !== activeEditTarget) return;
+      } else {
+        const activePending =
+          appAtomRegistry.get(pendingQueuedEditRecoveriesAtom)[targetThreadKey] ?? null;
+        if (
+          activePending !== null &&
+          composerDraftHasUserContent(
+            useComposerDraftStore.getState().getComposerDraft(activePending.editTarget),
+          ) &&
+          target !== activePending.editTarget
+        ) {
+          return;
+        }
+      }
       const prompt = useComposerDraftStore.getState().getComposerDraft(target)?.prompt ?? "";
       promptRef.current = prompt;
       composerRef.current?.resetCursorState({ prompt });
@@ -540,25 +559,46 @@ export function useQueuedRunEdit(input: {
       collectComposerPromptInlineTokens,
     );
     const store = useComposerDraftStore.getState();
-    store.clearComposerContent(target);
-    store.clearDraftThread(target);
-    store.setPrompt(target, text);
     const run = serverProjection?.runs.find((run) => run.id === request.runId);
     const followsThreadSelection = message?.followsThreadSelection === true;
     const originalModelSelection = followsThreadSelection
       ? serverProjection?.thread.modelSelection
       : run?.modelSelection;
-    if (run && !followsThreadSelection)
-      store.setModelSelection(target, run.modelSelection, { explicit: true, replaceOptions: true });
-    store.setThreadContexts(
-      target,
-      records.filter((record): record is ThreadContextRecord => record.kind === "thread"),
-    );
-    store.setEnvironmentContexts(
-      target,
-      records.filter((record): record is EnvironmentContextRecord => record.kind === "environment"),
-    );
-    if (reply) store.setReplyTo(target, reply);
+    const existingDraft = store.getComposerDraft(target);
+    const hasSavedEditDraft =
+      existingDraft !== null &&
+      (composerDraftHasUserContent(existingDraft) ||
+        (existingDraft.modelSelectionExplicit === true &&
+          existingDraft.activeProvider !== null &&
+          existingDraft.modelSelectionByProvider[existingDraft.activeProvider] !== undefined));
+    if (hasSavedEditDraft) {
+      if (run && !followsThreadSelection && existingDraft.activeProvider === null) {
+        store.setModelSelection(target, run.modelSelection, {
+          explicit: true,
+          replaceOptions: true,
+        });
+      }
+    } else {
+      store.clearComposerContent(target);
+      store.clearDraftThread(target);
+      store.setPrompt(target, text);
+      if (run && !followsThreadSelection)
+        store.setModelSelection(target, run.modelSelection, {
+          explicit: true,
+          replaceOptions: true,
+        });
+      store.setThreadContexts(
+        target,
+        records.filter((record): record is ThreadContextRecord => record.kind === "thread"),
+      );
+      store.setEnvironmentContexts(
+        target,
+        records.filter(
+          (record): record is EnvironmentContextRecord => record.kind === "environment",
+        ),
+      );
+      if (reply) store.setReplyTo(target, reply);
+    }
     const threadRef = { environmentId, threadId: activeThreadId };
     queuedRunEdits.begin(
       editKey,
@@ -616,6 +656,7 @@ export function useQueuedRunEdit(input: {
             writePendingQueuedEditRecovery(editKey, {
               runId: edit.runId,
               ...recoveryInput,
+              preserveExplicitModelSelection: true,
               reason: recovery,
             });
           } else {
@@ -663,7 +704,7 @@ export function useQueuedRunEdit(input: {
                     actionProps: {
                       children: m(msg("Retry")),
                       onClick: () => {
-                        const retried = retryStoredPendingRecovery(editKey);
+                        const retried = retryStoredPendingRecovery(editKey, edit.runId);
                         if (retried === "kept") {
                           syncRecoveredDraftPrompt(editKey, threadDraftTarget);
                           toastManager.close(toastId);

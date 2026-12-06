@@ -328,11 +328,10 @@ export function useComposerStash(input: {
         countPreparingComposerImages(attachmentTargetKey) +
         (pendingThreadImportsRef.current.get(composerTargetKey(composerDraftTarget)) ?? 0);
 
-      // A reply only makes sense in the thread that holds the response, and one already pending wins.
+      // A reply only makes sense in the thread that holds the response; commitStashRestore keeps any existing reply.
       const stashedReply = entry.records?.find(isResponseContextRecord);
       const candidateReplyTo =
         stashedReply &&
-        !draftBeforeRestore?.replyTo &&
         typeof composerDraftTarget !== "string" &&
         stashedReply.citation.threadId === composerDraftTarget.threadId &&
         stashedReply.citation.environmentId === composerDraftTarget.environmentId
@@ -343,6 +342,9 @@ export function useComposerStash(input: {
         const rewrittenContextIds = entry.records
           ? importContextRecords(entry.records, null, composerDraftTarget)
           : new Map<string, string>();
+        const restoredContextIds = (entry.records ?? []).map(
+          (record) => rewrittenContextIds.get(record.contextId) ?? record.contextId,
+        );
         const restoredPrompt = replaceComposerContextReferences(entry.prompt, (reference) => {
           const contextId = rewrittenContextIds.get(reference.contextId);
           return contextId
@@ -359,6 +361,7 @@ export function useComposerStash(input: {
           localPromptBeforeRestore: promptBeforeRestore,
           restoredPrompt,
           candidateReplyTo,
+          restoredContextIds,
           stashedFiles: preparedStashedFiles,
           stashedImages: preparedStashedImages,
           reservedAttachments,

@@ -852,6 +852,186 @@ describe("useQueuedRunEdit", () => {
       "Belongs strictly to thread-a:sub",
     );
   });
+
+  it("does not overwrite the active queued run B edit promptRef when clicking run A's Retry toast", async () => {
+    const { hook } = setup();
+    const RUN_B = RunId.make("run-2");
+    const editTargetA = queuedRunEditDraftId(THREAD_A, RUN);
+    const editTargetB = queuedRunEditDraftId(THREAD_A, RUN_B);
+    const resetCursorState = vi.fn();
+    const composer: ComposerRefs = {
+      promptRef: { current: "" },
+      composerRef: {
+        current: {
+          focusAtEnd: vi.fn(),
+          resetCursorState,
+        } as unknown as ChatComposerHandle,
+      },
+    };
+    const originalSetItem = Storage.prototype.setItem;
+    using _cleanup = {
+      [Symbol.dispose]: () => {
+        useComposerDraftStore.getState().clearComposerContent(THREAD_A);
+        useComposerDraftStore.getState().clearComposerContent(editTargetA);
+        useComposerDraftStore.getState().clearComposerContent(editTargetB);
+        flushComposerDraftPersistence();
+      },
+    };
+
+    appAtomRegistry.set(mocks.threadRuns(runsKey(THREAD_A)), [
+      { id: RUN, status: "queued" },
+      { id: RUN_B, status: "queued" },
+    ]);
+    await using _screen = await render(
+      view(
+        THREAD_A,
+        "queued",
+        hook,
+        [{ id: MessageId.make("message-1") }, { id: MessageId.make("message-2") }],
+        composer,
+      ),
+    );
+
+    // 1. Edit run A, then fail storage when run A leaves the queue so Retry toast is shown.
+    await beginChangedEdit(hook);
+    await act(() => {
+      useComposerDraftStore.getState().setPrompt(editTargetA, "run A recovered text");
+      flushComposerDraftPersistence();
+    });
+
+    let capturedToastOptions: { actionProps?: { onClick?: () => void } } | undefined;
+    using _toastSpy = vi.spyOn(toastManager, "add").mockImplementation(((options: unknown) => {
+      capturedToastOptions = options as { actionProps?: { onClick?: () => void } };
+      return "toast-retry-run-a";
+    }) as typeof toastManager.add);
+    using _closeSpy = vi.spyOn(toastManager, "close").mockImplementation(() => {});
+
+    let failDraftWrite = true;
+    using _quotaSpy = vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (
+      this: Storage,
+      key: string,
+      value: string,
+    ) {
+      if (failDraftWrite && key === COMPOSER_DRAFT_STORAGE_KEY) {
+        throw new DOMException("Quota exceeded", "QuotaExceededError");
+      }
+      return originalSetItem.call(this, key, value);
+    });
+
+    await act(() => {
+      appAtomRegistry.set(mocks.threadRuns(runsKey(THREAD_A)), [
+        { id: RUN, status: "running" },
+        { id: RUN_B, status: "queued" },
+      ]);
+    });
+    expect(capturedToastOptions?.actionProps?.onClick).toBeTypeOf("function");
+
+    // 2. Storage recovers, and user starts editing queued run B.
+    failDraftWrite = false;
+    await act(() =>
+      requireHook(hook).beginEdit({
+        runId: RUN_B,
+        messageId: MessageId.make("message-2"),
+        text: "original run B",
+        attachments: [],
+      }),
+    );
+    await act(() => {
+      useComposerDraftStore.getState().setPrompt(editTargetB, "active run B edit");
+      composer.promptRef.current = "active run B edit";
+    });
+    resetCursorState.mockClear();
+
+    // 3. Clicking run A's Retry toast moves run A into THREAD_A without clobbering run B's active edit!
+    await act(() => {
+      capturedToastOptions?.actionProps?.onClick?.();
+    });
+    expect(requireHook(hook).draftTarget).toBe(editTargetB);
+    expect(composer.promptRef.current).toBe("active run B edit");
+    expect(resetCursorState).not.toHaveBeenCalled();
+    expect(promptOf(THREAD_A)).toBe("run A recovered text");
+  });
+
+  it("resumes a saved post-reload queued edit draft on reopen and preserves explicit modelSelection across quota retry", async () => {
+    const { hook } = setup();
+    const editTarget = queuedRunEditDraftId(THREAD_A, RUN);
+    const pinnedModel = savedContent("").modelSelection;
+    const composer: ComposerRefs = {
+      promptRef: { current: "" },
+      composerRef: { current: null },
+    };
+    const originalSetItem = Storage.prototype.setItem;
+    using _cleanup = {
+      [Symbol.dispose]: () => {
+        useComposerDraftStore.getState().clearComposerContent(THREAD_A);
+        useComposerDraftStore.getState().clearComposerContent(editTarget);
+        flushComposerDraftPersistence();
+      },
+    };
+
+    // Pre-populate a saved edit draft from before page reload while RUN is still queued.
+    const store = useComposerDraftStore.getState();
+    store.setPrompt(editTarget, "Saved post-reload text edit");
+    store.setModelSelection(editTarget, pinnedModel, { explicit: true, replaceOptions: true });
+    flushComposerDraftPersistence();
+
+    await using _screen = await render(
+      view(THREAD_A, "queued", hook, [{ id: MessageId.make("message-1") }], composer),
+    );
+
+    // 1. Reopening the still-queued run must resume the saved edit draft instead of overwriting with server text.
+    await act(() =>
+      requireHook(hook).beginEdit({
+        runId: RUN,
+        messageId: MessageId.make("message-1"),
+        text: "original server message",
+        attachments: [],
+      }),
+    );
+    expect(useComposerDraftStore.getState().getComposerDraft(editTarget)?.prompt).toBe(
+      "Saved post-reload text edit",
+    );
+    expect(
+      useComposerDraftStore.getState().getComposerDraft(editTarget)?.modelSelectionExplicit,
+    ).toBe(true);
+
+    // 2. When only text changed and quota blocks initial recovery, retrying preserves explicit modelSelection.
+    let capturedToastOptions: { actionProps?: { onClick?: () => void } } | undefined;
+    using _toastSpy = vi.spyOn(toastManager, "add").mockImplementation(((options: unknown) => {
+      capturedToastOptions = options as { actionProps?: { onClick?: () => void } };
+      return "toast-retry-model";
+    }) as typeof toastManager.add);
+    using _closeSpy = vi.spyOn(toastManager, "close").mockImplementation(() => {});
+
+    let failDraftWrite = true;
+    using _quotaSpy = vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (
+      this: Storage,
+      key: string,
+      value: string,
+    ) {
+      if (failDraftWrite && key === COMPOSER_DRAFT_STORAGE_KEY) {
+        throw new DOMException("Quota exceeded", "QuotaExceededError");
+      }
+      return originalSetItem.call(this, key, value);
+    });
+
+    await act(() => setRuns(THREAD_A, "running"));
+    expect(capturedToastOptions?.actionProps?.onClick).toBeTypeOf("function");
+
+    failDraftWrite = false;
+    await act(() => {
+      capturedToastOptions?.actionProps?.onClick?.();
+    });
+    expect(promptOf(THREAD_A)).toBe("Saved post-reload text edit");
+    expect(
+      useComposerDraftStore.getState().getComposerDraft(THREAD_A)?.modelSelectionExplicit,
+    ).toBe(true);
+    expect(
+      useComposerDraftStore.getState().getComposerDraft(THREAD_A)?.modelSelectionByProvider[
+        pinnedModel.instanceId
+      ],
+    ).toEqual(pinnedModel);
+  });
 });
 
 it.each([false, true])(

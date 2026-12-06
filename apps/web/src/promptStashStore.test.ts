@@ -217,4 +217,119 @@ describe("prompt stash context records", () => {
     const taken = usePromptStashStore.getState().takeEntry("entry-records");
     expect(taken.entry?.records).toEqual(records);
   });
+
+  it("preserves concurrent Tab B entries on failed quota fallback, keeps sibling memory-only photos, and prevents resurrecting consumed entries", async () => {
+    const sharedStorage = createMemoryStorage();
+    let rejectFinalizeWrite = false;
+    const quotaStorage = {
+      getItem: (key: string) => sharedStorage.getItem(key),
+      setItem: (key: string, value: string) => {
+        if (rejectFinalizeWrite && key === PROMPT_STASH_STORAGE_KEY) {
+          throw new DOMException("Quota exceeded", "QuotaExceededError");
+        }
+        sharedStorage.setItem(key, value);
+      },
+      removeItem: (key: string) => sharedStorage.removeItem(key),
+    };
+    vi.stubGlobal("localStorage", quotaStorage);
+    vi.stubGlobal("window", new EventTarget());
+    vi.resetModules();
+    try {
+      const tabA = await import("./promptStashStore");
+
+      // Seed entryA and a sibling entry whose finalized photo only lives in Tab A's memory.
+      expect(
+        tabA.usePromptStashStore.getState().stashEntry(makeEntry({ id: "entry-a" })).written,
+      ).toBe(true);
+      expect(
+        tabA.usePromptStashStore
+          .getState()
+          .stashEntry({ ...makeEntry({ id: "entry-sibling" }), pendingImageCount: 1 }).written,
+      ).toBe(true);
+      const siblingPhoto = makeEntry({ id: "sibling-photo", attachmentChars: 8 }).attachments;
+      rejectFinalizeWrite = true;
+      const finalized = tabA.usePromptStashStore.getState().finalizeEntryImages("entry-sibling", {
+        attachments: siblingPhoto,
+        droppedImageNames: [],
+        unreadableImageNames: [],
+      });
+      rejectFinalizeWrite = false;
+      expect(finalized).toEqual({ attached: true, durable: false });
+
+      // 1. Failed near-quota fallback merges entry-a back WITHOUT overwriting Tab B's concurrent entry-b,
+      // and keeps entry-sibling's in-memory finalized photo.
+      const failed = tabA.usePromptStashStore.getState().tryRestoreWithFreedEntry(
+        "entry-a",
+        () => {
+          const current = JSON.parse(sharedStorage.getItem(PROMPT_STASH_STORAGE_KEY) as string);
+          current.state.entries.unshift(makeEntry({ id: "entry-b-concurrent" }));
+          sharedStorage.setItem(PROMPT_STASH_STORAGE_KEY, JSON.stringify(current));
+          return { ok: false };
+        },
+        (res) => res.ok,
+      );
+      expect(failed?.taken).toBeNull();
+      const storedAfterFail = JSON.parse(sharedStorage.getItem(PROMPT_STASH_STORAGE_KEY) as string);
+      expect(storedAfterFail.state.entries.map((e: PromptStashEntry) => e.id)).toEqual([
+        "entry-b-concurrent",
+        "entry-sibling",
+        "entry-a",
+      ]);
+      expect(
+        tabA.usePromptStashStore.getState().entries.find((e) => e.id === "entry-sibling")
+          ?.attachments,
+      ).toEqual(siblingPhoto);
+
+      // 2. Successful near-quota fallback preserves entry-sibling's memory-only finalized photo.
+      const committed = tabA.usePromptStashStore.getState().tryRestoreWithFreedEntry(
+        "entry-a",
+        () => ({ ok: true }),
+        (res) => res.ok,
+      );
+      expect(committed?.taken?.id).toBe("entry-a");
+      expect(
+        tabA.usePromptStashStore.getState().entries.find((e) => e.id === "entry-sibling")
+          ?.attachments,
+      ).toEqual(siblingPhoto);
+
+      // 3. Consuming the last stash entry via tryRestoreWithFreedEntry prevents another tab from resurrecting it.
+      tabA.writePromptStashStorageForTest(
+        JSON.stringify({ version: 2, state: { entries: [makeEntry({ id: "last-entry" })] } }),
+      );
+      vi.resetModules();
+      const tabB = await import("./promptStashStore");
+      expect(tabB.usePromptStashStore.getState().entries.map((e) => e.id)).toEqual(["last-entry"]);
+
+      const consumed = tabA.usePromptStashStore.getState().tryRestoreWithFreedEntry(
+        "last-entry",
+        () => ({ ok: true }),
+        (res) => res.ok,
+      );
+      expect(consumed?.taken?.id).toBe("last-entry");
+      expect(
+        JSON.parse(sharedStorage.getItem(PROMPT_STASH_STORAGE_KEY) as string).state.entries,
+      ).toEqual([]);
+
+      // Even if the key was removed completely, Tab B stashing a new entry must never resurrect last-entry.
+      tabB.usePromptStashStore.getState().stashEntry(makeEntry({ id: "tab-b-fresh" }));
+      const storedAfterTabB = JSON.parse(sharedStorage.getItem(PROMPT_STASH_STORAGE_KEY) as string);
+      expect(storedAfterTabB.state.entries.map((e: PromptStashEntry) => e.id)).toEqual([
+        "tab-b-fresh",
+      ]);
+
+      // Also verify resurrection prevention if storage key itself was removed.
+      sharedStorage.removeItem(PROMPT_STASH_STORAGE_KEY);
+      tabB.usePromptStashStore.getState().stashEntry(makeEntry({ id: "tab-b-after-remove" }));
+      const storedAfterRemove = JSON.parse(
+        sharedStorage.getItem(PROMPT_STASH_STORAGE_KEY) as string,
+      );
+      expect(storedAfterRemove.state.entries.map((e: PromptStashEntry) => e.id)).toEqual([
+        "tab-b-after-remove",
+      ]);
+    } finally {
+      rejectFinalizeWrite = false;
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    }
+  });
 });

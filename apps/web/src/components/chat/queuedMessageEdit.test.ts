@@ -390,4 +390,53 @@ describe("queued message file edits", () => {
       ],
     ).toEqual(changedModelSelection);
   });
+
+  it("preserves an explicitly pinned modelSelection when only text changed during both immediate recovery and quota retry", () => {
+    const store = useComposerDraftStore.getState();
+    store.setPrompt(editTarget, "Only text changed");
+    store.setModelSelection(editTarget, originalModelSelection, {
+      explicit: true,
+      replaceOptions: true,
+    });
+
+    // 1. Immediate recovery when only text changed preserves the explicitly pinned model.
+    expect(
+      recoverQueuedMessageEdit({
+        editTarget,
+        threadTarget,
+        originalText: "Original message",
+        originalModelSelection,
+        originalReplyTo: null,
+      }),
+    ).toBe("kept");
+    expect(store.getComposerDraft(threadTarget)?.prompt).toBe("Only text changed");
+    expect(store.getComposerDraft(threadTarget)?.modelSelectionExplicit).toBe(true);
+    expect(
+      store.getComposerDraft(threadTarget)?.modelSelectionByProvider[
+        originalModelSelection.instanceId
+      ],
+    ).toEqual(originalModelSelection);
+
+    // 2. Retry after a pending quota/occupied recovery without preserveExplicitModelSelection flag also preserves it.
+    store.clearComposerContent(threadTarget);
+    store.setPrompt(editTarget, "Text edited before quota retry");
+    store.setModelSelection(editTarget, originalModelSelection, {
+      explicit: true,
+      replaceOptions: true,
+    });
+    expect(
+      retryPendingQueuedMessageEdit({
+        editTarget,
+        threadTarget,
+        originalModelSelection,
+      }),
+    ).toBe("kept");
+    expect(store.getComposerDraft(threadTarget)?.prompt).toBe("Text edited before quota retry");
+    expect(store.getComposerDraft(threadTarget)?.modelSelectionExplicit).toBe(true);
+    expect(
+      store.getComposerDraft(threadTarget)?.modelSelectionByProvider[
+        originalModelSelection.instanceId
+      ],
+    ).toEqual(originalModelSelection);
+  });
 });

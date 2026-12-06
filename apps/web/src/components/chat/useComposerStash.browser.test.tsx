@@ -1159,5 +1159,167 @@ it("succeeds on near-quota single-copy stash restore and restores the stash entr
   expect(useComposerDraftStore.getState().getComposerDraft(target)?.persistedAttachments).toEqual([
     largePhoto,
   ]);
-  expect(originalGetItem.call(window.localStorage, PROMPT_STASH_STORAGE_KEY)).toBeNull();
+  expect(
+    JSON.parse(originalGetItem.call(window.localStorage, PROMPT_STASH_STORAGE_KEY) as string).state
+      .entries,
+  ).toEqual([]);
+});
+
+it("survives Tab B clearing a shared draft on restore and refuses to release a valid upload on same-ID uploadId conflict", async () => {
+  const targetShared = DraftId.make("stash-shared-tab-b-clear");
+  const targetConflict = DraftId.make("stash-upload-id-conflict");
+  const cleanupDraft = (target: ReturnType<typeof DraftId.make>) => {
+    useComposerDraftStore.getState().clearComposerContent(target);
+    useComposerDraftStore.getState().clearDraftThread(target);
+    flushComposerDraftPersistence();
+  };
+  using _cleanup = {
+    [Symbol.dispose]: () => {
+      cleanupDraft(targetShared);
+      cleanupDraft(targetConflict);
+      useAttachmentUploadStore.setState({ uploadsByImageId: {} });
+      writePromptStashStorageForTest("");
+      removeLocalStorageItem(PROMPT_STASH_STORAGE_KEY);
+      uploadMocks.releasePersistedAttachmentUpload.mockReset();
+    },
+  };
+
+  const envId = EnvironmentId.make("stash-env");
+
+  // 1. Both tabs load the same draft; Tab B stashes & clears it in localStorage; Tab A restores it.
+  const sharedPhoto = {
+    id: "browser-shared-photo",
+    name: "shot.png",
+    mimeType: "image/png",
+    sizeBytes: 3,
+    dataUrl: "data:image/png;base64,QUFB",
+  };
+  const [hydratedSharedPhoto] = hydrateImagesFromPersisted([sharedPhoto]);
+  const sharedFile = {
+    type: "file" as const,
+    id: "browser-shared-file",
+    name: "notes.pdf",
+    mimeType: "application/pdf",
+    sizeBytes: 12,
+    file: null,
+    uploadedAttachmentId: "valid-shared-att" as never,
+    uploadEnvironmentId: envId,
+  };
+  const draftStore = useComposerDraftStore.getState();
+  draftStore.setPrompt(targetShared, "Shared prompt");
+  draftStore.addFiles(targetShared, [sharedFile], { appendReference: true });
+  draftStore.addImages(targetShared, [hydratedSharedPhoto!]);
+  expect(await draftStore.syncPersistedAttachments(targetShared, [sharedPhoto])).toBe("ok");
+  flushComposerDraftPersistence();
+
+  const savedPrompt = draftStore.getComposerDraft(targetShared)!.prompt;
+
+  // Tab B stashes and clears the draft from localStorage.
+  const rawDrafts = JSON.parse(window.localStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY) as string);
+  delete rawDrafts.state.draftsByThreadKey[targetShared];
+  window.localStorage.setItem(COMPOSER_DRAFT_STORAGE_KEY, JSON.stringify(rawDrafts));
+
+  writePromptStashStorageForTest("");
+  expect(
+    usePromptStashStore.getState().stashEntry({
+      id: "entry-shared-tab-b-clear",
+      createdAt: "2026-04-01T00:00:00.000Z",
+      prompt: savedPrompt,
+      attachments: [sharedPhoto],
+      files: [
+        {
+          id: sharedFile.id,
+          name: sharedFile.name,
+          mimeType: sharedFile.mimeType,
+          sizeBytes: sharedFile.sizeBytes,
+          attachmentId: sharedFile.uploadedAttachmentId,
+          environmentId: envId,
+        },
+      ],
+      droppedImageNames: [],
+      unreadableImageNames: [],
+    }).written,
+  ).toBe(true);
+
+  const sharedPromptRef = { current: savedPrompt };
+  await using sharedScreen = await render(
+    <ToastProvider timeout={0}>
+      <RestoreHarness input={queuedEditInput(targetShared, sharedPromptRef)} />
+    </ToastProvider>,
+  );
+  await act(() => {
+    sharedScreen.container.querySelector("button")!.click();
+  });
+  await vi.waitFor(() => {
+    expect(usePromptStashStore.getState().entries).toEqual([]);
+  });
+  const storedAfterRestore = JSON.parse(
+    window.localStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY) as string,
+  );
+  expect(storedAfterRestore.state.draftsByThreadKey[targetShared]?.prompt).toBe(savedPrompt);
+  expect(storedAfterRestore.state.draftsByThreadKey[targetShared]?.attachments).toEqual([
+    sharedPhoto,
+  ]);
+  expect(storedAfterRestore.state.draftsByThreadKey[targetShared]?.files).toEqual([
+    expect.objectContaining({ id: sharedFile.id, attachmentId: sharedFile.uploadedAttachmentId }),
+  ]);
+
+  // 2. Same local file ID with expired uploadId in composer vs valid uploadId in stash must fail closed
+  // without consuming the stash or releasing the valid upload.
+  uploadMocks.releasePersistedAttachmentUpload.mockReset();
+  const expiredComposerFile = {
+    type: "file" as const,
+    id: "conflicting-upload-file",
+    name: "spec.pdf",
+    mimeType: "application/pdf",
+    sizeBytes: 20,
+    file: null,
+    uploadedAttachmentId: "expired-old-att" as never,
+    uploadEnvironmentId: envId,
+  };
+  draftStore.addFiles(targetConflict, [expiredComposerFile]);
+  flushComposerDraftPersistence();
+
+  writePromptStashStorageForTest("");
+  expect(
+    usePromptStashStore.getState().stashEntry({
+      id: "entry-valid-upload-conflict",
+      createdAt: "2026-04-01T00:00:00.000Z",
+      prompt: "Stash with valid upload",
+      attachments: [],
+      files: [
+        {
+          id: expiredComposerFile.id,
+          name: expiredComposerFile.name,
+          mimeType: expiredComposerFile.mimeType,
+          sizeBytes: expiredComposerFile.sizeBytes,
+          attachmentId: "valid-fresh-att" as never,
+          environmentId: envId,
+        },
+      ],
+      droppedImageNames: [],
+      unreadableImageNames: [],
+    }).written,
+  ).toBe(true);
+
+  const conflictPromptRef = {
+    current: draftStore.getComposerDraft(targetConflict)!.prompt,
+  };
+  await using conflictScreen = await render(
+    <ToastProvider timeout={0}>
+      <RestoreHarness input={queuedEditInput(targetConflict, conflictPromptRef)} />
+    </ToastProvider>,
+  );
+  await act(() => {
+    conflictScreen.container.querySelector("button")!.click();
+  });
+  await vi.waitFor(() => {
+    expect(document.body.textContent).toContain(
+      "Browser storage is unavailable, so the change was not kept.",
+    );
+  });
+  expect(usePromptStashStore.getState().entries.map((entry) => entry.id)).toEqual([
+    "entry-valid-upload-conflict",
+  ]);
+  expect(uploadMocks.releasePersistedAttachmentUpload).not.toHaveBeenCalled();
 });
