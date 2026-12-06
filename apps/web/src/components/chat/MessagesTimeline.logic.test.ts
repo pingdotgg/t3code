@@ -36,6 +36,109 @@ import {
   workEntryIsVisibleInGroup,
 } from "./MessagesTimeline.logic";
 
+describe("keep-alive ping fold", () => {
+  const ping = (n: number, settled = true): Array<TimelineEntry> => {
+    const runId = RunId.make(`ping-run-${n}`);
+    const at = `2026-01-01T0${n}:00:00Z`;
+    return [
+      {
+        id: `ping-entry-${n}`,
+        kind: "message",
+        createdAt: at,
+        message: {
+          id: MessageId.make(`cache-keep-alive:thread:${runId}:1`),
+          role: "user",
+          text: "Keep-alive ping",
+          runId,
+          createdBy: "system",
+          createdAt: at,
+          updatedAt: at,
+          streaming: !settled,
+        },
+      },
+      {
+        id: `ok-entry-${n}`,
+        kind: "message",
+        createdAt: at,
+        message: {
+          id: MessageId.make(`ok-${n}`),
+          role: "assistant",
+          text: "ok",
+          runId,
+          createdAt: at,
+          updatedAt: at,
+          streaming: !settled,
+        },
+      },
+    ];
+  };
+  const rowsFor = (timelineEntries: Array<TimelineEntry>, expandedWorkGroupIds?: Set<string>) =>
+    deriveMessagesTimelineRows({
+      timelineEntries,
+      isWorking: false,
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+      ...(expandedWorkGroupIds ? { expandedWorkGroupIds } : {}),
+    });
+
+  it("folds consecutive pings into one row that expands to show them", () => {
+    const entries = [...ping(1), ...ping(2), ...ping(3)];
+    const rows = rowsFor(entries);
+    expect(rows.map((row) => row.id)).toEqual(["keep-alive-fold:ping-run-1"]);
+    expect(rows[0]).toMatchObject({
+      kind: "keep-alive-fold",
+      label: "Kept the prompt cache warm · 3 pings",
+      expanded: false,
+    });
+    const expanded = rowsFor(entries, new Set(["keep-alive-fold:ping-run-1"]));
+    expect(expanded.map((row) => row.id)).toEqual([
+      "keep-alive-fold:ping-run-1",
+      "ping-entry-1",
+      "ok-entry-1",
+      "ping-entry-2",
+      "ok-entry-2",
+      "ping-entry-3",
+      "ok-entry-3",
+    ]);
+  });
+
+  it("leaves a still-running ping and the user's own messages alone", () => {
+    const user: TimelineEntry = {
+      id: "user-entry",
+      kind: "message",
+      createdAt: "2026-01-01T00:30:00Z",
+      message: {
+        id: MessageId.make("user-1"),
+        role: "user",
+        text: "hello",
+        runId: RunId.make("user-run"),
+        createdAt: "2026-01-01T00:30:00Z",
+        updatedAt: "2026-01-01T00:30:00Z",
+        streaming: false,
+      },
+    };
+    const rows = deriveMessagesTimelineRows({
+      timelineEntries: [...ping(1), user, ...ping(2, false)],
+      isWorking: true,
+      runningRunId: RunId.make("ping-run-2"),
+      latestRun: {
+        runId: RunId.make("ping-run-2"),
+        status: "running",
+        startedAt: "2026-01-01T02:00:00Z",
+        completedAt: null,
+        turnEnded: false,
+      },
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+    });
+    expect(rows.map((row) => row.id).slice(0, 3)).toEqual([
+      "keep-alive-fold:ping-run-1",
+      "user-entry",
+      "ping-entry-2",
+    ]);
+  });
+});
+
 describe("deriveMessagesTimelineRows", () => {
   it.each(["waiting"] as const)(
     "groups approval and user-input requests with commands without expanding them when %s",

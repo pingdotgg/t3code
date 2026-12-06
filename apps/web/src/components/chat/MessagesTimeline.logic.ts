@@ -650,6 +650,14 @@ type MessagesTimelineRowContent =
       expanded: boolean;
     }
   | {
+      /** One line standing in for a stretch of settled prompt-cache keep-alive pings. */
+      kind: "keep-alive-fold";
+      id: string;
+      createdAt: string;
+      label: string;
+      expanded: boolean;
+    }
+  | {
       kind: "context-compaction";
       id: string;
       createdAt: string;
@@ -1725,6 +1733,74 @@ function timelineRowEntries(
   return withoutSubagentDelegationRows(settleSupersededReasoning(shown));
 }
 
+interface KeepAlivePingFold {
+  readonly id: string;
+  readonly anchorEntryId: string;
+  readonly lastEntryId: string;
+  readonly hiddenEntryIds: ReadonlyArray<string>;
+  readonly count: number;
+}
+
+/**
+ * Fork: every unbroken stretch of keep-alive pings (the ping, its reply, and
+ * whatever else its run produced) folds into one row, so an idle thread that
+ * was pinged hourly does not fill the transcript with identical "ok" turns.
+ * Runs in `keepVisibleRunIds` (still running, failed, waiting on you) stay.
+ */
+function deriveKeepAlivePingFolds(
+  entries: ReadonlyArray<TimelineEntry>,
+  keepVisibleRunIds: ReadonlySet<RunId>,
+): Map<string, KeepAlivePingFold> {
+  const folds = new Map<string, KeepAlivePingFold>();
+  const open: { entryIds: string[]; count: number; id: string; runId: RunId | null } = {
+    entryIds: [],
+    count: 0,
+    id: "",
+    runId: null,
+  };
+  const close = () => {
+    if (open.count > 0) {
+      folds.set(open.entryIds[0]!, {
+        id: open.id,
+        anchorEntryId: open.entryIds[0]!,
+        lastEntryId: open.entryIds.at(-1)!,
+        hiddenEntryIds: open.entryIds,
+        count: open.count,
+      });
+    }
+    open.entryIds = [];
+    open.count = 0;
+    open.runId = null;
+  };
+  for (const entry of entries) {
+    if (entry.kind === "message" && entry.message.role === "user") {
+      const runId = entry.message.runId;
+      if (
+        runId === null ||
+        keepVisibleRunIds.has(runId) ||
+        resolveUserMessagePresentation(entry.message).attribution !== "cache-keep-alive"
+      ) {
+        close();
+        continue;
+      }
+      if (open.count === 0) open.id = `keep-alive-fold:${runId}`;
+      open.count += 1;
+      open.runId = runId;
+      open.entryIds.push(entry.id);
+      continue;
+    }
+    const entryRunId =
+      entry.kind === "event" ? entry.projectedItem.item.runId : timelineEntryRunId(entry);
+    if (open.count > 0 && entryRunId === open.runId) {
+      open.entryIds.push(entry.id);
+    } else {
+      close();
+    }
+  }
+  close();
+  return folds;
+}
+
 function deriveTimelineTurnFolds(
   input: Pick<
     MessagesTimelineRowsInput,
@@ -1863,6 +1939,26 @@ export function deriveMessagesTimelineRows(
       }
       for (const entryId of fold.entryIds) {
         collapsedFoldMemberIds.add(entryId);
+      }
+    }
+  }
+  const keepVisibleKeepAliveRunIds = new Set<RunId>(failedRunIds);
+  if (unsettledRunId) keepVisibleKeepAliveRunIds.add(unsettledRunId);
+  for (const entry of timelineEntries) {
+    if (entry.kind === "work" && isPendingApproval(entry.entry) && entry.entry.runId) {
+      keepVisibleKeepAliveRunIds.add(entry.entry.runId);
+    }
+  }
+  const keepAliveFoldsByAnchorEntryId = deriveKeepAlivePingFolds(
+    timelineEntries,
+    keepVisibleKeepAliveRunIds,
+  );
+  const keepAliveHiddenEntryIds = new Set<string>();
+  for (const fold of keepAliveFoldsByAnchorEntryId.values()) {
+    if (!input.expandedWorkGroupIds?.has(fold.id)) {
+      for (const entryId of fold.hiddenEntryIds) {
+        collapsedEntryIds.add(entryId);
+        keepAliveHiddenEntryIds.add(entryId);
       }
     }
   }
@@ -2110,7 +2206,32 @@ export function deriveMessagesTimelineRows(
       appendActiveWorkRows();
     }
 
-    const turnFold = foldsByAnchorEntryId.get(timelineEntry.id);
+    const keepAliveFold = keepAliveFoldsByAnchorEntryId.get(timelineEntry.id);
+    if (keepAliveFold) {
+      const expanded = input.expandedWorkGroupIds?.has(keepAliveFold.id) ?? false;
+      nextRows.push({
+        kind: "keep-alive-fold",
+        id: keepAliveFold.id,
+        createdAt: timelineEntry.createdAt,
+        historyEndOrdinal: timelineEntryHistoryOrdinal(
+          expanded ? timelineEntry : timelineEntryById.get(keepAliveFold.lastEntryId),
+        ),
+        label: resolve(
+          msg`${plural(
+            { count: keepAliveFold.count },
+            {
+              one: part`Kept the prompt cache warm · ${{ count: keepAliveFold.count }} ping`,
+              other: part`Kept the prompt cache warm · ${{ count: keepAliveFold.count }} pings`,
+            },
+          )}`,
+        ),
+        expanded,
+      });
+    }
+
+    const turnFold = keepAliveHiddenEntryIds.has(timelineEntry.id)
+      ? undefined
+      : foldsByAnchorEntryId.get(timelineEntry.id);
     if (turnFold) {
       const expanded = input.expandedRunIds?.has(turnFold.runId) ?? false;
       const deferredWorkItemIds = [...turnFold.entryIds].flatMap((entryId) => {
@@ -2157,7 +2278,9 @@ export function deriveMessagesTimelineRows(
       continue;
     }
 
-    const supersededFold = supersededFoldsByAnchorEntryId.get(timelineEntry.id);
+    const supersededFold = keepAliveHiddenEntryIds.has(timelineEntry.id)
+      ? undefined
+      : supersededFoldsByAnchorEntryId.get(timelineEntry.id);
     if (supersededFold) {
       const expanded = input.expandedAttemptIds?.has(supersededFold.attemptId) ?? false;
       nextRows.push({
@@ -3025,6 +3148,11 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
         anchors.length === nextAnchors.length &&
         anchors.every((id, index) => id === nextAnchors[index])
       );
+    }
+
+    case "keep-alive-fold": {
+      const bk = b as typeof a;
+      return a.createdAt === bk.createdAt && a.label === bk.label && a.expanded === bk.expanded;
     }
 
     case "context-compaction": {

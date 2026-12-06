@@ -9997,6 +9997,16 @@
       }
     ]
   ],
+  "6f026f0cc3933e86": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Kept the prompt cache warm · ", ["count"], " ping"],
+        "other": ["Kept the prompt cache warm · ", ["count"], " pings"]
+      }
+    ]
+  ],
   "42b5d2e261922d73": "Ersatt försök",
   "c2cd1abeed1da46d": "Kontextkomprimering",
   "b155a9a21242207e": "Kontext från",
