@@ -1116,6 +1116,92 @@ it.live.each([
   ),
 );
 
+it.live(
+  "removes a merged task folder whose outer repository records a tracked folder as a gitlink",
+  () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const { service, fs, repo, command, setTaskFolders, setThreads, setBranchPullRequests } =
+          yield* cleanupFixture({
+            ...DEFAULT_SERVER_SETTINGS.storageCleanup,
+            worktreeOnMerge: true,
+            worktreeOnDelete: true,
+            worktreeAfterDays: null,
+            worktreeSettledAfterDays: null,
+          });
+        const remote = yield* fs.makeTempDirectoryScoped({ prefix: "cleanup-remote-" });
+        yield* command(remote, ["init", "--bare", "-b", "main"]);
+        yield* command(repo, ["remote", "add", "origin", remote]);
+        const folder = `${repo}/nested`;
+        yield* fs.makeDirectory(folder, { recursive: true });
+        yield* command(folder, ["init", "-b", "main"]);
+        yield* command(folder, ["config", "user.email", "cleanup@example.test"]);
+        yield* command(folder, ["config", "user.name", "Cleanup test"]);
+        yield* fs.writeFileString(`${folder}/tracked.txt`, "original\n");
+        yield* command(folder, ["add", "."]);
+        yield* command(folder, ["commit", "-m", "initial"]);
+        // An embedded repository added without a .gitmodules entry is recorded as a gitlink.
+        yield* command(repo, ["add", "nested"]);
+        yield* command(repo, ["commit", "-m", "record nested gitlink"]);
+        yield* command(repo, ["push", "origin", "main"]);
+        const context = yield* Layer.build(
+          layerTaskFoldersWithGit({
+            workspaceRoot: repo,
+            trackedFolders: [{ name: "nested", path: folder }],
+            thread: null,
+          }).pipe(Layer.provide(NodeCrypto.layer)),
+        );
+        const taskFolders = Context.get(context, TaskFolders.TaskFolders);
+        const plan = yield* taskFolders.plan({ projectId: ProjectId.make("project-1") });
+        const { taskFolder } = yield* taskFolders.create({
+          plan: plan!,
+          branch: "task",
+          projectStart: { refName: "main", baseRefName: "main" },
+          startFromOrigin: false,
+          projectCommands: "permitted",
+        });
+        const root = taskFolder.root;
+        const projectCheckout = taskFolder.projectPath;
+        yield* fs.writeFileString(`${projectCheckout}/tracked.txt`, "shipped\n");
+        yield* command(projectCheckout, ["commit", "-m", "ship", "--", "tracked.txt"]);
+        yield* command(projectCheckout, ["push", "origin", "task"]);
+        yield* command(repo, ["merge", "--no-ff", "-m", "merge pull request", "task"]);
+        yield* command(repo, ["push", "origin", "main"]);
+        setBranchPullRequests({
+          task: {
+            number: 7,
+            title: "Task",
+            url: "https://github.com/example/repo/pull/7",
+            baseRef: "main",
+            headRef: "task",
+            headSha: (yield* command(repo, ["rev-parse", "task"])).stdout.trim(),
+            state: "merged",
+            repositoryKey: null,
+            updatedAt: "2026-06-08T12:00:00.000Z",
+          } as GitManager.GitBranchPullRequest,
+        });
+        setTaskFolders(taskFolders);
+        setThreads([
+          shell({
+            branch: "task",
+            worktreePath: projectCheckout,
+            status: "completed",
+            createdAt: at(-3 * DAY_MS),
+            latestRunCompletedAt: at(-2 * DAY_MS),
+            updatedAt: at(-2 * DAY_MS),
+          }),
+        ]);
+
+        const report = yield* service.runNow;
+
+        expect(report.entries.find((entry) => entry.path === root)).toMatchObject({
+          outcome: "removed",
+        });
+        expect(yield* fs.exists(root)).toBe(false);
+      }),
+    ),
+);
+
 it.live("removes clean submodules recursively, including deinitialized repositories", () =>
   runCleanupTest(
     Effect.gen(function* () {
