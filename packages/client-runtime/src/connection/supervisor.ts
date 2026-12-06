@@ -43,6 +43,7 @@ import {
   connectionRouteKind,
   connectionRoutes,
   type ConnectionRouteKind,
+  entryWithLabel,
   entryWithRoutes,
   insertRoute,
   usableRoutes,
@@ -559,7 +560,10 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
               ? Effect.void
               : isLiveLease(lease).pipe(
                   Effect.flatMap((live) =>
-                    live ? Ref.set(currentEntry, updated.value) : Effect.void,
+                    // Only the name changed; a route learned meanwhile stays in the latest entry.
+                    live
+                      ? Ref.update(currentEntry, (latest) => entryWithLabel(latest, label))
+                      : Effect.void,
                   ),
                 ),
           ),
