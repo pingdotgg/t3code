@@ -14,6 +14,10 @@ export interface CaptureCheckpointInput {
   readonly previousCheckpointRef?: CheckpointRef;
   /** Folders below `cwd` (relative, `/`-separated) that have their own checkpoints. */
   readonly excludePaths?: ReadonlyArray<string>;
+  /** Overrides the default Git timeout for staging, the step that hashes every changed file. */
+  readonly stagingTimeoutMs?: number;
+  /** Runs once the staging subprocess actually spawns after acquiring a VCS process permit. */
+  readonly onStagingStart?: () => void;
 }
 
 export type CheckpointRange = VcsCheckpointRange;
