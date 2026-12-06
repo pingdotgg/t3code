@@ -2092,12 +2092,16 @@ it("stops stranded thinking after a steer and follows the next thought or tool",
   expect(first.status).toBe("running");
 });
 
-it.each(["provider_error", "usage_limit"] as const)(
-  "keeps a historical %s failure and preceding work visible without disclosures",
-  (failureClass) => {
-    const at = "2026-06-20T00:00:03.000Z";
+it.each(
+  (["provider_error", "usage_limit"] as const).flatMap((failureClass) =>
+    (["completed", "running"] as const).map((toolStatus) => ({ failureClass, toolStatus })),
+  ),
+)(
+  "keeps a $failureClass failure visible while preceding $toolStatus work collapses and reopens cleanly",
+  ({ failureClass, toolStatus }) => {
+    const at = "2026-06-20T00:00:04.000Z";
     const error: OrchestrationV2TurnItem = {
-      ...base("failure", at, 2),
+      ...base("failure", at, 3),
       type: "error",
       status: "failed",
       failure: {
@@ -2107,19 +2111,30 @@ it.each(["provider_error", "usage_limit"] as const)(
         retryable: true,
       },
     };
-    const command: OrchestrationV2TurnItem = {
+    const firstCommand: OrchestrationV2TurnItem = {
       ...base("command", "2026-06-20T00:00:02.000Z", 1),
       type: "command_execution",
       input: "pwd",
       output: "",
       exitCode: 0,
     };
+    const secondCommand: OrchestrationV2TurnItem = {
+      ...base("command-2", "2026-06-20T00:00:03.000Z", 2),
+      type: "command_execution",
+      status: toolStatus,
+      completedAt:
+        toolStatus === "running" ? null : DateTime.makeUnsafe("2026-06-20T00:00:03.000Z"),
+      input: "ls",
+      output: "",
+      ...(toolStatus === "completed" ? { exitCode: 0 } : {}),
+    };
     const sourceFeed = buildThreadFeed([
       projected(userMessage(), 0),
-      projected(command, 1),
-      projected(error, 2),
+      projected(firstCommand, 1),
+      projected(secondCommand, 2),
+      projected(error, 3),
     ]);
-    const feed = deriveThreadFeedPresentation(
+    const historicalFeed = deriveThreadFeedPresentation(
       sourceFeed,
       { runId: RunId.make("newer-run"), status: "completed", startedAt: at, completedAt: at },
       new Set(),
@@ -2129,27 +2144,288 @@ it.each(["provider_error", "usage_limit"] as const)(
       { runId: RunId.make("newer-run"), status: "running", startedAt: at, completedAt: null },
       new Set(),
     );
-    for (const entry of feed) {
+    for (const entry of historicalFeed) {
       expect(whileWorking.find((row) => row.id === entry.id)).toBe(entry);
     }
-    expect(feed.some((entry) => entry.type === "run-fold" || entry.type === "work-toggle")).toBe(
-      false,
-    );
-    const activities = feed.flatMap((entry) =>
-      entry.type === "activity-group" ? entry.activities : [],
-    );
-    expect(activities.map((activity) => activity.projectedItem.item.id)).toEqual([
-      "command",
-      "failure",
-    ]);
-    expect(activities.at(-1)).toMatchObject({
-      detail: error.failure.message,
-      createdAt: at,
-      canExpand: false,
-      prominent: true,
+
+    const latestFailedRun = { runId, status: "failed" as const, startedAt: at, completedAt: at };
+    const latestFeed = deriveThreadFeedPresentation(sourceFeed, latestFailedRun, new Set());
+    for (const collapsedFeed of [historicalFeed, latestFeed]) {
+      expect(collapsedFeed.find((entry) => entry.type === "run-fold")).toMatchObject({
+        runId,
+        expanded: false,
+      });
+      expect(collapsedFeed.find((entry) => entry.type === "work-toggle")).toBeUndefined();
+      const activities = collapsedFeed.flatMap((entry) =>
+        entry.type === "activity-group" ? entry.activities : [],
+      );
+      expect(activities.map((activity) => activity.projectedItem.item.id)).toEqual(["failure"]);
+      expect(activities.at(-1)).toMatchObject({
+        detail: error.failure.message,
+        createdAt: at,
+        canExpand: false,
+        prominent: true,
+      });
+    }
+
+    const expanded = deriveThreadFeedPresentation(sourceFeed, latestFailedRun, new Set([runId]));
+    expect(expanded.find((entry) => entry.type === "run-fold")).toMatchObject({
+      runId,
+      expanded: true,
     });
+    const workToggle = expanded.find((entry) => entry.type === "work-toggle");
+    expect(workToggle).toMatchObject({
+      hiddenCount: 2,
+      expanded: false,
+    });
+    expect(
+      expanded.flatMap((entry) =>
+        entry.type === "activity-group"
+          ? entry.activities.map((activity) => activity.projectedItem.item.id)
+          : [],
+      ),
+    ).toEqual(["failure"]);
+
+    const expandedTools = deriveThreadFeedPresentation(
+      sourceFeed,
+      latestFailedRun,
+      new Set([runId]),
+      new Set(workToggle ? [workToggle.groupId] : []),
+    );
+    expect(
+      expandedTools.flatMap((entry) =>
+        entry.type === "activity-group"
+          ? entry.activities.map((activity) => activity.projectedItem.item.id)
+          : [],
+      ),
+    ).toEqual(["command", "command-2", "failure"]);
   },
 );
+
+it.each(
+  (
+    [
+      ["failed"],
+      ["running"],
+      ["running", "running"],
+      ["failed", "failed"],
+      ["failed", "running"],
+      ["completed", "failed"],
+      ["failed", "completed"],
+      ["completed", "running"],
+      ["running", "completed"],
+      ["completed", "completed"],
+      ["failed", "completed", "completed"],
+    ] as const
+  ).map((statuses) => ({ statuses })),
+)(
+  "keeps trailing $statuses tools after the final reply visible while preceding work collapses",
+  ({ statuses }) => {
+    const at = "2026-06-20T00:00:05.000Z";
+    const precedingCommand: OrchestrationV2TurnItem = {
+      ...base("command-before", "2026-06-20T00:00:02.000Z", 1),
+      type: "command_execution",
+      input: "pwd",
+      output: "",
+      exitCode: 0,
+    };
+    const reply = assistantMessage("2026-06-20T00:00:03.000Z");
+    const trailingFailedCommand: OrchestrationV2TurnItem = {
+      ...base("command-after-failed", "2026-06-20T00:00:04.000Z", 3),
+      type: "command_execution",
+      status: "failed",
+      input: "false",
+      output: "exit status 1",
+      exitCode: 1,
+    };
+    const error: OrchestrationV2TurnItem = {
+      ...base("failure", at, statuses.length + 3),
+      type: "error",
+      status: "failed",
+      failure: {
+        class: "provider_error",
+        message: "The provider stopped this turn.",
+        code: null,
+        retryable: true,
+      },
+    };
+    const trailingCommands = statuses.map((status, index): OrchestrationV2TurnItem => ({
+      ...trailingFailedCommand,
+      id: TurnItemId.make(`trailing-${index}`),
+      ordinal: index + 3,
+      status,
+      input: status === "failed" ? "false" : "pwd",
+      output: status === "failed" ? "exit status 1" : "",
+      exitCode: status === "running" ? undefined : status === "failed" ? 1 : 0,
+      completedAt: status === "running" ? null : trailingFailedCommand.completedAt,
+    }));
+    const sourceFeed = buildThreadFeed([
+      projected(userMessage(), 0),
+      projected(precedingCommand, 1),
+      projected(reply, 2),
+      ...trailingCommands.map((item, index) => projected(item, index + 3)),
+      projected(error, statuses.length + 3),
+    ]);
+    const hasCollapsibleCompletedPair = statuses.some(
+      (status, index) => status === "completed" && statuses[index + 1] === "completed",
+    );
+    const nonCompletedIds = trailingCommands
+      .filter((item) => item.status !== "completed")
+      .map((item) => item.id);
+    for (const latestRun of [
+      { runId, status: "failed" as const, startedAt: "2026-06-20T00:00:01.000Z", completedAt: at },
+      {
+        runId: RunId.make("newer-run"),
+        status: "completed" as const,
+        startedAt: at,
+        completedAt: at,
+      },
+    ]) {
+      const feed = deriveThreadFeedPresentation(sourceFeed, latestRun, new Set());
+      expect(feed.some((entry) => entry.type === "run-fold")).toBe(true);
+      expect(feed.some((entry) => entry.type === "work-toggle")).toBe(false);
+      const visibleGroups = (rows: ReadonlyArray<ThreadFeedEntry>) =>
+        rows.flatMap((entry) =>
+          entry.type === "activity-group"
+            ? [entry.activities.map((activity) => activity.projectedItem.item.id)]
+            : [],
+        );
+      const visibleIds = (rows: ReadonlyArray<ThreadFeedEntry>) => visibleGroups(rows).flat();
+      expect(visibleGroups(feed)).toEqual([...nonCompletedIds.map((id) => [id]), ["failure"]]);
+      const expanded = deriveThreadFeedPresentation(sourceFeed, latestRun, new Set([runId]));
+      const workToggle = expanded.find((entry) => entry.type === "work-toggle");
+      if (hasCollapsibleCompletedPair) {
+        expect(workToggle).toMatchObject({ hiddenCount: 2, expanded: false });
+        for (const id of nonCompletedIds) {
+          expect(visibleGroups(expanded)).toContainEqual([id]);
+        }
+      } else {
+        expect(workToggle).toBeUndefined();
+        expect(visibleGroups(expanded)).toEqual([
+          ["command-before"],
+          ...trailingCommands.map((item) => [item.id]),
+          ["failure"],
+        ]);
+      }
+      const expandedTools = deriveThreadFeedPresentation(
+        sourceFeed,
+        latestRun,
+        new Set([runId]),
+        new Set(workToggle ? [workToggle.groupId] : []),
+      );
+      expect(visibleIds(expandedTools)).toEqual([
+        "command-before",
+        ...trailingCommands.map((item) => item.id),
+        "failure",
+      ]);
+    }
+  },
+);
+
+it("keeps contiguous mid-turn tool calls in one group across a non-zero command failure", () => {
+  const command = (
+    id: string,
+    second: number,
+    status: "completed" | "failed",
+  ): OrchestrationV2TurnItem => ({
+    ...base(id, `2026-06-20T00:00:0${second}.000Z`, second),
+    type: "command_execution",
+    status,
+    input: status === "failed" ? "false" : "pwd",
+    output: status === "failed" ? "exit status 1" : "",
+    exitCode: status === "failed" ? 1 : 0,
+  });
+  const sourceFeed = buildThreadFeed([
+    projected(userMessage(), 0),
+    projected(command("cmd-1", 1, "completed"), 1),
+    projected(command("cmd-2", 2, "failed"), 2),
+    projected(command("cmd-3", 3, "completed"), 3),
+  ]);
+  const activityGroups = sourceFeed.filter((entry) => entry.type === "activity-group");
+  expect(activityGroups).toHaveLength(1);
+  expect(activityGroups[0]?.activities.map((activity) => activity.projectedItem.item.id)).toEqual([
+    "cmd-1",
+    "cmd-2",
+    "cmd-3",
+  ]);
+
+  const activeFeed = deriveThreadFeedPresentation(
+    sourceFeed,
+    {
+      runId,
+      status: "running",
+      startedAt: "2026-06-20T00:00:01.000Z",
+      completedAt: null,
+    },
+    new Set(),
+    new Set(),
+    "2026-06-20T00:00:01.000Z",
+  );
+  expect(activeFeed.filter((entry) => entry.type === "work-toggle")).toMatchObject([
+    { hiddenCount: 3, live: true },
+  ]);
+
+  const completedFeed = buildThreadFeed([
+    projected(userMessage(), 0),
+    projected(command("cmd-1", 1, "completed"), 1),
+    projected(command("cmd-2", 2, "failed"), 2),
+    projected(command("cmd-3", 3, "completed"), 3),
+    projected(assistantMessage("2026-06-20T00:00:05.000Z"), 4),
+  ]);
+  const expandedCompleted = deriveThreadFeedPresentation(
+    completedFeed,
+    {
+      runId,
+      status: "completed",
+      startedAt: "2026-06-20T00:00:01.000Z",
+      completedAt: "2026-06-20T00:00:05.000Z",
+    },
+    new Set([runId]),
+  );
+  expect(expandedCompleted.filter((entry) => entry.type === "work-toggle")).toMatchObject([
+    { hiddenCount: 3, expanded: false, hasFailure: false },
+  ]);
+});
+
+it("settles superseded reasoning before splitting a settled trailing activity group", () => {
+  const at = "2026-06-20T00:00:06.000Z";
+  const trailingReasoning: OrchestrationV2TurnItem = {
+    ...base("trailing-reasoning", "2026-06-20T00:00:04.000Z", 2),
+    type: "reasoning",
+    status: "running",
+    completedAt: null,
+    text: "Checking the output before finishing.",
+    streaming: true,
+  };
+  const trailingCommand: OrchestrationV2TurnItem = {
+    ...base("trailing-command", "2026-06-20T00:00:05.000Z", 3),
+    type: "command_execution",
+    status: "completed",
+    input: "pwd",
+    output: "",
+    exitCode: 0,
+  };
+  const sourceFeed = buildThreadFeed([
+    projected(userMessage(), 0),
+    projected(assistantMessage("2026-06-20T00:00:03.000Z"), 1),
+    projected(trailingReasoning, 2),
+    projected(trailingCommand, 3),
+  ]);
+  const latestRun = {
+    runId,
+    status: "failed" as const,
+    startedAt: "2026-06-20T00:00:01.000Z",
+    completedAt: at,
+  };
+  const collapsed = deriveThreadFeedPresentation(sourceFeed, latestRun, new Set());
+  expect(collapsed.some((entry) => entry.type === "run-fold")).toBe(true);
+  expect(collapsed.some((entry) => entry.type === "activity-group")).toBe(false);
+
+  const expanded = deriveThreadFeedPresentation(sourceFeed, latestRun, new Set([runId]));
+  expect(expanded.filter((entry) => entry.type === "work-toggle")).toMatchObject([
+    { hiddenCount: 2, expanded: false },
+  ]);
+});
 
 describe("streamed feed updates", () => {
   const runs = [RunId.make("run-1"), RunId.make("run-2"), RunId.make("run-3")] as const;
