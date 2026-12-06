@@ -49,13 +49,13 @@ export const discoverIter8Homes = Effect.fn("Iter8Instances.discover")(function*
 });
 
 export interface Iter8ServiceStatus {
-  readonly pool: readonly [number, number];
+  readonly pool: readonly number[];
   readonly machineId: string;
 }
 
 const Port = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 65535 }));
 const ServiceStatus = Schema.Struct({
-  pool: Schema.Tuple([Port, Port]).check(Schema.makeFilter(([first, last]) => first <= last)),
+  pool: Schema.Array(Port),
   machineId: Schema.String.check(Schema.isNonEmpty()),
 });
 const PageIdentity = Schema.Struct({
@@ -112,8 +112,7 @@ export const pageServedBy = Effect.fn("Iter8Instances.pageServedBy")(function* (
   readonly token: string;
 }) {
   const { status, pageId, port, token } = input;
-  const [firstPort, lastPort] = status.pool;
-  if (port < firstPort || port > lastPort) return false;
+  if (!status.pool.includes(port)) return false;
 
   const pageHost = `${pageId}.localhost:${port}`;
   const text = yield* requestText({

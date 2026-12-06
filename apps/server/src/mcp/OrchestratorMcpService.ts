@@ -1419,7 +1419,7 @@ const make = Effect.gen(function* () {
     ({ priceTokens }) =>
       (input: Parameters<typeof priceTokens>[0]) =>
         priceTokens(input).pipe(
-          Effect.catch(() => Effect.succeed({ costUsd: 0, costSource: "unpriced" as const })),
+          Effect.orElseSucceed(() => ({ costUsd: 0, costSource: "unpriced" as const })),
         ),
   );
 

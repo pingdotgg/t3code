@@ -474,9 +474,19 @@ export const readPageCard = Effect.fn("PluginCards.iter8.readPageCard")(function
     const page = db.prepare("SELECT id FROM pages WHERE id = ? AND port = ?").get(pageId, port);
     if (page === undefined) return null;
 
-    const nextRound = db
-      .prepare("SELECT COALESCE(MAX(CAST(SUBSTR(id, 2) AS INTEGER)), 0) + 1 AS number FROM rounds")
-      .get()?.number;
+    const hasMeta =
+      db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'meta'").get() !==
+      undefined;
+    const roundSeq = hasMeta
+      ? Number(db.prepare("SELECT value FROM meta WHERE key = 'round_seq'").get()?.value)
+      : Number.NaN;
+    const nextRound = Number.isSafeInteger(roundSeq)
+      ? roundSeq + 1
+      : db
+          .prepare(
+            "SELECT COALESCE(MAX(CAST(SUBSTR(id, 2) AS INTEGER)), 0) + 1 AS number FROM rounds",
+          )
+          .get()?.number;
     if (typeof nextRound !== "number") return null;
     const rows = db
       .prepare(

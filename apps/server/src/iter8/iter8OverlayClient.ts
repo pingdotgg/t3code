@@ -297,7 +297,10 @@ export const sendRound = Effect.fn("Iter8Review.sendRound")(function* (
 export const draftBodyFromCreateInput = (input: Iter8CreateNoteInput): Iter8DraftBody => ({
   intent: input.intent,
   body: input.body,
-  target: { kind: "element", anchor: { ...input.anchor, renderGeneration: 0 } },
+  target:
+    input.anchor === undefined
+      ? { kind: "region", box: input.region, viewport: input.viewport }
+      : { kind: "element", anchor: { ...input.anchor, renderGeneration: 0 } },
   anchorStatus: "anchored",
   capture: {
     completeness: "partial",

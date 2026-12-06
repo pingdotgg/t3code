@@ -39,7 +39,11 @@ export function taskUsage(
   const runsByAttempt = new Map(
     attempts.map((attempt) => [attempt.id, runsById.get(attempt.runId)]),
   );
-  const measured = [];
+  const measured: Array<{
+    readonly inputTokens: number;
+    readonly models: ReadonlyArray<string>;
+    readonly totals: UsageTokenTotals;
+  }> = [];
   let complete = true;
   for (const turn of providerTurns) {
     const run = turn.runAttemptId === null ? undefined : runsByAttempt.get(turn.runAttemptId);

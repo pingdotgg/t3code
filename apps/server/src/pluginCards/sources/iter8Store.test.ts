@@ -21,6 +21,10 @@ import {
 } from "./iter8Store.ts";
 
 const DDL = {
+  meta: `CREATE TABLE meta (
+  key TEXT PRIMARY KEY NOT NULL,
+  value TEXT NOT NULL
+)`,
   owners: `CREATE TABLE owners (
   id TEXT PRIMARY KEY NOT NULL,
   agent TEXT NOT NULL,
@@ -771,6 +775,18 @@ it.layer(NodeServices.layer)("iter8 store", (it) => {
       using db = new NodeSqlite.DatabaseSync(dbPath);
       db.exec("DELETE FROM notes WHERE round_id IS NOT NULL; DELETE FROM rounds");
       expect(yield* readPageCard(dbPath, "pg3", 4175)).toEqual({ nextRound: 1, drafts: [] });
+    }),
+  );
+
+  it.effect("numbers the next round from iter8's round counter, not the rounds that remain", () =>
+    Effect.gen(function* () {
+      const { dbPath } = yield* tempStore();
+      writeStore(dbPath);
+      using db = new NodeSqlite.DatabaseSync(dbPath);
+      db.exec("INSERT INTO meta (key, value) VALUES ('round_seq', '9')");
+      expect(yield* readPageCard(dbPath, "pg3", 4175)).toEqual({ nextRound: 10, drafts: [] });
+      db.exec("DROP TABLE meta");
+      expect(yield* readPageCard(dbPath, "pg3", 4175)).toEqual({ nextRound: 3, drafts: [] });
     }),
   );
 

@@ -128,7 +128,7 @@ it.live.each(["missing", "refused"])("reports no write readiness when the socket
   }).pipe(Effect.provide(NodeServices.layer)),
 );
 
-const serviceReply = { pool: [3990, 3993], machineId: "machine-a" };
+const serviceReply = { pool: [3990, 3991, 3992, 3993], machineId: "machine-a" };
 
 it.live("probes the Unix socket using the status request and retains only service identity", () =>
   Effect.gen(function* () {
@@ -156,17 +156,27 @@ it.live.each([
   [404, JSON.stringify(serviceReply)],
   [503, JSON.stringify(serviceReply)],
   [200, "not JSON"],
-  [200, '{"pool":[3990,3993]}'],
-  [200, '{"pool":[3990],"machineId":"machine-a"}'],
-  [200, '{"pool":[3993,3990],"machineId":"machine-a"}'],
+  [200, '{"pool":[3990,3991,3992,3993]}'],
+  [200, '{"pool":[3990,3993],"machineId":""}'],
   [200, '{"pool":[0,3993],"machineId":"machine-a"}'],
   [200, '{"pool":[3990,65536],"machineId":"machine-a"}'],
-  [200, '{"pool":[3990,3993],"machineId":""}'],
+  [200, '{"pool":3990,"machineId":"machine-a"}'],
+  [200, '{"pool":["3990"],"machineId":"machine-a"}'],
 ] as const)("treats unusable status response %s %s as unavailable", ([code, body]) =>
   Effect.gen(function* () {
     const { socketPath, instance } = yield* instanceFixture();
     yield* listen(socketPath, (_request, response) => response.writeHead(code).end(body));
     expect(yield* probeIter8Service(instance)).toBeNull();
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.live.each([[[3990]], [[]]] as const)("reads a status reply with pool %j", ([pool]) =>
+  Effect.gen(function* () {
+    const { socketPath, instance } = yield* instanceFixture();
+    yield* listen(socketPath, (_request, response) =>
+      response.end(JSON.stringify({ pool, machineId: "machine-a" })),
+    );
+    expect(yield* probeIter8Service(instance)).toStrictEqual({ pool, machineId: "machine-a" });
   }).pipe(Effect.provide(NodeServices.layer)),
 );
 
@@ -227,20 +237,15 @@ it.live.each([
     if (address === null || typeof address === "string") throw new Error("Expected a TCP address");
     const { port } = address;
     const target = { pageId: "pg1", port, token: "page-token" };
-    for (const pool of [
-      [port - 1, port],
-      [port, port + 1],
-    ] as const) {
+    const pools = [
+      { pool: [port], served },
+      { pool: [port + 1, port, port + 2, port - 1], served },
+      { pool: [port - 1, port + 1], served: false },
+      { pool: [], served: false },
+    ] as const;
+    for (const { pool, served: expectedServed } of pools) {
       expect(yield* pageServedBy({ ...target, status: { machineId: "machine-a", pool } })).toBe(
-        served,
-      );
-    }
-    for (const pool of [
-      [port - 2, port - 1],
-      [port + 1, port + 2],
-    ] as const) {
-      expect(yield* pageServedBy({ ...target, status: { machineId: "machine-a", pool } })).toBe(
-        false,
+        expectedServed,
       );
     }
     const expected = [
