@@ -1406,7 +1406,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
       // A failed health check cannot publish limits, so it must not be what clears them.
       h.controls.failResolution = true;
       // What the registry runs when the permission changes; the clock stays inside the throttle.
-      yield* h.instance.snapshot.refreshUsage!;
+      yield* h.instance.snapshot.refreshUsage!({ fresh: true });
       const after = yield* usageLimitsMatching(h, (limits) => limits.needsUsageAccess === true);
       expect(after.usageLimits?.windows).toEqual([]);
       expect(usageArgs()).toEqual([["usage", "--json"]]);
