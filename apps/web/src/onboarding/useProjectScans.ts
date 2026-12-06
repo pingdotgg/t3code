@@ -1,5 +1,5 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
-import type { EnvironmentId } from "@t3tools/contracts";
+import { AgentSessionSource, type EnvironmentId } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { useMessages } from "gt-react";
 import { useContext } from "react";
@@ -8,7 +8,11 @@ import { agentSessionScan } from "../state/agentSessions";
 import { environmentAtomList, environmentIdsKey } from "../state/environmentAtomList";
 import { formatEnvironmentQueryError } from "../state/query";
 
-const scanAtom = (environmentId: EnvironmentId) => agentSessionScan({ environmentId, input: {} });
+const scanAtom = (environmentId: EnvironmentId) =>
+  agentSessionScan({
+    environmentId,
+    input: { supportedSources: [...AgentSessionSource.literals] },
+  });
 const projectScansAtom = environmentAtomList("web-project-scans", scanAtom);
 
 export function useProjectScans(environmentIds: readonly EnvironmentId[]) {
