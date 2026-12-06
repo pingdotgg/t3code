@@ -1,6 +1,7 @@
 import { assert, it } from "@effect/vitest";
 import {
   NodeId,
+  PROVIDER_SESSION_ACCESS_DENIED_CODE,
   ProviderDriverKind,
   ProviderInstanceId,
   ProviderSessionId,
@@ -150,6 +151,12 @@ it("tells the user to sign in only when an ACP agent answers auth_required", () 
     "The provider needs you to sign in. Sign in from its provider settings or with its own CLI or app, then retry the turn.",
   );
   assert.isUndefined(knownProviderFailureMessage(sessionOpenFailure(-32603)));
+  const promptFailure = (status: number) =>
+    makeProviderFailure({
+      cause: { _tag: "AcpRequestError", method: "session/prompt", code: -32000, data: { status } },
+    });
+  assert.equal(promptFailure(401).code, PROVIDER_SESSION_ACCESS_DENIED_CODE);
+  assert.notEqual(promptFailure(403).code, PROVIDER_SESSION_ACCESS_DENIED_CODE);
 });
 
 it("surfaces Codex managed requirements rejections for simple and compound policy variants", () => {

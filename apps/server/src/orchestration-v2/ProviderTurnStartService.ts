@@ -86,7 +86,6 @@ import { unsentManualContinuationSource } from "@t3tools/shared/orchestrationV2M
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import {
   ContextHandoffBackgroundWorkError,
-  isAcpSessionAccessDenied,
   knownProviderFailureMessage,
   makeProviderFailure,
 } from "@t3tools/provider-core/server/failure";
@@ -292,8 +291,18 @@ const NATIVE_SESSION_LOAD_METHODS: ReadonlySet<unknown> = new Set([
 const isAcpRequestError = Schema.is(EffectAcpErrors.AcpRequestError);
 
 const sessionAccessDenied = (error: unknown): boolean =>
-  isAcpSessionAccessDenied(error) ||
-  (Predicate.hasProperty(error, "cause") && sessionAccessDenied(error.cause));
+  makeProviderFailure({ cause: error }).code === PROVIDER_SESSION_ACCESS_DENIED_CODE;
+
+function withoutDeniedRuns(history: ReadonlyArray<OrchestrationV2TurnItem>) {
+  const denied = new Set(
+    history.flatMap((item) =>
+      item.type === "error" && item.failure.code === PROVIDER_SESSION_ACCESS_DENIED_CODE
+        ? [item.runId]
+        : [],
+    ),
+  );
+  return history.filter((item) => !denied.has(item.runId));
+}
 
 // A lost connection names no method; startTurn fails before the prompt, so the reload never finished.
 const ACP_CONNECTION_LOST_TAGS = [
@@ -708,6 +717,10 @@ export const layer: Layer.Layer<
         (candidate) => candidate.id === run.providerThreadId,
       );
       const message = projection.messages.find((candidate) => candidate.id === run.userMessageId);
+      const preserveImportedSession =
+        projection.thread.historyOrigin === "v1_import" &&
+        projection.thread.createdBy === "user" &&
+        providerThread?.driver === "acpRegistry";
       const checkpointScope = projection.checkpointScopes.find(
         (candidate) => candidate.id === rootNode?.checkpointScopeId,
       );
@@ -1225,7 +1238,7 @@ export const layer: Layer.Layer<
             ? {}
             : {
                 initialNativeThreadId: providerThread.nativeThreadRef.nativeId,
-                preserveImportedSession: projection.thread.historyOrigin === "v1_import",
+                preserveImportedSession,
               }),
           ...(providerThread.nativeMetadata?.itemIdentityVersion === undefined
             ? {}
@@ -1635,6 +1648,8 @@ export const layer: Layer.Layer<
       };
       const prepareRetryHandoff = Effect.fn("ProviderTurnStartService.prepareRetryHandoff")(
         function* (context: ReturnType<typeof handoffContextForThread>) {
+          // On native imports a new send authorizes only the new reply.
+          if (preserveImportedSession) return { handoffs: [], attachments: [] };
           const { missedRunIds, coveredItemIds, missedRuns, acceptedAttempts } = context;
           const history =
             missedRunIds.size === 0
@@ -1643,14 +1658,7 @@ export const layer: Layer.Layer<
                   ...missedRunIds,
                 ])).filter((item) => item.runId !== null && missedRunIds.has(item.runId));
           // A reply refused for lack of access stays local, including its attachments.
-          const deniedRuns = new Set(
-            history.flatMap((item) =>
-              item.type === "error" && item.failure.code === PROVIDER_SESSION_ACCESS_DENIED_CODE
-                ? [item.runId]
-                : [],
-            ),
-          );
-          const missedHistory = history.filter((item) => !deniedRuns.has(item.runId));
+          const missedHistory = withoutDeniedRuns(history);
           const missedItems = missedHistory.filter(
             (item) => !coveredItemIds.has(item.id) && historicalMessage(item) !== null,
           );
@@ -1710,7 +1718,9 @@ export const layer: Layer.Layer<
             type: "provider_resume_fallback",
           });
           const createdAt = yield* DateTime.now;
-          const history = yield* projectionStore.getTurnStartHistory(input.threadId);
+          const history = withoutDeniedRuns(
+            yield* projectionStore.getTurnStartHistory(input.threadId),
+          );
           const boundary = contextBoundaryOrdinal({ runs: projection.runs, turnItems: history });
           const from = Math.max(1, boundary);
           const handoff = yield* contextHandoffService.prepareProviderHandoff({
@@ -2222,8 +2232,7 @@ export const layer: Layer.Layer<
           resumed._tag === "Failure" &&
           (resumed.failure._tag === "ProviderAdapterThreadInUseError" ||
             sessionAccessDenied(resumed.failure) ||
-            (projection.thread.historyOrigin === "v1_import" &&
-              nativeSessionLoadFailed(resumed.failure)) ||
+            (preserveImportedSession && nativeSessionLoadFailed(resumed.failure)) ||
             outcomeUnknown(resumed.failure))
         ) {
           return yield* loadFromProvider(Effect.fail(resumed.failure));
@@ -2708,7 +2717,7 @@ export const layer: Layer.Layer<
           if (
             resumeFellBack ||
             !nativeSessionLoadFailed(error) ||
-            projection.thread.historyOrigin === "v1_import" ||
+            preserveImportedSession ||
             sessionAccessDenied(error) ||
             outcomeUnknown(error) ||
             !(yield* isCurrentAttemptInStatus("running")) ||

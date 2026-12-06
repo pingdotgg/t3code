@@ -22,6 +22,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Predicate from "effect/Predicate";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
@@ -362,15 +363,22 @@ export function acpRegistryProbeResult(
       : {}),
     authMethods: normalizeAcpRegistryAuthMethods(started.initializeResult.authMethods, spawn),
     sessionManagement: {
-      canList: started.initializeResult.agentCapabilities?.sessionCapabilities?.list != null,
-      canLoad: started.initializeResult.agentCapabilities?.loadSession === true,
-      canResume: started.initializeResult.agentCapabilities?.sessionCapabilities?.resume != null,
+      ...nativeSessionCapabilities(started.initializeResult),
       canLogout: started.initializeResult.agentCapabilities?.auth?.logout != null,
       canDelete: started.initializeResult.agentCapabilities?.sessionCapabilities?.delete != null,
       canConfigureProviders: started.initializeResult.agentCapabilities?.providers != null,
     },
     ...configuration,
   });
+}
+
+function nativeSessionCapabilities(initialized: EffectAcpSchema.InitializeResponse) {
+  const capabilities = initialized.agentCapabilities;
+  return {
+    canList: capabilities?.sessionCapabilities?.list != null,
+    canLoad: capabilities?.loadSession === true,
+    canResume: capabilities?.sessionCapabilities?.resume != null,
+  };
 }
 
 export function acpRegistryProbeFailure(
@@ -380,9 +388,14 @@ export function acpRegistryProbeFailure(
   initialized?: EffectAcpSchema.InitializeResponse,
 ): AcpRegistryOperationError {
   const detail = error._tag === "AcpTransportError" && error.detail ? error.detail : error.message;
+  const scopeDenied =
+    error._tag === "AcpRequestError" &&
+    Predicate.hasProperty(error.data, "code") &&
+    error.data.code === "insufficient_scope";
   const authenticationFailed =
-    (error._tag === "AcpRequestError" && error.code === -32000) ||
-    /\b(?:authenticat(?:e|ed|es|ing|ion)|credentials?|log(?:[\s-]+)?in)\b/iu.test(detail);
+    !scopeDenied &&
+    ((error._tag === "AcpRequestError" && error.code === -32000) ||
+      /\b(?:authenticat(?:e|ed|es|ing|ion)|credentials?|log(?:[\s-]+)?in)\b/iu.test(detail));
   return new AcpRegistryOperationError({
     reason: authenticationFailed ? "authentication_failed" : "probe_failed",
     message: authenticationFailed
@@ -391,15 +404,9 @@ export function acpRegistryProbeFailure(
     cause: error,
     ...(authMethods.length > 0 ? { authMethods } : {}),
     ...(authAction === undefined ? {} : { authAction }),
-    ...(initialized?.agentCapabilities?.sessionCapabilities?.list == null
+    ...(initialized === undefined
       ? {}
-      : {
-          nativeSessions: {
-            canList: true,
-            canLoad: initialized.agentCapabilities.loadSession === true,
-            canResume: initialized.agentCapabilities.sessionCapabilities.resume != null,
-          },
-        }),
+      : { nativeSessions: nativeSessionCapabilities(initialized) }),
   });
 }
 

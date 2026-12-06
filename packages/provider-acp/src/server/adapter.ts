@@ -11408,6 +11408,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   if (
                     !interrupted &&
                     (context.outcomeResumed ||
+                      isAcpSessionAccessDenied(failure) ||
                       flavor.restartRuntimeAfterPromptError?.(failure) === true)
                   ) {
                     yield* requireRuntimeRestart;
