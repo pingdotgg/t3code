@@ -2088,7 +2088,7 @@ describe("streaming v2 row projection", () => {
     const initial = fixture(before);
     const previous = deriveMessagesTimelineRowsWithState({
       ...initial.input,
-      availableRevertTurnCounts: new Set([0]),
+      availableRevertTurnCounts: new Map([[null, 0]]),
       pendingApprovalRequestIds: new Set<RuntimeRequestId>(),
     });
     Object.freeze(previous.rows);
@@ -2106,7 +2106,7 @@ describe("streaming v2 row projection", () => {
       timelineEntries: timeline.entries,
       latestRun: { ...initial.input.latestRun },
       turnDiffSummaries: initial.input.turnDiffSummaries.map((summary) => ({ ...summary })),
-      availableRevertTurnCounts: new Set([0]),
+      availableRevertTurnCounts: new Map([[null, 0]]),
       pendingApprovalRequestIds: new Set<RuntimeRequestId>(),
     };
     const next = deriveMessagesTimelineRowsWithState(input, previous);
@@ -3352,4 +3352,162 @@ it("keeps compacted reasoning entries visible in work groups when textOmitted is
       projectedItem: projected,
     }),
   ).toBe(true);
+});
+
+describe("deferredTurn anchors under toolCallVisibility", () => {
+  const threadId = ThreadId.make("thread-deferred-turn-vis");
+  const run1 = RunId.make("run-deferred-turn-vis");
+  const at = (second: number) =>
+    DateTime.makeUnsafe(`2026-10-09T10:00:${String(second).padStart(2, "0")}Z`);
+  const makeEntries = (deferredTurn: boolean) => {
+    const items: OrchestrationV2TurnItem[] = [
+      {
+        id: TurnItemId.make("prompt-1"),
+        threadId,
+        runId: run1,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 1,
+        status: "completed",
+        title: null,
+        startedAt: at(0),
+        completedAt: at(0),
+        updatedAt: at(0),
+        type: "user_message",
+        messageId: MessageId.make("prompt-1"),
+        createdBy: "user",
+        creationSource: "web",
+        inputIntent: "turn_start",
+        text: "Refactor the module",
+        attachments: [],
+      },
+      {
+        id: TurnItemId.make("cmd-anchor"),
+        threadId,
+        runId: run1,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 2,
+        status: "completed",
+        title: "Run checks",
+        startedAt: at(1),
+        completedAt: at(2),
+        updatedAt: at(2),
+        type: "command_execution",
+        input: "vp test run",
+        exitCode: 0,
+        deferredWork: {
+          cursor: "cursor-v2",
+          itemCount: 160,
+          lastOrdinal: 161,
+          ...(deferredTurn ? { deferredTurn: true as const } : {}),
+        },
+      },
+      {
+        id: TurnItemId.make("answer-1"),
+        threadId,
+        runId: run1,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 162,
+        status: "completed",
+        title: null,
+        startedAt: at(10),
+        completedAt: at(10),
+        updatedAt: at(10),
+        type: "assistant_message",
+        messageId: MessageId.make("answer-1"),
+        text: "Done refactoring.",
+        streaming: false,
+      },
+    ];
+    return deriveTimelineEntriesFromVisibleTurnItems({
+      visibleTurnItems: items.map((item, position) => ({
+        position,
+        visibility: "local",
+        sourceThreadId: threadId,
+        sourceItemId: item.id,
+        item,
+      })),
+      optimisticMessages: [],
+    });
+  };
+
+  it.each(["hideAll", "hideSuccessful"] as const)(
+    "keeps a deferredTurn fold reachable under %s without leaking the hidden tool row",
+    (toolCallVisibility) => {
+      const timelineEntries = makeEntries(true);
+      const collapsed = deriveMessagesTimelineRows({
+        timelineEntries,
+        latestRun: {
+          runId: run1,
+          status: "completed",
+          startedAt: DateTime.formatIso(at(0)),
+          completedAt: DateTime.formatIso(at(10)),
+        },
+        isWorking: false,
+        turnDiffSummaries: [],
+        supportsConversationRollback: false,
+        toolCallVisibility,
+      });
+      const fold = collapsed.find((row) => row.kind === "turn-fold");
+      expect(fold).toMatchObject({
+        kind: "turn-fold",
+        runId: run1,
+        expanded: false,
+        deferredWorkItemIds: ["cmd-anchor"],
+      });
+      expect(collapsed.some((row) => row.kind === "work" || row.kind === "work-toggle")).toBe(
+        false,
+      );
+
+      // While expanded before view=work clears deferredWork, the hidden tool row still stays hidden.
+      const expanded = deriveMessagesTimelineRows({
+        timelineEntries,
+        latestRun: {
+          runId: run1,
+          status: "completed",
+          startedAt: DateTime.formatIso(at(0)),
+          completedAt: DateTime.formatIso(at(10)),
+        },
+        expandedRunIds: new Set([run1]),
+        isWorking: false,
+        turnDiffSummaries: [],
+        supportsConversationRollback: false,
+        toolCallVisibility,
+      });
+      expect(expanded.find((row) => row.kind === "turn-fold")).toMatchObject({
+        kind: "turn-fold",
+        runId: run1,
+        expanded: true,
+        deferredWorkItemIds: ["cmd-anchor"],
+      });
+      expect(expanded.some((row) => row.kind === "work" || row.kind === "work-toggle")).toBe(false);
+
+      // Legacy tool-only deferredWork without deferredTurn remains hidden under hideAll/hideSuccessful.
+      const legacyCollapsed = deriveMessagesTimelineRows({
+        timelineEntries: makeEntries(false),
+        latestRun: {
+          runId: run1,
+          status: "completed",
+          startedAt: DateTime.formatIso(at(0)),
+          completedAt: DateTime.formatIso(at(10)),
+        },
+        isWorking: false,
+        turnDiffSummaries: [],
+        supportsConversationRollback: false,
+        toolCallVisibility,
+      });
+      expect(legacyCollapsed.some((row) => row.kind === "turn-fold")).toBe(false);
+    },
+  );
 });
