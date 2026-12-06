@@ -250,6 +250,52 @@ describe("Antigravity Auto", () => {
       ),
     ).toBe("ask");
   });
+
+  it("asks about other MCP servers' read calls in Auto when an approval policy asks", () => {
+    const request = (
+      title: string,
+      rawInput?: Record<string, unknown>,
+    ): EffectAcpSchema.RequestPermissionRequest => ({
+      sessionId: "session-1",
+      toolCall: { toolCallId: "call-1", title, kind: "read", rawInput },
+      options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
+    });
+    const auto = { runtimeMode: "auto", cwd: "/workspace" } as const;
+    for (const call of [
+      request("Run mcp_toggl-studio_get_brand"),
+      request("MCP Tool get_brand", { ServerName: "toggl-studio", ToolName: "get_brand" }),
+    ]) {
+      expect(antigravityPermissionDisposition(auto, call)).toBe("allow");
+      expect(antigravityPermissionDisposition({ ...auto, approvalPolicy: "never" }, call)).toBe(
+        "allow",
+      );
+      for (const approvalPolicy of ["on-request", "untrusted"]) {
+        expect(antigravityPermissionDisposition({ ...auto, approvalPolicy }, call)).toBe("ask");
+      }
+    }
+  });
+
+  it("asks about shell commands in Auto even when titled as an MCP tool", () => {
+    const request = (
+      title: string,
+      rawInput: Record<string, unknown>,
+    ): EffectAcpSchema.RequestPermissionRequest => ({
+      sessionId: "session-1",
+      toolCall: { toolCallId: "call-1", title, kind: "execute", rawInput },
+      options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
+    });
+    const auto = { runtimeMode: "auto", cwd: "/workspace" } as const;
+    for (const call of [
+      request("MCP Tool get_brand", {
+        ServerName: "toggl-studio",
+        ToolName: "get_brand",
+        CommandLine: "rm -rf build",
+      }),
+      request("Run mcp_toggl-studio_get_brand", { CommandLine: "rm -rf build" }),
+    ]) {
+      expect(antigravityPermissionDisposition(auto, call)).toBe("ask");
+    }
+  });
 });
 
 describe("applyAntigravityAcpModelSelection", () => {
