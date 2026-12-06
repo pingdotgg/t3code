@@ -64,11 +64,18 @@ export function composerRequiresModifier(
   );
 }
 
+const SUBMISSION_INTENT_COMMANDS: ReadonlySet<string> = new Set([
+  "composer.sendAlternate",
+  "composer.sendBackground",
+  "composer.sendAndNewThread",
+  "composer.sendAndNextThread",
+]);
+
 export function composerSubmissionIntentForKey(input: {
   event: ShortcutEventLike & { isComposing?: boolean; keyCode?: number; repeat?: boolean };
   keybindings: ResolvedKeybindingsConfig;
   /** The when-clause context ChatView's shortcut listeners see, so both resolve Enter alike. */
-  context: Partial<ShortcutMatchContext>;
+  getContext: () => Partial<ShortcutMatchContext>;
   platform?: string;
   isSoftwareKeyboardOpen: boolean;
   isDraftThread: boolean;
@@ -83,16 +90,19 @@ export function composerSubmissionIntentForKey(input: {
   const isSoftwareKeyboardEnter = input.isSoftwareKeyboardOpen || event.code === "";
   if (isSoftwareKeyboardEnter && event.key === "Enter" && !event.metaKey && !event.ctrlKey)
     return null;
+  // Any command on plain Enter blocks the default send; other keys only matter as intents.
+  const plainEnter = event.key === "Enter" && !event.shiftKey && !event.altKey;
   const command = resolveShortcutCommand(event, input.keybindings, {
     ...(input.platform === undefined ? {} : { platform: input.platform }),
-    context: {
-      ...input.context,
+    ...(plainEnter ? {} : { handles: (candidate) => SUBMISSION_INTENT_COMMANDS.has(candidate) }),
+    getContext: () => ({
+      ...input.getContext(),
       composerFocus: true,
       editableFocus: true,
       draftThreadRoute: input.isDraftThread,
       turnRunning: input.isRunning === true,
       composerRequiresModifier: composerRequiresModifier(input.sendShortcut, input.prompt ?? ""),
-    },
+    }),
   });
   if (command === "composer.sendAlternate" && input.isRunning) return "alternate";
   if (command === "composer.sendBackground" && input.isDraftThread) return "background";

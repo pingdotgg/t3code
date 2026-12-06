@@ -494,7 +494,7 @@ describe("isSidebarToggleShortcut", () => {
     assert.isFalse(
       isSidebarToggleShortcut(ctrlB, DEFAULT_BINDINGS, {
         platform: "Linux",
-        context: { terminalFocus: true },
+        getContext: () => ({ terminalFocus: true }),
       }),
     );
     assert.isTrue(
@@ -640,5 +640,69 @@ describe("composer and pull request shortcuts", () => {
         "composer.effort",
       );
     }
+  });
+
+  it("skips getContext on unmatched keys and preserves precedence across multiple event keys", () => {
+    let contextReads = 0;
+    const unmatched = resolveShortcutCommand(event({ key: "a" }), DEFAULT_RESOLVED_KEYBINDINGS, {
+      platform: "MacIntel",
+      getContext: () => {
+        contextReads += 1;
+        return {};
+      },
+    });
+    assert.isNull(unmatched);
+    assert.strictEqual(contextReads, 0);
+
+    const matched = resolveShortcutCommand(event({ key: "c" }), DEFAULT_RESOLVED_KEYBINDINGS, {
+      platform: "MacIntel",
+      getContext: () => {
+        contextReads += 1;
+        return { usagePageOpen: true };
+      },
+    });
+    assert.strictEqual(matched, "usage.cost");
+    assert.strictEqual(contextReads, 1);
+
+    // Prose letters with bindings for other commands (the Usage page's c/t/l) stay unread too.
+    for (const key of ["a", "c", "t", "l"]) {
+      assert.isFalse(
+        isSidebarToggleShortcut(event({ key }), DEFAULT_RESOLVED_KEYBINDINGS, {
+          platform: "MacIntel",
+          getContext: () => {
+            contextReads += 1;
+            return { usagePageOpen: false, editableFocus: true };
+          },
+        }),
+      );
+    }
+    assert.strictEqual(contextReads, 1);
+    // Primary and project-script configs share one context read.
+    assert.isNull(
+      resolveChatShortcutCommand(
+        event({ key: "k", metaKey: true }),
+        DEFAULT_RESOLVED_KEYBINDINGS,
+        DEFAULT_RESOLVED_KEYBINDINGS,
+        {
+          platform: "MacIntel",
+          getContext: () => {
+            contextReads += 1;
+            return { terminalFocus: true };
+          },
+        },
+      ),
+    );
+    assert.strictEqual(contextReads, 2);
+
+    const shadowed = compileResolvedKeybindingsConfig([
+      { key: "mod+d", command: "chat.new" },
+      { key: "mod+в", command: "commandPalette.toggle" },
+    ]);
+    assert.strictEqual(
+      resolveShortcutCommand(event({ key: "в", code: "KeyD", metaKey: true }), shadowed, {
+        platform: "MacIntel",
+      }),
+      "commandPalette.toggle",
+    );
   });
 });

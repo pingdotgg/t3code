@@ -41,7 +41,7 @@ const citationSource = serializeAssistantCitation(citation).replaceAll("+", "%20
 describe("composerSubmissionIntentForKey", () => {
   const input = {
     keybindings: DEFAULT_RESOLVED_KEYBINDINGS,
-    context: {},
+    getContext: () => ({}),
     platform: "Linux",
     isSoftwareKeyboardOpen: false,
     isDraftThread: false,
@@ -54,6 +54,22 @@ describe("composerSubmissionIntentForKey", () => {
     altKey: false,
     shiftKey: false,
   };
+
+  it("leaves the shortcut context unread for ordinary typing", () => {
+    let contextReads = 0;
+    for (const key of ["a", "c", "t", "l"]) {
+      const typed = composerSubmissionIntentForKey({
+        ...input,
+        event: { ...enter, key, code: `Key${key.toUpperCase()}` },
+        getContext: () => {
+          contextReads += 1;
+          return { usagePageOpen: false };
+        },
+      });
+      expect(typed).toBeNull();
+    }
+    expect(contextReads).toBe(0);
+  });
 
   it.each([
     ["enter", "one line", false, "foreground"],
@@ -198,7 +214,7 @@ describe("composerSubmissionIntentForKey", () => {
         composerSubmissionIntentForKey({
           ...input,
           platform,
-          context,
+          getContext: () => context,
           sendShortcut,
           prompt,
           event: { ...enter, ...mods },

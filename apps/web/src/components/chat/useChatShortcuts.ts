@@ -139,13 +139,17 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
     const inSideChatPane = sideChatOwnerFor(event.target) !== null;
     const terminalFocusOwner = getTerminalFocusOwner();
     if (event.defaultPrevented && terminalFocusOwner === null) return;
-    const shortcutContext = input.getShortcutContext(event.target);
+    let shortcutContext: ReturnType<typeof input.getShortcutContext> | undefined;
+    const getContext = () => {
+      if (shortcutContext === undefined) shortcutContext = input.getShortcutContext(event.target);
+      return shortcutContext;
+    };
 
     if (
       !inSideChatPane &&
-      !shortcutContext.terminalFocus &&
-      !shortcutContext.modelPickerOpen &&
       shouldTypeToFocusComposer(event) &&
+      !getContext().terminalFocus &&
+      !getContext().modelPickerOpen &&
       input.composerRef.current?.insertTextAtEnd(event.key) === true
     ) {
       event.preventDefault();
@@ -154,7 +158,7 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
     }
 
     const command = resolveChatShortcutCommand(event, keybindings, input.scriptKeybindings, {
-      context: shortcutContext,
+      getContext,
     });
     if (!command || (inSideChatPane && !SIDE_CHAT_PANE_COMMANDS.has(command))) return;
     if (isRightPanelShortcutBlockedByContextMenu(command)) return;
@@ -209,7 +213,7 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
     if (event.defaultPrevented || isCommandPaletteOpen()) return;
     if (sideChatOwnerFor(event.target) !== pane || !isSideChatCommandTarget(event.target)) return;
     const command = resolveChatShortcutCommand(event, input.keybindings, input.scriptKeybindings, {
-      context: input.getShortcutContext(event.target),
+      getContext: () => input.getShortcutContext(event.target),
     });
     let run: ChatShortcutHandler | undefined;
     if (command && SIDE_CHAT_OWN_COMMANDS.has(command)) run = input.commands[command];
