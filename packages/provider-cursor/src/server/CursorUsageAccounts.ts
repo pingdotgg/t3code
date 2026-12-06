@@ -2,6 +2,7 @@ import type { ProviderInstanceId } from "@t3tools/contracts";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import type { ProviderUsageScan } from "@t3tools/provider-core/server/usage";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
@@ -27,8 +28,14 @@ import {
   type CursorAccountCache,
   type CursorCredentialSource,
 } from "./accountCache.ts";
+import { cursorRateModel } from "./accountUsage.ts";
 import * as CursorAccountReader from "./CursorAccountReader.ts";
 import { readStoredCursorApiKey } from "./credentialStore.ts";
+import {
+  makeCursorLocalSdkUsageReader,
+  resolveCursorLocalSdkProjectsDir,
+  type CursorRemoteWatermark,
+} from "./localSdkUsage.ts";
 
 const CURSOR_ACCOUNT_READ_ERROR = "Cursor account usage could not be read.";
 
@@ -47,6 +54,8 @@ export class CursorUsageAccounts extends Context.Service<
       readonly windowStartMs: number;
       readonly retentionCutoffMs: number;
       readonly awaitRefresh: boolean;
+      readonly fromMemory?: boolean;
+      readonly maxStaleMs?: number;
     }) => Effect.Effect<ReadonlyArray<ProviderUsageScan>>;
     readonly awaitPersisted: Effect.Effect<void>;
   }
@@ -56,8 +65,16 @@ const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const host = yield* ProviderHost.ProviderHost;
+  const home = yield* HostProcess.HomeDirectory;
+  const platform = yield* HostProcess.Platform;
   const accountReader = yield* CursorAccountReader.CursorAccountReader;
   const digest = yield* Digest.Digest;
+  const localSdkUsage = yield* makeCursorLocalSdkUsageReader;
+  const textEncoder = new TextEncoder();
+  const credentialKeyFor = (apiKey: string) =>
+    digest
+      .digest(Digest.sha256, textEncoder.encode(apiKey))
+      .pipe(Effect.map((bytes) => `api-key:${Hex.encode(bytes)}`));
 
   const cachePath = path.join(host.paths.stateDir, CURSOR_ACCOUNT_CACHE_FILE_NAME);
   const caches = new Map<string, CursorAccountCache>();
@@ -209,12 +226,12 @@ const make = Effect.gen(function* () {
 
   const accountSource = Effect.fn("CursorUsageAccounts.accountSource")(function* (
     credential: CursorCredentialSource,
+    credentialKey: string,
     windowStartMs: number,
     retentionStartMs: number,
     awaitRefresh: boolean,
   ) {
     yield* ensureLoaded;
-    const credentialKey = `api-key:${Hex.encode(yield* digest.digest(Digest.sha256, new TextEncoder().encode(credential.apiKey)))}`;
     const nowMs = yield* Clock.currentTimeMillis;
     const recentFailure = failures.get(credentialKey);
     let refreshing = false;
@@ -267,22 +284,48 @@ const make = Effect.gen(function* () {
   });
 
   const scan: CursorUsageAccounts["Service"]["scan"] = Effect.fn("CursorUsageAccounts.scan")(
-    function* ({ instances, windowStartMs, retentionCutoffMs, awaitRefresh }) {
-      const apiKeys = yield* Effect.forEach(instances, ({ instanceId, environment }) =>
-        environment.CURSOR_API_KEY?.trim()
+    function* ({
+      instances,
+      windowStartMs,
+      retentionCutoffMs,
+      awaitRefresh,
+      fromMemory,
+      maxStaleMs,
+    }) {
+      if (instances.length === 0) return [];
+      const resolvedInstances = yield* Effect.forEach(instances, ({ instanceId, environment }) =>
+        (environment.CURSOR_API_KEY?.trim()
           ? Effect.succeed(environment.CURSOR_API_KEY.trim())
           : readStoredCursorApiKey(instanceId).pipe(
               Effect.provideService(ProviderHost.ProviderHost, host),
               Effect.orElseSucceed(() => undefined),
-            ),
+            )
+        ).pipe(
+          Effect.map((apiKey) => ({
+            projectsDir: resolveCursorLocalSdkProjectsDir(environment, home, platform, path),
+            apiKey,
+          })),
+        ),
       );
-      const uniqueApiKeys = [...new Set(apiKeys.filter((apiKey) => apiKey !== undefined))];
+      const uniqueApiKeys = [
+        ...new Set(
+          resolvedInstances
+            .map((entry) => entry.apiKey)
+            .filter((apiKey): apiKey is string => apiKey !== undefined),
+        ),
+      ];
+      const credentialKeys = new Map<string, string>();
+      for (const apiKey of uniqueApiKeys) {
+        credentialKeys.set(apiKey, yield* credentialKeyFor(apiKey));
+      }
+      let remoteSources: ReadonlyArray<ProviderUsageScan> = [];
       if (uniqueApiKeys.length > 0) {
         const sources: ReadonlyArray<ProviderUsageScan | null> = yield* Effect.forEach(
           uniqueApiKeys,
           (apiKey) =>
             accountSource(
               { kind: "apiKey", apiKey },
+              credentialKeys.get(apiKey)!,
               windowStartMs,
               retentionCutoffMs,
               awaitRefresh,
@@ -302,9 +345,53 @@ const make = Effect.gen(function* () {
             byAccount.set(source.dir, source);
           }
         }
-        return [...byAccount.values()];
+        remoteSources = [...byAccount.values()];
       }
-      return [];
+
+      // Scope per-model and overall remote watermarks to the instances sharing each projects dir.
+      const keysByProjectsDir = new Map<string, Set<string>>();
+      for (const { projectsDir, apiKey } of resolvedInstances) {
+        let keys = keysByProjectsDir.get(projectsDir);
+        if (keys === undefined) {
+          keys = new Set<string>();
+          keysByProjectsDir.set(projectsDir, keys);
+        }
+        if (apiKey !== undefined) {
+          const credentialKey = credentialKeys.get(apiKey);
+          if (credentialKey !== undefined) keys.add(credentialKey);
+        }
+      }
+      const targets: Array<{
+        readonly projectsDir: string;
+        readonly watermark: CursorRemoteWatermark;
+      }> = [];
+      for (const [projectsDir, keys] of keysByProjectsDir) {
+        const byModel = new Map<string, number>();
+        let overallMs: number | undefined;
+        for (const credentialKey of keys) {
+          const cache = caches.get(credentialKey);
+          if (cache === undefined) continue;
+          for (const record of cache.records) {
+            if (overallMs === undefined || record.timestampMs > overallMs) {
+              overallMs = record.timestampMs;
+            }
+            const key = record.rateModel ?? cursorRateModel(record.model);
+            const current = byModel.get(key);
+            if (current === undefined || record.timestampMs > current) {
+              byModel.set(key, record.timestampMs);
+            }
+          }
+        }
+        targets.push({ projectsDir, watermark: { byModel, overallMs } });
+      }
+      const localSources = yield* localSdkUsage.scan({
+        targets,
+        windowStartMs,
+        retentionCutoffMs,
+        ...(fromMemory === undefined ? {} : { fromMemory }),
+        ...(maxStaleMs === undefined ? {} : { maxStaleMs }),
+      });
+      return [...remoteSources, ...localSources];
     },
   );
 

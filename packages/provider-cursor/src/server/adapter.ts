@@ -1044,11 +1044,24 @@ interface ActiveCursorTurn {
   /** The agent's latest turn ended and no new work has started since. */
   turnEnded: boolean;
   readonly session: CursorAgentSdk.CursorAgentSdkSession;
-  /** What Cursor billed for this run, summed over its turn-ended updates. */
+  /** Cumulative usage from turn-ended updates, superseded by RunResult.usage when present. */
   usage: CursorTurnUsage | undefined;
+  /** The concrete model id Cursor reported executing for this run, when available. */
+  executedModel: string | undefined;
 }
 
 type CursorTurnUsage = NonNullable<Extract<InteractionUpdate, { type: "turn-ended" }>["usage"]>;
+
+function resolveCursorExecutedModel(
+  model: { readonly id: string } | undefined,
+): string | undefined {
+  const id = model?.id.trim();
+  const normalized = id?.toLowerCase();
+  if (id === undefined || id.length === 0 || normalized === "default" || normalized === "auto") {
+    return undefined;
+  }
+  return id;
+}
 
 const CURSOR_BACKGROUND_WAIT_INSTRUCTIONS =
   'To wait for a background shell you started (tests, a build), call `t3_background_wait` with `taskIds: ["<shellId or pid>"]` (as strings) before you end your turn. It returns at once, and T3 wakes you when the shell exits. Do not mark work you leave running, or PRs.';
@@ -2644,6 +2657,9 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
           status: input.status,
           startedAt: input.context.startedAt,
           completedAt: input.completedAt,
+          ...(input.context.executedModel === undefined
+            ? {}
+            : { model: input.context.executedModel }),
           ...(input.tokenUsage === undefined ? {} : { tokenUsage: input.tokenUsage }),
           ...(input.promptDropped === true ? { promptDropped: true as const } : {}),
           ...(input.completedAt === null || input.context.usage === undefined
@@ -2660,6 +2676,9 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                   ...(input.context.usage.reasoningTokens === undefined
                     ? {}
                     : { reasoningTokens: input.context.usage.reasoningTokens }),
+                  ...(input.context.executedModel === undefined
+                    ? {}
+                    : { models: [input.context.executedModel] }),
                   hasSubagents: input.context.subagents.size > 0,
                 },
               }),
@@ -3288,6 +3307,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
               turnEnded: false,
               session: agent.session,
               usage: undefined,
+              executedModel: undefined,
             };
             yield* Ref.set(activeTurn, context);
             latestRunId = turnInput.runId;
@@ -3345,6 +3365,13 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                     );
                   }
                   if (context !== null) {
+                    const executedModel = resolveCursorExecutedModel(result.model);
+                    if (executedModel !== undefined) {
+                      context.executedModel = executedModel;
+                    }
+                    if (result.usage !== undefined) {
+                      context.usage = result.usage;
+                    }
                     const transportFailure = context.assistantReply.failure;
                     const status =
                       transportFailure === undefined ? terminalStatus(context, result) : "failed";

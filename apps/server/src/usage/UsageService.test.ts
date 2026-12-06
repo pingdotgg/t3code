@@ -315,7 +315,11 @@ const HOUR_MS = 60 * 60 * 1000;
 function makeFakeCursor() {
   const state = {
     accountKey: "account-a",
-    events: [] as { readonly timestampMs: number; readonly outputTokens: number }[],
+    events: [] as {
+      readonly timestampMs: number;
+      readonly outputTokens: number;
+      readonly model?: string;
+    }[],
     error: null as string | null,
     gate: undefined as Deferred.Deferred<void> | undefined,
     started: undefined as Deferred.Deferred<void> | undefined,
@@ -333,14 +337,14 @@ function makeFakeCursor() {
       const occurrences = new Map<string, number>();
       const records = state.events
         .filter(({ timestampMs }) => timestampMs >= sinceMs && timestampMs <= untilMs)
-        .map(({ timestampMs, outputTokens }): UsageRecord => {
-          const key = `${timestampMs}:${outputTokens}`;
+        .map(({ timestampMs, outputTokens, model = "claude-fable-5" }): UsageRecord => {
+          const key = `${timestampMs}:${model}:${outputTokens}`;
           const occurrence = occurrences.get(key) ?? 0;
           occurrences.set(key, occurrence + 1);
           return {
             provider: "cursor",
             timestampMs,
-            model: "claude-fable-5",
+            model,
             sessionId: "conversation-1",
             totals: {
               uncachedInputTokens: 0,
@@ -1436,6 +1440,286 @@ describe("UsageService", () => {
             ?.distinctSessions,
           1,
         );
+      }),
+  );
+
+  it.effect(
+    "reads local Cursor SDK store usage when remote history is empty or lags behind, without double-counting",
+    () =>
+      Effect.gen(function* () {
+        const { settings, home } = yield* setup;
+        yield* TestClock.setTime(CURSOR_NOW);
+        const seedStoreDb = async (dataDir: string) => {
+          const storeDir = NodePath.join(
+            dataDir,
+            "projects",
+            "workspace-a",
+            "sdk-agent-store",
+            "store-hash-1",
+          );
+          await NodeFSP.mkdir(storeDir, { recursive: true });
+          const db = new NodeSqlite.DatabaseSync(NodePath.join(storeDir, "index.db"));
+          try {
+            db.exec(`
+              CREATE TABLE runs (
+                run_id TEXT PRIMARY KEY,
+                agent_id TEXT NOT NULL,
+                model TEXT,
+                model_params_json TEXT,
+                usage_json TEXT,
+                started_at TEXT,
+                finished_at TEXT,
+                cancelled_at TEXT,
+                updated_at TEXT NOT NULL,
+                created_at TEXT NOT NULL
+              )
+            `);
+            const insert = db.prepare(`
+              INSERT INTO runs (
+                run_id, agent_id, model, model_params_json, usage_json,
+                started_at, finished_at, cancelled_at, updated_at, created_at
+              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            `);
+            const isoAt = (ms: number) => DateTime.formatIso(DateTime.makeUnsafe(ms));
+            const olderTs = isoAt(CURSOR_NOW - 4 * HOUR_MS);
+            const skewTs = isoAt(CURSOR_NOW - 3 * HOUR_MS + 30_000);
+            const autoOlderTs = isoAt(CURSOR_NOW - 3 * HOUR_MS - 10_000);
+            const recentStart = isoAt(CURSOR_NOW - 2 * HOUR_MS);
+            const recentEnd = isoAt(CURSOR_NOW - 2 * HOUR_MS + 60_000);
+            const cancelStart = isoAt(CURSOR_NOW - HOUR_MS);
+            const cancelEnd = isoAt(CURSOR_NOW - HOUR_MS + 30_000);
+            insert.run(
+              "run-older-covered",
+              "agent-old",
+              "grok-4.7",
+              '[{"id":"fast","value":"false"}]',
+              encodeUnknownJsonString({
+                inputTokens: 1_000,
+                outputTokens: 100,
+                cacheReadTokens: 800,
+                cacheWriteTokens: 0,
+                totalTokens: 1_100,
+              }),
+              olderTs,
+              olderTs,
+              null,
+              olderTs,
+              olderTs,
+            );
+            insert.run(
+              "run-clock-skew-covered",
+              "agent-skew",
+              "grok-4.7",
+              '[{"id":"fast","value":"false"}]',
+              encodeUnknownJsonString({
+                inputTokens: 400,
+                outputTokens: 40,
+                cacheReadTokens: 300,
+                cacheWriteTokens: 0,
+                totalTokens: 440,
+              }),
+              skewTs,
+              skewTs,
+              null,
+              skewTs,
+              skewTs,
+            );
+            insert.run(
+              "run-auto-covered",
+              "agent-auto",
+              "default",
+              null,
+              encodeUnknownJsonString({
+                inputTokens: 300,
+                outputTokens: 30,
+                cacheReadTokens: 0,
+                cacheWriteTokens: 0,
+                totalTokens: 330,
+              }),
+              autoOlderTs,
+              autoOlderTs,
+              null,
+              autoOlderTs,
+              autoOlderTs,
+            );
+            insert.run(
+              "run-recent-grok",
+              "agent-1",
+              "grok-4.7",
+              '[{"id":"fast","value":"false"}]',
+              encodeUnknownJsonString({
+                inputTokens: 2_000,
+                outputTokens: 300,
+                cacheReadTokens: 1_500,
+                cacheWriteTokens: 100,
+                reasoningTokens: 120,
+                totalTokens: 2_300,
+              }),
+              recentStart,
+              recentEnd,
+              null,
+              recentEnd,
+              recentStart,
+            );
+            insert.run(
+              "run-cancelled-grok",
+              "agent-1",
+              "grok-4.7",
+              '[{"id":"fast","value":"true"}]',
+              encodeUnknownJsonString({
+                inputTokens: 500,
+                outputTokens: 50,
+                cacheReadTokens: 400,
+                cacheWriteTokens: 0,
+                reasoningTokens: 20,
+                totalTokens: 550,
+              }),
+              cancelStart,
+              null,
+              cancelEnd,
+              cancelEnd,
+              cancelStart,
+            );
+          } finally {
+            db.close();
+          }
+        };
+
+        // 1. Remote returns empty {} -> all local SDK runs appear under cursor/grok-4.7.
+        const defaultDataDir = NodePath.join(home, ".cursor");
+        yield* Effect.promise(() => seedStoreDb(defaultDataDir));
+        const emptyRemote = makeFakeCursor();
+        const fromLocalOnly = yield* Effect.gen(function* () {
+          const service = yield* makeWithCursor(emptyRemote.read);
+          // Cold provisional read still reads local SDK history instead of dropping it.
+          return yield* service.readSummary({ ...WINDOW, provisional: true });
+        }).pipe(
+          Effect.provide(
+            layerService({
+              prefix: "usage-service-cursor-local-empty-remote",
+              home,
+              settings: withDefaultInstances(settings, "cursor"),
+              environment: { CURSOR_API_KEY: "live-cursor-key" },
+            }),
+          ),
+        );
+        const grokBucket = fromLocalOnly.buckets.find(
+          (bucket) => bucket.provider === "cursor" && bucket.model === "grok-4.7",
+        );
+        assert.isDefined(grokBucket);
+        // Uncached input = (1000-800) + (400-300) + (2000-1500-100) + (500-400) = 800
+        assert.strictEqual(grokBucket.totals.uncachedInputTokens, 800);
+        assert.strictEqual(grokBucket.totals.cachedInputTokens, 3_000);
+        assert.strictEqual(grokBucket.totals.cacheCreationTokens, 100);
+        assert.strictEqual(grokBucket.totals.outputTokens, 490);
+        assert.strictEqual(grokBucket.totals.reasoningTokens, 140);
+        assert.strictEqual(grokBucket.sessions, 3);
+
+        // 2. Remote reports grok-4.7 through CURSOR_NOW - 3h and claude-fable-5 through CURSOR_NOW.
+        // Older + within-skew grok-4.7 local runs are suppressed; newer grok-4.7 runs remain
+        // even though claude-fable-5 has a newer remote timestamp.
+        const laggingRemote = makeFakeCursor();
+        laggingRemote.state.events = [
+          { timestampMs: CURSOR_NOW - 3 * HOUR_MS, outputTokens: 17, model: "grok-4.7" },
+          { timestampMs: CURSOR_NOW - 10_000, outputTokens: 29, model: "claude-fable-5" },
+        ];
+        const mergedSummary = yield* Effect.gen(function* () {
+          const service = yield* makeWithCursor(laggingRemote.read);
+          return yield* service.readSummary({ ...WINDOW, awaitRefresh: true });
+        }).pipe(
+          Effect.provide(
+            layerService({
+              prefix: "usage-service-cursor-local-dedupe",
+              home,
+              settings: withDefaultInstances(settings, "cursor"),
+              environment: { CURSOR_API_KEY: "live-cursor-key" },
+            }),
+          ),
+        );
+        const mergedGrokBuckets = mergedSummary.buckets.filter(
+          (bucket) => bucket.provider === "cursor" && bucket.model === "grok-4.7",
+        );
+        // Remote and local sources form separate buckets; sum them to verify zero double-counting.
+        assert.strictEqual(mergedGrokBuckets.length, 2);
+        assert.strictEqual(
+          mergedGrokBuckets.reduce((sum, bucket) => sum + bucket.totals.uncachedInputTokens, 0),
+          500,
+        );
+        assert.strictEqual(
+          mergedGrokBuckets.reduce((sum, bucket) => sum + bucket.totals.cachedInputTokens, 0),
+          1_900,
+        );
+        assert.strictEqual(
+          mergedGrokBuckets.reduce((sum, bucket) => sum + bucket.totals.outputTokens, 0),
+          367,
+        );
+        // Auto ("default") local run before overall remote cutoff is also suppressed.
+        assert.isFalse(
+          mergedSummary.buckets.some(
+            (bucket) => bucket.provider === "cursor" && bucket.model === "default",
+          ),
+        );
+        const remoteClaudeBucket = mergedSummary.buckets.find(
+          (bucket) => bucket.provider === "cursor" && bucket.model === "claude-fable-5",
+        );
+        assert.strictEqual(remoteClaudeBucket?.totals.outputTokens, 29);
+
+        // 3. Denied usageAccess blocks local SDK reading completely.
+        const baseSettings = withDefaultInstances(settings, "cursor");
+        const deniedSettings = {
+          ...baseSettings,
+          providerInstances: {
+            ...baseSettings.providerInstances,
+            [ProviderInstanceId.make("cursor")]: {
+              driver: ProviderDriverKind.make("cursor"),
+              usageAccess: "denied" as const,
+            },
+          },
+        };
+        const deniedSummary = yield* Effect.gen(function* () {
+          const service = yield* makeWithCursor(makeFakeCursor().read);
+          return yield* service.readSummary({ ...WINDOW, awaitRefresh: true });
+        }).pipe(
+          Effect.provide(
+            layerService({
+              prefix: "usage-service-cursor-local-denied",
+              home,
+              settings: deniedSettings,
+              environment: { CURSOR_API_KEY: "live-cursor-key" },
+            }),
+          ),
+        );
+        assert.isFalse(deniedSummary.buckets.some((bucket) => bucket.provider === "cursor"));
+
+        // 4. Instance HOME override is honored (matches CursorAgentSdkProcessRunner worker HOME).
+        const customHome = NodePath.join(home, "custom-cursor-home");
+        yield* Effect.promise(() => seedStoreDb(NodePath.join(customHome, ".cursor")));
+        const customSettings = {
+          ...baseSettings,
+          providerInstances: {
+            ...baseSettings.providerInstances,
+            [ProviderInstanceId.make("cursor")]: {
+              driver: ProviderDriverKind.make("cursor"),
+              environment: [{ name: "HOME", value: customHome, sensitive: false }],
+            },
+          },
+        };
+        const customSummary = yield* Effect.gen(function* () {
+          const service = yield* makeWithCursor(makeFakeCursor().read);
+          return yield* service.readSummary({ ...WINDOW, awaitRefresh: true });
+        }).pipe(
+          Effect.provide(
+            layerService({
+              prefix: "usage-service-cursor-custom-home",
+              home: NodePath.join(home, "empty-home"),
+              settings: customSettings,
+            }),
+          ),
+        );
+        const customGrok = customSummary.buckets.find(
+          (bucket) => bucket.provider === "cursor" && bucket.model === "grok-4.7",
+        );
+        assert.strictEqual(customGrok?.totals.outputTokens, 490);
       }),
   );
 
