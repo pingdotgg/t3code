@@ -521,12 +521,13 @@ describe("threadLinkContextReferences", () => {
 
   it("names a chip from a written label's text when the thread is unknown here", () => {
     const pasted = threadLinkContextReferences(
-      String.raw`[snake\_case \*notes\*](t3-thread://v2/env-1/t1)`,
+      "[snake\\_case \\*notes\\*](t3-thread://v2/env-1/t1) [first\\\nsecond](t3-thread://v2/env-1/t2)",
       [],
       () => undefined,
     );
     expect(pasted.records).toEqual([
       threadContextRecord(thread("env-1", "t1"), "snake_case *notes*"),
+      threadContextRecord(thread("env-1", "t2"), "first second"),
     ]);
   });
 });

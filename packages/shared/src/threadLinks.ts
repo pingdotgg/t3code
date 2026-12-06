@@ -288,13 +288,15 @@ const linkLabel = (label: string | undefined) =>
 
 const LABEL_SYNTAX = /[\\&*_`~<[]/;
 const plainText = (node: Nodes): string =>
-  "value" in node
-    ? node.value
-    : "children" in node
-      ? node.children.map(plainText).join("")
-      : "alt" in node
-        ? (node.alt ?? "")
-        : "";
+  node.type === "break"
+    ? " "
+    : "value" in node
+      ? node.value
+      : "children" in node
+        ? node.children.map(plainText).join("")
+        : "alt" in node
+          ? (node.alt ?? "")
+          : "";
 
 /** A written label as the text a Markdown renderer shows: escapes, entities and emphasis resolved. */
 export function threadLinkLabelText(label: string): string {
