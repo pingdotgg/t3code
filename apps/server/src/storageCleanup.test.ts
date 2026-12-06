@@ -12,6 +12,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
+import * as Clock from "effect/Clock";
 import { TestClock } from "effect/testing";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Sqlite from "./persistence/Sqlite.ts";
@@ -822,6 +823,52 @@ describe("checkpoint ref cleanup", () => {
         expect(yield* listRefs()).toEqual(retained.toSorted());
       }).pipe(Effect.provide(Sqlite.layerMemory)),
     ),
+  );
+
+  it.live(
+    "sweeps stale T3 checkpoint scratch dirs and temp indexes while keeping active ones",
+    () =>
+      runCleanupTest(
+        Effect.gen(function* () {
+          const { service, repo } = yield* checkpointCleanupFixture();
+          const fs = yield* FileSystem.FileSystem;
+          const staleAt = Math.floor(
+            ((yield* Clock.currentTimeMillis) - 2 * 60 * 60 * 1000) / 1000,
+          );
+          const stalePrivate = `${repo}/.git/objects/tmp_objdir-t3-checkpoint-stale`;
+          const staleNested = `${stalePrivate}/tmp_objdir-bulk-fsync-abc`;
+          const recentPrivate = `${repo}/.git/objects/tmp_objdir-t3-checkpoint-recent`;
+          const activeChildPrivate = `${repo}/.git/objects/tmp_objdir-t3-checkpoint-active-child`;
+          const foreignTmp = `${repo}/.git/objects/tmp_objdir-bulk-fsync-foreign`;
+          const staleIndex = `${repo}/.git/t3-checkpoint-index-stale.lock`;
+          const recentIndex = `${repo}/.git/t3-checkpoint-index-recent.lock`;
+
+          yield* fs.makeDirectory(staleNested, { recursive: true });
+          yield* fs.writeFileString(`${staleNested}/obj`, "stale");
+          yield* fs.utimes(staleNested, staleAt, staleAt);
+          yield* fs.utimes(stalePrivate, staleAt, staleAt);
+
+          yield* fs.makeDirectory(recentPrivate, { recursive: true });
+          yield* fs.makeDirectory(`${activeChildPrivate}/pack`, { recursive: true });
+          yield* fs.utimes(activeChildPrivate, staleAt, staleAt);
+
+          yield* fs.makeDirectory(foreignTmp, { recursive: true });
+          yield* fs.utimes(foreignTmp, staleAt, staleAt);
+
+          yield* fs.writeFileString(staleIndex, "");
+          yield* fs.utimes(staleIndex, staleAt, staleAt);
+          yield* fs.writeFileString(recentIndex, "");
+
+          yield* service.runNow;
+
+          expect(yield* fs.exists(stalePrivate)).toBe(false);
+          expect(yield* fs.exists(staleIndex)).toBe(false);
+          expect(yield* fs.exists(recentPrivate)).toBe(true);
+          expect(yield* fs.exists(activeChildPrivate)).toBe(true);
+          expect(yield* fs.exists(foreignTmp)).toBe(true);
+          expect(yield* fs.exists(recentIndex)).toBe(true);
+        }).pipe(Effect.provide(Sqlite.layerMemory)),
+      ),
   );
 });
 

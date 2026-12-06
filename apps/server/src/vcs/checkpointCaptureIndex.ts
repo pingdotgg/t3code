@@ -15,6 +15,11 @@ import * as VcsProcess from "./VcsProcess.ts";
  * or modified file. The index lives in the common Git directory, never in the worktree.
  */
 const DIRECTORY = "t3-checkpoint-indexes";
+export const PRIVATE_OBJECTS_PREFIX = "tmp_objdir-t3-checkpoint-";
+export const TEMP_INDEX_PREFIX = "t3-checkpoint-index-";
+const STALE_SCRATCH_MAX_AGE_MS = 60 * 60 * 1000;
+const EMPTY_TREE_SHA1 = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+const EMPTY_TREE_SHA256 = "6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321";
 // Archived threads stop capturing; their indexes age out instead of waiting for a delete.
 const IDLE_MS = 14 * 24 * 60 * 60 * 1000;
 const MAX_INDEXES = 32;
@@ -68,6 +73,73 @@ export const removeForScopes = Effect.fn("GitVcsDriver.checkpoints.removeCapture
     );
   },
   (effect) => Effect.ignore(effect),
+);
+
+/**
+ * Removes T3-owned checkpoint scratch artifacts left behind after a crash, hard kill, or transient
+ * handle lock. Only entries older than `maxAgeMs` (including direct children of scratch object dirs)
+ * are removed so an active capture in this or another process is never disturbed.
+ */
+export const removeStaleScratch = Effect.fn("GitVcsDriver.checkpoints.removeStaleScratch")(
+  function* (
+    fileSystem: FileSystem.FileSystem,
+    path: Path.Path,
+    gitCommonDir: string,
+    nowMs: number,
+    maxAgeMs = STALE_SCRATCH_MAX_AGE_MS,
+  ) {
+    const cutoff = nowMs - maxAgeMs;
+    const isStaleMtime = (mtime: Option.Option<Date>) =>
+      Option.isSome(mtime) && mtime.value.getTime() <= cutoff;
+    let removed = 0;
+
+    const rootEntries = yield* fileSystem
+      .readDirectory(gitCommonDir)
+      .pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<string>));
+    for (const entry of rootEntries) {
+      if (!entry.startsWith(TEMP_INDEX_PREFIX)) continue;
+      const target = path.join(gitCommonDir, entry);
+      const stat = yield* fileSystem.lstat(target).pipe(Effect.orElseSucceed(() => null));
+      if (stat === null || stat.type !== "File" || !isStaleMtime(stat.mtime)) continue;
+      const deleted = yield* fileSystem.remove(target, { force: true }).pipe(
+        Effect.as(true),
+        Effect.orElseSucceed(() => false),
+      );
+      if (deleted) removed++;
+    }
+
+    const objectsDir = path.join(gitCommonDir, "objects");
+    const objectEntries = yield* fileSystem
+      .readDirectory(objectsDir)
+      .pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<string>));
+    for (const entry of objectEntries) {
+      if (!entry.startsWith(PRIVATE_OBJECTS_PREFIX)) continue;
+      const target = path.join(objectsDir, entry);
+      const stat = yield* fileSystem.lstat(target).pipe(Effect.orElseSucceed(() => null));
+      if (stat === null || stat.type !== "Directory" || !isStaleMtime(stat.mtime)) continue;
+      const children = yield* fileSystem
+        .readDirectory(target)
+        .pipe(Effect.orElseSucceed(() => null));
+      if (children === null) continue;
+      let activeChild = false;
+      for (const child of children) {
+        const childStat = yield* fileSystem
+          .lstat(path.join(target, child))
+          .pipe(Effect.orElseSucceed(() => null));
+        if (childStat === null || !isStaleMtime(childStat.mtime)) {
+          activeChild = true;
+          break;
+        }
+      }
+      if (activeChild) continue;
+      const deleted = yield* fileSystem.remove(target, { recursive: true, force: true }).pipe(
+        Effect.as(true),
+        Effect.orElseSucceed(() => false),
+      );
+      if (deleted) removed++;
+    }
+    return removed;
+  },
 );
 
 /**
@@ -263,7 +335,7 @@ export const make = (
       readonly topLevel: string;
       readonly prefix: string;
       readonly excludePaths: ReadonlyArray<string>;
-      readonly head: string;
+      readonly head: string | undefined;
       readonly indexFile: string;
       readonly env: NodeJS.ProcessEnv;
       readonly indexConfig: ReadonlyArray<string>;
@@ -287,6 +359,14 @@ export const make = (
       }
       const staged = stagedPaths(input);
       if (staged === undefined) return undefined;
+      const targetTree =
+        input.head ??
+        (meta.tree.length === 64
+          ? EMPTY_TREE_SHA256
+          : meta.tree.length === 40
+            ? EMPTY_TREE_SHA1
+            : undefined);
+      if (targetTree === undefined) return undefined;
 
       const diff = yield* execute({
         operation,
@@ -299,7 +379,7 @@ export const make = (
           "--no-abbrev",
           "--no-renames",
           meta.tree,
-          input.head,
+          targetTree,
         ],
         maxOutputBytes: LIST_MAX_OUTPUT_BYTES,
         outputMode: "error",
@@ -379,7 +459,19 @@ export const make = (
       }
       return meta.tree;
     },
-    Effect.orElseSucceed(() => undefined),
+    (effect, input) =>
+      effect.pipe(
+        Effect.tap((tree) =>
+          tree === undefined
+            ? fileSystem.remove(input.indexFile, { force: true }).pipe(Effect.ignore)
+            : Effect.void,
+        ),
+        Effect.catch(() =>
+          fileSystem
+            .remove(input.indexFile, { force: true })
+            .pipe(Effect.ignore, Effect.as(undefined)),
+        ),
+      ),
   );
 
   /**

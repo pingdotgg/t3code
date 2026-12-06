@@ -39,8 +39,25 @@ const ROOT_CHECKPOINT_SCOPE_NAME = "root";
 // The provider turn waits on the baseline, so a workspace too slow for this starts without one.
 // It bounds a copy and the snapshot each; waiting on the lock lets a capture finish the same ref.
 const BASELINE_CAPTURE_BUDGET = "5 seconds";
+const POST_TURN_TIMEOUT_BACKOFF_INITIAL_MS = 5 * 60 * 1000;
+const POST_TURN_TIMEOUT_BACKOFF_MAX_MS = 30 * 60 * 1000;
 // Git processes are already capped server-wide; this keeps one thread from taking every slot.
 const REPOSITORY_SCOPE_CONCURRENCY = 6;
+
+interface CaptureTimeoutState {
+  /** Consecutive timeouts (baseline 5s or full 30s). Two or more skips baseline captures. */
+  readonly timeouts: number;
+  /** Consecutive full-budget capture timeouts. Two or more enters exponential post-turn cooldown. */
+  readonly fullTimeouts: number;
+  /** Epoch ms until which post-turn captures skip probing; 0 when not cooling down. */
+  readonly cooldownUntilMs: number;
+}
+
+const INITIAL_CAPTURE_TIMEOUT_STATE: CaptureTimeoutState = {
+  timeouts: 0,
+  fullTimeouts: 0,
+  cooldownUntilMs: 0,
+};
 
 export class CheckpointRootScopePrepareError extends Schema.TaggedError<CheckpointRootScopePrepareError>()(
   "CheckpointRootScopePrepareError",
@@ -393,9 +410,9 @@ export const layer: Layer.Layer<
     const withWorkspaceLock = <A, E, R>(cwd: string, effect: Effect.Effect<A, E, R>) =>
       workspaceLocks.withLock(cwd, effect);
 
-    const captureTimeouts = yield* Cache.make<string, number>({
+    const captureTimeouts = yield* Cache.make<string, CaptureTimeoutState>({
       capacity: 128,
-      lookup: () => Effect.succeed(0),
+      lookup: () => Effect.succeed(INITIAL_CAPTURE_TIMEOUT_STATE),
     });
     // Unlike the streak, a success never rewinds the count, so a waiter can order outcomes. A
     // baseline running out of its short budget is not a post-turn capture timing out.
@@ -412,7 +429,8 @@ export const layer: Layer.Layer<
     ) {
       return yield* withWorkspaceLock(cwd, effect(capturesBeforeLock ?? capturesSoFar(cwd)));
     });
-    // Both callers hold the workspace lock; post-turn captures always probe for recovery.
+    // Both callers hold the workspace lock; post-turn captures back off after repeated full timeouts
+    // and probe again once the cooldown window elapses.
     const captureWorkspaceCheckpoint = Effect.fn("CheckpointService.captureWorkspaceCheckpoint")(
       function* (input: CheckpointStore.CaptureCheckpointInput, baseline = false) {
         const capture = checkpointStore.captureCheckpoint(input);
@@ -431,7 +449,22 @@ export const layer: Layer.Layer<
             error._tag === "VcsProcessTimeoutError" || error._tag === "TimeoutError"
               ? Effect.gen(function* () {
                   const previous = yield* Cache.get(captureTimeouts, input.cwd);
-                  yield* Cache.set(captureTimeouts, input.cwd, previous + 1);
+                  const timeouts = previous.timeouts + 1;
+                  const fullTimeouts = baseline ? previous.fullTimeouts : previous.fullTimeouts + 1;
+                  let cooldownUntilMs = previous.cooldownUntilMs;
+                  if (!baseline && fullTimeouts >= 2) {
+                    const now = yield* Clock.currentTimeMillis;
+                    const backoffMs = Math.min(
+                      POST_TURN_TIMEOUT_BACKOFF_INITIAL_MS * 2 ** (fullTimeouts - 2),
+                      POST_TURN_TIMEOUT_BACKOFF_MAX_MS,
+                    );
+                    cooldownUntilMs = now + backoffMs;
+                  }
+                  yield* Cache.set(captureTimeouts, input.cwd, {
+                    timeouts,
+                    fullTimeouts,
+                    cooldownUntilMs,
+                  });
                   yield* noteCapture(input.cwd, !baseline);
                 })
               : Effect.andThen(
@@ -481,11 +514,15 @@ export const layer: Layer.Layer<
       readonly scope: OrchestrationV2CheckpointScope;
       readonly ordinalWithinScope: number;
     }) {
-      const timeouts = yield* Cache.getOption(captureTimeouts, input.scope.cwd);
-      if (Option.isNone(timeouts) || timeouts.value < 2) return false;
+      const state = yield* Cache.getOption(captureTimeouts, input.scope.cwd);
+      if (Option.isNone(state) || state.value.timeouts < 2) return false;
       yield* Effect.logWarning(
         "orchestration V2 checkpoint baseline skipped after repeated capture timeouts",
-        { scopeId: input.scope.id, ordinalWithinScope: input.ordinalWithinScope },
+        {
+          scopeId: input.scope.id,
+          cwd: input.scope.cwd,
+          ordinalWithinScope: input.ordinalWithinScope,
+        },
       );
       return true;
     });
@@ -573,12 +610,13 @@ export const layer: Layer.Layer<
 
     // A clean repository is only noted, which costs one status. One with uncommitted work is
     // snapshotted now, before the turn can change it.
-    const noteRepositoryBaseline = (input: {
+    const noteRepositoryBaseline = Effect.fnUntraced(function* (input: {
       readonly scope: OrchestrationV2CheckpointScope;
       readonly ordinalWithinScope: number;
       readonly excludePaths: ReadonlyArray<string> | undefined;
-    }) =>
-      withWorkspaceLock(
+    }) {
+      if (yield* skipBaselineAfterRepeatedTimeouts(input)) return;
+      yield* withWorkspaceLock(
         input.scope.cwd,
         Effect.gen(function* () {
           const { cwd, id } = input.scope;
@@ -591,16 +629,25 @@ export const layer: Layer.Layer<
               ordinalWithinScope: input.ordinalWithinScope,
             });
             if (!(yield* checkpointStore.hasCheckpointRef({ cwd, checkpointRef }))) {
-              yield* checkpointStore.captureCheckpoint({
-                cwd,
-                checkpointRef,
-                ...(input.excludePaths === undefined ? {} : { excludePaths: input.excludePaths }),
-              });
+              if (yield* skipBaselineAfterRepeatedTimeouts(input)) return;
+              yield* captureWorkspaceCheckpoint(
+                {
+                  cwd,
+                  checkpointRef,
+                  ...(input.excludePaths === undefined ? {} : { excludePaths: input.excludePaths }),
+                },
+                true,
+              ).pipe(
+                Effect.catchTags({
+                  VcsUnsupportedOperationError: () => Effect.void,
+                }),
+              );
             }
           }
           yield* noteRepositoryState(id, { ordinal: input.ordinalWithinScope, cleanHead });
         }),
       );
+    });
 
     const materializeBaselineCheckpoint: CheckpointServiceV2Shape["materializeBaselineCheckpoint"] =
       (input) =>
@@ -716,6 +763,18 @@ export const layer: Layer.Layer<
             lastCapture !== undefined &&
             lastCapture.timedOut &&
             lastCapture.count > capturesBeforeLock;
+          const timeoutState =
+            input.cleanHead === undefined
+              ? yield* Cache.getOption(captureTimeouts, input.scope.cwd)
+              : Option.none();
+          const nowMs = Option.isSome(timeoutState) ? yield* Clock.currentTimeMillis : 0;
+          const timeoutBackoff =
+            Option.isSome(timeoutState) && timeoutState.value.cooldownUntilMs > nowMs
+              ? {
+                  consecutiveTimeouts: timeoutState.value.fullTimeouts,
+                  retryAfterMs: timeoutState.value.cooldownUntilMs - nowMs,
+                }
+              : null;
           // `range` is undefined when the capture did not read the previous checkpoint itself.
           type Captured = {
             readonly status: "ready" | "missing" | "error";
@@ -735,25 +794,39 @@ export const layer: Layer.Layer<
                     checkpointRef,
                     head: input.cleanHead,
                   })
-                  .pipe(Effect.as({ status: "ready" as const }));
+                  .pipe(
+                    Effect.tap(() => Cache.invalidate(captureTimeouts, input.scope.cwd)),
+                    Effect.as({ status: "ready" as const }),
+                  );
           const captured: Captured = timedOutWhileWaiting
             ? yield* Effect.logWarning(
                 "orchestration V2 checkpoint capture skipped after a capture timed out in its folder",
-                { scopeId: input.scope.id, checkpointRef },
+                { scopeId: input.scope.id, cwd: input.scope.cwd, checkpointRef },
               ).pipe(Effect.as({ status: "error" as const }))
-            : yield* snapshot.pipe(
-                Effect.catchTags({
-                  VcsUnsupportedOperationError: () =>
-                    Effect.succeed({ status: "missing" as const }),
-                }),
-                Effect.catch((cause) =>
-                  Effect.logWarning("orchestration V2 checkpoint capture failed", {
+            : timeoutBackoff !== null
+              ? yield* Effect.logWarning(
+                  "orchestration V2 checkpoint capture skipped during timeout backoff",
+                  {
                     scopeId: input.scope.id,
+                    cwd: input.scope.cwd,
                     checkpointRef,
-                    cause: String(cause),
-                  }).pipe(Effect.as({ status: "error" as const })),
-                ),
-              );
+                    ...timeoutBackoff,
+                  },
+                ).pipe(Effect.as({ status: "error" as const }))
+              : yield* snapshot.pipe(
+                  Effect.catchTags({
+                    VcsUnsupportedOperationError: () =>
+                      Effect.succeed({ status: "missing" as const }),
+                  }),
+                  Effect.catch((cause) =>
+                    Effect.logWarning("orchestration V2 checkpoint capture failed", {
+                      scopeId: input.scope.id,
+                      cwd: input.scope.cwd,
+                      checkpointRef,
+                      cause: String(cause),
+                    }).pipe(Effect.as({ status: "error" as const })),
+                  ),
+                );
 
           if (captured.status !== "ready") {
             return {
@@ -1049,6 +1122,7 @@ export const layer: Layer.Layer<
               Effect.catch((cause) =>
                 Effect.logWarning("orchestration V2 repository baseline capture failed", {
                   scopeId: scope.id,
+                  cwd: scope.cwd,
                   cause,
                 }),
               ),
@@ -1076,6 +1150,9 @@ export const layer: Layer.Layer<
           const cleanHead = yield* checkpointStore
             .resolveCleanHead(cwd)
             .pipe(Effect.orElseSucceed(() => null));
+          if (cleanHead !== null) {
+            yield* Cache.invalidate(captureTimeouts, cwd);
+          }
           const stored = repositoryStates.get(id);
           const known = stored?.ordinal === baselineOrdinal ? stored : undefined;
           const cleanAtStart = known?.cleanHead ?? null;

@@ -497,3 +497,122 @@ it.effect("copies the baseline of a repository whose uncommitted work a turn lef
     }).pipe(Effect.provide(layerTest));
   }),
 );
+
+it.effect(
+  "backs off post-turn captures and repository baselines after repeated timeouts, then recovers on probe",
+  () =>
+    Effect.gen(function* () {
+      const rootScope: OrchestrationV2CheckpointScope = {
+        id: CheckpointScopeId.make("checkpoint-scope:backoff-root"),
+        threadId: ThreadId.make("thread:backoff"),
+        runId: RunId.make("run:backoff:1"),
+        nodeId: NodeId.make("node:backoff:1"),
+        parentScopeId: null,
+        providerThreadId: ProviderThreadId.make("provider-thread:backoff"),
+        kind: "root_run",
+        ordinalWithinParent: 0,
+        advancesAppRunCount: true,
+        cwd: "/repo/slow-root",
+        createdAt: DateTime.makeUnsafe("2026-07-28T00:00:00.000Z"),
+      };
+      const nestedRepoCwd = "/repo/slow-root/nested";
+      const thread = { projectId: ProjectId.make("project:backoff"), worktreePath: null };
+      const shouldTimeout = yield* Ref.make(true);
+      const rootCaptures = yield* Ref.make(0);
+      const nestedCaptures = yield* Ref.make(0);
+      const timeoutError = (cwd: string) =>
+        new VcsProcessTimeoutError({
+          operation: "GitVcsDriver.checkpoints.captureCheckpoint",
+          command: "git",
+          cwd,
+          timeoutMs: 30_000,
+        });
+      const layerTest = CheckpointService.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            NodeServices.layer,
+            Layer.mock(WorkspaceFolders.WorkspaceFolders)({
+              forThread: () =>
+                Effect.succeed({
+                  folders: [{ name: "nested", path: nestedRepoCwd, isGitRepository: true }],
+                  extraRoots: [],
+                }),
+              submodules: () => Effect.succeed([]),
+            }),
+            Layer.mock(CheckpointStore.CheckpointStore)({
+              isGitRepository: () => Effect.succeed(true),
+              resolveCleanHead: () => Effect.succeed(null),
+              hasCheckpointRef: () => Effect.succeed(false),
+              copyCheckpointRefIfUnchanged: () => Effect.succeed(false),
+              captureCheckpoint: ({ cwd }) =>
+                Effect.gen(function* () {
+                  yield* Ref.update(
+                    cwd === nestedRepoCwd ? nestedCaptures : rootCaptures,
+                    (count) => count + 1,
+                  );
+                  if (yield* Ref.get(shouldTimeout)) {
+                    return yield* timeoutError(cwd);
+                  }
+                  return null;
+                }),
+            }),
+          ),
+        ),
+        Layer.provideMerge(NodeCrypto.layer),
+      );
+
+      yield* Effect.gen(function* () {
+        const checkpoints = yield* CheckpointService.CheckpointServiceV2;
+        const captureTurn = (ordinalWithinScope: number) =>
+          checkpoints.capture({
+            scope: rootScope,
+            runId: rootScope.runId!,
+            nodeId: rootScope.nodeId,
+            ordinalWithinScope,
+            appRunOrdinal: ordinalWithinScope,
+            capturedAt: rootScope.createdAt,
+          });
+
+        // Two consecutive full capture timeouts enter post-turn cooldown.
+        assert.strictEqual((yield* captureTurn(1)).status, "error");
+        assert.strictEqual((yield* captureTurn(2)).status, "error");
+        assert.strictEqual(yield* Ref.get(rootCaptures), 2);
+
+        // During cooldown, post-turn captures skip immediately without invoking Git.
+        assert.strictEqual((yield* captureTurn(3)).status, "error");
+        assert.strictEqual((yield* captureTurn(4)).status, "error");
+        assert.strictEqual(yield* Ref.get(rootCaptures), 2);
+
+        // Once the first cooldown elapses, a single probe runs and doubles the next cooldown on timeout.
+        yield* TestClock.adjust("5 minutes");
+        assert.strictEqual((yield* captureTurn(5)).status, "error");
+        assert.strictEqual(yield* Ref.get(rootCaptures), 3);
+
+        yield* TestClock.adjust("5 minutes");
+        assert.strictEqual((yield* captureTurn(6)).status, "error");
+        assert.strictEqual(yield* Ref.get(rootCaptures), 3);
+
+        // After the doubled cooldown elapses and the workspace is healthy, recovery clears backoff.
+        yield* Ref.set(shouldTimeout, false);
+        yield* TestClock.adjust("5 minutes");
+        assert.strictEqual((yield* captureTurn(7)).status, "ready");
+        assert.strictEqual(yield* Ref.get(rootCaptures), 4);
+
+        // Tracked nested repository baselines also record timeouts and skip once backed off.
+        yield* Ref.set(shouldTimeout, true);
+        yield* Effect.result(
+          checkpoints.captureBaseline({ scope: rootScope, ordinalWithinScope: 10, thread }),
+        );
+        yield* Effect.result(
+          checkpoints.captureBaseline({ scope: rootScope, ordinalWithinScope: 11, thread }),
+        );
+        assert.strictEqual(yield* Ref.get(nestedCaptures), 2);
+
+        yield* Effect.result(
+          checkpoints.captureBaseline({ scope: rootScope, ordinalWithinScope: 12, thread }),
+        );
+        assert.strictEqual(yield* Ref.get(nestedCaptures), 2);
+      }).pipe(Effect.provide(layerTest));
+    }),
+);

@@ -421,6 +421,7 @@ export const make = Effect.gen(function* () {
         Effect.tapError((error) =>
           Effect.logDebug("checkpoint Git command failed", {
             operation: input.operation,
+            cwd: input.cwd,
             errorTag: error._tag,
           }),
         ),

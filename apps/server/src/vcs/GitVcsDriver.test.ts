@@ -921,6 +921,176 @@ it.effect("checkpoint capture skips untracked nested repositories without a comm
   }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
+it.effect("checkpoint capture reuses its kept index in an unborn-HEAD repository", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const liveProcess = yield* VcsProcess.VcsProcess;
+    const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-checkpoint-unborn-index-" });
+    const driver = yield* GitVcsDriver.makeVcsDriverShape();
+    const git = (args: ReadonlyArray<string>) =>
+      driver.execute({ operation: "test.git", cwd, args });
+    yield* git(["init"]);
+    yield* fs.writeFileString(path.join(cwd, "a.txt"), "alpha\n");
+    yield* fs.writeFileString(path.join(cwd, "b.txt"), "beta\n");
+
+    const checkpointRef = CheckpointRef.make("refs/t3/checkpoints/unborn-index/0");
+    const nextRef = CheckpointRef.make("refs/t3/checkpoints/unborn-index/1");
+    yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
+
+    // A kept capture index is saved even without HEAD.
+    const indexRoot = path.join(cwd, ".git", "t3-checkpoint-indexes");
+    assert.isTrue(yield* fs.exists(indexRoot));
+    const scopes = yield* fs.readDirectory(indexRoot);
+    assert.strictEqual(scopes.length, 1);
+
+    // Capturing again after ignoring b.txt reuses the kept index (runs diff-tree against empty tree)
+    // and produces the exact same tree as a fresh capture.
+    yield* fs.writeFileString(path.join(cwd, ".gitignore"), "b.txt\n");
+    let diffTreeCalls = 0;
+    const trackedDriver = yield* GitVcsDriver.makeVcsDriverShape().pipe(
+      Effect.provideService(VcsProcess.VcsProcess, {
+        run: (input) => {
+          if (
+            input.operation === VcsProcess.CHECKPOINT_CAPTURE_OPERATION &&
+            input.args.includes("diff-tree")
+          ) {
+            diffTreeCalls++;
+          }
+          return liveProcess.run(input);
+        },
+      }),
+    );
+    yield* trackedDriver.checkpoints.captureCheckpoint({ cwd, checkpointRef: nextRef });
+    assert.isAbove(diffTreeCalls, 0);
+
+    const freshRef = CheckpointRef.make("refs/t3/checkpoints/unborn-fresh/0");
+    yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef: freshRef });
+    assert.strictEqual(
+      (yield* git(["rev-parse", `${nextRef}^{tree}`])).stdout,
+      (yield* git(["rev-parse", `${freshRef}^{tree}`])).stdout,
+    );
+    yield* git(["fsck", "--connectivity-only"]);
+  }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
+it.effect("checkpoint recovery staging is not cut off by the 5-second scan timeout", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const liveProcess = yield* VcsProcess.VcsProcess;
+    const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-checkpoint-recovery-timeout-" });
+    const baseDriver = yield* GitVcsDriver.makeVcsDriverShape();
+    const { git, checkpointRef } = yield* makeCheckpointFixture(baseDriver, cwd);
+    yield* git(["init", "empty-nested"]);
+    yield* fs.writeFileString(path.join(cwd, "work.txt"), "data\n");
+
+    const retryStarted = yield* Deferred.make<void>();
+    const releaseRetry = yield* Deferred.make<void>();
+    const driver = yield* GitVcsDriver.makeVcsDriverShape().pipe(
+      Effect.provideService(VcsProcess.VcsProcess, {
+        run: (input) => {
+          if (input.args.includes("add") && input.args.includes("--ignore-errors")) {
+            return Deferred.succeed(retryStarted, undefined).pipe(
+              Effect.andThen(Deferred.await(releaseRetry)),
+              Effect.andThen(liveProcess.run(input)),
+            );
+          }
+          return liveProcess.run(input);
+        },
+      }),
+    );
+    const fiber = yield* driver.checkpoints
+      .captureCheckpoint({ cwd, checkpointRef })
+      .pipe(Effect.forkChild);
+    yield* Deferred.await(retryStarted);
+    // Advance past CHECKPOINT_RECOVERY_TIMEOUT (5s) while retry staging is running.
+    yield* TestClock.adjust("6 seconds");
+    yield* Deferred.succeed(releaseRetry, undefined);
+    yield* Fiber.join(fiber);
+
+    assert.strictEqual((yield* git(["show", `${checkpointRef}:work.txt`])).stdout, "data\n");
+  }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
+it.effect("checkpoint cleanup retries transient removal failures on private scratch", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-checkpoint-retry-rm-" });
+    const baseDriver = yield* GitVcsDriver.makeVcsDriverShape();
+    const { checkpointRef } = yield* makeCheckpointFixture(baseDriver, cwd);
+
+    let failedDirOnce = false;
+    let failedIndexOnce = false;
+    let privateDir = "";
+    let tempIndex = "";
+    const indexFailure = yield* Deferred.make<void>();
+    const dirFailure = yield* Deferred.make<void>();
+    const flakyFs: FileSystem.FileSystem = {
+      ...fs,
+      remove: (target, options) =>
+        Effect.suspend(() => {
+          if (!failedDirOnce && target.includes("tmp_objdir-t3-checkpoint-")) {
+            failedDirOnce = true;
+            privateDir = target;
+            return Deferred.succeed(dirFailure, undefined).pipe(
+              Effect.andThen(
+                Effect.fail(
+                  new PlatformError.PlatformError(
+                    new PlatformError.SystemError({
+                      _tag: "Busy",
+                      module: "FileSystem",
+                      method: "remove",
+                      pathOrDescriptor: target,
+                      description: "EBUSY: resource busy or locked",
+                    }),
+                  ),
+                ),
+              ),
+            );
+          }
+          if (!failedIndexOnce && path.basename(target).startsWith("t3-checkpoint-index-")) {
+            failedIndexOnce = true;
+            tempIndex = target;
+            return Deferred.succeed(indexFailure, undefined).pipe(
+              Effect.andThen(
+                Effect.fail(
+                  new PlatformError.PlatformError(
+                    new PlatformError.SystemError({
+                      _tag: "Busy",
+                      module: "FileSystem",
+                      method: "remove",
+                      pathOrDescriptor: target,
+                      description: "EBUSY: resource busy or locked",
+                    }),
+                  ),
+                ),
+              ),
+            );
+          }
+          return fs.remove(target, options);
+        }),
+    };
+    const driver = yield* GitVcsDriver.makeVcsDriverShape().pipe(
+      Effect.provideService(FileSystem.FileSystem, flakyFs),
+    );
+    const fiber = yield* driver.checkpoints
+      .captureCheckpoint({ cwd, checkpointRef })
+      .pipe(Effect.forkChild);
+    yield* Deferred.await(indexFailure);
+    yield* TestClock.adjust("1 second");
+    yield* Deferred.await(dirFailure);
+    yield* TestClock.adjust("1 second");
+    yield* Fiber.join(fiber);
+
+    assert.isTrue(failedDirOnce);
+    assert.isTrue(failedIndexOnce);
+    assert.isFalse(yield* fs.exists(privateDir));
+    assert.isFalse(yield* fs.exists(tempIndex));
+  }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
 // Root reads mode-000 files, so the permission failure only exists for other users.
 it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32" || process.getuid?.() === 0)(
   "checkpoint capture keeps the indexed version of files it cannot read",
