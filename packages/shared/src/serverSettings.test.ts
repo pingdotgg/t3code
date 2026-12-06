@@ -555,18 +555,35 @@ describe("placement settings patches", () => {
       },
       placementPolicy: {
         ...DEFAULT_SERVER_SETTINGS.placementPolicy,
-        roleProfiles: { implementation: "coding", review: "review" },
+        activeHours: { start: 8, end: 20 },
       },
     });
     const next = applyServerSettingsPatch(current, {
       placementProfiles: { coding: current.placementProfiles.coding! },
-      placementPolicy: {
-        ...current.placementPolicy,
-        roleProfiles: { implementation: "coding" },
-      },
+      placementPolicy: DEFAULT_SERVER_SETTINGS.placementPolicy,
     });
     expect(Object.keys(next.placementProfiles)).toEqual(["coding"]);
-    expect(next.placementPolicy.roleProfiles).toEqual({ implementation: "coding" });
+    expect(next.placementPolicy.activeHours).toBeUndefined();
+  });
+
+  it("refuses profiles that include each other in a loop", () => {
+    const profile = (includes: ReadonlyArray<string>) => ({
+      label: "Profile",
+      entries: [
+        { selection: claude("claude-a/opus"), enabled: true },
+        ...includes.map((included) => ({ profile: included, enabled: true })),
+      ],
+    });
+    const decode = Schema.decodeUnknownExit(ServerSettingsPatch);
+    expect(
+      decode({ placementProfiles: { all: profile(["coding"]), coding: profile([]) } })._tag,
+    ).toBe("Success");
+    expect(decode({ placementProfiles: { all: profile(["all"]) } })._tag).toBe("Failure");
+    expect(
+      decode({
+        placementProfiles: { a: profile(["b"]), b: profile(["c"]), c: profile(["a"]) },
+      })._tag,
+    ).toBe("Failure");
   });
 
   it("reads a settings file that still names a Prism placement source", () => {

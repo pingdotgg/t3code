@@ -1,6 +1,7 @@
 import {
   CommandId,
   EventId,
+  isPlacementProfileEntry,
   MessageId,
   type ModelSelection,
   type OrchestrationV2ThreadShell,
@@ -670,8 +671,11 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
     }
     const entries = new Map<string, ModelSelection>();
     for (const profile of Object.values(settings.placementProfiles)) {
-      for (const entry of profile.entries)
-        entries.set(placementEntryKey(entry.selection), entry.selection);
+      for (const entry of profile.entries) {
+        if (!isPlacementProfileEntry(entry)) {
+          entries.set(placementEntryKey(entry.selection), entry.selection);
+        }
+      }
     }
     const spent = new Map<string, number>();
     for (const [key, selection] of entries) {

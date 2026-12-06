@@ -59,27 +59,22 @@ const settings: ServerSettings = {
     coding: { label: "Coding", entries: [{ selection: claude("claude-david/x"), enabled: true }] },
     review: { label: "Review", entries: [{ selection: claude("claude-1/x"), enabled: true }] },
   },
-  placementPolicy: { ...DEFAULT_PLACEMENT_POLICY, roleProfiles: { review: "review" } },
+  placementPolicy: DEFAULT_PLACEMENT_POLICY,
 };
 
 describe("launchProfileId", () => {
-  it("prefers the requested profile, then the role's, then the parent's", () => {
+  it("prefers the requested profile, then the parent's", () => {
     const pinned = false;
-    expect(launchProfileId({ settings, requested: "coding", role: "review", pinned })).toBe(
-      "coding",
-    );
-    expect(launchProfileId({ settings, role: "review", parentProfile: "coding", pinned })).toBe(
-      "review",
-    );
-    expect(launchProfileId({ settings, role: "research", parentProfile: "coding", pinned })).toBe(
-      "coding",
-    );
-    expect(launchProfileId({ settings, role: "research", pinned })).toBeNull();
+    expect(
+      launchProfileId({ settings, requested: "review", parentProfile: "coding", pinned }),
+    ).toBe("review");
+    expect(launchProfileId({ settings, parentProfile: "coding", pinned })).toBe("coding");
+    expect(launchProfileId({ settings, pinned })).toBeNull();
   });
 
   it("puts a pinned model in no profile, even one that lists it", () => {
     expect(
-      launchProfileId({ settings, role: "review", parentProfile: "coding", pinned: true }),
+      launchProfileId({ settings, requested: "review", parentProfile: "coding", pinned: true }),
     ).toBeNull();
     expect(
       launchProfileId({ settings, requested: "", parentProfile: "coding", pinned: false }),

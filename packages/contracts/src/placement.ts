@@ -45,12 +45,31 @@ export const PlacementEntry = Schema.Struct({
 });
 export type PlacementEntry = typeof PlacementEntry.Type;
 
+/** Another profile in the list: its accounts are tried at this place, in its own order. */
+export const PlacementProfileEntry = Schema.Struct({
+  profile: PlacementProfileId,
+  enabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+});
+export type PlacementProfileEntry = typeof PlacementProfileEntry.Type;
+
+export function isPlacementProfileEntry(
+  entry: PlacementEntry | PlacementProfileEntry,
+): entry is PlacementProfileEntry {
+  return "profile" in entry;
+}
+
 export const PlacementProfile = Schema.Struct({
   label: TrimmedNonEmptyString,
-  /** In order of preference. */
-  entries: Schema.Array(PlacementEntry),
+  /** Accounts and other profiles, in order of preference. */
+  entries: Schema.Array(Schema.Union([PlacementEntry, PlacementProfileEntry])),
 });
 export type PlacementProfile = typeof PlacementProfile.Type;
+
+/** A profile with the profiles it lists replaced by their accounts. */
+export interface ResolvedPlacementProfile {
+  readonly label: string;
+  readonly entries: ReadonlyArray<PlacementEntry>;
+}
 
 export const PlacementActiveHours = Schema.Struct({
   /** Local hour the day's work starts, 0–23. */
@@ -82,10 +101,6 @@ export const PlacementPolicy = Schema.Struct({
   ),
   /** Hours in which session windows count as usable for the weekly rule. Absent: every hour. */
   activeHours: Schema.optional(PlacementActiveHours),
-  /** `delegate_task` role to profile. A role not listed inherits the parent thread's profile. */
-  roleProfiles: Schema.Record(Schema.String, PlacementProfileId).pipe(
-    Schema.withDecodingDefault(Effect.succeed({})),
-  ),
 });
 export type PlacementPolicy = typeof PlacementPolicy.Type;
 
@@ -94,11 +109,47 @@ export const DEFAULT_WEEKLY_MOVE_SLACK_SESSIONS = 1.5;
 export const DEFAULT_PLACEMENT_POLICY: PlacementPolicy = {
   switchAtPercent: 95,
   weeklySlackSessions: 3,
-  roleProfiles: {},
 };
 
 export const PlacementProfiles = Schema.Record(PlacementProfileId, PlacementProfile);
 export type PlacementProfiles = typeof PlacementProfiles.Type;
+
+/** The first loop of profiles that include each other, as ids from its start back to it; null when none. */
+export function placementProfileCycle(
+  profiles: Readonly<Record<string, Pick<PlacementProfile, "entries">>>,
+): ReadonlyArray<string> | null {
+  const done = new Set<string>();
+  const path: string[] = [];
+  const visit = (id: string): ReadonlyArray<string> | null => {
+    const start = path.indexOf(id);
+    if (start !== -1) return [...path.slice(start), id];
+    if (done.has(id) || profiles[id] === undefined) return null;
+    path.push(id);
+    for (const entry of profiles[id].entries) {
+      if (!isPlacementProfileEntry(entry)) continue;
+      const cycle = visit(entry.profile);
+      if (cycle !== null) return cycle;
+    }
+    path.pop();
+    done.add(id);
+    return null;
+  };
+  for (const id of Object.keys(profiles)) {
+    const cycle = visit(id);
+    if (cycle !== null) return cycle;
+  }
+  return null;
+}
+
+/** Profiles as a client may save them: no profile may include itself, directly or through others. */
+export const PlacementProfilesUpdate = PlacementProfiles.check(
+  Schema.makeFilter((profiles) => {
+    const cycle = placementProfileCycle(profiles);
+    return cycle === null
+      ? true
+      : `Placement profiles cannot include each other in a loop: ${cycle.join(" → ")}.`;
+  }),
+);
 
 export const PlacementEntryState = Schema.Literals([
   "ok",

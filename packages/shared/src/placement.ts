@@ -1,5 +1,6 @@
 import {
   DEFAULT_WEEKLY_MOVE_SLACK_SESSIONS,
+  isPlacementProfileEntry,
   isProviderAvailable,
   type ModelSelection,
   PLACEMENT_DRIVER_KIND,
@@ -9,9 +10,9 @@ import {
   type PlacementEntry,
   type PlacementEntryDecision,
   type PlacementPolicy,
-  type PlacementProfile,
   type PlacementProfileDecision,
   type ProjectId,
+  type ResolvedPlacementProfile,
   resolveProjectProviderInstanceEnabled,
   type ServerProvider,
   type ServerProviderUsageWindow,
@@ -50,6 +51,40 @@ export function resolvePlacementProfileId(
 export function placementProfileChoices(profiles: ServerSettings["placementProfiles"]): string {
   const choices = Object.entries(profiles).map(([id, profile]) => `"${id}" (${profile.label})`);
   return choices.length === 0 ? "none are configured" : choices.join(", ");
+}
+
+/**
+ * A profile with each profile it lists replaced, in place, by that profile's accounts. Each
+ * account counts once, at its first listing, so a profile can turn off one it inherits. A turned
+ * off profile adds nothing, and a loop is skipped.
+ */
+export function resolvePlacementProfile(
+  profiles: ServerSettings["placementProfiles"] | undefined,
+  profileId: string,
+): ResolvedPlacementProfile | undefined {
+  const root = profiles?.[profileId];
+  if (profiles === undefined || root === undefined) return undefined;
+  const visiting = new Set<string>();
+  const listed = new Set<string>();
+  const entries: PlacementEntry[] = [];
+  const visit = (id: string) => {
+    const profile = profiles[id];
+    if (profile === undefined || visiting.has(id)) return;
+    visiting.add(id);
+    for (const entry of profile.entries) {
+      if (isPlacementProfileEntry(entry)) {
+        if (entry.enabled) visit(entry.profile);
+        continue;
+      }
+      const key = placementEntryKey(entry.selection);
+      if (listed.has(key)) continue;
+      listed.add(key);
+      entries.push(entry);
+    }
+    visiting.delete(id);
+  };
+  visit(profileId);
+  return { label: root.label, entries };
 }
 
 export function placementTag(profileId: string): string {
@@ -158,7 +193,7 @@ export function placementCommandProvider<P extends ServerProvider>(
   placementProfiles: ServerSettings["placementProfiles"] | undefined,
 ): P | null {
   if (selection?.instanceId !== PLACEMENT_INSTANCE_ID) return null;
-  const accounts = (placementProfiles?.[selection.model]?.entries ?? [])
+  const accounts = (resolvePlacementProfile(placementProfiles, selection.model)?.entries ?? [])
     .filter((entry) => entry.enabled)
     .flatMap((entry) =>
       providers.filter((provider) => provider.instanceId === entry.selection.instanceId),
@@ -189,7 +224,7 @@ export function placementDisplaySelection(input: {
   if (input.current !== undefined && !sameEntry(input.selection, input.current)) {
     return input.selection;
   }
-  const profile = input.placementProfiles?.[profileId];
+  const profile = resolvePlacementProfile(input.placementProfiles, profileId);
   if (!profile?.entries.some((entry) => sameEntry(entry.selection, input.selection))) {
     return input.selection;
   }
@@ -205,7 +240,7 @@ export interface PlacementLoad {
 
 export interface PlacementRankInput {
   readonly id: string;
-  readonly profile: PlacementProfile;
+  readonly profile: ResolvedPlacementProfile;
   readonly policy: PlacementPolicy;
   readonly providers: ReadonlyArray<ServerProvider>;
   readonly sources: ReadonlyArray<UsageLimitSourceSnapshot>;

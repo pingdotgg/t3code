@@ -28,6 +28,7 @@ export type SettingsPath =
   | "/settings/keybindings"
   | "/settings/snap-shot"
   | "/settings/providers"
+  | "/settings/profiles"
   | "/settings/tools"
   | "/settings/threads"
   | "/settings/browser"
@@ -110,6 +111,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/keybindings": msg("Keybindings"),
   "/settings/snap-shot": msg("SnapShots"),
   "/settings/providers": msg("Providers"),
+  "/settings/profiles": msg("Profiles"),
   "/settings/threads": msg("Threads"),
   "/settings/browser": msg("Browser"),
   "/settings/devices": msg("Devices"),
@@ -159,6 +161,7 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
     heading: msg("Agents"),
     paths: [
       "/settings/providers",
+      "/settings/profiles",
       "/settings/tools",
       "/settings/threads",
       "/settings/browser",
@@ -356,17 +359,9 @@ const SETTINGS_SEARCH_ITEMS = [
   {
     id: "placement-profiles",
     title: msg("Placement profiles"),
-    to: "/settings/threads",
+    to: "/settings/profiles",
     scope: "environment-defaults",
     searchTerms: [msg("accounts order usage limit switch move quota scheduler rotate")],
-    environmentOnly: true,
-  },
-  {
-    id: "placement-role-profiles",
-    title: msg("Delegated task profiles"),
-    to: "/settings/threads",
-    scope: "environment-defaults",
-    searchTerms: [msg("delegate subagent role implementation review research placement profile")],
     environmentOnly: true,
   },
   {
@@ -1652,6 +1647,7 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
   "/settings/snap-shot": null,
   "/settings/keybindings": null,
   "/settings/providers": null,
+  "/settings/profiles": "environment-defaults",
   "/settings/threads": null,
   "/settings/browser": null,
   "/settings/devices": null,
@@ -1678,6 +1674,7 @@ const SPLIT_SETTINGS_PATHS: ReadonlySet<string> = new Set([
   "/settings/appearance",
   "/settings/source-control",
   "/settings/connections",
+  "/settings/threads",
   ...RENAMED_SETTINGS_PATHS.keys(),
 ]);
 // Section anchors that moved but are not search results themselves.

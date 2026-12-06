@@ -5,6 +5,7 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   type ModelSelection,
+  type PlacementEntry,
   type PlacementProfile,
   type ServerProvider,
   type ServerProviderUsageWindow,
@@ -27,6 +28,7 @@ import {
   placementWaitsForReset,
   placementTag,
   rankPlacementProfile,
+  resolvePlacementProfile,
   resolvePlacementProfileId,
   usableHours,
   withPlacementInstanceSetting,
@@ -107,13 +109,10 @@ const hub = (accounts: UsageLimitSourceAccount[]): UsageLimitSourceSnapshot[] =>
   },
 ];
 
-const profile = (entries: PlacementProfile["entries"]): PlacementProfile => ({
-  label: "Coding",
-  entries,
-});
+const profile = (entries: ReadonlyArray<PlacementEntry>) => ({ label: "Coding", entries });
 
 const rank = (input: {
-  entries: PlacementProfile["entries"];
+  entries: ReadonlyArray<PlacementEntry>;
   accounts: UsageLimitSourceAccount[];
   load?: (selection: ModelSelection) => PlacementLoad;
   policy?: Partial<typeof DEFAULT_PLACEMENT_POLICY>;
@@ -478,6 +477,40 @@ describe("placement tags", () => {
     expect(resolvePlacementProfileId(profiles, "anthropic")).toBe("610e2742");
     expect(resolvePlacementProfileId(profiles, "twin")).toBeNull();
     expect(resolvePlacementProfileId(profiles, "google")).toBeNull();
+  });
+});
+
+describe("resolvePlacementProfile", () => {
+  it("puts a listed profile's accounts in its place, each account once", () => {
+    const profiles: Record<string, PlacementProfile> = {
+      all: {
+        label: "All",
+        entries: [
+          { profile: "anthropic", enabled: true },
+          { selection: alex, enabled: false },
+          { profile: "spare", enabled: true },
+          { profile: "off", enabled: false },
+          { profile: "missing", enabled: true },
+        ],
+      },
+      anthropic: { label: "Anthropic", entries: [{ selection: david, enabled: true }] },
+      spare: {
+        label: "Spare",
+        entries: [
+          { selection: one, enabled: true },
+          { selection: alex, enabled: true },
+          // A stored loop resolves anyway; saving one is refused.
+          { profile: "all", enabled: true },
+        ],
+      },
+      off: { label: "Off", entries: [{ selection: claude("claude-off/opus"), enabled: true }] },
+    };
+    expect(resolvePlacementProfile(profiles, "all")?.entries).toEqual([
+      { selection: david, enabled: true },
+      { selection: alex, enabled: false },
+      { selection: one, enabled: true },
+    ]);
+    expect(resolvePlacementProfile(profiles, "missing")).toBeUndefined();
   });
 });
 
