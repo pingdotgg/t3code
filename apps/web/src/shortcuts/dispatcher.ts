@@ -44,18 +44,13 @@ const globalScopes: CommandScope[] = [];
 const captureScopes: CommandScope[] = [];
 const observerScopes: CommandScope[] = [];
 
-type FocusContextReader = () => Partial<ShortcutMatchContext>;
-
-/** Reads focus at most once for all the scopes one keydown passes through. */
-function focusContextReader(event: KeyboardEvent): FocusContextReader {
-  let context: Partial<ShortcutMatchContext> | undefined;
-  return () =>
-    (context ??= {
-      terminalFocus: isTerminalFocused(),
-      previewFocus: isPreviewFocused(),
-      editableFocus: isEditableFocused(event.target),
-      modelPickerOpen: isModelPickerOpen(),
-    });
+function readFocusContext(event: KeyboardEvent): Partial<ShortcutMatchContext> {
+  return {
+    terminalFocus: isTerminalFocused(),
+    previewFocus: isPreviewFocused(),
+    editableFocus: isEditableFocused(event.target),
+    modelPickerOpen: isModelPickerOpen(),
+  };
 }
 
 export function blockConfirmationShortcut(event: KeyboardEvent): boolean {
@@ -73,22 +68,28 @@ export function isInsideKeybindingCapture(target: EventTarget | null): boolean {
   return target instanceof Element && target.closest("[data-keybinding-capture]") !== null;
 }
 
-function scopeCommandHandler(
-  scope: CommandScope,
-  event: KeyboardEvent,
-  readFocusContext: FocusContextReader,
-) {
+function scopeCommandHandler(scope: CommandScope, event: KeyboardEvent) {
   if (event.isComposing || event.keyCode === 229) return undefined;
   const { commands, options } = scope;
   const command = resolveShortcutCommand(
     event,
     options.keybindings?.() ?? appAtomRegistry.get(primaryServerKeybindingsAtom),
     {
-      handles: (candidate) => commands[candidate] !== undefined,
-      readContext: () => ({ ...readFocusContext(), ...options.context?.() }),
+      matchCommand: (candidate) => commands[candidate] !== undefined,
+      readContext: () => ({ ...readFocusContext(event), ...options.context?.() }),
     },
   );
   return command === null ? undefined : commands[command];
+}
+
+function runScope(scope: CommandScope, event: KeyboardEvent): boolean {
+  const { options } = scope;
+  if (options.when && !options.when(event)) return false;
+  if (options.onKeyDown && options.onKeyDown(event) !== false) return true;
+  const handler = scopeCommandHandler(scope, event);
+  if (handler === undefined) return false;
+  if (blockConfirmationShortcut(event)) return true;
+  return handler(event) !== false;
 }
 
 /**
@@ -96,32 +97,18 @@ function scopeCommandHandler(
  * consume it. Capture scopes have already run (and declined) by the time a widget sees it.
  */
 export function hasCommandForKeyDown(event: KeyboardEvent): boolean {
-  const readFocusContext = focusContextReader(event);
   return globalScopes.some(
     (scope) =>
       (!scope.options.when || scope.options.when(event)) &&
-      scopeCommandHandler(scope, event, readFocusContext) !== undefined,
+      scopeCommandHandler(scope, event) !== undefined,
   );
 }
 
 function runScopes(scopes: readonly CommandScope[], event: KeyboardEvent): boolean {
-  let readFocusContext = focusContextReader(event);
   for (let index = scopes.length - 1; index >= 0; index -= 1) {
     if (event.defaultPrevented) return true;
     const scope = scopes[index];
-    if (!scope) continue;
-    const { options } = scope;
-    if (options.when && !options.when(event)) continue;
-    if (options.onKeyDown) {
-      if (options.onKeyDown(event) !== false) return true;
-      // A handler that declined may still have moved focus.
-      readFocusContext = focusContextReader(event);
-    }
-    const handler = scopeCommandHandler(scope, event, readFocusContext);
-    if (handler === undefined) continue;
-    if (blockConfirmationShortcut(event)) return true;
-    if (handler(event) !== false) return true;
-    readFocusContext = focusContextReader(event);
+    if (scope && runScope(scope, event)) return true;
   }
   return false;
 }

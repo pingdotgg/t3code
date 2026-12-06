@@ -3156,9 +3156,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       if (isInsideKeybindingCapture(event.target)) return;
       const command = resolveShortcutCommand(event, keybindings, {
         platform: navigator.platform,
-        handles: (candidate) =>
-          threadTraversalDirectionFromCommand(candidate) !== null ||
-          threadJumpIndexFromCommand(candidate) !== null,
+        matchCommand: (candidate) =>
+          capture
+            ? threadTraversalDirectionFromCommand(candidate) !== null
+            : threadJumpIndexFromCommand(candidate) !== null,
         readContext: () => threadShortcutContext(routeThreadRef),
       });
       const navigateToRowKey = (targetRowKey: string | null) => {

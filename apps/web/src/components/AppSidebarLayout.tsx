@@ -258,7 +258,7 @@ function registerThreadUndoCommands(
           event,
           appAtomRegistry.get(primaryServerKeybindingsAtom),
           {
-            handles: (candidate) => candidate === "thread.undo",
+            matchCommand: (candidate) => candidate === "thread.undo",
             readContext: () => ({
               terminalFocus: isTerminalFocused(),
               previewFocus: isPreviewFocused(),

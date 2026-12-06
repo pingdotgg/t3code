@@ -154,7 +154,7 @@ export function useDictationShortcut(input: ShortcutInput) {
       const { keybindings, terminalOpen, modelPickerOpen, disabled } = current.current;
       const previewFocus = current.current.previewFocus ?? false;
       const command = resolveShortcutCommand(event, keybindings, {
-        handles: (candidate) => candidate === "composer.dictation",
+        matchCommand: (candidate) => candidate === "composer.dictation",
         readContext: () => ({
           terminalFocus: getTerminalFocusOwner() !== null,
           terminalOpen,

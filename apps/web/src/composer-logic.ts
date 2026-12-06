@@ -67,8 +67,8 @@ export function composerRequiresModifier(
 export function composerSubmissionIntentForKey(input: {
   event: ShortcutEventLike & { isComposing?: boolean; keyCode?: number; repeat?: boolean };
   keybindings: ResolvedKeybindingsConfig;
-  /** Reads the when-clause context ChatView's shortcut listeners see, so both resolve Enter alike. */
-  readContext: () => Partial<ShortcutMatchContext>;
+  /** The when-clause context ChatView's shortcut listeners see, so both resolve Enter alike. */
+  context: Partial<ShortcutMatchContext> | (() => Partial<ShortcutMatchContext>);
   platform?: string;
   isSoftwareKeyboardOpen: boolean;
   isDraftThread: boolean;
@@ -85,8 +85,17 @@ export function composerSubmissionIntentForKey(input: {
     return null;
   const command = resolveShortcutCommand(event, input.keybindings, {
     ...(input.platform === undefined ? {} : { platform: input.platform }),
+    ...(event.key === "Enter"
+      ? {}
+      : {
+          matchCommand: (candidate) =>
+            candidate === "composer.sendAlternate" ||
+            candidate === "composer.sendBackground" ||
+            candidate === "composer.sendAndNewThread" ||
+            candidate === "composer.sendAndNextThread",
+        }),
     readContext: () => ({
-      ...input.readContext(),
+      ...(typeof input.context === "function" ? input.context() : input.context),
       composerFocus: true,
       editableFocus: true,
       draftThreadRoute: input.isDraftThread,

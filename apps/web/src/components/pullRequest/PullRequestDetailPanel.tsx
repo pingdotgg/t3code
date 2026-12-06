@@ -699,7 +699,7 @@ export function PullRequestDetailPanel({
     )
       return;
     const command = resolveShortcutCommand(event, keybindings, {
-      handles: (candidate) => candidate === "pullRequest.copyNumber",
+      matchCommand: (candidate) => candidate === "pullRequest.copyNumber",
       readContext: getShortcutContext,
     });
     if (command !== "pullRequest.copyNumber") return;
