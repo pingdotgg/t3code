@@ -2999,6 +2999,11 @@
     ["reason"],
     ")."
   ],
+  "60b223a4ed49fb07": "A chave desta máquina mudou. Atualize e compare o código novamente.",
+  "93cd1976850fed52": ["O relay rejeitou a solicitação da máquina (", ["reason"], ")."],
+  "2bd26446508bc312": "Esta solicitação de máquina não existe mais.",
+  "c68e969fff89a16e": "Esta solicitação de máquina já foi tratada.",
+  "6fc38d4f0413a5d5": "Há máquinas demais aguardando para este endereço.",
   "95690dfe04bff138": ["O relay encontrou um erro interno (", ["reason"], ")."],
   "451052f59781a678": "O relay atingiu o tempo limite antes de concluir a solicitação (HTTP 504). Tente novamente em alguns minutos. Se continuar falhando, copie o ID de rastreamento ao relatar o problema.",
   "cd1b7f7fe4209f60": ["O relay retornou um HTTP ", ["status"], " inesperado."],
@@ -3019,6 +3024,9 @@
   "aac81e62cf8cd19b": "A consulta do vínculo com o T3 Chat no relay atingiu o tempo limite.",
   "fd16edb8e14be650": "A solicitação de vínculo com o T3 Chat no relay atingiu o tempo limite.",
   "3757a7e7e6614061": "A desvinculação do T3 Chat no relay atingiu o tempo limite.",
+  "ee5ae0984a30bebf": "O carregamento das solicitações de máquinas expirou.",
+  "d9496b9763a7f3b3": "A adição da máquina expirou.",
+  "54466884913fc9fd": "A rejeição da máquina expirou.",
   "3972e190f347696f": "A URL do relay precisa ser uma origem HTTPS absoluta e segura.",
   "ea5ada135b0ccf17": "Não foi possível trocar o token de acesso DPoP do relay.",
   "737d3906ffff5cc6": "Não foi possível trocar o token de acesso DPoP do relay:",
@@ -3050,6 +3058,12 @@
   "2a84feba2a5a0f50": "Não foi possível iniciar a vinculação com o T3 Chat:",
   "2574c185a04794cc": "Não foi possível desvincular a conta do T3 Chat.",
   "9aede2e3f482a399": "Não foi possível desvincular a conta do T3 Chat:",
+  "3fee85a44fb6e14e": "Não foi possível carregar as solicitações de máquinas.",
+  "56aab9a5adf8bd92": "Não foi possível carregar as solicitações de máquinas:",
+  "64d07c90396d11ae": "Não foi possível adicionar a máquina.",
+  "d94081fe7365f85b": "Não foi possível adicionar a máquina:",
+  "a91876ba6f77c9da": "Não foi possível rejeitar a máquina.",
+  "9d4f6d521e23b390": "Não foi possível rejeitar a máquina:",
   "732a89aba392f0e2": "O relay concedeu escopos inesperados ao token de acesso DPoP.",
   "5f452876d6f22e93": "Não foi possível criar a prova DPoP do token do relay.",
   "5ccb5d6ac62fb4c4": "Não foi possível criar a prova DPoP da solicitação ao relay.",
@@ -3059,6 +3073,7 @@
   "5dcd1920bf4390e5": "Entre no T3 Connect antes de cancelar o registro de um ambiente.",
   "90eecee7de5a621f": "Entre no T3 Connect antes de vincular o T3 Chat.",
   "165d0f587b040a74": "Entre no T3 Connect antes de desvincular o T3 Chat.",
+  "92ec6fee3f2afee1": "Entre no T3 Connect antes de adicionar ou rejeitar uma máquina.",
   "4ab74e5b04bcbbdb": "Entre no T3 Connect antes de carregar os dados do relay.",
   "f50c2c167df8c59e": "Não foi possível carregar os dados do T3 Connect.",
   "3d04fa76db44a4c8": ["Esta conexão exige ", ["scope"], "."],
@@ -6331,72 +6346,6 @@
   "835eef455a42162d": "Desconectado aqui, mas o T3 Connect ainda o lista. Remova-o em Conta.",
   "05b23bfec4b2894d": "Entre no T3 Connect antes de ativar isto.",
   "36d30c17a8318d98": "Esta conexão precisa da permissão para configurar o relay antes de configurar o T3 Connect.",
-  "4dab407e4b5bb516": "Escolha uma pasta na outra máquina.",
-  "36ece9a6a959f73c": "Não foi possível iniciar o clone.",
-  "26ae99e654c28a70": "Esta máquina",
-  "33571d2ca388952b": "nenhum arquivo",
-  "d5764e8fa31ebfde": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["+ ", ["count"], " arquivo"],
-        "other": ["+ ", ["count"], " arquivos"]
-      }
-    ]
-  ],
-  "f25b6d65dd158045": "Máquina onde adicionar o projeto",
-  "43679dd7aa6c6db3": "Nenhuma máquina disponível",
-  "6406dacecc1569d7": "Protocolo do clone",
-  "b704172cf66b46a4": ["Pasta em ", ["machine"]],
-  "e8e0c22eaa1306d4": "Pasta na outra máquina",
-  "e713386e51caeebe": [["selected"], " de ", ["total"]],
-  "9af8c46d11370074": "Nenhum",
-  "cbc314e77b79f760": "Todos",
-  "fb0893d6d8c80398": "Pesquisar arquivos ignorados",
-  "5ca5c561a62a5daf": "Procurando arquivos ignorados…",
-  "1332d1f048ab4a23": "Nenhum arquivo ignorado corresponde.",
-  "6f7e44be914c0df1": "Nenhum arquivo ignorado para copiar.",
-  "f60a537cb7fe8969": [
-    [
-      "count",
-      "plural",
-      {
-        "one": "Mostrando o primeiro arquivo. Pesquise para encontrar o restante.",
-        "other": [
-          "Mostrando os primeiros ",
-          ["count"],
-          " arquivos. Pesquise para encontrar o restante."
-        ]
-      }
-    ]
-  ],
-  "c5d0ed9208bcdd3f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": "Mostrando o primeiro arquivo.",
-        "other": ["Mostrando os primeiros ", ["count"], " arquivos."]
-      }
-    ]
-  ],
-  "3d7a303d3e2151e2": "Iniciando…",
-  "e49538809b0d2537": ["Clonar em ", ["machine"]],
-  "302c4be415537a44": "Clonar em uma máquina",
-  "db8a12ebaa37d796": "Mais de 1 MB",
-  "dbb08d8033f0a1a8": "Adicionar a outra máquina",
-  "4ce53b9fc5d1a8ac": [
-    "Clone ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " e traga os arquivos locais que o git não rastreia."
-  ],
-  "77494a56d6315a2e": "Clonar via",
-  "1c7a3992dd8e38af": "Copiar arquivos ignorados",
-  "7d4bb884e519b298": "Os arquivos são copiados depois que o clone termina. Pastas que o git ignora por inteiro, como node_modules, ficam de fora.",
   "10da7d087cc8511f": "Fechar",
   "68c3fc91482c027e": "Fechar (Esc)",
   "9cf217639b7829ef": "Alternar barra lateral principal",
@@ -6434,6 +6383,7 @@
   "a1ebe663f55465b5": "Executar em",
   "3ee53199085cd423": ["Contexto de execução: ", ["context"]],
   "e7fa4b36cd271dda": "Balanceamento automático",
+  "897bd183292fee75": "Clonar aqui",
   "0835c108d19201de": "Executar em",
   "b969a1b480d68ad4": "Workspace",
   "7c2184e604649f63": "Pare o turno atual para trocar de worktree.",
@@ -6479,7 +6429,6 @@
     "\""
   ],
   "d4b2f7ee5a355f8b": "Workspace",
-  "52fe31800606ec22": "Adicionar a outra máquina",
   "73aa44f35aa128cb": "Insight",
   "2336aeedb9bb9c14": "Nota",
   "721ed4a6fdc2fd3a": "Dica",
@@ -8705,10 +8654,12 @@
   ],
   "48a27989d7021873": ["Não foi possível listar os destinos: ", ["cause"]],
   "973e4a358c53313f": ["Não foi possível listar os destinos desativados: ", ["cause"]],
+  "90dc1a10c5f91071": ["Não foi possível listar os destinos fixados: ", ["cause"]],
   "85597037a07d509b": ["Não foi possível registrar a conexão: ", ["cause"]],
   "23deac1c3ab0c1ab": ["Não foi possível definir as rotas da conexão: ", ["cause"]],
   "a16c00b0b70123d2": ["Não foi possível remover a conexão: ", ["cause"]],
   "0aec0587f838a979": ["Não foi possível ativar a conexão: ", ["cause"]],
+  "a76c815f75905b7c": ["Não foi possível fixar a conexão: ", ["cause"]],
   "a07cfe14a1b67ee4": ["Não foi possível carregar o shell: ", ["cause"]],
   "63ad088bf0d29f54": ["Não foi possível salvar o shell: ", ["cause"]],
   "dca14d90e7fef651": ["Não foi possível carregar a thread: ", ["cause"]],
@@ -8846,6 +8797,10 @@
   "609cb65aa4b24ee9": "Falha ao copiar o texto para a área de transferência.",
   "a2e88c6000ce259f": "A API da área de transferência não está disponível ao ler o texto.",
   "29e03bbf849d87e3": "Falha ao ler o texto da área de transferência.",
+  "2738331b829934c0": "Não foi possível fixar o ambiente",
+  "97f8c83ea826b655": "Não foi possível desafixar o ambiente",
+  "fd9d8d170c75cbb5": "Falha ao fixar o ambiente.",
+  "4836930a469c8a9c": "Falha ao desafixar o ambiente.",
   "d0615e8d78797816": ["Não foi possível criar o repositório no ", ["label"]],
   "5c159f439485e134": [
     ["error"],
@@ -8930,6 +8885,7 @@
   "73ea724d46b688d0": "Barra lateral exibida",
   "1ed74c01ee24f8c4": "Barra lateral oculta",
   "6df8a4887307f8cb": "Grande demais para copiar.",
+  "36ece9a6a959f73c": "Não foi possível iniciar o clone.",
   "749d60dc1975f103": [
     "Não foi possível copiar ",
     [
@@ -8960,6 +8916,56 @@
   "e64864f32abc0e2c": "Não foi possível verificar o anexo enviado. Tente novamente quando o servidor se reconectar.",
   "b22224bfce87b5d0": "O anexo ainda está sendo enviado",
   "7ab0d7609f0957f2": "Os anexos ainda estão sendo enviados",
+  "ed7e6315f7070b00": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " thread está sendo movida para outra máquina."],
+        "other": [["count"], " threads estão sendo movidas para outras máquinas."]
+      }
+    ]
+  ],
+  "d62771c7490d2619": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " thread será movida quando o turno terminar."],
+        "other": [["count"], " threads serão movidas quando os turnos terminarem."]
+      }
+    ]
+  ],
+  "9f34d283af6ef987": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " thread continua: nenhuma outra máquina disponível para o Automático pode recebê-la."
+        ],
+        "other": [
+          ["count"],
+          " threads continuam: nenhuma outra máquina disponível para o Automático pode recebê-las."
+        ]
+      }
+    ]
+  ],
+  "60525156d7915f01": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " thread não pôde ser movida."],
+        "other": [["count"], " threads não puderam ser movidas."]
+      }
+    ]
+  ],
+  "a1a771c26098257d": ["Movendo threads automáticas de ", ["machine"]],
+  "d78f8a5899b5fa86": ["Movendo ", ["thread"], " para ", ["target"]],
+  "b7fd613d4c8484e4": [["thread"], " continua em ", ["machine"]],
+  "867c76cfbe1c4f99": "Nenhuma outra máquina disponível para o Automático pode recebê-la.",
   "28d98f7503ffc06c": ["L", ["start"], " (antes)"],
   "f5891060a52467c2": ["L", ["start"], " a L", ["end"], " (antes)"],
   "f6297a96d28466a3": ["L", ["start"], " a L", ["end"]],
@@ -9685,6 +9691,7 @@
   "5f99025eb98f010d": "Compactar",
   "10365074973908d6": "Falha na entrada de voz",
   "0c9a4cf1a81a384e": ["Baixando o modelo ", ["percent"], "%"],
+  "3d7a303d3e2151e2": "Iniciando…",
   "b40f317a248dc666": "Gravando",
   "50fbd8d1734a2f2a": "Transcrevendo…",
   "bcf43ae7b6c16ae5": "Limpando…",
@@ -9770,6 +9777,7 @@
   ],
   "053874d81eaeaa89": "Limites de uso",
   "3cf5edff32d8b019": "Dispensar limites de uso",
+  "cf3de2fac97e66b9": ["Usando ", ["model"], " em ", ["provider"]],
   "895bec2dd692227a": [["provider"], " atingiu o limite de uso · renova ", ["time"]],
   "617eacd73691e907": [["provider"], " atingiu o limite de uso"],
   "8e06c110d8bdbf7b": ["Usar ", ["model"]],
@@ -11378,12 +11386,13 @@
   "d20f79d41609a48e": "Bloco de código do chat",
   "31b60d3150b19482": "Esta pergunta não aceita anexos.",
   "ae7c801438d57a3c": ["Não foi possível ler '", ["name"], "' como imagem."],
-  "422734bb99eac85f": ["Você pode anexar até ", ["max"], " arquivos por mensagem."],
   "e6fe89c225496515": [
     "'",
     ["name"],
     "' não é um tipo de imagem compatível. Anexe imagens GIF, HEIC, HEIF, JPEG, PNG ou WebP."
   ],
+  "019717b4c58809c6": ["'", ["name"], "' é grande demais para anexar, mesmo após a compressão."],
+  "422734bb99eac85f": ["Você pode anexar até ", ["max"], " arquivos por mensagem."],
   "d4e09351930b6f94": ["'", ["name"], "' está vazio ou não pôde ser lido."],
   "c6ccb0295c76cfbb": ["Colagem grande anexada como ", ["name"]],
   "e21de5544877528d": [
@@ -11392,7 +11401,6 @@
     ["shortcut"],
     " para manter uma colagem grande no texto."
   ],
-  "019717b4c58809c6": ["'", ["name"], "' é grande demais para anexar, mesmo após a compressão."],
   "0fcedfe017ea763a": [
     "Não foi possível restaurar ",
     ["names"],
@@ -11616,6 +11624,9 @@
   "e83195b8efce45d6": "O chat paralelo não está mais disponível.",
   "9f2c6d51d49ab51c": "Não foi possível definir o modo de permissão do chat paralelo.",
   "ca4a81232e0343af": "Não foi possível enviar a mensagem do chat paralelo.",
+  "90b17f20363bfb5f": "Não foi possível devolver a thread ao balanceamento automático",
+  "baef6ea15dbe8221": "Não foi possível fixar a thread nesta máquina",
+  "0d45b865b4bf0261": ["Auto · ", ["machine"]],
   "31cc4741c77c0b87": "Não foi possível reconectar o ambiente",
   "652f4d960cad23e0": "Falha ao reconectar.",
   "491887c4084c9d9a": "Não foi possível desconectar o servidor",
@@ -11845,6 +11856,46 @@
   "caaf2ca5395728f5": "Não mostrar novamente",
   "fb4516dffeebe159": "Concluído",
   "a4461ecfdea68985": "Nenhum outro ambiente foi publicado na sua conta ainda. Publique um a partir de outro dispositivo e ele aparecerá aqui.",
+  "f86e7e678621647e": "Não foi possível adicionar a máquina",
+  "8b883c038d6b98a6": "Não foi possível rejeitar a máquina",
+  "d87189f4efe88d9a": "Tente novamente em instantes.",
+  "cd54512f1e4f9f95": "Máquinas aguardando entrada",
+  "d0f0ffdbc8828415": [
+    "Informado: ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    ", T3 Code ",
+    {
+      "i": 3,
+      "v": "v"
+    }
+  ],
+  "e68641b96cc3941d": [
+    "Visto de ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "b8993e80e33c44b6": [
+    "Solicitado ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "b8cdfff5c128f754": "Rejeitar",
+  "826346d0d6895dd7": "Adicionar máquina",
+  "60886391b6fa0380": "A chave desta solicitação não corresponde. Rejeite-a.",
+  "53d86c6c1d6bd54c": "Adicione-a apenas se a máquina mostrar este código.",
+  "ed5a32eddd489a9d": "Aguardando a máquina se conectar",
   "1a8f76b3aee18b3c": "Verificando a instalação atual",
   "eff1b91c43c2b398": "Aguardando o instalador",
   "5e9af86ca862bfd6": "Baixando o cliente do relay",
@@ -12204,6 +12255,7 @@
   "5795a0816a769bb2": "Mostrar o código HTML",
   "e72b61666a3eb635": "Mostrar a página renderizada",
   "66251caf5c62b282": "Não foi possível carregar este arquivo.",
+  "13d102953829974d": "Não foi possível copiar o arquivo",
   "17152036324b3d69": "Não foi possível carregar o arquivo. Tente novamente.",
   "844e7289a3f27db4": "Não foi possível salvar o arquivo",
   "6c987c36a20ce867": "Tente novamente.",
@@ -12214,7 +12266,6 @@
   "cd5b9b44450869c0": "Ativar quebra automática",
   "ee361b7450085f83": "Copiar pré-visualização",
   "537ec701af9e7cd6": "Copiar conteúdo",
-  "13d102953829974d": "Não foi possível copiar o arquivo",
   "54367c72c33f08aa": "Aguarde o arquivo terminar de carregar antes de copiar.",
   "194297f5a3784c22": "Preparando o arquivo…",
   "875b2caa1031dd9a": "Salvar arquivo",
@@ -16444,8 +16495,11 @@
   "95fdc73f6ac30759": "O acesso remoto já está configurado. Altere a exposição na rede onde o servidor é iniciado.",
   "a85d67300d52c648": "Só esta máquina pode se conectar. Reinicie com um host que não seja loopback para o pareamento remoto.",
   "4014c9f0505a6337": "As informações de exposição na rede não estão disponíveis.",
+  "26ae99e654c28a70": "Esta máquina",
   "49811d498a77ce28": "Ambiente principal",
   "7174ec78d27b54d4": "Mais ações para esta máquina",
+  "70cf445fcddd0a13": "Desafixar",
+  "a0264063c718257f": "Fixar",
   "32f50e2de26da758": "Versão",
   "7bc4713b617218c1": "servidor",
   "a6fb12d3c1a0859c": "Tentar atualizar novamente",
@@ -16507,6 +16561,8 @@
   "2a0148ea9068a814": "Porta HTTPS",
   "7f4f2ba57d3d1c76": "Informe uma porta de 1 a 65535.",
   "82af9c66caf2f40c": "Endpoint HTTPS",
+  "3f48a92617b7e6ce": "Fixados",
+  "f505b62311ba6476": "Outros ambientes",
   "7925ae502ce5cf55": "valor",
   "ed9c8f4da4edf8e3": "Valor da opção",
   "05464c1206795a4e": "Rótulo da opção",
@@ -17589,13 +17645,15 @@
   "9920fdb274a59504": "Preferir",
   "ca272a649715dd4d": "Normal",
   "796905c02c52d80b": "Com menos frequência",
-  "830cff6cd71685a3": "Só manualmente",
   "96fd7b15a8863857": [["environment"], ": preferir"],
   "bf2c60bedab84daa": [["environment"], ": com menos frequência"],
   "5013d99244264f02": [["environment"], ": só manualmente"],
+  "830cff6cd71685a3": "Só manualmente",
   "cba32673d613be50": "Desativado",
   "7cbf6648fc51999c": "Balancear carga automaticamente",
   "0437f14dc850d81d": ["Preferência de carga de ", ["environment"]],
+  "434efb7f70521f75": ["Usar ", ["environment"], " na seleção automática de máquina"],
+  "a0c7af8a419328b4": "Novas threads em projetos compartilhados começam na máquina com mais CPU e memória livres, ponderado pela preferência de cada máquina. Desligar uma máquina a deixa apenas manual e move para outra máquina as threads que o Automático iniciou nela; as threads que você mesmo iniciou nela continuam lá.",
   "eee9cceb562f819c": "Não foi possível alterar esta configuração.",
   "d05c902c7595fac6": "Executa agentes neste computador. Desative para usar o T3 Code só com ambientes remotos.",
   "6dae9abc78e31699": "Desativado. Os agentes só rodam em ambientes remotos.",
@@ -17734,6 +17792,22 @@
   "dfabc4c20ab78d41": "Nenhuma licença corresponde a essa pesquisa.",
   "a6f0345697704afa": "Carregando avisos de código aberto…",
   "b52370a0dcac31a2": "Repetir a pré-visualização da animação do painel",
+  "b34bb790e2673ed6": "Perfil",
+  "9da6536d88c81f79": "Adicionar perfil",
+  "f22bb8631f47ffde": "Os ambientes selecionados têm perfis diferentes. Salvar substitui todos pelos perfis mostrados aqui.",
+  "0bc83b390a8f41f5": "As threads de um perfil rodam na primeira conta com uso disponível e passam para a próxima quando ele acaba. Cada ambiente agenda as próprias threads.",
+  "39937882067f12f9": ["Excluir o perfil ", ["profile"]],
+  "970b485c0df86bbd": "Nome do perfil",
+  "6e183ae25789105c": "Escolha um perfil no seletor de modelo ou passe-o para uma tarefa delegada.",
+  "7e467df0d3bba2de": "Tentados de cima para baixo. Um perfil na lista representa seus próprios provedores nessa posição. Perfis não podem incluir uns aos outros em loop.",
+  "88ce0bd78f578838": ["Abrir perfil ", ["profile"]],
+  "a68895c86816f620": ["Conta ", ["position"]],
+  "7eeff150da8f7623": ["Mover a conta ", ["position"], " para cima"],
+  "9b8f90bcd32e99fd": ["Mover a conta ", ["position"], " para baixo"],
+  "50b71ec6e1ff3c06": ["Remover a conta ", ["position"]],
+  "d3e45c2eafa4337b": ["Usar a conta ", ["position"]],
+  "1e765590279b89b4": "Adicionar um provedor",
+  "02e2a7c04488e413": "Nenhum perfil ainda",
   "1ecf552066a9867c": ["Enviar ", ["signal"]],
   "7048eb1a797cac72": [
     "Enviar ",
@@ -17778,6 +17852,9 @@
   "c190142bc3ddfe92": "Modelo alternativo",
   "367731ba52fe87d8": "Nenhum",
   "c79388eb51b3174d": "Modelo alternativo não salvo",
+  "5152f6f8141e6866": "Quando o uso acabar, continuar com o mesmo modelo em outra conta e depois com outro provedor. Novas conversas tentam primeiro o modelo alternativo.",
+  "8bbaf8cae77f3cb0": "Redefinir a mudança para contas disponíveis",
+  "d92184121a0077d9": "Mudar para uma conta com uso disponível",
   "bd96d1be6b0a3e4e": "Novas threads",
   "557c56510769a334": "Permissões para novas threads neste projeto.",
   "68ed8b9e3bc92b69": "Permissões padrão para novas threads. Os projetos podem substituí-las.",
@@ -18487,6 +18564,8 @@
   ],
   "356a351409aa54b5": ["servidor ", ["label"]],
   "7c16da895b8f6c2a": "Atualizar",
+  "36fe056f9e13d36f": ["Desafixar ", ["label"]],
+  "b71568956ab7ff02": ["Fixar ", ["label"]],
   "b0c86b3130480d20": ["Desligar ", ["label"]],
   "84cc62623bcaa084": ["Ligar ", ["label"]],
   "9e36adf4dc5897ed": "Desligar",
@@ -20954,6 +21033,7 @@
   "009cca2f3dd7fb4d": "Chat",
   "057b5e3a90013be0": "Diffs e pull requests",
   "6cc80e231e32f6d3": "Atalhos de teclado",
+  "c1686e1830394685": "Perfis",
   "c1d65ff684515b18": "Tarefas agendadas",
   "6d094f19f872ffda": "Ferramentas",
   "d539069ef50b4453": "Controle de versão e issues",
@@ -20983,6 +21063,9 @@
   "6a8eb002d70c2a5f": "Modelo padrão",
   "467875da50db85b7": "nova thread projeto provedor esforço de raciocínio",
   "7faaa0f1c83fec5b": "agente alternativo provedor limite de uso novas threads",
+  "95b9b6a1920371ac": "Perfis de alocação",
+  "2e6eb08ec0f16c16": "contas ordem uso limite trocar mover cota agendador rodízio placement",
+  "46986d51bed82042": "automático conta provedor uso limite novas conversas",
   "6d8e3d01a4c7a48f": "nova thread modo de execução padrão supervisionado aprovações aceitar edições automaticamente acesso total",
   "07b88f0e514ec75b": "Esquema de cores",
   "814fc53dfb629524": "aparência clara escura sistema modo",
@@ -22761,151 +22844,5 @@
   "8a7fde7c3ead39fc": "Guia de revisão pronto",
   "6d7f7e9d1c304fbf": "O guia de revisão falhou",
   "3c0251c48f1b09b1": "Abrir guia",
-  "f105ebba00bd4f07": "Não foi possível iniciar um guia de revisão",
-  "60b223a4ed49fb07": "A chave desta máquina mudou. Atualize e compare o código novamente.",
-  "93cd1976850fed52": ["O relay rejeitou a solicitação da máquina (", ["reason"], ")."],
-  "2bd26446508bc312": "Esta solicitação de máquina não existe mais.",
-  "c68e969fff89a16e": "Esta solicitação de máquina já foi tratada.",
-  "6fc38d4f0413a5d5": "Há máquinas demais aguardando para este endereço.",
-  "ee5ae0984a30bebf": "O carregamento das solicitações de máquinas expirou.",
-  "d9496b9763a7f3b3": "A adição da máquina expirou.",
-  "54466884913fc9fd": "A rejeição da máquina expirou.",
-  "3fee85a44fb6e14e": "Não foi possível carregar as solicitações de máquinas.",
-  "56aab9a5adf8bd92": "Não foi possível carregar as solicitações de máquinas:",
-  "64d07c90396d11ae": "Não foi possível adicionar a máquina.",
-  "d94081fe7365f85b": "Não foi possível adicionar a máquina:",
-  "a91876ba6f77c9da": "Não foi possível rejeitar a máquina.",
-  "9d4f6d521e23b390": "Não foi possível rejeitar a máquina:",
-  "92ec6fee3f2afee1": "Entre no T3 Connect antes de adicionar ou rejeitar uma máquina.",
-  "f86e7e678621647e": "Não foi possível adicionar a máquina",
-  "8b883c038d6b98a6": "Não foi possível rejeitar a máquina",
-  "d87189f4efe88d9a": "Tente novamente em instantes.",
-  "cd54512f1e4f9f95": "Máquinas aguardando entrada",
-  "d0f0ffdbc8828415": [
-    "Informado: ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    ", T3 Code ",
-    {
-      "i": 3,
-      "v": "v"
-    }
-  ],
-  "e68641b96cc3941d": [
-    "Visto de ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "b8993e80e33c44b6": [
-    "Solicitado ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "b8cdfff5c128f754": "Rejeitar",
-  "826346d0d6895dd7": "Adicionar máquina",
-  "60886391b6fa0380": "A chave desta solicitação não corresponde. Rejeite-a.",
-  "53d86c6c1d6bd54c": "Adicione-a apenas se a máquina mostrar este código.",
-  "ed5a32eddd489a9d": "Aguardando a máquina se conectar",
-  "90dc1a10c5f91071": ["Não foi possível listar os destinos fixados: ", ["cause"]],
-  "a76c815f75905b7c": ["Não foi possível fixar a conexão: ", ["cause"]],
-  "2738331b829934c0": "Não foi possível fixar o ambiente",
-  "97f8c83ea826b655": "Não foi possível desafixar o ambiente",
-  "fd9d8d170c75cbb5": "Falha ao fixar o ambiente.",
-  "4836930a469c8a9c": "Falha ao desafixar o ambiente.",
-  "70cf445fcddd0a13": "Desafixar",
-  "a0264063c718257f": "Fixar",
-  "3f48a92617b7e6ce": "Fixados",
-  "f505b62311ba6476": "Outros ambientes",
-  "36fe056f9e13d36f": ["Desafixar ", ["label"]],
-  "b71568956ab7ff02": ["Fixar ", ["label"]],
-  "cf3de2fac97e66b9": ["Usando ", ["model"], " em ", ["provider"]],
-  "a0c7af8a419328b4": "Novas threads em projetos compartilhados começam na máquina com mais CPU e memória livres, ponderado pela preferência de cada máquina. Desligar uma máquina a deixa apenas manual e move para outra máquina as threads que o Automático iniciou nela; as threads que você mesmo iniciou nela continuam lá.",
-  "5152f6f8141e6866": "Quando o uso acabar, continuar com o mesmo modelo em outra conta e depois com outro provedor. Novas conversas tentam primeiro o modelo alternativo.",
-  "8bbaf8cae77f3cb0": "Redefinir a mudança para contas disponíveis",
-  "d92184121a0077d9": "Mudar para uma conta com uso disponível",
-  "46986d51bed82042": "automático conta provedor uso limite novas conversas",
-  "0bc83b390a8f41f5": "As threads de um perfil rodam na primeira conta com uso disponível e passam para a próxima quando ele acaba. Cada ambiente agenda as próprias threads.",
-  "970b485c0df86bbd": "Nome do perfil",
-  "39937882067f12f9": ["Excluir o perfil ", ["profile"]],
-  "a68895c86816f620": ["Conta ", ["position"]],
-  "d3e45c2eafa4337b": ["Usar a conta ", ["position"]],
-  "7eeff150da8f7623": ["Mover a conta ", ["position"], " para cima"],
-  "9b8f90bcd32e99fd": ["Mover a conta ", ["position"], " para baixo"],
-  "50b71ec6e1ff3c06": ["Remover a conta ", ["position"]],
-  "f22bb8631f47ffde": "Os ambientes selecionados têm perfis diferentes. Salvar substitui todos pelos perfis mostrados aqui.",
-  "95b9b6a1920371ac": "Perfis de alocação",
-  "2e6eb08ec0f16c16": "contas ordem uso limite trocar mover cota agendador rodízio placement",
-  "d78f8a5899b5fa86": ["Movendo ", ["thread"], " para ", ["target"]],
-  "b7fd613d4c8484e4": [["thread"], " continua em ", ["machine"]],
-  "867c76cfbe1c4f99": "Nenhuma outra máquina disponível para o Automático pode recebê-la.",
-  "ed7e6315f7070b00": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " thread está sendo movida para outra máquina."],
-        "other": [["count"], " threads estão sendo movidas para outras máquinas."]
-      }
-    ]
-  ],
-  "d62771c7490d2619": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " thread será movida quando o turno terminar."],
-        "other": [["count"], " threads serão movidas quando os turnos terminarem."]
-      }
-    ]
-  ],
-  "9f34d283af6ef987": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [
-          ["count"],
-          " thread continua: nenhuma outra máquina disponível para o Automático pode recebê-la."
-        ],
-        "other": [
-          ["count"],
-          " threads continuam: nenhuma outra máquina disponível para o Automático pode recebê-las."
-        ]
-      }
-    ]
-  ],
-  "60525156d7915f01": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " thread não pôde ser movida."],
-        "other": [["count"], " threads não puderam ser movidas."]
-      }
-    ]
-  ],
-  "a1a771c26098257d": ["Movendo threads automáticas de ", ["machine"]],
-  "434efb7f70521f75": ["Usar ", ["environment"], " na seleção automática de máquina"],
-  "90b17f20363bfb5f": "Não foi possível devolver a thread ao balanceamento automático",
-  "baef6ea15dbe8221": "Não foi possível fixar a thread nesta máquina",
-  "0d45b865b4bf0261": ["Auto · ", ["machine"]],
-  "9da6536d88c81f79": "Adicionar perfil",
-  "02e2a7c04488e413": "Nenhum perfil ainda",
-  "c1686e1830394685": "Perfis",
-  "b34bb790e2673ed6": "Perfil",
-  "6e183ae25789105c": "Escolha um perfil no seletor de modelo ou passe-o para uma tarefa delegada.",
-  "88ce0bd78f578838": ["Abrir perfil ", ["profile"]],
-  "7e467df0d3bba2de": "Tentados de cima para baixo. Um perfil na lista representa seus próprios provedores nessa posição. Perfis não podem incluir uns aos outros em loop.",
-  "1e765590279b89b4": "Adicionar um provedor"
+  "f105ebba00bd4f07": "Não foi possível iniciar um guia de revisão"
 }

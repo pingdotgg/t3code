@@ -549,6 +549,14 @@ it.live.each([0, 2])(
         );
         yield* fileSystem.writeFileString(path.join(laptopRepo, "notes.md"), "# findings\n");
 
+        // The box's copy is a fork checkout: `upstream` keys its repository, `origin` still
+        // names the laptop's.
+        yield* git(boxRepo, [
+          "remote",
+          "add",
+          "upstream",
+          "https://github.com/upstream-org/handoff-app.git",
+        ]);
         expect(yield* a.handoff.options(threadId)).toEqual([
           {
             environmentId: box.environmentId,
@@ -576,8 +584,8 @@ it.live.each([0, 2])(
         expect(moved?.state).toBe("departed");
         if (moved?.state !== "departed") return;
 
-        // On the box: the thread, its history, its first run with that context.
-        const there = yield* idle(b.orchestrator, moved.threadId);
+        // On the box: the thread and its history. It was idle, so it waits for its user there.
+        const there = yield* b.orchestrator.getThreadProjection(moved.threadId);
         expect(there.thread.historyOrigin).toBe("v1_import");
         // Still Auto-placed, so turning Auto off for the box moves it on again.
         expect(there.thread.autoPlaced).toBe(true);
@@ -585,9 +593,8 @@ it.live.each([0, 2])(
         expect(there.messages.some((message) => message.text.includes("LAPTOP_QUESTION"))).toBe(
           true,
         );
-        const [firstTurn] = yield* Ref.get(boxTurns);
-        expect(firstTurn?.text).toContain("LAPTOP_QUESTION");
-        expect(firstTurn?.text).toContain("Continue where it left off.");
+        expect(there.runs).toEqual([]);
+        expect(yield* Ref.get(boxTurns)).toEqual([]);
         // ...in a new worktree on the branch, with the commit and the edits.
         const worktree = there.thread.worktreePath!;
         expect(there.thread.branch).toBe("fix/login");
@@ -651,7 +658,7 @@ it.live("a thread outside git does not arrive without its files", () =>
         expect(started._tag).toBe("Failure");
         return;
       }
-      const there = yield* idle(b.orchestrator, moved.threadId);
+      const there = yield* b.orchestrator.getThreadProjection(moved.threadId);
       // The user picked the box, so the thread lands pinned there.
       expect(there.thread.autoPlaced).toBeUndefined();
       const cwd = there.thread.worktreePath ?? boxFolder;
