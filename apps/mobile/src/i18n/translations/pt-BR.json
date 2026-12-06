@@ -13565,5 +13565,8 @@
   "92ec6fee3f2afee1": "Entre no T3 Connect antes de adicionar ou rejeitar uma máquina.",
   "53d86c6c1d6bd54c": "Adicione-a apenas se a máquina mostrar este código.",
   "ed5a32eddd489a9d": "Aguardando a máquina se conectar",
-  "60886391b6fa0380": "A chave desta solicitação não corresponde. Rejeite-a."
+  "60886391b6fa0380": "A chave desta solicitação não corresponde. Rejeite-a.",
+  "5bd739684bfa3d07": "Não foi possível mover o comando para segundo plano",
+  "4181d72bc64788a6": "Movendo para segundo plano...",
+  "1ed5bcd8fa3ca199": "Executar em segundo plano"
 }

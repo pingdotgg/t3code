@@ -39,6 +39,7 @@ import ChatMarkdown from "../ChatMarkdown";
 import { ChatMarkdownAssetImage } from "./ChatMarkdownMedia";
 import type { ExpandedImagePreview } from "./ExpandedImagePreview";
 import { workGroupImageGallery } from "./markdownImageGallery";
+import { BackgroundCommandButton } from "./BackgroundCommandButton";
 import { McpSignInAction } from "./McpSignInAction";
 import { useMcpServerIcon } from "./McpServerIconsContext";
 import { McpSignInCard } from "./McpSignInCard";
@@ -772,6 +773,17 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
             >
               <T>Open subagent</T>
             </InlineButton>
+          ) : null}
+          {ctx.threadRef !== null &&
+          item?.type === "command_execution" &&
+          item.status === "running" &&
+          item.monitor !== true &&
+          item.runId !== null ? (
+            <BackgroundCommandButton
+              environmentId={ctx.activeThreadEnvironmentId}
+              threadId={item.threadId}
+              itemId={item.id}
+            />
           ) : null}
           {showFailedIndicator &&
           !showDestructiveRowStyle &&
