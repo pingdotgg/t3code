@@ -522,6 +522,21 @@ describe("watchAntigravityPromptOutcome", () => {
         ),
         "completed",
       );
+      // Explicitly ignoring an error at the newest row must not fall back to returning that error.
+      const ignoredNewestCheck = yield* watchAntigravityPromptOutcome(profileDirectory, sessionId);
+      appendSteps([[ERROR_MESSAGE, BAD_GATEWAY_ERROR]]);
+      const ignoredNewestError = yield* ignoredNewestCheck({ stopReason: "end_turn" });
+      const ignoredNewestIdx =
+        ignoredNewestError !== undefined && ignoredNewestError !== "completed"
+          ? ignoredNewestError.evidenceId
+          : undefined;
+      assert.isDefined(ignoredNewestIdx);
+      assert.isUndefined(
+        yield* ignoredNewestCheck(
+          { stopReason: "end_turn" },
+          { reportProgress: true, ignoreErrorAtOrBefore: ignoredNewestIdx },
+        ),
+      );
       // A later planner response after a 404 must not retroactively mark that 404 as resumable.
       const earlyNotFound = yield* turn([
         [USER_INPUT, input],

@@ -122,7 +122,7 @@ const lastStepIndex = (database: NodeSqlite.DatabaseSync) => {
 
 interface StepInspection {
   readonly newest: LastStep;
-  readonly selected: LastStep;
+  readonly selected: LastStep | undefined;
   readonly hasPlannerResponseAfterBound: boolean;
 }
 
@@ -185,7 +185,9 @@ const inspectStepsAfter =
               errorRow.type === ERROR_STEP_TYPE ? reachedModelBefore(errorRow.idx) : false,
             )
         : undefined;
-    const selected = errorStep ?? newest;
+    const selected =
+      errorStep ??
+      (newest.type === ERROR_STEP_TYPE && newest.index <= errorLowerBound ? undefined : newest);
     const hasPlannerResponseAfterBound =
       database
         .prepare("SELECT 1 FROM steps WHERE idx > ? AND step_type = ? LIMIT 1")
