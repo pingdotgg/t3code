@@ -985,22 +985,30 @@ const MATH_SCROLL = [
 function mathWrapper(svg: Element): Element {
   const tex = String(svg.properties.ariaLabel ?? "").trim();
   const display = /display:\s*block/.test(String(svg.properties.style ?? ""));
+  // Read aloud tints the formula whose words it is saying by this markdown range.
+  const source = svg.position && {
+    dataMathStart: svg.position.start.offset,
+    dataMathEnd: svg.position.end.offset,
+  };
   return {
     type: "element",
     tagName: "span",
-    properties: display
-      ? {
-          className: ["chat-markdown-math-display", "block", ...MATH_SCROLL],
-          dataMarkdownMath: "display",
-          dataMarkdownCopy: `\\[\n${tex}\n\\]\n\n`,
-        }
-      : {
-          className: ["inline-block", "align-middle", ...MATH_SCROLL],
-          // An inherited rtl direction misplaces and clips the SVG's glyphs.
-          dir: "ltr",
-          dataMarkdownMath: "inline",
-          dataMarkdownCopy: `\\(${tex}\\)`,
-        },
+    properties: {
+      ...source,
+      ...(display
+        ? {
+            className: ["chat-markdown-math-display", "block", ...MATH_SCROLL],
+            dataMarkdownMath: "display",
+            dataMarkdownCopy: `\\[\n${tex}\n\\]\n\n`,
+          }
+        : {
+            className: ["inline-block", "align-middle", ...MATH_SCROLL],
+            // An inherited rtl direction misplaces and clips the SVG's glyphs.
+            dir: "ltr",
+            dataMarkdownMath: "inline",
+            dataMarkdownCopy: `\\(${tex}\\)`,
+          }),
+    },
     children: [svg],
   };
 }
@@ -1506,6 +1514,18 @@ export function markdownMathRanges(text: string): Array<{ start: number; end: nu
   };
   visit(parse(text, { math: true, texDelimiters: true }));
   return ranges;
+}
+
+/** Text whose emphasis is already resolved, for a Markdown preview: `*` stays literal, formulas stay math. */
+export function escapeAsterisksOutsideMath(text: string): string {
+  if (!text.includes("*")) return text;
+  let escaped = "";
+  let from = 0;
+  for (const { start, end } of markdownMathRanges(text)) {
+    escaped += text.slice(from, start).replaceAll("*", "\\*") + text.slice(start, end);
+    from = end;
+  }
+  return escaped + text.slice(from).replaceAll("*", "\\*");
 }
 
 /** The HTML comments Words reads as raw HTML in `markdown`, not as code or text, as source offsets. */
