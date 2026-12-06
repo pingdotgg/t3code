@@ -1088,3 +1088,74 @@ describe("applyOrchestrationV2ThreadTextDelta", () => {
     expect(baseProjection.messages[0]?.text).toBe("Hel");
   });
 });
+
+describe("compacted reasoning live settle", () => {
+  const streamedText = `**Old heading**\n\n${"Full live reasoning trace streamed to an open row. ".repeat(10)}`;
+
+  // Previews mirror the server compactor: heading line, then collapsed body cut with `…`.
+  it.each([
+    [
+      "keeps streamed text when the preview agrees",
+      "**Old heading**\nFull live reasoning trace…",
+      streamedText,
+    ],
+    [
+      "shows the preview when settled text was corrected",
+      "**Correct heading**\nFull live reasoning trace…",
+      "**Correct heading**\nFull live reasoning trace…",
+    ],
+  ])("%s", (_name, preview, expectedText) => {
+    const reasoningId = TurnItemId.make("reasoning-live-settle");
+    const streamingReasoning: OrchestrationV2TurnItem = {
+      id: reasoningId,
+      threadId,
+      runId,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 10,
+      status: "running",
+      title: null,
+      startedAt: now,
+      completedAt: null,
+      updatedAt: now,
+      type: "reasoning",
+      text: streamedText,
+      streaming: true,
+    };
+    const settledCompacted: OrchestrationV2TurnItem = {
+      ...streamingReasoning,
+      status: "completed",
+      completedAt: now,
+      text: preview,
+      textOmitted: true,
+      streaming: false,
+    };
+
+    const duringStream = applyOrchestrationV2ProjectionEvent(emptyProjection, {
+      id: "event-reasoning-stream",
+      type: "turn-item.updated",
+      threadId,
+      occurredAt: now,
+      payload: streamingReasoning,
+    } as OrchestrationV2DomainEvent);
+    const afterSettle = applyOrchestrationV2ProjectionEvent(duringStream, {
+      id: "event-reasoning-settled",
+      type: "turn-item.updated",
+      threadId,
+      occurredAt: now,
+      payload: settledCompacted,
+    } as OrchestrationV2DomainEvent);
+
+    const settledItem = afterSettle?.turnItems.find((item) => item.id === reasoningId);
+    expect(settledItem).toMatchObject({
+      type: "reasoning",
+      status: "completed",
+      text: expectedText,
+      textOmitted: true,
+      streaming: false,
+    });
+  });
+});
