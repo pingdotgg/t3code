@@ -22,3 +22,10 @@ export function formatDuration(durationMs: number, resolve: M = mFallback): stri
   }
   return seconds > 0 ? resolve(msg`${{ hours }}h ${{ seconds }}s`) : resolve(msg`${{ hours }}h`);
 }
+
+export function formatLiveDuration(durationMs: number, resolve: M = mFallback): string {
+  const seconds = Number.isFinite(durationMs) ? Math.max(0, Math.floor(durationMs / 1_000)) : 0;
+  return seconds === 0
+    ? resolve(msg`${{ seconds: 0 }}s`)
+    : formatDuration(seconds * 1_000, resolve);
+}
