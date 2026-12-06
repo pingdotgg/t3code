@@ -5,6 +5,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import type { ResolvedMcpServer } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
@@ -475,6 +476,12 @@ it.effect("offers a sign-in only where one can start, without a client to regist
       "status reports a sign-in to offer, but starting it fails for want of a client",
     );
     assert.strictEqual(status, "noSignIn");
+    // Started all the same, as from a thread's notice: it names the header and the client ID.
+    const refused = Exit.isFailure(started) ? Cause.squash(started.cause) : undefined;
+    assert.instanceOf(refused, McpClientOAuth.McpClientOAuthError);
+    assert.isTrue(refused.usesHeader);
+    assert.include(refused.detail, "Authorization header");
+    assert.include(refused.detail, "client ID");
     // A client ID makes the sign-in startable, so it is offered again.
     const withClient: ResolvedMcpServer = {
       name: server.name,
@@ -493,5 +500,7 @@ it.effect("offers a sign-in only where one can start, without a client to regist
       transport: { type: "http", url: mock.url, headers: [] },
     };
     assert.strictEqual(yield* oauth.status(headerless), "signedOut");
+    const plain = yield* Effect.flip(oauth.start(headerless));
+    assert.isUndefined(plain.usesHeader);
   }).pipe(Effect.scoped, Effect.provide(layer)),
 );

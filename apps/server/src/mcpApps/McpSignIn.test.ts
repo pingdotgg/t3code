@@ -34,6 +34,8 @@ const harness = (options: {
   readonly t3CantSignIn?: boolean;
   /** T3 refused where the server sends its sign-in. */
   readonly untrusted?: boolean;
+  /** T3 has no client to sign in with, and the server is sent its own Authorization header. */
+  readonly usesHeader?: boolean;
   /** Settings no longer have the server the route was recorded for. */
   readonly removed?: boolean;
   /** The thread's session already reaches the server through the gateway. */
@@ -71,14 +73,17 @@ const harness = (options: {
     Layer.provide(
       Layer.mock(McpClientOAuth.McpClientOAuth)({
         start: (server) =>
-          options.t3CantSignIn || options.untrusted
+          options.t3CantSignIn || options.untrusted || options.usesHeader
             ? Effect.fail(
                 new McpClientOAuth.McpClientOAuthError({
                   server: server.name,
                   detail: options.untrusted
                     ? "logs sends its sign-in to a server it doesn't trust."
-                    : "logs doesn't offer an OAuth sign-in.",
+                    : options.usesHeader
+                      ? "logs uses the Authorization header saved for it."
+                      : "logs doesn't offer an OAuth sign-in.",
                   ...(options.untrusted ? { untrusted: true } : {}),
+                  ...(options.usesHeader ? { usesHeader: true } : {}),
                 }),
               )
             : Effect.succeed({ authorizationUrl: "https://logs.example/authorize" }),
@@ -201,6 +206,15 @@ it.effect("never falls back to the agent when T3 refused to trust the sign-in se
     const { calls, signIn } = harness({ enabled: true, untrusted: true });
     const error = yield* Effect.flip((yield* signIn).start(input));
     assert.include(error.detail, "doesn't trust");
+    assert.deepStrictEqual(calls.native, []);
+  }),
+);
+
+it.effect("sends nobody to a browser for a server that uses its own saved header", () =>
+  Effect.gen(function* () {
+    const { calls, signIn } = harness({ enabled: true, usesHeader: true });
+    const error = yield* Effect.flip((yield* signIn).start(input));
+    assert.include(error.detail, "Authorization header");
     assert.deepStrictEqual(calls.native, []);
   }),
 );

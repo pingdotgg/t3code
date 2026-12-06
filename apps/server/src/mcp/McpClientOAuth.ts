@@ -29,6 +29,11 @@ export class McpClientOAuthError extends Schema.TaggedError<McpClientOAuthError>
     untrusted: Schema.optional(Schema.Boolean),
     /** The authorization server refused the grant or client; retrying won't help. */
     rejected: Schema.optional(Schema.Boolean),
+    /**
+     * No sign-in can start for want of a client, and the server is sent its own Authorization
+     * header: that header is its way in, so nothing else is offered a sign-in for it either.
+     */
+    usesHeader: Schema.optional(Schema.Boolean),
   },
 ) {}
 
@@ -298,6 +303,9 @@ const make = Effect.gen(function* () {
       detail: `${server.name} sends its sign-in to a server it doesn't trust. Set its OAuth issuer and token endpoint to trust them.`,
       untrusted: true,
     });
+  const sendsAuthorization = (server: ResolvedMcpServer) =>
+    server.transport.type === "http" &&
+    server.transport.headers.some((header) => header.name.toLowerCase() === "authorization");
   const randomText = (bytes: number) =>
     random.randomBytes(bytes).pipe(Effect.map(Base64Url.encode));
 
@@ -510,6 +518,12 @@ const make = Effect.gen(function* () {
       client = { clientId: registered, issuedClientSecret: undefined };
     } else if (discovery.registrationEndpoint !== undefined) {
       client = yield* register(server, discovery.registrationEndpoint, redirectUri);
+    } else if (sendsAuthorization(server)) {
+      return yield* new McpClientOAuthError({
+        server: server.name,
+        detail: `${server.name} uses the Authorization header saved for it, so there is no sign-in to approve. If ${server.name} refuses that header, correct it in the server's settings. To sign in here instead, register a client with ${server.name} and add its client ID (and secret) to the server.`,
+        usesHeader: true,
+      });
     } else {
       return yield* fail(
         server,
@@ -759,10 +773,9 @@ const make = Effect.gen(function* () {
       const startable =
         discovery.registrationEndpoint !== undefined ||
         (server.transport.type === "http" && server.transport.oauth?.clientId !== undefined);
-      const sendsAuthorization =
-        server.transport.type === "http" &&
-        server.transport.headers.some((header) => header.name.toLowerCase() === "authorization");
-      return startable || !sendsAuthorization ? ("signedOut" as const) : ("noSignIn" as const);
+      return startable || !sendsAuthorization(server)
+        ? ("signedOut" as const)
+        : ("noSignIn" as const);
     }
     if (yield* answers(url)) return "noSignIn" as const;
     // Asked again next time, rather than reporting a server that's back as having no sign-in.

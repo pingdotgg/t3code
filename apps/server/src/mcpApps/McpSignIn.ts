@@ -306,8 +306,9 @@ const make = Effect.gen(function* () {
           owners.set(key, { owner: "t3" });
           return { authorizationUrl: started.success.authorizationUrl, signedInAt: null };
         }
-        // T3 refused where the server sends its sign-in: nothing else may sign it in either.
-        if (started.failure.untrusted === true) {
+        // T3 refused where the server sends its sign-in: nothing else may sign it in either. Nor
+        // is there a sign-in to send the user to for a server that uses its own saved header.
+        if (started.failure.untrusted === true || started.failure.usesHeader === true) {
           return yield* fail(input.server, started.failure.detail);
         }
         // T3 can't sign this one in; the agent's own sign-in still can, and then the server
