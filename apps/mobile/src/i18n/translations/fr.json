@@ -13637,5 +13637,10 @@
   "3f48a92617b7e6ce": "Épinglés",
   "f505b62311ba6476": "Autres environnements",
   "3b4b7b3a42fdd919": ["Désépingler ", ["title"]],
-  "d026e4c5624bd14c": ["Épingler ", ["title"]]
+  "d026e4c5624bd14c": ["Épingler ", ["title"]],
+  "b863ca0ba63872f9": "coins arrondis",
+  "db04474b85f55aab": "coins d'écran",
+  "a8e23ceefa5099d8": "Disposition",
+  "954683e025b9a809": "Coins d'écran arrondis",
+  "8035d4b3335fe8af": "Arrondit les coins supérieurs des écrans sous la barre d'en-tête."
 }
