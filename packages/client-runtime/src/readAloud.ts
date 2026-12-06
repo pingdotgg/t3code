@@ -466,6 +466,7 @@ export function createReadAloudController(
     settings: ReadAloudSettings,
     from?: number,
     fromWord = false,
+    startPaused = false,
   ) => {
     // Only replies with formulas or emoji wait for their words, so others start in the same turn.
     const pendingMath = prepareMath(markdown);
@@ -498,6 +499,7 @@ export function createReadAloudController(
       settings.provider === "system" ? undefined : SPEECH_SYNTHESIS_MAX_TEXT,
     ).map((chunk) => ({ ...chunk, start: leadIn + chunk.start }));
     if (!chunks.length) return;
+    paused = startPaused;
     const owner = new AbortController();
     active = owner;
     try {
@@ -663,9 +665,10 @@ export function createReadAloudController(
         current.words,
       );
       const from = speech.sources.slice(spokenAt).find((source) => source >= 0);
+      const wasPaused = paused;
       return from === undefined
         ? null
-        : start(current.id, current.markdown, reading.settings, from, true);
+        : start(current.id, current.markdown, reading.settings, from, true, wasPaused);
     },
     /** How loud the reply being read is, from 0 to 1, while it plays. */
     subscribeLevel(listener: (level: number) => void) {
