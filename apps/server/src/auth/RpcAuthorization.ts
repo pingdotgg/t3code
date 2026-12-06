@@ -30,15 +30,15 @@ import {
   EnvironmentAuthorizationError,
   RpcScopeAuthorization,
   WS_METHODS,
+  type WsRpcGroup,
 } from "@l3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Layer from "effect/Layer";
 import type * as RpcGroup from "effect/rpc/RpcGroup";
-import type { ServedWsRpcGroup } from "../rpcGroup.ts";
 import { isProviderSignOutPrompt } from "../orchestration-v2/CommandPolicy.ts";
 
-type WsRpcMethod = RpcGroup.Rpcs<typeof ServedWsRpcGroup>["_tag"];
+type WsRpcMethod = RpcGroup.Rpcs<typeof WsRpcGroup>["_tag"];
 
 export const RPC_REQUIRED_SCOPES = {
   ...CLIENT_GUARDED_RPC_SCOPES,
@@ -69,6 +69,8 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.serverProbe]: AuthOrchestrationReadScope,
   [WS_METHODS.serverGetConfig]: AuthOrchestrationReadScope,
   [WS_METHODS.serverGetUpdateStatus]: AuthOrchestrationReadScope,
+  // The client that prepared a desktop update commits it; updateServer is already guarded.
+  [WS_METHODS.serverCommitDesktopUpdate]: AuthEnvironmentMaintainScope,
   [WS_METHODS.serverRefreshProviders]: AuthOrchestrationReadScope,
   [WS_METHODS.serverUpdateProvider]: AuthProvidersManageScope,
   [WS_METHODS.providerAuthStart]: AuthProvidersManageScope,

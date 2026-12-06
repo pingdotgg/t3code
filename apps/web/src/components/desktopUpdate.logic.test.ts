@@ -4,6 +4,7 @@ import type { DesktopUpdateState } from "@l3tools/contracts";
 import {
   canCheckForUpdate,
   getDesktopUpdateButtonTooltip,
+  getDesktopUpdateIdleTooltip,
   getDesktopUpdateReleaseHistoryUrl,
   getDesktopUpdateActionError,
   getDesktopUpdateReleaseUrl,
@@ -160,5 +161,34 @@ describe("canCheckForUpdate", () => {
         downloadedVersion: "1.1.0",
       }),
     ).toBe(true);
+  });
+});
+
+describe("manual desktop updates", () => {
+  const manualState: DesktopUpdateState = {
+    ...baseState,
+    enabled: false,
+    status: "disabled",
+    message: "L3 Code does not update itself on macOS or Windows yet.",
+    manualUpdate: true,
+  };
+
+  it("points to the releases page instead of an update check", () => {
+    expect(canCheckForUpdate(manualState)).toBe(false);
+    expect(getDesktopUpdateIdleTooltip(manualState)).toEqual({
+      title: "Update manually",
+      detail:
+        "L3 Code can't update itself on this platform yet. Download new versions from the releases page.",
+    });
+    expect(getDesktopUpdateReleaseHistoryUrl()).toBe(
+      "https://github.com/luinbytes/l3code/releases",
+    );
+  });
+
+  it("lets a managed policy's denial win over the manual state", () => {
+    expect(getDesktopUpdateIdleTooltip(manualState, "Example Corp manages updates.")).toEqual({
+      title: "Updates unavailable",
+      detail: "Example Corp manages updates.",
+    });
   });
 });

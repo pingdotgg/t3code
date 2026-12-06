@@ -8805,6 +8805,7 @@
     " i ponownie uruchomić L3 Code?\n\nWszelkie uruchomione zadania zostaną przerwane. Upewnij się, że jesteś gotowy, zanim kontynuujesz."
   ],
   "01663c7845c2e203": "Zainstalować aktualizację i ponownie uruchomić L3 Code?\n\nWszelkie uruchomione zadania zostaną przerwane. Upewnij się, że jesteś gotowy, zanim kontynuujesz.",
+  "4c17d22788b31480": "L3 Code nie może jeszcze aktualizować się samodzielnie na tej platformie. Pobieraj nowe wersje ze strony wydań.",
   "592fa6b64e637926": "Automatyczne aktualizacje nie są dostępne w tej wersji.",
   "21f3082feec7a4a3": "Aktualizacje niedostępne",
   "f1db4339a19ab6c7": "Nie można otworzyć informacji o wydaniu",
@@ -19046,6 +19047,7 @@
   "3bd99f4244a51051": "Sprawdzenie aktualizacji nie powiodło się.",
   "a2574f8f3909bcee": "Pobierz",
   "4785cb44c3a35f8c": "Aktualne",
+  "bacb6b62a208fa83": "Otwórz wydania",
   "93a0de7f3ff8287b": "Sprawdź aktualizacje",
   "074d225fd9ccdd66": "Bieżąca wersja aplikacji.",
   "660d62a2c17be79f": "Motyw",

@@ -27,6 +27,12 @@ describe("server update action", () => {
       true,
       { kind: "manual", version: "0.0.31", reason: "Update the desktop app." },
     ],
+    [
+      "updated by its desktop app",
+      { updater: "desktop-managed" },
+      true,
+      { kind: "button", version: "0.0.31", disabled: false },
+    ],
     ["check failed", { checkError: "GitHub unavailable" }, true, { kind: "hidden" }],
     ["no permission", {}, false, { kind: "button", version: "0.0.31", disabled: true }],
   ] satisfies ReadonlyArray<readonly [string, Partial<ServerUpdateStatus>, boolean, object]>)(

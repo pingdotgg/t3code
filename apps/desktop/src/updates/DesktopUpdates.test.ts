@@ -98,6 +98,8 @@ describe("DesktopUpdates", () => {
     ([, appUpdateYml, mock, enabled]) => {
       const harness = makeHarness({
         ...(appUpdateYml === undefined ? {} : { appUpdateYml }),
+        platform: "linux",
+        packageType: "deb",
         env: { L3CODE_DESKTOP_MOCK_UPDATES: String(mock) },
       });
 
@@ -121,6 +123,51 @@ describe("DesktopUpdates", () => {
       ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
     },
   );
+
+  it.effect.each([
+    ["darwin", true],
+    ["win32", true],
+    ["linux", false],
+  ] as const)("asks %s installs to update manually: %s", ([platform, manual]) => {
+    const harness = makeHarness({
+      platform,
+      packageType: "deb",
+      appUpdateYml: "provider: github\nowner: luinbytes\nrepo: l3code",
+      env: { L3CODE_DESKTOP_MOCK_UPDATES: "false" },
+    });
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* updates.configure;
+        const state = yield* updates.getState;
+
+        assert.equal(state.status, manual ? "disabled" : "idle");
+        assert.equal(state.manualUpdate, manual ? true : undefined);
+        assert.equal(state.message, manual ? DesktopUpdates.MANUAL_UPDATE_REASON : null);
+        assert.include(DesktopUpdates.MANUAL_UPDATE_REASON, "github.com/luinbytes/l3code/releases");
+        assert.equal(yield* Ref.get((yield* DesktopState.DesktopState).canInstallUpdates), !manual);
+        assert.equal((yield* updates.check("menu")).checked, !manual);
+        assert.equal(harness.checkCount(), manual ? 0 : 1);
+      }),
+    ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+  });
+
+  it.effect("keeps a managed policy's reason over the manual-update state", () => {
+    const harness = makeHarness({
+      platform: "darwin",
+      env: { L3CODE_DESKTOP_MOCK_UPDATES: "false" },
+      policy: { mode: "off", message: "Your organization manages updates." },
+    });
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* updates.configure;
+        const state = yield* updates.getState;
+        assert.equal(state.message, "Your organization manages updates.");
+        assert.isUndefined(state.manualUpdate);
+      }),
+    ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+  });
 
   it.effect("updates Linux .deb installs and leaves other non-AppImage installs off", () =>
     Effect.gen(function* () {

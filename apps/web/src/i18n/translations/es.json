@@ -7920,6 +7920,7 @@
     " y reiniciar L3 Code?\n\nSe interrumpirán las tareas en curso. Asegúrate de estar listo antes de continuar."
   ],
   "01663c7845c2e203": "¿Instalar la actualización y reiniciar L3 Code?\n\nSe interrumpirán las tareas en curso. Asegúrate de estar listo antes de continuar.",
+  "4c17d22788b31480": "L3 Code todavía no puede actualizarse solo en esta plataforma. Descarga las nuevas versiones desde la página de versiones.",
   "592fa6b64e637926": "Las actualizaciones automáticas no están disponibles en esta compilación.",
   "21f3082feec7a4a3": "Actualizaciones no disponibles",
   "f1db4339a19ab6c7": "No se pueden abrir las notas de la versión",
@@ -17631,6 +17632,7 @@
   "3bd99f4244a51051": "Falló la búsqueda de actualizaciones.",
   "a2574f8f3909bcee": "Descargar",
   "4785cb44c3a35f8c": "Actualizado",
+  "bacb6b62a208fa83": "Abrir versiones",
   "93a0de7f3ff8287b": "Buscar actualizaciones",
   "074d225fd9ccdd66": "Versión actual de la aplicación.",
   "660d62a2c17be79f": "Tema",

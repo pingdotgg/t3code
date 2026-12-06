@@ -6,7 +6,7 @@ import {
   type DesktopUpdateCheckResult,
   type DesktopUpdateState,
 } from "@l3tools/contracts";
-import { CLI_RELEASE_REPOSITORY } from "@l3tools/shared/cliRelease";
+import { CLI_RELEASE_REPOSITORY, CLI_RELEASES_PAGE_URL } from "@l3tools/shared/cliRelease";
 import { errorTag } from "@l3tools/shared/observability";
 import { fromYaml } from "@l3tools/shared/schemaYaml";
 import * as Cause from "effect/Cause";
@@ -162,6 +162,7 @@ export class DesktopUpdates extends Context.Service<
   DesktopUpdates,
   {
     readonly getState: Effect.Effect<DesktopUpdateState>;
+    readonly isActionActive: Effect.Effect<boolean>;
     readonly isInstallActive: Effect.Effect<boolean>;
     readonly subscribe: Effect.Effect<
       {
@@ -247,16 +248,21 @@ export function describeUpdateErrorCause(cause: unknown): string {
   }
 }
 
+// release.yml publishes Linux packages only, so other platforms update from the releases page.
+export const MANUAL_UPDATE_REASON = `L3 Code does not update itself on macOS or Windows yet. Download new versions from ${CLI_RELEASES_PAGE_URL}.`;
+
 function createBaseUpdateState(
   disabledReason: Option.Option<string>,
   environment: DesktopEnvironment.DesktopEnvironment["Service"],
 ): DesktopUpdateState {
   const enabled = Option.isNone(disabledReason);
+  const message = Option.getOrNull(disabledReason);
   return {
     ...createInitialDesktopUpdateState(environment.appVersion, environment.runtimeInfo, "latest"),
     enabled,
     status: enabled ? "idle" : "disabled",
-    message: Option.getOrNull(disabledReason),
+    message,
+    ...(message === MANUAL_UPDATE_REASON ? { manualUpdate: true as const } : {}),
   };
 }
 
@@ -295,9 +301,13 @@ function getAutoUpdateDisabledReason(args: {
   isDebPackage: boolean;
   disabledByEnv: boolean;
   hasUpdateFeedConfig: boolean;
+  mockUpdates: boolean;
 }): string | null {
   if (args.policy.mode === "off") {
     return args.policy.message ?? "Updates are turned off on this machine.";
+  }
+  if (args.isPackaged && args.platform !== "linux" && !args.mockUpdates) {
+    return MANUAL_UPDATE_REASON;
   }
   if (!args.hasUpdateFeedConfig) {
     return "Automatic updates are not available because no update feed is configured.";
@@ -410,6 +420,7 @@ export const make = Effect.gen(function* () {
         isDebPackage,
         disabledByEnv: config.disableAutoUpdate,
         hasUpdateFeedConfig: hasFeedConfig,
+        mockUpdates,
       }),
     );
   });
@@ -1135,6 +1146,7 @@ export const make = Effect.gen(function* () {
 
   return DesktopUpdates.of({
     getState: Ref.get(updateStateRef),
+    isActionActive: activeUpdateAction.pipe(Effect.map(Option.isSome)),
     isInstallActive: activeUpdateAction.pipe(
       Effect.map((action) => Option.isSome(action) && action.value === "install"),
     ),
@@ -1173,6 +1185,7 @@ export const make = Effect.gen(function* () {
       }
 
       const disabledReason = yield* resolveDisabledReason;
+      yield* Ref.set(desktopState.canInstallUpdates, Option.isNone(disabledReason));
       yield* setState(yield* baseUpdateState(disabledReason));
       if (Option.isSome(disabledReason) || Option.isNone(feed)) {
         return;

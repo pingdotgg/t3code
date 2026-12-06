@@ -1,6 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
-import type { ManagedPolicyDocument } from "@l3tools/contracts";
+import { ServerSelfUpdateError, type ManagedPolicyDocument } from "@l3tools/contracts";
 import * as HostProcess from "@l3tools/shared/HostProcess";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -16,6 +16,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import packageJson from "../../package.json" with { type: "json" };
 import * as ServerConfig from "../config.ts";
+import * as DesktopAppUpdate from "../desktopUpdate/DesktopAppUpdate.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ServiceLauncherClient from "./serviceLauncherClient.ts";
@@ -35,7 +36,14 @@ interface HarnessOptions {
   readonly policy?: ManagedPolicyDocument;
   readonly platform?: NodeJS.Platform;
   readonly arch?: string;
+  readonly desktopAppUpdate?: DesktopAppUpdate.DesktopAppUpdate["Service"];
 }
+
+const unavailableDesktopAppUpdate = DesktopAppUpdate.DesktopAppUpdate.of({
+  available: false,
+  run: () => Effect.die("unexpected desktop app update"),
+  commit: () => Effect.die("unexpected desktop app commit"),
+});
 
 const archiveBytes = new TextEncoder().encode("not really a tarball");
 const releaseIndex = [
@@ -173,6 +181,10 @@ const makeHarness = Effect.fn("test.make_self_update_harness")(function* (
     ),
     Effect.provideService(HostProcess.Platform, options.platform ?? "linux"),
     Effect.provideService(HostProcess.Architecture, options.arch ?? "x64"),
+    Effect.provideService(
+      DesktopAppUpdate.DesktopAppUpdate,
+      options.desktopAppUpdate ?? unavailableDesktopAppUpdate,
+    ),
     Effect.provide(
       Layer.merge(
         ServerConfig.layer({ ...config, mode: options.mode ?? "web" }),
@@ -338,6 +350,52 @@ it.layer(NodeServices.layer)("server self update", (it) => {
       const status = yield* selfUpdate.status;
       expect(status.updater).toBe("desktop-managed");
       expect(status.updaterReason).toContain(reason);
+    }),
+  );
+
+  it.effect("hands a Linux desktop-managed update to the desktop app that runs it", () =>
+    Effect.gen(function* () {
+      const committed: string[] = [];
+      const { selfUpdate, order } = yield* makeHarness({
+        mode: "desktop",
+        desktopAppUpdate: DesktopAppUpdate.DesktopAppUpdate.of({
+          available: true,
+          run: (reportProgress) =>
+            reportProgress("downloading").pipe(
+              Effect.as({
+                targetVersion: "1.1.0",
+                method: "desktop-app" as const,
+                desktopUpdateToken: "prepared-1",
+              }),
+            ),
+          commit: (requestId) =>
+            Effect.sync(() => committed.push(requestId)).pipe(
+              Effect.andThen(
+                Effect.fail(new ServerSelfUpdateError({ reason: "installer refused" })),
+              ),
+            ),
+        }),
+      });
+      const status = yield* selfUpdate.status;
+      expect(status.updater).toBe("desktop-managed");
+      expect(status.updaterReason).toBeUndefined();
+
+      const stages: string[] = [];
+      expect(
+        yield* selfUpdate.update({ targetVersion: "1.1.0" }, (stage) =>
+          Effect.sync(() => void stages.push(stage)),
+        ),
+      ).toEqual({
+        targetVersion: "1.1.0",
+        method: "desktop-app",
+        desktopUpdateToken: "prepared-1",
+      });
+      expect(stages).toEqual(["downloading"]);
+      expect((yield* selfUpdate.commitDesktopUpdate("prepared-1").pipe(Effect.flip)).reason).toBe(
+        "installer refused",
+      );
+      expect(committed).toEqual(["prepared-1"]);
+      expect(order).toEqual([]);
     }),
   );
 

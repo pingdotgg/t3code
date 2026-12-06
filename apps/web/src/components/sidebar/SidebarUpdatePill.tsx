@@ -20,7 +20,9 @@ import {
   getDesktopUpdateButtonTooltip,
   getDesktopUpdateIdleTooltip,
   getDesktopUpdateInstallConfirmationMessage,
+  getDesktopUpdateReleaseHistoryUrl,
   installDesktopUpdate,
+  isDesktopManualUpdate,
   isDesktopUpdateButtonDisabled,
   resolveDesktopUpdateButtonAction,
   shouldShowArm64IntelBuildWarning,
@@ -206,6 +208,7 @@ function SidebarUpdateControl() {
 
   const action = state ? resolveDesktopUpdateButtonAction(state) : "none";
   const isDownloading = state?.status === "downloading";
+  const manualUpdate = updatesDenial === undefined && isDesktopManualUpdate(state);
   const checkProviderUpdates = useCheckProviderUpdates();
   const showCheckIcon = shouldShowDesktopUpdateCheckIcon({
     isAnimationLatched: isCheckAnimationLatched,
@@ -229,7 +232,9 @@ function SidebarUpdateControl() {
         : (idleTooltip?.title ?? gt`Check for updates`);
   const disabled =
     showCheckIcon ||
-    (showUpdateDetails ? isDesktopUpdateButtonDisabled(state) : !canCheckForUpdate(state));
+    (showUpdateDetails
+      ? isDesktopUpdateButtonDisabled(state)
+      : !manualUpdate && !canCheckForUpdate(state));
   const isInteractionDisabled = disabled || isActionPending;
   const showReleaseNotesPopover = shouldUseSidebarUpdateReleaseNotesPopover(
     showUpdateDetails,
@@ -251,6 +256,10 @@ function SidebarUpdateControl() {
     if (isInteractionDisabled) return;
 
     if (!bridge || !state) return;
+    if (manualUpdate) {
+      void bridge.openExternal(getDesktopUpdateReleaseHistoryUrl());
+      return;
+    }
     setIsActionPending(true);
 
     if (action === "download") {

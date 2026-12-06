@@ -7944,6 +7944,7 @@
     " installieren und L3 Code neu starten?\n\nLaufende Aufgaben werden unterbrochen. Stelle sicher, dass du bereit bist, bevor du fortfährst."
   ],
   "01663c7845c2e203": "Update installieren und L3 Code neu starten?\n\nLaufende Aufgaben werden unterbrochen. Stelle sicher, dass du bereit bist, bevor du fortfährst.",
+  "4c17d22788b31480": "L3 Code kann sich auf dieser Plattform noch nicht selbst aktualisieren. Lade neue Versionen von der Release-Seite herunter.",
   "592fa6b64e637926": "Automatische Updates sind in diesem Build nicht verfügbar.",
   "21f3082feec7a4a3": "Updates nicht verfügbar",
   "f1db4339a19ab6c7": "Versionshinweise können nicht geöffnet werden",
@@ -17656,6 +17657,7 @@
   "3bd99f4244a51051": "Suche nach Updates fehlgeschlagen.",
   "a2574f8f3909bcee": "Herunterladen",
   "4785cb44c3a35f8c": "Aktuell",
+  "bacb6b62a208fa83": "Releases öffnen",
   "93a0de7f3ff8287b": "Nach Updates suchen",
   "074d225fd9ccdd66": "Aktuelle Version der Anwendung.",
   "660d62a2c17be79f": "Design",
