@@ -1,16 +1,15 @@
 import {
   type ChatAttachment,
   CommandId,
+  goalCommandStopsActiveRun,
   type OrchestrationV2Command,
   OrchestrationV2ProviderCapabilities,
-  type OrchestrationV2GoalCommand,
-  type OrchestrationV2ProviderGoalStatus,
   type OrchestrationV2Run,
   OrchestrationV2ThreadProjection,
   ProviderInstanceId,
   ThreadId,
 } from "@t3tools/contracts";
-import { isSlashCommand } from "@t3tools/shared/composerTrigger";
+import { isNativeMaintenanceCommand, isSlashCommand } from "@t3tools/shared/composerTrigger";
 import { latestExecutedRun } from "@t3tools/shared/orchestrationV2ThreadError";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -71,36 +70,7 @@ export function isProviderSignOutPrompt(message: {
   return message.attachments.length === 0 && message.text.trim().toLowerCase() === "/logout";
 }
 
-export function isNativeMaintenanceCommand(message: {
-  readonly text: string;
-  readonly attachments: ReadonlyArray<ChatAttachment>;
-  readonly context?: import("@t3tools/contracts").OrchestrationMessageContext | undefined;
-}): boolean {
-  return (
-    message.attachments.length === 0 &&
-    ["/compact", "/logout"].includes(message.text.trim().toLowerCase())
-  );
-}
-
-/**
- * A goal command sent into active work stops that work when it starts or
- * replaces goal work, or ends a goal that is driving the run.
- */
-export function goalCommandStopsActiveRun(
-  command: OrchestrationV2GoalCommand,
-  goalStatus: OrchestrationV2ProviderGoalStatus | null,
-): boolean {
-  switch (command.type) {
-    case "set":
-    case "resume":
-      return true;
-    case "clear":
-    case "pause":
-      return goalStatus === "active";
-    case "show":
-      return false;
-  }
-}
+export { goalCommandStopsActiveRun, isNativeMaintenanceCommand };
 
 export function resolveMessageDispatch(
   projection: OrchestrationV2ThreadProjection,
@@ -188,7 +158,7 @@ export function providerSwitchWaitsForTurn(
 }
 
 export function providerTurnCapabilities(
-  projection: OrchestrationV2ThreadProjection,
+  projection: Pick<OrchestrationV2ThreadProjection, "providerThreads" | "providerSessions">,
   run: OrchestrationV2Run,
 ) {
   const providerThread = projection.providerThreads.find(

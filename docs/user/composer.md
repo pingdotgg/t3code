@@ -49,7 +49,7 @@ Shortcuts while a turn is running:
 
 - **Edit most recently queued message**: `Option+Up` (macOS) or `Alt+Up` (Windows/Linux) at the start of the composer (`thread.editQueuedMessage`).
 
-Slash commands (such as `/compact` or `/context`) wait for the current turn to finish rather than steering into it. [Goal](#goals) commands are the exception.
+Slash commands (such as `/compact` or `/context`) wait for the current turn to finish rather than steering into it. [Goal](#goals) commands are the exception. Clicking **Send now** on a queued slash command stops the current turn and runs the command next.
 
 ## Queue messages offline on mobile
 
@@ -157,7 +157,7 @@ Dictate into the composer with the microphone button or `mod+shift+d` (web and d
 
 Queued messages appear at the end of the thread (web/desktop) or above the composer (mobile). From a queued message you can:
 
-- **Send now**: Injects it immediately into a running turn (or moves a slash command to the front of the queue).
+- **Send now**: Injects it immediately into a running turn, or stops the current turn to run a queued slash command next.
 - **Edit**: Opens the message and its attachments in the composer without losing your existing draft.
 - **Remove**: Cancels the queued message.
 

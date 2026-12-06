@@ -62,9 +62,17 @@ test("/compact sent while the agent works waits for the turn", WEB, async ({ t3,
     await t3.open(waiting);
     await screen.getByRole("button", "Send now").hover();
     await expect(
-      screen.getByText("Move this command to the front of the queue", { exact: false }),
+      screen.getByText("Stop the current turn and send this command", { exact: false }),
     ).toBeVisible();
     await app.screenshot("send-now-tooltip");
+    await screen.getByRole("button", "Send now").tap();
+    await expect(screen.getByText("Could not send queued message")).not.toBeVisible();
+    await expect(screen.getByRole("button", "Send now")).not.toBeVisible();
+    await expect(
+      screen.getByText("Stopped to send a queued command", { exact: false }),
+    ).toBeVisible();
+    await expect(screen.getByText("Context compaction")).toBeVisible();
+    await app.screenshot("send-now-sent");
   } finally {
     await runPromise(settings.restore);
   }
