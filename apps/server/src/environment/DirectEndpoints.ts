@@ -186,7 +186,14 @@ export const make = Effect.gen(function* () {
   yield* Effect.forkDetach(onCloudVm);
 
   const servedEndpoint = yield* Ref.make<Option.Option<string>>(Option.none());
+  let boundCaptureSeq = 0;
+  let latestBoundCapture: {
+    readonly seq: number;
+    readonly endpoints: ReadonlyArray<ServerDirectEndpoint>;
+  } | null = null;
   const resolveAvailable = Effect.fn("DirectEndpoints.resolveAvailable")(function* () {
+    const isCloudVm = yield* onCloudVm;
+    const captureSeq = ++boundCaptureSeq;
     const interfaces = NodeOS.networkInterfaces();
     const isolatedBridges =
       platform === "linux" && isWildcardHost(config.host)
@@ -194,19 +201,23 @@ export const make = Effect.gen(function* () {
             Effect.provideService(FileSystem.FileSystem, fileSystem),
           )
         : undefined;
-    const endpoints = [
-      ...resolveBoundEndpoints({
-        platform,
-        host: config.host,
-        port: config.port,
-        interfaces,
-        onCloudVm: yield* onCloudVm,
-        ...(isolatedBridges === undefined ? {} : { isolatedBridges }),
-      }),
-    ];
+    const bound = resolveBoundEndpoints({
+      platform,
+      host: config.host,
+      port: config.port,
+      interfaces,
+      onCloudVm: isCloudVm,
+      ...(isolatedBridges === undefined ? {} : { isolatedBridges }),
+    });
     const servedUrl = yield* Ref.get(servedEndpoint);
-    if (Option.isSome(servedUrl)) endpoints.push({ kind: "tailnet", httpBaseUrl: servedUrl.value });
-    return endpoints;
+    // Order by interface capture time so a slower bridge check cannot regress a newer sample.
+    const endpoints =
+      latestBoundCapture !== null && captureSeq < latestBoundCapture.seq
+        ? latestBoundCapture.endpoints
+        : (latestBoundCapture = { seq: captureSeq, endpoints: bound }).endpoints;
+    return Option.isSome(servedUrl)
+      ? [...endpoints, { kind: "tailnet" as const, httpBaseUrl: servedUrl.value }]
+      : endpoints;
   });
 
   const resolve = Effect.gen(function* () {
