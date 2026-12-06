@@ -71,6 +71,8 @@ function Probe({
     <>
       <button onClick={() => files.requestFile("f.txt")}>Open f</button>
       <button onClick={() => files.requestFile("a")}>Open a</button>
+      <button onClick={() => files.requestFile("e.txt")}>Open e</button>
+      <button onClick={() => files.retry("e.txt")}>Retry e</button>
       {files.renderableFiles.map((file) => (
         <div key={`${file.name}:${file.type}`}>
           <span>
@@ -144,6 +146,19 @@ it("retains on-screen and explicitly opened files through metadata insertion, re
   await expect.element(screen.getByText("f.txt:loaded")).toBeVisible();
   await act(() => registry.set(atom, loaded));
   await expect.element(screen.getByText("f.txt:loaded")).toBeVisible();
+
+  // An opened file whose background read later fails is read again as the user's on retry.
+  await userEvent.click(screen.getByRole("button", { name: "Open e" }));
+  await act(() => registry.set(automatic, AsyncResult.fail(new Error("refresh failed"))));
+  await userEvent.click(screen.getByRole("button", { name: "Retry e" }));
+  await expect
+    .poll(() =>
+      [...state.patches.keys()].some((key) => {
+        const [, path, background] = JSON.parse(key) as [string, string, boolean];
+        return path === "e.txt" && !background;
+      }),
+    )
+    .toBe(true);
 });
 
 const reads = () =>
