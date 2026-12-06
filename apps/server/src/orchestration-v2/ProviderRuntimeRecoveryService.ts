@@ -757,21 +757,7 @@ export const make = Effect.gen(function* () {
             payload: { ...providerTurn, status: "cancelled", completedAt: now },
           });
         }
-        for (const message of projection.messages.filter(
-          (candidate) => candidate.runId === run.id && candidate.streaming,
-        )) {
-          events.push({
-            id: yield* allocateEventId(),
-            type: "message.updated",
-            threadId: projection.thread.id,
-            runId: run.id,
-            ...(message.nodeId === null ? {} : { nodeId: message.nodeId }),
-            providerInstanceId: run.providerInstanceId,
-            occurredAt: now,
-            payload: { ...message, streaming: false, updatedAt: now },
-          });
-        }
-        for (const item of projection.turnItems.filter(
+        const interruptedItems = projection.turnItems.filter(
           (candidate) =>
             candidate.runId === run.id &&
             !unsentResumePromptIds.has(candidate.id) &&
@@ -792,7 +778,45 @@ export const make = Effect.gen(function* () {
             (candidate.status === "pending" ||
               candidate.status === "running" ||
               candidate.status === "waiting"),
-        )) {
+        );
+        const messages = new Map(
+          projection.messages
+            .filter((message) => message.runId === run.id && message.streaming)
+            .map((message) => [message.id, message]),
+        );
+        // Shutdown can land between the two writes for one reply. Only carry forward
+        // a newer extension. A shorter or different reply can be a provider rewrite.
+        const items = interruptedItems.map((item) => {
+          if (item.type !== "assistant_message" || !item.streaming) return item;
+          const message = messages.get(item.messageId);
+          if (message?.role !== "assistant" || message.text === item.text) return item;
+          if (
+            DateTime.isGreaterThan(message.updatedAt, item.updatedAt) &&
+            message.text.startsWith(item.text)
+          ) {
+            return { ...item, text: message.text };
+          }
+          if (
+            DateTime.isGreaterThan(item.updatedAt, message.updatedAt) &&
+            item.text.startsWith(message.text)
+          ) {
+            messages.set(message.id, { ...message, text: item.text });
+          }
+          return item;
+        });
+        for (const message of messages.values()) {
+          events.push({
+            id: yield* allocateEventId(),
+            type: "message.updated",
+            threadId: projection.thread.id,
+            runId: run.id,
+            ...(message.nodeId === null ? {} : { nodeId: message.nodeId }),
+            providerInstanceId: run.providerInstanceId,
+            occurredAt: now,
+            payload: { ...message, streaming: false, updatedAt: now },
+          });
+        }
+        for (const item of items) {
           // Cut native subagents do not resume; record them for the continuation to restart.
           if (run.status === "waiting") recordCancelledBackgroundItem(item);
           else if (item.type === "subagent" && item.origin === "provider_native")

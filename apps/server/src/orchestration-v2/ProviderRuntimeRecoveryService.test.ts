@@ -853,6 +853,8 @@ it.effect(
   () => {
     const threadId = ThreadId.make("thread_recovery_cancel");
     const runId = RunId.make("run_recovery_cancel");
+    const messageId = MessageId.make("message_recovery_cancel");
+    const replyText = "First paragraph.\n\nLast paragraph.";
     const attemptId = RunAttemptId.make("attempt_recovery_cancel");
     const rootNodeId = NodeId.make("node_recovery_cancel");
     const providerThreadId = ProviderThreadId.make("provider_thread_recovery_cancel");
@@ -907,7 +909,16 @@ it.effect(
       ],
       nodes: [{ id: rootNodeId, runId, status: "running" }],
       subagents: [],
-      messages: [{ id: MessageId.make("message_recovery_cancel"), runId, streaming: true }],
+      messages: [
+        {
+          id: messageId,
+          runId,
+          role: "assistant",
+          text: replyText,
+          updatedAt: DateTime.makeUnsafe(2000),
+          streaming: true,
+        },
+      ],
       turnItems: [
         {
           id: TurnItemId.make("turn_item_recovery_cancel"),
@@ -915,7 +926,18 @@ it.effect(
           nodeId: rootNodeId,
           status: "running",
         },
-        ...(["assistant_message", "reasoning", "proposed_plan"] as const).map((type) => ({
+        {
+          id: TurnItemId.make("turn_item_recovery_cancel_assistant_message"),
+          runId,
+          nodeId: rootNodeId,
+          type: "assistant_message",
+          messageId,
+          text: "First paragraph.",
+          updatedAt: DateTime.makeUnsafe(1000),
+          status: "running",
+          streaming: true,
+        },
+        ...(["reasoning", "proposed_plan"] as const).map((type) => ({
           id: TurnItemId.make(`turn_item_recovery_cancel_${type}`),
           runId,
           nodeId: rootNodeId,
@@ -987,7 +1009,11 @@ it.effect(
         ],
       );
       const messageEvent = events.find((event) => event.type === "message.updated");
-      assert.isFalse(messageEvent?.type === "message.updated" && messageEvent.payload.streaming);
+      assert.include(messageEvent?.payload, { streaming: false, text: replyText });
+      const reply = events.find(
+        (event) => event.type === "turn-item.updated" && event.payload.type === "assistant_message",
+      );
+      assert.include(reply?.payload, { text: replyText });
       const stoppedSession = events.find((event) => event.type === "provider-session.updated");
       assert.deepEqual(
         stoppedSession?.type === "provider-session.updated"
