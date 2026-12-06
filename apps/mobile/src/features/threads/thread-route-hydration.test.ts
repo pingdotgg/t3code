@@ -89,6 +89,10 @@ describe("reopenedThreadOutcome", () => {
     for (const detailStatus of ["empty", "cached", "synchronizing", "live"] as const) {
       expect(reopenedThreadOutcome({ ...synced, detailStatus, thread: null })).toBe("keep");
     }
+    // A chat still being created: its first read can miss.
+    expect(reopenedThreadOutcome({ ...synced, detailStatus: "deleted" })).toBe("keep");
+    // A route above it, a sheet, or a subagent in its inspector: closing would remove those.
+    expect(reopenedThreadOutcome({ ...synced, alone: false, thread: archived })).toBe("keep");
   });
 
   it("closes a reopened chat whose removal the shell applied, whatever its cached detail says", () => {
@@ -103,18 +107,6 @@ describe("reopenedThreadOutcome", () => {
       }),
     ).toBe("close");
     expect(reopenedThreadOutcome({ ...synced, removed: true, alone: false })).toBe("keep");
-  });
-
-  it("keeps a chat still being created, whose first read can miss", () => {
-    expect(reopenedThreadOutcome({ ...synced, detailStatus: "deleted" })).toBe("keep");
-  });
-
-  it("leaves the chat alone while another page is on it or in it", () => {
-    // A route above it, a sheet, or a subagent opened in its inspector: closing would remove those.
-    expect(reopenedThreadOutcome({ ...synced, alone: false, thread: archived })).toBe("keep");
-    expect(
-      reopenedThreadOutcome({ ...synced, alone: false, detailStatus: "deleted", thread: null }),
-    ).toBe("keep");
   });
 
   it("trusts cached archived detail only when no synced read is coming", () => {

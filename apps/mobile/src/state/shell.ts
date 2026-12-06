@@ -29,8 +29,8 @@ const shellStatus = (state: EnvironmentShellState) => state.status;
 const shellHasError = (state: EnvironmentShellState) => Option.isSome(state.error);
 // The empty placeholder stands until the environment has read its cached shell.
 const shellCacheRead = (state: EnvironmentShellState) => state !== EMPTY_SHELL_STATE;
-// Generation 0 is the cached shell: its rows can predate what happened while the app was closed.
-const shellSynced = (state: EnvironmentShellState) => state.generation !== 0;
+// Only a live shell has current rows: cached rows, and rows kept through a disconnect, can predate a removal.
+const shellSynced = (state: EnvironmentShellState) => state.status === "live";
 
 const shellCacheReadAtom = Atom.family((environmentId: EnvironmentId) =>
   Atom.make((get) => shellCacheRead(get(environmentShell.stateValueAtom(environmentId)))),
