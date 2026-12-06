@@ -22907,5 +22907,19 @@
   "dad537d19fd2b20d": [["free"], " livres de ", ["total"]],
   "5e392fe6184a9cfd": [["percent"], "% usado"],
   "41301931ddd142c7": [["used"], " de ", ["total"], " usados, ", ["free"], " livres"],
-  "8c4d63afc3ec27fc": "Pouco espaço em disco"
+  "8c4d63afc3ec27fc": "Pouco espaço em disco",
+  "e02c08b3f7ee2d96": "Falha no Tailscale Serve: permissão negada. Execute `sudo tailscale set --operator=$USER` uma vez nesta máquina.",
+  "b05e6d0bc568c501": "Falha no Tailscale Serve: permissão negada. Verifique as permissões do Tailscale nesta máquina.",
+  "9a9f9f40b394ac01": "Falha no Tailscale Serve: certificados HTTPS estão desativados na sua tailnet. Ative os certificados HTTPS em https://login.tailscale.com/admin/dns.",
+  "9daf34a49fe9bff1": [
+    "Falha no Tailscale Serve: a porta HTTPS ",
+    ["port"],
+    " já atende outro servidor ou aplicativo."
+  ],
+  "7be174c8de37d05f": "Falha no Tailscale Serve: sua porta HTTPS já atende outro servidor ou aplicativo.",
+  "d248b843419cb3d8": "Falha no Tailscale Serve: esta instalação do Tailscale só pode fazer proxy para localhost. Use --host 127.0.0.1 ou 0.0.0.0.",
+  "1a8744c7eb675632": "Falha no Tailscale Serve: o Tailscale não está em execução nesta máquina. Inicie o Tailscale e aguarde a conexão.",
+  "e3f6e442c1817acc": "Falha no Tailscale Serve: o Tailscale não está conectado à conta. Execute `tailscale up` nesta máquina.",
+  "c8720fc478f9ff61": "Falha no Tailscale Serve. Verifique se o Tailscale está em execução com MagicDNS e certificados HTTPS ativados.",
+  "2c09867c37cd5402": "Altere o Tailscale Serve onde o processo do servidor é iniciado."
 }

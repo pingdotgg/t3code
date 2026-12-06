@@ -14425,5 +14425,18 @@
   "3f48a92617b7e6ce": "Закреплённые",
   "f505b62311ba6476": "Другие окружения",
   "3b4b7b3a42fdd919": ["Открепить ", ["title"]],
-  "d026e4c5624bd14c": ["Закрепить ", ["title"]]
+  "d026e4c5624bd14c": ["Закрепить ", ["title"]],
+  "e02c08b3f7ee2d96": "Ошибка Tailscale Serve: доступ запрещён. Выполните один раз `sudo tailscale set --operator=$USER` на этой машине.",
+  "b05e6d0bc568c501": "Ошибка Tailscale Serve: доступ запрещён. Проверьте права доступа Tailscale на этой машине.",
+  "9a9f9f40b394ac01": "Ошибка Tailscale Serve: сертификаты HTTPS отключены в вашей tailnet. Включите сертификаты HTTPS на https://login.tailscale.com/admin/dns.",
+  "9daf34a49fe9bff1": [
+    "Ошибка Tailscale Serve: порт HTTPS ",
+    ["port"],
+    " уже используется другим сервером или приложением."
+  ],
+  "7be174c8de37d05f": "Ошибка Tailscale Serve: его порт HTTPS уже используется другим сервером или приложением.",
+  "d248b843419cb3d8": "Ошибка Tailscale Serve: эта установка Tailscale может проксировать только на localhost. Укажите --host 127.0.0.1 или 0.0.0.0.",
+  "1a8744c7eb675632": "Ошибка Tailscale Serve: Tailscale не запущен на этой машине. Запустите Tailscale и дождитесь подключения.",
+  "e3f6e442c1817acc": "Ошибка Tailscale Serve: не выполнен вход в Tailscale. Выполните `tailscale up` на этой машине.",
+  "c8720fc478f9ff61": "Ошибка Tailscale Serve. Проверьте, что Tailscale запущен, а MagicDNS и сертификаты HTTPS включены."
 }

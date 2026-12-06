@@ -283,35 +283,43 @@ describe("DesktopServerExposure", () => {
     );
   });
 
-  it.effect("persists tailscale serve preferences atomically and reports no-op updates", () =>
-    withHarness(
-      emptyNetworkInterfaces,
-      Effect.gen(function* () {
-        const serverExposure = yield* DesktopServerExposure.DesktopServerExposure;
-        const settings = yield* DesktopAppSettings.DesktopAppSettings;
+  it.effect(
+    "persists tailscale serve preferences atomically, relaunches on retry, and skips no-op disables",
+    () =>
+      withHarness(
+        emptyNetworkInterfaces,
+        Effect.gen(function* () {
+          const serverExposure = yield* DesktopServerExposure.DesktopServerExposure;
+          const settings = yield* DesktopAppSettings.DesktopAppSettings;
 
-        yield* settings.load;
-        yield* serverExposure.configureFromSettings({ port: 4173 });
+          yield* settings.load;
+          yield* serverExposure.configureFromSettings({ port: 4173 });
 
-        const changed = yield* serverExposure.setTailscaleServeEnabled({
-          enabled: true,
-          port: 8443,
-        });
-        assert.equal(changed.requiresRelaunch, true);
-        assert.equal(changed.state.tailscaleServeEnabled, true);
-        assert.equal(changed.state.tailscaleServePort, 8443);
+          const changed = yield* serverExposure.setTailscaleServeEnabled({
+            enabled: true,
+            port: 8443,
+          });
+          assert.equal(changed.requiresRelaunch, true);
+          assert.equal(changed.state.tailscaleServeEnabled, true);
+          assert.equal(changed.state.tailscaleServePort, 8443);
 
-        const unchanged = yield* serverExposure.setTailscaleServeEnabled({
-          enabled: true,
-          port: 8443,
-        });
-        assert.equal(unchanged.requiresRelaunch, false);
+          // Re-enabling an already-saved Serve setting still relaunches so a failed startup retries.
+          const retry = yield* serverExposure.setTailscaleServeEnabled({
+            enabled: true,
+            port: 8443,
+          });
+          assert.equal(retry.requiresRelaunch, true);
 
-        const persisted = yield* settings.get;
-        assert.equal(persisted.tailscaleServeEnabled, true);
-        assert.equal(persisted.tailscaleServePort, 8443);
-      }),
-    ),
+          const persisted = yield* settings.get;
+          assert.equal(persisted.tailscaleServeEnabled, true);
+          assert.equal(persisted.tailscaleServePort, 8443);
+
+          const disabled = yield* serverExposure.setTailscaleServeEnabled({ enabled: false });
+          assert.equal(disabled.requiresRelaunch, true);
+          const disabledAgain = yield* serverExposure.setTailscaleServeEnabled({ enabled: false });
+          assert.equal(disabledAgain.requiresRelaunch, false);
+        }),
+      ),
   );
 
   it.effect("keeps Tailscale-only hosts network-accessible", () =>

@@ -1487,6 +1487,8 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
                 { kind: "tailnet" as const, httpBaseUrl: "https://bench.ts.net/" },
               ]),
             ),
+          getTailscaleServeFailure: Effect.undefined,
+          streamTailscaleServeFailure: Stream.empty,
         }),
         Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
           getEnvironmentId: Effect.succeed(BENCH_ENV_ID),

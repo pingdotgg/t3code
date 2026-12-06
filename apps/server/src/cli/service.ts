@@ -1,10 +1,12 @@
 import * as NodeUtil from "node:util";
 
+import type { TailscaleServeFailure } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import { Command, Flag, GlobalFlag, Prompt } from "effect/cli";
 import { FetchHttpClient } from "effect/http";
@@ -14,7 +16,9 @@ import * as BootService from "../cloud/bootService.ts";
 import * as ServiceProtection from "../cloud/serviceProtection.ts";
 import { compareExactServiceVersions, SERVICE_ENV_FILE } from "../cloud/serviceProtocol.ts";
 import * as ServerConfig from "../config.ts";
+import { formatTailscaleServeFailureMessage } from "../environment/DirectEndpoints.ts";
 import * as ProcessRunner from "../processRunner.ts";
+import { isProcessAlive, readPersistedServerRuntimeState } from "../serverRuntimeState.ts";
 import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
 import { resolveEntryPath, resolveHostCliHint } from "./invocation.ts";
 
@@ -176,12 +180,33 @@ function formatProtection(
   ];
 }
 
+function formatTailscaleServeStatus(
+  failure: TailscaleServeFailure | undefined,
+  platform: NodeJS.Platform,
+): ReadonlyArray<string> {
+  if (failure === undefined) return [];
+  const message = formatTailscaleServeFailureMessage(failure, { platform }).replace(
+    /^Tailscale Serve /u,
+    "",
+  );
+  return [`  Tailscale Serve: ${message}`];
+}
+
 function formatServiceStatus(
   status: BootService.BootServiceStatus,
   cliVersion: string,
   commands: { readonly install: string; readonly restart: string; readonly update: string },
-  protection?: ServiceProtection.ServiceProtectionState,
+  options?: {
+    readonly protection?: ServiceProtection.ServiceProtectionState;
+    readonly tailscaleServeFailure?: TailscaleServeFailure;
+    readonly platform?: NodeJS.Platform;
+  },
 ): string {
+  const protection = options?.protection;
+  const tailscaleServe = formatTailscaleServeStatus(
+    options?.tailscaleServeFailure,
+    options?.platform ?? "linux",
+  );
   if (!status.supported) {
     return "T3 Code service\n  Status: unavailable on this machine\n  Supported on: Linux with systemd, macOS with launchd, Windows with Task Scheduler";
   }
@@ -211,6 +236,7 @@ function formatServiceStatus(
       `  Unit: ${status.unitPath}`,
       `  Logs: ${status.logPath}`,
       ...formatProtection(protection),
+      ...tailscaleServe,
       ...problems,
       `  Next: Run \`${commands.update}\` to match it, or pass \`--allow-downgrade\` to \`${commands.install}\` explicitly.`,
     ].join("\n");
@@ -221,6 +247,7 @@ function formatServiceStatus(
     `  Unit: ${status.unitPath}`,
     `  Logs: ${status.logPath}`,
     ...formatProtection(protection),
+    ...tailscaleServe,
     ...problems,
     ...(status.current ? [] : [`  Next: Run \`${commands.install}\` to repair it.`]),
   ].join("\n");
@@ -354,13 +381,25 @@ const serviceStatusCommand = Command.make("status", projectLocationFlags).pipe(
       flags,
       Effect.gen(function* () {
         const service = yield* BootService.BootService;
+        const serverConfig = yield* ServerConfig.ServerConfig;
         const path = yield* Path.Path;
+        const platform = yield* HostProcess.Platform;
         const status = yield* service.status;
         const protection =
-          status.installed && (yield* HostProcess.Platform) === "linux"
+          status.installed && platform === "linux"
             ? yield* ServiceProtection.readProtection(path.dirname(status.unitPath)).pipe(
                 Effect.provide(ProcessRunner.layer),
               )
+            : undefined;
+        const runtimeState =
+          status.installed && status.otherBaseDir === undefined
+            ? yield* readPersistedServerRuntimeState(serverConfig.serverRuntimeStatePath).pipe(
+                Effect.orElseSucceed(() => Option.none()),
+              )
+            : Option.none();
+        const tailscaleServeFailure =
+          Option.isSome(runtimeState) && isProcessAlive(runtimeState.value.pid)
+            ? runtimeState.value.tailscaleServeFailure
             : undefined;
         const commands = {
           install: yield* resolveHostCliHint("service install", flags.baseDir),
@@ -369,7 +408,13 @@ const serviceStatusCommand = Command.make("status", projectLocationFlags).pipe(
             status.installedVersion ?? packageJson.version,
           ]),
         };
-        yield* Console.log(formatServiceStatus(status, packageJson.version, commands, protection));
+        yield* Console.log(
+          formatServiceStatus(status, packageJson.version, commands, {
+            ...(protection === undefined ? {} : { protection }),
+            ...(tailscaleServeFailure === undefined ? {} : { tailscaleServeFailure }),
+            platform,
+          }),
+        );
       }),
     ),
   ),

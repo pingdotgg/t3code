@@ -13449,5 +13449,18 @@
   "3f48a92617b7e6ce": "Fästa",
   "f505b62311ba6476": "Andra miljöer",
   "3b4b7b3a42fdd919": ["Lossa ", ["title"]],
-  "d026e4c5624bd14c": ["Fäst ", ["title"]]
+  "d026e4c5624bd14c": ["Fäst ", ["title"]],
+  "e02c08b3f7ee2d96": "Tailscale Serve misslyckades: åtkomst nekad. Kör `sudo tailscale set --operator=$USER` en gång på den här datorn.",
+  "b05e6d0bc568c501": "Tailscale Serve misslyckades: åtkomst nekad. Kontrollera Tailscales behörigheter på den här datorn.",
+  "9a9f9f40b394ac01": "Tailscale Serve misslyckades: HTTPS-certifikat är inaktiverade för ditt tailnet. Aktivera HTTPS-certifikat på https://login.tailscale.com/admin/dns.",
+  "9daf34a49fe9bff1": [
+    "Tailscale Serve misslyckades: HTTPS-port ",
+    ["port"],
+    " används redan av en annan server eller app."
+  ],
+  "7be174c8de37d05f": "Tailscale Serve misslyckades: dess HTTPS-port används redan av en annan server eller app.",
+  "d248b843419cb3d8": "Tailscale Serve misslyckades: den här Tailscale-installationen kan bara proxya till localhost. Bind --host 127.0.0.1 eller 0.0.0.0 i stället.",
+  "1a8744c7eb675632": "Tailscale Serve misslyckades: Tailscale körs inte på den här datorn. Starta Tailscale och vänta tills det ansluter.",
+  "e3f6e442c1817acc": "Tailscale Serve misslyckades: Tailscale är inte inloggat. Kör `tailscale up` på den här datorn.",
+  "c8720fc478f9ff61": "Tailscale Serve misslyckades. Kontrollera att Tailscale körs och att MagicDNS och HTTPS-certifikat är aktiverade."
 }

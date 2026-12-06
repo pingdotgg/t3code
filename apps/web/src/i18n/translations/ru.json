@@ -24369,5 +24369,19 @@
   "dad537d19fd2b20d": ["Свободно ", ["free"], " из ", ["total"]],
   "5e392fe6184a9cfd": ["Занято ", ["percent"], "%"],
   "41301931ddd142c7": ["Занято ", ["used"], " из ", ["total"], ", свободно ", ["free"]],
-  "8c4d63afc3ec27fc": "Мало места на диске"
+  "8c4d63afc3ec27fc": "Мало места на диске",
+  "e02c08b3f7ee2d96": "Ошибка Tailscale Serve: доступ запрещён. Выполните один раз `sudo tailscale set --operator=$USER` на этой машине.",
+  "b05e6d0bc568c501": "Ошибка Tailscale Serve: доступ запрещён. Проверьте права доступа Tailscale на этой машине.",
+  "9a9f9f40b394ac01": "Ошибка Tailscale Serve: сертификаты HTTPS отключены в вашей tailnet. Включите сертификаты HTTPS на https://login.tailscale.com/admin/dns.",
+  "9daf34a49fe9bff1": [
+    "Ошибка Tailscale Serve: порт HTTPS ",
+    ["port"],
+    " уже используется другим сервером или приложением."
+  ],
+  "7be174c8de37d05f": "Ошибка Tailscale Serve: его порт HTTPS уже используется другим сервером или приложением.",
+  "d248b843419cb3d8": "Ошибка Tailscale Serve: эта установка Tailscale может проксировать только на localhost. Укажите --host 127.0.0.1 или 0.0.0.0.",
+  "1a8744c7eb675632": "Ошибка Tailscale Serve: Tailscale не запущен на этой машине. Запустите Tailscale и дождитесь подключения.",
+  "e3f6e442c1817acc": "Ошибка Tailscale Serve: не выполнен вход в Tailscale. Выполните `tailscale up` на этой машине.",
+  "c8720fc478f9ff61": "Ошибка Tailscale Serve. Проверьте, что Tailscale запущен, а MagicDNS и сертификаты HTTPS включены.",
+  "2c09867c37cd5402": "Измените настройки Tailscale Serve там, где запускается процесс сервера."
 }

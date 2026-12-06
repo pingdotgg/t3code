@@ -487,4 +487,33 @@ describe("applyServerConfigProjection checkStampsUpdated", () => {
     });
     expect(Option.getOrThrow(unchanged).config).toBe(config);
   });
+
+  it("sets and clears tailscaleServeFailure on discoveryUpdated", () => {
+    const initial = Option.some({
+      config: {
+        providers: [],
+        settings: DEFAULT_SERVER_SETTINGS,
+      } as unknown as ServerConfig,
+      latestEvent: {} as ServerConfigStreamEvent,
+      source: "live" as const,
+    });
+
+    const failed = applyServerConfigProjection(initial, {
+      version: 1,
+      type: "discoveryUpdated",
+      payload: { tailscaleServeFailure: { reason: "https-disabled", servePort: 443 } },
+    });
+    expect(Option.getOrThrow(failed).config.tailscaleServeFailure).toEqual({
+      reason: "https-disabled",
+      servePort: 443,
+    });
+
+    const cleared = applyServerConfigProjection(failed, {
+      version: 1,
+      type: "discoveryUpdated",
+      payload: { tailscaleServeFailure: null },
+    });
+    expect(Option.getOrThrow(cleared).config.tailscaleServeFailure).toBeUndefined();
+    expect("tailscaleServeFailure" in Option.getOrThrow(cleared).config).toBe(false);
+  });
 });

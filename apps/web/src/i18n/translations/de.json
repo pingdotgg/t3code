@@ -22966,5 +22966,19 @@
   "dad537d19fd2b20d": [["free"], " frei von ", ["total"]],
   "5e392fe6184a9cfd": [["percent"], "% belegt"],
   "41301931ddd142c7": [["used"], " von ", ["total"], " belegt, ", ["free"], " frei"],
-  "8c4d63afc3ec27fc": "Wenig Speicherplatz"
+  "8c4d63afc3ec27fc": "Wenig Speicherplatz",
+  "e02c08b3f7ee2d96": "Tailscale Serve fehlgeschlagen: Zugriff verweigert. Führe einmalig `sudo tailscale set --operator=$USER` auf diesem Gerät aus.",
+  "b05e6d0bc568c501": "Tailscale Serve fehlgeschlagen: Zugriff verweigert. Prüfe die Tailscale-Berechtigungen auf diesem Gerät.",
+  "9a9f9f40b394ac01": "Tailscale Serve fehlgeschlagen: HTTPS-Zertifikate sind für dein Tailnet deaktiviert. Aktiviere HTTPS-Zertifikate unter https://login.tailscale.com/admin/dns.",
+  "9daf34a49fe9bff1": [
+    "Tailscale Serve fehlgeschlagen: HTTPS-Port ",
+    ["port"],
+    " wird bereits von einem anderen Server oder einer anderen App verwendet."
+  ],
+  "7be174c8de37d05f": "Tailscale Serve fehlgeschlagen: Der HTTPS-Port wird bereits von einem anderen Server oder einer anderen App verwendet.",
+  "d248b843419cb3d8": "Tailscale Serve fehlgeschlagen: Diese Tailscale-Installation kann nur an localhost weiterleiten. Verwende stattdessen --host 127.0.0.1 oder 0.0.0.0.",
+  "1a8744c7eb675632": "Tailscale Serve fehlgeschlagen: Tailscale läuft auf diesem Gerät nicht. Starte Tailscale und warte auf die Verbindung.",
+  "e3f6e442c1817acc": "Tailscale Serve fehlgeschlagen: Tailscale ist nicht angemeldet. Führe `tailscale up` auf diesem Gerät aus.",
+  "c8720fc478f9ff61": "Tailscale Serve fehlgeschlagen. Prüfe, ob Tailscale läuft und MagicDNS sowie HTTPS-Zertifikate aktiviert sind.",
+  "2c09867c37cd5402": "Ändere Tailscale Serve dort, wo der Serverprozess gestartet wird."
 }

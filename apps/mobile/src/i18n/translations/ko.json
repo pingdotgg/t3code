@@ -12765,5 +12765,18 @@
   "3f48a92617b7e6ce": "고정됨",
   "f505b62311ba6476": "기타 환경",
   "3b4b7b3a42fdd919": [["title"], " 고정 해제"],
-  "d026e4c5624bd14c": [["title"], " 고정"]
+  "d026e4c5624bd14c": [["title"], " 고정"],
+  "e02c08b3f7ee2d96": "Tailscale Serve 실패: 권한이 거부되었습니다. 이 머신에서 `sudo tailscale set --operator=$USER`를 한 번 실행하세요.",
+  "b05e6d0bc568c501": "Tailscale Serve 실패: 권한이 거부되었습니다. 이 머신의 Tailscale 권한을 확인하세요.",
+  "9a9f9f40b394ac01": "Tailscale Serve 실패: tailnet에서 HTTPS 인증서가 비활성화되어 있습니다. https://login.tailscale.com/admin/dns 에서 HTTPS 인증서를 활성화하세요.",
+  "9daf34a49fe9bff1": [
+    "Tailscale Serve 실패: HTTPS 포트 ",
+    ["port"],
+    "이(가) 이미 다른 서버나 앱에서 사용 중입니다."
+  ],
+  "7be174c8de37d05f": "Tailscale Serve 실패: 해당 HTTPS 포트가 이미 다른 서버나 앱에서 사용 중입니다.",
+  "d248b843419cb3d8": "Tailscale Serve 실패: 이 Tailscale 설치에서는 localhost로만 프록시할 수 있습니다. 대신 --host 127.0.0.1 또는 0.0.0.0으로 바인딩하세요.",
+  "1a8744c7eb675632": "Tailscale Serve 실패: 이 머신에서 Tailscale이 실행 중이지 않습니다. Tailscale을 시작하고 연결될 때까지 기다리세요.",
+  "e3f6e442c1817acc": "Tailscale Serve 실패: Tailscale에 로그인되어 있지 않습니다. 이 머신에서 `tailscale up`을 실행하세요.",
+  "c8720fc478f9ff61": "Tailscale Serve에 실패했습니다. Tailscale이 실행 중이며 MagicDNS와 HTTPS 인증서가 활성화되어 있는지 확인하세요."
 }

@@ -22597,5 +22597,19 @@
   "dad537d19fd2b20d": [["free"], " free of ", ["total"]],
   "5e392fe6184a9cfd": [["percent"], "% used"],
   "41301931ddd142c7": [["used"], " of ", ["total"], " used, ", ["free"], " free"],
-  "8c4d63afc3ec27fc": "Running low on disk space"
+  "8c4d63afc3ec27fc": "Running low on disk space",
+  "e02c08b3f7ee2d96": "Tailscale Serve failed: permission denied. Run `sudo tailscale set --operator=$USER` once on this machine.",
+  "b05e6d0bc568c501": "Tailscale Serve failed: permission denied. Check Tailscale permissions on this machine.",
+  "9a9f9f40b394ac01": "Tailscale Serve failed: HTTPS certificates are disabled on your tailnet. Enable HTTPS certificates at https://login.tailscale.com/admin/dns.",
+  "9daf34a49fe9bff1": [
+    "Tailscale Serve failed: HTTPS port ",
+    ["port"],
+    " already serves another server or app."
+  ],
+  "7be174c8de37d05f": "Tailscale Serve failed: its HTTPS port already serves another server or app.",
+  "d248b843419cb3d8": "Tailscale Serve failed: this Tailscale install can only proxy to localhost. Bind --host 127.0.0.1 or 0.0.0.0 instead.",
+  "1a8744c7eb675632": "Tailscale Serve failed: Tailscale is not running on this machine. Start Tailscale and wait for it to connect.",
+  "e3f6e442c1817acc": "Tailscale Serve failed: Tailscale is not signed in. Run `tailscale up` on this machine.",
+  "c8720fc478f9ff61": "Tailscale Serve failed. Check that Tailscale is running with MagicDNS and HTTPS certificates enabled.",
+  "2c09867c37cd5402": "Change Tailscale Serve where the server process is launched."
 }

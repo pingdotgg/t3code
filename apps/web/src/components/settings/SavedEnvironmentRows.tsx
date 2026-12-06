@@ -25,6 +25,7 @@ import {
   connectionStatusText,
   environmentMcpUrl,
   localEnvironmentMcpUrl,
+  tailscaleServeFailureMessage,
   type ConnectionCatalogEntry,
 } from "@t3tools/client-runtime/connection";
 import * as Option from "effect/Option";
@@ -203,6 +204,14 @@ export function SavedBackendListRow({
   };
   const { copyToClipboard: copyMcpUrl } = useCopyMcpUrl();
   const versionMismatch = resolveServerConfigVersionMismatch(environment.serverConfig, messages);
+  const tailscaleServeFailure =
+    enabled && isConnected
+      ? tailscaleServeFailureMessage(
+          environment.serverConfig?.tailscaleServeFailure,
+          environment.serverConfig?.environment.platform.os,
+          messages,
+        )
+      : null;
   const serverUpdateState = useAtomValue(serverEnvironment.updateStateAtom(environmentId));
   const resumingServerUpdate =
     serverUpdateState.status === "running" && serverUpdateState.stage === "resuming";
@@ -362,6 +371,9 @@ export function SavedBackendListRow({
               expanded={diagnosisOpen}
               onToggle={() => setDiagnosisOpen((open) => !open)}
             />
+          ) : null}
+          {tailscaleServeFailure ? (
+            <p className="mt-1 text-xs text-destructive">{tailscaleServeFailure}</p>
           ) : null}
           {serverUpdateState.status !== "idle" ? (
             <div className="mt-1 max-w-md">

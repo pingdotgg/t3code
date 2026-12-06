@@ -395,7 +395,10 @@ const withLateConfigDiscovery = <E, R>(
   liveUpdates: Stream.Stream<ServerConfigStreamEvent, E, R>,
   launcher: EditorDiscovery,
   remoteOpenTargets: Pick<RemoteOpenTargets.RemoteOpenTargets["Service"], "resolveTargets">,
-  directEndpoints: Pick<DirectEndpoints.DirectEndpoints["Service"], "resolve">,
+  directEndpoints: Pick<
+    DirectEndpoints.DirectEndpoints["Service"],
+    "resolve" | "streamTailscaleServeFailure"
+  >,
   environmentLabel: Effect.Effect<string>,
   options?: { readonly discoveryDeltas?: boolean },
 ) => {
@@ -453,9 +456,20 @@ const withLateConfigDiscovery = <E, R>(
     Stream.map((endpoints) => ({ type: "directEndpointsResolved" as const, endpoints })),
   );
 
+  const tailscaleServeFailureUpdates = directEndpoints.streamTailscaleServeFailure.pipe(
+    Stream.catchCause(() => Stream.empty),
+    Stream.map((failure) => ({ type: "tailscaleServeFailureUpdated" as const, failure })),
+  );
+
   return Stream.merge(
     labelledUpdates,
-    Stream.merge(lateEditorConfig, Stream.merge(lateRemoteOpenTargets, lateDirectEndpoints)),
+    Stream.merge(
+      lateEditorConfig,
+      Stream.merge(
+        lateRemoteOpenTargets,
+        Stream.merge(lateDirectEndpoints, tailscaleServeFailureUpdates),
+      ),
+    ),
   ).pipe(
     Stream.mapAccum(
       (): ClientServerConfig => config,
@@ -506,6 +520,33 @@ const withLateConfigDiscovery = <E, R>(
                       version: 1,
                       type: "discoveryUpdated",
                       payload: { directEndpoints: event.endpoints },
+                    }
+                  : { version: 1, type: "snapshot", config: next },
+              ],
+            ];
+          }
+          case "tailscaleServeFailureUpdated": {
+            if (
+              DirectEndpoints.sameTailscaleServeFailure(
+                current.tailscaleServeFailure,
+                event.failure,
+              )
+            ) {
+              return [current, []];
+            }
+            const { tailscaleServeFailure: _previous, ...rest } = current;
+            const next =
+              event.failure === undefined
+                ? rest
+                : { ...rest, tailscaleServeFailure: event.failure };
+            return [
+              next,
+              [
+                discoveryDeltas
+                  ? {
+                      version: 1,
+                      type: "discoveryUpdated",
+                      payload: { tailscaleServeFailure: event.failure ?? null },
                     }
                   : { version: 1, type: "snapshot", config: next },
               ],
@@ -2424,6 +2465,7 @@ export const layerWsRpc = (
           auth,
           scratchWorkspaceRoot,
           lastEventLoopStall,
+          tailscaleServeFailure,
         } = yield* Effect.all(
           {
             keybindingsConfig: options.omitKeybindings
@@ -2435,6 +2477,7 @@ export const layerWsRpc = (
             auth: serverAuth.getDescriptor(),
             scratchWorkspaceRoot: managedFolders.scratchRoot,
             lastEventLoopStall: eventLoopMonitor.latestNoticeableStall,
+            tailscaleServeFailure: directEndpoints.getTailscaleServeFailure,
           },
           { concurrency: "unbounded" },
         );
@@ -2535,6 +2578,7 @@ export const layerWsRpc = (
           }),
           newProjectsRoot: managedFolders.namedProjectsRoot,
           ...(lastEventLoopStall === undefined ? {} : { lastEventLoopStall }),
+          ...(tailscaleServeFailure === undefined ? {} : { tailscaleServeFailure }),
           serverTime: DateTime.formatIso(yield* DateTime.now),
         };
       });
@@ -4562,7 +4606,10 @@ export const layerWsRpc = (
                     externalLauncher.resolveSettledFileManagerRevealKind(),
                 },
                 { resolveTargets: () => remoteOpenTargets.resolveSettledTargets() },
-                { resolve: () => directDiscovery.settled },
+                {
+                  resolve: () => directDiscovery.settled,
+                  streamTailscaleServeFailure: directEndpoints.streamTailscaleServeFailure,
+                },
                 serverEnvironment.getDescriptor.pipe(Effect.map((descriptor) => descriptor.label)),
                 { discoveryDeltas: input.discoveryDeltas === true },
               );
