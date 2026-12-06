@@ -9,6 +9,7 @@ import * as Schema from "effect/Schema";
 
 import {
   buildClaudeCapabilitiesProbeQueryOptions,
+  probeClaudeCapabilities,
   probeClaudeWorkspaceSnapshot,
 } from "./ClaudeProvider.ts";
 
@@ -59,5 +60,49 @@ it.effect("keeps the machine's slash commands while a workspace probe fails", ()
       ["compact", "code-review"],
     );
     assert.strictEqual(snapshot.slashCommandsPending, true);
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("ignores non-string slash command fields from Claude initialization", () =>
+  Effect.gen(function* () {
+    const query = vi.spyOn(ClaudeSdk, "query").mockImplementation(
+      () =>
+        ({
+          initializationResult: () =>
+            Promise.resolve({
+              commands: [
+                {
+                  name: "backup-setup",
+                  description: "Set up backups",
+                  argumentHint: ["setup|restore|status"],
+                },
+                {
+                  name: "numeric-description",
+                  description: 42,
+                  argumentHint: "[target]",
+                },
+                {
+                  name: ["bad-name"],
+                  description: "Ignored",
+                  argumentHint: "ignored",
+                },
+                null,
+              ],
+            }),
+        }) as unknown as ReturnType<typeof ClaudeSdk.query>,
+    );
+    yield* Effect.addFinalizer(() => Effect.sync(() => query.mockRestore()));
+
+    const capabilities = yield* probeClaudeCapabilities(
+      yield* decodeClaudeSettings({ binaryPath: "claude" }),
+      { PATH: hostPath },
+      undefined,
+      false,
+    );
+
+    assert.deepEqual(capabilities.slashCommands, [
+      { name: "backup-setup", description: "Set up backups" },
+      { name: "numeric-description", input: { hint: "[target]" } },
+    ]);
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );

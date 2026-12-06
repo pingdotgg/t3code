@@ -295,7 +295,8 @@ export function buildClaudeCapabilitiesProbeQueryOptions(input: {
   };
 }
 
-function nonEmptyProbeString(value: string): string | undefined {
+function nonEmptyProbeString(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
   const candidate = value.trim();
   return candidate ? candidate : undefined;
 }
@@ -383,8 +384,12 @@ function parseClaudeEffortCapSources(
 function parseClaudeInitializationCommands(
   commands: ReadonlyArray<ClaudeSlashCommand> | undefined,
 ): ReadonlyArray<ServerProviderSlashCommand> {
+  const entries: ReadonlyArray<ClaudeSlashCommand> = Array.isArray(commands) ? commands : [];
   return dedupeSlashCommands(
-    (commands ?? []).flatMap((command) => {
+    entries.flatMap((command) => {
+      if (!command || typeof command !== "object") {
+        return [];
+      }
       const name = nonEmptyProbeString(command.name);
       if (!name) {
         return [];
