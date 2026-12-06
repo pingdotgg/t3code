@@ -1363,7 +1363,10 @@ function UsageEnvironmentFilter({
 
   return (
     <Menu open={menuOpen} onOpenChange={setMenuOpen}>
-      <MenuTrigger render={<InlineButton />} className="group/usage-environment min-w-0 max-w-full sm:shrink">
+      <MenuTrigger
+        render={<InlineButton />}
+        className="group/usage-environment min-w-0 max-w-full sm:shrink"
+      >
         {/* The leading glyph doubles as the issue status, so the picker keeps
             its width while environments report. */}
         <span className="mr-1.5 flex size-3.5 shrink-0 items-center justify-center">

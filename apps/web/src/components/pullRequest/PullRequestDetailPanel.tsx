@@ -2281,7 +2281,10 @@ export function PullRequestDetailPanel({
                     item.value === "code" || pullRequestTabUsesActivity(item.value)
                       ? () => {
                           clearTimeout(tabIntentTimer.current);
-                          tabIntentTimer.current = setTimeout(() => handleTabIntent(item.value), 150);
+                          tabIntentTimer.current = setTimeout(
+                            () => handleTabIntent(item.value),
+                            150,
+                          );
                         }
                       : undefined
                   }
