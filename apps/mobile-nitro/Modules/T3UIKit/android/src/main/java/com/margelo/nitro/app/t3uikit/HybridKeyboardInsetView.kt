@@ -5,8 +5,10 @@ import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.inputmethod.InputMethodManager
 import android.widget.ImageButton
 import android.widget.ImageView
 import androidx.core.view.ViewCompat
@@ -61,6 +63,8 @@ private class KeyboardInsetHostView(context: Context) : NitroViewGroup(context) 
 
   private var imeBottomPx = 0
   private var boundList: EndAnchoredList? = null
+  private val keyboardDismissDragPx = 16 * density
+  private var dragStartY: Float? = null
 
   var anchorsToEnd: Boolean = false
     set(value) {
@@ -243,6 +247,40 @@ private class KeyboardInsetHostView(context: Context) : NitroViewGroup(context) 
     if (indexOfChild(scrollToEndButton) != childCount - 1) {
       scrollToEndButton.bringToFront()
     }
+  }
+
+  // The composer floats above the keyboard, so nothing closes it while the chat scrolls. Close it
+  // once a drag on the list heads toward older messages.
+  override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+    when (ev.actionMasked) {
+      MotionEvent.ACTION_DOWN ->
+        dragStartY = if (anchorsToEnd && imeBottomPx > 0 && isOverList(ev.x, ev.y)) ev.y else null
+      MotionEvent.ACTION_MOVE -> {
+        val start = dragStartY
+        if (start != null && ev.y - start > keyboardDismissDragPx) {
+          dragStartY = null
+          val focused = findFocus()
+          context.getSystemService(InputMethodManager::class.java)
+            ?.hideSoftInputFromWindow(windowToken, 0)
+          focused?.clearFocus()
+        }
+      }
+      MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> dragStartY = null
+    }
+    return super.dispatchTouchEvent(ev)
+  }
+
+  private fun isOverList(x: Float, y: Float): Boolean {
+    for (i in childCount - 1 downTo 0) {
+      val child = getChildAt(i)
+      if (child === scrollToEndButton || child.visibility != View.VISIBLE) continue
+      if (x >= child.left + child.translationX && x < child.right + child.translationX &&
+        y >= child.top + child.translationY && y < child.bottom + child.translationY
+      ) {
+        return child is HybridListView.ListViewShell
+      }
+    }
+    return false
   }
 
   override fun onAttachedToWindow() {
