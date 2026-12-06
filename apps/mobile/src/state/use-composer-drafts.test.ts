@@ -325,7 +325,7 @@ afterEach(() => {
   appAtomRegistry.set(stickyComposerModelSelectionAtom, null);
   appAtomRegistry.set(modelOptionMemoryAtom, {});
   appAtomRegistry.set(threadOutboxManager.queuedMessagesByThreadKeyAtom, {});
-  composerAttachmentCleanupMocks.remove.mockClear();
+  composerAttachmentCleanupMocks.remove.mockReset();
   composerAttachmentCleanupMocks.releaseUploads.mockReset();
   composerAttachmentCleanupMocks.releaseUploads.mockResolvedValue(undefined);
   incomingShareStorageMocks.load.mockReset();
@@ -784,7 +784,28 @@ describe("mobile composer drafts", () => {
         fileUri: "file:///image.png",
         previewUri: "file:///image.png",
       };
-      appendComposerDraftAttachments(key, [file, image], { appendReference: true });
+      if (mimeType === "video/mp4") {
+        // Older drafts could store an inline video reference.
+        const record = {
+          version: 1 as const,
+          contextId: ComposerContextId.make(file.id),
+          kind: "file" as const,
+          attachmentId: file.id,
+          label: file.name,
+          name: file.name,
+          mimeType: file.mimeType,
+          sizeBytes: file.sizeBytes,
+        };
+        appAtomRegistry.set(composerDraftsAtom, {
+          [key]: {
+            text: formatComposerContextReference(record),
+            context: { version: 1, records: [record] },
+            attachments: [file, image],
+          },
+        });
+      } else {
+        appendComposerDraftAttachments(key, [file, image], { appendReference: true });
+      }
       expect(getComposerDraftSnapshot(key).text).not.toContain("image.png");
       const fileLink = formatComposerContextReference(
         getComposerDraftSnapshot(key).context!.records[0]!,
@@ -951,14 +972,14 @@ describe("mobile composer drafts", () => {
     };
     const options = { appendReference: true } as const;
 
-    it("never adds an inline reference for an image, and always chips other files", () => {
+    it("shows videos as attachments without inserting a file reference", () => {
       const key = "environment-1:image-only-draft";
       expect(appendComposerDraftAttachments(key, [image, pickedImage, video, notes], options)).toBe(
         0,
       );
       const empty = getComposerDraftSnapshot(key);
       expect(empty.text).toBe(
-        "![scan.jpg](t3-context://v1/image/picked-image) [clip.mp4](t3-context://v1/file/clip) [notes.txt](t3-context://v1/file/notes) ",
+        "![scan.jpg](t3-context://v1/image/picked-image) [notes.txt](t3-context://v1/file/notes) ",
       );
       expect(empty.attachments).toEqual([image, pickedImage, video, notes]);
 
@@ -968,6 +989,26 @@ describe("mobile composer drafts", () => {
       expect(appendComposerDraftAttachments(textKey, [image], { ...options, insertion })).toBe(0);
       expect(getComposerDraftSnapshot(textKey).text).toBe("Look at ");
       expect(getComposerDraftSnapshot(textKey).attachments).toEqual([image]);
+
+      const videoKey = "environment-1:video-with-text-draft";
+      setComposerDraftText(videoKey, "Look at this");
+      const videoInsertion = captureComposerDraftInsertion(videoKey, { start: 2, end: 7 });
+      const genericVideo = {
+        ...video,
+        id: "generic-video",
+        name: "clip.MOV",
+        mimeType: "application/octet-stream",
+      };
+      expect(
+        appendComposerDraftAttachments(videoKey, [video, genericVideo], {
+          ...options,
+          insertion: videoInsertion,
+        }),
+      ).toBe(0);
+      expect(getComposerDraftSnapshot(videoKey).text).toBe("Look at this");
+      expect(getComposerDraftSnapshot(videoKey).attachments).toEqual([video, genericVideo]);
+      setComposerDraftText(videoKey, "Look at this video");
+      expect(getComposerDraftSnapshot(videoKey).attachments).toEqual([video, genericVideo]);
     });
 
     it("treats a prompt holding only chips as empty and leaves its selected chip in place", () => {

@@ -1,5 +1,8 @@
 # Contributing
 
+This guide covers contributions to upstream T3 Code. For pull requests targeting the Halo fork,
+follow [Halo's pull request guidance](AGENTS.md#pull-requests).
+
 T3 Code is a project built by and for the community of agentic devs pushing the absolute limits of
 modern AI tools.
 

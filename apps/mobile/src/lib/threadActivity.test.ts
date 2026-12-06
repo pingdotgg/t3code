@@ -79,6 +79,34 @@ it("hides MCP sign-in notices from any provider but keeps other system notices",
   expect(buildThreadFeed(rows.slice(0, 2))).toEqual([]);
 });
 
+it("hides Codex MCP startup failures while retaining other notices", () => {
+  const startup = {
+    ...base("startup", "2026-08-29T00:00:00.000Z", 1),
+    nativeItemRef: {
+      driver: ProviderDriverKind.make("codex"),
+      nativeId: "mcp-startup-failed:turn:unreal-mcp",
+      strength: "weak" as const,
+    },
+    type: "system_notice" as const,
+    message: "MCP client failed to start",
+  };
+  const ordinary = {
+    ...base("ordinary", "2026-08-29T00:00:00.000Z", 2),
+    nativeItemRef: {
+      driver: ProviderDriverKind.make("codex"),
+      nativeId: "other",
+      strength: "weak" as const,
+    },
+    type: "system_notice" as const,
+    message: "Other failure",
+  };
+  const rows = [projected(startup, 0), projected(ordinary, 1)];
+  const summaries = buildThreadFeed(rows).flatMap((entry) =>
+    entry.type === "activity-group" ? entry.activities.map((activity) => activity.summary) : [],
+  );
+  expect(summaries).toEqual(["Other failure"]);
+});
+
 it("shows a captured MCP app for a failed deferred write", () => {
   const mcpApp = {
     attachmentId: "deferred-app-html",

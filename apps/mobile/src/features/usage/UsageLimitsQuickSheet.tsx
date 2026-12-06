@@ -32,10 +32,8 @@ import { SheetHeader } from "../../components/ui/SheetHeader";
 import type { MessageResolver } from "../../i18n/messages";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { relativeTime } from "../../lib/time";
-import { NativeStackScreenOptions } from "../../native/StackHeader";
 import { mobilePreferencesAtom } from "../../state/preferences";
 import { environmentPresentations } from "../../state/presentation";
-import { useContentFitSheetDetents } from "../layout/useContentFitSheetDetents";
 import {
   antigravityQuotaWindow,
   QUOTA_CLOCK_SKEW_MS,
@@ -66,7 +64,6 @@ export function UsageLimitsQuickSheet() {
   const m = useMessages();
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
-  const sheetFit = useContentFitSheetDetents(0.5);
   const limits = useRefreshLimits();
   const [opening, setOpening] = useState(true);
   const refreshOnOpen = useEffectEvent(() => {
@@ -106,7 +103,6 @@ export function UsageLimitsQuickSheet() {
 
   return (
     <View collapsable={false} className="flex-1 bg-sheet">
-      <NativeStackScreenOptions options={sheetFit.options} />
       <SheetHeader title={gt`Usage limits`} onClose={() => navigation.goBack()} />
       <ScreenContent>
         <ScrollView
@@ -115,7 +111,6 @@ export function UsageLimitsQuickSheet() {
           contentInsetAdjustmentBehavior="automatic"
           nestedScrollEnabled
           showsVerticalScrollIndicator={false}
-          onContentSizeChange={sheetFit.onContentSizeChange}
           contentContainerClassName="gap-3 px-4 pt-3"
           contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 12) + 8 }}
         >
