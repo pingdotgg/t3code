@@ -11444,7 +11444,6 @@
   "9fcf43f2644e7fe9": "Supported providers approve routine actions; others still ask.",
   "782f53e41d8cb118": "Full access",
   "6420d1b544e25bc0": "Allow commands and edits without prompts.",
-  "e42976095384db57": [["label"], ", ", ["summary"]],
   "ae34c537dfc5679e": "Provider-managed agent",
   "3c857a9759c68dc6": "Regenerating…",
   "a63790d180d14271": "Regenerate title",
@@ -13334,5 +13333,28 @@
   "7d8b2932ec87f090": "High memory",
   "676ccd5d97f3bdfc": "Low disk space",
   "7dc250688f771cd6": "High load",
-  "e9257be85e7c50a6": "System pressure"
+  "e9257be85e7c50a6": "System pressure",
+  "5dc1983b124a8cc9": "Running",
+  "969c6dfdfacd5f51": "Needs attention",
+  "335c96010fc1e5a6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " side chat"],
+        "other": [["count"], " side chats"]
+      }
+    ]
+  ],
+  "2e10e674de7e474e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " preview"],
+        "other": [["count"], " previews"]
+      }
+    ]
+  ],
+  "74a8b74b9b313558": "Choose a transcription provider in Settings → Voice to dictate on this device."
 }

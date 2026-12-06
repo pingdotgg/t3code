@@ -2552,7 +2552,10 @@ function renderFeedEntry(
               className="min-w-0 rounded-[20px]"
               style={{
                 ...props.userBubbleSurface,
-                borderWidth: StyleSheet.hairlineWidth,
+                borderWidth:
+                  props.userBubbleSurface.borderColor === "transparent"
+                    ? 0
+                    : StyleSheet.hairlineWidth,
                 maxWidth: props.duoColumns ? "85%" : props.userBubbleMaxWidth,
                 ...(!bubbleBodyVisible
                   ? null

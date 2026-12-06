@@ -194,34 +194,48 @@ export function ComposerSurface(props: {
   }));
   const layoutTransition = shouldAnimate ? COMPOSER_LAYOUT_TRANSITION : undefined;
 
+  const hasBorder = surfaceTokens.composer.borderColor !== "transparent";
+  const shadowStyle =
+    surfaceTokens.shadowOpacity > 0
+      ? {
+          shadowColor: "#000000",
+          shadowOffset: { width: 0, height: 1 },
+          shadowOpacity: surfaceTokens.shadowOpacity,
+          shadowRadius: 3,
+          elevation: 2,
+        }
+      : undefined;
+
   // Keep the background's clip in sync with the changing composer shape.
   return (
-    <Animated.View
-      layout={layoutTransition}
-      style={[
-        animatedShapeStyle,
-        {
-          overflow: "hidden",
-        },
-      ]}
-    >
+    <Animated.View layout={layoutTransition} style={[animatedShapeStyle, shadowStyle]}>
       <Animated.View
-        pointerEvents="none"
         layout={layoutTransition}
         style={[
-          StyleSheet.absoluteFill,
-          { borderWidth: StyleSheet.hairlineWidth },
-          surfaceTokens.composer,
           animatedShapeStyle,
+          {
+            overflow: "hidden",
+          },
         ]}
-      />
-      <Animated.View
-        collapsable={false}
-        className={props.tone === "warning" ? "bg-warning" : undefined}
-        layout={layoutTransition}
-        style={[props.style, animatedShapeStyle]}
       >
-        {props.children}
+        <Animated.View
+          pointerEvents="none"
+          layout={layoutTransition}
+          style={[
+            StyleSheet.absoluteFill,
+            { borderWidth: hasBorder ? StyleSheet.hairlineWidth : 0 },
+            surfaceTokens.composer,
+            animatedShapeStyle,
+          ]}
+        />
+        <Animated.View
+          collapsable={false}
+          className={props.tone === "warning" ? "bg-warning" : undefined}
+          layout={layoutTransition}
+          style={[props.style, animatedShapeStyle]}
+        >
+          {props.children}
+        </Animated.View>
       </Animated.View>
     </Animated.View>
   );

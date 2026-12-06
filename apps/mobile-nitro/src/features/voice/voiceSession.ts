@@ -22,7 +22,11 @@ import { m as mNow } from "../../i18n/messages.ts";
 import { onAppStateChange } from "../../platform/deviceSignals.ts";
 import { readPreferences, savePreferences } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { getNativeVoice, voiceRouteAtom } from "../../state/voice.ts";
+import {
+  availableServerVoiceOptionsAtom,
+  getNativeVoice,
+  voiceRouteAtom,
+} from "../../state/voice.ts";
 import {
   type MicrophoneEntry,
   microphoneOrder,
@@ -366,15 +370,19 @@ export function isLocalAppleSpeechAvailable(): boolean {
 
 export function useGlobalVoiceInput() {
   const route = useAtomValue(voiceRouteAtom);
+  const serverVoiceOptions = useAtomValue(availableServerVoiceOptionsAtom);
   const snapshot = useSyncExternalStore(
     globalVoiceSession.subscribe,
     globalVoiceSession.getSnapshot,
     globalVoiceSession.getSnapshot,
   );
-  const isAvailable = route !== null ? route.transcriber !== null : isLocalAppleSpeechAvailable();
+  const isTranscriberAvailable =
+    route !== null ? route.transcriber !== null : isLocalAppleSpeechAvailable();
   return {
     ...snapshot,
-    isAvailable,
+    isTranscriberAvailable,
+    serverVoiceOptions,
+    isAvailable: isTranscriberAvailable || serverVoiceOptions.length > 0,
     isBusy: voiceInputBlocksSubmission(snapshot.state),
     session: globalVoiceSession,
     stop: () => globalVoiceSession.stop(),

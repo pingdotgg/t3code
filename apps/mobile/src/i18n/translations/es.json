@@ -11640,7 +11640,6 @@
   "9fcf43f2644e7fe9": "Los proveedores compatibles aprueban las acciones rutinarias; los demás siguen preguntando.",
   "782f53e41d8cb118": "Acceso completo",
   "6420d1b544e25bc0": "Permite comandos y ediciones sin preguntar.",
-  "e42976095384db57": [["label"], ", ", ["summary"]],
   "ae34c537dfc5679e": "Agente gestionado por el proveedor",
   "3c857a9759c68dc6": "Regenerando…",
   "a63790d180d14271": "Regenerar título",
@@ -13549,5 +13548,28 @@
   "7d8b2932ec87f090": "Memoria alta",
   "676ccd5d97f3bdfc": "Poco espacio en disco",
   "7dc250688f771cd6": "Carga alta",
-  "e9257be85e7c50a6": "Presión del sistema"
+  "e9257be85e7c50a6": "Presión del sistema",
+  "5dc1983b124a8cc9": "En ejecución",
+  "969c6dfdfacd5f51": "Requiere atención",
+  "335c96010fc1e5a6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " chat lateral"],
+        "other": [["count"], " chats laterales"]
+      }
+    ]
+  ],
+  "2e10e674de7e474e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " vista previa"],
+        "other": [["count"], " vistas previas"]
+      }
+    ]
+  ],
+  "74a8b74b9b313558": "Elige un proveedor de transcripción en Ajustes → Voz para dictar en este dispositivo."
 }

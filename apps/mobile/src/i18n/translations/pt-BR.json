@@ -11641,7 +11641,6 @@
   "9fcf43f2644e7fe9": "Os provedores compatíveis aprovam ações rotineiras; os outros continuam perguntando.",
   "782f53e41d8cb118": "Acesso total",
   "6420d1b544e25bc0": "Permite comandos e edições sem perguntar.",
-  "e42976095384db57": [["label"], ", ", ["summary"]],
   "ae34c537dfc5679e": "Agente gerenciado pelo provedor",
   "3c857a9759c68dc6": "Gerando novamente…",
   "a63790d180d14271": "Gerar título novamente",
@@ -13537,5 +13536,28 @@
   "7d8b2932ec87f090": "Memória alta",
   "676ccd5d97f3bdfc": "Pouco espaço em disco",
   "7dc250688f771cd6": "Carga alta",
-  "e9257be85e7c50a6": "Pressão do sistema"
+  "e9257be85e7c50a6": "Pressão do sistema",
+  "5dc1983b124a8cc9": "Em execução",
+  "969c6dfdfacd5f51": "Requer atenção",
+  "335c96010fc1e5a6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " chat paralelo"],
+        "other": [["count"], " chats paralelos"]
+      }
+    ]
+  ],
+  "2e10e674de7e474e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " pré-visualização"],
+        "other": [["count"], " pré-visualizações"]
+      }
+    ]
+  ],
+  "74a8b74b9b313558": "Escolha um provedor de transcrição em Configurações → Voz para ditar neste dispositivo."
 }

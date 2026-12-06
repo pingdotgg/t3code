@@ -1,7 +1,9 @@
 import type { ReactNode } from "react";
-import { Pressable, View, type ColorValue } from "react-native";
+import { Pressable, StyleSheet, View, type ColorValue } from "react-native";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
+import { flattenThemeColor } from "../../lib/mobileTheme";
+import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { ShimmeringWorkContent } from "./thread-work-log";
 
 export function ThreadContextDivider(props: {
@@ -55,6 +57,7 @@ export interface ThreadStatusLineModel {
   readonly key: string;
   readonly icon: AppSymbolName;
   readonly label: string;
+  readonly detail?: string;
   readonly accessibilityLabel?: string;
   /** Tapping the label opens the state's detail. */
   readonly onOpen?: () => void;
@@ -66,30 +69,60 @@ export interface ThreadStatusLineModel {
   };
 }
 
-/** A thread state that closes the feed with its one action, left-aligned as on web. */
+/** A calm status bar closing the feed with its action pill, integrated and opaque over scrolled text. */
 export function ThreadStatusLine(props: {
   readonly line: ThreadStatusLineModel;
   readonly iconColor: ColorValue;
 }) {
   const { line } = props;
   const { action } = line;
+  const { surfaceTokens, themeVariables } = useAppearancePreferences();
+  const backgroundColor = flattenThemeColor(
+    surfaceTokens.card.backgroundColor,
+    themeVariables["--color-screen"],
+  );
+  const borderColor =
+    surfaceTokens.card.borderColor === "transparent"
+      ? themeVariables["--color-border-subtle"]
+      : surfaceTokens.card.borderColor;
   const body = (
     <>
       <SymbolView name={line.icon} size={13} tintColor={props.iconColor} type="monochrome" />
-      <Text className="shrink font-t3-medium text-xs text-foreground-muted" numberOfLines={1}>
-        {line.label}
-      </Text>
+      <View className="min-w-0 flex-1 flex-row items-center gap-1.5">
+        <Text
+          className={
+            line.detail
+              ? "shrink-0 font-t3-medium text-xs text-foreground-secondary"
+              : "min-w-0 shrink font-t3-medium text-xs text-foreground-muted"
+          }
+          numberOfLines={1}
+        >
+          {line.label}
+        </Text>
+        {line.detail ? (
+          <Text
+            className="min-w-0 flex-1 text-xs text-foreground-muted"
+            numberOfLines={1}
+            ellipsizeMode="tail"
+          >
+            {line.detail}
+          </Text>
+        ) : null}
+      </View>
     </>
   );
   return (
-    <View className="mb-3 flex-row items-center gap-1.5 px-1 py-1">
+    <View
+      className="mb-2.5 flex-row items-center gap-2 rounded-2xl px-3 py-2"
+      style={{ backgroundColor, borderColor, borderWidth: StyleSheet.hairlineWidth }}
+    >
       {line.onOpen ? (
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={line.accessibilityLabel ?? line.label}
           onPress={line.onOpen}
-          hitSlop={8}
-          className="shrink flex-row items-center gap-1.5 active:opacity-70"
+          hitSlop={6}
+          className="min-w-0 flex-1 flex-row items-center gap-2 active:opacity-70"
         >
           {body}
         </Pressable>
@@ -97,22 +130,21 @@ export function ThreadStatusLine(props: {
         <View
           accessible
           accessibilityLabel={line.accessibilityLabel ?? line.label}
-          className="shrink flex-row items-center gap-1.5"
+          className="min-w-0 flex-1 flex-row items-center gap-2"
         >
           {body}
         </View>
       )}
-      <Text className="text-xs text-foreground-muted">·</Text>
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={action.accessibilityLabel}
         accessibilityState={{ disabled: action.disabled }}
         disabled={action.disabled}
         onPress={action.onPress}
-        hitSlop={8}
-        className={`active:opacity-70 ${action.disabled ? "opacity-50" : ""}`}
+        hitSlop={6}
+        className={`shrink-0 rounded-full bg-subtle px-2.5 py-1 active:opacity-70 ${action.disabled ? "opacity-50" : ""}`}
       >
-        <Text className="font-t3-medium text-xs text-foreground">{action.label}</Text>
+        <Text className="font-t3-medium text-xs text-foreground-secondary">{action.label}</Text>
       </Pressable>
     </View>
   );

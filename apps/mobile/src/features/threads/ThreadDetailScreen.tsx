@@ -758,10 +758,21 @@ function ThreadDetailBody(
     : null;
   const backgroundLine = ((): ThreadStatusLineModel | null => {
     if (pendingBackgroundWork === null || contentPresentationKind !== "ready") return null;
+    const singleItem =
+      pendingBackgroundWork.items.length === 1 ? pendingBackgroundWork.items[0] : undefined;
+    const hasNamedSingleItem =
+      singleItem !== undefined &&
+      pendingBackgroundWork.title.includes(" · ") &&
+      pendingBackgroundWork.title.endsWith(singleItem.label);
     return {
       key: "background",
       icon: pendingBackgroundWork.waiting ? "person.2" : "terminal",
-      label: pendingBackgroundWork.title,
+      label: hasNamedSingleItem
+        ? pendingBackgroundWork.waiting
+          ? gt({ context: "thread status" })`Waiting`
+          : gt({ context: "thread status" })`Running`
+        : pendingBackgroundWork.title,
+      detail: hasNamedSingleItem ? singleItem.label : undefined,
       accessibilityLabel: `${pendingBackgroundWork.title}: ${pendingBackgroundWork.items
         .map((item) => item.label)
         .join(", ")}`,

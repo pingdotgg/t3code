@@ -104,7 +104,7 @@ function agentTitle(
 }
 
 function toneColor(theme: Theme, status: Subagent["status"]) {
-  if (isActiveSubagentStatus(status)) return theme.working;
+  if (isActiveSubagentStatus(status)) return theme.muted;
   if (status === "failed") return theme.danger;
   if (status === "completed") return theme.done;
   return theme.muted;
