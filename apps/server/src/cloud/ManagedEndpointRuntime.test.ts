@@ -327,6 +327,7 @@ describe("CloudManagedEndpointRuntime", () => {
     const outputs: Array<Queue.Queue<Uint8Array>> = [];
     const exits: Array<Deferred.Deferred<ChildProcessSpawner.ExitCode>> = [];
     const started = yield* Queue.unbounded<number>();
+    const failed = yield* Queue.unbounded<number>();
     const spawner = ChildProcessSpawner.make((command) =>
       Effect.gen(function* () {
         if (!ChildProcess.isStandardCommand(command)) {
@@ -335,6 +336,7 @@ describe("CloudManagedEndpointRuntime", () => {
         const index = spawned.length;
         spawned.push(command);
         if (index === options.failSpawn) {
+          yield* Queue.offer(failed, index);
           return yield* PlatformError.systemError({
             _tag: "NotFound",
             module: "ChildProcess",
@@ -356,7 +358,7 @@ describe("CloudManagedEndpointRuntime", () => {
               Deferred.doneUnsafe(exit, Exit.succeed(ChildProcessSpawner.ExitCode(143)));
             },
           }),
-          isRunning: options.isRunning ?? Effect.succeed(true),
+          isRunning: options.isRunning ?? Effect.map(Deferred.isDone(exit), (done) => !done),
         });
         yield* Effect.addFinalizer(() => handle.kill().pipe(Effect.ignore));
         yield* Queue.offer(started, index);
@@ -376,7 +378,7 @@ describe("CloudManagedEndpointRuntime", () => {
       ).pipe(Effect.andThen(Stream.runHead(runtime.tunnelConnected)));
     const env: Record<string, string> =
       options.transport === undefined ? {} : { TUNNEL_TRANSPORT_PROTOCOL: options.transport };
-    return { spawner, env, spawned, killed, exits, started, emit, observe };
+    return { spawner, env, spawned, killed, exits, started, failed, emit, observe };
   });
 
   it.effect("restarts only the inspected connector and supervises its replacement", () =>
@@ -535,6 +537,325 @@ describe("CloudManagedEndpointRuntime", () => {
       }
       expect(fixture.spawned.at(-1)!.args.slice(-3)).toEqual(["--protocol", "http2", "run"]);
     }),
+  );
+
+  it.effect.each([
+    [
+      "no recent network activity",
+      '2026-12-06T00:03:43Z ERR Failed to dial a quic connection error="failed to dial to edge with quic: timeout: no recent network activity" connIndex=0 event=0 ip=198.41.200.113\n',
+    ],
+    [
+      "handshake did not complete in time",
+      '2026-11-10T11:44:18Z ERR Failed to dial a quic connection error="failed to dial to edge with quic: timeout: handshake did not complete in time" connIndex=0 event=0 ip=198.41.192.27\n',
+    ],
+  ] as const)(
+    "switches to HTTP/2 after repeated initial QUIC dial timeouts (%s)",
+    ([, dialTimeoutLine]) => {
+      let warningCount = 0;
+      const beforeThresholdObserved = Deferred.makeUnsafe<void>();
+      const logger = Logger.make(({ message }) => {
+        if (Array.isArray(message) && message[0] === "Relay client reported a transport warning") {
+          warningCount += 1;
+          if (warningCount === 5) {
+            Deferred.doneUnsafe(beforeThresholdObserved, Exit.void);
+          }
+        }
+      });
+      return Effect.gen(function* () {
+        const unreachableDialLine =
+          '2026-12-05T16:43:26Z ERR Failed to dial a quic connection error="failed to dial to edge with quic: write udp [::]:51842->198.41.192.7:7844: wsasendto: A socket operation was attempted to an unreachable network." connIndex=0 event=0 ip=198.41.192.7\n';
+        const fixture = yield* makeTransportSpawner();
+        const runtime = yield* buildCloudManagedEndpointRuntime(fixture.spawner);
+        yield* runtime.applyConfig(tunnelConfig);
+        expect(yield* Queue.take(fixture.started)).toBe(0);
+        expect(fixture.spawned[0]!.args).not.toContain("--protocol");
+
+        // Two dial timeouts plus offline unreachable-network dial errors stay on auto.
+        yield* fixture.emit(0, dialTimeoutLine.repeat(2) + unreachableDialLine.repeat(3));
+        yield* Deferred.await(beforeThresholdObserved);
+        yield* TestClock.adjust(Duration.seconds(1));
+        expect(fixture.spawned).toHaveLength(1);
+
+        // The third initial QUIC dial timeout switches the running connector to HTTP/2 immediately.
+        yield* fixture.emit(0, dialTimeoutLine);
+        expect(yield* Queue.take(fixture.started)).toBe(1);
+        expect(fixture.killed).toContain(800);
+        expect(fixture.spawned[1]!.args.slice(-3)).toEqual(["--protocol", "http2", "run"]);
+      }).pipe(Effect.provide(Logger.layer([logger], { mergeWithExisting: true })));
+    },
+  );
+
+  it.effect(
+    "keeps the 30-stall threshold for QUIC dial timeouts after a connection has registered",
+    () =>
+      Effect.gen(function* () {
+        const handshakeTimeoutLine =
+          '2026-11-10T11:44:18Z ERR Failed to dial a quic connection error="failed to dial to edge with quic: timeout: handshake did not complete in time" connIndex=1 event=0 ip=198.41.192.27\n';
+        const fixture = yield* makeTransportSpawner();
+        const runtime = yield* buildCloudManagedEndpointRuntime(fixture.spawner);
+        yield* runtime.applyConfig(tunnelConfig);
+        expect(yield* Queue.take(fixture.started)).toBe(0);
+        yield* fixture.observe(runtime, 0);
+
+        // Once registered, 29 QUIC dial timeouts (both wording variants) must not switch yet.
+        yield* fixture.observe(
+          runtime,
+          0,
+          quicDialWarning.repeat(3) + handshakeTimeoutLine.repeat(26),
+        );
+        yield* TestClock.adjust(Duration.seconds(1));
+        expect(fixture.spawned).toHaveLength(1);
+
+        // The 30th stall within the 5-minute window switches to HTTP/2.
+        yield* fixture.emit(0, handshakeTimeoutLine);
+        expect(yield* Queue.take(fixture.started)).toBe(1);
+        expect(fixture.spawned[1]!.args.slice(-3)).toEqual(["--protocol", "http2", "run"]);
+      }),
+  );
+
+  it.effect("cancels a queued startup HTTP/2 fallback if the connector registers first", () =>
+    Effect.gen(function* () {
+      const lockHeld = yield* Deferred.make<void>();
+      const releaseLock = yield* Deferred.make<void>();
+      let persistedFallbackCount = 0;
+      const secretStoreLayer = Layer.mock(ServerSecretStore.ServerSecretStore)({
+        get: () => Effect.succeedNone,
+        set: () =>
+          Effect.sync(() => {
+            persistedFallbackCount += 1;
+          }),
+      });
+      const fixture = yield* makeTransportSpawner();
+      const runtime = yield* buildCloudManagedEndpointRuntime(
+        fixture.spawner,
+        layerRelayClientAvailable,
+        unusedHttpClient,
+        secretStoreLayer,
+      );
+      yield* runtime.applyConfig(tunnelConfig);
+      expect(yield* Queue.take(fixture.started)).toBe(0);
+
+      // Hold reconcileSemaphore while 3 initial dial timeouts queue switchToHttp2 and QUIC registers.
+      const lockHolder = yield* runtime
+        .restartConnector(
+          800,
+          Deferred.succeed(lockHeld, undefined).pipe(
+            Effect.andThen(Deferred.await(releaseLock)),
+            Effect.as(false),
+          ),
+        )
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Deferred.await(lockHeld);
+
+      yield* fixture.emit(
+        0,
+        quicDialWarning.repeat(3) +
+          "2026-12-06T00:04:00Z INF Registered tunnel connection connIndex=0 protocol=quic\n",
+      );
+      yield* Stream.runHead(runtime.tunnelConnected);
+
+      yield* Deferred.succeed(releaseLock, undefined);
+      expect(yield* Fiber.join(lockHolder)).toBe(false);
+      // Acquire reconcileSemaphore once more to flush any queued switchToHttp2 fiber.
+      expect(yield* runtime.restartConnector(800, Effect.succeed(false))).toBe(false);
+
+      expect(persistedFallbackCount).toBe(0);
+      expect(fixture.spawned).toHaveLength(1);
+      expect(fixture.killed).toEqual([]);
+      expect(yield* runtime.inspectConnector).toMatchObject({ pid: 800, protocol: "quic" });
+    }),
+  );
+
+  it.effect(
+    "stops the QUIC connector before persisting startup HTTP/2 fallback so late registration cannot race it",
+    () =>
+      Effect.gen(function* () {
+        const persistStarted = yield* Deferred.make<void>();
+        const releasePersist = yield* Deferred.make<void>();
+        const secretStoreLayer = Layer.mock(ServerSecretStore.ServerSecretStore)({
+          get: () => Effect.succeedNone,
+          set: () =>
+            Deferred.succeed(persistStarted, undefined).pipe(
+              Effect.andThen(Deferred.await(releasePersist)),
+            ),
+        });
+        const fixture = yield* makeTransportSpawner();
+        const runtime = yield* buildCloudManagedEndpointRuntime(
+          fixture.spawner,
+          layerRelayClientAvailable,
+          unusedHttpClient,
+          secretStoreLayer,
+        );
+        let connectedCount = 0;
+        yield* runtime.tunnelConnected.pipe(
+          Stream.runForEach(() =>
+            Effect.sync(() => {
+              connectedCount += 1;
+            }),
+          ),
+          Effect.forkChild({ startImmediately: true }),
+        );
+        yield* runtime.applyConfig(tunnelConfig);
+        expect(yield* Queue.take(fixture.started)).toBe(0);
+
+        yield* fixture.emit(0, quicDialWarning.repeat(3));
+        yield* Deferred.await(persistStarted);
+
+        // By the time fallback persistence runs, PID 800 is already stopped and cannot register as QUIC.
+        expect(fixture.killed).toEqual([800]);
+        expect(yield* runtime.inspectConnector).toBeNull();
+        yield* fixture.emit(
+          0,
+          "2026-12-06T00:04:00Z INF Registered tunnel connection connIndex=0 protocol=quic\n",
+        );
+        yield* Deferred.succeed(releasePersist, undefined);
+
+        expect(yield* Queue.take(fixture.started)).toBe(1);
+        expect(fixture.spawned[1]!.args.slice(-3)).toEqual(["--protocol", "http2", "run"]);
+        expect(connectedCount).toBe(0);
+      }),
+  );
+
+  it.effect(
+    "interrupts in-flight startup HTTP/2 fallback persistence on shutdown without spawning a replacement",
+    () =>
+      Effect.gen(function* () {
+        const persistStarted = yield* Deferred.make<void>();
+        const secretStoreLayer = Layer.mock(ServerSecretStore.ServerSecretStore)({
+          get: () => Effect.succeedNone,
+          set: () => Deferred.succeed(persistStarted, undefined).pipe(Effect.andThen(Effect.never)),
+        });
+        const fixture = yield* makeTransportSpawner();
+        yield* Effect.gen(function* () {
+          const runtime = yield* buildCloudManagedEndpointRuntime(
+            fixture.spawner,
+            layerRelayClientAvailable,
+            unusedHttpClient,
+            secretStoreLayer,
+          );
+          yield* runtime.applyConfig(tunnelConfig);
+          expect(yield* Queue.take(fixture.started)).toBe(0);
+
+          yield* fixture.emit(0, quicDialWarning.repeat(3));
+          yield* Deferred.await(persistStarted);
+        }).pipe(Effect.scoped);
+
+        expect(fixture.killed).toEqual([800]);
+        expect(fixture.spawned).toHaveLength(1);
+      }),
+  );
+
+  it.effect(
+    "keeps the live older relay client across HTTP/2 fallback and failed respawn during upgrade handoff",
+    () =>
+      Effect.gen(function* () {
+        const olderClient = {
+          status: "available",
+          executablePath: "/managed/2025.9.0/cloudflared",
+          source: "managed",
+          version: "2025.9.0",
+        } as const;
+        const pinnedClient = {
+          status: "available",
+          executablePath: "/managed/pinned/cloudflared",
+          source: "managed",
+          version: RelayClient.CLOUDFLARED_VERSION,
+        } as const;
+        const makeUpgradeRelayClient = (
+          releaseInstall: Deferred.Deferred<void>,
+          pruned: Deferred.Deferred<void>,
+        ) => {
+          let installed = false;
+          return Layer.succeed(
+            RelayClient.RelayClient,
+            RelayClient.RelayClient.of({
+              resolve: Effect.sync(() => (installed ? pinnedClient : olderClient)),
+              install: Deferred.await(releaseInstall).pipe(
+                Effect.andThen(
+                  Effect.sync(() => {
+                    installed = true;
+                    return pinnedClient;
+                  }),
+                ),
+              ),
+              installWithProgress: () => Effect.die("unused"),
+              pruneManagedVersions: Deferred.succeed(pruned, undefined).pipe(Effect.asVoid),
+            }),
+          );
+        };
+
+        // Case 1: HTTP/2 replacement registers cleanly, then stops and prunes the older client.
+        yield* Effect.gen(function* () {
+          const releaseInstall = yield* Deferred.make<void>();
+          const pruned = yield* Deferred.make<void>();
+          const fixture = yield* makeTransportSpawner();
+          const runtime = yield* buildCloudManagedEndpointRuntime(
+            fixture.spawner,
+            makeUpgradeRelayClient(releaseInstall, pruned),
+          );
+
+          yield* runtime.applyConfig(tunnelConfig);
+          expect(yield* Queue.take(fixture.started)).toBe(0);
+          yield* fixture.emit(
+            0,
+            "2026-12-06T00:01:00Z INF Registered tunnel connection connIndex=0 protocol=quic\n",
+          );
+          yield* Stream.runHead(runtime.tunnelConnected);
+
+          yield* Deferred.succeed(releaseInstall, undefined);
+          expect(yield* Queue.take(fixture.started)).toBe(1);
+          expect(fixture.spawned[1]!.args).not.toContain("--protocol");
+
+          yield* fixture.emit(1, quicDialWarning.repeat(3));
+          expect(yield* Queue.take(fixture.started)).toBe(2);
+          expect(fixture.spawned[2]!.args.slice(-3)).toEqual(["--protocol", "http2", "run"]);
+          expect(fixture.killed).toEqual([801]);
+
+          yield* fixture.emit(
+            2,
+            "2026-12-06T00:06:30Z INF Registered tunnel connection connIndex=0 protocol=http2\n",
+          );
+          yield* Deferred.await(pruned);
+          expect(fixture.killed).toContain(800);
+          expect(yield* runtime.inspectConnector).toMatchObject({ pid: 802, protocol: "http2" });
+        }).pipe(Effect.scoped);
+
+        // Case 2: HTTP/2 replacement exits before registering and respawn fails; older client is restored.
+        yield* Effect.gen(function* () {
+          const releaseInstall = yield* Deferred.make<void>();
+          const pruned = yield* Deferred.make<void>();
+          const fixture = yield* makeTransportSpawner({ failSpawn: 3 });
+          const runtime = yield* buildCloudManagedEndpointRuntime(
+            fixture.spawner,
+            makeUpgradeRelayClient(releaseInstall, pruned),
+          );
+
+          yield* runtime.applyConfig(tunnelConfig);
+          expect(yield* Queue.take(fixture.started)).toBe(0);
+          yield* fixture.emit(
+            0,
+            "2026-12-06T00:01:00Z INF Registered tunnel connection connIndex=0 protocol=quic\n",
+          );
+          yield* Stream.runHead(runtime.tunnelConnected);
+
+          yield* Deferred.succeed(releaseInstall, undefined);
+          expect(yield* Queue.take(fixture.started)).toBe(1);
+
+          yield* fixture.emit(1, quicDialWarning.repeat(3));
+          expect(yield* Queue.take(fixture.started)).toBe(2);
+          expect(fixture.spawned[2]!.args.slice(-3)).toEqual(["--protocol", "http2", "run"]);
+          expect(fixture.killed).toEqual([801]);
+
+          yield* Deferred.succeed(fixture.exits[2]!, ChildProcessSpawner.ExitCode(1));
+          expect(yield* Queue.take(fixture.failed)).toBe(3);
+          // Acquire reconcileSemaphore once so superviseConnector finishes restoring the older connector.
+          expect(yield* runtime.restartConnector(800, Effect.succeed(false))).toBe(false);
+
+          expect(fixture.killed).toEqual([801, 802]);
+          expect(Option.isNone(yield* Deferred.poll(pruned))).toBe(true);
+          expect(yield* runtime.inspectConnector).toMatchObject({ pid: 800, protocol: "quic" });
+        }).pipe(Effect.scoped);
+      }),
   );
 
   it.effect("keeps redacted connector logs bounded even when rotation fails", () =>
