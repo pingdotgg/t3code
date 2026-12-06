@@ -815,6 +815,7 @@ describe("orchestration v2 provider switching", () => {
           const commands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
           const reconcile = yield* Deferred.make<void>();
           const projections = yield* ProjectionStore.ProjectionStoreV2;
+          const unrelatedRead = yield* Deferred.make<void>();
           let failRead = !fresh;
           yield* Layer.build(
             ProviderAuthService.layerSessionAccessChanges.pipe(
@@ -823,6 +824,8 @@ describe("orchestration v2 provider switching", () => {
                   ...projections,
                   findNativeSessionBindings: (instanceId, nativeId) =>
                     Effect.suspend(() => {
+                      if (nativeId === "unrelated")
+                        return Deferred.await(unrelatedRead).pipe(Effect.as([]));
                       if (failRead) {
                         failRead = false;
                         return Effect.fail(
@@ -885,6 +888,11 @@ describe("orchestration v2 provider switching", () => {
           const queuedId = (yield* orchestrator.getThreadProjection(threadId)).runs[1]!.id;
           const issuingAdapter = adapters[0]!;
           denied = true;
+          yield* changes.publish({
+            instanceId: CLAUDE_MODEL_SELECTION.instanceId,
+            nativeId: "unrelated",
+            isSessionAccessDenied: () => false,
+          });
           yield* changes.publish(
             {
               instanceId: CLAUDE_MODEL_SELECTION.instanceId,
@@ -921,6 +929,7 @@ describe("orchestration v2 provider switching", () => {
           if (fresh) yield* Deferred.succeed(release, undefined);
           else yield* Deferred.succeed(reconcile, undefined);
           yield* Fiber.join(hold);
+          yield* Deferred.succeed(unrelatedRead, undefined);
           yield* Deferred.succeed(reconcile, undefined);
           assert.isUndefined(
             (yield* orchestrator.getThreadProjection(threadId)).runs[2]?.queueHoldReason,

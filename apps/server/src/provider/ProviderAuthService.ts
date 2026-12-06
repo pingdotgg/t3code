@@ -23,6 +23,7 @@ import * as Function from "effect/Function";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 import * as Schedule from "effect/Schedule";
+import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as Semaphore from "effect/Semaphore";
 
 import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
@@ -199,26 +200,31 @@ export const layerSessionAccessChanges = Layer.effectDiscard(
       .subscribe;
     const registry = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
     const record = yield* makeRecordSessionRead;
+    const sessions = yield* KeyedLock.makeRunner<string>();
     yield* changes.pipe(
       Stream.runForEach(
         ({ instanceId, nativeId, queuedAtDenial, isSessionAccessDenied, recorded }) =>
-          record(
-            instanceId,
-            nativeId,
-            Effect.suspend(() => registry.getInstance(instanceId)).pipe(
-              Effect.map((instance) =>
-                instance?.orchestrationAdapter.isSessionAccessDenied === isSessionAccessDenied
-                  ? isSessionAccessDenied(nativeId)
-                  : undefined,
+          sessions.run(
+            JSON.stringify([instanceId, nativeId]),
+            record(
+              instanceId,
+              nativeId,
+              Effect.suspend(() => registry.getInstance(instanceId)).pipe(
+                Effect.map((instance) =>
+                  instance?.orchestrationAdapter.isSessionAccessDenied === isSessionAccessDenied
+                    ? isSessionAccessDenied(nativeId)
+                    : undefined,
+                ),
               ),
+              queuedAtDenial,
+            ).pipe(
+              Effect.tapError((cause) =>
+                Effect.logError("Could not update disconnected conversation", cause._tag),
+              ),
+              Effect.retry({ schedule: Schedule.spaced("1 second") }),
+              Effect.orDie,
+              Effect.andThen(recorded),
             ),
-            queuedAtDenial,
-          ).pipe(
-            Effect.tapError((cause) =>
-              Effect.logError("Could not update disconnected conversation", cause._tag),
-            ),
-            Effect.retry({ schedule: Schedule.spaced("1 second") }),
-            Effect.andThen(recorded),
           ),
       ),
       Effect.forkScoped,
