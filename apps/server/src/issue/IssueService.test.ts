@@ -161,6 +161,7 @@ function makeService(input: {
   readonly readBindings?: ReturnType<
     IssueTrackerBindings.IssueTrackerBindingsRepository["Service"]["list"]
   >;
+  readonly identities?: Record<string, OrchestrationProjectShell["repositoryIdentity"]>;
 }) {
   return IssueService.IssueService.pipe(
     Effect.provide(
@@ -191,7 +192,7 @@ function makeService(input: {
                 ),
             }),
             Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({
-              resolve: () => Effect.succeed(null),
+              resolve: (cwd) => Effect.succeed(input.identities?.[cwd] ?? null),
             }),
           ),
         ),
@@ -201,6 +202,43 @@ function makeService(input: {
 }
 
 describe("IssueService", () => {
+  it.effect("lists the issues of every tracked repository when the project root is not one", () =>
+    Effect.gen(function* () {
+      const root = project({ id: "multi" });
+      const repo = (name: string) => project({ id: name, repository: `acme/${name}` });
+      const service = yield* makeService({
+        projects: [
+          {
+            ...root,
+            trackedFolders: [
+              { path: "/w/multi/web", name: "web", discovered: true },
+              { path: "/w/multi/api", name: "api", discovered: true },
+            ],
+          },
+        ],
+        identities: {
+          "/w/multi/web": repo("web").repositoryIdentity,
+          "/w/multi/api": repo("api").repositoryIdentity,
+        },
+        trackers: [
+          fakeTracker({
+            listIssues: (input) =>
+              Effect.succeed({
+                items: [issue(input.scope === "acme/web" ? "1" : "2")],
+                nextCursor: null,
+              }),
+          }),
+        ],
+      });
+
+      const result = yield* service.list({ projectId: "multi" as ProjectId, state: "open" });
+      expect(result.entries.map((entry) => `${entry.scope}#${entry.key}`).toSorted()).toEqual([
+        "acme/api#2",
+        "acme/web#1",
+      ]);
+    }),
+  );
+
   it.effect("reads another repository on the same host but refuses to write to it", () =>
     Effect.gen(function* () {
       const writes: string[] = [];
