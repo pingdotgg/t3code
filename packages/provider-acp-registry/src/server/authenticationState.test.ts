@@ -132,8 +132,22 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ACP sign-in conf
       const changed = yield* restart("replacement", "after");
       assert.isTrue(yield* changed.usePassiveStatusCheck);
       assert.isTrue(yield* changed.usePassiveStatusCheck);
-      yield* changed.recordSessionAccess("original", true);
-      yield* changed.recordSessionAccess("restricted", false);
+      yield* changed
+        .guardSessionAccess(
+          "restricted",
+          changed.recordSessionAccess("original", true).pipe(
+            Effect.andThen(
+              Effect.fail(
+                new AcpRequestError({
+                  method: "session/load",
+                  code: -32000,
+                  errorMessage: "Access denied",
+                }),
+              ),
+            ),
+          ),
+        )
+        .pipe(Effect.ignore);
       yield* changed.set(true);
       const signedIn = yield* restart("replacement", "after");
       assert.deepEqual(yield* signedIn.recoverySessionIds, ["restricted"]);

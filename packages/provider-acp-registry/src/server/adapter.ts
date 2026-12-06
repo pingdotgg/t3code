@@ -156,7 +156,7 @@ function makeAcpRegistryRuntime(
   catalog: AcpRegistrySupport.AcpRegistryCatalog["Service"],
 ) {
   const denied = new Set<string>();
-  const guard = options.guardSessionAccess ?? guardSessionAccess(() => denied, Effect.void);
+  const guard = options.guardSessionAccess ?? guardSessionAccess(denied, Effect.void);
   return (
     input: AcpAdapterV2RuntimeInput,
   ): Effect.Effect<

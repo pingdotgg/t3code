@@ -34,11 +34,15 @@ const hash = Effect.fn("AcpRegistryAuthenticationState.hash")(function* (value: 
   return Hex.encode(digest);
 });
 
-export function guardSessionAccess(getDenied: () => Set<string>, save: Effect.Effect<void>) {
+export function guardSessionAccess(
+  denied: Set<string>,
+  save: Effect.Effect<void>,
+  revisions?: ReadonlyMap<string, number>,
+) {
   return <A, R>(id: string | undefined, operation: Effect.Effect<A, AcpError, R>) =>
     Effect.suspend(() => {
       if (id === undefined) return operation;
-      const denied = getDenied();
+      const revision = revisions?.get(id);
       if (denied.has(id))
         return Effect.fail(
           new AcpRequestError({
@@ -50,7 +54,11 @@ export function guardSessionAccess(getDenied: () => Set<string>, save: Effect.Ef
       return operation.pipe(
         Effect.tapError((cause) =>
           Effect.suspend(() => {
-            if (!isAcpSessionAccessDenied(cause) || denied !== getDenied() || denied.has(id))
+            if (
+              !isAcpSessionAccessDenied(cause) ||
+              revision !== revisions?.get(id) ||
+              denied.has(id)
+            )
               return Effect.void;
             denied.add(id);
             return save;
@@ -102,7 +110,8 @@ export const makeAcpRegistryAuthenticationState = Effect.fn("makeAcpRegistryAuth
       input.settings.distribution,
     ]);
     const confirmed = yield* Ref.make(saved?.binding === binding && saved.authenticated);
-    let denied = new Set(saved?.binding === binding ? saved.deniedSessions : []);
+    const denied = new Set(saved?.binding === binding ? saved.deniedSessions : []);
+    const revisions = new Map<string, number>();
     const recovering = new Set(
       saved?.binding === binding || saved?.agent === agent
         ? (saved.recoveringSessions ?? saved.deniedSessions)
@@ -130,11 +139,12 @@ export const makeAcpRegistryAuthenticationState = Effect.fn("makeAcpRegistryAuth
     if (saved && saved.binding !== binding) yield* persist(false);
     const save = lock.withPermit(Ref.get(confirmed).pipe(Effect.flatMap(persist)));
     const guard = guardSessionAccess(
-      () => denied,
+      denied,
       Effect.suspend(() => {
         for (const id of denied) recovering.add(id);
         return save;
       }),
+      revisions,
     );
     return {
       get: Ref.get(confirmed),
@@ -143,7 +153,7 @@ export const makeAcpRegistryAuthenticationState = Effect.fn("makeAcpRegistryAuth
         lock.withPermit(
           Effect.gen(function* () {
             if (readable) {
-              denied = new Set(denied);
+              revisions.set(id, (revisions.get(id) ?? 0) + 1);
               denied.delete(id);
               recovering.delete(id);
               replacedRecoveringAgent = true;
@@ -165,7 +175,9 @@ export const makeAcpRegistryAuthenticationState = Effect.fn("makeAcpRegistryAuth
         operation: Effect.Effect<A, AcpError, R>,
       ) =>
         guard(id, operation).pipe(
-          Effect.tap(() => (id !== undefined && recovering.delete(id) ? save : Effect.void)),
+          Effect.tap(() =>
+            id !== undefined && !denied.has(id) && recovering.delete(id) ? save : Effect.void,
+          ),
         ),
       set: (authenticated: boolean) =>
         lock.withPermit(
