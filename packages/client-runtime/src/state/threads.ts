@@ -1166,7 +1166,20 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
               }),
             );
             if (applied._tag !== "loaded") return applied;
-            const reloaded = yield* SubscriptionRef.get(state);
+            // The legacy snapshot keeps more rows per turn, so its window can stop short of the fold.
+            const holdsAnchor = (latest: EnvironmentThreadState) =>
+              Option.getOrNull(latest.data)?.visibleTurnItems.some(
+                (row) => row.sourceItemId === workAnchorId,
+              ) === true;
+            let reloaded = yield* SubscriptionRef.get(state);
+            if (!holdsAnchor(reloaded) && reloaded.history.hasMoreHistory) {
+              const throughAnchor = yield* loadEarlier(workAnchorId);
+              if (throughAnchor._tag !== "loaded") return throughAnchor;
+              reloaded = yield* SubscriptionRef.get(state);
+            }
+            if (!holdsAnchor(reloaded)) {
+              return { _tag: "error", message: WORK_HISTORY_CHANGED_ERROR } as const;
+            }
             const reloadedDeferred = workDeferredOf(reloaded, workAnchorId);
             if (reloadedDeferred !== undefined) {
               if (!deferredWorkRequiresDeferredTurnPage(reloadedDeferred)) {

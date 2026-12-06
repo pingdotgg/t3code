@@ -14229,6 +14229,243 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       }),
   );
 
+  it.effect("expands a fork's inherited turn fold after the source undoes that run", () =>
+    Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const now = DateTime.makeUnsafe("2026-09-29T12:00:00.000Z");
+      const later = DateTime.makeUnsafe("2026-09-29T13:00:00.000Z");
+      const sourceId = ThreadId.make("thread:fork-undo-dt:source");
+      const forkId = ThreadId.make("thread:fork-undo-dt:fork");
+      const runId = RunId.make("run:fork-undo-dt:1");
+      const rootNodeId = NodeId.make("node:fork-undo-dt:1");
+      const promptId = MessageId.make("msg:fork-undo-dt:prompt");
+      let eventCount = 0;
+      const nextEventId = () => EventId.make(`event:fork-undo-dt:${++eventCount}`);
+      const threadPayload = (id: ThreadId, forked: boolean) => ({
+        createdBy: "user" as const,
+        creationSource: "web" as const,
+        id,
+        projectId: ProjectId.make("project:fork-undo-dt"),
+        title: "Fork undo",
+        providerInstanceId,
+        modelSelection,
+        runtimeMode: "full-access" as const,
+        interactionMode: "default" as const,
+        branch: null,
+        worktreePath: null,
+        activeProviderThreadId: null,
+        lineage: forked
+          ? {
+              parentThreadId: sourceId,
+              relationshipToParent: "fork" as const,
+              rootThreadId: sourceId,
+            }
+          : { parentThreadId: null, relationshipToParent: null, rootThreadId: id },
+        forkedFrom: forked ? { type: "run" as const, threadId: sourceId, runId } : null,
+        createdAt: now,
+        updatedAt: now,
+        archivedAt: null,
+        settledOverride: null,
+        settledAt: null,
+        lastVisitedAt: null,
+        deletedAt: null,
+      });
+      const run = {
+        id: runId,
+        threadId: sourceId,
+        ordinal: 1,
+        providerInstanceId,
+        modelSelection,
+        providerThreadId: null,
+        userMessageId: promptId,
+        rootNodeId,
+        activeAttemptId: null,
+        status: "completed" as const,
+        requestedAt: now,
+        startedAt: now,
+        completedAt: now,
+        checkpointId: null,
+        contextHandoffId: null,
+      };
+      const base = {
+        threadId: sourceId,
+        runId,
+        nodeId: rootNodeId,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        status: "completed" as const,
+        startedAt: now,
+        completedAt: now,
+        updatedAt: now,
+      };
+      const envelope = { threadId: sourceId, runId, nodeId: rootNodeId, driver, occurredAt: now };
+      yield* store.apply({
+        id: nextEventId(),
+        type: "thread.created",
+        threadId: sourceId,
+        occurredAt: now,
+        payload: threadPayload(sourceId, false),
+      });
+      yield* store.apply({ id: nextEventId(), type: "run.created", ...envelope, payload: run });
+      let ordinal = 0;
+      const emitItem = (payload: OrchestrationV2TurnItem) =>
+        store.apply({ id: nextEventId(), type: "turn-item.updated", ...envelope, payload });
+      const emitMessage = Effect.fnUntraced(function* (
+        id: MessageId,
+        role: "user" | "assistant",
+        text: string,
+      ) {
+        const createdBy = role === "user" ? ("user" as const) : ("agent" as const);
+        yield* store.apply({
+          id: nextEventId(),
+          type: "message.updated",
+          ...envelope,
+          payload: {
+            id,
+            threadId: sourceId,
+            runId,
+            nodeId: rootNodeId,
+            role,
+            text,
+            attachments: [],
+            streaming: false,
+            createdAt: now,
+            updatedAt: now,
+            createdBy,
+            creationSource: "web",
+          },
+        });
+        ordinal += 1;
+        const itemId = TurnItemId.make(`item:fork-undo-dt:${ordinal}`);
+        yield* emitItem(
+          role === "user"
+            ? {
+                ...base,
+                id: itemId,
+                type: "user_message",
+                ordinal,
+                title: null,
+                createdBy,
+                creationSource: "web",
+                inputIntent: "turn_start",
+                messageId: id,
+                text,
+                attachments: [],
+              }
+            : {
+                ...base,
+                id: itemId,
+                type: "assistant_message",
+                ordinal,
+                title: null,
+                messageId: id,
+                text,
+                streaming: false,
+              },
+        );
+        return itemId;
+      });
+      const emitWork = (count: number) =>
+        Effect.forEach(
+          Array.from({ length: count }, (_, index) => index),
+          (index) => {
+            ordinal += 1;
+            return emitItem({
+              ...base,
+              id: TurnItemId.make(`item:fork-undo-dt:work:${ordinal}`),
+              type: "command_execution",
+              ordinal,
+              title: `Check ${index}`,
+              input: `check-${index}`,
+              output: `ok-${index}`,
+              exitCode: 0,
+            });
+          },
+          { discard: true },
+        );
+      yield* emitMessage(promptId, "user", "Inspect the module");
+      yield* emitWork(80);
+      const midItem = yield* emitMessage(
+        MessageId.make("msg:fork-undo-dt:mid"),
+        "assistant",
+        "Inspecting files...",
+      );
+      yield* emitWork(80);
+      const finalItem = yield* emitMessage(
+        MessageId.make("msg:fork-undo-dt:final"),
+        "assistant",
+        "Finished the inspection and every check passed.",
+      );
+      yield* store.apply({
+        id: nextEventId(),
+        type: "thread.created",
+        threadId: forkId,
+        occurredAt: now,
+        payload: threadPayload(forkId, true),
+      });
+
+      const window = yield* store.getThreadSnapshotWindow(forkId, {
+        rowLimit: THREAD_HISTORY_TURN_SNAPSHOT_ROW_LIMIT,
+        userTurnLimit: THREAD_HISTORY_PAGE_POLICY.maxUserTurns,
+        deferWork: "turn",
+      });
+      const anchor = window.projection.visibleTurnItems.find(
+        (row) => row.item.deferredWork?.deferredTurn === true,
+      );
+      assert.isDefined(anchor);
+      assert.equal(anchor!.visibility, "inherited");
+      const deferredWork = anchor!.item.deferredWork!;
+      assert.isTrue(decodeThreadHistoryCursor(deferredWork.cursor).dt);
+
+      // Undo on the source rolls the run back there; the fork keeps every inherited row.
+      yield* store.apply({
+        id: nextEventId(),
+        type: "run.updated",
+        ...envelope,
+        occurredAt: later,
+        payload: { ...run, status: "rolled_back", completedAt: later },
+      });
+      const afterUndo = yield* store.getThreadSnapshotWindow(forkId, {
+        rowLimit: THREAD_HISTORY_TURN_SNAPSHOT_ROW_LIMIT,
+        userTurnLimit: THREAD_HISTORY_PAGE_POLICY.maxUserTurns,
+        deferWork: "work",
+      });
+      assert.isTrue(
+        afterUndo.projection.visibleTurnItems.some(
+          (row) => String(row.sourceItemId) === String(finalItem),
+        ),
+      );
+
+      const restored = new Set<string>();
+      let cursor: string | null = deferredWork.cursor;
+      while (cursor !== null) {
+        const page: OrchestrationV2ThreadHistoryPage = yield* store.getThreadHistoryPage(
+          forkId,
+          cursor,
+          String(anchor!.sourceItemId),
+          false,
+          "work",
+        );
+        assert.isTrue(page.deferredTurn);
+        for (const row of page.items) restored.add(String(row.sourceItemId));
+        cursor = page.nextCursor;
+      }
+      assert.equal(restored.size, deferredWork.itemCount);
+      assert.isTrue(restored.has(String(midItem)));
+      assert.isFalse(restored.has(String(finalItem)));
+
+      // Strict validation still rejects a cursor whose anchor is not the fold's anchor.
+      const causeTags = (error: unknown): ReadonlyArray<unknown> =>
+        error instanceof Error ? [Reflect.get(error, "_tag"), ...causeTags(error.cause)] : [];
+      const tampered = yield* Effect.flip(
+        store.getThreadHistoryPage(forkId, deferredWork.cursor, String(midItem), false, "work"),
+      );
+      assert.include(causeTags(tampered), "InvalidThreadHistoryCursorError");
+    }),
+  );
+
   it.effect(
     "preserves turn deferral invariants across >500-reply turns, anchored snapshots, backing attachments, detached reads, and backing message budgets",
     () =>

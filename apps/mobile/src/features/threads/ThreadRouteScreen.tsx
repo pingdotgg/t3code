@@ -777,6 +777,7 @@ function ThreadRouteContent(
       loading: history.loading,
       error: history.error === null ? null : threadErrorText(history.error, m),
       gaps,
+      hasDeferredTurnWork,
       onLoadGap: (gapSeamItemId: string) =>
         loadEarlierHistory({
           environmentId: selectedThread.environmentId,

@@ -1015,6 +1015,162 @@ describe("EnvironmentThreadState.loadEarlier deferredTurn resolution", () => {
       ),
   );
 
+  it.effect(
+    "pages back through the requested fold when the downgrade reload leaves it outside the legacy window",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const run1 = RunId.make("run-dg-window-1");
+          const run2 = RunId.make("run-dg-window-2");
+          const cursorOf = (fields: Record<string, unknown>) =>
+            Buffer.from(
+              JSON.stringify({ v: 1, seq: 0, st: String(v2ThreadId), inclusive: true, ...fields }),
+              "utf8",
+            ).toString("base64url");
+          const dtCursor = cursorOf({ si: "item-dgw-work-2", p: 3, dt: true });
+          const legacyCursor = cursorOf({ si: "item-dgw-work-2", p: 3 });
+          const olderCursor = cursorOf({ si: "item-dgw-newer", p: 5 });
+          const dtAnchor = makeCommandItem("item-dgw-anchor", run1, 1, {
+            cursor: dtCursor,
+            itemCount: 3,
+            lastOrdinal: 3,
+            deferredTurn: true,
+          });
+          const legacyAnchor = makeCommandItem("item-dgw-anchor", run1, 1, {
+            cursor: legacyCursor,
+            itemCount: 2,
+            lastOrdinal: 3,
+          });
+          const midItem = makeAssistantItem("item-dgw-mid", "msg-dgw-mid", run1, 2, "Mid reply.");
+          const work2 = makeCommandItem("item-dgw-work-2", run1, 3);
+          const finalItem = makeAssistantItem("item-dgw-final", "msg-dgw-final", run1, 4, "Done.");
+          const newerItem = makeCommandItem("item-dgw-newer", run2, 5);
+          const newerReply = makeAssistantItem(
+            "item-dgw-newer-reply",
+            "msg-dgw-newer",
+            run2,
+            6,
+            "Newer.",
+          );
+
+          const initialProjection: OrchestrationV2ThreadProjection = {
+            ...v2Projection,
+            turnItems: [dtAnchor, finalItem, newerItem, newerReply],
+            visibleTurnItems: projectRows([dtAnchor, finalItem, newerItem, newerReply]),
+          };
+          // The legacy snapshot holds more rows per turn, so its window no longer reaches run1.
+          const reloadedProjection: OrchestrationV2ThreadProjection = {
+            ...v2Projection,
+            turnItems: [newerItem, newerReply],
+            visibleTurnItems: projectRows([newerItem, newerReply]),
+          };
+
+          const historyCursors: Array<string | null> = [];
+          const pageResponse = (
+            items: ReadonlyArray<OrchestrationV2TurnItem>,
+            hasMoreHistory = false,
+          ) =>
+            Promise.resolve(
+              Response.json(
+                encodeHistoryPageJson({
+                  snapshotSequence: 40,
+                  items: projectRows(items),
+                  nextCursor: null,
+                  hasMoreHistory,
+                }),
+              ),
+            );
+          const fetchFn = ((input: RequestInfo | URL) => {
+            const cursor = new URL(String(input)).searchParams.get("cursor");
+            historyCursors.push(cursor);
+            if (cursor === dtCursor || cursor === legacyCursor) {
+              // Older server ignores `dt` and returns only work items.
+              return pageResponse([makeCommandItem("item-dgw-anchor", run1, 1), work2]);
+            }
+            if (cursor === olderCursor) return pageResponse([legacyAnchor, midItem, finalItem]);
+            return pageResponse([]);
+          }) satisfies typeof fetch;
+
+          const rpcSession = {
+            client: {
+              [ORCHESTRATION_V2_WS_METHODS.subscribeThread]: () =>
+                Stream.concat(
+                  Stream.make({ kind: "synchronized" as const, sequence: 40 }),
+                  Stream.never,
+                ),
+            },
+            initialConfig: Effect.succeed({}),
+            ready: Effect.void,
+            probe: Effect.void,
+            inboundFrames: Effect.succeed(0),
+            awaitingReply: Effect.succeed(false),
+            closed: Effect.never,
+          } as unknown as RpcSession.RpcSession;
+          const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
+            target: TARGET,
+            state: yield* SubscriptionRef.make(CONNECTED_STATE),
+            session: yield* SubscriptionRef.make(Option.some(rpcSession)),
+            prepared: yield* SubscriptionRef.make<Option.Option<PreparedConnection>>(
+              Option.some(PREPARED),
+            ),
+            connect: Effect.void,
+            disconnect: Effect.void,
+            retryNow: Effect.void,
+          });
+          const snapshotLoader = ThreadSnapshotLoader.ThreadSnapshotLoader.of({
+            load: (_prepared, _threadId, options) =>
+              Effect.succeed({
+                _tag: "present",
+                snapshot: {
+                  snapshotSequence: 40,
+                  projection:
+                    options?.deferTurns === false ? reloadedProjection : initialProjection,
+                },
+                history: {
+                  historyCursor: options?.deferTurns === false ? olderCursor : null,
+                  hasMoreHistory: options?.deferTurns === false,
+                  latestLocalTurnOrdinal: 6,
+                },
+              }),
+          });
+          const layer = Layer.mergeAll(
+            Layer.succeed(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+            Layer.succeed(Persistence.EnvironmentCacheStore, cacheStoreStub),
+            Layer.succeed(ThreadSnapshotLoader.ThreadSnapshotLoader, snapshotLoader),
+            ThreadHistoryController.layer,
+            RpcHttp.layerRemoteHttpClient(fetchFn),
+          );
+
+          return yield* Effect.gen(function* () {
+            const stateRef = yield* makeEnvironmentThreadState(v2ThreadId);
+            const controller = yield* ThreadHistoryController.ThreadHistoryController;
+            yield* Stream.runHead(
+              Stream.filter(SubscriptionRef.changes(stateRef), (next) => Option.isSome(next.data)),
+            );
+
+            const expanded = yield* controller.loadEarlier(
+              TARGET.environmentId,
+              v2ThreadId,
+              undefined,
+              "item-dgw-anchor",
+            );
+            expect(expanded).toEqual({ _tag: "loaded" });
+            expect(historyCursors).toEqual([dtCursor, olderCursor, legacyCursor]);
+            const afterExpand = Option.getOrThrow((yield* SubscriptionRef.get(stateRef)).data);
+            expect(afterExpand.visibleTurnItems.map((row) => String(row.sourceItemId))).toEqual([
+              "item-dgw-anchor",
+              "item-dgw-mid",
+              "item-dgw-work-2",
+              "item-dgw-final",
+              "item-dgw-newer",
+              "item-dgw-newer-reply",
+            ]);
+            expect(afterExpand.visibleTurnItems[0]?.item.deferredWork).toBeUndefined();
+          }).pipe(Effect.provide(layer));
+        }),
+      ),
+  );
+
   it.effect("ignores a stale downgrade-reload 404 after a newer snapshot replaced the thread", () =>
     Effect.scoped(
       Effect.gen(function* () {

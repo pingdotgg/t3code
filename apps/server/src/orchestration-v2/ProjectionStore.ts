@@ -9338,11 +9338,31 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 },
               );
             });
+            // Undo on a fork's source rolls back a run the fork still inherits. Only completed runs
+            // issue `dt` cursors, so expanding one plans that inherited run as completed again.
+            const restoreInheritedTurnFoldRun = (rows: ReadonlyArray<IndexedTimelineRow>) => {
+              const anchorRow = rows.find((row) => row.sourceItemId === throughEntryId);
+              const runId = anchorRow?.item.runId;
+              if (
+                anchorRow?.visibility !== "inherited" ||
+                runId == null ||
+                anchorRow.item.runStatus !== "rolled_back"
+              )
+                return rows;
+              return rows.map((row) =>
+                row.visibility === "inherited" &&
+                row.sourceThreadId === anchorRow.sourceThreadId &&
+                row.item.runId === runId
+                  ? { ...row, item: { ...row.item, runStatus: "completed" as const } }
+                  : row,
+              );
+            };
             const select = Effect.fn("ProjectionStore.selectHistoryPageRows")(function* (
-              indexed: ReadonlyArray<IndexedTimelineRow>,
+              rows: ReadonlyArray<IndexedTimelineRow>,
               prefix?: ThreadHistoryPrefix,
               anchor?: TimelineIndexRow,
             ) {
+              const indexed = isDeferredTurnWork ? restoreInheritedTurnFoldRun(rows) : rows;
               const policy =
                 workMode === "work"
                   ? OLDER_THREAD_HISTORY_PAGE_POLICY
