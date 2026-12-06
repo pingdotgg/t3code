@@ -315,7 +315,7 @@ describe("ACP Registry probe", () => {
     );
   });
 
-  it.live.each(["temporary", "recovered"] as const)(
+  it.live.each(["temporary", "recovered", "cannot delete"] as const)(
     "reads models and only attempts cleanup for a temporary session: %s",
     (session) =>
       Effect.gen(function* () {
@@ -344,7 +344,7 @@ describe("ACP Registry probe", () => {
                 args: [mockAgentPath],
                 env: {
                   ...process.env,
-                  T3_ACP_V2_MANAGEMENT: "1",
+                  T3_ACP_V2_MANAGEMENT: session === "cannot delete" ? "0" : "1",
                   T3_ACP_REQUEST_LOG_PATH: requestLogPath,
                   T3_ACP_FAIL_DELETE_SESSION: "1",
                 },
@@ -354,6 +354,7 @@ describe("ACP Registry probe", () => {
 
         let readable = false;
         const result = yield* probeAcpRegistryConfiguration({
+          requireDisposableSession: session !== "recovered",
           ...(session === "recovered"
             ? {
                 existingSessionId: "original",
@@ -367,17 +368,26 @@ describe("ACP Registry probe", () => {
           settings: decodeSettings({ agentId: "mock-agent" }),
           cwd: process.cwd(),
           environment: process.env,
-        }).pipe(Effect.provideService(AcpRegistrySupport.AcpRegistryCatalog, catalog));
-        expect(result.probe.ready).toBe(true);
-        expect(result.probe.sessionManagement.canDelete).toBe(true);
+        }).pipe(
+          Effect.provideService(AcpRegistrySupport.AcpRegistryCatalog, catalog),
+          Effect.result,
+        );
 
         const requests = (yield* fs.readFileString(requestLogPath))
           .split("\n")
           .filter((line) => line.length > 0)
           .map((line) => JSON.parse(line));
+        if (session === "cannot delete") {
+          expect(result._tag).toBe("Failure");
+          expect(requests.map((request) => request.method)).not.toContain("session/new");
+          return;
+        }
+        if (result._tag === "Failure") return yield* result.failure;
+        expect(result.success.probe.ready).toBe(true);
+        expect(result.success.probe.sessionManagement.canDelete).toBe(true);
         if (session === "recovered") {
           expect(readable).toBe(true);
-          expect(result.probe.models.length).toBeGreaterThan(0);
+          expect(result.success.probe.models.length).toBeGreaterThan(0);
           expect(requests.map((request) => request.method)).not.toContain("session/new");
           expect(requests.map((request) => request.method)).not.toContain("session/delete");
           return;

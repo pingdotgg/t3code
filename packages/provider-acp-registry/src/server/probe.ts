@@ -433,6 +433,7 @@ export interface AcpRegistryModelDiscovery {
 }
 
 export interface AcpRegistryConfigurationProbeInput {
+  readonly requireDisposableSession?: boolean;
   readonly existingSessionId?: string;
   readonly onSessionRead?: (error?: EffectAcpErrors.AcpError) => Effect.Effect<void>;
   readonly instanceId: ProviderInstanceId;
@@ -670,6 +671,14 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
         }
         return Effect.void;
       });
+      if (input.requireDisposableSession) {
+        const initialized = yield* runtime.initialize();
+        if (initialized.agentCapabilities?.sessionCapabilities?.delete == null)
+          return yield* new AcpRegistryOperationError({
+            reason: "probe_failed",
+            message: "The ACP agent cannot delete a temporary discovery session.",
+          });
+      }
       const startResult = yield* Effect.result(runtime.start());
       if (input.existingSessionId && input.onSessionRead)
         yield* input.onSessionRead(Result.isFailure(startResult) ? startResult.failure : undefined);

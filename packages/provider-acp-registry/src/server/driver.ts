@@ -1015,9 +1015,10 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
                   !result.probe.sessionManagement?.canDelete
                 )
                   return result;
-                return yield* probeAcpRegistryConfiguration(input).pipe(
-                  Effect.orElseSucceed(() => result),
-                );
+                return yield* probeAcpRegistryConfiguration({
+                  ...input,
+                  requireDisposableSession: true,
+                }).pipe(Effect.orElseSucceed(() => result));
               }),
             ),
             Effect.tap((result) =>
