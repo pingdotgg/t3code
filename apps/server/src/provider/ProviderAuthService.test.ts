@@ -20,6 +20,9 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as EventSink from "../orchestration-v2/EventSink.ts";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
 import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
 import { AcpProviderCapabilitiesV2 } from "@t3tools/provider-acp/server/adapter";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
@@ -239,6 +242,9 @@ const makeHarness = Effect.fn("ProviderAuthService.test.makeHarness")(function* 
   const service = yield* ProviderAuthService.makeProviderAuthService.pipe(
     Effect.provide(
       Layer.mergeAll(
+        Layer.mock(EventSink.EventSinkV2)({}),
+        IdAllocator.layer,
+        ThreadCommandExecutor.layer,
         Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({
           getInstance: (id) =>
             Effect.gen(function* () {
@@ -353,6 +359,9 @@ const makeSubscriptionHarness = Effect.fn("ProviderAuthService.test.makeSubscrip
     const service = yield* ProviderAuthService.makeProviderAuthService.pipe(
       Effect.provide(
         Layer.mergeAll(
+          Layer.mock(EventSink.EventSinkV2)({}),
+          IdAllocator.layer,
+          ThreadCommandExecutor.layer,
           Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({
             subscribeChanges: Effect.gen(function* () {
               const subscription = yield* PubSub.subscribe(changes);

@@ -1152,6 +1152,7 @@ export class AcpSessionRuntime extends Context.Service<
     >;
     readonly authenticate?: (methodId: string) => Effect.Effect<void, EffectAcpErrors.AcpError>;
     readonly start: () => Effect.Effect<AcpSessionRuntimeStartResult, EffectAcpErrors.AcpError>;
+    readonly verifyReadAccess: (sessionId: string) => Effect.Effect<void, EffectAcpErrors.AcpError>;
     readonly getEvents: () => Stream.Stream<AcpSessionRuntimeEvent, never>;
     readonly drainEvents: Effect.Effect<void>;
     readonly getModeState: Effect.Effect<AcpSessionModeState | undefined>;
@@ -2708,13 +2709,16 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
   });
 
   const verifyReadAccess = Effect.fn("AcpSessionRuntime.verifyReadAccess")(function* (
-    started: AcpStartedState,
-    promptError: EffectAcpErrors.AcpError,
+    sessionId: string,
   ) {
-    const { sessionId, initializeResult } = started;
+    const initializeResult = yield* initialize;
     const capabilities = initializeResult.agentCapabilities;
     const resume = capabilities?.sessionCapabilities?.resume != null;
-    if (!resume && !capabilities?.loadSession) return yield* promptError;
+    if (!resume && !capabilities?.loadSession)
+      return yield* new EffectAcpErrors.AcpRequestError({
+        code: -32601,
+        errorMessage: "The provider cannot load or resume a session.",
+      });
     const payload = {
       sessionId,
       cwd: options.cwd,
@@ -2729,12 +2733,11 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
     );
     if (result._tag === "Success" || result.failure._tag === "AcpRequestError")
       verifyingReadAccess = null;
-    if (result._tag === "Failure" && isAcpAuthenticationRequired(result.failure))
-      return yield* result.failure;
-    return yield* promptError;
+    if (result._tag === "Failure") return yield* result.failure;
   }, sessionLoadSemaphore.withPermits(1));
 
   return {
+    verifyReadAccess,
     handleRequestPermission: acp.handleRequestPermission,
     handleElicitation: acp.handleElicitation,
     handleMcpConnect: acp.handleMcpConnect,
@@ -2955,7 +2958,13 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
                       (error) =>
                         options.verifyReadAccessOnPromptDenial === true &&
                         isAcpAuthenticationRequired(error),
-                      (error) => verifyReadAccess(started, error),
+                      (error) =>
+                        verifyReadAccess(started.sessionId).pipe(
+                          Effect.mapError((readError) =>
+                            isAcpAuthenticationRequired(readError) ? readError : error,
+                          ),
+                          Effect.andThen(Effect.fail(error)),
+                        ),
                     ),
                   ),
                 ).pipe(Effect.forkIn(runtimeScope));

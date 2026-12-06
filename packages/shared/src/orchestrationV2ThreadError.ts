@@ -10,12 +10,22 @@ import {
 export const disconnectedSessionMessage =
   "Disconnected. You can still read local history. Reconnect the provider in Settings to continue this conversation.";
 
-export function nativeHistoryDenial(
-  thread: Pick<OrchestrationV2AppThread, "deniedNativeHistoryBinding" | "activeProviderThreadId">,
-  hasRun: boolean,
+export function nativeSessionAccessSummary(
+  thread: Pick<
+    OrchestrationV2AppThread,
+    "deniedNativeHistoryBinding" | "activeProviderThreadId" | "reconnectedRun"
+  >,
+  runId: OrchestrationV2Run["id"] | null,
+  completedAt: DateTime.Utc | null,
 ) {
   if (
-    hasRun ||
+    thread.reconnectedRun?.id === runId &&
+    completedAt &&
+    thread.reconnectedRun.completedAtMs === DateTime.toEpochMillis(completedAt)
+  )
+    return { lastError: null, lastErrorCode: null, lastErrorClass: null };
+  if (
+    runId !== null ||
     !thread.deniedNativeHistoryBinding ||
     thread.deniedNativeHistoryBinding !== thread.activeProviderThreadId
   )

@@ -86,12 +86,12 @@ const makeHarness = (
       settings,
       cwd: "/workspace",
       environment: { PATH: "/tools", OVERRIDE: "base" },
-      recoverySessionId: Effect.succeed(recoverySessionId),
+      recoverySessionIds: Effect.succeed(recoverySessionId ? ["deleted", recoverySessionId] : []),
       onChanged: (value) =>
         Effect.sync(() => {
           changed.push(value);
         }),
-      makeRuntime: (_, nativeId) =>
+      makeRuntime: () =>
         Effect.gen(function* () {
           const id = ++runtimes;
           yield* Effect.addFinalizer(() =>
@@ -113,6 +113,16 @@ const makeHarness = (
             | undefined;
           return {
             initialize: () => Effect.succeed(initialized),
+            verifyReadAccess: (nativeId) =>
+              nativeId === recoverySessionId
+                ? Deferred.await(verify)
+                : Effect.fail(
+                    new AcpRequestError({
+                      method: "session/load",
+                      code: -32602,
+                      errorMessage: "Missing session",
+                    }),
+                  ),
             listSessions: () => Deferred.await(verify).pipe(Effect.as({ sessions: [] })),
             handleElicitation: (handler) =>
               Effect.sync(() => {
@@ -140,7 +150,7 @@ const makeHarness = (
               Effect.gen(function* () {
                 started.push(id);
                 yield* Deferred.await(verify);
-                if (failVerification || (recoverySessionId && nativeId !== recoverySessionId))
+                if (failVerification || recoverySessionId)
                   return yield* new AcpRequestError({
                     method: "session/new",
                     code: -32000,
@@ -263,7 +273,18 @@ it.effect.each(["list", "load"] as const)(
       assert.deepEqual(h.authenticated, []);
       assert.deepEqual(h.started, []);
       assert.deepEqual(h.closed, [1]);
-      const flow = yield* h.controller.start("owner", Effect.void, "browser");
+      const verified: string[] = [];
+      const flow = yield* h.controller.start(
+        "owner",
+        Effect.void,
+        "browser",
+        undefined,
+        undefined,
+        (id) =>
+          Effect.sync(() => {
+            verified.push(id);
+          }),
+      );
       const waiting = yield* h.phase("waiting");
       assert.deepEqual(waiting.interaction, {
         type: "browser",
@@ -282,7 +303,8 @@ it.effect.each(["list", "load"] as const)(
       yield* Deferred.succeed(h.verify, undefined);
       yield* h.phase("succeeded");
       assert.deepEqual(h.authenticated, ["browser"]);
-      assert.deepEqual(h.started, method === "load" ? [2] : []);
+      assert.deepEqual(verified, method === "load" ? ["original"] : []);
+      assert.deepEqual(h.started, []);
       assert.deepEqual(h.changed, [true]);
       assert.deepEqual(h.closed, [1, 2]);
       yield* h.controller.logout(Effect.void);

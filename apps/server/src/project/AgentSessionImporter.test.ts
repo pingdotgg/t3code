@@ -41,6 +41,7 @@ import {
   CODEX_MODEL_SELECTION,
 } from "../orchestration-v2/testkit/fixtures/shared.ts";
 import * as ProviderSessionRuntime from "../persistence/ProviderSessionRuntime.ts";
+import { makeRecordSessionRead } from "../provider/ProviderAuthService.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as AgentSessionImporter from "./AgentSessionImporter.ts";
@@ -699,6 +700,11 @@ it.effect(
         lastErrorCode: PROVIDER_SESSION_ACCESS_DENIED_CODE,
       });
       accessDenied = false;
+      const readVerified = yield* makeRecordSessionRead.pipe(
+        Effect.provide(ThreadCommandExecutor.layer),
+      );
+      yield* readVerified(CODEX_MODEL_SELECTION.instanceId, source.source.providerSessionId);
+      expect((yield* projections.getThreadShell(threadId))?.lastErrorCode).toBeNull();
       failRead = false;
       expect(yield* importHistory).toBe(3);
       expect(resolved).toEqual([

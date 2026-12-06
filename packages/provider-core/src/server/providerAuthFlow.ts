@@ -34,6 +34,7 @@ export interface ProviderAuthFlowContext {
     complete?: (callbackUrl: string) => Effect.Effect<void, ProviderSetupError>,
   ) => Effect.Effect<void>;
   readonly verifying: Effect.Effect<void>;
+  readonly onSessionReadVerified?: (nativeId: string) => Effect.Effect<void, ProviderSetupError>;
 }
 
 const isSetupError = Schema.is(ProviderSetupError);
@@ -250,7 +251,14 @@ export const make = Effect.fn("ProviderAuthFlow.make")(function* (options: {
           );
         }),
       ),
-    start: (owner, stopSessions = Effect.void, selectedMethodId, returnUrl, callbackMode) =>
+    start: (
+      owner,
+      stopSessions = Effect.void,
+      selectedMethodId,
+      returnUrl,
+      callbackMode,
+      onSessionReadVerified,
+    ) =>
       lock.withPermit(
         Effect.gen(function* () {
           if (operation === "auth" && active?.owner === owner) return snapshot.value.state;
@@ -300,6 +308,7 @@ export const make = Effect.fn("ProviderAuthFlow.make")(function* (options: {
             yield* stopSessions.pipe(Effect.ensuring(stopOwnedSessions));
             yield* options.authenticate(methodId, {
               flowId: id,
+              ...(onSessionReadVerified ? { onSessionReadVerified } : {}),
               expiresAt: flow.expiresAt,
               ...(returnUrl ? { returnUrl } : {}),
               ...(callbackMode ? { callbackMode } : {}),

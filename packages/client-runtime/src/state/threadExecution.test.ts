@@ -6,6 +6,7 @@ import {
   ProviderSessionId,
   ProviderDriverKind,
   ProviderTurnId,
+  PROVIDER_SESSION_ACCESS_DENIED_CODE,
   RunAttemptId,
   RunId,
   RuntimeRequestId,
@@ -94,6 +95,37 @@ describe("thread execution presentation", () => {
       },
     };
     const projection = { ...v2Projection, runs: [failed], turnItems: [item] };
+    const disconnected = {
+      ...projection,
+      runs: [{ ...failed, completedAt: now }],
+      turnItems: [
+        {
+          ...item,
+          failure: {
+            ...item.failure,
+            class: "provider_error" as const,
+            code: PROVIDER_SESSION_ACCESS_DENIED_CODE,
+          },
+        },
+      ],
+    };
+    expect(deriveThreadRuntime(disconnected)?.lastErrorCode).toBe(
+      PROVIDER_SESSION_ACCESS_DENIED_CODE,
+    );
+    expect(
+      deriveThreadRuntime({
+        ...disconnected,
+        thread: {
+          ...disconnected.thread,
+          reconnectedRun: { id: failed.id, completedAtMs: DateTime.toEpochMillis(now) },
+        },
+      }),
+    ).toMatchObject({
+      status: "failed",
+      lastError: null,
+      lastErrorCode: null,
+      lastErrorSource: null,
+    });
     expect(deriveThreadRuntime(projection)).toMatchObject({
       lastError: "Plan limit reached",
       lastErrorClass: "usage_limit",

@@ -1,5 +1,6 @@
 import {
   ProviderSetupError,
+  PROVIDER_SESSION_ACCESS_DENIED_CODE,
   type ChatGptReconnectProfile,
   type ChatGptTransferredProfile,
   type ProviderAuthRespondInput,
@@ -9,6 +10,10 @@ import {
   type ProviderSessionId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import * as EventSink from "../orchestration-v2/EventSink.ts";
+import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
 import * as Effect from "effect/Effect";
 import * as Function from "effect/Function";
 import * as Layer from "effect/Layer";
@@ -72,9 +77,59 @@ export class ProviderAuthService extends Context.Service<
   }
 >()("t3/provider/ProviderAuthService") {}
 
+export const makeRecordSessionRead = Effect.gen(function* () {
+  const projections = yield* ProjectionStore.ProjectionStoreV2;
+  const sink = yield* EventSink.EventSinkV2;
+  const ids = yield* IdAllocator.IdAllocatorV2;
+  const commands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
+  return Effect.fn("ProviderAuthService.recordSessionRead")(function* (
+    instanceId: ProviderInstanceId,
+    nativeId: string,
+  ) {
+    for (const { threadId, bindingId } of yield* projections.findNativeSessionBindings(
+      instanceId,
+      nativeId,
+    )) {
+      yield* commands.withLock(
+        threadId,
+        Effect.gen(function* () {
+          const thread = yield* projections.findThread(threadId);
+          if (!thread || thread.deletedAt || thread.activeProviderThreadId !== bindingId) return;
+          const shell = yield* projections.getThreadShell(threadId);
+          if (shell?.lastErrorCode !== PROVIDER_SESSION_ACCESS_DENIED_CODE) return;
+          const { deniedNativeHistoryBinding: _denial, ...metadata } = thread;
+          yield* sink.write({
+            events: [
+              {
+                id: yield* ids.allocate.event({ threadId }),
+                type: "thread.metadata-updated",
+                threadId,
+                providerInstanceId: instanceId,
+                occurredAt: yield* DateTime.now,
+                payload: {
+                  ...metadata,
+                  ...(shell.latestRunId && shell.latestRunCompletedAt
+                    ? {
+                        reconnectedRun: {
+                          id: shell.latestRunId,
+                          completedAtMs: DateTime.toEpochMillis(shell.latestRunCompletedAt),
+                        },
+                      }
+                    : {}),
+                },
+              },
+            ],
+          });
+        }),
+      );
+    }
+  });
+});
+
 export const makeProviderAuthService = Effect.gen(function* () {
   const registry = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
+  const recordSessionRead = yield* makeRecordSessionRead;
   const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
   const credentialChanges = yield* Semaphore.make(1);
 
@@ -242,6 +297,18 @@ export const makeProviderAuthService = Effect.gen(function* () {
             input.methodId,
             input.returnUrl,
             input.callbackMode,
+            (nativeId) =>
+              recordSessionRead(input.instanceId, nativeId).pipe(
+                Effect.mapError(
+                  (cause) =>
+                    new ProviderSetupError({
+                      instanceId: input.instanceId,
+                      operation: "verify",
+                      detail: "Could not update the reconnected conversation.",
+                      cause,
+                    }),
+                ),
+              ),
           );
         }),
       );

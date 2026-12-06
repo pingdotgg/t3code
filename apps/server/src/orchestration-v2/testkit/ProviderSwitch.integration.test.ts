@@ -37,6 +37,10 @@ import * as Stream from "effect/Stream";
 import * as Schema from "effect/Schema";
 
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import * as ProjectionStore from "../ProjectionStore.ts";
+import { makeRecordSessionRead } from "../../provider/ProviderAuthService.ts";
 import {
   ClaudeAgentSdkQueryRunnerError,
   ClaudeAppendSystemPromptFileError,
@@ -696,6 +700,11 @@ describe("orchestration v2 provider switching", () => {
         assert.equal(blocked.runs.length, denied.runs.length);
         assert.equal(blocked.messages.length, denied.messages.length);
         accessDenied = false;
+        const recordRead = yield* makeRecordSessionRead;
+        yield* recordRead(modelSelection.instanceId, "existing");
+        const shell = yield* orchestrator.getThreadShell(threadId);
+        assert.isNull(shell?.lastErrorCode);
+        assert.equal(shell?.latestRunId, denied.runs.at(-1)?.id);
         yield* send("Continue", []);
         const restored = yield* waitForIdle(threadId);
         assert.equal(restored.runs.at(-1)?.status, "completed");
@@ -711,7 +720,13 @@ describe("orchestration v2 provider switching", () => {
         assert.deepEqual(yield* Ref.get(injectedHistory), []);
       }).pipe(
         Effect.provide(
-          ProviderReplayHarness.layerWithRegistry({ name: "restore-import" }, layerRegistry),
+          Layer.mergeAll(
+            ProviderReplayHarness.layerWithRegistry({ name: "restore-import" }, layerRegistry),
+            IdAllocator.layer,
+            ProjectionStore.layer.pipe(
+              Layer.provide(Layer.merge(SqlitePersistence.layerMemory, NodeCrypto.layer)),
+            ),
+          ),
         ),
       );
     }),

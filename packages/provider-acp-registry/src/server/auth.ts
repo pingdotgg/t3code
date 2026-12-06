@@ -74,7 +74,13 @@ const lastPrintedLines = (output: string): string => {
 
 type Runtime = Pick<
   AcpSessionRuntime.AcpSessionRuntime["Service"],
-  "initialize" | "authenticate" | "start" | "listSessions" | "handleElicitation" | "logout"
+  | "initialize"
+  | "authenticate"
+  | "start"
+  | "listSessions"
+  | "verifyReadAccess"
+  | "handleElicitation"
+  | "logout"
 >;
 
 export function usableAcpAuthMethods(
@@ -92,10 +98,9 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
   readonly cwd: string;
   readonly environment: NodeJS.ProcessEnv;
   readonly onChanged: (authenticated: boolean) => Effect.Effect<void>;
-  readonly recoverySessionId?: Effect.Effect<string | undefined>;
+  readonly recoverySessionIds?: Effect.Effect<ReadonlyArray<string>>;
   readonly makeRuntime?: (
     spawn: AcpSessionRuntime.AcpSpawnInput,
-    resumeSessionId?: string,
   ) => Effect.Effect<Runtime, ProviderSetupError, Scope.Scope>;
 }) {
   const catalog = yield* AcpRegistrySupport.AcpRegistryCatalog;
@@ -123,12 +128,11 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
     );
   const makeRuntime =
     options.makeRuntime ??
-    ((spawn, resumeSessionId) =>
+    ((spawn) =>
       Effect.gen(function* () {
         const context = yield* Layer.build(
           AcpSessionRuntime.layer({
             spawn,
-            ...(resumeSessionId === undefined ? {} : { resumeSessionId }),
             cwd: options.cwd,
             authenticateOnAuthRequired: false,
             clientCapabilities: {
@@ -310,8 +314,7 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
         const resolved = yield* resolve;
         const runtimeScope = yield* Scope.make();
         yield* Effect.addFinalizer(() => Scope.close(runtimeScope, Exit.void));
-        const recoverySessionId = yield* options.recoverySessionId ?? Effect.undefined;
-        const runtime = yield* makeRuntime(resolved.spawn, recoverySessionId).pipe(
+        const runtime = yield* makeRuntime(resolved.spawn).pipe(
           Effect.provideService(Scope.Scope, runtimeScope),
         );
         yield* runtime.handleElicitation((request) =>
@@ -354,7 +357,13 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
           session: Runtime,
           message: string,
         ) {
-          if (initialized.agentCapabilities?.sessionCapabilities?.list != null) {
+          const ids = yield* options.recoverySessionIds ?? Effect.succeed([]);
+          if (
+            initialized.agentCapabilities?.sessionCapabilities?.list != null &&
+            (ids.length === 0 ||
+              (!initialized.agentCapabilities.loadSession &&
+                initialized.agentCapabilities.sessionCapabilities?.resume == null))
+          ) {
             yield* session
               .listSessions()
               .pipe(
@@ -364,26 +373,33 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
               );
             return;
           }
+          if (ids.length > 0) {
+            let lastFailure: EffectAcpErrors.AcpError | undefined;
+            for (const id of ids) {
+              const read = yield* Effect.result(session.verifyReadAccess(id));
+              if (read._tag === "Success") {
+                yield* context.onSessionReadVerified?.(id) ?? Effect.void;
+                return;
+              }
+              lastFailure = read.failure;
+              if (!isAcpRequestError(lastFailure)) break;
+            }
+            return yield* failure(
+              "verify",
+              "The provider could not reopen the conversation after sign-in.",
+              lastFailure,
+            );
+          }
           yield* session
             .start()
-            .pipe(
-              Effect.mapError((cause) =>
-                failure(
-                  "verify",
-                  recoverySessionId === undefined
-                    ? message
-                    : "The provider could not reopen the conversation after sign-in.",
-                  cause,
-                ),
-              ),
-            );
+            .pipe(Effect.mapError((cause) => failure("verify", message, cause)));
         });
         if (method.type === "terminal") {
           yield* Scope.close(runtimeScope, Exit.void);
           yield* runTerminal(resolved, method, context).pipe(Effect.scoped);
           // Terminal login is a separate invocation. Reconnect after it exits so
           // the ACP process reads the credentials its login command persisted.
-          const verifiedRuntime = yield* makeRuntime(resolved.spawn, recoverySessionId);
+          const verifiedRuntime = yield* makeRuntime(resolved.spawn);
           yield* context.verifying;
           yield* verify(
             verifiedRuntime,
