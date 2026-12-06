@@ -51,9 +51,13 @@ const THREAD: OrchestrationV2ThreadProjection = {
 };
 const SNAPSHOT: OrchestrationV2ThreadDetailSnapshot = { snapshotSequence: 7, projection: THREAD };
 
+const catalogEntries = (...ids: ReadonlyArray<EnvironmentId>) =>
+  new Map(ids.map((id) => [id, {} as ConnectionCatalogEntry]));
+
 const makeHarness = Effect.fn("TestThreadAtoms.makeHarness")(function* (options?: {
   readonly snapshot?: OrchestrationV2ThreadDetailSnapshot;
   readonly socketSnapshot?: false;
+  readonly environments?: ReadonlyArray<EnvironmentId>;
 }) {
   const subscriptions = yield* Queue.unbounded<{
     readonly afterSequence: number | undefined;
@@ -126,10 +130,11 @@ const makeHarness = Effect.fn("TestThreadAtoms.makeHarness")(function* (options?
     disconnect: Effect.void,
     retryNow: Effect.void,
   });
+  const entries = yield* SubscriptionRef.make<ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>>(
+    catalogEntries(...(options?.environments ?? [])),
+  );
   const environmentRegistry = EnvironmentRegistry.EnvironmentRegistry.of({
-    entries: yield* SubscriptionRef.make<ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>>(
-      new Map(),
-    ),
+    entries,
     networkStatus: yield* SubscriptionRef.make<NetworkStatus>("online"),
     start: Effect.void,
     register: () => Effect.die("Unexpected environment registration"),
@@ -151,8 +156,20 @@ const makeHarness = Effect.fn("TestThreadAtoms.makeHarness")(function* (options?
       Effect.provideService(effect, EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
     runStream: (_environmentId, stream) =>
       Stream.provideService(stream, EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
-    followStream: (_environmentId, stream) =>
-      Stream.provideService(stream, EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+    followStream: (environmentId, stream) => {
+      const provided = Stream.provideService(
+        stream,
+        EnvironmentSupervisor.EnvironmentSupervisor,
+        supervisor,
+      );
+      if (options?.environments === undefined) return provided;
+      // Like the real registry, following ends while the environment is not registered.
+      return SubscriptionRef.changes(entries).pipe(
+        Stream.map((current) => current.has(environmentId)),
+        Stream.changes,
+        Stream.switchMap((registered) => (registered ? provided : Stream.empty)),
+      );
+    },
   });
   const historyController = yield* Effect.service(
     ThreadHistoryController.ThreadHistoryController,
@@ -411,6 +428,87 @@ describe("createEnvironmentThreadStateAtoms", () => {
       unmount();
       yield* Deferred.await(subscription.closed);
     }),
+  );
+
+  it.effect("clears a mounted thread's resume cache when its environment is removed", () =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness({ environments: [TARGET.environmentId] });
+      const unmount = h.registry.mount(h.stateAtom);
+      const first = yield* Queue.take(h.subscriptions);
+      yield* Queue.offer(first.events, { kind: "synchronized" });
+      yield* observeState(h.registry, h.stateAtom, (state) => state.status === "live");
+
+      yield* SubscriptionRef.set(h.entries, catalogEntries());
+      yield* Deferred.await(first.closed);
+      yield* observeState(h.registry, h.stateAtom, (state) => Option.isNone(state.data));
+      unmount();
+
+      yield* SubscriptionRef.set(h.entries, catalogEntries(TARGET.environmentId));
+      const remount = h.registry.mount(h.stateAtom);
+      const next = yield* Queue.take(h.subscriptions);
+      expect(next.afterSequence).toBeUndefined();
+      yield* Queue.offer(next.events, { kind: "synchronized" });
+      yield* observeState(h.registry, h.stateAtom, (state) => state.status === "live");
+      remount();
+      yield* Deferred.await(next.closed);
+
+      const warmRemount = h.registry.mount(h.stateAtom);
+      const warm = yield* Queue.take(h.subscriptions);
+      expect(warm.afterSequence).toBe(SNAPSHOT.snapshotSequence);
+      warmRemount();
+      yield* Deferred.await(warm.closed);
+    }),
+  );
+
+  it.effect(
+    "clears an unmounted thread's resume cache on environment removal without affecting other environments",
+    () =>
+      Effect.gen(function* () {
+        const otherEnvId = EnvironmentId.make("environment-2");
+        const h = yield* makeHarness({ environments: [TARGET.environmentId, otherEnvId] });
+        const otherStateAtom = h.details.stateAtom({
+          environmentId: otherEnvId,
+          threadId: THREAD_ID,
+        });
+
+        const unmountEnv1 = h.registry.mount(h.stateAtom);
+        const sub1 = yield* Queue.take(h.subscriptions);
+        yield* Queue.offer(sub1.events, { kind: "synchronized" });
+        yield* observeState(h.registry, h.stateAtom, (state) => state.status === "live");
+        unmountEnv1();
+        yield* Deferred.await(sub1.closed);
+
+        const unmountEnv2 = h.registry.mount(otherStateAtom);
+        const sub2 = yield* Queue.take(h.subscriptions);
+        yield* Queue.offer(sub2.events, { kind: "synchronized" });
+        yield* observeState(h.registry, otherStateAtom, (state) => state.status === "live");
+        const env2Before = currentThread(h.registry, otherStateAtom);
+        unmountEnv2();
+        yield* Deferred.await(sub2.closed);
+
+        yield* SubscriptionRef.set(h.entries, catalogEntries(otherEnvId));
+
+        const remountWhileRemoved = h.registry.mount(h.stateAtom);
+        expect(Option.isNone(h.registry.get(h.stateAtom).data)).toBe(true);
+        remountWhileRemoved();
+
+        yield* SubscriptionRef.set(h.entries, catalogEntries(TARGET.environmentId, otherEnvId));
+        const remountEnv1 = h.registry.mount(h.stateAtom);
+        expect(Option.isNone(h.registry.get(h.stateAtom).data)).toBe(true);
+        const readded = yield* Queue.take(h.subscriptions);
+        expect(readded.afterSequence).toBeUndefined();
+        yield* Queue.offer(readded.events, { kind: "synchronized" });
+        yield* observeState(h.registry, h.stateAtom, (state) => state.status === "live");
+        remountEnv1();
+        yield* Deferred.await(readded.closed);
+
+        const remountEnv2 = h.registry.mount(otherStateAtom);
+        expect(currentThread(h.registry, otherStateAtom)).toBe(env2Before);
+        const resumedEnv2 = yield* Queue.take(h.subscriptions);
+        expect(resumedEnv2.afterSequence).toBe(SNAPSHOT.snapshotSequence);
+        remountEnv2();
+        yield* Deferred.await(resumedEnv2.closed);
+      }),
   );
 });
 

@@ -1695,13 +1695,25 @@ export function createEnvironmentThreadStateAtoms<R, E>(
     E
   >,
 ) {
+  // Each removal rebuilds the environment's resume caches, so a re-added
+  // environment never resumes from a snapshot or cursor of the removed one.
+  const removalGeneration = Atom.family((environmentId: EnvironmentIdType) =>
+    runtime
+      .atom(environmentRemovals(environmentId).pipe(Stream.zipWithIndex))
+      .pipe(Atom.setIdleTTL(0)),
+  );
   // Cache definitions must outlive collectible live-atom definitions. The
   // registry retains these nodes without retaining environment or RPC scopes.
   const resumeFamily = Atom.family((key: string) =>
-    Atom.make((): ThreadResumeCache => ({
-      snapshot: undefined,
-      owner: undefined,
-    })).pipe(
+    Atom.make((get): ThreadResumeCache => {
+      get(removalGeneration(parseThreadKey(key).environmentId));
+      const cache: ThreadResumeCache = { snapshot: undefined, owner: undefined };
+      get.addFinalizer(() => {
+        cache.snapshot = undefined;
+        cache.owner = undefined;
+      });
+      return cache;
+    }).pipe(
       Atom.setIdleTTL(THREAD_SNAPSHOT_IDLE_TTL_MS),
       Atom.withLabel(`environment-thread-resume:${key}`),
     ),
@@ -1712,11 +1724,10 @@ export function createEnvironmentThreadStateAtoms<R, E>(
     return runtime
       .atom(
         (get) => {
-          get.mount(resumeAtom);
-          const resume = get.once(resumeAtom);
+          const resume = get(resumeAtom);
           const live = threadStateChanges(environmentId, threadId, resume);
           return resume.snapshot === undefined
-            ? live
+            ? Stream.concat(Stream.succeed(EMPTY_ENVIRONMENT_THREAD_STATE), live)
             : Stream.concat(Stream.succeed(cachedThreadState(resume.snapshot.state)), live);
         },
         {
