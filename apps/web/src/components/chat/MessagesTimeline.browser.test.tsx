@@ -2116,3 +2116,22 @@ it("keeps concurrent approvals actionable outside collapsed work and restores se
     .toBeVisible();
   await expect.element(screen.getByText("Open the current tab", { exact: true })).toBeVisible();
 });
+
+it("keeps a failed compaction's title on one line and its whole reason readable", async () => {
+  const failure =
+    "This thread's earlier conversation reaches the agent with your next message. Send a message before compacting.";
+  await using screen = await renderTimeline([
+    work("compaction-1", {
+      label: "Context compaction failed",
+      tone: "error",
+      sourceActivityKind: "context-compaction",
+      structuredPayload: { type: "compaction", status: "failed", summary: failure },
+    }),
+  ]);
+  screen.container.style.width = "400px";
+  const title = page.getByText("Context compaction failed", { exact: true }).element();
+  const reason = page.getByText(failure, { exact: false }).element();
+  const lineHeight = Number.parseFloat(getComputedStyle(title).lineHeight);
+  expect(title.getBoundingClientRect().height).toBeLessThanOrEqual(lineHeight);
+  expect(reason.scrollWidth).toBeLessThanOrEqual(reason.clientWidth);
+});
