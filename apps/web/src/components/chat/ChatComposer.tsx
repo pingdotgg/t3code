@@ -46,7 +46,7 @@ import type {
   ServerProvider,
   ThreadId,
 } from "@t3tools/contracts";
-import { placementDisplaySelection } from "@t3tools/shared/placement";
+import { placementCommandProvider, placementDisplaySelection } from "@t3tools/shared/placement";
 import {
   EnvironmentRequestInvalidError,
   AuthOrchestrationOperateScope,
@@ -1107,7 +1107,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         runtimeModeCeilingDenial ??
         (multipleModelSelections === null ? providerSendBlockReason : null)));
   const isSendDisabled = sendDisabledReason !== null;
-  const selectedProviderStatus = selectedProviderEntry?.snapshot ?? null;
+  const selectedProviderStatus =
+    placementCommandProvider(
+      providerStatuses,
+      { instanceId: selectedInstanceId, model: selectedModel },
+      settings.placementProfiles,
+    ) ??
+    selectedProviderEntry?.snapshot ??
+    null;
   const selectedProviderSkills = selectedProviderStatus
     ? resolveProviderSkillsForCwd(selectedProviderStatus, gitCwd)
     : NO_PROVIDER_SKILLS;
@@ -1118,7 +1125,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     useProviderWorkspaceSnapshotRefresh({
       environmentId,
       gitCwd,
-      instanceId: selectedProviderEntry?.instanceId,
+      instanceId: selectedProviderStatus?.instanceId,
     });
 
   const selectedPromptEffort = composerProviderState.promptEffort;
@@ -1306,7 +1313,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     sideChatDisabledReason: props.sideChatDisabledReason ?? null,
     freshSessionAvailable: props.onFreshSession !== undefined,
     compactSlashCommandAvailable,
-    selectedProvider,
+    selectedProvider: selectedProviderStatus?.driver ?? selectedProvider,
     selectedProviderSkills,
     selectedProviderSlashCommands,
     showSkillsInSlashMenu: settings.showSkillsInSlashMenu,
