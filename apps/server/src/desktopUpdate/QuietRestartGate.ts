@@ -17,6 +17,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
@@ -312,10 +313,10 @@ const ROLLOVER_FENCE_HOLD_TIMEOUT = Duration.seconds(30);
 const ROLLOVER_FENCE_RETRY_INTERVAL = Duration.seconds(1);
 
 export const makeIdleMarkerSync = Effect.fn("desktopUpdate.quietRestartGate.makeIdleMarkerSync")(
-  function* (options: {
+  function* <E = never>(options: {
     readonly gate: QuietRestartGate["Service"];
     readonly publishIdleMarker: Effect.Effect<void>;
-    readonly removeIdleMarker: Effect.Effect<void>;
+    readonly removeIdleMarker: Effect.Effect<void, E>;
     readonly holdTimeout?: Duration.Input;
     readonly retryInterval?: Duration.Input;
   }) {
@@ -323,6 +324,17 @@ export const makeIdleMarkerSync = Effect.fn("desktopUpdate.quietRestartGate.make
     const holdTimeout = options.holdTimeout ?? ROLLOVER_FENCE_HOLD_TIMEOUT;
     const retryInterval = options.retryInterval ?? ROLLOVER_FENCE_RETRY_INTERVAL;
     const rolloverHold = yield* FiberHandle.make<void>();
+
+    // The marker authorizes the desktop to SIGTERM this backend, so a failed removal keeps the
+    // rollover fence held and retries until the marker is gone.
+    const withdrawIdleMarker = removeIdleMarker.pipe(
+      Effect.tapCause((cause) =>
+        Effect.logWarning("Could not remove backend idle marker; keeping rollover fence held", {
+          cause: String(cause),
+        }),
+      ),
+      Effect.retry(Schedule.spaced(retryInterval)),
+    );
 
     // Retry while a rollover stays pending and idle: admission.inFlight blocks acquireRolloverFence
     // without flipping isServerIdle, so Stream.changes will not re-emit once transient work finishes.
@@ -347,7 +359,7 @@ export const makeIdleMarkerSync = Effect.fn("desktopUpdate.quietRestartGate.make
     const holdRolloverFence = Effect.gen(function* () {
       while (true) {
         yield* Effect.sleep(holdTimeout);
-        yield* removeIdleMarker;
+        yield* withdrawIdleMarker;
         yield* gate.releaseRolloverFence();
         const [pendingRollover, idle] = yield* Effect.all(
           [gate.pendingBackendRollover, gate.isServerIdle],
@@ -375,13 +387,30 @@ export const makeIdleMarkerSync = Effect.fn("desktopUpdate.quietRestartGate.make
           // Withdraw the marker before re-opening admission: a release listener can re-start
           // refused work, and the marker authorizes the desktop to SIGTERM this backend.
           yield* FiberHandle.clear(rolloverHold);
-          yield* removeIdleMarker;
+          const removed = yield* removeIdleMarker.pipe(
+            Effect.as(true),
+            Effect.catchCause((cause) =>
+              Effect.logWarning(
+                "Could not remove backend idle marker; keeping rollover fence held",
+                {
+                  cause: String(cause),
+                },
+              ).pipe(Effect.as(false)),
+            ),
+          );
+          if (!removed) {
+            yield* FiberHandle.run(
+              rolloverHold,
+              withdrawIdleMarker.pipe(Effect.andThen(gate.releaseRolloverFence())),
+            );
+            return;
+          }
           yield* gate.releaseRolloverFence();
           return;
         }
         if (!(yield* gate.acquireRolloverFence())) {
           yield* FiberHandle.clear(rolloverHold);
-          yield* removeIdleMarker;
+          yield* removeIdleMarker.pipe(Effect.ignore);
           yield* FiberHandle.run(rolloverHold, retryAndHoldRolloverFence);
           return;
         }
@@ -462,7 +491,7 @@ export const layer = Layer.effect(
       Effect.ensuring(fileSystem.remove(idleMarkerTempFile, { force: true }).pipe(Effect.ignore)),
       Effect.ignore,
     );
-    const removeIdleMarker = fileSystem.remove(idleMarkerFile, { force: true }).pipe(Effect.ignore);
+    const removeIdleMarker = fileSystem.remove(idleMarkerFile, { force: true });
 
     yield* Effect.addFinalizer(() =>
       fileSystem.remove(idleMarkerFile, { force: true }).pipe(Effect.ignore),

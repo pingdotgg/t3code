@@ -748,6 +748,76 @@ describe("QuietRestartGate", () => {
       }),
   );
 
+  it.effect("keeps the rollover fence held until the idle marker is actually removed", () =>
+    Effect.gen(function* () {
+      const admission = yield* Admission.make();
+      const busyRef = yield* Ref.make(true);
+      const gate = yield* makeWithDeps(
+        {
+          hasActiveRun: Ref.get(busyRef),
+          remoteClientCount: Effect.succeed(0),
+          hasRunningTerminalSubprocess: Effect.succeed(false),
+          publishUpdateMarker: Effect.void,
+        },
+        admission,
+      );
+
+      const decision = yield* gate.probe({
+        version: 1,
+        type: "quietRestartProbe",
+        requestId: "req-remove-fails",
+        targetVersion: "1.42.0",
+        targetProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
+        allowUiOnlyDetach: true,
+      });
+      assert.equal(decision.mode, "ui-only");
+      yield* Ref.set(busyRef, false);
+
+      const markerPublished = yield* Ref.make(false);
+      const removeFailures = yield* Ref.make(0);
+      const sync = yield* makeIdleMarkerSync({
+        gate,
+        publishIdleMarker: Ref.set(markerPublished, true),
+        removeIdleMarker: Effect.gen(function* () {
+          if ((yield* Ref.get(removeFailures)) > 0) {
+            yield* Ref.update(removeFailures, (n) => n - 1);
+            return yield* Effect.fail("remove failed");
+          }
+          yield* Ref.set(markerPublished, false);
+        }),
+        holdTimeout: Duration.seconds(5),
+        retryInterval: Duration.seconds(1),
+      });
+
+      yield* sync(true);
+      assert.isTrue(yield* Ref.get(markerPublished));
+      assert.isTrue(yield* gate.isDraining);
+
+      // Hold timeout: removal fails, so the fence stays held while the marker is on disk.
+      yield* Ref.set(removeFailures, 2);
+      yield* TestClock.adjust("5 seconds");
+      assert.isTrue(yield* Ref.get(markerPublished));
+      assert.isTrue(yield* gate.isDraining);
+      yield* TestClock.adjust("1 second");
+      assert.isTrue(yield* Ref.get(markerPublished));
+      assert.isTrue(yield* gate.isDraining);
+
+      // Once removal succeeds the hold releases and re-arms because the backend is still idle.
+      yield* TestClock.adjust("1 second");
+      assert.isTrue(yield* Ref.get(markerPublished));
+      assert.isTrue(yield* gate.isDraining);
+
+      // sync(false) with a failing removal keeps the fence held until a retry removes the marker.
+      yield* Ref.set(removeFailures, 2);
+      yield* sync(false);
+      assert.isTrue(yield* Ref.get(markerPublished));
+      assert.isTrue(yield* gate.isDraining);
+      yield* TestClock.adjust("1 second");
+      assert.isFalse(yield* Ref.get(markerPublished));
+      assert.isFalse(yield* gate.isDraining);
+    }),
+  );
+
   it.effect(
     "emits pendingBackendRolloverChanges on ui-only probe, uncommitted release, and handoff commits",
     () =>
