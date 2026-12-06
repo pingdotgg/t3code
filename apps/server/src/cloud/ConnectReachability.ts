@@ -48,6 +48,14 @@ const RECHECK_INTERVAL = Duration.minutes(5);
 // lasts, and wait longer after each restart that did not help.
 const DEAD_CONNECTOR_RESTART_AFTER = Duration.minutes(2);
 const DEAD_CONNECTOR_RESTART_AFTER_MAX = Duration.hours(1);
+// Timers stop while the host sleeps but the wall clock does not, so a poll that returns well
+// past its interval most likely means the host slept (a clock step or a long stall also
+// qualifies). Its tunnel connections are then likely stale, and the periodic check would
+// not look again for minutes.
+const WAKE_POLL_INTERVAL = Duration.seconds(15);
+const WAKE_DETECTION_SLACK = Duration.seconds(30);
+// Wi-Fi usually rejoins within a few seconds of a wake.
+const WAKE_SETTLE = Duration.seconds(10);
 
 export type EndpointProbe =
   | { readonly kind: "status"; readonly status: number; readonly cloudflareError?: string }
@@ -267,6 +275,9 @@ const make = Effect.gen(function* () {
   // Checks update this as they finish, even when a newer check already did. A dead streak
   // or a restart backoff that began before a healthy check no longer counts.
   const lastHealthyOrder = yield* Ref.make(0);
+  // Set on a detected wake and taken by the next check that decides on a restart, which may be
+  // newer than the wake's own check.
+  const wokeRef = yield* Ref.make(false);
   const deadConnectorRef = yield* SynchronizedRef.make<{
     readonly streak: {
       readonly pid: number;
@@ -418,7 +429,8 @@ const make = Effect.gen(function* () {
     );
 
   // Runs inside the check span; the runtime restart has its own. Returns the streak a dead
-  // connector just started and when to confirm it.
+  // connector just started and when to confirm it. After a wake the sleep is the evidence
+  // a streak waits for, so a dead connector restarts at once.
   const restartDeadConnector = Effect.fnUntraced(function* (
     facts: ReachabilityFacts,
     result: EnvironmentConnectReachability,
@@ -445,14 +457,18 @@ const make = Effect.gen(function* () {
           restartOrder: current.restartOrder,
         };
         if (!(yield* isLatest(order))) return [null, state] as const;
+        const afterWake = yield* Ref.getAndSet(wokeRef, false);
         if (dead === null) return [null, { ...state, streak: null }] as const;
-        if (state.streak?.pid !== dead.pid) {
-          const started = { ...state, streak: { pid: dead.pid, since: now, order } };
-          return [{ order, after: Duration.millis(state.restartAfterMillis) }, started] as const;
+        let streakOrder = order;
+        if (!afterWake) {
+          if (state.streak?.pid !== dead.pid) {
+            const started = { ...state, streak: { pid: dead.pid, since: now, order } };
+            return [{ order, after: Duration.millis(state.restartAfterMillis) }, started] as const;
+          }
+          if (now - state.streak.since < state.restartAfterMillis) return [null, state] as const;
+          streakOrder = state.streak.order;
         }
-        if (now - state.streak.since < state.restartAfterMillis) return [null, state] as const;
         // Checks can invalidate the streak while this request waits for the runtime's lock.
-        const streakOrder = state.streak.order;
         const stillDead = Effect.gen(function* () {
           if (!(yield* isLatest(order))) return false;
           return (yield* Ref.get(lastHealthyOrder)) < streakOrder;
@@ -537,6 +553,17 @@ const make = Effect.gen(function* () {
     Effect.forever,
     Effect.forkScoped,
   );
+  yield* Effect.gen(function* () {
+    const before = yield* Clock.currentTimeMillis;
+    yield* Effect.sleep(WAKE_POLL_INTERVAL);
+    const elapsed = (yield* Clock.currentTimeMillis) - before;
+    if (elapsed < Duration.toMillis(WAKE_POLL_INTERVAL) + Duration.toMillis(WAKE_DETECTION_SLACK)) {
+      return;
+    }
+    yield* Effect.sleep(WAKE_SETTLE);
+    yield* Ref.set(wokeRef, true);
+    yield* check;
+  }).pipe(Effect.forever, Effect.forkScoped);
 
   return ConnectReachability.of({
     check,

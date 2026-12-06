@@ -3,6 +3,7 @@ import * as NodeNet from "node:net";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { SpawnExecutableResolution, type SpawnExecutableResolver } from "@t3tools/shared/shell";
 import { describe, expect, it } from "@effect/vitest";
+import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -170,6 +171,39 @@ describe("ConnectReachability stale connector recovery", () => {
         body = { cloudflareError: 1033 };
         yield* reachability.check;
         yield* TestClock.adjust(Duration.minutes(2));
+        expect(yield* Queue.take(restarts)).toBe(connected.pid);
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it.effect("restarts a stale cloudflared soon after the host wakes from sleep", () =>
+    Effect.gen(function* () {
+      const restarts = yield* Queue.unbounded<number>();
+      const testClock = yield* TestClock.testClockWith(Effect.succeed);
+      // A suspend moves the wall clock without running timers.
+      let sleptMillis = 0;
+      const wallMillis = () => testClock.currentTimeMillisUnsafe() + sleptMillis;
+      const layer = reachabilityLayer(
+        Effect.succeed({ status: 530, body: { cloudflareError: 1033 } }),
+        (pid, stillDead) =>
+          stillDead.pipe(Effect.tap((dead) => (dead ? Queue.offer(restarts, pid) : Effect.void))),
+      ).pipe(
+        Layer.provide(
+          Layer.succeed(Clock.Clock, {
+            ...testClock,
+            currentTimeMillisUnsafe: wallMillis,
+            currentTimeMillis: Effect.sync(wallMillis),
+          }),
+        ),
+      );
+      yield* Effect.gen(function* () {
+        yield* ConnectReachability.ConnectReachability;
+        yield* TestClock.adjust(Duration.seconds(5));
+        sleptMillis = Duration.toMillis(Duration.minutes(5));
+        yield* TestClock.adjust(Duration.seconds(10));
+        // The network gets a moment to come back before the check.
+        expect(yield* Queue.size(restarts)).toBe(0);
+        yield* TestClock.adjust(Duration.seconds(10));
         expect(yield* Queue.take(restarts)).toBe(connected.pid);
       }).pipe(Effect.provide(layer));
     }),
