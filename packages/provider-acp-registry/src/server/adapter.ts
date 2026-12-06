@@ -201,8 +201,29 @@ function makeAcpRegistryRuntime(
       const runtime = yield* Effect.service(AcpSessionRuntime.AcpSessionRuntime).pipe(
         Effect.provide(context),
       );
+      const checkConfigurationDenial = Effect.fn("AcpRegistryRuntime.checkConfigurationDenial")(
+        function* (error: EffectAcpErrors.AcpError) {
+          if (error._tag !== "AcpRequestError" || error.code !== -32000) return yield* error;
+          const started = yield* runtime.start();
+          const read = yield* Effect.result(
+            guard(started.sessionId, runtime.verifyReadAccess(started.sessionId), input.cwd),
+          );
+          if (read._tag === "Failure" && AcpSessionRuntime.isAcpSessionAccessDenied(read.failure))
+            return yield* read.failure;
+          return yield* Object.assign(new EffectAcpErrors.AcpRequestError(error), {
+            providerFailureCode: PROVIDER_PROMPT_ACCESS_DENIED_CODE,
+          });
+        },
+      );
       return {
         ...runtime,
+        setConfigOption: (...args) =>
+          runtime.setConfigOption(...args).pipe(Effect.catch(checkConfigurationDenial)),
+        setSessionModel: (...args) =>
+          runtime.setSessionModel(...args).pipe(Effect.catch(checkConfigurationDenial)),
+        setMode: (...args) => runtime.setMode(...args).pipe(Effect.catch(checkConfigurationDenial)),
+        setModel: (...args) =>
+          runtime.setModel(...args).pipe(Effect.catch(checkConfigurationDenial)),
         start: () =>
           guard(input.resumeSessionId, runtime.start(), input.cwd, input.preserveImportedSession),
         loadSession: (id, activation) =>

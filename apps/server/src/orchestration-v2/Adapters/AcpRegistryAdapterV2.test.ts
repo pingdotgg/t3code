@@ -463,17 +463,19 @@ const claudeUnrelatedChildren = [
 
 describe("AcpRegistryAdapterV2", () => {
   it.live.each([
-    { method: "load", access: "read-only" },
-    { method: "load", access: "revoked" },
-    { method: "resume", access: "read-only" },
-    { method: "resume", access: "revoked" },
+    { method: "load", access: "read-only", write: "prompt" },
+    { method: "load", access: "revoked", write: "prompt" },
+    { method: "resume", access: "read-only", write: "prompt" },
+    { method: "resume", access: "revoked", write: "prompt" },
+    { method: "load", access: "read-only", write: "set_config_option" },
+    { method: "load", access: "revoked", write: "set_config_option" },
   ] as const)(
-    "checks $method on the same connection after a $access prompt refusal",
-    ({ method, access }) =>
+    "checks $method on the same connection after a $access $write refusal",
+    ({ method, access, write }) =>
       Effect.gen(function* () {
         const instanceId = ProviderInstanceId.make("permission-test");
         const threadId = ThreadId.make("existing");
-        const modelSelection = { instanceId, model: "default" };
+        const modelSelection = { instanceId, model: write === "prompt" ? "default" : "another" };
         const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
           runtimeMode: "approval-required",
           interactionMode: "default",
@@ -488,7 +490,7 @@ describe("AcpRegistryAdapterV2", () => {
           if (id === undefined) return;
           if (method === "initialize") return send({id, result: {protocolVersion: 1, agentCapabilities:
             ${method === "resume" ? "{sessionCapabilities: {resume: {}}}" : "{loadSession: true}"}, authMethods: []}});
-          if (method === "session/prompt") {
+          if (method === "session/${write}") {
             refused = true;
             return send({id, error: {code: -32000, message: "Write refused"}});
           }
@@ -497,6 +499,9 @@ describe("AcpRegistryAdapterV2", () => {
             if (method === "session/load") send({method:"session/update", params:{sessionId:params.sessionId,
               update:{sessionUpdate:"agent_message_chunk", content:{type:"text",text:"Previously imported reply"}}}});
           }
+          if (method === "session/${method}" && ${write !== "prompt"}) return send({id,result:{configOptions:[
+            {id:"model",name:"Model",category:"model",type:"select",currentValue:"original",options:["original","another"].map(value=>({value,name:value}))}
+          ]}});
           send({id, result:{}});
         });`;
         const adapter = yield* makeAcpRegistryAdapterV2({
@@ -532,15 +537,29 @@ describe("AcpRegistryAdapterV2", () => {
           modelSelection,
           runtimePolicy,
         });
-        yield* session.startTurn(
-          makeTurnInput({
-            threadId,
-            providerThread,
-            instanceId,
-            runtimePolicy,
-            now: yield* DateTime.now,
-          }),
+        const turn = yield* Effect.result(
+          session.startTurn(
+            makeTurnInput({
+              threadId,
+              providerThread,
+              instanceId,
+              runtimePolicy,
+              now: yield* DateTime.now,
+              modelSelection,
+            }),
+          ),
         );
+        if (turn._tag === "Failure") {
+          assert.equal(write, "set_config_option");
+          assert.include(
+            JSON.stringify(turn.failure),
+            access === "revoked"
+              ? PROVIDER_SESSION_ACCESS_DENIED_CODE
+              : PROVIDER_PROMPT_ACCESS_DENIED_CODE,
+          );
+          assert.equal(yield* Effect.isSuccess(open), access === "read-only");
+          return;
+        }
         const events = yield* session.events.pipe(
           Stream.takeUntil((event) => event.type === "turn.terminal"),
           Stream.runCollect,

@@ -1,6 +1,7 @@
 import {
   GoogleAccountVerificationUrl,
   PROVIDER_SESSION_ACCESS_DENIED_CODE,
+  PROVIDER_PROMPT_ACCESS_DENIED_CODE,
   type NodeId,
   type OrchestrationV2ProviderFailure,
   type OrchestrationV2ProviderFailureClass,
@@ -217,6 +218,15 @@ function curatedCauseMessages(cause: unknown): {
         // ACP reserves -32000 for auth_required; the agent's own text is not shown.
         case "AcpRequestError":
           if ((cause as Record<string, unknown>).code !== -32000) break;
+          if (
+            Predicate.hasProperty(cause, "providerFailureCode") &&
+            cause.providerFailureCode === PROVIDER_PROMPT_ACCESS_DENIED_CODE
+          )
+            return {
+              code: PROVIDER_PROMPT_ACCESS_DENIED_CODE,
+              known: "The provider refused the session configuration change.",
+              category: categoryMessage(),
+            };
           return {
             known:
               "The provider needs you to sign in. Sign in from its provider settings or with its own CLI or app, then retry the turn.",
