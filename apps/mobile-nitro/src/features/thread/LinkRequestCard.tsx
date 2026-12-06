@@ -240,8 +240,6 @@ function openLinkRequestSheet(target: SheetTarget) {
     sheet,
     title,
     "",
-    [],
-    () => {},
     () => {},
     () => {
       if (appAtomRegistry.get(sheetTargetAtom)?.session === session) {

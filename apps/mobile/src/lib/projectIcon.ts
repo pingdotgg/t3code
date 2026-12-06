@@ -14,7 +14,8 @@ export function countGlyphs(text: string): number {
 }
 
 function projectMonogramColor(projectName: string): ProjectIconColor {
-  const seed = projectName.normalize("NFKC").trim().toLocaleLowerCase("en-US") || "project";
+  // Same mapping as en-US, but Hermes on Android routes the locale-aware call through Java (~5 ms each).
+  const seed = projectName.normalize("NFKC").trim().toLowerCase() || "project";
   let index = 0;
   for (const glyph of seed) {
     index = (index * 31 + (glyph.codePointAt(0) ?? 0)) % ProjectIconColor.literals.length;

@@ -255,6 +255,9 @@ catalogs:
     jose:
       specifier: 6.2.2
       version: 6.2.2
+    jsonc-parser:
+      specifier: 3.3.1
+      version: 3.3.1
     mdast-util-directive:
       specifier: 3.1.0
       version: 3.1.0
@@ -327,8 +330,8 @@ overrides:
   alchemy: 2.0.0-beta.85
   expo-audio: 58.0.12
   expo-network: 58.0.5
-  '@clerk/expo-native-components': 0.4.8
-  '@cursor/sdk': 1.5.4
+  '@clerk/expo-native-components': 1.0.0
+  '@cursor/sdk': 1.5.5
   expo-sharing: 58.0.23
   expo-widgets: 58.0.29
   '@ff-labs/fff-node': 0.11.0
@@ -362,16 +365,16 @@ overrides:
   '@anthropic-ai/claude-agent-sdk>@anthropic-ai/claude-agent-sdk-linux-x64-musl': '-'
   '@anthropic-ai/claude-agent-sdk>@anthropic-ai/claude-agent-sdk-win32-arm64': '-'
   '@anthropic-ai/claude-agent-sdk>@anthropic-ai/claude-agent-sdk-win32-x64': '-'
-  '@clerk/backend': 3.33.0
-  '@clerk/clerk-js': 6.47.0
+  '@clerk/backend': 3.36.0
+  '@clerk/clerk-js': 6.50.1
   '@clerk/clerk-js>@base-org/account': '-'
   '@clerk/clerk-js>@coinbase/wallet-sdk': '-'
   '@clerk/clerk-js>@wallet-standard/core': '-'
-  '@clerk/electron': 0.1.20
+  '@clerk/electron': 0.1.25
   '@clerk/electron-passkeys': 0.0.3
-  '@clerk/expo': 4.17.6
-  '@clerk/react': 6.19.6
-  '@clerk/shared': 4.49.0
+  '@clerk/expo': 4.18.1
+  '@clerk/react': 6.20.1
+  '@clerk/shared': 4.53.0
   '@effect/atom-react': 4.2.0
   '@effect/platform-bun': 4.2.0
   '@effect/platform-node': 4.2.0
@@ -407,14 +410,14 @@ overrides:
   '@vercel/routing-utils>path-to-regexp': 6.3.0
   '@vercel/config>zod': 4.6.7
 
-packageExtensionsChecksum: sha256-yxo/5FjhTxEeNg9rZL5F0PY4tE78VxQD7UlTpg/UAhI=
+packageExtensionsChecksum: sha256-/aTpW48kFr3+BpwP90JCGT6W9cSLEJW36slUpshdY/Y=
 
 pnpmfileChecksum: sha256-G0L7+qfid3Wo9BlLIlMyF/+fqBnAnqHKSe0HlWAtlg8=
 
 patchedDependencies:
   '@alchemy.run/test@2.0.0-beta.85': 29c0539ea71d9cc372f0b16558640599beb9bc609605feb2a493da268d72713e
-  '@clerk/expo-native-components@0.4.8': 7a808b92da8460750b85818552e13be3fb73d111691c7db76965970351e124e4
-  '@cursor/sdk@1.5.4': 2f38a1db81226ba2173155dfd3bc94d22a9f147b9f834305287edd16622a191e
+  '@clerk/expo-native-components@1.0.0': 7a808b92da8460750b85818552e13be3fb73d111691c7db76965970351e124e4
+  '@cursor/sdk@1.5.5': 555fbe36fdc91b00f3d97ea9b4815b4b72a60a627e5d338c001ebdf6d2b872f9
   '@effect/platform-node-shared@4.2.0': 393050df0c8016bd28dd54bd330bd658ad48bc1a7b0fc25c007d772fc430f987
   '@effect/vitest@4.2.0': ad2db0b4df808cf52800fb8320afbf7b7a008b16c9c5e3d19c97c489581b20c0
   '@exodus/bytes@1.15.1': ceab67463db8cb74dcb2ced48eff4cc8ae9de925ae4cd2173a59a0dfba667bd8
@@ -449,7 +452,7 @@ patchedDependencies:
   nitro-ui-bundler@0.3.0: 911dc698218884529744dde81fd24b21b50091ae921654ef2ebbacb76badb77a
   nitro-ui-cli@0.3.0: c05b7b545decee3b76b64b8659dbad370f362f30eeba1a59323ccf6a872ba6a2
   nitro-ui-navigation@0.3.0: 42e8234d031687a475a3493ecc322c6f6693fa7e73220f8b9885465155d7bcd7
-  nitro-ui-renderer@0.3.0: dc4eb58a22e76420fec511adc0e050d2b2b808e6686ef72e0e8851cf85b26daa
+  nitro-ui-renderer@0.3.0: ac2356a87e39494a5995eaaa2d0f4cd74a266ae04eb2bb2db770094aceb17eeb
   node-pty@1.2.0-beta.15: ff8117509663fe1d5a07ef2648c324e80a9349b7d90401a00a591702615b8b30
   react-native-gesture-handler@3.5.0: 171379dd378f8f11e9187876dec2116e5cbf5f21cef6576cdde6956518324f98
   react-native-image-viewing@0.2.2: 33fa15c27a8814179b75b49b54004c7d2575e1a76db3988815d5c1253e04905a
@@ -486,8 +489,8 @@ importers:
   apps/desktop:
     dependencies:
       '@clerk/electron':
-        specifier: 0.1.20
-        version: 0.1.20(@clerk/electron-passkeys@0.0.3)(electron-store@8.2.0)(electron@44.10.1(supports-color@8.1.1))(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
+        specifier: 0.1.25
+        version: 0.1.25(@clerk/electron-passkeys@0.0.3)(electron-store@8.2.0)(electron@44.10.1(supports-color@8.1.1))(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
       '@clerk/electron-passkeys':
         specifier: 0.0.3
         version: 0.0.3
@@ -614,11 +617,11 @@ importers:
   apps/mobile:
     dependencies:
       '@clerk/expo':
-        specifier: 4.17.6
-        version: 4.17.6(cf1a39caf7f249451c54204fb98d7586)
+        specifier: 4.18.1
+        version: 4.18.1(05a744479407358ea79acb7a5655e534)
       '@clerk/expo-native-components':
-        specifier: 0.4.8
-        version: 0.4.8(patch_hash=7a808b92da8460750b85818552e13be3fb73d111691c7db76965970351e124e4)(expo@58.0.26)(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(bufferutil@4.1.0)(supports-color@8.1.1)(utf-8-validate@6.0.6))(@types/react@19.3.0)(bufferutil@4.1.0)(react@19.3.0)(supports-color@8.1.1)(utf-8-validate@6.0.6))(react@19.3.0)(supports-color@8.1.1)(typescript@6.0.3)
+        specifier: 1.0.0
+        version: 1.0.0(patch_hash=7a808b92da8460750b85818552e13be3fb73d111691c7db76965970351e124e4)(expo@58.0.26)(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(bufferutil@4.1.0)(supports-color@8.1.1)(utf-8-validate@6.0.6))(@types/react@19.3.0)(bufferutil@4.1.0)(react@19.3.0)(supports-color@8.1.1)(utf-8-validate@6.0.6))(react@19.3.0)
       '@effect/atom-react':
         specifier: 4.2.0
         version: 4.2.0(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(react@19.3.0)(scheduler@0.28.0)
@@ -1003,7 +1006,7 @@ importers:
         version: 0.3.0(patch_hash=42e8234d031687a475a3493ecc322c6f6693fa7e73220f8b9885465155d7bcd7)(@types/react@19.3.0)
       nitro-ui-renderer:
         specifier: 0.3.0
-        version: 0.3.0(patch_hash=dc4eb58a22e76420fec511adc0e050d2b2b808e6686ef72e0e8851cf85b26daa)(@types/react@19.3.0)
+        version: 0.3.0(patch_hash=ac2356a87e39494a5995eaaa2d0f4cd74a266ae04eb2bb2db770094aceb17eeb)(@types/react@19.3.0)
       nitro-ui-runtime:
         specifier: 0.3.0
         version: 0.3.0
@@ -1028,7 +1031,7 @@ importers:
         version: 1.0.0-alpha.nightly.137.gd4793c40b8b8
       nitro-ui-renderer:
         specifier: 0.3.0
-        version: 0.3.0(patch_hash=dc4eb58a22e76420fec511adc0e050d2b2b808e6686ef72e0e8851cf85b26daa)(@types/react@19.3.0)
+        version: 0.3.0(patch_hash=ac2356a87e39494a5995eaaa2d0f4cd74a266ae04eb2bb2db770094aceb17eeb)(@types/react@19.3.0)
 
   apps/mobile-nitro/Modules/T3Highlights:
     dependencies:
@@ -1043,7 +1046,7 @@ importers:
         version: 1.0.0-alpha.nightly.137.gd4793c40b8b8
       nitro-ui-renderer:
         specifier: 0.3.0
-        version: 0.3.0(patch_hash=dc4eb58a22e76420fec511adc0e050d2b2b808e6686ef72e0e8851cf85b26daa)(@types/react@19.3.0)
+        version: 0.3.0(patch_hash=ac2356a87e39494a5995eaaa2d0f4cd74a266ae04eb2bb2db770094aceb17eeb)(@types/react@19.3.0)
 
   apps/mobile-nitro/Modules/T3Platform:
     dependencies:
@@ -1058,7 +1061,7 @@ importers:
         version: 1.0.0-alpha.nightly.137.gd4793c40b8b8
       nitro-ui-renderer:
         specifier: 0.3.0
-        version: 0.3.0(patch_hash=dc4eb58a22e76420fec511adc0e050d2b2b808e6686ef72e0e8851cf85b26daa)(@types/react@19.3.0)
+        version: 0.3.0(patch_hash=ac2356a87e39494a5995eaaa2d0f4cd74a266ae04eb2bb2db770094aceb17eeb)(@types/react@19.3.0)
 
   apps/mobile-nitro/Modules/T3Terminal:
     dependencies:
@@ -1067,7 +1070,7 @@ importers:
         version: 1.0.0-alpha.nightly.137.gd4793c40b8b8
       nitro-ui-renderer:
         specifier: 0.3.0
-        version: 0.3.0(patch_hash=dc4eb58a22e76420fec511adc0e050d2b2b808e6686ef72e0e8851cf85b26daa)(@types/react@19.3.0)
+        version: 0.3.0(patch_hash=ac2356a87e39494a5995eaaa2d0f4cd74a266ae04eb2bb2db770094aceb17eeb)(@types/react@19.3.0)
 
   apps/mobile-nitro/Modules/T3UIKit:
     dependencies:
@@ -1076,7 +1079,7 @@ importers:
         version: 1.0.0-alpha.nightly.137.gd4793c40b8b8
       nitro-ui-renderer:
         specifier: 0.3.0
-        version: 0.3.0(patch_hash=dc4eb58a22e76420fec511adc0e050d2b2b808e6686ef72e0e8851cf85b26daa)(@types/react@19.3.0)
+        version: 0.3.0(patch_hash=ac2356a87e39494a5995eaaa2d0f4cd74a266ae04eb2bb2db770094aceb17eeb)(@types/react@19.3.0)
 
   apps/mobile-nitro/Modules/T3Voice:
     dependencies:
@@ -1090,8 +1093,8 @@ importers:
         specifier: ^0.3.321
         version: 0.3.321(@anthropic-ai/sdk@0.93.0(zod@4.6.7))(@modelcontextprotocol/sdk@1.32.2(supports-color@8.1.1)(zod@4.6.7))(zod@4.6.7)
       '@cursor/sdk':
-        specifier: 1.5.4
-        version: 1.5.4(patch_hash=2f38a1db81226ba2173155dfd3bc94d22a9f147b9f834305287edd16622a191e)(zod@4.6.7)
+        specifier: 1.5.5
+        version: 1.5.5(patch_hash=555fbe36fdc91b00f3d97ea9b4815b4b72a60a627e5d338c001ebdf6d2b872f9)(zod@4.6.7)
       '@effect/platform-node':
         specifier: 4.2.0
         version: 4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(redis@6.2.1)(utf-8-validate@6.0.6)
@@ -1182,6 +1185,9 @@ importers:
       ffi-rs:
         specifier: 1.3.2
         version: 1.3.2
+      jsonc-parser:
+        specifier: 'catalog:'
+        version: 3.3.1
       node-pty:
         specifier: 1.2.0-beta.15
         version: 1.2.0-beta.15(patch_hash=ff8117509663fe1d5a07ef2648c324e80a9349b7d90401a00a591702615b8b30)
@@ -1194,12 +1200,18 @@ importers:
       saxes:
         specifier: 6.0.0
         version: 6.0.0
+      smol-toml:
+        specifier: 1.9.1
+        version: 1.9.1
       stream-chain:
         specifier: ^4.2.5
         version: 4.2.5
       stream-json:
         specifier: 3.7.0
         version: 3.7.0
+      tldts:
+        specifier: 'catalog:'
+        version: 7.4.2
       transcribe-cpp:
         specifier: 0.4.1
         version: 0.4.1
@@ -1301,14 +1313,14 @@ importers:
         specifier: 0.6.1
         version: 0.6.1(@betteroffice/fonts-cjk@0.5.0)
       '@clerk/clerk-js':
-        specifier: 6.47.0
-        version: 6.47.0(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
+        specifier: 6.50.1
+        version: 6.50.1(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
       '@clerk/electron':
-        specifier: 0.1.20
-        version: 0.1.20(@clerk/electron-passkeys@0.0.3)(electron-store@8.2.0)(electron@44.10.1(supports-color@8.1.1))(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
+        specifier: 0.1.25
+        version: 0.1.25(@clerk/electron-passkeys@0.0.3)(electron-store@8.2.0)(electron@44.10.1(supports-color@8.1.1))(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
       '@clerk/react':
-        specifier: 6.19.6
-        version: 6.19.6(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
+        specifier: 6.20.1
+        version: 6.20.1(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
       '@daypicker/react':
         specifier: ^10.0.1
         version: 10.0.1(@types/react@19.3.0)(react@19.3.0)
@@ -1621,8 +1633,8 @@ importers:
         specifier: 'catalog:'
         version: 2.0.0-beta.85(faa68eec9ad9c849c8e77aa28b01b432)
       '@clerk/backend':
-        specifier: 3.33.0
-        version: 3.33.0(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
+        specifier: 3.36.0
+        version: 3.36.0(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
       '@distilled.cloud/cloudflare':
         specifier: 'catalog:'
         version: 1.0.0-rc.18(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
@@ -2041,8 +2053,8 @@ importers:
   packages/provider-cursor:
     dependencies:
       '@cursor/sdk':
-        specifier: 1.5.4
-        version: 1.5.4(patch_hash=2f38a1db81226ba2173155dfd3bc94d22a9f147b9f834305287edd16622a191e)(zod@4.6.7)
+        specifier: 1.5.5
+        version: 1.5.5(patch_hash=555fbe36fdc91b00f3d97ea9b4815b4b72a60a627e5d338c001ebdf6d2b872f9)(zod@4.6.7)
       '@t3tools/contracts':
         specifier: workspace:*
         version: link:../contracts
@@ -2056,7 +2068,7 @@ importers:
         specifier: 4.2.0
         version: 4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca)
       jsonc-parser:
-        specifier: 3.3.1
+        specifier: 'catalog:'
         version: 3.3.1
       yaml:
         specifier: ^2.9.0
@@ -2102,9 +2114,6 @@ importers:
       '@effect/vitest':
         specifier: 4.2.0
         version: 4.2.0(patch_hash=ad2db0b4df808cf52800fb8320afbf7b7a008b16c9c5e3d19c97c489581b20c0)(@astrojs/compiler-rs@0.5.1)(@types/node@24.12.4)(@vitest/browser-playwright@5.1.1)(@vitest/ui@5.1.1)(@volar/typescript@2.4.28(typescript@6.0.3))(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@30.1.0(@noble/hashes@1.8.0))(playwright@1.64.1)(terser@5.48.0)(typescript@6.0.3)(unrun@0.2.39)(utf-8-validate@6.0.6)(yaml@2.9.0)
-      '@t3tools/provider-testing':
-        specifier: workspace:*
-        version: link:../provider-testing
       '@types/node':
         specifier: 24.12.4
         version: 24.12.4
@@ -2133,15 +2142,9 @@ importers:
         specifier: 4.2.0
         version: 4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca)
     devDependencies:
-      '@effect/platform-node':
-        specifier: 4.2.0
-        version: 4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(redis@6.2.1)(utf-8-validate@6.0.6)
       '@effect/vitest':
         specifier: 4.2.0
         version: 4.2.0(patch_hash=ad2db0b4df808cf52800fb8320afbf7b7a008b16c9c5e3d19c97c489581b20c0)(@astrojs/compiler-rs@0.5.1)(@types/node@24.12.4)(@vitest/browser-playwright@5.1.1)(@vitest/ui@5.1.1)(@volar/typescript@2.4.28(typescript@6.0.3))(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@30.1.0(@noble/hashes@1.8.0))(playwright@1.64.1)(terser@5.48.0)(typescript@6.0.3)(unrun@0.2.39)(utf-8-validate@6.0.6)(yaml@2.9.0)
-      '@t3tools/provider-testing':
-        specifier: workspace:*
-        version: link:../provider-testing
       '@types/node':
         specifier: 24.12.4
         version: 24.12.4
@@ -3815,12 +3818,12 @@ packages:
     resolution: {integrity: sha512-tEj8X2No2A1c9NDnZECxiiJ8TP3vmFlN9tLlLeSaMqVW4tUmVG2R4qpv/eP4zymWxnymYLkLcIYVV0VcWj3RCQ==}
     engines: {node: '>= 20.12.0'}
 
-  '@clerk/backend@3.33.0':
-    resolution: {integrity: sha512-rC9rZGW2asq2FunUZEBoI5WlNnGPhOgU3KC47rdmBw/l9LxuFQMIXFAUlqHXMK/vBpptQIw9CS7Cnpr2ZF6TsQ==}
+  '@clerk/backend@3.36.0':
+    resolution: {integrity: sha512-M0hdKNZflm2L6FtZ0aRyZIRypxVtnfuMQV44Y9/m8riyznpFrPCf02gNCOITthHzepChzFx4XuVOG5QHVLmFgw==}
     engines: {node: '>=20.9.0'}
 
-  '@clerk/clerk-js@6.47.0':
-    resolution: {integrity: sha512-XAN7ELvWipkb1q4nTyQs9E7RkRC3xt8+vLnmwsbmjPZkXx7ao3aMKgDGlvs4Gh1K9VJ2cePVAdfMS5FSuTPbLw==}
+  '@clerk/clerk-js@6.50.1':
+    resolution: {integrity: sha512-41pv4HyOTHejA3dGxKJKNJBFny9Va3k3zQcPV6xgItjHMYiNMIpFLvWTXkw7wUl/nTGRxfWrsAuFBPJCM1vn3A==}
     engines: {node: '>=20.9.0'}
 
   '@clerk/electron-passkeys-darwin-arm64@0.0.3':
@@ -3847,8 +3850,8 @@ packages:
     resolution: {integrity: sha512-OHhIe88qDL+FxyBalXdXNHAS5eEramr6Rerp+6iNkfkjqT8rx4hHNmfpmjg5/T1/am8QfknbOBZkqoXZlCrjPg==}
     engines: {node: '>=20.9.0'}
 
-  '@clerk/electron@0.1.20':
-    resolution: {integrity: sha512-Bl4pPrtZVTS4uJ7Kxl0NTfL8tZI+Ns4CD4mRvUFwvy+fdqD7+OCSPe1KwcaaNwWcTOK0notGMDXneuVDjSRc5Q==}
+  '@clerk/electron@0.1.25':
+    resolution: {integrity: sha512-o+zkHV9omkYNnF2/ADVDzaGSJLFxPHS5qniXf9F/qaefcD0K193b2fDwEijWkrNfvGTuxEfdZIyCxpgg9/WIkw==}
     engines: {node: '>=20.9.0'}
     peerDependencies:
       '@clerk/electron-passkeys': 0.0.3
@@ -3864,21 +3867,21 @@ packages:
       react-dom:
         optional: true
 
-  '@clerk/expo-native-components@0.4.8':
-    resolution: {integrity: sha512-xDfjmUPttHTfSwne94+j16XIgofh8WlWhCWCVekOzPbaDPlblbdWJ8oddusE9QfZPjdQzTTbxFd7/2hhKtm73g==}
+  '@clerk/expo-native-components@1.0.0':
+    resolution: {integrity: sha512-ZbKBGK7Pt6mXgT4C4RjTwaU32/r4M2Iv8PYI7kG57YXPmZVpLlI7lDAlpAh/OtrJv+LLnppje+rBO2b0nC/37w==}
     engines: {node: '>=20.9.0'}
     peerDependencies:
       expo: '>=54 <59'
       react: ^18.0.0 || ^19.0.0
       react-native: '>=0.75'
 
-  '@clerk/expo@4.17.6':
-    resolution: {integrity: sha512-NoGGHVEEGXIbcn3jMGL/i1F+CdzoEW+h1NX58Af59jbCq53EgYBMXNyjQu9L/e33F1MUBI0inoVE+fDogrKIpw==}
+  '@clerk/expo@4.18.1':
+    resolution: {integrity: sha512-96sxQJZlz6/wM4/onrLDvOqlBF9KvkwWmP10Vw8XGavq/NqWOrwZPzyQadW8OATxPc5+X47JYEftF+LP/60ZKg==}
     engines: {node: '>=20.9.0'}
     peerDependencies:
       '@clerk/expo-biometrics': '>=0.1.0'
       '@clerk/expo-google-signin': '>=0.1.0'
-      '@clerk/expo-native-components': 0.4.8
+      '@clerk/expo-native-components': 1.0.0
       '@clerk/expo-passkeys': '>=0.0.6'
       expo: '>=54 <59'
       expo-apple-authentication: '>=7.0.0'
@@ -3926,15 +3929,15 @@ packages:
       react-native-webview:
         optional: true
 
-  '@clerk/react@6.19.6':
-    resolution: {integrity: sha512-8poLpDuISc7KQlhuZaifsdKrnjIHH7WEyL5rm3NCMlEK0gLbcgwoDqCqktr0N0NoB2bWRYAiFGEjmzhKyMN7kA==}
+  '@clerk/react@6.20.1':
+    resolution: {integrity: sha512-++G/32CH21hbFiKUxR3I+HXrWDlpxPWhcSB7bhf3mryLcJSxJHqjf7s6RlEeHKhbi0leEnq8mkWbty3PFK74uA==}
     engines: {node: '>=20.9.0'}
     peerDependencies:
       react: ^18.0.0 || ~19.0.3 || ~19.1.4 || ~19.2.3 || ~19.3.0-0
       react-dom: ^18.0.0 || ~19.0.3 || ~19.1.4 || ~19.2.3 || ~19.3.0-0
 
-  '@clerk/shared@4.49.0':
-    resolution: {integrity: sha512-OI7+jr+Y481nBJJdAIt5NXJSo+wJAk9SYPYDpmcIOzyq8JnCtIdcd86wod2J3IY7UG6UxnBMT+IDbchFwJGs1Q==}
+  '@clerk/shared@4.53.0':
+    resolution: {integrity: sha512-fbpVahNF7PS3qx6j0YNnQMFrplhty1w0xjcRxI9OVJ4pwPyYT1DwXTYxtxKveHouYrtCC19eOc/zcJy52eCG3w==}
     engines: {node: '>=20.9.0'}
     peerDependencies:
       react: ^18.0.0 || ~19.0.3 || ~19.1.4 || ~19.2.3 || ~19.3.0-0
@@ -4072,38 +4075,38 @@ packages:
     resolution: {integrity: sha512-bPlN9S9O1A0euCpEWE4qnvB5YDuyYVsUTrxSgmAM1Is0j4tICHoVyOVAXfWMP/kS9ZrjvyIXWV2PmomiAXXqOw==}
     engines: {node: '>=20.19.0'}
 
-  '@cursor/sdk-darwin-arm64@1.5.4':
-    resolution: {integrity: sha512-YVB33M6yCUOrxAkowX9oNVVicNfuzzkDzxzPX6zNONAtBvK4vKE4ov3nhWVMlWLN+X4Ktee19v9qXFvZ9Ik2WQ==}
+  '@cursor/sdk-darwin-arm64@1.5.5':
+    resolution: {integrity: sha512-orJJ1j6mvCMylOijWil0TeRarGacPHriBzlmw7wXqtYiCA6T/oAfnF2m1OLuwDVP8oDRgDcZj+NwlgstFmVXdw==}
     cpu: [arm64]
     os: [darwin]
     hasBin: true
 
-  '@cursor/sdk-darwin-x64@1.5.4':
-    resolution: {integrity: sha512-qInxFjJg7oGBxJ7cV34tF7sJp4LErCi3QHxKUTTVq+38RTageKjFb7HCmgMIHkSKhARwHy/ldc//b5VlcYygPg==}
+  '@cursor/sdk-darwin-x64@1.5.5':
+    resolution: {integrity: sha512-M6kOazyQmZI/mjbFC35GejyW/smtd1vmTBhViFUjjigYU4MdUd0wfdm41ELSLO9JoRh4WsWZ+TYUIwMFokgImg==}
     cpu: [x64]
     os: [darwin]
     hasBin: true
 
-  '@cursor/sdk-linux-arm64@1.5.4':
-    resolution: {integrity: sha512-G3qqp2R3TgCeHNBtyAHS4/0XhMtqg/szOI7H4zFu0nl4mTBUAF6CTV8HaQALdnnkb4R5R3oc/VXxAmn5UK/Z9Q==}
+  '@cursor/sdk-linux-arm64@1.5.5':
+    resolution: {integrity: sha512-3AK6jO1p2fYWr11zKs/gwHF/BlQ4tRt5lFFFCXJCUl5TtqjpE7PuDMx1WPYnvUYZKHZ74ELhMJr/yv+qWbUetw==}
     cpu: [arm64]
     os: [linux]
     hasBin: true
 
-  '@cursor/sdk-linux-x64@1.5.4':
-    resolution: {integrity: sha512-xn4yK4H++3u82RqTFgIPBa2mib3YGKRrmVLp5RgysEOOHlIDG6ajwhw8M49f16eB52Z8QJhZfi7PSQY68I4+yw==}
+  '@cursor/sdk-linux-x64@1.5.5':
+    resolution: {integrity: sha512-F4Lf/AjZUiM01RR3OieIgRVGdprXNYzO5ZpNImQYETaR38FeUFS+CLmntvpJDgGTCR3/a7YOIWeVcP1Ag1HECw==}
     cpu: [x64]
     os: [linux]
     hasBin: true
 
-  '@cursor/sdk-win32-x64@1.5.4':
-    resolution: {integrity: sha512-wFmFnEYXjAe2xiFHwUTFJw0CK2PQJl464S3BwSDr6HT2vn7skRNWqt4Ww30PBpcpFSQE9v6424HD0VbjqUG/LA==}
+  '@cursor/sdk-win32-x64@1.5.5':
+    resolution: {integrity: sha512-XyyDjB48Pq5Y78Albq7uNSL43uUI+7AYY141wsnYsVT67p1YZvJmJvErQq9MCEGQDtSMPCbIDVf1uqTzYo2TeQ==}
     cpu: [x64]
     os: [win32]
     hasBin: true
 
-  '@cursor/sdk@1.5.4':
-    resolution: {integrity: sha512-S4PQluh6jFxZdPVlb6IULDoNMn9j5EnF7AtxJioHcCopQh/Np4/iHtgqMTb2hdnH+XnEb0Djo69F43wmjCJhpQ==}
+  '@cursor/sdk@1.5.5':
+    resolution: {integrity: sha512-V2lMLr9RJYcOoes94o7w00b52fO8EZJVJDs4vb22nNjizQVt1Dgj93qMdYLUy2ING4Ls5UAtTUWkxREhssjvJA==}
     engines: {node: '>=22.13'}
     peerDependencies:
       zod: ^3.25.0 || ^4.0.0
@@ -16321,17 +16324,17 @@ snapshots:
       fast-wrap-ansi: 0.2.2
       sisteransi: 2.0.0
 
-  '@clerk/backend@3.33.0(react-dom@19.3.0(react@19.3.0))(react@19.3.0)':
+  '@clerk/backend@3.36.0(react-dom@19.3.0(react@19.3.0))(react@19.3.0)':
     dependencies:
-      '@clerk/shared': 4.49.0(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
+      '@clerk/shared': 4.53.0(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
       standardwebhooks: 1.0.0
     transitivePeerDependencies:
       - react
       - react-dom
 
-  '@clerk/clerk-js@6.47.0(react-dom@19.3.0(react@19.3.0))(react@19.3.0)':
+  '@clerk/clerk-js@6.50.1(react-dom@19.3.0(react@19.3.0))(react@19.3.0)':
     dependencies:
-      '@clerk/shared': 4.49.0(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
+      '@clerk/shared': 4.53.0(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
       '@stripe/stripe-js': 5.6.0
       '@swc/helpers': 0.5.21
       '@tanstack/query-core': 5.102.8
@@ -16341,7 +16344,6 @@ snapshots:
       browser-tabs-lock: 1.3.0
       core-js: 3.47.0
       crypto-js: 4.2.0
-      dequal: 2.0.3
     transitivePeerDependencies:
       - react
       - react-dom
@@ -16365,11 +16367,11 @@ snapshots:
       '@clerk/electron-passkeys-win32-arm64-msvc': 0.0.3
       '@clerk/electron-passkeys-win32-x64-msvc': 0.0.3
 
-  '@clerk/electron@0.1.20(@clerk/electron-passkeys@0.0.3)(electron-store@8.2.0)(electron@44.10.1(supports-color@8.1.1))(react-dom@19.3.0(react@19.3.0))(react@19.3.0)':
+  '@clerk/electron@0.1.25(@clerk/electron-passkeys@0.0.3)(electron-store@8.2.0)(electron@44.10.1(supports-color@8.1.1))(react-dom@19.3.0(react@19.3.0))(react@19.3.0)':
     dependencies:
-      '@clerk/clerk-js': 6.47.0(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
-      '@clerk/react': 6.19.6(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
-      '@clerk/shared': 4.49.0(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
+      '@clerk/clerk-js': 6.50.1(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
+      '@clerk/react': 6.20.1(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
+      '@clerk/shared': 4.53.0(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
       electron: 44.10.1(supports-color@8.1.1)
       react: 19.3.0
     optionalDependencies:
@@ -16377,29 +16379,24 @@ snapshots:
       electron-store: 8.2.0
       react-dom: 19.3.0(react@19.3.0)
 
-  '@clerk/expo-native-components@0.4.8(patch_hash=7a808b92da8460750b85818552e13be3fb73d111691c7db76965970351e124e4)(expo@58.0.26)(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(bufferutil@4.1.0)(supports-color@8.1.1)(utf-8-validate@6.0.6))(@types/react@19.3.0)(bufferutil@4.1.0)(react@19.3.0)(supports-color@8.1.1)(utf-8-validate@6.0.6))(react@19.3.0)(supports-color@8.1.1)(typescript@6.0.3)':
+  '@clerk/expo-native-components@1.0.0(patch_hash=7a808b92da8460750b85818552e13be3fb73d111691c7db76965970351e124e4)(expo@58.0.26)(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(bufferutil@4.1.0)(supports-color@8.1.1)(utf-8-validate@6.0.6))(@types/react@19.3.0)(bufferutil@4.1.0)(react@19.3.0)(supports-color@8.1.1)(utf-8-validate@6.0.6))(react@19.3.0)':
     dependencies:
-      '@expo/config-plugins': 58.0.13(supports-color@8.1.1)(typescript@6.0.3)
       expo: 58.0.26(f6f33b970de7d50f6fa7b2a740636fbe)
       react: 19.3.0
       react-native: 0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(bufferutil@4.1.0)(supports-color@8.1.1)(utf-8-validate@6.0.6))(@types/react@19.3.0)(bufferutil@4.1.0)(react@19.3.0)(supports-color@8.1.1)(utf-8-validate@6.0.6)
-    transitivePeerDependencies:
-      - supports-color
-      - typescript
 
-  '@clerk/expo@4.17.6(cf1a39caf7f249451c54204fb98d7586)':
+  '@clerk/expo@4.18.1(05a744479407358ea79acb7a5655e534)':
     dependencies:
-      '@clerk/clerk-js': 6.47.0(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
-      '@clerk/react': 6.19.6(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
-      '@clerk/shared': 4.49.0(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
-      '@expo/config-plugins': 58.0.13(supports-color@8.1.1)(typescript@6.0.3)
+      '@clerk/clerk-js': 6.50.1(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
+      '@clerk/react': 6.20.1(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
+      '@clerk/shared': 4.53.0(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
       base-64: 1.0.0
       expo: 58.0.26(f6f33b970de7d50f6fa7b2a740636fbe)
       react: 19.3.0
       react-native: 0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(bufferutil@4.1.0)(supports-color@8.1.1)(utf-8-validate@6.0.6))(@types/react@19.3.0)(bufferutil@4.1.0)(react@19.3.0)(supports-color@8.1.1)(utf-8-validate@6.0.6)
       react-native-url-polyfill: 4.0.0(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(bufferutil@4.1.0)(supports-color@8.1.1)(utf-8-validate@6.0.6))(@types/react@19.3.0)(bufferutil@4.1.0)(react@19.3.0)(supports-color@8.1.1)(utf-8-validate@6.0.6))
     optionalDependencies:
-      '@clerk/expo-native-components': 0.4.8(patch_hash=7a808b92da8460750b85818552e13be3fb73d111691c7db76965970351e124e4)(expo@58.0.26)(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(bufferutil@4.1.0)(supports-color@8.1.1)(utf-8-validate@6.0.6))(@types/react@19.3.0)(bufferutil@4.1.0)(react@19.3.0)(supports-color@8.1.1)(utf-8-validate@6.0.6))(react@19.3.0)(supports-color@8.1.1)(typescript@6.0.3)
+      '@clerk/expo-native-components': 1.0.0(patch_hash=7a808b92da8460750b85818552e13be3fb73d111691c7db76965970351e124e4)(expo@58.0.26)(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(bufferutil@4.1.0)(supports-color@8.1.1)(utf-8-validate@6.0.6))(@types/react@19.3.0)(bufferutil@4.1.0)(react@19.3.0)(supports-color@8.1.1)(utf-8-validate@6.0.6))(react@19.3.0)
       expo-application: 58.1.2(expo@58.0.26)
       expo-auth-session: 58.0.19(expo@58.0.26)(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(bufferutil@4.1.0)(supports-color@8.1.1)(utf-8-validate@6.0.6))(@types/react@19.3.0)(bufferutil@4.1.0)(react@19.3.0)(supports-color@8.1.1)(utf-8-validate@6.0.6))(react@19.3.0)(supports-color@8.1.1)(typescript@6.0.3)
       expo-constants: 58.0.16(expo@58.0.26)(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(bufferutil@4.1.0)(supports-color@8.1.1)(utf-8-validate@6.0.6))(@types/react@19.3.0)(bufferutil@4.1.0)(react@19.3.0)(supports-color@8.1.1)(utf-8-validate@6.0.6))(supports-color@8.1.1)(typescript@6.0.3)
@@ -16408,17 +16405,14 @@ snapshots:
       expo-web-browser: 58.1.0(expo@58.0.26)(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(bufferutil@4.1.0)(supports-color@8.1.1)(utf-8-validate@6.0.6))(@types/react@19.3.0)(bufferutil@4.1.0)(react@19.3.0)(supports-color@8.1.1)(utf-8-validate@6.0.6))
       react-dom: 19.3.0(react@19.3.0)
       react-native-webview: 14.0.1(patch_hash=71009983c76818bd5e73d4ca597f76efd04101600c84cd4b4c5d920781c048ae)(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(bufferutil@4.1.0)(supports-color@8.1.1)(utf-8-validate@6.0.6))(@types/react@19.3.0)(bufferutil@4.1.0)(react@19.3.0)(supports-color@8.1.1)(utf-8-validate@6.0.6))(react@19.3.0)
-    transitivePeerDependencies:
-      - supports-color
-      - typescript
 
-  '@clerk/react@6.19.6(react-dom@19.3.0(react@19.3.0))(react@19.3.0)':
+  '@clerk/react@6.20.1(react-dom@19.3.0(react@19.3.0))(react@19.3.0)':
     dependencies:
-      '@clerk/shared': 4.49.0(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
+      '@clerk/shared': 4.53.0(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
       react: 19.3.0
       react-dom: 19.3.0(react@19.3.0)
 
-  '@clerk/shared@4.49.0(react-dom@19.3.0(react@19.3.0))(react@19.3.0)':
+  '@clerk/shared@4.53.0(react-dom@19.3.0(react@19.3.0))(react@19.3.0)':
     dependencies:
       '@tanstack/query-core': 5.102.8
       dequal: 2.0.3
@@ -16508,31 +16502,31 @@ snapshots:
 
   '@csstools/css-tokenizer@4.0.1': {}
 
-  '@cursor/sdk-darwin-arm64@1.5.4':
+  '@cursor/sdk-darwin-arm64@1.5.5':
     optional: true
 
-  '@cursor/sdk-darwin-x64@1.5.4':
+  '@cursor/sdk-darwin-x64@1.5.5':
     optional: true
 
-  '@cursor/sdk-linux-arm64@1.5.4':
+  '@cursor/sdk-linux-arm64@1.5.5':
     optional: true
 
-  '@cursor/sdk-linux-x64@1.5.4':
+  '@cursor/sdk-linux-x64@1.5.5':
     optional: true
 
-  '@cursor/sdk-win32-x64@1.5.4':
+  '@cursor/sdk-win32-x64@1.5.5':
     optional: true
 
-  '@cursor/sdk@1.5.4(patch_hash=2f38a1db81226ba2173155dfd3bc94d22a9f147b9f834305287edd16622a191e)(zod@4.6.7)':
+  '@cursor/sdk@1.5.5(patch_hash=555fbe36fdc91b00f3d97ea9b4815b4b72a60a627e5d338c001ebdf6d2b872f9)(zod@4.6.7)':
     dependencies:
       '@statsig/js-client': 3.31.0
       zod: 4.6.7
     optionalDependencies:
-      '@cursor/sdk-darwin-arm64': 1.5.4
-      '@cursor/sdk-darwin-x64': 1.5.4
-      '@cursor/sdk-linux-arm64': 1.5.4
-      '@cursor/sdk-linux-x64': 1.5.4
-      '@cursor/sdk-win32-x64': 1.5.4
+      '@cursor/sdk-darwin-arm64': 1.5.5
+      '@cursor/sdk-darwin-x64': 1.5.5
+      '@cursor/sdk-linux-arm64': 1.5.5
+      '@cursor/sdk-linux-x64': 1.5.5
+      '@cursor/sdk-win32-x64': 1.5.5
 
   '@date-fns/tz@1.5.0': {}
 
@@ -25406,7 +25400,7 @@ snapshots:
       nitro-networking: 0.3.0
       nitro-ui-core: 0.3.0
       nitro-ui-dev: 0.3.0
-      nitro-ui-renderer: 0.3.0(patch_hash=dc4eb58a22e76420fec511adc0e050d2b2b808e6686ef72e0e8851cf85b26daa)(@types/react@19.3.0)
+      nitro-ui-renderer: 0.3.0(patch_hash=ac2356a87e39494a5995eaaa2d0f4cd74a266ae04eb2bb2db770094aceb17eeb)(@types/react@19.3.0)
       nitro-ui-runtime: 0.3.0
       oxc-transform-react: 0.156.0
       oxc-walker: 1.1.1(@oxc-project/types@0.160.0)(oxc-parser@0.159.0)(rolldown@1.3.4)
@@ -25454,7 +25448,7 @@ snapshots:
       nitro-ui-layout: 0.3.0
       nitro-ui-layout-starlight: 0.3.0
       nitro-ui-navigation: 0.3.0(patch_hash=42e8234d031687a475a3493ecc322c6f6693fa7e73220f8b9885465155d7bcd7)(@types/react@19.3.0)
-      nitro-ui-renderer: 0.3.0(patch_hash=dc4eb58a22e76420fec511adc0e050d2b2b808e6686ef72e0e8851cf85b26daa)(@types/react@19.3.0)
+      nitro-ui-renderer: 0.3.0(patch_hash=ac2356a87e39494a5995eaaa2d0f4cd74a266ae04eb2bb2db770094aceb17eeb)(@types/react@19.3.0)
       nitro-ui-runtime: 0.3.0
       nitrogen: 1.0.0-alpha.nightly.137.gd4793c40b8b8
       zod: 4.6.7
@@ -25497,7 +25491,7 @@ snapshots:
   nitro-ui-glass@0.3.0(@types/react@19.3.0):
     dependencies:
       nitro-core: 1.0.0-alpha.nightly.137.gd4793c40b8b8
-      nitro-ui-renderer: 0.3.0(patch_hash=dc4eb58a22e76420fec511adc0e050d2b2b808e6686ef72e0e8851cf85b26daa)(@types/react@19.3.0)
+      nitro-ui-renderer: 0.3.0(patch_hash=ac2356a87e39494a5995eaaa2d0f4cd74a266ae04eb2bb2db770094aceb17eeb)(@types/react@19.3.0)
       react: 19.3.0
     transitivePeerDependencies:
       - '@types/react'
@@ -25508,7 +25502,7 @@ snapshots:
       nitro-ui-bundler: 0.3.0(patch_hash=911dc698218884529744dde81fd24b21b50091ae921654ef2ebbacb76badb77a)(@oxc-project/types@0.160.0)(@types/node@24.12.4)(@types/react@19.3.0)(@volar/typescript@2.4.28(typescript@6.0.3))(babel-plugin-react-compiler@1.0.0)(esbuild@0.28.2)(jiti@2.7.0)(oxc-parser@0.159.0)(terser@5.48.0)(typescript@6.0.3)(unrun@0.2.39)(yaml@2.9.0)
       nitro-ui-core: 0.3.0
       nitro-ui-dev: 0.3.0
-      nitro-ui-renderer: 0.3.0(patch_hash=dc4eb58a22e76420fec511adc0e050d2b2b808e6686ef72e0e8851cf85b26daa)(@types/react@19.3.0)
+      nitro-ui-renderer: 0.3.0(patch_hash=ac2356a87e39494a5995eaaa2d0f4cd74a266ae04eb2bb2db770094aceb17eeb)(@types/react@19.3.0)
       nitro-ui-runtime: 0.3.0
       react: 19.3.0
       rolldown: 1.3.4
@@ -25552,13 +25546,13 @@ snapshots:
       '@react-navigation/core': 7.24.0(react@19.3.0)
       '@react-navigation/routers': 7.6.5
       nitro-core: 1.0.0-alpha.nightly.137.gd4793c40b8b8
-      nitro-ui-renderer: 0.3.0(patch_hash=dc4eb58a22e76420fec511adc0e050d2b2b808e6686ef72e0e8851cf85b26daa)(@types/react@19.3.0)
+      nitro-ui-renderer: 0.3.0(patch_hash=ac2356a87e39494a5995eaaa2d0f4cd74a266ae04eb2bb2db770094aceb17eeb)(@types/react@19.3.0)
       react: 19.3.0
       sf-symbols-typescript: 2.2.0
     transitivePeerDependencies:
       - '@types/react'
 
-  nitro-ui-renderer@0.3.0(patch_hash=dc4eb58a22e76420fec511adc0e050d2b2b808e6686ef72e0e8851cf85b26daa)(@types/react@19.3.0):
+  nitro-ui-renderer@0.3.0(patch_hash=ac2356a87e39494a5995eaaa2d0f4cd74a266ae04eb2bb2db770094aceb17eeb)(@types/react@19.3.0):
     dependencies:
       '@types/react-reconciler': 0.34.1(@types/react@19.3.0)
       nitro-core: 1.0.0-alpha.nightly.137.gd4793c40b8b8

@@ -7,7 +7,9 @@ internal import UIKit
 internal import UniformTypeIdentifiers
 
 final class HybridT3UIKit: HybridT3UIKitSpec {
-  @MainActor private static var sheet: SheetController?
+  /// Every sheet that is up, bottom first. Only this keeps a controller alive: UIKit holds its
+  /// close action and delegate weakly, so a sheet dropped from here stops reporting its dismissal.
+  @MainActor private static var sheets: [SheetController] = []
 
   func dismiss() throws {
     DispatchQueue.main.async {
@@ -18,8 +20,7 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
 
   func presentSheet(
     content: any HybridViewControllerSpec, title: String, searchPlaceholder: String,
-    filters: [SheetFilter], onSearchTextChanged: any Callback<(String), Void>,
-    onFilterChanged: any Callback<(String, Bool), Void>, onDismiss: any Callback<(), Void>
+    onSearchTextChanged: any Callback<(String), Void>, onDismiss: any Callback<(), Void>
   ) throws {
     guard let hybrid = content as? HybridViewController else {
       throw RuntimeError("presentSheet needs a nitro-ui-renderer ViewController")
@@ -27,19 +28,21 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
     DispatchQueue.main.async { MainActor.assumeIsolated {
       let sheet = SheetController(
         root: hybrid.viewController, title: title, searchPlaceholder: searchPlaceholder,
-        filters: filters, onSearchTextChanged: onSearchTextChanged,
-        onFilterChanged: onFilterChanged, onDismiss: onDismiss)
-      Self.sheet = sheet
+        onSearchTextChanged: onSearchTextChanged, onDismiss: onDismiss
+      ) { closed in
+        // Closing a sheet takes the ones above it along, and UIKit reports only the one asked.
+        guard let index = Self.sheets.firstIndex(where: { $0 === closed }) else { return }
+        let gone = Self.sheets[index...].reversed()
+        Self.sheets.removeSubrange(index...)
+        for sheet in gone { sheet.reportDismissed() }
+      }
+      Self.sheets.append(sheet)
       sheet.present()
     } }
   }
 
-  func setSheetFilters(filters: [SheetFilter]) throws {
-    DispatchQueue.main.async { MainActor.assumeIsolated { Self.sheet?.setFilters(filters) } }
-  }
-
   func dismissSheet() throws {
-    DispatchQueue.main.async { MainActor.assumeIsolated { Self.sheet?.dismiss() } }
+    DispatchQueue.main.async { MainActor.assumeIsolated { Self.sheets.last?.dismiss() } }
   }
 
   func installComposeTab(
@@ -71,8 +74,21 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
     }
   }
 
+  // The navigation chrome is Android's. iOS takes only the text input colors from the config:
+  // Nitro UI's TextInput has no color props, and a search field's caret is the system tint.
+  // The RN app tints search with its navigation tint, so that caret has its own color.
   func setAndroidNavigationStyle(style: String) throws {
-    // Android-only preference; no-op on iOS.
+    guard let json = try? JSONSerialization.jsonObject(with: Data(style.utf8)) as? [String: Any]
+    else { return }
+    func color(_ key: String) -> UIColor? { (json[key] as? String).flatMap(cssColor) }
+    guard let text = color("inputText"), let placeholder = color("inputPlaceholder"),
+      let cursor = color("inputCursor")
+    else { return }
+    let searchCursor = color("searchCursor") ?? cursor
+    DispatchQueue.main.async {
+      TextInputTheme.colors = TextInputColors(text: text, placeholder: placeholder, cursor: cursor)
+      SearchFieldTint.color = searchCursor
+    }
   }
 
   func chromePosture() throws -> String {
@@ -530,6 +546,23 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
   }
 }
 
+/// Tints search field carets with the theme, live ones included; UIKit's default is the system tint.
+enum SearchFieldTint {
+  private static let fields = NSHashTable<UISearchTextField>.weakObjects()
+
+  nonisolated(unsafe) static var color: UIColor? {
+    didSet {
+      guard let color, color != oldValue else { return }
+      for field in fields.allObjects { field.tintColor = color }
+    }
+  }
+
+  static func track(_ searchBar: UISearchBar) {
+    fields.add(searchBar.searchTextField)
+    if let color { searchBar.searchTextField.tintColor = color }
+  }
+}
+
 private func focusedTextInput() -> (UIView & UITextInput)? {
   func search(_ view: UIView) -> (UIView & UITextInput)? {
     if view.isFirstResponder, let input = view as? UIView & UITextInput { return input }
@@ -624,8 +657,23 @@ private func topViewController() -> UIViewController? {
   return top
 }
 
-/// A page sheet around a Nitro view controller: system close button, search field and filter menu
-/// in the navigation bar (iOS 26 moves them into its toolbars), medium and large detents.
+/// The sheet's bars stay horizontal on the iPhone Duo, like `HybridModalScreen`'s sheets: with the
+/// system's vertical rail the close and search buttons leave the sheet for the rail's column and
+/// the content is inset beside it. The window follows while the sheet is up, because the
+/// renderer's root controller defers to what it presents.
+private final class SheetNavigationController: UINavigationController {
+  #if canImport(UIKit, _version: 9127.0.85)
+  @available(iOS 27.1, *)
+  override var preferredVerticalBarBehavior: UIVerticalBarBehavior { .disabled }
+
+  @available(iOS 27.1, *)
+  override var childForPreferredVerticalBarBehavior: UIViewController? { nil }
+  #endif
+}
+
+/// A page sheet around a Nitro view controller: system close button and search field in the
+/// navigation bar (iOS 26 moves them into its toolbars), medium and large detents. A sheet without
+/// a title has no bar: its content starts under the grabber.
 @MainActor
 private final class SheetController: NSObject, UISearchResultsUpdating,
   UIAdaptivePresentationControllerDelegate
@@ -633,59 +681,63 @@ private final class SheetController: NSObject, UISearchResultsUpdating,
   private let root: UIViewController
   private let navigation: UINavigationController
   private let search = UISearchController(searchResultsController: nil)
-  private let filterButton = UIBarButtonItem()
-  private var filters: [SheetFilter]
   private let onSearchTextChanged: any Callback<(String), Void>
-  private let onFilterChanged: any Callback<(String, Bool), Void>
   private let onDismiss: any Callback<(), Void>
+  private let onClosed: (SheetController) -> Void
+  /// The searchable picker: a rail and a list that scroll on their own, over pinned options.
+  private let hasIndependentLists: Bool
 
   init(
-    root: UIViewController, title: String, searchPlaceholder: String, filters: [SheetFilter],
-    onSearchTextChanged: any Callback<(String), Void>,
-    onFilterChanged: any Callback<(String, Bool), Void>, onDismiss: any Callback<(), Void>
+    root: UIViewController, title: String, searchPlaceholder: String,
+    onSearchTextChanged: any Callback<(String), Void>, onDismiss: any Callback<(), Void>,
+    onClosed: @escaping (SheetController) -> Void
   ) {
     self.root = root
     // A controller can sit in one navigation stack at a time; reopening reuses the content.
     root.navigationController?.setViewControllers([], animated: false)
-    navigation = UINavigationController(rootViewController: root)
-    self.filters = filters
+    navigation = SheetNavigationController(rootViewController: root)
     self.onSearchTextChanged = onSearchTextChanged
-    self.onFilterChanged = onFilterChanged
     self.onDismiss = onDismiss
+    self.onClosed = onClosed
+    hasIndependentLists = !searchPlaceholder.isEmpty
     super.init()
     root.title = title
+    navigation.setNavigationBarHidden(title.isEmpty, animated: false)
     root.navigationItem.leftBarButtonItem = UIBarButtonItem(
       systemItem: .close, primaryAction: UIAction { [weak self] _ in self?.dismiss() })
-    // A sheet without a placeholder or filters (the thread's queue) has no search or filter menu.
-    if filters.isEmpty {
-      root.navigationItem.rightBarButtonItem = nil
-    } else {
-      filterButton.image = UIImage(systemName: "line.3.horizontal.decrease")
-      root.navigationItem.rightBarButtonItem = filterButton
-    }
+    // A sheet without a placeholder (the thread's queue) has no search field.
     if searchPlaceholder.isEmpty {
       root.navigationItem.searchController = nil
     } else {
+      let foldedDuo = ComposeTab.currentPosture() == "duo-folded"
       search.searchResultsUpdater = self
       search.obscuresBackgroundDuringPresentation = false
       search.searchBar.placeholder = searchPlaceholder
+      SearchFieldTint.track(search.searchBar)
       root.navigationItem.searchController = search
       root.navigationItem.hidesSearchBarWhenScrolling = false
+      // The folded iPhone Duo's sheet is as wide as a phone's but shorter, so the field goes
+      // under the title instead of into a bottom toolbar over the options. It stays there while
+      // searching: in the title's row its cancel button would reach the corner the rail's clock
+      // floats over.
+      root.navigationItem.preferredSearchBarPlacement = foldedDuo ? .stacked : .automatic
+      search.hidesNavigationBarDuringPresentation = !foldedDuo
     }
     navigation.modalPresentationStyle = .pageSheet
     if let sheet = navigation.sheetPresentationController {
       let initialDetent: UISheetPresentationController.Detent =
-        searchPlaceholder.isEmpty
-        ? .medium()
-        : .custom(identifier: .init("pickerMedium")) { context in
-          min(max(context.maximumDetentValue * 0.64, 490), context.maximumDetentValue)
+        hasIndependentLists
+        // Tall enough for several models above the pinned options.
+        ? .custom(identifier: .init("pickerMedium")) { context in
+          min(max(context.maximumDetentValue * 0.8, 620), context.maximumDetentValue)
         }
+        : .medium()
       sheet.detents = [initialDetent, .large()]
       sheet.prefersGrabberVisible = true
-      sheet.prefersScrollingExpandsWhenScrolledToEdge = true
+      // A drag in either picker list scrolls it at once; only the grabber and the bar resize.
+      sheet.prefersScrollingExpandsWhenScrolledToEdge = !hasIndependentLists
     }
     navigation.presentationController?.delegate = self
-    setFilters(filters)
   }
 
   func present() {
@@ -722,22 +774,24 @@ private final class SheetController: NSObject, UISearchResultsUpdating,
       scrollView.showsVerticalScrollIndicator = false
       scrollView.keyboardDismissMode = .onDrag
     }
+    // The picker fades both lists under the bar and the search field with one overlay of its
+    // own. UIKit's edge effects stop at each list's bounds, which leaves a seam between them.
+    if hasIndependentLists, #available(iOS 26.0, *) {
+      for scrollView in scrollViews {
+        scrollView.topEdgeEffect.isHidden = true
+        scrollView.bottomEdgeEffect.isHidden = true
+      }
+    }
   }
 
   func dismiss() {
-    navigation.dismiss(animated: true) { [onDismiss] in onDismiss.callAndForget(()) }
+    // Asked of the presenter: a sheet with another on top would dismiss only that one.
+    let presenter = navigation.presentingViewController ?? navigation
+    presenter.dismiss(animated: true) { [self] in onClosed(self) }
   }
 
-  func setFilters(_ next: [SheetFilter]) {
-    filters = next
-    filterButton.image = UIImage(
-      systemName: next.contains(where: \.on)
-        ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease")
-    filterButton.menu = UIMenu(children: next.map { filter in
-      UIAction(title: filter.title, state: filter.on ? .on : .off) { [weak self] _ in
-        self?.onFilterChanged.callAndForget((filter.id, !filter.on))
-      }
-    })
+  func reportDismissed() {
+    onDismiss.callAndForget(())
   }
 
   func updateSearchResults(for searchController: UISearchController) {
@@ -745,7 +799,7 @@ private final class SheetController: NSObject, UISearchResultsUpdating,
   }
 
   func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
-    onDismiss.callAndForget(())
+    onClosed(self)
   }
 }
 

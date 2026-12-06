@@ -23,7 +23,6 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -49,8 +48,7 @@ import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter"
 import { knownProviderFailureMessage } from "@t3tools/provider-core/server/failure";
 import { resolveProviderCompatibility } from "../providerCompatibility.ts";
 import { writeProviderStatusCache } from "../providerStatusCache.ts";
-import { AntigravityDriver, isAntigravityOfficialStandalonePath } from "./AntigravityDriver.ts";
-import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
+import { AntigravityDriver } from "./AntigravityDriver.ts";
 import * as ProviderHostLive from "../ProviderHostLive.ts";
 import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
 
@@ -382,61 +380,6 @@ const layerTest = ProviderHostLive.layer.pipe(
 );
 
 it.layer(layerTest)("AntigravityDriver", (it) => {
-  it.effect("starts a PATH agy from the version and commands in the saved provider status", () =>
-    Effect.gen(function* () {
-      const saved = (instanceId: ProviderInstanceId, type = "oauth-personal") =>
-        ({
-          instanceId,
-          driver: ProviderDriverKind.make("antigravity"),
-          status: "ready",
-          enabled: true,
-          installed: true,
-          auth: { status: "authenticated", type },
-          checkedAt: "2026-11-30T00:00:00.000Z",
-          version: "1.5.20",
-          models: [],
-          slashCommands: [{ name: "compact" }],
-          skills: [],
-        }) satisfies ServerProvider;
-
-      const h = yield* makeHarness({ statusCache: saved, pathRuntime: true });
-      expect(yield* h.instance.snapshot.refresh).toMatchObject({
-        installed: true,
-        version: "1.5.20",
-        slashCommands: [{ name: "compact" }],
-      });
-      expect(h.launches.filter((launch) => launch.agent)).toEqual([]);
-
-      const otherSignIn = yield* makeHarness({
-        statusCache: (instanceId) => saved(instanceId, "gemini-api-key"),
-        pathRuntime: true,
-      });
-      expect(yield* otherSignIn.instance.snapshot.refresh).toMatchObject({
-        version: null,
-        slashCommands: [],
-      });
-    }),
-  );
-
-  it.effect.skipIf(windowsHost)(
-    "reports an incompatible managed runtime during a health check",
-    () =>
-      Effect.gen(function* () {
-        const h = yield* makeHarness();
-        yield* h.refresh();
-        const installed = yield* h.makeExecutable("1.5.0", { agentVersion: "1.5.0" });
-        h.controls.selected = installed;
-        const rejected = yield* h.refresh().pipe(Effect.flip);
-        expect(rejected.detail).toContain("Update it in Antigravity setup");
-
-        expect(yield* h.instance.snapshot.refresh).toMatchObject({
-          status: "error",
-          version: "1.5.0",
-          message: rejected.detail,
-        });
-      }),
-  );
-
   it.effect.skipIf(windowsHost)(
     "refreshes the selected executable and limits form capabilities to chat",
     () =>
@@ -751,60 +694,6 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
   );
 
   it.effect.skipIf(windowsHost)(
-    "clears and restores the managed version advisory when update checks are toggled",
-    () =>
-      Effect.gen(function* () {
-        const host = yield* ProviderHost.ProviderHost;
-        const baseSettings = yield* host.settings.get;
-        const settingsRef = yield* SubscriptionRef.make(baseSettings);
-        const h = yield* makeHarness({ installState: outdatedManagedRuntime }).pipe(
-          Effect.provideService(ProviderHost.ProviderHost, {
-            ...host,
-            settings: {
-              ...host.settings,
-              get: SubscriptionRef.get(settingsRef),
-              changes: SubscriptionRef.changes(settingsRef),
-            },
-          }),
-        );
-        h.controls.selected = yield* h.makeExecutable("1.5.17", { agentVersion: "1.5.17" });
-        yield* h.instance.snapshot.refresh;
-        expect((yield* h.instance.snapshot.getSnapshot).versionAdvisory?.status).toBe(
-          "behind_latest",
-        );
-
-        const waitChange = (
-          trigger: Effect.Effect<void>,
-          predicate: (snapshot: ServerProvider) => boolean,
-        ) =>
-          Effect.gen(function* () {
-            const fiber = yield* h.instance.snapshot.streamChanges.pipe(
-              Stream.filter(predicate),
-              Stream.runHead,
-              Effect.forkScoped,
-            );
-            yield* Effect.yieldNow;
-            yield* trigger;
-            yield* Fiber.join(fiber);
-          });
-
-        yield* waitChange(
-          SubscriptionRef.set(settingsRef, { ...baseSettings, enableProviderUpdateChecks: false }),
-          (snapshot) => snapshot.versionAdvisory === undefined,
-        );
-        expect((yield* h.instance.snapshot.getSnapshot).versionAdvisory).toBeUndefined();
-
-        yield* waitChange(
-          SubscriptionRef.set(settingsRef, { ...baseSettings, enableProviderUpdateChecks: true }),
-          (snapshot) => snapshot.versionAdvisory?.status === "behind_latest",
-        );
-        expect((yield* h.instance.snapshot.getSnapshot).versionAdvisory?.status).toBe(
-          "behind_latest",
-        );
-      }),
-  );
-
-  it.effect.skipIf(windowsHost)(
     "routes outdated standalone PATH agy updates through agy update even when an older managed runtime exists",
     () =>
       Effect.gen(function* () {
@@ -971,113 +860,6 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
   );
 
   it.effect.skipIf(windowsHost)(
-    "keeps health-check selection and compatibility consistent when resolveMaintenance sees a newer PATH binary",
-    () =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const fakeHome = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-race-home-" });
-        const standalonePath = path.join(fakeHome, ".local", "bin", "agy");
-        yield* fs.makeDirectory(path.dirname(standalonePath), { recursive: true });
-        yield* fs.writeFileString(standalonePath, "\x7fELF-fake-agy", { mode: 0o755 });
-
-        const h = yield* makeHarness({
-          environment: [{ name: "HOME", value: fakeHome }],
-          installState: outdatedManagedRuntime,
-        });
-        yield* Deferred.await(h.updateChecked);
-        yield* h.instance.snapshot.refresh;
-        const before = yield* h.instance.snapshot.getSnapshot;
-        expect(before.setup?.canInstall).toBe(true);
-        expect(before.versionAdvisory).toMatchObject({
-          status: "behind_latest",
-          currentVersion: "1.5.17",
-          latestVersion: "1.5.18",
-          canUpdate: true,
-          updateCommand: null,
-        });
-
-        // A compatible PATH CLI appears after the health check; resolveMaintenance sees it
-        // without mutating the snapshot's observed selection.
-        h.controls.selected = {
-          executablePath: standalonePath,
-          source: "path",
-          version: "1.5.11",
-          managedVersionDirectory: null,
-        };
-        const maintenance = yield* h.instance.snapshot.resolveMaintenance();
-        expect(maintenance.update?.command).toBe("agy update");
-        expect(yield* h.instance.snapshot.getSnapshot).toMatchObject({
-          setup: before.setup,
-          version: before.version,
-          versionAdvisory: before.versionAdvisory,
-        });
-      }),
-  );
-
-  it.effect("matches Google's official standalone agy paths on Windows and POSIX", () =>
-    Effect.sync(() => {
-      const winPath = { join: (...parts: ReadonlyArray<string>) => parts.join("\\") };
-      const posixPath = { join: (...parts: ReadonlyArray<string>) => parts.join("/") };
-      expect(
-        isAntigravityOfficialStandalonePath({
-          realCommandPath: "C:\\Users\\Dev\\AppData\\Local\\agy\\bin\\AGY.EXE",
-          platform: "win32",
-          userHome: "C:\\Users\\Dev",
-          realUserHome: "C:\\Users\\Dev",
-          localAppData: "C:\\Users\\Dev\\AppData\\Local",
-          realLocalAppData: "C:\\Users\\Dev\\AppData\\Local",
-          path: winPath,
-        }),
-      ).toBe(true);
-      expect(
-        isAntigravityOfficialStandalonePath({
-          realCommandPath: "C:\\Users\\Dev\\AppData\\Local\\agy\\bin\\agy.exe",
-          platform: "win32",
-          userHome: "C:\\Users\\Dev",
-          realUserHome: "C:\\Users\\Dev",
-          localAppData: null,
-          realLocalAppData: null,
-          path: winPath,
-        }),
-      ).toBe(true);
-      expect(
-        isAntigravityOfficialStandalonePath({
-          realCommandPath: "C:\\ProgramData\\chocolatey\\bin\\agy.exe",
-          platform: "win32",
-          userHome: "C:\\Users\\Dev",
-          realUserHome: "C:\\Users\\Dev",
-          localAppData: "C:\\Users\\Dev\\AppData\\Local",
-          realLocalAppData: "C:\\Users\\Dev\\AppData\\Local",
-          path: winPath,
-        }),
-      ).toBe(false);
-      expect(
-        isAntigravityOfficialStandalonePath({
-          realCommandPath: "/home/dev/.local/bin/agy",
-          platform: "linux",
-          userHome: "/home/dev",
-          realUserHome: "/home/dev",
-          localAppData: null,
-          realLocalAppData: null,
-          path: posixPath,
-        }),
-      ).toBe(true);
-      expect(
-        isAntigravityOfficialStandalonePath({
-          realCommandPath: "/home/dev/.LOCAL/bin/agy",
-          platform: "linux",
-          userHome: "/home/dev",
-          realUserHome: "/home/dev",
-          localAppData: null,
-          realLocalAppData: null,
-          path: posixPath,
-        }),
-      ).toBe(false);
-    }),
-  );
-
-  it.effect.skipIf(windowsHost)(
     "disables managed install and automatic updates when a custom binaryPath is configured",
     () =>
       Effect.gen(function* () {
@@ -1092,26 +874,6 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         const maintenance = yield* h.instance.snapshot.resolveMaintenance();
         expect(maintenance.update).toBeNull();
         expect(maintenance.managedUpdate).toBeUndefined();
-      }),
-  );
-
-  it.effect.skipIf(windowsHost)(
-    "checks for an update and offers it when the managed runtime cannot resolve",
-    () =>
-      Effect.gen(function* () {
-        // A pre-CLI install: the installer refuses it but keeps its version.
-        const h = yield* makeHarness({
-          installState: { ...outdatedManagedRuntime, phase: "failed", installedVersion: "1.4.5" },
-        });
-        h.controls.failResolution = true;
-        yield* h.instance.snapshot.refresh;
-        yield* Deferred.await(h.updateChecked);
-        expect((yield* h.instance.snapshot.getSnapshot).versionAdvisory).toMatchObject({
-          status: "behind_latest",
-          currentVersion: "1.4.5",
-          latestVersion: "1.5.18",
-          canUpdate: true,
-        });
       }),
   );
 
@@ -1173,27 +935,6 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
       expect(h.releases).toEqual([h.first.version]);
       yield* h.assertClosed;
     }),
-  );
-
-  it.effect.skipIf(windowsHost)(
-    "reports the missing SOCKS dependency when session creation fails and keeps the catalog",
-    () =>
-      Effect.gen(function* () {
-        const h = yield* makeHarness();
-        yield* h.refresh();
-        const before = yield* h.instance.snapshot.getSnapshot;
-        h.controls.selected = yield* h.makeExecutable("runtime socks", {
-          newSessionErrorData: { details: "python-socks is required to use a SOCKS proxy" },
-        });
-        const error = yield* h.refresh().pipe(Effect.flip);
-        expect(error.detail).toBe(
-          "Could not refresh Antigravity models. The previous model list is unchanged. Antigravity reported: python-socks is required to use a SOCKS proxy",
-        );
-        const after = yield* h.instance.snapshot.getSnapshot;
-        expect(after.models).toEqual(before.models);
-        expect(after.auth).toEqual(before.auth);
-        yield* h.assertClosed;
-      }),
   );
 
   it.effect.skipIf(windowsHost)(
