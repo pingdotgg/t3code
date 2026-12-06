@@ -2,7 +2,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import { ProviderDriverKind, type ProviderInstallState } from "@t3tools/contracts";
-import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
+import { withVendorCliInstallPath } from "@t3tools/provider-core/server/instanceEnvironment";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import type { VendorCliInstallDriver } from "@t3tools/shared/vendorCliInstall";
 import * as Effect from "effect/Effect";
@@ -32,10 +32,9 @@ const makeHarness = Effect.fn("VendorCliInstallation.test.makeHarness")(function
   const service = yield* VendorCliInstallation.make({
     scriptCommand: () => ({ command: "/bin/sh", args: [scriptPath] }),
   }).pipe(Effect.provideService(HostProcess.HomeDirectory, home));
-  const env = yield* mergeProviderInstanceEnvironment(undefined, {
-    HOME: home,
-    PATH: "/usr/bin:/bin",
-  }).pipe(Effect.provideService(HostProcess.HomeDirectory, home));
+  const env = yield* withVendorCliInstallPath({ HOME: home, PATH: "/usr/bin:/bin" }).pipe(
+    Effect.provideService(HostProcess.HomeDirectory, home),
+  );
   const finished = (driver: VendorCliInstallDriver, operationId: string | null) =>
     service.changes(driver).pipe(
       Stream.filter((state) => state.operationId === operationId && isTerminal(state)),
