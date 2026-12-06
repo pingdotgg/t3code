@@ -553,6 +553,14 @@ describe("rightPanelStore", () => {
               },
             },
             {
+              id: 123,
+              kind: "file",
+              relativePath: "src/malformed.ts",
+              revealLine: null,
+              revealRequestId: 0,
+              tabMode: "preview",
+            },
+            {
               id: "file:src/kept.ts",
               kind: "file",
               relativePath: "src/kept.ts",
@@ -826,5 +834,48 @@ describe("rightPanelStore", () => {
     store.moveSurfaces(refA, ["terminal:term-1", "diff"], "browser:tab-a");
     expect(surfaceIds()).toEqual(["terminal:term-1", "diff", "browser:tab-a", "browser:tab-b"]);
     expect(store.getUserActionRevision(refA)).toBe(revision);
+  });
+
+  it("promotes a moved preview file tab without altering unmoved previews", () => {
+    const store = useRightPanelStore.getState();
+    const state = () =>
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
+    store.open(refA, "diff");
+    store.openFile(refA, "README.md");
+    store.openFile(refA, "src/preview.ts", undefined, "preview");
+
+    store.moveSurfaces(refA, ["diff"], "file:README.md");
+    expect(state().surfaces.map((surface) => surface.id)).toEqual([
+      "file:README.md",
+      "diff",
+      "file:src/preview.ts",
+    ]);
+    const stillPreview = state().surfaces.find((surface) => surface.id === "file:src/preview.ts");
+    expect(stillPreview).toBeDefined();
+    expect(isPreviewFileSurface(stillPreview!)).toBe(true);
+
+    store.moveSurfaces(refA, ["file:src/preview.ts"], "file:src/preview.ts");
+    const afterNoop = state().surfaces.find((surface) => surface.id === "file:src/preview.ts");
+    expect(afterNoop).toBeDefined();
+    expect(isPreviewFileSurface(afterNoop!)).toBe(true);
+
+    store.moveSurfaces(refA, ["file:src/preview.ts"], "file:README.md");
+    expect(state().surfaces.map((surface) => surface.id)).toEqual([
+      "file:src/preview.ts",
+      "file:README.md",
+      "diff",
+    ]);
+    const promoted = state().surfaces.find((surface) => surface.id === "file:src/preview.ts");
+    expect(promoted).toBeDefined();
+    expect(promoted).not.toHaveProperty("tabMode");
+    expect(isPreviewFileSurface(promoted!)).toBe(false);
+
+    store.openFile(refA, "src/next.ts", undefined, "preview");
+    expect(state().surfaces.map((surface) => surface.id)).toEqual([
+      "file:src/preview.ts",
+      "file:README.md",
+      "diff",
+      "file:src/next.ts",
+    ]);
   });
 });

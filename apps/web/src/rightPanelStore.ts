@@ -775,7 +775,8 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
                           revealRequestId,
                           ...(tabMode === "preview" &&
                           rest.attachment === undefined &&
-                          !rest.id.startsWith("attachment:")
+                          typeof rest.id === "string" &&
+                          rest.id.startsWith("file:")
                             ? { tabMode: "preview" as const }
                             : {}),
                         },
@@ -1428,7 +1429,13 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             const firstIndex = current.surfaces.findIndex((surface) => movingIds.has(surface.id));
             const targetIndex = current.surfaces.findIndex((surface) => surface.id === targetId);
             if (firstIndex < 0 || targetIndex < 0) return current;
-            const moving = current.surfaces.filter((surface) => movingIds.has(surface.id));
+            const moving = current.surfaces
+              .filter((surface) => movingIds.has(surface.id))
+              .map((surface) => {
+                if (!isPreviewFileSurface(surface)) return surface;
+                const { tabMode: _tabMode, ...kept } = surface;
+                return kept;
+              });
             const surfaces = current.surfaces.filter((surface) => !movingIds.has(surface.id));
             const insertIndex =
               surfaces.findIndex((surface) => surface.id === targetId) +
