@@ -15,20 +15,25 @@ final class OutputParts: UIView {
     private let previous = UIButton(type: .system)
     private let nextButton = UIButton(type: .system)
 
-    // TextKit measures paragraphs separately. Thousands of short lines can
-    // cost more than a single long one. Prefer a line break near the end.
+    // TextKit can stall on thousands of short paragraphs or one huge line
+    // of JSON. Limit both while keeping ordinary reports in one view.
     private static func boundaries(in contents: String) -> [Int] {
         let string = contents as NSString
         var starts = [0]
         var lines = 0
         var newline = -1
+        var previous: UInt16 = 0
         var start = 0
         for (i, unit) in contents.utf16.enumerated() where i >= start {
             if unit == 10 || unit == 13 || unit == 0x2028 || unit == 0x2029 {
-                lines += 1
+                if unit != 10 || previous != 13 { lines += 1 }
                 newline = i
             }
-            guard lines >= 2048 || i + 1 - start >= 128 * 1024 else { continue }
+            previous = unit
+            let lineStart = max(start, newline + 1)
+            guard lines >= 2048 || i + 1 - start >= 128 * 1024 || i + 1 - lineStart >= 32 * 1024 else { continue }
+            // NSString treats CR and LF as separate characters at a split.
+            if unit == 13, i + 1 < string.length, string.character(at: i + 1) == 10 { continue }
             let split = newline >= (start + i) / 2 ? newline : i
             start = NSMaxRange(string.rangeOfComposedCharacterSequence(at: split))
             if start < string.length { starts.append(start) }
@@ -70,17 +75,32 @@ final class OutputParts: UIView {
         label.frame = bounds.insetBy(dx: 44, dy: 0)
     }
 
+    // Positions are relative to the start of each part. Keep them on refresh
+    // if the text up through the saved line or match is still identical.
+    func keepPlaces(from old: OutputParts) {
+        guard !old.places.isEmpty else { return }
+        let before = old.source.string as NSString
+        let after = source.string as NSString
+        for start in starts where start != old.offset {
+            guard let place = old.places[start] else { continue }
+            let prefix = NSRange(location: start, length: NSMaxRange(place.range))
+            guard NSMaxRange(prefix) <= after.length,
+                  after.compare(before.substring(with: prefix), options: .literal, range: prefix) == .orderedSame else { continue }
+            places[start] = place
+        }
+    }
+
     private func move(_ delta: Int) {
         guard starts.indices.contains(index + delta) else { return }
         text.searchBar?.onRead?()
         let part = index + delta
-        let place = places[part]
+        let place = places[starts[part]]
         load(part, through: starts[part] + (place.map { NSMaxRange($0.range) } ?? 0))
         if let place { text.restore(place) }
     }
 
     private func load(_ part: Int, through minimum: Int = 0) {
-        if end > 0 { places[index] = text.readingPlace }
+        if end > 0 { places[offset] = text.readingPlace }
         index = part
         previous.isEnabled = index > 0
         nextButton.isEnabled = index + 1 < starts.count

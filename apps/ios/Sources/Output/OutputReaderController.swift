@@ -160,6 +160,7 @@ final class ToolOutputTextView: AccessibleTextView, FindText {
             let place = readingPlace
             let offset = min(output.length, (parts?.offset ?? 0) + (place?.range.location ?? 0))
             clearHighlight(keepPosition: false)
+            if let parts { next?.keepPlaces(from: parts) }
             parts?.removeFromSuperview()
             parts = next
             var range = NSRange(location: offset, length: 0)

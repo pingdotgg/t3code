@@ -73,6 +73,7 @@ private actor TimelineSearchIndex {
                 case .user, .assistant, .plan, .reasoning:
                     text = autoreleasepool {
                         ChatMarkdown.render(item.text, category: metrics.category, width: metrics.textWidth(user: item.kind == .user),
+                                            streamingID: item.isStreaming ? item.id : nil,
                                             interactive: true, previews: metrics.workspacePreviews, sizes: metrics.sizes).string
                     }
                 default: text = item.text
