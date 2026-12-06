@@ -874,7 +874,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
               />
               <ComposerDictationStartAction
                 ref={dictationStartRef}
-                size="large"
+                size={usesLargeControls ? "large" : "regular"}
                 state={voiceInput.state}
                 isAvailable={voiceInput.isAvailable}
                 disabled={isSubmissionLocked}

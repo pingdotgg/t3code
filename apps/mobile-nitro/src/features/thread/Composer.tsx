@@ -1046,6 +1046,17 @@ export function Composer(props: {
       onPick={(source) => void pickDraftAttachments({ key: composerKey, environmentId, source })}
     />
   );
+  // apps/mobile hides dictation where no transcriber is available.
+  const dictationButton =
+    dictation.isAvailable && !transcribing ? (
+      <RoundButton
+        icon="mic"
+        onPress={dictation.start}
+        filled={false}
+        large={usesLargeControls}
+        enabled={editable}
+      />
+    ) : null;
   const compactControl =
     compaction.tokens === null ? null : (
       <CompactBeforeSendControl
@@ -1061,15 +1072,6 @@ export function Composer(props: {
       {/* The expanded row spells out the model, as apps/mobile's expanded toolbar does. */}
       <ModelChip threadRef={props.threadRef} compact={!expanded} />
       {expanded ? <View layout={{ flex: 1 }} /> : null}
-      {/* apps/mobile hides dictation where no transcriber is available. */}
-      {dictation.isAvailable ? (
-        <RoundButton
-          icon="mic"
-          onPress={dictation.start}
-          filled={false}
-          large={usesLargeControls}
-        />
-      ) : null}
       {showStop ? (
         <RoundButton
           icon="stop.fill"
@@ -1277,7 +1279,12 @@ export function Composer(props: {
                 </View>
               ) : (
                 <>
-                  {expanded ? null : attachButton}
+                  {expanded ? null : (
+                    <>
+                      {attachButton}
+                      {dictationButton}
+                    </>
+                  )}
                   <ComposerEditor
                     placeholder={transcribing ? m(msg("Transcribing")) : placeholder}
                     textColor={theme.foreground}
@@ -1404,6 +1411,7 @@ export function Composer(props: {
             {expanded && !transcribing ? (
               <View layout={{ flexDirection: "row", alignItems: "center", gap: 2 }}>
                 {attachButton}
+                {dictationButton}
                 {trailingControls}
               </View>
             ) : null}
