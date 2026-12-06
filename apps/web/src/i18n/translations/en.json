@@ -22598,5 +22598,6 @@
   "dad537d19fd2b20d": [["free"], " free of ", ["total"]],
   "5e392fe6184a9cfd": [["percent"], "% used"],
   "41301931ddd142c7": [["used"], " of ", ["total"], " used, ", ["free"], " free"],
-  "8c4d63afc3ec27fc": "Running low on disk space"
+  "8c4d63afc3ec27fc": "Running low on disk space",
+  "9cbfb8fc9be6b579": ["Watching pull requests ", ["references"]]
 }

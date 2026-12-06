@@ -22741,5 +22741,6 @@
   "dad537d19fd2b20d": [["free"], " ledigt av ", ["total"]],
   "5e392fe6184a9cfd": [["percent"], "% använt"],
   "41301931ddd142c7": [["used"], " av ", ["total"], " använt, ", ["free"], " ledigt"],
-  "8c4d63afc3ec27fc": "Ont om diskutrymme"
+  "8c4d63afc3ec27fc": "Ont om diskutrymme",
+  "9cbfb8fc9be6b579": ["Bevakar pull requests ", ["references"]]
 }

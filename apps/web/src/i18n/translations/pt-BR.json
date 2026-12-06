@@ -22908,5 +22908,6 @@
   "dad537d19fd2b20d": [["free"], " livres de ", ["total"]],
   "5e392fe6184a9cfd": [["percent"], "% usado"],
   "41301931ddd142c7": [["used"], " de ", ["total"], " usados, ", ["free"], " livres"],
-  "8c4d63afc3ec27fc": "Pouco espaço em disco"
+  "8c4d63afc3ec27fc": "Pouco espaço em disco",
+  "9cbfb8fc9be6b579": ["Monitorando os pull requests ", ["references"]]
 }

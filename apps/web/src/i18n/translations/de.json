@@ -22967,5 +22967,6 @@
   "dad537d19fd2b20d": [["free"], " frei von ", ["total"]],
   "5e392fe6184a9cfd": [["percent"], "% belegt"],
   "41301931ddd142c7": [["used"], " von ", ["total"], " belegt, ", ["free"], " frei"],
-  "8c4d63afc3ec27fc": "Wenig Speicherplatz"
+  "8c4d63afc3ec27fc": "Wenig Speicherplatz",
+  "9cbfb8fc9be6b579": ["Pull Requests ", ["references"], " werden beobachtet"]
 }

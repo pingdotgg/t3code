@@ -24533,5 +24533,6 @@
   "dad537d19fd2b20d": [["free"], " wolne z ", ["total"]],
   "5e392fe6184a9cfd": ["Zajęto ", ["percent"], "%"],
   "41301931ddd142c7": ["Zajęto ", ["used"], " z ", ["total"], ", ", ["free"], " wolne"],
-  "8c4d63afc3ec27fc": "Mało miejsca na dysku"
+  "8c4d63afc3ec27fc": "Mało miejsca na dysku",
+  "9cbfb8fc9be6b579": ["Obserwowanie pull requestów ", ["references"]]
 }
