@@ -508,6 +508,17 @@ const make = Effect.gen(function* () {
           ? records
           : null,
     );
+    const records = yield* pendingThread;
+    if (records === null) return 0;
+    const { thread, providerThreads } = records;
+    const providerThread = providerThreads.find(
+      (candidate) =>
+        candidate.appThreadId === input.threadId &&
+        candidate.nativeThreadRef !== null &&
+        (thread.activeProviderThreadId === null || candidate.id === thread.activeProviderThreadId),
+    );
+    const nativeThreadId = providerThread?.nativeThreadRef?.nativeId;
+    if (providerThread === undefined || nativeThreadId == null) return 0;
     // Thread commands write whole thread rows, so hold their lock from the
     // re-read through the write to keep both this marker and their changes.
     const commit = (messages: ReadonlyArray<ImportedHistory.ImportedHistoryMessage>) =>
@@ -517,7 +528,7 @@ const make = Effect.gen(function* () {
           const current = yield* pendingThread;
           if (
             current === null ||
-            current.thread.activeProviderThreadId !== records?.thread.activeProviderThreadId
+            current.thread.activeProviderThreadId !== records.thread.activeProviderThreadId
           )
             return 0;
           const { deniedNativeHistoryBinding: _denial, ...thread } = current.thread;
@@ -532,24 +543,19 @@ const make = Effect.gen(function* () {
                 threadId: input.threadId,
                 providerInstanceId: current.thread.providerInstanceId,
                 occurredAt: yield* DateTime.now,
-                payload: { ...thread, historyOrigin: "v1_import" },
+                payload: {
+                  ...thread,
+                  historyOrigin: "v1_import",
+                  ...(adapter.isSessionAccessDenied?.(nativeThreadId)
+                    ? { deniedNativeHistoryBinding: providerThread.id }
+                    : {}),
+                },
               },
             ],
           });
           return messages.length;
         }),
       );
-    const records = yield* pendingThread;
-    if (records === null) return 0;
-    const { thread, providerThreads } = records;
-    const providerThread = providerThreads.find(
-      (candidate) =>
-        candidate.appThreadId === input.threadId &&
-        candidate.nativeThreadRef !== null &&
-        (thread.activeProviderThreadId === null || candidate.id === thread.activeProviderThreadId),
-    );
-    const nativeThreadId = providerThread?.nativeThreadRef?.nativeId;
-    if (providerThread === undefined || nativeThreadId == null) return 0;
     const providerSessionId = yield* idAllocator.allocate.providerSession({
       providerInstanceId: providerThread.providerInstanceId,
       threadId: input.threadId,

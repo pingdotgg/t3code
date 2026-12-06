@@ -710,6 +710,7 @@ it.effect(
       );
       expect((yield* projections.getThreadShell(threadId))?.lastErrorCode).toBeNull();
       failRead = false;
+      accessDenied = true;
       expect(yield* importHistory).toBe(3);
       expect(resolved).toEqual([
         CODEX_MODEL_SELECTION.instanceId,
@@ -728,7 +729,9 @@ it.effect(
       );
       expect(yield* importHistory).toBe(0);
       expect(opened).toHaveLength(3);
-      expect((yield* projections.getThreadShell(threadId))?.lastErrorCode).toBeNull();
+      expect((yield* projections.getThreadShell(threadId))?.lastErrorCode).toBe(
+        PROVIDER_SESSION_ACCESS_DENIED_CODE,
+      );
       const page = yield* projections.getTimelinePage(threadId, { view: "activity", limit: 10 });
       expect(
         page.items.map(({ item }) => [

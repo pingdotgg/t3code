@@ -39,9 +39,18 @@ const hash = Effect.fn("AcpRegistryAuthenticationState.hash")(function* (value: 
 
 export function guardSessionAccess(
   denied: Set<string>,
-  startCheck?: (id: string, cwd?: string) => (readable: boolean) => Effect.Effect<unknown>,
+  startCheck?: (
+    id: string,
+    cwd?: string,
+    track?: boolean,
+  ) => (readable: boolean) => Effect.Effect<unknown>,
 ) {
-  return <A, R>(id: string | undefined, operation: Effect.Effect<A, AcpError, R>, cwd?: string) =>
+  return <A, R>(
+    id: string | undefined,
+    operation: Effect.Effect<A, AcpError, R>,
+    cwd?: string,
+    track?: boolean,
+  ) =>
     Effect.suspend(() => {
       if (id === undefined) return operation;
       if (denied.has(id))
@@ -52,7 +61,7 @@ export function guardSessionAccess(
             errorMessage: "Session access denied.",
           }),
         );
-      const record = startCheck?.(id, cwd);
+      const record = startCheck?.(id, cwd, track);
       return operation.pipe(
         Effect.tap(() => record?.(true) ?? Effect.void),
         Effect.tapError((cause) =>
@@ -143,7 +152,7 @@ export const makeAcpRegistryAuthenticationState = Effect.fn("makeAcpRegistryAuth
         Effect.ignore,
       );
     if (saved && saved.binding !== binding) yield* persist(false);
-    const beginVerification = (id: string, cwd?: string) => {
+    const beginVerification = (id: string, cwd?: string, track = true) => {
       const revision = ++nextRevision;
       return (readable: boolean | "missing") =>
         lock.withPermit(
@@ -151,6 +160,13 @@ export const makeAcpRegistryAuthenticationState = Effect.fn("makeAcpRegistryAuth
             const previous = revisions.get(id);
             if (previous && previous.revision > revision) return previous.readable;
             revisions.set(id, { revision, readable: readable === true });
+            if (
+              readable === true &&
+              !recovering.has(id) &&
+              (!track ||
+                (recoveredSessionId === id && (cwd === undefined || cwd === directories.get(id))))
+            )
+              return true;
             if (cwd !== undefined) directories.set(id, cwd);
             if (readable === "missing") {
               if (recoveredSessionId === id) {
@@ -192,10 +208,9 @@ export const makeAcpRegistryAuthenticationState = Effect.fn("makeAcpRegistryAuth
           if (denied.has(id)) return Effect.succeed(false);
           return recovering.has(id) ? verify : Effect.succeed(true);
         }),
-      guardSessionAccess: guardSessionAccess(denied, (id, cwd) => {
-        const record = beginVerification(id, cwd);
-        return (readable) => (readable && !recovering.has(id) ? Effect.void : record(readable));
-      }),
+      guardSessionAccess: guardSessionAccess(denied, (id, cwd, track) =>
+        beginVerification(id, cwd, track === true),
+      ),
       set: (authenticated: boolean) =>
         lock.withPermit(
           Effect.gen(function* () {

@@ -200,10 +200,17 @@ function makeAcpRegistryRuntime(
       );
       return {
         ...runtime,
-        start: () => guard(input.resumeSessionId, runtime.start(), input.cwd),
-        loadSession: (id, activation) => guard(id, runtime.loadSession(id, activation), input.cwd),
+        start: () =>
+          guard(input.resumeSessionId, runtime.start(), input.cwd, input.preserveImportedSession),
+        loadSession: (id, activation) =>
+          guard(id, runtime.loadSession(id, activation), input.cwd, input.preserveImportedSession),
         resumeSession: (id, activation) =>
-          guard(id, runtime.resumeSession(id, activation), input.cwd),
+          guard(
+            id,
+            runtime.resumeSession(id, activation),
+            input.cwd,
+            input.preserveImportedSession,
+          ),
         prompt: Effect.fn("AcpRegistryRuntime.prompt")(function* (payload, promptOptions) {
           const started = yield* runtime.start();
           return yield* guard(started.sessionId, runtime.prompt(payload, promptOptions), input.cwd);

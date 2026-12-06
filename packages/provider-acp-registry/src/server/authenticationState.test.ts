@@ -113,6 +113,10 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ACP sign-in conf
           processEnvironment: { ACCESS_KEY: credential, OTHER_TOKEN: ambient },
         });
       const first = yield* restart("revoked", "before");
+      const stale = first.beginVerification("original");
+      yield* first.guardSessionAccess("original", Effect.void, "/worktrees/original", true);
+      assert.equal(yield* first.recoveredSession, "original");
+      assert.isTrue(yield* stale(false));
       yield* first
         .guardSessionAccess(
           "original",
