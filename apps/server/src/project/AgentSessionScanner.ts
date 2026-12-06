@@ -51,6 +51,7 @@ import {
   createTranscriptJsonSelector,
   TranscriptJsonLimitError,
 } from "./AgentSessionJson.ts";
+import { CODEX_STATE_DATABASE, readCodexDesktopThreadNames } from "./CodexThreadNames.ts";
 
 const TRANSCRIPT_PREFIX_BYTES = 32 * 1024;
 
@@ -187,8 +188,6 @@ const CODEX_ROLLOUT_ID_PATTERN =
 const COMPRESSED_TRANSCRIPT_SUFFIX = ".jsonl.zst";
 const isCompressedTranscript = (filePath: string) =>
   filePath.endsWith(COMPRESSED_TRANSCRIPT_SUFFIX);
-// Codex records a chat's project only here; moving a chat leaves its rollout cwd unchanged.
-const CODEX_STATE_DATABASE = "state_5.sqlite";
 const decodeCodexSessionIndexEntry = Schema.decodeUnknownOption(
   Schema.fromJsonString(CodexSessionIndexEntry),
 );
@@ -225,10 +224,15 @@ export type AgentSessionRecentThread =
       readonly _tag: "Importable";
       readonly thread: AgentSessionThread;
       readonly source: AgentSessionImportSource;
+      readonly codexSavedName?: string;
       /** The root's linked worktree the session ran in, or null when it ran in the root. */
       readonly worktree: { readonly path: string; readonly branch: string | null } | null;
     }
-  | { readonly _tag: "AlreadyImported"; readonly source: AgentSessionImportSource }
+  | {
+      readonly _tag: "AlreadyImported";
+      readonly source: AgentSessionImportSource;
+      readonly codexSavedName?: string;
+    }
   | { readonly _tag: "Duplicate"; readonly source: AgentSessionImportSource }
   | { readonly _tag: "Skipped" };
 
@@ -1425,7 +1429,7 @@ export const make = Effect.gen(function* () {
     homePath: string,
   ) {
     const indexPath = path.join(homePath, "session_index.jsonl");
-    return yield* Effect.scoped(
+    const indexedNames = yield* Effect.scoped(
       Effect.gen(function* () {
         const file = yield* fileSystem.open(indexPath, { flag: "r" });
         const size = Number((yield* file.stat).size);
@@ -1442,6 +1446,10 @@ export const make = Effect.gen(function* () {
         );
       }),
     ).pipe(Effect.orElseSucceed((): ReadonlyMap<string, string> => new Map()));
+    const desktopNames = yield* readCodexDesktopThreadNames(
+      path.join(homePath, CODEX_STATE_DATABASE),
+    );
+    return new Map([...indexedNames, ...desktopNames]);
   });
 
   const resolveClaudeConfigDir = (homePath: string, environmentHome?: string): string => {
@@ -1541,6 +1549,7 @@ export const make = Effect.gen(function* () {
     homePath: string,
   ) {
     const rootsByThread = new Map<string, Array<string>>();
+    // Moving a chat to another Codex project leaves its rollout cwd unchanged.
     const databasePath = path.join(homePath, CODEX_STATE_DATABASE);
     return yield* Effect.try({
       try: () => {
@@ -2142,6 +2151,17 @@ export const make = Effect.gen(function* () {
     );
     const importedSessions = new Set<string>();
     const codexThreadNamesByHome = new Map<string, ReadonlyMap<string, string>>();
+    const codexSavedNameFor = Effect.fn("AgentSessionScanner.codexSavedNameFor")(function* (
+      candidate: Pick<RawCandidate, "source" | "homePath">,
+      sessionId: string,
+    ) {
+      if (candidate.source !== "codex") return undefined;
+      const names =
+        codexThreadNamesByHome.get(candidate.homePath) ??
+        (yield* readCodexThreadNames(candidate.homePath));
+      codexThreadNamesByHome.set(candidate.homePath, names);
+      return names.get(sessionId);
+    });
     let bytesRemaining = MAX_IMPORT_BYTES;
     let transcriptsRemaining = MAX_IMPORT_TRANSCRIPTS;
     const codexRolloutPaths = new Map<ProviderInstanceId, ReadonlyMap<string, string>>();
@@ -2217,9 +2237,14 @@ export const make = Effect.gen(function* () {
             const sessionKey = `${completedSource.providerInstanceId}\0${completedSource.providerSessionId}`;
             if (importedSessions.has(sessionKey)) return Option.none<AgentSessionRecentThread>();
             importedSessions.add(sessionKey);
+            const codexSavedName = yield* codexSavedNameFor(
+              candidate,
+              completedSource.providerSessionId,
+            );
             return Option.some<AgentSessionRecentThread>({
               _tag: "AlreadyImported",
               source: completedSource,
+              ...(codexSavedName === undefined ? {} : { codexSavedName }),
             });
           }
           if (
@@ -2286,15 +2311,6 @@ export const make = Effect.gen(function* () {
           if (parsedThread === null) {
             return Option.some<AgentSessionRecentThread>({ _tag: "Skipped" });
           }
-          let savedTitle: string | undefined;
-          if (candidate.source === "codex") {
-            const names =
-              codexThreadNamesByHome.get(candidate.homePath) ??
-              (yield* readCodexThreadNames(candidate.homePath));
-            codexThreadNamesByHome.set(candidate.homePath, names);
-            savedTitle = names.get(parsedThread.providerSessionId);
-          }
-
           const source: AgentSessionImportSource = {
             ...identity,
             provider: parsedThread.source,
@@ -2306,10 +2322,17 @@ export const make = Effect.gen(function* () {
             return Option.some<AgentSessionRecentThread>({ _tag: "Duplicate", source });
           }
           importedSessions.add(sessionKey);
+          const codexSavedName = yield* codexSavedNameFor(
+            candidate,
+            parsedThread.providerSessionId,
+          );
           return Option.some<AgentSessionRecentThread>({
             _tag: "Importable",
             thread:
-              savedTitle === undefined ? parsedThread : { ...parsedThread, title: savedTitle },
+              codexSavedName === undefined
+                ? parsedThread
+                : { ...parsedThread, title: codexSavedName },
+            ...(codexSavedName === undefined ? {} : { codexSavedName }),
             source,
             worktree,
           });

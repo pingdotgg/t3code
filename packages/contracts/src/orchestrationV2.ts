@@ -3274,6 +3274,24 @@ export const OrchestrationV2DomainEventJson = Schema.Union([
 ]);
 export type OrchestrationV2DomainEventJson = typeof OrchestrationV2DomainEventJson.Type;
 
+const DelegatedTaskRequestCommand = Schema.Struct({
+  type: Schema.Literal("delegated_task.request"),
+  ...OrchestrationV2CreationFields,
+  commandId: CommandId,
+  parentThreadId: ThreadId,
+  parentRunId: RunId,
+  parentNodeId: NodeId,
+  task: TrimmedNonEmptyString,
+  title: Schema.optional(TrimmedNonEmptyString),
+  modelSelection: ModelSelection,
+  runtimeMode: RuntimeMode,
+  interactionMode: ProviderInteractionMode,
+  workspaceStrategy: Schema.optional(OrchestrationV2ThreadLaunchWorkspaceStrategy),
+  // Defaults to settled_only; fire-and-forget wakes require always.
+  completionWake: Schema.optional(Schema.Literals(["always", "settled_only"])),
+  createdAt: Schema.optional(Schema.DateTimeUtc),
+});
+
 export const OrchestrationV2Command = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("thread.stop"),
@@ -3750,23 +3768,7 @@ export const OrchestrationV2Command = Schema.Union([
     sourcePoint: OrchestrationV2ThreadForkSourcePoint,
     createdAt: Schema.optional(Schema.DateTimeUtc),
   }),
-  Schema.Struct({
-    type: Schema.Literal("delegated_task.request"),
-    ...OrchestrationV2CreationFields,
-    commandId: CommandId,
-    parentThreadId: ThreadId,
-    parentRunId: RunId,
-    parentNodeId: NodeId,
-    task: TrimmedNonEmptyString,
-    title: Schema.optional(TrimmedNonEmptyString),
-    modelSelection: ModelSelection,
-    runtimeMode: RuntimeMode,
-    interactionMode: ProviderInteractionMode,
-    workspaceStrategy: Schema.optional(OrchestrationV2ThreadLaunchWorkspaceStrategy),
-    // Defaults to settled_only; fire-and-forget wakes require always.
-    completionWake: Schema.optional(Schema.Literals(["always", "settled_only"])),
-    createdAt: Schema.optional(Schema.DateTimeUtc),
-  }),
+  DelegatedTaskRequestCommand,
   Schema.Struct({
     type: Schema.Literal("delegated_task.wake-policy"),
     commandId: CommandId,
@@ -3808,6 +3810,10 @@ export type OrchestrationV2Command = typeof OrchestrationV2Command.Type;
 
 // Excluded from dispatchCommand so only the server can send these.
 const OrchestrationV2InternalCommand = Schema.Union([
+  Schema.Struct({
+    ...DelegatedTaskRequestCommand.fields,
+    attachments: Schema.Array(ChatAttachment),
+  }),
   // The server issues this after checking the value against the run's declared schema.
   Schema.Struct({
     type: Schema.Literal("run.output.submit"),

@@ -1,0 +1,63 @@
+name: 要望
+description: 新しい機能や既存機能の改善を提案します。
+title: "[Feature]: "
+labels:
+  - enhancement
+  - "status: needs-triage"
+body:
+  - type: markdown
+    attributes:
+      value: |
+        新機能や改善の提案に使ってください。不具合の報告は「バグ報告」を使ってください。
+        先に既存の Issue を検索し、1つの Issue には1つの要望だけを書いてください。
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: 投稿前の確認
+      options:
+        - label: 既存の Issue を検索し、重複がないことを確認しました。
+          required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: 解決したい課題
+      description: 今どんな場面で何に困っているかを書いてください。
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 提案する内容
+      description: 期待する動作や使い方を書いてください。
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: 検討した代替案
+      description: 他の方法や現在の回避策があれば書いてください。
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: 対象領域
+      multiple: true
+      options:
+        - Web (apps/web)
+        - サーバー (apps/server)
+        - デスクトップ (apps/desktop)
+        - モバイル (apps/mobile)
+        - 共有パッケージ (packages/*)
+        - ビルド・CI・リリース
+        - ドキュメント
+        - 不明
+
+  - type: textarea
+    id: context
+    attributes:
+      label: 補足
+      description: 参考になるスクリーンショット、リンク、関連 Issue など。

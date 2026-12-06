@@ -10,6 +10,9 @@ const skillMap = (names: Iterable<string>) =>
 const SKILLS = skillMap(["2spec", "implement", "review", "re-release-version"]);
 
 describe("planClaudeSkillDispatch", () => {
+  it("keeps an explicitly invoked skill when its arguments mention another skill", () => {
+    expect(planClaudeSkillDispatch("/review comparing $implement", SKILLS)).toBeUndefined();
+  });
   // regression: #9128 skills picked from the composer did not run
   it("leaves a prompt without a known skill untouched", () => {
     expect(planClaudeSkillDispatch("fix the build", SKILLS)).toBeUndefined();

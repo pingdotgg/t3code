@@ -90,7 +90,7 @@ Keep hard-rule definitions here; linked documents explain their application.
 We need to be on the same page with terminology. When communicating, use this language:
 
 - **you** means the agent reading this file and changing T3 Code.
-- **we, us, and maintainers** mean YmSaki and r-fallingstar, the maintainers of T3CodeJP. Design and hard-rule exception approvals belong to these fork maintainers. The separate requirement for YmSaki's approval before merging into `main` still applies.
+- **we, us, and maintainers** mean YmSaki and r-fallingstar, the maintainers of T3CodeJP. Design and hard-rule exception approvals belong to these fork maintainers.
 - **user** means the person using T3 Code to direct coding agents.
 - **agent** means the coding agent a user runs inside T3 Code. Depending on context, that may also include you.
 - **provider** means the agent runtime or harness T3 Code talks to, such as Codex, Claude, Cursor, or OpenCode.
@@ -197,12 +197,12 @@ For mobile verification, a missing or outdated native client is an install step,
 
 - In this fork, use a dedicated branch and a draft PR while implementation or verification is in progress. Mark the PR ready only when the work is complete and awaiting review.
 - A task completed in a single commit may start with a ready PR.
-- `origin` is not always GitHub. Check `git remote get-url origin` before your first forge command and use that forge's CLI and skill. See [Forge mirror](docs/operations/development.md#forge-mirror-optional).
+- Merge into `main` once a review of the current HEAD reaches the Accept verdict in [Merge review](#merge-review). Passing checks alone are not a review.
 - Conventional commit titles, plain language: `fix(web): new threads no longer spike CPU`.
 - Body: the problem in a sentence or two, then how you fixed it. End with the model and harness that did the work.
 - UI changes need before/after images. Motion or timing needs a short video.
 - Upload PR evidence to GitHub. Never commit PR-only screenshots or assets such as `.github/pr-assets/`.
-- One request is one PR. Split it only when the maintainer asks. Outside contributions follow the stricter [one problem per PR](CONTRIBUTING.md#one-problem) rule.
+- One request is one PR. Split it only when the maintainer asks.
 - When babysitting, call `watch_pull_request` and end your turn. T3 Code wakes you on checks, comments, or conflicts. Apply [Merge review](#merge-review) to bot findings, fix confirmed defects, and record the evidence when dismissing a finding. Wait for new events quietly. Babysitting is complete when the bots are green on the latest commit.
 
 ## Merge review
@@ -232,7 +232,11 @@ Lead with the verdict and reviewed HEAD. For each actionable finding give the co
 
 ### Re-review and merge
 
-On a new HEAD, inspect the additional diff and apply the original failure condition to the revised path. Check callers affected by the fix and record which findings the new evidence resolves. Before posting or opening an issue, read existing reviews and tracking links so another reviewer's work is reused. Immediately before merging into `main`, confirm that the PR is open and ready, the current HEAD is the reviewed SHA, required checks have passed, blockers are resolved, and YmSaki has reviewed and approved the PR. Bind the merge to that SHA. If it changes, review the new revision before merging.
+On a new HEAD, inspect the additional diff and apply the original failure condition to the revised path. Check callers affected by the fix and record which findings the new evidence resolves. Before posting or opening an issue, read existing reviews and tracking links so another reviewer's work is reused. Immediately before merging into `main`, confirm that the PR is open and ready, the current HEAD is the reviewed SHA, required checks have passed, blockers are resolved, and a review of that HEAD reached the Accept verdict. Bind the merge to that SHA. If it changes, review the new revision before merging.
+
+### Corrections
+
+Correct a posted review, finding, verdict, or comment only by adding a new comment or review. Link the original post, name the part being corrected, and give the corrected content with its reasoning. Never rewrite or delete the original text; an edit to an existing post may only add or remove strikethrough. Anyone reading later must be able to trace who decided what, on what basis, and how that decision was corrected.
 
 ## Documentation
 
@@ -249,7 +253,7 @@ Most code changes do not need an internal documentation change. Agents can read 
 ## Plans and work artifacts
 
 - Do not commit implementation plans, research notes, or agent scratch files. Keep temporary working material outside the worktree. `.plans/` is gitignored only as a safety net for legacy tooling.
-- Track active maintainer work in the GitHub issue or project item that owns it. External proposals follow `CONTRIBUTING.md` and belong in Ideas discussions.
+- Track active maintainer work in the GitHub issue or project item that owns it. Proposals for this fork follow `CONTRIBUTING.md` and belong in this fork's issues.
 - When creating a maintainer issue, choose exactly one `priority:*` label based on user impact and urgency, and exactly one `size:*` label based on the expected work through verification. Include both in the creation request and verify that both were applied.
 - A merged PR is the implementation record. Close or update its tracking item when the work lands; do not preserve a second checklist in the repository.
 

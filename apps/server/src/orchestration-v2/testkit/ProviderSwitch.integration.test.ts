@@ -1,8 +1,11 @@
 import { vi } from "vite-plus/test";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { serializeComposerDelegatedSkillMention } from "@t3tools/shared/composerTrigger";
 import { historyResponseItems } from "@t3tools/provider-core/server/handoffBudget";
 import { assert, describe, it } from "@effect/vitest";
 import {
   CommandId,
+  IsoDateTime,
   type ChatAttachment,
   EventId,
   MessageId,
@@ -29,6 +32,7 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
@@ -37,6 +41,12 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
+import {
+  createAttachmentId,
+  parseThreadSegmentFromAttachmentId,
+  resolveAttachmentPath,
+  toSafeThreadAttachmentSegment,
+} from "../../attachmentStore.ts";
 import { CommandPolicyCapabilityUnsupportedError } from "../CommandPolicy.ts";
 import {
   ClaudeAgentSdkQueryRunnerError,
@@ -92,6 +102,133 @@ interface CapturedTurn {
 function unimplemented(driver: ProviderDriverKind, detail: string) {
   return Effect.fail(new ProviderAdapter.ProviderAdapterProtocolError({ driver, detail }));
 }
+
+it.live("delivers the selected skill's attachments to the child provider", () =>
+  Effect.gen(function* () {
+    const cwd = yield* checkpointWorkspace("delegated-skill-attachments");
+    const config = yield* ProviderReplayHarness.makeReplayServerConfig(
+      "delegated-skill-attachments",
+    ).pipe(Effect.provide(NodeServices.layer));
+    const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+    const slug = "review-attachment";
+    const layer = ProviderReplayHarness.layerWithRegistry(
+      {
+        name: "delegated-skill-attachments",
+        runtimePolicyOverride: {
+          cwd,
+          approvalPolicy: "never",
+          sandboxPolicy: { type: "readOnly" },
+        },
+      },
+      ProviderAdapterRegistry.layerFromAdapters([
+        makeTestAdapter({
+          instanceId: CODEX_MODEL_SELECTION.instanceId,
+          driver: CODEX_DRIVER,
+          capabilities: CodexProviderCapabilitiesV2,
+          modelSelection: CODEX_MODEL_SELECTION,
+          responseByRunOrdinal: {},
+          capturedTurns,
+        }),
+        makeTestAdapter({
+          instanceId: CLAUDE_MODEL_SELECTION.instanceId,
+          driver: CLAUDE_DRIVER,
+          capabilities: ClaudeProviderCapabilitiesV2,
+          modelSelection: CLAUDE_MODEL_SELECTION,
+          responseByRunOrdinal: {},
+          capturedTurns,
+        }),
+      ]),
+      {
+        runEffectWorker: false,
+        serverConfig: config,
+        providerSnapshots: [
+          {
+            driver: CLAUDE_DRIVER,
+            instanceId: CLAUDE_MODEL_SELECTION.instanceId,
+            enabled: true,
+            installed: true,
+            status: "ready",
+            auth: { status: "authenticated" },
+            version: null,
+            checkedAt: IsoDateTime.make("2026-12-05T00:00:00.000Z"),
+            slashCommands: [],
+            models: [
+              {
+                slug: CLAUDE_MODEL_SELECTION.model,
+                name: "Claude",
+                isCustom: false,
+                capabilities: null,
+              },
+            ],
+            skills: [{ name: slug, path: "review-attachment/SKILL.md", enabled: true }],
+          },
+        ],
+      },
+    );
+    yield* Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const { attachmentsDir } = config;
+      const fs = yield* FileSystem.FileSystem;
+      const bytes = "PDF fixture";
+      const attachment = {
+        type: "file",
+        id: createAttachmentId(threadId, "pdf")!,
+        name: "request.pdf",
+        mimeType: "application/pdf",
+        sizeBytes: bytes.length,
+      } satisfies ChatAttachment;
+      const original = resolveAttachmentPath({ attachmentsDir, attachment })!;
+      yield* fs.writeFileString(original, bytes);
+      yield* fs.writeFileString(original + ".txt", "extracted text");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("delegated-skill:create"),
+        threadId,
+        projectId,
+        title: "Review with attachment",
+        createdBy: "user",
+        creationSource: "web",
+        modelSelection: CODEX_MODEL_SELECTION,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: cwd,
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("delegated-skill:message"),
+        threadId,
+        messageId: MessageId.make("delegated-skill:message"),
+        createdBy: "user",
+        creationSource: "web",
+        text:
+          serializeComposerDelegatedSkillMention({
+            instanceId: CLAUDE_MODEL_SELECTION.instanceId,
+            name: slug,
+            displayName: "Review attachment",
+          }) + " Analyze the attached PDF.",
+        attachments: [attachment],
+        dispatchMode: { type: "start_immediately" },
+      });
+      yield* worker.drain();
+      const child = (yield* Ref.get(capturedTurns)).find((turn) => turn.driver === CLAUDE_DRIVER);
+      assert.isDefined(child);
+      assert.equal(child!.text, "/review-attachment\nAnalyze the attached PDF.");
+      assert.lengthOf(child!.attachments, 1);
+      const forwarded = child!.attachments[0]!;
+      assert.deepEqual({ ...forwarded, id: attachment.id }, attachment);
+      assert.equal(
+        parseThreadSegmentFromAttachmentId(forwarded.id),
+        toSafeThreadAttachmentSegment(child!.threadId),
+      );
+      const childFile = resolveAttachmentPath({ attachmentsDir, attachment: forwarded })!;
+      assert.equal(yield* fs.readFileString(childFile), bytes);
+      assert.equal(yield* fs.readFileString(childFile + ".txt"), "extracted text");
+      assert.equal(yield* fs.readFileString(original), bytes);
+    }).pipe(Effect.provide(Layer.merge(layer, NodeServices.layer)));
+  }),
+);
 
 function makeTestAdapter(input: {
   readonly instanceId: ProviderInstanceId;

@@ -12,6 +12,7 @@ import {
   AuthOrchestrationOperateScope,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
+  resolveProjectProviderInstanceEnabled,
   type ChatAttachment,
   type EnvironmentId,
   type MessageId,
@@ -109,6 +110,7 @@ import { ComposerCommandPopover } from "./ComposerCommandPopover";
 import { ComposerPopoverAnchor } from "./ComposerPopoverAnchor";
 import { ComposerQueuedEditAttachments } from "./ComposerQueuedEdit";
 import { useComposerCommandMenu } from "./use-composer-command-menu";
+import { ProviderSkillWorkspaceSnapshotRefresh } from "../../state/provider-workspace-snapshot-refresh";
 import type { ComposerEnvironmentCandidate } from "@t3tools/client-runtime/composerThreadItems";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import {
@@ -414,6 +416,8 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   };
 
   const mentionableEnvironments = useMentionableEnvironments();
+  const serverConfig = props.serverConfig;
+  const projectCwd = props.projectCwd;
   // Mentions name any model for the agent, so they aren't limited to models this thread can switch to.
   const mentionModelOptions = buildModelOptions(
     props.serverConfig,
@@ -445,6 +449,15 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     onOpenModelPicker: settingsSheetPresentation.open,
     modelOptions: mentionModelOptions,
     modelProviders: props.serverConfig?.providers,
+    ...(serverConfig && {
+      skillProviders: serverConfig.providers.filter((provider) =>
+        resolveProjectProviderInstanceEnabled(
+          serverConfig.settings,
+          props.selectedThread.projectId,
+          provider.instanceId,
+        ),
+      ),
+    }),
     ...(props.onFreshSession === undefined ? {} : { onFreshSession: props.onFreshSession }),
     offersSideChat: props.offersSideChat === true,
   });
@@ -735,6 +748,16 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
           Platform.OS === "android" ? themeColorWithAlpha(composerPanel, 1) : undefined,
       }}
     >
+      {composerMenu.trigger?.kind === "path" && projectCwd
+        ? composerMenu.delegatedSkillProviders.map((provider) => (
+            <ProviderSkillWorkspaceSnapshotRefresh
+              key={provider.instanceId}
+              environmentId={props.environmentId}
+              cwd={projectCwd}
+              instanceId={provider.instanceId}
+            />
+          ))
+        : null}
       {/* Use a plain View: Reanimated Animated.View drops experimental_backgroundImage on Android. */}
       <View
         className={

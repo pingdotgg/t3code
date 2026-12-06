@@ -46,7 +46,6 @@ export interface ParseExistingTranscriptInput {
   readonly fallbackSessionId?: string | undefined;
   readonly fallbackWorkspacePath?: string | undefined;
   readonly fallbackTimestamp?: string | undefined;
-  readonly codexThreadName?: string | undefined;
 }
 
 export interface ParseExistingTranscriptResult {
@@ -325,7 +324,7 @@ export function parseExistingSourceTranscript(
   }
 
   let sessionId = nonEmptyString(input.fallbackSessionId) ?? "";
-  let explicitTitle: string | null = nonEmptyString(input.codexThreadName);
+  let explicitTitle: string | null = null;
   let customTitle: string | null = null;
   let derivedTitle: string | null = null;
   let bareCommandTitle: string | null = null;

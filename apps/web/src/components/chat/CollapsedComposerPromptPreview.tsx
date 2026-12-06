@@ -120,6 +120,13 @@ export function CollapsedComposerPromptPreview(props: {
           />
         );
       }
+      case "delegated-skill":
+        return (
+          <ContextChip key={key} kind="skill">
+            <SkillChipIcon />
+            <ContextChipLabel>{segment.label}</ContextChipLabel>
+          </ContextChip>
+        );
       case "skill": {
         const skill = props.skills.find(
           (candidate) => candidate.name === segment.name && isProviderSkillUserInvocable(candidate),

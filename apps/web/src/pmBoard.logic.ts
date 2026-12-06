@@ -1,6 +1,24 @@
-import type { PmBoardWorkerSummary, PmWorkerStatus, ThreadId } from "@t3tools/contracts";
+import type {
+  PmBoardSnapshot,
+  PmBoardWorkerSummary,
+  PmWorkerStatus,
+  ThreadId,
+} from "@t3tools/contracts";
 
 export type PmWorkerBucket = "running" | "waiting" | "completed" | "failed";
+
+/**
+ * The PM session an unsent draft's first send starts, read from the PM record under the
+ * draft's machine and thread id. A send that may create its thread elsewhere starts none:
+ * that record does not cover the new thread.
+ */
+export function resolvePmDraftSession(input: {
+  readonly board: Pick<PmBoardSnapshot, "role" | "metaProjectId"> | null | undefined;
+  readonly sendMayLeaveDraftThread: boolean;
+}): { readonly metaProjectId: string | null } | null {
+  if (input.board?.role !== "pm" || input.sendMayLeaveDraftThread) return null;
+  return { metaProjectId: input.board.metaProjectId };
+}
 
 export interface PmWorkerPendingQuestion {
   readonly workerThreadId: ThreadId;

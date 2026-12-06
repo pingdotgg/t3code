@@ -155,7 +155,8 @@ cannot drag or move threads within it. Your saved order returns when you turn it
 ### Group threads by project
 
 On web and desktop, open a project's sidebar folder to find active and recently settled
-conversations. Choose **All conversations** in the folder to open older work from that project.
+conversations. Choose **Show more** to reveal five older conversations at a time in that folder.
+After reaching the end, choose **Show less** to return to the initial view.
 Pinned projects come first. A project that is still open has a folder even if it has no threads.
 Click a folder to open or close it. A closed folder shows its recent thread count and a dot when
 a thread needs you. Use the pen button on a folder to start a thread in that project.

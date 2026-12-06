@@ -1,4 +1,8 @@
-import type { ServerProviderSkill } from "@t3tools/contracts";
+import {
+  isProviderAvailable,
+  type ServerProvider,
+  type ServerProviderSkill,
+} from "@t3tools/contracts";
 
 export type InlineSkill = Pick<ServerProviderSkill, "name" | "displayName">;
 
@@ -6,6 +10,26 @@ export function formatProviderSkillDisplayName(
   skill: Pick<ServerProviderSkill, "name"> & { readonly displayName?: string | null | undefined },
 ): string {
   return skill.displayName?.trim() || skill.name;
+}
+
+export function supportsProviderSkillDelegation(provider: ServerProvider): boolean {
+  return (
+    (provider.driver === "claudeAgent" || provider.driver === "antigravity") &&
+    provider.enabled &&
+    provider.installed &&
+    isProviderAvailable(provider) &&
+    provider.status !== "error" &&
+    provider.status !== "disabled" &&
+    provider.auth.status !== "unauthenticated"
+  );
+}
+
+export function isDelegatableProviderSkill(skill: ServerProviderSkill): boolean {
+  return (
+    skill.enabled &&
+    skill.userInvocable !== false &&
+    /^[a-zA-Z0-9][a-zA-Z0-9:_-]*$/u.test(skill.name)
+  );
 }
 
 const SKILL_TOKEN_REGEX =

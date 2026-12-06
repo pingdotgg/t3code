@@ -1,4 +1,6 @@
 import { createProviderWorkspaceSnapshotRefreshAtomFamily } from "@t3tools/client-runtime/providerSkills";
+import { useAtomMount } from "@effect/atom-react";
+import type { EnvironmentId, ProviderInstanceId } from "@t3tools/contracts";
 
 import { serverEnvironment } from "./server";
 
@@ -7,3 +9,12 @@ export const providerWorkspaceSnapshotRefresh = createProviderWorkspaceSnapshotR
   providers: serverEnvironment.providersValueAtom,
   refreshProviders: serverEnvironment.refreshProviders,
 });
+
+export function ProviderSkillWorkspaceSnapshotRefresh(props: {
+  readonly environmentId: EnvironmentId;
+  readonly cwd: string;
+  readonly instanceId: ProviderInstanceId;
+}) {
+  useAtomMount(providerWorkspaceSnapshotRefresh(props));
+  return null;
+}
