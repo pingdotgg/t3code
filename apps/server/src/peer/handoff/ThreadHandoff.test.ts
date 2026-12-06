@@ -98,6 +98,21 @@ const git = (cwd: string, args: ReadonlyArray<string>) =>
     Effect.orDie,
   );
 
+/** Fails while `remaining` lasts, as a link that drops a call before it is sent. */
+const dropOne = (remaining: Ref.Ref<number>) =>
+  Ref.getAndUpdate(remaining, (count) => Math.max(0, count - 1)).pipe(
+    Effect.flatMap((count) =>
+      count > 0
+        ? Effect.fail(
+            new OrchestratorMcpFailure({
+              code: "orchestration_error",
+              message: "The linked environment stopped answering.",
+            }),
+          )
+        : Effect.void,
+    ),
+  );
+
 /** An origin and the laptop's and the box's clones of it. */
 const makeRepos = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
@@ -294,6 +309,8 @@ const makeLaptop = (
   holdTurn?: Effect.Effect<void>,
   lostImportReplies?: Ref.Ref<number>,
   pauseFirstPack?: Effect.Effect<void>,
+  /** Imports that never reach the box: the link drops them before they are sent. */
+  unsentImports?: Ref.Ref<number>,
 ) =>
   Effect.gen(function* () {
     const linking = yield* layerLinkingEnvironment(laptop).pipe(Layer.build);
@@ -309,7 +326,7 @@ const makeLaptop = (
       Layer.build,
     );
     const forwarding =
-      lostImportReplies === undefined
+      lostImportReplies === undefined && unsentImports === undefined
         ? PeerForwarding.layer
         : Layer.effect(
             PeerForwarding.PeerForwarding,
@@ -318,9 +335,13 @@ const makeLaptop = (
               return PeerForwarding.PeerForwarding.of({
                 ...peer,
                 call: (scope, tool, environmentId, input) =>
-                  peer.call(scope, tool, environmentId, input).pipe(
+                  (tool.name === "t3_thread_import" && unsentImports !== undefined
+                    ? dropOne(unsentImports)
+                    : Effect.void
+                  ).pipe(
+                    Effect.andThen(peer.call(scope, tool, environmentId, input)),
                     Effect.tap(() =>
-                      tool.name === "t3_thread_import"
+                      tool.name === "t3_thread_import" && lostImportReplies !== undefined
                         ? Ref.getAndUpdate(lostImportReplies, (count) =>
                             Math.max(0, count - 1),
                           ).pipe(
@@ -604,6 +625,48 @@ it.live.each([0, 2])(
         expect(refused.message).toBe("This thread moved to Box. Continue it there.");
       }),
     ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live("a move the box refuses after an unanswered try ends instead of retrying forever", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
+      // The first try sends the import twice; neither reaches the box.
+      const unsent = yield* Ref.make(2);
+      const a = yield* makeLaptop(laptopRepo, turns, undefined, undefined, undefined, unsent);
+      yield* linkTo(a.links, b, "full-access");
+      yield* seedThread(a, laptopRepo);
+
+      // The branch has moved on differently on each machine, so the box refuses the work.
+      yield* git(laptopRepo, ["checkout", "--quiet", "-b", "fix/login"]);
+      yield* fileSystem.writeFileString(
+        path.join(laptopRepo, "app.ts"),
+        "export const version = 2;\n",
+      );
+      yield* git(laptopRepo, ["commit", "--quiet", "-am", "laptop fix"]);
+      yield* git(boxRepo, ["checkout", "--quiet", "-b", "fix/login"]);
+      yield* fileSystem.writeFileString(
+        path.join(boxRepo, "app.ts"),
+        "export const version = 9;\n",
+      );
+      yield* git(boxRepo, ["commit", "--quiet", "-am", "box fix"]);
+      yield* git(boxRepo, ["checkout", "--quiet", "main"]);
+
+      yield* Effect.flip(a.handoff.start({ threadId, environmentId: box.environmentId }));
+      const unanswered = (yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff;
+      expect(unanswered).toMatchObject({ state: "departing", confirmingImport: true });
+
+      // The retry reaches the box, which answers with a refusal: the move ends there.
+      yield* a.handoff.settle(threadId);
+      const ended = (yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff;
+      expect(ended?.state).toBe("failed");
+      expect(ended?.state === "failed" ? ended.lastError : "").toContain("fix/login");
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
 );
 
 it.live("a thread outside git does not arrive without its files", () =>

@@ -449,11 +449,23 @@ const make = Effect.gen(function* () {
           Effect.uninterruptible,
         );
       }
+      // The import is idempotent: a try that landed earlier answers with that thread. So a
+      // refusal is the other side's answer for this move, and ends it even when an earlier
+      // try's reply was lost; only a lost reply (`orchestration_error`) leaves it uncertain.
       const reply = yield* Effect.result(importThere);
       if (reply._tag === "Success") return reply.success;
-      if (reply.failure.code !== "orchestration_error") return yield* fromRemote(reply.failure);
+      if (reply.failure.code !== "orchestration_error") {
+        uncertain = false;
+        return yield* fromRemote(reply.failure);
+      }
       uncertain = true;
-      return yield* importThere.pipe(Effect.mapError(() => fromRemote(reply.failure)));
+      const again = yield* Effect.result(importThere);
+      if (again._tag === "Success") return again.success;
+      if (again.failure.code !== "orchestration_error") {
+        uncertain = false;
+        return yield* fromRemote(again.failure);
+      }
+      return yield* fromRemote(reply.failure);
     }).pipe(Effect.scoped, Effect.result);
     if (result._tag === "Failure") {
       if (uncertain) return yield* result.failure;
