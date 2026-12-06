@@ -85,8 +85,9 @@ export function t3ToolOutcomeLabel(
   ) {
     return undefined;
   }
-  const output = readResult(call.output).data;
+  const { data: output, failed } = readResult(call.output);
   if (action === "notify-user") {
+    if (call.outcome !== "completed" || failed) return undefined;
     const cleared =
       output?.notifyUser === undefined
         ? readInput(call.input)?.notify === false

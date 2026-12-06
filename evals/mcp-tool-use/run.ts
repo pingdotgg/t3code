@@ -54,10 +54,8 @@ import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import { buildCodexAdditionalContext } from "../../apps/server/src/provider/CodexDeveloperInstructions.ts";
 import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@t3tools/provider-core/server/runtimeInstructions";
 import { makeSideChatContext } from "../../apps/server/src/orchestration-v2/ContextHandoffService.ts";
-import {
-  activeBackgroundHoldNote,
-  withInlineContext,
-} from "../../apps/server/src/orchestration-v2/ContextHandoffDelivery.ts";
+import { BACKGROUND_HOLD_NOTE } from "@t3tools/provider-core/server/orchestrationInstructions";
+import { withInlineContext } from "../../apps/server/src/orchestration-v2/ContextHandoffDelivery.ts";
 import { AttachmentToolkit } from "../../apps/server/src/mcp/toolkits/attachment/tools.ts";
 import { DeviceToolkit } from "../../apps/server/src/mcp/toolkits/device/tools.ts";
 import { FeedbackToolkit } from "../../apps/server/src/mcp/toolkits/feedback/tools.ts";
@@ -1263,7 +1261,7 @@ export const buildMessages = (sample: Sample) => {
       if (tool === undefined) throw new Error(`${testCase.id}: unknown prior tool ${call.tool}.`);
       const builder = isDeviceTool(call.tool)
         ? "withDevices"
-        : call.tool === "t3_background_wait"
+        : call.tool === "t3_background_wait" || call.tool === "notify_user"
           ? "withBackgroundWait"
           : undefined;
       if (call.result === "default" && builder && !sample.priorResults.has(call)) {
@@ -1299,14 +1297,8 @@ export const buildMessages = (sample: Sample) => {
       ? testCase.prompt
       : projectComposerContextForProvider({ text: testCase.prompt, ...testCase.promptContext });
   const backgroundHoldContext =
-    role === "top" && testCase.prompt !== "" && sample.backgroundWait !== undefined
-      ? activeBackgroundHoldNote(
-          sample.backgroundWait.state().awaitedTaskIds.map((taskId) => ({
-            taskId,
-            kind: "command" as const,
-            awaited: true,
-          })),
-        )
+    role === "top" && testCase.prompt !== "" && sample.backgroundWait?.state().holdsWorking
+      ? BACKGROUND_HOLD_NOTE
       : "";
   const inlineContext = [sideChatContext ?? "", backgroundHoldContext]
     .filter((part) => part !== "")

@@ -418,7 +418,7 @@ export function deriveRunningSubagentCount(input: {
   return count;
 }
 
-function pullRequestWatchTasks(
+export function pullRequestWatchTasks(
   pullRequests: ReadonlyArray<PendingBackgroundWorkPullRequest> | undefined,
 ): Array<PendingBackgroundWorkTask> {
   return (pullRequests ?? []).flatMap((link) =>

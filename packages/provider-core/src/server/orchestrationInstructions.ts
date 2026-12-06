@@ -1,6 +1,12 @@
 import type { ProviderInteractionMode } from "@t3tools/contracts";
 import type { McpToolExposureMode } from "./mcpSession.ts";
 
+export const BACKGROUND_HOLD_NOTE =
+  "[T3] An earlier wait keeps this thread in Working. Any previous notification expired. If your reply asks the user to do anything, even to finish a step, call `notify_user` before replying. Also call it for alerts and answers requested now. For progress alone, end the turn quietly. No need to repeat the wait.";
+
+export const backgroundWaitInstructions = (taskId: string, work: string) =>
+  `When you need the result of a new ${work}, call \`t3_background_wait\` once. For builds, tests or “tell me when done”, pass only \`taskIds: ["<${taskId}>"]\`. If waiting for the user to sign in, approve or click, also pass \`notifyUser: true\` and give the steps in your final reply. End the turn. Completion wakes you. Skip dev servers and PRs.`;
+
 // Codex truncates entries over 4,000 bytes; keep each section self-contained and below that limit.
 export const t3CodeOrchestrationSections = (nativeSubagents = true): ReadonlyArray<string> => [
   `## T3 Code orchestration
@@ -15,6 +21,7 @@ Ordinary coding tasks need no T3 tools.
 - Call \`orchestrator_capabilities\` once per thread, before the first \`delegate_task\`. Again only after an error or a user-named provider change. Settings go in \`target.options\`. Provider or model unavailable: say so. Never switch unasked or fall back to native tools, Workflow or CLIs. Never make a child's checkout in the shell or in \`task\`.
 - Every new delegate review or re-check is a new \`delegate_task\` (brief, findings, objections), never a \`t3_thread_send\`. Fix small review findings yourself; start no delegate for them. When told to proceed without a delegate, or to run fewer, \`task_cancel\` the extras. Start no replacement.
 - Follow a running delegate's \`next\`. Don't poll it (\`task_status\`, \`sleep\`, watchers, Monitor, ScheduleWakeup). Stop a delegate run you replace or no longer need with \`task_cancel\`, never \`t3_thread_interrupt\` on a \`childThreadId\`.
+- While a previous wait, delegate or PR watch keeps this thread in Working, replies are silent. Call \`notify_user\` before asking the user to act, sending an alert or giving an answer they requested now. Decide each turn. Skip routine progress.
 - As a subagent or child, do the work yourself. Start no subagents unless your task says to.`,
   `- \`t3_thread_launch\` and \`create_threads\` make new top-level threads, only when the user asks for a new thread. "Subagent", "delegate", and "parallel" never mean one. Worktree thread: set \`workspaceStrategy\`. Honor a requested base. Otherwise independent work uses the default branch as \`remote/branch\` with \`startFromOrigin:true\`; with no remote, use the local default. Required unpublished commits and dependent work use their local base. Shell worktrees don't bind it, and no checkout setup in its prompt. No \`workspaceStrategy\`: project root, not your worktree.
 - Given a thread id, \`t3_thread_read\` it before you answer about it. Asked to settle a thread, this one too: \`t3_thread_organize\`.

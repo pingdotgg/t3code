@@ -235,6 +235,7 @@ import {
 } from "../../provider/claudeUsageLimits.ts";
 import type { ManagedServerProvider } from "@t3tools/provider-core/server/snapshot";
 import {
+  backgroundWaitInstructions,
   T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
   T3_CODE_ORCHESTRATION_INSTRUCTIONS,
 } from "@t3tools/provider-core/server/orchestrationInstructions";
@@ -2656,12 +2657,11 @@ function splitClaudeSleepTimerSteps(tail: string): string[] | undefined {
   return steps;
 }
 
-// Tells Claude when to reach for t3_background_wait and notify_user (both alwaysLoad).
 const CLAUDE_BACKGROUND_WAIT_INSTRUCTIONS = `
 
 ### Background work
 
-Background commands wake you on their own; call \`t3_background_wait\` with \`taskIds: ["<id>"]\` to hold Working for autonomous work (tests, builds, scripts; not dev servers or PRs). Pass \`notifyUser: true\` or call \`notify_user\` if the user must act.
+${backgroundWaitInstructions("id", "background command or Monitor")}
 `;
 
 // Claude 5.1+ returns text written before a tool call as a progress update, which the API

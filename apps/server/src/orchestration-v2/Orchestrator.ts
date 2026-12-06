@@ -1827,20 +1827,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const nativeImportLocks = yield* KeyedLock.make<ProviderThreadId>();
   // Claude can call an MCP tool during a self-started wake before T3 creates that wake's run.
   const pendingWakeNotifyUserByThread = new Map<ThreadId, boolean>();
-  const takePendingWakeNotifyUser = (command: {
-    readonly threadId: ThreadId;
-    readonly notification?: unknown;
-    readonly creationSource?: string;
-  }): Pick<OrchestrationV2Run, "notifyUser"> => {
-    const isProviderWake =
-      command.notification !== undefined || command.creationSource === "provider";
-    if (!isProviderWake) {
-      return {};
-    }
-    const pending = pendingWakeNotifyUserByThread.get(command.threadId);
-    pendingWakeNotifyUserByThread.delete(command.threadId);
-    return pending === undefined ? {} : { notifyUser: pending };
-  };
   // Read once: the policy is fixed for the server's life, and dispatch takes it as an input.
   const { managedPolicy } = serverSettings;
   const runtimeModeCeiling: RuntimeModeCeiling | undefined =
@@ -8184,7 +8170,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: schemaProblem,
       });
     }
-    const output = outputSchema === undefined ? {} : { outputSchema };
+    const notifyUser =
+      command.notification !== undefined || command.creationSource === "provider"
+        ? pendingWakeNotifyUserByThread.get(command.threadId)
+        : undefined;
+    const runOptions = {
+      ...(outputSchema === undefined ? {} : { outputSchema }),
+      ...(notifyUser === undefined ? {} : { notifyUser }),
+    };
     if (
       (freshContext || command.outputSchema !== undefined) &&
       (dispatchMode.type === "steer_active" || dispatchMode.type === "restart_active")
@@ -8794,7 +8787,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           : { usageLimitContinuationOfRunId: command.usageLimitContinuationOfRunId }),
         ...(continuedTaskId === undefined ? {} : { delegatedTaskId: continuedTaskId }),
         ...(freshContext ? { freshContext: true } : {}),
-        ...output,
+        ...runOptions,
       };
       const attempt: OrchestrationV2RunAttempt = {
         id: attemptId,
@@ -9225,8 +9218,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(continuedTaskId === undefined ? {} : { delegatedTaskId: continuedTaskId }),
         ...wakeWorkStartedAt(projection, command),
         ...(freshContext ? { freshContext: true } : {}),
-        ...output,
-        ...takePendingWakeNotifyUser(command),
+        ...runOptions,
       };
       const attempt: OrchestrationV2RunAttempt = {
         id: attemptId,
@@ -10079,8 +10071,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         : { usageLimitContinuationOfRunId: command.usageLimitContinuationOfRunId }),
       ...(continuedTaskId === undefined ? {} : { delegatedTaskId: continuedTaskId }),
       ...wakeWorkStartedAt(projection, command),
-      ...output,
-      ...takePendingWakeNotifyUser(command),
+      ...runOptions,
     };
     const attempt: OrchestrationV2RunAttempt = {
       id: attemptId,
@@ -13396,7 +13387,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           cause: `Run ${command.runId} was not found.`,
         });
       }
-      pendingWakeNotifyUserByThread.set(command.threadId, command.notifyUser);
       return;
     }
     if (!isActiveRun(run) && run.status !== "completed") {
@@ -13406,7 +13396,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: `Run ${run.id} is ${run.status} and cannot update user notification.`,
       });
     }
-    pendingWakeNotifyUserByThread.delete(command.threadId);
     const now = yield* DateTime.now;
     yield* emit(
       events,
@@ -17173,7 +17162,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         break;
       }
       case "thread.delete": {
-        pendingWakeNotifyUserByThread.delete(command.threadId);
         const now = yield* DateTime.now;
         const planDeletion = Effect.fn("Orchestrator.planDeletion")(function* (
           deletion: typeof command,
@@ -17418,7 +17406,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }
         break;
       case "thread.stop":
-        pendingWakeNotifyUserByThread.delete(command.threadId);
         cancelUnsettledEffects = yield* dispatchThreadStop(command, events, effects);
         break;
       case "queued-message.promote-to-steer":
@@ -17876,6 +17863,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }
         return yield* replayCommandReceipt(command, receipt.value);
       }
+      if (command.type === "run.notify-user.set") {
+        pendingWakeNotifyUserByThread.set(command.threadId, command.notifyUser);
+      } else if (command.type === "thread.stop") {
+        pendingWakeNotifyUserByThread.delete(command.threadId);
+      }
       return {
         sequence: resultSequence,
         storedEvents: [],
@@ -17936,6 +17928,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         receiptThreadId: committed.receipt.threadId,
         commandThreadId: commandThreadId(command),
       });
+    }
+    // Only a committed wake consumes the notification. A failed plan can be retried.
+    if (command.type === "thread.stop") {
+      pendingWakeNotifyUserByThread.delete(command.threadId);
+    }
+    if (pendingWakeNotifyUserByThread.size > 0) {
+      for (const { event } of committed.storedEvents) {
+        if (
+          event.type === "thread.deleted" ||
+          (event.type === "run.created" && event.payload.notifyUser !== undefined)
+        ) {
+          pendingWakeNotifyUserByThread.delete(event.threadId);
+        }
+      }
     }
     if (
       command.type === "queue.resume" ||

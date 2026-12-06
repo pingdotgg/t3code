@@ -892,6 +892,7 @@ it.effect(
       const server = yield* McpServer.McpServer;
       const callWait = (args: {
         readonly taskIds: ReadonlyArray<string>;
+        readonly waiting?: boolean;
         readonly notifyUser?: boolean;
       }) =>
         server.callTool({ name: "t3_background_wait", arguments: args }).pipe(
@@ -912,12 +913,19 @@ it.effect(
             Effect.provideService(McpSchema.McpServerClient, client),
           );
       const result = yield* callWait({ taskIds: ["checks"] });
-      expect(result.structuredContent).toEqual({ matched: ["checks"], unmatched: [] });
+      expect(result.structuredContent).toEqual({
+        matched: ["checks"],
+        unmatched: [],
+        next: expect.stringContaining("notify_user"),
+      });
+      const released = yield* callWait({ taskIds: ["checks"], waiting: false });
+      expect(released.structuredContent).toEqual({ matched: ["checks"], unmatched: [] });
       const notified = yield* callWait({ taskIds: ["checks"], notifyUser: true });
       expect(notified.structuredContent).toEqual({
         matched: ["checks"],
         unmatched: [],
         notifyUser: true,
+        next: expect.stringContaining("final reply"),
       });
       const missing = yield* callWait({ taskIds: ["missing"] });
       expect(declaredFailure(missing)).toMatchObject({ code: "task_not_found" });

@@ -72,6 +72,7 @@ describe("summarizeT3ToolCalls", () => {
     };
 
     expect(t3ToolOutcomeLabel("notify-user", enable)).toBeUndefined();
+    expect(t3ToolOutcomeLabel("notify-user", failedClear)).toBeUndefined();
     expect(t3ToolOutcomeLabel("notify-user", clear)).toBe("Cleared user notification");
     expect(t3ToolOutcomeLabel("notify-user", completed({ notify: false }))).toBe(
       "Cleared user notification",

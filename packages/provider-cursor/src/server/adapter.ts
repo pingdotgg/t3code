@@ -63,7 +63,10 @@ import {
   rewriteCursorSkillMentions,
 } from "./skills.ts";
 import { cursorWorkspaceMcpServers } from "./workspaceMcpServers.ts";
-import { t3OrchestrationPrompt } from "@t3tools/provider-core/server/orchestrationInstructions";
+import {
+  backgroundWaitInstructions,
+  t3OrchestrationPrompt,
+} from "@t3tools/provider-core/server/orchestrationInstructions";
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
@@ -1050,8 +1053,10 @@ interface ActiveCursorTurn {
 
 type CursorTurnUsage = NonNullable<Extract<InteractionUpdate, { type: "turn-ended" }>["usage"]>;
 
-const CURSOR_BACKGROUND_WAIT_INSTRUCTIONS =
-  'Background shells wake you when they exit; call `t3_background_wait` with `taskIds: ["<shellId or pid>"]` (as strings) to hold Working for autonomous work (tests, builds, scripts; not dev servers or PRs). Pass `notifyUser: true` or call `notify_user` if the user must act.';
+const CURSOR_BACKGROUND_WAIT_INSTRUCTIONS = backgroundWaitInstructions(
+  "shellId or pid",
+  "background shell",
+);
 
 const BACKGROUND_SHELL_DETAIL_COMMAND_MAX_LENGTH = 200;
 

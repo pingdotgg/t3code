@@ -7487,6 +7487,12 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           undefined,
         );
         yield* orchestrator.dispatch({
+          type: "thread.delete",
+          commandId: CommandId.make(`${threadId}:skip-used-thread`),
+          threadId,
+          onlyIfUnused: true,
+        });
+        yield* orchestrator.dispatch({
           type: "message.dispatch",
           createdBy: "user",
           creationSource: "web",
@@ -7504,18 +7510,6 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           (yield* orchestrator.getThreadShell(threadId))?.latestRunNotifyUser,
           undefined,
         );
-        yield* eventSink.write({
-          events: [
-            {
-              id: EventId.make(`${threadId}:run-3-user-completed`),
-              type: "run.updated",
-              threadId,
-              runId: run3User.id,
-              occurredAt: now,
-              payload: { ...run3User, status: "completed", startedAt: now, completedAt: now },
-            },
-          ],
-        });
         yield* orchestrator.dispatch({
           type: "message.dispatch",
           createdBy: "agent",
@@ -7526,12 +7520,11 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           text: "Watcher triggered.",
           attachments: [],
           modelSelection,
-          dispatchMode: { type: "start_immediately" },
+          dispatchMode: { type: "queue_after_active" },
         });
-        assert.strictEqual(
-          (yield* orchestrator.getThreadShell(threadId))?.latestRunNotifyUser,
-          true,
-        );
+        const queuedWake = (yield* orchestrator.getThreadProjection(threadId)).runs[3];
+        assert.strictEqual(queuedWake?.status, "queued");
+        assert.strictEqual(queuedWake?.notifyUser, true);
       }),
   );
 

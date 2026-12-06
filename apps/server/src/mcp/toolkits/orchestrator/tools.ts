@@ -148,7 +148,7 @@ const WorkflowStopTool = Tool.make("t3_workflow_stop", {
 
 const BackgroundWaitTool = Tool.make("t3_background_wait", {
   description:
-    "Hold Working for background shells/Monitors via `taskIds` (wakes happen on their own; not subagents, delegates, dev servers). Pass `notifyUser: true` to move this turn to Active and notify the user while keeping the wait. `waiting=false` clears.",
+    "Hold Working for background shells or Monitors. Pass `taskIds` once, then end the turn. `notifyUser: true` alerts on this reply. Omit it for “tell me when done”. `waiting=false` releases the wait. Skip dev servers, delegates and PRs.",
   parameters: Schema.Struct({
     taskIds: Schema.Array(TrimmedNonEmptyString).check(
       Schema.isMinLength(1),
@@ -161,6 +161,7 @@ const BackgroundWaitTool = Tool.make("t3_background_wait", {
     matched: Schema.Array(Schema.String),
     unmatched: Schema.Array(Schema.String),
     notifyUser: Schema.optional(Schema.Boolean),
+    next: Schema.optional(Schema.String),
   }),
   failure: OrchestratorMcpFailure,
   failureMode: "return",
@@ -176,7 +177,7 @@ const BackgroundWaitTool = Tool.make("t3_background_wait", {
 
 const NotifyUserTool = Tool.make("notify_user", {
   description:
-    "Move this thread to Active and notify the user when this turn ends, even while background work (watchers, Monitors, subagents, PR watches) runs. Call whenever the user must act or read your reply before awaited work finishes; `notify=false` clears.",
+    "Show this turn's reply in Active and notify the user without stopping background work. Call before asking them to act, alerting them or giving a requested answer during a wait. Skip routine progress. `notify=false` clears this turn's notification.",
   parameters: Schema.Struct({
     notify: Schema.optional(Schema.Boolean),
   }),

@@ -7026,12 +7026,26 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         const lookups = statements.filter((statement) =>
           statement.includes("FROM orchestration_v2_projection_turn_items"),
         );
-        assert.lengthOf(lookups, 1);
+        assert.lengthOf(lookups, 2);
+        const [items, holds] = lookups;
+        const holdPlan = yield* sql.unsafe<{ readonly detail: string }>(
+          `EXPLAIN QUERY PLAN ${holds}`,
+          [readThreadId, " ", readThreadId],
+        );
+        assert.isTrue(
+          holdPlan.some(({ detail }) =>
+            detail.includes("orchestration_v2_projection_turn_items_active_run_idx (thread_id=?)"),
+          ),
+        );
         const plan = (yield* sql.unsafe<{ readonly detail: string }>(
-          `EXPLAIN QUERY PLAN ${lookups[0]}`,
+          `EXPLAIN QUERY PLAN ${items}`,
           [readThreadId, readRunId],
         )).map((row) => row.detail);
-        return { ids: context.turnItems.map((item) => item.id), plan };
+        return {
+          ids: context.turnItems.map((item) => item.id),
+          plan,
+          hasPendingSubagent: context.hasPendingSubagent,
+        };
       });
 
       const lookupPlans: Array<ReadonlyArray<string>> = [];
@@ -7059,6 +7073,16 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         "item:turn-start-items:other-thread:b",
       ]);
       assert.deepEqual((yield* readItems(otherThreadId, siblingRunId)).ids, []);
+
+      // An active delegate from another run should only add a flag, never its transcript.
+      yield* sql`UPDATE orchestration_v2_projection_turn_items SET status = 'running', type = 'subagent'
+        WHERE turn_item_id = 'item:turn-start-items:sibling:1'`;
+      const held = yield* readItems(threadId, selectedRunId);
+      assert.isTrue(held.hasPendingSubagent);
+      assert.deepEqual(held.ids, selectedIds);
+      yield* sql`UPDATE orchestration_v2_projection_runs SET status = 'rolled_back'
+        WHERE run_id = ${siblingRunId}`;
+      assert.isFalse((yield* readItems(threadId, selectedRunId)).hasPendingSubagent);
 
       for (const plan of lookupPlans) {
         const lookup = plan.filter((detail) =>

@@ -838,6 +838,7 @@ export interface ProjectionStoreV2Shape {
       | "turnItems"
     > & {
       readonly hasConversation: boolean;
+      readonly hasPendingSubagent: boolean;
       readonly routableSubagents: ReadonlyArray<ProjectionRoutableSubagent>;
     },
     ProjectionStoreV2Error
@@ -6158,15 +6159,23 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 WHERE thread_id = ${threadId} AND ${sql.literal(DEFERRED_COMMAND_MESSAGE_CONDITION)}
               ) ORDER BY created_at ASC, message_id ASC
             `.pipe(Effect.flatMap(decodeRows(decodeMessagePayload, threadId)));
-            const conversation = yield* sql<{ present: number }>`
+            const conversation = yield* sql<{ present: number; pending_subagent: number }>`
               SELECT EXISTS(
                 SELECT 1 FROM orchestration_v2_projection_messages
                 WHERE thread_id = ${threadId} AND role = 'user'
                     AND (lower(trim(json_extract(payload_json, '$.text'), ${JAVASCRIPT_TRIM_WHITESPACE})) <> '/compact'
                       OR json_array_length(payload_json, '$.attachments') > 0)
-              ) AS present
+              ) AS present, EXISTS(
+                SELECT 1 FROM orchestration_v2_projection_turn_items i
+                  INDEXED BY orchestration_v2_projection_turn_items_active_run_idx
+                LEFT JOIN orchestration_v2_projection_runs r ON r.run_id = i.run_id
+                WHERE i.thread_id = ${threadId} AND i.type = 'subagent'
+                  AND i.status IN ('pending', 'running', 'waiting')
+                  AND (i.run_id IS NULL OR r.status <> 'rolled_back')
+              ) AS pending_subagent
             `;
             return {
+              hasPendingSubagent: conversation[0]?.pending_subagent === 1,
               hasConversation:
                 conversation[0]?.present === 1 ||
                 inheritsForkConversation({ thread, contextTransfers, contextHandoffs }),

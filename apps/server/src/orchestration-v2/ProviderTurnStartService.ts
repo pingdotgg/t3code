@@ -69,8 +69,13 @@ import {
   historicalMessage,
   latestNativeContextUsage,
 } from "@t3tools/provider-core/server/handoffBudget";
+import { BACKGROUND_HOLD_NOTE } from "@t3tools/provider-core/server/orchestrationInstructions";
 import {
-  activeBackgroundHoldNote,
+  backgroundWorkHoldsCompletion,
+  pullRequestWatchTasks,
+} from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import { threadPullRequestsOf } from "../sourceControl/threadPullRequests.ts";
+import {
   deliverContextHandoffs,
   isSlashCommandMessage,
   withInlineContext,
@@ -2312,10 +2317,16 @@ export const layer: Layer.Layer<
       } = handoffContext;
       const retryHandoff = resumedRetryHandoff ?? (yield* prepareRetryHandoff(handoffContext));
       const isNativeResume = manualResume && unsentResumeMessage === undefined;
-      const initialBackgroundHoldNote =
-        slashCommand || isNativeResume || projection.thread.lineage.parentThreadId !== null
-          ? ""
-          : activeBackgroundHoldNote(loadedProviderThread.pendingBackgroundTasks ?? []);
+      const holdsThread =
+        projection.hasPendingSubagent ||
+        backgroundWorkHoldsCompletion(
+          pullRequestWatchTasks(threadPullRequestsOf(projection.thread)),
+        );
+      const needsWaitReminder = (target: OrchestrationV2ProviderThread) =>
+        !slashCommand &&
+        !isNativeResume &&
+        projection.thread.lineage.relationshipToParent !== "subagent" &&
+        (holdsThread || backgroundWorkHoldsCompletion(target.pendingBackgroundTasks ?? []));
       const carriesPendingContext =
         effectiveHandoffs.length > 0 ||
         retryHandoff.handoffs.length > 0 ||
@@ -2323,7 +2334,7 @@ export const layer: Layer.Layer<
         sideChatHandoff !== undefined ||
         restartNote !== "" ||
         noteContinuation ||
-        initialBackgroundHoldNote !== "";
+        needsWaitReminder(loadedProviderThread);
       // Pending context turns the resume into a prompted turn, which needs no native resume.
       if (isNativeResume && session.resumeTurn === undefined && !carriesPendingContext) {
         yield* settleStartFailure({
@@ -2553,12 +2564,9 @@ export const layer: Layer.Layer<
             ...(sideChatContext === "" || sideChatHandoff === undefined ? [] : [sideChatHandoff]),
           ];
           const backgroundHoldNote =
-            compact ||
-            slashCommand ||
-            turnInput.resume ||
-            projection.thread.lineage.parentThreadId !== null
-              ? ""
-              : activeBackgroundHoldNote(targetThread.pendingBackgroundTasks ?? []);
+            !compact && !turnInput.resume && needsWaitReminder(targetThread)
+              ? BACKGROUND_HOLD_NOTE
+              : "";
           const context = [delivery.context, sideChatContext, restartNote, backgroundHoldNote]
             .filter((part) => part !== "")
             .join("\n\n");
