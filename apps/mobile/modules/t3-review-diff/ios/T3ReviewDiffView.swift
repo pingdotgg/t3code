@@ -1,3 +1,4 @@
+import T3NativeLocalization
 import ExpoModulesCore
 import UIKit
 
@@ -2305,7 +2306,9 @@ private final class ReviewDiffContentView: UIView, UIGestureRecognizerDelegate {
     let chevronRect = CGRect(x: cardRect.minX + 10, y: cardRect.minY + 11, width: 16, height: 16)
     drawDisclosureChevron(rect: chevronRect, color: theme.mutedText, collapsed: isCollapsed)
 
-    let title = "Comment on \(row.commentRangeLabel ?? "line")"
+    let title = row.commentRangeLabel.map {
+      String.localizedStringWithFormat(T3NativeStrings.text("Comment on %@"), $0)
+    } ?? T3NativeStrings.text("Comment on line")
     drawSingleLineText(
       title,
       rect: CGRect(
@@ -2324,7 +2327,7 @@ private final class ReviewDiffContentView: UIView, UIGestureRecognizerDelegate {
 
     let body = row.commentText?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
     drawMultilineText(
-      body.isEmpty ? "Comment" : body,
+      body.isEmpty ? T3NativeStrings.text("Comment") : body,
       rect: CGRect(
         x: cardRect.minX + 18,
         y: cardRect.minY + 42,

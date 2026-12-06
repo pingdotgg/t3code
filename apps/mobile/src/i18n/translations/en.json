@@ -13362,5 +13362,8 @@
   "92ec6fee3f2afee1": "Sign in to T3 Connect before adding or rejecting a machine.",
   "53d86c6c1d6bd54c": "Add it only if the machine shows this code.",
   "ed5a32eddd489a9d": "Waiting for the machine to connect",
-  "60886391b6fa0380": "This request's key does not match. Reject it."
+  "60886391b6fa0380": "This request's key does not match. Reject it.",
+  "cff1bcc53a82f07d": "Close navigation rail",
+  "53881ecc3c47c4d4": "Collapse navigation rail",
+  "428b0ff02b1ed4be": "Expand navigation rail"
 }

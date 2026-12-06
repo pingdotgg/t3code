@@ -12442,5 +12442,8 @@
   "92ec6fee3f2afee1": "添加或拒绝机器前，请先登录 T3 Connect。",
   "53d86c6c1d6bd54c": "仅当机器显示此代码时才添加。",
   "ed5a32eddd489a9d": "正在等待机器连接",
-  "60886391b6fa0380": "此请求的密钥不匹配。请拒绝它。"
+  "60886391b6fa0380": "此请求的密钥不匹配。请拒绝它。",
+  "cff1bcc53a82f07d": "Close navigation rail",
+  "53881ecc3c47c4d4": "Collapse navigation rail",
+  "428b0ff02b1ed4be": "Expand navigation rail"
 }

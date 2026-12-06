@@ -1,6 +1,12 @@
+import { EnvironmentId } from "@t3tools/contracts";
+import { createAdvertisedEndpoint } from "@t3tools/shared/advertisedEndpoint";
+import type { Msg } from "gt-react";
 import { describe, expect, it } from "vite-plus/test";
 import {
+  endpointDefaultPreferenceKey,
+  endpointDisplayLabel,
   isServerNetworkAccessible,
+  resolveAccessEnvironmentId,
   resolveCurrentOriginPairingUrl,
   selectQrEndpointOption,
   togglePairingScopeSelection,
@@ -71,6 +77,108 @@ describe("selectQrEndpointOption", () => {
   it("skips non-QR-shareable options in the fallback so the panel never opens on loopback", () => {
     expect(selectQrEndpointOption(options, "tailscale-ip:gone", "nope")?.id).toBe(
       "tailscale-ip:http://100.84.12.7:4780",
+    );
+  });
+});
+
+describe("endpointDisplayLabel", () => {
+  const mark = (message: string | Msg) => `[${String(message)}]`;
+
+  it("translates built-in names and keeps saved preference keys in English", () => {
+    const lan = createAdvertisedEndpoint({
+      id: "desktop-lan:http://192.168.1.42:4780",
+      label: "Local network",
+      provider: { id: "desktop-core", label: "Desktop", kind: "core", isAddon: false },
+      httpBaseUrl: "http://192.168.1.42:4780",
+      reachability: "lan",
+      source: "desktop-core",
+    });
+    expect(endpointDisplayLabel(lan, mark)).toBe("[Local network]");
+    expect(endpointDefaultPreferenceKey(lan)).toBe("desktop-core:lan:http");
+
+    const manual = createAdvertisedEndpoint({
+      id: "manual:https://box.example.org",
+      label: "Custom HTTPS",
+      provider: { id: "manual", label: "Manual", kind: "manual", isAddon: false },
+      httpBaseUrl: "https://box.example.org",
+      reachability: "public",
+      source: "user",
+    });
+    expect(endpointDisplayLabel(manual, mark)).toBe("[Custom HTTPS]");
+    expect(endpointDefaultPreferenceKey(manual)).toContain("Custom HTTPS");
+  });
+});
+
+describe("endpointDefaultPreferenceKey", () => {
+  it("keeps two VPN addresses apart so setting one default does not mark the other", () => {
+    const vpnEndpoint = (address: string) =>
+      createAdvertisedEndpoint({
+        id: `vpn-ip:http://${address}:3773`,
+        label: "VPN IP",
+        provider: { id: "vpn", label: "VPN", kind: "private-network", isAddon: true },
+        httpBaseUrl: `http://${address}:3773`,
+        reachability: "private-network",
+        source: "desktop-addon",
+      });
+
+    expect(endpointDefaultPreferenceKey(vpnEndpoint("100.81.22.33"))).not.toBe(
+      endpointDefaultPreferenceKey(vpnEndpoint("100.82.22.33")),
+    );
+  });
+});
+
+describe("resolveAccessEnvironmentId", () => {
+  const primary = EnvironmentId.make("primary");
+  const service = EnvironmentId.make("service");
+  const laptop = EnvironmentId.make("laptop");
+  it.each([
+    {
+      label: "defaults to the primary environment",
+      primaryEnvironmentId: primary,
+      environments: [
+        { environmentId: primary, connected: true },
+        { environmentId: service, connected: true },
+      ],
+      selected: null,
+      expected: primary,
+    },
+    {
+      label: "falls back to a connected saved environment without a primary",
+      primaryEnvironmentId: null,
+      environments: [
+        { environmentId: laptop, connected: false },
+        { environmentId: service, connected: true },
+      ],
+      selected: null,
+      expected: service,
+    },
+    {
+      label: "keeps an explicit choice",
+      primaryEnvironmentId: primary,
+      environments: [
+        { environmentId: primary, connected: true },
+        { environmentId: laptop, connected: false },
+      ],
+      selected: laptop,
+      expected: laptop,
+    },
+    {
+      label: "drops a choice that is no longer listed",
+      primaryEnvironmentId: null,
+      environments: [{ environmentId: service, connected: true }],
+      selected: laptop,
+      expected: service,
+    },
+    {
+      label: "has nothing to show without environments",
+      primaryEnvironmentId: null,
+      environments: [],
+      selected: null,
+      expected: null,
+    },
+  ])("$label", ({ primaryEnvironmentId, environments, selected, expected }) => {
+    expect(resolveAccessEnvironmentId({ primaryEnvironmentId, environments, selected })).toBe(
+      expected,
     );
   });
 });

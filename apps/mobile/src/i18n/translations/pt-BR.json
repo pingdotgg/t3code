@@ -13565,5 +13565,8 @@
   "92ec6fee3f2afee1": "Entre no T3 Connect antes de adicionar ou rejeitar uma máquina.",
   "53d86c6c1d6bd54c": "Adicione-a apenas se a máquina mostrar este código.",
   "ed5a32eddd489a9d": "Aguardando a máquina se conectar",
-  "60886391b6fa0380": "A chave desta solicitação não corresponde. Rejeite-a."
+  "60886391b6fa0380": "A chave desta solicitação não corresponde. Rejeite-a.",
+  "cff1bcc53a82f07d": "Close navigation rail",
+  "53881ecc3c47c4d4": "Collapse navigation rail",
+  "428b0ff02b1ed4be": "Expand navigation rail"
 }

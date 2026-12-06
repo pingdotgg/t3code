@@ -12,6 +12,7 @@ from pathlib import Path
 module = Path(sys.argv[1])
 source = (module / "ios/T3ReviewDiffView.swift").read_text()
 source = source.replace("import ExpoModulesCore\n", "")
+source = source.replace("import T3NativeLocalization\n", "")
 # Count entry into the real decoder without replacing the production queue or lifecycle.
 row_decode = "try JSONDecoder().decode([ReviewDiffNativeRow].self, from: data)"
 assert source.count(row_decode) == 1
@@ -64,6 +65,7 @@ PYTHON
 "$compiler" -O -target "$(uname -m)-apple-ios16.1-macabi" -sdk "$sdk" \
   -module-cache-path "$output/module-cache" \
   -F "$sdk/System/iOSSupport/System/Library/Frameworks" \
+  "$module_dir/../t3-native-controls/localization/T3NativeStrings.swift" \
   "$module_dir/ios/ReviewDiffCodeLayout.swift" "$output/main.swift" \
   -o "$output/layout-tests"
 "$output/layout-tests"

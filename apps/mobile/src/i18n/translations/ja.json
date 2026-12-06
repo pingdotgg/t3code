@@ -12832,5 +12832,8 @@
   "92ec6fee3f2afee1": "マシンを追加または拒否する前に T3 Connect にサインインしてください。",
   "53d86c6c1d6bd54c": "マシンにこのコードが表示されている場合のみ追加してください。",
   "ed5a32eddd489a9d": "マシンの接続を待っています",
-  "60886391b6fa0380": "このリクエストのキーが一致しません。拒否してください。"
+  "60886391b6fa0380": "このリクエストのキーが一致しません。拒否してください。",
+  "cff1bcc53a82f07d": "Close navigation rail",
+  "53881ecc3c47c4d4": "Collapse navigation rail",
+  "428b0ff02b1ed4be": "Expand navigation rail"
 }

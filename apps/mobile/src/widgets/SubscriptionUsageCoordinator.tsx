@@ -11,19 +11,21 @@ import { republishAgentActivityWidget } from "./publishAgentActivityWidget";
 import { publishSubscriptionUsage } from "./publishSubscriptionUsage";
 import { buildSubscriptionUsageSnapshot } from "./subscriptionUsageSnapshot";
 import { createWidgetTheme } from "./widgetTheme";
+import { useFormattingLocale } from "../i18n/formattingLocale";
 import type { MessageResolver } from "../i18n/messages";
 
 // Isolate quota changes from the much busier thread/config presentation stream.
 // One atom per UI language, so a language switch republishes the widget's copy.
 const snapshotAtoms = new Map<string, ReturnType<typeof makeSnapshotAtom>>();
 
-function makeSnapshotAtom(resolve: MessageResolver) {
+function makeSnapshotAtom(locale: string, resolve: MessageResolver) {
   return Atom.make((get) =>
     buildSubscriptionUsageSnapshot(
       get(environmentPresentations.presentationsWithProvidersAtom),
       Linking.createURL("settings/usage", { queryParams: { tab: "limits" } }),
       Platform.OS === "android" ? Infinity : 6,
       resolve,
+      locale,
     ),
   ).pipe(Atom.withEquality((a, b) => JSON.stringify(a) === JSON.stringify(b)));
 }
@@ -31,7 +33,7 @@ function makeSnapshotAtom(resolve: MessageResolver) {
 function snapshotAtom(locale: string, resolve: MessageResolver) {
   let atom = snapshotAtoms.get(locale);
   if (atom === undefined) {
-    atom = makeSnapshotAtom(resolve);
+    atom = makeSnapshotAtom(locale, resolve);
     snapshotAtoms.set(locale, atom);
   }
   return atom;
@@ -47,7 +49,8 @@ export function SubscriptionUsageCoordinator() {
   const catalog = useAtomValue(environmentCatalog.catalogValueAtom);
   const resolve = useMessages();
   const locale = useLocale();
-  const snapshot = useAtomValue(snapshotAtom(locale, resolve));
+  const formattingLocale = useFormattingLocale();
+  const snapshot = useAtomValue(snapshotAtom(formattingLocale, resolve));
   const androidAppearance = Platform.OS === "android" ? themeAppearance : null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes subscription usage and theme to the native home screen widget
   useEffect(() => {

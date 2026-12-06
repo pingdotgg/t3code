@@ -13435,5 +13435,8 @@
   "92ec6fee3f2afee1": "Logga in på T3 Connect innan du lägger till eller avvisar en dator.",
   "53d86c6c1d6bd54c": "Lägg bara till den om datorn visar den här koden.",
   "ed5a32eddd489a9d": "Väntar på att datorn ansluter",
-  "60886391b6fa0380": "Nyckeln i begäran matchar inte. Avvisa den."
+  "60886391b6fa0380": "Nyckeln i begäran matchar inte. Avvisa den.",
+  "cff1bcc53a82f07d": "Close navigation rail",
+  "53881ecc3c47c4d4": "Collapse navigation rail",
+  "428b0ff02b1ed4be": "Expand navigation rail"
 }

@@ -12751,5 +12751,8 @@
   "92ec6fee3f2afee1": "컴퓨터를 추가하거나 거부하기 전에 T3 Connect에 로그인하세요.",
   "53d86c6c1d6bd54c": "컴퓨터에 이 코드가 표시될 때만 추가하세요.",
   "ed5a32eddd489a9d": "컴퓨터 연결을 기다리는 중",
-  "60886391b6fa0380": "이 요청의 키가 일치하지 않습니다. 거부하세요."
+  "60886391b6fa0380": "이 요청의 키가 일치하지 않습니다. 거부하세요.",
+  "cff1bcc53a82f07d": "Close navigation rail",
+  "53881ecc3c47c4d4": "Collapse navigation rail",
+  "428b0ff02b1ed4be": "Expand navigation rail"
 }

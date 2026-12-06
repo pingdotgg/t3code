@@ -8,6 +8,18 @@ func check(_ passed: Bool, _ message: String) {
   }
 }
 
+let languageEditor = ComposerTextView()
+languageEditor.textPasteThresholdBytes = 32 * 1024
+T3NativeStrings.setLocale("tr")
+check(languageEditor.keyCommands?.contains { $0.discoverabilityTitle == "Metin olarak yapıştır" } == true,
+      "A keyboard shortcut on a mounted editor follows the Turkish app language")
+check(String.localizedStringWithFormat(T3NativeStrings.text("%ld of %ld"), 2, 5) == "2 / 5",
+      "The Turkish image counter shows the position before the total")
+T3NativeStrings.setLocale("de")
+check(languageEditor.keyCommands?.contains { $0.discoverabilityTitle == "Paste as Text" } == true,
+      "Switching to a language without a native catalog restores the source label")
+T3NativeStrings.setLocale("en")
+
 extension T3ComposerEditorView {
   var editor: UITextView { textView }
   var text: String { textView.serializedText() }

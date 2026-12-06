@@ -16,4 +16,5 @@ Pod::Spec.new do |s|
   s.frameworks = 'CoreGraphics', 'UIKit'
   s.swift_version = '5.9'
   s.dependency 'ExpoModulesCore'
+  s.dependency 'T3NativeLocalization'
 end

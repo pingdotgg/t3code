@@ -78,6 +78,9 @@ class T3WorkspaceNavigationModule : Module() {
       Prop("newThreadTitle") { view: T3WorkspaceNavigationView, value: String ->
         view.newThreadTitle = value
       }
+      Prop("railLabels") { view: T3WorkspaceNavigationView, value: Map<String, String> ->
+        view.railLabels = value
+      }
       Prop("selectedTab") { view: T3WorkspaceNavigationView, value: String ->
         view.selectedTab = value
       }
@@ -139,6 +142,7 @@ class T3WorkspaceNavigationView(
   var tabTitles by mutableStateOf(emptyMap<String, String>())
   var expandedTabTitles by mutableStateOf(emptyMap<String, String>())
   var newThreadTitle by mutableStateOf("New thread")
+  var railLabels by mutableStateOf(emptyMap<String, String>())
   var selectedTab by mutableStateOf("threads")
   var rail by mutableStateOf(false)
   var floating by mutableStateOf(false)
@@ -299,7 +303,7 @@ class T3WorkspaceNavigationView(
       val railShape = RoundedCornerShape(topEnd = 16.dp * fraction, bottomEnd = 16.dp * fraction)
       if (fraction > 0f) {
         Scrim(
-          contentDescription = "Close navigation rail",
+          contentDescription = railLabels["close"] ?: "Close navigation rail",
           onClick = { expanded = false },
           alpha = { fraction },
         )
@@ -322,7 +326,11 @@ class T3WorkspaceNavigationView(
             onClick = { expanded = !expanded },
             modifier = Modifier.semantics {
               contentDescription =
-                if (expanded) "Collapse navigation rail" else "Expand navigation rail"
+                if (expanded) {
+                  railLabels["collapse"] ?: "Collapse navigation rail"
+                } else {
+                  railLabels["expand"] ?: "Expand navigation rail"
+                }
             },
           ) {
             Icon(
