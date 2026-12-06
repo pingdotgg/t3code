@@ -1761,4 +1761,51 @@ describe("threadHistoryPaging", () => {
       expect(() => decodeThreadHistoryCursor(invalid)).toThrow("Invalid thread history cursor.");
     }
   });
+
+  it("preserves external anchor fallback for legacy work chunks while requiring the full run anchor for dt=true", () => {
+    const workRow = (index: number) => {
+      const base = makeRow(index);
+      return {
+        ...base,
+        item: { ...base.item, runId: RUN, runStatus: "completed" as const },
+      };
+    };
+    const anchor = workRow(0);
+    const tailChunk = [workRow(50), workRow(51), workRow(52)];
+    const legacyCursor = encodeThreadHistoryCursor({
+      snapshotSequence: 9,
+      sourceThreadId: THREAD,
+      sourceItemId: tailChunk[2]!.sourceItemId,
+      position: 52,
+      inclusive: true,
+    });
+    const legacyPage = selectDeferredWorkPage({
+      items: tailChunk,
+      cursor: legacyCursor,
+      throughEntryId: anchor.sourceItemId,
+      anchor,
+      snapshotSequence: 9,
+    });
+    expect(legacyPage.items.map((row) => row.sourceItemId)).toEqual(
+      tailChunk.map((row) => row.sourceItemId),
+    );
+
+    const turnCursor = encodeThreadHistoryCursor({
+      snapshotSequence: 9,
+      sourceThreadId: THREAD,
+      sourceItemId: tailChunk[2]!.sourceItemId,
+      position: 52,
+      inclusive: true,
+      deferredTurn: true,
+    });
+    expect(() =>
+      selectDeferredWorkPage({
+        items: tailChunk,
+        cursor: turnCursor,
+        throughEntryId: anchor.sourceItemId,
+        anchor,
+        snapshotSequence: 9,
+      }),
+    ).toThrow("Invalid thread history cursor.");
+  });
 });

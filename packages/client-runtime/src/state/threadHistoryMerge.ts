@@ -511,6 +511,12 @@ export function mergeOlderMessagesIntoProjection(
       if (createdDelta !== 0) return createdDelta < 0;
       return candidate.message.id < existing.id;
     }
+    if (existing.workflowScript === true && candidate.message.workflowScript !== true) {
+      return false;
+    }
+    if (candidate.message.workflowScript === true && existing.workflowScript !== true) {
+      return true;
+    }
     if (isUnstartedMessage(existing)) return true;
     const existingRunOrdinal =
       existing.runId === null ? undefined : runOrdinalById.get(existing.runId);

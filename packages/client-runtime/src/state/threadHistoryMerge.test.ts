@@ -1444,17 +1444,23 @@ describe("threadHistoryMerge", () => {
     ]);
     expect(merged.messages.findLast((message) => message.role === "user")?.id).toBe(queuedMsg.id);
 
-    // Even when runs[] omits the queued run and timestamps tie, the older prompt stays before Q.
+    // Even when runs[] omits the queued run and timestamps tie, the older prompt stays before Q
+    // while an opening workflowScript message without an ordinal stays first on a timestamp tie.
     const sameTimestampNoRuns: OrchestrationV2ThreadProjection = {
       ...holdingQueued,
       runs: [],
-      messages: [u1Msg, { ...queuedMsg, createdAt: u2Msg.createdAt, updatedAt: u2Msg.createdAt }],
+      messages: [
+        { ...workflowMsg, createdAt: u2Msg.createdAt, updatedAt: u2Msg.createdAt },
+        u1Msg,
+        { ...queuedMsg, createdAt: u2Msg.createdAt, updatedAt: u2Msg.createdAt },
+      ],
     };
     const mergedTied = mergeOlderMessagesIntoProjection(
       mergeOlderHistoryIntoProjection(sameTimestampNoRuns, [u2Row], undefined, true),
       [u2Msg],
     );
     expect(mergedTied.messages.map((message) => String(message.id))).toEqual([
+      "msg-workflow",
       "msg-u1",
       "msg-u2",
       "msg-queued",

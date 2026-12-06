@@ -13308,7 +13308,6 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       }),
   );
 
-
   it.effect(
     "defers full folded turns under deferWork=turn and restores items, messages, and subagents on view=work",
     () =>
