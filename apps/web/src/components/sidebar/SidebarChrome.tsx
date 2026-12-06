@@ -4,7 +4,9 @@ import {
   ChartNoAxesColumnIcon,
   CheckIcon,
   ChevronDownIcon,
+  MessagesSquareIcon,
   SettingsIcon,
+  WorkflowIcon,
 } from "lucide-react";
 import type { ReactNode } from "react";
 import { T, useGT } from "gt-react";
@@ -95,10 +97,10 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
         </div>
       ) : null}
       <div className="relative z-10 flex h-8 min-w-0 flex-1 flex-wrap content-start items-center gap-x-2 overflow-hidden py-0.5">
-        <div className="flex shrink-0 items-center gap-1">
+        <div className="flex min-w-0 items-center gap-1">
           <SidebarBrand onBackdrop={backdropVariant !== null} />
           {isElectron ? (
-            <div className="hidden items-center md:flex">
+            <div className="hidden shrink-0 items-center md:flex">
               <HistoryNavigationButton direction="back" onBackdrop={backdropVariant !== null} />
               <HistoryNavigationButton direction="forward" onBackdrop={backdropVariant !== null} />
             </div>
@@ -128,6 +130,7 @@ export function SidebarBrandWidthProbe({
   isElectron: boolean;
   onWidthChange: (width: number) => void;
 }) {
+  const workflowsEnabled = useWorkflowEnvironmentIds().length > 0;
   const observeWidth = (probe: HTMLDivElement) => {
     return observeResize(probe, ([entry]) => {
       if (entry) onWidthChange(entry.borderBoxSize[0]?.inlineSize ?? probe.offsetWidth);
@@ -140,8 +143,18 @@ export function SidebarBrandWidthProbe({
       className="pointer-events-none invisible fixed top-0 left-0 flex w-max border-r border-transparent pr-3"
       ref={observeWidth}
     >
-      <div className="ml-[var(--workspace-titlebar-content-left)] flex gap-1">
-        <SidebarBrandMark onBackdrop={false} />
+      <div className="ml-[var(--workspace-titlebar-content-left)] flex items-center gap-1">
+        {workflowsEnabled ? (
+          <span className="-ml-1 inline-flex items-center gap-1 px-1">
+            <SidebarBrandMark
+              onBackdrop={false}
+              scopeIcon={<WorkflowIcon className="size-3.5 shrink-0" />}
+            />
+            <ChevronDownIcon className="size-3 shrink-0" />
+          </span>
+        ) : (
+          <SidebarBrandMark onBackdrop={false} />
+        )}
         {isElectron ? <div className="w-[calc(2*var(--workspace-titlebar-control-size))]" /> : null}
       </div>
     </div>
@@ -212,30 +225,38 @@ function SidebarBrand({ onBackdrop }: { onBackdrop: boolean }) {
   );
 }
 
-function SidebarBrandMark({ onBackdrop, scope }: { onBackdrop: boolean; scope?: string }) {
+function SidebarBrandMark({
+  onBackdrop,
+  scopeIcon,
+}: {
+  onBackdrop: boolean;
+  scopeIcon?: ReactNode;
+}) {
   return (
-    <span className="inline-flex min-w-0 items-baseline gap-1 text-sm font-medium tracking-tight">
-      <T3Wordmark aria-label="T3" className="h-[1cap] w-auto shrink-0" />
-      <span
-        className={cn(
-          "shrink-0 [text-box:trim-both_cap_alphabetic] supports-[text-box:trim-both_cap_alphabetic]:py-1",
-          onBackdrop ? "text-white/70" : "text-muted-foreground",
-        )}
-      >
-        {/* oxlint-disable-next-line t3code/no-untranslated-copy -- product wordmark */}
-        Code
-      </span>
-      {scope === undefined ? null : (
+    <span className="inline-flex min-w-0 items-center gap-1 text-sm font-medium tracking-tight">
+      <span className="inline-flex shrink-0 items-baseline gap-1">
+        <T3Wordmark aria-label="T3" className="h-[1cap] w-auto shrink-0" />
         <span
           className={cn(
-            "inline-flex min-w-0 items-baseline gap-1 truncate [text-box:trim-both_cap_alphabetic] supports-[text-box:trim-both_cap_alphabetic]:py-1",
+            "shrink-0 [text-box:trim-both_cap_alphabetic] supports-[text-box:trim-both_cap_alphabetic]:py-1",
             onBackdrop ? "text-white/70" : "text-muted-foreground",
           )}
         >
-          <span aria-hidden className="opacity-50">
+          {/* oxlint-disable-next-line t3code/no-untranslated-copy -- product wordmark */}
+          Code
+        </span>
+      </span>
+      {scopeIcon === undefined ? null : (
+        <span
+          className={cn(
+            "inline-flex shrink-0 items-center gap-1",
+            onBackdrop ? "text-white/80" : "text-muted-foreground",
+          )}
+        >
+          <span aria-hidden className="text-xs opacity-45">
             /
           </span>
-          <span className="truncate">{scope}</span>
+          {scopeIcon}
         </span>
       )}
     </span>
@@ -267,8 +288,9 @@ function SidebarUtilityItem({
 
 /**
  * Quiet top-left workspace dropdown in the `T3 Code` brand slot. Keeps `T3 Code` intact on Threads,
- * appends `/ Workflows` when Workflows is active, carries no notification badges, and scales to
- * additional workspaces (such as Bots) as one menu row each.
+ * appends `/ <icon>` when another workspace is active so macOS Electron titlebars never clip,
+ * carries no notification badges, and scales to additional workspaces (such as Bots) as one menu
+ * row each.
  */
 export function SidebarModeSwitch({ onBackdrop = false }: { readonly onBackdrop?: boolean }) {
   const gt = useGT();
@@ -278,7 +300,9 @@ export function SidebarModeSwitch({ onBackdrop = false }: { readonly onBackdrop?
   const onWorkflows = useLocation({ select: (loc) => loc.pathname === "/workflows" });
   if (!enabled) return null;
   const activeMode = onWorkflows ? "workflows" : "threads";
-  const scopeLabel = onWorkflows ? gt`Workflows` : undefined;
+  const scopeIcon = onWorkflows ? (
+    <WorkflowIcon aria-hidden data-workspace-scope-icon="workflows" className="size-3.5 shrink-0" />
+  ) : undefined;
   const choose = (mode: "threads" | "workflows") => {
     if (mode === activeMode) return;
     if (mode === "workflows") void navigate({ to: "/workflows" });
@@ -303,7 +327,7 @@ export function SidebarModeSwitch({ onBackdrop = false }: { readonly onBackdrop?
       >
         <SidebarBrandMark
           onBackdrop={onBackdrop}
-          {...(scopeLabel === undefined ? {} : { scope: scopeLabel })}
+          {...(scopeIcon === undefined ? {} : { scopeIcon })}
         />
         <ChevronDownIcon
           aria-hidden
@@ -316,6 +340,7 @@ export function SidebarModeSwitch({ onBackdrop = false }: { readonly onBackdrop?
       <MenuPopup align="start" side="bottom" sideOffset={4}>
         <MenuItem onClick={() => choose("threads")}>
           <span className="flex min-w-36 items-center gap-2">
+            <MessagesSquareIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
             <span className="min-w-0 flex-1">
               <T>Threads</T>
             </span>
@@ -326,6 +351,7 @@ export function SidebarModeSwitch({ onBackdrop = false }: { readonly onBackdrop?
         </MenuItem>
         <MenuItem onClick={() => choose("workflows")}>
           <span className="flex min-w-36 items-center gap-2">
+            <WorkflowIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
             <span className="min-w-0 flex-1">
               <T>Workflows</T>
             </span>

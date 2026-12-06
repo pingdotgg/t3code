@@ -83,7 +83,7 @@ it("switches to Workflows inside the same mounted sidebar without moving T3 Code
   expect(document.querySelector("[data-thread-sidebar-host]")?.hasAttribute("hidden")).toBe(true);
   await expect.poll(() => switcher().getAttribute("aria-label")).toBe("Workspace: Workflows");
   expect(switcher().textContent).toContain("Code");
-  expect(switcher().textContent).toContain("Workflows");
+  expect(switcher().querySelector('[data-workspace-scope-icon="workflows"]')).not.toBeNull();
   expect(box(switcher())).toMatchObject({ x: threadsSwitch.x, y: threadsSwitch.y });
 
   const undo = vi.fn(async () => AsyncResult.success(undefined));
