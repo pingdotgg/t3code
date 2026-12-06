@@ -4021,6 +4021,22 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       assert.deepEqual(hidden.workflowRun, workflowRun);
       assert.isNull(hidden.pinnedAt);
       assert.isNull(hidden.pinOrderKey);
+      assert.deepEqual(hidden.unsettledAt, promoted.unsettledAt);
+
+      // Re-promoting an unsettled hidden workflow thread strictly advances unsettledAt.
+      yield* orchestrator.dispatch({
+        type: "thread.workflow-listed.set",
+        commandId: CommandId.make("workflow-promote-show-again"),
+        threadId: workflowThreadId,
+        listed: true,
+      });
+      const repromoted = (yield* orchestrator.getThreadProjection(workflowThreadId)).thread;
+      assert.isUndefined(repromoted.lineage.workflowStep);
+      assert.isNotNull(repromoted.unsettledAt);
+      assert.isAbove(
+        DateTime.toEpochMillis(repromoted.unsettledAt!),
+        DateTime.toEpochMillis(hidden.unsettledAt!),
+      );
 
       // Archived workflow threads reject visibility changes.
       yield* orchestrator.dispatch({

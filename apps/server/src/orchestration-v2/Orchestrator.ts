@@ -5493,13 +5493,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         case "thread.workflow-listed.set": {
           if (command.listed) {
             const { workflowStep: _workflowStep, ...lineage } = thread.lineage;
+            // Advance `unsettledAt` on every promotion so hide/show round trips move a triage
+            // timestamp that outbox `seenState` already tracks across old and new clients.
+            const promotedAt =
+              thread.unsettledAt != null &&
+              DateTime.toEpochMillis(now) <= DateTime.toEpochMillis(thread.unsettledAt)
+                ? DateTime.add(thread.unsettledAt, { milliseconds: 1 })
+                : now;
             return {
               ...thread,
               lineage,
               settledOverride:
                 thread.settledOverride === "settled" ? "active" : thread.settledOverride,
               settledAt: thread.settledOverride === "settled" ? null : thread.settledAt,
-              ...(thread.settledOverride === "settled" ? { unsettledAt: now } : {}),
+              unsettledAt: promotedAt,
               snoozedUntil: null,
               snoozedAt: null,
               lastSnoozeWakeAt: thread.snoozedUntil == null ? thread.lastSnoozeWakeAt : now,

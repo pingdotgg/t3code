@@ -2,17 +2,25 @@ import {
   ConnectionTransientError,
   PrimaryConnectionTarget,
 } from "@t3tools/client-runtime/connection";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import { ConnectionCatalogDocument, Persistence } from "@t3tools/client-runtime/platform";
+import { CommandId, EnvironmentId, ThreadId } from "@t3tools/contracts";
+import {
+  ConnectionCatalogDocument,
+  Persistence,
+  type SuspendedThreadTriage,
+} from "@t3tools/client-runtime/platform";
 import { describe, expect, it } from "@effect/vitest";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Deferred from "effect/Deferred";
+import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 import { afterEach, vi } from "vite-plus/test";
 
 import * as ConnectionStorage from "./storage";
+import { makeBrowserHoldLock } from "./threadTriageOutboxStore";
 
 const emptyCatalog = {
   schemaVersion: 1,
@@ -231,5 +239,134 @@ describe("browser GitHub routing permissions", () => {
       );
       expect(yield* second.get(entry)).toBe("off");
     }),
+  );
+});
+
+describe("browser triage outbox hold lock", () => {
+  const makeHold = (token: string, suspendedAt: DateTime.Utc): SuspendedThreadTriage => ({
+    token,
+    suspendedAt,
+    entry: {
+      environmentId: EnvironmentId.make("env-1"),
+      threadId: ThreadId.make("thread-1"),
+      commandId: CommandId.make("cmd-1"),
+      action: { type: "settle" },
+      queuedAt: suspendedAt,
+      seen: "seen",
+    },
+  });
+
+  const makeMockStorage = () => {
+    const values = new Map<string, string>();
+    const storage: Storage = {
+      get length() {
+        return values.size;
+      },
+      key: (index) => [...values.keys()][index] ?? null,
+      getItem: (key) => values.get(key) ?? null,
+      setItem: (key, value) => {
+        values.set(key, value);
+      },
+      removeItem: (key) => {
+        values.delete(key);
+      },
+      clear: () => {
+        values.clear();
+      },
+    };
+    return { storage, values };
+  };
+
+  it.effect("returns a retry delay while another tab owns the Web Lock and 0 once released", () =>
+    Effect.gen(function* () {
+      let locked = true;
+      vi.stubGlobal("navigator", {
+        locks: {
+          request: async (
+            _name: string,
+            _options: LockOptions,
+            callback: (lock: Lock | null) => unknown,
+          ) => callback(locked ? null : ({ name: "hold", mode: "exclusive" } as Lock)),
+        },
+      });
+      const hold = makeHold("tok-web-lock", DateTime.makeUnsafe("2026-12-01T12:00:00.000Z"));
+      const holdLock = makeBrowserHoldLock();
+
+      expect(yield* holdLock.isHeld(hold)).toBe(true);
+      expect(yield* holdLock.nextRecheckDelayMs!(hold)).toBe(2_000);
+
+      locked = false;
+      expect(yield* holdLock.isHeld(hold)).toBe(false);
+      expect(yield* holdLock.nextRecheckDelayMs!(hold)).toBe(0);
+    }),
+  );
+
+  it.effect(
+    "keeps a background-throttled fallback hold alive via cross-tab probe and releases immediately on unload",
+    () =>
+      Effect.gen(function* () {
+        let currentNow = Date.parse("2026-12-01T12:00:00.000Z");
+        vi.spyOn(Date, "now").mockImplementation(() => currentNow);
+        yield* TestClock.setTime(currentNow);
+
+        const { storage, values } = makeMockStorage();
+        const channels = new Set<EventTarget>();
+        class FakeBroadcastChannel extends EventTarget {
+          readonly name: string;
+          constructor(name: string) {
+            super();
+            this.name = name;
+            channels.add(this);
+          }
+          postMessage(data: unknown) {
+            for (const peer of channels) {
+              if (peer !== this) {
+                peer.dispatchEvent(new MessageEvent("message", { data }));
+              }
+            }
+          }
+          close() {
+            channels.delete(this);
+          }
+        }
+        const mockWindow = Object.assign(new EventTarget(), { localStorage: storage });
+        const mockDocument = new EventTarget();
+        vi.stubGlobal("window", mockWindow);
+        vi.stubGlobal("document", mockDocument);
+        vi.stubGlobal("navigator", {});
+        vi.stubGlobal("BroadcastChannel", FakeBroadcastChannel);
+
+        const owner = makeBrowserHoldLock();
+        const observer = makeBrowserHoldLock();
+        const token = "tok-fallback-probe";
+        const hold = makeHold(token, DateTime.makeUnsafe(currentNow));
+
+        const release = yield* owner.acquire(token);
+        yield* Effect.addFinalizer(() => Effect.sync(release));
+        // Simulate extreme background throttling where the lease expires without a heartbeat tick.
+        currentNow += 200_000;
+        yield* TestClock.setTime(currentNow);
+
+        // Observer probes live tabs; owner answers and renews the fallback lease.
+        expect(yield* observer.isHeld(hold)).toBe(true);
+        expect(yield* observer.nextRecheckDelayMs!(hold)).toBeGreaterThan(100_000);
+
+        // Unloading the owning tab marks the fallback lease unloaded so observer recovers at once.
+        mockWindow.dispatchEvent(Object.assign(new Event("pagehide"), { persisted: false }));
+        expect(yield* observer.isHeld(hold)).toBe(false);
+        expect(yield* observer.nextRecheckDelayMs!(hold)).toBe(0);
+
+        // Dead owner without unload signal expires once probe times out.
+        release();
+        const deadHold = makeHold("tok-dead", DateTime.makeUnsafe(currentNow - 200_000));
+        const deadCheck = yield* Effect.forkChild(observer.isHeld(deadHold), {
+          startImmediately: true,
+        });
+        yield* TestClock.adjust("300 millis");
+        expect(yield* Fiber.join(deadCheck)).toBe(false);
+
+        observer.cleanup?.(token);
+        expect(values.has(`t3code:thread-triage-hold-lease:${token}`)).toBe(false);
+      }),
   );
 });

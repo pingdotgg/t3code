@@ -711,7 +711,16 @@ export function createThreadEnvironmentAtoms<R, E>(
     setWorkflowListed: triage.cancelQueued(
       optimistic.wrap(commands.setWorkflowListed, (thread, input, now) => {
         if (input.listed) {
+          const alreadyListed = thread.lineage.workflowStep !== true;
+          const wakesOrUnsettles =
+            thread.settledOverride === "settled" || thread.snoozedUntil != null;
+          if (alreadyListed && !wakesOrUnsettles) return thread;
           const { workflowStep: _workflowStep, ...lineage } = thread.lineage;
+          const promotedAt =
+            thread.unsettledAt != null &&
+            DateTime.toEpochMillis(now) <= DateTime.toEpochMillis(thread.unsettledAt)
+              ? DateTime.add(thread.unsettledAt, { milliseconds: 1 })
+              : now;
           return {
             ...thread,
             lineage,
@@ -719,14 +728,15 @@ export function createThreadEnvironmentAtoms<R, E>(
               ? {
                   settledOverride: "active" as const,
                   settledAt: null,
-                  unsettledAt: now,
                 }
               : {}),
+            unsettledAt: promotedAt,
             snoozedUntil: null,
             snoozedAt: null,
             updatedAt: now,
           };
         }
+        if (thread.lineage.workflowStep === true) return thread;
         return {
           ...thread,
           lineage: { ...thread.lineage, workflowStep: true },

@@ -43,13 +43,7 @@ const isTransient = (cause: Cause.Cause<unknown>) =>
  * What the user acted on: the thread's work and every triage decision with its time. A rename,
  * tag change or visit is left out, so it does not drop the queued change.
  */
-function seenState(
-  thread: OrchestrationV2ThreadShell,
-  options: { readonly withOrder?: boolean; readonly workflowStep?: boolean | undefined } = {},
-) {
-  const { withOrder = true } = options;
-  const workflowStep =
-    "workflowStep" in options ? options.workflowStep : thread.lineage.workflowStep === true;
+function seenState(thread: OrchestrationV2ThreadShell, withOrder = true) {
   return JSON.stringify([
     thread.latestRunId,
     thread.status,
@@ -64,7 +58,6 @@ function seenState(
       thread.pinnedAt,
     ].map((time) => (time == null ? null : DateTime.toEpochMillis(time))),
     ...(withOrder ? [[thread.pinOrderKey ?? null, thread.activeOrderKey ?? null]] : []),
-    ...(workflowStep === undefined ? [] : [workflowStep]),
   ]);
 }
 
@@ -76,7 +69,6 @@ function matchesHiddenWorkflow(thread: OrchestrationV2ThreadShell, seen: string)
   ) {
     return false;
   }
-  if (seenState(thread, { workflowStep: false }) === seen) return true;
   let parsed: unknown;
   try {
     parsed = JSON.parse(seen);
@@ -86,22 +78,14 @@ function matchesHiddenWorkflow(thread: OrchestrationV2ThreadShell, seen: string)
   if (!Array.isArray(parsed)) return false;
   const normalized = [...parsed];
   // Hiding a workflow thread clears pinnedAt/pinOrderKey while keeping snooze/settle intact.
-  if (normalized.length === 12 && Array.isArray(normalized[10]) && normalized[11] === false) {
-    normalized[9] = null;
-    normalized[10] = [null, normalized[10][1] ?? null];
-    return JSON.stringify(normalized) === seenState(thread, { workflowStep: false });
-  }
   if (normalized.length === 11 && Array.isArray(normalized[10])) {
     normalized[9] = null;
     normalized[10] = [null, normalized[10][1] ?? null];
-    return JSON.stringify(normalized) === seenState(thread, { workflowStep: undefined });
+    return JSON.stringify(normalized) === seenState(thread);
   }
   if (normalized.length === 10) {
     normalized[9] = null;
-    return (
-      JSON.stringify(normalized) ===
-      seenState(thread, { withOrder: false, workflowStep: undefined })
-    );
+    return JSON.stringify(normalized) === seenState(thread, false);
   }
   return false;
 }
@@ -110,8 +94,7 @@ const matchesSeen = (thread: OrchestrationV2ThreadShell, seen: string) =>
   seenState(thread) === seen ||
   // Hiding a workflow thread preserves snooze/settle on the server; only promotion invalidates them.
   matchesHiddenWorkflow(thread, seen) ||
-  seenState(thread, { workflowStep: undefined }) === seen ||
-  seenState(thread, { withOrder: false, workflowStep: undefined }) === seen;
+  seenState(thread, false) === seen;
 
 const sameEntries = (a: PendingThreadTriages, b: PendingThreadTriages) =>
   a.length === b.length && a.every((entry, index) => entry.commandId === b[index]!.commandId);
@@ -264,31 +247,47 @@ export function createThreadTriageOutbox<R, E, SendError, RE>(input: {
         if ((yield* replayEntry(entry)) === "stop") return;
       }
 
-      for (const hold of yield* store.listAbandonedHolds(environmentId)) {
+      const abandoned = yield* store.listAbandonedHolds(environmentId);
+      let skippedAbandoned = false;
+      let handledAbandoned = false;
+      for (const hold of abandoned) {
         const resolved = yield* loadThread(hold.entry, () => store.isAbandonedHold(hold.token));
-        if (resolved._tag === "skip") continue;
+        if (resolved._tag === "skip") {
+          skippedAbandoned = true;
+          continue;
+        }
         if (resolved._tag === "refresh") return void registry.refresh(syncAtom(environmentId));
         if (resolved.applicable) {
           const { restored } = yield* store.restore({ token: hold.token }).pipe(
             Effect.tap(({ entries }) => syncEntries(registry, entries)),
             order.withPermit,
           );
+          handledAbandoned = true;
           if (!restored) continue;
           // Revalidate against the live shell after restore completes so a decision that landed
           // during restore cannot be overwritten by the stale held entry.
           if ((yield* replayEntry(hold.entry)) === "stop") return;
         } else {
-          yield* store.discardHold(hold.token).pipe(
+          const discarded = yield* store.discardHold(hold.token).pipe(
             Effect.tap((entries) => syncEntries(registry, entries)),
             order.withPermit,
-            Effect.ignore,
+            Effect.as(true),
+            Effect.orElseSucceed(() => false),
           );
+          if (discarded) handledAbandoned = true;
+          else skippedAbandoned = true;
         }
       }
 
       const recheckDelayMs = yield* store.nextHoldRecheckDelayMs(environmentId);
       if (recheckDelayMs === undefined) return;
-      yield* Effect.sleep(Duration.millis(Math.max(1, recheckDelayMs)));
+      if (recheckDelayMs <= 0) {
+        // Avoid spinning when abandoned holds could not be read or discarded.
+        if (skippedAbandoned && !handledAbandoned) return;
+        yield* Effect.yieldNow;
+      } else {
+        yield* Effect.sleep(Duration.millis(recheckDelayMs));
+      }
       if (registry.get(input.shellStatusAtom(environmentId)) !== "live") return;
     }
   });
@@ -546,7 +545,10 @@ export function createThreadTriageOutbox<R, E, SendError, RE>(input: {
                 Effect.tap(({ entries }) => syncEntries(registry, entries)),
                 order.withPermit,
               );
-              if (restored && registry.get(input.shellStatusAtom(environmentId)) === "live") {
+              if (
+                (restored || (yield* store.nextHoldRecheckDelayMs(environmentId)) !== undefined) &&
+                registry.get(input.shellStatusAtom(environmentId)) === "live"
+              ) {
                 registry.refresh(syncAtom(environmentId));
               }
             }).pipe(

@@ -6,15 +6,30 @@ import {
 } from "@t3tools/client-runtime/platform";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 
 const KEY = "t3code:thread-triage-outbox";
 const HOLDS_KEY = "t3code:thread-triage-outbox:holds";
 const STORAGE_LOCK = "t3code:thread-triage-outbox:storage";
 const HOLD_LOCK_PREFIX = "t3code:thread-triage-hold:";
 const HOLD_LEASE_PREFIX = "t3code:thread-triage-hold-lease:";
-const FALLBACK_HOLD_LEASE_MS = 30_000;
-const FALLBACK_HOLD_HEARTBEAT_MS = 10_000;
+const HOLD_PROBE_PREFIX = "t3code:thread-triage-hold-probe:";
+const HOLD_PROBE_CHANNEL = "t3code:thread-triage-hold-probe";
+// Chrome throttles background `setInterval` to once per minute after 5 minutes hidden, so the
+// fallback lease exceeds 2x that cadence and expired leases probe live tabs before replaying.
+const FALLBACK_HOLD_LEASE_MS = 150_000;
+const FALLBACK_HOLD_HEARTBEAT_MS = 15_000;
+const FALLBACK_HOLD_PROBE_MS = 250;
+const WEB_LOCK_RECHECK_MS = 2_000;
+
+let probeSequence = 0;
+
+type FallbackLeaseStatus =
+  | { readonly _tag: "unloaded" }
+  | { readonly _tag: "active"; readonly remainingMs: number }
+  | { readonly _tag: "expired" };
 
 const locksApi = () =>
   typeof navigator !== "undefined" && navigator.locks !== undefined ? navigator.locks : undefined;
@@ -75,6 +90,14 @@ function writeFallbackLease(token: string, now: number) {
   }
 }
 
+function markFallbackLeaseUnloaded(token: string) {
+  try {
+    window.localStorage.setItem(`${HOLD_LEASE_PREFIX}${token}`, "0");
+  } catch {
+    // Ignore storage errors on best-effort fallback lease unload signal.
+  }
+}
+
 function clearFallbackLease(token: string) {
   try {
     window.localStorage.removeItem(`${HOLD_LEASE_PREFIX}${token}`);
@@ -83,30 +106,199 @@ function clearFallbackLease(token: string) {
   }
 }
 
-function makeBrowserHoldLock(): ThreadTriageOutboxHoldLock {
+function readFallbackLeaseStatus(hold: SuspendedThreadTriage, now: number): FallbackLeaseStatus {
+  const leaseKey = `${HOLD_LEASE_PREFIX}${hold.token}`;
+  let expiresAt: number | undefined;
+  try {
+    const raw = window.localStorage.getItem(leaseKey);
+    if (raw !== null) {
+      const parsed = Number(raw);
+      if (Number.isFinite(parsed)) expiresAt = parsed;
+    }
+  } catch {
+    // Fall back to suspendedAt when localStorage read fails.
+  }
+  if (expiresAt === 0) return { _tag: "unloaded" };
+  const effectiveExpiry =
+    expiresAt ?? DateTime.toEpochMillis(hold.suspendedAt) + FALLBACK_HOLD_LEASE_MS;
+  const remainingMs = effectiveExpiry - now;
+  return remainingMs > 0 ? { _tag: "active", remainingMs } : { _tag: "expired" };
+}
+
+export function makeBrowserHoldLock(): ThreadTriageOutboxHoldLock {
   const activeTokens = new Set<string>();
-  const fallbackLeaseRemainingMs = (hold: SuspendedThreadTriage) =>
+  const fallbackTokens = new Set<string>();
+  let responderChannel: BroadcastChannel | undefined;
+  let responderStorageListener: ((event: StorageEvent) => void) | undefined;
+
+  const stopResponderIfIdle = () => {
+    if (fallbackTokens.size > 0) return;
+    if (
+      responderStorageListener !== undefined &&
+      typeof window !== "undefined" &&
+      typeof window.removeEventListener === "function"
+    ) {
+      window.removeEventListener("storage", responderStorageListener);
+      responderStorageListener = undefined;
+    }
+    if (responderChannel !== undefined) {
+      try {
+        responderChannel.close();
+      } catch {
+        // Ignore BroadcastChannel close errors.
+      }
+      responderChannel = undefined;
+    }
+  };
+
+  const ensureResponder = () => {
+    if (typeof window === "undefined") return;
+    if (responderChannel === undefined && typeof BroadcastChannel !== "undefined") {
+      try {
+        const channel = new BroadcastChannel(HOLD_PROBE_CHANNEL);
+        channel.addEventListener("message", (event: MessageEvent<unknown>) => {
+          const data = event.data as {
+            readonly type?: unknown;
+            readonly token?: unknown;
+          } | null;
+          if (
+            data?.type === "probe" &&
+            typeof data.token === "string" &&
+            fallbackTokens.has(data.token)
+          ) {
+            writeFallbackLease(data.token, Date.now());
+            try {
+              // oxlint-disable-next-line unicorn/require-post-message-target-origin -- BroadcastChannel is scoped to the origin
+              channel.postMessage({ type: "alive", token: data.token });
+            } catch {
+              // Ignore BroadcastChannel post errors.
+            }
+          }
+        });
+        responderChannel = channel;
+      } catch {
+        // Fall back to storage-event responder below.
+      }
+    }
+    if (responderStorageListener === undefined && typeof window.addEventListener === "function") {
+      responderStorageListener = (event) => {
+        if (!event.key?.startsWith(HOLD_PROBE_PREFIX) || event.newValue === null) return;
+        const token = event.key.slice(HOLD_PROBE_PREFIX.length);
+        if (!fallbackTokens.has(token)) return;
+        writeFallbackLease(token, Date.now());
+        try {
+          // oxlint-disable-next-line unicorn/require-post-message-target-origin -- BroadcastChannel is scoped to the origin
+          responderChannel?.postMessage({ type: "alive", token });
+        } catch {
+          // Ignore BroadcastChannel post errors.
+        }
+      };
+      window.addEventListener("storage", responderStorageListener);
+    }
+  };
+
+  const waitForProbeAck = (hold: SuspendedThreadTriage, now: number) =>
+    Effect.callback<void>((resume) => {
+      if (typeof window === "undefined") {
+        return Effect.void;
+      }
+      const probeKey = `${HOLD_PROBE_PREFIX}${hold.token}`;
+      const leaseKey = `${HOLD_LEASE_PREFIX}${hold.token}`;
+      let settled = false;
+      let channel: BroadcastChannel | undefined;
+
+      const cleanup = () => {
+        if (typeof window.removeEventListener === "function") {
+          window.removeEventListener("storage", onStorage);
+        }
+        try {
+          channel?.close();
+        } catch {
+          // Ignore BroadcastChannel close errors.
+        }
+        channel = undefined;
+        try {
+          window.localStorage.removeItem(probeKey);
+        } catch {
+          // Ignore probe key cleanup errors.
+        }
+      };
+
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        resume(Effect.void);
+      };
+
+      const onStorage = (event: StorageEvent) => {
+        if (event.key !== leaseKey || event.newValue === null) return;
+        const expiresAt = Number(event.newValue);
+        if (Number.isFinite(expiresAt) && expiresAt > now) {
+          finish();
+        }
+      };
+
+      if (typeof window.addEventListener === "function") {
+        window.addEventListener("storage", onStorage);
+      }
+      if (typeof BroadcastChannel !== "undefined") {
+        try {
+          channel = new BroadcastChannel(HOLD_PROBE_CHANNEL);
+          channel.addEventListener("message", (event: MessageEvent<unknown>) => {
+            const data = event.data as {
+              readonly type?: unknown;
+              readonly token?: unknown;
+            } | null;
+            if (data?.type === "alive" && data.token === hold.token) {
+              finish();
+            }
+          });
+          // oxlint-disable-next-line unicorn/require-post-message-target-origin -- BroadcastChannel is scoped to the origin
+          channel.postMessage({ type: "probe", token: hold.token });
+        } catch {
+          // Fall back to storage-event probe below.
+        }
+      }
+      try {
+        window.localStorage.setItem(probeKey, `${now}:${++probeSequence}`);
+      } catch {
+        // Ignore storage write errors on best-effort probe.
+      }
+      return Effect.sync(() => {
+        settled = true;
+        cleanup();
+      });
+    });
+
+  const probeFallbackHoldOwner = Effect.fn("BrowserThreadTriageOutboxStore.probeFallbackHoldOwner")(
+    function* (hold: SuspendedThreadTriage, now: number) {
+      if (typeof window === "undefined") return false;
+      const acked = yield* waitForProbeAck(hold, now).pipe(
+        Effect.as(true),
+        Effect.timeoutOption(Duration.millis(FALLBACK_HOLD_PROBE_MS)),
+      );
+      if (Option.isSome(acked)) return true;
+      const afterNow = yield* Clock.currentTimeMillis;
+      return readFallbackLeaseStatus(hold, afterNow)._tag === "active";
+    },
+  );
+
+  const isFallbackHeld = Effect.fn("BrowserThreadTriageOutboxStore.isFallbackHeld")(function* (
+    hold: SuspendedThreadTriage,
+  ) {
+    const now = yield* Clock.currentTimeMillis;
+    const status = readFallbackLeaseStatus(hold, now);
+    if (status._tag === "active") return true;
+    if (status._tag === "unloaded") return false;
+    return yield* probeFallbackHoldOwner(hold, now);
+  });
+
+  const fallbackLeaseRecheckDelayMs = (hold: SuspendedThreadTriage) =>
     Clock.currentTimeMillis.pipe(
       Effect.map((now) => {
-        const leaseKey = `${HOLD_LEASE_PREFIX}${hold.token}`;
-        let expiresAt: number | undefined;
-        try {
-          const raw = window.localStorage.getItem(leaseKey);
-          if (raw !== null) {
-            const parsed = Number(raw);
-            if (Number.isFinite(parsed)) expiresAt = parsed;
-          }
-        } catch {
-          // Fall back to suspendedAt when localStorage read fails.
-        }
-        const effectiveExpiry =
-          expiresAt ?? DateTime.toEpochMillis(hold.suspendedAt) + FALLBACK_HOLD_LEASE_MS;
-        const remaining = effectiveExpiry - now;
-        if (remaining <= 0) {
-          if (expiresAt !== undefined) clearFallbackLease(hold.token);
-          return undefined;
-        }
-        return remaining;
+        const status = readFallbackLeaseStatus(hold, now);
+        return status._tag === "active" ? status.remainingMs : 0;
       }),
     );
 
@@ -120,16 +312,32 @@ function makeBrowserHoldLock(): ThreadTriageOutboxHoldLock {
           let releaseLock: (() => void) | undefined;
           let heartbeat: ReturnType<typeof setInterval> | undefined;
           let pageHideListener: ((event: PageTransitionEvent) => void) | undefined;
+          let renewListener: (() => void) | undefined;
 
           const startFallbackLease = () => {
             if (released || heartbeat !== undefined) return;
+            fallbackTokens.add(token);
+            ensureResponder();
             writeFallbackLease(token, initialNow);
             heartbeat = setInterval(() => {
               if (!released) writeFallbackLease(token, Date.now());
             }, FALLBACK_HOLD_HEARTBEAT_MS);
-            if (typeof window !== "undefined") {
+            if (
+              typeof document !== "undefined" &&
+              typeof document.addEventListener === "function"
+            ) {
+              renewListener = () => {
+                if (!released) writeFallbackLease(token, Date.now());
+              };
+              document.addEventListener("visibilitychange", renewListener);
+              document.addEventListener("freeze", renewListener);
+              document.addEventListener("resume", renewListener);
+            }
+            if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
               pageHideListener = (event) => {
-                if (!event.persisted) clearFallbackLease(token);
+                if (released) return;
+                if (event.persisted) writeFallbackLease(token, Date.now());
+                else markFallbackLeaseUnloaded(token);
               };
               window.addEventListener("pagehide", pageHideListener);
             }
@@ -139,11 +347,27 @@ function makeBrowserHoldLock(): ThreadTriageOutboxHoldLock {
             if (released) return;
             released = true;
             activeTokens.delete(token);
+            fallbackTokens.delete(token);
+            stopResponderIfIdle();
             if (heartbeat !== undefined) {
               clearInterval(heartbeat);
               heartbeat = undefined;
             }
-            if (pageHideListener !== undefined && typeof window !== "undefined") {
+            if (
+              renewListener !== undefined &&
+              typeof document !== "undefined" &&
+              typeof document.removeEventListener === "function"
+            ) {
+              document.removeEventListener("visibilitychange", renewListener);
+              document.removeEventListener("freeze", renewListener);
+              document.removeEventListener("resume", renewListener);
+              renewListener = undefined;
+            }
+            if (
+              pageHideListener !== undefined &&
+              typeof window !== "undefined" &&
+              typeof window.removeEventListener === "function"
+            ) {
               window.removeEventListener("pagehide", pageHideListener);
               pageHideListener = undefined;
             }
@@ -184,7 +408,7 @@ function makeBrowserHoldLock(): ThreadTriageOutboxHoldLock {
     isHeld: Effect.fn("BrowserThreadTriageOutboxStore.isHeld")(function* (hold) {
       if (activeTokens.has(hold.token)) return true;
       const locks = locksApi();
-      if (locks === undefined) return (yield* fallbackLeaseRemainingMs(hold)) !== undefined;
+      if (locks === undefined) return yield* isFallbackHeld(hold);
       return yield* Effect.tryPromise({
         try: () =>
           locks.request(
@@ -193,28 +417,25 @@ function makeBrowserHoldLock(): ThreadTriageOutboxHoldLock {
             (lock) => lock === null,
           ),
         catch: (cause) => new ThreadTriageOutboxStorageError({ cause }),
-      }).pipe(
-        Effect.catch(() =>
-          fallbackLeaseRemainingMs(hold).pipe(Effect.map((remaining) => remaining !== undefined)),
-        ),
-      );
+      }).pipe(Effect.catch(() => isFallbackHeld(hold)));
     }),
     nextRecheckDelayMs: Effect.fn("BrowserThreadTriageOutboxStore.nextRecheckDelayMs")(
       function* (hold) {
         if (activeTokens.has(hold.token)) return undefined;
         const locks = locksApi();
-        if (locks === undefined) return yield* fallbackLeaseRemainingMs(hold);
+        if (locks === undefined) return yield* fallbackLeaseRecheckDelayMs(hold);
         return yield* Effect.tryPromise({
           try: () =>
             locks.request(
               `${HOLD_LOCK_PREFIX}${hold.token}`,
               { mode: "exclusive", ifAvailable: true },
-              () => undefined as number | undefined,
+              (lock) => (lock === null ? WEB_LOCK_RECHECK_MS : 0),
             ),
           catch: (cause) => new ThreadTriageOutboxStorageError({ cause }),
-        }).pipe(Effect.catch(() => fallbackLeaseRemainingMs(hold)));
+        }).pipe(Effect.catch(() => fallbackLeaseRecheckDelayMs(hold)));
       },
     ),
+    cleanup: clearFallbackLease,
   };
 }
 

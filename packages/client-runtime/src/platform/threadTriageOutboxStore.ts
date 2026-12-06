@@ -34,10 +34,13 @@ export interface ThreadTriageOutboxHoldLock {
   /** True while this or another live tab/process still owns `hold`. */
   readonly isHeld: (hold: SuspendedThreadTriage) => Effect.Effect<boolean>;
   /**
-   * Remaining milliseconds until a time-based fallback lease for `hold` expires and should be
-   * rechecked. Returns `undefined` when ownership is tracked without a fixed lease timer.
+   * Remaining milliseconds until `hold` should be rechecked (e.g., fallback lease expiry or
+   * another tab's Web Lock retry). Returns `0` when already unheld and `undefined` only when
+   * owned locally without needing a recheck timer.
    */
   readonly nextRecheckDelayMs?: (hold: SuspendedThreadTriage) => Effect.Effect<number | undefined>;
+  /** Cleans up any lock metadata (such as fallback lease markers) after a hold is removed. */
+  readonly cleanup?: (token: string) => void;
 }
 
 export interface ThreadTriageOutboxStoreOptions {
@@ -283,6 +286,7 @@ export function makeThreadTriageOutboxStore(
       withStorageLock(
         Effect.suspend(() => {
           let output!: A;
+          let removedHoldTokens: ReadonlyArray<string> = [];
           let deferredHoldsDelta:
             | {
                 readonly removedTokens: ReadonlySet<string>;
@@ -293,17 +297,24 @@ export function makeThreadTriageOutboxStore(
             const current = readState(raw);
             const next = change(current);
             output = next.value;
+            removedHoldTokens = [];
             if (!next.entriesChanged && !next.holdsChanged) return null;
+            const nextTokens = next.holdsChanged
+              ? new Set(next.holds.map((hold) => hold.token))
+              : undefined;
+            const removedTokens =
+              nextTokens === undefined
+                ? new Set<string>()
+                : new Set(
+                    current.holds
+                      .filter((hold) => !nextTokens.has(hold.token))
+                      .map((hold) => hold.token),
+                  );
+            removedHoldTokens = [...removedTokens];
             if (splitHolds === undefined) {
               return writeCombinedState(next.entries, next.holds);
             }
             if (next.holdsChanged) {
-              const nextTokens = new Set(next.holds.map((hold) => hold.token));
-              const removedTokens = new Set(
-                current.holds
-                  .filter((hold) => !nextTokens.has(hold.token))
-                  .map((hold) => hold.token),
-              );
               // Include inline holds being migrated into the separate holds key.
               const addedHolds = next.holds.filter(
                 (hold) => !current.separateTokens.has(hold.token),
@@ -336,6 +347,14 @@ export function makeThreadTriageOutboxStore(
                       ),
                     catch: (cause) => new ThreadTriageOutboxStorageError({ cause }),
                   }),
+            ),
+            Effect.tap(() =>
+              Effect.sync(() => {
+                if (holdLock.cleanup === undefined) return;
+                for (const token of removedHoldTokens) {
+                  holdLock.cleanup(token);
+                }
+              }),
             ),
             Effect.map(() => output),
           );
@@ -577,7 +596,6 @@ export function makeThreadTriageOutboxStore(
     ),
     nextHoldRecheckDelayMs: Effect.fn("ThreadTriageOutboxStore.nextHoldRecheckDelayMs")(
       function* (environmentId) {
-        if (holdLock.nextRecheckDelayMs === undefined) return undefined;
         const candidates = (yield* readAllHolds()).filter(
           (hold) => hold.entry.environmentId === environmentId,
         );
@@ -590,16 +608,28 @@ export function makeThreadTriageOutboxStore(
         }
         let earliestMs: number | undefined;
         for (const group of groups.values()) {
+          let anyHeld = false;
           let groupDelayMs: number | undefined;
           let blockedByUntimedLock = false;
           for (const hold of group) {
             if (!(yield* holdLock.isHeld(hold))) continue;
-            const delayMs = yield* holdLock.nextRecheckDelayMs(hold);
+            const delayMs =
+              holdLock.nextRecheckDelayMs === undefined
+                ? undefined
+                : yield* holdLock.nextRecheckDelayMs(hold);
             if (delayMs === undefined) {
+              if (holdLock.nextRecheckDelayMs !== undefined && !(yield* holdLock.isHeld(hold))) {
+                continue;
+              }
+              anyHeld = true;
               blockedByUntimedLock = true;
               break;
             }
+            anyHeld = true;
             groupDelayMs = groupDelayMs === undefined ? delayMs : Math.max(groupDelayMs, delayMs);
+          }
+          if (!anyHeld) {
+            return 0;
           }
           if (!blockedByUntimedLock && groupDelayMs !== undefined) {
             earliestMs =

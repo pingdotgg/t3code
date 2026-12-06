@@ -865,9 +865,10 @@ describe("settle and snooze while the environment is offline", () => {
 
         // Simulate client termination before the promotion reply arrives.
         const restarted = yield* makeHarness({ connected: false, storage });
+        const promotedThread = { ...SNAPSHOT.threads[0]!, unsettledAt: NOW };
         restarted.registry.set(restarted.snapshotAtom(ENVIRONMENT_ID), {
           ...SNAPSHOT,
-          threads: [hostPromoted ? SNAPSHOT.threads[0]! : hiddenThread],
+          threads: [hostPromoted ? promotedThread : hiddenThread],
         });
         yield* restarted.reconnect();
 
@@ -978,27 +979,38 @@ describe("settle and snooze while the environment is offline", () => {
     }),
   );
 
-  it.effect.each(["hide", "promote"] as const)(
+  it.effect.each(["hide", "promote", "hide-then-promote", "promote-then-hide"] as const)(
     "reconciles queued snooze across workflow visibility change (%s)",
     (transition) =>
       Effect.gen(function* () {
         const h = yield* makeHarness({ connected: false });
+        const promotedAt = DateTime.add(NOW, { minutes: 1 });
         const hiddenThread = {
           ...SNAPSHOT.threads[0]!,
           lineage: { ...SNAPSHOT.threads[0]!.lineage, workflowStep: true },
         };
         const listedThread = SNAPSHOT.threads[0]!;
+        const initialThread =
+          transition === "hide" || transition === "hide-then-promote" ? listedThread : hiddenThread;
         h.registry.set(h.snapshotAtom(ENVIRONMENT_ID), {
           ...SNAPSHOT,
-          threads: [transition === "hide" ? listedThread : hiddenThread],
+          threads: [initialThread],
         });
         yield* h.commands.snooze.run(h.registry, snooze);
         const [entry] = yield* queued(h);
+        // Keep `seen` at the 11-element shape so older tabs sharing the outbox key still match it.
+        expect(JSON.parse(entry!.seen)).toHaveLength(11);
 
+        const nextThread =
+          transition === "hide"
+            ? hiddenThread
+            : transition === "promote-then-hide"
+              ? { ...hiddenThread, unsettledAt: promotedAt }
+              : { ...listedThread, unsettledAt: promotedAt };
         h.registry.set(h.snapshotAtom(ENVIRONMENT_ID), {
           ...SNAPSHOT,
           snapshotSequence: 2,
-          threads: [transition === "hide" ? hiddenThread : listedThread],
+          threads: [nextThread],
         });
         yield* h.reconnect();
 
@@ -1125,7 +1137,7 @@ describe("settle and snooze while the environment is offline", () => {
       restarted.registry.set(restarted.snapshotAtom(ENVIRONMENT_ID), {
         ...SNAPSHOT,
         snapshotSequence: 2,
-        threads: [SNAPSHOT.threads[0]!],
+        threads: [{ ...SNAPSHOT.threads[0]!, unsettledAt: NOW }],
       });
       yield* Deferred.succeed(releaseRestore, undefined);
 
@@ -1322,6 +1334,65 @@ describe("settle and snooze while the environment is offline", () => {
         yield* expectNothingSent(restarted);
 
         yield* TestClock.adjust("30 seconds");
+        const replayed = yield* Queue.take(restarted.requests);
+        expect(replayed.command).toMatchObject({
+          type: "thread.settle",
+          commandId: entry!.commandId,
+        });
+        yield* Deferred.succeed(replayed.reply, { sequence: 2 });
+        yield* nothingPending(restarted);
+      }),
+  );
+
+  it.effect(
+    "immediately rechecks and recovers a hold that expires between listAbandonedHolds and nextHoldRecheckDelayMs",
+    () =>
+      Effect.gen(function* () {
+        const storage = { value: null as string | null };
+        const hiddenThread = {
+          ...SNAPSHOT.threads[0]!,
+          lineage: { ...SNAPSHOT.threads[0]!.lineage, workflowStep: true },
+        };
+        const before = yield* makeHarness({ connected: false, storage });
+        before.registry.set(before.snapshotAtom(ENVIRONMENT_ID), {
+          ...SNAPSHOT,
+          threads: [hiddenThread],
+        });
+        yield* before.commands.settle.run(before.registry, target);
+        const [entry] = yield* queued(before);
+        yield* before.reconnect("synchronizing");
+        yield* Effect.forkChild(
+          before.commands.setWorkflowListed.run(before.registry, {
+            ...target,
+            input: { ...target.input, listed: true },
+          }),
+          { startImmediately: true },
+        );
+        yield* Queue.take(before.requests);
+
+        // First `isHeld` (inside `listAbandonedHolds`) reports true; the lease expires before
+        // `nextHoldRecheckDelayMs` runs.
+        let checks = 0;
+        const restartedStore = makeThreadTriageOutboxStore(
+          (next) =>
+            Effect.sync(() => {
+              storage.value = next(storage.value) ?? storage.value;
+            }),
+          {
+            holdLock: {
+              acquire: () => Effect.succeed(() => undefined),
+              isHeld: () => Effect.sync(() => ++checks === 1),
+              nextRecheckDelayMs: () => Effect.succeed(0),
+            },
+          },
+        );
+        const restarted = yield* makeHarness({ connected: false, store: restartedStore });
+        restarted.registry.set(restarted.snapshotAtom(ENVIRONMENT_ID), {
+          ...SNAPSHOT,
+          threads: [hiddenThread],
+        });
+        yield* restarted.reconnect();
+
         const replayed = yield* Queue.take(restarted.requests);
         expect(replayed.command).toMatchObject({
           type: "thread.settle",
