@@ -86,6 +86,15 @@ const postModelSelection = Effect.fn("contextAgent.postModelSelection")(function
   );
 });
 
+/** The engine takes a new model for a conversation at any time, so a thread can switch models. */
+const ContextAgentProviderCapabilitiesV2 = {
+  ...AcpProviderCapabilitiesV2,
+  sessions: {
+    ...AcpProviderCapabilitiesV2.sessions,
+    supportsModelSwitchInSession: true,
+  },
+};
+
 /**
  * The engine selection a thread's model stands for. A slug the engine does not list (and
  * "default") is none, so the session follows the model the app itself has selected.
@@ -134,7 +143,7 @@ function makeContextAgentAcpAdapterFlavor(
   return {
     driver: CONTEXT_AGENT_DRIVER_KIND,
     runtimeHarness: "context-agent",
-    capabilities: AcpProviderCapabilitiesV2,
+    capabilities: ContextAgentProviderCapabilitiesV2,
     // The engine creates the conversation with its model and mode in one step, so a model it
     // cannot run fails `session/new` and leaves no empty conversation behind.
     makeRuntime: ({ runtimePolicy, modelSelection, processEnvironment, ...input }) =>
