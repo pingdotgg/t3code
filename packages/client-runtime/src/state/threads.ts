@@ -182,12 +182,10 @@ function isTerminalWorkStatus(
   );
 }
 
-function canSettleTurnItem(
+function isSameTurnItemExecution(
   local: OrchestrationV2TurnItem,
   settled: OrchestrationV2TurnItem,
 ): boolean {
-  if (!isOrchestrationV2WorkActive(local.status)) return false;
-  if (!isTerminalWorkStatus(settled.status)) return false;
   if (local.type !== settled.type) return false;
   if (local.runId !== settled.runId) return false;
   if (local.providerTurnId !== null && local.providerTurnId !== settled.providerTurnId) {
@@ -195,22 +193,20 @@ function canSettleTurnItem(
   }
   if (
     local.startedAt !== null &&
-    (settled.startedAt === null || DateTime.isGreaterThan(local.startedAt, settled.startedAt))
+    (settled.startedAt === null || !DateTime.Equivalence(local.startedAt, settled.startedAt))
   ) {
     return false;
   }
   return true;
 }
 
-function isStrictlyOlderTurnItemExecution(
+function canSettleTurnItem(
   local: OrchestrationV2TurnItem,
   settled: OrchestrationV2TurnItem,
 ): boolean {
-  return (
-    local.startedAt !== null &&
-    settled.startedAt !== null &&
-    DateTime.isLessThan(local.startedAt, settled.startedAt)
-  );
+  if (!isOrchestrationV2WorkActive(local.status)) return false;
+  if (!isTerminalWorkStatus(settled.status)) return false;
+  return isSameTurnItemExecution(local, settled);
 }
 
 function isStrictlyNewerTurnItemExecution(
@@ -351,7 +347,7 @@ function mergeAdvancingSubagents(
       baseSub.runId !== donorSub.runId ||
       (baseSub.startedAt !== null &&
         (donorSub.startedAt === null ||
-          DateTime.isGreaterThan(baseSub.startedAt, donorSub.startedAt)));
+          !DateTime.Equivalence(baseSub.startedAt, donorSub.startedAt)));
     if (isReopened) return baseSub;
     const baseRank = subagentLifecycleRank(baseSub.status);
     const donorRank = subagentLifecycleRank(donorSub.status);
@@ -1415,9 +1411,16 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     for (const [id, item] of reconciledSettledItems) allCandidates.set(id, item);
     for (const [id, item] of preserveSettlements) allCandidates.set(id, item);
     const checkIncoming = (id: string, item: OrchestrationV2TurnItem) => {
-      if (!isOrchestrationV2WorkActive(item.status)) return;
       const settled = allCandidates.get(id);
       if (settled === undefined) return;
+      if (!isOrchestrationV2WorkActive(item.status)) {
+        if (!isSameTurnItemExecution(item, settled)) {
+          preserveSettlements.delete(id);
+          reconciledSettledItems.delete(id);
+          allCandidates.delete(id);
+        }
+        return;
+      }
       if (!canSettleTurnItem(item, settled)) {
         preserveSettlements.delete(id);
         reconciledSettledItems.delete(id);
@@ -1915,51 +1918,6 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           current.history,
           committed.acceptsBoundedSnapshots === true,
         );
-        const queuedForeignRepair =
-          queuedPersist?.generation === generation &&
-          queuedPersist.repair !== undefined &&
-          queuedPersist.repair.ownedByClient === false
-            ? queuedPersist.repair
-            : undefined;
-        if (
-          queuedForeignRepair !== undefined &&
-          DateTime.Equivalence(
-            queuedForeignRepair.snapshot.projection.thread.createdAt,
-            finalSnapshot.projection.thread.createdAt,
-          ) &&
-          finalSnapshot.snapshotSequence <= queuedForeignRepair.snapshot.snapshotSequence
-        ) {
-          if (queuedForeignRepair.saved) {
-            syncRetainedPersistence();
-            return Effect.void;
-          }
-          const repairSettlements = new Map([
-            ...unpersistedSettledItems,
-            ...queuedForeignRepair.settledItems,
-          ]);
-          if (queuedForeignRepair.inFlight !== undefined) {
-            return Deferred.await(queuedForeignRepair.inFlight).pipe(
-              Effect.flatMap((succeeded) =>
-                succeeded
-                  ? Effect.void
-                  : persist(
-                      queuedForeignRepair.snapshot,
-                      generation,
-                      queuedForeignRepair,
-                      undefined,
-                      repairSettlements,
-                    ),
-              ),
-            );
-          }
-          return persist(
-            queuedForeignRepair.snapshot,
-            generation,
-            queuedForeignRepair,
-            undefined,
-            repairSettlements,
-          );
-        }
         const pendingSettlements = new Map(unpersistedSettledItems);
         if (queuedPersist?.generation === generation) {
           for (const [id, item] of queuedPersist.settledItems ?? []) {
@@ -2602,13 +2560,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
                 reopenedIds.push(id);
                 return item;
               }
-              const sameExecution =
-                item.type === settled.type &&
-                item.runId === settled.runId &&
-                (item.providerTurnId === null || item.providerTurnId === settled.providerTurnId);
-              if (!live && sameExecution && isStrictlyOlderTurnItemExecution(item, settled)) {
-                return settled;
-              }
+              const sameExecution = isSameTurnItemExecution(item, settled);
               if ((live && !sameExecution) || isStrictlyNewerTurnItemExecution(item, settled)) {
                 reopenedIds.push(id);
               }
@@ -3051,8 +3003,9 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
             const liveItem = thread.turnItems.find((candidate) => candidate.id === id);
             if (
               liveItem === undefined ||
-              !isOrchestrationV2WorkActive(liveItem.status) ||
-              canSettleTurnItem(liveItem, item)
+              (isOrchestrationV2WorkActive(liveItem.status)
+                ? canSettleTurnItem(liveItem, item)
+                : isSameTurnItemExecution(liveItem, item))
             ) {
               latestItems.set(id, item);
             }
