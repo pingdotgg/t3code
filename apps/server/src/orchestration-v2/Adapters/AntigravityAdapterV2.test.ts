@@ -4221,12 +4221,21 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
             profileDirectory,
             ...(mode === "after intervening user turn"
               ? {
-                  onSteerPrompt: () =>
-                    Effect.sync(() => {
+                  onSteerPrompt: ({ send: sendUpdate }) =>
+                    Effect.gen(function* () {
                       appendSteps([
                         [14, Buffer.from("user follow-up")],
                         [15, Buffer.from("User reply ok.")],
                       ]);
+                      yield* sendUpdate({
+                        sessionUpdate: "agent_message_chunk",
+                        content: { type: "text", text: "User reply ok." },
+                      });
+                      yield* sendUpdate({
+                        sessionUpdate: "usage_update",
+                        size: 100,
+                        used: 20,
+                      });
                       return { stopReason: "end_turn" as const };
                     }),
                 }
@@ -4280,19 +4289,45 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
         });
         if (mode === "after intervening user turn") {
           yield* startTurn(2, false);
-          const userTerminal = (yield* throughTerminal).at(-1);
+          const userEvents = yield* throughTerminal;
+          const userTerminal = userEvents.at(-1);
           assert.equal(userTerminal?.type === "turn.terminal" && userTerminal.status, "completed");
+          const userAssistant = userEvents
+            .filter(
+              (event): event is Extract<typeof event, { type: "message.updated" }> =>
+                event.type === "message.updated" && event.message.role === "assistant",
+            )
+            .map((event) => event.message.text)
+            .join("\n");
+          assert.include(
+            userAssistant,
+            "User reply ok.",
+            "unnamed user reply after USER_INPUT must route to the user turn instead of the prior wake",
+          );
+          assert.notInclude(userAssistant, "502 Bad Gateway");
         }
         assert.isTrue(Option.isSome(yield* offers[0]!.dispatchIfCurrent!(Effect.void)));
         yield* startTurn(mode === "after intervening user turn" ? 3 : 2, true);
-        yield* TestClock.adjust("2 minutes");
+        yield* TestClock.adjust(mode === "after intervening user turn" ? "3 seconds" : "2 minutes");
 
-        const continuedTerminal = (yield* throughTerminal).at(-1);
+        const continuedEvents = yield* throughTerminal;
+        const continuedTerminal = continuedEvents.at(-1);
         if (continuedTerminal?.type !== "turn.terminal") {
           return assert.fail("expected turn.terminal");
         }
         assert.equal(continuedTerminal.status, "failed");
         assert.equal(continuedTerminal.failure?.message, "Bad Gateway");
+        if (mode === "after intervening user turn") {
+          const continuedAssistant = continuedEvents
+            .filter(
+              (event): event is Extract<typeof event, { type: "message.updated" }> =>
+                event.type === "message.updated" && event.message.role === "assistant",
+            )
+            .map((event) => event.message.text)
+            .join("\n");
+          assert.include(continuedAssistant, "502 Bad Gateway");
+          assert.notInclude(continuedAssistant, "User reply ok.");
+        }
       }).pipe(Effect.provide(layerSession)),
   );
 });

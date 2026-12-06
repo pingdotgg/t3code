@@ -163,6 +163,7 @@ const inspectStepsAfter =
     ignoreErrorAtOrBefore?: number,
     ignoreTurnEvidenceAtOrBefore?: number,
     stopBeforeUserInputAfterIndex?: number,
+    requireUserInputUpperBound?: boolean,
   ) =>
   (database: NodeSqlite.DatabaseSync): StepInspection | undefined => {
     const hasStatus =
@@ -176,6 +177,9 @@ const inspectStepsAfter =
             .get(stopBeforeUserInputAfterIndex, USER_INPUT_STEP_TYPE);
     const maxExclusiveIndex =
       typeof nextUserInputRow?.idx === "number" ? nextUserInputRow.idx : undefined;
+    if (requireUserInputUpperBound === true && maxExclusiveIndex === undefined) {
+      return undefined;
+    }
     const selectStep = (whereClause: string) =>
       database.prepare(
         `SELECT idx, step_type AS type, ${hasStatus ? "status" : "NULL"} AS status,
@@ -412,10 +416,12 @@ type PromptOutcomeCheck = ((
     readonly ignoreErrorAtOrBefore?: number;
     readonly ignoreTurnEvidenceAtOrBefore?: number;
     readonly stopBeforeUserInputAfter?: () => unknown;
+    readonly requireUserInputUpperBound?: boolean;
     readonly onStepBound?: (stepIndex: number) => void;
   },
 ) => Effect.Effect<ReturnType<typeof turnFailure> | "completed" | "inconclusive">) & {
   readonly baselineUnavailable?: boolean;
+  readonly hasUserInputSinceBaseline?: () => Effect.Effect<boolean>;
 };
 
 interface PromptBaseline {
@@ -509,17 +515,7 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
     typeof turnStart.minTurnStartIndex === "number"
       ? Math.min(startIndex, Math.max(baseTurnStartIndex, turnStart.minTurnStartIndex))
       : baseTurnStartIndex;
-  const check: PromptOutcomeCheck = Effect.fn("AntigravityTurnOutcome.check")(function* (
-    result: EffectAcpSchema.PromptResponse,
-    options?: {
-      readonly retired?: boolean;
-      readonly reportProgress?: boolean;
-      readonly ignoreErrorAtOrBefore?: number;
-      readonly ignoreTurnEvidenceAtOrBefore?: number;
-      readonly stopBeforeUserInputAfter?: () => unknown;
-      readonly onStepBound?: (stepIndex: number) => void;
-    },
-  ) {
+  const lookupManagedLogAfter = Effect.fnUntraced(function* () {
     // The same file as before the prompt, or one this prompt created, still unlinked.
     const afterPath = NodePath.join(before.root, ...segments);
     const afterLookup = yield* Effect.tryPromise({
@@ -537,72 +533,109 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
       (before.identity === undefined ||
         (afterLookup.file.info.dev === before.identity.dev &&
           afterLookup.file.info.ino === before.identity.ino));
-    const rawUpperBound = options?.stopBeforeUserInputAfter?.();
-    const unwrappedUpperBound =
-      typeof rawUpperBound === "function" &&
-      "baseCheck" in rawUpperBound &&
-      typeof rawUpperBound.baseCheck === "function"
-        ? rawUpperBound.baseCheck
-        : rawUpperBound;
-    const upperBoundBaseline =
-      unwrappedUpperBound !== null &&
-      (typeof unwrappedUpperBound === "object" || typeof unwrappedUpperBound === "function")
-        ? promptBaselines.get(unwrappedUpperBound)
-        : undefined;
-    const stopBeforeUserInputAfterIndex =
-      sameFile &&
-      upperBoundBaseline !== undefined &&
-      upperBoundBaseline.root === before.root &&
-      upperBoundBaseline.sessionId === sessionId &&
-      (upperBoundBaseline.identity === undefined ||
-        (afterLookup.file.info.dev === upperBoundBaseline.identity.dev &&
-          afterLookup.file.info.ino === upperBoundBaseline.identity.ino))
-        ? upperBoundBaseline.startIndex
-        : undefined;
-    const readOutcome:
-      | { readonly _tag: "ok"; readonly inspection: StepInspection | undefined }
-      | { readonly _tag: "unreadable" } = sameFile
-      ? yield* readSteps(
-          afterLookup.file.path,
-          inspectStepsAfter(
-            startIndex,
-            turnStartIndex,
-            options?.ignoreErrorAtOrBefore,
-            options?.ignoreTurnEvidenceAtOrBefore,
-            stopBeforeUserInputAfterIndex,
-          ),
-        ).pipe(
-          Effect.map((inspection) => ({ _tag: "ok" as const, inspection })),
-          Effect.tapError(() =>
-            Effect.logWarning("Could not read the Antigravity session log after the prompt."),
-          ),
-          Effect.orElseSucceed(() => ({ _tag: "unreadable" as const })),
-        )
-      : afterLookup._tag === "absent"
-        ? { _tag: "ok" as const, inspection: undefined }
-        : { _tag: "unreadable" as const };
-    const inspection = readOutcome._tag === "ok" ? readOutcome.inspection : undefined;
-    if (inspection !== undefined) {
-      options?.onStepBound?.(inspection.newest.index);
-    }
-    // A retired prompt's check runs long after the error, so a relative delay has no anchor.
-    const retired = options?.retired === true;
-    const now = retired ? undefined : yield* DateTime.now;
-    const failure = turnFailure(result.stopReason, inspection?.selected, now);
-    // The reply finished while session/prompt never answered, or a caller asked whether
-    // a newer planner response appeared after this check's baseline.
-    const finished =
-      readOutcome._tag === "ok" &&
-      failure === undefined &&
-      ((retired &&
-        inspection?.newest.type === PLANNER_RESPONSE_STEP_TYPE &&
-        inspection.newest.status === DONE_STEP_STATUS &&
-        inspection.newest.index > inspection.progressLowerBound) ||
-        (options?.reportProgress === true && inspection?.hasPlannerResponseAfterBound === true));
-    return finished
-      ? ("completed" as const)
-      : (failure ?? (readOutcome._tag === "unreadable" ? ("inconclusive" as const) : undefined));
+    return { afterLookup, sameFile } as const;
   });
+  const hasUserInputSinceBaseline = Effect.fn("AntigravityTurnOutcome.hasUserInputSinceBaseline")(
+    function* () {
+      const { afterLookup, sameFile } = yield* lookupManagedLogAfter();
+      if (!sameFile || afterLookup._tag !== "managed") return false;
+      return yield* readSteps(
+        afterLookup.file.path,
+        (database) =>
+          database
+            .prepare("SELECT 1 FROM steps WHERE idx > ? AND step_type = ? LIMIT 1")
+            .get(startIndex, USER_INPUT_STEP_TYPE) !== undefined,
+      ).pipe(
+        Effect.map((found) => found === true),
+        Effect.orElseSucceed(() => false),
+      );
+    },
+  );
+  const check: PromptOutcomeCheck = Object.assign(
+    Effect.fn("AntigravityTurnOutcome.check")(function* (
+      result: EffectAcpSchema.PromptResponse,
+      options?: {
+        readonly retired?: boolean;
+        readonly reportProgress?: boolean;
+        readonly ignoreErrorAtOrBefore?: number;
+        readonly ignoreTurnEvidenceAtOrBefore?: number;
+        readonly stopBeforeUserInputAfter?: () => unknown;
+        readonly requireUserInputUpperBound?: boolean;
+        readonly onStepBound?: (stepIndex: number) => void;
+      },
+    ) {
+      const { afterLookup, sameFile } = yield* lookupManagedLogAfter();
+      const rawUpperBound = options?.stopBeforeUserInputAfter?.();
+      const unwrappedUpperBound =
+        typeof rawUpperBound === "function" &&
+        "baseCheck" in rawUpperBound &&
+        typeof rawUpperBound.baseCheck === "function"
+          ? rawUpperBound.baseCheck
+          : rawUpperBound;
+      const upperBoundBaseline =
+        unwrappedUpperBound !== null &&
+        (typeof unwrappedUpperBound === "object" || typeof unwrappedUpperBound === "function")
+          ? promptBaselines.get(unwrappedUpperBound)
+          : undefined;
+      const stopBeforeUserInputAfterIndex =
+        sameFile &&
+        afterLookup._tag === "managed" &&
+        upperBoundBaseline !== undefined &&
+        upperBoundBaseline.root === before.root &&
+        upperBoundBaseline.sessionId === sessionId &&
+        (upperBoundBaseline.identity === undefined ||
+          (afterLookup.file.info.dev === upperBoundBaseline.identity.dev &&
+            afterLookup.file.info.ino === upperBoundBaseline.identity.ino))
+          ? upperBoundBaseline.startIndex
+          : undefined;
+      const readOutcome:
+        | { readonly _tag: "ok"; readonly inspection: StepInspection | undefined }
+        | { readonly _tag: "unreadable" } =
+        sameFile && afterLookup._tag === "managed"
+          ? yield* readSteps(
+              afterLookup.file.path,
+              inspectStepsAfter(
+                startIndex,
+                turnStartIndex,
+                options?.ignoreErrorAtOrBefore,
+                options?.ignoreTurnEvidenceAtOrBefore,
+                stopBeforeUserInputAfterIndex,
+                options?.requireUserInputUpperBound,
+              ),
+            ).pipe(
+              Effect.map((inspection) => ({ _tag: "ok" as const, inspection })),
+              Effect.tapError(() =>
+                Effect.logWarning("Could not read the Antigravity session log after the prompt."),
+              ),
+              Effect.orElseSucceed(() => ({ _tag: "unreadable" as const })),
+            )
+          : afterLookup._tag === "absent"
+            ? { _tag: "ok" as const, inspection: undefined }
+            : { _tag: "unreadable" as const };
+      const inspection = readOutcome._tag === "ok" ? readOutcome.inspection : undefined;
+      if (inspection !== undefined) {
+        options?.onStepBound?.(inspection.newest.index);
+      }
+      // A retired prompt's check runs long after the error, so a relative delay has no anchor.
+      const retired = options?.retired === true;
+      const now = retired ? undefined : yield* DateTime.now;
+      const failure = turnFailure(result.stopReason, inspection?.selected, now);
+      // The reply finished while session/prompt never answered, or a caller asked whether
+      // a newer planner response appeared after this check's baseline.
+      const finished =
+        readOutcome._tag === "ok" &&
+        failure === undefined &&
+        ((retired &&
+          inspection?.newest.type === PLANNER_RESPONSE_STEP_TYPE &&
+          inspection.newest.status === DONE_STEP_STATUS &&
+          inspection.newest.index > inspection.progressLowerBound) ||
+          (options?.reportProgress === true && inspection?.hasPlannerResponseAfterBound === true));
+      return finished
+        ? ("completed" as const)
+        : (failure ?? (readOutcome._tag === "unreadable" ? ("inconclusive" as const) : undefined));
+    }),
+    { hasUserInputSinceBaseline },
+  );
   promptBaselines.set(check, {
     root: before.root,
     sessionId,
