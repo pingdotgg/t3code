@@ -1424,7 +1424,10 @@ const make = Effect.gen(function* () {
           "--no-tags",
           "--no-recurse-submodules",
           input.bundlePath,
-          `${handoffRef(input.handoffId, "snapshot")}:${fetched}`,
+          // Forced: a try of this move cut off mid-apply (a quit or a crash) leaves its ref
+          // behind, and a retry packs a new snapshot commit, so a plain fetch is refused as
+          // non-fast-forward, silently under --quiet, and every retry fails the same way.
+          `+${handoffRef(input.handoffId, "snapshot")}:${fetched}`,
         ],
         { env: noHooksEnv },
       );
