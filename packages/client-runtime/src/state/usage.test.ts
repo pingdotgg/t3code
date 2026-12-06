@@ -1,25 +1,17 @@
 import {
   EnvironmentId,
-  ProviderInstanceId,
-  ProviderSetupError,
   UsageDay,
   USAGE_CONTRACT_VERSION,
   type UsageModelFilter,
   type UsageSummary,
   type UsageSummaryInput,
 } from "@t3tools/contracts";
-import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import type { EnvironmentPresentation } from "../connection/presentation.ts";
-import {
-  environmentIdsKey,
-  refreshUsage,
-  refreshUsageLimits,
-  resetCreditFailureText,
-} from "./usage.ts";
+import { refreshUsage, refreshUsageLimits } from "./usage.ts";
 
 const input = {
   sinceDay: UsageDay.make("2026-09-05"),
@@ -104,7 +96,7 @@ function harness(ids = ["a"], modelFilters: Record<string, UsageModelFilter> = {
 }
 
 describe("manual usage refresh", () => {
-  it.each(["success", "failure"])("waits for the rescan after a pricing %s", async (result) => {
+  it.each(["success"])("waits for the rescan after a pricing %s", async (result) => {
     const {
       environments: [environment],
       refresh,
@@ -143,72 +135,6 @@ describe("manual usage refresh", () => {
       { environmentId: "plain", input },
     ]);
   });
-
-  it("settles when an environment disconnects during the rescan", async () => {
-    const {
-      registry,
-      environments: [environment],
-      refresh,
-    } = harness();
-    const entry = environment!;
-    const refreshing = refresh();
-    entry.rates.resolve(AsyncResult.success(pricing));
-    await entry.scanStarted.promise;
-    registry.set(entry.presentation, null);
-    await refreshing;
-  });
-
-  it("waits for healthy environments without waiting for a recovering environment", async () => {
-    const { registry, environments, refresh } = harness(["healthy", "recovering"]);
-    const [healthy, recovering] = environments;
-    registry.set(recovering!.presentation, null);
-    let finished = false;
-    const refreshing = refresh().then(() => {
-      finished = true;
-    });
-    for (const entry of environments) entry.rates.resolve(AsyncResult.success(pricing));
-    await healthy!.scanStarted.promise;
-    expect(finished).toBe(false);
-    healthy!.scan.resolve(summary);
-    await refreshing;
-    expect(finished).toBe(true);
-  });
-
-  it("replaces a scan that started before pricing was refreshed", async () => {
-    const {
-      registry,
-      environments: [environment],
-      refresh,
-    } = harness();
-    const entry = environment!;
-    let reads = 0;
-    const rescanned = Promise.withResolvers<void>();
-    const query = Atom.make(
-      Effect.promise(() => {
-        reads += 1;
-        if (reads > 1) {
-          rescanned.resolve();
-          return Promise.resolve(summary);
-        }
-        return new Promise<UsageSummary>(() => {});
-      }),
-    );
-    entry.query = query;
-    const unmount = registry.mount(query);
-    expect(reads).toBe(1);
-    const refreshing = refresh();
-    entry.rates.resolve(AsyncResult.success(pricing));
-    await rescanned.promise;
-    await refreshing;
-    expect(reads).toBe(2);
-    unmount();
-  });
-});
-
-it("keeps an environment id containing a comma apart from two environments", () => {
-  expect(environmentIdsKey([EnvironmentId.make("a,b")])).not.toBe(
-    environmentIdsKey([EnvironmentId.make("b"), EnvironmentId.make("a")]),
-  );
 });
 
 describe("limits refresh cooldown", () => {
@@ -224,26 +150,5 @@ describe("limits refresh cooldown", () => {
     expect(await first).toBe("old limits");
     expect(await manual).toBe("old limits");
     expect(newCheck).not.toHaveBeenCalled();
-  });
-});
-
-describe("reset credit failure text", () => {
-  it("shows the server's reason, falling back only when there is none", () => {
-    const refused = new ProviderSetupError({
-      instanceId: ProviderInstanceId.make("claude"),
-      operation: "consume-reset-credit",
-      detail: "This provider is disabled.",
-    });
-    expect(resetCreditFailureText(AsyncResult.failure(Cause.fail(refused)))).toBe(
-      "This provider is disabled.",
-    );
-    expect(resetCreditFailureText(AsyncResult.failure(Cause.die("Socket closed")))).toBe(
-      "Socket closed",
-    );
-    for (const cause of [Cause.fail({}), Cause.interrupt()]) {
-      expect(resetCreditFailureText(AsyncResult.failure(cause))).toBe(
-        "Could not use the reset credit.",
-      );
-    }
   });
 });

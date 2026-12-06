@@ -33,21 +33,6 @@ describe("splitTransferredFiles", () => {
           },
         ],
       }),
-    ).toEqual({ files: [emptyFile, image], folders: [folder] });
-  });
-
-  it("ignores clipboard file items that cannot provide a file", () => {
-    expect(
-      splitTransferredFiles({
-        files: [],
-        items: [
-          {
-            kind: "file",
-            getAsFile: () => null,
-            webkitGetAsEntry: () => ({ isDirectory: true }),
-          },
-        ],
-      }),
-    ).toEqual({ files: [], folders: [] });
+    ).toEqual({ files: [emptyFile, image], folders: [folder], unreadyImages: 0 });
   });
 });

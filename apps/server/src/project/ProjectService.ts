@@ -13,7 +13,7 @@ import {
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as Clock from "effect/Clock";
-import { isWslSharePath } from "@t3tools/shared/path";
+import { isWslSharePath, normalizeProjectPathForComparison } from "@t3tools/shared/path";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -404,9 +404,9 @@ export const make = Effect.gen(function* () {
     refine?: (
       current: ProjectStore.ProjectRow | undefined,
     ) => Effect.Effect<ProjectCommand | null, ProjectServiceError>,
-    // Runs under the same lock only when this call commits, so retries skip it and writes keep
-    // the commit order.
-    onCommitted?: Effect.Effect<void, ProjectOperationError>,
+    // Runs under the same lock just before the command first commits; a failure commits nothing,
+    // so a retry runs it again, while a retry of a committed command skips it.
+    beforeCommit?: Effect.Effect<void, ProjectOperationError>,
   ) {
     const { projectId } = initial;
     const dispatchError = (cause: unknown) =>
@@ -440,14 +440,14 @@ export const make = Effect.gen(function* () {
         now,
       });
       if (Result.isSuccess(planned)) {
-        const { receipt, committed } = yield* eventSink.commitProjectCommand({
+        const { receipt } = yield* eventSink.commitProjectCommand({
           commandId: command.commandId,
           projectId,
           commandType: command.type,
           acceptedAt: now,
           event: planned.success,
+          ...(beforeCommit === undefined ? {} : { beforeCommit }),
         });
-        if (committed && onCommitted !== undefined) yield* onCommitted;
         return { receipt };
       }
       const receipt = yield* eventSink.commitRejectedProjectCommand({
@@ -464,7 +464,10 @@ export const make = Effect.gen(function* () {
         projectId,
         workspaceRoot === undefined
           ? planAndCommit
-          : workspaceLocks.withLock(workspaceRoot, planAndCommit),
+          : workspaceLocks.withLock(
+              normalizeProjectPathForComparison(workspaceRoot),
+              planAndCommit,
+            ),
       )
       .pipe(Effect.mapError(dispatchError));
     if (outcome === null) return;
@@ -541,7 +544,14 @@ export const make = Effect.gen(function* () {
             .list({ includeDeleted: true })
             .pipe(
               Effect.map((rows) =>
-                Option.fromUndefinedOr(rows.find((row) => row.workspaceRoot === normalized)),
+                Option.fromUndefinedOr(
+                  rows.find((row) => row.workspaceRoot === normalized) ??
+                    rows.find(
+                      (row) =>
+                        normalizeProjectPathForComparison(row.workspaceRoot) ===
+                        normalizeProjectPathForComparison(normalized),
+                    ),
+                ),
               ),
             )
         : projects.findActiveByWorkspaceRoot(normalized)
