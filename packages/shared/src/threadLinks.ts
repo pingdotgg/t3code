@@ -283,7 +283,7 @@ function threadLinkHref({ environmentId, threadId }: ThreadLink): string {
 // A label is plain text, such as a thread's title: escaped, its brackets, backslashes and inline
 // markup show as written. A label already written as Markdown is read with `threadLinkLabelText`.
 // Renderers keep escapes inside a drive path literally (`remarkKeepWindowsPaths`), so there only
-// brackets are escaped.
+// brackets are escaped, and a final backslash is an entity so it cannot escape the closing `]`.
 const linkLabel = (label: string | undefined) =>
   label
     ?.replace(/\s+/g, " ")
@@ -293,7 +293,9 @@ const linkLabel = (label: string | undefined) =>
       character === "]" ||
       !UNFINISHED_DRIVE_PATH.test(text.slice(text.lastIndexOf(" ", index) + 1, index))
         ? `\\${character}`
-        : character,
+        : character === "\\" && index === text.length - 1
+          ? "&#92;"
+          : character,
     );
 
 const LABEL_SYNTAX = /[\\&*_`~<[]/;
