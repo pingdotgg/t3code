@@ -88,6 +88,7 @@ export function composerSubmissionIntentForKey(input: {
     context: {
       ...input.context,
       composerFocus: true,
+      editableFocus: true,
       draftThreadRoute: input.isDraftThread,
       turnRunning: input.isRunning === true,
       composerRequiresModifier: composerRequiresModifier(input.sendShortcut, input.prompt ?? ""),
@@ -97,7 +98,15 @@ export function composerSubmissionIntentForKey(input: {
   if (command === "composer.sendBackground" && input.isDraftThread) return "background";
   if (command === "composer.sendAndNewThread" && !input.isDraftThread) return "background";
   if (command === "composer.sendAndNextThread" && !input.isDraftThread) return "next";
-  if (command !== null || event.key !== "Enter" || event.shiftKey || event.altKey) return null;
+  // `useChatShortcuts` consumes `thread.steerQueuedMessage` whenever a queued message exists,
+  // so reaching here means the queue is empty.
+  if (
+    (command !== null && command !== "thread.steerQueuedMessage") ||
+    event.key !== "Enter" ||
+    event.shiftKey ||
+    event.altKey
+  )
+    return null;
   if (
     composerRequiresModifier(input.sendShortcut, input.prompt ?? "") &&
     !event.metaKey &&

@@ -2545,6 +2545,10 @@ describe("AcpAdapterV2", () => {
           yield* runTurn("Continue after the undelivered prompt."),
           "Continue after the undelivered prompt.",
         );
+        const fragment = '    if ready:\n        print("go")';
+        assert.deepEqual(yield* runTurn(`\n${fragment}\n`), [
+          { type: "text", text: stopReason === "error" ? fragment : `\n${fragment}\n` },
+        ]);
       }).pipe(Effect.provide(layerTest)),
   );
 

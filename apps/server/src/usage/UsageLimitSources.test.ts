@@ -147,6 +147,8 @@ it.effect("publishes validated HTTP quotas as display-only accounts", () => {
     const [snapshot] = yield* sources.current;
     expect(snapshot).toMatchObject({ kind: "http", accounts: [], quotaAccounts: accounts });
     expect(snapshot?.origin).toBeUndefined();
+    // The token may scope the dataset, so this source is never shared across environments.
+    expect(snapshot?.endpoint).toBeUndefined();
     usedPercent = 101;
     yield* sources.refresh;
     const [failed] = yield* sources.current;
@@ -184,6 +186,56 @@ it.effect("publishes validated HTTP quotas as display-only accounts", () => {
     ]),
   );
 });
+
+it.effect("names an anonymous HTTP quota source by its exact path", () =>
+  Effect.gen(function* () {
+    const sources = yield* UsageLimitSources.make;
+    yield* sources.refresh;
+    expect((yield* sources.current).map((source) => source.endpoint)).toEqual([
+      "https://quota.test/quota",
+      "https://quota.test/quota/",
+    ]);
+  }).pipe(
+    Effect.provide([
+      Layer.succeed(SecretResolver.SecretResolver, {
+        label: (provider) => Effect.succeed(provider),
+        read: (references) => Effect.succeed(references.map(() => undefined)),
+        invalidate: () => Effect.void,
+      }),
+      ServerSettings.layerTest({
+        usageLimitSources: {
+          [UsageLimitSourceId.make("bare")]: {
+            kind: "http",
+            url: "https://quota.test/quota",
+            managementKey: "",
+            enabled: true,
+          },
+          [UsageLimitSourceId.make("slash")]: {
+            kind: "http",
+            url: "https://quota.test/quota/",
+            managementKey: "",
+            enabled: true,
+          },
+        },
+      }),
+      Layer.mock(BackgroundPolicy.BackgroundPolicy)({
+        shouldRunScopeWork: () => Effect.succeed(false),
+      }),
+      Layer.succeed(
+        HttpClient.HttpClient,
+        HttpClient.make((request) =>
+          Effect.succeed(
+            HttpClientResponse.fromWeb(
+              request,
+              new Response(JSON.stringify({ version: 1, accounts: [] })),
+            ),
+          ),
+        ),
+      ),
+      NodeCrypto.layer,
+    ]),
+  ),
+);
 
 it.effect("reads a management key from its secret provider", () => {
   const authorizations: Array<string | undefined> = [];

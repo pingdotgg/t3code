@@ -18,6 +18,8 @@ const state = vi.hoisted(() => ({
   pendingOrder: null as object | null,
   dropBusy: false,
   holdingRows: false,
+  /** Rows a replay keeps held after the latest rows show. */
+  heldReplay: false,
   failedAction: null as string | null,
   titleOutcome: null as ThreadTitleRegenerationOutcome | null,
   archivedRefreshes: [] as string[],
@@ -149,6 +151,9 @@ vi.mock("../../state/thread-order", () => ({
 }));
 vi.mock("../../state/threads", () => ({
   environmentThreadShells: { threadShellsAtom: "thread-shells" },
+  showLatestThreadRows: () => {
+    state.holdingRows = state.heldReplay;
+  },
   steadyNavigationThreadShellsAtom: "thread-shells",
   steadyShellsHoldingAtom: "steady-shells-holding",
   threadEnvironment: {
@@ -234,6 +239,7 @@ beforeEach(() => {
   state.pendingOrder = null;
   state.dropBusy = false;
   state.holdingRows = false;
+  state.heldReplay = false;
   state.scopes = new Map([
     [primaryEnvironmentId, new Set([AuthOrchestrationOperateScope])],
     [otherEnvironmentId, new Set<string>()],
@@ -299,11 +305,13 @@ describe("pinned thread operation permissions", () => {
       }),
     ];
 
-    // Rows that wait to show can hold order keys the server has replaced.
+    // Held rows can carry order keys the server has replaced. A move shows the latest rows
+    // first, and waits while a replay still holds some back.
     state.holdingRows = true;
+    state.heldReplay = true;
     expect(await useThreadListActions().moveThread(moved, "up")).toBe(false);
     expect(state.requests).toEqual([]);
-    state.holdingRows = false;
+    state.heldReplay = false;
 
     expect(await useThreadListActions().moveThread(moved, "up")).toBe(true);
     expect(state.requests).toEqual([

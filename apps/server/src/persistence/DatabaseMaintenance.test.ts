@@ -255,5 +255,22 @@ it.layer(DatabaseMaintenance.layer.pipe(Layer.provideMerge(NodeServices.layer)))
         }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: dbPath, readonly: true })));
       }),
     );
+
+    it.effect("checks free space where a symlinked database really lives", () =>
+      Effect.gen(function* () {
+        if ((yield* HostProcess.Platform) === "win32") return;
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-space-home-" });
+        const data = yield* fs.makeTempDirectoryScoped({ prefix: "t3-space-data-" });
+        yield* fs.writeFileString(path.join(data, "statev2.sqlite"), "");
+        const linked = path.join(home, "statev2.sqlite");
+        yield* fs.symlink(path.join(data, "statev2.sqlite"), linked);
+
+        const shortfall = yield* DatabaseMaintenance.reclaimSpaceShortfall(linked, 2 ** 52);
+        assert.isNotNull(shortfall);
+        assert.equal(shortfall?.directory, yield* fs.realPath(data));
+      }),
+    );
   },
 );

@@ -7,6 +7,7 @@ import {
 } from "@t3tools/client-runtime/operations/projects";
 import { appSignInTargetForRemote } from "@t3tools/client-runtime/source-control-clients";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import { orderPinnedEnvironmentsFirst } from "@t3tools/client-runtime/state/presentation";
 import {
   type AtomCommandResult,
   runAtomCommand,
@@ -56,34 +57,54 @@ function platformFromOs(os: string | null | undefined): string {
   return "";
 }
 
-export const addProjectEnvironmentsAtom = Atom.make((get) =>
-  get(workspaceConnections.environmentsAtom)
-    .filter((environment) => environment.isEnabled)
-    .map((environment): AddProjectEnvironment => {
-      const config = get(serverEnvironment.configValueAtom(environment.environmentId));
-      return {
-        environmentId: environment.environmentId,
-        label: environment.environmentLabel,
-        platform: platformFromOs(config?.environment.platform.os),
-        baseDirectory: config?.settings.addProjectBaseDirectory ?? null,
-        newProjectsRoot: config?.newProjectsRoot ?? null,
-        connectionState: environment.connectionState,
-        status: canCreateProjectInEnvironment(environment.connectionState)
-          ? null
-          : connectionStatusText(
-              {
-                phase: environment.connectionState,
-                error: environment.connectionError,
-                traceId: environment.connectionErrorTraceId,
-              },
-              m,
-            ),
-        ghqCloneLayout: config?.settings.ghqCloneLayout === true,
-        offeredSourceControlProviders: config?.settings.offeredSourceControlProviders,
-      };
-    })
-    .toSorted((left, right) => left.label.localeCompare(right.label)),
-).pipe(Atom.withLabel("nitro:add-project-environments"));
+export const addProjectEnvironmentsAtom = Atom.make((get) => {
+  const enabled = get(workspaceConnections.environmentsAtom).filter(
+    (environment) => environment.isEnabled,
+  );
+  const pinnedIds = new Set(
+    enabled
+      .filter((environment) => environment.isPinned)
+      .map((environment) => environment.environmentId),
+  );
+  return orderPinnedEnvironmentsFirst(
+    enabled
+      .map((environment): AddProjectEnvironment => {
+        const config = get(serverEnvironment.configValueAtom(environment.environmentId));
+        return {
+          environmentId: environment.environmentId,
+          label: environment.environmentLabel,
+          platform: platformFromOs(config?.environment.platform.os),
+          baseDirectory: config?.settings.addProjectBaseDirectory ?? null,
+          newProjectsRoot: config?.newProjectsRoot ?? null,
+          connectionState: environment.connectionState,
+          status: canCreateProjectInEnvironment(environment.connectionState)
+            ? null
+            : connectionStatusText(
+                {
+                  phase: environment.connectionState,
+                  error: environment.connectionError,
+                  traceId: environment.connectionErrorTraceId,
+                },
+                m,
+              ),
+          ghqCloneLayout: config?.settings.ghqCloneLayout === true,
+          offeredSourceControlProviders: config?.settings.offeredSourceControlProviders,
+        };
+      })
+      .toSorted((left, right) => left.label.localeCompare(right.label)),
+    (item) => pinnedIds.has(item.environmentId),
+  );
+}).pipe(Atom.withLabel("nitro:add-project-environments"));
+
+export function sortAddProjectEnvironmentsByLabel(
+  environments: ReadonlyArray<AddProjectEnvironment>,
+): ReadonlyArray<AddProjectEnvironment> {
+  return environments.toSorted(
+    (left, right) =>
+      left.label.localeCompare(right.label) ||
+      String(left.environmentId).localeCompare(String(right.environmentId)),
+  );
+}
 
 export function failureMessage(result: AtomCommandResult<unknown, unknown>): string | null {
   if (result._tag === "Success") return null;

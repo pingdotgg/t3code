@@ -315,14 +315,18 @@ export function selectDeferredWorkPage<Row extends HistoryRow>(input: {
   readonly items: ReadonlyArray<Row>;
   readonly cursor: string;
   readonly throughEntryId?: string | undefined;
+  readonly anchor?: Pick<HistoryRow, "sourceThreadId" | "item"> | undefined;
   readonly snapshotSequence: number;
   readonly rowEncodedBytes?: ((row: Row) => number) | undefined;
 }): SelectTimelinePageResult<Row> {
   const cursor = decodeThreadHistoryCursor(input.cursor);
   const end = findCursorEndIndex(input.items, cursor);
-  const start = input.items.findIndex((row) => row.sourceItemId === input.throughEntryId);
-  if (start < 0 || start >= end) throw new InvalidThreadHistoryCursorError();
-  const anchor = input.items[start]!;
+  const anchorIndex = input.items.findIndex((row) => row.sourceItemId === input.throughEntryId);
+  const anchor = anchorIndex >= 0 ? input.items[anchorIndex]! : input.anchor;
+  const start = anchorIndex >= 0 ? anchorIndex : 0;
+  if (anchor === undefined || (anchorIndex >= 0 && anchorIndex >= end)) {
+    throw new InvalidThreadHistoryCursorError();
+  }
   const items = input.items
     .slice(start, end)
     .filter(

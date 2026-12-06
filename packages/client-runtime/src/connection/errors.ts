@@ -113,6 +113,10 @@ function relayProtectedError(error: RelayProtectedError): ConnectionAttemptError
       });
     case "RelayEnvironmentLinkProofInvalidError":
     case "RelayEnvironmentLinkLimitExceededError":
+    case "RelayHostRequestInvalidError":
+    case "RelayHostRequestNotFoundError":
+    case "RelayHostRequestConflictError":
+    case "RelayHostRequestRateLimitedError":
       return new ConnectionBlockedError({
         reason: "permission",
         detail,

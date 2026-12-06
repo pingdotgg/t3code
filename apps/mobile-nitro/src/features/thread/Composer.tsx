@@ -46,6 +46,7 @@ import {
   replaceTextRange,
 } from "@t3tools/shared/composerTrigger";
 import { isUsageLimitsCommand } from "@t3tools/shared/usageLimits";
+import { trimMessageText } from "@t3tools/shared/model";
 import { msg } from "gt-i18n";
 import * as Cause from "effect/Cause";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -699,7 +700,7 @@ export function Composer(props: {
     if (!canSend) return;
     setError(null);
     const sending = attachments;
-    const text = draftRef.current.trim();
+    const text = trimMessageText(draftRef.current);
     const records = composerDraftContext(composerKey, text);
     const approvals = props.run?.approvals ?? [];
     // A redirect's text answers its approval, so a command there is that text.

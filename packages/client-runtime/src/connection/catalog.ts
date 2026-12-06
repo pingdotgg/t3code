@@ -53,6 +53,7 @@ export interface ConnectionCatalogEntry {
   readonly profile: Option.Option<ConnectionProfile>;
   readonly alternateRoutes?: ReadonlyArray<ConnectionRoute>;
   readonly enabled: boolean;
+  readonly pinned?: boolean;
   readonly unsupportedReason?: string;
   readonly serverUpdateRequired?: boolean;
 }

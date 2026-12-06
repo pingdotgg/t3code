@@ -315,6 +315,18 @@ describe("useQueuedRunEdit", () => {
     },
   );
 
+  it("saves an edited code fragment with its first line's indentation", async () => {
+    const { hook } = setup();
+    mocks.editQueuedRun.mockResolvedValue({ _tag: "Success" });
+    await using _screen = await render(view(THREAD_A, "queued", hook));
+    await beginChangedEdit(hook);
+    const fragment = '    if ready:\n        print("go")';
+    await act(() => requireHook(hook).saveEdit(savedContent(`\n${fragment}\n`), () => {}));
+    expect(mocks.editQueuedRun).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ input: expect.objectContaining({ text: fragment }) }),
+    );
+  });
+
   it.each([""])(
     "opens attachment-only edits without the placeholder and preserves effort on save (%j)",
     async (prefix) => {

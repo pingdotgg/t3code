@@ -35,11 +35,7 @@ export const updateBearerConnection = createRuntimeCommand(connectionAtomRuntime
     mode: "serial",
     key: (input: { readonly environmentId: EnvironmentId }) => input.environmentId,
   },
-  execute: (input: {
-    readonly environmentId: EnvironmentId;
-    readonly label: string;
-    readonly httpBaseUrl: string;
-  }) =>
+  execute: (input: { readonly environmentId: EnvironmentId; readonly httpBaseUrl: string }) =>
     ConnectionOnboarding.ConnectionOnboarding.pipe(
       Effect.flatMap((onboarding) => onboarding.updateBearer(input)),
     ),

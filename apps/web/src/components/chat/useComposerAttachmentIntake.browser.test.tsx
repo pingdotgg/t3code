@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import {
   EnvironmentId,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+  PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   RuntimeRequestId,
   ThreadId,
 } from "@t3tools/contracts";
@@ -17,11 +18,15 @@ import {
 } from "../../composerDraftStore";
 import { questionAttachmentDraftId } from "../../questionAttachments";
 import { readComposerImageBytes } from "./composerAttachmentFiles";
+import { MAX_COMPRESSIBLE_SOURCE_BYTES } from "../../lib/imageCompression";
 import {
   getPreparingComposerImages,
   useSubmitAfterPreparingImages,
 } from "./preparingComposerImages";
-import { useComposerAttachmentIntake } from "./useComposerAttachmentIntake";
+import {
+  type LocalFilePathFallbackEntry,
+  useComposerAttachmentIntake,
+} from "./useComposerAttachmentIntake";
 
 const compression = vi.hoisted(() => ({ prepare: vi.fn() }));
 vi.mock("../../lib/imageCompression", async (importOriginal) => ({
@@ -276,4 +281,139 @@ it("prepares a repeated paste without a tile, and still keeps a different image"
   expect(visiblePreparing(target)).toHaveLength(0);
   await act(() => different);
   expect(composerImagesRef.current).toHaveLength(2);
+});
+
+function oversizedFile(name: string, sizeBytes: number, type = "application/x-7z-compressed") {
+  const file = new File(["x"], name, { type });
+  Object.defineProperty(file, "size", { value: sizeBytes });
+  return file;
+}
+
+it("falls back to local file paths when files exceed attachment limits", async () => {
+  const target = DraftId.make("intake-local-path-fallback");
+  const threadId = ThreadId.make("thread");
+  const limit = 1024 * 1024;
+  const setThreadError = vi.fn();
+  const addComposerFilesToDraft = vi.fn(() => ({ addedIds: [], committedIds: [] }));
+  const pathsByFile = new Map<File, string>();
+  const insertLocalFileFallbackPaths = vi.fn<
+    (
+      entries: ReadonlyArray<LocalFilePathFallbackEntry>,
+      options: {
+        readonly originTargetKey: string;
+        readonly selection?: { start: number; end: number };
+        readonly focus?: boolean;
+      },
+    ) => Promise<{
+      readonly insertedCount: number;
+      readonly failedEntries: ReadonlyArray<LocalFilePathFallbackEntry>;
+    }>
+  >(async (entries) => ({
+    insertedCount: entries.length,
+    failedEntries: [],
+  }));
+  const input = {
+    activeThreadId: threadId,
+    activePendingProgress: null,
+    activePendingIsResponding: false,
+    pendingUserInputs: [],
+    supportsQuestionAttachments: false,
+    isLiteralPendingAnswer: false,
+    projectSelectionRequired: false,
+    questionAttachmentTarget: null,
+    attachmentTargetKey: target,
+    fileStagingLimit: limit,
+    promptRef: { current: "" },
+    composerImagesRef: { current: [] },
+    composerFilesRef: { current: [] },
+    composerEditorRef: { current: null },
+    isRevertingCheckpointRef: { current: false },
+    setThreadError,
+    // Even at full attachment capacity, a local path fallback does not consume an upload slot.
+    countReservedAttachments: () => PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+    addComposerImage: () => [],
+    addComposerImagesToDraft: () => [],
+    addComposerFilesToDraft,
+    removeComposerImageFromDraft: () => {},
+    insertAttachmentReferences: () => false,
+    createLocalFileFallbackPathResolver: () => (file) => pathsByFile.get(file) ?? null,
+    insertLocalFileFallbackPaths,
+  } satisfies IntakeInput;
+
+  let intake!: Intake;
+  await using _screen = await render(
+    <Harness
+      input={input}
+      ready={(value) => {
+        intake = value;
+      }}
+    />,
+  );
+
+  // Oversized local archives and >50 MB images route to local path insertion; 10-50 MB WebP stays compressible.
+  const archive = oversizedFile("Fight Night Round 3 (USA).7z", limit + 1);
+  const hugePng = oversizedFile("panorama.png", MAX_COMPRESSIBLE_SOURCE_BYTES + 1, "image/png");
+  const compressibleWebp = oversizedFile(
+    "photo.webp",
+    PROVIDER_SEND_TURN_MAX_IMAGE_BYTES + 1,
+    "image/webp",
+  );
+  pathsByFile.set(archive, "/Users/test/Downloads/Fight Night Round 3 (USA).7z");
+  pathsByFile.set(hugePng, "/Users/test/Pictures/panorama.png");
+  pathsByFile.set(compressibleWebp, "/Users/test/Pictures/photo.webp");
+
+  const result = await act(() => intake.stageComposerAttachments([archive, hugePng]));
+  expect(result).toEqual({ inserted: true, staged: 2 });
+  expect(addComposerFilesToDraft).not.toHaveBeenCalled();
+  expect(setThreadError).toHaveBeenLastCalledWith(threadId, null);
+  expect(insertLocalFileFallbackPaths).toHaveBeenLastCalledWith(
+    [
+      {
+        path: "/Users/test/Downloads/Fight Night Round 3 (USA).7z",
+        fallbackError: "'Fight Night Round 3 (USA).7z' exceeds the 1 MB attachment limit.",
+      },
+      {
+        path: "/Users/test/Pictures/panorama.png",
+        fallbackError: "'panorama.png' is too large to attach, even after compression.",
+      },
+    ],
+    { originTargetKey: target },
+  );
+
+  insertLocalFileFallbackPaths.mockClear();
+  const webpResult = await act(() => intake.stageComposerAttachments([compressibleWebp]));
+  expect(webpResult).toEqual({ inserted: false, staged: 0 });
+  expect(insertLocalFileFallbackPaths).not.toHaveBeenCalled();
+  expect(setThreadError).toHaveBeenLastCalledWith(
+    threadId,
+    `You can attach up to ${PROVIDER_SEND_TURN_MAX_ATTACHMENTS} files per message.`,
+  );
+
+  // When fallback insertion fails (e.g. WSL path conversion fails), the original limit error surfaces.
+  insertLocalFileFallbackPaths.mockResolvedValueOnce({
+    insertedCount: 0,
+    failedEntries: [
+      {
+        path: "/Users/test/Downloads/Fight Night Round 3 (USA).7z",
+        fallbackError: "'Fight Night Round 3 (USA).7z' exceeds the 1 MB attachment limit.",
+      },
+    ],
+  });
+  const failed = await act(() => intake.stageComposerAttachments([archive]));
+  expect(failed).toEqual({ inserted: false, staged: 0 });
+  expect(setThreadError).toHaveBeenLastCalledWith(
+    threadId,
+    "'Fight Night Round 3 (USA).7z' exceeds the 1 MB attachment limit.",
+  );
+
+  // A synthetic oversized file (no local disk path) still fails with the attachment limit error.
+  const synthetic = oversizedFile("synthetic.bin", limit + 1, "application/octet-stream");
+  insertLocalFileFallbackPaths.mockClear();
+  const nonLocal = await act(() => intake.stageComposerAttachments([synthetic]));
+  expect(nonLocal).toEqual({ inserted: false, staged: 0 });
+  expect(insertLocalFileFallbackPaths).not.toHaveBeenCalled();
+  expect(setThreadError).toHaveBeenLastCalledWith(
+    threadId,
+    `You can attach up to ${PROVIDER_SEND_TURN_MAX_ATTACHMENTS} files per message.`,
+  );
 });

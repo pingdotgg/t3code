@@ -14,7 +14,7 @@ import * as VcsProjectConfig from "./VcsProjectConfig.ts";
 import * as VcsDriver from "./VcsDriver.ts";
 
 const DETECTION_CACHE_CAPACITY = 2_048;
-// Detection costs three git processes per cwd; cached hits still stat disk, so TTL bounds only undetectable changes.
+// Cached hits still stat disk, so the TTL bounds only undetectable changes.
 const DETECTION_CACHE_TTL = Duration.minutes(5);
 
 export interface VcsDriverResolveInput {
@@ -39,20 +39,21 @@ export class VcsDriverRegistry extends Context.Service<
   }
 >()("t3/vcs/VcsDriverRegistry") {}
 
-function detectionCacheKey(input: {
-  readonly cwd: string;
-  readonly requestedKind: VcsDriverKind | "auto";
-}): string {
-  return `${input.requestedKind}\0${input.cwd}`;
+function normalizeDetectionKind(requestedKind: VcsDriverKind | "auto"): VcsDriverKind {
+  return requestedKind === "auto" || requestedKind === "unknown" ? "git" : requestedKind;
+}
+
+function detectionCacheKey(cwd: string, kind: VcsDriverKind): string {
+  return `${kind}\0${cwd}`;
 }
 
 function parseDetectionCacheKey(key: string): {
   readonly cwd: string;
-  readonly requestedKind: VcsDriverKind | "auto";
+  readonly kind: VcsDriverKind;
 } {
   const separatorIndex = key.indexOf("\0");
   return {
-    requestedKind: key.slice(0, separatorIndex) as VcsDriverKind | "auto",
+    kind: key.slice(0, separatorIndex) as VcsDriverKind,
     cwd: key.slice(separatorIndex + 1),
   };
 }
@@ -105,20 +106,6 @@ export const make = Effect.gen(function* () {
     } satisfies VcsDriverHandle;
   });
 
-  const detectResolvedKind = Effect.fn("VcsDriverRegistry.detectResolvedKind")(function* (input: {
-    readonly cwd: string;
-    readonly requestedKind: VcsDriverKind | "auto";
-  }) {
-    const requestedKind = input.requestedKind;
-
-    if (requestedKind !== "auto" && requestedKind !== "unknown") {
-      const driver = yield* get(requestedKind);
-      return yield* detectWithDriver(requestedKind, driver, input.cwd);
-    }
-
-    return yield* detectWithDriver("git", git, input.cwd);
-  });
-
   // Symlinks can put cwd outside root; then inspect cwd alone.
   const foldersBelowRoot = (cwd: string, rootPath: string) => {
     const relative = path.relative(path.resolve(rootPath), path.resolve(cwd));
@@ -150,10 +137,11 @@ export const make = Effect.gen(function* () {
   >(
     (key) =>
       Effect.gen(function* () {
-        const input = parseDetectionCacheKey(key);
-        const handle = yield* detectResolvedKind(input);
+        const { cwd, kind } = parseDetectionCacheKey(key);
+        const driver = yield* get(kind);
+        const handle = yield* detectWithDriver(kind, driver, cwd);
         if (handle === null) return null;
-        const disk = yield* readDiskState(input.cwd, handle.repository);
+        const disk = yield* readDiskState(cwd, handle.repository);
         return { handle, gitEntries: disk?.gitEntries ?? [] };
       }),
     {
@@ -168,7 +156,8 @@ export const make = Effect.gen(function* () {
   const detect: VcsDriverRegistry["Service"]["detect"] = Effect.fn("VcsDriverRegistry.detect")(
     function* (input) {
       const requestedKind = yield* projectConfig.resolveKind(input);
-      const key = detectionCacheKey({ cwd: input.cwd, requestedKind });
+      // Share cached Git probes across explicit checkpoint checks ("git") and project auto-detection.
+      const key = detectionCacheKey(input.cwd, normalizeDetectionKind(requestedKind));
       const cached = yield* Cache.get(detectionCache, key);
       if (cached === null) return null;
       const disk = yield* readDiskState(input.cwd, cached.handle.repository);

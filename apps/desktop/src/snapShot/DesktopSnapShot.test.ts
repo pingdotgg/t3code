@@ -7,6 +7,7 @@ import {
   type DesktopSnapShotEvent,
 } from "@t3tools/contracts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
@@ -1442,6 +1443,33 @@ it.effect(
       Effect.ensuring(Effect.sync(() => vi.unstubAllEnvs())),
     );
   },
+);
+
+it.effect("waits for initialization before serving early shortcut state reads", () =>
+  Effect.gen(function* () {
+    const saved = enabledSettings({
+      snapShotShortcut: {
+        key: "k",
+        metaKey: false,
+        ctrlKey: true,
+        shiftKey: false,
+        altKey: true,
+        modKey: false,
+      },
+    });
+    const settingsGate = yield* Deferred.make<Option.Option<ClientSettings>>();
+    registerShortcutMock.mockReset().mockReturnValue(true);
+    const service = yield* DesktopSnapShot.make.pipe(
+      Effect.provide(layerTest("win32", {}, Option.none(), Deferred.await(settingsGate))),
+    );
+    const initFiber = yield* Effect.forkScoped(service.initialize, { startImmediately: true });
+    const stateFiber = yield* Effect.forkScoped(service.state, { startImmediately: true });
+    yield* Deferred.succeed(settingsGate, Option.some(saved));
+    yield* Fiber.join(initFiber);
+    const state = yield* Fiber.join(stateFiber);
+    assert.deepEqual(state.shortcut, saved.snapShotShortcut);
+    assert.isTrue(state.shortcutRegistered);
+  }),
 );
 
 it.effect("waits to apply settings while permissions are pending", () => {

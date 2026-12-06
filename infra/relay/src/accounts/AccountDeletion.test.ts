@@ -218,6 +218,7 @@ describe("AccountDeletion", () => {
         const accounts = yield* AccountDeletion.AccountDeletion;
         yield* accounts.deleteAccount({ userId: "user_1" });
         expect(calls.filter((call) => !call.startsWith("select"))).toEqual([
+          "delete relay_host_requests user_1",
           "clear 0123456789abcdef",
           "deprovision env-shared",
           "deprovision env-own",

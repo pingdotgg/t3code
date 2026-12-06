@@ -37,6 +37,7 @@ import * as Stream from "effect/Stream";
 import type * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import { bufferLatestLiveStream } from "./LiveStreamBudget.ts";
 import type { ActiveShellIndexEntry } from "./ProjectionStore.ts";
+import type { ShellChanges } from "./ShellChangeLog.ts";
 
 type ShellDelta = Extract<OrchestrationV2ShellStreamItem, { readonly sequence: number }>;
 
@@ -47,26 +48,38 @@ const SHELL_RESUME_MAX_GAP = 1_000;
 const SHELL_REPLAY_PAYLOAD_BUDGET_BYTES = 8 * 1024 * 1024;
 
 /**
- * Whether the events after a shell cursor can be replayed. The socket resume and the HTTP
- * snapshot's `resumeFrom` ask the same question, so a client the route tells to resume is not
- * refused by the socket.
+ * How a shell resume catches up from a cursor: replay the events through `throughSequence`, read
+ * the current rows of what changed through it, or take a snapshot.
  */
-export const canResumeShellFrom = Effect.fnUntraced(function* (
+export type ShellResumePlan =
+  | { readonly kind: "snapshot" }
+  | { readonly kind: "events"; readonly throughSequence: number }
+  | ({ readonly kind: "changes" } & ShellChanges);
+
+/**
+ * Plans a shell resume from a cursor. The socket resume and the HTTP snapshot's `resumeFrom` ask
+ * the same question, so a client the route tells to resume is not refused by the socket.
+ */
+export const planShellResume = Effect.fnUntraced(function* (
   events: Pick<
     OrchestrationEventStore.OrchestrationEventStore["Service"],
-    "prunedThroughSequence" | "getReplayStats"
+    "prunedThroughSequence" | "getReplayStats" | "shellChangesAfter"
   >,
   afterSequence: number,
   headSequence: number,
 ) {
   // A cursor at the head missed nothing, even where pruning has passed the head.
-  if (afterSequence === headSequence) return true;
+  if (afterSequence === headSequence) {
+    return { kind: "events", throughSequence: headSequence } satisfies ShellResumePlan;
+  }
   const replayGap = headSequence - afterSequence;
-  if (replayGap < 0 || replayGap > SHELL_RESUME_MAX_GAP) return false;
-  if (afterSequence < (yield* events.prunedThroughSequence)) return false;
-  const stats = yield* events.getReplayStats({ afterSequence, throughSequence: headSequence });
-  if (stats.rawPayloadBytes > SHELL_REPLAY_PAYLOAD_BUDGET_BYTES) {
-    yield* Effect.logDebug("orchestration replay replaced by snapshot", {
+  if (replayGap < 0) return { kind: "snapshot" } satisfies ShellResumePlan;
+  if (replayGap <= SHELL_RESUME_MAX_GAP && afterSequence >= (yield* events.prunedThroughSequence)) {
+    const stats = yield* events.getReplayStats({ afterSequence, throughSequence: headSequence });
+    if (stats.rawPayloadBytes <= SHELL_REPLAY_PAYLOAD_BUDGET_BYTES) {
+      return { kind: "events", throughSequence: headSequence } satisfies ShellResumePlan;
+    }
+    yield* Effect.logDebug("orchestration replay over its payload budget", {
       afterSequence,
       headSequence,
       replayGap,
@@ -74,9 +87,14 @@ export const canResumeShellFrom = Effect.fnUntraced(function* (
       payloadBytes: stats.rawPayloadBytes,
       payloadBudgetBytes: SHELL_REPLAY_PAYLOAD_BUDGET_BYTES,
     });
-    return false;
   }
-  return true;
+  // Past the event caps, one current row per changed project or thread still catches up. The log
+  // must hold the head read above: a commit it never recorded could be pruned before the tail
+  // reads it from the database.
+  const changes = yield* events.shellChangesAfter(afterSequence);
+  return changes === undefined || changes.throughSequence < headSequence
+    ? ({ kind: "snapshot" } satisfies ShellResumePlan)
+    : ({ kind: "changes", ...changes } satisfies ShellResumePlan);
 });
 
 /**
@@ -86,18 +104,18 @@ export const canResumeShellFrom = Effect.fnUntraced(function* (
 export const loadShellUnlessResumable = Effect.fnUntraced(function* <A, E, R>(input: {
   readonly events: Pick<
     OrchestrationEventStore.OrchestrationEventStore["Service"],
-    "prunedThroughSequence" | "getReplayStats" | "latestApplicationSequence"
+    "prunedThroughSequence" | "getReplayStats" | "shellChangesAfter" | "latestApplicationSequence"
   >;
   readonly resumeFrom: number | undefined;
   readonly loadSnapshot: Effect.Effect<A, E, R>;
 }) {
   if (
     input.resumeFrom !== undefined &&
-    (yield* canResumeShellFrom(
+    (yield* planShellResume(
       input.events,
       input.resumeFrom,
       yield* input.events.latestApplicationSequence,
-    ))
+    )).kind !== "snapshot"
   ) {
     return { resumable: true as const };
   }
@@ -187,10 +205,14 @@ type ShellTrimRow = Pick<
  * store's index, so a snapshot read only for the rows it sends trims the same way.
  */
 interface ShellTrimFacts {
-  readonly subagentParentIds: ReadonlySet<string>;
   readonly subagentThreadIds: Set<string>;
   /** Only the store's index knows these; shells alone leave it empty. */
   readonly remoteTaskParentIds: ReadonlySet<string>;
+  /**
+   * The parent and root of every subagent with children of its own. Snapshots once kept those
+   * subagents, and so the older settled threads above them; these ids keep those threads listed.
+   */
+  readonly nestedSubagentAncestorIds: ReadonlySet<string>;
   /** Undefined when no thread is settled, so none is older. */
   readonly olderSettledBeforeMs: number | undefined;
   readonly olderSettledCounts: ReadonlyArray<OrchestrationV2OlderSettledCount>;
@@ -220,20 +242,48 @@ function shellTrimFacts(rows: ReadonlyArray<ShellTrimRow>): ShellTrimFacts {
   // With fewer than 25, the oldest one is the cut, so nothing is older.
   const olderSettledBeforeMs = settledTimes[NEWEST_SETTLED_KEPT - 1] ?? settledTimes.at(-1);
   const counts = new Map<ProjectId, number>();
-  if (olderSettledBeforeMs !== undefined) {
-    for (const row of rows) {
-      if (isOlderSettledThreadShell(row, olderSettledBeforeMs)) {
-        counts.set(row.projectId, (counts.get(row.projectId) ?? 0) + 1);
-      }
+  const nestedSubagentAncestorIds = new Set<string>();
+  for (const row of rows) {
+    if (
+      olderSettledBeforeMs !== undefined &&
+      isOlderSettledThreadShell(row, olderSettledBeforeMs)
+    ) {
+      counts.set(row.projectId, (counts.get(row.projectId) ?? 0) + 1);
+    }
+    if (row.lineage.relationshipToParent === "subagent" && subagentParentIds.has(row.id)) {
+      if (row.lineage.parentThreadId) nestedSubagentAncestorIds.add(row.lineage.parentThreadId);
+      nestedSubagentAncestorIds.add(row.lineage.rootThreadId);
     }
   }
   return {
-    subagentParentIds,
     subagentThreadIds,
     remoteTaskParentIds,
+    nestedSubagentAncestorIds,
     olderSettledBeforeMs,
     olderSettledCounts: Array.from(counts, ([projectId, count]) => ({ projectId, count })),
   };
+}
+
+/**
+ * The subagents `keep` picks and every subagent above them, so a walk from a kept child to the
+ * row that badges it never meets a gap.
+ */
+function subagentChainIds<Row extends Pick<OrchestrationV2ThreadShell, "id" | "lineage">>(
+  rows: ReadonlyArray<Row>,
+  keep: (row: Row) => boolean,
+): ReadonlySet<string> {
+  const byId = new Map<string, Row>(rows.map((row) => [row.id, row]));
+  const kept = new Set<string>();
+  for (const row of rows) {
+    if (row.lineage.relationshipToParent !== "subagent" || !keep(row)) continue;
+    let current: Row | undefined = row;
+    while (current?.lineage.relationshipToParent === "subagent" && !kept.has(current.id)) {
+      kept.add(current.id);
+      const parentId: string | null = current.lineage.parentThreadId;
+      current = parentId === null ? undefined : byId.get(parentId);
+    }
+  }
+  return kept;
 }
 
 function hiddenChildAncestorIds(
@@ -250,14 +300,14 @@ function hiddenChildAncestorIds(
 
 function omitIdleSubagentShellsWith(
   threads: ReadonlyArray<OrchestrationV2ThreadShell>,
-  facts: Pick<ShellTrimFacts, "subagentParentIds" | "remoteTaskParentIds">,
+  facts: Pick<ShellTrimFacts, "remoteTaskParentIds">,
 ): ReadonlyArray<OrchestrationV2ThreadShell> {
+  const kept = subagentChainIds(
+    threads,
+    (thread) => isLiveSubagentShell(thread) || facts.remoteTaskParentIds.has(thread.id),
+  );
   return threads.filter(
-    (thread) =>
-      thread.lineage.relationshipToParent !== "subagent" ||
-      isLiveSubagentShell(thread) ||
-      facts.subagentParentIds.has(thread.id) ||
-      facts.remoteTaskParentIds.has(thread.id),
+    (thread) => thread.lineage.relationshipToParent !== "subagent" || kept.has(thread.id),
   );
 }
 
@@ -269,7 +319,10 @@ function omitOlderSettledShellsWith(
   },
   facts: Pick<
     ShellTrimFacts,
-    "olderSettledBeforeMs" | "olderSettledCounts" | "remoteTaskParentIds"
+    | "olderSettledBeforeMs"
+    | "olderSettledCounts"
+    | "remoteTaskParentIds"
+    | "nestedSubagentAncestorIds"
   >,
 ): {
   readonly threads: ReadonlyArray<OrchestrationV2ThreadShell>;
@@ -285,6 +338,7 @@ function omitOlderSettledShellsWith(
       (thread.snoozedUntil != null && DateTime.toEpochMillis(thread.snoozedUntil) > nowMs) ||
       isLiveSubagentShell(thread) ||
       ancestorIds.has(thread.id) ||
+      facts.nestedSubagentAncestorIds.has(thread.id) ||
       facts.remoteTaskParentIds.has(thread.id),
   );
   return {
@@ -298,10 +352,9 @@ function omitOlderSettledShellsWith(
 }
 
 /**
- * Idle subagent children have no sidebar row, so clients that opt in read them from their thread
- * family instead. A child stays while it is live or the parent of another child, so the request
- * and working walks over shell rows never meet a gap in a nested chain. It also stays as the
- * parent of a task in a linked environment, whose clients nest that task under it.
+ * Idle subagents have no sidebar row; opted-in clients read them from their thread family. A child
+ * stays while live or the parent of a linked environment's task, with every subagent above it, so
+ * walks over shell rows never meet a gap. `guardShellChains` covers a dormant chain that wakes.
  */
 export function omitIdleSubagentShells(
   threads: ReadonlyArray<OrchestrationV2ThreadShell>,
@@ -312,8 +365,8 @@ export function omitIdleSubagentShells(
 /**
  * Opted-in snapshots keep the 25 newest settled top-level threads (and ties) and count the rest per
  * project in `olderSettled`; clients page them with `getOlderSettledThreads`. Older rows stay while
- * pinned, snoozed, live, above a kept subagent or side chat, or the parent of a task in a linked
- * environment, so walks over shell rows and other environments' tasks still find them.
+ * pinned, snoozed, live, above a kept subagent, side chat or subagent parent, or the parent of a
+ * task in a linked environment, so walks over shell rows and other environments' tasks find them.
  */
 export function omitOlderSettledShells(input: {
   readonly threads: ReadonlyArray<OrchestrationV2ThreadShell>;
@@ -356,19 +409,13 @@ function shellSubscriberThreadIds(
   options: ShellSubscriberOptions,
 ): ReadonlyArray<ThreadId> {
   const facts = shellTrimFacts(index);
-  const subagents = index.filter(
-    (entry) =>
-      entry.lineage.relationshipToParent === "subagent" &&
-      (!options.omitIdleSubagents ||
-        entry.mayBeLive ||
-        entry.hasRemoteTasks ||
-        facts.subagentParentIds.has(entry.id)),
+  const keptSubagentIds = subagentChainIds(
+    index,
+    (entry) => !options.omitIdleSubagents || entry.mayBeLive || entry.hasRemoteTasks,
   );
-  const ancestorIds = hiddenChildAncestorIds([
-    ...subagents,
-    ...index.filter((entry) => entry.lineage.sideChat === true),
-  ]);
-  const keptSubagentIds = new Set(subagents.map((entry) => entry.id));
+  const ancestorIds = hiddenChildAncestorIds(
+    index.filter((entry) => keptSubagentIds.has(entry.id) || entry.lineage.sideChat === true),
+  );
   const beforeMs = facts.olderSettledBeforeMs;
   return index.flatMap((entry) =>
     entry.lineage.relationshipToParent === "subagent"
@@ -382,7 +429,8 @@ function shellSubscriberThreadIds(
           entry.snoozedUntil != null ||
           entry.mayBeLive ||
           entry.hasRemoteTasks ||
-          ancestorIds.has(entry.id)
+          ancestorIds.has(entry.id) ||
+          facts.nestedSubagentAncestorIds.has(entry.id)
         ? [entry.id]
         : [],
   );
@@ -531,6 +579,23 @@ const ACKNOWLEDGED_THREAD_EVENTS: ReadonlySet<string> = new Set<
   "thread.provider-switched",
 ]);
 
+/**
+ * Transcript updates a subagent's shell row skips; a focused subagent receives them through its
+ * thread subscription. `ShellChangeLog` applies the same rule to long-gap resumes.
+ */
+export function isSubagentTranscriptEvent(event: OrchestrationV2StoredEvent["event"]): boolean {
+  switch (event.type) {
+    case "turn-item.updated":
+      return !turnItemCanChangeUserWait(event.payload);
+    case "node.updated":
+    case "provider-turn.updated":
+    case "message.updated":
+      return true;
+    default:
+      return false;
+  }
+}
+
 /** Focused subagents receive these updates through their thread subscription. */
 export function shouldPublishShellApplicationEvent(
   stored: ApplicationStoredEvent,
@@ -548,16 +613,7 @@ export function shouldPublishShellApplicationEvent(
     // Replay and the live tail overlap; keep known IDs so late events stay filtered.
     return true;
   }
-  if (event.type === "turn-item.updated" && turnItemCanChangeUserWait(event.payload)) {
-    return true;
-  }
-  return !(
-    subagentThreadIds.has(event.threadId) &&
-    (event.type === "node.updated" ||
-      event.type === "turn-item.updated" ||
-      event.type === "provider-turn.updated" ||
-      event.type === "message.updated")
-  );
+  return !(subagentThreadIds.has(event.threadId) && isSubagentTranscriptEvent(event));
 }
 
 /** Shell updates refetch an aggregate; drop transcript bodies before retaining an event. */
@@ -774,6 +830,11 @@ export function skipUnchangedThreadShells<A extends OrchestrationV2ShellStreamIt
     return stream.pipe(
       Stream.filterEffect((item) =>
         Effect.map(Clock.currentTimeMillis, (now) => {
+          if (item.kind === "snapshot") {
+            // The client now holds the snapshot's rows, not the ones sent before it.
+            if (item.resolvedRepositoryIdentityRoots === undefined) lastSent.clear();
+            return true;
+          }
           if (item.kind === "thread.removed") {
             lastSent.delete(item.threadId);
             return true;
@@ -831,3 +892,109 @@ export function shellStreamItemFromThreadShell(input: {
     threadId: input.stored.event.threadId,
   };
 }
+
+/** Where a client's walk from a row goes next: its parent, or nowhere once the row is listed. */
+const nextInWalk = (thread: OrchestrationV2ThreadShell) =>
+  isListedThreadLineage(thread.lineage) ? null : thread.lineage.parentThreadId;
+
+/** A live child row's walk must reach its listed ancestor to show what it is doing there. */
+const needsChain = (thread: OrchestrationV2ThreadShell) =>
+  !isListedThreadLineage(thread.lineage) && isLiveSubagentShell(thread);
+
+function firstMissingAncestor(
+  thread: OrchestrationV2ThreadShell,
+  held: ReadonlyMap<string, string | null>,
+): string | undefined {
+  const seen = new Set<string>();
+  let id: string | null = nextInWalk(thread);
+  while (id !== null && !seen.has(id)) {
+    seen.add(id);
+    const next = held.get(id);
+    if (next === undefined) return id;
+    id = next;
+  }
+  return undefined;
+}
+
+interface ShellChainState {
+  /** Rows the client holds, each with where its walk goes next. */
+  held: Map<string, string | null>;
+  /** Whether `held` is every row the client holds, as after a snapshot. */
+  complete: boolean;
+  /** The latest snapshot's sequence; items at or below it are already in it. */
+  coveredThrough: number;
+  /**
+   * Ancestors the latest snapshot left out of its own live chains. They are archived or deleted,
+   * so another snapshot would not hold them either.
+   */
+  absent: ReadonlySet<string>;
+}
+
+function holdSnapshot(state: ShellChainState, snapshot: OrchestrationV2ShellSnapshot) {
+  state.held = new Map(snapshot.threads.map((thread) => [thread.id, nextInWalk(thread)]));
+  state.complete = true;
+  state.coveredThrough = snapshot.snapshotSequence;
+  state.absent = new Set(
+    snapshot.threads.flatMap((thread) => {
+      const missing = needsChain(thread) ? firstMissingAncestor(thread, state.held) : undefined;
+      return missing === undefined ? [] : [missing];
+    }),
+  );
+}
+
+/**
+ * Clients commit a cursor per delta, so a live child goes out only after its walk's rows, else a
+ * snapshot (which holds every live chain) replaces it. Runs after the live buffer, which can move a
+ * parent after its child. A resumed stream knows only rows it sent, and trusts the root.
+ */
+export const guardShellChains =
+  <E2, R2>(loadSnapshot: Effect.Effect<OrchestrationV2ShellSnapshot, E2, R2>) =>
+  <E, R>(stream: Stream.Stream<OrchestrationV2ShellStreamItem, E, R>) =>
+    stream.pipe(
+      Stream.mapAccumArrayEffect(
+        (): ShellChainState => ({
+          held: new Map(),
+          complete: false,
+          coveredThrough: -1,
+          absent: new Set(),
+        }),
+        (state, items) =>
+          Effect.gen(function* () {
+            const sent: Array<OrchestrationV2ShellStreamItem> = [];
+            for (const item of items) {
+              if (item.kind === "snapshot") {
+                if (item.resolvedRepositoryIdentityRoots === undefined) {
+                  holdSnapshot(state, item.snapshot);
+                }
+                sent.push(item);
+                continue;
+              }
+              if ("sequence" in item && item.sequence <= state.coveredThrough) continue;
+              if (item.kind === "thread.removed") state.held.delete(item.threadId);
+              if (item.kind === "thread.updated") {
+                const thread = item.thread;
+                if (item.location !== "active") {
+                  state.held.delete(thread.id);
+                } else {
+                  const missing = needsChain(thread)
+                    ? firstMissingAncestor(thread, state.held)
+                    : undefined;
+                  if (
+                    missing !== undefined &&
+                    !state.absent.has(missing) &&
+                    (state.complete || missing !== thread.lineage.rootThreadId)
+                  ) {
+                    const snapshot = yield* loadSnapshot;
+                    holdSnapshot(state, snapshot);
+                    sent.push({ kind: "snapshot", snapshot });
+                    if (item.sequence <= state.coveredThrough) continue;
+                  }
+                  state.held.set(thread.id, nextInWalk(thread));
+                }
+              }
+              sent.push(item);
+            }
+            return [state, sent] as const;
+          }),
+      ),
+    );

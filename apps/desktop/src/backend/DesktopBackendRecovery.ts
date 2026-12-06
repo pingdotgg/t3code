@@ -15,9 +15,9 @@ import {
   type MacProcessAuditToken,
 } from "./MacProcessAuditToken.ts";
 import { linuxProcessIdentity } from "./LinuxProcessIdentity.ts";
+import { ownsPrivateFile, recoveryDirectory } from "./DesktopBackendRecoveryDirectory.ts";
 
 const exec = NodeUtil.promisify(NodeChildProcess.execFile);
-const directoryName = "t3code-backend-recovery";
 const maxRecordBytes = 512;
 const isDarwin = NodeProcess.platform === "darwin";
 // Darwin sys/fcntl.h. Node accepts these open flags but does not export them. Linux has no
@@ -74,10 +74,6 @@ function decodeRecord(raw: string): RecordReadResult {
 
 const isErrorCode = (error: unknown, code: string) =>
   (error as NodeJS.ErrnoException)?.code === code;
-
-function ownsPrivateFile(info: { uid: number; mode: number }): boolean {
-  return info.uid === NodeProcess.getuid?.() && (info.mode & 0o077) === 0;
-}
 
 async function readRecord(path: string): Promise<RecordReadResult> {
   const file = await NodeFSP.open(
@@ -195,8 +191,7 @@ export function make(input: {
   readonly onRecovery: (pid: number) => void;
   readonly onError: (operation: string, error: unknown) => void;
 }) {
-  // Use Application Support even when the T3 home or the app lives on removable storage.
-  const directory = NodePath.join(input.appDataDirectory, directoryName);
+  const directory = recoveryDirectory(input.appDataDirectory);
   const scope = async () => {
     const appImage = isDarwin ? undefined : NodeProcess.env.APPIMAGE?.trim();
     const [home, executable, installation] = await Promise.all([
@@ -209,12 +204,6 @@ export function make(input: {
       .update(JSON.stringify([home, installation ?? executable]))
       .digest("hex");
     return { prefix, executable };
-  };
-  const privateDirectory = async () => {
-    const info = await NodeFSP.lstat(directory);
-    if (!info.isDirectory() || !ownsPrivateFile(info)) {
-      throw new Error("Backend recovery records must be in an owner-only directory");
-    }
   };
 
   return {
@@ -238,11 +227,11 @@ export function make(input: {
         ) {
           throw new Error("Could not verify desktop ownership of the backend");
         }
-        await NodeFSP.mkdir(directory, { mode: 0o700 }).catch((error) => {
+        await NodeFSP.mkdir(directory.path, { mode: 0o700 }).catch((error) => {
           if (!isErrorCode(error, "EEXIST")) throw error;
         });
-        await privateDirectory();
-        const path = NodePath.join(directory, `${prefix}.${NodeCrypto.randomUUID()}.json`);
+        await directory.verify();
+        const path = NodePath.join(directory.path, `${prefix}.${NodeCrypto.randomUUID()}.json`);
         const writePath = isDarwin ? path : `${path}.partial`;
         // Take the lock at creation so recovery can distinguish a partial write from a crash.
         {
@@ -267,9 +256,9 @@ export function make(input: {
     },
     async recover(signal: AbortSignal = new AbortController().signal): Promise<void> {
       try {
-        await privateDirectory();
+        await directory.verify();
         const { prefix } = await scope();
-        const records = (await NodeFSP.readdir(directory)).filter(
+        const records = (await NodeFSP.readdir(directory.path)).filter(
           (name) => name.startsWith(`${prefix}.`) && observedFileName.test(name),
         );
         if (records.length === 0) return;
@@ -277,7 +266,7 @@ export function make(input: {
         const [bootId, native] = await Promise.all([readBootId(), loadProcessIdentity()]);
         await Promise.all(
           records.map(async (name) => {
-            const path = NodePath.join(directory, name);
+            const path = NodePath.join(directory.path, name);
             try {
               const record = await readRecord(path);
               if (
