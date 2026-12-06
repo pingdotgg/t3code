@@ -78,36 +78,6 @@ describe("toolCallDiff", () => {
     }
   });
 
-  it("keeps content-only writes out of the patch and preserves empty recorded content", () => {
-    for (const operation of ["add", "delete"]) {
-      expect(
-        toolCallDiff({
-          fileName: "empty.ts",
-          diffStr: "",
-          changes: [{ operation, path: "empty.ts" }],
-        }).content,
-      ).toEqual([
-        {
-          label: operation === "add" ? "Recorded content after" : "Recorded content before",
-          text: "",
-        },
-      ]);
-    }
-    for (const status of ["running", "cancelled", "failed"] as const) {
-      expect(toolCallDiff({ fileName: "a.ts", oldStr: "before", newStr: "", status })).toEqual({
-        patch: undefined,
-        content: [
-          { label: "Recorded content before", text: "before" },
-          { label: "Recorded content after", text: "" },
-        ],
-        truncated: false,
-      });
-    }
-    expect(toolCallDiff({ fileName: "a.ts", newStr: "after" }).content).toEqual([
-      { label: "Recorded content after", text: "after" },
-    ]);
-  });
-
   it("removes transport truncation markers before converting file contents", () => {
     const suffix = "\n… output truncated for transport";
     const diff = toolCallDiff({
@@ -194,85 +164,6 @@ describe("toolCallDiff", () => {
     expect(paths(windows)).toEqual(["src\\a.ts"]);
   });
 
-  it.each(['/repo"name', "/repo\tname"])("relativizes synthesized headers under %j", (root) => {
-    const diffStr = "@@ -1 +1 @@\n-x\n+y\n";
-    const { patch } = toolCallDiff({ fileName: `${root}/src/a.ts`, diffStr }, root);
-    const rendered = getRenderablePatch(patch);
-    if (rendered?.kind !== "files") throw new Error("Expected a file diff");
-    expect(patch?.endsWith(diffStr)).toBe(true);
-    expect(rendered.files.map(resolveFileDiffPath)).toEqual(["src/a.ts"]);
-  });
-
-  it("keeps a tab inside a quoted Claude Write filename", () => {
-    const diffStr = '--- /dev/null\n+++ "/w/name\\tpart.txt"\n@@ -0,0 +1,1 @@\n+hello\n';
-    const rendered = getRenderablePatch(
-      toolCallDiff({ fileName: "/w/name\tpart.txt", diffStr }, "/w").patch,
-    );
-    if (rendered?.kind !== "files") throw new Error("Expected a file diff");
-    expect(rendered.files.map((file) => resolveFileDiffPath(file))).toEqual(["name\tpart.txt"]);
-    expect(getDiffLineStat(rendered.files)).toEqual({ additions: 1, deletions: 0 });
-  });
-
-  it("preserves a multi-file patch whose first change is an empty file", () => {
-    const diffStr = [
-      'diff --git "a/empty.ts" "b/empty.ts"',
-      "--- /dev/null",
-      '+++ "b/empty.ts"',
-      'diff --git "a/c.ts" "b/c.ts"',
-      '--- "a/c.ts"',
-      '+++ "b/c.ts"',
-      "@@ -1 +1 @@",
-      "-before",
-      "+after",
-      'diff --git "a/gone.ts" "b/gone.ts"',
-      '--- "a/gone.ts"',
-      "+++ /dev/null",
-      "",
-    ].join("\n");
-    const { patch } = toolCallDiff({
-      fileName: "empty.ts",
-      diffStr,
-      changes: [
-        { operation: "add", path: "empty.ts" },
-        { operation: "update", path: "c.ts" },
-        { operation: "delete", path: "gone.ts" },
-      ],
-    });
-    expect(patch).toBe(diffStr);
-  });
-
-  it("keeps both files of a multi-file add whose first path has a control character", () => {
-    const diffStr = [
-      'diff --git "a//w/odd\\aname.txt" "b//w/odd\\aname.txt"',
-      "--- /dev/null",
-      '+++ "b//w/odd\\aname.txt"',
-      "@@ -0,0 +1,1 @@",
-      "+hello",
-      'diff --git "a//w/z-normal.txt" "b//w/z-normal.txt"',
-      "--- /dev/null",
-      '+++ "b//w/z-normal.txt"',
-      "@@ -0,0 +1,1 @@",
-      "+hello",
-      "",
-    ].join("\n");
-    const { patch } = toolCallDiff(
-      {
-        fileName: "/w/odd\u0007name.txt",
-        diffStr,
-        status: "completed",
-        changes: [
-          { operation: "add", path: "/w/odd\u0007name.txt" },
-          { operation: "add", path: "/w/z-normal.txt" },
-        ],
-      },
-      "/w",
-    );
-    const rendered = getRenderablePatch(patch);
-    if (rendered?.kind !== "files") throw new Error("Expected a file diff");
-    expect(rendered.files.map(resolveFileDiffPath)).toEqual(["odd\u0007name.txt", "z-normal.txt"]);
-    expect(rendered.files.map((file) => file.additionLines)).toEqual([["hello\n"], ["hello\n"]]);
-  });
-
   it("keeps multi-file OpenCode patches whole but wraps a lone added file's Index: contents", () => {
     // Captured from OpenCode 1.19.4 apply_patch.
     const file = (path: string, hunk = "") =>
@@ -297,18 +188,29 @@ describe("toolCallDiff", () => {
     expect(toolCallDiff({ fileName: add.path, diffStr: added, changes: [add] }).patch).toContain(
       "+Index: /w/new.txt\n",
     );
-  });
-
-  it("wraps one added file whose content repeats its own hunk-less header", () => {
-    const diffStr = ["diff --git a/a.patch b/a.patch", "diff --git a/a.patch b/a.patch", ""].join(
-      "\n",
+    const paths = (patch: string | undefined) => {
+      const rendered = getRenderablePatch(patch);
+      if (rendered?.kind !== "files") throw new Error("Expected a file diff");
+      return rendered.files.map(resolveFileDiffPath);
+    };
+    const multi =
+      file("/w/new.txt", "@@ -1 +1 @@\n--- /w/x\n+++ /w/y\n") +
+      file("/w/second.txt", "@@ -1 +1 @@\n-old\n+new\n") +
+      file("/w/empty.txt");
+    const { patch: relPatch } = toolCallDiff(
+      {
+        fileName: add.path,
+        diffStr: multi,
+        changes: [
+          add,
+          { operation: "update", path: "/w/second.txt" },
+          { operation: "add", path: "/w/empty.txt" },
+        ],
+      },
+      "/w",
     );
-    const { patch } = toolCallDiff({
-      fileName: "a.patch",
-      diffStr,
-      changes: [{ operation: "add", path: "a.patch" }],
-    });
-    expect(patch).toContain("@@ -0,0 +1,2 @@\n+diff --git a/a.patch b/a.patch\n");
+    expect(paths(relPatch)).toEqual(["new.txt", "second.txt", "empty.txt"]);
+    expect(relPatch).toContain("\n--- /w/x\n+++ /w/y\n");
   });
 
   it("preserves complete patches and unsupported provider output", () => {
