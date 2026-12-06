@@ -3034,7 +3034,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       cursor,
       rangeEnd,
       needsLeadingSpace ? ` ${text}` : text,
-      options?.citationCommentAnchor || options?.clipboardData
+      options?.citationCommentAnchor || options?.clipboardPaste
         ? {
             ...(options.citationCommentAnchor
               ? {
@@ -3046,7 +3046,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   focusEditorAfterReplace: false,
                 }
               : {}),
-            ...(options.clipboardData ? { fromPaste: true } : {}),
+            ...(options.clipboardPaste ? { fromPaste: true } : {}),
+            ...(options.focus === false ? { focusEditorAfterReplace: false } : {}),
           }
         : options?.focus === false
           ? { focusEditorAfterReplace: false }
@@ -3641,7 +3642,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           focusComposer();
           return true;
         }
-        return insertComposerTextAtEndStable(paste.text);
+        return insertComposerTextAtEndStable(paste.text, { clipboardPaste: paste });
       },
       citeAssistantText: (citation, sourceAnchor) =>
         insertComposerTextStable(
