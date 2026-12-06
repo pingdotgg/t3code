@@ -244,7 +244,6 @@ export class PullRequestService extends Context.Service<
       projectId: ProjectId,
       options?: {
         readonly pushed?: boolean;
-        readonly pushedRepository?: PullRequestRefreshRepository;
       },
     ) => Effect.Effect<void>;
     /** Project and remote lookups inside `effect` read once per filter, e.g. across one sync sweep. */
@@ -4283,7 +4282,7 @@ export const make = Effect.gen(function* () {
       readonly key?: string;
       readonly canonicalKey?: string | null;
     },
-    initialProjectIds: ReadonlyArray<ProjectId> = [],
+    initialProjectIds: ReadonlyArray<ProjectId>,
   ): {
     readonly projectIds: ReadonlyArray<ProjectId>;
     readonly entries: ReadonlyArray<{
@@ -4513,7 +4512,6 @@ export const make = Effect.gen(function* () {
     projectId: ProjectId,
     options?: {
       readonly pushed?: boolean;
-      readonly pushedRepository?: PullRequestRefreshRepository;
       readonly knownRepository?: PullRequestRefreshRepository & {
         readonly canonicalKey?: string | null;
       };
@@ -4573,16 +4571,6 @@ export const make = Effect.gen(function* () {
           affectedProjectIds.add(matchedId);
         }
       }
-      if (options?.pushed === true && options.pushedRepository !== undefined) {
-        recordRepository(options.pushedRepository.host, options.pushedRepository.repository);
-        const matched = matchingProjectsForRepo(indexedReposByProjectId, options.pushedRepository);
-        for (const matchedId of matched.projectIds) {
-          affectedProjectIds.add(matchedId);
-        }
-        for (const entry of matched.entries) {
-          recordIndexedRepository(entry.repo);
-        }
-      }
     } else {
       // Without a confirmed full workspace index, avoid blocking on unrelated workspace discovery;
       // invalidate the known project and repository scopes and emit a conservative unscoped refresh.
@@ -4595,9 +4583,6 @@ export const make = Effect.gen(function* () {
         for (const repo of single?.reposByProjectId.get(projectId) ?? []) {
           recordIndexedRepository(repo);
         }
-      }
-      if (options?.pushed === true && options.pushedRepository !== undefined) {
-        recordRepository(options.pushedRepository.host, options.pushedRepository.repository);
       }
     }
     const epoch = ++epochCounter;
@@ -4614,10 +4599,10 @@ export const make = Effect.gen(function* () {
         yield* readCache.invalidate(repoScope);
       }
     }
-    // Without confirmed workspace membership or the pushed repository identity, emit an unscoped
-    // refresh so every affected reader sees the new epoch without blocking on workspace discovery.
+    // Without confirmed workspace membership, or after a push that can touch any repository, emit
+    // an unscoped refresh so every affected reader sees the new epoch without workspace discovery.
     const scope: PullRequestRefreshScope | undefined =
-      !indexFresh || (options?.pushed === true && options.pushedRepository === undefined)
+      !indexFresh || options?.pushed === true
         ? undefined
         : {
             projectId,

@@ -92,10 +92,11 @@ import { bumpMcpGatewayRevision, mcpGatewayRevision } from "./mcpGatewayRevision
 
 export type { ServerConfigProjection } from "./serverConfigProjection.ts";
 
-function diagnosticsHistorySinceTimestamp(
+export function diagnosticsHistorySinceTimestamp(
   previous: Option.Option<{
     readonly windowMs: number;
     readonly bucketMs: number;
+    readonly retainedSampleCount: number;
     readonly buckets: ReadonlyArray<{ readonly startedAt: DateTime.Utc }>;
   }>,
   input: { readonly sinceTimestamp?: number | undefined },
@@ -104,7 +105,10 @@ function diagnosticsHistorySinceTimestamp(
     return undefined;
   }
   const prev = previous.value;
+  // A failed native read returns zero-filled buckets with no samples. Request full history next
+  // so recovered samples backfill those buckets instead of only the incremental tail.
   if (
+    !(prev.retainedSampleCount > 0) ||
     !Array.isArray(prev.buckets) ||
     prev.buckets.length === 0 ||
     typeof prev.windowMs !== "number" ||

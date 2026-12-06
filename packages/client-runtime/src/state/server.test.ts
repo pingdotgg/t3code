@@ -49,6 +49,7 @@ import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
 import type { RpcSession } from "../rpc/session.ts";
 import {
   createServerEnvironmentAtoms,
+  diagnosticsHistorySinceTimestamp,
   type FetchedMachineCatalog,
   hydrateUsageSummary,
   makeEnvironmentServerWelcomeState,
@@ -1770,6 +1771,19 @@ describe("resource telemetry history", () => {
         }
       }),
   );
+
+  it("requests full history after a read with no retained samples so recovered samples backfill", () => {
+    const lastBucketStartMs = Date.parse("2026-06-17T12:00:50.000Z");
+    const previous = (retainedSampleCount: number) =>
+      Option.some({
+        windowMs: 60_000,
+        bucketMs: 10_000,
+        retainedSampleCount,
+        buckets: [{ startedAt: DateTime.makeUnsafe(lastBucketStartMs) }],
+      });
+    expect(diagnosticsHistorySinceTimestamp(previous(0), {})).toBeUndefined();
+    expect(diagnosticsHistorySinceTimestamp(previous(3), {})).toBe(lastBucketStartMs);
+  });
 
   it("rejects incremental merge when windowStartMs cuts through a retained bucket without replacement", () => {
     const baseMs = Date.parse("2026-06-17T12:00:00.000Z");

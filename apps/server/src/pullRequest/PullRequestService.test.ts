@@ -2958,16 +2958,12 @@ it.effect(
       // any asserted events are published, then warm the passive workspace repo index.
       yield* service.invalidate({}, { notifyReaders: true });
       yield* service.list({ state: "open" });
-      const scopedFiber = yield* startRefreshCollector(service.subscribeRefreshEvents, 6);
-      const legacyFiber = yield* startRefreshCollector(service.subscribeRefreshes, 6);
+      const scopedFiber = yield* startRefreshCollector(service.subscribeRefreshEvents, 5);
+      const legacyFiber = yield* startRefreshCollector(service.subscribeRefreshes, 5);
 
       const ref = { projectId: "p1" as ProjectId, repository: "acme/web", number: 1 };
       yield* service.refreshAfterTurn("p1" as ProjectId);
       yield* service.refreshAfterTurn("p2" as ProjectId, { pushed: true });
-      yield* service.refreshAfterTurn("p1" as ProjectId, {
-        pushed: true,
-        pushedRepository: { host: "github.com", repository: "acme/api" },
-      });
       yield* service.invalidate({ reference: ref }, { notifyReaders: true });
       yield* service.update({ ...ref, title: "Updated" });
       yield* service.invalidate({}, { notifyReaders: true });
@@ -2984,7 +2980,7 @@ it.effect(
       assert.isAbove(streamId!.length, 0);
       assert.notStrictEqual(restartedInitial.streamId, streamId);
 
-      assert.deepStrictEqual(legacy, [2, 3, 4, 5, 6, 7]);
+      assert.deepStrictEqual(legacy, [2, 3, 4, 5, 6]);
       assert.deepStrictEqual(scoped, [
         {
           revision: 2,
@@ -3006,13 +3002,16 @@ it.effect(
           streamId,
           scope: {
             projectId: ProjectId.make("p1"),
-            projectIds: [ProjectId.make("p1"), ProjectId.make("p2")],
-            repositories: [
-              { host: "github.com", repository: "acme/web" },
-              { host: "github.com", repository: "acme/api" },
-            ],
+            projectIds: [ProjectId.make("p1")],
+            repositories: [{ host: "github.com", repository: "acme/web" }],
+            reference: {
+              projectId: ProjectId.make("p1"),
+              host: "github.com",
+              repository: "acme/web",
+              number: 1,
+            },
           },
-          reason: "turn-pushed",
+          reason: "invalidate",
         },
         {
           revision: 5,
@@ -3028,35 +3027,19 @@ it.effect(
               number: 1,
             },
           },
-          reason: "invalidate",
-        },
-        {
-          revision: 6,
-          streamId,
-          scope: {
-            projectId: ProjectId.make("p1"),
-            projectIds: [ProjectId.make("p1")],
-            repositories: [{ host: "github.com", repository: "acme/web" }],
-            reference: {
-              projectId: ProjectId.make("p1"),
-              host: "github.com",
-              repository: "acme/web",
-              number: 1,
-            },
-          },
           reason: "mutation",
         },
-        { revision: 7, streamId, reason: "invalidate" },
+        { revision: 6, streamId, reason: "invalidate" },
       ]);
     }),
 );
 
 it.effect(
-  "invalidates sibling checkouts without workspace discovery on mutation completion and scopes pushed turns accurately",
+  "invalidates sibling checkouts without workspace discovery on mutation completion and pushed turns",
   () =>
     Effect.gen(function* () {
       let title = "Initial";
-      let apiTitle = "API Initial";
+      const apiTitle = "API Initial";
       let listShellsCalls = 0;
       const provider = fakePullRequestProvider(SourceControlProviderKind.make("github"), {
         getChangeRequest: ({ repository }) =>
@@ -3087,7 +3070,7 @@ it.effect(
       });
 
       yield* service.invalidate({}, { notifyReaders: true });
-      const scopedFiber = yield* startRefreshCollector(service.subscribeRefreshEvents, 4);
+      const scopedFiber = yield* startRefreshCollector(service.subscribeRefreshEvents, 3);
 
       const refP1 = { projectId: "p1" as ProjectId, repository: "acme/web", number: 1 };
       const refP2 = { projectId: "p2" as ProjectId, repository: "acme/web", number: 1 };
@@ -3122,16 +3105,6 @@ it.effect(
       assert.strictEqual(listShellsCalls, scansBeforeWarmMutation);
       assert.strictEqual((yield* service.summary(refP2))?.title, "After warm mutation");
 
-      // Warm pushed turn in p1 targeting p3's repository uses the cached workspace index without
-      // extra workspace discovery, invalidates p1/p2/p3, and scopes the event to them.
-      apiTitle = "API After cross-repo push";
-      yield* service.refreshAfterTurn("p1" as ProjectId, {
-        pushed: true,
-        pushedRepository: { host: "github.com", repository: "acme/api" },
-      });
-      assert.strictEqual(listShellsCalls, scansBeforeWarmMutation);
-      assert.strictEqual((yield* service.summary(refP3))?.title, "API After cross-repo push");
-
       const scoped = Array.from(yield* Fiber.join(scopedFiber));
       const streamId = scoped[0]?.streamId;
       assert.isString(streamId);
@@ -3171,19 +3144,6 @@ it.effect(
             },
           },
           reason: "mutation",
-        },
-        {
-          revision: 5,
-          streamId,
-          scope: {
-            projectId: ProjectId.make("p1"),
-            projectIds: [ProjectId.make("p1"), ProjectId.make("p2"), ProjectId.make("p3")],
-            repositories: [
-              { host: "github.com", repository: "acme/web" },
-              { host: "github.com", repository: "acme/api" },
-            ],
-          },
-          reason: "turn-pushed",
         },
       ]);
     }),
