@@ -759,9 +759,13 @@ describe("deriveAvailableRevertTurnCounts", () => {
     } as unknown as ReturnType<typeof makeThreadProjectionFixture>;
   }
 
-  it.each([false, true])(
-    "offers conversation-only edit after the failed source run (delivered=%s)",
-    (delivered) => {
+  it.each([
+    [false, "inline"],
+    [true, "inline"],
+    [true, "injected"],
+  ] as const)(
+    "offers conversation-only edit after the failed source run (delivered=%s, handoff=%s)",
+    (delivered, handoffDelivery) => {
       const base = projection({ providerSessionId: ProviderSessionId.make("session") });
       const [a, b, c] = [base.runs[0]!, base.runs[1]!, base.runs[2]!];
       const handoffId = ContextHandoffId.make("handoff");
@@ -813,6 +817,7 @@ describe("deriveAvailableRevertTurnCounts", () => {
             coveredRunOrdinals: { from: 1, to: 1 },
             strategy: "full_thread_summary",
             status: "ready",
+            delivery: { nativeThreadId: "native", status: handoffDelivery, itemIds: [] },
           },
         ],
       };
@@ -839,7 +844,8 @@ describe("deriveAvailableRevertTurnCounts", () => {
         availableRevertTurnCounts: deriveAvailableRevertTurnCounts(state),
         threadStartCheckpointAvailable: true,
       });
-      expect(targets.get(MessageId.make(b.id))).toBe(1);
+      // Only an inline handoff can be resent after the server rewinds the provider conversation.
+      expect(targets.get(MessageId.make(b.id))).toBe(handoffDelivery === "inline" ? 1 : undefined);
       expect(targets.get(MessageId.make(c.id))).toBe(2);
       const checkpoint = findRevertCheckpoint(state, 1);
       expect(checkpoint?.id).toBe("before-b");

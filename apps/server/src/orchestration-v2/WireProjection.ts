@@ -317,8 +317,21 @@ export function projectTurnItemForDetail(item: OrchestrationV2TurnItem): Orchest
 export function projectContextHandoffForWire(
   handoff: OrchestrationV2ContextHandoff,
 ): OrchestrationV2ContextHandoff {
-  const { history: _history, delivery: _delivery, ...projected } = handoff;
-  return { ...projected, summaryText: "" };
+  const { history: _history, delivery, ...projected } = handoff;
+  // Clients read the delivery status to offer a rewind the server accepts; item ids stay server-side.
+  return {
+    ...projected,
+    summaryText: "",
+    ...(delivery === undefined
+      ? {}
+      : {
+          delivery: {
+            nativeThreadId: delivery.nativeThreadId,
+            status: delivery.status,
+            itemIds: [],
+          },
+        }),
+  };
 }
 
 export function projectThreadProjectionForWire(

@@ -1756,7 +1756,8 @@ export function deriveAvailableRevertTurnCounts(projection: ThreadStructure | nu
   for (const run of projection.runs) {
     if (
       providerThread.firstRunOrdinal === run.ordinal + 1 &&
-      findProviderHandoffAtRewindBoundary(providerThread, run, projection.contextHandoffs) &&
+      findProviderHandoffAtRewindBoundary(providerThread, run, projection.contextHandoffs)?.delivery
+        ?.status === "inline" &&
       findRevertCheckpoint(projection, run.ordinal)?.conversationOnly
     ) {
       available.set(run.id, run.ordinal);
