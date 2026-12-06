@@ -104,8 +104,9 @@ function stripInlineTerminalLabels(prompt: string, headers: ReadonlyArray<string
 export function recallableComposerPrompt(
   messageText: string,
   keptContextIds: ReadonlySet<string> = new Set(),
+  options?: { readonly preserveWhitespace?: boolean },
 ): string {
-  let prompt = messageText.trim();
+  let prompt = options?.preserveWhitespace ? messageText : messageText.trim();
   if (prompt.startsWith(CLAUDE_ULTRATHINK_PREFIX)) {
     prompt = prompt.slice(CLAUDE_ULTRATHINK_PREFIX.length);
   }
@@ -149,7 +150,7 @@ export function recallableComposerPrompt(
   ) {
     return "";
   }
-  return trimmed;
+  return options?.preserveWhitespace && trimmed.length > 0 ? prompt : trimmed;
 }
 
 /**
@@ -159,6 +160,7 @@ export function recallableComposerPrompt(
 export function recallComposerMessage(
   message: Pick<ComposerPromptHistoryMessage, "text" | "context">,
   attachmentChips: ReadonlyMap<string, string> = new Map(),
+  options?: { readonly preserveWhitespace?: boolean },
 ): Pick<ComposerPromptHistoryEntry, "prompt" | "mentions"> {
   const records = message.context?.records ?? [];
   const threadRecords = records.filter(isThreadContextRecord);
@@ -171,6 +173,7 @@ export function recallComposerMessage(
           ...[...threadRecords, ...environmentRecords].map((record) => record.contextId),
           ...attachmentChips.keys(),
         ]),
+        options,
       ),
       (occurrence) => attachmentChips.get(occurrence.contextId) ?? occurrence.source,
     ),
