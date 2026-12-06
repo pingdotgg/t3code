@@ -471,17 +471,17 @@ function transformNativeMarkdown(
           }
           const next = node.children[index + 1];
           if (
-            next?.type === "heading" &&
-            next.position?.start.offset !== undefined &&
+            next?.type !== "html" &&
+            next?.position?.start.offset !== undefined &&
             child.position?.end.line === next.position.start.line - 1
           ) {
-            let headingStart = next.position.start.offset;
-            while (headingStart > 0 && !/[\r\n]/.test(source[headingStart - 1]!)) headingStart -= 1;
-            const headingPrefix = /^[ \t>]*/.exec(source.slice(headingStart))?.[0] ?? "";
+            let boundaryStart = next.position.start.offset;
+            while (boundaryStart > 0 && !/[\r\n]/.test(source[boundaryStart - 1]!))
+              boundaryStart -= 1;
             tableEdits.push({
-              start: headingStart,
-              end: headingStart + headingPrefix.length,
-              content: `${headingPrefix.trimEnd()}${ending}${headingPrefix}`,
+              start: boundaryStart,
+              end: boundaryStart,
+              content: `${markers.trimEnd()}${ending}`,
             });
           }
           if (PIPELESS_ALIGNED_DELIMITER.test(delimiter)) {
@@ -532,7 +532,7 @@ function mayNeedTableNormalization(markdown: string): boolean {
   return false;
 }
 
-/** md4c needs paragraph starts and a pipe in aligned one-column delimiters. */
+/** md4c needs explicit table boundaries and a pipe in aligned one-column delimiters. */
 export function markdownWithTableBreaks(markdown: string): string {
   return transformNativeMarkdown(markdown, undefined, true);
 }

@@ -57,6 +57,20 @@ describe("tables right under a line of text", () => {
     expect(markdownWithTableBreaks(piped)).toBe(expected);
   });
 
+  it("keeps adjacent fenced code and other block siblings outside a normalized table", () => {
+    for (const following of [
+      "~~~sh\n  echo hi\n  ~~~",
+      "```sh\n  echo hi\n  ```",
+      "- Next",
+      "> Quoted",
+    ]) {
+      const source = `- Intro\n\n  Name\n  :---:\n  Alice\n  ${following}`;
+      const expected = `- Intro\n\n  Name\n  | :---: |\n  Alice\n\n  ${following}`;
+      expect(markdownWithTableBreaks(source)).toBe(expected);
+      expect(markdownWithTableBreaks(expected)).toBe(expected);
+    }
+  });
+
   it("leaves Markdown that already renders alone", () => {
     for (const markdown of [
       `Companies on file\n\n${table}`,
