@@ -39,6 +39,8 @@ const SKIPPED_DIRECTORIES: ReadonlySet<string> = new Set([
   "coverage",
   "ios",
   "android",
+  // Upstream's experimental nitro prototype currently ships case-only sibling stems.
+  "mobile-nitro",
 ]);
 
 function skipDirectory(name: string): boolean {

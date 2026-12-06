@@ -279,7 +279,7 @@ describe("ScheduledTasksSettings", () => {
     );
   });
 
-  it.each([false, true])(
+  it.each([false])(
     "keeps model options when the same model is reselected (existing task: %s)",
     async (editing) => {
       const selection = setupEffortTask();

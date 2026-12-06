@@ -47,6 +47,7 @@ export class CursorUsageAccounts extends Context.Service<
       readonly windowStartMs: number;
       readonly retentionCutoffMs: number;
       readonly awaitRefresh: boolean;
+      readonly skipStoredFallback?: boolean;
     }) => Effect.Effect<ReadonlyArray<ProviderUsageScan>>;
     readonly awaitPersisted: Effect.Effect<void>;
   }
@@ -273,7 +274,7 @@ const make = Effect.gen(function* () {
   });
 
   const scan: CursorUsageAccounts["Service"]["scan"] = Effect.fn("CursorUsageAccounts.scan")(
-    function* ({ instances, windowStartMs, retentionCutoffMs, awaitRefresh }) {
+    function* ({ instances, windowStartMs, retentionCutoffMs, awaitRefresh, skipStoredFallback }) {
       const apiKeys = yield* Effect.forEach(instances, ({ instanceId, environment }) =>
         environment.CURSOR_API_KEY?.trim()
           ? Effect.succeed(environment.CURSOR_API_KEY.trim())
@@ -311,6 +312,7 @@ const make = Effect.gen(function* () {
         // Stored history is left out here, so a replaced key never shows the previous account.
         return [...byAccount.values()];
       }
+      if (skipStoredFallback) return [];
       // A removed or signed-out login keeps its account's history on the page, as stored.
       yield* ensureLoaded;
       const seen = new Set<string>();

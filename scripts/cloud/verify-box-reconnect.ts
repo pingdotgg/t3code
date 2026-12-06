@@ -35,12 +35,14 @@ import {
   EMPTY_CONNECTION_CATALOG_DOCUMENT,
   Persistence,
   PlatformConnectionSource,
+  forgetRemovedConnectionsInCatalog,
   putRemoteDpopTokenInCatalog,
   registerConnectionInCatalog,
   removeCatalogValue,
   removeConnectionFromCatalog,
   replaceCatalogValue,
   setConnectionEnabledInCatalog,
+  setConnectionPinnedInCatalog,
   setRoutesInCatalog,
 } from "@t3tools/client-runtime/platform";
 import { ManagedRelay } from "@t3tools/client-runtime/relay";
@@ -265,6 +267,8 @@ const memoryStorageLayer = Layer.effectContext(
     const targets = Persistence.ConnectionTargetStore.of({
       list: Effect.map(read, (document) => document.targets),
       listDisabled: Effect.map(read, (document) => document.disabledEnvironmentIds),
+      listRemoved: Effect.map(read, (document) => document.removedEnvironmentIds ?? []),
+      listPinned: Effect.map(read, (document) => document.pinnedEnvironmentIds),
     });
     const registrations = Persistence.ConnectionRegistrationStore.of({
       register: (registration, routes) =>
@@ -275,6 +279,9 @@ const memoryStorageLayer = Layer.effectContext(
         update((document) => removeConnectionFromCatalog(document, environmentId)),
       setEnabled: (environmentId, enabled) =>
         update((document) => setConnectionEnabledInCatalog(document, environmentId, enabled)),
+      forgetRemoved: update((document) => forgetRemovedConnectionsInCatalog(document)),
+      setPinned: (environmentId, pinned) =>
+        update((document) => setConnectionPinnedInCatalog(document, environmentId, pinned)),
     });
     const profiles = ProfileStore.make({
       get: (connectionId) =>
@@ -453,6 +460,9 @@ const platformLayer = (
         relayUrl: "http://relay.invalid",
         listEnvironments: notSignedIn,
         listDevices: notSignedIn,
+        listHostRequests: notSignedIn,
+        approveHostRequest: notSignedIn,
+        rejectHostRequest: notSignedIn,
         createEnvironmentLinkChallenge: notSignedIn,
         linkEnvironment: notSignedIn,
         unlinkEnvironment: notSignedIn,

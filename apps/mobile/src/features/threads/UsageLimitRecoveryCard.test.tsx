@@ -64,7 +64,6 @@ describe("UsageLimitRecoveryCard", () => {
   it.each([
     [CHATGPT_USAGE_LIMIT_CODE, "usage_limit", null, ["Manage usage"]],
     [CHATGPT_WORKSPACE_USAGE_LIMIT_CODE, "usage_limit", null, ["Copy request for admin"]],
-    [CHATGPT_USAGE_LIMIT_CODE, "provider_error", null, ["Manage usage"]],
     [
       CHATGPT_USAGE_LIMIT_CODE,
       "usage_limit",

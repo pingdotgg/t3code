@@ -164,6 +164,10 @@ const expectedUpstreamAbove51: ReadonlyArray<readonly [number, string]> = [
   [127, "ScheduledRunPromptIndex"],
   [128, "RunRestartContinuationIndex"],
   [129, "PendingSettleScripts"],
+  [130, "CleanMessageSearchIndex"],
+  [131, "WorkflowRunResultPreviews"],
+  [132, "DropCommandReceiptSequenceIndex"],
+  [133, "StripStoredToolOutputImageBytes"],
 ];
 /** Upstream migrations newer than any fork-era ledger, which a moved ledger still runs. */
 const upstreamAfterForkEra = expectedUpstreamAbove51.filter(([id]) => id > 56);
