@@ -661,4 +661,107 @@ describe("makeEnvironmentThreadState text-delta resync", () => {
         expect(Option.getOrNull(finalState.data)).toEqual(legacyState.projection);
       }).pipe(Effect.scoped),
   );
+
+  it.effect(
+    "drops live to synchronizing when a warm resume receives a mismatched delta and synchronized in one chunk",
+    () =>
+      Effect.gen(function* () {
+        const firstStream = yield* Queue.unbounded<OrchestrationV2ThreadStreamItem>();
+        const thirdStream = yield* Queue.unbounded<OrchestrationV2ThreadStreamItem>();
+        const reachedLive = yield* Deferred.make<void>();
+        const droppedToSync = yield* Deferred.make<void>();
+        let postReplaceLiveCount = 0;
+        let replaced = false;
+
+        const harness = yield* makeDeltaHarness(
+          (attempt) => {
+            if (attempt === 1) return Stream.fromQueue(firstStream);
+            if (attempt === 2) {
+              // Same-chunk replay + synchronized marker (batched sync framing).
+              return Stream.fromArray<OrchestrationV2ThreadStreamItem>([
+                {
+                  kind: "text-delta",
+                  sequence: 12,
+                  target: "message",
+                  id: MESSAGE_ID,
+                  mirrorItemId: ITEM_ID,
+                  offset: 99,
+                  chunk: "CORRUPT",
+                  occurredAt: LATER,
+                },
+                { kind: "synchronized" },
+              ]);
+            }
+            return Stream.fromQueue(thirdStream);
+          },
+          {
+            onObserved: (value) =>
+              Effect.gen(function* () {
+                if (!replaced) {
+                  if (value.sequence === 11 && value.status === "live") {
+                    yield* Deferred.succeed(reachedLive, undefined);
+                  }
+                  return;
+                }
+                if (value.status === "synchronizing") {
+                  yield* Deferred.succeed(droppedToSync, undefined);
+                } else if (value.status === "live" && value.sequence < 15) {
+                  postReplaceLiveCount += 1;
+                }
+              }),
+          },
+        );
+
+        // Reach live at sequence 11 ("Hello").
+        yield* Queue.offerAll(firstStream, [
+          { kind: "synchronized" },
+          {
+            kind: "text-delta",
+            sequence: 11,
+            target: "message",
+            id: MESSAGE_ID,
+            mirrorItemId: ITEM_ID,
+            offset: 3,
+            chunk: "lo",
+            occurredAt: LATER,
+          },
+        ]);
+        yield* Deferred.await(reachedLive);
+
+        // Warm resume keeps status "live" until attempt 2 arrives; attempt 2 sends a mismatched
+        // delta + synchronized in one chunk and must drop to "synchronizing" and force a snapshot.
+        replaced = true;
+        yield* harness.replaceSession;
+        yield* harness.waitForSubscription(3);
+        yield* Deferred.await(droppedToSync);
+
+        expect(postReplaceLiveCount).toBe(0);
+        expect(harness.inputs[1]).toMatchObject({
+          threadId: v2ThreadId,
+          afterSequence: 11,
+          acceptTextDeltas: true,
+        });
+        expect("afterSequence" in harness.inputs[2]!).toBe(false);
+        expect(harness.inputs[2]).toMatchObject({ threadId: v2ThreadId, acceptTextDeltas: true });
+
+        const beforeRepair = yield* SubscriptionRef.get(harness.threadState);
+        expect(beforeRepair.status).toBe("synchronizing");
+        expect(beforeRepair.sequence).toBe(11);
+        expect(Option.getOrNull(beforeRepair.data)?.messages[0]?.text).toBe("Hello");
+
+        // Same-chunk snapshot + synchronized heals cleanly back to live.
+        yield* Queue.offerAll(thirdStream, [
+          {
+            kind: "snapshot",
+            snapshotSequence: 15,
+            projection: streamingProjection("Hello warm-healed!", false),
+          },
+          { kind: "synchronized" },
+        ]);
+        const healed = yield* harness.waitForState(
+          (value) => value.sequence === 15 && value.status === "live",
+        );
+        expect(Option.getOrNull(healed.data)?.messages[0]?.text).toBe("Hello warm-healed!");
+      }).pipe(Effect.scoped),
+  );
 });
