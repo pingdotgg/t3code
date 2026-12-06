@@ -414,28 +414,31 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
       ),
   );
 
-  it.effect("names the helper output when browser suppression cannot be verified", () =>
-    Effect.gen(function* () {
-      if ((yield* HostProcess.Platform) === "win32") return;
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const directory = yield* fs.makeTempDirectoryScoped();
-      const shimDirectory = path.join(directory, "shims");
-      yield* fs.makeDirectory(shimDirectory);
-      const shim = path.join(shimDirectory, "node");
-      yield* fs.writeFileString(shim, `#!/bin/sh\necho "mise ERROR no node installed" >&2\n`);
-      yield* fs.chmod(shim, 0o755);
-      const error = yield* prepareAntigravityProfile({
-        profileDirectory: path.join(directory, "profile"),
-        baseEnv: { PATH: `${shimDirectory}:/usr/bin:/bin` },
-      }).pipe(Effect.flip);
-      expect(error.detail).toBe(
-        "Antigravity browser suppression could not be verified. Helper output: mise ERROR no node installed",
-      );
-    }).pipe(
-      Effect.provideService(HostProcess.IsExecutable, true),
-      Effect.provideService(HostProcess.ExecutablePath, "/packaged/t3"),
-    ),
+  it.effect(
+    "says why browser suppression cannot be verified, keeping helper output in the cause",
+    () =>
+      Effect.gen(function* () {
+        if ((yield* HostProcess.Platform) === "win32") return;
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const directory = yield* fs.makeTempDirectoryScoped();
+        const shimDirectory = path.join(directory, "shims");
+        yield* fs.makeDirectory(shimDirectory);
+        const shim = path.join(shimDirectory, "node");
+        yield* fs.writeFileString(shim, `#!/bin/sh\necho "mise ERROR no node installed" >&2\n`);
+        yield* fs.chmod(shim, 0o755);
+        const error = yield* prepareAntigravityProfile({
+          profileDirectory: path.join(directory, "profile"),
+          baseEnv: { PATH: `${shimDirectory}:/usr/bin:/bin` },
+        }).pipe(Effect.flip);
+        expect(error.detail).toBe(
+          "Antigravity browser suppression could not be verified: the Node.js helper did not report the browser launch.",
+        );
+        expect(error.cause).toMatchObject({ stderr: "mise ERROR no node installed\n" });
+      }).pipe(
+        Effect.provideService(HostProcess.IsExecutable, true),
+        Effect.provideService(HostProcess.ExecutablePath, "/packaged/t3"),
+      ),
   );
 
   it.effect("preflights the no-browser helper and creates private directories only", () =>

@@ -519,19 +519,21 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
     );
     // Version-manager shims and Node itself can print to stderr around the helper's marker line.
     const expectedLine = `${ANTIGRAVITY_AUTH_BROWSER_MARKER}"${browserPreflightUrl}"`;
-    if (
-      Number(exitCode) !== 0 ||
-      stdout.bytes !== 0 ||
-      stdout.truncated ||
-      stderr.truncated ||
-      !stderr.text.split(/\r?\n/).includes(expectedLine)
-    ) {
-      const output = `${stdout.text}${stderr.text}`.trim();
-      return yield* authSupportError(
-        output.length === 0
-          ? "Antigravity browser suppression could not be verified."
-          : `Antigravity browser suppression could not be verified. Helper output: ${output}`,
-      );
+    const reason =
+      Number(exitCode) !== 0
+        ? `the Node.js helper exited with code ${Number(exitCode)}`
+        : stdout.bytes !== 0 || stdout.truncated
+          ? "the Node.js helper wrote to stdout"
+          : stderr.truncated
+            ? "the Node.js helper wrote too much to stderr"
+            : !stderr.text.split(/\r?\n/).includes(expectedLine)
+              ? "the Node.js helper did not report the browser launch"
+              : undefined;
+    if (reason !== undefined) {
+      return yield* new AcpErrors.AcpTransportError({
+        detail: `Antigravity browser suppression could not be verified: ${reason}.`,
+        cause: { exitCode: Number(exitCode), stdout: stdout.text, stderr: stderr.text },
+      });
     }
   }).pipe(
     Effect.scoped,
