@@ -297,6 +297,45 @@ export const resolveDirectBearerWebSocketConnection = Effect.fn(
   };
 });
 
+/** The HTTP request the server sees for an upgrade, which a DPoP proof for it names. */
+const upgradeRequestUrl = (url: URL) =>
+  `${url.protocol === "wss:" ? "https:" : "http:"}//${url.host}${url.pathname}`;
+
+/**
+ * The RPC socket with its DPoP credential in the upgrade headers, for platforms whose
+ * WebSocket can set them. It needs no ticket request first.
+ */
+export const resolveDirectDpopWebSocketConnection = Effect.fn(
+  "clientRuntime.authorization.resolveDirectDpopWebSocketConnection",
+)(function* <E = never>(input: {
+  readonly wsBaseUrl: string;
+  readonly accessToken: string;
+  readonly createProof: (input: {
+    readonly method: "GET" | "POST";
+    readonly url: string;
+    readonly accessToken: string;
+  }) => Effect.Effect<string, E>;
+  readonly clientMetadata?: AuthClientPresentationMetadata;
+  readonly connectionMethod?: ClientConnectionMethod;
+}) {
+  const url = rpcSocketUrl(input.wsBaseUrl);
+  const dpop = yield* input.createProof({
+    method: "GET",
+    url: upgradeRequestUrl(url),
+    accessToken: input.accessToken,
+  });
+  appendClientConnectionParams(
+    url,
+    input.clientMetadata,
+    input.connectionMethod,
+    yield* readClientOwnerParams,
+  );
+  return {
+    socketUrl: url.toString(),
+    socketHeaders: { authorization: `DPoP ${input.accessToken}`, dpop },
+  };
+});
+
 export const resolveRemoteWebSocketConnectionUrl = Effect.fn(
   "clientRuntime.authorization.resolveRemoteWebSocketConnectionUrl",
 )(function* (input: {
@@ -367,7 +406,7 @@ export const resolveRemoteDpopWebSocketConnectionUrl = Effect.fn(
   const url = rpcSocketUrl(input.wsBaseUrl);
   const upgradeProof = yield* input.createProof({
     method: "GET",
-    url: `${url.protocol === "wss:" ? "https:" : "http:"}//${url.host}${url.pathname}`,
+    url: upgradeRequestUrl(url),
     accessToken: Redacted.value(issued.ticket),
   });
   url.searchParams.set("wsTicket", Redacted.value(issued.ticket));

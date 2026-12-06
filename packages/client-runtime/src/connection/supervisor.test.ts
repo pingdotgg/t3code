@@ -1516,9 +1516,13 @@ describe("EnvironmentSupervisor", () => {
       );
       const harness = yield* makeHarness({
         prepare: () =>
-          remoteAuthorization
-            .authorizeDpop({ expectedEnvironmentId: TARGET.environmentId })
-            .pipe(Effect.map((prepared) => ({ ...prepared, target: RELAY_TARGET }))),
+          remoteAuthorization.authorizeDpop({ expectedEnvironmentId: TARGET.environmentId }).pipe(
+            Effect.map((prepared) => ({
+              ...prepared,
+              label: prepared.label ?? RELAY_TARGET.label,
+              target: RELAY_TARGET,
+            })),
+          ),
       });
       const supervisor = yield* EnvironmentSupervisor.make(RELAY_ENTRY, {
         initiallyDesired: true,

@@ -6,6 +6,7 @@ import { vi } from "vite-plus/test";
 import { describe, expect, it } from "@effect/vitest";
 import { DpopProof } from "@t3tools/client-runtime/relay";
 import { verifyDpopProof } from "@t3tools/shared/dpop";
+import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 
 import { loadOrCreateDpopProofKeyPair, loadOrCreateProofKey } from "./dpop";
@@ -33,20 +34,44 @@ vi.mock("expo-crypto", () => ({
 
 const secureStore = new Map<string, string>();
 vi.mock("expo-secure-store", () => ({
-  getItemAsync: (key: string) => Promise.resolve(secureStore.get(key) ?? null),
+  getItem: (key: string) => secureStore.get(key) ?? null,
   setItemAsync: (key: string, value: string) => {
     secureStore.set(key, value);
     return Promise.resolve();
   },
 }));
 
+// An older native build has only the async functions.
+const nativeBuild = vi.hoisted(() => ({ sync: true }));
 vi.mock("expo", async () => {
   const { createNodeDpopKeysModule } = await import("./dpop.testing");
-  const dpopKeys = createNodeDpopKeysModule();
+  const { signDpopSync, ...rest } = createNodeDpopKeysModule();
+  const dpopKeys = {
+    ...rest,
+    get signDpopSync() {
+      return nativeBuild.sync ? signDpopSync : undefined;
+    },
+  };
   return { requireNativeModule: () => dpopKeys };
 });
 
 describe("mobile DPoP", () => {
+  it.effect("hashes SHA-256 in JS the same as Node crypto, across block boundaries", () =>
+    Effect.gen(function* () {
+      const digest = yield* Digest.Digest;
+      const offset = new Uint8Array([9, 9, ...new TextEncoder().encode("subarray")]).subarray(2);
+      // 55, 56 and 64 bytes are where the padding gains a block.
+      const inputs = [0, 1, 55, 56, 63, 64, 65, 119, 120].map((length) =>
+        new Uint8Array(length).fill(120),
+      );
+      for (const input of [...inputs, offset]) {
+        expect(yield* digest.digestHex(Digest.sha256, input)).toBe(
+          NodeCrypto.createHash("sha256").update(input).digest("hex"),
+        );
+      }
+    }).pipe(Effect.provide(Dpop.layer)),
+  );
+
   it.effect("persists and reuses the installation proof key", () =>
     Effect.gen(function* () {
       secureStore.clear();
@@ -57,24 +82,43 @@ describe("mobile DPoP", () => {
     }).pipe(Effect.provide(Dpop.layer)),
   );
 
-  it.effect("uses the key read at launch, and creates one on first use when none was stored", () =>
+  it.effect("rejects malformed persisted proof keys", () =>
     Effect.gen(function* () {
-      secureStore.clear();
-      Dpop.prewarmDpopProofKeyPair();
-      const created = yield* loadOrCreateDpopProofKeyPair();
-      expect(secureStore.has("t3code.cloud.dpop-proof-key")).toBe(true);
+      secureStore.set("t3code.cloud.dpop-proof-key", `{"kty":"EC","crv":"P-256","d":42}`);
 
-      Dpop.prewarmDpopProofKeyPair();
-      yield* Effect.promise(() => Promise.resolve());
-      // The launch read already holds the key, so the load does not read storage again.
-      secureStore.clear();
-      const reused = yield* loadOrCreateDpopProofKeyPair();
-      expect(reused.privateJwk).toEqual(created.privateJwk);
+      const error = yield* loadOrCreateDpopProofKeyPair().pipe(Effect.flip);
+
+      expect(error.message).toBe("Stored DPoP proof key is invalid.");
     }).pipe(Effect.provide(Dpop.layer)),
   );
 
-  it.effect("signs proofs that the relay's verifier accepts", () =>
+  it.effect("rejects a persisted key whose public half belongs to another key", () =>
     Effect.gen(function* () {
+      secureStore.clear();
+      const { privateJwk } = yield* loadOrCreateDpopProofKeyPair();
+      secureStore.clear();
+      const other = yield* loadOrCreateDpopProofKeyPair();
+      secureStore.set(
+        "t3code.cloud.dpop-proof-key",
+        JSON.stringify({ ...privateJwk, x: other.publicJwk.x, y: other.publicJwk.y }),
+      );
+
+      const loadError = yield* loadOrCreateDpopProofKeyPair().pipe(Effect.flip);
+      expect(loadError.message).toBe("Stored DPoP proof key is invalid.");
+
+      // A connect path signs without waiting for the check, so the first signature fails instead.
+      const key = yield* loadOrCreateProofKey();
+      const signError = yield* key.sign(new Uint8Array([1])).pipe(Effect.flip);
+      expect(signError.message).toBe("Stored DPoP proof key is invalid.");
+    }),
+  );
+
+  it.effect.each([
+    { build: "sync", sync: true },
+    { build: "async-only", sync: false },
+  ])("signs proofs that the relay's verifier accepts ($build)", ({ sync }) =>
+    Effect.gen(function* () {
+      nativeBuild.sync = sync;
       secureStore.clear();
       const key = yield* loadOrCreateProofKey();
       const url = "https://relay.t3.codes/v1/environments";

@@ -2,6 +2,8 @@ import { ClientCapabilities, PlatformConnectionSource } from "@t3tools/client-ru
 import {
   ConnectionBlockedError,
   ConnectionTransientError,
+  Connectivity,
+  type NetworkStatus,
   Wakeups,
 } from "@t3tools/client-runtime/connection";
 import { managedRelayAccountChanges, managedRelaySessionAtom } from "@t3tools/client-runtime/relay";
@@ -33,7 +35,37 @@ const mobileNetworkState = createMobileNetworkState({
   addAppStateListener: (listener) => AppState.addEventListener("change", listener),
 });
 
-const layerConnectivity = mobileNetworkState.layerConnectivity;
+// The registry reads the status when it builds. Answer from the read started with the module
+// instead of waiting on native IPC; "unknown" connects as the network allows.
+let latestNetworkStatus: NetworkStatus | undefined;
+void mobileNetworkState.readNetworkState().then(
+  (state) => {
+    latestNetworkStatus ??=
+      state.isConnected === true ? "online" : state.isConnected === false ? "offline" : "unknown";
+  },
+  () => {
+    latestNetworkStatus ??= "unknown";
+  },
+);
+
+const layerConnectivity = Layer.effect(
+  Connectivity.Connectivity,
+  Effect.gen(function* () {
+    const shared = yield* Connectivity.Connectivity;
+    return Connectivity.Connectivity.of({
+      status: Effect.sync(() => latestNetworkStatus ?? "unknown"),
+      // A subscriber may have read "unknown" before the launch read answered, so each one
+      // starts with the shared read's answer, which never reports a state older than a change.
+      changes: Stream.merge(Stream.fromEffect(shared.status), shared.changes).pipe(
+        Stream.tap((status) =>
+          Effect.sync(() => {
+            latestNetworkStatus = status;
+          }),
+        ),
+      ),
+    });
+  }),
+).pipe(Layer.provide(mobileNetworkState.layerConnectivity));
 const networkPathChanges = mobileNetworkState.networkPathChanges;
 
 const layerWakeups = Wakeups.layer({

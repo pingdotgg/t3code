@@ -32,6 +32,8 @@ vi.mock("expo-constants", () => ({
 }));
 
 vi.mock("expo-device", () => ({}));
+// No database opens here; mobile-database loads expo-sqlite on import.
+vi.mock("expo-sqlite", () => ({}));
 
 vi.mock("./remoteRegistration", () => ({
   updateAgentAwarenessRegistrationPreferences: vi.fn(() => Effect.void),

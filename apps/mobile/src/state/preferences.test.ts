@@ -17,6 +17,9 @@ vi.mock("react-native", () => ({
   Platform: { OS: "ios" },
 }));
 
+// No database opens here; mobile-database loads expo-sqlite on import.
+vi.mock("expo-sqlite", () => ({}));
+
 vi.mock("../lib/runtime", async () => {
   const Layer = await import("effect/Layer");
   return {

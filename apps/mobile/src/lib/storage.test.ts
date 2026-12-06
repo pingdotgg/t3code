@@ -35,15 +35,10 @@ const mocks = vi.hoisted(() => {
     }),
     database: {
       closeAsync: vi.fn(() => Promise.resolve()),
-      execAsync: vi.fn(() => Promise.resolve()),
-      withExclusiveTransactionAsync: vi.fn(
-        (run: (transaction: { execAsync: () => Promise<void> }) => Promise<void>) =>
-          run({ execAsync: () => Promise.resolve() }),
-      ),
-      getFirstAsync: vi.fn((sql: string) => {
-        if (sql.includes("PRAGMA user_version")) {
-          return Promise.resolve({ user_version: 1 });
-        }
+      execSync: vi.fn(),
+      withTransactionSync: vi.fn((run: () => void) => run()),
+      getFirstSync: vi.fn(() => ({ user_version: 1 })),
+      getFirstAsync: vi.fn(() => {
         if (loadPreferencesFails) {
           return Promise.reject(new Error("database unavailable"));
         }
@@ -80,7 +75,7 @@ vi.mock("expo-secure-store", () => ({
 }));
 
 vi.mock("expo-sqlite", () => ({
-  openDatabaseAsync: vi.fn(() => Promise.resolve(mocks.database)),
+  openDatabaseSync: vi.fn(() => mocks.database),
 }));
 
 vi.mock("expo-crypto", () => ({

@@ -168,11 +168,17 @@ export interface PreparedConnection {
   readonly label: string;
   readonly httpBaseUrl: string;
   readonly socketUrl: string;
+  /** The credential for the upgrade, set only when the platform socket can send headers. */
   readonly socketHeaders?: Readonly<Record<string, string>>;
   readonly httpAuthorization: PreparedHttpAuthorization | null;
   readonly target: ConnectionTarget;
-  /** What the server said about itself while this connection was prepared. */
+  /**
+   * What the server said about itself. Missing while a socket that opened before the
+   * descriptor read waits for its first config, which then fills it.
+   */
   readonly descriptor?: ExecutionEnvironmentDescriptor;
+  /** True when a cached relay DPoP token was signed locally without contacting the endpoint yet. */
+  readonly fromCachedRelayToken?: boolean;
 }
 
 export type SupervisorConnectionPhase =

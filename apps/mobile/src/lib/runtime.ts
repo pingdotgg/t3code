@@ -11,7 +11,7 @@ import * as Tracing from "../features/observability/tracing";
 import * as NativeWebSocket from "../native/nativeWebSocket";
 import * as Persistence from "../persistence/layer";
 import { disposeOnFoundationReplace, type FoundationHotModule } from "./foundation-fast-refresh";
-import { whenProtectedDataAvailable } from "./protectedData";
+import { isProtectedDataAvailableNow, whenProtectedDataAvailable } from "./protectedData";
 
 declare const module: { readonly hot?: FoundationHotModule } | undefined;
 
@@ -20,6 +20,12 @@ function configuredRelayUrl(): string {
 }
 
 const layerHttpClient = layerRemoteHttpClient(fetch);
+
+// A foreground launch checks synchronously, so the runtime builds in the task that starts the
+// launch connect. A locked background launch still waits for the first unlock.
+const waitForProtectedData = Effect.suspend(() =>
+  isProtectedDataAvailableNow() ? Effect.void : Effect.promise(whenProtectedDataAvailable),
+);
 
 type RuntimeLayerSource =
   | ReturnType<typeof ManagedRelayLayer.layer>
@@ -39,7 +45,7 @@ const layerRuntime = Layer.merge(
   Layer.provideMerge(Persistence.layer),
   // These layers read the keychain and the database while they build, and a
   // failed build is kept for the life of the process.
-  Layer.provide(Layer.effectDiscard(Effect.promise(whenProtectedDataAvailable))),
+  Layer.provide(Layer.effectDiscard(waitForProtectedData)),
 );
 
 export const runtime: ManagedRuntime.ManagedRuntime<

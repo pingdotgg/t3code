@@ -156,6 +156,21 @@ export function routeKeepsItsHost(route: ConnectionRoute): boolean {
   return connectionRouteKind(route) === "loopback";
 }
 
+/**
+ * True only for a TLS or loopback address. Any other address can belong to another host
+ * after a network change, so a credential is never sent there before the host is checked.
+ */
+export function addressKeepsItsHost(httpBaseUrl: string): boolean {
+  try {
+    const url = new URL(httpBaseUrl);
+    return (
+      url.protocol === "https:" || (url.protocol === "http:" && isLocalLoopbackHost(url.hostname))
+    );
+  } catch {
+    return false;
+  }
+}
+
 /** A loopback or LAN host answers within a few seconds or is not there. */
 export function isNearbyAddress(httpBaseUrl: string): boolean {
   try {
