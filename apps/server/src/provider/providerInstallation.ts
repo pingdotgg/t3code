@@ -27,7 +27,10 @@ import { deriveProviderInstanceConfigMap } from "./ProviderInstanceRegistryHydra
 import * as ProviderInstanceRegistry from "./ProviderInstanceRegistry.ts";
 import * as ProviderRegistry from "./ProviderRegistry.ts";
 import * as VendorCliInstallation from "./VendorCliInstallation.ts";
-import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
+import {
+  mergeProviderInstanceEnvironment,
+  withVendorCliInstallPath,
+} from "@t3tools/provider-core/server/instanceEnvironment";
 
 const ANTIGRAVITY = ProviderDriverKind.make("antigravity");
 const CODEX = ProviderDriverKind.make("codex");
@@ -162,7 +165,7 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
           ? yield* vendorInstallation.cancel("antigravity", operationId)
           : yield* antigravityInstallation.cancel(operationId);
       }),
-      // The vendor operation, once one started, is the newest news; before that, the managed runtime.
+      // The vendor operation is the newest news until a later managed operation sets it back to idle.
       changes: Stream.zipLatest(
         vendorInstallation.changes("antigravity"),
         antigravityInstallation.changes,
@@ -199,7 +202,10 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
         detail:
           "This instance uses a custom executable. Clear its binary path to manage installation in T3 Code.",
       });
-    const env = yield* mergeProviderInstanceEnvironment(entry?.environment);
+    // The vendor scripts install into these folders, so their verify step must look there too.
+    const env = yield* withVendorCliInstallPath(
+      yield* mergeProviderInstanceEnvironment(entry?.environment),
+    );
     if (driver === CODEX) {
       const config = yield* decodeCodexSettings(entry?.config ?? {}).pipe(
         Effect.mapError(invalidConfig),

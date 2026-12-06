@@ -2,10 +2,11 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import { ProviderDriverKind, type ProviderInstallState } from "@t3tools/contracts";
-import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
+import { withVendorCliInstallPath } from "@t3tools/provider-core/server/instanceEnvironment";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import type { VendorCliInstallDriver } from "@t3tools/shared/vendorCliInstall";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -32,10 +33,9 @@ const makeHarness = Effect.fn("VendorCliInstallation.test.makeHarness")(function
   const service = yield* VendorCliInstallation.make({
     scriptCommand: () => ({ command: "/bin/sh", args: [scriptPath] }),
   }).pipe(Effect.provideService(HostProcess.HomeDirectory, home));
-  const env = yield* mergeProviderInstanceEnvironment(undefined, {
-    HOME: home,
-    PATH: "/usr/bin:/bin",
-  }).pipe(Effect.provideService(HostProcess.HomeDirectory, home));
+  const env = yield* withVendorCliInstallPath({ HOME: home, PATH: "/usr/bin:/bin" }).pipe(
+    Effect.provideService(HostProcess.HomeDirectory, home),
+  );
   const finished = (driver: VendorCliInstallDriver, operationId: string | null) =>
     service.changes(driver).pipe(
       Stream.filter((state) => state.operationId === operationId && isTerminal(state)),
@@ -45,7 +45,8 @@ const makeHarness = Effect.fn("VendorCliInstallation.test.makeHarness")(function
   return { fs, home, service, env, finished };
 });
 
-describe("VendorCliInstallation", () => {
+// Every case runs a POSIX shell script.
+describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("VendorCliInstallation", () => {
   it.live("runs the vendor script and finds the CLI it put in ~/.local/bin", () =>
     Effect.gen(function* () {
       const { home, service, env } = yield* makeHarness(
@@ -170,6 +171,42 @@ describe("VendorCliInstallation", () => {
         executablePath: "/managed/agy",
         canRemove: true,
       });
+      // A later managed remove supersedes the result, so Settings stops offering Remove.
+      yield* SubscriptionRef.update(fallbackState, (state) => ({
+        ...state,
+        operationId: null,
+        phase: "idle" as const,
+        canRemove: false,
+      }));
+      yield* service.changes("antigravity").pipe(
+        Stream.filter((state) => state.phase === "idle"),
+        Stream.runHead,
+      );
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
+
+  it.live("shares one script run but verifies each environment on its own PATH", () =>
+    Effect.gen(function* () {
+      const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const { fs, home, service, env, finished } = yield* makeHarness(
+        `[ -e "$T3_TEST_HOME/ran" ] && exit 0\ntouch "$T3_TEST_HOME/ran"\nread _ < "$T3_TEST_HOME/gate"\nmkdir -p "$HOME/.local/bin"\ncat > "$HOME/.local/bin/claude" <<'EOF'\n${claudeCli}EOF\nchmod +x "$HOME/.local/bin/claude"\n`,
+      );
+      yield* spawner.exitCode(ChildProcess.make("mkfifo", [`${home}/gate`]));
+      const first = yield* service.start({ driver: "claudeAgent", env });
+      const joined = yield* service.start({ driver: "claudeAgent", env });
+      assert.strictEqual(joined.operationId, first.operationId);
+      // Without the vendor folder on PATH, the CLI the script installs stays out of reach.
+      const other = yield* service.start({
+        driver: "claudeAgent",
+        env: { HOME: home, PATH: `${home}/empty` },
+      });
+      assert.notStrictEqual(other.operationId, first.operationId);
+      const firstDone = yield* finished("claudeAgent", first.operationId).pipe(
+        Effect.forkScoped({ startImmediately: true }),
+      );
+      yield* fs.writeFileString(`${home}/gate`, "go\n");
+      assert.strictEqual((yield* Fiber.join(firstDone)).phase, "succeeded");
+      assert.strictEqual((yield* finished("claudeAgent", other.operationId)).phase, "failed");
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 });

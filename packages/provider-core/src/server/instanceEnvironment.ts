@@ -10,8 +10,10 @@ import { expandHomeVariable } from "./pathExpansion.ts";
  * Appends the vendor CLI install folders after the PATH's own entries, so a CLI that T3 Code just
  * installed (`claude`, `codex`, `agy`) resolves by name without a restart and never shadows the
  * user's own copy. An environment without PATH stays without one.
+ *
+ * Only for envs that run or look up those CLIs; other providers keep the PATH they were given.
  */
-const withVendorCliPath = Effect.fnUntraced(function* (env: NodeJS.ProcessEnv) {
+export const withVendorCliInstallPath = Effect.fnUntraced(function* (env: NodeJS.ProcessEnv) {
   const platform = yield* HostProcess.Platform;
   const windows = platform === "win32";
   const key = windows
@@ -44,7 +46,7 @@ export const mergeProviderInstanceEnvironment = Effect.fn(function* (
   // Commands the agent runs inherit this env; the AppImage mount's libraries would shadow the system's.
   const hostEnv = stripAppImageRuntimeEnv(baseEnv);
   if (!environment || environment.length === 0) {
-    return yield* withVendorCliPath(hostEnv);
+    return hostEnv;
   }
 
   const home = yield* HostProcess.HomeDirectory;
@@ -65,5 +67,5 @@ export const mergeProviderInstanceEnvironment = Effect.fn(function* (
     if (typeof variable.value !== "string") delete next[name];
     else next[name] = expandHomeVariable(name, variable.value, home);
   }
-  return yield* withVendorCliPath(next);
+  return next;
 });
