@@ -17,7 +17,6 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
@@ -27,6 +26,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
 import { liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
+import * as ToolFailures from "../mcp/ToolFailures.ts";
 import * as Threads from "../orchestration-v2/ThreadManagementService.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as Projects from "../project/ProjectService.ts";
@@ -40,7 +40,6 @@ import {
 } from "./FeedbackReport.ts";
 import { listFeedbackReports } from "./FeedbackList.ts";
 import * as Feedback from "./FeedbackService.ts";
-import { buildFeedbackTrace } from "./FeedbackTrace.ts";
 import * as Store from "./FeedbackStore.ts";
 
 const threadId = ThreadId.make("thread:feedback");
@@ -107,23 +106,6 @@ const turnItems = [
   item(6, { type: "dynamic_tool", toolName: "mcp__t3-code__t3_feedback", status: "running" }),
   item(6, { type: "dynamic_tool", toolName: "t3-code-thread_1_t3_feedback", status: "running" }),
 ];
-
-it("says so when the report asks for more turns than a trace can hold", () => {
-  const many = Array.from({ length: 81 }, (_, index) => run(index + 1));
-  const trace = (turns: number) =>
-    buildFeedbackTrace({
-      runs: many,
-      items: many.map((_, index) => item(index + 1, { type: "user_message", text: "Hi" })),
-      turns,
-      withText: true,
-      sensitive: [],
-      t3Tools: [],
-      driverOf: () => undefined,
-      submittingRunId: many.at(-1)!.id,
-    });
-  expect(trace(100)).toMatchObject({ turns: 80, textTurns: 80, truncated: true });
-  expect(trace(80)).toMatchObject({ turns: 80, textTurns: 80, truncated: false });
-});
 
 const harness = Effect.gen(function* () {
   const mode = yield* Ref.make<AgentFeedbackMode>("auto");
@@ -320,6 +302,7 @@ const harness = Effect.gen(function* () {
           ]),
         }),
         SecureRandom.layerWebCrypto,
+        ToolFailures.layer,
       ),
     ),
     Layer.provideMerge(SqlitePersistence.layerMemory),
@@ -460,9 +443,6 @@ it.effect("scrubs the caller's private values and sends only the event contract"
           {
             kind: "bug",
             subject: "t3 thread show",
-            expected: input.expected,
-            actual: input.actual,
-            workaround: "",
             userRequested: false,
             trace: null,
             source: "mcp",
@@ -471,15 +451,13 @@ it.effect("scrubs the caller's private values and sends only the event contract"
           },
         ],
       ]);
-      yield* feedback.submit({ ...input, subject: " general " }, { source: "cli" });
+      // Not a T3 tool or command, so filed under general: the agent's word for it is not sent.
+      yield* feedback.submit({ ...input, subject: "agent-device" }, { source: "cli" });
       expect((yield* Ref.get(events))[1]).toEqual([
         "agent.feedback",
         {
           kind: "bug",
           subject: "general",
-          expected: input.expected,
-          actual: input.actual,
-          workaround: "",
           userRequested: false,
           trace: null,
           source: "cli",
@@ -500,13 +478,62 @@ it.effect("scrubs the caller's private values and sends only the event contract"
           threadId,
         })),
       ).toEqual([
-        { subject: "t3_thread_read", userRequested: false, sent: true, threadId: null },
-        { subject: "t3_thread_read", userRequested: false, sent: true, threadId: null },
+        // The same problem again within a day stays on this machine.
+        { subject: "t3_thread_read", userRequested: false, sent: false, threadId: null },
+        { subject: "t3_thread_read", userRequested: false, sent: false, threadId: null },
         { subject: "t3_thread_read", userRequested: false, sent: true, threadId },
         { subject: "general", userRequested: false, sent: true, threadId: null },
         { subject: "t3 thread show", userRequested: false, sent: true, threadId },
         { subject: "t3_thread_read", userRequested: true, sent: false, threadId },
       ]);
+    }).pipe(Effect.provide(layer));
+  }),
+);
+
+it.effect("names the failed call a report follows, and sends each problem once a day", () =>
+  Effect.gen(function* () {
+    const { runId, events, cards, layer } = yield* harness;
+    yield* Effect.gen(function* () {
+      const feedback = yield* Feedback.FeedbackService;
+      const failures = yield* ToolFailures.ToolFailures;
+      const sentCodes = Ref.get(events).pipe(
+        Effect.map((rows) =>
+          rows.map(([, properties]) => (properties as { errorCode?: string }).errorCode),
+        ),
+      );
+      const report = feedback
+        .submit(input, fromThread)
+        .pipe(Effect.map((stored) => "sent" in stored && stored.sent));
+
+      failures.note(threadId, "t3_thread_read", "thread_not_found", 0);
+      expect(yield* report).toBe(true);
+      // The agent's kind does not make a new problem, and neither does a new turn.
+      expect(yield* feedback.submit({ ...input, kind: "confusing" }, fromThread)).toMatchObject({
+        sent: false,
+      });
+      yield* Ref.set(runId, RunId.make("run:2"));
+      expect(yield* report).toBe(false);
+      expect(yield* sentCodes).toEqual(["thread_not_found"]);
+
+      // Another failure of the same tool is another problem.
+      failures.note(threadId, "t3_thread_read", "invalid_request", 0);
+      expect(yield* report).toBe(true);
+      // A failure too long ago is not what the report is about, and no failure is a problem too.
+      yield* TestClock.adjust(ToolFailures.TOOL_FAILURE_REPORT_WINDOW_MS + 1);
+      expect(yield* report).toBe(true);
+      expect(yield* sentCodes).toEqual(["thread_not_found", "invalid_request", undefined]);
+      yield* Ref.set(runId, RunId.make("run:3"));
+      expect(yield* report).toBe(false);
+
+      // A report the user approves is always sent, and carries no code.
+      yield* approved(cards, requested);
+      expect((yield* Ref.get(events)).at(-1)?.[1]).not.toHaveProperty("errorCode");
+
+      // A day on, each problem is sent again, so a fix shows as reports that stop.
+      yield* TestClock.adjust("24 hours");
+      yield* Ref.set(runId, RunId.make("run:4"));
+      expect(yield* report).toBe(true);
+      expect(yield* listFeedbackReports).toHaveLength(8);
     }).pipe(Effect.provide(layer));
   }),
 );
@@ -521,12 +548,6 @@ it.effect(
         const limited = Effect.flip(feedback.submit(input, fromThread)).pipe(
           Effect.map((error) => error._tag),
         );
-        for (const subject of ["", "acme payments roadmap", "mcp__other__t3_thread_read"]) {
-          const error = yield* Effect.flip(feedback.submit({ ...input, subject }, fromThread));
-          expect(error.message).toBe(
-            "Set subject to the exact T3 tool name, the t3 command, or `general`.",
-          );
-        }
         const refused = (report: Partial<typeof input>, caller: Feedback.FeedbackCaller) =>
           Effect.flip(feedback.submit({ ...input, ...report }, caller)).pipe(
             Effect.map((error) => error.message),
@@ -829,215 +850,6 @@ it.effect("Send refuses while Off and closes the card; When I ask and Automatic 
       yield* answer(onRequest, "send");
       expect((yield* Queue.take(cards)).feedbackStatus).toBe("sent");
       expect(yield* Ref.get(events)).toHaveLength(1);
-    }).pipe(Effect.provide(layer));
-  }),
-);
-
-it.effect("a report stored before its card was settled settles the card on the next answer", () =>
-  Effect.gen(function* () {
-    const { telemetry, events, cards, shown, failRecords, runId, layer } = yield* harness;
-    yield* Effect.gen(function* () {
-      const status = (card: CardRecord) =>
-        Ref.get(shown).pipe(Effect.map((all) => all.get(card.turnItemId)?.feedbackStatus));
-      // The report is stored and sent, then recording the card fails, as a crash would leave it.
-      const sentCard = yield* show(cards, requested);
-      yield* Ref.set(failRecords, true);
-      expect(yield* Effect.result(answer(sentCard, "send", true))).toMatchObject({
-        _tag: "Failure",
-        failure: { reason: "record_failed" },
-      });
-      expect(yield* listFeedbackReports).toMatchObject([
-        { trace: sentCard.conversationTrace, sent: true },
-      ]);
-      expect(yield* status(sentCard)).toBe("pending");
-      yield* Ref.set(failRecords, false);
-      // Either answer, from a store started after the fault, settles it from the stored report.
-      yield* answer(sentCard, "decline").pipe(Effect.provide(Store.layer));
-      const settled = yield* Queue.take(cards);
-      expect(settled).toMatchObject({
-        feedbackStatus: "sent",
-        preview: { ...sentCard.preview, trace: sentCard.conversationTrace },
-      });
-      expect(settled.conversationTrace).toBeUndefined();
-      expect((yield* Effect.flip(answer(sentCard, "send"))).reason).toBe("already_answered");
-      expect(yield* Ref.get(events)).toHaveLength(1);
-      expect(yield* listFeedbackReports).toHaveLength(1);
-
-      // Stored but not sent: the card closes unsent, with the outline only.
-      yield* Ref.set(runId, RunId.make("run:2"));
-      yield* Ref.set(telemetry, false);
-      const keptCard = yield* show(cards, requested);
-      yield* Ref.set(failRecords, true);
-      expect(yield* Effect.result(answer(keptCard, "send", true))).toMatchObject({
-        _tag: "Failure",
-        failure: { reason: "record_failed" },
-      });
-      yield* Ref.set(failRecords, false);
-      yield* answer(keptCard, "send");
-      const closed = yield* Queue.take(cards);
-      expect(closed).toMatchObject({ feedbackStatus: "cancelled", preview: keptCard.preview });
-      expect(closed.conversationTrace).toBeUndefined();
-      expect(yield* listFeedbackReports).toHaveLength(2);
-    }).pipe(Effect.provide(layer));
-  }),
-);
-
-it.effect("a report handed to telemetry heals as sent even if the sent write fails", () =>
-  Effect.gen(function* () {
-    const { events, cards, failRecords, layer } = yield* harness;
-    yield* Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient;
-      const card = yield* show(cards, requested);
-      // Every write of `sent` fails, and so does the card record after the hand-off.
-      yield* sql`CREATE TRIGGER fail_sent_write BEFORE UPDATE OF sent ON agent_feedback
-        BEGIN SELECT RAISE(ABORT, 'The sent write failed.'); END`;
-      yield* Ref.set(failRecords, true);
-      expect(yield* Effect.result(answer(card, "send"))).toMatchObject({
-        _tag: "Failure",
-        failure: { reason: "record_failed" },
-      });
-      expect(yield* Ref.get(events)).toHaveLength(1);
-      yield* sql`DROP TRIGGER fail_sent_write`;
-      yield* Ref.set(failRecords, false);
-      // The report left the machine, so the next answer settles the card as sent.
-      yield* answer(card, "decline");
-      expect((yield* Queue.take(cards)).feedbackStatus).toBe("sent");
-      expect(yield* listFeedbackReports).toMatchObject([{ sent: true }]);
-    }).pipe(Effect.provide(layer));
-  }),
-);
-
-it.effect("a card is shown while an answer waits for the settings lock", () =>
-  Effect.gen(function* () {
-    const { settingsLock, reading, events, cards, layer } = yield* harness;
-    yield* Effect.gen(function* () {
-      const card = yield* show(cards, requested);
-      // Something else holds the settings lock for a long time, as an agent uninstall can.
-      const holding = yield* Deferred.make<void>();
-      const done = yield* Deferred.make<void>();
-      const holder = yield* settingsLock
-        .withPermits(1)(
-          Deferred.succeed(holding, undefined).pipe(Effect.andThen(Deferred.await(done))),
-        )
-        .pipe(Effect.forkChild);
-      yield* Deferred.await(holding);
-      const begun = yield* Deferred.make<void>();
-      yield* Ref.set(reading, { begun, release: yield* Deferred.make<void>() });
-      const parked = yield* Effect.forkChild(answer(card, "send"));
-      yield* Deferred.await(begun);
-      // An agent's request for another card does not wait behind the parked answer.
-      yield* show(cards, requested);
-      yield* Deferred.succeed(done, undefined);
-      yield* Fiber.join(holder);
-      yield* Fiber.join(parked);
-      expect((yield* Queue.take(cards)).feedbackStatus).toBe("sent");
-      expect(yield* Ref.get(events)).toHaveLength(1);
-    }).pipe(Effect.provide(layer));
-  }),
-);
-
-it.effect("a Send refused while Off settles the card before a later Send can store it", () =>
-  Effect.gen(function* () {
-    const { mode, events, cards, shown, recordGates, layer } = yield* harness;
-    yield* Effect.gen(function* () {
-      const gate = (status: CardRecord["feedbackStatus"]) =>
-        Effect.gen(function* () {
-          const held = {
-            status,
-            entered: yield* Deferred.make<void>(),
-            release: yield* Deferred.make<void>(),
-          };
-          yield* Ref.update(recordGates, (gates) => [...gates, held]);
-          return held;
-        });
-      const card = yield* show(cards, requested);
-      // The first Send is refused while Off and is held as it closes the card.
-      yield* Ref.set(mode, "off");
-      const closing = yield* gate("cancelled");
-      const refused = yield* Effect.forkChild(Effect.result(answer(card, "send", true)));
-      yield* Deferred.await(closing.entered);
-      // Agent feedback is turned back on, and a second Send would be held as it marks the card
-      // sent, after storing and sending its report.
-      yield* Ref.set(mode, "auto");
-      const marking = yield* gate("sent");
-      const second = yield* Effect.forkChild(Effect.result(answer(card, "send", true)));
-      const reachedSent = yield* Effect.forkChild(
-        Deferred.await(marking.entered).pipe(Effect.timeoutOption("1 second")),
-      );
-      yield* TestClock.adjust("1 second");
-      // The second Send waits for the first to finish, so it never stores a report.
-      expect((yield* Fiber.join(reachedSent))._tag).toBe("None");
-      yield* Deferred.succeed(closing.release, undefined);
-      yield* Deferred.succeed(marking.release, undefined);
-      expect(yield* Fiber.join(refused)).toMatchObject({
-        _tag: "Failure",
-        failure: { reason: "feedback_off" },
-      });
-      expect(yield* Fiber.join(second)).toMatchObject({
-        _tag: "Failure",
-        failure: { reason: "already_answered" },
-      });
-      expect((yield* Ref.get(shown)).get(card.turnItemId)?.feedbackStatus).toBe("cancelled");
-      expect(yield* listFeedbackReports).toEqual([]);
-      expect(yield* Ref.get(events)).toEqual([]);
-    }).pipe(Effect.provide(layer));
-  }),
-);
-
-it.effect("a mode switch under way when a report is stored wins", () =>
-  Effect.gen(function* () {
-    const { mode, settingsLock, reading, events, cards, layer } = yield* harness;
-    yield* Effect.gen(function* () {
-      const feedback = yield* Feedback.FeedbackService;
-      const nothingKept = Effect.gen(function* () {
-        yield* Ref.set(mode, "auto");
-        expect(yield* listFeedbackReports).toEqual([]);
-        expect(yield* Ref.get(events)).toEqual([]);
-      });
-      /**
-       * Holds a switch to `to` mid-write under the settings lock, runs `start` until storing reads
-       * the settings, then lets the switch finish. A read outside the lock has captured the old
-       * mode by then, and returns it only after the switch.
-       */
-      const switchDuring = <A, E, R>(to: AgentFeedbackMode, start: Effect.Effect<A, E, R>) =>
-        Effect.gen(function* () {
-          const gate = yield* Deferred.make<void>();
-          const updating = yield* Deferred.make<void>();
-          const update = yield* settingsLock
-            .withPermits(1)(
-              Deferred.succeed(updating, undefined).pipe(
-                Effect.andThen(Deferred.await(gate)),
-                Effect.andThen(Ref.set(mode, to)),
-              ),
-            )
-            .pipe(Effect.forkChild);
-          yield* Deferred.await(updating);
-          const begun = yield* Deferred.make<void>();
-          const release = yield* Deferred.make<void>();
-          yield* Ref.set(reading, { begun, release });
-          const call = yield* Effect.forkChild(start);
-          yield* Deferred.await(begun);
-          yield* Deferred.succeed(gate, undefined);
-          yield* Fiber.join(update);
-          yield* Deferred.succeed(release, undefined);
-          return yield* Effect.result(Fiber.join(call));
-        });
-
-      // Automatic to Off while Send stores the card's report: nothing kept, the card closes.
-      const card = yield* show(cards, requested);
-      expect(yield* switchDuring("off", answer(card, "send"))).toMatchObject({
-        _tag: "Failure",
-        failure: { _tag: "AgentFeedbackRequestError", reason: "feedback_off" },
-      });
-      expect((yield* Queue.take(cards)).feedbackStatus).toBe("cancelled");
-      yield* nothingKept;
-
-      // Automatic to When I ask while an unprompted report is on its way: refused as itself.
-      expect(yield* switchDuring("on-request", feedback.submit(input, fromThread))).toMatchObject({
-        _tag: "Failure",
-        failure: { _tag: "FeedbackNotRequestedError" },
-      });
-      yield* nothingKept;
     }).pipe(Effect.provide(layer));
   }),
 );

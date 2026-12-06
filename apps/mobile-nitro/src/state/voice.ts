@@ -1,0 +1,314 @@
+import type { PreparedConnection } from "@t3tools/client-runtime/connection";
+import { createRuntimeCommand } from "@t3tools/client-runtime/state/runtime";
+import {
+  cancelEnvironmentSpeechModelDownload,
+  getCloudSpeechKeys,
+  getCloudSpeechModels,
+  getEnvironmentSpeechModels,
+  getEnvironmentSpeechStatus,
+  installEnvironmentSpeechModel,
+  requireCloudSpeechKey,
+  selectEnvironmentSpeechModel,
+  setCloudSpeechKey,
+  transcribeCloudPcm,
+  transcribeEnvironmentPcm,
+  VoiceTranscriptionError,
+} from "@t3tools/client-runtime/voice-input";
+import {
+  AuthOrchestrationOperateScope,
+  DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+  type CloudSpeechModelId,
+  type CloudSpeechProvider,
+  type EnvironmentId,
+  type SettingsSecretValue,
+  type VoiceTranscriptionDestination,
+} from "@t3tools/contracts";
+import { effectiveSpeechLanguage } from "@t3tools/shared/speech";
+import { T3Voice } from "app-t3voice";
+import * as Effect from "effect/Effect";
+import { FetchHttpClient, type HttpClient } from "effect/http";
+import * as Option from "effect/Option";
+import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import { msg } from "gt-i18n";
+
+import { connectionAtomRuntime } from "../connection/runtime.ts";
+import { createEnvironmentTranscriber } from "../features/voice/environmentTranscriber.ts";
+import {
+  readVoiceGrant,
+  type VoiceGrant,
+  writeVoiceGrant,
+} from "../features/voice/voiceGrantStorage.ts";
+import { m } from "../i18n/messages.ts";
+import { platformFetch } from "../platform/globals.ts";
+import { randomUUID } from "../platform/native.ts";
+import { environmentPresentations } from "./environments.ts";
+import { appAtomRegistry } from "./registry.ts";
+import { environmentSession, sessionHasScope } from "./server.ts";
+
+let nativeVoice: T3Voice | undefined;
+export const getNativeVoice = (): T3Voice => (nativeVoice ??= new T3Voice());
+
+const storedGrant = Atom.make(Effect.promise(readVoiceGrant)).pipe(
+  Atom.keepAlive,
+  Atom.withLabel("nitro:voice-stored-grant"),
+);
+const choice = Atom.make<VoiceGrant | null | undefined>(undefined).pipe(
+  Atom.keepAlive,
+  Atom.withLabel("nitro:voice-choice"),
+);
+
+export const voiceGrantAtom = Atom.make((get) => {
+  const chosen = get(choice);
+  if (chosen !== undefined) return chosen;
+  return AsyncResult.getOrElse(get(storedGrant), () => null);
+}).pipe(Atom.withLabel("nitro:voice-grant"));
+
+let choiceRevision = 0;
+
+export type CloudVoiceDestination = Extract<VoiceTranscriptionDestination, { kind: "cloud" }>;
+
+function cloudVoiceDestination(
+  environmentId: EnvironmentId,
+  provider: CloudSpeechProvider,
+  model?: CloudSpeechModelId,
+): CloudVoiceDestination | null {
+  if (provider === "openrouter") {
+    return model ? { kind: "cloud", environmentId, provider, model } : null;
+  }
+  return { kind: "cloud", environmentId, provider };
+}
+
+export async function chooseVoiceDestination(
+  environmentId: EnvironmentId | null,
+  provider?: CloudSpeechProvider,
+  model?: CloudSpeechModelId,
+): Promise<void> {
+  choiceRevision++;
+  // A failed change must not leave the old destination armed in this session.
+  appAtomRegistry.set(choice, null);
+  const destination: VoiceTranscriptionDestination | null =
+    environmentId === null
+      ? null
+      : provider
+        ? cloudVoiceDestination(environmentId, provider, model)
+        : { kind: "environment", environmentId };
+  const grant: VoiceGrant | null = destination && { id: randomUUID(), destination };
+  await writeVoiceGrant(grant);
+  appAtomRegistry.set(choice, grant);
+}
+
+export function pendingCloudVoiceChoice(
+  id: EnvironmentId,
+  provider: CloudSpeechProvider,
+  model?: CloudSpeechModelId,
+): () => Promise<void> {
+  const revision = ++choiceRevision;
+  return async () => {
+    if (revision === choiceRevision) await chooseVoiceDestination(id, provider, model);
+  };
+}
+
+const makeVoiceConnections = (capability: "voiceTranscription" | "cloudVoiceTranscription") =>
+  Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get): PreparedConnection | null => {
+      const presentation = get(environmentPresentations.presentationAtom(environmentId));
+      if (
+        presentation?.connection.phase !== "connected" ||
+        presentation.serverConfig?.environment.capabilities[capability] !== true ||
+        !sessionHasScope(
+          get(environmentSession.sessionStateAtom(environmentId)),
+          AuthOrchestrationOperateScope,
+        )
+      ) {
+        return null;
+      }
+      return Option.getOrNull(get(environmentSession.preparedConnectionValueAtom(environmentId)));
+    }).pipe(Atom.withLabel(`nitro:${capability}-connection:${environmentId}`)),
+  );
+
+/** The environment's prepared connection while it can run local speech models for this session. */
+export const voiceConnectionAtom = makeVoiceConnections("voiceTranscription");
+
+/** The environment's prepared connection while it can proxy cloud speech transcription. */
+export const cloudVoiceConnectionAtom = makeVoiceConnections("cloudVoiceTranscription");
+
+export function runSpeech<A, E>(
+  effect: Effect.Effect<A, E, HttpClient.HttpClient>,
+  signal?: AbortSignal,
+  canSend: () => boolean = () => true,
+): Promise<A> {
+  return Effect.runPromise(
+    AtomRegistry.getResult(appAtomRegistry, connectionAtomRuntime).pipe(
+      Effect.flatMap((context) =>
+        effect.pipe(
+          Effect.provideService(FetchHttpClient.Fetch, async (url, options) => {
+            if (signal?.aborted || !canSend()) {
+              throw new VoiceTranscriptionError({
+                code: "cancelled",
+                message: m(msg("Your transcription choice changed.")),
+              });
+            }
+            return platformFetch(url, { ...options, redirect: "error" });
+          }),
+          Effect.provide(context),
+        ),
+      ),
+    ),
+    signal ? { signal } : undefined,
+  );
+}
+
+function makeEnvironmentTranscriber(
+  prepared: PreparedConnection,
+  canSend: () => boolean,
+  cloud?: CloudVoiceDestination,
+) {
+  const provider = cloud?.provider;
+  const model = cloud?.provider === "openrouter" ? cloud.model : undefined;
+  return createEnvironmentTranscriber({
+    canSend,
+    prepare: async (signal) => {
+      if (provider) {
+        await runSpeech(requireCloudSpeechKey(prepared, provider), signal, canSend);
+        return "auto";
+      }
+      const status = await runSpeech(getEnvironmentSpeechStatus(prepared), signal, canSend);
+      if (!status.supported) {
+        throw new VoiceTranscriptionError({ code: "unavailable", message: status.reason });
+      }
+      if (status.state === "missing-model") {
+        throw new VoiceTranscriptionError({
+          code: "unavailable",
+          message: m(
+            msg(
+              "Install a transcription model for this environment in Settings → Voice, then try again.",
+            ),
+          ),
+        });
+      }
+      return status.languages
+        ? effectiveSpeechLanguage(
+            {
+              languages: status.languages,
+              supportsLanguageDetection: status.supportsLanguageDetection ?? false,
+            },
+            "auto",
+          )
+        : "auto";
+    },
+    decode: async (path) => new Uint8Array(await getNativeVoice().decodeRecording(path)),
+    upload: async (pcm, signal) =>
+      (
+        await runSpeech(
+          provider
+            ? transcribeCloudPcm(
+                prepared,
+                provider,
+                pcm,
+                DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+                canSend,
+                model,
+              )
+            : transcribeEnvironmentPcm(
+                prepared,
+                pcm,
+                DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+                canSend,
+              ),
+          signal,
+          canSend,
+        )
+      ).text,
+  });
+}
+
+// null selects on-device; a grant with no usable transcriber must never fall back silently.
+export const voiceRouteAtom = Atom.make((get) => {
+  const grant = get(voiceGrantAtom);
+  if (!grant) return null;
+  const cloud = grant.destination.kind === "cloud" ? grant.destination : undefined;
+  const connectionAtom = (cloud ? cloudVoiceConnectionAtom : voiceConnectionAtom)(
+    grant.destination.environmentId,
+  );
+  const connection = get(connectionAtom);
+  const registry = get.registry;
+  return {
+    transcriber:
+      connection &&
+      makeEnvironmentTranscriber(
+        connection,
+        () => registry.get(voiceGrantAtom) === grant && registry.get(connectionAtom) === connection,
+        cloud,
+      ),
+  };
+}).pipe(Atom.withLabel("nitro:voice-route"));
+
+export const voiceStatusAtom = Atom.family((environmentId: EnvironmentId) =>
+  connectionAtomRuntime
+    .atom((get) => {
+      const prepared = get(voiceConnectionAtom(environmentId));
+      return prepared === null ? Effect.succeed(null) : getEnvironmentSpeechStatus(prepared);
+    })
+    .pipe(Atom.withLabel(`nitro:voice-status:${environmentId}`)),
+);
+
+export const voiceModelsAtom = Atom.family((environmentId: EnvironmentId) =>
+  connectionAtomRuntime
+    .atom((get) => {
+      const prepared = get(voiceConnectionAtom(environmentId));
+      return prepared === null ? Effect.succeed(null) : getEnvironmentSpeechModels(prepared);
+    })
+    .pipe(Atom.withLabel(`nitro:voice-models:${environmentId}`)),
+);
+
+export const cloudVoiceKeysAtom = Atom.family((environmentId: EnvironmentId) =>
+  connectionAtomRuntime
+    .atom((get) => {
+      const prepared = get(cloudVoiceConnectionAtom(environmentId));
+      return prepared === null ? Effect.succeed(null) : getCloudSpeechKeys(prepared);
+    })
+    .pipe(Atom.withLabel(`nitro:cloud-voice-keys:${environmentId}`)),
+);
+
+export const cloudVoiceModelsAtom = Atom.family((environmentId: EnvironmentId | null) =>
+  connectionAtomRuntime
+    .atom((get) => {
+      if (environmentId === null) return Effect.succeed(null);
+      const prepared = get(cloudVoiceConnectionAtom(environmentId));
+      return prepared === null ? Effect.succeed(null) : getCloudSpeechModels(prepared);
+    })
+    .pipe(Atom.withLabel(`nitro:cloud-voice-models:${environmentId ?? "none"}`)),
+);
+
+interface ModelTarget {
+  readonly prepared: PreparedConnection;
+  readonly modelId: string;
+}
+
+export const installVoiceModel = createRuntimeCommand(connectionAtomRuntime, {
+  label: "nitro:voice:install-model",
+  execute: ({ prepared, modelId }: ModelTarget) => installEnvironmentSpeechModel(prepared, modelId),
+});
+
+export const selectVoiceModel = createRuntimeCommand(connectionAtomRuntime, {
+  label: "nitro:voice:select-model",
+  execute: ({ prepared, modelId }: ModelTarget) => selectEnvironmentSpeechModel(prepared, modelId),
+});
+
+export const cancelVoiceModelDownload = createRuntimeCommand(connectionAtomRuntime, {
+  label: "nitro:voice:cancel-download",
+  execute: ({ prepared, modelId }: ModelTarget) =>
+    cancelEnvironmentSpeechModelDownload(prepared, modelId),
+});
+
+interface CloudKeyTarget {
+  readonly prepared: PreparedConnection;
+  readonly provider: CloudSpeechProvider;
+  readonly value: SettingsSecretValue | null;
+}
+
+export const setCloudVoiceKey = createRuntimeCommand(connectionAtomRuntime, {
+  label: "nitro:voice:set-cloud-key",
+  execute: ({ prepared, provider, value }: CloudKeyTarget) =>
+    setCloudSpeechKey(prepared, provider, value),
+});

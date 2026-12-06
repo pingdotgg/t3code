@@ -10,10 +10,30 @@ import type {
 import * as DateTime from "effect/DateTime";
 
 import {
-  changedFileTotals,
+  repositoryCheckpointScopeIds,
   deriveTurnRepositoryChanges,
   type TurnRepositoryChanges,
 } from "./threadRepositories.ts";
+
+export function findRevertCheckpoint(
+  projection:
+    | Pick<OrchestrationV2ThreadProjection, "checkpoints" | "checkpointScopes">
+    | null
+    | undefined,
+  turnCount: number | undefined,
+) {
+  if (projection == null || turnCount === undefined) return undefined;
+  const repositories = repositoryCheckpointScopeIds(projection.checkpointScopes);
+  return projection.checkpoints.findLast(
+    (checkpoint) =>
+      !repositories.has(checkpoint.scopeId) &&
+      checkpoint.status !== "stale" &&
+      (checkpoint.appRunOrdinal === turnCount ||
+        (checkpoint.appRunOrdinal === null &&
+          checkpoint.ordinalWithinScope === turnCount &&
+          (turnCount === 0 || checkpoint.conversationOnly === true))),
+  );
+}
 
 export interface ThreadCheckpointSummary {
   readonly checkpointId?: CheckpointId;
@@ -22,7 +42,7 @@ export interface ThreadCheckpointSummary {
   readonly checkpointTurnCount: number;
   readonly checkpointRef: CheckpointRef;
   readonly status: "ready" | "missing" | "error" | "stale";
-  /** A prefix of the changed files when `filesTotal` is set; see `checkpointFileTotals`. */
+  /** A prefix of the changed files when `filesTotal` is set; see `changedFileTotals`. */
   readonly files: ReadonlyArray<{
     readonly path: string;
     readonly kind: string;
@@ -96,11 +116,4 @@ export function deriveThreadCheckpointSummaries(
       },
     ];
   });
-}
-
-/** The thread folder's own totals; `turnChanges` adds the repositories. */
-export function checkpointFileTotals(
-  checkpoint: Pick<ThreadCheckpointSummary, "files" | "filesTotal">,
-): OrchestrationV2CheckpointFileTotals {
-  return changedFileTotals(checkpoint);
 }
