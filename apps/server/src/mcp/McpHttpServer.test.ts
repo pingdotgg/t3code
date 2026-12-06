@@ -455,6 +455,22 @@ it.effect("advertises the compact input schema for every registered tool", () =>
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("registers tool layers in order even when an earlier one builds slower", () =>
+  Effect.gen(function* () {
+    const registered: Array<string> = [];
+    const register = (name: string, yields: number) =>
+      Layer.effectDiscard(
+        Effect.gen(function* () {
+          for (let i = 0; i < yields; i++) yield* Effect.yieldNow;
+          registered.push(name);
+        }),
+      );
+
+    yield* Layer.build(register("slow", 3).pipe(McpHttpServer.followedBy(register("fast", 0))));
+    expect(registered).toEqual(["slow", "fast"]);
+  }).pipe(Effect.scoped),
+);
+
 it.effect("checks each preview_act action against that action's own input", () =>
   Effect.scoped(
     Effect.gen(function* () {
