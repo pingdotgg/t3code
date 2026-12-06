@@ -1,28 +1,45 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import {
-  isPresentedWorkspaceRoute,
-  registerPresentedRoutes,
-  workspaceRoutesOf,
-} from "./workspace-overlay-routes";
+import { registerPresentedRoutes, workspaceTabRoutesOf } from "./workspace-overlay-routes";
+import { workspaceTabNavigationState } from "./workspace/workspace-tab-navigation";
 
-describe("workspace routes on a tab switch", () => {
-  it("lets new-chat pages leave with the tab while sheets stay on top", () => {
-    registerPresentedRoutes(["ThreadSettingsSheet"]);
-    const routes = [
-      { name: "Home" },
-      { name: "NewTaskProject" },
-      { name: "NewTaskEnvironment" },
-      { name: "ThreadSettingsSheet" },
-    ];
+const available = { thread: () => true, pullRequest: () => true, issue: () => true };
+const routes = [
+  { key: "home", name: "Home" },
+  { key: "project", name: "NewTaskProject" },
+  { key: "add", name: "AddProject" },
+  { key: "new", name: "AddProjectNew" },
+  { key: "sheet", name: "ThreadSettingsSheet" },
+];
 
-    const { workspace, overlays } = workspaceRoutesOf(routes, isPresentedWorkspaceRoute);
+function openTab(keepPages: boolean) {
+  const { workspace, overlays } = workspaceTabRoutesOf(routes, keepPages);
+  return workspaceTabNavigationState(
+    { routes: workspace },
+    "threads",
+    {},
+    {
+      columns: true,
+      check: available,
+      overlays,
+    },
+  ).routes.map((route) => route.name);
+}
 
-    expect(workspace.map((route) => route.name)).toEqual([
+describe("opening a workspace tab over the new-chat flow", () => {
+  registerPresentedRoutes(["ThreadSettingsSheet"]);
+
+  it("drops the new-chat pages on a tab switch and keeps sheets on top", () => {
+    expect(openTab(false)).toEqual(["Home", "ThreadSettingsSheet"]);
+  });
+
+  it("keeps an unsubmitted new-project form when a split expands", () => {
+    expect(openTab(true)).toEqual([
       "Home",
       "NewTaskProject",
-      "NewTaskEnvironment",
+      "AddProject",
+      "AddProjectNew",
+      "ThreadSettingsSheet",
     ]);
-    expect(overlays.map((route) => route.name)).toEqual(["ThreadSettingsSheet"]);
   });
 });
