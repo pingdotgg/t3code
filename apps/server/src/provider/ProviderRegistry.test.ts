@@ -660,11 +660,12 @@ it.layer(
         assert.strictEqual(status.auth.status, "unauthenticated");
         assert.strictEqual(
           status.message,
-          "Codex CLI is not authenticated. Run `codex login` and try again.",
+          "Codex CLI is not signed in. Sign in from Codex's provider settings, or run `codex login`.",
         );
         assert.deepStrictEqual(status.usageLimits?.unavailable, {
           reason: "probeFailed",
-          message: "Codex CLI is not authenticated. Run `codex login` and try again.",
+          message:
+            "Codex CLI is not signed in. Sign in from Codex's provider settings, or run `codex login`.",
         });
       }),
     );
