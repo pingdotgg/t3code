@@ -285,8 +285,6 @@ describe("accepted server update recovery", () => {
       const registry = yield* Effect.acquireRelease(Effect.sync(AtomRegistry.make), (value) =>
         Effect.sync(() => value.dispose()),
       );
-      // The registry drops an unmounted atom's value while the update is still running.
-      yield* AtomRegistry.mount(registry, serverUpdateStateAtom(TARGET.environmentId));
       const pending = runAtomCommand(
         registry,
         atoms.updateServer,
@@ -346,6 +344,28 @@ describe("accepted server update recovery", () => {
       });
     }),
   );
+});
+
+it("keeps a running server update after the screen showing it closes", () => {
+  const registry = AtomRegistry.make({
+    scheduleTask: (task) => {
+      task();
+      return () => {};
+    },
+  });
+  const stateAtom = serverUpdateStateAtom(TARGET.environmentId);
+  const running = {
+    status: "running",
+    stage: "downloading",
+    fromVersion: "0.0.30",
+    targetVersion: "0.0.31",
+  } as const;
+  const unmount = registry.mount(stateAtom);
+  registry.set(stateAtom, running);
+  unmount();
+
+  expect(registry.get(stateAtom)).toEqual(running);
+  registry.dispose();
 });
 
 const makeConfigPersistenceHarness = Effect.fn("test.makeConfigPersistenceHarness")(function* (
@@ -1013,7 +1033,6 @@ describe("launcher update resume", () => {
       Effect.sync(() => registry.dispose()),
     );
     const updateStateAtom = serverUpdateStateAtom(TARGET.environmentId);
-    yield* AtomRegistry.mount(registry, updateStateAtom);
 
     yield* Effect.promise((signal) =>
       runAtomCommand(
