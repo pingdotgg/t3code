@@ -5,6 +5,7 @@ import * as NodePath from "node:path";
 import * as NodeReadlinePromises from "node:readline/promises";
 
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { windowsSystem32Path } from "@t3tools/shared/windowsSystem";
 import { isCommandAvailable, resolveCommandPath, resolveSpawnCommand } from "@t3tools/shared/shell";
 import * as Config from "effect/Config";
 import * as Console from "effect/Console";
@@ -131,13 +132,15 @@ export const pickAgent = <Agent extends { readonly id: string; readonly label: s
     }
   });
 
-const runInteractiveSession = (input: {
+const runInteractiveSession = Effect.fn("triage.runInteractiveSession")(function* (input: {
   readonly command: string;
   readonly args: ReadonlyArray<string>;
   readonly shell: boolean;
   readonly cwd: string;
-}) =>
-  Effect.callback<number, TriageAgentSpawnError>((resume) => {
+}) {
+  const platform = yield* HostProcess.Platform;
+  const env = yield* HostProcess.Environment;
+  return yield* Effect.callback<number, TriageAgentSpawnError>((resume) => {
     const child = NodeChildProcess.spawn(input.command, [...input.args], {
       cwd: input.cwd,
       // The Windows desktop launcher supplies terminal input through the reopened console.
@@ -148,10 +151,31 @@ const runInteractiveSession = (input: {
       resume(Effect.fail(new TriageAgentSpawnError({ command: input.command, cause }))),
     );
     child.once("exit", (code, signal) => resume(Effect.succeed(code ?? (signal === null ? 0 : 1))));
-    return Effect.sync(() => {
-      if (child.exitCode === null && child.signalCode === null) child.kill();
+    return Effect.callback<void>((done) => {
+      if (child.exitCode !== null || child.signalCode !== null || child.pid === undefined) {
+        done(Effect.void);
+        return;
+      }
+      const pid = child.pid;
+      child.once("exit", () => done(Effect.void));
+      child.once("error", () => done(Effect.void));
+      if (platform === "win32") {
+        // .cmd shims run through cmd.exe, which child.kill() would end without its agent.
+        const taskkill = NodeChildProcess.spawn(
+          windowsSystem32Path(env, "taskkill.exe"),
+          ["/PID", String(pid), "/T", "/F"],
+          { stdio: "ignore", windowsHide: true },
+        );
+        taskkill.once("error", () => child.kill());
+        taskkill.once("exit", (code) => code !== 0 && child.kill());
+        return;
+      }
+      child.kill();
+      const escalate = setTimeout(() => child.kill("SIGKILL"), 3000);
+      child.once("exit", () => clearTimeout(escalate));
     });
   });
+});
 
 const describeTriageFiles = (session: {
   readonly promptFilePath: string;
