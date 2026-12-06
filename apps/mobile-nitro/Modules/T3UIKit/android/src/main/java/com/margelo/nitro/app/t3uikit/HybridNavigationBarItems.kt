@@ -34,6 +34,7 @@ import com.margelo.nitro.renderer.NativeView
 import com.margelo.nitro.renderer.NitroViewGroup
 import com.margelo.nitro.renderer.ViewOperations
 import com.margelo.nitro.renderer.ViewState
+import java.lang.ref.WeakReference
 import java.util.WeakHashMap
 import kotlin.math.roundToInt
 
@@ -138,8 +139,8 @@ private constructor(
   private var onFilterSelected: Callback<(id: String) -> Unit>? = null
   private var onActionSelected: Callback<(id: String) -> Unit>? = null
   private var onStatusTitlePressed: Callback<() -> Unit>? = null
-  private var configuredToolbar: Toolbar? = null
-  private var activeSearchView: SearchView? = null
+  private var configuredToolbar: WeakReference<Toolbar>? = null
+  private var activeSearchView: WeakReference<SearchView>? = null
   private var lastSignature: String? = null
   private var buttonMenu: ListPopupWindow? = null
   private var lastTitleSignature: String? = null
@@ -159,12 +160,15 @@ private constructor(
     } else if (!shown && wasShown) {
       wasShown = false
       buttonMenu?.dismiss()
-      val toolbar = configuredToolbar
-      if (toolbar != null && !isVisibleWithinToolbarHost(toolbar)) {
+      buttonMenu = null
+      val toolbar = configuredToolbar?.get()
+      if (toolbar == null) {
+        if (configuredToolbar != null) clearToolbar()
+      } else if (!toolbar.isAttachedToWindow || !isVisibleWithinToolbarHost(toolbar)) {
         clearToolbar()
       }
     } else if (shown) {
-      val toolbar = configuredToolbar
+      val toolbar = configuredToolbar?.get()
       if (toolbar != null && !usesCustomTitleView()) {
         val expected = leadingTitle
         if (!expected.isNullOrEmpty() && toolbar.title?.toString() != expected) {
@@ -203,18 +207,20 @@ private constructor(
     return false
   }
 
-  private fun detachSearchListeners(toolbar: Toolbar) {
-    val searchView = activeSearchView ?: (toolbar.menu.findItem(ID_SEARCH)?.actionView as? SearchView)
-    searchView?.setOnQueryTextListener(null)
-    searchView?.setOnCloseListener(null)
+  private fun detachSearchListeners(toolbar: Toolbar? = null) {
+    val trackedSearchView = activeSearchView?.get()
+    trackedSearchView?.setOnQueryTextListener(null)
+    trackedSearchView?.setOnCloseListener(null)
+    val menuSearchView = toolbar?.menu?.findItem(ID_SEARCH)?.actionView as? SearchView
+    if (menuSearchView != null && menuSearchView !== trackedSearchView) {
+      menuSearchView.setOnQueryTextListener(null)
+      menuSearchView.setOnCloseListener(null)
+    }
     activeSearchView = null
   }
 
   override fun onActivityAttached(activity: FragmentActivity) {
-    configuredToolbar = null
-    activeSearchView = null
-    lastSignature = null
-    lastTitleSignature = null
+    clearToolbar()
     nativeState.view.post {
       applyToToolbar()
       AndroidNavigationChrome.applyWindowChrome(activity)
@@ -222,10 +228,7 @@ private constructor(
   }
 
   override fun onActivityDetached() {
-    configuredToolbar = null
-    activeSearchView = null
-    lastSignature = null
-    lastTitleSignature = null
+    clearToolbar()
   }
 
   override fun setOnTitleMenuSelected(listener: Callback<(id: String) -> Unit>?) {
@@ -567,12 +570,13 @@ private constructor(
 
   private fun clearToolbar() {
     buttonMenu?.dismiss()
-    val toolbar = configuredToolbar ?: return
+    buttonMenu = null
+    val toolbar = configuredToolbar?.get()
     configuredToolbar = null
     lastSignature = null
     lastTitleSignature = null
     wasShown = false
-    if (activeOwnerByToolbar[toolbar] === this) {
+    if (toolbar != null && activeOwnerByToolbar[toolbar]?.get() === this) {
       activeOwnerByToolbar.remove(toolbar)
       removeCustomTitleView(toolbar)
       toolbar.subtitle = null
@@ -585,17 +589,19 @@ private constructor(
       toolbar.setOnMenuItemClickListener(null)
       toolbar.setOnClickListener(null)
     } else {
-      activeSearchView = null
+      detachSearchListeners()
     }
   }
 
   private fun applyToToolbar() {
     if (!isHostFragmentVisible()) return
     val toolbar = findHostingToolbar() ?: return
-    if (configuredToolbar != null && configuredToolbar !== toolbar) {
+    if (!toolbar.isAttachedToWindow) return
+    val currentToolbar = configuredToolbar?.get()
+    if (currentToolbar != null && currentToolbar !== toolbar) {
       clearToolbar()
     }
-    val previousOwner = activeOwnerByToolbar[toolbar]
+    val previousOwner = activeOwnerByToolbar[toolbar]?.get()
     if (previousOwner != null && previousOwner !== this) {
       previousOwner.clearToolbar()
     }
@@ -603,9 +609,13 @@ private constructor(
       lastSignature = null
       lastTitleSignature = null
     }
-    configuredToolbar = toolbar
+    if (currentToolbar !== toolbar) {
+      configuredToolbar = WeakReference(toolbar)
+    }
     wasShown = true
-    activeOwnerByToolbar[toolbar] = this
+    if (previousOwner !== this) {
+      activeOwnerByToolbar[toolbar] = WeakReference(this)
+    }
     val palette = AndroidNavigationChrome.paletteFor(toolbar.context)
 
     val titleSig = buildString {
@@ -721,7 +731,7 @@ private constructor(
           false
         }
       }
-      activeSearchView = searchView
+      activeSearchView = WeakReference(searchView)
       styleSearchView(searchView, palette)
       searchItem.actionView = searchView
     }
@@ -835,8 +845,17 @@ private constructor(
           AndroidNavigationChrome.removeListener(chromeListener)
           v.viewTreeObserver.removeOnPreDrawListener(titleGuardListener)
           buttonMenu?.dismiss()
+          buttonMenu = null
           wasShown = false
-          if (v.parent == null || findHostingToolbar() == null) {
+          val hostingToolbar = findHostingToolbar()
+          val toolbar = configuredToolbar?.get()
+          // Popped screens keep child parent links while detaching their Toolbar from the window.
+          if (
+            v.parent == null ||
+              hostingToolbar == null ||
+              !hostingToolbar.isAttachedToWindow ||
+              (configuredToolbar != null && toolbar !== hostingToolbar)
+          ) {
             clearToolbar()
           }
         }
@@ -845,7 +864,7 @@ private constructor(
   }
 
   companion object : HybridNavigationBarItemsSpec.Companion {
-    private val activeOwnerByToolbar = WeakHashMap<Toolbar, HybridNavigationBarItems>()
+    private val activeOwnerByToolbar = WeakHashMap<Toolbar, WeakReference<HybridNavigationBarItems>>()
     private const val CUSTOM_TITLE_TAG = "t3_custom_title"
     private const val ID_SEARCH = 1001
     private const val ID_FILTER = 1003
