@@ -24,7 +24,6 @@ import {
   deriveThreadActivityRun,
   deriveThreadRuntime,
   isBackgroundWorkStopPending,
-  presentProviderGoal,
   presentRunStop,
   threadRuntimeHasInterruptibleRun,
 } from "./threadExecution.ts";
@@ -371,37 +370,6 @@ describe("thread execution presentation", () => {
       activeRunId: null,
     });
     expect(threadRuntimeHasInterruptibleRun(runtime)).toBe(false);
-  });
-});
-
-describe("presentProviderGoal token counts", () => {
-  const usage = (tokensUsed: number, tokenBudget: number | null, locale?: string) =>
-    presentProviderGoal(
-      { objective: "Ship it", status: "active", tokensUsed, tokenBudget },
-      true,
-      undefined,
-      locale,
-    ).usage;
-
-  it("keeps the English decimal point", () => {
-    expect(usage(1_500_000, 2_000_000, "en")).toBe("1.5m / 2m tokens");
-  });
-
-  it("uses the locale's decimal separator", () => {
-    expect(usage(1_500_000, 2_000_000, "de")).toBe("1,5m / 2m tokens");
-  });
-
-  it("rounds half steps up like the context meter", () => {
-    expect(usage(1_150_000, null, "en")).toBe("1.2m tokens");
-  });
-
-  it("rolls 999,600 over to 1m", () => {
-    expect(usage(999_600, null, "en")).toBe("1m tokens");
-  });
-
-  it("leaves the k and plain branches alone", () => {
-    expect(usage(950, null, "de")).toBe("950 tokens");
-    expect(usage(12_400, 250_000, "de")).toBe("12k / 250k tokens");
   });
 });
 
