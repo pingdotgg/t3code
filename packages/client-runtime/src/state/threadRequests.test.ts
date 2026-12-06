@@ -24,6 +24,7 @@ import {
   type PendingThreadRequests,
   derivePendingThreadRequests,
   disconnectedLiveApprovals,
+  liveRequestTargetsDisconnectedBinding,
   approvalTextParts,
   declinePendingApprovals,
   sendApprovalFeedback,
@@ -276,6 +277,30 @@ const projection: OrchestrationV2ThreadProjection = {
     },
   ],
 };
+
+it("blocks a live answer only for the disconnected question binding", () => {
+  const live = {
+    ...projection,
+    thread: { ...projection.thread, activeProviderThreadId: ProviderThreadId.make("disconnected") },
+    runtimeRequests: projection.runtimeRequests.map((request) => ({
+      ...request,
+      responseCapability: {
+        type: "live" as const,
+        providerSessionId: ProviderSessionId.make("live"),
+      },
+    })),
+  };
+  expect(liveRequestTargetsDisconnectedBinding(live, requestId, true)).toBe(true);
+  expect(liveRequestTargetsDisconnectedBinding(live, requestId, false)).toBe(false);
+  const other = {
+    ...live,
+    turnItems: live.turnItems.map((item) => ({
+      ...item,
+      providerThreadId: ProviderThreadId.make("other"),
+    })),
+  };
+  expect(liveRequestTargetsDisconnectedBinding(other, requestId, true)).toBe(false);
+});
 
 describe("pending v2 questions", () => {
   it("keeps message responses available after the originating runtime exits", () => {

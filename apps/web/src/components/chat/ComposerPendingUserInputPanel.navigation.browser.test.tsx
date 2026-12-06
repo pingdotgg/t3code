@@ -1,8 +1,6 @@
 import {
   EnvironmentId,
   NodeId,
-  ProviderThreadId,
-  ProviderSessionId,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   RuntimeRequestId,
   ThreadId,
@@ -27,7 +25,6 @@ import { formatInlineContextReference } from "../../lib/composerContextReference
 import { questionAttachmentDraftId } from "../../questionAttachments";
 import { makeThreadProjectionFixture } from "../../test-fixtures";
 import { usePendingThreadRequests, usePendingUserInputDraft } from "./usePendingThreadRequests";
-import { liveRequestTargetsDisconnectedBinding } from "@t3tools/client-runtime/state/thread-requests";
 
 const threadRef = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("thread") };
 
@@ -116,38 +113,6 @@ function useProbeRequests({ environmentId, projection, loading = false, draftTar
 }
 
 let requests: ReturnType<typeof useProbeRequests>;
-
-it("blocks a live answer only for the disconnected question binding", () => {
-  const projection = questionProjection(threadRef.threadId);
-  const bindingId = ProviderThreadId.make("disconnected");
-  const live = {
-    ...projection,
-    thread: { ...projection.thread, activeProviderThreadId: bindingId },
-    runtimeRequests: projection.runtimeRequests.map((request) => ({
-      ...request,
-      responseCapability: {
-        type: "live" as const,
-        providerSessionId: ProviderSessionId.make("live"),
-      },
-    })),
-  };
-  const id = live.runtimeRequests[0]!.id;
-  expect(liveRequestTargetsDisconnectedBinding(live, id, true)).toBe(true);
-  expect(liveRequestTargetsDisconnectedBinding(live, id, false)).toBe(false);
-  expect(
-    liveRequestTargetsDisconnectedBinding(
-      {
-        ...live,
-        turnItems: live.turnItems.map((item) => ({
-          ...item,
-          providerThreadId: ProviderThreadId.make("other"),
-        })),
-      },
-      id,
-      true,
-    ),
-  ).toBe(false);
-});
 
 function PendingRequestsProbe(props: ProbeProps) {
   const state = useProbeRequests(props);
