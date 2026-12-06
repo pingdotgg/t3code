@@ -686,11 +686,16 @@ export default function ChatView(props: ChatViewProps) {
   );
   const serverVisibleTurnItems = useQuietThreadVisibleTurnItems(routeThreadDetailRef);
   const serverThreadHistory = useThreadHistory(routeThreadDetailRef);
+  const hasDeferredTurnWork = serverVisibleTurnItems.some(
+    (row) => row.item.deferredWork?.deferredTurn === true,
+  );
   const threadHistoryControls = (() => {
     const historyGaps = serverThreadHistory.gaps ?? [];
     if (
       routeThreadDetailRef === null ||
-      (!shouldShowLoadEarlierControl(serverThreadHistory) && historyGaps.length === 0)
+      (!shouldShowLoadEarlierControl(serverThreadHistory) &&
+        historyGaps.length === 0 &&
+        !hasDeferredTurnWork)
     ) {
       return undefined;
     }
@@ -699,13 +704,14 @@ export default function ChatView(props: ChatViewProps) {
       loading: serverThreadHistory.loading,
       error: serverThreadHistory.error,
       gaps: historyGaps,
-      onLoadEarlier: (throughEntryId) => {
+      onLoadEarlier: (throughEntryId, runId) => {
         void loadEarlierThreadHistory({
           environmentId: routeThreadDetailRef.environmentId,
           input: {
             threadId: routeThreadDetailRef.threadId,
             // This timeline draws gaps, so a target far back loads as the page around it.
             ...(throughEntryId === undefined ? {} : { throughEntryId, detach: true }),
+            ...(runId === undefined ? {} : { runId }),
           },
         });
       },
