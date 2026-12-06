@@ -1,8 +1,8 @@
 {
   "name": "t3-relay-connector",
   "private": true,
-  "type": "module",
   "description": "Carries T3 Code traffic over the existing Paseo relay worker, without a Paseo install",
+  "type": "module",
   "dependencies": {
     "@getpaseo/relay": "0.18.2",
     "ws": "8.22.0"
