@@ -20,9 +20,8 @@ import * as PreviewBrowser from "./PreviewBrowser.ts";
 // NTFS cannot enforce POSIX modes; choose the host platform.
 const hostPlatform: NodeJS.Platform =
   HostProcess.Platform.defaultValue() === "win32" ? "win32" : "linux";
-const executableName =
-  hostPlatform === "win32" ? "chrome-headless-shell.exe" : "chrome-headless-shell";
-const ROOT = "chrome-headless-shell-fixture/";
+const executableName = hostPlatform === "win32" ? "chrome.exe" : "chrome";
+const ROOT = "chrome-fixture/";
 
 const makeZip = (
   entries: ReadonlyArray<{ readonly name: string; readonly data?: string; readonly mode: number }>,
@@ -98,7 +97,7 @@ const makeHarness = Effect.fn("test.makePreviewBrowser")(function* (
       : {
           version: options.version ?? "1.2.3",
           platform: "fixture",
-          url: "https://storage.googleapis.com/chrome-headless-shell-fixture.zip",
+          url: "https://storage.googleapis.com/chrome-fixture.zip",
           bytes: archive.byteLength,
           sha256,
         },
@@ -119,7 +118,7 @@ const makeHarness = Effect.fn("test.makePreviewBrowser")(function* (
       ),
     ),
   );
-  const installRoot = path.join(baseDir, "tools", "chrome-headless-shell", "fixture");
+  const installRoot = path.join(baseDir, "tools", "chrome", "fixture");
   return { browser, fs, path, baseDir, installRoot, requests };
 });
 
@@ -192,9 +191,49 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("PreviewBrowser",
 
       expect(error._tag).toBe("PreviewBrowserInstallError");
       expect(yield* fs.readDirectory(installRoot)).toEqual([]);
-      expect(yield* fs.exists(path.join(baseDir, "tools", "chrome-headless-shell", "escape"))).toBe(
-        false,
-      );
+      expect(yield* fs.exists(path.join(baseDir, "tools", "chrome", "escape"))).toBe(false);
     }),
   );
+
+  if (hostPlatform !== "win32") {
+    it.effect("extracts safe relative symlinks inside the archive", () =>
+      Effect.gen(function* () {
+        const { browser, fs, path, installRoot } = yield* makeHarness({
+          archive: makeZip([
+            { name: ROOT, mode: 0o40755 },
+            { name: `${ROOT}${executableName}`, data: "#!/bin/sh\n", mode: 0o100755 },
+            { name: `${ROOT}Versions/1.2.3/data`, data: "payload", mode: 0o100644 },
+            { name: `${ROOT}Versions/Current`, data: "1.2.3", mode: 0o120777 },
+          ]),
+        });
+
+        const executable = yield* browser.executable;
+        expect(executable).toBe(path.join(installRoot, "1.2.3", executableName));
+        expect(yield* fs.readLink(path.join(installRoot, "1.2.3", "Versions", "Current"))).toBe(
+          "1.2.3",
+        );
+        expect(
+          yield* fs.readFileString(path.join(installRoot, "1.2.3", "Versions", "Current", "data")),
+        ).toBe("payload");
+      }),
+    );
+
+    it.effect.each([
+      { name: "an absolute symlink target", target: "/etc/passwd" },
+      { name: "an escaping relative symlink target", target: "../../escape" },
+    ])("rejects an archive with $name", (testCase) =>
+      Effect.gen(function* () {
+        const { browser, fs, installRoot } = yield* makeHarness({
+          archive: makeZip([
+            { name: `${ROOT}${executableName}`, data: "#!/bin/sh\n", mode: 0o100755 },
+            { name: `${ROOT}bad-link`, data: testCase.target, mode: 0o120777 },
+          ]),
+        });
+
+        const error = yield* browser.executable.pipe(Effect.flip);
+        expect(error._tag).toBe("PreviewBrowserInstallError");
+        expect(yield* fs.readDirectory(installRoot)).toEqual([]);
+      }),
+    );
+  }
 });
