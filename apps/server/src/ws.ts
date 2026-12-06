@@ -1195,8 +1195,16 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
           ),
         );
 
-    const synchronizedSuffix: ReadonlyArray<OrchestrationV2ThreadStreamItem> =
-      input.requestCompletionMarker === true ? [{ kind: "synchronized" as const }] : [];
+    // The marker shares the initial chunk, so RPC sends it without waiting for an Ack.
+    const initialThenLive = (
+      items: ReadonlyArray<OrchestrationV2ThreadStreamItem>,
+      liveAfterSequence: number,
+    ) =>
+      rpcInitialItems(
+        input.requestCompletionMarker === true
+          ? [...items, { kind: "synchronized" as const }]
+          : items,
+      ).pipe(Stream.concat(eventStreamFrom(liveAfterSequence)), withLiveDedupe);
 
     const snapshotThenLive = Effect.fn("ws.orchestrationV2.threadSnapshotThenLive")(function* () {
       const useBoundedSnapshot = shouldUseBoundedThreadSnapshot(input);
@@ -1234,10 +1242,7 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
               projection: dedupeBodies ? dedupeSnapshotBodies(projection) : projection,
             };
           })();
-      return rpcInitialItems<OrchestrationV2ThreadStreamItem>([
-        snapshotItem,
-        ...synchronizedSuffix,
-      ]).pipe(Stream.concat(eventStreamFrom(snapshotSequence)), withLiveDedupe);
+      return initialThenLive([snapshotItem], snapshotSequence);
     });
 
     // Subscribe before reading persisted events to retain concurrent publishes; clients dedupe overlap by sequence.
@@ -1254,10 +1259,7 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
       );
       // Caught-up thread resumes miss nothing, even below the pruned boundary: skip stats and replay completely.
       if (input.afterSequence === highWater) {
-        return rpcInitialItems<OrchestrationV2ThreadStreamItem>(synchronizedSuffix).pipe(
-          Stream.concat(eventStreamFrom(highWater)),
-          withLiveDedupe,
-        );
+        return initialThenLive([], highWater);
       }
       const prunedThrough = yield* applicationEvents.prunedThroughSequence.pipe(
         Effect.mapError(
@@ -1341,15 +1343,14 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
       if (plan.mode === "snapshot") {
         return yield* snapshotThenLive();
       }
-      return rpcInitialItems<OrchestrationV2ThreadStreamItem>([
-        ...replay,
-        ...synchronizedSuffix,
-      ]).pipe(Stream.concat(eventStreamFrom(highWater)), withLiveDedupe);
+      return initialThenLive(replay, highWater);
     }
 
     return yield* snapshotThenLive();
   },
 );
+
+const SHELL_EVENT_BATCH_SIZE = 512;
 
 export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subscribeShell")(
   function* (input: {
@@ -1486,7 +1487,7 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
 
     const toShellStream = <E, R>(stream: Stream.Stream<ShellApplicationEvent, E, R>) =>
       stream.pipe(
-        Stream.groupedWithin(512, Duration.millis(50)),
+        Stream.groupedWithin(SHELL_EVENT_BATCH_SIZE, Duration.millis(50)),
         Stream.mapEffect((events) => projectShellItems(Array.from(events))),
         Stream.flatMap(Stream.fromIterable),
       );
