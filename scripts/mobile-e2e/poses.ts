@@ -5,7 +5,7 @@ export interface Pose {
   readonly device: string;
   readonly form: "phone" | "tablet";
   readonly appearance: "light" | "dark";
-  /** Phones are portrait-locked; tablets and an unfolded Fold can start rotated. */
+  /** iPhones are portrait-locked; Android phones, tablets, and unfolded Folds can rotate. */
   readonly landscape?: boolean;
   readonly fold?: "closed" | "open";
   readonly textSize?: "accessibility-large";

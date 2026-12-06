@@ -80,7 +80,7 @@ module.exports = function withAndroidWindowDisplayMetrics(config) {
       DISPLAY_METRICS_METHODS,
       "the MainActivity class declaration",
     );
-    // Extend the tablet-orientation override, after ReactHost resets metrics.
+    // Extend an existing onConfigurationChanged override, after ReactHost resets metrics.
     const overrideStart = contents.indexOf(
       "override fun onConfigurationChanged(newConfig: Configuration) {",
     );
