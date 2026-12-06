@@ -2457,8 +2457,6 @@
     ["product"],
     ". Szczegóły tunelu aktualizują się automatycznie."
   ],
-  "4511b9ef8154582f": "Etykieta",
-  "85ef3a0deeaf2ece": "Mój MacBook",
   "cecfa113874fcc15": "Dostępne · Relay online",
   "f2435b5aff67d882": "Relay jest offline.",
   "8c90379238e33099": "Dostępne · Sprawdzanie stanu Relay...",
@@ -7983,7 +7981,6 @@
   "9e0bfb0117e752dd": "URL środowiska jest nieprawidłowy.",
   "78b74c9039fcde9a": "Edytować można tylko środowiska z zapisanym bearer.",
   "3aebd53b885b54da": "Zapisane poświadczenie bearer jest niedostępne.",
-  "91944040850cf263": "Etykieta środowiska nie może być pusta.",
   "b621c5f18bf15dbe": [
     "Zaktualizuj T3 Code na ",
     ["host"],
@@ -8008,7 +8005,6 @@
     ", który jest już zapisany. Dodaj go jako trasę w ustawieniach tego środowiska."
   ],
   "dbd54874f8c4c135": "Kolejność tras musi wymieniać każdą zapisaną trasę raz.",
-  "29c315e16c5b92cc": "Środowisk T3 Connect nie można tutaj zmienić nazwy.",
   "35ae3cbd471897be": ["Profil połączenia ", ["connectionId"], " nie jest połączeniem bearer."],
   "da5aa1c1c5cb3638": ["Profil połączenia ", ["connectionId"], " nie jest połączeniem SSH."],
   "05d5d32d5a866e9e": "Tailscale HTTPS",
@@ -14630,5 +14626,24 @@
   "92ec6fee3f2afee1": "Zaloguj się do T3 Connect, zanim dodasz lub odrzucisz komputer.",
   "53d86c6c1d6bd54c": "Dodaj go tylko wtedy, gdy komputer pokazuje ten kod.",
   "ed5a32eddd489a9d": "Oczekiwanie na połączenie komputera",
-  "60886391b6fa0380": "Klucz tego żądania się nie zgadza. Odrzuć je."
+  "60886391b6fa0380": "Klucz tego żądania się nie zgadza. Odrzuć je.",
+  "305873990baf4738": "Grupuj wątki panelu bocznego w foldery projektów. Przypięte wątki zostają na górze, a Uśpione i Dokończone pod folderami.",
+  "ccc1e5c173b087a2": "Nieciekawy panel boczny (grupowanie po projekcie)",
+  "d8869422c5aa73ba": "nieciekawy panel boczny",
+  "389e6062b31e2e28": "grupowanie po projekcie",
+  "d9de4536f5f3e2f0": "foldery projektów",
+  "84efc629c189806a": [["project"], ", potrzebuje Ciebie"],
+  "0b27c2ea7684e0ce": [["project"], ", niepowodzenie"],
+  "14f5d6a341385b4b": [["project"], ", gotowe"],
+  "330909a8f9f827e3": [["project"], ", pracuje"],
+  "ef49c6f22f633457": "Przypięte",
+  "aeb972e11dbabcdc": "Pozostałe środowiska",
+  "58781dc210c29b9b": "Przypnij",
+  "7e5ae6b7615b70f6": "Przypięte środowiska są pierwsze w selektorach środowisk.",
+  "5ad6230195833b32": ["Odepnij ", ["environment"]],
+  "d386d27d93fd803a": ["Przypnij ", ["environment"]],
+  "3f48a92617b7e6ce": "Przypięte",
+  "f505b62311ba6476": "Pozostałe środowiska",
+  "3b4b7b3a42fdd919": ["Odepnij ", ["title"]],
+  "d026e4c5624bd14c": ["Przypnij ", ["title"]]
 }

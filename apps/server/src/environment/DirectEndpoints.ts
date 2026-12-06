@@ -7,6 +7,7 @@ import {
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -216,6 +217,7 @@ export const make = Effect.gen(function* () {
   const boundEndpoints = Effect.fn("DirectEndpoints.boundEndpoints")(function* (
     magicDnsName: string | null,
   ) {
+    const isCloudVm = yield* onCloudVm;
     const interfaces = NodeOS.networkInterfaces();
     const isolatedBridges =
       platform === "linux" && isWildcardHost(config.host)
@@ -228,19 +230,30 @@ export const make = Effect.gen(function* () {
       host: config.host,
       port: config.port,
       interfaces,
-      onCloudVm: yield* onCloudVm,
+      onCloudVm: isCloudVm,
       ...(isolatedBridges === undefined ? {} : { isolatedBridges }),
       magicDnsName,
     });
   });
 
+  let boundCaptureSeq = 0;
+  let latestBoundCapture: {
+    readonly seq: number;
+    readonly endpoints: ReadonlyArray<ServerDirectEndpoint>;
+  } | null = null;
   const resolveAvailable = Effect.fn("DirectEndpoints.resolveAvailable")(function* () {
-    const { magicDnsName, servedUrl } = (yield* Ref.get(tailnet)).found;
-    const bound = yield* boundEndpoints(magicDnsName);
+    const captureSeq = ++boundCaptureSeq;
+    const bound = yield* boundEndpoints((yield* Ref.get(tailnet)).found.magicDnsName);
+    // Order by interface capture time so a slower bridge check cannot regress a newer sample.
+    const endpoints =
+      latestBoundCapture !== null && captureSeq < latestBoundCapture.seq
+        ? latestBoundCapture.endpoints
+        : (latestBoundCapture = { seq: captureSeq, endpoints: bound }).endpoints;
+    const { servedUrl } = (yield* Ref.get(tailnet)).found;
     // First, so a peer link signs in over https rather than the http MagicDNS name.
     return servedUrl === null
-      ? bound
-      : [{ kind: "tailnet" as const, httpBaseUrl: servedUrl }, ...bound];
+      ? endpoints
+      : [{ kind: "tailnet" as const, httpBaseUrl: servedUrl }, ...endpoints];
   });
 
   /** Rereads Tailscale: its MagicDNS name, and whether Serve answers as this server. */
@@ -289,3 +302,25 @@ export const make = Effect.gen(function* () {
 });
 
 export const layer = Layer.effect(DirectEndpoints, make);
+
+/**
+ * Starts one full discovery in the caller's scope for a config subscription.
+ * `initial` feeds the first snapshot: the settled result, else whichever of it
+ * and a fresh bound scan ends first. `settled` delivers the full result later.
+ */
+export const startDiscovery = Effect.fn("DirectEndpoints.startDiscovery")(function* (
+  service: DirectEndpoints["Service"],
+) {
+  const discovery = yield* Effect.forkScoped(
+    service.resolve().pipe(Effect.catchCause(() => service.resolveAvailable())),
+    { startImmediately: true },
+  );
+  return {
+    initial: Effect.suspend(() => {
+      const settled = discovery.pollUnsafe();
+      if (settled?._tag === "Success") return Effect.succeed(settled.value);
+      return Effect.race(Fiber.join(discovery), service.resolveAvailable());
+    }),
+    settled: Fiber.join(discovery),
+  };
+});
