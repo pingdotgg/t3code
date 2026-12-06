@@ -31,6 +31,7 @@ import {
   isAuthRunning,
   isInstallRunning,
   NO_SETUP_MARKS,
+  ownInstallState,
   welcomeSetupStep,
   type AgentSetupMarks,
   type AgentSetupStep,
@@ -48,7 +49,6 @@ import { ProviderAuthCredentialsForm } from "../settings/ProviderAuthenticationS
 import { readProviderAuthCallbackMode } from "../settings/providerSignInRouting";
 import { Button, InlineButton } from "../ui/button";
 import { Input } from "../ui/input";
-import { toastManager } from "../ui/toast";
 
 type ComputerSettings = Pick<ServerSettings, "providerInstances" | "projectSettingsOverrides">;
 type Platform = "darwin" | "linux" | "windows" | "unknown";
@@ -56,19 +56,23 @@ type Platform = "darwin" | "linux" | "windows" | "unknown";
 const QUIET = { reportFailure: false, reportDefect: false } as const;
 // How long Set up waits for the agent's status to show a finished step before it stops.
 const STEP_SETTLE_TIMEOUT_MS = 45_000;
-// The abort reason Cancel gives, which leaving the page does not.
-const SETUP_CANCELLED = Symbol("setup cancelled");
 
 /**
  * Stops what a stopped start began, unless the agent's current start holds the same id: the
- * server gives a running install or sign-in to a second start too.
+ * server gives a running install or sign-in to a second start too. Reads the holder again after
+ * each wait, since a newer start can take over meanwhile.
  */
 async function stopUnlessHeld(
-  held: Promise<string | null> | undefined,
+  holder: () => Promise<string | null> | undefined,
   id: string,
   stop: () => unknown,
 ) {
-  if (held !== undefined && (await held) === id) return;
+  for (let held = holder(); held !== undefined;) {
+    if ((await held) === id) return;
+    const latest = holder();
+    if (latest === held) break;
+    held = latest;
+  }
   stop();
 }
 
@@ -169,9 +173,18 @@ export function useWelcomeSetup({
   const [signInErrors, setSignInErrors] = useState<ReadonlyMap<ProviderInstanceId, string>>(
     () => new Map(),
   );
+  // What each agent's latest install start returned, and why one could not start. Every instance
+  // of a driver shares one install stream, so rows show only the install started here.
+  const [installs, setInstalls] = useState<ReadonlyMap<ProviderInstanceId, ProviderInstallState>>(
+    () => new Map(),
+  );
+  const [installErrors, setInstallErrors] = useState<ReadonlyMap<ProviderInstanceId, string>>(
+    () => new Map(),
+  );
   // Each agent's running Set up, which Cancel and the page closing stop.
   const controllersRef = useRef(new Map<ProviderInstanceId, AbortController>());
-  // The agents whose sign-in already started for this Set up, so it starts once by itself.
+  // The agents whose sign-in already started for this Set up, or went to a terminal, so it starts
+  // once by itself.
   const signInBegunRef = useRef(new Set<ProviderInstanceId>());
   // Counts each agent's stopped sign-ins, so work that resumes after one stops does not go on.
   const attemptsRef = useRef(new Map<ProviderInstanceId, number>());
@@ -200,6 +213,16 @@ export function useWelcomeSetup({
     else next.delete(id);
     return next;
   };
+  const withEntry = <V,>(
+    map: ReadonlyMap<ProviderInstanceId, V>,
+    id: ProviderInstanceId,
+    value: V | undefined,
+  ) => {
+    const next = new Map(map);
+    if (value === undefined) next.delete(id);
+    else next.set(id, value);
+    return next;
+  };
 
   const authAtom = (instanceId: ProviderInstanceId) =>
     serverEnvironment.providerAuthState({ environmentId, input: { instanceId } });
@@ -207,10 +230,6 @@ export function useWelcomeSetup({
     serverEnvironment.providerInstallState({ environmentId, input: { instanceId } });
   const readAuth = (instanceId: ProviderInstanceId) => {
     const result = appAtomRegistry.get(authAtom(instanceId));
-    return result._tag === "Success" ? result.value : null;
-  };
-  const readInstall = (instanceId: ProviderInstanceId) => {
-    const result = appAtomRegistry.get(installAtom(instanceId));
     return result._tag === "Success" ? result.value : null;
   };
 
@@ -262,28 +281,19 @@ export function useWelcomeSetup({
     const runningId = (result: Awaited<typeof request>) =>
       result._tag === "Success" && isInstallRunning(result.value) ? result.value.operationId : null;
     heldInstallsRef.current.set(instanceId, request.then(runningId));
+    setInstalls((current) => withEntry(current, instanceId, undefined));
+    setInstallErrors((current) => withEntry(current, instanceId, undefined));
     const result = await request;
-    if (signal.reason === SETUP_CANCELLED) {
-      // Cancel could not see this install while it was starting, so stop it now.
-      const operationId = runningId(result);
-      if (operationId !== null) {
-        void stopUnlessHeld(heldInstallsRef.current.get(instanceId), operationId, () =>
-          cancelInstall({ environmentId, input: { instanceId, operationId } }),
-        );
-      }
-      return false;
-    }
+    // Cancel stops what this start began once it answers.
+    if (signal.aborted) return false;
     if (result._tag !== "Success") {
-      const message = commandFailureMessage(result);
       if (!isAtomCommandInterrupted(result)) {
-        toastManager.add({
-          type: "error",
-          title: gt`Could not install ${{ agent: agentName(provider) }}`,
-          ...(message ? { description: message } : {}),
-        });
+        const message = commandFailureMessage(result) ?? gt`Could not install.`;
+        setInstallErrors((current) => withEntry(current, instanceId, message));
       }
       return false;
     }
+    setInstalls((current) => withEntry(current, instanceId, result.value));
     const outcome = await waitForQuerySettled({
       registry: appAtomRegistry,
       atom: installAtom(instanceId),
@@ -346,11 +356,7 @@ export function useWelcomeSetup({
   const startSignIn = async (provider: ServerProvider, methodId: string | undefined) => {
     const instanceId = provider.instanceId;
     setStartingSignIn((current) => withId(current, instanceId, true));
-    setSignInErrors((current) => {
-      const next = new Map(current);
-      next.delete(instanceId);
-      return next;
-    });
+    setSignInErrors((current) => withEntry(current, instanceId, undefined));
     const attempt = attemptOf(instanceId);
     const request = startAuth({
       environmentId,
@@ -369,8 +375,10 @@ export function useWelcomeSetup({
       // The stop could not see this flow while it was starting, so stop it now.
       const flowId = runningId(result);
       if (flowId !== null) {
-        void stopUnlessHeld(heldFlowsRef.current.get(instanceId), flowId, () =>
-          cancelAuth({ environmentId, input: { instanceId, flowId } }),
+        void stopUnlessHeld(
+          () => heldFlowsRef.current.get(instanceId),
+          flowId,
+          () => cancelAuth({ environmentId, input: { instanceId, flowId } }),
         );
       }
       return;
@@ -379,7 +387,7 @@ export function useWelcomeSetup({
     const message =
       commandFailureMessage(result) ??
       gt`Could not start sign-in to ${{ agent: agentName(provider) }}.`;
-    setSignInErrors((current) => new Map(current).set(instanceId, message));
+    setSignInErrors((current) => withEntry(current, instanceId, message));
   };
 
   /** Starts the sign-in once per Set up, when its step becomes current. */
@@ -389,52 +397,69 @@ export function useWelcomeSetup({
     void startSignIn(provider, methods.get(provider.instanceId));
   };
 
+  // Resolves with why the running sign-in did not stop, or null once nothing runs.
   const cancelRunningSignIn = async (instanceId: ProviderInstanceId) => {
     attemptsRef.current.set(instanceId, attemptOf(instanceId) + 1);
     heldFlowsRef.current.delete(instanceId);
     const state = readAuth(instanceId);
-    if (state !== null && isAuthRunning(state) && state.flowId) {
-      await cancelAuth({ environmentId, input: { instanceId, flowId: state.flowId } });
-    }
+    if (state === null || !isAuthRunning(state) || !state.flowId) return null;
+    const result = await cancelAuth({ environmentId, input: { instanceId, flowId: state.flowId } });
+    return result._tag === "Success" || isAtomCommandInterrupted(result)
+      ? null
+      : (commandFailureMessage(result) ?? gt`Could not sign in. Try again.`);
   };
 
   /** Restarts the sign-in with another method, such as an API key instead of the browser. */
   const switchMethod = async (provider: ServerProvider, methodId: string) => {
-    setMethods((current) => new Map(current).set(provider.instanceId, methodId));
-    const stopping = cancelRunningSignIn(provider.instanceId);
-    const attempt = attemptOf(provider.instanceId);
-    await stopping;
+    const instanceId = provider.instanceId;
+    const stopping = cancelRunningSignIn(instanceId);
+    const attempt = attemptOf(instanceId);
+    const failure = await stopping;
     // Cancel or leaving the page can close the agent while the old sign-in stops.
-    if (closedRef.current || attempt !== attemptOf(provider.instanceId)) return;
+    if (closedRef.current || attempt !== attemptOf(instanceId)) return;
+    // The old sign-in still runs, so a new start would only return it.
+    if (failure !== null) {
+      setSignInErrors((current) => withEntry(current, instanceId, failure));
+      return;
+    }
+    setMethods((current) => new Map(current).set(instanceId, methodId));
     await startSignIn(provider, methodId);
   };
 
   /** Stops the agent's install or sign-in and closes it, which opens the next queued agent. */
   const cancel = (instanceId: ProviderInstanceId) => {
-    controllersRef.current.get(instanceId)?.abort(SETUP_CANCELLED);
+    controllersRef.current.get(instanceId)?.abort();
     controllersRef.current.delete(instanceId);
-    heldInstallsRef.current.delete(instanceId);
     setPreparing((current) => withId(current, instanceId, false));
     setQueue((current) => current.filter((id) => id !== instanceId));
-    const running = readInstall(instanceId);
-    if (running !== null && isInstallRunning(running) && running.operationId) {
-      void cancelInstall({
-        environmentId,
-        input: { instanceId, operationId: running.operationId },
-      });
-    }
+    // Only the install this page started: the stream can show another instance's install.
+    const held = heldInstallsRef.current.get(instanceId);
+    heldInstallsRef.current.delete(instanceId);
+    void held?.then((operationId) => {
+      if (operationId === null) return;
+      return stopUnlessHeld(
+        () => heldInstallsRef.current.get(instanceId),
+        operationId,
+        () => cancelInstall({ environmentId, input: { instanceId, operationId } }),
+      );
+    });
     void cancelRunningSignIn(instanceId);
     onCancel(instanceId);
   };
 
-  /** Hands the sign-in to a terminal: stops the one in the app first. */
-  const stopSignIn = (instanceId: ProviderInstanceId) => void cancelRunningSignIn(instanceId);
+  /** Hands the sign-in to a terminal: stops the one in the app, and it does not start again by itself. */
+  const stopSignIn = (instanceId: ProviderInstanceId) => {
+    signInBegunRef.current.add(instanceId);
+    void cancelRunningSignIn(instanceId);
+  };
 
   return {
     queue,
     preparing,
     startingSignIn,
     signInErrors,
+    installs,
+    installErrors,
     methods,
     start,
     cancel,
@@ -507,7 +532,8 @@ export function SetupAgentRow({
     provider.setup?.canAuthenticate ? serverEnvironment.providerAuthState(target) : null,
     messages,
   );
-  const install = installQuery.data;
+  const started = setup.installs.get(instanceId);
+  const install = started === undefined ? null : ownInstallState(started, installQuery.data);
   const auth = authQuery.data;
   const name = agentName(provider);
   const state = welcomeAgentState(provider, settings);
@@ -788,7 +814,8 @@ function StepBody({
   const [error, setError] = useState<string | null>(null);
   // A sign-in page the shell could not open, which the user can copy instead.
   const [unopenedUrl, setUnopenedUrl] = useState<string | null>(null);
-  const { copyToClipboard, isCopied } = useCopyToClipboard();
+  // A copied link opens the page by hand, so the code step can follow.
+  const { copyToClipboard, isCopied } = useCopyToClipboard({ onCopy: () => onMark("opened") });
   const [pending, setPending] = useState(false);
   const [showCommand, setShowCommand] = useState(false);
   const done = status === "done";
@@ -848,9 +875,11 @@ function StepBody({
       }}
     />
   ) : null;
-  const errorLine = error ? (
+  // A method switch whose old sign-in did not stop reports here.
+  const shownError = error ?? setup.signInErrors.get(instanceId) ?? null;
+  const errorLine = shownError ? (
     <p role="alert" className="mt-1 text-xs text-destructive">
-      {error}
+      {shownError}
     </p>
   ) : null;
   const copyLink =
@@ -891,7 +920,8 @@ function StepBody({
         );
       }
       const running = isInstallRunning(install);
-      const failed = install?.phase === "failed";
+      const startError = setup.installErrors.get(instanceId) ?? null;
+      const failed = startError !== null || install?.phase === "failed";
       const command = isFirstClassAgentDriver(provider.driver)
         ? vendorCliInstallCommand(provider.driver, platform)
         : null;
@@ -910,7 +940,7 @@ function StepBody({
           ) : null}
           {failed ? (
             <p role="alert" className="mt-0.5 text-destructive">
-              {install?.message ?? gt`Could not install.`}
+              {startError ?? install?.message ?? gt`Could not install.`}
             </p>
           ) : (
             <StepText>

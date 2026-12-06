@@ -564,8 +564,15 @@ function AgentsSection({
   const stateOf = (provider: ServerProvider) => welcomeAgentState(provider, settings);
   const setupModeLocked = (provider: ServerProvider) =>
     managedInstanceLocks(managedPolicy, provider.driver, m)?.configKeys.has("setupMode") ?? false;
-  const stepOf = (provider: ServerProvider) =>
-    welcomeSetupStep(provider, settings, setupModeLocked(provider));
+  const stepOf = (provider: ServerProvider) => {
+    const step = welcomeSetupStep(provider, settings, setupModeLocked(provider));
+    // With no sign-in command to type, such as Antigravity on an older server, Settings signs in.
+    return step === "terminalSignIn" &&
+      serverConfig !== null &&
+      terminalCommandFor(provider, serverConfig) === null
+      ? "done"
+      : step;
+  };
   // Other rows keep their instance's mode; only a first-class row's Set up changes it.
   const terminalStepOf = (provider: ServerProvider) => {
     const step = welcomeSetupStep(provider, settings, true);

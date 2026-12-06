@@ -14053,7 +14053,6 @@
   "cc423ba542c74378": "Przeładuj",
   "148cf2b3cf1dc68a": "Interfejs API schowka jest niedostępny podczas kopiowania kodu logowania.",
   "462408c0af7ee994": "Nie udało się skopiować kodu logowania do schowka.",
-  "86404a90035b692a": ["Nie udało się zainstalować ", ["agent"]],
   "9b69b797e414b981": ["Nie można rozpocząć logowania do ", ["agent"], "."],
   "4591b4cd227d043e": "Zainstalowano · następny w kolejce",
   "0275eb1124b6ad4a": "Następny w kolejce",

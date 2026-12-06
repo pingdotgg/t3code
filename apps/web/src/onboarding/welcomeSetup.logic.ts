@@ -46,10 +46,13 @@ export function welcomeSetupStep(
   setupModeLocked: boolean,
 ): WelcomeSetupStep {
   const state = welcomeAgentState(provider, settings);
-  if (state === "disabled" || leavesManagedMode(provider, settings, setupModeLocked)) {
-    return "turnOn";
-  }
+  if (state === "disabled") return "turnOn";
   if (state === "checking") return "wait";
+  // A ChatGPT account instance that is not ready moves to the CLI unless policy holds its mode.
+  const managed =
+    state !== "ready" &&
+    readCodexSetupMode(settings?.providerInstances[provider.instanceId]?.config) === "managed";
+  if (managed && !setupModeLocked) return "turnOn";
   if (isBrokenVersion(provider)) return "done";
   if (state === "install") {
     // An older server sends no `setup`. One that cannot install this instance, such as one with a
@@ -63,21 +66,10 @@ export function welcomeSetupStep(
     (state === "attention" &&
       isProviderAvailable(provider) &&
       provider.auth.status !== "authenticated");
+  // Welcome never offers the ChatGPT account sign-in; Settings has it.
+  if (needsSignIn && managed) return "done";
   if (needsSignIn) return provider.setup?.canAuthenticate ? "signIn" : "terminalSignIn";
   return "done";
-}
-
-/** A Codex instance set to sign in with a ChatGPT account and not ready moves to the CLI. */
-function leavesManagedMode(
-  provider: ServerProvider,
-  settings: ComputerSettings | null | undefined,
-  setupModeLocked: boolean,
-) {
-  if (setupModeLocked) return false;
-  const config = settings?.providerInstances[provider.instanceId]?.config;
-  return (
-    readCodexSetupMode(config) === "managed" && welcomeAgentState(provider, settings) !== "ready"
-  );
 }
 
 /** The instance Set up saves: turned on, and out of ChatGPT account mode unless policy holds it. */
@@ -92,20 +84,21 @@ export function setUpInstance(
 }
 
 /**
- * Whether the install that `started` describes ended with the agent installed; `undefined` while
- * it runs. The subscription can still hold the previous operation when start returns, so only a
- * state with the same operation id settles a running install.
+ * The install a row shows: the one this page's latest start began. Every instance of a driver
+ * shares one install stream, and right after a start it can still hold the previous operation.
  */
+export const ownInstallState = (
+  started: ProviderInstallState,
+  current: ProviderInstallState | null,
+) => (current?.operationId === started.operationId ? current : started);
+
+/** Whether the install that `started` describes ended with the agent installed; `undefined` while it runs. */
 export function installOutcome(
   started: ProviderInstallState,
   current: ProviderInstallState | null,
 ): boolean | undefined {
-  const state = isInstallRunning(started)
-    ? current?.operationId === started.operationId
-      ? current
-      : null
-    : started;
-  if (state === null || isInstallRunning(state)) return undefined;
+  const state = ownInstallState(started, current);
+  if (isInstallRunning(state)) return undefined;
   return state.phase === "succeeded" || state.phase === "idle";
 }
 
