@@ -5,7 +5,8 @@ export type TextDirection = "ltr" | "rtl";
 export const RTL_LETTER =
   /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFC\u{10800}-\u{10FFF}\u{1E800}-\u{1EFFF}]/u;
 export const LETTER = /\p{L}/u;
-const SENTENCE_END = /(?<=[.!?؟])(?<!\b(?:e\.g|i\.e)\.)\s+|\n+/i;
+const SENTENCE_END = /(?<=[.!?؟．！？])(?<!\b(?:e[.．]g|i[.．]e)[.．])[\s\u200B]+|\n+/i;
+const WORD_SEPARATOR = /[\s\u200B\u2013\u2014]+/;
 
 function majority(
   units: Iterable<TextDirection | undefined>,
@@ -43,8 +44,10 @@ function wordDirection(word: string): TextDirection | undefined {
 export function textDirection(text: string): TextDirection | undefined {
   if (!RTL_LETTER.test(text)) return LETTER.test(text) ? "ltr" : undefined;
   return majority(
-    text.split(SENTENCE_END).map((sentence) => majority(sentence.split(/\s+/).map(wordDirection))),
-    () => majority(text.split(/\s+/).map(wordDirection)),
+    text
+      .split(SENTENCE_END)
+      .map((sentence) => majority(sentence.split(WORD_SEPARATOR).map(wordDirection))),
+    () => majority(text.split(WORD_SEPARATOR).map(wordDirection)),
   );
 }
 
