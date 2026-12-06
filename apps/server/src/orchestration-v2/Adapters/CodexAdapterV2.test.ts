@@ -11857,6 +11857,18 @@ describe("CodexAdapterV2 post-settle continuation", () => {
               turnId: "goal-turn",
               goal: codexGoal("active", 10),
             }),
+            notification("empty final while waiting", "item/completed", {
+              threadId: nativeThreadId,
+              turnId: "goal-turn",
+              completedAtMs: 1782622441000,
+              item: {
+                type: "agentMessage",
+                id: "waiting-empty",
+                text: "",
+                phase: "final_answer",
+                memoryCitation: null,
+              },
+            }),
             notification("turn done", "turn/completed", {
               threadId: nativeThreadId,
               turn: makeCodexReplayTurn({ id: "goal-turn", status: "completed" }),
@@ -11948,6 +11960,14 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           [1],
         );
 
+        assert.isFalse(
+          harness.events.some(
+            (event) =>
+              event.type === "message.updated" &&
+              event.message.role === "assistant" &&
+              event.message.text === "",
+          ),
+        );
         // Inspecting the goal must not cancel its resume on the wake.
         yield* harness.runtime.startTurn(yield* goalTurnInput(harness, "/goal"));
         yield* harness.runtime.startTurn(yield* goalTurnInput(harness, "Child finished"));
