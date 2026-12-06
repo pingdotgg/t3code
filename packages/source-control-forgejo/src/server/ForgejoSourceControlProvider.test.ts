@@ -1,11 +1,12 @@
 import { SourceControlProviderKind } from "@t3tools/contracts";
-import { assert, it } from "@effect/vitest";
+import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as PlatformError from "effect/PlatformError";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as TestClock from "effect/testing/TestClock";
 import * as HttpClient from "effect/http/HttpClient";
@@ -1412,6 +1413,203 @@ it.effect("prefers fj for HTTP and ported SSH aliases on root servers", () => {
       }),
     ),
   );
+});
+
+describe("a project whose identity still names its SSH alias host", () => {
+  // An identity resolved before fj had a login keys issues by the alias hostname, without
+  // the port that fj's alias carries.
+  const origin = "origin\tssh://git@alias.example:2222/owner/repo.git";
+  const cases: ReadonlyArray<{
+    readonly name: string;
+    readonly remotes: string;
+    readonly aliases: Record<string, string>;
+    readonly gtAccounts?: string;
+    readonly gtIsGraphite?: boolean;
+    readonly gtCannotRun?: boolean;
+    readonly fjMissing?: boolean;
+    readonly repository?: string;
+    readonly path?: string;
+    readonly commands: ReadonlyArray<string>;
+    readonly request?: string;
+    readonly error?: string;
+  }> = [
+    {
+      name: "uses the fj login aliased to its SSH remote",
+      remotes: `${origin} (fetch)\n${origin} (push)`,
+      aliases: { "alias.example:2222": "forge.example.com" },
+      commands: ["git", "gt", "fj"],
+      request: "https://forge.example.com/api/v1/repos/owner/repo/issues",
+    },
+    {
+      name: "keeps a gt login on the requested host ahead of the fj alias",
+      remotes: `${origin} (fetch)`,
+      aliases: { "alias.example:2222": "forge.example.com" },
+      gtAccounts: JSON.stringify([{ host: "https://alias.example", user: "me", active: true }]),
+      commands: ["git", "gt", "gt"],
+    },
+    {
+      name: "uses the fj alias when gt is another program",
+      remotes: `${origin} (fetch)`,
+      aliases: { "alias.example:2222": "forge.example.com" },
+      gtIsGraphite: true,
+      commands: ["git", "gt", "gt", "fj"],
+      request: "https://forge.example.com/api/v1/repos/owner/repo/issues",
+    },
+    {
+      name: "ignores an alias that only another repository's remote reaches",
+      remotes: `origin\tssh://git@alias.example:2200/owner/repo.git (fetch)\nupstream\tssh://git@alias.example:2222/other/repo.git (fetch)`,
+      aliases: { "alias.example:2222": "forge.example.com" },
+      commands: ["git", "gt"],
+    },
+    {
+      // The issue tracker asks who the viewer is with an empty scope.
+      name: "uses the alias for a lookup that names no repository",
+      remotes: `${origin} (fetch)`,
+      aliases: { "alias.example:2222": "forge.example.com" },
+      repository: "",
+      path: "user",
+      commands: ["git", "gt", "fj"],
+      request: "https://forge.example.com/api/v1/user",
+    },
+    {
+      name: "refuses the alias when gt's account list is unreadable",
+      remotes: `${origin} (fetch)`,
+      aliases: { "alias.example:2222": "forge.example.com" },
+      gtAccounts: "not json",
+      commands: ["git", "gt"],
+      error: "could not read",
+    },
+    {
+      name: "refuses the alias when gt is installed but cannot run",
+      remotes: `${origin} (fetch)`,
+      aliases: { "alias.example:2222": "forge.example.com" },
+      gtCannotRun: true,
+      commands: ["git", "gt"],
+    },
+    {
+      name: "ignores the alias when the checkout has a web remote on the requested host",
+      remotes: `origin\thttps://alias.example/owner/repo.git (fetch)\nssh\tssh://git@alias.example:2222/owner/repo.git (fetch)`,
+      aliases: { "alias.example:2222": "forge.example.com" },
+      commands: ["git", "gt"],
+    },
+    {
+      name: "keeps the install error when neither fj nor gt is installed",
+      remotes: `${origin} (fetch)`,
+      aliases: { "alias.example:2222": "forge.example.com" },
+      fjMissing: true,
+      commands: ["git", "gt", "fj"],
+      error: "Install Forgejo CLI",
+    },
+  ];
+
+  it.effect.each(cases)("$name", (testCase) => {
+    const commands: string[] = [];
+    const requests: string[] = [];
+    return Effect.gen(function* () {
+      const cli = yield* ForgejoCli.make;
+      const result = yield* cli
+        .api({
+          cwd: "/repo",
+          repository: testCase.repository ?? "owner/repo",
+          host: "alias.example",
+          path: testCase.path ?? "repos/owner/repo/issues",
+        })
+        .pipe(Effect.result);
+      assert.deepStrictEqual(commands, testCase.commands);
+      assert.deepStrictEqual(requests, testCase.request ? [testCase.request] : []);
+      // Rows that reach a server succeed; the rest are refused without a request.
+      assert.strictEqual(
+        result._tag === "Success",
+        testCase.error === undefined && testCase.commands.length > 2,
+      );
+      if (testCase.error !== undefined && result._tag === "Failure")
+        assert.include(result.failure.detail, testCase.error);
+    }).pipe(
+      Effect.provideService(
+        FileSystem.FileSystem,
+        FileSystem.makeNoop({
+          exists: () => Effect.succeed(true),
+          readFileString: () =>
+            Effect.succeed(
+              encodeJson({
+                hosts: { "forge.example.com": { type: "Application", token: "test-token" } },
+                aliases: testCase.aliases,
+              }),
+            ),
+        }),
+      ),
+      Effect.provideService(
+        HttpClient.HttpClient,
+        HttpClient.make((request) => {
+          requests.push(request.url);
+          assert.strictEqual(request.headers.authorization, "token test-token");
+          return Effect.succeed(
+            HttpClientResponse.fromWeb(
+              request,
+              new Response(request.url.endsWith("/user") ? `{"login":"me"}` : "[]"),
+            ),
+          );
+        }),
+      ),
+      Effect.provide(
+        TestSourceControlHost.layer({
+          process: {
+            run: (input) => {
+              commands.push(input.command);
+              if (input.command === "git") {
+                assert.deepStrictEqual(input.args, ["remote", "-v"]);
+                return Effect.succeed(processOutput(testCase.remotes));
+              }
+              if (input.command === "fj" && !testCase.fjMissing) {
+                assert.deepStrictEqual(input.args, [
+                  "--host",
+                  "https://forge.example.com",
+                  "whoami",
+                ]);
+                return Effect.succeed(processOutput(""));
+              }
+              if (input.command === "gt" && testCase.gtAccounts !== undefined) {
+                if (input.args[0] === "auth")
+                  return Effect.succeed(processOutput(testCase.gtAccounts));
+                assert.include(input.args, "https://alias.example/api/v1/repos/owner/repo/issues");
+                return Effect.succeed(processOutput("[]", { stderr: "HTTP/1.1 200 OK\n" }));
+              }
+              if (input.command === "gt" && testCase.gtIsGraphite) {
+                // Graphite's gt rejects both `auth status --json` and `version`.
+                return input.args[0] === "auth"
+                  ? Effect.succeed(processOutput("", { exitCode: ChildProcessSpawner.ExitCode(1) }))
+                  : Effect.fail(
+                      new VcsProcessExitError({
+                        operation: input.operation,
+                        command: input.command,
+                        cwd: input.cwd,
+                        exitCode: 1,
+                        detail: "Process exited with a non-zero status.",
+                      }),
+                    );
+              }
+              return Effect.fail(
+                new VcsProcessSpawnError({
+                  operation: input.operation,
+                  command: input.command,
+                  cwd: input.cwd,
+                  cause: PlatformError.systemError({
+                    _tag:
+                      input.command === "gt" && testCase.gtCannotRun
+                        ? "PermissionDenied"
+                        : "NotFound",
+                    module: "ChildProcess",
+                    method: "spawn",
+                    pathOrDescriptor: input.command,
+                  }),
+                }),
+              );
+            },
+          },
+        }),
+      ),
+    );
+  });
 });
 
 it.effect("handles fj mutation statuses without retrying failures or reading absent bodies", () =>
