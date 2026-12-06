@@ -528,7 +528,9 @@ export function WorkflowTimeline(props: {
             ? treeNode.children
             : treeNode.kind === "loop"
               ? treeNode.iterations
-              : treeNode.rounds.flatMap((round) => round.nodes);
+              : treeNode.rounds.flatMap((round) =>
+                  round.nodes.filter((cell): cell is WorkflowTreeNode => cell !== null),
+                );
         return {
           body: (
             <>

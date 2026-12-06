@@ -792,4 +792,38 @@ describe("buildWorkflowRunTree", () => {
     const livePath = workflowTreeLivePath(tree);
     expect(livePath?.segments.map((s) => s.label)).toEqual(["Scout 3 · a"]);
   });
+
+  it("compresses irregular numbered rounds with skipped stages and trailing anonymous forks", () => {
+    const steps: ReadonlyArray<WorkflowStep> = [
+      stepAt("Stage A 1", 0, 10),
+      stepAt("Stage B 1 · x", 10, 30, { kind: "agent" }),
+      stepAt("Stage B 1 · y", 11, 32, { kind: "agent" }),
+      // Anonymous parallel batch trailing round 1 (disjoint names -> unlabeled fork)
+      stepAt("alpha", 35, 60, { kind: "agent" }),
+      stepAt("beta", 36, 62, { kind: "agent" }),
+      // Round 2 skips Stage A!
+      stepAt("Stage B 2 · x", 65, 85, { kind: "agent" }),
+      stepAt("Stage B 2 · y", 66, 88, { kind: "agent" }),
+      // Round 3 is active
+      stepAt("Stage A 3", 90, 95),
+      stepAt("Stage B 3 · x", 95, null, { kind: "agent" }),
+    ];
+    const feed = buildWorkflowFeed(
+      buildWorkflowTimeline({
+        run: run("r4", { startedAt: "2026-11-01T00:00:00.000Z", endedAt: null }),
+        steps,
+        children: [],
+        nowMs: Date.parse("2026-11-01T00:03:00.000Z"),
+      }),
+    );
+    const tree = buildWorkflowRunTree({ rows: feed });
+    expect(tree.nodes[0]?.kind).toBe("cycle");
+    if (tree.nodes[0]?.kind === "cycle") {
+      expect(tree.nodes[0].stageNames).toEqual(["Stage A", "Stage B", "Parallel"]);
+      expect(tree.nodes[0].rounds).toHaveLength(2);
+      // Round 1 has all 3 stages; Round 2 has null for skipped Stage A and Parallel
+      expect(tree.nodes[0].rounds[0]?.nodes.map((n) => n !== null)).toEqual([true, true, true]);
+      expect(tree.nodes[0].rounds[1]?.nodes.map((n) => n !== null)).toEqual([false, true, false]);
+    }
+  });
 });

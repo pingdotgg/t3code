@@ -121,6 +121,7 @@ export function WorkflowsPage() {
   const sidebarHost = useWorkflowSidebarHost();
   const { isMobile, setOpenMobile } = useSidebarMobile();
   const [fileActions, setFileActions] = useState<HTMLElement | null>(null);
+  const [targetWorkflow, setTargetWorkflow] = useState<string | null>(null);
   const pendingWorkflowRef = useRef<string | null>(null);
   const [openDefinitionFolders, setOpenDefinitionFolders] = useState<ReadonlySet<string>>(
     () => new Set(),
@@ -164,6 +165,7 @@ export function WorkflowsPage() {
     workflowName?: string,
   ) => {
     pendingWorkflowRef.current = workflowName ?? null;
+    setTargetWorkflow(workflowName ?? null);
     go({
       ...(environmentId === undefined ? {} : { env: environmentId }),
       ...(environmentId === search.env ? run : {}),
@@ -373,8 +375,9 @@ export function WorkflowsPage() {
           key={fileEnvironmentId}
           environmentId={fileEnvironmentId}
           file={search.file ?? null}
+          targetWorkflow={targetWorkflow}
           away={away}
-          onOpen={(file) => openDefinitions(file, fileEnvironmentId)}
+          onOpen={(file, workflowName) => openDefinitions(file, fileEnvironmentId, workflowName)}
           actions={fileActions}
         />
       </Suspense>

@@ -1354,7 +1354,6 @@ export function WorkflowInbox({
     wide && shownTab === null && currentRunKey !== null && inspected?.runKey === currentRunKey
       ? inspected.key
       : null;
-  const inspectorOpen = wide && (shownTab !== null || activeInspectedKey !== null);
   const handleInspectKey = (key: string | null) => {
     if (key !== null && shownTab !== null) showRun();
     setInspected(key === null || currentRunKey === null ? null : { runKey: currentRunKey, key });
@@ -1471,18 +1470,12 @@ export function WorkflowInbox({
     <div
       ref={viewerBox}
       data-workflows-inspector=""
-      aria-hidden={!inspectorOpen || undefined}
-      className={cn(
-        "flex min-h-0 shrink-0 flex-col overflow-hidden transition-[width,opacity,border-color] duration-300 ease-out motion-reduce:transition-none",
-        inspectorOpen
-          ? "w-[480px] border-s border-border bg-card/25 opacity-100 xl:w-[560px]"
-          : "pointer-events-none w-0 border-s-0 opacity-0",
-      )}
+      className="flex min-h-0 w-[460px] shrink-0 flex-col overflow-hidden border-s border-border bg-card/25 xl:w-[520px]"
     >
       {siblingBody}
       <div
         ref={setInspectorHost}
-        hidden={shownTab !== null || activeInspectedKey === null}
+        hidden={shownTab !== null}
         className="flex min-h-0 flex-1 flex-col"
       />
     </div>
@@ -1498,7 +1491,7 @@ export function WorkflowInbox({
       notHere
     ) : selected === null ? null : (
       <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
-        {/* Centered while scanning the run; smoothly shifts left when a record or linked item opens on the right. */}
+        {/* Fixed left-aligned run column paired with a persistent Focus / Record inspector on desktop. */}
         <div
           ref={runBox}
           hidden={!wide && shownTab !== null}
@@ -1511,32 +1504,10 @@ export function WorkflowInbox({
             aria-label={gt`The run`}
             className="min-h-0 flex-1 overflow-y-auto outline-none scrollbar-gutter-both"
           >
-            <div className="flex min-h-full w-full min-w-0">
-              <div
-                aria-hidden
-                className={cn(
-                  "min-w-0 shrink transition-[flex-grow] duration-300 ease-out motion-reduce:transition-none",
-                  inspectorOpen ? "grow-0" : "grow",
-                )}
-              />
-              <div className="w-full max-w-[860px] min-w-0 shrink-0">{runBody}</div>
-              <div aria-hidden className="min-w-0 shrink grow" />
-            </div>
+            <div className="w-full min-w-0">{runBody}</div>
           </div>
           {actionBar === null ? null : (
-            <div className="shrink-0 border-t border-border bg-card/35">
-              <div className="flex w-full min-w-0">
-                <div
-                  aria-hidden
-                  className={cn(
-                    "min-w-0 shrink transition-[flex-grow] duration-300 ease-out motion-reduce:transition-none",
-                    inspectorOpen ? "grow-0" : "grow",
-                  )}
-                />
-                <div className="w-full max-w-[860px] min-w-0 shrink-0 px-6 py-3">{actionBar}</div>
-                <div aria-hidden className="min-w-0 shrink grow" />
-              </div>
-            </div>
+            <div className="shrink-0 border-t border-border bg-card/35 px-6 py-3">{actionBar}</div>
           )}
         </div>
         {desktopInspector}
@@ -2387,7 +2358,10 @@ function useRowState({
     };
   }
   const step = run.progress?.step ?? null;
-  const working = state.tone === "working";
+  const childWorking = node.children.some(
+    (child) => child.run.endedAt === null && child.run.status === "running",
+  );
+  const working = state.tone === "working" || step?.status === "running" || childWorking;
   const changedMs = Math.max(
     Date.parse(run.updatedAt),
     step === null ? 0 : Date.parse(step.startedAt),
@@ -2396,7 +2370,7 @@ function useRowState({
     step !== null && step.status === "running"
       ? lastStepSegment(step.name, (pool) => gt`Waiting for ${{ pool }}`)
       : state.word;
-  if (working && nowMs - changedMs > QUIET_MS) {
+  if (working && nowMs - changedMs > QUIET_MS && !childWorking) {
     return {
       // Quiet hollow ring instead of amber: amber is reserved for items waiting on the user.
       indicator: (

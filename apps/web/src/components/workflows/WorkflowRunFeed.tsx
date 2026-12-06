@@ -22,7 +22,9 @@ import { formatModelSlugName } from "@t3tools/shared/model";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { msg, T, useGT, useMessages, Var, ordinal, part as gtPart, plural } from "gt-react";
 import {
+  ArrowDownIcon,
   ArrowLeftIcon,
+  ArrowUpIcon,
   ArrowUpRightIcon,
   BotIcon,
   CheckIcon,
@@ -78,7 +80,6 @@ import {
   workflowRunNow,
   workflowRunState,
   workflowReferenceLabel,
-  workflowTreeLivePath,
   workflowTreeSummaryLine,
   workflowValueText,
   workflowWithdrawal,
@@ -95,7 +96,6 @@ import {
   type WorkflowRunTree,
   type WorkflowTreeCycleNode,
   type WorkflowTreeForkNode,
-  type WorkflowTreeLivePath,
   type WorkflowTreeNode,
   type WorkflowTreeSummary,
   type WorkflowValue,
@@ -208,10 +208,16 @@ function stepHasMeaningfulDetails(beat: WorkflowBeat, touchedCount: number): boo
   return workflowResultValue(beat.result) !== null;
 }
 
+const LONG_HEX_RE = /\b[0-9a-f]{32,64}\b/gi;
+
+function shortenLongHex(text: string): string {
+  return text.replace(LONG_HEX_RE, (match) => match.slice(0, 7));
+}
+
 function stepAsideSummary(result: WorkflowBeat["result"]): string | null {
   let fallback: string | null = null;
   for (const line of workflowResultLines(result)) {
-    const trimmed = line.value.trim();
+    const trimmed = shortenLongHex(line.value.trim());
     if (trimmed === "" || trimmed.startsWith("{") || trimmed.startsWith("[")) continue;
     const labelLower = line.label?.toLowerCase() ?? null;
     if (labelLower === "round" || trimmed.toLowerCase() === "round") continue;
@@ -225,6 +231,27 @@ function stepAsideSummary(result: WorkflowBeat["result"]): string | null {
     return line.label === null ? trimmed : `${line.label}: ${trimmed}`;
   }
   return fallback;
+}
+
+function formatRunOffset(offsetMs: number): string {
+  const totalSeconds = Math.max(0, Math.round(offsetMs / 1_000));
+  const hours = Math.floor(totalSeconds / 3_600);
+  const minutes = Math.floor((totalSeconds % 3_600) / 60);
+  const seconds = totalSeconds % 60;
+  const pad = (n: number) => String(n).padStart(2, "0");
+  if (hours > 0) return `+${hours}h ${pad(minutes)}m ${pad(seconds)}s`;
+  if (minutes > 0) return `+${minutes}m ${pad(seconds)}s`;
+  return `+${seconds}s`;
+}
+
+function formatClockWithSeconds(ms: number, locale: string | undefined): string {
+  if (!Number.isFinite(ms)) return "";
+  return new Intl.DateTimeFormat(locale, {
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: false,
+  }).format(new Date(ms));
 }
 
 function RelativeLabel({ value }: { readonly value: string }) {
@@ -515,13 +542,14 @@ export function WorkflowRunFeed({
           rows: feed,
           openQuestions: node.questions.map((question) => question.name),
         });
-  const livePath = tree === null ? null : workflowTreeLivePath(tree);
   const beats = (feed ?? []).flatMap((row) =>
     row.kind === "quick" ? [] : row.kind === "together" ? row.beats : [row],
   );
   const completedBeatCount = beats.filter((beat) => beat.status === "completed").length;
   const activeBeatCount = beats.filter((beat) => beat.status === "running").length;
   const failedBeatCount = beats.filter((beat) => beat.status === "failed").length;
+  const [agentTabPref, setAgentTabPref] = useState<"output" | "chat" | null>(null);
+  const runStartMs = Date.parse(run.startedAt);
   const questionOf = (beat: WorkflowBeat) =>
     beat.kind === "ask" && beat.status === "running"
       ? (node.questions.find((question) => question.name === beat.name) ?? null)
@@ -530,12 +558,13 @@ export function WorkflowRunFeed({
     (question) => !beats.some((beat) => questionOf(beat) === question),
   );
   const pausedAt = feed === null ? null : workflowPausedBeat(feed, run.status);
-  const stepCard = (beat: WorkflowBeat) => (
+  const stepCard = (beat: WorkflowBeat, inInspector = false) => (
     <WorkflowBeatCard
       environmentId={environmentId}
       beat={beat}
       child={node.children.find((child) => child.run.runId === beat.childRun?.runId) ?? null}
       nowMs={nowMs}
+      inInspector={inInspector}
       onSelect={onSelect}
       onOpenThread={onOpenThread}
     />
@@ -622,23 +651,11 @@ export function WorkflowRunFeed({
       if (target.category === "failed" && !inspectOnRight) next.set(target.key, true);
       return next;
     });
-    if (inspectOnRight && target.category === "failed") {
+    if (inspectOnRight) {
       onInspectKey(target.key);
     }
     requestAnimationFrame(() => {
       const element = document.querySelector(`[data-timeline-key="${CSS.escape(target.key)}"]`);
-      element?.scrollIntoView({ behavior: "smooth", block: "center" });
-    });
-  };
-  const jumpToKey = (key: string, ancestors: ReadonlyArray<string>) => {
-    setToggled((current) => {
-      const next = new Map(current);
-      for (const ancestorKey of ancestors) next.set(ancestorKey, true);
-      next.set(key, true);
-      return next;
-    });
-    requestAnimationFrame(() => {
-      const element = document.querySelector(`[data-timeline-key="${CSS.escape(key)}"]`);
       element?.scrollIntoView({ behavior: "smooth", block: "center" });
     });
   };
@@ -653,12 +670,13 @@ export function WorkflowRunFeed({
   const renderBeatDetail = (
     beat: WorkflowBeat,
     helpers: ReadonlyArray<WorkflowBeat | WorkflowQuickSteps> = [],
+    inInspector = false,
   ): ReactNode => {
     // With one reference, the header already says it.
     const touched = references.length > 1 ? workflowStepReferences(references, beat.name) : [];
     return (
       <div data-step={beat.name}>
-        {stepCard(beat)}
+        {stepCard(beat, inInspector)}
         {touched.length === 0 ? null : (
           <div className="mt-2 flex flex-wrap gap-1.5">
             {touched.map((reference) => (
@@ -676,15 +694,20 @@ export function WorkflowRunFeed({
           <WorkflowTuckedHelpers
             helpers={helpers}
             environmentId={environmentId}
-            stepCard={stepCard}
+            stepCard={(helperBeat) => stepCard(helperBeat, inInspector)}
             onOpenThread={onOpenThread}
           />
         )}
       </div>
     );
   };
-  const renderQuickDetail = (row: WorkflowQuickSteps): ReactNode => (
-    <WorkflowQuickStepsCard row={row} environmentId={environmentId} onOpenThread={onOpenThread} />
+  const renderQuickDetail = (row: WorkflowQuickSteps, hideSingleTitle = false): ReactNode => (
+    <WorkflowQuickStepsCard
+      row={row}
+      environmentId={environmentId}
+      hideSingleTitle={hideSingleTitle}
+      onOpenThread={onOpenThread}
+    />
   );
   const renderMetaDetail = (key: "pause" | "end"): ReactNode => {
     if (key === "end") {
@@ -724,6 +747,16 @@ export function WorkflowRunFeed({
       <MetaStatus tone="failed" word={gt({ context: "a workflow run is paused" })`Paused`}>
         <T>waiting for you</T>
       </MetaStatus>
+    ) : !ended && activeBeatCount > 0 ? (
+      <span className="inline-flex items-center gap-2">
+        <span className="inline-flex items-center gap-1.5 font-medium text-info-foreground">
+          <span aria-hidden className="size-1.5 rounded-full bg-info" />
+          {gt`Running · ${{ count: activeBeatCount }} live`}
+        </span>
+        <span className="tabular-nums">
+          <LiveDuration startMs={runStartMs} endMs={snapshotMs} live coarse />
+        </span>
+      </span>
     ) : (
       <span className="inline-flex items-center gap-2">
         <WorkflowStateWord node={node} />
@@ -732,7 +765,7 @@ export function WorkflowRunFeed({
             workflowRunNow(node, m, minuteMs)
           ) : (
             <LiveDuration
-              startMs={Date.parse(run.startedAt)}
+              startMs={runStartMs}
               endMs={ended ? Date.parse(run.endedAt) : snapshotMs}
               live={!ended}
               coarse
@@ -742,12 +775,11 @@ export function WorkflowRunFeed({
       </span>
     );
   const [linksOpen, setLinksOpen] = useState(() => ask !== null);
-  const showContextStrip =
-    livePath !== null ||
-    (tree !== null && tree.jumps.length > 0 && (tree.hasFoldableGroups || tree.totalBeats > 6));
+  const showNowStrip = tree !== null && tree.jumps.length > 0;
+  const inspectableKeys = tree === null ? [] : collectInspectableKeys(tree.nodes);
 
   return (
-    <article aria-label={run.title} className="flex w-full min-w-0 flex-col px-6 pt-6 pb-10">
+    <article aria-label={run.title} className="flex w-full min-w-0 flex-col px-6 pt-5 pb-10">
       <header>
         {onBack === undefined ? null : (
           <Button size="compact" variant="ghost" className="-ms-2.5 mb-2" onClick={onBack}>
@@ -784,24 +816,19 @@ export function WorkflowRunFeed({
             )}
           </div>
         </div>
-        <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+        <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
           {status}
-          <span className="font-mono text-foreground/70">{run.workflow}</span>
           {beats.length > 0 ? (
             <span className="inline-flex items-center gap-2 tabular-nums">
               {completedBeatCount > 0 ? (
                 <span>{gt`${{ count: completedBeatCount }} done`}</span>
-              ) : null}
-              {activeBeatCount > 0 ? (
-                <span className="text-info-foreground">
-                  {gt`${{ count: activeBeatCount }} active`}
-                </span>
               ) : null}
               {failedBeatCount > 0 ? (
                 <span className="text-destructive">{gt`${{ count: failedBeatCount }} failed`}</span>
               ) : null}
             </span>
           ) : null}
+          <span className="font-mono text-foreground/70">{run.workflow}</span>
           <span>
             <T>
               started{" "}
@@ -810,16 +837,6 @@ export function WorkflowRunFeed({
               </Var>
             </T>
           </span>
-          {!ended && run.updatedAt !== run.startedAt ? (
-            <span>
-              <T>
-                updated{" "}
-                <Var>
-                  <RelativeLabel value={run.updatedAt} />
-                </Var>
-              </T>
-            </span>
-          ) : null}
           {run.retired ? (
             <span>
               <T>its version is no longer registered</T>
@@ -833,15 +850,8 @@ export function WorkflowRunFeed({
             />
           )}
         </div>
-        {showContextStrip && tree !== null ? (
-          <RunContextStrip
-            livePath={livePath}
-            jumps={tree.jumps}
-            onJump={jumpTo}
-            onJumpKey={jumpToKey}
-          />
-        ) : null}
       </header>
+      {showNowStrip && tree !== null ? <RunNowStrip jumps={tree.jumps} onJump={jumpTo} /> : null}
       {ask?.body ? (
         <ChatMarkdown
           text={ask.body}
@@ -875,7 +885,7 @@ export function WorkflowRunFeed({
           onToggle={() => setLinksOpen((current) => !current)}
         />
       )}
-      {ended && resultValue !== null ? (
+      {ended && resultValue !== null && (!inspectOnRight || inspectorHost === null) ? (
         <WorkflowRunResultSection
           raw={rawResult}
           value={resultValue}
@@ -884,7 +894,7 @@ export function WorkflowRunFeed({
           onOpenThread={onOpenThread}
         />
       ) : null}
-      <div className="mt-5 border-t" />
+      <div className={cn(showNowStrip ? "mt-3" : "mt-4 border-t")} />
       {Boolean(detail.error) || tree === null ? (
         detail.error ? (
           <p className="mt-4 text-xs text-destructive">{detail.error}</p>
@@ -894,7 +904,7 @@ export function WorkflowRunFeed({
           </p>
         )
       ) : (
-        <div className="mt-3">
+        <div className="mt-2">
           <WorkflowTimeline
             environmentId={environmentId}
             tree={tree}
@@ -919,28 +929,51 @@ export function WorkflowRunFeed({
           />
         </div>
       )}
-      {inspectOnRight &&
-      inspectedKey !== null &&
-      inspectorHost !== null &&
-      tree !== null &&
-      onInspectKey !== undefined
+      {inspectOnRight && inspectorHost !== null && onInspectKey !== undefined
         ? createPortal(
-            <WorkflowRecordInspector
-              key={inspectedKey}
-              environmentId={environmentId}
-              inspectedKey={inspectedKey}
-              tree={tree}
-              node={node}
-              endWord={endWord}
-              renderBeatDetail={renderBeatDetail}
-              renderQuickDetail={renderQuickDetail}
-              renderMetaDetail={renderMetaDetail}
-              onClose={() => onInspectKey(null)}
-            />,
+            inspectedKey !== null && tree !== null ? (
+              <WorkflowRecordInspector
+                key={inspectedKey}
+                environmentId={environmentId}
+                inspectedKey={inspectedKey}
+                inspectableKeys={inspectableKeys}
+                tree={tree}
+                node={node}
+                runStartMs={runStartMs}
+                endWord={endWord}
+                agentTabPref={agentTabPref}
+                onAgentTabPref={setAgentTabPref}
+                renderBeatDetail={(beat, helpers) => renderBeatDetail(beat, helpers, true)}
+                renderQuickDetail={(row) => renderQuickDetail(row, true)}
+                renderMetaDetail={renderMetaDetail}
+                onSelectKey={(nextKey) => onInspectKey(nextKey)}
+                onClose={() => onInspectKey(null)}
+              />
+            ) : (
+              <WorkflowFocusPane
+                environmentId={environmentId}
+                node={node}
+                ask={ask}
+                held={held}
+                ended={ended}
+                headline={headline}
+                beforeBeat={before}
+                pausedAt={pausedAt}
+                rawResult={rawResult}
+                resultValue={resultValue}
+                jumps={tree?.jumps ?? []}
+                references={references}
+                isShown={isShown}
+                renderBeatDetail={(beat) => renderBeatDetail(beat, [], true)}
+                onJump={jumpTo}
+                onOpenThread={onOpenThread}
+                onOpenReference={onOpenReference}
+              />
+            ),
             inspectorHost,
           )
         : null}
-      {references.length === 0 ? null : (
+      {references.length === 0 || (inspectOnRight && inspectorHost !== null) ? null : (
         <section aria-label={gt`What the run touched`} className="mt-5 border-t pt-4">
           <h3 className="text-xs font-medium text-muted-foreground">
             <T context="the issues, pull requests and threads a workflow run touched">Touched</T>
@@ -1132,114 +1165,77 @@ function MetaStatus({
   );
 }
 
-/** Line 3 of the Run Desk header: clickable live-path breadcrumb and quiet inline attention links. */
-function RunContextStrip({
-  livePath,
+/** Sticky NOW bar listing active, asking, or failed beats as 1-click jump chips. */
+function RunNowStrip({
   jumps,
   onJump,
-  onJumpKey,
 }: {
-  readonly livePath: WorkflowTreeLivePath | null;
   readonly jumps: ReadonlyArray<WorkflowJumpTarget>;
   readonly onJump: (target: WorkflowJumpTarget) => void;
-  readonly onJumpKey: (key: string, ancestors: ReadonlyArray<string>) => void;
 }) {
   const gt = useGT();
-  const [cursors, setCursors] = useState<Readonly<Record<WorkflowJumpTarget["category"], number>>>({
-    running: 0,
-    asking: 0,
-    failed: 0,
-  });
-  const byCategory = {
-    asking: jumps.filter((jump) => jump.category === "asking"),
-    failed: jumps.filter((jump) => jump.category === "failed"),
-    running: jumps.filter((jump) => jump.category === "running"),
-  } as const;
-  const pick = (category: WorkflowJumpTarget["category"]) => {
-    const list = byCategory[category];
-    if (list.length === 0) return;
-    const index = cursors[category] % list.length;
-    onJump(list[index]!);
-    setCursors((current) => ({ ...current, [category]: (index + 1) % list.length }));
-  };
-  const dotClass =
-    livePath === null
-      ? ""
-      : livePath.target.category === "asking"
-        ? "bg-warning"
-        : livePath.target.category === "failed"
-          ? "bg-destructive"
-          : "bg-info";
+  const ordered = [
+    ...jumps.filter((jump) => jump.category === "asking"),
+    ...jumps.filter((jump) => jump.category === "failed"),
+    ...jumps.filter((jump) => jump.category === "running"),
+  ];
+  const shown = ordered.slice(0, 5);
+  const overflow = ordered.length - shown.length;
+  const formatPool = (pool: string) => gt`Waited for ${{ pool }}`;
+  const topCategory = ordered[0]?.category ?? "running";
+  const labelClass =
+    topCategory === "asking"
+      ? "text-warning-foreground"
+      : topCategory === "failed"
+        ? "text-destructive"
+        : "text-info-foreground";
 
   return (
-    <div className="mt-2.5 flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 text-xs">
-      {livePath === null ? (
-        <span />
-      ) : (
-        <div className="flex min-w-0 flex-wrap items-center gap-1 text-muted-foreground">
-          <span aria-hidden className={cn("me-0.5 size-1.5 shrink-0 rounded-full", dotClass)} />
-          {livePath.segments.map((segment, index) => {
-            const isLast = index === livePath.segments.length - 1;
-            const ancestors = livePath.segments.slice(0, index).map((item) => item.key);
-            return (
-              <Fragment key={segment.key}>
-                {index > 0 ? (
-                  <ChevronRightIcon aria-hidden className="size-3 shrink-0 opacity-45" />
-                ) : null}
-                <button
-                  type="button"
-                  onClick={() =>
-                    isLast ? onJump(livePath.target) : onJumpKey(segment.key, ancestors)
-                  }
-                  className={cn(
-                    "max-w-[240px] cursor-pointer truncate rounded-sm transition-colors hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-none",
-                    isLast ? "font-medium text-foreground" : "text-muted-foreground",
-                  )}
-                >
-                  {segment.label}
-                </button>
-              </Fragment>
-            );
-          })}
-        </div>
-      )}
-      {jumps.length > 0 ? (
-        <div className="flex shrink-0 flex-wrap items-center gap-3">
-          {byCategory.asking.length > 0 ? (
+    <div className="sticky top-0 z-20 -mx-6 mt-3 flex items-center gap-2 border-y border-border/60 bg-background/95 px-6 py-1.5 backdrop-blur-xs">
+      <span className={cn("shrink-0 text-2xs font-semibold tracking-wider uppercase", labelClass)}>
+        <T context="sticky strip showing currently active workflow steps">Now</T>
+      </span>
+      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+        {shown.map((jump) => {
+          const cleaned = cleanStepName(jump.beatName, formatPool);
+          const shortName = cleaned.split(" · ").at(-1) ?? cleaned;
+          const dotClass =
+            jump.category === "asking"
+              ? "bg-warning"
+              : jump.category === "failed"
+                ? "bg-destructive"
+                : "bg-info";
+          const pillTone =
+            jump.category === "asking"
+              ? "bg-warning/10 text-warning-foreground hover:bg-warning/20"
+              : jump.category === "failed"
+                ? "bg-destructive/10 text-destructive hover:bg-destructive/20"
+                : "bg-info/10 text-info-foreground hover:bg-info/20";
+          return (
             <button
+              key={jump.key}
               type="button"
-              onClick={() => pick("asking")}
-              className="inline-flex cursor-pointer items-center gap-1 rounded-sm font-medium text-warning-foreground underline-offset-2 hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-none"
+              onClick={() => onJump(jump)}
+              className={cn(
+                "inline-flex max-w-[180px] cursor-pointer items-center gap-1.5 rounded-md px-2 py-0.5 text-xs font-medium transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-none",
+                pillTone,
+              )}
             >
-              {gt`${plural(
-                { count: byCategory.asking.length },
-                {
-                  one: gtPart`${{ count: byCategory.asking.length }} ask`,
-                  other: gtPart`${{ count: byCategory.asking.length }} asks`,
-                },
-              )}`}
+              <span aria-hidden className={cn("size-1.5 shrink-0 rounded-full", dotClass)} />
+              <span className="truncate">{shortName}</span>
             </button>
-          ) : null}
-          {byCategory.failed.length > 0 ? (
-            <button
-              type="button"
-              onClick={() => pick("failed")}
-              className="inline-flex cursor-pointer items-center gap-1 rounded-sm font-medium text-destructive underline-offset-2 hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-none"
-            >
-              {gt`${{ count: byCategory.failed.length }} failed`}
-            </button>
-          ) : null}
-          {byCategory.running.length > 0 ? (
-            <button
-              type="button"
-              onClick={() => pick("running")}
-              className="inline-flex cursor-pointer items-center gap-1 rounded-sm font-medium text-info-foreground underline-offset-2 hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-none"
-            >
-              {gt`${{ count: byCategory.running.length }} active`}
-            </button>
-          ) : null}
-        </div>
-      ) : null}
+          );
+        })}
+        {overflow > 0 ? (
+          <button
+            type="button"
+            onClick={() => onJump(ordered[shown.length]!)}
+            className="cursor-pointer rounded-md px-1.5 py-0.5 font-mono text-xs text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-none"
+          >
+            {`+${overflow}`}
+          </button>
+        ) : null}
+      </div>
     </div>
   );
 }
@@ -1409,7 +1405,6 @@ function TimelineRow({
   verbTone = "working",
   aside,
   asideTone,
-  barRatio,
   duration,
   action,
   expanded,
@@ -1438,8 +1433,6 @@ function TimelineRow({
   readonly verbTone?: keyof typeof VERB_TONE;
   readonly aside?: string | null;
   readonly asideTone?: "failed";
-  /** Local relative duration bar ratio (0..1) inside an expanded parallel fork. */
-  readonly barRatio?: number | undefined;
   readonly duration?: ReactNode;
   /** A way out of the run from this step, such as its agent's thread; shown whether or not it is open. */
   readonly action?: ReactNode;
@@ -1527,14 +1520,6 @@ function TimelineRow({
       </span>
     </>
   );
-  const barFillClass =
-    tone === "failed"
-      ? "bg-destructive/75"
-      : tone === "input"
-        ? "bg-warning/80"
-        : tone === "working"
-          ? "bg-info/75"
-          : "bg-muted-foreground/45";
   return (
     // The toggle's ::after covers the row, so a click anywhere but the action opens the step.
     <div
@@ -1577,17 +1562,6 @@ function TimelineRow({
           {verb}
         </span>
       ) : null}
-      {barRatio === undefined ? null : (
-        <span
-          aria-hidden
-          className="hidden h-1 w-16 shrink-0 overflow-hidden rounded-full bg-muted/70 sm:block"
-        >
-          <span
-            className={cn("block h-full rounded-full", barFillClass)}
-            style={{ width: `${Math.max(4, Math.min(100, Math.round(barRatio * 100)))}%` }}
-          />
-        </span>
-      )}
       <span className="min-w-12 shrink-0 text-right text-xs text-muted-foreground tabular-nums">
         {duration ?? ""}
       </span>
@@ -1638,7 +1612,7 @@ function WorkflowCycleMatrix({
     selectedKey === null
       ? null
       : (cycle.rounds
-          .flatMap((round) => round.nodes)
+          .flatMap((round) => round.nodes.filter((cell): cell is WorkflowTreeNode => cell !== null))
           .find((candidate) => candidate.key === selectedKey) ?? null);
 
   const cellDuration = (cell: WorkflowTreeNode): ReactNode => {
@@ -1720,19 +1694,18 @@ function WorkflowCycleMatrix({
                   {gt`#${{ number: round.number }}`}
                 </td>
                 {cycle.stageNames.map((stage, stageIndex) => {
-                  const cell = round.nodes[stageIndex];
-                  if (cell === undefined) {
+                  const cell = round.nodes[stageIndex] ?? null;
+                  if (cell === null) {
                     return (
                       <td key={stage} className="px-2 py-1.5 text-muted-foreground/40">
                         -
                       </td>
                     );
                   }
-                  const isLeaf = cell.kind === "step" || cell.kind === "quick";
-                  const leafKey = cell.kind === "step" ? `step:${cell.beat.name}` : cell.key;
+                  const inspectKey = cell.kind === "step" ? `step:${cell.beat.name}` : cell.key;
                   const active =
-                    isLeaf && onInspectKey !== undefined
-                      ? inspectedKey === leafKey
+                    onInspectKey !== undefined
+                      ? inspectedKey === inspectKey
                       : selectedKey === cell.key;
                   const tone = cellTone(cell);
                   return (
@@ -1741,8 +1714,8 @@ function WorkflowCycleMatrix({
                         type="button"
                         aria-pressed={active}
                         onClick={() => {
-                          if (isLeaf && onInspectKey !== undefined) {
-                            onInspectKey(leafKey);
+                          if (onInspectKey !== undefined) {
+                            onInspectKey(inspectKey);
                           } else {
                             setSelectedKey((cur) => (cur === cell.key ? null : cell.key));
                           }
@@ -1750,7 +1723,7 @@ function WorkflowCycleMatrix({
                         className={cn(
                           "inline-flex cursor-pointer items-center gap-1.5 rounded-md px-1.5 py-0.5 tabular-nums transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-none",
                           active
-                            ? "bg-accent text-foreground"
+                            ? "bg-accent font-medium text-foreground"
                             : "text-muted-foreground hover:bg-accent/55 hover:text-foreground",
                         )}
                       >
@@ -1807,7 +1780,10 @@ function WorkflowTuckedHelpers({
       return next;
     });
   return (
-    <div className="mt-1.5">
+    <div className="mt-4 border-t border-border/50 pt-3">
+      <h4 className="mb-1.5 text-2xs font-medium tracking-wide text-muted-foreground/80 uppercase">
+        <T context="heading above tucked helper steps inside a record inspector">Substeps</T>
+      </h4>
       <ul className="space-y-0.5">
         {helpers.map((helper) => {
           if (helper.kind === "quick") {
@@ -1894,7 +1870,43 @@ type InspectedTarget =
   | {
       readonly kind: "quick";
       readonly node: Extract<WorkflowTreeNode, { readonly kind: "quick" }>;
+    }
+  | {
+      readonly kind: "group";
+      readonly node: Extract<WorkflowTreeNode, { readonly kind: "section" | "fork" | "loop" }>;
     };
+
+function collectInspectableKeys(nodes: ReadonlyArray<WorkflowTreeNode>): ReadonlyArray<string> {
+  const keys: Array<string> = [];
+  const walk = (list: ReadonlyArray<WorkflowTreeNode>) => {
+    for (const treeNode of list) {
+      switch (treeNode.kind) {
+        case "step":
+          keys.push(`step:${treeNode.beat.name}`);
+          break;
+        case "quick":
+          keys.push(treeNode.key);
+          break;
+        case "fork":
+          for (const lane of treeNode.lanes) keys.push(`step:${lane.primary.name}`);
+          break;
+        case "section":
+          walk(treeNode.children);
+          break;
+        case "loop":
+          walk(treeNode.iterations);
+          break;
+        case "cycle":
+          for (const round of treeNode.rounds) {
+            walk(round.nodes.filter((cell): cell is WorkflowTreeNode => cell !== null));
+          }
+          break;
+      }
+    }
+  };
+  walk(nodes);
+  return keys;
+}
 
 function findInspectedTarget(
   nodes: ReadonlyArray<WorkflowTreeNode>,
@@ -1918,6 +1930,9 @@ function findInspectedTarget(
         }
         break;
       case "fork":
+        if (treeNode.key === key) {
+          return { kind: "group", node: treeNode };
+        }
         for (const lane of treeNode.lanes) {
           if (`step:${lane.primary.name}` === key) {
             return {
@@ -1930,18 +1945,27 @@ function findInspectedTarget(
         }
         break;
       case "section": {
+        if (treeNode.key === key) {
+          return { kind: "group", node: treeNode };
+        }
         const found = findInspectedTarget(treeNode.children, key);
         if (found !== null) return found;
         break;
       }
       case "loop": {
+        if (treeNode.key === key) {
+          return { kind: "group", node: treeNode };
+        }
         const found = findInspectedTarget(treeNode.iterations, key);
         if (found !== null) return found;
         break;
       }
       case "cycle":
         for (const round of treeNode.rounds) {
-          const found = findInspectedTarget(round.nodes, key);
+          const found = findInspectedTarget(
+            round.nodes.filter((cell): cell is WorkflowTreeNode => cell !== null),
+            key,
+          );
           if (found !== null) return found;
         }
         break;
@@ -1950,29 +1974,203 @@ function findInspectedTarget(
   return null;
 }
 
-/** Docked desktop right inspector: shows the agent chat or full structured record details. */
+/** Generic default right-pane Focus view when no specific record is selected on desktop. */
+function WorkflowFocusPane({
+  environmentId,
+  node,
+  ask,
+  held,
+  ended,
+  headline,
+  beforeBeat,
+  pausedAt,
+  rawResult,
+  resultValue,
+  jumps,
+  references,
+  isShown,
+  renderBeatDetail,
+  onJump,
+  onOpenThread,
+  onOpenReference,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly node: WorkflowRunNode;
+  readonly ask: WorkflowRunFeedAsk | null;
+  readonly held: boolean;
+  readonly ended: boolean;
+  readonly headline: string;
+  readonly beforeBeat: WorkflowBeat | null;
+  readonly pausedAt: WorkflowBeat | null;
+  readonly rawResult: unknown;
+  readonly resultValue: WorkflowValue | null;
+  readonly jumps: ReadonlyArray<WorkflowJumpTarget>;
+  readonly references: ReadonlyArray<WorkflowRunReference>;
+  readonly isShown: (reference: WorkflowRunSubject) => boolean;
+  readonly renderBeatDetail: (beat: WorkflowBeat) => ReactNode;
+  readonly onJump: (target: WorkflowJumpTarget) => void;
+  readonly onOpenThread: (thread: WorkflowThreadTarget) => void;
+  readonly onOpenReference: (reference: WorkflowRunSubject, opener: HTMLButtonElement) => void;
+}) {
+  const gt = useGT();
+  const [showRawResult, setShowRawResult] = useState(false);
+  const formatPool = (pool: string) => gt`Waited for ${{ pool }}`;
+  const showingStructuredResult = ask === null && !held && ended && resultValue !== null;
+  const focusTitle =
+    ask !== null
+      ? ask.kindLabel
+      : held
+        ? gt({ context: "a workflow run is paused" })`Paused`
+        : ended
+          ? gt({ context: "what a workflow run ended with" })`Result`
+          : gt({ context: "active steps in the focus pane" })`Active now`;
+
+  return (
+    <section role="region" aria-label={gt`Run focus`} className="flex min-h-0 flex-1 flex-col">
+      <header className="flex shrink-0 items-center justify-between gap-2 border-b border-border/60 px-4 py-2.5">
+        <div className="min-w-0 flex-1">
+          <h3 className="truncate text-sm font-medium text-foreground">{focusTitle}</h3>
+          <p className="mt-0.5 truncate text-xs text-muted-foreground">
+            {gt`Click any step or matrix cell to inspect it here.`}
+          </p>
+        </div>
+        {showingStructuredResult && canToggleRawJson(resultValue) ? (
+          <RawJsonToggle
+            open={showRawResult}
+            onToggle={() => setShowRawResult((current) => !current)}
+          />
+        ) : null}
+      </header>
+      <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-5 py-4">
+        {ask !== null ? (
+          beforeBeat !== null ? (
+            <div className="space-y-2">
+              <h4 className="text-2xs font-medium tracking-wide text-muted-foreground uppercase">
+                <T>Latest step before question</T>
+              </h4>
+              <p className="text-sm font-medium text-foreground">
+                {cleanStepName(beforeBeat.name, formatPool)}
+              </p>
+              {renderBeatDetail(beforeBeat)}
+            </div>
+          ) : (
+            <p className="text-xs text-muted-foreground">
+              <T>Waiting on your answer below.</T>
+            </p>
+          )
+        ) : held && pausedAt !== null ? (
+          <div className="space-y-2">
+            <p className="text-sm font-medium text-destructive">
+              {cleanStepName(pausedAt.name, formatPool)}
+            </p>
+            {renderBeatDetail(pausedAt)}
+          </div>
+        ) : showingStructuredResult ? (
+          showRawResult ? (
+            <RawJsonBlock raw={rawResult} />
+          ) : (
+            <WorkflowValueView
+              value={resultValue}
+              environmentId={environmentId}
+              title={headline}
+              onOpenThread={onOpenThread}
+            />
+          )
+        ) : jumps.length > 0 ? (
+          <ul className="space-y-1.5">
+            {jumps.map((jump) => {
+              const cleaned = cleanStepName(jump.beatName, formatPool);
+              const dotClass =
+                jump.category === "asking"
+                  ? "bg-warning"
+                  : jump.category === "failed"
+                    ? "bg-destructive"
+                    : "bg-info";
+              return (
+                <li key={jump.key}>
+                  <button
+                    type="button"
+                    onClick={() => onJump(jump)}
+                    className="flex w-full cursor-pointer items-center gap-2 rounded-lg border border-border/60 bg-card/40 px-3 py-2 text-left text-xs transition-colors hover:bg-accent/55 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-none"
+                  >
+                    <span aria-hidden className={cn("size-1.5 shrink-0 rounded-full", dotClass)} />
+                    <span className="min-w-0 flex-1 truncate font-medium text-foreground">
+                      {cleaned}
+                    </span>
+                    <ChevronRightIcon
+                      aria-hidden
+                      className="size-3.5 shrink-0 text-muted-foreground"
+                    />
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        ) : (
+          <p className="text-xs text-muted-foreground">
+            {ended
+              ? rawResult !== null && rawResult !== undefined
+                ? formatRawJson(rawResult)
+                : gt`Run finished with no structured result.`
+              : (node.run.detail ?? gt`No active steps right now.`)}
+          </p>
+        )}
+        {references.length > 0 ? (
+          <div className="border-t border-border/50 pt-4">
+            <h4 className="mb-2 text-2xs font-medium tracking-wide text-muted-foreground uppercase">
+              <T context="the issues, pull requests and threads a workflow run touched">Touched</T>
+            </h4>
+            <ul className="flex flex-wrap gap-1.5">
+              {references.map((reference) => (
+                <li key={`${reference.kind}:${reference.key}`} className="min-w-0">
+                  <WorkflowReferenceChip
+                    reference={reference}
+                    open={isShown(reference)}
+                    onOpen={(opener) => onOpenReference(reference, opener)}
+                  />
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
+      </div>
+    </section>
+  );
+}
+
+/** Persistent desktop right inspector: standard thread Chat or structured Output/Details for any record. */
 function WorkflowRecordInspector({
   environmentId,
   inspectedKey,
+  inspectableKeys,
   tree,
   node,
+  runStartMs,
   endWord,
+  agentTabPref,
+  onAgentTabPref,
   renderBeatDetail,
   renderQuickDetail,
   renderMetaDetail,
+  onSelectKey,
   onClose,
 }: {
   readonly environmentId: EnvironmentId;
   readonly inspectedKey: string;
+  readonly inspectableKeys: ReadonlyArray<string>;
   readonly tree: WorkflowRunTree;
   readonly node: WorkflowRunNode;
+  readonly runStartMs: number;
   readonly endWord: string;
+  readonly agentTabPref: "output" | "chat" | null;
+  readonly onAgentTabPref: (next: "output" | "chat") => void;
   readonly renderBeatDetail: (
     beat: WorkflowBeat,
     helpers?: ReadonlyArray<WorkflowBeat | WorkflowQuickSteps>,
   ) => ReactNode;
   readonly renderQuickDetail: (row: WorkflowQuickSteps) => ReactNode;
   readonly renderMetaDetail: (key: "pause" | "end") => ReactNode;
+  readonly onSelectKey: (key: string) => void;
   readonly onClose: () => void;
 }) {
   const gt = useGT();
@@ -1982,9 +2180,17 @@ function WorkflowRecordInspector({
   const target = findInspectedTarget(tree.nodes, inspectedKey);
   const beatThread =
     target?.kind === "beat" && target.beat.kind === "agent" ? target.beat.thread : null;
-  const [view, setView] = useState<"chat" | "details">(() =>
-    beatThread !== null ? "chat" : "details",
-  );
+  const isRunningAgent =
+    target?.kind === "beat" && target.beat.kind === "agent" && target.beat.status === "running";
+  // Completed agents default to Output; running agents default to standard Chat; user choice persists.
+  const view: "output" | "chat" =
+    beatThread === null ? "output" : (agentTabPref ?? (isRunningAgent ? "chat" : "output"));
+  const currentIdx = inspectableKeys.indexOf(inspectedKey);
+  const prevKey = currentIdx > 0 ? inspectableKeys[currentIdx - 1]! : null;
+  const nextKey =
+    currentIdx >= 0 && currentIdx < inspectableKeys.length - 1
+      ? inspectableKeys[currentIdx + 1]!
+      : null;
 
   let title = "";
   let subtitle: ReactNode = null;
@@ -2003,6 +2209,121 @@ function WorkflowRecordInspector({
       <p className="text-xs text-muted-foreground">
         <T>No additional details recorded.</T>
       </p>
+    );
+  } else if (target?.kind === "group") {
+    const groupNode = target.node;
+    title = groupNode.kind === "fork" ? forkFallbackLabel(groupNode, gt) : groupNode.label;
+    subtitle = (
+      <span className="inline-flex flex-wrap items-center gap-x-1.5 tabular-nums">
+        <span>{workflowTreeSummaryLine(groupNode.summary, m, locale) || gt`Group`}</span>
+        <span>·</span>
+        <LiveDuration
+          startMs={groupNode.summary.startMs}
+          endMs={groupNode.summary.endMs}
+          live={groupNode.summary.runningCount > 0}
+        />
+      </span>
+    );
+    const groupChildren =
+      groupNode.kind === "fork"
+        ? groupNode.lanes.map((lane) => ({
+            key: `step:${lane.primary.name}`,
+            label:
+              lane.primary.childRun !== null
+                ? cleanRunTitle(lane.primary.childRun.title, lane.primary.childRun.workflow)
+                : cleanStepName(lane.label, formatPool),
+            status: lane.primary.status,
+            startMs: lane.primary.startMs,
+            endMs: lane.primary.endMs,
+          }))
+        : (groupNode.kind === "section" ? groupNode.children : groupNode.iterations).map(
+            (child) => ({
+              key: child.kind === "step" ? `step:${child.beat.name}` : child.key,
+              label:
+                child.kind === "step"
+                  ? cleanStepName(child.label, formatPool)
+                  : child.kind === "quick"
+                    ? child.stepLabels.map((s) => cleanStepName(s, formatPool)).join(" · ")
+                    : child.kind === "fork"
+                      ? forkFallbackLabel(child, gt)
+                      : child.kind === "cycle"
+                        ? gt`Rounds ${{ first: child.firstNumber }}–${{ last: child.lastNumber }}`
+                        : child.label,
+              status:
+                child.kind === "step"
+                  ? child.beat.status
+                  : child.kind === "quick"
+                    ? ("completed" as const)
+                    : child.summary.failedCount > 0
+                      ? ("failed" as const)
+                      : child.summary.runningCount > 0
+                        ? ("running" as const)
+                        : ("completed" as const),
+              startMs:
+                child.kind === "step"
+                  ? child.beat.startMs
+                  : child.kind === "quick"
+                    ? child.row.startMs
+                    : child.summary.startMs,
+              endMs:
+                child.kind === "step"
+                  ? child.beat.endMs
+                  : child.kind === "quick"
+                    ? child.row.endMs
+                    : child.summary.endMs,
+            }),
+          );
+    body = (
+      <div className="space-y-4">
+        <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 border-b border-border/50 pb-3 text-xs">
+          <dt className="text-muted-foreground">
+            <T>Offset</T>
+          </dt>
+          <dd className="font-mono text-foreground/85 tabular-nums">
+            {`${formatRunOffset(groupNode.summary.startMs - runStartMs)} → ${formatRunOffset(groupNode.summary.endMs - runStartMs)}`}
+          </dd>
+          <dt className="text-muted-foreground">
+            <T>Clock</T>
+          </dt>
+          <dd className="font-mono text-muted-foreground tabular-nums">
+            {`${formatClockWithSeconds(groupNode.summary.startMs, locale)} – ${formatClockWithSeconds(groupNode.summary.endMs, locale)}`}
+          </dd>
+        </dl>
+        <ul className="space-y-1.5">
+          {groupChildren.map((item) => (
+            <li key={item.key}>
+              <button
+                type="button"
+                onClick={() => onSelectKey(item.key)}
+                className="flex w-full cursor-pointer items-center gap-2 rounded-lg border border-border/60 bg-card/40 px-3 py-2 text-left text-xs transition-colors hover:bg-accent/55 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-none"
+              >
+                <span
+                  aria-hidden
+                  className={cn(
+                    "size-1.5 shrink-0 rounded-full",
+                    item.status === "failed"
+                      ? "bg-destructive"
+                      : item.status === "running"
+                        ? "bg-info"
+                        : "bg-muted-foreground/45",
+                  )}
+                />
+                <span className="min-w-0 flex-1 truncate font-medium text-foreground">
+                  {item.label}
+                </span>
+                <span className="shrink-0 font-mono text-muted-foreground tabular-nums">
+                  <LiveDuration
+                    startMs={item.startMs}
+                    endMs={item.endMs}
+                    live={item.status === "running"}
+                  />
+                </span>
+                <ChevronRightIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+              </button>
+            </li>
+          ))}
+        </ul>
+      </div>
     );
   } else if (target?.kind === "quick") {
     const names = target.node.stepLabels.map((label) => cleanStepName(label, formatPool));
@@ -2043,11 +2364,18 @@ function WorkflowRecordInspector({
                   ? gt`Sub-run`
                   : gt`Step`;
     subtitle = (
-      <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-0.5 tabular-nums">
+      <span className="inline-flex flex-wrap items-center gap-x-1.5 gap-y-0.5 tabular-nums">
         <span>{kindLabel}</span>
+        <span>·</span>
         <span>{statusLabel}</span>
+        <span>·</span>
         <LiveDuration startMs={beat.startMs} endMs={beat.endMs} live={beat.status === "running"} />
-        {beat.attempts > 1 ? <span>{nthTry(beat.attempts, m)}</span> : null}
+        {beat.attempts > 1 ? (
+          <>
+            <span>·</span>
+            <span>{nthTry(beat.attempts, m)}</span>
+          </>
+        ) : null}
       </span>
     );
     const rawStepName = cleanStepName(beat.name, formatPool);
@@ -2064,21 +2392,21 @@ function WorkflowRecordInspector({
             </>
           ) : null}
           <dt className="text-muted-foreground">
-            <T>Started</T>
+            <T>Offset</T>
           </dt>
-          <dd className="tabular-nums text-foreground/85">
-            {formatTimelineTimestamp(new Date(beat.startMs).toISOString(), false, locale)}
+          <dd className="font-mono text-foreground/85 tabular-nums">
+            {beat.status === "running"
+              ? formatRunOffset(beat.startMs - runStartMs)
+              : `${formatRunOffset(beat.startMs - runStartMs)} → ${formatRunOffset(beat.endMs - runStartMs)}`}
           </dd>
-          {beat.status !== "running" ? (
-            <>
-              <dt className="text-muted-foreground">
-                <T>Finished</T>
-              </dt>
-              <dd className="tabular-nums text-foreground/85">
-                {formatTimelineTimestamp(new Date(beat.endMs).toISOString(), false, locale)}
-              </dd>
-            </>
-          ) : null}
+          <dt className="text-muted-foreground">
+            <T>Clock</T>
+          </dt>
+          <dd className="font-mono text-muted-foreground tabular-nums">
+            {beat.status === "running"
+              ? formatClockWithSeconds(beat.startMs, locale)
+              : `${formatClockWithSeconds(beat.startMs, locale)} – ${formatClockWithSeconds(beat.endMs, locale)}`}
+          </dd>
         </dl>
         {beatDetails}
       </div>
@@ -2108,6 +2436,28 @@ function WorkflowRecordInspector({
           )}
         </div>
         <div className="flex shrink-0 items-center gap-1">
+          {inspectableKeys.length > 1 ? (
+            <div className="inline-flex items-center">
+              <Button
+                size="icon-xs"
+                variant="ghost"
+                disabled={prevKey === null}
+                aria-label={gt`Previous record`}
+                onClick={() => prevKey !== null && onSelectKey(prevKey)}
+              >
+                <ArrowUpIcon aria-hidden />
+              </Button>
+              <Button
+                size="icon-xs"
+                variant="ghost"
+                disabled={nextKey === null}
+                aria-label={gt`Next record`}
+                onClick={() => nextKey !== null && onSelectKey(nextKey)}
+              >
+                <ArrowDownIcon aria-hidden />
+              </Button>
+            </div>
+          ) : null}
           {beatThread === null ? null : (
             <div
               role="group"
@@ -2116,8 +2466,21 @@ function WorkflowRecordInspector({
             >
               <button
                 type="button"
+                aria-pressed={view === "output"}
+                onClick={() => onAgentTabPref("output")}
+                className={cn(
+                  "cursor-pointer rounded-xs px-2 py-0.5 transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-none",
+                  view === "output"
+                    ? "bg-accent font-medium text-foreground"
+                    : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                <T>Output</T>
+              </button>
+              <button
+                type="button"
                 aria-pressed={view === "chat"}
-                onClick={() => setView("chat")}
+                onClick={() => onAgentTabPref("chat")}
                 className={cn(
                   "cursor-pointer rounded-xs px-2 py-0.5 transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-none",
                   view === "chat"
@@ -2126,19 +2489,6 @@ function WorkflowRecordInspector({
                 )}
               >
                 <T>Chat</T>
-              </button>
-              <button
-                type="button"
-                aria-pressed={view === "details"}
-                onClick={() => setView("details")}
-                className={cn(
-                  "cursor-pointer rounded-xs px-2 py-0.5 transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-none",
-                  view === "details"
-                    ? "bg-accent font-medium text-foreground"
-                    : "text-muted-foreground hover:text-foreground",
-                )}
-              >
-                <T>Details</T>
               </button>
             </div>
           )}
@@ -2149,6 +2499,7 @@ function WorkflowRecordInspector({
       </header>
       {showChat ? (
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+          {/* Renders the standard thread & subagent chat verbatim. */}
           <WorkflowThreadPane
             key={beatThread.threadId}
             viaEnvironmentId={environmentId}
@@ -2160,6 +2511,25 @@ function WorkflowRecordInspector({
       )}
     </section>
   );
+}
+
+/** Workflow-agnostic label for an unlabeled parallel fork derived purely from its lane kinds/invoked workflow. */
+function forkFallbackLabel(fork: WorkflowTreeForkNode, gt: ReturnType<typeof useGT>): string {
+  if (fork.label !== null) return fork.label;
+  const count = fork.lanes.length;
+  const childWorkflows = new Set(
+    fork.lanes
+      .map((lane) => lane.primary.childRun?.workflow ?? null)
+      .filter((wf): wf is string => wf !== null),
+  );
+  if (childWorkflows.size === 1 && fork.lanes.every((lane) => lane.primary.childRun !== null)) {
+    const [wf] = childWorkflows;
+    return `${wf} ×${count}`;
+  }
+  if (fork.lanes.every((lane) => lane.primary.kind === "agent")) {
+    return gt`${{ count }} agents in parallel`;
+  }
+  return gt`Parallel ×${{ count }}`;
 }
 
 /**
@@ -2264,7 +2634,6 @@ function WorkflowTimeline({
     helpers: ReadonlyArray<WorkflowBeat | WorkflowQuickSteps>,
     milestone: boolean,
     sub = false,
-    barRatio?: number | undefined,
   ) => {
     const key = `step:${beat.name}`;
     const selected = inspectOnRight && inspectedKey === key;
@@ -2304,7 +2673,6 @@ function WorkflowTimeline({
           }
           onOpenThread={onOpenThread}
           sub={sub}
-          barRatio={barRatio}
           openedAtMs={openedAtMs}
           timelineKey={key}
         />
@@ -2372,11 +2740,7 @@ function WorkflowTimeline({
       case "fork": {
         const open = isOpen(treeNode.key, treeNode.defaultOpen);
         const verb = groupVerb(treeNode.summary);
-        const label = treeNode.label ?? gt`${{ count: treeNode.lanes.length }} in parallel`;
-        const maxLaneMs = Math.max(
-          1,
-          ...treeNode.lanes.map((lane) => Math.max(0, lane.primary.endMs - lane.primary.startMs)),
-        );
+        const label = forkFallbackLabel(treeNode, gt);
         const waitNotes = forkWaitFootnotes(treeNode);
         return {
           body: (
@@ -2400,21 +2764,11 @@ function WorkflowTimeline({
               {open ? (
                 <div className="ms-[9.5px] border-s-2 border-border/80 ps-4 pt-0.5 pb-1.5">
                   <ol className="space-y-0.5">
-                    {treeNode.lanes.map((lane) => {
-                      const laneMs = Math.max(0, lane.primary.endMs - lane.primary.startMs);
-                      return (
-                        <li key={lane.key} className="relative">
-                          {renderBeat(
-                            lane.primary,
-                            lane.label,
-                            lane.helpers,
-                            lane.milestone,
-                            true,
-                            treeNode.lanes.length > 1 ? laneMs / maxLaneMs : undefined,
-                          )}
-                        </li>
-                      );
-                    })}
+                    {treeNode.lanes.map((lane) => (
+                      <li key={lane.key} className="relative">
+                        {renderBeat(lane.primary, lane.label, lane.helpers, lane.milestone, true)}
+                      </li>
+                    ))}
                   </ol>
                   {waitNotes.length === 0 ? null : (
                     <p className="mt-1 ps-1 text-xs text-muted-foreground">
@@ -2502,7 +2856,7 @@ function WorkflowTimeline({
                 draw={false}
                 group
                 name={label}
-                aside={open ? null : workflowTreeSummaryLine(treeNode.summary, m, locale) || null}
+                aside={workflowTreeSummaryLine(treeNode.summary, m, locale) || null}
                 verb={verb.verb}
                 verbTone={verb.tone}
                 duration={groupDuration(treeNode.summary)}
@@ -2711,7 +3065,6 @@ function WorkflowBeatRow({
   threadShown,
   onOpenThread,
   sub,
-  barRatio,
   openedAtMs,
   timelineKey,
 }: {
@@ -2732,7 +3085,6 @@ function WorkflowBeatRow({
   readonly threadShown: boolean;
   readonly onOpenThread: (thread: WorkflowThreadTarget) => void;
   readonly sub: boolean;
-  readonly barRatio?: number | undefined;
   readonly openedAtMs: number;
   readonly timelineKey?: string | undefined;
 }) {
@@ -2850,7 +3202,6 @@ function WorkflowBeatRow({
       verbTone={needsYou ? "input" : waits ? "quiet" : "working"}
       aside={aside}
       {...(failed ? { asideTone: "failed" as const } : {})}
-      barRatio={barRatio}
       duration={<LiveDuration startMs={beat.startMs} endMs={beat.endMs} live={under} />}
       action={
         beat.kind === "agent" && beat.thread !== null ? (
@@ -3652,18 +4003,20 @@ function Note({
 function QuickStepItem({
   step,
   displayName,
+  hideTitle = false,
   environmentId,
   onOpenThread,
 }: {
   readonly step: WorkflowQuickSteps["steps"][number];
   readonly displayName: string;
+  readonly hideTitle?: boolean;
   readonly environmentId: EnvironmentId;
   readonly onOpenThread: (thread: WorkflowThreadTarget) => void;
 }) {
   const [showJson, setShowJson] = useState(false);
   const value = workflowResultValue(step.result);
   if (value === null) {
-    return <li className="text-xs text-muted-foreground">{displayName}</li>;
+    return hideTitle ? null : <li className="text-xs text-muted-foreground">{displayName}</li>;
   }
   const isCompactGroup =
     value.kind === "group" &&
@@ -3672,7 +4025,9 @@ function QuickStepItem({
   if (isCompactGroup) {
     return (
       <li className="min-w-0">
-        <div className="text-sm font-medium text-foreground">{displayName}</div>
+        {hideTitle ? null : (
+          <div className="text-sm font-medium text-foreground">{displayName}</div>
+        )}
         <p className="mt-0.5 flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-sm leading-6">
           {value.fields.map((field, index) => (
             <Fragment key={field.key}>
@@ -3701,9 +4056,13 @@ function QuickStepItem({
   return (
     <li className="min-w-0">
       <div className="flex items-center justify-between gap-2">
-        <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">
-          {displayName}
-        </span>
+        {hideTitle ? (
+          <span />
+        ) : (
+          <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">
+            {displayName}
+          </span>
+        )}
         {canToggleRawJson(value) ? (
           <RawJsonToggle open={showJson} onToggle={() => setShowJson((open) => !open)} />
         ) : null}
@@ -3726,15 +4085,18 @@ function QuickStepItem({
 
 function WorkflowQuickStepsCard({
   row,
+  hideSingleTitle = false,
   environmentId,
   onOpenThread,
 }: {
   readonly row: WorkflowQuickSteps;
+  readonly hideSingleTitle?: boolean;
   readonly environmentId: EnvironmentId;
   readonly onOpenThread: (thread: WorkflowThreadTarget) => void;
 }) {
   const gt = useGT();
   const formatPool = (pool: string) => gt`Waited for ${{ pool }}`;
+  const omitTitle = hideSingleTitle && row.steps.length === 1;
   return (
     <FeedCard label={gt`Quick steps`}>
       <ul className="space-y-3">
@@ -3743,6 +4105,7 @@ function WorkflowQuickStepsCard({
             key={step.name}
             step={step}
             displayName={cleanStepName(step.name, formatPool)}
+            hideTitle={omitTitle}
             environmentId={environmentId}
             onOpenThread={onOpenThread}
           />
@@ -3757,6 +4120,7 @@ function WorkflowBeatCard({
   beat,
   child,
   nowMs,
+  inInspector = false,
   onSelect,
   onOpenThread,
 }: {
@@ -3764,6 +4128,7 @@ function WorkflowBeatCard({
   readonly beat: WorkflowBeat;
   readonly child: WorkflowRunNode | null;
   readonly nowMs: number;
+  readonly inInspector?: boolean;
   readonly onSelect: (runId: string) => void;
   readonly onOpenThread: (thread: WorkflowThreadTarget) => void;
 }) {
@@ -3777,7 +4142,12 @@ function WorkflowBeatCard({
   switch (beat.kind) {
     case "agent":
       return (
-        <WorkflowAgentCard environmentId={environmentId} beat={beat} onOpenThread={onOpenThread} />
+        <WorkflowAgentCard
+          environmentId={environmentId}
+          beat={beat}
+          inInspector={inInspector}
+          onOpenThread={onOpenThread}
+        />
       );
     case "ask": {
       const answer = workflowAnswer(beat.result);
@@ -4036,10 +4406,12 @@ function WorkflowThreadAction({
 function WorkflowAgentCard({
   environmentId,
   beat,
+  inInspector = false,
   onOpenThread,
 }: {
   readonly environmentId: EnvironmentId;
   readonly beat: WorkflowBeat;
+  readonly inInspector?: boolean;
   readonly onOpenThread: (thread: WorkflowThreadTarget) => void;
 }) {
   const gt = useGT();
@@ -4057,7 +4429,7 @@ function WorkflowAgentCard({
       : scopeThreadRef(threadEnvironmentId, ThreadId.make(beat.thread.threadId)),
   );
   const under = beat.status === "running";
-  const length = under ? null : formatCoarseDuration(elapsedOf(beat), m);
+  const length = under || inInspector ? null : formatCoarseDuration(elapsedOf(beat), m);
   const summary = workflowAgentSummary(beat);
   const factsValue =
     summary.facts.length === 0
@@ -4069,7 +4441,7 @@ function WorkflowAgentCard({
   const sub = [
     shell === null ? null : formatModelSlugName(shell.modelSelection.model),
     length,
-    beat.attempts > 1 ? nthTry(beat.attempts, m) : null,
+    !inInspector && beat.attempts > 1 ? nthTry(beat.attempts, m) : null,
     elsewhere ? gt`on ${{ environment: threadOpen.label ?? threadEnvironmentId }}` : null,
   ]
     .filter((part) => part !== null)
