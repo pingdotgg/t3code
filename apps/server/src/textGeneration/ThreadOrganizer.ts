@@ -58,7 +58,8 @@ const make = Effect.gen(function* () {
         "Use zero-based indices from titles for threads. Use each index at most once. Leave uncertain or unrelated threads out.",
         "Prefer a clear match to an existing group. Copy its name and give its zero-based index in groups as existingGroup.",
         "For a new group, set existingGroup to null, use a short, specific name in the language of the titles, and include at least two threads.",
-        "Return no suggestions if there are no strong matches.",
+        'Return only a JSON object of this shape: {"suggestions":[{"name":"...","existingGroup":0,"threads":[0,1]}]}.',
+        'Return {"suggestions":[]} if there are no strong matches.',
         encodeCandidates(input),
       ].join("\n"),
     });

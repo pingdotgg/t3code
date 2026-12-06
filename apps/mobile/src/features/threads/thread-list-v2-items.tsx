@@ -1951,7 +1951,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         </Text>
       ) : null}
       <View className="ml-1 border-l border-border-subtle pl-3">
-        {cardContent}
+        {fadeCard ? <View style={{ opacity: 0.55 }}>{cardContent}</View> : cardContent}
         {snoozedRow && snoozeWakeLabelText ? (
           <Text className={cn("text-xs", rowItemContent.tone.text)}>{snoozeWakeLabelText}</Text>
         ) : null}

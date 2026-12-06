@@ -52,8 +52,8 @@ A group keeps threads with a shared goal together in the sidebar. Its threads ca
 - **Add threads** (web/desktop): Open **Add to group** in a thread's menu and pick a group, or choose **New group…** to name one. Select several threads first to add them together. **Remove from group** takes a thread out.
 - **Organize** (web/desktop): **Organize** at the top of the sidebar sends the titles of your ungrouped threads to the text generation model on the machine you pick. Review the suggested groups before you apply them. Agents can group threads too, so a scheduled task can keep your sidebar organized.
 - **What each row shows**: Only the details that differ between the group's threads: machine, model, pull request, or project. Details that all threads share are left out.
-- **Act on the group** (web/desktop): The group's **⋯** menu settles, reopens, snoozes, wakes, renames, or ungroups all of its threads. Each thread still has its own menu and hover controls.
-- **Working section**: While one thread in a group is running, the whole group waits in **Working**. It returns when every thread finishes or one needs your input. Pin any thread in the group to keep the group in view.
+- **Act on the group** (web/desktop): The group's **⋯** menu renames or ungroups all of its threads. Settle, reopen, snooze, and wake act on the threads under that heading. A group with threads in more than one section has a heading in each. Each thread still has its own menu and hover controls.
+- **Working section**: While one thread in a group is running, the group's active threads wait in **Working** with it. They return when every thread finishes or one needs your input. Snoozed and settled threads stay in their sections. Pin any thread in the group to keep the group in view.
 
 Mobile shows groups. Create and edit them on web or desktop. Threads on a machine with an older server cannot join a group until you update it.
 
