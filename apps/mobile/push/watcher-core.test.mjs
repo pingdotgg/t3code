@@ -6,6 +6,7 @@ import {
   validateConfig,
   acceptShellItem,
   hasReadOnlyScope,
+  notificationText,
 } from "./watcher-core.mjs";
 const now = 1_800_000_000_000;
 beforeEach(() => {
@@ -718,4 +719,130 @@ test("publisher cancels unread response bodies across success, retry, and reject
   publisher.enqueue(publishEvent("three"));
   await settlePublisher();
   NodeAssert.deepEqual(cancelled, ["ok", "retry", "reject"]);
+});
+test("notification text turns markdown into one short plain line", () => {
+  NodeAssert.equal(
+    notificationText("## Done\n\n- Added **clamp** in `math.ts`\n- See [docs](https://x.y)", 160),
+    "Done Added clamp in math.ts See docs",
+  );
+  NodeAssert.equal(notificationText("```ts\nconst a = 1;\n```\n", 160), null);
+  NodeAssert.equal(notificationText("snake_case_name stays", 160), "snake_case_name stays");
+  const long = notificationText("word ".repeat(60), 40);
+  NodeAssert.ok(Array.from(long).length <= 40);
+  NodeAssert.ok(long.endsWith("…"));
+});
+test("alerts carry the thread title, a failure's error, and where to read a completion's reply", () => {
+  const { state, events } = setup();
+  state.item({
+    kind: "project.updated",
+    sequence: 3,
+    project: { id: "proj", title: "Halo app" },
+  });
+  state.item(
+    updated(
+      row("done", {
+        title: "Fix the **drawer**",
+        latestRunId: "run-done",
+        latestRunCompletedAt: now,
+        status: "completed",
+      }),
+      4,
+    ),
+  );
+  state.item(
+    updated(
+      row("fresh", {
+        title: "New thread",
+        projectId: "proj",
+        latestRunId: "run-fresh",
+        latestRunCompletedAt: now,
+        status: "failed",
+        lastError: "Usage limit reached. Try again at 5pm.",
+      }),
+      5,
+    ),
+  );
+  NodeAssert.deepEqual(
+    events.map(({ eventId, title, preview, reply }) => ({ eventId, title, preview, reply })),
+    [
+      {
+        eventId: "completed:run-done",
+        title: "Fix the drawer",
+        preview: undefined,
+        reply: { threadId: "done", runId: "run-done" },
+      },
+      {
+        eventId: "failed:run-fresh",
+        title: "Halo app",
+        preview: "Usage limit reached. Try again at 5pm.",
+        reply: undefined,
+      },
+    ],
+  );
+});
+test("publisher adds the final reply, and sends only routing fields with previews off", async () => {
+  const send = async (config, describe) => {
+    let body;
+    const done = new Promise((resolve) => {
+      const p = new Publisher(
+        { pushUrl: "https://example.com/v1/events", publishToken: "secret", ...config },
+        async (_url, options) => {
+          body = JSON.parse(options.body);
+          return { ok: true, status: 204 };
+        },
+        resolve,
+        describe,
+      );
+      p.enqueue({
+        eventId: "completed:r",
+        kind: "completed",
+        occurredAt: now,
+        title: "Fix the drawer",
+        reply: { threadId: "t", runId: "r" },
+      });
+    });
+    await done;
+    return body;
+  };
+  const reads = [];
+  NodeAssert.deepEqual(
+    await send({}, async (reply) => {
+      reads.push(reply);
+      return "I enlarged the **drawer** rows.";
+    }),
+    {
+      eventId: "completed:r",
+      kind: "completed",
+      occurredAt: now,
+      title: "Fix the drawer",
+      preview: "I enlarged the drawer rows.",
+    },
+  );
+  NodeAssert.deepEqual(reads, [{ threadId: "t", runId: "r" }]);
+  NodeAssert.deepEqual(
+    await send({}, async () => {
+      throw new Error("socket closed");
+    }),
+    { eventId: "completed:r", kind: "completed", occurredAt: now, title: "Fix the drawer" },
+  );
+  let readWithPreviewsOff = false;
+  NodeAssert.deepEqual(
+    await send({ previews: false }, async () => {
+      readWithPreviewsOff = true;
+      return "secret reply";
+    }),
+    { eventId: "completed:r", kind: "completed", occurredAt: now },
+  );
+  NodeAssert.equal(readWithPreviewsOff, false);
+});
+test("previews setting must be a boolean", () => {
+  const base = {
+    origin: "http://127.0.0.1:3773",
+    t3Token: "t",
+    publishToken: "p",
+    pushUrl: "https://example.com/v1/events",
+    environmentId: "env",
+  };
+  NodeAssert.doesNotThrow(() => validateConfig({ ...base, previews: false }));
+  NodeAssert.throws(() => validateConfig({ ...base, previews: "no" }), /previews/);
 });

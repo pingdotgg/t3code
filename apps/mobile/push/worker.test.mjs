@@ -222,6 +222,11 @@ test("rejects unauthorized, malformed, foreign, and oversized events", async () 
     { ...event, occurredAt: 1.5 },
     { ...event, occurredAt: fixedNow + 301_000 },
     { ...event, threadId: "🙂".repeat(257) },
+    { ...event, title: "" },
+    { ...event, title: 7 },
+    { ...event, title: "x".repeat(201) },
+    { ...event, preview: "   " },
+    { ...event, preview: "x".repeat(401) },
   ]) {
     assert.equal((await worker.fetch(req(value), env)).status, 400);
   }
@@ -342,4 +347,29 @@ test("delayed ExpiredProviderToken does not evict a newer cached provider JWT", 
   assert.equal(reused.status, 200);
   const reusedJwt = [...tokens.values()][3];
   assert.equal(reusedJwt, freshJwt);
+});
+
+test("names the thread and quotes the reply, keeping generic text for older watchers", async () => {
+  const { env } = setup();
+  const alerts = [];
+  globalThis.fetch = async (_url, opts) => {
+    alerts.push(JSON.parse(opts.body).aps.alert);
+    return new Response(null, { status: 200 });
+  };
+  const send = (extra, id) => worker.fetch(req({ ...event, eventId: id, ...extra }), env);
+  assert.equal(
+    (await send({ title: "Fix the drawer", preview: "I enlarged the rows." }, "e:1")).status,
+    200,
+  );
+  await send({ title: "Fix the drawer" }, "e:2");
+  await send({ kind: "failed", title: "Fix the drawer", preview: "Usage limit reached." }, "e:3");
+  await send({ kind: "approval", title: "Fix the drawer" }, "e:4");
+  await send({}, "e:5");
+  assert.deepEqual(alerts, [
+    { title: "Fix the drawer", body: "I enlarged the rows." },
+    { title: "Fix the drawer", body: "Finished" },
+    { title: "Failed · Fix the drawer", body: "Usage limit reached." },
+    { title: "Approval needed · Fix the drawer", body: "A Halo turn needs your approval." },
+    { title: "Turn complete", body: "A Halo turn has completed." },
+  ]);
 });

@@ -6,6 +6,7 @@ import { afterEach, beforeEach, test, vi } from "vitest";
 import { WatchState, WatcherError } from "./watcher-core.mjs";
 import {
   createCheckpointStore,
+  finalReplyText,
   handleShellItem,
   loadCheckpoint,
   loadWatcherConfig,
@@ -313,4 +314,18 @@ test("runWatcherLoop reconnects with backoff until aborted", async () => {
 
   NodeAssert.deepEqual(sequences, [7, undefined]);
   NodeAssert.deepEqual(sleeps, [5000]);
+});
+
+test("finalReplyText takes the run's last non-empty assistant message", () => {
+  const messages = [
+    { role: "assistant", runId: "r1", text: "Earlier run" },
+    { role: "user", runId: "r2", text: "Do it" },
+    { role: "assistant", runId: "r2", text: "Working on it" },
+    { role: "assistant", runId: "r2", text: "All done." },
+    { role: "assistant", runId: "r2", text: "  " },
+    { role: "assistant", runId: "r3", text: "Next run" },
+  ];
+  NodeAssert.equal(finalReplyText({ messages }, "r2"), "All done.");
+  NodeAssert.equal(finalReplyText({ messages }, "missing"), null);
+  NodeAssert.equal(finalReplyText(undefined, "r2"), null);
 });

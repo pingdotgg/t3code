@@ -3,9 +3,16 @@
 The Mac watcher reads the stock T3 Code 0.1.13 shell stream with an
 `orchestration:read` session. It reports root and fork turn completions,
 turn failures, and actionable approval and input requests. Tapping a request
-opens the thread that owns it, including a subagent in a fork. Messages contain
-generic alert text and an encoded Halo thread route. The official desktop app
-provides the execution events over its existing authenticated API.
+opens the thread that owns it, including a subagent in a fork. The official
+desktop app provides the execution events over its existing authenticated API.
+
+Alerts name the thread, or its project while the thread is still untitled. A
+completed turn shows the start of the agent's final reply, read from the thread
+when the turn ends. A failure shows the start of its error. If the reply can't
+be read within three seconds, the alert goes out without it. The title and
+preview pass through the Worker and Apple's push service; D1 never stores them.
+Set `"previews": false` in the watcher configuration to send only generic alert
+text and the encoded Halo thread route.
 
 The pilot sends to one production iPhone installation and one T3 environment.
 Use the device token copied from Halo’s internal push-test build. The Worker
@@ -33,7 +40,8 @@ response verifies the route is up. An accepted push and an alert on the
 phone verify production delivery.
 
 For an upgrade, apply the receipt retention migration and deploy the Worker
-before restarting the watcher. The Worker accepts both watcher versions. The
+before restarting the watcher. The Worker accepts both watcher versions, with
+or without the title and preview fields. The
 hourly trigger prunes up to 1,000 receipts older than seven days per run and
 skips active leases. Keep the trigger from the example in the deployment config.
 For a rollback, restore the previous watcher before the previous Worker so
@@ -57,7 +65,8 @@ vp run --filter @t3tools/mobile push:watch
   "t3Token": "<read-only T3 bearer>",
   "pushUrl": "https://halo-push.<account>.workers.dev/v1/events",
   "publishToken": "<the Worker's PUBLISH_TOKEN>",
-  "environmentId": "<the Worker's HALO_ENVIRONMENT_ID>"
+  "environmentId": "<the Worker's HALO_ENVIRONMENT_ID>",
+  "previews": true
 }
 ```
 

@@ -23,6 +23,31 @@ const runAlertKind = (thread) => {
 };
 const requestAlertKind = (req) =>
   req?.kind === "user_input" ? "input" : APPROVALS.has(req?.kind) ? "approval" : null;
+export const TITLE_LIMIT = 80;
+export const PREVIEW_LIMIT = 160;
+const DESCRIBE_TIMEOUT_MS = 3000;
+const PLACEHOLDER_TITLE = "New thread";
+
+/** Markdown to one plain line, cut at a word near `limit` characters. */
+export function notificationText(text, limit) {
+  if (typeof text !== "string") return null;
+  const plain = text
+    .replace(/```[\s\S]*?(```|$)/g, " ")
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/^[ \t]{0,3}(?:#{1,6}|[-*+]|\d+[.)]|>)[ \t]+/gm, "")
+    .replace(/`([^`]*)`/g, "$1")
+    .replace(/(\*\*|__|~~)(.+?)\1/g, "$2")
+    .replace(/(^|[\s(])\*([^*\s][^*]*?)\*(?=[\s).,!?:;]|$)/g, "$1$2")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!plain) return null;
+  const chars = Array.from(plain);
+  if (chars.length <= limit) return plain;
+  const cut = chars.slice(0, limit - 1).join("");
+  const word = cut.lastIndexOf(" ");
+  return `${(word > limit * 0.6 ? cut.slice(0, word) : cut).trimEnd()}…`;
+}
 
 export class WatcherError extends Error {
   constructor(code) {
@@ -65,6 +90,12 @@ export class WatchState {
     this.baselined = !!checkpoint;
     this.catchup = new Map();
     this.seen = new Set(checkpoint?.acknowledged?.slice(-MAX_SEEN) ?? []);
+    this.projectTitles = new Map();
+  }
+  threadTitle(thread) {
+    const title = typeof thread.title === "string" ? thread.title.trim() : "";
+    if (title && title !== PLACEHOLDER_TITLE) return notificationText(title, TITLE_LIMIT);
+    return notificationText(this.projectTitles.get(thread.projectId) ?? title, TITLE_LIMIT);
   }
   begin() {
     if (!this.initialized) {
@@ -89,6 +120,8 @@ export class WatchState {
     if (this.seen.has(eventId)) return;
     const receiptThreadId =
       thread.lineage.relationshipToParent === "subagent" ? thread.lineage.rootThreadId : thread.id;
+    const title = this.threadTitle(thread);
+    const detail = kind === "failed" ? notificationText(thread.lastError, PREVIEW_LIMIT) : null;
     const admitted = this.emit({
       environmentId: this.environmentId,
       threadId: receiptThreadId,
@@ -96,6 +129,9 @@ export class WatchState {
       eventId,
       kind,
       occurredAt: at,
+      ...(title ? { title } : {}),
+      ...(detail ? { preview: detail } : {}),
+      ...(kind === "completed" ? { reply: { threadId: thread.id, runId: candidate } } : {}),
     });
     if (admitted !== false) this.remember(eventId);
   }
@@ -133,6 +169,8 @@ export class WatchState {
       this.removedThreads.clear();
       this.pendingSequence = item.snapshot.snapshotSequence;
       this.snapshotReplay = this.initialized;
+      this.projectTitles.clear();
+      for (const project of item.snapshot.projects ?? []) this.rememberProject(project);
       const baseline = !this.initialized && !this.baselined;
       for (const row of item.snapshot.threads) {
         if (baseline) this.process(row, true);
@@ -168,6 +206,8 @@ export class WatchState {
       if (this.syncing) this.pendingSequence = item.sequence;
       else this.sequence = item.sequence;
     }
+    if (item.kind === "project.updated") return this.rememberProject(item.project);
+    if (item.kind === "project.removed") return void this.projectTitles.delete(item.projectId);
     if (item.location === "archive") return;
     if (item.kind === "thread.updated") {
       if (this.syncing) this.buffer(item.thread);
@@ -181,6 +221,10 @@ export class WatchState {
         if (this.pending.has(item.threadId)) this.removedThreads.add(item.threadId);
       } else this.removePending(item.threadId);
     }
+  }
+  rememberProject(project) {
+    if (project?.id && typeof project.title === "string")
+      this.projectTitles.set(project.id, project.title);
   }
   removePending(threadId) {
     const pending = this.pending.get(threadId);
@@ -223,11 +267,37 @@ function retryAfterMs(response, now) {
   return Number.isFinite(delay) ? Math.max(0, delay) : 0;
 }
 
+/** The event the Worker accepts: routing fields, plus the alert text unless previews are off. */
+export function wireEvent(event, previews) {
+  const { reply: _reply, title, preview, ...wire } = event;
+  if (!previews) return wire;
+  return { ...wire, ...(title ? { title } : {}), ...(preview ? { preview } : {}) };
+}
+
+async function withTimeout(promise, ms) {
+  let timer;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise((resolve) => {
+        timer = setTimeout(() => resolve(null), ms);
+      }),
+    ]);
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export class Publisher {
-  constructor(config, fetchImpl = fetch, acknowledge = () => {}) {
+  /** `describe` reads a run's final reply; a slow or failed read sends the alert without it. */
+  constructor(config, fetchImpl = fetch, acknowledge = () => {}, describe = async () => null) {
     this.config = config;
     this.fetch = fetchImpl;
     this.acknowledge = acknowledge;
+    this.describe = describe;
+    this.previews = config.previews !== false;
     this.queue = new Map();
     this.running = false;
     this.requestsPaused = false;
@@ -299,6 +369,12 @@ export class Publisher {
   async publish(entry) {
     const { event } = entry;
     const id = event.eventId;
+    if (this.previews && event.reply && !event.preview && entry.reply === undefined) {
+      const text = await withTimeout(this.describe(event.reply), DESCRIBE_TIMEOUT_MS);
+      entry.reply = notificationText(text, PREVIEW_LIMIT);
+      if (this.queue.get(id) !== entry) return;
+    }
+    const body = wireEvent(entry.reply ? { ...event, preview: entry.reply } : event, this.previews);
     let response;
     this.currentId = id;
     this.currentRequest = actionable(event);
@@ -310,7 +386,7 @@ export class Publisher {
           authorization: `Bearer ${this.config.publishToken}`,
           "content-type": "application/json",
         },
-        body: JSON.stringify(event),
+        body: JSON.stringify(body),
         signal: AbortSignal.any([
           AbortSignal.timeout(REQUEST_TIMEOUT_MS),
           this.currentAbort.signal,
@@ -346,6 +422,8 @@ export function validateConfig(config) {
   for (const key of ["origin", "t3Token", "publishToken", "pushUrl", "environmentId"])
     if (typeof config[key] !== "string" || !config[key].trim())
       throw new Error(`Missing configuration: ${key}`);
+  if (config.previews !== undefined && typeof config.previews !== "boolean")
+    throw new Error("previews must be true or false");
   const origin = new URL(config.origin),
     push = new URL(config.pushUrl);
   const loopback = (url) => ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);

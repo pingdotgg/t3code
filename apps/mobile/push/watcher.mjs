@@ -114,6 +114,36 @@ export async function readAuthResponse(config, path, method, stage, fetchImpl = 
   }
 }
 
+/** The last assistant message of a run, from a thread snapshot's messages. */
+export function finalReplyText(projection, runId) {
+  const messages = projection?.messages;
+  if (!Array.isArray(messages)) return null;
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const message = messages[index];
+    if (
+      message?.role === "assistant" &&
+      message.runId === runId &&
+      typeof message.text === "string" &&
+      message.text.trim()
+    )
+      return message.text;
+  }
+  return null;
+}
+
+/** Reads one bounded thread snapshot and closes the subscription. */
+export function readFinalReply(client, { threadId, runId }) {
+  return Effect.runPromise(
+    client["orchestration.subscribeThread"]({ threadId, acceptBoundedSnapshot: true }).pipe(
+      Stream.filter((item) => item.kind === "snapshot"),
+      Stream.runHead,
+      Effect.map((item) =>
+        Option.isSome(item) ? finalReplyText(item.value.projection, runId) : null,
+      ),
+    ),
+  );
+}
+
 export async function handleShellItem(state, item, checkpointStore, publisher, logger = console) {
   await acceptShellItem(state, item, (acknowledged) =>
     checkpointStore.save({ ...checkpointStore.current, acknowledged }),
@@ -172,14 +202,21 @@ export async function main() {
     process.exit(1);
   }
   const checkpointStore = createCheckpointStore(statePath, loaded.checkpoint, loaded.isFresh);
-  const publisher = new Publisher(config, fetch, async (id) => {
-    try {
-      const acknowledged = [...checkpointStore.current.acknowledged, id].slice(-4096);
-      await checkpointStore.save({ ...checkpointStore.current, acknowledged });
-    } catch {
-      console.error("Cannot save notification acknowledgement (checkpoint_write)");
-    }
-  });
+  let liveClient;
+  const describe = (reply) => (liveClient ? readFinalReply(liveClient, reply) : null);
+  const publisher = new Publisher(
+    config,
+    fetch,
+    async (id) => {
+      try {
+        const acknowledged = [...checkpointStore.current.acknowledged, id].slice(-4096);
+        await checkpointStore.save({ ...checkpointStore.current, acknowledged });
+      } catch {
+        console.error("Cannot save notification acknowledgement (checkpoint_write)");
+      }
+    },
+    describe,
+  );
   publisher.setRequestsPaused(true);
   const state = new WatchState(
     config.environmentId,
@@ -210,6 +247,12 @@ export async function main() {
           ),
         );
         const client = yield* RpcClient.make(WsRpcGroup).pipe(Effect.provideContext(protocol));
+        liveClient = client;
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            if (liveClient === client) liveClient = undefined;
+          }),
+        );
         const options = {
           requestCompletionMarker: true,
           ...(state.sequence === undefined ? {} : { afterSequence: state.sequence }),

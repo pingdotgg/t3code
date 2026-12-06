@@ -25,6 +25,19 @@ const MESSAGES = {
   approval: ["Approval requested", "A Halo turn needs your approval."],
   input: ["Input requested", "A Halo turn needs your input."],
 };
+const TITLE_PREFIX = { failed: "Failed", approval: "Approval needed", input: "Input needed" };
+const TEXT_FIELDS = { title: 200, preview: 400 };
+
+/** Names the thread and quotes the reply or error; events without them keep the generic text. */
+function alertText(event) {
+  const [genericTitle, genericBody] = MESSAGES[event.kind];
+  if (!event.title) return { title: genericTitle, body: event.preview ?? genericBody };
+  const prefix = TITLE_PREFIX[event.kind];
+  return {
+    title: prefix ? `${prefix} · ${event.title}` : event.title,
+    body: event.preview ?? (event.kind === "completed" ? "Finished" : genericBody),
+  };
+}
 const encoder = new TextEncoder();
 const b64url = (bytes) =>
   btoa(String.fromCharCode(...new Uint8Array(bytes)))
@@ -122,11 +135,19 @@ async function signToken(env, now) {
 function validate(value, environment) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const hasTarget = Object.hasOwn(value, "targetThreadId");
-  const keys = Object.keys(value).sort().join(",");
+  const keys = Object.keys(value)
+    .filter((key) => !Object.hasOwn(TEXT_FIELDS, key))
+    .sort()
+    .join(",");
   const expectedKeys = hasTarget
     ? "environmentId,eventId,kind,occurredAt,targetThreadId,threadId"
     : "environmentId,eventId,kind,occurredAt,threadId";
   if (keys !== expectedKeys) return false;
+  for (const [key, limit] of Object.entries(TEXT_FIELDS)) {
+    if (!Object.hasOwn(value, key)) continue;
+    const text = value[key];
+    if (typeof text !== "string" || !text.trim() || text.length > limit) return false;
+  }
   const ids = [value.environmentId, value.threadId, value.eventId];
   if (hasTarget) ids.push(value.targetThreadId);
   if (!ids.every((id) => typeof id === "string" && id.length > 0 && id.length <= 512)) return false;
@@ -191,7 +212,7 @@ export default {
     if (event.occurredAt > now + TTL_SECONDS * 1000) return json(400, { error: "invalid_event" });
     const expiration = Math.floor((event.occurredAt + TTL_SECONDS * 1000) / 1000);
     if (expiration <= Math.floor(now / 1000)) return json(200, { status: "stale" });
-    const [title, body] = MESSAGES[event.kind];
+    const { title, body } = alertText(event);
     const targetThreadId = event.targetThreadId ?? event.threadId;
     const payload = JSON.stringify({
       aps: {
