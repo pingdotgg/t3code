@@ -950,18 +950,6 @@ const make = Effect.gen(function* () {
             detail: `No project in T3 Code is on ${link.host}. Add any ${link.host} project to read its issues.`,
           });
         }
-        // An unowned repository is lent only to the project asked for; another would store the
-        // link where that project's issues never show it.
-        if (
-          !found.served.writable &&
-          preferredProjectId !== undefined &&
-          found.lender.project.id !== preferredProjectId
-        ) {
-          return yield* new IssueOperationError({
-            operation: "resolveUrl",
-            detail: `Project ${preferredProjectId} has no ${link.host} issue tracker to read ${link.scope} with.`,
-          });
-        }
         return found.resolved;
       }
       // Team keys repeat across workspaces, and each account reaches one: try the accounts in
