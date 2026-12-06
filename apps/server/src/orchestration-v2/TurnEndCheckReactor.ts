@@ -40,7 +40,7 @@ type HookToolCall =
   | { readonly type: "command_execution"; readonly command: string }
   | { readonly type: "file_change"; readonly file: string };
 
-export function toolCallsOf(items: ReadonlyArray<OrchestrationV2TurnItem>): Array<HookToolCall> {
+function toolCallsOf(items: ReadonlyArray<OrchestrationV2TurnItem>): Array<HookToolCall> {
   return items.flatMap((item): Array<HookToolCall> => {
     if (item.type === "command_execution") return [{ type: item.type, command: item.input }];
     if (item.type === "file_change") return [{ type: item.type, file: item.fileName }];
@@ -70,6 +70,8 @@ export function parseHooks(value: string): ReadonlyArray<string> | null {
   const commands = value.split(":").filter((entry) => entry.trim() !== "");
   return commands.every((entry) => entry.startsWith("/")) ? commands : null;
 }
+
+const hookInput = (input: Record<string, unknown>): string => JSON.stringify(input);
 
 export class TurnEndCheckReactor extends Context.Service<
   TurnEndCheckReactor,
@@ -151,7 +153,7 @@ const make = Effect.gen(function* () {
         const cwd =
           thread.worktreePath ??
           Option.match(project, { onNone: () => undefined, onSome: (row) => row.workspaceRoot });
-        const input = JSON.stringify({
+        const input = hookInput({
           hook_event_name: "Stop",
           session_id: thread.id,
           thread_id: thread.id,

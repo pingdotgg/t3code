@@ -26,6 +26,12 @@
         "turn end check"
       ],
       "upstream": []
+    },
+    {
+      "id": "export-turns",
+      "summary": "t3 export turns prints every provider's completed turns, tool calls and token usage as JSON lines with a cursor",
+      "terms": ["export turns", "usage export cli", "token usage export", "transcript export"],
+      "upstream": []
     }
   ]
 }
