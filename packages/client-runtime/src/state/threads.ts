@@ -269,20 +269,67 @@ function supersedesDifferentIncarnation(
   disk: OrchestrationV2ThreadDetailSnapshot,
   candidate: OrchestrationV2ThreadDetailSnapshot,
   authoritativeReplacement: boolean,
-  invalidatedDisk: OrchestrationV2ThreadDetailSnapshot | undefined,
+  invalidatedDisks: ReadonlyArray<OrchestrationV2ThreadDetailSnapshot>,
 ): boolean {
   const diskCreatedAt = disk.projection.thread.createdAt;
   const candidateCreatedAt = candidate.projection.thread.createdAt;
   if (DateTime.isGreaterThan(candidateCreatedAt, diskCreatedAt)) return true;
   if (
     authoritativeReplacement &&
-    invalidatedDisk !== undefined &&
-    DateTime.Equivalence(diskCreatedAt, invalidatedDisk.projection.thread.createdAt)
+    invalidatedDisks.some((inv) =>
+      DateTime.Equivalence(diskCreatedAt, inv.projection.thread.createdAt),
+    )
   ) {
     return true;
   }
   if (DateTime.isGreaterThan(diskCreatedAt, candidateCreatedAt)) return false;
   return authoritativeReplacement && candidate.snapshotSequence > disk.snapshotSequence;
+}
+
+function matchesAnyInvalidatedDisk(
+  disk: OrchestrationV2ThreadDetailSnapshot,
+  candidate: OrchestrationV2ThreadDetailSnapshot,
+  invalidatedDisks: ReadonlyArray<OrchestrationV2ThreadDetailSnapshot>,
+): boolean {
+  return invalidatedDisks.some(
+    (inv) =>
+      disk.snapshotSequence === inv.snapshotSequence &&
+      sameFullSnapshot(disk, inv) &&
+      !sameFullSnapshot(candidate, inv),
+  );
+}
+
+function mergeAdvancingSubagents(
+  baseSubagents: ReadonlyArray<OrchestrationV2Subagent>,
+  donorSubagents: ReadonlyArray<OrchestrationV2Subagent>,
+): ReadonlyArray<OrchestrationV2Subagent> {
+  if (baseSubagents.length === 0 || donorSubagents.length === 0) return baseSubagents;
+  const donorById = new Map(donorSubagents.map((sub) => [sub.id, sub]));
+  let changed = false;
+  const merged = baseSubagents.map((baseSub) => {
+    const donorSub = donorById.get(baseSub.id);
+    if (donorSub === undefined || deepEqualSnapshotValue(donorSub, baseSub)) return baseSub;
+    const isReopened =
+      baseSub.runId !== donorSub.runId ||
+      (baseSub.startedAt !== null &&
+        (donorSub.startedAt === null ||
+          DateTime.isGreaterThan(baseSub.startedAt, donorSub.startedAt)));
+    if (isReopened) return baseSub;
+    if (DateTime.isGreaterThan(donorSub.updatedAt, baseSub.updatedAt)) {
+      changed = true;
+      return donorSub;
+    }
+    if (
+      DateTime.Equivalence(donorSub.updatedAt, baseSub.updatedAt) &&
+      !isOrchestrationV2WorkActive(donorSub.status) &&
+      isOrchestrationV2WorkActive(baseSub.status)
+    ) {
+      changed = true;
+      return donorSub;
+    }
+    return baseSub;
+  });
+  return changed ? merged : baseSubagents;
 }
 
 function pickSameSequenceField<T>(
@@ -517,7 +564,7 @@ function mergeThreadSnapshotForDisk(
   candidate: OrchestrationV2ThreadDetailSnapshot,
   settledItems: ReadonlyMap<string, OrchestrationV2TurnItem>,
   authoritativeReplacement: boolean,
-  invalidatedDisk: OrchestrationV2ThreadDetailSnapshot | undefined,
+  invalidatedDisks: ReadonlyArray<OrchestrationV2ThreadDetailSnapshot>,
 ): Option.Option<OrchestrationV2ThreadDetailSnapshot> {
   if (Option.isNone(disk)) {
     const projection =
@@ -540,7 +587,7 @@ function mergeThreadSnapshotForDisk(
         existing,
         candidate,
         authoritativeReplacement,
-        invalidatedDisk,
+        invalidatedDisks,
       )
     ) {
       return Option.none();
@@ -554,44 +601,85 @@ function mergeThreadSnapshotForDisk(
     );
   }
   if (
-    candidate.snapshotSequence > existing.snapshotSequence ||
-    (authoritativeReplacement &&
-      invalidatedDisk !== undefined &&
-      existing.snapshotSequence === invalidatedDisk.snapshotSequence &&
-      sameFullSnapshot(existing, invalidatedDisk) &&
-      !sameFullSnapshot(candidate, invalidatedDisk))
+    authoritativeReplacement &&
+    matchesAnyInvalidatedDisk(existing, candidate, invalidatedDisks)
   ) {
+    const projection =
+      settledItems.size === 0
+        ? candidate.projection
+        : settleTurnItems(threadId, candidate.projection, settledItems);
+    return Option.some(
+      projection === candidate.projection ? candidate : { ...candidate, projection },
+    );
+  }
+  if (candidate.snapshotSequence > existing.snapshotSequence) {
+    const mergedSubagents = mergeAdvancingSubagents(
+      candidate.projection.subagents,
+      existing.projection.subagents,
+    );
+    const candidateWithSubagents =
+      mergedSubagents === candidate.projection.subagents
+        ? candidate.projection
+        : { ...candidate.projection, subagents: mergedSubagents };
     const combined = new Map(collectTerminalItems(existing.projection));
     for (const [id, item] of settledItems) combined.set(id, item);
     const projection =
       combined.size === 0
-        ? candidate.projection
-        : settleTurnItems(threadId, candidate.projection, combined);
+        ? candidateWithSubagents
+        : settleTurnItems(threadId, candidateWithSubagents, combined);
     return Option.some(
       projection === candidate.projection ? candidate : { ...candidate, projection },
     );
   }
   if (existing.snapshotSequence === candidate.snapshotSequence) {
     if (authoritativeReplacement) {
+      const sameSeqBaseline = invalidatedDisks.find(
+        (inv) =>
+          inv.snapshotSequence === existing.snapshotSequence &&
+          DateTime.Equivalence(
+            inv.projection.thread.createdAt,
+            existing.projection.thread.createdAt,
+          ),
+      );
       const next = mergeAuthoritativeSameSequenceSnapshot(
         threadId,
         existing,
         candidate,
         settledItems,
-        invalidatedDisk,
+        sameSeqBaseline,
       );
       return sameFullSnapshot(existing, next) ? Option.none() : Option.some(next);
     }
+    const mergedSubagents = mergeAdvancingSubagents(
+      existing.projection.subagents,
+      candidate.projection.subagents,
+    );
+    const existingWithSubagents =
+      mergedSubagents === existing.projection.subagents
+        ? existing.projection
+        : { ...existing.projection, subagents: mergedSubagents };
     const combined = new Map(collectTerminalItems(candidate.projection));
     for (const [id, item] of settledItems) combined.set(id, item);
-    if (combined.size === 0) return Option.none();
-    const mergedProjection = settleTurnItems(threadId, existing.projection, combined);
+    const mergedProjection =
+      combined.size === 0
+        ? existingWithSubagents
+        : settleTurnItems(threadId, existingWithSubagents, combined);
     return mergedProjection === existing.projection
       ? Option.none()
       : Option.some({ ...existing, projection: mergedProjection });
   }
-  if (settledItems.size === 0) return Option.none();
-  const mergedProjection = settleTurnItems(threadId, existing.projection, settledItems);
+  const mergedSubagents = mergeAdvancingSubagents(
+    existing.projection.subagents,
+    candidate.projection.subagents,
+  );
+  const existingWithSubagents =
+    mergedSubagents === existing.projection.subagents
+      ? existing.projection
+      : { ...existing.projection, subagents: mergedSubagents };
+  const mergedProjection =
+    settledItems.size === 0
+      ? existingWithSubagents
+      : settleTurnItems(threadId, existingWithSubagents, settledItems);
   return mergedProjection === existing.projection
     ? Option.none()
     : Option.some({ ...existing, projection: mergedProjection });
@@ -622,7 +710,7 @@ interface ThreadResumeSnapshot {
   readonly pendingFinalizerSave?: PendingFinalizerSave;
   readonly repairBaseline?: OrchestrationV2ThreadDetailSnapshot;
   readonly lastKnownDisk?: OrchestrationV2ThreadDetailSnapshot;
-  readonly invalidatedDisk?: OrchestrationV2ThreadDetailSnapshot;
+  readonly invalidatedDisks?: ReadonlyArray<OrchestrationV2ThreadDetailSnapshot>;
   readonly authoritativeReplacement?: boolean;
   readonly unpersistedSettledItems?: ReadonlyMap<string, OrchestrationV2TurnItem>;
 }
@@ -762,7 +850,9 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       : retained?.pendingRepair?.saved === true
         ? (retained.pendingRepair.persistedSnapshot ?? retained.pendingRepair.snapshot)
         : (retained?.lastKnownDisk ?? Option.getOrUndefined(cached));
-  const initialInvalidatedDisk = inheritedSaveCompleted ? undefined : retained?.invalidatedDisk;
+  const initialInvalidatedDisks: Array<OrchestrationV2ThreadDetailSnapshot> = inheritedSaveCompleted
+    ? []
+    : [...(retained?.invalidatedDisks ?? [])];
   const initialAuthoritativeReplacement = inheritedSaveCompleted
     ? false
     : retained?.authoritativeReplacement === true;
@@ -815,7 +905,9 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       ? {}
       : { repairBaseline: initialRepairBaselineSnapshot }),
     ...(initialLastKnownDisk === undefined ? {} : { lastKnownDisk: initialLastKnownDisk }),
-    ...(initialInvalidatedDisk === undefined ? {} : { invalidatedDisk: initialInvalidatedDisk }),
+    ...(initialInvalidatedDisks.length === 0
+      ? {}
+      : { invalidatedDisks: [...initialInvalidatedDisks] }),
     ...(initialAuthoritativeReplacement ? { authoritativeReplacement: true } : {}),
     ...(initialUnpersistedSettledItems.size === 0
       ? {}
@@ -841,7 +933,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     if (persistGeneration !== 0) return;
     if (!syncedInheritedRepairSave && inheritedRepair?.saved === true) {
       syncedInheritedRepairSave = true;
-      invalidatedDisk = undefined;
+      invalidatedDisks = [];
       authoritativeReplacement = false;
       lastKnownDisk = inheritedRepair.persistedSnapshot ?? inheritedRepair.snapshot;
       removePersistedSettlements(inheritedRepair.settledItems);
@@ -856,7 +948,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       if (completedFinalizerSave === inheritedFinalizerSave) {
         syncedInheritedFinalizerSave = true;
       }
-      invalidatedDisk = undefined;
+      invalidatedDisks = [];
       authoritativeReplacement = false;
       lastKnownDisk = completedFinalizerSave.persistedSnapshot ?? completedFinalizerSave.snapshot;
       removePersistedSettlements(completedFinalizerSave.settledItems);
@@ -924,7 +1016,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       ...(activeFinalizerSave === undefined ? {} : { pendingFinalizerSave: activeFinalizerSave }),
       ...(retainedRepairBaseline === undefined ? {} : { repairBaseline: retainedRepairBaseline }),
       ...(lastKnownDisk === undefined ? {} : { lastKnownDisk }),
-      ...(invalidatedDisk === undefined ? {} : { invalidatedDisk }),
+      ...(invalidatedDisks.length === 0 ? {} : { invalidatedDisks: [...invalidatedDisks] }),
       ...(authoritativeReplacement ? { authoritativeReplacement: true } : {}),
       ...(unpersistedSettledItems.size === 0
         ? {}
@@ -977,7 +1069,8 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   let deletionGeneration = 0;
   let persistGeneration = 0;
   let lastKnownDisk: OrchestrationV2ThreadDetailSnapshot | undefined = initialLastKnownDisk;
-  let invalidatedDisk: OrchestrationV2ThreadDetailSnapshot | undefined = initialInvalidatedDisk;
+  let invalidatedDisks: Array<OrchestrationV2ThreadDetailSnapshot> = initialInvalidatedDisks;
+  const inFlightLocalWrites = new Set<{ snapshot: OrchestrationV2ThreadDetailSnapshot }>();
   let authoritativeReplacement = initialAuthoritativeReplacement;
   let pendingFinalizerSave: PendingFinalizerSave | undefined = inheritedFinalizerSave;
   let inheritedInFlight: Deferred.Deferred<boolean> | undefined =
@@ -1023,13 +1116,15 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         disk,
         validFallback,
         authoritativeReplacement,
-        invalidatedDisk,
+        invalidatedDisks,
       )
         ? validFallback
         : undefined;
     }
     if (validFallback === undefined) {
-      return invalidatedDisk !== undefined && sameFullSnapshot(disk, invalidatedDisk)
+      return invalidatedDisks.some(
+        (inv) => disk.snapshotSequence === inv.snapshotSequence && sameFullSnapshot(disk, inv),
+      )
         ? undefined
         : disk;
     }
@@ -1039,28 +1134,45 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     }
     if (
       authoritativeReplacement &&
-      invalidatedDisk !== undefined &&
-      disk.snapshotSequence === invalidatedDisk.snapshotSequence &&
-      sameFullSnapshot(disk, invalidatedDisk) &&
-      !sameFullSnapshot(validFallback, invalidatedDisk)
+      matchesAnyInvalidatedDisk(disk, validFallback, invalidatedDisks)
     ) {
       return validFallback;
     }
     return disk;
   });
+  const recordInvalidatedDisk = (snapshot: OrchestrationV2ThreadDetailSnapshot) => {
+    if (
+      !invalidatedDisks.some(
+        (existing) =>
+          existing.snapshotSequence === snapshot.snapshotSequence &&
+          sameFullSnapshot(existing, snapshot),
+      )
+    ) {
+      invalidatedDisks.push(snapshot);
+    }
+  };
   const invalidatePendingPersistence = (options?: {
     readonly authoritativeReplacement?: boolean;
   }) =>
     Effect.sync(() => {
       persistGeneration += 1;
-      if (lastKnownDisk !== undefined) invalidatedDisk = lastKnownDisk;
+      if (lastKnownDisk !== undefined) recordInvalidatedDisk(lastKnownDisk);
+      for (const active of inFlightLocalWrites) recordInvalidatedDisk(active.snapshot);
       authoritativeReplacement = options?.authoritativeReplacement === true;
       pendingFinalizerSave = undefined;
       queuedPersist = undefined;
       repairBaseline = undefined;
       savedSnapshot = undefined;
       unpersistedSettledItems.clear();
-    }).pipe(Effect.andThen(Queue.clear(persistence)), Effect.asVoid);
+    }).pipe(
+      Effect.andThen(Queue.clear(persistence)),
+      Effect.andThen(
+        options?.authoritativeReplacement === true
+          ? (cache.invalidateThreadWrites?.(environmentId, threadId) ?? Effect.void)
+          : Effect.void,
+      ),
+      Effect.asVoid,
+    );
   const queuePersist = (
     snapshot: OrchestrationV2ThreadDetailSnapshot,
     generation = persistGeneration,
@@ -1146,24 +1258,34 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         if (sharedSave !== undefined) sharedSave.saved = true;
         return;
       }
-      const invalidatedForWrite = invalidatedDisk;
-      const authoritativeForWrite = authoritativeReplacement;
       let observedDisk: OrchestrationV2ThreadDetailSnapshot | undefined;
       let skippedAsAlreadyCurrent = false;
+      const activeWrite = { snapshot };
+      inFlightLocalWrites.add(activeWrite);
       const writeEffect: Effect.Effect<
         Option.Option<OrchestrationV2ThreadDetailSnapshot>,
         Persistence.ConnectionPersistenceError
       > = cache.updateThread !== undefined
         ? cache.updateThread(environmentId, threadId, (disk) => {
+            if (
+              generation !== persistGeneration ||
+              (resumeCache !== undefined && resumeCache.owner !== owner) ||
+              committed.state.status === "deleted" ||
+              repair?.saved === true
+            ) {
+              skippedAsAlreadyCurrent = false;
+              return Option.none();
+            }
             observedDisk = Option.getOrUndefined(disk);
             const next = mergeThreadSnapshotForDisk(
               threadId,
               disk,
               snapshot,
               includedSettlements,
-              authoritativeForWrite,
-              invalidatedForWrite,
+              authoritativeReplacement,
+              invalidatedDisks,
             );
+            if (Option.isSome(next)) activeWrite.snapshot = next.value;
             skippedAsAlreadyCurrent = Option.isNone(next);
             return next;
           })
@@ -1182,21 +1304,31 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
               disk,
               snapshot,
               includedSettlements,
-              authoritativeForWrite,
-              invalidatedForWrite,
+              authoritativeReplacement,
+              invalidatedDisks,
             );
             if (Option.isNone(next)) {
               skippedAsAlreadyCurrent = true;
               return Option.none();
             }
+            activeWrite.snapshot = next.value;
             yield* cache.saveThread(environmentId, next.value);
             return next;
           });
       yield* writeEffect.pipe(
         Effect.onExit((exit) =>
           Effect.gen(function* () {
+            inFlightLocalWrites.delete(activeWrite);
             if (Exit.isSuccess(exit)) {
               const committedSnapshot = Option.getOrUndefined(exit.value);
+              if (
+                generation !== persistGeneration &&
+                committedSnapshot !== undefined &&
+                authoritativeReplacement
+              ) {
+                recordInvalidatedDisk(committedSnapshot);
+                syncRetainedPersistence();
+              }
               const persistedSnapshot =
                 committedSnapshot ?? (skippedAsAlreadyCurrent ? observedDisk : undefined);
               if (persistedSnapshot === undefined && !skippedAsAlreadyCurrent) {
@@ -1220,7 +1352,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
               }
               if (generation !== persistGeneration) return;
               if (resumeCache !== undefined && resumeCache.owner !== owner) return;
-              invalidatedDisk = undefined;
+              invalidatedDisks = [];
               authoritativeReplacement = false;
               if (persistedSnapshot !== undefined) lastKnownDisk = persistedSnapshot;
               removePersistedSettlements(includedSettlements);
@@ -1700,7 +1832,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       Effect.andThen(
         Effect.sync(() => {
           lastKnownDisk = undefined;
-          invalidatedDisk = undefined;
+          invalidatedDisks = [];
           authoritativeReplacement = false;
         }),
       ),

@@ -53,6 +53,7 @@ import {
   ORCHESTRATION_THREAD_CACHE_SCHEMA_VERSION,
   StoredOrchestrationThreadSnapshot,
 } from "../platform/orchestrationCache.ts";
+import { makeThreadCacheWriteOrder } from "../platform/threadCacheEncoding.ts";
 import * as RpcSession from "../rpc/session.ts";
 import {
   v2Now,
@@ -149,6 +150,7 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
   readonly loadCached?: ReturnType<Persistence.EnvironmentCacheStore["Service"]["loadThread"]>;
   readonly saveThread?: Persistence.EnvironmentCacheStore["Service"]["saveThread"];
   readonly updateThread?: Persistence.EnvironmentCacheStore["Service"]["updateThread"];
+  readonly invalidateThreadWrites?: Persistence.EnvironmentCacheStore["Service"]["invalidateThreadWrites"];
   readonly historyPaging?: "enabled" | "no-http" | "no-controller";
   readonly socketSnapshots?: true;
   readonly initialConfig?: Effect.Effect<object>;
@@ -297,8 +299,10 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
         }),
     removeThread: (_environmentId, threadId) =>
       Ref.update(removedThreads, (current) => [...current, threadId]),
-    invalidateThreadWrites: (_environmentId, threadId) =>
-      Ref.update(invalidatedThreads, (current) => [...current, threadId]),
+    invalidateThreadWrites: (environmentId, threadId) =>
+      Ref.update(invalidatedThreads, (current) => [...current, threadId]).pipe(
+        Effect.andThen(options?.invalidateThreadWrites?.(environmentId, threadId) ?? Effect.void),
+      ),
     loadServerConfig: () => Effect.succeedNone,
     saveServerConfig: () => Effect.void,
     loadVcsRefs: () => Effect.succeedNone,
@@ -5378,7 +5382,7 @@ describe("EnvironmentThreads", () => {
           updatedAt: t1,
         };
         const newProjection: OrchestrationV2ThreadProjection = {
-          ...makeStopCommandProjection([makeStopCommand(cmdId, 1, "running", t2)]),
+          ...makeStopCommandProjection([makeStopCommand(cmdId, 1, "running", t1)]),
           thread: {
             ...BASE_PROJECTION.thread,
             title: "Incarnation 2",
@@ -5565,5 +5569,294 @@ describe("EnvironmentThreads", () => {
           true,
         );
       }),
+  );
+
+  it.effect(
+    "preserves another tab's newer subagent completion across metadata updates while keeping genuine reopenings",
+    () =>
+      Effect.gen(function* () {
+        const t1 = DateTime.makeUnsafe("2026-06-20T00:00:00.000Z");
+        const t2 = DateTime.makeUnsafe("2026-06-20T00:05:00.000Z");
+        const t3 = DateTime.makeUnsafe("2026-06-20T00:10:00.000Z");
+        const waiting: OrchestrationV2Subagent = {
+          id: NodeId.make("subagent-advancing-meta"),
+          threadId: THREAD_ID,
+          runId: null,
+          parentNodeId: NodeId.make("parent-advancing-meta"),
+          origin: "app_owned",
+          createdBy: "agent",
+          driver: ProviderDriverKind.make("opencode"),
+          providerInstanceId: ProviderInstanceId.make("opencode"),
+          providerThreadId: null,
+          childThreadId: ThreadId.make("thread:child-advancing-meta"),
+          nativeTaskRef: null,
+          prompt: "Reply pong",
+          title: "Pong response",
+          model: null,
+          status: "waiting",
+          result: null,
+          startedAt: t1,
+          completedAt: null,
+          updatedAt: t1,
+        };
+        const completed: OrchestrationV2Subagent = {
+          ...waiting,
+          status: "completed",
+          completedAt: t2,
+          updatedAt: t2,
+        };
+        const reopened: OrchestrationV2Subagent = {
+          ...waiting,
+          status: "running",
+          startedAt: t3,
+          completedAt: null,
+          updatedAt: t3,
+        };
+
+        // Case 1: Tab B saves completion at seq 7; Tab A receives a title change at seq 8 and closes.
+        let diskSnapshot: OrchestrationV2ThreadDetailSnapshot | undefined;
+        const scopeA = yield* Scope.make();
+        const harnessA = yield* makeHarness({
+          loadCached: Effect.sync(() => Option.fromNullishOr(diskSnapshot)),
+          completionMarker: true,
+          saveThread: (_env, snapshot) =>
+            Effect.sync(() => {
+              diskSnapshot = snapshot;
+            }),
+        }).pipe(Effect.provideService(Scope.Scope, scopeA));
+
+        yield* Queue.offer(harnessA.inputs, {
+          kind: "snapshot",
+          snapshotSequence: CACHED_SNAPSHOT_SEQUENCE,
+          projection: { ...BASE_PROJECTION, subagents: [waiting], updatedAt: t1 },
+          historyCursor: "older-7",
+          hasMoreHistory: true,
+        });
+        yield* Queue.offer(harnessA.inputs, synchronized());
+        yield* awaitThreadState(
+          harnessA.observed,
+          (value) =>
+            value.status === "live" &&
+            Option.exists(value.data, (data) => data.subagents[0]?.status === "waiting"),
+        );
+
+        diskSnapshot = {
+          snapshotSequence: CACHED_SNAPSHOT_SEQUENCE,
+          projection: { ...BASE_PROJECTION, subagents: [completed], updatedAt: t2 },
+          historyCursor: "older-7",
+          hasMoreHistory: true,
+        };
+
+        yield* Queue.offer(harnessA.inputs, titleUpdated("Renamed", 8));
+        yield* awaitThreadState(harnessA.observed, (value) => value.sequence === 8);
+        yield* Scope.close(scopeA, Exit.void);
+
+        expect(diskSnapshot.snapshotSequence).toBe(8);
+        expect(diskSnapshot.projection.thread.title).toBe("Renamed");
+        expect(diskSnapshot.projection.subagents[0]?.status).toBe("completed");
+        expect(DateTime.Equivalence(diskSnapshot.projection.subagents[0]!.updatedAt, t2)).toBe(
+          true,
+        );
+
+        // Case 2: Tab A already saved seq 8 with waiting; Tab B closes with seq 7 completion.
+        diskSnapshot = {
+          snapshotSequence: 8,
+          projection: {
+            ...BASE_PROJECTION,
+            thread: { ...BASE_PROJECTION.thread, title: "Renamed" },
+            subagents: [waiting],
+            updatedAt: t1,
+          },
+          historyCursor: "older-8",
+          hasMoreHistory: true,
+        };
+        const scopeB = yield* Scope.make();
+        const harnessB = yield* makeHarness({
+          loadCached: Effect.sync(() => Option.none()),
+          completionMarker: true,
+          saveThread: (_env, snapshot) =>
+            Effect.sync(() => {
+              diskSnapshot = snapshot;
+            }),
+          updateThread: (_env, _threadId, update) =>
+            Effect.sync(() => {
+              const next = update(Option.fromNullishOr(diskSnapshot));
+              if (Option.isSome(next)) diskSnapshot = next.value;
+              return next;
+            }),
+        }).pipe(Effect.provideService(Scope.Scope, scopeB));
+
+        yield* Queue.offer(harnessB.inputs, {
+          kind: "snapshot",
+          snapshotSequence: CACHED_SNAPSHOT_SEQUENCE,
+          projection: { ...BASE_PROJECTION, subagents: [completed], updatedAt: t2 },
+          historyCursor: "older-7",
+          hasMoreHistory: true,
+        });
+        yield* Queue.offer(harnessB.inputs, synchronized());
+        yield* awaitThreadState(harnessB.observed, (value) => value.status === "live");
+        yield* Scope.close(scopeB, Exit.void);
+
+        expect(diskSnapshot.snapshotSequence).toBe(8);
+        expect(diskSnapshot.projection.thread.title).toBe("Renamed");
+        expect(diskSnapshot.projection.subagents[0]?.status).toBe("completed");
+        expect(DateTime.Equivalence(diskSnapshot.projection.subagents[0]!.updatedAt, t2)).toBe(
+          true,
+        );
+
+        // Case 3: Genuine reopening at seq 8 (newer startedAt) must not be reverted to seq 7 completion.
+        diskSnapshot = {
+          snapshotSequence: CACHED_SNAPSHOT_SEQUENCE,
+          projection: { ...BASE_PROJECTION, subagents: [completed], updatedAt: t2 },
+          historyCursor: "older-7",
+          hasMoreHistory: true,
+        };
+        const scopeC = yield* Scope.make();
+        const harnessC = yield* makeHarness({
+          loadCached: Effect.sync(() => Option.fromNullishOr(diskSnapshot)),
+          completionMarker: true,
+          saveThread: (_env, snapshot) =>
+            Effect.sync(() => {
+              diskSnapshot = snapshot;
+            }),
+        }).pipe(Effect.provideService(Scope.Scope, scopeC));
+
+        yield* Queue.offer(harnessC.inputs, {
+          kind: "snapshot",
+          snapshotSequence: 8,
+          projection: { ...BASE_PROJECTION, subagents: [reopened], updatedAt: t3 },
+          historyCursor: "older-8",
+          hasMoreHistory: true,
+        });
+        yield* Queue.offer(harnessC.inputs, synchronized());
+        yield* awaitThreadState(harnessC.observed, (value) => value.sequence === 8);
+        yield* Scope.close(scopeC, Exit.void);
+
+        expect(diskSnapshot.snapshotSequence).toBe(8);
+        expect(diskSnapshot.projection.subagents[0]?.status).toBe("running");
+        expect(DateTime.Equivalence(diskSnapshot.projection.subagents[0]!.startedAt!, t3)).toBe(
+          true,
+        );
+      }),
+  );
+
+  it.effect("prevents an in-flight autosave from defeating an authoritative cursor reset", () =>
+    Effect.gen(function* () {
+      const makeTitled = (title: string): OrchestrationV2ThreadProjection => ({
+        ...BASE_PROJECTION,
+        thread: { ...BASE_PROJECTION.thread, title },
+      });
+
+      // Case 1: Ticket invalidation cancels an in-flight autosave paused during encoding.
+      let disk1: OrchestrationV2ThreadDetailSnapshot = {
+        snapshotSequence: CACHED_SNAPSHOT_SEQUENCE,
+        projection: makeTitled("Base"),
+      };
+      const writeOrder = makeThreadCacheWriteOrder();
+      const encodingStarted1 = yield* Deferred.make<void>();
+      const releaseEncoding1 = yield* Deferred.make<void>();
+      const staleFinished1 = yield* Deferred.make<void>();
+      let pausedOnce1 = false;
+      const scope1 = yield* Scope.make();
+      const harness1 = yield* makeHarness({
+        loadCached: Effect.sync(() => Option.some(disk1)),
+        invalidateThreadWrites: (env, threadId) =>
+          Effect.sync(() => {
+            writeOrder.removeThread(env, threadId);
+          }),
+        updateThread: (env, threadId, update) =>
+          Effect.gen(function* () {
+            const isLatest = writeOrder.beginSave(env, threadId);
+            if (!isLatest()) return Option.none();
+            const next = update(Option.some(disk1));
+            if (Option.isNone(next)) return Option.none();
+            if (!pausedOnce1 && next.value.snapshotSequence === 8) {
+              pausedOnce1 = true;
+              yield* Deferred.succeed(encodingStarted1, undefined);
+              yield* Deferred.await(releaseEncoding1);
+              yield* Deferred.succeed(staleFinished1, undefined);
+            }
+            if (!isLatest()) return Option.none();
+            disk1 = next.value;
+            return next;
+          }),
+      }).pipe(Effect.provideService(Scope.Scope, scope1));
+
+      yield* awaitThreadState(harness1.observed, (value) => value.status === "live");
+      yield* Queue.offer(harness1.inputs, titleUpdated("Stale", 8));
+      yield* awaitThreadState(harness1.observed, (value) => value.sequence === 8);
+      yield* TestClock.adjust("1 second");
+      yield* Deferred.await(encodingStarted1);
+
+      // Reconnect delivers an authoritative lower-sequence snapshot (cursor reset to 6).
+      yield* Queue.offer(harness1.inputs, {
+        kind: "snapshot",
+        snapshotSequence: 6,
+        projection: makeTitled("Restored"),
+      });
+      yield* awaitThreadState(harness1.observed, (value) => value.sequence === 6);
+
+      // Release the paused stale save, let it observe ticket cancellation, then close the thread.
+      yield* Deferred.succeed(releaseEncoding1, undefined);
+      yield* Deferred.await(staleFinished1);
+      yield* Scope.close(scope1, Exit.void);
+
+      expect(disk1.snapshotSequence).toBe(6);
+      expect(disk1.projection.thread.title).toBe("Restored");
+
+      // Case 2: Even if the superseded in-flight write already committed during replacement,
+      // the authoritative replacement still supersedes it on disk.
+      let disk2: OrchestrationV2ThreadDetailSnapshot = {
+        snapshotSequence: CACHED_SNAPSHOT_SEQUENCE,
+        projection: makeTitled("Base"),
+      };
+      const commitStarted2 = yield* Deferred.make<void>();
+      const releaseCommit2 = yield* Deferred.make<void>();
+      const commitDone2 = yield* Deferred.make<void>();
+      let pausedOnce2 = false;
+      const scope2 = yield* Scope.make();
+      const harness2 = yield* makeHarness({
+        loadCached: Effect.sync(() => Option.some(disk2)),
+        updateThread: (_env, _threadId, update) =>
+          Effect.gen(function* () {
+            const next = update(Option.some(disk2));
+            if (Option.isNone(next)) return Option.none();
+            if (!pausedOnce2 && next.value.snapshotSequence === 8) {
+              pausedOnce2 = true;
+              yield* Deferred.succeed(commitStarted2, undefined);
+              yield* Deferred.await(releaseCommit2);
+              disk2 = next.value;
+              yield* Deferred.succeed(commitDone2, undefined);
+              return next;
+            }
+            disk2 = next.value;
+            return next;
+          }),
+      }).pipe(Effect.provideService(Scope.Scope, scope2));
+
+      yield* awaitThreadState(harness2.observed, (value) => value.status === "live");
+      yield* Queue.offer(harness2.inputs, titleUpdated("Stale", 8));
+      yield* awaitThreadState(harness2.observed, (value) => value.sequence === 8);
+      yield* TestClock.adjust("1 second");
+      yield* Deferred.await(commitStarted2);
+
+      yield* Queue.offer(harness2.inputs, {
+        kind: "snapshot",
+        snapshotSequence: 6,
+        projection: makeTitled("Restored"),
+      });
+      yield* awaitThreadState(harness2.observed, (value) => value.sequence === 6);
+
+      // Simulate the in-flight write committing to disk despite replacement, then close.
+      yield* Deferred.succeed(releaseCommit2, undefined);
+      yield* Deferred.await(commitDone2);
+      expect(disk2.snapshotSequence).toBe(8);
+      expect(disk2.projection.thread.title).toBe("Stale");
+
+      yield* Scope.close(scope2, Exit.void);
+
+      expect(disk2.snapshotSequence).toBe(6);
+      expect(disk2.projection.thread.title).toBe("Restored");
+    }),
   );
 });
