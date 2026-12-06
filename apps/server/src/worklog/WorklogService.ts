@@ -767,7 +767,7 @@ export const make = Effect.fn("WorklogService.make")(function* (config?: Worklog
       input?.timeZone !== undefined && input.timeZone.trim().length > 0
         ? input.timeZone.trim()
         : "UTC";
-    const { entries } = yield* collectCombinedEntries({
+    const { entries, groups } = yield* collectCombinedEntries({
       filter: input?.filter,
       includePeers: input?.includePeers,
       peerFetcher: input?.peerFetcher,
@@ -775,12 +775,13 @@ export const make = Effect.fn("WorklogService.make")(function* (config?: Worklog
       overlapToleranceMs: input?.overlapToleranceMs,
     });
 
-    const coreEntries = entries.map(toCoreEntry);
-    const coreBlocks = groupWorklogEntries(coreEntries, {
-      mode: input?.mode,
-      gapToleranceMinutes: input?.gapToleranceMinutes,
-      deduplicateImported: false,
-    });
+    const coreBlocks = groups.flatMap(({ origin, entries }) =>
+      groupWorklogEntries(entries, {
+        mode: input?.mode,
+        gapToleranceMinutes: input?.gapToleranceMinutes,
+        deduplicateImported: false,
+      }).map((block) => ({ ...block, id: JSON.stringify([origin, block.id]) })),
+    );
 
     const blocks = coreBlocks.map(coreBlockToContract);
     const dailySummaries = summarizeWorklogByDay(coreBlocks, timeZone);

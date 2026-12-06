@@ -157,6 +157,8 @@ describe("WorklogRuntimeWiring", () => {
     "subscription with local",
     "subscription with backfilled peer environment",
     "merged subscription with backfilled peer environment",
+    "raw query with backfilled peer environment",
+    "merged query with backfilled peer environment",
   ] as const)(
     "merges linked environments' entries for %s, skipping a peer that does not answer",
     (operation) => {
@@ -199,6 +201,22 @@ describe("WorklogRuntimeWiring", () => {
                 title: "Local run",
               },
             ]);
+          }
+          if (operation.includes("query")) {
+            const queried = yield* service.queryWorklog({
+              mode: operation.startsWith("raw") ? "raw" : "merged",
+              filter: { environmentIds: [EnvironmentId.make("env-linux")] },
+            });
+            assert.strictEqual(queried.entries.length, 2);
+            assert.strictEqual(queried.blocks.length, 2);
+            assert.strictEqual(new Set(queried.blocks.map((block) => block.id)).size, 2);
+            assert.strictEqual(
+              new Set(
+                queried.dailySummaries.flatMap((day) => day.slices.map((slice) => slice.sliceId)),
+              ).size,
+              2,
+            );
+            return;
           }
           yield* service.createIcalFeed({
             name: "Peers",

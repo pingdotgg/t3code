@@ -9,16 +9,23 @@ export function generateWorklogDownload(
   options: {
     readonly timeZone: string;
     readonly generatedAt: number;
-    readonly localEnvironmentId: string | null;
+    readonly localStoreEntries: ReadonlyArray<{
+      readonly id: string;
+      readonly environmentId: string;
+    }>;
   },
 ): string {
   const singleEnvironment = new Set(blocks.map((block) => block.environmentId)).size === 1;
+  const localEntryIds = new Set(
+    options.localStoreEntries.map((entry) => JSON.stringify([entry.environmentId, entry.id])),
+  );
   return generateWorklogIcalFeed(
     blocks.map((block) => ({
       id: getWorklogBlockCalendarId(block),
       environmentId: block.environmentId,
       uidOwnership:
-        singleEnvironment || block.environmentId === options.localEnvironmentId
+        singleEnvironment ||
+        block.entryIds.every((id) => localEntryIds.has(JSON.stringify([block.environmentId, id])))
           ? "legacy"
           : "scoped",
       provider: block.provider,

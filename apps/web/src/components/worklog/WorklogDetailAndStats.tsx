@@ -1,3 +1,4 @@
+import { mergeEnvironmentWorklogs } from "@t3tools/client-runtime/state/worklog";
 import { type EnvironmentId, type IcalFeedId } from "@t3tools/contracts";
 import { formatWorklogDurationLabel } from "@t3tools/shared/icalGenerator.core";
 import {
@@ -421,7 +422,15 @@ export function WorklogIcalDialog(props: WorklogIcalDialogProps) {
     const ics = generateWorklogDownload(props.blocks, {
       timeZone: props.timeZone,
       generatedAt: props.nowMs,
-      localEnvironmentId: props.defaultEnvironmentId,
+      // Queries exclude peers, so the primary response identifies its local store even
+      // when historical backfills gave those entries a different environment label.
+      localStoreEntries: mergeEnvironmentWorklogs({
+        entriesByEnvironment: props.environments.filter(
+          (environment) => environment.environmentId === props.defaultEnvironmentId,
+        ),
+        mode: "raw",
+        timeZone: props.timeZone,
+      }).entries,
     });
     triggerIcsDownload("t3-agent-worklog.ics", ics);
   };

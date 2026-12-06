@@ -4,7 +4,7 @@ import { generateWorklogDownload } from "./worklogDownload.core";
 
 it("preserves legacy UIDs for single-environment downloads and local entries alongside peers", () => {
   const blocks = groupWorklogEntries(
-    ["local", "peer"].map((environmentId) => ({
+    ["backfilled-label", "peer"].map((environmentId) => ({
       id: "existing",
       environmentId,
       source: "t3_run" as const,
@@ -28,7 +28,11 @@ it("preserves legacy UIDs for single-environment downloads and local entries alo
     })),
     { mode: "raw" },
   );
-  const options = { timeZone: "UTC", generatedAt: 0, localEnvironmentId: "local" };
+  const options = {
+    timeZone: "UTC",
+    generatedAt: 0,
+    localStoreEntries: [{ id: "existing", environmentId: "backfilled-label" }],
+  };
   for (const block of blocks) {
     expect(generateWorklogDownload([block], options)).toContain("UID:existing@t3.codes");
   }
