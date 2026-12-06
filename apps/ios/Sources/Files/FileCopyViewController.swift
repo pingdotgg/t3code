@@ -16,6 +16,7 @@ final class FileCopyViewController: UITableViewController {
         name.accessibilityLabel = String(localized: "File name")
         name.borderStyle = .roundedRect
         name.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+        name.addTarget(self, action: #selector(nameChanged), for: .editingChanged)
         name.addTarget(self, action: #selector(submit), for: .editingDidEndOnExit)
         navigationItem.rightBarButtonItem = UIBarButtonItem(title: String(localized: "Create"), style: .done,
                                                           target: self, action: #selector(submit))
@@ -53,6 +54,12 @@ final class FileCopyViewController: UITableViewController {
 
     override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
         String(localized: "File name")
+    }
+
+    @objc private func nameChanged() {
+        guard !problem.isHidden else { return }
+        problem.isHidden = true
+        tableView.performBatchUpdates(nil)
     }
 
     @objc private func submit() {
