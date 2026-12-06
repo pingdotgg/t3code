@@ -30,6 +30,8 @@ const SANDBOX_PROCESS_ENV_NAMES = [
   // Demo defaults: one shared Claude key, and a tailnet key so the sandbox reaches Executor.
   "ANTHROPIC_API_KEY",
   "PLANA_TAILSCALE_AUTHKEY",
+  // The sandbox runs as root; Claude Code allows full-access mode there only with this set.
+  "IS_SANDBOX",
 ] as const;
 
 /**
