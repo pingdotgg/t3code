@@ -7267,6 +7267,36 @@
   "8e52844c1ee827e5": ["Anslutningen till ", ["host"], " misslyckades oväntat."],
   "29896686c8f8f380": [["host"], " svarade inte när anslutningen konfigurerades."],
   "9d272cd97e977ff6": [["host"], " svarade inte på en hälsokontroll av anslutningen."],
+  "5099b6dbc72b7034": [
+    "Tailscale HTTPS är av: Tailscale låter inte den här användaren ändra Serve. Kör ",
+    ["command"],
+    " en gång på Linux."
+  ],
+  "1c6bc638bef61b43": [
+    "Tailscale HTTPS är av: HTTPS-certifikat är avstängda för det här tailnetet. Aktivera dem på ",
+    ["url"],
+    "."
+  ],
+  "cfb29b53d8e1703d": [
+    "Tailscale HTTPS är av: port ",
+    ["port"],
+    " används redan av en annan server eller app. Frigör porten eller välj en annan."
+  ],
+  "a556d30ed0639912": [
+    "Tailscale HTTPS är av: den här Tailscale-installationen kan bara vidarebefordra till localhost. Bind T3 Code till ",
+    ["loopback"],
+    " eller ",
+    ["wildcard"],
+    " och starta om det."
+  ],
+  "809b225e29e3a64c": "Tailscale HTTPS är av: Tailscale körs inte. Starta Tailscale.",
+  "d65b6891a546215e": ["Tailscale HTTPS är av: Tailscale är utloggat. Kör ", ["command"], "."],
+  "9f6232fc425f5f7a": [
+    "Tailscale HTTPS är av: kommandot ",
+    ["command"],
+    " hittades inte. Installera Tailscale."
+  ],
+  "fe132415325d0906": "Tailscale HTTPS är av: Tailscale kunde inte konfigurera rutten. Se serverloggen.",
   "be5dcef1ec279e2a": ["Skärmbilden kunde inte tas (", ["status"], "). Försök igen."],
   "8bf1ca24166bd111": ["Enhetslånet upphörde: ", ["reason"]],
   "6c373bba6ca49e44": "Ingen video togs emot från enheten. Återanslut för att försöka igen.",

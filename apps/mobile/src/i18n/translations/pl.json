@@ -8012,6 +8012,40 @@
   "8e52844c1ee827e5": ["Połączenie z ", ["host"], " nieoczekiwanie nie powiodło się."],
   "29896686c8f8f380": [["host"], " nie odpowiedział podczas konfigurowania połączenia."],
   "9d272cd97e977ff6": [["host"], " nie odpowiedział na kontrolę stanu połączenia."],
+  "5099b6dbc72b7034": [
+    "Tailscale HTTPS jest wyłączony: Tailscale nie pozwala temu użytkownikowi zmieniać Serve. W systemie Linux uruchom raz ",
+    ["command"],
+    "."
+  ],
+  "1c6bc638bef61b43": [
+    "Tailscale HTTPS jest wyłączony: certyfikaty HTTPS są wyłączone w tym tailnecie. Włącz je na ",
+    ["url"],
+    "."
+  ],
+  "cfb29b53d8e1703d": [
+    "Tailscale HTTPS jest wyłączony: port ",
+    ["port"],
+    " obsługuje już inny serwer lub aplikację. Zwolnij ten port albo wybierz inny."
+  ],
+  "a556d30ed0639912": [
+    "Tailscale HTTPS jest wyłączony: ta instalacja Tailscale może przekazywać ruch tylko do localhost. Powiąż T3 Code z ",
+    ["loopback"],
+    " lub ",
+    ["wildcard"],
+    " i uruchom go ponownie."
+  ],
+  "809b225e29e3a64c": "Tailscale HTTPS jest wyłączony: Tailscale nie działa. Uruchom Tailscale.",
+  "d65b6891a546215e": [
+    "Tailscale HTTPS jest wyłączony: Tailscale jest wylogowany. Uruchom ",
+    ["command"],
+    "."
+  ],
+  "9f6232fc425f5f7a": [
+    "Tailscale HTTPS jest wyłączony: nie znaleziono polecenia ",
+    ["command"],
+    ". Zainstaluj Tailscale."
+  ],
+  "fe132415325d0906": "Tailscale HTTPS jest wyłączony: Tailscale nie mógł skonfigurować trasy. Sprawdź dziennik serwera.",
   "be5dcef1ec279e2a": [
     "Przechwycenie zrzutu ekranu nie powiodło się (",
     ["status"],

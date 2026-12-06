@@ -6820,6 +6820,40 @@
   "8e52844c1ee827e5": [["host"], " 연결이 예기치 않게 실패했습니다."],
   "29896686c8f8f380": [["host"], "이(가) 연결 설정 중에 응답하지 않았습니다."],
   "9d272cd97e977ff6": [["host"], "이(가) 연결 상태 확인에 응답하지 않았습니다."],
+  "5099b6dbc72b7034": [
+    "Tailscale HTTPS가 꺼져 있습니다: Tailscale이 이 사용자의 Serve 변경을 허용하지 않습니다. Linux에서는 ",
+    ["command"],
+    " 명령을 한 번 실행하세요."
+  ],
+  "1c6bc638bef61b43": [
+    "Tailscale HTTPS가 꺼져 있습니다: 이 tailnet에서 HTTPS 인증서가 꺼져 있습니다. ",
+    ["url"],
+    "에서 켜세요."
+  ],
+  "cfb29b53d8e1703d": [
+    "Tailscale HTTPS가 꺼져 있습니다: 포트 ",
+    ["port"],
+    "을(를) 이미 다른 서버나 앱이 사용하고 있습니다. 해당 포트를 비우거나 다른 포트를 선택하세요."
+  ],
+  "a556d30ed0639912": [
+    "Tailscale HTTPS가 꺼져 있습니다: 이 Tailscale 설치는 localhost로만 프록시할 수 있습니다. T3 Code를 ",
+    ["loopback"],
+    " 또는 ",
+    ["wildcard"],
+    "에 바인딩한 뒤 다시 시작하세요."
+  ],
+  "809b225e29e3a64c": "Tailscale HTTPS가 꺼져 있습니다: Tailscale이 실행 중이 아닙니다. Tailscale을 시작하세요.",
+  "d65b6891a546215e": [
+    "Tailscale HTTPS가 꺼져 있습니다: Tailscale에서 로그아웃되어 있습니다. ",
+    ["command"],
+    " 명령을 실행하세요."
+  ],
+  "9f6232fc425f5f7a": [
+    "Tailscale HTTPS가 꺼져 있습니다: ",
+    ["command"],
+    " 명령을 찾을 수 없습니다. Tailscale을 설치하세요."
+  ],
+  "fe132415325d0906": "Tailscale HTTPS가 꺼져 있습니다: Tailscale이 경로를 설정하지 못했습니다. 서버 로그를 확인하세요.",
   "be5dcef1ec279e2a": ["스크린샷 캡처에 실패했습니다(", ["status"], "). 다시 시도하세요."],
   "8bf1ca24166bd111": ["기기 임대 종료: ", ["reason"]],
   "6c373bba6ca49e44": "기기에서 영상을 받지 못했습니다. 다시 연결하여 시도하세요.",

@@ -9,6 +9,7 @@ import {
   hasSavedBearerRoute,
   hostFreezeNotice,
   orchestrationProtocolCompatibilityError,
+  tailscaleServeFailureDescription,
 } from "@t3tools/client-runtime/connection";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { Discovery, relayOfflineReasonMessage } from "@t3tools/client-runtime/relay";
@@ -340,6 +341,10 @@ export function ConnectionEnvironmentRow(props: {
   const freeze = status.enabled
     ? hostFreezeNotice(label, presentation.serverConfig?.lastEventLoopStall, m)
     : null;
+  const tailscaleServeFailure =
+    status.enabled && presentation.serverConfig?.tailscaleServeFailure
+      ? tailscaleServeFailureDescription(presentation.serverConfig.tailscaleServeFailure, m)
+      : null;
   const machine = resolveEnvironmentMachineKind(presentation.serverConfig);
 
   const save = async () => {
@@ -419,6 +424,15 @@ export function ConnectionEnvironmentRow(props: {
               {...(props.expanded ? { numberOfLines: 0 } : { numberOfLines: 1 })}
             >
               {`${freeze.title}. ${freeze.description}`}
+            </Text>
+          )}
+          {tailscaleServeFailure === null ? null : (
+            <Text
+              fontSize={12}
+              color={theme.warningForeground}
+              {...(props.expanded ? { numberOfLines: 0 } : { numberOfLines: 1 })}
+            >
+              {tailscaleServeFailure}
             </Text>
           )}
         </Pressable>

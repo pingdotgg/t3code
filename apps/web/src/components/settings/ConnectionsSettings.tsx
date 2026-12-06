@@ -1,5 +1,6 @@
 import { errorDisplayMessage, thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m as resolveMessage } from "~/i18n/messages";
+import { tailscaleServeFailureDescription } from "@t3tools/client-runtime/connection";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
 import { SessionPermissions } from "./SessionPermissions";
 import { useSearch } from "@tanstack/react-router";
@@ -39,7 +40,6 @@ import {
   connectDeviceName,
   isWslSettingsRowVisible,
   missingTailscaleEndpointDescription,
-  tailscaleServeFailureDescription,
   resolveLocalVersionStatusLabel,
   resolveTailscaleServeBaseUrl,
 } from "./ConnectionsSettings.logic";

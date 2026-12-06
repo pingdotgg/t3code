@@ -7337,6 +7337,40 @@
   "8e52844c1ee827e5": ["La connexion à ", ["host"], " a échoué de manière inattendue."],
   "29896686c8f8f380": [["host"], " n’a pas répondu pendant la configuration de la connexion."],
   "9d272cd97e977ff6": [["host"], " n’a pas répondu à une vérification de l’état de la connexion."],
+  "5099b6dbc72b7034": [
+    "Tailscale HTTPS est désactivé : Tailscale n’autorise pas cet utilisateur à modifier Serve. Sous Linux, exécutez ",
+    ["command"],
+    " une fois."
+  ],
+  "1c6bc638bef61b43": [
+    "Tailscale HTTPS est désactivé : les certificats HTTPS sont désactivés pour ce tailnet. Activez-les sur ",
+    ["url"],
+    "."
+  ],
+  "cfb29b53d8e1703d": [
+    "Tailscale HTTPS est désactivé : le port ",
+    ["port"],
+    " sert déjà un autre serveur ou une autre application. Libérez ce port ou choisissez-en un autre."
+  ],
+  "a556d30ed0639912": [
+    "Tailscale HTTPS est désactivé : cette installation de Tailscale ne peut rediriger que vers localhost. Liez T3 Code à ",
+    ["loopback"],
+    " ou ",
+    ["wildcard"],
+    ", puis redémarrez-le."
+  ],
+  "809b225e29e3a64c": "Tailscale HTTPS est désactivé : Tailscale n’est pas en cours d’exécution. Démarrez Tailscale.",
+  "d65b6891a546215e": [
+    "Tailscale HTTPS est désactivé : Tailscale est déconnecté. Exécutez ",
+    ["command"],
+    "."
+  ],
+  "9f6232fc425f5f7a": [
+    "Tailscale HTTPS est désactivé : la commande ",
+    ["command"],
+    " est introuvable. Installez Tailscale."
+  ],
+  "fe132415325d0906": "Tailscale HTTPS est désactivé : Tailscale n’a pas pu configurer la route. Consultez le journal du serveur.",
   "be5dcef1ec279e2a": ["Échec de la capture d’écran (", ["status"], "). Réessayez."],
   "8bf1ca24166bd111": ["Bail de l’appareil terminé : ", ["reason"]],
   "6c373bba6ca49e44": "Aucune vidéo reçue de l’appareil. Reconnectez-vous pour réessayer.",

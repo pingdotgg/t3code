@@ -7294,6 +7294,40 @@
   "8e52844c1ee827e5": ["Die Verbindung zu ", ["host"], " ist unerwartet fehlgeschlagen."],
   "29896686c8f8f380": [["host"], " hat während der Verbindungseinrichtung nicht geantwortet."],
   "9d272cd97e977ff6": [["host"], " hat auf eine Verbindungsprüfung nicht geantwortet."],
+  "5099b6dbc72b7034": [
+    "Tailscale HTTPS ist aus: Tailscale erlaubt diesem Benutzer nicht, Serve zu ändern. Führe unter Linux einmal ",
+    ["command"],
+    " aus."
+  ],
+  "1c6bc638bef61b43": [
+    "Tailscale HTTPS ist aus: HTTPS-Zertifikate sind für dieses Tailnet deaktiviert. Aktiviere sie unter ",
+    ["url"],
+    "."
+  ],
+  "cfb29b53d8e1703d": [
+    "Tailscale HTTPS ist aus: Port ",
+    ["port"],
+    " wird bereits von einem anderen Server oder einer anderen App verwendet. Gib den Port frei oder wähle einen anderen."
+  ],
+  "a556d30ed0639912": [
+    "Tailscale HTTPS ist aus: Diese Tailscale-Installation kann nur an localhost weiterleiten. Binde T3 Code an ",
+    ["loopback"],
+    " oder ",
+    ["wildcard"],
+    " und starte es neu."
+  ],
+  "809b225e29e3a64c": "Tailscale HTTPS ist aus: Tailscale läuft nicht. Starte Tailscale.",
+  "d65b6891a546215e": [
+    "Tailscale HTTPS ist aus: Tailscale ist abgemeldet. Führe ",
+    ["command"],
+    " aus."
+  ],
+  "9f6232fc425f5f7a": [
+    "Tailscale HTTPS ist aus: Der Befehl ",
+    ["command"],
+    " wurde nicht gefunden. Installiere Tailscale."
+  ],
+  "fe132415325d0906": "Tailscale HTTPS ist aus: Tailscale konnte die Route nicht einrichten. Details stehen im Serverprotokoll.",
   "be5dcef1ec279e2a": ["Bildschirmfoto fehlgeschlagen (", ["status"], "). Versuche es erneut."],
   "8bf1ca24166bd111": ["Gerätereservierung beendet: ", ["reason"]],
   "6c373bba6ca49e44": "Kein Video vom Gerät empfangen. Verbinde neu, um es erneut zu versuchen.",

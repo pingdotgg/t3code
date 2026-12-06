@@ -6863,6 +6863,40 @@
   "8e52844c1ee827e5": [["host"], " への接続が予期せず失敗しました。"],
   "29896686c8f8f380": [["host"], " は接続のセットアップ中に応答しませんでした。"],
   "9d272cd97e977ff6": [["host"], " は接続のヘルスチェックに応答しませんでした。"],
+  "5099b6dbc72b7034": [
+    "Tailscale HTTPS はオフです: Tailscale はこのユーザーによる Serve の変更を許可していません。Linux では ",
+    ["command"],
+    " を一度実行してください。"
+  ],
+  "1c6bc638bef61b43": [
+    "Tailscale HTTPS はオフです: この tailnet では HTTPS 証明書が無効です。",
+    ["url"],
+    " で有効にしてください。"
+  ],
+  "cfb29b53d8e1703d": [
+    "Tailscale HTTPS はオフです: ポート ",
+    ["port"],
+    " はすでに別のサーバーまたはアプリが使用しています。そのポートを解放するか、別のポートを選んでください。"
+  ],
+  "a556d30ed0639912": [
+    "Tailscale HTTPS はオフです: この Tailscale は localhost にしか転送できません。T3 Code を ",
+    ["loopback"],
+    " または ",
+    ["wildcard"],
+    " にバインドして再起動してください。"
+  ],
+  "809b225e29e3a64c": "Tailscale HTTPS はオフです: Tailscale が実行されていません。Tailscale を起動してください。",
+  "d65b6891a546215e": [
+    "Tailscale HTTPS はオフです: Tailscale がサインアウトしています。",
+    ["command"],
+    " を実行してください。"
+  ],
+  "9f6232fc425f5f7a": [
+    "Tailscale HTTPS はオフです: ",
+    ["command"],
+    " コマンドが見つかりません。Tailscale をインストールしてください。"
+  ],
+  "fe132415325d0906": "Tailscale HTTPS はオフです: Tailscale がルートを設定できませんでした。サーバーログを確認してください。",
   "be5dcef1ec279e2a": [
     "スクリーンショットのキャプチャに失敗しました (",
     ["status"],

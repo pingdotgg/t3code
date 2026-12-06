@@ -7188,6 +7188,36 @@
   "8e52844c1ee827e5": [["host"], " connection failed unexpectedly."],
   "29896686c8f8f380": [["host"], " did not respond during connection setup."],
   "9d272cd97e977ff6": [["host"], " did not respond to a connection health check."],
+  "5099b6dbc72b7034": [
+    "Tailscale HTTPS is off: Tailscale does not let this user change Serve. On Linux, run ",
+    ["command"],
+    " once."
+  ],
+  "1c6bc638bef61b43": [
+    "Tailscale HTTPS is off: HTTPS certificates are off for this tailnet. Enable them at ",
+    ["url"],
+    "."
+  ],
+  "cfb29b53d8e1703d": [
+    "Tailscale HTTPS is off: port ",
+    ["port"],
+    " already serves another server or app. Free that port or pick another one."
+  ],
+  "a556d30ed0639912": [
+    "Tailscale HTTPS is off: this Tailscale install can only proxy to localhost. Bind T3 Code to ",
+    ["loopback"],
+    " or ",
+    ["wildcard"],
+    " and restart it."
+  ],
+  "809b225e29e3a64c": "Tailscale HTTPS is off: Tailscale is not running. Start Tailscale.",
+  "d65b6891a546215e": ["Tailscale HTTPS is off: Tailscale is signed out. Run ", ["command"], "."],
+  "9f6232fc425f5f7a": [
+    "Tailscale HTTPS is off: the ",
+    ["command"],
+    " command was not found. Install Tailscale."
+  ],
+  "fe132415325d0906": "Tailscale HTTPS is off: Tailscale could not set up the route. See the server log.",
   "be5dcef1ec279e2a": ["Screenshot capture failed (", ["status"], "). Try again."],
   "8bf1ca24166bd111": ["Device lease ended: ", ["reason"]],
   "6c373bba6ca49e44": "No video received from the device. Reconnect to try again.",

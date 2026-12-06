@@ -6641,6 +6641,32 @@
   "8e52844c1ee827e5": [["host"], " 连接意外失败。"],
   "29896686c8f8f380": [["host"], " 在连接设置期间无响应。"],
   "9d272cd97e977ff6": [["host"], " 未响应连接健康检查。"],
+  "5099b6dbc72b7034": [
+    "Tailscale HTTPS 已关闭：Tailscale 不允许此用户更改 Serve。在 Linux 上运行一次 ",
+    ["command"],
+    "。"
+  ],
+  "1c6bc638bef61b43": [
+    "Tailscale HTTPS 已关闭：此 tailnet 未启用 HTTPS 证书。请在 ",
+    ["url"],
+    " 启用。"
+  ],
+  "cfb29b53d8e1703d": [
+    "Tailscale HTTPS 已关闭：端口 ",
+    ["port"],
+    " 已被其他服务器或应用占用。请释放该端口或选择其他端口。"
+  ],
+  "a556d30ed0639912": [
+    "Tailscale HTTPS 已关闭：此 Tailscale 安装只能代理到 localhost。请将 T3 Code 绑定到 ",
+    ["loopback"],
+    " 或 ",
+    ["wildcard"],
+    " 并重新启动。"
+  ],
+  "809b225e29e3a64c": "Tailscale HTTPS 已关闭：Tailscale 未运行。请启动 Tailscale。",
+  "d65b6891a546215e": ["Tailscale HTTPS 已关闭：Tailscale 已退出登录。请运行 ", ["command"], "。"],
+  "9f6232fc425f5f7a": ["Tailscale HTTPS 已关闭：未找到 ", ["command"], " 命令。请安装 Tailscale。"],
+  "fe132415325d0906": "Tailscale HTTPS 已关闭：Tailscale 无法设置路由。请查看服务器日志。",
   "be5dcef1ec279e2a": ["截屏失败（", ["status"], "），请重试。"],
   "8bf1ca24166bd111": ["设备租用已结束：", ["reason"]],
   "6c373bba6ca49e44": "未收到来自设备的视频，请重新连接后重试。",
