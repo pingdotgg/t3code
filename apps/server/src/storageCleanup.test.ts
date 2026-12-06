@@ -2238,6 +2238,73 @@ describe("storage cleanup reports and local file policies", () => {
       }),
     ),
   );
+  it.live("never probes a WSL share", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const sql = yield* SqlClient.SqlClient;
+        const wslRoot = "\\\\wsl.localhost\\Ubuntu\\home\\dev\\app";
+        const probed: Array<string> = [];
+        const probe = <A>(target: string, result: A) =>
+          Effect.sync(() => {
+            probed.push(target);
+            return result;
+          });
+        const { service, repo, setProjectRoots } = yield* cleanupFixture(undefined, sql).pipe(
+          Effect.provideService(FileSystem.FileSystem, {
+            ...fs,
+            exists: (target) =>
+              target.includes("wsl.localhost") ? probe(target, false) : fs.exists(target),
+            realPath: (target) =>
+              target.includes("wsl.localhost") ? probe(target, target) : fs.realPath(target),
+          }),
+        );
+        setProjectRoots([repo, wslRoot]);
+        const timestamp = DateTime.formatIso(at(0));
+        yield* sql`INSERT INTO projection_projects ${sql.insert({
+          project_id: "project-wsl",
+          title: "app",
+          workspace_root: wslRoot,
+          scripts_json: "[]",
+          created_at: timestamp,
+          updated_at: timestamp,
+          deleted_at: timestamp,
+        })}`;
+        yield* sql`INSERT INTO orchestration_v2_projection_threads ${sql.insert({
+          thread_id: "thread-wsl",
+          project_id: "project-wsl",
+          title: "app",
+          default_provider: "codex",
+          runtime_mode: "full-access",
+          interaction_mode: "default",
+          created_at: timestamp,
+          updated_at: timestamp,
+          deleted_at: timestamp,
+          payload_json: JSON.stringify(shell({ id: ThreadId.make("thread-wsl") })),
+        })}`;
+        yield* sql`INSERT INTO orchestration_v2_projection_provider_sessions ${sql.insert({
+          provider_session_id: "session-wsl",
+          provider: "codex",
+          status: "error",
+          updated_at: timestamp,
+          payload_json: JSON.stringify({
+            id: "session-wsl",
+            driver: "codex",
+            providerInstanceId: "codex",
+            status: "error",
+            cwd: wslRoot,
+            model: null,
+            capabilities: CodexProviderCapabilitiesV2,
+            createdAt: timestamp,
+            updatedAt: timestamp,
+            lastError: null,
+          }),
+        })}`;
+        expect((yield* service.runNow).entries[0]).toMatchObject({ outcome: "removed" });
+        expect(probed).toEqual([]);
+      }).pipe(Effect.provide(Sqlite.layerMemory)),
+    ),
+  );
   it.effect.each([
     { days: 8, reason: "Inactive for 1 of 8 days" },
     { days: null, reason: "No rules apply" },
