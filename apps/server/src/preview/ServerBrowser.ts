@@ -3950,45 +3950,47 @@ const make = Effect.gen(function* () {
         yield* Effect.forkScoped(Effect.promise(() => pushStill(false)));
       }
     }
-    const setPaused: ServerBrowserViewer["setPaused"] = (paused) =>
-      Effect.promise(async () => {
-        if (viewerClosed || streamPaused === paused) return;
-        streamPaused = paused;
-        viewer.paused = paused;
-        streamGeneration += 1;
-        const currentStreamGeneration = streamGeneration;
-        if (paused) {
-          if (settleTimer !== null) {
-            clearTimeout(settleTimer);
-            settleTimer = null;
+    const setPaused: ServerBrowserViewer["setPaused"] = Effect.fn("ServerBrowser.setPaused")(
+      (paused: boolean) =>
+        Effect.promise(async () => {
+          if (viewerClosed || streamPaused === paused) return;
+          streamPaused = paused;
+          viewer.paused = paused;
+          streamGeneration += 1;
+          const currentStreamGeneration = streamGeneration;
+          if (paused) {
+            if (settleTimer !== null) {
+              clearTimeout(settleTimer);
+              settleTimer = null;
+            }
+            motion = false;
+            mayHaveDropped = false;
+            recentFrames.length = 0;
+            screencastScale = 1;
+            lastFrameData = null;
+            const stopping = viewer.pause();
+            const releasing =
+              tab.control.controller === viewer.id
+                ? tab.control
+                    .human(viewer.id, () => releaseViewerInput(viewer, session))
+                    .catch(constVoid)
+                : Promise.resolve();
+            await Promise.all([stopping, releasing]);
+            return;
           }
-          motion = false;
-          mayHaveDropped = false;
-          recentFrames.length = 0;
-          screencastScale = 1;
           lastFrameData = null;
-          const stopping = viewer.pause();
-          const releasing =
-            tab.control.controller === viewer.id
-              ? tab.control
-                  .human(viewer.id, () => releaseViewerInput(viewer, session))
-                  .catch(constVoid)
-              : Promise.resolve();
-          await Promise.all([stopping, releasing]);
-          return;
-        }
-        lastFrameData = null;
-        const generationBeforeStart = liveFrameGeneration;
-        await startScreencast(1);
-        if (
-          !viewerClosed &&
-          !streamPaused &&
-          streamGeneration === currentStreamGeneration &&
-          liveFrameGeneration === generationBeforeStart
-        ) {
-          void pushStill(false);
-        }
-      });
+          const generationBeforeStart = liveFrameGeneration;
+          await startScreencast(1);
+          if (
+            !viewerClosed &&
+            !streamPaused &&
+            streamGeneration === currentStreamGeneration &&
+            liveFrameGeneration === generationBeforeStart
+          ) {
+            void pushStill(false);
+          }
+        }),
+    );
     return {
       output,
       setPaused,

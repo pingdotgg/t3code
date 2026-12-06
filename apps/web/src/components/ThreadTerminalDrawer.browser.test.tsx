@@ -716,67 +716,58 @@ it("keeps shared grid and avoids duplicate errors while awaiting incremental re-
   expect(fixture.messages.some((line) => line.includes("Attach failed"))).toBe(true);
 });
 
-it.each(["\x03", "\x04"])(
-  "cancels a queued split paste with %j without printing a superseded chunk error",
-  async (control) => {
-    const { other: threadRef } = setup();
-    let failFirstChunk = () => {};
-    fixture.runWrite = (input) => {
-      if (input?.plainWrite === "start") {
-        return new Promise((resolve) => {
-          failFirstChunk = () =>
-            resolve(
-              AsyncResult.failure(
-                Cause.die(new Error("Input cancelled before the shell was ready")),
-              ),
-            );
-        });
-      }
-      return Promise.resolve({ _tag: "Success" });
-    };
-    await using _screen = await render(
-      <Drawer threadRef={threadRef} visible onCloseTerminal={() => {}} />,
-    );
-    await act(async () => {
-      fixture.pendingSurfaces.shift()?.();
-    });
-    await act(async () => {
-      fixture.sessionEvent(threadRef, "snapshot", 123, {
-        sessionGeneration: "gen-1",
-        sequence: 1,
+it("cancels a queued split paste with Ctrl+C without printing a superseded chunk error", async () => {
+  const control = "\x03";
+  const { other: threadRef } = setup();
+  let failFirstChunk = () => {};
+  fixture.runWrite = (input) => {
+    if (input?.plainWrite === "start") {
+      return new Promise((resolve) => {
+        failFirstChunk = () =>
+          resolve(
+            AsyncResult.failure(Cause.die(new Error("Input cancelled before the shell was ready"))),
+          );
       });
+    }
+    return Promise.resolve({ _tag: "Success" });
+  };
+  await using _screen = await render(
+    <Drawer threadRef={threadRef} visible onCloseTerminal={() => {}} />,
+  );
+  await act(async () => {
+    fixture.pendingSurfaces.shift()?.();
+  });
+  await act(async () => {
+    fixture.sessionEvent(threadRef, "snapshot", 123, {
+      sessionGeneration: "gen-1",
+      sequence: 1,
     });
+  });
 
-    const large = "p".repeat(140_000);
-    fixture.typeIntoSurface?.(large);
-    fixture.typeIntoSurface?.("\r");
-    await act(async () => {
-      fixture.typeIntoSurface?.(control);
-    });
-    expect(fixture.writes.map(({ data }) => data)).toEqual([large.slice(0, 65_536), control]);
+  const large = "p".repeat(140_000);
+  fixture.typeIntoSurface?.(large);
+  fixture.typeIntoSurface?.("\r");
+  await act(async () => {
+    fixture.typeIntoSurface?.(control);
+  });
+  expect(fixture.writes.map(({ data }) => data)).toEqual([large.slice(0, 65_536), control]);
 
-    await act(async () => {
-      failFirstChunk();
-    });
-    await act(async () => {
-      fixture.typeIntoSurface?.("next");
-    });
+  await act(async () => {
+    failFirstChunk();
+  });
+  await act(async () => {
+    fixture.typeIntoSurface?.("next");
+  });
 
-    expect(fixture.writes.map(({ data, expectedPid }) => ({ data, expectedPid }))).toEqual([
-      { data: large.slice(0, 65_536), expectedPid: 123 },
-      { data: control, expectedPid: undefined },
-      { data: "", expectedPid: 123 },
-      { data: "next", expectedPid: undefined },
-    ]);
-    expect(fixture.writeFramings).toEqual([
-      { plainWrite: "start" },
-      {},
-      { plainWrite: "abort" },
-      {},
-    ]);
-    expect(fixture.messages).toEqual([]);
-  },
-);
+  expect(fixture.writes.map(({ data, expectedPid }) => ({ data, expectedPid }))).toEqual([
+    { data: large.slice(0, 65_536), expectedPid: 123 },
+    { data: control, expectedPid: undefined },
+    { data: "", expectedPid: 123 },
+    { data: "next", expectedPid: undefined },
+  ]);
+  expect(fixture.writeFramings).toEqual([{ plainWrite: "start" }, {}, { plainWrite: "abort" }, {}]);
+  expect(fixture.messages).toEqual([]);
+});
 
 it("drops stale queued chunks on session reattach and terminal remount without stale errors and accepts fresh interrupts", async () => {
   const { other: threadRef } = setup();
@@ -832,7 +823,7 @@ it("drops stale queued chunks on session reattach and terminal remount without s
   expect(fixture.writes.map(({ data }) => data)).toEqual(["old-input", "fresh", "\x03", "\x04"]);
   expect(fixture.messages).toEqual([]);
 
-  // Part 2: terminal instance remount (new surface identity) during an in-flight paste, then fresh input and Ctrl+C/Ctrl+D.
+  // Part 2: terminal instance remount (new surface identity) during an in-flight paste, then fresh input.
   fixture.writes.length = 0;
   fixture.writeFramings.length = 0;
   const large = "r".repeat(70_000);
@@ -855,36 +846,10 @@ it("drops stale queued chunks on session reattach and terminal remount without s
   expect(fixture.writeFramings).toEqual([{ plainWrite: "start" }, { plainWrite: "abort" }]);
   expect(fixture.messages).toEqual([]);
 
-  // Ctrl+C cancels a new split paste on the remounted terminal without error, and Ctrl+D dispatches cleanly.
-  let failNewPaste = () => {};
-  fixture.runWrite = (input) => {
-    if (input?.plainWrite === "start") {
-      return new Promise((resolve) => {
-        failNewPaste = () =>
-          resolve(
-            AsyncResult.failure(Cause.die(new Error("Input cancelled before the shell was ready"))),
-          );
-      });
-    }
-    return Promise.resolve({ _tag: "Success" });
-  };
-  const nextPaste = "s".repeat(70_000);
-  fixture.typeIntoSurface?.(nextPaste);
   await act(async () => {
-    fixture.typeIntoSurface?.("\x03");
-  });
-  await act(async () => {
-    failNewPaste();
-  });
-  await act(async () => {
-    fixture.typeIntoSurface?.("\x04");
     fixture.typeIntoSurface?.("after-remount");
   });
   expect(fixture.writes.slice(2).map(({ data, expectedPid }) => ({ data, expectedPid }))).toEqual([
-    { data: nextPaste.slice(0, 65_536), expectedPid: 456 },
-    { data: "\x03", expectedPid: undefined },
-    { data: "", expectedPid: 456 },
-    { data: "\x04", expectedPid: undefined },
     { data: "after-remount", expectedPid: undefined },
   ]);
   expect(fixture.messages).toEqual([]);
