@@ -119,33 +119,22 @@ const gitHubMedia = sourceControlDefinitions.mediaUrl(
 const gitHubMediaDriver = (respond: (url: string) => Response, upstreamMillis = () => 0) =>
   Layer.succeed(
     BuiltInDrivers.SourceControlDrivers,
-    (() => {
-      const drivers = [
-        {
-          driver: { kind: gitHubMedia.kind, definition: gitHubMedia },
-          instance: fakeSourceControlDriverInstance(gitHubMedia.kind, {
-            pullRequests: null,
-            fetchMedia: (request) =>
-              TestClock.adjust(upstreamMillis()).pipe(
-                Effect.andThen(
-                  Effect.sync(() =>
-                    HttpClientResponse.fromWeb(
-                      HttpClientRequest.get(request.url),
-                      respond(request.url),
-                    ),
-                  ),
+    BuiltInDrivers.fromInstances([
+      fakeSourceControlDriverInstance(gitHubMedia.kind, {
+        pullRequests: null,
+        fetchMedia: (request) =>
+          TestClock.adjust(upstreamMillis()).pipe(
+            Effect.andThen(
+              Effect.sync(() =>
+                HttpClientResponse.fromWeb(
+                  HttpClientRequest.get(request.url),
+                  respond(request.url),
                 ),
               ),
-          }),
-        },
-      ];
-      return {
-        kinds: drivers.map(({ driver }) => driver.kind),
-        get: (kind) =>
-          Effect.succeed(drivers.find(({ driver }) => driver.kind === kind)?.instance ?? null),
-        loaded: () => drivers.map(({ instance }) => instance),
-      };
-    })(),
+            ),
+          ),
+      }),
+    ]),
   );
 
 const layerTest = Layer.mergeAll(
@@ -1527,11 +1516,10 @@ describe("AssetAccess", () => {
           );
         }),
     });
-    const layerDrivers = Layer.succeed(BuiltInDrivers.SourceControlDrivers, {
-      kinds: [media.definition.kind],
-      get: (kind) => Effect.succeed(kind === media.definition.kind ? instance : null),
-      loaded: () => [instance],
-    });
+    const layerDrivers = Layer.succeed(
+      BuiltInDrivers.SourceControlDrivers,
+      BuiltInDrivers.fromInstances([instance]),
+    );
     // Clients that predate `repository` get the checkout's.
     const layerIdentities = Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({
       resolve: () =>
@@ -1623,20 +1611,7 @@ describe("AssetAccess", () => {
       const layerRealDrivers = Layer.effect(
         BuiltInDrivers.SourceControlDrivers,
         Effect.all([GitHubDriver.driver.make, TanStackSourceDriver.driver.make]).pipe(
-          Effect.map(([github, tanstack]) => {
-            const drivers = [
-              { driver: GitHubDriver.driver, instance: github },
-              { driver: TanStackSourceDriver.driver, instance: tanstack },
-            ];
-            return {
-              kinds: drivers.map(({ driver }) => driver.kind),
-              get: (kind) =>
-                Effect.succeed(
-                  drivers.find(({ driver }) => driver.kind === kind)?.instance ?? null,
-                ),
-              loaded: () => drivers.map(({ instance }) => instance),
-            };
-          }),
+          Effect.map(BuiltInDrivers.fromInstances),
         ),
       ).pipe(
         Layer.provide(

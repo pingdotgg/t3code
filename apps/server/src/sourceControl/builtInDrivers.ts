@@ -29,6 +29,18 @@ export class SourceControlDrivers extends Context.Service<
   }
 >()("t3/sourceControl/builtInDrivers/SourceControlDrivers") {}
 
+/** @public */
+export function fromInstances(
+  instances: ReadonlyArray<SourceControlDriverInstance>,
+): SourceControlDrivers["Service"] {
+  const byKind = new Map(instances.map((instance) => [instance.sourceControl.kind, instance]));
+  return {
+    kinds: [...byKind.keys()],
+    get: (kind) => Effect.succeed(byKind.get(kind) ?? null),
+    loaded: () => instances,
+  };
+}
+
 // Each driver is a large module graph, and most servers only ever talk to one host.
 const DRIVERS: Readonly<Record<string, () => Promise<{ readonly driver: SourceControlDriver }>>> = {
   github: () => import("@t3tools/source-control-github/server/driver"),
