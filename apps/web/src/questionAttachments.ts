@@ -20,6 +20,7 @@ import {
   type ComposerThreadTarget,
   composerTargetKey,
   DraftId,
+  questionAttachmentDraftPrefix,
   useComposerDraftStore,
 } from "./composerDraftStore";
 import {
@@ -39,10 +40,6 @@ export const usePendingUserInputAnswers = create<
   Record<string, Record<string, PendingUserInputDraftAnswer>>
 >(() => ({}));
 export const usePendingUserInputQuestionIndex = create<Record<string, number>>(() => ({}));
-
-function questionAttachmentDraftPrefix(environmentId: EnvironmentId, threadId: ThreadId): string {
-  return `${encodeURIComponent(JSON.stringify(environmentId))}:question-${encodeURIComponent(JSON.stringify(threadId))}-`;
-}
 
 export function questionAttachmentDraftId(
   environmentId: EnvironmentId,
@@ -143,12 +140,19 @@ export function moveDraftAttachments(
   from: ComposerThreadTarget | ReadonlyArray<ComposerThreadTarget>,
   to: ComposerThreadTarget,
   ids?: ReadonlySet<string>,
+  options?: {
+    readonly promptByTarget?: ReadonlyArray<{
+      readonly target: ComposerThreadTarget;
+      readonly prompt: string;
+    }>;
+  },
 ): string[] | "storage" {
   const sources = Array.isArray(from) ? from : [from];
   const result = useComposerDraftStore.getState().transferAttachments({
     from: sources,
     to,
     ...(ids !== undefined ? { ids } : {}),
+    ...(options?.promptByTarget !== undefined ? { promptByTarget: options.promptByTarget } : {}),
   });
   if (!result.ok) return "storage";
   releaseDraftAttachments(result.unmovedAttachments);
@@ -291,8 +295,15 @@ function returnUnsentAnswersToThreadDraft(
   for (const key of preparingKeys.filter(wasUnanswered)) {
     movePreparingComposerImagesToThread(key, target);
   }
-  const questionDrafts = Object.entries(store.draftsByThreadKey).filter(([key]) =>
-    wasUnanswered(key),
+  const questionDrafts = Object.entries(store.draftsByThreadKey).filter(
+    ([key, draft]) =>
+      wasUnanswered(key) &&
+      !(
+        draft.images.length === 0 &&
+        draft.files.length === 0 &&
+        draft.prompt.length === 0 &&
+        draft.persistedAttachments.length > 0
+      ),
   );
   const questionKeys = questionDrafts.map(([key]) => DraftId.make(key));
   if (questionDrafts.some(([, draft]) => draft.images.length > 0 || draft.files.length > 0)) {

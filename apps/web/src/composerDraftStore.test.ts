@@ -116,8 +116,8 @@ function makeImage(input: {
   };
 }
 
-function makeFile(id: string): ComposerFileAttachment {
-  const file = new File(["report"], "report.pdf", { type: "application/pdf" });
+function makeFile(id: string, name = "report.pdf"): ComposerFileAttachment {
+  const file = new File(["report"], name, { type: "application/pdf" });
   return {
     type: "file",
     id,
@@ -574,24 +574,37 @@ describe("composerDraftStore addImages", () => {
       store.setPrompt(threadRef, "X".repeat(200));
       maxChars = ((await backing.getItem(COMPOSER_DRAFT_STORAGE_KEY)) ?? "").length;
 
+      const reqB = RuntimeRequestId.make("req-pending-file");
+      const qB = questionAttachmentDraftId(threadRef.environmentId, threadRef.threadId, reqB, "q1");
       const announce = makeThreadRequestsResolvedAnnouncer(
         threadRef.environmentId,
         threadRef.threadId,
       );
-      announce([{ id: req2, status: "cancelled" }]);
-      // A subsequent pruning pass must not drop the retained backup while the thread lacks it.
       announce([
         { id: req2, status: "cancelled" },
-        { id: RuntimeRequestId.make("req-other"), status: "resolved" },
+        { id: reqB, status: "pending" },
+      ]);
+      // A second request that started pending, attached a file, and later cancels must not drop
+      // request 2's retained photo backup on transfer or subsequent flush.
+      store.addFiles(qB, [makeFile("file-from-second-cancel", "second-report.pdf")]);
+      announce([
+        { id: req2, status: "cancelled" },
+        { id: reqB, status: "cancelled" },
       ]);
       await vi.advanceTimersByTimeAsync(1000);
 
+      expect(store.getComposerDraft(qB)).toBeNull();
+      expect(store.getComposerDraft(threadRef)?.files.map((file) => file.id)).toEqual([
+        "file-over-quota",
+        "file-from-second-cancel",
+      ]);
       expect(store.getComposerDraft(threadRef)?.nonPersistedImageIds).toEqual([savedPhoto.id]);
       expect(store.getComposerDraft(q2)?.persistedAttachments).toEqual([savedPhoto]);
       expect((await backing.getItem(COMPOSER_DRAFT_STORAGE_KEY)) ?? "").toContain(payload);
 
       // Once space is freed, syncing the thread reclaims the saved copy in one write and drops the backup.
       store.setPrompt(threadRef, "");
+      store.removeFile(threadRef, "file-from-second-cancel");
       await store.syncPersistedAttachments(threadRef, [savedPhoto]);
       await vi.advanceTimersByTimeAsync(1000);
       expect(store.getComposerDraft(q2)).toBeNull();
@@ -688,6 +701,231 @@ describe("composerDraftStore addImages", () => {
       ]);
     } finally {
       vi.doUnmock("./lib/attachmentUploadQueue");
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    }
+  });
+
+  it("clears retained cancelled-question backups on removeImage and clearComposerContent so reload never restores them", async () => {
+    for (const action of ["removeImage", "clearComposerContent"] as const) {
+      const backing = createMemoryStorage();
+      let maxChars = Number.POSITIVE_INFINITY;
+      const quotaStorage = {
+        getItem: (key: string) => backing.getItem(key),
+        removeItem: (key: string) => backing.removeItem(key),
+        setItem: (key: string, value: string) => {
+          if (value.length > maxChars) {
+            throw new DOMException("Quota exceeded", "QuotaExceededError");
+          }
+          backing.setItem(key, value);
+        },
+      };
+      vi.stubGlobal("localStorage", quotaStorage);
+      vi.useFakeTimers();
+      vi.resetModules();
+      try {
+        const draftModule = await import("./composerDraftStore");
+        const { questionAttachmentDraftId } = await import("./questionAttachments");
+        const { makeThreadRequestsResolvedAnnouncer } =
+          await import("@t3tools/client-runtime/state/thread-requests");
+        const { RuntimeRequestId } = await import("@t3tools/contracts");
+        const store = draftModule.useComposerDraftStore.getState();
+        const payload = "B".repeat(4_000);
+        const savedPhoto = {
+          id: `photo-backup-${action}`,
+          name: "photo.png",
+          mimeType: "image/png",
+          sizeBytes: 3_000,
+          dataUrl: `data:image/png;base64,${payload}`,
+        };
+        const req = RuntimeRequestId.make(`req-backup-${action}`);
+        const qKey = questionAttachmentDraftId(
+          threadRef.environmentId,
+          threadRef.threadId,
+          req,
+          "q1",
+        );
+        store.addImages(qKey, [makeImage({ id: savedPhoto.id, previewUrl: "blob:backup-photo" })]);
+        await store.syncPersistedAttachments(qKey, [savedPhoto]);
+        await vi.advanceTimersByTimeAsync(1000);
+        maxChars = ((await backing.getItem(COMPOSER_DRAFT_STORAGE_KEY)) ?? "").length;
+        store.setPrompt(threadRef, "X".repeat(200));
+
+        makeThreadRequestsResolvedAnnouncer(
+          threadRef.environmentId,
+          threadRef.threadId,
+        )([{ id: req, status: "cancelled" }]);
+        expect(store.getComposerDraft(qKey)?.persistedAttachments).toEqual([savedPhoto]);
+        expect(store.getComposerDraft(threadRef)?.nonPersistedImageIds).toEqual([savedPhoto.id]);
+
+        if (action === "removeImage") {
+          store.removeImage(threadRef, savedPhoto.id);
+        } else {
+          store.clearComposerContent(threadRef);
+        }
+        expect(store.getComposerDraft(qKey)).toBeNull();
+        await vi.advanceTimersByTimeAsync(1000);
+        expect((await backing.getItem(COMPOSER_DRAFT_STORAGE_KEY)) ?? "").not.toContain(payload);
+
+        // Simulate reload and first authoritative projection announcing the cancelled request.
+        vi.resetModules();
+        const reloadedDraftModule = await import("./composerDraftStore");
+        await import("./questionAttachments");
+        const { makeThreadRequestsResolvedAnnouncer: reloadedAnnouncer } =
+          await import("@t3tools/client-runtime/state/thread-requests");
+        const reloadedStore = reloadedDraftModule.useComposerDraftStore.getState();
+        reloadedAnnouncer(
+          threadRef.environmentId,
+          threadRef.threadId,
+        )([{ id: req, status: "cancelled" }]);
+
+        expect(reloadedStore.getComposerDraft(qKey)).toBeNull();
+        expect(reloadedStore.getComposerDraft(threadRef)?.images ?? []).toEqual([]);
+      } finally {
+        vi.useRealTimers();
+        vi.unstubAllGlobals();
+        vi.resetModules();
+      }
+    }
+  });
+
+  it("transfers saved bytes to an unsaved destination duplicate or preserves the source on quota failure", async () => {
+    const backing = createMemoryStorage();
+    const quotaStorage = {
+      getItem: (key: string) => backing.getItem(key),
+      removeItem: (key: string) => backing.removeItem(key),
+      setItem: (key: string, value: string) => {
+        const copies = value.split("AQEBAQ==").length - 1;
+        if (copies > 1 || (copies >= 1 && value.includes("OVER_QUOTA_DUP"))) {
+          throw new DOMException("Quota exceeded", "QuotaExceededError");
+        }
+        backing.setItem(key, value);
+      },
+    };
+    vi.stubGlobal("localStorage", quotaStorage);
+    vi.useFakeTimers();
+    vi.resetModules();
+    try {
+      const draftModule = await import("./composerDraftStore");
+      const { questionAttachmentDraftId, setQuestionAttachmentsAside } =
+        await import("./questionAttachments");
+      const store = draftModule.useComposerDraftStore.getState();
+      const threadKey = draftModule.composerTargetKey(threadRef);
+      const dupPersisted = {
+        id: "dup-thread",
+        name: "dup.png",
+        mimeType: "image/png",
+        sizeBytes: 4,
+        dataUrl: "data:image/png;base64,AQEBAQ==",
+      };
+      const [threadDup, questionDupRaw] = draftModule.hydrateImagesFromPersisted([
+        dupPersisted,
+        { ...dupPersisted, id: "dup-question" },
+      ]);
+      const questionDup = { ...questionDupRaw!, previewUrl: "blob:dup-question-only" };
+      const from = questionAttachmentDraftId(
+        threadRef.environmentId,
+        threadRef.threadId,
+        "req-dup-transfer",
+        "q1",
+      );
+      store.addImages(threadRef, [threadDup!]);
+      store.addImages(from, [questionDup]);
+      await store.syncPersistedAttachments(from, [{ ...dupPersisted, id: questionDup.id }]);
+      store.setPrompt(threadRef, "OVER_QUOTA_DUP");
+
+      // Quota failure must keep the only saved copy on the source draft.
+      expect(setQuestionAttachmentsAside(from, threadRef, threadRef)).toBe("storage");
+      expect(revokeSpy).not.toHaveBeenCalledWith("blob:dup-question-only");
+      expect(store.getComposerDraft(from)?.persistedAttachments.map((item) => item.id)).toEqual([
+        "dup-question",
+      ]);
+      expect(store.getComposerDraft(threadRef)?.persistedAttachments).toEqual([]);
+
+      // Once quota permits a single copy, bytes transfer to the surviving thread image id.
+      store.setPrompt(threadRef, "");
+      expect(setQuestionAttachmentsAside(from, threadRef, threadRef)).toEqual([]);
+      await vi.advanceTimersByTimeAsync(1000);
+
+      expect(store.getComposerDraft(from)).toBeNull();
+      expect(store.getComposerDraft(threadRef)?.images.map((image) => image.id)).toEqual([
+        "dup-thread",
+      ]);
+      expect(store.getComposerDraft(threadRef)?.persistedAttachments).toEqual([dupPersisted]);
+      expect(store.getComposerDraft(threadRef)?.nonPersistedImageIds).toEqual([]);
+      const raw = (await backing.getItem(COMPOSER_DRAFT_STORAGE_KEY)) ?? "";
+      expect(raw.split("AQEBAQ==").length - 1).toBe(1);
+      const stored = JSON.parse(raw);
+      expect(stored.state?.draftsByThreadKey?.[from]).toBeUndefined();
+      expect(stored.state?.draftsByThreadKey?.[threadKey]?.attachments).toEqual([dupPersisted]);
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    }
+  });
+
+  it("commits a confirmed attachment transfer when the follow-up verification read throws", async () => {
+    const backing = createMemoryStorage();
+    let armReadFailureOnNextSet = false;
+    let failReads = false;
+    const flakyStorage = {
+      getItem: (key: string) => {
+        if (failReads) {
+          throw new DOMException("Read failed", "SecurityError");
+        }
+        return backing.getItem(key);
+      },
+      removeItem: (key: string) => backing.removeItem(key),
+      setItem: (key: string, value: string) => {
+        backing.setItem(key, value);
+        if (armReadFailureOnNextSet) {
+          armReadFailureOnNextSet = false;
+          failReads = true;
+        }
+      },
+    };
+    vi.stubGlobal("localStorage", flakyStorage);
+    vi.useFakeTimers();
+    vi.resetModules();
+    try {
+      const draftModule = await import("./composerDraftStore");
+      const { questionAttachmentDraftId, setQuestionAttachmentsAside } =
+        await import("./questionAttachments");
+      const store = draftModule.useComposerDraftStore.getState();
+      const threadKey = draftModule.composerTargetKey(threadRef);
+      const photo = makeImage({ id: "verified-write-photo", previewUrl: "blob:verified-write" });
+      const savedPhoto = {
+        id: photo.id,
+        name: photo.name,
+        mimeType: photo.mimeType,
+        sizeBytes: photo.sizeBytes,
+        dataUrl: "data:image/png;base64,AQEBAQ==",
+      };
+      const from = questionAttachmentDraftId(
+        threadRef.environmentId,
+        threadRef.threadId,
+        "req-readback-throw",
+        "q1",
+      );
+      store.addImages(from, [photo]);
+      await store.syncPersistedAttachments(from, [savedPhoto]);
+      await vi.advanceTimersByTimeAsync(1000);
+
+      armReadFailureOnNextSet = true;
+      expect(setQuestionAttachmentsAside(from, threadRef, threadRef)).toEqual([photo.id]);
+      expect(failReads).toBe(true);
+      expect(store.getComposerDraft(from)).toBeNull();
+      expect(store.getComposerDraft(threadRef)?.images.map((image) => image.id)).toEqual([
+        photo.id,
+      ]);
+      expect(store.getComposerDraft(threadRef)?.persistedAttachments).toEqual([savedPhoto]);
+      expect(store.getComposerDraft(threadRef)?.nonPersistedImageIds).toEqual([]);
+      const stored = JSON.parse((await backing.getItem(COMPOSER_DRAFT_STORAGE_KEY)) ?? "{}");
+      expect(stored.state?.draftsByThreadKey?.[from]).toBeUndefined();
+      expect(stored.state?.draftsByThreadKey?.[threadKey]?.attachments).toEqual([savedPhoto]);
+    } finally {
       vi.useRealTimers();
       vi.unstubAllGlobals();
       vi.resetModules();
@@ -1083,6 +1321,72 @@ describe("composerDraftStore context persistence", () => {
       ]);
       expect(saved.state.draftsByThreadKey[scopedThreadKey(otherRef)]?.prompt).toBe(
         "tab B other thread",
+      );
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    }
+  });
+
+  it("aborts persistence without overwriting another tab when reading storage throws", async () => {
+    const backing = createMemoryStorage();
+    let failReads = false;
+    let setItemCalls = 0;
+    const flakyStorage = {
+      getItem: (key: string) => {
+        if (failReads) {
+          throw new DOMException("Storage read denied", "SecurityError");
+        }
+        return backing.getItem(key);
+      },
+      removeItem: (key: string) => backing.removeItem(key),
+      setItem: (key: string, value: string) => {
+        setItemCalls += 1;
+        backing.setItem(key, value);
+      },
+    };
+    vi.stubGlobal("localStorage", flakyStorage);
+    vi.stubGlobal("window", new EventTarget());
+    vi.useFakeTimers();
+    vi.resetModules();
+    try {
+      const tabB = await import("./composerDraftStore");
+      vi.resetModules();
+      const tabA = await import("./composerDraftStore");
+      const alphaRef = scopeThreadRef(TEST_ENVIRONMENT_ID, ThreadId.make("read-err-alpha"));
+      const betaRef = scopeThreadRef(TEST_ENVIRONMENT_ID, ThreadId.make("read-err-beta"));
+      const gammaRef = scopeThreadRef(TEST_ENVIRONMENT_ID, ThreadId.make("read-err-gamma"));
+
+      tabA.useComposerDraftStore.getState().setPrompt(alphaRef, "tab A draft");
+      await vi.advanceTimersByTimeAsync(300);
+
+      failReads = true;
+      setItemCalls = 0;
+      tabB.useComposerDraftStore.getState().setPrompt(betaRef, "tab B draft");
+      await vi.advanceTimersByTimeAsync(300);
+
+      expect(setItemCalls).toBe(0);
+      const duringOutage = JSON.parse(backing.getItem(COMPOSER_DRAFT_STORAGE_KEY) as string);
+      expect(duringOutage.state.draftsByThreadKey[scopedThreadKey(alphaRef)]?.prompt).toBe(
+        "tab A draft",
+      );
+      expect(duringOutage.state.draftsByThreadKey[scopedThreadKey(betaRef)]).toBeUndefined();
+
+      // Once reads recover, the untouched merge baseline preserves both tabs' edits.
+      failReads = false;
+      tabB.useComposerDraftStore.getState().setPrompt(gammaRef, "tab B retry draft");
+      await vi.advanceTimersByTimeAsync(300);
+
+      const recovered = JSON.parse(backing.getItem(COMPOSER_DRAFT_STORAGE_KEY) as string);
+      expect(recovered.state.draftsByThreadKey[scopedThreadKey(alphaRef)]?.prompt).toBe(
+        "tab A draft",
+      );
+      expect(recovered.state.draftsByThreadKey[scopedThreadKey(betaRef)]?.prompt).toBe(
+        "tab B draft",
+      );
+      expect(recovered.state.draftsByThreadKey[scopedThreadKey(gammaRef)]?.prompt).toBe(
+        "tab B retry draft",
       );
     } finally {
       vi.useRealTimers();

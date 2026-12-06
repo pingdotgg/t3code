@@ -463,3 +463,75 @@ it("keeps displaced text and photo intact on undo storage failure and restores t
   ]);
   expect(store.getComposerDraft(questionDraft)?.persistedAttachments).toEqual([savedPhoto]);
 });
+
+it("restores a set-aside photo and withdraws displaced text atomically under exact quota", async () => {
+  const environmentId = EnvironmentId.make("undo-exact-quota-environment");
+  const projection = questionProjection(threadRef.threadId, ["undo-exact-quota"]);
+  const threadDraft = { environmentId, threadId: projection.thread.id };
+  const questionDraft = questionAttachmentDraftId(
+    environmentId,
+    projection.thread.id,
+    "undo-exact-quota",
+    "question-0",
+  );
+  const answer = "Keep this displaced answer";
+  const file = new File([new Uint8Array(12).fill(5)], "photo.png", { type: "image/png" });
+  const savedPhoto = {
+    id: "exact-quota-photo",
+    name: "photo.png",
+    mimeType: "image/png",
+    sizeBytes: file.size,
+    dataUrl: `data:image/png;base64,${"A".repeat(4_000)}`,
+  };
+  await using _screen = await render(
+    <PendingRequestsProbe environmentId={environmentId} projection={projection} />,
+  );
+  using _timers = fakeTimers();
+  const originalSetItem = Storage.prototype.setItem;
+  let maxChars = Number.POSITIVE_INFINITY;
+  using _setItem = vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (
+    this: Storage,
+    key: string,
+    value: string,
+  ) {
+    if (key === COMPOSER_DRAFT_STORAGE_KEY && value.length > maxChars) {
+      throw new DOMException("Quota exceeded", "QuotaExceededError");
+    }
+    return originalSetItem.call(this, key, value);
+  });
+
+  const store = useComposerDraftStore.getState();
+  await act(() => requests.onChangeActivePendingUserInputCustomAnswer("question-0", answer));
+  store.addImages(questionDraft, [
+    {
+      type: "image",
+      id: savedPhoto.id,
+      name: savedPhoto.name,
+      mimeType: savedPhoto.mimeType,
+      sizeBytes: savedPhoto.sizeBytes,
+      previewUrl: "blob:exact-quota-photo",
+      file,
+    },
+  ]);
+  await store.syncPersistedAttachments(questionDraft, [savedPhoto]);
+  await vi.advanceTimersByTimeAsync(1000);
+  const originalRaw = localStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY) ?? "";
+  maxChars = originalRaw.length;
+
+  await act(() => requests.onSelectActivePendingUserInputOption("question-0", "Incremental"));
+  expect(store.getComposerDraft(questionDraft)).toBeNull();
+  expect(store.getComposerDraft(threadDraft)?.prompt).toBe(answer);
+  expect(store.getComposerDraft(threadDraft)?.persistedAttachments).toEqual([savedPhoto]);
+
+  // Undo fits quota only because displaced text is withdrawn in the same atomic transfer write.
+  await act(() => requests.onChangeActivePendingUserInputCustomAnswer("question-0", answer));
+
+  expect(requests.activePendingDraftAnswers["question-0"]).toMatchObject({
+    customAnswer: answer,
+  });
+  expect(store.getComposerDraft(threadDraft)).toBeNull();
+  expect(store.getComposerDraft(questionDraft)?.persistedAttachments).toEqual([savedPhoto]);
+  const restored = JSON.parse(localStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY) ?? "{}");
+  expect(restored.state?.draftsByThreadKey?.[scopedThreadKey(threadDraft)]).toBeUndefined();
+  expect(restored.state?.draftsByThreadKey?.[questionDraft]?.attachments).toEqual([savedPhoto]);
+});

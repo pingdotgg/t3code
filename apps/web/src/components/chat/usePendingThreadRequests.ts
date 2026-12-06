@@ -657,6 +657,13 @@ export function usePendingThreadRequests(input: {
       .slice(index + 1)
       .filter((entry) => entry.draft === displaced.draft)
       .map((entry) => entry.text);
+    const currentPrompt =
+      useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)?.prompt ?? "";
+    const nextPrompt = withdrawDisplacedCustomAnswerFromPrompt(
+      currentPrompt,
+      displaced.text,
+      later,
+    );
     if (activeThreadId && activePendingUserInput && displaced.attachmentIds.length > 0) {
       const questionTarget = questionAttachmentDraftId(
         environmentId,
@@ -670,7 +677,14 @@ export function usePendingThreadRequests(input: {
           ? [composerDraftTarget]
           : [composerDraftTarget, thread];
       const ids = new Set(displaced.attachmentIds);
-      const moved = moveDraftAttachments(sources, questionTarget, ids);
+      const moved = moveDraftAttachments(
+        sources,
+        questionTarget,
+        ids,
+        nextPrompt !== currentPrompt
+          ? { promptByTarget: [{ target: composerDraftTarget, prompt: nextPrompt }] }
+          : undefined,
+      );
       if (moved === "storage") {
         toastManager.add({
           type: "error",
@@ -693,14 +707,18 @@ export function usePendingThreadRequests(input: {
       }
     }
     displacedAnswers.current = entries.filter((entry) => entry !== displaced);
-    const currentPrompt =
+    const latestPrompt =
       useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)?.prompt ?? "";
-    const nextPrompt = withdrawDisplacedCustomAnswerFromPrompt(
-      currentPrompt,
-      displaced.text,
-      later,
-    );
-    if (nextPrompt !== currentPrompt) setComposerDraftPrompt(composerDraftTarget, nextPrompt);
+    if (latestPrompt !== nextPrompt) {
+      const withdrawnPrompt = withdrawDisplacedCustomAnswerFromPrompt(
+        latestPrompt,
+        displaced.text,
+        later,
+      );
+      if (withdrawnPrompt !== latestPrompt) {
+        setComposerDraftPrompt(composerDraftTarget, withdrawnPrompt);
+      }
+    }
     return true;
   });
   const onChangeActivePendingUserInputCustomAnswer = makePendingCustomAnswerSetter({
