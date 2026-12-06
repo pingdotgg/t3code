@@ -358,16 +358,10 @@ export const make = Effect.gen(function* () {
               token,
             ).pipe(Effect.orElseSucceed(() => null));
             if (more === null) break;
-            for (const team of more.project.teams.nodes) {
-              teamKeys.push(team.key);
-            }
+            teamKeys.push(...more.project.teams.nodes.map((team) => team.key));
             teamAfter = nextCursor(more.project.teams.pageInfo);
           }
-          projects.push({
-            id: project.id,
-            name: project.name,
-            teamKeys: [...new Set(teamKeys)],
-          });
+          projects.push({ id: project.id, name: project.name, teamKeys: [...new Set(teamKeys)] });
         }
         const next = nextCursor(data.projects.pageInfo);
         if (next === null || seenCursors.has(next)) break;
@@ -383,11 +377,7 @@ export const make = Effect.gen(function* () {
   )(function* (teamKey, ids) {
     if (ids.length === 0) return [];
     const data = yield* call("listTeamProjectIds", (linear) =>
-      linear.T3TeamProjects({
-        key: teamKey,
-        ids: [...ids],
-        first: Math.min(250, ids.length),
-      }),
+      linear.T3TeamProjects({ key: teamKey, ids: [...ids], first: Math.min(250, ids.length) }),
     );
     return data.projects.nodes.map((project) => project.id);
   });

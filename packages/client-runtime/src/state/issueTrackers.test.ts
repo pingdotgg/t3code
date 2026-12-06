@@ -6,20 +6,19 @@ import {
 import { describe, expect, it } from "vite-plus/test";
 
 import {
-  boundIssueTrackerScopes,
-  boundIssueTrackerSubScopes,
+  boundIssueTrackerPick,
   issueTrackerBindingFor,
   issueTrackerSubScopeOptions,
 } from "./issueTrackers.ts";
 
-describe("boundIssueTrackerScopes", () => {
+describe("boundIssueTrackerPick", () => {
   it("keeps each account's teams apart, and binds new picks with that account", () => {
     const tracker = IssueTrackerKind.make("linear");
     const second = { tracker, accountId: IssueTrackerAccountId.make("second") };
     const binding = issueTrackerBindingFor(second, [], ["ENG", "OPS"]) ?? undefined;
     expect(binding).toEqual({ ...second, scope: "ENG", additionalScopes: ["OPS"] });
-    expect(boundIssueTrackerScopes(second, binding)).toEqual(["ENG", "OPS"]);
-    expect(boundIssueTrackerScopes({ tracker }, binding)).toEqual([]);
+    expect(boundIssueTrackerPick(second, binding).scopes).toEqual(["ENG", "OPS"]);
+    expect(boundIssueTrackerPick({ tracker }, binding).scopes).toEqual([]);
   });
 
   it("preserves, deduplicates, and prunes Linear project sub-scopes across team changes", () => {
@@ -66,7 +65,7 @@ describe("boundIssueTrackerScopes", () => {
       scope: "ENG",
       subScopes: ["p_web", "p_shared"],
     });
-    expect(boundIssueTrackerSubScopes(connection, withProjects ?? undefined)).toEqual([
+    expect(boundIssueTrackerPick(connection, withProjects ?? undefined).subScopes).toEqual([
       "p_web",
       "p_shared",
     ]);

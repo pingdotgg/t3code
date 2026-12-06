@@ -1057,28 +1057,23 @@ const make = Effect.gen(function* () {
         const canonicalUrl = parseUrl(read.success.url);
         const canonical = canonicalUrl === null ? null : standalone.api.parseIssueUrl(canonicalUrl);
         if (canonical !== null && canonical.workspace === standalone.link.workspace) {
-          const accountProjects = onTracker.filter((project) => project.accountId === accountId);
           const subScope = read.success.subScope?.trim().toLowerCase();
           const matchingSubScope =
-            subScope === undefined || subScope.length === 0
-              ? undefined
-              : preferFirst(
-                  accountProjects.filter(
-                    (project) =>
-                      project.scope.toLowerCase() === scope &&
-                      project.subScopes?.some((id) => id.trim().toLowerCase() === subScope),
-                  ),
-                );
-          if (matchingSubScope !== undefined) {
-            const served = { ...matchingSubScope, writable: true };
+            subScope &&
+            preferFirst(
+              onTracker.filter(
+                (project) =>
+                  project.accountId === accountId &&
+                  project.scope.toLowerCase() === scope &&
+                  project.subScopes?.some((id) => id.trim().toLowerCase() === subScope),
+              ),
+            );
+          if (matchingSubScope) {
             return {
+              ...found.resolved,
               projectId: matchingSubScope.project.id,
-              tracker: matchingSubScope.tracker,
-              host: matchingSubScope.host,
               scope: matchingSubScope.scope,
-              key: link.key,
-              writable: true,
-              issue: toDetail(served, read.success),
+              issue: toDetail({ ...matchingSubScope, writable: true }, read.success),
             };
           }
           return { ...found.resolved, issue: toDetail(found.served, read.success) };

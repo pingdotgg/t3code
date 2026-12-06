@@ -14757,6 +14757,5 @@
   "172bd168010e1783": "Żaden model mowy nie pasuje.",
   "15cf1e5f6faf65ee": "Żaden głos nie pasuje.",
   "8ebbb82b7ac702e5": "Wybierz jeden lub więcej zespołów Linear dla każdego projektu i opcjonalnie zawęź do konkretnych projektów. Ich zgłoszenia wyświetlają się obok zgłoszeń samego repozytorium, a agenci zakładają nowe zgłoszenia w pierwszym z nich, chyba że zostaną poproszeni o inny.",
-  "94d5d871c2a5247f": [["project"], " · Projekty Linear"],
-  "a050ac81f107807d": ["Projekt Linear dla ", ["project"]]
+  "94d5d871c2a5247f": [["project"], " · Projekty Linear"]
 }

@@ -158,22 +158,18 @@ export function issueTrackerSummary(
 
 type TrackerAccount = Pick<IssueTrackerConnection, "tracker" | "accountId">;
 
-export function boundIssueTrackerScopes(
-  tracker: TrackerAccount,
-  binding: IssueTrackerProjectBinding | undefined,
-): ReadonlyArray<string> {
-  return binding !== undefined && issueTrackerBindingIsFor(binding, tracker)
-    ? issueTrackerBindingScopes(binding)
-    : [];
+export interface IssueTrackerProjectPick {
+  readonly scopes: ReadonlyArray<string>;
+  readonly subScopes: ReadonlyArray<string>;
 }
 
-export function boundIssueTrackerSubScopes(
+export function boundIssueTrackerPick(
   tracker: TrackerAccount,
   binding: IssueTrackerProjectBinding | undefined,
-): ReadonlyArray<string> {
+): IssueTrackerProjectPick {
   return binding !== undefined && issueTrackerBindingIsFor(binding, tracker)
-    ? (binding.subScopes ?? [])
-    : [];
+    ? { scopes: issueTrackerBindingScopes(binding), subScopes: binding.subScopes ?? [] }
+    : { scopes: [], subScopes: [] };
 }
 
 export function issueTrackerBindingFor(
@@ -190,6 +186,12 @@ export function issueTrackerBindingFor(
   const kept = current.filter((key) => scopes.includes(key));
   let [scope, ...additionalScopes] = [...kept, ...scopes.filter((key) => !kept.includes(key))];
   if (scope === undefined) return null;
+  const scopeSubKeys = (scopeKey: string) =>
+    new Set(
+      (availableScopes?.find((entry) => entry.key === scopeKey)?.subScopes ?? []).map(
+        (sub) => sub.key,
+      ),
+    );
   let nextSubScopes: ReadonlyArray<string>;
   if (subScopes !== undefined) {
     const keptSub = currentSubScopes.filter((key) => subScopes.includes(key));
@@ -201,9 +203,7 @@ export function issueTrackerBindingFor(
       availableScopes.flatMap((entry) => (entry.subScopes ?? []).map((sub) => sub.key)),
     );
     const remainingOffered = new Set(
-      [scope, ...additionalScopes].flatMap((key) =>
-        (availableScopes.find((entry) => entry.key === key)?.subScopes ?? []).map((sub) => sub.key),
-      ),
+      [scope, ...additionalScopes].flatMap((key) => [...scopeSubKeys(key)]),
     );
     // Drop sub-scopes that belonged solely to removed scopes; keep archived/unlisted ids intact.
     nextSubScopes = currentSubScopes.filter(
@@ -211,24 +211,18 @@ export function issueTrackerBindingFor(
     );
   }
   if (nextSubScopes.length > 0 && additionalScopes.length > 0 && availableScopes !== undefined) {
-    const offeredByScope = (scopeKey: string) =>
-      new Set(
-        (availableScopes.find((entry) => entry.key === scopeKey)?.subScopes ?? []).map(
-          (sub) => sub.key,
-        ),
-      );
-    const primaryOffered = offeredByScope(scope);
+    const boundScopes = [scope, ...additionalScopes];
+    const primaryOffered = scopeSubKeys(scope);
     // Keep default issue filing reachable when no known selected sub-scope belongs to the primary scope.
-    if (!nextSubScopes.some((key) => primaryOffered.has(key))) {
-      const boundScopes = [scope, ...additionalScopes];
-      const ownerScope = boundScopes.find((scopeKey) => {
-        const offered = offeredByScope(scopeKey);
-        return nextSubScopes.some((key) => offered.has(key));
-      });
-      if (ownerScope !== undefined && ownerScope !== scope) {
-        scope = ownerScope;
-        additionalScopes = boundScopes.filter((key) => key !== ownerScope);
-      }
+    const ownerScope = nextSubScopes.some((key) => primaryOffered.has(key))
+      ? undefined
+      : boundScopes.find((key) => {
+          const offered = scopeSubKeys(key);
+          return nextSubScopes.some((sub) => offered.has(sub));
+        });
+    if (ownerScope !== undefined) {
+      scope = ownerScope;
+      additionalScopes = boundScopes.filter((key) => key !== ownerScope);
     }
   }
   // Send explicit `[]` when clearing so the server distinguishes an intentional clear from an older client.
@@ -271,11 +265,11 @@ export function issueTrackerSubScopeOptions(
   scopes: ReadonlyArray<string>,
   bound: ReadonlyArray<string>,
 ): ReadonlyArray<{ readonly key: string; readonly name: string; readonly addable: boolean }> {
+  if (tracker.subScopeNoun === undefined || scopes.length === 0) return [];
   const offered = new Map<string, string>();
   for (const key of scopes) {
-    const scope = tracker.scopes.find((entry) => entry.key === key);
-    for (const subScope of scope?.subScopes ?? []) {
-      if (!offered.has(subScope.key)) offered.set(subScope.key, subScope.name);
+    for (const sub of tracker.scopes.find((entry) => entry.key === key)?.subScopes ?? []) {
+      if (!offered.has(sub.key)) offered.set(sub.key, sub.name);
     }
   }
   const sorted = [...offered.entries()]
@@ -285,63 +279,38 @@ export function issueTrackerSubScopeOptions(
   return [
     ...sorted,
     ...bound.filter((key) => !offered.has(key)).map((key) => ({ key, name: key })),
-  ].map((subScope) => ({ ...subScope, addable: !full || bound.includes(subScope.key) }));
+  ].map((sub) => ({ ...sub, addable: !full || bound.includes(sub.key) }));
 }
 
-export function issueTrackerSubScopeName(tracker: IssueTrackerConnection, key: string): string {
-  for (const scope of tracker.scopes) {
-    const match = scope.subScopes?.find((subScope) => subScope.key === key);
-    if (match !== undefined) return match.name;
-  }
-  return key;
-}
-
-export function hasIssueTrackerSubScopes(
+export function issueTrackerSubScopeValue(
   tracker: IssueTrackerConnection,
-  scopes: ReadonlyArray<string>,
   bound: ReadonlyArray<string>,
-): boolean {
-  return (
-    tracker.subScopeNoun !== undefined &&
-    scopes.length > 0 &&
-    issueTrackerSubScopeOptions(tracker, scopes, bound).length > 0
+  resolve: M = mFallback,
+): string {
+  if (bound.length === 0) return issueTrackerAllSubScopesLabel(tracker, resolve);
+  const names = new Map(
+    tracker.scopes.flatMap((scope) => (scope.subScopes ?? []).map((sub) => [sub.key, sub.name])),
   );
+  return bound.map((key) => names.get(key) ?? key).join(", ");
 }
 
 /** Complete localized copy for known trackers; unknown trackers fall back to their English noun. */
-export function issueTrackerAllSubScopesLabel(
+export const issueTrackerAllSubScopesLabel = (
   tracker: Pick<IssueTrackerConnection, "subScopeNoun">,
   resolve: M = mFallback,
-): string {
-  const noun = tracker.subScopeNoun ?? "project";
-  return knownTrackerSentence(`All ${noun}s`, [msg("All projects")], resolve);
-}
+) =>
+  knownTrackerSentence(`All ${tracker.subScopeNoun ?? "project"}s`, [msg("All projects")], resolve);
 
-export function issueTrackerSubScopePickerLabel(
+export const issueTrackerSubScopeLabel = (
   tracker: Pick<IssueTrackerConnection, "displayName" | "subScopeNoun">,
   project: string,
   resolve: M = mFallback,
-): string {
-  const noun = tracker.subScopeNoun ?? "project";
-  return knownTrackerSentence(
-    `${tracker.displayName} ${noun} for ${project}`,
-    [msg`Linear project for ${{ project }}`],
-    resolve,
-  );
-}
-
-export function issueTrackerSubScopeRowLabel(
-  tracker: Pick<IssueTrackerConnection, "displayName" | "subScopeNoun">,
-  project: string,
-  resolve: M = mFallback,
-): string {
-  const noun = tracker.subScopeNoun ?? "project";
-  return knownTrackerSentence(
-    `${project} · ${tracker.displayName} ${noun}s`,
+) =>
+  knownTrackerSentence(
+    `${project} · ${tracker.displayName} ${tracker.subScopeNoun ?? "project"}s`,
     [msg`${{ project }} · Linear projects`],
     resolve,
   );
-}
 
 export function issueTrackerProjectsDescription(
   tracker: Pick<IssueTrackerConnection, "displayName" | "scopeNoun" | "subScopeNoun">,

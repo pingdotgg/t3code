@@ -1,18 +1,16 @@
 import {
-  boundIssueTrackerScopes,
-  boundIssueTrackerSubScopes,
-  hasIssueTrackerSubScopes,
+  boundIssueTrackerPick,
   issueTrackerAllSubScopesLabel,
   issueTrackerBindInput,
   issueTrackerBindingFor,
   issueTrackerBindings,
   issueTrackerConnectFailure,
   issueTrackerScopeOptions,
-  issueTrackerSubScopeName,
+  issueTrackerSubScopeLabel,
   issueTrackerSubScopeOptions,
-  issueTrackerSubScopePickerLabel,
-  issueTrackerSubScopeRowLabel,
+  issueTrackerSubScopeValue,
   issueTrackerSummary,
+  type IssueTrackerProjectPick,
 } from "@t3tools/client-runtime/state/issue-trackers";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type {
@@ -286,23 +284,13 @@ export function IssueTrackerProjectRows(props: {
     label: `bind project to ${tracker.displayName}`,
   });
   const projects = useProjects().filter((project) => project.environmentId === environmentId);
-  const [picks, setPicks] = useState<
-    Partial<
-      Record<
-        ProjectId,
-        { readonly scopes: ReadonlyArray<string>; readonly subScopes: ReadonlyArray<string> }
-      >
-    >
-  >({});
+  const [picks, setPicks] = useState<Partial<Record<ProjectId, IssueTrackerProjectPick>>>({});
   const [saving, setSaving] = useState(false);
   const held = Object.values(picks).some((pick) => pick !== undefined);
   if (held && !saving && !props.refreshing && !props.refreshFailed) setPicks({});
   const busy = saving || (held && props.refreshing);
   const bound = (projectId: ProjectId) =>
-    picks[projectId] ?? {
-      scopes: boundIssueTrackerScopes(tracker, props.bindings[projectId]),
-      subScopes: boundIssueTrackerSubScopes(tracker, props.bindings[projectId]),
-    };
+    picks[projectId] ?? boundIssueTrackerPick(tracker, props.bindings[projectId]);
   const change = async (
     projectId: ProjectId,
     scopes: ReadonlyArray<string>,
@@ -319,40 +307,28 @@ export function IssueTrackerProjectRows(props: {
     );
     const before = picks[projectId];
     setSaving(true);
-    setPicks((prev) => ({
-      ...prev,
-      [projectId]: {
-        scopes: boundIssueTrackerScopes(tracker, binding ?? undefined),
-        subScopes: boundIssueTrackerSubScopes(tracker, binding ?? undefined),
-      },
+    setPicks((current) => ({
+      ...current,
+      [projectId]: boundIssueTrackerPick(tracker, binding ?? undefined),
     }));
     const result = await bind({
       environmentId,
       input: issueTrackerBindInput(projectId, tracker, binding),
     });
-    if (result._tag !== "Success") setPicks((prev) => ({ ...prev, [projectId]: before }));
+    if (result._tag !== "Success") setPicks((current) => ({ ...current, [projectId]: before }));
     setSaving(false);
   };
+  const toggle = (list: ReadonlyArray<string>, key: string) =>
+    key === UNBOUND
+      ? []
+      : list.includes(key)
+        ? list.filter((item) => item !== key)
+        : [...list, key];
   return projects.map((project) => {
     // A project bound to another tracker or account keeps that binding; this row shows it unbound.
-    const current = bound(project.id);
-    const value = current.scopes;
-    const subValue = current.subScopes;
+    const { scopes: value, subScopes: subValue } = bound(project.id);
     const options = issueTrackerScopeOptions(tracker, value);
-    const showSubScopes = hasIssueTrackerSubScopes(tracker, value, subValue);
-    const subOptions = showSubScopes ? issueTrackerSubScopeOptions(tracker, value, subValue) : [];
-    const toggle = (key: string) =>
-      key === UNBOUND
-        ? []
-        : value.includes(key)
-          ? value.filter((scope) => scope !== key)
-          : [...value, key];
-    const toggleSubScope = (key: string) =>
-      key === UNBOUND
-        ? []
-        : subValue.includes(key)
-          ? subValue.filter((subScope) => subScope !== key)
-          : [...subValue, key];
+    const subOptions = issueTrackerSubScopeOptions(tracker, value, subValue);
     const locked = props.disabled || busy;
     return (
       <Fragment key={project.id}>
@@ -372,7 +348,9 @@ export function IssueTrackerProjectRows(props: {
               attributes: { disabled: locked || !scope.addable },
             })),
           ]}
-          onPressAction={({ nativeEvent }) => void change(project.id, toggle(nativeEvent.event))}
+          onPressAction={({ nativeEvent }) =>
+            void change(project.id, toggle(value, nativeEvent.event))
+          }
         >
           <SettingsRow
             icon="folder"
@@ -388,9 +366,9 @@ export function IssueTrackerProjectRows(props: {
             disabled={locked}
           />
         </Menu>
-        {showSubScopes && tracker.subScopeNoun ? (
+        {subOptions.length > 0 ? (
           <Menu
-            title={issueTrackerSubScopePickerLabel(tracker, project.title, messages)}
+            title={issueTrackerSubScopeLabel(tracker, project.title, messages)}
             actions={[
               {
                 id: UNBOUND,
@@ -406,18 +384,14 @@ export function IssueTrackerProjectRows(props: {
               })),
             ]}
             onPressAction={({ nativeEvent }) =>
-              void change(project.id, value, toggleSubScope(nativeEvent.event))
+              void change(project.id, value, toggle(subValue, nativeEvent.event))
             }
           >
             <SettingsRow
               icon="doc.text"
-              label={issueTrackerSubScopeRowLabel(tracker, project.title, messages)}
+              label={issueTrackerSubScopeLabel(tracker, project.title, messages)}
               valuePosition="trailing"
-              value={
-                subValue.length === 0
-                  ? issueTrackerAllSubScopesLabel(tracker, messages)
-                  : subValue.map((key) => issueTrackerSubScopeName(tracker, key)).join(", ")
-              }
+              value={issueTrackerSubScopeValue(tracker, subValue, messages)}
               disabled={locked}
             />
           </Menu>

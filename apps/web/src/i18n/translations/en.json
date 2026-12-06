@@ -22741,6 +22741,5 @@
   "b04d07a7e53f477b": "The OpenRouter model that transcribes your dictation.",
   "e7099a2abf7a2773": "tts text to speech speak read aloud Grok OpenRouter ElevenLabs voice playback",
   "8ebbb82b7ac702e5": "Pick one or more Linear teams for each project, and optionally narrow to specific projects. Their issues list beside the repository's own, and agents file new issues in the first one unless asked for another.",
-  "94d5d871c2a5247f": [["project"], " · Linear projects"],
-  "a050ac81f107807d": ["Linear project for ", ["project"]]
+  "94d5d871c2a5247f": [["project"], " · Linear projects"]
 }

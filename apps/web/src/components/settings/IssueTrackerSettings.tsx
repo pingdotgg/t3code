@@ -1,20 +1,18 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
-  boundIssueTrackerScopes,
-  boundIssueTrackerSubScopes,
-  hasIssueTrackerSubScopes,
+  boundIssueTrackerPick,
   hasIssueTrackerTeams,
-  issueTrackerAllSubScopesLabel,
   issueTrackerBindInput,
   issueTrackerBindingFor,
   issueTrackerBindings,
   issueTrackerConnectFailure,
   issueTrackerProjectsDescription,
   issueTrackerScopeOptions,
-  issueTrackerSubScopeName,
+  issueTrackerSubScopeLabel,
   issueTrackerSubScopeOptions,
-  issueTrackerSubScopePickerLabel,
+  issueTrackerSubScopeValue,
   issueTrackerSummary,
+  type IssueTrackerProjectPick,
 } from "@t3tools/client-runtime/state/issue-trackers";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { T, useGT, useMessages } from "gt-react";
@@ -340,23 +338,13 @@ function ProjectBindings({
   const bind = useAtomCommand(issueTrackerEnvironment.bindProject, {
     label: `bind project to ${tracker.displayName}`,
   });
-  const [picks, setPicks] = useState<
-    Partial<
-      Record<
-        ProjectId,
-        { readonly scopes: ReadonlyArray<string>; readonly subScopes: ReadonlyArray<string> }
-      >
-    >
-  >({});
+  const [picks, setPicks] = useState<Partial<Record<ProjectId, IssueTrackerProjectPick>>>({});
   const [saving, setSaving] = useState(false);
   const held = Object.values(picks).some((pick) => pick !== undefined);
   if (held && !saving && !refreshing && !refreshFailed) setPicks({});
   const busy = saving || (held && refreshing);
   const bound = (projectId: ProjectId) =>
-    picks[projectId] ?? {
-      scopes: boundIssueTrackerScopes(tracker, bindings[projectId]),
-      subScopes: boundIssueTrackerSubScopes(tracker, bindings[projectId]),
-    };
+    picks[projectId] ?? boundIssueTrackerPick(tracker, bindings[projectId]);
   if (projects.length === 0 || !hasIssueTrackerTeams(tracker, bindings)) return null;
 
   const change = async (
@@ -375,18 +363,15 @@ function ProjectBindings({
     );
     const before = picks[projectId];
     setSaving(true);
-    setPicks((prev) => ({
-      ...prev,
-      [projectId]: {
-        scopes: boundIssueTrackerScopes(tracker, binding ?? undefined),
-        subScopes: boundIssueTrackerSubScopes(tracker, binding ?? undefined),
-      },
+    setPicks((current) => ({
+      ...current,
+      [projectId]: boundIssueTrackerPick(tracker, binding ?? undefined),
     }));
     const result = await bind({
       environmentId,
       input: issueTrackerBindInput(projectId, tracker, binding),
     });
-    if (result._tag !== "Success") setPicks((prev) => ({ ...prev, [projectId]: before }));
+    if (result._tag !== "Success") setPicks((current) => ({ ...current, [projectId]: before }));
     setSaving(false);
   };
 
@@ -398,14 +383,9 @@ function ProjectBindings({
       />
       {projects.map((project) => {
         // A project bound to another tracker or account keeps that binding; this picker shows it unbound.
-        const current = bound(project.id);
-        const value = current.scopes;
-        const subValue = current.subScopes;
+        const { scopes: value, subScopes: subValue } = bound(project.id);
         const options = issueTrackerScopeOptions(tracker, value);
-        const showSubScopes = hasIssueTrackerSubScopes(tracker, value, subValue);
-        const subOptions = showSubScopes
-          ? issueTrackerSubScopeOptions(tracker, value, subValue)
-          : [];
+        const subOptions = issueTrackerSubScopeOptions(tracker, value, subValue);
         return (
           <SettingsRow
             key={project.id}
@@ -451,7 +431,7 @@ function ProjectBindings({
                     ))}
                   </SelectPopup>
                 </Select>
-                {showSubScopes && tracker.subScopeNoun ? (
+                {subOptions.length > 0 ? (
                   <Select
                     multiple
                     value={[...subValue]}
@@ -459,16 +439,12 @@ function ProjectBindings({
                     onValueChange={(next) => void change(project.id, value, next)}
                   >
                     <SelectTrigger
-                      aria-label={issueTrackerSubScopePickerLabel(tracker, project.title, messages)}
+                      aria-label={issueTrackerSubScopeLabel(tracker, project.title, messages)}
                       className="w-full"
                       size="sm"
                     >
                       <SelectValue>
-                        {subValue.length === 0
-                          ? issueTrackerAllSubScopesLabel(tracker, messages)
-                          : subValue
-                              .map((key) => issueTrackerSubScopeName(tracker, key))
-                              .join(", ")}
+                        {issueTrackerSubScopeValue(tracker, subValue, messages)}
                       </SelectValue>
                     </SelectTrigger>
                     <SelectPopup>
