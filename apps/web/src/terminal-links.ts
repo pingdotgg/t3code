@@ -44,8 +44,17 @@ const POWERSHELL_PROMPT_PATH_PATTERN = /^PS ((?:[A-Za-z]:[\\/]|\\\\|\/)[^>\r\n]*
 // A bare `name.ext` needs `:line:col`, a TS location, or a line-start Bash `: line N:` after it.
 const FILE_PATH_PATTERN =
   /(?:~[\\/]|\.{1,2}[\\/]|\/|[A-Za-z]:[\\/]|\\\\)[^\s"'`<>]+|(?<![\p{L}\p{M}\p{N}._$+@-])[\p{L}\p{M}\p{N}._$+@-]+(?:(?:[\\/](?:[\p{L}\p{M}\p{N}._$+@-]|\[{1,2}[\p{L}\p{M}\p{N}._-]+\]{1,2}|\([\p{L}\p{M}\p{N}._-]+\)(?=[\\/]))+)+|\.\p{L}[\p{L}\p{M}\p{N}_-]*(?=:\d+:\d|\(\d+,\d+\):\s+(?:error|warning) TS\d+:))(?:(?::\d+){1,2}|\(\d+,\d+\)(?=:\s+(?:error|warning) (?:TS|CS)\d+:))?|^[\p{L}\p{M}\p{N}._$+@-]+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?=: line \d+:)/gu;
-const QUOTED_FILE_PATH_PATTERN =
-  /(["'`])(?<path>(?:~[\\/]|\.{1,2}[\\/]|\/|[A-Za-z]:[\\/]|\\\\|[\p{L}\p{M}\p{N}._ -]+[\\/])[^\r\n]*?|[\p{L}\p{M}\p{N}._ -]+\.[\p{L}\p{M}\p{N}_-]+(?::\d+){0,2})\1(?<position>(?::\d+){0,2})/gu;
+const QUOTED_PATH_CONTENT_PATTERN =
+  /^(?:(?:~[\\/]|\.{1,2}[\\/]|\/|[A-Za-z]:[\\/]|\\\\|[\p{L}\p{M}\p{N}._-][\p{L}\p{M}\p{N}._ -]*[\\/])(?:[^\r\n]*[^\s])?|[\p{L}\p{M}\p{N}._-][\p{L}\p{M}\p{N}._ -]*\.[\p{L}\p{M}\p{N}_-]+(?::\d+){0,2})$/u;
+const SINGLE_QUOTE_OPEN = String.raw`(?:(?<![\p{Script=Latin}\p{N}])|(?='(?:~[\\/]|\.{1,2}[\\/]|\/(?!')|[A-Za-z]:[\\/]|\\\\)))`;
+// Scan balanced spans per quote kind so closing quotes, escapes, and contractions cannot pair.
+const QUOTED_SPAN_PATTERNS = (['"', "'", "`"] as const).map((quote) => ({
+  quote,
+  pattern: new RegExp(
+    String.raw`\\[${quote}\\]|${quote === "'" ? SINGLE_QUOTE_OPEN : ""}${quote}(?:(?<path>(?:(?:[A-Za-z]:|~|\.{1,2})\\(?!\\)|\\\\[^${quote}\\\s]+\\(?![${quote}\\\s]))[^${quote}\r\n]*(?<!\s\\)|(?:\\[^${quote}\r\n]|[^${quote}\\\r\n])*)(?=${quote}(?![\p{Script=Latin}\p{N}]))|(?:\\.|[^${quote}\\\r\n])*)${quote}(?<position>(?::\d+){0,2})`,
+    "gu",
+  ),
+}));
 // The `:line` or `:line:col` that grep, ripgrep and Ruby backtraces follow with a colon and text.
 const POSITION_BEFORE_TEXT_PATTERN = /^.+?(?::\d+){1,2}(?=:)/u;
 const POSITIONS_ONLY_PATTERN = /^(?::\d+)+$/u;
@@ -152,6 +161,7 @@ function collectMatches(
 
   for (const rawMatch of line.matchAll(pattern)) {
     const quotedPath = rawMatch.groups?.path;
+    if (rawMatch.groups && (!quotedPath || !QUOTED_PATH_CONTENT_PATTERN.test(quotedPath))) continue;
     const raw =
       quotedPath === undefined ? rawMatch[0] : quotedPath + (rawMatch.groups?.position ?? "");
     const start = rawMatch.index + (quotedPath === undefined ? 0 : 1);
@@ -247,13 +257,15 @@ export function extractTerminalLinks(line: string): TerminalLinkMatch[] {
     end: match.index + match[0].length,
   }));
   const urlMatches = collectMatches(line, "url", URL_PATTERN, promptMatches);
-  const quotedMatches = collectMatches(line, "path", QUOTED_FILE_PATH_PATTERN, [
-    ...promptMatches,
-    ...urlMatches,
-  ]);
+  const existingMatches = [...promptMatches, ...urlMatches];
+  const quotedMatches: TerminalLinkMatch[] = [];
+  for (const match of QUOTED_SPAN_PATTERNS.flatMap(({ quote, pattern }) =>
+    line.includes(quote) ? collectMatches(line, "path", pattern, existingMatches) : [],
+  ).toSorted((a, b) => a.start - b.start)) {
+    if (match.start >= (quotedMatches.at(-1)?.end ?? -1)) quotedMatches.push(match);
+  }
   const pathMatches = collectMatches(line, "path", FILE_PATH_PATTERN, [
-    ...promptMatches,
-    ...urlMatches,
+    ...existingMatches,
     ...quotedMatches,
   ]);
   return [...promptMatches, ...urlMatches, ...quotedMatches, ...pathMatches]
