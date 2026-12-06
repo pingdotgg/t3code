@@ -217,14 +217,9 @@ export function issueTrackerBindingFor(
           (sub) => sub.key,
         ),
       );
-    const allOffered = new Set(
-      availableScopes.flatMap((entry) => (entry.subScopes ?? []).map((sub) => sub.key)),
-    );
     const primaryOffered = offeredByScope(scope);
-    const primaryMatches = nextSubScopes.some((key) => primaryOffered.has(key));
-    const hasUnlisted = nextSubScopes.some((key) => !allOffered.has(key));
-    // Keep default issue filing reachable when every selected sub-scope belongs only to an additional scope.
-    if (!primaryMatches && !hasUnlisted) {
+    // Keep default issue filing reachable when no known selected sub-scope belongs to the primary scope.
+    if (!nextSubScopes.some((key) => primaryOffered.has(key))) {
       const boundScopes = [scope, ...additionalScopes];
       const ownerScope = boundScopes.find((scopeKey) => {
         const offered = offeredByScope(scopeKey);
