@@ -3196,7 +3196,6 @@ const make = Effect.gen(function* () {
             : launchProfileId({
                 settings: placementSettings,
                 requested: requestedProfile,
-                role: input.role,
                 parentProfile: placementProfileOfTags(parent.thread.tags),
                 pinned,
               });

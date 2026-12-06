@@ -1213,6 +1213,22 @@ it.effect("records whether Auto machine selection placed a launched thread", () 
       launchInput({ command: "command:launch:pinned", thread: "thread:launch:pinned" }),
     );
     assert.isUndefined((yield* threads.getThreadShell(pinned.threadId))?.autoPlaced);
+
+    // The host picker pins a started thread where it is, or hands it back to Auto.
+    yield* threads.dispatch({
+      type: "thread.metadata.update",
+      commandId: CommandId.make("command:launch:pin-auto"),
+      threadId: auto.threadId,
+      autoPlaced: false,
+    });
+    assert.isUndefined((yield* threads.getThreadShell(auto.threadId))?.autoPlaced);
+    yield* threads.dispatch({
+      type: "thread.metadata.update",
+      commandId: CommandId.make("command:launch:unpin"),
+      threadId: pinned.threadId,
+      autoPlaced: true,
+    });
+    assert.isTrue((yield* threads.getThreadShell(pinned.threadId))?.autoPlaced);
   }).pipe(Effect.provide(harness.layer));
 });
 

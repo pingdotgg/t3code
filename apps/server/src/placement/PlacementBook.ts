@@ -14,6 +14,7 @@ import {
   placementEntryKey,
   type PlacementLoad,
   rankPlacementProfile,
+  resolvePlacementProfile,
 } from "@t3tools/shared/placement";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -291,7 +292,7 @@ export function decideProfile(
     readonly projectId?: ProjectId | null;
   },
 ): PlacementProfileDecision | null {
-  const profile = input.settings.placementProfiles[input.profileId];
+  const profile = resolvePlacementProfile(input.settings.placementProfiles, input.profileId);
   if (profile === undefined) return null;
   const decision = rankPlacementProfile({
     id: input.profileId,

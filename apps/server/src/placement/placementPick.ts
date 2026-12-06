@@ -7,7 +7,12 @@ import {
   type ServerSettings,
   type ThreadId,
 } from "@t3tools/contracts";
-import { placementAdmission, placementTag, sameEntry } from "@t3tools/shared/placement";
+import {
+  placementAdmission,
+  placementTag,
+  resolvePlacementProfile,
+  sameEntry,
+} from "@t3tools/shared/placement";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -81,7 +86,7 @@ export const staysInProfile = Effect.fn("placement.staysInProfile")(function* (
 ) {
   if (isPlacementPick(selection)) return true;
   const settings = yield* readSettings;
-  const profile = settings?.placementProfiles[profileId];
+  const profile = resolvePlacementProfile(settings?.placementProfiles, profileId);
   // A profile that is gone no longer schedules anything; leave its tag for the user to see.
   if (profile === undefined) return true;
   return profile.entries.some((entry) => sameEntry(entry.selection, selection));

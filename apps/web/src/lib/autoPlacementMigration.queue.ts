@@ -418,9 +418,20 @@ export function createAutoPlacementMigration<Thread extends MigrationThreadShell
     reconcile();
   };
 
+  /**
+   * Picks up the threads handed back to Auto on a Manual-only machine once they show the mark,
+   * as after turning the machine off.
+   */
+  const followAutoThreads = (environmentId: EnvironmentId) => {
+    if (isAvailableForAuto(deps.readSettings().weights, environmentId)) return;
+    discovering.add(environmentId);
+    reconcile();
+  };
+
   return {
     reconcile,
     setMachineWeight,
+    followAutoThreads,
     /** For tests: the threads still waiting to move. */
     pendingKeys: (): ReadonlyArray<string> => [...queue.keys()],
   };

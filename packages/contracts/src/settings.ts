@@ -41,7 +41,12 @@ import {
   ProviderOptionSelections,
 } from "./model.ts";
 import { ModelSelection } from "./modelSelection.ts";
-import { DEFAULT_PLACEMENT_POLICY, PlacementPolicy, PlacementProfiles } from "./placement.ts";
+import {
+  DEFAULT_PLACEMENT_POLICY,
+  PlacementPolicy,
+  PlacementProfiles,
+  PlacementProfilesUpdate,
+} from "./placement.ts";
 import { ProjectScript, type ProjectMutation } from "./project.ts";
 import { DEFAULT_RUNTIME_MODE, RuntimeMode } from "./providerPolicy.ts";
 import { BrowserProfile, BrowserProfileId, DEFAULT_BROWSER_PROFILE_ID } from "./browserProfile.ts";
@@ -2000,7 +2005,7 @@ export const ServerSettingsPatch = Schema.Struct({
   defaultRuntimeMode: Schema.optionalKey(RuntimeMode),
   fallbackModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
   fallbackToAvailableAccounts: Schema.optionalKey(Schema.Boolean),
-  placementProfiles: Schema.optionalKey(PlacementProfiles),
+  placementProfiles: Schema.optionalKey(PlacementProfilesUpdate),
   autoFavoritePlacementProfiles: Schema.optionalKey(Schema.Boolean),
   placementPolicy: Schema.optionalKey(PlacementPolicy),
   /** Replaces each project's override set; null removes it. Omitted providerInstances retains its stored value. */

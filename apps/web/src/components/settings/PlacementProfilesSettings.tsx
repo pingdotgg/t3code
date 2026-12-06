@@ -1,7 +1,8 @@
 import {
+  isPlacementPick,
+  isPlacementProfileEntry,
   type ModelSelection,
   PLACEMENT_INSTANCE_ID,
-  type PlacementPolicy,
   type PlacementProfiles,
 } from "@t3tools/contracts";
 import { createModelSelection, pickModelSelection } from "@t3tools/shared/model";
@@ -9,98 +10,143 @@ import { ArrowDownIcon, ArrowUpIcon, PlusIcon, Trash2Icon } from "lucide-react";
 import { useState } from "react";
 import { useGT } from "gt-react";
 
+import { cn } from "../../lib/utils";
 import { getCustomModelOptionsByInstance } from "../../modelSelection";
 import { providerInstanceEntriesFor } from "../../providerInstances";
 import { useEnvironmentProviders } from "../../state/environments";
 import { EMPTY_SERVER_PROVIDERS } from "../../state/server";
 import { ProviderModelPicker } from "../chat/ProviderModelPicker";
 import { TraitsPicker } from "../chat/TraitsPicker";
+import { PlacementProfilesIcon } from "../Icons";
 import { Button } from "../ui/button";
-import { Input } from "../ui/input";
-import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+import { DraftInput } from "../ui/draft-input";
+import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "../ui/empty";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Switch } from "../ui/switch";
 import {
   addPlacementEntry,
   addPlacementProfile,
+  addPlacementProfileEntry,
+  listablePlacementProfiles,
   movePlacementEntry,
-  PLACEMENT_ROLES,
   removePlacementEntry,
   removePlacementProfile,
   renamePlacementProfile,
   replacePlacementEntrySelection,
   setPlacementEntryEnabled,
-  setRoleProfile,
 } from "./PlacementProfilesSettings.logic";
+import { SettingsGroup } from "./SettingsGroup";
 import { useSettingsScope } from "./SettingsScopeContext";
-import { SETTINGS_PICKER_TRIGGER_CLASSNAME, SettingsRow, SettingsSection } from "./settingsLayout";
+import {
+  SETTINGS_PICKER_TRIGGER_CLASSNAME,
+  SettingsPageContainer,
+  SettingsRow,
+  SettingsSection,
+} from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
 import {
   useScopedSettings,
   useScopedSettingsMixed,
+  useScopedSettingsWriteAllowed,
   useUpdateScopedSettings,
 } from "./useScopedSettings";
 
-const INHERIT = "__inherit__";
+const profileIcon = <PlacementProfilesIcon className="size-5 shrink-0" />;
+
+export function PlacementProfilesSettingsPanel() {
+  return (
+    <SettingsPageContainer className="@container/profiles">
+      <PlacementProfilesSettings />
+    </SettingsPageContainer>
+  );
+}
 
 /**
  * Placement profiles live in each environment's own settings and every server schedules its own
  * threads. In the All environments scope a save writes the whole inventory to each of them.
  */
-export function PlacementProfilesSettings() {
+function PlacementProfilesSettings() {
   const gt = useGT();
   const searchableSetting = useSearchableSetting();
-  const { target } = useSettingsScope();
+  const { target, scope } = useSettingsScope();
+  // Rows say why they are inert; the list's own add and delete controls only turn off.
+  const readOnly =
+    !useScopedSettingsWriteAllowed() || scope.kind === "project" || scope.kind === "checkout";
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
-  const mixed = useScopedSettingsMixed(["placementProfiles", "placementPolicy"]);
+  const mixed = useScopedSettingsMixed(["placementProfiles"]);
   const providersByEnvironment = useEnvironmentProviders();
   const providers =
     (target ? providersByEnvironment.get(target.environmentId) : undefined) ??
     EMPTY_SERVER_PROVIDERS;
-  // A profile lists real accounts; the placement instance stands for the profiles themselves.
-  const entries = providerInstanceEntriesFor(providers, settings, null).filter(
-    (entry) => entry.instanceId !== PLACEMENT_INSTANCE_ID,
-  );
-  const [newLabel, setNewLabel] = useState("");
+  const allEntries = providerInstanceEntriesFor(providers, settings, null);
+  // The placement instance offers the profiles themselves; only adding to a list picks one.
+  const entries = allEntries.filter((entry) => entry.instanceId !== PLACEMENT_INSTANCE_ID);
+  const placementEntry = allEntries.find((entry) => entry.instanceId === PLACEMENT_INSTANCE_ID);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
   const profilesSetting = searchableSetting("placement-profiles");
-  const rolesSetting = searchableSetting("placement-role-profiles");
   const profiles = settings.placementProfiles;
-  const policy = settings.placementPolicy;
   const profileIds = Object.keys(profiles);
+  const shownId = selectedId !== null && selectedId in profiles ? selectedId : profileIds[0];
+  const shown = shownId === undefined ? undefined : profiles[shownId];
+  const listable = shownId === undefined ? [] : listablePlacementProfiles(profiles, shownId);
+  const addEntries =
+    placementEntry === undefined || listable.length === 0
+      ? entries
+      : [
+          ...entries,
+          {
+            ...placementEntry,
+            models: placementEntry.models.filter((model) => listable.includes(model.slug)),
+          },
+        ];
   const saveProfiles = (placementProfiles: PlacementProfiles) =>
     updateSettings({ placementProfiles });
-  const savePolicy = (placementPolicy: PlacementPolicy) => updateSettings({ placementPolicy });
   const firstEntry = entries[0];
   const addProfile = () => {
-    if (newLabel.trim().length === 0) return;
-    saveProfiles(addPlacementProfile(profiles, newLabel).profiles);
-    setNewLabel("");
+    if (readOnly) return;
+    const added = addPlacementProfile(profiles, gt({ context: "default name prefix" })`Profile`);
+    saveProfiles(added.profiles);
+    setSelectedId(added.id);
   };
 
   const accountPicker = (input: {
     readonly selection: ModelSelection | null;
     readonly label: string;
     readonly triggerLabel?: string;
+    readonly instanceEntries?: typeof entries;
     readonly onPick: (selection: ModelSelection) => void;
   }) => {
-    const shown =
+    const instanceEntries = input.instanceEntries ?? entries;
+    const picked =
       input.selection ?? (firstEntry ? { instanceId: firstEntry.instanceId, model: "" } : null);
-    if (shown === null) return null;
-    const entry = entries.find((candidate) => candidate.instanceId === shown.instanceId);
+    if (picked === null) return null;
+    const entry = instanceEntries.find((candidate) => candidate.instanceId === picked.instanceId);
     return (
       <div className="flex min-w-0 flex-wrap items-center gap-1.5">
         <ProviderModelPicker
           environmentId={target?.environmentId ?? null}
-          activeInstanceId={shown.instanceId}
-          model={shown.model}
+          activeInstanceId={picked.instanceId}
+          model={picked.model}
           lockedProvider={null}
-          instanceEntries={entries}
-          modelOptionsByInstance={getCustomModelOptionsByInstance(
-            settings,
-            providers,
-            shown.instanceId,
-            shown.model,
-          )}
+          instanceEntries={instanceEntries}
+          modelOptionsByInstance={
+            new Map(
+              [
+                ...getCustomModelOptionsByInstance(
+                  settings,
+                  providers,
+                  picked.instanceId,
+                  picked.model,
+                ),
+              ].map(([instanceId, options]) => [
+                instanceId,
+                instanceId === PLACEMENT_INSTANCE_ID
+                  ? options.filter((option) => listable.includes(option.slug))
+                  : options,
+              ]),
+            )
+          }
           triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
           triggerAriaLabel={input.label}
           {...(input.triggerLabel === undefined ? {} : { triggerLabel: input.triggerLabel })}
@@ -127,192 +173,248 @@ export function PlacementProfilesSettings() {
     );
   };
 
+  const addProfileLabel = gt`Add profile`;
+
   return (
-    <>
-      <SettingsSection
-        id={profilesSetting.id}
-        title={profilesSetting.title}
-        description={gt`Threads in a profile run on its first account with usage left and move to the next one when it runs out. Each environment schedules its own threads.`}
-      >
-        {profileIds.map((id) => {
-          const profile = profiles[id]!;
-          return (
-            <SettingsRow
-              key={id}
-              serverScoped
-              settingKeys={["placementProfiles"]}
-              title={
-                <Input
-                  key={`${id}:${profile.label}`}
-                  size="sm"
-                  className="max-w-56"
-                  aria-label={gt`Profile name`}
-                  defaultValue={profile.label}
-                  onBlur={(event) => {
-                    if (event.target.value.trim() !== profile.label) {
-                      saveProfiles(renamePlacementProfile(profiles, id, event.target.value));
-                    }
-                  }}
-                />
-              }
-              description={gt`Tag placement:${{ id }}. Accounts are tried from the top.`}
-              control={
-                <Button
-                  size="icon-xs"
-                  variant="ghost"
-                  aria-label={gt`Delete profile ${{ profile: profile.label }}`}
-                  onClick={() => updateSettings(removePlacementProfile(profiles, policy, id))}
-                >
-                  <Trash2Icon />
-                </Button>
-              }
+    <SettingsSection
+      id={profilesSetting.id}
+      title={profilesSetting.title}
+      variant="plain"
+      description={
+        mixed
+          ? gt`The selected environments have different profiles. Saving replaces them all with the profiles shown here.`
+          : gt`Threads in a profile run on its first account with usage left and move to the next one when it runs out. Each environment schedules its own threads.`
+      }
+      titleAction={
+        <SharedTooltipTrigger
+          render={
+            <Button
+              size="icon-xs"
+              variant="ghost-muted"
+              aria-label={addProfileLabel}
+              disabled={readOnly}
+              onClick={addProfile}
             >
-              <ol className="flex flex-col gap-1.5 pb-3">
-                {profile.entries.map((entry, index) => (
-                  <li
-                    key={`${entry.selection.instanceId}/${entry.selection.model}`}
-                    className="flex flex-wrap items-center gap-1.5"
+              <PlusIcon />
+            </Button>
+          }
+          label={addProfileLabel}
+        />
+      }
+    >
+      <SettingsGroup
+        divided={false}
+        className="overflow-hidden @min-[48rem]/profiles:grid @min-[48rem]/profiles:min-h-80 @min-[48rem]/profiles:grid-cols-[17rem_minmax(0,1fr)]"
+      >
+        <div className="divide-y divide-border/50 border-b border-border/60 bg-muted/10 @min-[48rem]/profiles:border-r @min-[48rem]/profiles:border-b-0">
+          {profileIds.map((id) => {
+            const profile = profiles[id]!;
+            const selected = id === shownId;
+            const enabledCount = profile.entries.filter((entry) => entry.enabled).length;
+            return (
+              <button
+                key={id}
+                type="button"
+                aria-pressed={selected}
+                onClick={() => setSelectedId(id)}
+                className={cn(
+                  "flex min-h-14 w-full cursor-pointer items-center gap-3 px-3 py-3 text-left transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring sm:px-4",
+                  selected ? "bg-foreground/[0.06]" : "hover:bg-muted/25",
+                )}
+              >
+                {profileIcon}
+                <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">
+                  {profile.label}
+                </span>
+                <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
+                  {enabledCount}/{profile.entries.length}
+                </span>
+              </button>
+            );
+          })}
+          {readOnly ? null : (
+            <button
+              type="button"
+              className="flex w-full cursor-pointer items-center gap-3 px-3 py-3 text-left text-sm text-muted-foreground transition-colors outline-none hover:bg-muted/25 hover:text-foreground focus-visible:bg-muted/25 focus-visible:text-foreground sm:px-4"
+              onClick={addProfile}
+            >
+              <PlusIcon className="size-4 shrink-0" />
+              {addProfileLabel}
+            </button>
+          )}
+        </div>
+
+        <div data-profile-detail className="min-w-0">
+          {shownId !== undefined && shown !== undefined ? (
+            <div className="space-y-6 py-4">
+              <SettingsSection
+                title={shown.label}
+                icon={profileIcon}
+                headerAction={
+                  <Button
+                    size="icon-xs"
+                    variant="ghost-destructive"
+                    aria-label={gt`Delete profile ${{ profile: shown.label }}`}
+                    disabled={readOnly}
+                    onClick={() => saveProfiles(removePlacementProfile(profiles, shownId))}
                   >
-                    <span className="w-5 text-end text-xs text-muted-foreground tabular-nums">
-                      {index + 1}
-                    </span>
-                    {accountPicker({
-                      selection: entry.selection,
-                      label: gt`Account ${{ position: index + 1 }}`,
-                      onPick: (selection) =>
-                        saveProfiles(
-                          replacePlacementEntrySelection(profiles, id, index, selection),
-                        ),
-                    })}
-                    <Switch
-                      aria-label={gt`Use account ${{ position: index + 1 }}`}
-                      checked={entry.enabled}
-                      onCheckedChange={(enabled) =>
-                        saveProfiles(setPlacementEntryEnabled(profiles, id, index, enabled))
+                    <Trash2Icon />
+                  </Button>
+                }
+              >
+                <SettingsRow
+                  serverScoped
+                  settingKeys={["placementProfiles"]}
+                  mixed={mixed}
+                  title={gt`Profile name`}
+                  description={gt`Pick a profile in the model picker, or pass it to a delegated task.`}
+                  control={
+                    <DraftInput
+                      key={shownId}
+                      size="sm"
+                      className="min-w-0 flex-1 @min-[32rem]/settings-row:w-56"
+                      aria-label={gt`Profile name`}
+                      value={shown.label}
+                      onCommit={(label) =>
+                        saveProfiles(renamePlacementProfile(profiles, shownId, label))
                       }
                     />
-                    <Button
-                      size="icon-xs"
-                      variant="ghost"
-                      aria-label={gt`Move account ${{ position: index + 1 }} up`}
-                      disabled={index === 0}
-                      onClick={() => saveProfiles(movePlacementEntry(profiles, id, index, -1))}
-                    >
-                      <ArrowUpIcon />
-                    </Button>
-                    <Button
-                      size="icon-xs"
-                      variant="ghost"
-                      aria-label={gt`Move account ${{ position: index + 1 }} down`}
-                      disabled={index === profile.entries.length - 1}
-                      onClick={() => saveProfiles(movePlacementEntry(profiles, id, index, 1))}
-                    >
-                      <ArrowDownIcon />
-                    </Button>
-                    <Button
-                      size="icon-xs"
-                      variant="ghost"
-                      aria-label={gt`Remove account ${{ position: index + 1 }}`}
-                      onClick={() => saveProfiles(removePlacementEntry(profiles, id, index))}
-                    >
-                      <Trash2Icon />
-                    </Button>
-                  </li>
-                ))}
-                <li className="flex items-center gap-1.5 ps-6.5">
-                  {accountPicker({
-                    selection: null,
-                    label: gt`Add an account`,
-                    triggerLabel: gt`Add an account`,
-                    onPick: (selection) => saveProfiles(addPlacementEntry(profiles, id, selection)),
-                  })}
-                </li>
-              </ol>
-            </SettingsRow>
-          );
-        })}
-        <SettingsRow
-          serverScoped
-          settingKeys={["placementProfiles"]}
-          mixed={mixed}
-          title={gt`New profile`}
-          description={
-            mixed
-              ? gt`The selected environments have different profiles. Saving replaces them all with the profiles shown here.`
-              : gt`Pick a profile in the model picker, or let delegated tasks use one by role.`
-          }
-          control={
-            <div className="flex items-center gap-1.5">
-              <Input
-                size="sm"
-                className="w-40"
-                aria-label={gt`New profile name`}
-                placeholder={gt`New profile name`}
-                value={newLabel}
-                onChange={(event) => setNewLabel(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter") addProfile();
-                }}
-              />
-              <Button
-                size="compact"
-                variant="outline"
-                disabled={newLabel.trim().length === 0}
-                onClick={addProfile}
-              >
-                <PlusIcon />
-                {gt({ context: "verb, creates a placement profile" })`Add`}
-              </Button>
-            </div>
-          }
-        />
-      </SettingsSection>
-      {profileIds.length > 0 ? (
-        <SettingsSection
-          id={rolesSetting.id}
-          title={rolesSetting.title}
-          description={gt`The profile a delegated task with this role runs in. Inherit uses the parent thread's profile.`}
-        >
-          {PLACEMENT_ROLES.map((role) => (
-            <SettingsRow
-              key={role}
-              serverScoped
-              settingKeys={["placementPolicy"]}
-              mixed={mixed}
-              title={<code>{role}</code>}
-              control={
-                <Select
-                  value={policy.roleProfiles[role] ?? INHERIT}
-                  onValueChange={(value) => {
-                    if (value === null) return;
-                    savePolicy(setRoleProfile(policy, role, value === INHERIT ? null : value));
-                  }}
+                  }
+                />
+                <SettingsRow
+                  serverScoped
+                  settingKeys={["placementProfiles"]}
+                  mixed={mixed}
+                  title={gt`Providers`}
+                  description={gt`Tried from the top. A profile in the list stands for its own providers at that place. Profiles cannot list each other in a loop.`}
                 >
-                  <SelectTrigger size="sm" aria-label={gt`Profile for ${{ role }} tasks`}>
-                    <SelectValue>
-                      {(value: string | null) =>
-                        value === null || value === INHERIT
-                          ? gt({ context: "use the parent thread's placement profile" })`Inherit`
-                          : (profiles[value]?.label ?? value)
-                      }
-                    </SelectValue>
-                  </SelectTrigger>
-                  <SelectPopup align="end" alignItemWithTrigger={false}>
-                    <SelectItem value={INHERIT}>
-                      {gt({ context: "use the parent thread's placement profile" })`Inherit`}
-                    </SelectItem>
-                    {profileIds.map((profileId) => (
-                      <SelectItem key={profileId} value={profileId}>
-                        {profiles[profileId]!.label}
-                      </SelectItem>
-                    ))}
-                  </SelectPopup>
-                </Select>
-              }
-            />
-          ))}
-        </SettingsSection>
-      ) : null}
-    </>
+                  <ol className="-mx-3 mt-3 divide-y divide-border/50 border-t border-border/50 sm:-mx-4">
+                    {shown.entries.map((entry, index) => {
+                      const listed = isPlacementProfileEntry(entry)
+                        ? profiles[entry.profile]
+                        : undefined;
+                      return (
+                        <li
+                          key={
+                            isPlacementProfileEntry(entry)
+                              ? `profile:${entry.profile}`
+                              : `${entry.selection.instanceId}/${entry.selection.model}`
+                          }
+                          className={cn(
+                            "flex flex-wrap items-center gap-2 px-3 py-2 sm:px-4",
+                            !entry.enabled && "opacity-60",
+                          )}
+                        >
+                          <span className="w-5 shrink-0 text-end text-xs text-muted-foreground tabular-nums">
+                            {index + 1}
+                          </span>
+                          <div className="min-w-0 flex-1">
+                            {isPlacementProfileEntry(entry) ? (
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                aria-label={gt`Open profile ${{ profile: listed?.label ?? entry.profile }}`}
+                                onClick={() => setSelectedId(entry.profile)}
+                              >
+                                <PlacementProfilesIcon />
+                                {listed?.label ?? entry.profile}
+                              </Button>
+                            ) : (
+                              accountPicker({
+                                selection: entry.selection,
+                                label: gt`Account ${{ position: index + 1 }}`,
+                                onPick: (selection) =>
+                                  saveProfiles(
+                                    replacePlacementEntrySelection(
+                                      profiles,
+                                      shownId,
+                                      index,
+                                      selection,
+                                    ),
+                                  ),
+                              })
+                            )}
+                          </div>
+                          <div className="flex shrink-0 items-center gap-0.5">
+                            <Button
+                              size="icon-xs"
+                              variant="ghost-muted"
+                              aria-label={gt`Move account ${{ position: index + 1 }} up`}
+                              disabled={index === 0}
+                              onClick={() =>
+                                saveProfiles(movePlacementEntry(profiles, shownId, index, -1))
+                              }
+                            >
+                              <ArrowUpIcon />
+                            </Button>
+                            <Button
+                              size="icon-xs"
+                              variant="ghost-muted"
+                              aria-label={gt`Move account ${{ position: index + 1 }} down`}
+                              disabled={index === shown.entries.length - 1}
+                              onClick={() =>
+                                saveProfiles(movePlacementEntry(profiles, shownId, index, 1))
+                              }
+                            >
+                              <ArrowDownIcon />
+                            </Button>
+                            <Button
+                              size="icon-xs"
+                              variant="ghost-destructive"
+                              aria-label={gt`Remove account ${{ position: index + 1 }}`}
+                              onClick={() =>
+                                saveProfiles(removePlacementEntry(profiles, shownId, index))
+                              }
+                            >
+                              <Trash2Icon />
+                            </Button>
+                          </div>
+                          <Switch
+                            aria-label={gt`Use account ${{ position: index + 1 }}`}
+                            checked={entry.enabled}
+                            onCheckedChange={(enabled) =>
+                              saveProfiles(
+                                setPlacementEntryEnabled(profiles, shownId, index, enabled),
+                              )
+                            }
+                          />
+                        </li>
+                      );
+                    })}
+                    <li className="flex flex-wrap items-center gap-2 px-3 py-2 sm:px-4">
+                      <PlusIcon className="size-5 shrink-0 p-0.5 text-muted-foreground" />
+                      {accountPicker({
+                        selection: null,
+                        label: gt`Add a provider`,
+                        triggerLabel: gt`Add a provider`,
+                        instanceEntries: addEntries,
+                        onPick: (selection) =>
+                          saveProfiles(
+                            isPlacementPick(selection)
+                              ? addPlacementProfileEntry(profiles, shownId, selection.model)
+                              : addPlacementEntry(profiles, shownId, selection),
+                          ),
+                      })}
+                    </li>
+                  </ol>
+                </SettingsRow>
+              </SettingsSection>
+            </div>
+          ) : (
+            <Empty size="compact">
+              <EmptyMedia variant="icon">
+                <PlacementProfilesIcon />
+              </EmptyMedia>
+              <EmptyHeader>
+                <EmptyTitle>{gt`No profiles yet`}</EmptyTitle>
+                <EmptyDescription>
+                  {gt`Pick a profile in the model picker, or pass it to a delegated task.`}
+                </EmptyDescription>
+              </EmptyHeader>
+            </Empty>
+          )}
+        </div>
+      </SettingsGroup>
+    </SettingsSection>
   );
 }

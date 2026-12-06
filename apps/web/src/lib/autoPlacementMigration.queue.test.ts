@@ -354,6 +354,19 @@ describe("moves this client did not start", () => {
     expect(migration.pendingKeys()).toEqual([]);
   });
 
+  it("moves a thread handed back to Auto on a Manual-only machine once it shows the mark", async () => {
+    const { state, starts, migration } = harness({ weights: { [SOURCE]: 0 } });
+    state.thread = { ...state.thread, autoPlaced: false };
+    migration.followAutoThreads(SOURCE);
+    await flush();
+    expect(starts).toEqual([]);
+
+    state.thread = { ...state.thread, autoPlaced: true };
+    migration.reconcile();
+    await flush();
+    expect(starts.map((start) => start.target)).toEqual([TARGET]);
+  });
+
   it("does not pass a thread back and forth between two clients with opposite settings", async () => {
     // Client A turns SOURCE off and moves the thread to TARGET.
     const a = harness({ targets: [option(TARGET)] });

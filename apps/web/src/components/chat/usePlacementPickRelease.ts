@@ -5,7 +5,7 @@ import {
   type ScopedThreadRef,
   type ServerSettings,
 } from "@t3tools/contracts";
-import { sameEntry } from "@t3tools/shared/placement";
+import { resolvePlacementProfile, sameEntry } from "@t3tools/shared/placement";
 import { useEffect } from "react";
 
 import { useComposerDraftStore } from "../../composerDraftStore";
@@ -32,7 +32,7 @@ export function usePlacementPickRelease(input: {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the persisted composer draft in step with the server, which moves the thread onto one of the profile's accounts
   useEffect(() => {
     if (threadRef === null || pick === null || !threadStarted || !threadModelSelection) return;
-    const profile = placementProfiles?.[pick.model];
+    const profile = resolvePlacementProfile(placementProfiles, pick.model);
     if (!profile?.entries.some((entry) => sameEntry(entry.selection, threadModelSelection))) {
       return;
     }

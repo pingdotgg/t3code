@@ -5,24 +5,17 @@ import * as Effect from "effect/Effect";
 import { decideProfile, PlacementBookRef } from "./PlacementBook.ts";
 
 /**
- * The profile a new thread joins: the one asked for, else the delegated role's, else the
- * parent's. A pinned model joins none, and so does `requested: ""`.
+ * The profile a new thread joins: the one asked for, else the parent's. A pinned model joins
+ * none, and so does `requested: ""`.
  */
 export function launchProfileId(input: {
   readonly settings: ServerSettings;
   readonly requested?: string | undefined;
-  readonly role?: string | undefined;
   readonly parentProfile?: string | null;
   readonly pinned: boolean;
 }): string | null {
   if (input.pinned || input.requested === "") return null;
-  const profileId =
-    input.requested ??
-    (input.role === undefined
-      ? undefined
-      : input.settings.placementPolicy.roleProfiles[input.role]) ??
-    input.parentProfile ??
-    null;
+  const profileId = input.requested ?? input.parentProfile ?? null;
   if (profileId === null) return null;
   return input.settings.placementProfiles[profileId] === undefined ? null : profileId;
 }

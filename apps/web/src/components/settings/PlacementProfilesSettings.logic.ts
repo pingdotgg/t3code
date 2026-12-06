@@ -1,13 +1,12 @@
 import {
+  isPlacementProfileEntry,
   type ModelSelection,
-  OrchestratorMcpTaskRole,
-  type PlacementPolicy,
+  placementProfileCycle,
   type PlacementProfiles,
 } from "@t3tools/contracts";
 import { sameEntry } from "@t3tools/shared/placement";
 
-/** The `delegate_task` roles a profile can be the default for. */
-export const PLACEMENT_ROLES = OrchestratorMcpTaskRole.literals;
+type Entries = PlacementProfiles[string]["entries"];
 
 const MAX_PROFILE_ID_LENGTH = 40;
 
@@ -30,29 +29,38 @@ export function placementProfileIdFor(label: string, taken: Iterable<string>): s
   }
 }
 
-export function addPlacementProfile(profiles: PlacementProfiles, label: string) {
-  const trimmed = label.trim();
-  const id = placementProfileIdFor(trimmed, Object.keys(profiles));
-  return { id, profiles: { ...profiles, [id]: { label: trimmed || id, entries: [] } } };
+/** Adds an empty profile named "<base> <n>" with the first number no profile uses yet. */
+export function addPlacementProfile(profiles: PlacementProfiles, base: string) {
+  const labels = new Set(Object.values(profiles).map((profile) => profile.label));
+  let number = Object.keys(profiles).length + 1;
+  while (labels.has(`${base} ${number}`)) number += 1;
+  const label = `${base} ${number}`;
+  const id = placementProfileIdFor(label, Object.keys(profiles));
+  return { id, profiles: { ...profiles, [id]: { label, entries: [] } } };
 }
 
-/** Removes a profile and every role default that named it. */
-export function removePlacementProfile(
-  profiles: PlacementProfiles,
-  policy: PlacementPolicy,
-  id: string,
-) {
+/** Removes a profile and every listing of it in other profiles. */
+export function removePlacementProfile(profiles: PlacementProfiles, id: string) {
   const { [id]: _removed, ...rest } = profiles;
-  const roleProfiles = Object.fromEntries(
-    Object.entries(policy.roleProfiles).filter(([, profileId]) => profileId !== id),
+  return Object.fromEntries(
+    Object.entries(rest).map(([otherId, profile]) => [
+      otherId,
+      profile.entries.some((entry) => isPlacementProfileEntry(entry) && entry.profile === id)
+        ? {
+            ...profile,
+            entries: profile.entries.filter(
+              (entry) => !(isPlacementProfileEntry(entry) && entry.profile === id),
+            ),
+          }
+        : profile,
+    ]),
   );
-  return { placementProfiles: rest, placementPolicy: { ...policy, roleProfiles } };
 }
 
 function updateEntries(
   profiles: PlacementProfiles,
   id: string,
-  update: (entries: PlacementProfiles[string]["entries"]) => PlacementProfiles[string]["entries"],
+  update: (entries: Entries) => Entries,
 ): PlacementProfiles {
   const profile = profiles[id];
   if (profile === undefined) return profiles;
@@ -66,6 +74,12 @@ export function renamePlacementProfile(profiles: PlacementProfiles, id: string, 
   return { ...profiles, [id]: { ...profile, label: trimmed } };
 }
 
+const listsAccount = (entries: Entries, selection: ModelSelection, except?: number) =>
+  entries.some(
+    (entry, at) =>
+      at !== except && !isPlacementProfileEntry(entry) && sameEntry(entry.selection, selection),
+  );
+
 /** Appends an account; one the profile already lists stays where it is. */
 export function addPlacementEntry(
   profiles: PlacementProfiles,
@@ -73,9 +87,31 @@ export function addPlacementEntry(
   selection: ModelSelection,
 ) {
   return updateEntries(profiles, id, (entries) =>
-    entries.some((entry) => sameEntry(entry.selection, selection))
+    listsAccount(entries, selection) ? entries : [...entries, { selection, enabled: true }],
+  );
+}
+
+/** The profiles `id` can list: not itself, not one it lists already, none that would loop. */
+export function listablePlacementProfiles(profiles: PlacementProfiles, id: string) {
+  const listed = new Set(
+    (profiles[id]?.entries ?? []).flatMap((entry) =>
+      isPlacementProfileEntry(entry) ? [entry.profile] : [],
+    ),
+  );
+  return Object.keys(profiles).filter(
+    (candidate) =>
+      candidate !== id &&
+      !listed.has(candidate) &&
+      placementProfileCycle(addPlacementProfileEntry(profiles, id, candidate)) === null,
+  );
+}
+
+/** Appends another profile, whose accounts are then tried at that place in the list. */
+export function addPlacementProfileEntry(profiles: PlacementProfiles, id: string, profile: string) {
+  return updateEntries(profiles, id, (entries) =>
+    entries.some((entry) => isPlacementProfileEntry(entry) && entry.profile === profile)
       ? entries
-      : [...entries, { selection, enabled: true }],
+      : [...entries, { profile, enabled: true }],
   );
 }
 
@@ -86,9 +122,11 @@ export function replacePlacementEntrySelection(
   selection: ModelSelection,
 ) {
   return updateEntries(profiles, id, (entries) =>
-    entries.some((entry, other) => other !== index && sameEntry(entry.selection, selection))
+    listsAccount(entries, selection, index)
       ? entries
-      : entries.map((entry, at) => (at === index ? { ...entry, selection } : entry)),
+      : entries.map((entry, at) =>
+          at === index && !isPlacementProfileEntry(entry) ? { ...entry, selection } : entry,
+        ),
   );
 }
 
@@ -121,13 +159,4 @@ export function movePlacementEntry(
 
 export function removePlacementEntry(profiles: PlacementProfiles, id: string, index: number) {
   return updateEntries(profiles, id, (entries) => entries.filter((_, at) => at !== index));
-}
-
-/** `null` lets the role inherit the parent thread's profile. */
-export function setRoleProfile(policy: PlacementPolicy, role: string, profileId: string | null) {
-  const { [role]: _previous, ...rest } = policy.roleProfiles;
-  return {
-    ...policy,
-    roleProfiles: profileId === null ? rest : { ...rest, [role]: profileId },
-  };
 }

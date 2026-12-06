@@ -1,5 +1,4 @@
 import {
-  DEFAULT_PLACEMENT_POLICY,
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
   type PlacementProfiles,
@@ -11,13 +10,14 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   addPlacementEntry,
   addPlacementProfile,
+  addPlacementProfileEntry,
+  listablePlacementProfiles,
   movePlacementEntry,
   placementProfileIdFor,
   removePlacementEntry,
   removePlacementProfile,
   replacePlacementEntrySelection,
   setPlacementEntryEnabled,
-  setRoleProfile,
 } from "./PlacementProfilesSettings.logic";
 import { planScopedSettingsPatch } from "./scopedSettings";
 import { resolveSettingsScope } from "./settingsScope";
@@ -36,22 +36,28 @@ const coding: PlacementProfiles = {
   },
 };
 
+const models = (profiles: PlacementProfiles, id: string) =>
+  profiles[id]!.entries.map((entry) =>
+    "profile" in entry ? entry.profile : entry.selection.model,
+  );
+
 describe("placement profile editing", () => {
-  it("derives a unique id from the label", () => {
+  it("names a new profile with the next free number and derives its id", () => {
     expect(placementProfileIdFor("Deep Review!", [])).toBe("deep-review");
     expect(placementProfileIdFor("Coding", ["coding", "coding-2"])).toBe("coding-3");
     expect(placementProfileIdFor("✨", [])).toBe("profile");
-    const added = addPlacementProfile(coding, " Research ");
-    expect(added.id).toBe("research");
-    expect(added.profiles.research).toEqual({ label: "Research", entries: [] });
+    const added = addPlacementProfile(coding, "Profile");
+    expect(added.id).toBe("profile-2");
+    expect(added.profiles["profile-2"]).toEqual({ label: "Profile 2", entries: [] });
+    const next = addPlacementProfile(added.profiles, "Profile");
+    expect(next.profiles[next.id]!.label).toBe("Profile 3");
   });
 
   it("orders, toggles, swaps and removes accounts without duplicates", () => {
     expect(
       addPlacementEntry(coding, "coding", claude("claude-a/opus")).coding!.entries,
     ).toHaveLength(2);
-    const moved = movePlacementEntry(coding, "coding", 1, -1);
-    expect(moved.coding!.entries.map((entry) => entry.selection.model)).toEqual([
+    expect(models(movePlacementEntry(coding, "coding", 1, -1), "coding")).toEqual([
       "claude-b/opus",
       "claude-a/opus",
     ]);
@@ -62,23 +68,38 @@ describe("placement profile editing", () => {
     expect(replacePlacementEntrySelection(coding, "coding", 0, b)).toEqual(coding);
     const withEffort = { ...a, options: [{ id: "effort", value: "high" }] };
     expect(
-      replacePlacementEntrySelection(coding, "coding", 0, withEffort).coding!.entries[0]!.selection,
-    ).toEqual(withEffort);
+      replacePlacementEntrySelection(coding, "coding", 0, withEffort).coding!.entries[0],
+    ).toEqual({ selection: withEffort, enabled: true });
     expect(removePlacementEntry(coding, "coding", 0).coding!.entries).toEqual([
       { selection: b, enabled: true },
     ]);
   });
 
-  it("drops role defaults that named a removed profile", () => {
-    const policy = setRoleProfile(
-      setRoleProfile(DEFAULT_PLACEMENT_POLICY, "review", "coding"),
-      "research",
-      "other",
-    );
-    const removed = removePlacementProfile(coding, policy, "coding");
-    expect(removed.placementProfiles).toEqual({});
-    expect(removed.placementPolicy.roleProfiles).toEqual({ research: "other" });
-    expect(setRoleProfile(policy, "research", null).roleProfiles).toEqual({ review: "coding" });
+  it("lists other profiles among the accounts, never in a loop, and drops a removed one", () => {
+    let profiles: PlacementProfiles = {
+      ...coding,
+      all: { label: "All", entries: [] },
+      review: { label: "Review", entries: [] },
+    };
+    profiles = addPlacementProfileEntry(profiles, "all", "review");
+    profiles = addPlacementEntry(profiles, "all", a);
+    profiles = addPlacementProfileEntry(profiles, "all", "coding");
+    profiles = addPlacementProfileEntry(profiles, "coding", "review");
+    expect(models(profiles, "all")).toEqual(["review", "claude-a/opus", "coding"]);
+    expect(models(movePlacementEntry(profiles, "all", 2, -1), "all")).toEqual([
+      "review",
+      "coding",
+      "claude-a/opus",
+    ]);
+    // review is under all and coding, so it may list neither; coding may not list all.
+    expect(listablePlacementProfiles(profiles, "review")).toEqual([]);
+    expect(listablePlacementProfiles(profiles, "coding")).toEqual([]);
+    expect(listablePlacementProfiles(profiles, "all")).toEqual([]);
+
+    const removed = removePlacementProfile(profiles, "review");
+    expect(Object.keys(removed)).toEqual(["coding", "all"]);
+    expect(models(removed, "all")).toEqual(["claude-a/opus", "coding"]);
+    expect(removed.coding).toEqual(coding.coding);
   });
 });
 
@@ -91,19 +112,16 @@ describe("placement profiles in the All environments scope", () => {
   });
   const environments = [machine("Laptop"), machine("Server"), machine("Asleep", false)];
 
-  it("writes the whole inventory and policy to every connected environment", () => {
-    const placementProfiles = addPlacementProfile(coding, "Research").profiles;
-    const placementPolicy = setRoleProfile(DEFAULT_PLACEMENT_POLICY, "research", "research");
+  it("writes the whole inventory to every connected environment", () => {
+    const placementProfiles = addPlacementProfile(coding, "Profile").profiles;
     const plan = planScopedSettingsPatch(resolveSettingsScope({}, [], environments), environments, {
       placementProfiles,
-      placementPolicy,
     });
     expect(plan.unavailableReason).toBeNull();
     expect(plan.serverWrites.map((write) => write.environmentId)).toEqual(["Laptop", "Server"]);
     for (const write of plan.serverWrites) {
       const saved = applyServerSettingsPatch(write.previous, write.patch);
-      expect(Object.keys(saved.placementProfiles)).toEqual(["coding", "research"]);
-      expect(saved.placementPolicy.roleProfiles).toEqual({ research: "research" });
+      expect(Object.keys(saved.placementProfiles)).toEqual(["coding", "profile-2"]);
     }
   });
 

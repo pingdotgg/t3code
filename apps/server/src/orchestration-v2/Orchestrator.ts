@@ -5567,8 +5567,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                     snooze: command.limitRecovery.snooze ?? previousRecovery?.snooze ?? false,
                     requestId: command.commandId,
                   };
+          const { autoPlaced: _autoPlaced, ...pinned } = thread;
+          const placed =
+            command.autoPlaced === undefined
+              ? thread
+              : command.autoPlaced
+                ? { ...thread, autoPlaced: true }
+                : pinned;
           return {
-            ...thread,
+            ...placed,
             ...(command.title === undefined ? {} : { title: command.title, titleRenamed: true }),
             ...(command.limitRecovery === undefined ? {} : { limitRecovery }),
             ...(command.limitRecovery !== undefined &&

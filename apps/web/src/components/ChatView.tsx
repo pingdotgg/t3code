@@ -2,6 +2,7 @@ import { m } from "../i18n/messages";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useGT, useMessages, plural, part as gtPart } from "gt-react";
 import { usePlacementPickRelease } from "./chat/usePlacementPickRelease";
+import { useStartedThreadHost } from "./chat/useStartedThreadHost";
 import { ChildThreadApprovals } from "./chat/ChildThreadApprovals";
 import {
   draftRuntimeModeLimitsInstance,
@@ -1546,6 +1547,15 @@ export default function ChatView(props: ChatViewProps) {
     loadBalancingEnabled: settings.loadBalancingEnabled,
     loadBalancingWeights: settings.loadBalancingWeights,
   }));
+  const startedThreadHost = useStartedThreadHost({
+    thread: serverThread,
+    envLocked,
+    hasMultipleEnvironments,
+    autoAvailable: canAutoBalanceEnvironments && loadBalancingSettings.loadBalancingEnabled,
+    machineLabel: logicalProjectEnvironments.find(
+      (environment) => environment.environmentId === environmentId,
+    )?.label,
+  });
   const automaticEnvironment = Boolean(
     clientSettingsHydrated &&
     draftId &&
@@ -4358,21 +4368,30 @@ export default function ChatView(props: ChatViewProps) {
                                       }
                                     : {})}
                                   envLocked={envLocked}
+                                  hostMovable={startedThreadHost !== null}
                                   onComposerFocusRequest={scheduleComposerFocusStable}
                                   {...(canCheckoutPullRequestIntoThread
                                     ? { onCheckoutPullRequestRequest: openPullRequestDialogStable }
                                     : {})}
-                                  {...(canChangeEnvironment
-                                    ? { onEnvironmentChange: onEnvironmentChangeStable }
-                                    : {})}
-                                  autoEnvironmentLabel={autoEnvironmentLabel}
+                                  {...(startedThreadHost
+                                    ? { onEnvironmentChange: startedThreadHost.onEnvironmentChange }
+                                    : canChangeEnvironment
+                                      ? { onEnvironmentChange: onEnvironmentChangeStable }
+                                      : {})}
+                                  autoEnvironmentLabel={
+                                    startedThreadHost
+                                      ? startedThreadHost.autoEnvironmentLabel
+                                      : autoEnvironmentLabel
+                                  }
                                   onAutoEnvironment={
-                                    draftId &&
-                                    !envLocked &&
-                                    canAutoBalanceEnvironments &&
-                                    loadBalancingSettings.loadBalancingEnabled
-                                      ? onAutoEnvironmentStable
-                                      : undefined
+                                    startedThreadHost
+                                      ? startedThreadHost.onAutoEnvironment
+                                      : draftId &&
+                                          !envLocked &&
+                                          canAutoBalanceEnvironments &&
+                                          loadBalancingSettings.loadBalancingEnabled
+                                        ? onAutoEnvironmentStable
+                                        : undefined
                                   }
                                   availableEnvironments={logicalProjectEnvironments}
                                   {...(isServerThread
@@ -4470,19 +4489,28 @@ export default function ChatView(props: ChatViewProps) {
                   isGitRepo={isGitRepo}
                   offersWorkspaceModes={workspaceModesOffered}
                   envLocked={envLocked}
+                  hostMovable={startedThreadHost !== null}
                   availableEnvironments={logicalProjectEnvironments}
-                  autoEnvironmentLabel={autoEnvironmentLabel}
-                  onAutoEnvironment={
-                    draftId &&
-                    !envLocked &&
-                    canAutoBalanceEnvironments &&
-                    loadBalancingSettings.loadBalancingEnabled
-                      ? onAutoEnvironmentStable
-                      : undefined
+                  autoEnvironmentLabel={
+                    startedThreadHost
+                      ? startedThreadHost.autoEnvironmentLabel
+                      : autoEnvironmentLabel
                   }
-                  {...(canChangeEnvironment
-                    ? { onEnvironmentChange: onEnvironmentChangeStable }
-                    : {})}
+                  onAutoEnvironment={
+                    startedThreadHost
+                      ? startedThreadHost.onAutoEnvironment
+                      : draftId &&
+                          !envLocked &&
+                          canAutoBalanceEnvironments &&
+                          loadBalancingSettings.loadBalancingEnabled
+                        ? onAutoEnvironmentStable
+                        : undefined
+                  }
+                  {...(startedThreadHost
+                    ? { onEnvironmentChange: startedThreadHost.onEnvironmentChange }
+                    : canChangeEnvironment
+                      ? { onEnvironmentChange: onEnvironmentChangeStable }
+                      : {})}
                   onEnvModeChange={onEnvModeChangeStable}
                   envMode={envMode}
                   {...(canOverrideServerThreadEnvMode

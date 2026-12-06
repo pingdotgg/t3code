@@ -282,6 +282,11 @@ export function setMachineAutoWeight(environmentId: EnvironmentId, weight: numbe
   return migration.setMachineWeight(environmentId, weight);
 }
 
+/** Moves a thread just handed back to Auto off its machine when that machine is Manual only. */
+export function followAutoThreads(environmentId: EnvironmentId): void {
+  migration.followAutoThreads(environmentId);
+}
+
 /**
  * Keeps moving Auto threads off Manual-only machines for the life of the app, so threads still
  * waiting when the page reloads or a machine reconnects move once they can.
