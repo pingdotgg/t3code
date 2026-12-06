@@ -665,6 +665,41 @@ it.effect("keeps each thread's current tab when threads share a provider session
   }),
 );
 
+it.effect("keeps a thread's tab ownership when its MCP credential is reissued", () =>
+  Effect.gen(function* () {
+    const broker = yield* makeBroker;
+    const routed: Array<RoutedRequest> = [];
+    const requests = requestsFrom(yield* broker.connect(makeHost(), { preferred: true }));
+    yield* Stream.runForEach(requests, (request) => {
+      routed.push(request);
+      return broker.respond({
+        clientId: "client-1",
+        connectionId: request.connectionId,
+        requestId: request.requestId,
+        ok: true,
+        result: { tabId: request.tabId ?? "tab-1" },
+      });
+    }).pipe(Effect.forkScoped);
+    yield* Effect.yieldNow;
+    const reissued = {
+      ...scope,
+      requestNamespace: "provider-session-2",
+      thread: { ...scope.thread, providerSessionId: "provider-session-2" },
+    };
+
+    yield* broker.invoke({ scope, operation: "open", input: {} });
+    yield* broker.invoke({
+      scope: reissued,
+      tabId: PreviewTabId.make("tab-1"),
+      operation: "click",
+      input: {},
+    });
+
+    expect(routed.map(({ operation }) => operation)).toEqual(["open", "click"]);
+    expect(routed[1]!.agentSessionId).toBe(routed[0]!.agentSessionId);
+  }),
+);
+
 const connectTabHost = Effect.fn("connectTabHost")(function* (
   broker: PreviewAutomationBroker.PreviewAutomationBroker["Service"],
 ) {
