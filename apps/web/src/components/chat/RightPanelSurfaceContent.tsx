@@ -23,11 +23,15 @@ import {
   PersistentThreadTerminalPanel,
   type PersistentThreadTerminalPanelProps,
 } from "../PersistentThreadTerminals";
-import { IssueDetailGhost } from "../issue/IssueDetailGhost";
 import { getConfiguredPreviewUrls } from "../preview/previewEmptyStateLogic";
 import { pullRequestPanelContext } from "../pullRequest/pullRequestDetail.logic";
-import { PullRequestDetailGhost, PullRequestListGhost } from "../pullRequest/PullRequestGhosts";
+import { PullRequestDetailGhost } from "../pullRequest/PullRequestGhosts";
 import { PullRequestsUnavailableState } from "../pullRequest/PullRequestsUnavailableState";
+import {
+  loadIssueDetailPanel,
+  loadPullRequestDetailPanel,
+  loadThreadPullRequestsPanel,
+} from "./rightPanelSurfacePreload";
 
 const PreviewPanel = lazy(() =>
   import("../preview/PreviewPanel").then((module) => ({ default: module.PreviewPanel })),
@@ -37,19 +41,9 @@ const DevicePanel = lazy(() =>
   import("../device/DevicePanel").then((module) => ({ default: module.DevicePanel })),
 );
 const FilePreviewPanel = lazy(() => import("../files/FilePreviewPanel"));
-const PullRequestDetailPanel = lazy(() =>
-  import("../pullRequest/PullRequestDetailPanel").then((module) => ({
-    default: module.PullRequestDetailPanel,
-  })),
-);
-const IssueDetailPanel = lazy(() =>
-  import("../issue/IssueDetailPanel").then((module) => ({ default: module.IssueDetailPanel })),
-);
-const ThreadPullRequestsPanel = lazy(() =>
-  import("../pullRequest/ThreadPullRequestsPanel").then((module) => ({
-    default: module.ThreadPullRequestsPanel,
-  })),
-);
+const PullRequestDetailPanel = lazy(loadPullRequestDetailPanel);
+const IssueDetailPanel = lazy(loadIssueDetailPanel);
+const ThreadPullRequestsPanel = lazy(loadThreadPullRequestsPanel);
 
 type RightPanelTerminalProps = Omit<
   PersistentThreadTerminalPanelProps,
@@ -151,7 +145,7 @@ export function RightPanelSurfaceContent(props: {
         );
       }
       return (
-        <Suspense fallback={<PullRequestDetailGhost />}>
+        <Suspense fallback={null}>
           <PullRequestDetailPanel
             getShortcutContext={props.getShortcutContext}
             shortcutsEnabled={visible && props.activeSurfaceId === surface.id}
@@ -203,7 +197,7 @@ export function RightPanelSurfaceContent(props: {
       );
     }
     case "issue":
-      if (!props.pullRequest.capabilityKnown) return <IssueDetailGhost />;
+      if (!props.pullRequest.capabilityKnown) return <PullRequestDetailGhost />;
       if (!props.issuesSupported) {
         return (
           <PullRequestsUnavailableState
@@ -213,7 +207,7 @@ export function RightPanelSurfaceContent(props: {
         );
       }
       return (
-        <Suspense fallback={<IssueDetailGhost />}>
+        <Suspense fallback={null}>
           <IssueDetailPanel
             key={`${surface.environmentId ?? props.environmentId}:${surface.id}`}
             environmentId={
@@ -252,13 +246,7 @@ export function RightPanelSurfaceContent(props: {
       );
     case "pull-requests":
       return (
-        <Suspense
-          fallback={
-            <div className="h-full overflow-hidden p-2">
-              <PullRequestListGhost rows={4} />
-            </div>
-          }
-        >
+        <Suspense fallback={null}>
           <ThreadPullRequestsPanel threadRef={threadRef} />
         </Suspense>
       );
