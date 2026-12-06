@@ -638,7 +638,8 @@ function parseGlobQuery(query: string) {
   const filters: Array<(path: string) => boolean> = [];
   const fuzzy: string[] = [];
   for (const word of query.split(/\s+/).filter(Boolean)) {
-    if (word.startsWith("!") && word.length > 1) {
+    // fff reads `!` plus fewer than three characters as ordinary text, not an exclusion.
+    if (word.startsWith("!") && word.length > 3) {
       const excluded = exclusionMatcher(word.slice(1));
       filters.push((path) => !excluded(path));
       continue;
