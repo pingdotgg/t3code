@@ -15,7 +15,8 @@ latest seldom meets an edit of ours.
 ## How it differs
 
 1. **Wording, when a bundle is built.** `fork/rebrand.ts` is a Vite plugin in the web's, the server's and the desktop app's
-   builds (never in a test or the dev server): T3's names become the fork's (`T3 Code` → Invincible, `T3CODE_*` →
+   builds (never in a test or the dev server): T3's names become the fork's (`T3 Code` → Invincible, or Invincible
+   Wrangler where it is the app's name as shown (10.), `T3CODE_*` →
    `INVAPP_*`, `t3code` → `invapp`, `t3-code`/`t3_*` tools → `invincible`/`inv_*`, the command `t3` → `invapp`, `t3.json` →
    `invincible.json`, `com.t3tools.t3code` → `sh.invincible.desk`, `refs/t3/` → `refs/invapp/`), what upstream calls an
    environment is a server and a provider an agent where a person reads it, and every T3 host, upstream's GitHub
@@ -31,7 +32,8 @@ latest seldom meets an edit of ours.
 3. **Icons and public files, when a copy is built.** `fork/icons.mjs` draws the owner's I-beam over upstream's icons,
    writes the Mac's Icon Composer project, the web manifest's name, and removes the `.well-known` files that let T3's
    phone apps claim this server's links, in the copy a build runs in (`fork/ultra/build.sh`, `fork/mini-build.sh`); it
-   refuses a git checkout. `fork/reword.mjs` does the same for the desktop packaging script, which runs unbundled.
+   refuses a git checkout. `fork/reword.mjs` does the same for the desktop packaging script, which runs unbundled, and
+   points its afterPack at the fork's (`fork/mac/after-pack.cjs`: upstream's, then the Mac app's name, 10.).
 4. **The phone app's identity, when its copy is built.** `fork/mobile/prepare.mjs` makes upstream's
    `apps/mobile/app.config.ts` end in `withFork(config)` (`fork/mobile/config.ts`: ids, name, version, icons, splash, no
    Clerk, relay, Expo updates or project, associated domains, app links or traces) and its Metro config take the wording
@@ -45,7 +47,7 @@ latest seldom meets an edit of ours.
    upstream's config names an image `withFork` leaves in place, or a file isn't what `icons.mjs` draws. The wording
    changes text, not drawings, so upstream's brand (`BrandMark`, `CompactBrandTitle`, `T3Wordmark` and `brandAssets` in
    `apps/mobile/src/components/`) resolves to stand-ins in `stubs/` with its exports and props, which draw the I-beam and
-   say Invincible (the header, the loading screen, the work log's own tools); `fork/mobile/plugin.cjs` puts the I-beam in
+   say Invincible Wrangler (the header, the loading screen, the work log's own tools); `fork/mobile/plugin.cjs` puts the I-beam in
    the widgets' and Live Activity's mark. `node --test fork/mobile/brand.test.ts` fails when upstream changes what they
    stand in for. Metro bundles the translations as JSON, past the wording: `prepare.mjs` leaves out those that name T3,
    each of an English text the wording changed, whose hash nothing asks for. `fork/mobile/check-bundle.mjs` fails a built
@@ -75,9 +77,22 @@ latest seldom meets an edit of ours.
    environment, and never sent to a client. Its settings form is in English until its words join the catalogs. A zone's
    server starts with upstream's `secret_providers` flag on (`fork/ultra/invz.service`), so its web and phone clients
    offer secret providers; `bws` is the machine's, root's copy in `/usr/local/bin`.
+10. **Its name, where it is shown, is Invincible Wrangler** (`DISPLAY_NAME` in `fork/ids.ts`; the owner's, 5 Dec 2026):
+    the Mac app's in Finder, the Dock, the menu bar and ⌘-Tab, and its windows, menus and About; the web page's title and
+    splash (`fork/rebrand.ts`, in `apps/web/index.html` and `src/branding.ts` alone) and the PWA's (`fork/icons.mjs`); the
+    phone's home screen, Android's launcher and the share sheet; and the name beside the I-beam in the phone's header and
+    loading screen. It is only shown. The Mac app's file, `CFBundleName`, `CFBundleDisplayName` and program stay
+    Invincible, and macOS shows a localized name over them (`fork/mac/display-name.sh`, run by electron-builder's
+    afterPack before the app is signed): Electron finds its helpers by the unlocalized `CFBundleName`, and is still named
+    `Invincible Beta`, which names its Keychain item. The phone's Expo `name` stays Invincible, as it names the Xcode
+    project, its scheme and `Invincible.app`, which the phone's build and release go by; the names it shows are set apart
+    (`fork/mobile/config.ts`, `plugin.cjs`, `share-name.cjs`). Every id, path, scheme and command stays as it was. A
+    sentence that names the app says Invincible: the wording puts the same word in names things are kept under (an old
+    profile's folder, the phone's photo album). App Store Connect's name for the iPhone app is the owner's, set there.
 
 |                                        | T3 Code                                | Invincible (inv2)                                |
 | -------------------------------------- | -------------------------------------- | ------------------------------------------------ |
+| Name shown                             | T3 Code                                | Invincible Wrangler (Invincible in a sentence)   |
 | Home                                   | `~/.t3`                                | `~/.invincible-app` (also on an SSH or WSL host) |
 | Server port                            | 3773                                   | 7480                                             |
 | Dev server ports                       | 13773, 5733                            | 17480, 5733                                      |
@@ -116,7 +131,7 @@ Names and ids are set in `fork/ids.ts`; `node --test fork/rebrand.test.ts` holds
 | `apps/desktop/src/app/DesktopApp.ts`                                           | Port 7480; the command is not installed on first launch (Settings installs it)                                                                                                                                                                                                                           |
 | `apps/desktop/src/app/DesktopCliCommand.ts`                                    | The command is `invapp`                                                                                                                                                                                                                                                                                  |
 | `apps/desktop/src/app/DesktopCliShim.ts`                                       | The command's launcher is `invapp`                                                                                                                                                                                                                                                                       |
-| `apps/desktop/src/app/DesktopEnvironment.ts`                                   | Name `Invincible` (and so the Keychain item); app id `sh.invincible.desk`                                                                                                                                                                                                                                |
+| `apps/desktop/src/app/DesktopEnvironment.ts`                                   | Name `Invincible` (and so the Keychain item), shown as `Invincible Wrangler`; app id `sh.invincible.desk`                                                                                                                                                                                                |
 | `apps/desktop/src/app/DesktopStatePaths.ts`                                    | Home `~/.invincible-app`                                                                                                                                                                                                                                                                                 |
 | `apps/desktop/src/app/DesktopUserData.ts`                                      | Chromium profile `invincible-app` (`-dev`); old profiles' names are the fork's in a build                                                                                                                                                                                                                |
 | `apps/desktop/src/preview/BrowserSession.ts`                                   | Browser partitions `persist:invapp-preview-`                                                                                                                                                                                                                                                             |
@@ -198,6 +213,7 @@ Names and ids are set in `fork/ids.ts`; `node --test fork/rebrand.test.ts` holds
 | `fork/check-dist.mjs`                                                                                                                                                                                                                           | Fails a build that still names T3                                                                      |
 | `fork/test-names.ts`, `fork/test-names.test.ts`                                                                                                                                                                                                 | The fork's names in upstream's tests, as they are loaded                                               |
 | `fork/icons.mjs`, `fork/reword.mjs`, `fork/mac/app-icon.icon/`                                                                                                                                                                                  | A built copy's icons and packaging words                                                               |
+| `fork/mac/after-pack.cjs`, `fork/mac/display-name.sh`                                                                                                                                                                                           | The name macOS shows the Mac app by, put in as it is packed                                            |
 | `fork/upstream-merge.sh`                                                                                                                                                                                                                        | Taking upstream's changes                                                                              |
 | `fork/sync-ultra.sh`, `fork/ultra/build.sh`, `fork/ultra/tests.sh`, `fork/ultra/failures.mjs`, `fork/ultra/verdict.mjs`, `fork/ultra/known-failing.txt`, `fork/ultra/left.sh`                                                                   | Building and testing on Ultra                                                                          |
 | `fork/release-ultra.sh`, `fork/ultra/gate.sh`, `fork/ultra/gate.test.ts`, `fork/ultra/zone.sh`, `fork/ultra/release.sh`, `fork/ultra/setup.sh`, `fork/ultra/invz.service`, `fork/ultra/invz-egress.{nft,service}`, `fork/ultra/node-writes.mjs` | Releasing a gated commit to a zone                                                                     |
