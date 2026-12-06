@@ -767,34 +767,35 @@ it("handles error attachment, role mapping, node runId lookup, and interactive c
   );
 
   // Error turn item attaches to run_finished.
+  const failErrorItem: OrchestrationV2TurnItem = {
+    id: TurnItemId.make("item-err"),
+    threadId,
+    runId: failRun.id,
+    nodeId: dynamicNode.id,
+    providerThreadId: null,
+    providerTurnId: null,
+    nativeItemRef: null,
+    parentItemId: null,
+    ordinal: 2,
+    status: "failed",
+    title: "Error",
+    startedAt: t2,
+    completedAt: t2,
+    updatedAt: t2,
+    type: "error",
+    failure: {
+      class: "provider_error",
+      message: "Rate limit\nreached",
+      code: "429",
+      retryable: false,
+    },
+  };
   assert.deepStrictEqual(
     reduce(
       makeStreamEventItem(6, {
         type: "turn-item.updated",
         occurredAt: t2,
-        payload: {
-          id: TurnItemId.make("item-err"),
-          threadId,
-          runId: failRun.id,
-          nodeId: dynamicNode.id,
-          providerThreadId: null,
-          providerTurnId: null,
-          nativeItemRef: null,
-          parentItemId: null,
-          ordinal: 2,
-          status: "failed",
-          title: "Error",
-          startedAt: t2,
-          completedAt: t2,
-          updatedAt: t2,
-          type: "error",
-          failure: {
-            class: "provider_error",
-            message: "Rate limit\nreached",
-            code: "429",
-            retryable: false,
-          },
-        },
+        payload: failErrorItem,
       }),
     ),
     { events: [], done: false },
@@ -870,6 +871,99 @@ it("handles error attachment, role mapping, node runId lookup, and interactive c
       }),
     ).events.map((event) => (event.type === "message_added" ? event.role : null)),
     ["system"],
+  );
+
+  // A retried run that reuses the same run.id clears prior error/dedup state and emits again.
+  const cancelledErrorItem: OrchestrationV2TurnItem = { ...failErrorItem, status: "cancelled" };
+  assert.deepStrictEqual(
+    reduce(
+      makeStreamEventItem(11, {
+        type: "turn-item.updated",
+        occurredAt: t3,
+        payload: cancelledErrorItem,
+      }),
+    ),
+    { events: [], done: false },
+  );
+  assert.deepStrictEqual(
+    reduce(
+      makeStreamEventItem(12, {
+        type: "run.updated",
+        occurredAt: t3,
+        payload: { ...failRun, status: "preparing", completedAt: null },
+      }),
+    ),
+    {
+      events: [
+        {
+          type: "run_started",
+          threadId,
+          runId: failRun.id,
+          status: "preparing",
+          providerInstanceId,
+          model: "gpt-5.4",
+          occurredAt: DateTime.formatIso(t3),
+        },
+      ],
+      done: false,
+    },
+  );
+  assert.deepStrictEqual(
+    reduce(
+      makeStreamEventItem(13, {
+        type: "run.updated",
+        occurredAt: t3,
+        payload: { ...failRun, status: "running", completedAt: null },
+      }),
+    ),
+    { events: [], done: false },
+  );
+  assert.deepStrictEqual(
+    reduce(
+      makeStreamEventItem(14, {
+        type: "run.updated",
+        occurredAt: t3,
+        payload: { ...failRun, status: "interrupted", completedAt: t3 },
+      }),
+    ),
+    {
+      events: [
+        {
+          type: "run_finished",
+          threadId,
+          runId: failRun.id,
+          status: "interrupted",
+          error: null,
+          occurredAt: DateTime.formatIso(t3),
+        },
+      ],
+      done: false,
+    },
+  );
+  assert.deepStrictEqual(
+    reduce(
+      makeSnapshotItem(
+        15,
+        makeProjection({
+          runs: [{ ...failRun, status: "preparing", startedAt: t3, completedAt: null }],
+          turnItems: [cancelledErrorItem],
+        }),
+      ),
+    ),
+    {
+      events: [
+        {
+          type: "run_started",
+          threadId,
+          runId: failRun.id,
+          status: "preparing",
+          providerInstanceId,
+          model: "gpt-5.4",
+          occurredAt: DateTime.formatIso(t3),
+        },
+      ],
+      done: false,
+    },
   );
 });
 

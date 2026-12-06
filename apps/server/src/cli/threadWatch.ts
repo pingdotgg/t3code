@@ -190,7 +190,11 @@ export function makeThreadWatchReducer(threadId: ThreadId): (
         if (node.runId !== null) nodeRunIds.set(node.id, node.runId);
       }
       for (const turnItem of projection.turnItems) {
-        if (turnItem.type === "error" && turnItem.runId !== null) {
+        if (
+          turnItem.type === "error" &&
+          turnItem.status !== "cancelled" &&
+          turnItem.runId !== null
+        ) {
           runErrors.set(turnItem.runId, turnItem.failure.message);
         }
       }
@@ -212,6 +216,10 @@ export function makeThreadWatchReducer(threadId: ThreadId): (
         }
         if (isActiveRunStatus(run.status)) {
           activeRunIds.add(run.id);
+          if (finishedRuns.has(run.id)) {
+            finishedRuns.delete(run.id);
+            startedRuns.delete(run.id);
+          }
           if (!startedRuns.has(run.id)) {
             startedRuns.add(run.id);
             events.push({
@@ -313,11 +321,17 @@ export function makeThreadWatchReducer(threadId: ThreadId): (
       case "run.created":
       case "run.updated": {
         const run = event.payload;
-        if (run.output !== undefined) {
-          runOutputs.set(run.id, run.output.value);
-        }
         if (isActiveRunStatus(run.status)) {
-          if (!startedRuns.has(run.id) && !finishedRuns.has(run.id)) {
+          if (finishedRuns.has(run.id)) {
+            finishedRuns.delete(run.id);
+            startedRuns.delete(run.id);
+            runErrors.delete(run.id);
+            runOutputs.delete(run.id);
+          }
+          if (run.output !== undefined) {
+            runOutputs.set(run.id, run.output.value);
+          }
+          if (!startedRuns.has(run.id)) {
             startedRuns.add(run.id);
             events.push({
               type: "run_started",
@@ -345,6 +359,8 @@ export function makeThreadWatchReducer(threadId: ThreadId): (
             ...(output === undefined ? {} : { output }),
             occurredAt: DateTime.formatIso(run.completedAt ?? event.occurredAt),
           });
+        } else if (!finishedRuns.has(run.id) && run.output !== undefined) {
+          runOutputs.set(run.id, run.output.value);
         }
         break;
       }
@@ -394,7 +410,11 @@ export function makeThreadWatchReducer(threadId: ThreadId): (
       case "turn-item.updated": {
         const turnItem = event.payload;
         if (turnItem.type === "error" && turnItem.runId !== null) {
-          runErrors.set(turnItem.runId, turnItem.failure.message);
+          if (turnItem.status === "cancelled") {
+            runErrors.delete(turnItem.runId);
+          } else {
+            runErrors.set(turnItem.runId, turnItem.failure.message);
+          }
         } else if (isPendingInteractiveCard(turnItem) && !emittedWaitIds.has(turnItem.id)) {
           emittedWaitIds.add(turnItem.id);
           events.push({
