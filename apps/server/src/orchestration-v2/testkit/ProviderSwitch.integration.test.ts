@@ -773,6 +773,19 @@ describe("orchestration v2 provider switching", () => {
         yield* send("Continue elsewhere", [], false, CLAUDE_MODEL_SELECTION);
         assert.equal((yield* waitForIdle(threadId)).runs.at(-1)?.status, "completed");
         const switched = (yield* Ref.get(capturedTurns)).at(-1);
+        const sql = yield* SqlClient.SqlClient;
+        const roots = (nativeId: string) =>
+          ProviderHostLive.nativeSessionExtraRoots(
+            sql,
+            (owner) => {
+              assert.equal(owner.projectId, projectId);
+              return Effect.succeed({ folders: [], extraRoots: ["/shared", "/other"] });
+            },
+            modelSelection.instanceId,
+            nativeId,
+          );
+        assert.deepEqual(yield* roots("existing"), ["/shared", "/other"]);
+        assert.isNull(yield* roots("unknown"));
         assert.include(switched?.text ?? "", "Continue elsewhere");
         const delivered = yield* encodeJson([switched, yield* Ref.get(injectedHistory)]);
         assert.notInclude(delivered, "Unsent");
@@ -781,6 +794,7 @@ describe("orchestration v2 provider switching", () => {
         Effect.provide(
           Layer.mergeAll(
             ProviderReplayHarness.layerWithRegistry({ name: "restore-import" }, layerRegistry),
+            SqlitePersistence.layerMemory,
             IdAllocator.layer,
             ProjectionStore.layer.pipe(
               Layer.provide(Layer.merge(SqlitePersistence.layerMemory, NodeCrypto.layer)),

@@ -44,6 +44,26 @@ export const queuedNativeSessionRuns = Effect.fn("ProviderHost.queuedNativeSessi
   return rows?.map((row) => row.id) ?? null;
 });
 
+export const nativeSessionExtraRoots = Effect.fn("ProviderHost.nativeSessionExtraRoots")(
+  function* (
+    sql: SqlClient.SqlClient,
+    forThread: WorkspaceFolders.WorkspaceFolders["Service"]["forThread"],
+    instanceId: ProviderInstanceId,
+    nativeId: string,
+  ) {
+    const [thread] = yield* sql<{ projectId: ProjectId; worktreePath: string | null }>`
+    SELECT thread.project_id AS projectId, json_extract(thread.payload_json,'$.worktreePath') AS worktreePath
+    FROM orchestration_v2_projection_provider_threads AS binding
+    JOIN orchestration_v2_projection_threads AS thread ON thread.thread_id = binding.thread_id
+    WHERE binding.provider_instance_id = ${instanceId} AND json_extract(binding.payload_json,'$.nativeThreadRef.nativeId') = ${nativeId}
+      AND thread.deleted_at IS NULL
+    ORDER BY (binding.provider_thread_id = thread.active_provider_thread_id) DESC, binding.updated_at DESC, binding.provider_thread_id
+    LIMIT 1`;
+    return thread ? (yield* forThread(thread)).extraRoots : null;
+  },
+  Effect.orElseSucceed(() => null),
+);
+
 export const layer = Layer.effect(
   ProviderHost.ProviderHost,
   Effect.gen(function* () {
@@ -71,22 +91,13 @@ export const layer = Layer.effect(
     return ProviderHost.ProviderHost.of({
       ...(Option.isSome(database) && Option.isSome(folders)
         ? {
-            nativeSessionExtraRoots: Effect.fn("ProviderHost.nativeSessionExtraRoots")(
-              function* (instanceId, nativeId) {
-                const [thread] = yield* database.value<{
-                  projectId: ProjectId;
-                  worktreePath: string | null;
-                }>`
-            SELECT thread.project_id AS projectId, json_extract(thread.payload_json,'$.worktreePath') AS worktreePath
-            FROM orchestration_v2_projection_threads AS thread
-            JOIN orchestration_v2_projection_provider_threads AS binding ON binding.provider_thread_id = thread.active_provider_thread_id
-            WHERE binding.provider_instance_id = ${instanceId} AND json_extract(binding.payload_json,'$.nativeThreadRef.nativeId') = ${nativeId}
-              AND thread.deleted_at IS NULL
-            LIMIT 1`;
-                return thread ? (yield* folders.value.forThread(thread)).extraRoots : [];
-              },
-              Effect.orElseSucceed(() => null),
-            ),
+            nativeSessionExtraRoots: (instanceId, nativeId) =>
+              nativeSessionExtraRoots(
+                database.value,
+                folders.value.forThread,
+                instanceId,
+                nativeId,
+              ),
           }
         : {}),
       ...(Option.isSome(database)
