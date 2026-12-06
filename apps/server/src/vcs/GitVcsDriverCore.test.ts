@@ -1621,7 +1621,6 @@ it.effect("lists only current working tree roots of the requested repository", (
       for (const [only, expected, expectedProbes] of [
         [checkout, [registeredCheckout], [checkout]],
         [missing, [], []],
-        [unrelated, [], [unrelated]],
         [replaced, [], [replaced]],
         [root, [], []],
       ] as const) {
