@@ -944,14 +944,18 @@ const make = Effect.gen(function* () {
       env: packNoHooksEnv,
     });
     const bundlePath = path.join(input.outDir, `${input.handoffId}.bundle`);
-    // Only what `origin` lacks: that is the one remote the peer fetches the rest from.
+    // `origin` first: the peer most likely has it. The branch's own remote covers a clone without one.
+    const baseRemote = yield* readFirstRemote(topLevel, [
+      "origin",
+      yield* readConfiguredRemote(topLevel, branch),
+    ]);
+    // Only what the base remote lacks: the peer fetches the rest from it.
     yield* git(topLevel, [
       "bundle",
       "create",
       bundlePath,
       snapshotRef,
-      "--not",
-      "--remotes=origin",
+      ...(baseRemote === null ? [] : ["--not", `--remotes=${baseRemote.name}`]),
     ]).pipe(
       Effect.ensuring(
         git(topLevel, [...NO_HOOKS_ARGS, "update-ref", "-d", snapshotRef], {
@@ -975,43 +979,62 @@ const make = Effect.gen(function* () {
       yield* fileSystem.remove(bundlePath, { force: true }).pipe(Effect.ignore);
       return yield* new HandoffTooLargeError({ bundleBytes });
     }
-    const remote = yield* git(topLevel, ["remote", "get-url", "origin"], {
-      allowNonZeroExit: true,
-    });
     return {
       bundlePath,
       bundleBytes,
       branch,
       tip,
       snapshot,
-      baseRemoteUrl: remote.exitCode === 0 ? remote.stdout.trim() : null,
+      baseRemoteUrl: baseRemote?.url ?? null,
     };
   });
 
+  const readRemoteUrl = Effect.fn("HandoffGit.readRemoteUrl")(function* (
+    repoRoot: string,
+    name: string,
+  ) {
+    const remoteUrl = yield* git(repoRoot, ["remote", "get-url", name], {
+      allowNonZeroExit: true,
+    });
+    return remoteUrl.exitCode === 0 && remoteUrl.stdout.trim() !== ""
+      ? remoteUrl.stdout.trim()
+      : null;
+  });
+
+  const readConfiguredRemote = Effect.fn("HandoffGit.readConfiguredRemote")(function* (
+    repoRoot: string,
+    branch: string | null,
+  ) {
+    if (branch === null) return null;
+    const configured = yield* git(repoRoot, ["config", "--get", `branch.${branch}.remote`], {
+      allowNonZeroExit: true,
+    });
+    const name = configured.exitCode === 0 ? configured.stdout.trim() : "";
+    return name === "" ? null : name;
+  });
+
+  const readFirstRemote = Effect.fn("HandoffGit.readFirstRemote")(function* (
+    repoRoot: string,
+    names: ReadonlyArray<string | null>,
+  ) {
+    for (const name of names) {
+      if (name === null) continue;
+      const url = yield* readRemoteUrl(repoRoot, name);
+      if (url !== null) return { name, url };
+    }
+    return null;
+  });
+
+  /** The branch's upstream remote, else `origin`. */
   const readBaseRemoteUrl = Effect.fn("HandoffGit.readBaseRemoteUrl")(function* (
     repoRoot: string,
     branch: string | null,
   ) {
-    if (branch !== null) {
-      const configuredRemote = yield* git(
-        repoRoot,
-        ["config", "--get", `branch.${branch}.remote`],
-        { allowNonZeroExit: true },
-      );
-      const remoteName = configuredRemote.exitCode === 0 ? configuredRemote.stdout.trim() : "";
-      if (remoteName !== "") {
-        const remoteUrl = yield* git(repoRoot, ["remote", "get-url", remoteName], {
-          allowNonZeroExit: true,
-        });
-        if (remoteUrl.exitCode === 0 && remoteUrl.stdout.trim() !== "") {
-          return remoteUrl.stdout.trim();
-        }
-      }
-    }
-    const origin = yield* git(repoRoot, ["remote", "get-url", "origin"], {
-      allowNonZeroExit: true,
-    });
-    return origin.exitCode === 0 && origin.stdout.trim() !== "" ? origin.stdout.trim() : null;
+    const remote = yield* readFirstRemote(repoRoot, [
+      yield* readConfiguredRemote(repoRoot, branch),
+      "origin",
+    ]);
+    return remote?.url ?? null;
   });
 
   const resolveDestinationSubmoduleMode = Effect.fn("HandoffGit.resolveDestinationSubmoduleMode")(
@@ -1398,14 +1421,27 @@ const make = Effect.gen(function* () {
         ],
         hostPlatform,
       );
-      // The bundle builds on commits the remote has; fetch them if missing.
+      // The bundle builds on commits the sender's base remote has; fetch them if missing.
+      // This checkout may not track the branch yet, so try its other remotes after that one.
       if (!(yield* ok(repoRoot, ["bundle", "verify", input.bundlePath]))) {
-        yield* git(
-          repoRoot,
-          [...NO_HOOKS_ARGS, "fetch", "--quiet", "--no-recurse-submodules", "origin"],
-          { allowNonZeroExit: true, env: noHooksEnv },
-        );
-        if (!(yield* ok(repoRoot, ["bundle", "verify", input.bundlePath]))) {
+        const remotes = (yield* out(repoRoot, ["remote"]))
+          .split(/\r?\n/)
+          .filter((name) => name !== "");
+        const preferred = [yield* readConfiguredRemote(repoRoot, input.branch), "origin"];
+        const candidates = [
+          ...new Set([...preferred.filter((name) => name !== null), ...remotes]),
+        ].filter((name) => remotes.includes(name));
+        let verified = false;
+        for (const name of candidates) {
+          yield* git(
+            repoRoot,
+            [...NO_HOOKS_ARGS, "fetch", "--quiet", "--no-recurse-submodules", name],
+            { allowNonZeroExit: true, env: noHooksEnv },
+          );
+          verified = yield* ok(repoRoot, ["bundle", "verify", input.bundlePath]);
+          if (verified) break;
+        }
+        if (!verified) {
           return yield* new HandoffMissingBaseError();
         }
       }

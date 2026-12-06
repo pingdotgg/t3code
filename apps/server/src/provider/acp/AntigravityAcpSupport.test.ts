@@ -251,6 +251,17 @@ describe("applyAntigravityAcpModelSelection", () => {
       });
       expect(fallback).toBe("gemini-default");
       expect(otherSelections).toEqual([]);
+
+      // A runtime 1.3 ID also sets a thinking level, so the alias selects its listed family.
+      const { runtime: legacy, selections: legacySelections } = makeModelRuntime();
+      const family = yield* applyAntigravityAcpModelSelection({
+        runtime: legacy,
+        model: ANTIGRAVITY_DEFAULT_MODEL,
+        defaultModel: "gemini-saved-high",
+        mapError: (cause) => cause,
+      });
+      expect(family).toBe("gemini-saved");
+      expect(legacySelections).toEqual(["gemini-saved"]);
     }),
   );
 
