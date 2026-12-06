@@ -61,6 +61,14 @@ describe("findReusableProjectScriptTerminal", () => {
       runningTerminalIds: [],
       expected: "term-1",
     },
+    {
+      name: "leaves a settle script's shell alone",
+      drawerTerminalIds: ["settle-cleanup-1a2b3c4d", "term-2"],
+      activeTerminalId: "settle-cleanup-1a2b3c4d",
+      panelTerminalIds: [],
+      runningTerminalIds: [],
+      expected: "term-2",
+    },
   ])("$name", ({ panelTerminalIds, closingTerminalIds = [], expected, ...input }) => {
     expect(
       findReusableProjectScriptTerminal({
