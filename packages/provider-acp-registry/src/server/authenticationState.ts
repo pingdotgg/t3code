@@ -224,8 +224,10 @@ export const makeAcpRegistryAuthenticationState = Effect.fn("makeAcpRegistryAuth
           );
       },
     );
+    const needsSessionVerification = (id: string) => recovering.has(id) || missing.has(id);
     return {
       get: Ref.get(confirmed),
+      needsSessionVerification,
       recoverySessionIds: Effect.sync(() => [...recovering]),
       sessionDirectory: (id: string, current?: string) => current ?? directories.get(id),
       recoveredSession: Effect.sync(() => recoveredSessionId),
@@ -244,7 +246,7 @@ export const makeAcpRegistryAuthenticationState = Effect.fn("makeAcpRegistryAuth
       canSendToSession: <E>(id: string, verify: Effect.Effect<boolean, E>) =>
         Effect.suspend(() => {
           if (denied.has(id)) return Effect.succeed(false);
-          return recovering.has(id) || missing.has(id) ? verify : Effect.succeed(true);
+          return needsSessionVerification(id) ? verify : Effect.succeed(true);
         }),
       guardSessionAccess: guardSessionAccess(denied, (id, cwd, track) =>
         beginVerification(id, cwd, track === true),

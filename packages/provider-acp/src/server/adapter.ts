@@ -9868,9 +9868,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 "method" in initialStart.failure ? initialStart.failure.method : undefined;
               if (
                 input.initialNativeThreadId === undefined ||
-                (input.preserveImportedSession &&
-                  flavor.capabilities.threads.preservesImportedSession === true) ||
-                isAcpSessionAccessDenied(initialStart.failure) ||
+                (flavor.capabilities.threads.preservesImportedSession === true &&
+                  (input.preserveImportedSession ||
+                    isAcpSessionAccessDenied(initialStart.failure))) ||
                 (failedMethod !== "session/load" && failedMethod !== "session/resume")
               ) {
                 return yield* initialStart.failure;
@@ -11411,7 +11411,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   if (
                     !interrupted &&
                     (context.outcomeResumed ||
-                      isAcpSessionAccessDenied(failure) ||
                       flavor.restartRuntimeAfterPromptError?.(failure) === true)
                   ) {
                     yield* requireRuntimeRestart;
@@ -13286,9 +13285,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               new ProviderAdapter.ProviderAdapterOpenSessionError({
                 driver,
                 providerSessionId: input.providerSessionId,
-                ...(isAcpSessionAccessDenied(cause) || flavor.requiresSignIn?.(cause) === true
-                  ? { requiresSignIn: true }
-                  : {}),
+                ...(flavor.requiresSignIn?.(cause) === true ? { requiresSignIn: true } : {}),
                 cause,
               }),
           ),

@@ -868,17 +868,19 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
         modelsFromModelSelect: boolean,
       ) => Effect.Effect<void>,
     ) {
-      const recovering = new Set(yield* confirmedAuthentication.recoverySessionIds);
       const viewed = (yield* host.viewedNativeSessions?.(instanceId) ?? Effect.succeed([])).filter(
         (session) => !confirmedAuthentication.isSessionAccessDenied(session.nativeId),
       );
       for (const session of viewed.slice(1)) {
+        const needsVerification = confirmedAuthentication.needsSessionVerification(
+          session.nativeId,
+        );
         const readable = yield* verifySessionRead(session.nativeId, session.cwd, false).pipe(
           Effect.orElseSucceed(() => false),
         );
         if (
           (confirmedAuthentication.isSessionAccessDenied(session.nativeId) ||
-            (readable && recovering.has(session.nativeId))) &&
+            (readable && needsVerification)) &&
           Option.isSome(runtimeCoordinator)
         ) {
           yield* runtimeCoordinator.value.publishSessionAccessChange(instanceId, session.nativeId);
@@ -965,11 +967,13 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
                     if (error === undefined || isAcpSessionAccessDenied(error)) {
                       const deniedBefore =
                         confirmedAuthentication.isSessionAccessDenied(existingSessionId);
+                      const needsVerification =
+                        confirmedAuthentication.needsSessionVerification(existingSessionId);
                       const readable = yield* recordProbeRead(error === undefined);
                       if (
                         (deniedBefore !==
                           confirmedAuthentication.isSessionAccessDenied(existingSessionId) ||
-                          (readable && recovering.has(existingSessionId))) &&
+                          (readable && needsVerification)) &&
                         Option.isSome(runtimeCoordinator)
                       )
                         yield* runtimeCoordinator.value.publishSessionAccessChange(

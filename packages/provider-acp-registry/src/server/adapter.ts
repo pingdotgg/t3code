@@ -324,6 +324,7 @@ export const makeAcpRegistryAdapterV2 = Effect.fn("makeAcpRegistryAdapterV2")(fu
     },
     customModels: readCustomModelEntries(options.settings.customModels).map((entry) => entry.slug),
     compactViaAdvertisedCommand: true,
+    requiresSignIn: isAcpSessionAccessDenied,
     restartRuntimeAfterPromptError: (cause) =>
       (isAcpRequestError(cause) && cause.code === -32000) ||
       (isCopilot && isCopilotLostSessionError(cause)),
