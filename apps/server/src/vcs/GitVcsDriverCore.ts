@@ -3934,20 +3934,14 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             ],
             { allowNonZeroExit: true, env: { GIT_INDEX_FILE: copyPath } },
           );
-          const changed = yield* Effect.tryPromise({
-            try: async () => {
-              const refreshed = stamp(copyPath);
-              // A size change can mean Git dropped an extension.
-              if (refreshed.key === copied.key || refreshed.size !== original.size) return false;
-              const [refreshedBytes, currentBytes] = await Promise.all([
-                NodeFS.promises.readFile(copyPath),
-                NodeFS.promises.readFile(indexPath),
-              ]);
-              return !refreshedBytes.equals(currentBytes);
-            },
-            catch: saveFailed,
-          });
-          if (!changed) return;
+          const refreshed = yield* Effect.try({ try: () => stamp(copyPath), catch: saveFailed });
+          // A size change can mean Git dropped an extension.
+          if (refreshed.key === copied.key || refreshed.size !== original.size) return;
+          const [refreshedBytes, currentBytes] = yield* Effect.all(
+            [fileSystem.readFile(copyPath), fileSystem.readFile(indexPath)],
+            { concurrency: 2 },
+          );
+          if (Buffer.from(refreshedBytes).equals(currentBytes)) return;
           yield* Effect.try({
             try: () => {
               const lockPath = `${indexPath}.lock`;
@@ -3963,11 +3957,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             catch: saveFailed,
           });
         }),
-      ({ copyPath }) =>
-        Effect.tryPromise({
-          try: () => NodeFS.promises.rm(copyPath, { force: true }),
-          catch: saveFailed,
-        }).pipe(Effect.ignore),
+      ({ copyPath }) => fileSystem.remove(copyPath, { force: true }).pipe(Effect.ignore),
     ).pipe(Effect.ignore({ log: "Debug" }));
   };
 
