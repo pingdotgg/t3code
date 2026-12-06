@@ -1289,6 +1289,100 @@ it.effect("refreshes only files whose fingerprint changed across diff preview re
   }),
 );
 
+it.effect("re-reads a patch on user Refresh after edits that cancel out (A → B → A)", () =>
+  Effect.gen(function* () {
+    let now = 0;
+    using _now = vi.spyOn(Date, "now").mockImplementation(() => now);
+    let fileVersion = "A";
+    let patchReads = 0;
+    const rpcSession = {
+      client: {
+        [WS_METHODS.reviewGetDiffPreview]: (input: ReviewDiffPreviewInput) =>
+          Effect.sync((): ReviewDiffPreviewResult => {
+            if (input.file) patchReads += 1;
+            return {
+              cwd: input.cwd,
+              generatedAt: DateTime.makeUnsafe(now),
+              sources: [
+                {
+                  id: "working-tree",
+                  kind: "working-tree",
+                  title: "Uncommitted",
+                  baseRef: "HEAD",
+                  headRef: null,
+                  diff: input.file ? `diff-${fileVersion}` : "",
+                  diffHash: fileVersion,
+                  truncated: false,
+                  patchesDeferred: input.file === undefined,
+                  files: [
+                    {
+                      path: "a.ts",
+                      previousPath: null,
+                      additions: 1,
+                      deletions: 0,
+                      fingerprint: fileVersion,
+                    },
+                  ],
+                },
+              ],
+            };
+          }),
+      },
+    } as unknown as RpcSession.RpcSession;
+    const harness = yield* makeEnvironmentQueryHarness(Effect.void, { rpcSession });
+    const review = createReviewEnvironmentAtoms(harness.runtime);
+    const previewTarget = {
+      environmentId: QUERY_ENVIRONMENT.environmentId,
+      input: { cwd: "/project", sourceKind: "working-tree", metadataOnly: true },
+    } as const;
+    const preview = review.diffPreview(previewTarget);
+    const patch = review.diffFilePatch({
+      environmentId: QUERY_ENVIRONMENT.environmentId,
+      input: {
+        request: {
+          cwd: "/project",
+          sourceKind: "working-tree",
+          file: { sourceKind: "working-tree", path: "a.ts", previousPath: null },
+        },
+        cacheKey: "a.ts",
+        preview: previewTarget.input,
+      },
+    });
+    const registry = yield* mountEnvironmentQuery(preview);
+    yield* readEnvironmentQuery(registry, preview);
+
+    // The patch is first read at B, after the preview saw A; the file then returns to A.
+    now = 1;
+    fileVersion = "B";
+    registry.mount(patch);
+    expect((yield* readEnvironmentQuery(registry, patch)).diff).toBe("diff-B");
+    fileVersion = "A";
+
+    now = 2;
+    registry.refresh(preview);
+    review.markDiffPreviewUserRefresh(registry, previewTarget);
+    yield* readEnvironmentQuery(registry, preview);
+    expect((yield* readEnvironmentQuery(registry, patch)).diff).toBe("diff-A");
+    expect(patchReads).toBe(2);
+
+    // The Refresh is spent: an automatic unchanged refresh keeps the patch cached.
+    now = 3;
+    registry.refresh(preview);
+    yield* readEnvironmentQuery(registry, preview);
+    yield* readEnvironmentQuery(registry, patch);
+    expect(patchReads).toBe(2);
+
+    // A user Refresh that also changes the key reads the patch once, not twice.
+    now = 4;
+    fileVersion = "C";
+    registry.refresh(preview);
+    review.markDiffPreviewUserRefresh(registry, previewTarget);
+    yield* readEnvironmentQuery(registry, preview);
+    expect((yield* readEnvironmentQuery(registry, patch)).diff).toBe("diff-C");
+    expect(patchReads).toBe(3);
+  }),
+);
+
 it.effect(
   "merges completionDelta unchanged, append-files, and legacy pass-2 preview responses",
   () =>

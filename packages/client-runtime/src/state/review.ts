@@ -29,6 +29,9 @@ interface PreviewRevisionState {
   readonly initialLoad: boolean;
   /** Monotonic revision patches are read under. */
   readonly revision: number;
+  /** The user Refresh count last seen, and whether one still waits for its preview to settle. */
+  readonly userRefreshes: number;
+  readonly userRefreshPending: boolean;
 }
 
 function mergeReviewDiffPreviewCompletion(
@@ -130,6 +133,10 @@ export function createReviewEnvironmentAtoms<R, E>(
 ) {
   const patchReads = Semaphore.makeUnsafe(4);
   const patchReadStartedAt = new WeakMap<ReviewDiffPreviewSource, number>();
+  // Kept alive so a swept node does not reset the count and fake a Refresh.
+  const userRefreshes = Atom.family((_previewKey: string) => Atom.make(0).pipe(Atom.keepAlive));
+  const previewKey = (target: { readonly environmentId: string; readonly input: unknown }) =>
+    JSON.stringify([target.environmentId, target.input]);
   const diffFileScheduler = createAtomCommandScheduler();
   const diffPreview = createEnvironmentRpcQueryAtomFamily(runtime, {
     label: "environment-data:review:diff-preview",
@@ -189,6 +196,13 @@ export function createReviewEnvironmentAtoms<R, E>(
         onSome: (preview) => filePreviewContentKey(preview, file),
       });
       const previous = states.get(get.registry);
+      const refreshes = get(userRefreshes(previewKey(target)));
+      // A user Refresh counts as a key change once its preview settles: edits that cancel out
+      // (A → B → A) leave the key unchanged while a patch read at B stays cached.
+      const userRefreshPending =
+        previous !== undefined &&
+        (previous.userRefreshPending || refreshes !== previous.userRefreshes);
+      const userRefreshSettled = userRefreshPending && !result.waiting && key !== null;
       const requestedAt = result.waiting
         ? // @effect-diagnostics-next-line globalDate:off - Compared with `AsyncResult` timestamps, which come from `Date.now`.
           (previous?.requestedAt ?? Date.now())
@@ -200,8 +214,13 @@ export function createReviewEnvironmentAtoms<R, E>(
         (result._tag === "Initial" ||
           (result._tag === "Success" && result.value.incomplete === true));
       let revision = previous?.revision ?? 0;
-      if (previous !== undefined && key !== null && key !== previous.key) {
-        const since = requestedAt ?? previous.requestedAt;
+      if (previous !== undefined && key !== null && (key !== previous.key || userRefreshSettled)) {
+        // A Refresh seen after its preview already settled re-reads patches read before it.
+        const since =
+          requestedAt ??
+          previous.requestedAt ??
+          // @effect-diagnostics-next-line globalDate:off - Compared with patch read starts, which come from `Date.now`.
+          (userRefreshSettled ? Date.now() : undefined);
         const read = get.once(patch);
         // Only a settled read started at/after `since` is known to reflect a key change; an
         // in-flight or pre-refresh read may hold pre-edit content, except when cold load
@@ -220,6 +239,8 @@ export function createReviewEnvironmentAtoms<R, E>(
         requestedAt,
         initialLoad,
         revision,
+        userRefreshes: refreshes,
+        userRefreshPending: userRefreshPending && !userRefreshSettled,
       });
       return revision;
     });
@@ -231,6 +252,11 @@ export function createReviewEnvironmentAtoms<R, E>(
       staleTimeMs: 5_000,
     }),
     diffPreview,
+    /** Call after a user Refreshes a preview, so its loaded patches re-read even if unchanged. */
+    markDiffPreviewUserRefresh: (
+      registry: AtomRegistry.AtomRegistry,
+      target: Parameters<typeof diffPreview>[0],
+    ) => registry.update(userRefreshes(previewKey(target)), (count) => count + 1),
     diffFilePatch: createEnvironmentQueryAtomFamily(runtime, {
       label: "environment-data:review:diff-file-patch",
       staleTimeMs: 5 * 60_000,
