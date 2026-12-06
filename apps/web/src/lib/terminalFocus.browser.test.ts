@@ -184,4 +184,26 @@ describe("thread focus restoration", () => {
 
     expect(document.activeElement).toBe(thread.composer);
   });
+
+  it.each(["focus", "keydown", "pointerdown"] as const)(
+    "cancels a waiting terminal focus request on composer %s before mount",
+    (interaction) => {
+      using thread = mountThread(`cancel-pending-${interaction}`);
+      using _leave = { [Symbol.dispose]: thread.enter() };
+      if (interaction !== "focus") thread.composer.focus();
+
+      focusTerminal(thread.ref, "drawer");
+      if (interaction === "focus") {
+        thread.composer.focus();
+      } else if (interaction === "keydown") {
+        thread.composer.dispatchEvent(new KeyboardEvent("keydown", { key: "a", bubbles: true }));
+      } else {
+        thread.composer.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+      }
+
+      using drawer = thread.mountTerminal("drawer");
+      expect(document.activeElement).toBe(thread.composer);
+      expect(document.activeElement).not.toBe(drawer.input);
+    },
+  );
 });
