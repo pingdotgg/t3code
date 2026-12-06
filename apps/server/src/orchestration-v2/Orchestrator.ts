@@ -2800,7 +2800,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         usageLimitHoldsQueue(
           projection,
           queuedRun.providerInstanceId,
-          options?.userStarted === true ? undefined : yield* DateTime.now,
+          options?.userStarted === true || queuedRun.queueStartPriority === true
+            ? undefined
+            : yield* DateTime.now,
         )
       ) {
         return;
@@ -3311,6 +3313,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const queueDelivery =
         endedRunId === undefined ||
         queuedRun.queueHeld === true ||
+        queuedRun.queueStartPriority === true ||
         (yield* projectionStore
           .getThreadRecords(threadId, ["turnItems"], {
             turnItemTypes: ["run_interrupt_request"],
@@ -3323,8 +3326,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ))
           ? "explicit-queue"
           : "automatic-queue";
+      const { queueStartPriority: _clearedQueueStartPriority, ...queuedRunWithoutPriority } =
+        queuedRun;
       const startingRun: OrchestrationV2Run = {
-        ...queuedRun,
+        ...queuedRunWithoutPriority,
         providerThreadId: queuedProviderThread.id,
         ordinal,
         status: "starting",
@@ -13250,9 +13255,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       (run, index) =>
         Effect.gen(function* () {
           const queuePosition = index + 1;
-          if (run.queuePosition === queuePosition) {
+          if (run.queuePosition === queuePosition && run.queueStartPriority !== true) {
             return;
           }
+          const { queueStartPriority: _clearedPriority, ...runWithoutPriority } = run;
           yield* emitEvent({
             type: "run.updated",
             threadId: command.threadId,
@@ -13261,7 +13267,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             providerInstanceId: run.providerInstanceId,
             occurredAt: now,
             payload: {
-              ...run,
+              ...runWithoutPriority,
               queuePosition,
             },
           });
@@ -15784,6 +15790,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           cause: `Thread ${command.threadId} is deleted.`,
         });
       }
+      if (projection.runs.some(isActiveRun)) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: "Cannot roll back while a run is active for this thread.",
+        });
+      }
       const rollbackInProgress = yield* effectOutbox
         .hasUnsettledRollback(command.threadId)
         .pipe(
@@ -17518,7 +17531,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           });
         }
         const now = yield* DateTime.now;
-        for (const run of queued) {
+        const orderedQueued =
+          selectedRun === undefined
+            ? queued
+            : [
+                selectedRun,
+                ...queuedRunsInDeliveryOrder(projection).filter((run) => run.id !== selectedRun.id),
+              ];
+        for (const [index, run] of orderedQueued.entries()) {
+          const { queueStartPriority: _clearedPriority, ...runWithoutPriority } = run;
           yield* emit(
             events,
             command,
@@ -17526,9 +17547,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             type: "run.updated",
             threadId: command.threadId,
             runId: run.id,
+            ...(run.rootNodeId === null ? {} : { nodeId: run.rootNodeId }),
             providerInstanceId: run.providerInstanceId,
             occurredAt: now,
-            payload: { ...run, queueHeld: false },
+            payload:
+              selectedRun === undefined
+                ? { ...run, queueHeld: false }
+                : {
+                    ...runWithoutPriority,
+                    queueHeld: false,
+                    queuePosition: index + 1,
+                    ...(run.id === selectedRun.id ? { queueStartPriority: true as const } : {}),
+                  },
           });
         }
         if (queued.length === 0) {
@@ -18450,17 +18480,28 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       Effect.forkScoped,
     );
 
-  // Resume queued runs deferred while a rollback was pending, including rollbacks with no rolled-back runs.
+  // Resume queued runs deferred while a rollback was pending, firing at most once per settlement.
+  const settledRollbackKeyByThread = new Map<ThreadId, string>();
+  const settlesDeferredRollback = (stored: OrchestrationV2StoredEvent): boolean => {
+    if (stored.event.type !== "thread.metadata-updated") return false;
+    const { deletedAt, rollbackRequestId, rollbackCompletedRequestId, rollbackFailure } =
+      stored.event.payload;
+    if (deletedAt !== null) {
+      settledRollbackKeyByThread.delete(stored.event.threadId);
+      return false;
+    }
+    if (rollbackRequestId !== undefined) return false;
+    const settlementKey = `${rollbackCompletedRequestId ?? ""}|${rollbackFailure?.requestId ?? ""}`;
+    if (settlementKey === "|") return false;
+    if (settledRollbackKeyByThread.get(stored.event.threadId) === settlementKey) return false;
+    settledRollbackKeyByThread.set(stored.event.threadId, settlementKey);
+    // Rollback failures dispatched through Orchestrator already resume the queue under the command lock.
+    return stored.commandId === null;
+  };
   yield* eventSink
     .stream({ afterSequence: terminalEventsAfterSequence, eventType: "thread.metadata-updated" })
     .pipe(
-      Stream.filter(
-        (stored) =>
-          stored.event.type === "thread.metadata-updated" &&
-          stored.event.payload.rollbackRequestId === undefined &&
-          (stored.event.payload.rollbackCompletedRequestId !== undefined ||
-            stored.event.payload.rollbackFailure != null),
-      ),
+      Stream.filter(settlesDeferredRollback),
       Stream.runForEach((stored) =>
         threadReactions.run(
           stored.event.threadId,

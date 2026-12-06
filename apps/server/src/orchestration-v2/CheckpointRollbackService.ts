@@ -59,12 +59,16 @@ export const ROLLBACK_FAILED_MESSAGE =
 export const PARTIAL_ROLLBACK_RECORDING_FAILED_MESSAGE =
   "The rewind may have already changed your files or provider conversation, but T3 Code could not finish recording it. Refresh and check your files and conversation before continuing.";
 
+export const ACTIVE_RUN_ROLLBACK_MESSAGE =
+  "Cannot roll back while a run is active for this thread.";
+
 export class CheckpointRollbackExecutionError extends Schema.TaggedError<CheckpointRollbackExecutionError>()(
   "CheckpointRollbackExecutionError",
   {
     reason: Schema.Literals([
       "rollback-target-invalid",
       "active-provider-changed",
+      "active-run-in-progress",
       "provider-turn-unavailable",
       "unexpected-failure",
       "shared-workspace",
@@ -84,6 +88,8 @@ export class CheckpointRollbackExecutionError extends Schema.TaggedError<Checkpo
         return `Rollback target ${this.checkpointId} for provider thread ${this.providerThreadId} on thread ${this.threadId} is incomplete or invalid.`;
       case "active-provider-changed":
         return `Active provider changed before rollback target ${this.checkpointId} could execute on thread ${this.threadId}.`;
+      case "active-run-in-progress":
+        return ACTIVE_RUN_ROLLBACK_MESSAGE;
       case "provider-turn-unavailable":
         return `Provider turn for rollback target ${this.checkpointId} is unavailable on provider thread ${this.providerThreadId}.`;
       case "shared-workspace":
@@ -121,6 +127,7 @@ const isRetryableUnchangedRestoreFailure = (cause: unknown): boolean =>
  */
 export function rollbackFailureClientMessage(error: CheckpointRollbackExecutionError): string {
   if (error.reason === "reimported-history-ambiguous") return REIMPORTED_HISTORY_ROLLBACK_MESSAGE;
+  if (error.reason === "active-run-in-progress") return ACTIVE_RUN_ROLLBACK_MESSAGE;
   if (error.reason === "rollback-partially-applied" || error.reason === "rollback-commit-failed") {
     return PARTIAL_ROLLBACK_RECORDING_FAILED_MESSAGE;
   }
@@ -358,9 +365,13 @@ export const layer: Layer.Layer<
         readonly providerThread: OrchestrationV2ProviderThread | undefined;
         readonly checkpoint: OrchestrationV2Checkpoint | undefined;
         readonly scope: OrchestrationV2CheckpointScope | undefined;
+        readonly hasActiveRun?: boolean;
       },
       options?: { readonly taskFolder?: { readonly projectIsWorktree: boolean } | null },
     ) {
+      if (context.hasActiveRun === true) {
+        return { ok: false as const, reason: "active-run-in-progress" as const };
+      }
       const { providerThread, checkpoint, scope } = context;
       const restoreFiles = input.restoreFiles !== false;
       const providerSessionId = providerThread?.providerSessionId ?? null;
@@ -735,14 +746,17 @@ export const layer: Layer.Layer<
         input: ExecuteInput,
         progress: Extract<EffectOutbox.RollbackProgressV2, { readonly stage: "provider-rewound" }>,
       ) {
-        const context = yield* Effect.suspend(() =>
-          projections.getCheckpointRollbackContext(input.threadId, input),
-        ).pipe(
-          Effect.catchTags({
-            ProjectionStoreThreadNotFoundError: () => Effect.succeed(null),
-          }),
-          Effect.retry({ times: 2 }),
-        );
+        const context = yield* threadCommands
+          .withLock(
+            input.threadId,
+            Effect.suspend(() => projections.getCheckpointRollbackContext(input.threadId, input)),
+          )
+          .pipe(
+            Effect.catchTags({
+              ProjectionStoreThreadNotFoundError: () => Effect.succeed(null),
+            }),
+            Effect.retry({ times: 2 }),
+          );
         if (context === null || isSettledAfterMutation(context.thread, input.requestId)) return;
         const restoreFiles = input.restoreFiles !== false;
         const failPartiallyApplied = (cause?: unknown) =>
@@ -854,37 +868,32 @@ export const layer: Layer.Layer<
           ),
         );
       });
-      const importedRollbackCheck = isAgentSessionImportThreadId(input.threadId)
-        ? yield* threadCommands.withLock(
-            input.threadId,
-            Effect.gen(function* () {
-              const current = yield* projections.getCheckpointRollbackContext(
-                input.threadId,
-                input,
-              );
-              if (isSettledBeforeMutation(current.thread, input.requestId)) {
-                return { context: current, verifiedCreation: null };
-              }
-              const verifiedCreation = yield* projections.verifyImportedThreadRollbackHistory({
-                threadId: input.threadId,
-                historyOrigin: current.thread.historyOrigin,
-                ...(input.requestId === undefined ? {} : { requestId: input.requestId }),
-              });
-              if (verifiedCreation === null) {
-                return yield* new CheckpointRollbackExecutionError({
-                  reason: "reimported-history-ambiguous",
-                  threadId: input.threadId,
-                  providerThreadId: input.providerThreadId,
-                  checkpointId: input.checkpointId,
-                });
-              }
-              return { context: current, verifiedCreation };
-            }),
-          )
-        : {
-            context: yield* projections.getCheckpointRollbackContext(input.threadId, input),
-            verifiedCreation: null,
-          };
+      const importedRollbackCheck = yield* threadCommands.withLock(
+        input.threadId,
+        Effect.gen(function* () {
+          const current = yield* projections.getCheckpointRollbackContext(input.threadId, input);
+          if (
+            isSettledBeforeMutation(current.thread, input.requestId) ||
+            !isAgentSessionImportThreadId(input.threadId)
+          ) {
+            return { context: current, verifiedCreation: null };
+          }
+          const verifiedCreation = yield* projections.verifyImportedThreadRollbackHistory({
+            threadId: input.threadId,
+            historyOrigin: current.thread.historyOrigin,
+            ...(input.requestId === undefined ? {} : { requestId: input.requestId }),
+          });
+          if (verifiedCreation === null) {
+            return yield* new CheckpointRollbackExecutionError({
+              reason: "reimported-history-ambiguous",
+              threadId: input.threadId,
+              providerThreadId: input.providerThreadId,
+              checkpointId: input.checkpointId,
+            });
+          }
+          return { context: current, verifiedCreation };
+        }),
+      );
       const { context, verifiedCreation } = importedRollbackCheck;
       if (isSettledBeforeMutation(context.thread, input.requestId)) return;
       const { targetAttempt, runsToRollback } = context;
@@ -1050,7 +1059,11 @@ export const layer: Layer.Layer<
         targetOrdinal,
         hasTaskFolder: taskFolder !== null,
       });
-      if (restoreFiles && restoreTargets.length === 0) return yield* invalidTarget();
+      if (restoreFiles) {
+        if (restoreTargets.length === 0) return yield* invalidTarget();
+        // Preflight-check all target refs (root + populated submodules) before mutating provider history.
+        yield* checkpoints.validateRestoreTargets({ targets: restoreTargets });
+      }
 
       const modelSelection = context.thread.modelSelection;
       const resolvedRuntimePolicy = yield* runtimePolicy.resolve({

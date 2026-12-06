@@ -2429,3 +2429,61 @@ it.live(
       assert.isFalse(unchanged);
     }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
+
+it.effect(
+  "disables clean HEAD shortcut with populated submodules, captures submodule refs in captureHeadCheckpoint, and validates submodule refs strictly",
+  () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const driver = yield* GitVcsDriver.makeVcsDriverShape();
+      const git = (cwd: string, args: ReadonlyArray<string>) =>
+        driver.execute({ operation: "test.git", cwd, args });
+      const initRepo = Effect.fn("initSubmoduleCleanHeadRepo")(function* (prefix: string) {
+        const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix });
+        yield* git(cwd, ["init", "-b", "main"]);
+        yield* git(cwd, ["config", "user.email", "test@example.com"]);
+        yield* git(cwd, ["config", "user.name", "Test"]);
+        yield* fileSystem.writeFileString(path.join(cwd, "file.txt"), "v0\n");
+        yield* git(cwd, ["add", "."]);
+        yield* git(cwd, ["commit", "-m", "initial"]);
+        return cwd;
+      });
+      const subSrc = yield* initRepo("t3-clean-sub-src-");
+      const root = yield* initRepo("t3-clean-sub-root-");
+      yield* git(root, ["-c", "protocol.file.allow=always", "submodule", "add", subSrc, "sub"]);
+      yield* git(root, ["commit", "-m", "add submodule"]);
+      const subCwd = path.join(root, "sub");
+      const head = (yield* git(root, ["rev-parse", "HEAD"])).stdout.trim();
+
+      // Clean repos with populated submodules must not take the parent-only clean HEAD shortcut.
+      assert.isNull(yield* driver.checkpoints.resolveCleanHead(root));
+
+      // Direct captureHeadCheckpoint also captures populated submodule refs at their recorded gitlink commits.
+      const headRef = CheckpointRef.make("refs/t3/checkpoints/clean-sub/head");
+      yield* driver.checkpoints.captureHeadCheckpoint({ cwd: root, checkpointRef: headRef, head });
+      assert.isTrue(
+        yield* driver.checkpoints.hasCheckpointRef({
+          cwd: root,
+          checkpointRef: headRef,
+          strictSubmodules: true,
+        }),
+      );
+      assert.isTrue(
+        yield* driver.checkpoints.hasCheckpointRef({ cwd: subCwd, checkpointRef: headRef }),
+      );
+
+      // Dropping the submodule ref makes strict hasCheckpointRef return false.
+      yield* git(subCwd, ["update-ref", "-d", headRef]);
+      assert.isTrue(
+        yield* driver.checkpoints.hasCheckpointRef({ cwd: root, checkpointRef: headRef }),
+      );
+      assert.isFalse(
+        yield* driver.checkpoints.hasCheckpointRef({
+          cwd: root,
+          checkpointRef: headRef,
+          strictSubmodules: true,
+        }),
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);

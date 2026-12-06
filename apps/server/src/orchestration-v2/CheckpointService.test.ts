@@ -562,18 +562,33 @@ it.effect(
                 Layer.mock(CheckpointStore.CheckpointStore)({
                   hasCheckpointRef: ({ checkpointRef }) =>
                     Effect.succeed(checkpointRef === targetRef),
-                  captureCheckpoint: () => Effect.succeed(null),
+                  captureCheckpoint: (input) =>
+                    Effect.sync(() => {
+                      if (input.indexCheckpointRef !== undefined) {
+                        input.onConfirmedIndexCaptured?.();
+                      }
+                      return null;
+                    }),
                   restoreCheckpoint: (input) => {
                     restoreCalls.push(input.checkpointRef);
                     if (input.checkpointRef === targetRef) {
                       if (mode === "early-lock") {
                         input.onConfirmedWorkspaceUnchanged?.();
+                      } else if (input.preserveIgnoredFiles === true) {
+                        input.onConfirmedIgnoredFilesPreserved?.();
                       }
                       return Effect.fail(lockError);
                     }
-                    return mode === "late-lock-uncompensated"
-                      ? Effect.fail(lockError)
-                      : Effect.succeed(true);
+                    if (mode === "late-lock-uncompensated") {
+                      return Effect.fail(lockError);
+                    }
+                    if (input.preserveIgnoredFiles === true) {
+                      input.onConfirmedIgnoredFilesPreserved?.();
+                    }
+                    if (input.indexCheckpointRef !== undefined) {
+                      input.onConfirmedIndexRestored?.();
+                    }
+                    return Effect.succeed(true);
                   },
                   deleteCheckpointRefs: ({ checkpointRefs }) =>
                     Effect.sync(() => {
@@ -599,7 +614,7 @@ it.effect(
         assert.isTrue(early.error.workspaceUnchanged);
       }
       assert.deepEqual(early.restoreCalls, [targetRef]);
-      assert.equal(early.deletedRefs.length, 1);
+      assert.equal(early.deletedRefs.length, 2);
 
       const uncompensated = yield* runScenario("late-lock-uncompensated");
       assert.equal(uncompensated.error._tag, "CheckpointRestoreError");
@@ -607,7 +622,7 @@ it.effect(
         assert.isFalse(uncompensated.error.workspaceUnchanged);
       }
       assert.equal(uncompensated.restoreCalls.length, 2);
-      // Pre-rewind ref must be retained when compensation fails.
+      // Pre-rewind refs must be retained when compensation fails.
       assert.deepEqual(uncompensated.deletedRefs, []);
 
       const compensated = yield* runScenario("late-lock-compensated");
@@ -616,7 +631,7 @@ it.effect(
         assert.isTrue(compensated.error.workspaceUnchanged);
       }
       assert.equal(compensated.restoreCalls.length, 2);
-      assert.equal(compensated.deletedRefs.length, 1);
+      assert.equal(compensated.deletedRefs.length, 2);
     }),
 );
 
@@ -1122,6 +1137,266 @@ it.live(
             cwd: repoA,
             checkpointRef: CheckpointRef.make(legacyPreRewindRef),
           }),
+        );
+      }).pipe(Effect.provide(layerService));
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          NodeServices.layer,
+          NodeCrypto.layer,
+          VcsProcess.layer.pipe(
+            Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+          ),
+        ),
+      ),
+    ),
+);
+
+it.live(
+  "preserves ignored files and distinct staged vs working contents across compensation, and retains refs with workspaceUnchanged false when full recovery is uncertain",
+  () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const realVcsProcess = yield* VcsProcess.VcsProcess;
+      const git = (cwd: string, args: ReadonlyArray<string>) =>
+        realVcsProcess.run({ operation: "test.git", command: "git", cwd, args });
+      const initRepo = Effect.fn("initIndexRecoveryRepo")(function* (prefix: string) {
+        const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix });
+        yield* git(cwd, ["init", "-b", "main"]);
+        yield* git(cwd, ["config", "user.email", "test@example.com"]);
+        yield* git(cwd, ["config", "user.name", "Test"]);
+        yield* fileSystem.writeFileString(path.join(cwd, ".gitignore"), "*.log\n");
+        yield* fileSystem.writeFileString(path.join(cwd, "tracked.txt"), "base\n");
+        yield* git(cwd, ["add", "."]);
+        yield* git(cwd, ["commit", "-m", "initial"]);
+        return cwd;
+      });
+
+      const subSrc = yield* initRepo("t3-idx-sub-src-");
+      const repoA = yield* initRepo("t3-idx-repo-a-");
+      const repoB = yield* initRepo("t3-idx-repo-b-");
+      yield* git(repoA, ["-c", "protocol.file.allow=always", "submodule", "add", subSrc, "sub"]);
+      yield* git(repoA, ["commit", "-m", "add submodule"]);
+      const subCwd = path.join(repoA, "sub");
+
+      const layerService = makeRealCheckpointServiceLayer(
+        Layer.succeed(VcsProcess.VcsProcess, realVcsProcess),
+        repoA,
+        "t3-idx-recovery-",
+      );
+
+      yield* Effect.gen(function* () {
+        const store = yield* CheckpointStore.CheckpointStore;
+        const checkpoints = yield* CheckpointService.CheckpointServiceV2;
+        const now = DateTime.makeUnsafe("2026-07-28T00:00:00.000Z");
+        const scopeA: OrchestrationV2CheckpointScope = {
+          id: CheckpointScopeId.make("checkpoint-scope:idx-a"),
+          threadId: ThreadId.make("thread:idx-recovery"),
+          runId: RunId.make("run:idx-recovery:1"),
+          nodeId: NodeId.make("node:idx-recovery:1"),
+          parentScopeId: null,
+          providerThreadId: ProviderThreadId.make("provider-thread:idx-recovery"),
+          kind: "root_run",
+          ordinalWithinParent: 0,
+          advancesAppRunCount: true,
+          cwd: repoA,
+          createdAt: now,
+        };
+        const scopeB: OrchestrationV2CheckpointScope = {
+          ...scopeA,
+          id: CheckpointScopeId.make("checkpoint-scope:idx-b"),
+          kind: "manual",
+          cwd: repoB,
+        };
+        const targetRefA = CheckpointRef.make("refs/t3/checkpoints/idx-a/0");
+        const targetRefB = CheckpointRef.make("refs/t3/checkpoints/idx-b/0");
+        // Baseline has `.gitignore` = `*.log\n` (does NOT ignore `.env`).
+        yield* store.captureCheckpoint({
+          cwd: repoA,
+          checkpointRef: targetRefA,
+          strictSubmodules: true,
+        });
+        yield* store.captureCheckpoint({
+          cwd: repoB,
+          checkpointRef: targetRefB,
+          strictSubmodules: true,
+        });
+        const checkpointA: OrchestrationV2Checkpoint = {
+          id: CheckpointId.make("checkpoint:idx-a:0"),
+          threadId: scopeA.threadId,
+          scopeId: scopeA.id,
+          runId: null,
+          nodeId: scopeA.nodeId,
+          parentCheckpointId: null,
+          ordinalWithinScope: 0,
+          appRunOrdinal: null,
+          ref: targetRefA,
+          status: "ready",
+          files: [],
+          capturedAt: now,
+        };
+        const checkpointB: OrchestrationV2Checkpoint = {
+          ...checkpointA,
+          id: CheckpointId.make("checkpoint:idx-b:0"),
+          scopeId: scopeB.id,
+          ref: targetRefB,
+        };
+
+        const listRefs = (cwd: string, needle: string) =>
+          git(cwd, ["for-each-ref", "--format=%(refname)", "refs/t3/orchestration-v2/"]).pipe(
+            Effect.map((result) =>
+              result.stdout.split("\n").filter((line) => line.includes(needle)),
+            ),
+          );
+
+        // 1. Repo A (and its submodule) have ignored `.env` + distinct staged vs working contents.
+        //    Repo B holds index.lock -> rewind across `.gitignore` change fails & compensates cleanly.
+        yield* fileSystem.writeFileString(path.join(repoA, ".gitignore"), "*.log\n.env\n");
+        yield* fileSystem.writeFileString(path.join(repoA, ".env"), "SECRET=keep-me\n");
+        yield* fileSystem.writeFileString(path.join(repoA, "tracked.txt"), "staged-v1\n");
+        yield* git(repoA, ["add", ".gitignore", "tracked.txt"]);
+        yield* fileSystem.writeFileString(path.join(repoA, "tracked.txt"), "working-v2\n");
+        yield* fileSystem.writeFileString(path.join(repoA, "staged-only.txt"), "staged-only\n");
+        yield* git(repoA, ["add", "staged-only.txt"]);
+        yield* fileSystem.remove(path.join(repoA, "staged-only.txt"));
+
+        yield* fileSystem.writeFileString(path.join(subCwd, ".gitignore"), "*.log\n.env\n");
+        yield* fileSystem.writeFileString(path.join(subCwd, ".env"), "SUB_SECRET=keep-sub\n");
+        yield* fileSystem.writeFileString(path.join(subCwd, "tracked.txt"), "sub-staged\n");
+        yield* git(subCwd, ["add", ".gitignore", "tracked.txt"]);
+        yield* fileSystem.writeFileString(path.join(subCwd, "tracked.txt"), "sub-working\n");
+
+        const repoBLock = path.join(repoB, ".git", "index.lock");
+        yield* fileSystem.writeFileString(repoBLock, "");
+        const compensatedErr = yield* checkpoints
+          .restore({
+            targets: [
+              { scope: scopeA, checkpoint: checkpointA },
+              { scope: scopeB, checkpoint: checkpointB },
+            ],
+            scopes: [scopeA, scopeB],
+          })
+          .pipe(Effect.flip);
+
+        assert.equal(compensatedErr._tag, "CheckpointRestoreError");
+        if (compensatedErr._tag === "CheckpointRestoreError") {
+          assert.isTrue(compensatedErr.workspaceUnchanged);
+        }
+        assert.equal(
+          yield* fileSystem.readFileString(path.join(repoA, ".env")),
+          "SECRET=keep-me\n",
+        );
+        assert.equal(
+          yield* fileSystem.readFileString(path.join(repoA, "tracked.txt")),
+          "working-v2\n",
+        );
+        assert.equal((yield* git(repoA, ["show", ":tracked.txt"])).stdout, "staged-v1\n");
+        assert.equal((yield* git(repoA, ["show", ":staged-only.txt"])).stdout, "staged-only\n");
+        assert.isFalse(yield* fileSystem.exists(path.join(repoA, "staged-only.txt")));
+
+        assert.equal(
+          yield* fileSystem.readFileString(path.join(subCwd, ".env")),
+          "SUB_SECRET=keep-sub\n",
+        );
+        assert.equal(
+          yield* fileSystem.readFileString(path.join(subCwd, "tracked.txt")),
+          "sub-working\n",
+        );
+        assert.equal((yield* git(subCwd, ["show", ":tracked.txt"])).stdout, "sub-staged\n");
+        assert.deepEqual(yield* listRefs(repoA, "/pre-rewind-attempts/"), []);
+        assert.deepEqual(yield* listRefs(repoA, "/pre-rewind-index-attempts/"), []);
+        assert.deepEqual(yield* listRefs(subCwd, "/pre-rewind-attempts/"), []);
+        assert.deepEqual(yield* listRefs(subCwd, "/pre-rewind-index-attempts/"), []);
+
+        // 2. Uncertain recovery: Repo A has an unmerged index (conflict) so index snapshot cannot be
+        //    captured -> compensation restores working tree but reports workspaceUnchanged: false
+        //    and retains recovery refs.
+        yield* git(repoA, ["reset", "--hard", "HEAD"]);
+        yield* git(repoA, ["checkout", "-b", "conflict-branch"]);
+        yield* fileSystem.writeFileString(path.join(repoA, "tracked.txt"), "branch-side\n");
+        yield* git(repoA, ["commit", "-am", "branch edit"]);
+        yield* git(repoA, ["checkout", "main"]);
+        yield* fileSystem.writeFileString(path.join(repoA, "tracked.txt"), "main-side\n");
+        yield* git(repoA, ["commit", "-am", "main edit"]);
+        yield* realVcsProcess.run({
+          operation: "test.git",
+          command: "git",
+          cwd: repoA,
+          args: ["merge", "conflict-branch"],
+          allowNonZeroExit: true,
+        });
+
+        const uncertainErr = yield* checkpoints
+          .restore({
+            targets: [
+              { scope: scopeA, checkpoint: checkpointA },
+              { scope: scopeB, checkpoint: checkpointB },
+            ],
+            scopes: [scopeA, scopeB],
+          })
+          .pipe(Effect.flip);
+        yield* fileSystem.remove(repoBLock);
+
+        assert.equal(uncertainErr._tag, "CheckpointRestoreError");
+        if (uncertainErr._tag === "CheckpointRestoreError") {
+          assert.isFalse(uncertainErr.workspaceUnchanged);
+        }
+        assert.lengthOf(yield* listRefs(repoA, "/pre-rewind-attempts/"), 1);
+
+        // 3. Uncertain ignored-file recovery: target checkpoint tracks `.env`, which is currently
+        //    untracked and ignored -> forward restore overwrites `.env`, so compensation cannot
+        //    prove full recovery -> reports workspaceUnchanged: false and retains BOTH worktree
+        //    and index recovery refs.
+        yield* git(repoA, ["merge", "--abort"]);
+        yield* git(repoA, ["reset", "--hard", "HEAD"]);
+        yield* fileSystem.writeFileString(path.join(repoA, ".gitignore"), "*.log\n");
+        yield* fileSystem.writeFileString(path.join(repoA, ".env"), "TEMPLATE=1\n");
+        yield* git(repoA, ["add", ".gitignore", ".env"]);
+        yield* git(repoA, ["commit", "-m", "track env"]);
+        const trackedEnvTargetRef = CheckpointRef.make("refs/t3/checkpoints/idx-a/tracked-env");
+        yield* store.captureCheckpoint({
+          cwd: repoA,
+          checkpointRef: trackedEnvTargetRef,
+          strictSubmodules: true,
+        });
+        const trackedEnvCheckpoint: OrchestrationV2Checkpoint = {
+          ...checkpointA,
+          id: CheckpointId.make("checkpoint:idx-a:tracked-env"),
+          ref: trackedEnvTargetRef,
+        };
+        yield* git(repoA, ["rm", "--cached", ".env"]);
+        yield* fileSystem.writeFileString(path.join(repoA, ".gitignore"), "*.log\n.env\n");
+        yield* fileSystem.writeFileString(path.join(repoA, ".env"), "LOCAL_SECRET=live\n");
+        yield* git(repoA, ["add", ".gitignore"]);
+        yield* git(repoA, ["commit", "-m", "ignore env"]);
+
+        const beforeWorktreeRefs = yield* listRefs(repoA, "/pre-rewind-attempts/");
+        const beforeIndexRefs = yield* listRefs(repoA, "/pre-rewind-index-attempts/");
+        yield* fileSystem.writeFileString(repoBLock, "");
+        const ignoredCollisionErr = yield* checkpoints
+          .restore({
+            targets: [
+              { scope: scopeA, checkpoint: trackedEnvCheckpoint },
+              { scope: scopeB, checkpoint: checkpointB },
+            ],
+            scopes: [scopeA, scopeB],
+          })
+          .pipe(Effect.flip);
+        yield* fileSystem.remove(repoBLock);
+
+        assert.equal(ignoredCollisionErr._tag, "CheckpointRestoreError");
+        if (ignoredCollisionErr._tag === "CheckpointRestoreError") {
+          assert.isFalse(ignoredCollisionErr.workspaceUnchanged);
+        }
+        assert.equal(
+          (yield* listRefs(repoA, "/pre-rewind-attempts/")).length,
+          beforeWorktreeRefs.length + 1,
+        );
+        assert.equal(
+          (yield* listRefs(repoA, "/pre-rewind-index-attempts/")).length,
+          beforeIndexRefs.length + 1,
         );
       }).pipe(Effect.provide(layerService));
     }).pipe(

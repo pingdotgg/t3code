@@ -20,6 +20,10 @@ export interface VcsCaptureCheckpointInput {
   readonly excludePaths?: ReadonlyArray<string>;
   /** Propagate submodule enumeration and nested capture failures instead of skipping them. */
   readonly strictSubmodules?: boolean;
+  /** Optional ref where the original Git index tree is also captured (recursively in submodules). */
+  readonly indexCheckpointRef?: CheckpointRef;
+  /** Called only when the original index tree was captured cleanly across root and populated submodules. */
+  readonly onConfirmedIndexCaptured?: () => void;
 }
 
 /**
@@ -62,6 +66,14 @@ export interface VcsRestoreCheckpointInput {
   readonly onConfirmedWorkspaceUnchanged?: () => void;
   /** Propagate missing submodule refs, enumeration failures, and nested restore failures. */
   readonly strictSubmodules?: boolean;
+  /** Preserve pre-existing ignored untracked files across `.gitignore` changes during `git clean`. */
+  readonly preserveIgnoredFiles?: boolean;
+  /** Optional ref holding the original Git index tree to restore instead of resetting to HEAD. */
+  readonly indexCheckpointRef?: CheckpointRef;
+  /** Called only when pre-existing ignored files were confirmed protected across all touched repositories. */
+  readonly onConfirmedIgnoredFilesPreserved?: () => void;
+  /** Called only when `indexCheckpointRef` was restored across root and populated submodules. */
+  readonly onConfirmedIndexRestored?: () => void;
 }
 
 export const CHECKPOINT_DIFF_MAX_OUTPUT_BYTES = 10_000_000;
@@ -111,9 +123,9 @@ export interface VcsCheckpointOps {
     input: VcsCaptureHeadCheckpointInput,
   ) => Effect.Effect<void, VcsError>;
   readonly hasCheckpointRef: (
-    input: Omit<
+    input: Pick<
       VcsRestoreCheckpointInput,
-      "fallbackToHead" | "onConfirmedWorkspaceUnchanged" | "strictSubmodules"
+      "cwd" | "checkpointRef" | "excludePaths" | "strictSubmodules"
     >,
   ) => Effect.Effect<boolean, VcsError>;
   /**

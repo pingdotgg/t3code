@@ -709,6 +709,7 @@ export const layerExecutor: Layer.Layer<
                     const isImmediate =
                       Option.isSome(error) &&
                       (error.value.reason === "reimported-history-ambiguous" ||
+                        error.value.reason === "active-run-in-progress" ||
                         error.value.reason === "rollback-partially-applied");
                     return isImmediate || !willRetry;
                   },
@@ -717,6 +718,7 @@ export const layerExecutor: Layer.Layer<
                     const isImmediate =
                       Option.isSome(error) &&
                       (error.value.reason === "reimported-history-ambiguous" ||
+                        error.value.reason === "active-run-in-progress" ||
                         error.value.reason === "rollback-partially-applied");
                     const message = Option.match(error, {
                       onNone: () => CheckpointRollbackService.ROLLBACK_FAILED_MESSAGE,

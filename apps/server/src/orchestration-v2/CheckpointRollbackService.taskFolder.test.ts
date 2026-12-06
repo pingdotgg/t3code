@@ -67,6 +67,7 @@ interface Options {
 /** What the test supplies before the layer is built; the last commit's events land in `committed`. */
 interface State extends TaskFoldersTestState {
   readonly committed: Array<OrchestrationV2DomainEvent>;
+  providerRewindCalls?: number;
 }
 
 const layerFor = (state: State, options: Options) => {
@@ -183,7 +184,10 @@ const layerFor = (state: State, options: Options) => {
             open: () =>
               Effect.succeed({
                 rollbackThread: (input: { readonly providerThread: unknown }) =>
-                  Effect.succeed({ providerThread: input.providerThread }),
+                  Effect.sync(() => {
+                    state.providerRewindCalls = (state.providerRewindCalls ?? 0) + 1;
+                    return { providerThread: input.providerThread };
+                  }),
               } as never),
           }),
           Layer.mock(RuntimePolicy.RuntimePolicyV2)({ resolve: () => Effect.succeed({} as never) }),
@@ -710,4 +714,75 @@ it.live.each([{ projectIsRepository: true }])(
         assert.equal(yield* thread.run(folders.web, "rev-parse", "--abbrev-ref", "HEAD"), branch);
       }),
     ),
+);
+
+it.live(
+  "restores a clean task-folder baseline with a populated submodule and preflights missing submodule refs before provider rewind",
+  () => {
+    const state: State = {
+      workspaceRoot: "/unset",
+      trackedFolders: [],
+      thread: null,
+      committed: [],
+    };
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const thread = yield* taskFolderThread(state, { projectIsRepository: true });
+        const { path, folders, write, read, fileSystem } = thread;
+        const subSrc = yield* fileSystem.realPath(
+          yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-taskfolder-sub-" }),
+        );
+        yield* write(path.join(subSrc, "sub.txt"), "sub-v0\n");
+        yield* thread.run(subSrc, "init", "-b", "main");
+        yield* thread.run(subSrc, "config", "user.email", "rewind@example.test");
+        yield* thread.run(subSrc, "config", "user.name", "Rewind");
+        yield* thread.run(subSrc, "add", ".");
+        yield* thread.run(subSrc, "commit", "-m", "initial submodule");
+
+        // Add and commit a populated submodule in `api` so turn 1 starts on a clean baseline.
+        yield* thread.run(
+          folders.api,
+          "-c",
+          "protocol.file.allow=always",
+          "submodule",
+          "add",
+          subSrc,
+          "sub",
+        );
+        yield* thread.run(folders.api, "commit", "-m", "add submodule");
+        const subCwd = path.join(folders.api, "sub");
+
+        // Turn 1 changes only a parent file in `api`, leaving the submodule untouched.
+        yield* thread.turn(1, write(path.join(folders.api, "README.md"), "parent-edit-1\n"));
+        assert.equal(yield* read(path.join(folders.api, "README.md")), "parent-edit-1\n");
+
+        // Restoring the clean baseline (ordinal 0) must succeed with strict submodule restore.
+        yield* thread.rewind(0);
+        assert.equal(yield* read(path.join(folders.api, "README.md")), "start\n");
+        assert.equal(yield* read(path.join(subCwd, "sub.txt")), "sub-v0\n");
+
+        // Turn 2 edits the parent again; then drop the baseline ref inside the submodule ONLY.
+        yield* thread.turn(2, write(path.join(folders.api, "README.md"), "parent-edit-2\n"));
+        const subRefs = (yield* thread.run(
+          subCwd,
+          "for-each-ref",
+          "--format=%(refname)",
+          "refs/t3/",
+        ))
+          .split("\n")
+          .filter((ref) => ref.endsWith("/ordinal/0"));
+        assert.isAbove(subRefs.length, 0);
+        for (const ref of subRefs) {
+          yield* thread.run(subCwd, "update-ref", "-d", ref);
+        }
+
+        const rewindsBefore = state.providerRewindCalls ?? 0;
+        const failed = yield* thread.rewind(0).pipe(Effect.flip);
+        assert.equal(failed.reason, "unexpected-failure");
+        // Preflight must reject the missing submodule ref BEFORE mutating provider history or files.
+        assert.equal(state.providerRewindCalls ?? 0, rewindsBefore);
+        assert.equal(yield* read(path.join(folders.api, "README.md")), "parent-edit-2\n");
+      }).pipe(Effect.provide(layerFor(state, { projectIsRepository: true }))),
+    );
+  },
 );

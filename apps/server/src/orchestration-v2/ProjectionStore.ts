@@ -339,6 +339,7 @@ export interface ProjectionCheckpointRollbackContext {
   readonly providerTurns: ReadonlyArray<OrchestrationV2ProviderTurn>;
   readonly rolledBackAttemptIds: ReadonlyArray<RunAttemptId>;
   readonly runsToRollback: ReadonlyArray<OrchestrationV2Run>;
+  readonly hasActiveRun: boolean;
   readonly rootNodes: ReadonlyArray<OrchestrationV2ExecutionNode>;
   /** Ready checkpoints of the target scope and of repository scopes that the rollback discards. */
   readonly staleCheckpoints: ReadonlyArray<OrchestrationV2Checkpoint>;
@@ -6961,7 +6962,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         .withTransaction(
           Effect.gen(function* () {
             const thread = yield* getThread(threadId);
-            const [providerRows, checkpointRows, scopeRows] = yield* Effect.all([
+            const [providerRows, checkpointRows, scopeRows, activeRunRows] = yield* Effect.all([
               sql<PayloadRow>`SELECT payload_json FROM orchestration_v2_projection_provider_threads
             WHERE provider_thread_id = ${target.providerThreadId}
               AND (thread_id = ${threadId}
@@ -6971,6 +6972,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             WHERE thread_id = ${threadId} AND checkpoint_id = ${target.checkpointId}`,
               sql<PayloadRow>`SELECT payload_json FROM orchestration_v2_projection_checkpoint_scopes
             WHERE thread_id = ${threadId} AND scope_id = ${target.scopeId}`,
+              sql<{
+                readonly active: number;
+              }>`SELECT 1 AS active FROM orchestration_v2_projection_runs
+            WHERE thread_id = ${threadId}
+              AND status IN ('preparing', 'starting', 'running', 'waiting')
+            LIMIT 1`,
             ]);
             const providerThread =
               providerRows[0] === undefined
@@ -6994,6 +7001,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               providerTurns: [],
               rolledBackAttemptIds: [],
               runsToRollback: [],
+              hasActiveRun: activeRunRows.length > 0,
               rootNodes: [],
               staleCheckpoints: [],
             };

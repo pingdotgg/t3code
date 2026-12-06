@@ -151,6 +151,7 @@ it.effect.each([
           }),
           Layer.mock(CheckpointServiceV2)({
             discardRepositorySnapshots: () => Effect.void,
+            validateRestoreTargets: () => Effect.void,
             restore: () =>
               Effect.gen(function* () {
                 calls.push("files");

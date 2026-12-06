@@ -118,6 +118,7 @@ it.effect.each(["waiting"])(
           ThreadCommandExecutor.layer,
           layerNoopEffectOutbox,
           Layer.mock(CheckpointService.CheckpointServiceV2)({
+            validateRestoreTargets: () => Effect.void,
             restore,
             discardRepositorySnapshots: () => Effect.void,
           }),
@@ -299,6 +300,7 @@ it.effect.each([
           }),
           Layer.mock(CheckpointService.CheckpointServiceV2)({
             discardRepositorySnapshots: () => Effect.void,
+            validateRestoreTargets: () => Effect.void,
             restore: () =>
               Effect.gen(function* () {
                 assert.isTrue(
@@ -536,6 +538,7 @@ it.effect.each([{ restoreFiles: true, status: "ready" }])(
             Layer.mock(GitWorkflow.GitWorkflowService)({}),
             Layer.mock(CheckpointService.CheckpointServiceV2)({
               discardRepositorySnapshots: () => Effect.void,
+              validateRestoreTargets: () => Effect.void,
               restore: () =>
                 Deferred.succeed(restoreEntered, undefined).pipe(
                   Effect.andThen(Deferred.await(releaseRestore)),
@@ -873,6 +876,7 @@ const seedRollbackHistory = Effect.gen(function* () {
         EffectOutbox.layer,
         IdAllocator.layer,
         Layer.mock(CheckpointService.CheckpointServiceV2)({
+          validateRestoreTargets: () => Effect.void,
           restore: ({ targets }) =>
             Effect.sync(() => {
               restored.push(
@@ -1556,6 +1560,7 @@ it.layer(layerProjections)("rollback history reads", (it) => {
                 }),
             }),
             Layer.mock(CheckpointService.CheckpointServiceV2)({
+              validateRestoreTargets: () => Effect.void,
               restore: () =>
                 Effect.gen(function* () {
                   restores += 1;
@@ -2378,6 +2383,132 @@ it.layer(layerProjections)("rollback history reads", (it) => {
           CheckpointRollbackService.PARTIAL_ROLLBACK_RECORDING_FAILED_MESSAGE,
         );
         assert.deepEqual(resumedReadFail.mutations(), { opens: 0, rewinds: 0, restores: 0 });
+      }),
+  );
+
+  it.effect(
+    "refuses rollback execution and persisted resume while an active run is in progress",
+    () =>
+      Effect.gen(function* () {
+        const store = yield* ProjectionStore.ProjectionStoreV2;
+        const providerInstanceId = ProviderInstanceId.make("codex");
+        const driver = ProviderDriverKind.make("codex");
+
+        const seedActiveRun = (
+          threadId: ThreadId,
+          providerThreadId: ProviderThreadId,
+          status: "preparing" | "starting" | "running" | "waiting",
+        ) =>
+          Effect.gen(function* () {
+            const now = yield* DateTime.now;
+            const activeRunId = RunId.make(`run:${threadId}:active-${status}`);
+            yield* store.apply({
+              id: EventId.make(`event:${threadId}:active-${status}`),
+              type: "run.created",
+              threadId,
+              runId: activeRunId,
+              providerInstanceId,
+              occurredAt: now,
+              payload: {
+                id: activeRunId,
+                threadId,
+                ordinal: 2,
+                providerInstanceId,
+                modelSelection: { instanceId: providerInstanceId, model: "gpt-5" },
+                providerThreadId,
+                userMessageId: MessageId.make(`msg:${threadId}:active-${status}`),
+                rootNodeId: NodeId.make(`node:${threadId}:active-${status}`),
+                activeAttemptId: RunAttemptId.make(`attempt:${threadId}:active-${status}`),
+                status,
+                requestedAt: now,
+                startedAt: status === "preparing" ? null : now,
+                completedAt: null,
+                checkpointId: null,
+                contextHandoffId: null,
+              },
+            });
+          });
+
+        // 1. Pending rollback refused before opening session or restoring files when a run is active.
+        const freshId = ThreadId.make(`import:${providerInstanceId}:active-run-fresh`);
+        const fresh = yield* setupImportedRollback("active-run-fresh", [
+          originalImportCreationEventId(freshId),
+        ]);
+        yield* seedActiveRun(fresh.threadId, fresh.providerThreadId, "running");
+        const freshErr = yield* Effect.flip(fresh.runRollback(true));
+        assert.equal(freshErr.reason, "active-run-in-progress");
+        assert.equal(
+          CheckpointRollbackService.rollbackFailureClientMessage(freshErr),
+          CheckpointRollbackService.ACTIVE_RUN_ROLLBACK_MESSAGE,
+        );
+        assert.deepEqual(fresh.mutations(), { opens: 0, rewinds: 0, restores: 0 });
+        assert.isUndefined((yield* store.getThread(fresh.threadId)).rollbackCompletedRequestId);
+
+        // 2. Resuming from provider-rewound refuses to restore files or commit while a run is active.
+        const rewoundId = ThreadId.make(`import:${providerInstanceId}:active-run-rewound`);
+        const snapshotThread = (id: ThreadId, providerThreadId: ProviderThreadId) => ({
+          id: providerThreadId,
+          driver,
+          providerInstanceId,
+          providerSessionId: ProviderSessionId.make(`ps:${id}`),
+          appThreadId: id,
+          ownerNodeId: null,
+          nativeThreadRef: { driver, nativeId: `rewound:${id}`, strength: "strong" as const },
+          nativeConversationHeadRef: null,
+          status: "idle" as const,
+          firstRunOrdinal: 1,
+          lastRunOrdinal: 1,
+          handoffIds: [],
+          forkedFrom: null,
+          createdAt: DateTime.makeUnsafe("2026-07-28T00:00:00.000Z"),
+          updatedAt: DateTime.makeUnsafe("2026-07-28T00:00:00.000Z"),
+        });
+        const rewound = yield* setupImportedRollback(
+          "active-run-rewound",
+          [originalImportCreationEventId(rewoundId)],
+          {
+            initialProgress: {
+              stage: "provider-rewound",
+              verifiedCreation: null,
+              snapshotProviderThread: snapshotThread(
+                rewoundId,
+                ProviderThreadId.make("pt:active-run-rewound"),
+              ),
+              unrestorableLabels: [],
+            },
+          },
+        );
+        yield* seedActiveRun(rewound.threadId, rewound.providerThreadId, "starting");
+        const rewoundErr = yield* Effect.flip(rewound.runRollback(true));
+        assert.equal(rewoundErr.reason, "rollback-partially-applied");
+        assert.deepEqual(rewound.mutations(), { opens: 0, rewinds: 0, restores: 0 });
+        assert.isUndefined((yield* store.getThread(rewound.threadId)).rollbackCompletedRequestId);
+
+        // 3. Resuming from ready-to-commit refuses to commit while a run is active.
+        const commitId = ThreadId.make(`import:${providerInstanceId}:active-run-commit`);
+        const readyCommit = yield* setupImportedRollback(
+          "active-run-commit",
+          [originalImportCreationEventId(commitId)],
+          {
+            initialProgress: {
+              stage: "ready-to-commit",
+              verifiedCreation: null,
+              mutatedExternalState: true,
+              snapshotProviderThread: snapshotThread(
+                commitId,
+                ProviderThreadId.make("pt:active-run-commit"),
+              ),
+              unrestorableLabels: [],
+            },
+          },
+        );
+        yield* seedActiveRun(readyCommit.threadId, readyCommit.providerThreadId, "preparing");
+        const commitErr = yield* Effect.flip(readyCommit.runRollback(true));
+        assert.equal(commitErr.reason, "rollback-partially-applied");
+        assert.deepEqual(readyCommit.mutations(), { opens: 0, rewinds: 0, restores: 0 });
+        assert.isUndefined(
+          (yield* store.getThread(readyCommit.threadId)).rollbackCompletedRequestId,
+        );
       }),
   );
 });

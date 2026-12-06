@@ -953,19 +953,25 @@ export function materializeFixtureInput(input: {
               threadId: ids.threadId,
               name: step.checkpointScopeSuffix,
             });
+            const commandId = yield* idAllocator.allocate.command({
+              fixtureName: input.scenario,
+              commandName: `rollback-${step.checkpointSuffix}`,
+            });
             pushDispatch({
               type: "checkpoint.rollback",
               restoreFiles: false,
-              commandId: yield* idAllocator.allocate.command({
-                fixtureName: input.scenario,
-                commandName: `rollback-${step.checkpointSuffix}`,
-              }),
+              commandId,
               threadId: ids.threadId,
               scopeId,
               checkpointId: yield* idAllocator.allocate.checkpoint({
                 checkpointScopeId: scopeId,
                 name: step.checkpointSuffix,
               }),
+            });
+            steps.push({
+              type: "await_rollback_settled",
+              threadId: ids.threadId,
+              requestId: commandId,
             });
           }
           break;

@@ -1224,12 +1224,22 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
         attachments: [],
         dispatchMode: { type: "start_immediately" },
       });
-      const scope = (yield* orchestrator.getThreadProjection(threadId)).checkpointScopes[0]!;
+      const seeded = yield* orchestrator.getThreadProjection(threadId);
+      const run = seeded.runs[0]!;
+      const scope = seeded.checkpointScopes[0]!;
       const now = yield* DateTime.now;
       const checkpointId = CheckpointId.make(`${name}-checkpoint`);
       yield* eventSink.write({
         commandId: CommandId.make(`${name}-seed`),
         events: [
+          {
+            id: EventId.make(`${name}-run-completed`),
+            type: "run.updated",
+            threadId,
+            runId: run.id,
+            occurredAt: now,
+            payload: { ...run, status: "completed", startedAt: now, completedAt: now },
+          },
           {
             id: EventId.make(`${name}-checkpoint-event`),
             type: "checkpoint.captured",
@@ -1553,8 +1563,27 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
         dispatchMode: { type: "start_immediately" },
       });
       const projection = yield* orchestrator.getThreadProjection(threadId);
+      const run = projection.runs[0]!;
       const scope = projection.checkpointScopes[0]!;
       const now = yield* DateTime.now;
+      yield* outbox.cancelUnsettled({
+        threadId,
+        effectTypes: ["provider-turn.start"],
+        reason: "completed by fixture",
+      });
+      yield* eventSink.write({
+        commandId: CommandId.make("runtime-rollback-readiness-complete"),
+        events: [
+          {
+            id: EventId.make("runtime-rollback-readiness-run-completed"),
+            type: "run.updated",
+            threadId,
+            runId: run.id,
+            occurredAt: now,
+            payload: { ...run, status: "completed", startedAt: now, completedAt: now },
+          },
+        ],
+      });
 
       for (const status of ["missing", "error", "stale", "ready"] as const) {
         const checkpointId = CheckpointId.make("runtime-rollback-checkpoint");
@@ -2291,6 +2320,581 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
         assert.equal(
           afterFailure.runs.find((run) => run.id === failCase.queuedRunId)?.status,
           "starting",
+        );
+      }).pipe(Effect.provide(Layer.fresh(layerTest))),
+  );
+
+  it.effect(
+    "rejects rollback admission while an active run is running and immediately fails a persisted rollback with an active run",
+    () =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const openSpy = vi.spyOn(sessions, "open");
+        yield* Effect.addFinalizer(() => Effect.sync(() => openSpy.mockRestore()));
+
+        for (const activeStatus of ["preparing", "starting", "running", "waiting"] as const) {
+          const prefix = `rollback-active-${activeStatus}`;
+          const threadId = ThreadId.make(`${prefix}-thread`);
+          const projectId = ProjectId.make(`${prefix}-project`);
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make(`${prefix}-create`),
+            createdBy: "user",
+            creationSource: "web",
+            threadId,
+            projectId,
+            title: prefix,
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: `/tmp/t3-${prefix}`,
+          });
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make(`${prefix}-msg`),
+            createdBy: "user",
+            creationSource: "web",
+            threadId,
+            messageId: MessageId.make(`${prefix}-msg`),
+            text: "Active turn",
+            attachments: [],
+            dispatchMode: { type: "start_immediately" },
+          });
+          yield* outbox.cancelUnsettled({
+            threadId,
+            effectTypes: ["provider-turn.start"],
+            reason: "held active by test",
+          });
+          const seeded = yield* orchestrator.getThreadProjection(threadId);
+          const run = seeded.runs[0]!;
+          const scope = seeded.checkpointScopes[0]!;
+          const baselineId = CheckpointId.make(`${prefix}-cp0`);
+          const now = yield* DateTime.now;
+          yield* eventSink.write({
+            commandId: CommandId.make(`${prefix}-seed`),
+            events: [
+              {
+                id: EventId.make(`${prefix}-run`),
+                type: "run.updated",
+                threadId,
+                runId: run.id,
+                occurredAt: now,
+                payload: {
+                  ...run,
+                  status: activeStatus,
+                  startedAt: activeStatus === "preparing" ? null : now,
+                },
+              },
+              {
+                id: EventId.make(`${prefix}-cp0`),
+                type: "checkpoint.captured",
+                threadId,
+                occurredAt: now,
+                payload: {
+                  id: baselineId,
+                  threadId,
+                  scopeId: scope.id,
+                  runId: null,
+                  nodeId: scope.nodeId,
+                  parentCheckpointId: null,
+                  ordinalWithinScope: 0,
+                  appRunOrdinal: null,
+                  ref: CheckpointRef.make(`refs/t3/${prefix}-0`),
+                  status: "ready",
+                  files: [],
+                  capturedAt: now,
+                },
+              },
+            ],
+          });
+
+          const rejected = yield* orchestrator
+            .dispatch({
+              type: "checkpoint.rollback",
+              commandId: CommandId.make(`${prefix}-rollback`),
+              threadId,
+              checkpointId: baselineId,
+              scopeId: scope.id,
+              restoreFiles: false,
+            })
+            .pipe(Effect.flip);
+          assert.instanceOf(rejected, Orchestrator.OrchestratorDispatchError);
+          assert.match(String(rejected.cause), /run is active/);
+
+          const after = yield* orchestrator.getThreadProjection(threadId);
+          assert.isUndefined(after.thread.rollbackRequestId);
+          assert.isFalse(yield* outbox.hasUnsettledRollback(threadId));
+          assert.equal(after.runs[0]?.status, activeStatus);
+        }
+
+        // A pre-existing persisted rollback effect executed while an active run is running must
+        // settle immediately with rollbackFailure without touching the provider or the active run.
+        const persistedPrefix = "rollback-persisted-active";
+        const persistedThreadId = ThreadId.make(`${persistedPrefix}-thread`);
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make(`${persistedPrefix}-create`),
+          createdBy: "user",
+          creationSource: "web",
+          threadId: persistedThreadId,
+          projectId: ProjectId.make(`${persistedPrefix}-project`),
+          title: persistedPrefix,
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: `/tmp/t3-${persistedPrefix}`,
+        });
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(`${persistedPrefix}-msg`),
+          createdBy: "user",
+          creationSource: "web",
+          threadId: persistedThreadId,
+          messageId: MessageId.make(`${persistedPrefix}-msg`),
+          text: "Active turn",
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+        });
+        yield* outbox.cancelUnsettled({
+          threadId: persistedThreadId,
+          effectTypes: ["provider-turn.start"],
+          reason: "held active by test",
+        });
+        const seededPersisted = yield* orchestrator.getThreadProjection(persistedThreadId);
+        const activeRun = seededPersisted.runs[0]!;
+        const persistedScope = seededPersisted.checkpointScopes[0]!;
+        const persistedProviderThread = seededPersisted.providerThreads[0]!;
+        const persistedBaselineId = CheckpointId.make(`${persistedPrefix}-cp0`);
+        const persistedReqId = CommandId.make(`${persistedPrefix}-req`);
+        const now = yield* DateTime.now;
+        yield* eventSink.write({
+          commandId: CommandId.make(`${persistedPrefix}-seed`),
+          events: [
+            {
+              id: EventId.make(`${persistedPrefix}-run`),
+              type: "run.updated",
+              threadId: persistedThreadId,
+              runId: activeRun.id,
+              occurredAt: now,
+              payload: { ...activeRun, status: "running", startedAt: now },
+            },
+            {
+              id: EventId.make(`${persistedPrefix}-cp0`),
+              type: "checkpoint.captured",
+              threadId: persistedThreadId,
+              occurredAt: now,
+              payload: {
+                id: persistedBaselineId,
+                threadId: persistedThreadId,
+                scopeId: persistedScope.id,
+                runId: null,
+                nodeId: persistedScope.nodeId,
+                parentCheckpointId: null,
+                ordinalWithinScope: 0,
+                appRunOrdinal: null,
+                ref: CheckpointRef.make(`refs/t3/${persistedPrefix}-0`),
+                status: "ready",
+                files: [],
+                capturedAt: now,
+              },
+            },
+            {
+              id: EventId.make(`${persistedPrefix}-meta`),
+              type: "thread.metadata-updated",
+              threadId: persistedThreadId,
+              providerInstanceId: seededPersisted.thread.providerInstanceId,
+              occurredAt: now,
+              payload: { ...seededPersisted.thread, rollbackRequestId: persistedReqId },
+            },
+          ],
+        });
+        yield* outbox.enqueue([
+          {
+            id: `effect:${persistedReqId}:provider-thread.rollback:${persistedProviderThread.id}:${persistedBaselineId}`,
+            commandId: persistedReqId,
+            threadId: persistedThreadId,
+            request: {
+              type: "provider-thread.rollback",
+              restoreFiles: false,
+              providerThreadId: persistedProviderThread.id,
+              checkpointId: persistedBaselineId,
+              scopeId: persistedScope.id,
+              progress: { stage: "pending" },
+            },
+          },
+        ]);
+
+        yield* worker.runOnce();
+        const afterPersisted = yield* orchestrator.getThreadProjection(persistedThreadId);
+        assert.equal(openSpy.mock.calls.length, 0);
+        assert.isUndefined(afterPersisted.thread.rollbackRequestId);
+        assert.equal(afterPersisted.thread.rollbackFailure?.requestId, persistedReqId);
+        assert.equal(afterPersisted.runs[0]?.status, "running");
+      }).pipe(Effect.provide(Layer.fresh(layerTest))),
+  );
+
+  it.effect(
+    "preserves explicitly selected queued-run.start priority across deferred rollback completion, rollback failure, and restart, and does not re-trigger queue checks on unrelated metadata updates",
+    () =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+
+        const seedTwoHeldQueuedRuns = (prefix: string) =>
+          Effect.gen(function* () {
+            const threadId = ThreadId.make(`${prefix}-thread`);
+            const projectId = ProjectId.make(`${prefix}-project`);
+            yield* orchestrator.dispatch({
+              type: "thread.create",
+              commandId: CommandId.make(`${prefix}-create`),
+              createdBy: "user",
+              creationSource: "web",
+              threadId,
+              projectId,
+              title: prefix,
+              modelSelection,
+              runtimeMode: "full-access",
+              interactionMode: "default",
+              branch: null,
+              worktreePath: `/tmp/t3-${prefix}`,
+            });
+            yield* orchestrator.dispatch({
+              type: "message.dispatch",
+              commandId: CommandId.make(`${prefix}-msg-1`),
+              createdBy: "user",
+              creationSource: "web",
+              threadId,
+              messageId: MessageId.make(`${prefix}-msg-1`),
+              text: "Turn 1",
+              attachments: [],
+              dispatchMode: { type: "start_immediately" },
+            });
+            yield* orchestrator.dispatch({
+              type: "message.dispatch",
+              commandId: CommandId.make(`${prefix}-msg-2`),
+              createdBy: "user",
+              creationSource: "web",
+              threadId,
+              messageId: MessageId.make(`${prefix}-msg-2`),
+              text: "Queued first",
+              attachments: [],
+              dispatchMode: { type: "queue_after_active" },
+            });
+            yield* orchestrator.dispatch({
+              type: "message.dispatch",
+              commandId: CommandId.make(`${prefix}-msg-3`),
+              createdBy: "user",
+              creationSource: "web",
+              threadId,
+              messageId: MessageId.make(`${prefix}-msg-3`),
+              text: "Queued second",
+              attachments: [],
+              dispatchMode: { type: "queue_after_active" },
+            });
+            yield* outbox.cancelUnsettled({
+              threadId,
+              effectTypes: ["provider-turn.start"],
+              reason: "completed by fixture",
+            });
+            const seeded = yield* orchestrator.getThreadProjection(threadId);
+            const firstRun = seeded.runs[0]!;
+            const queuedFirst = seeded.runs[1]!;
+            const queuedSecond = seeded.runs[2]!;
+            const firstNode = seeded.nodes.find((node) => node.id === firstRun.rootNodeId)!;
+            const scope = seeded.checkpointScopes[0]!;
+            const providerThread = seeded.providerThreads[0]!;
+            const baselineId = CheckpointId.make(`${prefix}-cp0`);
+            const now = yield* DateTime.now;
+            yield* eventSink.write({
+              commandId: CommandId.make(`${prefix}-seed`),
+              events: [
+                {
+                  id: EventId.make(`${prefix}-run-1`),
+                  type: "run.updated",
+                  threadId,
+                  runId: firstRun.id,
+                  occurredAt: now,
+                  payload: { ...firstRun, status: "completed", startedAt: now, completedAt: now },
+                },
+                {
+                  id: EventId.make(`${prefix}-run-2-held`),
+                  type: "run.updated",
+                  threadId,
+                  runId: queuedFirst.id,
+                  occurredAt: now,
+                  payload: { ...queuedFirst, queueHeld: true },
+                },
+                {
+                  id: EventId.make(`${prefix}-run-3-held`),
+                  type: "run.updated",
+                  threadId,
+                  runId: queuedSecond.id,
+                  occurredAt: now,
+                  payload: { ...queuedSecond, queueHeld: true },
+                },
+                {
+                  id: EventId.make(`${prefix}-node-1`),
+                  type: "node.updated",
+                  threadId,
+                  runId: firstRun.id,
+                  nodeId: firstNode.id,
+                  occurredAt: now,
+                  payload: { ...firstNode, status: "completed", completedAt: now },
+                },
+                {
+                  id: EventId.make(`${prefix}-turn-1`),
+                  type: "provider-turn.updated",
+                  threadId,
+                  runId: firstRun.id,
+                  occurredAt: now,
+                  payload: {
+                    id: ProviderTurnId.make(`${prefix}-turn-1`),
+                    providerThreadId: providerThread.id,
+                    nodeId: firstNode.id,
+                    runAttemptId: firstRun.activeAttemptId,
+                    nativeTurnRef: null,
+                    ordinal: 1,
+                    status: "completed",
+                    startedAt: now,
+                    completedAt: now,
+                  },
+                },
+                {
+                  id: EventId.make(`${prefix}-cp0`),
+                  type: "checkpoint.captured",
+                  threadId,
+                  occurredAt: now,
+                  payload: {
+                    id: baselineId,
+                    threadId,
+                    scopeId: scope.id,
+                    runId: null,
+                    nodeId: scope.nodeId,
+                    parentCheckpointId: null,
+                    ordinalWithinScope: 0,
+                    appRunOrdinal: null,
+                    ref: CheckpointRef.make(`refs/t3/${prefix}-0`),
+                    status: "ready",
+                    files: [],
+                    capturedAt: now,
+                  },
+                },
+              ],
+            });
+            return {
+              threadId,
+              queuedFirstId: queuedFirst.id,
+              queuedSecondId: queuedSecond.id,
+              scope,
+              baselineId,
+            };
+          });
+
+        // 1. Rollback completion starts the explicitly selected second queued message first.
+        const okCase = yield* seedTwoHeldQueuedRuns("queued-start-priority-ok");
+        const enteredOk = yield* Deferred.make<void>();
+        const releaseOk = yield* Deferred.make<void>();
+        const okSpy = vi.spyOn(sessions, "open").mockReturnValue(
+          Effect.succeed({
+            rollbackThread: ({
+              providerThread,
+            }: ProviderAdapter.ProviderAdapterV2RollbackThreadInput) =>
+              Effect.gen(function* () {
+                yield* Deferred.succeed(enteredOk, undefined);
+                yield* Deferred.await(releaseOk);
+                return { providerThread };
+              }),
+          } as unknown as ProviderAdapter.ProviderAdapterV2SessionRuntime),
+        );
+        yield* Effect.addFinalizer(() => Effect.sync(() => okSpy.mockRestore()));
+
+        yield* orchestrator.dispatch({
+          type: "checkpoint.rollback",
+          commandId: CommandId.make("queued-start-priority-ok-rb"),
+          threadId: okCase.threadId,
+          checkpointId: okCase.baselineId,
+          scopeId: okCase.scope.id,
+          restoreFiles: false,
+        });
+        const okFiber = yield* worker.runOnce().pipe(Effect.forkChild({ startImmediately: true }));
+        yield* Deferred.await(enteredOk);
+
+        yield* orchestrator.dispatch({
+          type: "queued-run.start",
+          commandId: CommandId.make("queued-start-priority-ok-select-second"),
+          threadId: okCase.threadId,
+          runId: okCase.queuedSecondId,
+        });
+        const pendingOk = yield* orchestrator.getThreadProjection(okCase.threadId);
+        assert.equal(
+          pendingOk.runs.find((run) => run.id === okCase.queuedSecondId)?.status,
+          "queued",
+        );
+        assert.equal(
+          pendingOk.runs.find((run) => run.id === okCase.queuedSecondId)?.queueStartPriority,
+          true,
+        );
+        assert.equal(
+          pendingOk.runs.find((run) => run.id === okCase.queuedSecondId)?.queuePosition,
+          1,
+        );
+
+        const waitSecondStarted = yield* orchestrator.streamStoredEvents.pipe(
+          Stream.filter(
+            ({ event }) =>
+              event.threadId === okCase.threadId &&
+              event.type === "run.updated" &&
+              event.payload.status === "starting",
+          ),
+          Stream.runHead,
+          Effect.forkChild({ startImmediately: true }),
+        );
+
+        yield* Deferred.succeed(releaseOk, undefined);
+        yield* Fiber.join(okFiber);
+        const startedEvent = yield* Fiber.join(waitSecondStarted);
+        assert.isTrue(Option.isSome(startedEvent));
+        if (Option.isSome(startedEvent) && startedEvent.value.event.type === "run.updated") {
+          assert.equal(startedEvent.value.event.payload.id, okCase.queuedSecondId);
+        }
+        const afterOk = yield* orchestrator.getThreadProjection(okCase.threadId);
+        assert.equal(
+          afterOk.runs.find((run) => run.id === okCase.queuedSecondId)?.status,
+          "starting",
+        );
+        assert.isUndefined(
+          afterOk.runs.find((run) => run.id === okCase.queuedSecondId)?.queueStartPriority,
+        );
+        assert.equal(afterOk.runs.find((run) => run.id === okCase.queuedFirstId)?.status, "queued");
+
+        // Unrelated metadata updates after rollback settlement must NOT re-trigger queue checks.
+        const canStartSpy = vi.spyOn(projectionStore, "canStartQueuedRun");
+        yield* Effect.addFinalizer(() => Effect.sync(() => canStartSpy.mockRestore()));
+        yield* orchestrator.dispatch({
+          type: "thread.pin",
+          commandId: CommandId.make("queued-start-priority-ok-pin"),
+          threadId: okCase.threadId,
+        });
+        yield* orchestrator.dispatch({
+          type: "thread.unpin",
+          commandId: CommandId.make("queued-start-priority-ok-unpin"),
+          threadId: okCase.threadId,
+        });
+        yield* Effect.yieldNow;
+        yield* Effect.yieldNow;
+        assert.equal(canStartSpy.mock.calls.filter(([id]) => id === okCase.threadId).length, 0);
+        canStartSpy.mockRestore();
+
+        yield* outbox.cancelUnsettled({
+          threadId: okCase.threadId,
+          effectTypes: ["provider-turn.start"],
+          reason: "done with ok case",
+        });
+        okSpy.mockRestore();
+
+        // 2. Rollback failure also starts the explicitly selected second queued message first.
+        const failCase = yield* seedTwoHeldQueuedRuns("queued-start-priority-fail");
+        const enteredFail = yield* Deferred.make<void>();
+        const releaseFail = yield* Deferred.make<void>();
+        const failSpy = vi.spyOn(sessions, "open").mockReturnValue(
+          Effect.succeed({
+            rollbackThread: ({
+              providerThread,
+            }: ProviderAdapter.ProviderAdapterV2RollbackThreadInput) =>
+              Effect.gen(function* () {
+                yield* Deferred.succeed(enteredFail, undefined);
+                yield* Deferred.await(releaseFail);
+                return yield* new ProviderAdapter.ProviderAdapterRollbackThreadError({
+                  driver: providerThread.driver,
+                  providerThreadId: providerThread.id,
+                  cause: "simulated rollback failure",
+                });
+              }),
+          } as unknown as ProviderAdapter.ProviderAdapterV2SessionRuntime),
+        );
+        yield* Effect.addFinalizer(() => Effect.sync(() => failSpy.mockRestore()));
+
+        yield* orchestrator.dispatch({
+          type: "checkpoint.rollback",
+          commandId: CommandId.make("queued-start-priority-fail-rb"),
+          threadId: failCase.threadId,
+          checkpointId: failCase.baselineId,
+          scopeId: failCase.scope.id,
+          restoreFiles: false,
+        });
+        const failFiber = yield* worker
+          .runOnce()
+          .pipe(Effect.forkChild({ startImmediately: true }));
+        yield* Deferred.await(enteredFail);
+
+        yield* orchestrator.dispatch({
+          type: "queued-run.start",
+          commandId: CommandId.make("queued-start-priority-fail-select-second"),
+          threadId: failCase.threadId,
+          runId: failCase.queuedSecondId,
+        });
+        yield* Deferred.succeed(releaseFail, undefined);
+        yield* Fiber.join(failFiber);
+
+        const afterFail = yield* orchestrator.getThreadProjection(failCase.threadId);
+        assert.equal(
+          afterFail.runs.find((run) => run.id === failCase.queuedSecondId)?.status,
+          "starting",
+        );
+        assert.equal(
+          afterFail.runs.find((run) => run.id === failCase.queuedFirstId)?.status,
+          "queued",
+        );
+        yield* outbox.cancelUnsettled({
+          threadId: failCase.threadId,
+          effectTypes: ["provider-turn.start"],
+          reason: "done with fail case",
+        });
+        failSpy.mockRestore();
+
+        // 3. Process restart (resumeQueuedRuns) also honors the persisted selected run priority.
+        const restartCase = yield* seedTwoHeldQueuedRuns("queued-start-priority-restart");
+        yield* orchestrator.dispatch({
+          type: "checkpoint.rollback",
+          commandId: CommandId.make("queued-start-priority-restart-rb"),
+          threadId: restartCase.threadId,
+          checkpointId: restartCase.baselineId,
+          scopeId: restartCase.scope.id,
+          restoreFiles: false,
+        });
+        yield* orchestrator.dispatch({
+          type: "queued-run.start",
+          commandId: CommandId.make("queued-start-priority-restart-select-second"),
+          threadId: restartCase.threadId,
+          runId: restartCase.queuedSecondId,
+        });
+        // Cancel the unsettled rollback outbox effect as if the rollback finished before restart,
+        // then invoke resumeQueuedRuns() directly to simulate startup queue recovery.
+        yield* outbox.cancelUnsettled({
+          threadId: restartCase.threadId,
+          effectTypes: ["provider-thread.rollback"],
+          reason: "settled before restart",
+        });
+        const resumedCount = yield* orchestrator.resumeQueuedRuns;
+        assert.isAtLeast(resumedCount, 1);
+        const afterRestart = yield* orchestrator.getThreadProjection(restartCase.threadId);
+        assert.equal(
+          afterRestart.runs.find((run) => run.id === restartCase.queuedSecondId)?.status,
+          "starting",
+        );
+        assert.equal(
+          afterRestart.runs.find((run) => run.id === restartCase.queuedFirstId)?.status,
+          "queued",
         );
       }).pipe(Effect.provide(Layer.fresh(layerTest))),
   );

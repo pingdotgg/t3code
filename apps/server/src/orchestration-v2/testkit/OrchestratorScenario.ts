@@ -68,6 +68,11 @@ export type OrchestratorV2ScenarioStep =
       readonly status: OrchestrationV2Run["status"];
     }
   | {
+      readonly type: "await_rollback_settled";
+      readonly threadId: ThreadId;
+      readonly requestId: CommandId;
+    }
+  | {
       readonly type: "finish_held_run";
       readonly threadId: ThreadId;
       readonly runId: OrchestrationV2Run["id"];
@@ -467,6 +472,42 @@ export function runOrchestratorV2Scenario(
           );
         });
 
+      const waitForRollbackSettled = (
+        threadId: ThreadId,
+        requestId: CommandId,
+        attemptsRemaining = SCENARIO_WAIT_ATTEMPTS,
+        deadlineAt = scenarioWaitDeadline(),
+      ): Effect.Effect<
+        void,
+        Orchestrator.OrchestratorV2Error | OrchestratorV2ScenarioStepError,
+        never
+      > =>
+        Effect.gen(function* () {
+          const projection = yield* orchestrator.getThreadProjection(threadId);
+          if (projection.thread.rollbackCompletedRequestId === requestId) {
+            return;
+          }
+          if (projection.thread.rollbackFailure?.requestId === requestId) {
+            return yield* new OrchestratorV2ScenarioStepError({
+              scenario: scenario.name,
+              step: `await_rollback_settled:${threadId}:${requestId}:failed=${projection.thread.rollbackFailure.message}`,
+            });
+          }
+          if (scenarioWaitExhausted(attemptsRemaining, deadlineAt)) {
+            return yield* new OrchestratorV2ScenarioStepError({
+              scenario: scenario.name,
+              step: `await_rollback_settled:${threadId}:${requestId}:pending=${projection.thread.rollbackRequestId ?? "none"}:completed=${projection.thread.rollbackCompletedRequestId ?? "none"}`,
+            });
+          }
+          yield* yieldToRuntime;
+          return yield* waitForRollbackSettled(
+            threadId,
+            requestId,
+            attemptsRemaining - 1,
+            deadlineAt,
+          );
+        });
+
       const waitForRunTurnItem = (
         threadId: ThreadId,
         runId: OrchestrationV2Run["id"],
@@ -709,6 +750,9 @@ export function runOrchestratorV2Scenario(
             break;
           case "await_run_status":
             yield* waitForRunStatus(step.threadId, step.runId, step.status);
+            break;
+          case "await_rollback_settled":
+            yield* waitForRollbackSettled(step.threadId, step.requestId);
             break;
           case "finish_held_run":
             yield* finishHeldRun(step);
