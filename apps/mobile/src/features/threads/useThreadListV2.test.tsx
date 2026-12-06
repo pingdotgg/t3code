@@ -1,16 +1,18 @@
 import { act, useLayoutEffect } from "react";
 import { createRoot } from "react-dom/client";
-import { RegistryContext } from "@effect/atom-react";
+import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import type { OlderSettledShelfEnvironment } from "@t3tools/client-runtime/state/threads";
 import { presentThreadShell } from "@t3tools/client-runtime/state/shell";
 import * as DateTime from "effect/DateTime";
-import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ThreadId, type ServerConfig } from "@t3tools/contracts";
 import { Atom, AtomRegistry } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 
+import { createThreadListEnvironmentsAtom } from "../../state/thread-list-environments";
 import { olderSettledThreads } from "../../state/threads";
 import { makeRawThreadShell } from "../../test-fixtures";
-import { useThreadListV2 } from "./useThreadListV2";
+import { useThreadRowProviderInstanceResolver } from "./thread-provider-instance";
+import { useThreadListV2, useThreadListV2SnoozePresets } from "./useThreadListV2";
 
 vi.mock("../../state/threads", () => ({
   olderSettledThreads: { shelfAtom: vi.fn() },
@@ -241,4 +243,197 @@ it("reuses a large thread list across tab renders and updates when its inputs ch
   expect(loaded.layout.items).toHaveLength(160);
   expect(loaded.olderSettledShelf.isListed(threads[150]!)).toBe(true);
   expect(loaded.items).not.toBe(loading.items);
+});
+
+it("keeps list layout, resolvers, and unaffected rows stable across 12 hosts becoming ready while updating real changes", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  using _globals = { [Symbol.dispose]: () => vi.unstubAllGlobals() };
+  const shelfAtom = Atom.make<ReadonlyMap<EnvironmentId, OlderSettledShelfEnvironment>>(new Map());
+  vi.mocked(olderSettledThreads.shelfAtom).mockReturnValue(shelfAtom);
+  const registry = AtomRegistry.make();
+  using _registry = { [Symbol.dispose]: () => registry.dispose() };
+
+  const hostIds = Array.from({ length: 12 }, (_, index) =>
+    EnvironmentId.make(`host-${String(index + 1).padStart(2, "0")}`),
+  );
+  const makeServerConfig = (
+    hostNumber: number,
+    overrides?: { readonly displayName?: string; readonly snoozeMinutes?: number },
+  ) =>
+    ({
+      providers: [
+        {
+          instanceId: "codex",
+          driver: "codex",
+          enabled: true,
+          displayName: overrides?.displayName ?? `Codex ${hostNumber}`,
+          accentColor: "#3b82f6",
+        },
+      ],
+      environment: { capabilities: {}, platform: { machine: "laptop" } },
+      settings: {
+        snoozePresets: [{ kind: "after", minutes: overrides?.snoozeMinutes ?? 60 }],
+      },
+    }) as unknown as ServerConfig;
+
+  const configsAtom = Atom.make<ReadonlyMap<EnvironmentId, ServerConfig>>(
+    new Map(hostIds.map((id, index) => [id, makeServerConfig(index + 1)])),
+  );
+  const connectedAtom = Atom.make<ReadonlyArray<EnvironmentId>>([]);
+  const environmentsAtom = createThreadListEnvironmentsAtom(configsAtom, connectedAtom);
+
+  // Only the last two hosts hold pinned rows; the first ten hold only active rows.
+  const threads = hostIds.flatMap((environmentId, hostIndex) =>
+    Array.from({ length: 4 }, (_, threadIndex) =>
+      presentThreadShell(
+        environmentId,
+        makeRawThreadShell({
+          id: ThreadId.make(`thread-${hostIndex + 1}-${threadIndex}`),
+          title: `Host ${hostIndex + 1} thread ${threadIndex}`,
+          pinnedAt:
+            hostIndex >= 10 && threadIndex === 0
+              ? DateTime.makeUnsafe(`2026-01-01T00:${String(hostIndex).padStart(2, "0")}:00.000Z`)
+              : null,
+          settledOverride: "active",
+          settledAt: null,
+        }),
+      ),
+    ),
+  );
+  const pendingTasks: Parameters<typeof useThreadListV2>[0]["pendingTasks"] = [];
+  const searchMatches = new Map<string, unknown>();
+  const queuedThreadKeys = new Set<string>();
+  const now = "2026-01-02T00:00:00.000Z";
+
+  interface Seen {
+    readonly list: ReturnType<typeof useThreadListV2>;
+    readonly snoozePresets: ReturnType<typeof useThreadListV2SnoozePresets>["presetsByEnvironment"];
+    readonly providerResolver: ReturnType<typeof useThreadRowProviderInstanceResolver>;
+    readonly firstProvider: ReturnType<ReturnType<typeof useThreadRowProviderInstanceResolver>>;
+  }
+  const seen: Seen[] = [];
+
+  function Probe(props: { workingShelfEnabled: boolean }) {
+    const envs = useAtomValue(environmentsAtom);
+    const { presetsByEnvironment: snoozePresets } = useThreadListV2SnoozePresets(
+      envs.snoozePresetsByEnvironmentId,
+      now,
+    );
+    const providerResolver = useThreadRowProviderInstanceResolver(envs.providersByEnvironmentId);
+    const firstProvider = providerResolver(threads[0]!);
+    const list = useThreadListV2({
+      threads,
+      pendingTasks,
+      environmentId: null,
+      projectRefs: null,
+      searchQuery: "",
+      searchMatches,
+      settlementEnvironmentIds: envs.settlementEnvironmentIds,
+      snoozeEnvironmentIds: envs.snoozeEnvironmentIds,
+      pinReorderEnvironmentIds: envs.pinReorderEnvironmentIds,
+      activeReorderEnvironmentIds: envs.activeReorderEnvironmentIds,
+      queuedThreadKeys,
+      settledLimit: 10,
+      now,
+      pendingOrder: null,
+      shelfPreferencesLoaded: true,
+      workingShelfEnabled: props.workingShelfEnabled,
+      workingShelfExpanded: false,
+      snoozedShelfExpanded: false,
+      settledShelfExpanded: false,
+      selectedThreadKey: null,
+    });
+    useLayoutEffect(() => {
+      seen.push({ list, snoozePresets, providerResolver, firstProvider });
+    });
+    return null;
+  }
+
+  const root = createRoot(document.createElement("div"));
+  using _root = { [Symbol.dispose]: () => act(() => root.unmount()) };
+  await act(async () =>
+    root.render(
+      <RegistryContext value={registry}>
+        <Probe workingShelfEnabled={true} />
+      </RegistryContext>,
+    ),
+  );
+  const initial = seen.at(-1)!;
+  expect(initial.firstProvider?.displayName).toBe("Codex 1");
+
+  const pinnedRow = (items: Seen["list"]["items"], hostId: EnvironmentId, threadId: string) =>
+    items.find(
+      (item) =>
+        item.type === "v2-thread" &&
+        item.item.thread.environmentId === hostId &&
+        item.item.thread.id === threadId,
+    );
+
+  expect(pinnedRow(initial.list.items, hostIds[10]!, "thread-11-0")).toMatchObject({
+    canMoveUp: false,
+    canMoveDown: false,
+  });
+
+  // First 10 hosts have no pinned rows: becoming ready keeps layout, items, presets, and provider resolver identical.
+  for (let index = 0; index < 10; index += 1) {
+    await act(async () => registry.set(connectedAtom, hostIds.slice(0, index + 1)));
+    const current = seen.at(-1)!;
+    expect(current.list.layout).toBe(initial.list.layout);
+    expect(current.list.items).toBe(initial.list.items);
+    expect(current.list.olderSettledShelf.unloadedCount).toBe(
+      initial.list.olderSettledShelf.unloadedCount,
+    );
+    expect(current.snoozePresets).toBe(initial.snoozePresets);
+    expect(current.providerResolver).toBe(initial.providerResolver);
+    expect(current.firstProvider).toBe(initial.firstProvider);
+  }
+
+  // Hosts 11 and 12 hold the two pinned rows: layout still stays stable while move availability updates.
+  for (let index = 10; index < 12; index += 1) {
+    await act(async () => registry.set(connectedAtom, hostIds.slice(0, index + 1)));
+    const current = seen.at(-1)!;
+    expect(current.list.layout).toBe(initial.list.layout);
+    expect(current.snoozePresets).toBe(initial.snoozePresets);
+    expect(current.providerResolver).toBe(initial.providerResolver);
+  }
+  const allReady = seen.at(-1)!;
+  expect(allReady.list.items).not.toBe(initial.list.items);
+  expect(pinnedRow(allReady.list.items, hostIds[10]!, "thread-11-0")).toMatchObject({
+    canMoveUp: false,
+    canMoveDown: true,
+  });
+  expect(pinnedRow(allReady.list.items, hostIds[11]!, "thread-12-0")).toMatchObject({
+    canMoveUp: true,
+    canMoveDown: false,
+  });
+
+  // With the working shelf off, active rows can reorder: disconnecting a host keeps layout stable and updates items.
+  await act(async () =>
+    root.render(
+      <RegistryContext value={registry}>
+        <Probe workingShelfEnabled={false} />
+      </RegistryContext>,
+    ),
+  );
+  const activeReorderBefore = seen.at(-1)!;
+  await act(async () => registry.set(connectedAtom, hostIds.slice(1)));
+  const activeReorderAfter = seen.at(-1)!;
+  expect(activeReorderAfter.list.layout).toBe(activeReorderBefore.list.layout);
+  expect(activeReorderAfter.list.items).not.toBe(activeReorderBefore.list.items);
+  expect(pinnedRow(activeReorderAfter.list.items, hostIds[0]!, "thread-1-0")).toMatchObject({
+    canMoveUp: false,
+    canMoveDown: false,
+  });
+
+  // Real provider and snooze preset changes propagate immediately.
+  const updatedConfigs = new Map(registry.get(configsAtom));
+  updatedConfigs.set(
+    hostIds[0]!,
+    makeServerConfig(1, { displayName: "Renamed", snoozeMinutes: 90 }),
+  );
+  await act(async () => registry.set(configsAtom, updatedConfigs));
+  const afterConfigChange = seen.at(-1)!;
+  expect(afterConfigChange.providerResolver).not.toBe(initial.providerResolver);
+  expect(afterConfigChange.firstProvider?.displayName).toBe("Renamed");
+  expect(afterConfigChange.snoozePresets).not.toBe(initial.snoozePresets);
 });
