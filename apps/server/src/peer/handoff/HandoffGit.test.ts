@@ -518,6 +518,41 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
     ),
   );
 
+  it.effect("finds an LFS pointer among many files, and passes larger files that quote one", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const handoff = yield* HandoffGit.HandoffGit;
+        const { laptop, outDir } = yield* repos;
+        const pointer = `version https://git-lfs.github.com/spec/v1\noid sha256:${"c".repeat(64)}\nsize 42\n`;
+        // More small files than one `git grep` takes, so the pointer is in a later batch.
+        yield* fileSystem.makeDirectory(path.join(laptop, "many"));
+        for (let index = 0; index < 300; index++) {
+          yield* fileSystem.writeFileString(
+            path.join(laptop, "many", `${index}.ts`),
+            `export const n = ${index};\n`,
+          );
+        }
+        // A pointer is under 1024 bytes, so a larger file quoting one is not a pointer.
+        yield* fileSystem.writeFileString(
+          path.join(laptop, "lfs-notes.md"),
+          `${pointer}${"padding\n".repeat(200)}`,
+        );
+        yield* fileSystem.writeFileString(path.join(laptop, "zz-pointer.bin"), pointer);
+
+        const refused = yield* Effect.flip(
+          handoff.pack({ cwd: laptop, handoffId: "lfs-batched", outDir }),
+        );
+        assert.match(refused.message, /Git LFS files/);
+
+        yield* fileSystem.remove(path.join(laptop, "zz-pointer.bin"));
+        const packed = yield* handoff.pack({ cwd: laptop, handoffId: "lfs-quoted", outDir });
+        assert.isTrue(packed.bundleBytes > 0);
+      }),
+    ),
+  );
+
   it.effect(
     "refuses unpushed submodule commits on pack and rolls back unreachable pins on the receiver",
     () =>
