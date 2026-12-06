@@ -119,7 +119,19 @@ const makeHarness = (
             verifyReadAccess: (nativeId, cwd) =>
               cwd === `/worktrees/${nativeId}` &&
               (nativeId === recoverySessionId || nativeId === "other")
-                ? Deferred.await(verify)
+                ? Deferred.await(verify).pipe(
+                    Effect.andThen(
+                      failVerification
+                        ? Effect.fail(
+                            new AcpRequestError({
+                              method: "session/load",
+                              code: -32000,
+                              errorMessage: "https://private.example/?token=test",
+                            }),
+                          )
+                        : Effect.void,
+                    ),
+                  )
                 : Effect.fail(
                     new AcpRequestError({
                       method: "session/load",
@@ -401,6 +413,28 @@ it.effect("does not report authentication when post-login verification fails", (
     assert.strictEqual(
       failed.message,
       "The provider could not create a session after terminal sign-in. Authentication required",
+    );
+  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
+it.effect("does not expose agent diagnostics when reopening a conversation after sign-in", () =>
+  Effect.gen(function* () {
+    const h = yield* makeHarness(
+      terminalMethod,
+      true,
+      undefined,
+      instanceId,
+      undefined,
+      "original",
+    );
+    yield* h.controller.start("owner");
+    yield* h.phase("waiting");
+    h.exit(0);
+    yield* h.phase("verifying");
+    yield* Deferred.succeed(h.verify, undefined);
+    assert.equal(
+      (yield* h.phase("failed")).message,
+      "The provider could not reopen the conversation after sign-in.",
     );
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );

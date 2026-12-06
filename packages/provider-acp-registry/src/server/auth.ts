@@ -130,6 +130,8 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
         failure("start", "Could not prepare the selected ACP agent.", cause),
       ),
     );
+  const sessionVerificationFailure = (detail: string, cause: unknown) =>
+    new ProviderSetupError({ instanceId: options.instanceId, operation: "verify", detail, cause });
   const makeRuntime =
     options.makeRuntime ??
     ((spawn) =>
@@ -395,8 +397,7 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
             }
             if (verified) return;
             if (!canList || missing !== ids.length)
-              return yield* failure(
-                "verify",
+              return yield* sessionVerificationFailure(
                 "The provider could not reopen the conversation after sign-in.",
                 lastFailure,
               );
@@ -406,7 +407,10 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
               .listSessions()
               .pipe(
                 Effect.mapError((cause) =>
-                  failure("verify", "The provider could not list sessions after sign-in.", cause),
+                  sessionVerificationFailure(
+                    "The provider could not list sessions after sign-in.",
+                    cause,
+                  ),
                 ),
               );
             return;
