@@ -15,6 +15,44 @@ T3 Code detects your installed version automatically. OpenCode 1.x has **Limited
 - **External server**: Set **Server URL** and password in provider settings (does not forward local `OPENCODE_SERVER_PASSWORD`).
 - **Updating a local service**: When **Server URL** points to a local OpenCode background service (using its exact host/port—`127.0.0.1` for `0.0.0.0`, `[::1]` for `[::]`, not `localhost`), T3 Code upgrades the CLI and restarts the service (interrupting active turns; configure service env vars with `opencode service set env <name> <value>`). Other external servers must be restarted manually.
 
+## Ollama and oMLX
+
+Use OpenCode **2.0.28 or later** for coding threads backed by a local inference server. In **Settings → Providers**, add an OpenCode instance and give it a name such as Ollama or oMLX. Leave **Server URL** empty and fill in these settings:
+
+- **Local model API URL** — typically `http://127.0.0.1:11434/v1` for Ollama or `http://127.0.0.1:8000/v1` for oMLX. The address is relative to the machine running the T3 environment.
+- **Local model ID** — the exact ID reported by the endpoint’s `/models` response. Choose a model that supports tool calls.
+- **Local model API key** — add a key if the inference server requires authentication.
+
+Save, refresh the provider, then choose your local model in the thread model picker. To use both Ollama and oMLX, add one OpenCode instance per endpoint.
+
+For Inkling 2 Mini, the thread composer offers Low, Medium, High, and Extra High effort when the model ID contains `Inkling-2-Mini`. The inference server must support numeric `reasoning_effort` on its chat completions API.
+
+### Reasoning variants for other models
+
+Set `OPENCODE_CONFIG_CONTENT` in the T3 provider instance's environment to JSON like this, replacing `your-model-id` with the exact **Local model ID**. Each variant's `body` uses the request fields and values supported by your inference server.
+
+```json
+{
+  "providers": {
+    "t3-local": {
+      "package": "@opencode/ai/providers/openai-compatible",
+      "settings": { "baseURL": "http://127.0.0.1:8000/v1" },
+      "models": {
+        "your-model-id": {
+          "capabilities": { "tools": true },
+          "variants": [
+            { "id": "low", "body": { "reasoning_effort": "low" } },
+            { "id": "high", "body": { "reasoning_effort": "high" } }
+          ]
+        }
+      }
+    }
+  }
+}
+```
+
+In T3, **Local model API URL** supplies the endpoint. An explicit `variants` array takes precedence over the Inkling preset, including an empty array to hide the Reasoning menu. The same JSON also works in standalone OpenCode 2's `opencode.json`. There, set `settings.baseURL` to your inference server and select `t3-local/your-model-id#high` to use the high variant.
+
 ## Compaction, approvals, and catalog refresh
 
 - **Compaction**: Send `/compact` manually, or configure `compaction` (`auto`, `buffer`, `keep.tokens`) in `opencode.json` on OpenCode 2.
