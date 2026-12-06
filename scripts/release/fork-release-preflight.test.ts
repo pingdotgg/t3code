@@ -65,6 +65,8 @@ describe("fork release preflight", () => {
       distribution: "all",
       desktop_matrix: expect.stringContaining('"label":"macOS arm64"'),
       cli_matrix: JSON.stringify({ include: [] }),
+      has_cli_jobs: false,
+      manifest_platforms: "all",
       deploy_web: true,
     });
   });
@@ -86,6 +88,8 @@ describe("fork release preflight", () => {
       publish: true,
       has_update_feed: true,
       require_signing: true,
+      has_cli_jobs: true,
+      manifest_platforms: "win",
     });
     expect(targets("desktop_matrix")).toEqual(["win-x64", "win-arm64"]);
     expect(targets("cli_matrix")).toEqual(["linux-x64", "linux-arm64"]);

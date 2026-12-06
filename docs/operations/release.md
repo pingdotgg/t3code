@@ -77,6 +77,11 @@ host, so macOS CLI installs skip it and keep the previous `all` release. It also
 rejects a published Windows-only release while `T3CODEJP_WEB_PUBLISH=true`; keep it off
 while publishing Windows-only releases.
 
+`distribution=windows-mac-arm64` is the same release plus the macOS ARM64 DMG/ZIP, its
+`nightly-mac.yml` or `latest-mac.yml`, and the macOS ARM64 CLI archive. It ships every CLI
+archive, so hosted Web can deploy from it. Intel Mac and Linux desktop clients find no
+update in it.
+
 ### Versions and channels
 
 The fork has its own version sequence, starting at `1.0.0`, independent of upstream's
