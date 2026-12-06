@@ -2,10 +2,10 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Option from "effect/Option";
 import {
-  receiveCodexAuthCallback,
-  cancelCodexAuthCallback,
-  CodexAuthCallbackError,
-} from "../../app/CodexAuthCallback.ts";
+  receiveProviderAuthCallback as receiveCallback,
+  cancelProviderAuthCallback as cancelCallback,
+  ProviderAuthCallbackError,
+} from "@t3tools/shared/providerAuthCallback";
 import * as ElectronShell from "../../electron/ElectronShell.ts";
 import * as ElectronWindow from "../../electron/ElectronWindow.ts";
 import * as DesktopIpc from "../DesktopIpc.ts";
@@ -24,16 +24,11 @@ export const receiveProviderAuthCallback = DesktopIpc.makeIpcMethod({
     const runPromise = Effect.runPromiseWith(context);
     const callbackUrl = yield* Effect.tryPromise({
       try: (signal) =>
-        receiveCodexAuthCallback(
-          authorizationUrl,
-          (url) => runPromise(shell.openExternal(url)),
-          undefined,
-          signal,
-        ),
+        receiveCallback(authorizationUrl, (url) => runPromise(shell.openExternal(url)), signal),
       catch: () =>
-        new CodexAuthCallbackError({
+        new ProviderAuthCallbackError({
           detail:
-            "Could not receive ChatGPT sign-in on this computer. Try again or paste the redirect URL.",
+            "Could not receive sign-in on this computer. Try again or paste the redirect URL.",
         }),
     });
     const window = yield* windows.currentMainOrFirst;
@@ -48,7 +43,7 @@ export const cancelProviderAuthCallback = DesktopIpc.makeIpcMethod({
   result: Schema.Void,
   handler: (authorizationUrl) =>
     Effect.try({
-      try: () => cancelCodexAuthCallback(authorizationUrl),
-      catch: () => new CodexAuthCallbackError({ detail: "Invalid ChatGPT sign-in request." }),
+      try: () => cancelCallback(authorizationUrl),
+      catch: () => new ProviderAuthCallbackError({ detail: "Invalid provider sign-in request." }),
     }),
 });

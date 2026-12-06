@@ -10,7 +10,10 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 
 import { codexAuthDeliveryUrl, readCodexAuthHandoff } from "@t3tools/shared/codexAuthHandoff";
-import { receiveCodexAuthCallback, CodexAuthCallbackError } from "./CodexAuthCallback.ts";
+import {
+  receiveCodexAuthCallback,
+  ProviderAuthCallbackError,
+} from "@t3tools/shared/providerAuthCallback";
 import * as ElectronShell from "../electron/ElectronShell.ts";
 import { providerAuthReturnUrl } from "@t3tools/shared/providerAuthReturnUrl";
 import { promptLinkAppPath } from "@t3tools/shared/promptLinks";
@@ -186,7 +189,7 @@ export const make = Effect.gen(function* () {
                   signal,
                 ),
               catch: () =>
-                new CodexAuthCallbackError({
+                new ProviderAuthCallbackError({
                   detail:
                     "Could not receive hosted web ChatGPT sign-in. Retry or use the redirect URL in the web app.",
                 }),
