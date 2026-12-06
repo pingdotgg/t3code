@@ -28,6 +28,12 @@ export function shouldResubscribeAfterWakeup(reason: ConnectionWakeup): boolean 
   return reason === "application-active";
 }
 
+// Parked deleted details have no live stream to receive `thread.created`, so any foreground
+// resume rechecks them once while healthy mobile subscriptions stay probe-only.
+export function shouldRecheckDeletedAfterWakeup(reason: ConnectionWakeup): boolean {
+  return isApplicationActiveWakeup(reason);
+}
+
 // A brief app switch (the mobile probe) does not justify listing the whole account again.
 export function shouldRelistAccountAfterWakeup(reason: ConnectionWakeup): boolean {
   return (

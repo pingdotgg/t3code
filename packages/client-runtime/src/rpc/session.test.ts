@@ -971,8 +971,14 @@ describe("RpcSessionFactory", () => {
         );
         yield* Fiber.join(readyFiber);
 
-        const received: Array<unknown> = [];
-        const recovered = yield* Deferred.make<void>();
+        const received: Array<ServerConfigStreamEventType> = [];
+        const recovered =
+          yield* Deferred.make<
+            Extract<
+              ServerConfigStreamEventType,
+              { readonly type: "snapshot" }
+            >["config"]["providers"]
+          >();
         const subscriber = yield* session
           .subscribeServerConfig({
             providerStatusDeltasWithCheckTimes: true,
@@ -985,7 +991,7 @@ describe("RpcSessionFactory", () => {
               }).pipe(
                 Effect.andThen(
                   event.type === "snapshot" && event.config.providers.length === 1
-                    ? Deferred.succeed(recovered, undefined).pipe(Effect.asVoid)
+                    ? Deferred.succeed(recovered, event.config.providers).pipe(Effect.asVoid)
                     : Effect.void,
                 ),
               ),
@@ -1063,11 +1069,16 @@ describe("RpcSessionFactory", () => {
             ],
           }),
         );
-        yield* Deferred.await(recovered);
+        const recoveredProviders = yield* Deferred.await(recovered);
         yield* Fiber.interrupt(subscriber);
-        expect(received.some((event) => (event as { type: string }).type === "snapshot")).toBe(
-          true,
-        );
+        expect(recoveredProviders.map((provider) => provider.instanceId)).toEqual(["codex"]);
+        expect(recoveredProviders[0]).toMatchObject({
+          instanceId: "codex",
+          driver: "codex",
+          status: "ready",
+        });
+        expect(received.filter((event) => event.type !== "snapshot")).toEqual([]);
+        expect(received.map((event) => event.type)).toEqual(["snapshot", "snapshot"]);
       }),
   );
 });
