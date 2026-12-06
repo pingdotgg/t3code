@@ -4,7 +4,7 @@ import remarkParse from "remark-parse";
 import { msg } from "gt-react-native";
 import { m, type MessageResolver } from "../i18n/messages";
 
-import { decodeHtmlEntities, markdownHtmlTags } from "./markdownDocument";
+import { decodeHtmlEntities, markdownHtmlTags, splitLeadingBom } from "./markdownDocument";
 
 export type MarkdownDetailsSegment =
   | { readonly kind: "markdown"; readonly markdown: string; readonly sourceOffset: number }
@@ -20,6 +20,8 @@ type OpenFold = { start: number; openTagEnd: number; open: boolean };
 
 const parser = unified().use(remarkParse);
 const DETAILS_TAG = /^<(\/?)details\b/i;
+const ATTRIBUTE =
+  /([^\t\n\f\r <>/][^\t\n\f\r <>/=]*)(?:[\t\n\f\r ]*=[\t\n\f\r ]*(?:"[^"]*"|'[^']*'|[^\t\n\f\r >]+))?/g;
 const SUMMARY = /^\s*<summary\b[^>]*>([\s\S]*?)<\/summary\s*>/i;
 
 /**
@@ -33,6 +35,7 @@ export function splitMarkdownDetails(
 ): ReadonlyArray<MarkdownDetailsSegment> {
   if (!/<details\b/i.test(markdown)) return [{ kind: "markdown", markdown, sourceOffset: 0 }];
 
+  const [bom] = splitLeadingBom(markdown);
   const folds: Array<OpenFold & { end: number; closeTagLength: number }> = [];
   let depth = 0;
   // Asserted so the scan closure's writes are not narrowed away after the loop.
@@ -46,19 +49,20 @@ export function splitMarkdownDetails(
       return;
     }
     if (node.position?.start.offset === undefined) return;
-    const nodeStart = node.position.start.offset;
+    const nodeStart = bom.length + node.position.start.offset;
     for (const tag of markdownHtmlTags(node.value)) {
       const details = DETAILS_TAG.exec(tag[0]);
       if (!details || (inline && depth === 0)) continue;
       const start = nodeStart + tag.index;
       if (details[1] !== "/") {
         if (depth === 0) {
-          // Quoted values are blanked so `title="is open"` does not count as the attribute.
-          const attributes = tag[0].replace(/"[^"]*"|'[^']*'/g, '""');
+          const attributes = tag[0].slice(details[0].length).matchAll(ATTRIBUTE);
           current = {
             start,
             openTagEnd: start + tag[0].length,
-            open: /\sopen\b/i.test(attributes),
+            open: Array.from(attributes).some(
+              (attribute) => attribute[1]!.toLowerCase() === "open",
+            ),
           };
         }
         depth += 1;
@@ -92,7 +96,7 @@ export function splitMarkdownDetails(
     segments.push({
       kind: "details",
       summary:
-        label || resolve(msg("Details", { $context: "fallback summary of a collapsed section" })),
+        label || resolve(msg({ context: "fallback summary of a collapsed section" })`Details`),
       body,
       open: fold.open,
       sourceOffset: fold.start,

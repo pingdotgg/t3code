@@ -6,6 +6,17 @@ import {
 } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 
+const linkState = vi.hoisted(() => ({
+  openLink: vi.fn(async () => {}),
+  useOpenLink: vi.fn(),
+}));
+vi.mock(import("~/browser/useOpenLink"), () => ({
+  useOpenLink: (threadRef: unknown) => {
+    linkState.useOpenLink(threadRef);
+    return linkState.openLink;
+  },
+}));
+
 import { render } from "../../../test/render";
 import "../../index.css";
 import { PullRequestTimelineTab } from "./PullRequestTimelineTab";
@@ -157,6 +168,9 @@ it.each(["review", "issue-comment", "resolved-reply"] as const)(
     );
     await expect.element(screen.getByText("Linked reply", { exact: true })).toBeVisible();
     await vi.waitFor(() => expect(settled).toHaveBeenCalledWith(url));
+    const target = screen.container.querySelector("[data-pr-link-target=true]");
+    expect(target?.textContent).toContain("Linked reply");
+    expect(document.activeElement).toBe(target);
     await screen.rerender(
       <div style={{ height: 600 }}>
         <PullRequestTimelineTab

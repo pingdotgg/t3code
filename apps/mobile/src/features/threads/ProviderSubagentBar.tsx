@@ -11,6 +11,7 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { ProviderIcon } from "../../components/ProviderIcon";
 import { Button } from "../../components/ui/Button";
 import { NativeChildWorkSheet } from "./NativeChildWorkSheet";
+import { ReadOnlyComposerBar } from "./ReadOnlyComposerBar";
 import { useVisibleSecondClock } from "./use-visible-second-clock";
 
 export function ProviderSubagentBar(props: {
@@ -32,14 +33,10 @@ export function ProviderSubagentBar(props: {
     props.effortLabel === null ? props.modelLabel : `${props.modelLabel}, ${props.effortLabel}`;
 
   return (
-    <View className="flex-row items-center gap-3 rounded-[20px] border border-border-subtle bg-card-alt py-2 pe-2 ps-4">
-      {}
+    <ReadOnlyComposerBar>
       <View
         accessible
-        accessibilityLabel={gt(
-          "{modelDescription} subagent, {statusLabel}. It runs on its own and cannot take messages.",
-          { modelDescription, statusLabel },
-        )}
+        accessibilityLabel={gt`${{ modelDescription }} subagent, ${{ statusLabel }}. It runs on its own and cannot take messages.`}
         className="min-w-0 flex-1 gap-0.5"
       >
         <View className="min-w-0 flex-row items-center gap-1.5">
@@ -74,17 +71,17 @@ export function ProviderSubagentBar(props: {
       </View>
       {props.inspect ? (
         <Button
-          label={gt("Work", { $context: "noun, opens the subagent's work log" })}
+          label={gt({ context: "noun, opens the subagent's work log" })`Work`}
           tone="secondary"
           onPress={() => setInspecting(true)}
         />
       ) : null}
       {props.onOpenParent ? (
-        <Button label={gt("Open parent")} tone="secondary" onPress={props.onOpenParent} />
+        <Button label={gt`Open parent`} tone="secondary" onPress={props.onOpenParent} />
       ) : null}
       {props.inspect && inspecting ? (
         <NativeChildWorkSheet {...props.inspect} onClose={() => setInspecting(false)} />
       ) : null}
-    </View>
+    </ReadOnlyComposerBar>
   );
 }

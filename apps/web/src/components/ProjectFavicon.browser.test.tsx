@@ -5,53 +5,49 @@ import { expect, it, vi } from "vite-plus/test";
 
 import { render } from "../../test/render";
 import { ProjectFavicon, type ProjectFaviconProject } from "./ProjectFavicon";
+import "../index.css";
 
-const state = vi.hoisted(() => ({ favicon: undefined as Atom.Atom<string | null> | undefined }));
+const state = vi.hoisted(() => ({
+  favicon: undefined as Atom.Atom<string | null> | undefined,
+  faviconByCwd: new Map<string, Atom.Atom<string | null>>(),
+  refresh: (() => {}) as () => void,
+}));
 vi.mock(import("../state/assets"), () => ({
-  projectFaviconUrlAtom: () => {
+  projectFaviconUrlAtom: (target: { readonly cwd: string }) => {
+    const byCwd = state.faviconByCwd.get(target.cwd);
+    if (byCwd) return byCwd;
     if (!state.favicon) throw new Error("Favicon resource not configured");
     return state.favicon;
   },
+  refreshProjectFaviconUrl: () => state.refresh(),
 }));
 
-function setup() {
-  const activeResources = new Set<string>();
-  state.favicon = Atom.make((get) => {
-    activeResources.add("favicon");
-    get.addFinalizer(() => activeResources.delete("favicon"));
-    return null;
-  });
-  return { activeResources };
-}
-
-it("only activates the favicon resource after removing a custom icon", async () => {
-  const { activeResources } = setup();
+it("asks for a new URL when a remote icon's URL stops loading", async () => {
   const registry = AtomRegistry.make();
+  const favicon = Atom.make<string | null>("http://127.0.0.1:9/api/assets/expired/favicon.svg");
+  const svg =
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"><rect width="1" height="1"/></svg>';
+  const freshUrl = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml" }));
+  state.favicon = favicon;
+  state.refresh = () => registry.set(favicon, freshUrl);
   const project: ProjectFaviconProject = {
     environmentId: EnvironmentId.make("test"),
     workspaceRoot: "/project",
     title: "Project",
-    faviconPath: "icon.png",
-    projectIcon: { kind: "monogram", text: "PR", color: "blue" },
+    faviconPath: null,
+    projectIcon: null,
   };
-  const view = (projectIcon: ProjectFaviconProject["projectIcon"]) => (
-    <RegistryContext value={registry}>
-      <ProjectFavicon project={{ ...project, projectIcon }} />
-    </RegistryContext>
-  );
   try {
-    await using screen = await render(view(project.projectIcon));
-    expect(activeResources.size).toBe(0);
-    await screen.rerender(view({ kind: "emoji", emoji: "🌱" }));
-    expect(activeResources.size).toBe(0);
-    await screen.rerender(view({ kind: "lucide", name: "leaf", color: "green" }));
-    expect(activeResources.size).toBe(0);
-    await screen.rerender(view(null));
-    expect(activeResources.size).toBe(1);
-    await screen.rerender(view(project.projectIcon));
-    await screen.rerender(view(null));
-    expect(activeResources.size).toBe(1);
+    await using screen = await render(
+      <RegistryContext value={registry}>
+        <ProjectFavicon project={project} />
+      </RegistryContext>,
+    );
+    await expect
+      .poll(() => screen.container.querySelector("img:not(.hidden)")?.getAttribute("src"))
+      .toBe(freshUrl);
   } finally {
+    URL.revokeObjectURL(freshUrl);
     registry.dispose();
   }
 });
