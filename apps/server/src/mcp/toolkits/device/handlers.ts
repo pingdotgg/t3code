@@ -31,7 +31,7 @@ const shellWord = (value: string) =>
   /^[a-zA-Z0-9_./:-]+$/.test(value) ? value : "'" + value.replaceAll("'", "'\"'\"'") + "'";
 
 /** `targetArgs` are the flags the command still needs; a bound launcher needs none. */
-export function agentDeviceQuickStart(
+function agentDeviceQuickStart(
   device: DeviceSummary,
   targetArgs = agentDeviceTargetArgs(device),
   command = "agent-device",
@@ -133,7 +133,9 @@ const hostName = (host: { readonly id: DeviceHostId; readonly label?: string | u
 const mapLocateErrors = <A, R>(
   effect: Effect.Effect<
     A,
-    DeviceService.DeviceHostAmbiguousError | DeviceService.DeviceOnOtherHostError,
+    | DeviceService.DeviceHostAmbiguousError
+    | DeviceService.DeviceOnOtherHostError
+    | DeviceService.DeviceListFailedError,
     R
   >,
 ) =>
@@ -143,6 +145,12 @@ const mapLocateErrors = <A, R>(
         Effect.fail(
           new DeviceToolUnavailableError({
             reason: `Device ${error.deviceId} is on more than one host: ${error.hosts.map(hostName).join(", ")}. Pass hostId.`,
+          }),
+        ),
+      DeviceListFailedError: (error) =>
+        Effect.fail(
+          new DeviceToolUnavailableError({
+            reason: `${error.message} Call device_list to retry.`,
           }),
         ),
       DeviceOnOtherHostError: (error) =>
@@ -321,15 +329,25 @@ const handlers = {
             "Agent device access requires enabled device support, agent access, and an available simulator platform on this host.",
         });
       }
-      const session = yield* devices.open(
-        {
-          threadId: scope.thread.threadId,
-          hostId: target.hostId,
-          deviceId: target.id,
-          platform: target.platform,
-        },
-        { workspaceRoot: yield* threadWorkspaceRoot(scope.thread.threadId) },
-      );
+      const session = yield* devices
+        .open(
+          {
+            threadId: scope.thread.threadId,
+            hostId: target.hostId,
+            deviceId: target.id,
+            platform: target.platform,
+          },
+          { workspaceRoot: yield* threadWorkspaceRoot(scope.thread.threadId) },
+        )
+        .pipe(
+          Effect.mapError((error) =>
+            error._tag === "DeviceOperationError" && error.operation === "list"
+              ? new DeviceToolUnavailableError({
+                  reason: `${DeviceService.isDeviceListFailedError(error.cause) ? error.cause.message : error.message} Call device_list to retry.`,
+                })
+              : error,
+          ),
+        );
       const after = yield* devices.state;
       const device =
         after.devices.find(
@@ -452,7 +470,7 @@ const handlers = {
   ),
 } satisfies McpToolAccess.Handlers<typeof DeviceToolkit.tools>;
 
-export function pngDimensions(png: Uint8Array): { width: number; height: number } {
+function pngDimensions(png: Uint8Array): { width: number; height: number } {
   if (png.length < 24) return { width: 0, height: 0 };
   const view = new DataView(png.buffer, png.byteOffset, png.byteLength);
   const isPng =

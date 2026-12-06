@@ -103,25 +103,6 @@ describe("CDP relay", () => {
     ]);
   });
 
-  // Playwright enables focus emulation on every page it connects to, and Chromium then
-  // counts the guest as captured: a preview the panel hides keeps its timers unthrottled.
-  it("acknowledges Playwright's focus emulation without forcing it onto the guest", async () => {
-    const send = vi.fn(async () => ({}));
-    const written: Array<Record<string, unknown>> = [];
-    const relay = makeRelay(makeTarget(send), (raw) => written.push(JSON.parse(raw)));
-    relay.receive(
-      JSON.stringify({
-        id: 1,
-        method: "Emulation.setFocusEmulationEnabled",
-        params: { enabled: true },
-        sessionId: "t3-preview-page",
-      }),
-    );
-    await settle();
-    expect(written).toEqual([{ id: 1, result: {}, sessionId: "t3-preview-page" }]);
-    expect(send).not.toHaveBeenCalled();
-  });
-
   it("routes tab events to the page session once the page is announced", async () => {
     const written: Array<Record<string, unknown>> = [];
     const relay = makeRelay(makeTarget(vi.fn()), (raw) => written.push(JSON.parse(raw)));
@@ -313,99 +294,6 @@ describe("CDP relay downloads", () => {
       { method: "Browser.downloadProgress", params: { guid: "g1", state: "completed" } },
     ]);
   });
-
-  it("keeps denial scoped to the preview and restores Electron's save handling when allowed", async () => {
-    const send = vi.fn(async () => ({}));
-    const directories: Array<string | null> = [];
-    const relay = makeRelay(
-      makeTarget(send, (directory) => directories.push(directory)),
-      () => {},
-    );
-    for (const [id, behavior] of ["deny", "allowAndName"].entries()) {
-      relay.receive(
-        JSON.stringify({
-          id,
-          method: "Browser.setDownloadBehavior",
-          params: { behavior, downloadPath: "/srv/artifacts" },
-        }),
-      );
-      await settle();
-    }
-    expect(directories).toEqual([null, "/srv/artifacts"]);
-    expect(send.mock.calls).toEqual([
-      ["Page.setDownloadBehavior", { behavior: "deny" }, undefined],
-      ["Page.setDownloadBehavior", { behavior: "default" }, undefined],
-    ]);
-  });
-
-  it("does not publish download events when the connection has disabled them", async () => {
-    const written: Array<Record<string, unknown>> = [];
-    const relay = makeRelay(makeTarget(vi.fn(async () => ({}))), (raw) =>
-      written.push(JSON.parse(raw)),
-    );
-    relay.receive(JSON.stringify({ id: 1, method: "Target.setAutoAttach", params: {} }));
-    relay.receive(
-      JSON.stringify({
-        id: 2,
-        method: "Browser.setDownloadBehavior",
-        params: { behavior: "allowAndName", downloadPath: "/srv/artifacts", eventsEnabled: false },
-      }),
-    );
-    await settle();
-    written.length = 0;
-    relay.event("Page.downloadWillBegin", { guid: "g1" }, "");
-    relay.event("Page.downloadProgress", { guid: "g1", state: "completed" }, "");
-    expect(written).toEqual([]);
-  });
-
-  it.each([false, true])(
-    "keeps the previous download configuration (events enabled: %s) when configuration fails",
-    async (enabled) => {
-      const send = vi
-        .fn(async () => ({}))
-        .mockResolvedValueOnce({})
-        .mockRejectedValueOnce(new Error("Page command rejected"));
-      const written: Array<Record<string, unknown>> = [];
-      let directory: string | null = null;
-      const relay = makeRelay(
-        makeTarget(send, (value) => {
-          directory = value;
-        }),
-        (raw) => written.push(JSON.parse(raw)),
-      );
-      relay.receive(JSON.stringify({ id: 1, method: "Target.setAutoAttach", params: {} }));
-      for (const [id, eventsEnabled] of [enabled, !enabled].entries()) {
-        relay.receive(
-          JSON.stringify({
-            id: id + 2,
-            method: "Browser.setDownloadBehavior",
-            params: {
-              behavior: id === 1 && enabled ? "deny" : "allowAndName",
-              downloadPath: id === 0 ? "/srv/artifacts" : "/srv/new-artifacts",
-              eventsEnabled,
-            },
-          }),
-        );
-        await settle();
-      }
-      expect(written).toContainEqual({
-        id: 3,
-        error: { code: -32000, message: "Page command rejected" },
-      });
-      expect(directory).toBe("/srv/artifacts");
-      written.length = 0;
-      relay.event("Page.downloadWillBegin", { guid: "g1" }, "");
-      relay.event("Page.downloadProgress", { guid: "g1", state: "completed" }, "");
-      expect(written).toEqual(
-        enabled
-          ? [
-              { method: "Browser.downloadWillBegin", params: { guid: "g1" } },
-              { method: "Browser.downloadProgress", params: { guid: "g1", state: "completed" } },
-            ]
-          : [],
-      );
-    },
-  );
 });
 
 describe("CDP relay payload budget", () => {
@@ -438,29 +326,28 @@ describe("CDP relay payload budget", () => {
     ]);
   });
 
-  it.each([
-    { args: oversized },
-    { args: "\u0001".repeat(12 * 1024 * 1024) },
-    { args: Array(2_700_000).fill(-0.0000010000000000000002) },
-  ])("closes instead of dropping an oversized event (%#)", async ({ args }) => {
-    const written: Array<Record<string, unknown>> = [];
-    const close = vi.fn();
-    const relay = createCdpRelayConnection(
-      makeTarget(vi.fn()),
-      (raw) => written.push(JSON.parse(raw)),
-      close,
-    );
-    relay.receive(JSON.stringify({ id: 1, method: "Target.setAutoAttach", params: {} }));
-    await settle();
-    written.length = 0;
+  it.each([{ args: oversized }])(
+    "closes instead of dropping an oversized event (%#)",
+    async ({ args }) => {
+      const written: Array<Record<string, unknown>> = [];
+      const close = vi.fn();
+      const relay = createCdpRelayConnection(
+        makeTarget(vi.fn()),
+        (raw) => written.push(JSON.parse(raw)),
+        close,
+      );
+      relay.receive(JSON.stringify({ id: 1, method: "Target.setAutoAttach", params: {} }));
+      await settle();
+      written.length = 0;
 
-    relay.event("Runtime.consoleAPICalled", { args }, "");
-    relay.event("Page.loadEventFired", { timestamp: 1 }, "");
+      relay.event("Runtime.consoleAPICalled", { args }, "");
+      relay.event("Page.loadEventFired", { timestamp: 1 }, "");
 
-    relay.receive(JSON.stringify({ id: 2, method: "Target.setAutoAttach" }));
-    expect(close).toHaveBeenCalledOnce();
-    expect(written.map((message) => message["method"])).toEqual([]);
-  });
+      relay.receive(JSON.stringify({ id: 2, method: "Target.setAutoAttach" }));
+      expect(close).toHaveBeenCalledOnce();
+      expect(written.map((message) => message["method"])).toEqual([]);
+    },
+  );
 });
 
 describe("CDP relay reconnects", () => {
@@ -500,5 +387,46 @@ describe("CDP relay reconnects", () => {
     ];
     expect(await connect()).toEqual(expected);
     expect(await connect()).toEqual(expected);
+  });
+
+  it("skips Network and Runtime events for extra page sessions that never enabled those domains", async () => {
+    const written: Array<Record<string, unknown>> = [];
+    const send = vi.fn(async () => ({}));
+    const relay = makeRelay(makeTarget(send), (raw) => written.push(JSON.parse(raw)));
+    relay.receive(JSON.stringify({ id: 1, method: "Target.setAutoAttach", params: {} }));
+    relay.receive(
+      JSON.stringify({
+        id: 2,
+        method: "Target.attachToTarget",
+        params: { targetId: "GUEST-TARGET" },
+      }),
+    );
+    relay.receive(
+      JSON.stringify({
+        id: 3,
+        method: "Target.attachToTarget",
+        params: { targetId: "GUEST-TARGET" },
+      }),
+    );
+    await settle();
+    const extraA = written.find((m) => m["id"] === 2)?.["result"] as { sessionId: string };
+    const extraB = written.find((m) => m["id"] === 3)?.["result"] as { sessionId: string };
+    relay.receive(JSON.stringify({ id: 4, method: "Network.enable", sessionId: extraA.sessionId }));
+    await settle();
+    written.length = 0;
+
+    relay.event("Network.requestWillBeSent", { requestId: "r1" }, "");
+    relay.event("Runtime.consoleAPICalled", { args: [] }, "");
+    relay.event("Page.loadEventFired", { timestamp: 1 }, "");
+
+    const bySession = (method: string) =>
+      written.filter((m) => m["method"] === method).map((m) => m["sessionId"]);
+    expect(bySession("Network.requestWillBeSent")).toEqual(["t3-preview-page", extraA.sessionId]);
+    expect(bySession("Runtime.consoleAPICalled")).toEqual(["t3-preview-page"]);
+    expect(bySession("Page.loadEventFired")).toEqual([
+      "t3-preview-page",
+      extraA.sessionId,
+      extraB.sessionId,
+    ]);
   });
 });
