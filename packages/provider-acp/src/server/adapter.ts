@@ -9176,7 +9176,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               // callers pass no tool for another session's request.
               const policyRequest = (knownTool: AcpToolCallState | undefined) =>
                 withTrackedChangedPaths(
-                  params.toolCall.kind == null && knownTool?.kind !== undefined
+                  params.toolCall.kind == null &&
+                    knownTool?.kind !== undefined &&
+                    (params.subject?.type !== "command" || knownTool.kind === "execute")
                     ? { ...params, toolCall: { ...params.toolCall, kind: knownTool.kind } }
                     : params,
                   unreadToolCalls.has(params.sessionId, params.toolCall.toolCallId)

@@ -828,19 +828,38 @@ function isTruncatedPrefixOf(candidate: string, full: string): boolean {
   return head.length > 0 && full.startsWith(head);
 }
 
+function isEmptyRecord(value: unknown): boolean {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    !Array.isArray(value) &&
+    Object.keys(value).length === 0
+  );
+}
+
 /** Surfaces Antigravity's native command and file-path fields in approval cards without truncation. */
 export function antigravityApprovalPresentation(
   request: EffectAcpSchema.RequestPermissionRequest,
   parsed: AcpPermissionRequest,
   tracked?: AcpToolCallState,
 ): AcpApprovalPresentation | undefined {
+  if (
+    request.subject?.type === "command" &&
+    typeof request.subject.command === "string" &&
+    request.subject.command.trim().length > 0
+  ) {
+    return undefined;
+  }
   const requestCommand = extractAntigravityCommand({
     data: { rawInput: request.toolCall.rawInput, rawOutput: request.toolCall.rawOutput },
   });
+  const requestHasExplicitRawInput =
+    request.toolCall.rawInput !== undefined && !isEmptyRecord(request.toolCall.rawInput);
   const command =
     tracked?.approvalCommand !== undefined &&
-    request.toolCall.rawInput !== null &&
-    (requestCommand === undefined || isTruncatedPrefixOf(requestCommand, tracked.approvalCommand))
+    (requestCommand !== undefined
+      ? isTruncatedPrefixOf(requestCommand, tracked.approvalCommand)
+      : !requestHasExplicitRawInput)
       ? tracked.approvalCommand
       : requestCommand;
   if (command !== undefined) {
@@ -948,7 +967,11 @@ export function normalizeAntigravityToolCall(
           (previousApprovalCommand === undefined ||
             !isTruncatedPrefixOf(rawCommand, previousApprovalCommand))
         ? rawCommand
-        : previousApprovalCommand;
+        : rawCommand === undefined &&
+            toolCall.data.rawInput !== undefined &&
+            !isEmptyRecord(toolCall.data.rawInput)
+          ? undefined
+          : previousApprovalCommand;
   const normalized: AcpToolCallState = {
     ...baseToolCall,
     ...(status !== undefined ? { status } : {}),

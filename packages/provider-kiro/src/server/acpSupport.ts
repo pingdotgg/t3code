@@ -178,7 +178,12 @@ export function kiroApprovalPresentation(
         : capability === "fs_read"
           ? ("file-read" as const)
           : undefined;
+  const hasSubjectCommand =
+    request.subject?.type === "command" &&
+    typeof request.subject.command === "string" &&
+    request.subject.command.trim().length > 0;
   const hasStructuredDetail =
+    hasSubjectCommand ||
     parsed.toolCall?.command !== undefined ||
     ((parsed.kind === "read" ||
       parsed.kind === "edit" ||

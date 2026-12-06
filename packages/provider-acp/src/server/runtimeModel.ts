@@ -985,7 +985,8 @@ export function mergeToolCallState(
   const command = next.command ?? previous?.command;
   const detail = next.detail ?? previous?.detail;
   const approvalCommand =
-    next.data.rawInput === null
+    next.data.rawInput === null ||
+    (next.data.rawInput !== undefined && !isEmptyRecord(next.data.rawInput))
       ? next.approvalCommand
       : (next.approvalCommand ?? previous?.approvalCommand);
   const data = mergeToolActivityData(previous?.data, next.data) ?? next.data;
@@ -1360,7 +1361,14 @@ export function withTrackedPermissionToolCall(
   if (tracked === undefined) return params;
   const { title, kind, rawInput, locations, content } = params.toolCall;
   const missingRawInput =
-    rawInput === undefined || (isEmptyRecord(rawInput) && !isEmptyRecord(tracked.data.rawInput));
+    rawInput === undefined ||
+    (isEmptyRecord(rawInput) &&
+      tracked.data.rawInput !== null &&
+      !isEmptyRecord(tracked.data.rawInput));
+  const inheritKind =
+    kind === undefined &&
+    tracked.kind !== undefined &&
+    (params.subject?.type !== "command" || tracked.kind === "execute");
   // Omit synthetic path-less diffs added by normalizers unless the tracked call itself was unknown.
   const inheritedContent =
     content === undefined && Array.isArray(tracked.data.content)
@@ -1377,7 +1385,7 @@ export function withTrackedPermissionToolCall(
       ...(title === undefined && typeof tracked.data.title === "string"
         ? { title: tracked.data.title }
         : {}),
-      ...(kind === undefined && tracked.kind !== undefined ? { kind: tracked.kind } : {}),
+      ...(inheritKind ? { kind: tracked.kind } : {}),
       ...(missingRawInput && tracked.data.rawInput !== undefined
         ? { rawInput: tracked.data.rawInput }
         : {}),
@@ -1514,7 +1522,15 @@ function dedupPermissionPathKey(path: string): string {
   return path.startsWith("file://") ? path.slice("file://".length) : path;
 }
 
+function isGenericReadTitle(title: string): boolean {
+  const normalized = title.trim().toLowerCase();
+  return normalized === "read file" || normalized === "read files";
+}
+
 function titleNamesReadPath(title: string, path: string): boolean {
+  if (isGenericReadTitle(title)) {
+    return false;
+  }
   const key = dedupPermissionPathKey(path);
   if (key.length === 0 || path !== path.trim() || key !== key.trim()) {
     return false;
@@ -1577,6 +1593,9 @@ export function extractPermissionFilePaths(
       }
     }
   }
+  if (toolCall.kind === "move" && isRecord(toolCall.rawInput)) {
+    addMove(toolCall.rawInput.oldPath, toolCall.rawInput.newPath);
+  }
   if (Array.isArray(toolCall.locations)) {
     for (const location of toolCall.locations) {
       addPath(location.path);
@@ -1598,9 +1617,6 @@ export function extractPermissionFilePaths(
     }
   }
   if (isRecord(toolCall.rawInput)) {
-    if (toolCall.kind === "move") {
-      addMove(toolCall.rawInput.oldPath, toolCall.rawInput.newPath);
-    }
     for (const key of PERMISSION_RAW_INPUT_PATH_KEYS) {
       addPath(toolCall.rawInput[key]);
     }
@@ -1627,8 +1643,9 @@ export function parsePermissionRequest(
     { fallbackStatus: "pending" },
   );
   const kind =
-    normalizeToolKind(params.toolCall.kind) ??
-    (params.subject?.type === "command" ? "execute" : "unknown");
+    params.subject?.type === "command"
+      ? "execute"
+      : (normalizeToolKind(params.toolCall.kind) ?? "unknown");
   // The person approves the command, path, or title as the agent sent it, so the card gets its
   // edges too: a trailing carriage return is part of what would run.
   const subjectCommand =

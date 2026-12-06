@@ -169,5 +169,32 @@ describe("KiroDriver", () => {
       "Read /repo/a.ts\nRead /repo/b.ts",
     );
     assert.isUndefined(multiReadPresentation);
+
+    const commandSubjectWithConsent = {
+      sessionId: "sess-1",
+      subject: { type: "command" as const, command: "git status --short", cwd: "/repo" },
+      toolCall: {
+        toolCallId: "tool-6",
+        status: "pending" as const,
+        title: "Run command",
+      },
+      options: [{ optionId: "accept", name: "Allow", kind: "allow_once" as const }],
+      _meta: {
+        kiro: {
+          toolId: "execute_bash",
+          consent: { capability: "execute_bash", resource: "stale-resource" },
+        },
+      },
+    };
+    const parsedCommandSubject = parsePermissionRequest(commandSubjectWithConsent);
+    const commandSubjectPresentation = kiroApprovalPresentation(
+      commandSubjectWithConsent,
+      parsedCommandSubject,
+    );
+    assert.equal(
+      commandSubjectPresentation?.prompt ?? parsedCommandSubject.detail,
+      "git status --short",
+    );
+    assert.isUndefined(commandSubjectPresentation);
   });
 });

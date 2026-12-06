@@ -347,6 +347,78 @@ describe("Antigravity permissions and questions", () => {
     ).toBeUndefined();
     expect(parsedClearedRequest.detail).toBe("Approve operation");
 
+    // An intervening tool_call_update that replaces rawInput without a command must clear approvalCommand.
+    const trackedReplacedInput = normalizeAntigravityToolCall(
+      mergeToolCallState(
+        trackedClearedInitial,
+        parseToolUpdate({
+          sessionId: "session-1",
+          update: {
+            sessionUpdate: "tool_call_update",
+            toolCallId: "cmd-cleared-id-only",
+            kind: "edit",
+            rawInput: { TargetFile: "/repo/src/replaced.ts" },
+          },
+        }).toolCall,
+      ),
+    );
+    expect(trackedReplacedInput.approvalCommand).toBeUndefined();
+    const idOnlyReplacedRequest = withTrackedPermissionToolCall(
+      {
+        ...permissionRequest,
+        toolCall: { toolCallId: "cmd-cleared-id-only" },
+      },
+      trackedReplacedInput,
+    );
+    expect(
+      antigravityApprovalPresentation(
+        idOnlyReplacedRequest,
+        parsePermissionRequest(idOnlyReplacedRequest),
+        trackedReplacedInput,
+      ),
+    ).toEqual({ prompt: "/repo/src/replaced.ts" });
+
+    // Explicit non-null rawInput on the permission request must not fall back to stale tracked.approvalCommand.
+    const explicitNonCommandRequest = withTrackedPermissionToolCall(
+      {
+        ...permissionRequest,
+        toolCall: {
+          toolCallId: "cmd-cleared-id-only",
+          kind: "edit",
+          title: "Run write_to_file?",
+          rawInput: { TargetFile: "/repo/src/explicit.ts" },
+        },
+      },
+      trackedClearedInitial,
+    );
+    expect(
+      antigravityApprovalPresentation(
+        explicitNonCommandRequest,
+        parsePermissionRequest(explicitNonCommandRequest),
+        trackedClearedInitial,
+      ),
+    ).toEqual({ prompt: "/repo/src/explicit.ts" });
+
+    // Non-blank ACP v2 subject.command takes precedence over tracked.approvalCommand and native rawInput.
+    const subjectCommandRequest: EffectAcpSchema.RequestPermissionRequest = {
+      ...permissionRequest,
+      subject: { type: "command", command: "git diff --stat", cwd: "/repo" },
+      toolCall: {
+        toolCallId: "cmd-cleared-id-only",
+        kind: "execute",
+        rawInput: { CommandLine: "git status" },
+      },
+    };
+    const parsedSubjectCommand = parsePermissionRequest(subjectCommandRequest);
+    expect(
+      antigravityApprovalPresentation(
+        subjectCommandRequest,
+        parsedSubjectCommand,
+        trackedClearedInitial,
+      ),
+    ).toBeUndefined();
+    expect(parsedSubjectCommand.detail).toBe("git diff --stat");
+
     expect(
       extractAntigravityCommand({
         data: { rawInput: { CommandLine: "  ", commandLine: "ls -la" } },

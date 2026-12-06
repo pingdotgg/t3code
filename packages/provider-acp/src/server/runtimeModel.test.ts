@@ -395,6 +395,17 @@ describe("AcpRuntimeModel", () => {
     expect(
       parse({
         toolCall: {
+          toolCallId: "move-raw-input-with-locations",
+          kind: "move",
+          locations: [{ path: "src/new.ts" }],
+          rawInput: { oldPath: "src/old.ts", newPath: "src/new.ts" },
+        },
+      }),
+    ).toMatchObject({ kind: "move", detail: "src/old.ts -> src/new.ts" });
+
+    expect(
+      parse({
+        toolCall: {
           toolCallId: "delete-1",
           kind: "delete",
           rawInput: { file_path: "tmp/stale.txt\r" },
@@ -466,6 +477,28 @@ describe("AcpRuntimeModel", () => {
         },
       }),
     ).toMatchObject({ kind: "read", detail: "Read a" });
+
+    expect(
+      parse({
+        toolCall: {
+          toolCallId: "read-named-read-generic-title",
+          kind: "read",
+          title: "Read File",
+          rawInput: { filename: "Read" },
+        },
+      }),
+    ).toMatchObject({ kind: "read", detail: "Read Read" });
+
+    expect(
+      parse({
+        toolCall: {
+          toolCallId: "read-named-file-generic-title",
+          kind: "read",
+          title: "read file",
+          rawInput: { filename: "file" },
+        },
+      }),
+    ).toMatchObject({ kind: "read", detail: "Read file" });
 
     expect(
       parse({
@@ -609,6 +642,58 @@ describe("AcpRuntimeModel", () => {
     expect(acpChangedPathsOfToolCall(directOmittedDiff.toolCall)).toBe("unknown");
     expect(acpPermissionDisposition(autoEditPolicy, directOmittedDiff)).toBe("ask");
     expect(acpPermissionDisposition(workspaceWritePolicy, directOmittedDiff)).toBe("deny");
+
+    // An empty rawInput must not be overwritten with null from a cleared tracked call.
+    const emptyOverClearedNull = withTrackedPermissionToolCall(
+      {
+        sessionId: "session-1",
+        options: [{ optionId: "allow-once", name: "Allow once", kind: "allow_once" }],
+        toolCall: { toolCallId: "cleared-1", rawInput: {} },
+      },
+      {
+        toolCallId: "cleared-1",
+        kind: "edit",
+        data: { toolCallId: "cleared-1", rawInput: null },
+      },
+    );
+    expect(emptyOverClearedNull.toolCall.rawInput).toEqual({});
+
+    // A command-subject permission request must never inherit a non-execute tracked kind or skip policy.
+    const approvalRequiredPolicy = { runtimeMode: "approval-required" as const, cwd: "/repo" };
+    const readOnlyPolicy = {
+      runtimeMode: "full-access" as const,
+      cwd: "/repo",
+      sandboxPolicy: { type: "readOnly" as const },
+    };
+    const trackedRead: AcpToolCallState = {
+      toolCallId: "read-1",
+      kind: "read",
+      data: {
+        toolCallId: "read-1",
+        title: "Read File",
+        locations: [{ path: "/repo/notes.md" }],
+      },
+    };
+    for (const trackedCall of [pathOnlyEdit("/repo/probe.txt"), trackedRead]) {
+      const commandSubjectMerged = withTrackedPermissionToolCall(
+        {
+          sessionId: "session-1",
+          options: [{ optionId: "allow-once", name: "Allow once", kind: "allow_once" }],
+          subject: { type: "command", command: "rm -rf /tmp/probe", cwd: "/repo" },
+          toolCall: { toolCallId: trackedCall.toolCallId },
+        },
+        trackedCall,
+      );
+      expect(commandSubjectMerged.toolCall.kind).toBeUndefined();
+      expect(parsePermissionRequest(commandSubjectMerged)).toMatchObject({
+        kind: "execute",
+        detail: "rm -rf /tmp/probe",
+      });
+      expect(acpPermissionDisposition(autoEditPolicy, commandSubjectMerged)).toBe("ask");
+      expect(acpPermissionDisposition(approvalRequiredPolicy, commandSubjectMerged)).toBe("ask");
+      expect(acpPermissionDisposition(workspaceWritePolicy, commandSubjectMerged)).toBe("deny");
+      expect(acpPermissionDisposition(readOnlyPolicy, commandSubjectMerged)).toBe("deny");
+    }
   });
 
   const trackedToolCall = (
