@@ -100,6 +100,25 @@ describe("Linux Chromium secrets", () => {
       ),
     );
   });
+
+  it.effect("looks up Microsoft Edge's Linux key under Chromium's libsecret application", () => {
+    let captured: CapturedCommand | undefined;
+    return Effect.gen(function* () {
+      const source = BROWSER_IMPORT_SOURCES.find((source) => source.id === "edge")!;
+      const keys = yield* resolveChromiumKeys({
+        platform: "linux",
+        keychainService: source.keychainService,
+        keychainAccount: source.keychainAccount,
+        linuxSecretApplication: source.linuxSecretApplication,
+      });
+      expect(captured?.args).toEqual(["chromium"]);
+      expect(keys.cbcV11?.toString("hex")).toBe("95aa769d6a5beca14d5d90ae655db112");
+    }).pipe(
+      Effect.provide(
+        layerHelper({ stdout: "linux-secret \t\n", capture: (value) => (captured = value) }),
+      ),
+    );
+  });
 });
 
 describe("Windows Chromium secrets", () => {
