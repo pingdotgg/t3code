@@ -53,7 +53,13 @@ import { TimelineRowCtx } from "./timelineRowContext";
 import { userMessageFileLabel } from "./TimelineUserMessageRow.logic";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
-const LazyUserMessageReviewCommentCard = lazy(() => import("./UserMessageReviewCommentCard"));
+const loadUserMessageReviewCommentCard = () => import("./UserMessageReviewCommentCard");
+
+const LazyUserMessageReviewCommentCard = lazy(loadUserMessageReviewCommentCard);
+
+function preloadUserMessageReviewCommentCard(): void {
+  void loadUserMessageReviewCommentCard().catch(() => {});
+}
 
 function UserMessageMentionChip(props: {
   record: Extract<KnownComposerContextRecord, { kind: "mention" }>;
@@ -495,10 +501,9 @@ const userMessageContextPresentationRegistry = createContextPresentationRegistry
             kind={isPullRequest ? PULL_REQUEST_CHIP_KINDS[pullRequestState] : "review-comment"}
             icon={isPullRequest ? <PullRequestGlyph.pullRequest /> : <MessageCircleIcon />}
             label={label}
+            onPreload={preloadUserMessageReviewCommentCard}
           >
-            <Suspense
-              fallback={<div className="h-20 w-72 rounded-md bg-muted/30" aria-busy="true" />}
-            >
+            <Suspense fallback={null}>
               <LazyUserMessageReviewCommentCard
                 comment={{
                   id: record.contextId,

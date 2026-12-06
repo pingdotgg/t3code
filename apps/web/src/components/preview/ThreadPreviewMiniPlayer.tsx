@@ -3,11 +3,16 @@ import { lazy, Suspense } from "react";
 
 import type { PreviewMiniPlayerState } from "~/previewMiniPlayerStore";
 
-const ThreadPreviewMiniPlayerContent = lazy(() =>
+const loadThreadPreviewMiniPlayerContent = () =>
   import("./ThreadPreviewMiniPlayerContent").then((module) => ({
     default: module.ThreadPreviewMiniPlayerContent,
-  })),
-);
+  }));
+
+const ThreadPreviewMiniPlayerContent = lazy(loadThreadPreviewMiniPlayerContent);
+
+export function preloadThreadPreviewMiniPlayer(): void {
+  void loadThreadPreviewMiniPlayerContent().catch(() => {});
+}
 
 interface Props {
   readonly threadRef: ScopedThreadRef;

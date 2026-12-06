@@ -27,7 +27,13 @@ import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../termina
 import { useThreadTerminalActions } from "./terminal/useThreadTerminalActions";
 import { resolveTerminalWorktreePath } from "./ChatView.logic";
 
-const ThreadTerminalDrawer = lazy(() => import("./ThreadTerminalDrawer"));
+const loadThreadTerminalDrawer = () => import("./ThreadTerminalDrawer");
+
+const ThreadTerminalDrawer = lazy(loadThreadTerminalDrawer);
+
+export function preloadThreadTerminalDrawer(): void {
+  void loadThreadTerminalDrawer().catch(() => {});
+}
 
 /** Where a drawer or panel opens new terminals when a script run overrides the thread's own. */
 export type PersistentTerminalLaunchContext = {
