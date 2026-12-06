@@ -115,7 +115,7 @@ export interface TimelineActions {
   ) => void;
   readonly toggleRow: (rowId: string, groupId?: string) => void;
   readonly toggleGroup: (groupId: string) => void;
-  readonly toggleFold: (runId: RunId) => void;
+  readonly toggleFold: (runId: RunId, deferredWorkItemIds?: ReadonlyArray<string>) => void;
   readonly loadEarlier: () => void;
 }
 
@@ -134,6 +134,7 @@ export interface TimelineRow {
   readonly expandedRowIds: ReadonlyArray<string>;
   readonly showAssistantMeta: boolean;
   readonly compactionActive: boolean;
+  readonly foldLoadFailed?: boolean;
   readonly worktreeSetupFold?: WorktreeSetupCardProps | null;
 }
 
@@ -295,6 +296,23 @@ const RUN_FOLD_ROW = {
   paddingRight: 8,
 } as const;
 const RUN_FOLD_DIVIDER = { height: 1, marginBottom: 4 } as const;
+const RUN_FOLD_SKELETON_OUTER = {
+  gap: 8,
+  paddingLeft: 12,
+  paddingRight: 12,
+  paddingBottom: 10,
+} as const;
+const RUN_FOLD_SKELETON_ROW = {
+  flexDirection: "row",
+  alignItems: "center",
+  gap: 8,
+} as const;
+const RUN_FOLD_SKELETON_ICON = { width: 12, height: 12 } as const;
+const RUN_FOLD_SKELETON_BARS = [
+  { height: 10, width: "40%" },
+  { height: 10, width: "60%" },
+  { height: 10, width: "33%" },
+] as const;
 const WORK_TOGGLE_OUTER = { paddingLeft: 20, paddingRight: 16, gap: 2 } as const;
 const WORK_TOGGLE_THOUGHT = { flexDirection: "row", alignItems: "flex-start", gap: 6 } as const;
 const WORK_TOGGLE_ROW = {
@@ -312,6 +330,8 @@ const SENT_MESSAGE_OUTER = { paddingLeft: 16, paddingRight: 16, paddingBottom: 4
 interface TimelineThemeStyles {
   readonly userBubble: { readonly background: string; readonly cornerRadius: 20 };
   readonly divider: { readonly background: string };
+  readonly skeletonIcon: { readonly background: string; readonly cornerRadius: 4 };
+  readonly skeletonBar: { readonly background: string; readonly cornerRadius: 5 };
 }
 const timelineThemeStyles = new WeakMap<Theme, TimelineThemeStyles>();
 function getTimelineThemeStyles(theme: Theme): TimelineThemeStyles {
@@ -320,6 +340,8 @@ function getTimelineThemeStyles(theme: Theme): TimelineThemeStyles {
     cached = {
       userBubble: { background: theme.userBubble, cornerRadius: 20 },
       divider: { background: theme.borderSubtle },
+      skeletonIcon: { background: theme.subtleStrong, cornerRadius: 4 },
+      skeletonBar: { background: theme.subtleStrong, cornerRadius: 5 },
     };
     timelineThemeStyles.set(theme, cached);
   }
@@ -665,6 +687,7 @@ function Chevron(props: {
 
 const RunFold = memo(function RunFold(props: {
   readonly entry: Extract<ThreadFeedEntry, { type: "run-fold" }>;
+  readonly foldLoadFailed?: boolean;
   readonly worktreeSetupFold?: WorktreeSetupCardProps | null;
 }) {
   const theme = useTheme();
@@ -675,17 +698,25 @@ const RunFold = memo(function RunFold(props: {
   const workingSince = entry.workingSince;
   const working = workingSince !== undefined;
   const nowMs = useSecondClock(working);
+  const hasDeferredWork = (entry.deferredWorkItemIds?.length ?? 0) > 0;
+  const error =
+    !working && hasDeferredWork && props.foldLoadFailed === true
+      ? m(msg("Couldn't load work. Tap to retry."))
+      : null;
+  const loading = !working && entry.expanded && hasDeferredWork && error === null;
   const label = working
     ? m(
         msg`Working for ${{ duration: formatDuration(Math.max(0, nowMs - Date.parse(workingSince)), m) }}`,
       )
-    : entry.label;
+    : error === null
+      ? entry.label
+      : `${entry.label} · ${error}`;
   return (
     <View layout={RUN_FOLD_OUTER}>
       <View layout={RUN_FOLD_ROW}>
         <Pressable
           onPress={() => {
-            if (!working) toggleFold(entry.runId);
+            if (!working) toggleFold(entry.runId, entry.deferredWorkItemIds);
           }}
           layout={{ flexDirection: "row", alignItems: "center", gap: 8, flexShrink: 1 }}
         >
@@ -702,6 +733,16 @@ const RunFold = memo(function RunFold(props: {
         </Pressable>
         {props.worktreeSetupFold ? <WorktreeSetupFoldChip {...props.worktreeSetupFold} /> : null}
       </View>
+      {loading ? (
+        <View layout={RUN_FOLD_SKELETON_OUTER}>
+          {RUN_FOLD_SKELETON_BARS.map((barLayout) => (
+            <View key={barLayout.width} layout={RUN_FOLD_SKELETON_ROW}>
+              <View layout={RUN_FOLD_SKELETON_ICON} style={styles.skeletonIcon} />
+              <View layout={barLayout} style={styles.skeletonBar} />
+            </View>
+          ))}
+        </View>
+      ) : null}
       <View layout={RUN_FOLD_DIVIDER} style={styles.divider} />
     </View>
   );
@@ -1475,7 +1516,13 @@ export const TimelineEntry = memo(function TimelineEntry(props: { readonly row: 
         <AssistantMessage entry={entry} showMeta={props.row.showAssistantMeta} />
       );
     case "run-fold":
-      return <RunFold entry={entry} worktreeSetupFold={props.row.worktreeSetupFold} />;
+      return (
+        <RunFold
+          entry={entry}
+          foldLoadFailed={props.row.foldLoadFailed}
+          worktreeSetupFold={props.row.worktreeSetupFold}
+        />
+      );
     case "thinking":
       return <ThinkingRow entry={entry} />;
     case "work-toggle":
