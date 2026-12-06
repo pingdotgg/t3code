@@ -81,11 +81,9 @@ const decodePluginPreferences = Schema.decodeUnknownOption(
   Schema.fromJsonString(
     Schema.Struct({
       plugins: Schema.optional(
-        Schema.NullOr(
-          Schema.Record(
-            Schema.String,
-            Schema.Struct({ enabled: Schema.optional(Schema.NullOr(Schema.Boolean)) }),
-          ),
+        Schema.Record(
+          Schema.String,
+          Schema.Struct({ enabled: Schema.optional(Schema.NullOr(Schema.Boolean)) }),
         ),
       ),
     }),
