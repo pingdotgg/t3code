@@ -5,7 +5,7 @@ import {
   type NativeScrollEvent,
   type NativeSyntheticEvent,
 } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { SafeAreaInsetsContext, useSafeAreaInsets } from "react-native-safe-area-context";
 import { ScrollComposeButton } from "../../components/ScrollComposeButton.android";
 import {
   androidHomeFabPosition,
@@ -56,11 +56,9 @@ export function AndroidHomeFabLayout(props: ComponentProps<typeof SharedAndroidH
     scrollState.current = next;
   };
 
-  const showFab =
-    !props.disabled &&
-    (!props.sidebar || floatingTabsEnabled) &&
-    state.hasConnections &&
-    layoutWidth !== null;
+  const fabActive =
+    !props.disabled && (!props.sidebar || floatingTabsEnabled) && state.hasConnections;
+  const showFab = fabActive && layoutWidth !== null;
   const fabPosition = androidHomeFabPosition(insets.bottom, props.sidebar);
   const bottomClearance = floatingTabsEnabled
     ? insets.bottom + FLOATING_TABS.bottom + FLOATING_TABS.edge + size
@@ -69,6 +67,14 @@ export function AndroidHomeFabLayout(props: ComponentProps<typeof SharedAndroidH
     (floatingTabsEnabled || showFab) && workspace ? { ...workspace, bottomClearance } : workspace;
   // Floating navigation already reports its row, FAB included, through bottomClearance.
   const fabTop = showFab && !floatingTabsEnabled ? fabPosition.bottom + size : undefined;
+  const contentInsets =
+    props.reserveSafeAreaBottom && !props.disabled
+      ? floatingTabsEnabled
+        ? { ...insets, bottom: bottomClearance }
+        : fabActive
+          ? { ...insets, bottom: Math.max(insets.bottom, fabPosition.bottom + size) }
+          : insets
+      : null;
 
   // Remount only the FAB when its font or pane changes to clear the cached expanded width.
   // Floating navigation shares this row; Material split views put New thread in the rail.
@@ -76,7 +82,13 @@ export function AndroidHomeFabLayout(props: ComponentProps<typeof SharedAndroidH
     <View className="flex-1" onLayout={(event) => setLayoutWidth(event.nativeEvent.layout.width)}>
       <WorkspaceTabsContext value={context}>
         <FabScrollContext value={onScroll}>
-          <FabTopContext value={fabTop}>{props.children}</FabTopContext>
+          <FabTopContext value={fabTop}>
+            {contentInsets ? (
+              <SafeAreaInsetsContext value={contentInsets}>{props.children}</SafeAreaInsetsContext>
+            ) : (
+              props.children
+            )}
+          </FabTopContext>
         </FabScrollContext>
       </WorkspaceTabsContext>
       {showFab ? (

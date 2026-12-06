@@ -79,7 +79,7 @@ import {
 } from "../keyboard/hardwareKeyboardCommands";
 import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
 import { useEnabledNavigationTabs } from "./workspace/navigation-tabs";
-import { FLOATING_TABS, floatingTabsMetrics } from "./workspace/floating-workspace-tabs";
+import { floatingTabsMetrics } from "./workspace/floating-workspace-tabs";
 import {
   AndroidWorkspaceNavigation,
   FloatingWorkspaceTabs,
@@ -1112,35 +1112,28 @@ function AdaptiveWorkspaceLayoutContent(
               value={Platform.OS === "android" && layout.usesSplitView ? contentTargetWidth : null}
             >
               {/* Compact Settings keeps the bottom navigation under all of its pages. */}
-              <AndroidHomeFabLayout
-                disabled={!(compactAndroidSettings || (layout.usesSplitView && workspacePage))}
-                sidebar={layout.usesSplitView}
-                onStartNewTask={handleStartNewTask}
+              <SafeAreaInsetsContext
+                value={
+                  compactAndroidSettings && !floatingTabsEnabled
+                    ? { ...safeAreaInsets, bottom: 0 }
+                    : safeAreaInsets
+                }
               >
-                <SafeAreaInsetsContext
-                  value={
-                    floatingTabsEnabled &&
-                    (compactAndroidSettings || (layout.usesSplitView && workspacePage))
-                      ? {
-                          ...safeAreaInsets,
-                          bottom:
-                            safeAreaInsets.bottom +
-                            FLOATING_TABS.bottom +
-                            FLOATING_TABS.edge +
-                            floatingTabs.height,
-                        }
-                      : compactAndroidSettings
-                        ? { ...safeAreaInsets, bottom: 0 }
-                        : safeAreaInsets
+                <AndroidHomeFabLayout
+                  disabled={!(compactAndroidSettings || (layout.usesSplitView && workspacePage))}
+                  sidebar={layout.usesSplitView}
+                  reserveSafeAreaBottom={
+                    compactAndroidSettings || (layout.usesSplitView && workspacePage)
                   }
+                  onStartNewTask={handleStartNewTask}
                 >
                   <View className="flex-1">
                     <PaneContext value="content">
                       <SettingsWorkspaceLayout>{children}</SettingsWorkspaceLayout>
                     </PaneContext>
                   </View>
-                </SafeAreaInsetsContext>
-              </AndroidHomeFabLayout>
+                </AndroidHomeFabLayout>
+              </SafeAreaInsetsContext>
               {floatingTabsEnabled &&
               (compactAndroidSettings || (layout.usesSplitView && workspacePage)) ? (
                 <FloatingWorkspaceTabs
