@@ -55,6 +55,7 @@
 "Add" = "Добавить";
 "Add %@ to favorites" = "Добавить %@ в избранное";
 "Add a matching project on that machine first." = "Сначала добавьте соответствующий проект на том компьютере.";
+"Add a message or attachment before copying." = "Перед копированием добавьте сообщение или вложение.";
 "Add a project before you schedule a task." = "Добавьте проект, прежде чем планировать задачу.";
 "Add a prompt" = "Добавить запрос";
 "Add a question for the side chat." = "Введите вопрос для отдельного чата.";
@@ -296,6 +297,8 @@
 "Convert to draft" = "Перевести в черновик";
 "Copied" = "Скопировано";
 "Copies" = "Копии";
+"Copies the result with your choices. The original file and your draft stay unchanged." = "Копирует результат с выбранными изменениями. Исходный файл и черновик останутся без изменений.";
+"Copies your draft without the comparison choices. The original file and your draft stay unchanged." = "Копирует черновик, не применяя выбранные при сравнении изменения. Исходный файл и черновик останутся без изменений.";
 "Copy" = "Копировать";
 "Copy address" = "Копировать адрес";
 "Copy All" = "Копировать всё";
@@ -318,6 +321,7 @@
 "Copy selection" = "Копировать выделенное";
 "Copy thread link" = "Скопировать ссылку на тред";
 "Copy title" = "Скопировать заголовок";
+"Copy to Project…" = "Копировать в проект…";
 "Cost" = "Стоимость";
 "Cost by speed" = "Стоимость по скорости";
 "Cost by type" = "Стоимость по типу";
@@ -911,7 +915,7 @@
 "Project" = "Проект";
 "Project name" = "Название проекта";
 "Project settings" = "Настройки проекта";
-"Project unavailable. Copy your draft to another project." = "Проект недоступен. Скопируйте черновик в другой проект.";
+"Project unavailable" = "Проект недоступен";
 "Prompt" = "Промпт";
 "Proposed plan" = "Предложенный план";
 "Provider" = "Провайдер";
@@ -1132,6 +1136,7 @@
 "Scheduled tasks" = "Запланированные задачи";
 "Search" = "Поиск";
 "Search issues" = "Поиск issue";
+"Search models" = "Поиск моделей";
 "Search models and providers" = "Поиск моделей и провайдеров";
 "Search older messages" = "Искать в более ранних сообщениях";
 "Search options" = "Параметры поиска";

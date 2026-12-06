@@ -1,6 +1,6 @@
 import UIKit
 
-final class MachineCompose: UITableViewController, UISearchResultsUpdating {
+final class MachineCompose: UITableViewController {
     struct Source: Equatable {
         let machine: SavedEnvironment
         let projects: [Project]
@@ -8,7 +8,7 @@ final class MachineCompose: UITableViewController, UISearchResultsUpdating {
         let unavailable: String?
         let drafts: [Row]
 
-        @MainActor static func current(_ workspace: WorkspaceController) -> Self {
+        @MainActor static func current(_ workspace: WorkspaceController, includeDrafts: Bool = true) -> Self {
             let sidebar = workspace.sidebar
             let unavailable: String?
             if !sidebar.canDraft {
@@ -20,16 +20,9 @@ final class MachineCompose: UITableViewController, UISearchResultsUpdating {
             }
             let shell = sidebar.displayedShell
             let scratchRoot = sidebar.scratchWorkspaceRoot
-            let drafts = SidebarDraft.routes(sidebar.drafts, shell: shell, tags: sidebar.tagVisibility).map { draft, route in
-                let name: String
-                switch route {
-                case .project(let project, _):
-                    name = project.isScratch(root: scratchRoot) ? String(localized: "No project") : project.title
-                case .reply(let thread):
-                    name = thread.title.isEmpty ? String(localized: "Untitled thread") : thread.title
-                case .local:
-                    name = String(localized: "Saved on this device")
-                }
+            let saved = includeDrafts ? sidebar.drafts : []
+            let drafts = SidebarDraft.routes(saved, shell: shell, tags: sidebar.tagVisibility).map { draft, route in
+                let name = route.destination(scratchRoot: scratchRoot)
                 return Row(title: draft.title, detail: draft.label(destination: name).detail, icon: "square.and.pencil",
                            target: .draft(draft.id))
             }
@@ -54,28 +47,31 @@ final class MachineCompose: UITableViewController, UISearchResultsUpdating {
         let name: String
         var rows: [Row]
 
-        @MainActor init(_ source: Source, among machines: [SavedEnvironment]) {
+        @MainActor init(_ source: Source, among machines: [SavedEnvironment], projectsOnly: Bool = false) {
             machine = source.machine
-            name = MachineInbox.name(machine, among: machines)
+            let host = MachineInbox.name(machine, among: machines)
+            name = projectsOnly && source.unavailable != nil ? host + " · " + String(localized: "Offline") : host
             let active = source.projects.filter { $0.raw["archivedAt"] == .null }
-            rows = source.drafts
-            if let reason = source.unavailable {
-                rows.insert(Row(title: reason, detail: nil, icon: "info.circle", target: nil), at: 0)
-            } else {
-                if source.scratchRoot != nil {
-                    rows.append(Row(title: String(localized: "No project"), detail: nil, icon: "text.bubble", target: .scratch))
-                }
-                rows.append(Row(title: String(localized: "Add project"), detail: nil, icon: "folder.badge.plus", target: .add))
-            }
             let projects = active.filter { !$0.isScratch(root: source.scratchRoot) }.sorted { a, b in
                 let pinned = a.raw["pinnedAt"] != .null
                 if pinned != (b.raw["pinnedAt"] != .null) { return pinned }
                 return a.title.localizedStandardCompare(b.title) == .orderedAscending
             }
-            rows += projects.map {
+            rows = projects.map {
                 Row(title: $0.title, detail: $0.workspaceRoot, icon: $0.raw["pinnedAt"] != .null ? "pin" : "folder",
                     target: .project($0.id))
             }
+            guard !projectsOnly else { return }
+            var actions = source.drafts
+            if let reason = source.unavailable {
+                actions.insert(Row(title: reason, detail: nil, icon: "info.circle", target: nil), at: 0)
+            } else {
+                if source.scratchRoot != nil {
+                    actions.append(Row(title: String(localized: "No project"), detail: nil, icon: "text.bubble", target: .scratch))
+                }
+                actions.append(Row(title: String(localized: "Add project"), detail: nil, icon: "folder.badge.plus", target: .add))
+            }
+            rows = actions + rows
         }
 
         func matching(_ words: [String]) -> Self? {
@@ -91,13 +87,18 @@ final class MachineCompose: UITableViewController, UISearchResultsUpdating {
         }
     }
 
+    private let copying: (source: WorkspaceController, draft: SavedDraft)?
+    var isCopying: Bool { copying != nil }
     private let activate: (String, @escaping (WorkspaceController) -> Void) -> Void
     private var machines: [WorkspaceController] = []
     private var sources: [Source] = []
     private var sections: [Section] = []
     private var visible: [Section] = []
+    private let search = NavigationSearchField()
 
-    init(machines: [WorkspaceController], activate: @escaping (String, @escaping (WorkspaceController) -> Void) -> Void) {
+    init(machines: [WorkspaceController], copying: (source: WorkspaceController, draft: SavedDraft)? = nil,
+         activate: @escaping (String, @escaping (WorkspaceController) -> Void) -> Void) {
+        self.copying = copying
         self.activate = activate
         super.init(style: .plain)
         configure(machines: machines)
@@ -107,39 +108,39 @@ final class MachineCompose: UITableViewController, UISearchResultsUpdating {
 
     func configure(machines: [WorkspaceController]) {
         self.machines = machines
-        let next = machines.map(Source.current)
+        let next = machines.map { Source.current($0, includeDrafts: !isCopying) }
         guard next != sources else { return }
         sources = next
         let hosts = next.map(\.machine)
-        sections = next.map { Section($0, among: hosts) }
-        if let search = navigationItem.searchController { updateSearchResults(for: search) }
+        sections = next.map { Section($0, among: hosts, projectsOnly: isCopying) }.filter { !$0.rows.isEmpty }
+        if isViewLoaded { filter() }
     }
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        title = String(localized: "New thread")
+        title = isCopying ? String(localized: "Choose a project") : String(localized: "New thread")
         tableView.backgroundColor = .black
         tableView.keyboardDismissMode = .onDrag
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: "destination")
-        navigationItem.leftBarButtonItem = UIBarButtonItem(systemItem: .cancel, primaryAction: UIAction { [weak self] _ in
-            self?.navigationController?.presentingViewController?.dismiss(animated: true)
-        })
-        let search = UISearchController(searchResultsController: nil)
-        search.obscuresBackgroundDuringPresentation = false
-        search.searchResultsUpdater = self
-        search.searchBar.placeholder = String(localized: "Search")
-        navigationItem.searchController = search
-        navigationItem.preferredSearchBarPlacement = .stacked
-        navigationItem.hidesSearchBarWhenScrolling = false
-        definesPresentationContext = true
-        updateSearchResults(for: search)
+        search.placeholder = title
+        search.addTarget(self, action: #selector(filter), for: .editingChanged)
+        search.addTarget(search, action: #selector(UIResponder.resignFirstResponder), for: .editingDidEndOnExit)
+        if navigationController?.viewControllers.first === self {
+            navigationItem.titleView = search.header { [weak self] in
+                self?.navigationController?.presentingViewController?.dismiss(animated: true)
+            }
+        } else {
+            navigationItem.titleView = search
+        }
+        filter()
     }
 
-    func updateSearchResults(for searchController: UISearchController) {
-        let words = (searchController.searchBar.text ?? "").split(whereSeparator: \.isWhitespace).map(String.init)
+    @objc private func filter() {
+        let words = (search.text ?? "").split(whereSeparator: \.isWhitespace).map(String.init)
         visible = sections.compactMap { $0.matching(words) }
         var empty = UIContentUnavailableConfiguration.empty()
-        empty.text = words.isEmpty ? String(localized: "No active connection") : String(localized: "No matches")
+        let missing = isCopying ? String(localized: "No projects yet") : String(localized: "No active connection")
+        empty.text = words.isEmpty ? missing : String(localized: "No matches")
         contentUnavailableConfiguration = visible.isEmpty ? empty : nil
         tableView.reloadData()
     }
@@ -177,6 +178,29 @@ final class MachineCompose: UITableViewController, UISearchResultsUpdating {
         let section = visible[path.section]
         guard let target = section.rows[path.row].target else { return }
         let id = section.machine.id
+        if let copying {
+            tableView.deselectRow(at: path, animated: true)
+            guard case .project(let project) = target, let machine = machines.first(where: { $0.environment.id == id }),
+                  let nav = navigationController, nav.view.isUserInteractionEnabled else { return }
+            nav.isModalInPresentation = true
+            nav.view.isUserInteractionEnabled = false
+            let cell = tableView.cellForRow(at: path)
+            let progress = UIActivityIndicatorView(style: .medium)
+            progress.startAnimating()
+            cell?.accessoryView = progress
+            performAction {
+                defer {
+                    cell?.accessoryView = nil
+                    nav.isModalInPresentation = false
+                    nav.view.isUserInteractionEnabled = true
+                }
+                let draft = try await copying.draft.copy(from: copying.source, to: machine, projectID: project)
+                nav.presentingViewController?.dismiss(animated: true) { [activate = self.activate] in
+                    activate(id) { $0.openDraft(draft) }
+                }
+            }
+            return
+        }
         navigationController?.presentingViewController?.dismiss(animated: true) { [activate] in
             activate(id) { workspace in
                 guard workspace.environment.id == id else { return }

@@ -7,7 +7,7 @@ struct SourcePosition: Codable, Sendable, Equatable {
     var showsCaret: Bool?
 }
 
-final class InlineSourceTextView: AccessibleTextView, FindText {
+final class InlineSourceTextView: AccessibleTextView, FindText, NSTextLayoutManagerDelegate {
     weak var searchBar: ToolFindBar?
     private var lineStarts: [Int] = []
     var hasLineNumbers: Bool { !lineStarts.isEmpty }
@@ -44,6 +44,7 @@ final class InlineSourceTextView: AccessibleTextView, FindText {
         smartDashesType = .no
         smartQuotesType = .no
         smartInsertDeleteType = .no
+        textLayoutManager?.delegate = self
         NotificationCenter.default.addObserver(self, selector: #selector(sourceChanged),
                                                name: NSTextStorage.didProcessEditingNotification, object: textStorage)
     }
@@ -270,6 +271,25 @@ final class InlineSourceTextView: AccessibleTextView, FindText {
         scanLines(source as NSString, collect: true) { _, _ in }
     }
 
+    nonisolated func textLayoutManager(_ layout: NSTextLayoutManager, shouldBreakLineBefore location: NSTextLocation,
+                                       hyphenating: Bool) -> Bool {
+        guard let content = layout.textContentManager as? NSTextContentStorage,
+              let text = content.textStorage?.mutableString else { return true }
+        let end = content.offset(from: content.documentRange.location, to: location)
+        guard end >= 0, end <= text.length else { return true }
+        // A break after the indent leaves an empty first row. Let TextKit split
+        // the first word instead. Keep normal wrapping for long runs of spaces.
+        let start = max(0, end - 64)
+        for i in (start..<end).reversed() {
+            switch text.character(at: i) {
+            case 9, 32: continue
+            case 10, 13, 0x2028, 0x2029: return false
+            default: return true
+            }
+        }
+        return start > 0
+    }
+
     private nonisolated static func scanLines(_ value: NSString, collect: Bool, visit: (Int, Int) -> Void) -> [Int] {
         var result = collect ? [0] : []
         var start = 0
@@ -292,7 +312,6 @@ final class InlineSourceTextView: AccessibleTextView, FindText {
         let tabColumns = 4, maxIndent = 8
         let styles = (0...maxIndent).map { indent in
             let style = NSMutableParagraphStyle()
-            if indent > 0 { style.lineBreakMode = .byCharWrapping }
             style.tabStops = []
             style.defaultTabInterval = CGFloat(tabColumns) * column
             // Leave room for code in a narrow pane at accessibility sizes.
@@ -514,6 +533,22 @@ final class InlineSourceTextView: AccessibleTextView, FindText {
         return first..<firstLine(after: end == textStorage.length ? end : max(start, end - 1))
     }
 
+    private func lineNumberRect(at offset: Int) -> CGRect? {
+        // A caret lookup also computes selection geometry. Reuse the first row
+        // only when TextKit has laid out this exact line start in the viewport.
+        if offset < textStorage.length, let layout = textLayoutManager, let content = layout.textContentManager,
+           let location = content.location(content.documentRange.location, offsetBy: offset),
+           layout.textViewportLayoutController.viewportRange?.contains(location) == true,
+           let fragment = layout.textLayoutFragment(for: location), fragment.state == .layoutAvailable,
+           fragment.rangeInElement.location.compare(location) == .orderedSame,
+           let row = fragment.textLineFragments.first, row.typographicBounds.height > 0 {
+            let origin = fragment.layoutFragmentFrame.origin
+            return row.typographicBounds.offsetBy(dx: origin.x + textContainerInset.left, dy: origin.y + textContainerInset.top)
+        }
+        guard let start = position(from: beginningOfDocument, offset: offset) else { return nil }
+        return caretRect(for: start)
+    }
+
     override func layoutSubviews() {
         if textContainerInset.left != gutterWidth { textContainerInset.left = gutterWidth }
         super.layoutSubviews()
@@ -547,8 +582,7 @@ final class InlineSourceTextView: AccessibleTextView, FindText {
         guard !lineStarts.isEmpty, bounds.height > 0, bounds.width > 0 else { return }
         // Only number the first fragment of a wrapped line.
         for i in visibleLines {
-            guard let start = position(from: beginningOfDocument, offset: lineStarts[i]) else { break }
-            let rect = caretRect(for: start)
+            guard let rect = lineNumberRect(at: lineStarts[i]) else { break }
             guard rect.height > 0, rect.minY <= bounds.maxY else { break }
             guard rect.maxY >= bounds.minY else { continue }
             if used == labels.count {

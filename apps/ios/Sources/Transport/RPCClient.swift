@@ -147,6 +147,8 @@ actor RPCClient {
         } else if case .disconnected = status {
             connectionAttempt?.cancel()
             connectionAttempt = nil
+            // The host may still be starting when the user returns or the network comes back.
+            backoff = 0.5
             status = .connecting
             connectIfNeeded()
         } else {

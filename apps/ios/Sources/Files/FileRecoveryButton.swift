@@ -89,11 +89,8 @@ final class FileRecoveryButton: UIButton {
     private func resume() {
         guard let chat, let workspace = chat.workspace, let path, let directory,
               directory.utf8.elementsEqual(chat.cwd.utf8) else { return }
-        let retained = chat.threadTools?.viewControllers.compactMap { $0 as? SourceFileViewController }
-            .first { $0.resumeIfEditing(path: path, cwd: directory) }
-        if let retained { chat.threadTools?.popToViewController(retained, animated: false) }
-        let reuse = retained != nil
-        workspace.showTool(.files, from: chat, replacing: !reuse, preserveStack: reuse) {
+        if chat.threadTools?.resumeEditor(path: path, from: chat) == true { return }
+        workspace.showTool(.files, from: chat, replacing: true) {
             let files = FilesViewController(rpc: chat.rpc, environment: chat.environment, cwd: directory)
             files.open(path: path, resumeEdit: true)
             return files

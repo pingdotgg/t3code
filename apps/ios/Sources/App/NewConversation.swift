@@ -86,6 +86,17 @@ struct SidebarDraft: Equatable, Sendable {
         case project(Project, key: String?)
         case reply(ThreadSummary)
         case local
+
+        func destination(scratchRoot: String?) -> String {
+            switch self {
+            case .project(let project, _):
+                project.isScratch(root: scratchRoot) ? String(localized: "No project") : project.title
+            case .reply(let thread):
+                thread.title.isEmpty ? String(localized: "Untitled thread") : thread.title
+            case .local:
+                String(localized: "Saved on this device")
+            }
+        }
     }
 
     // A missing destination can only open a local copy. Never infer identity from a folder path.
@@ -128,6 +139,7 @@ struct SidebarDraft: Equatable, Sendable {
     private let draft: ComposerDraft
 
     var pending: Bool { draft.pendingSend != nil }
+    var canCopy: Bool { !pending && draft.hasContent }
 
     var messages: [DraftMessage] {
         guard let sent = draft.pendingSend?.message else { return [draft.message] }
@@ -180,6 +192,24 @@ struct SidebarDraft: Equatable, Sendable {
 
     func canDiscard(open: Set<String>) -> Bool {
         !pending && !open.contains(preview.id)
+    }
+
+    func copy(from source: WorkspaceController, to target: WorkspaceController, projectID: String) async throws -> String {
+        guard canCopy else { throw WorkspaceError.unavailable }
+        let copy = try await draft.message.independentDraft()
+        // The draft, its visibility and the selected project can change while files copy.
+        guard source.draftRoute(preview.id) != nil, let current = ComposerDrafts.readIfValid(preview.id),
+              current.pendingSend == nil, current.message == draft.message,
+              let project = target.draftProject(projectID), !project.isScratch(root: target.sidebar.scratchWorkspaceRoot) else {
+            copy.attachments.forEach { $0.remove() }
+            throw ComposerProblem("This item is no longer available.")
+        }
+        let environment = target.environment.id
+        let key = Self.start(environmentID: environment, projectID: projectID, open: target.openDraftIDs)
+        let id = environment + "/" + (key ?? "new/" + projectID)
+        ComposerDrafts.save(copy, for: id)
+        ComposerDrafts.persist()
+        return id
     }
 
     func discard(open: Set<String>) -> Bool {
@@ -253,17 +283,20 @@ extension WorkspaceController {
         showChat(next, linked: false)
     }
 
-    func openDraft(_ id: String) {
-        guard sidebar.canDraft, let preview = sidebar.drafts.first(where: { $0.id == id }),
-              let route = SidebarDraft.routes([preview], shell: sidebar.displayedShell, tags: sidebar.tagVisibility).first?.route else {
-            reportFailure(WorkspaceError.unavailable)
-            return
-        }
+    func draftRoute(_ id: String) -> SidebarDraft.Route? {
+        guard sidebar.canDraft, let preview = sidebar.drafts.first(where: { $0.id == id }) else { return nil }
+        return SidebarDraft.routes([preview], shell: sidebar.displayedShell, tags: sidebar.tagVisibility).first?.route
+    }
+
+    func openDraft(_ id: String, onFailure: ((Error) -> Void)? = nil) {
+        let fail = onFailure ?? { self.reportFailure($0) }
+        let unavailable = ComposerProblem("This item is no longer available.")
+        guard let route = draftRoute(id) else { return fail(unavailable) }
         switch route {
         case .project(let selected, let key):
             let existing = openChats.first { $0.draftID == id && $0.threadID == nil }
             guard let project = project(selected.id), project.raw["archivedAt"] == .null,
-                  existing != nil || SavedDraft.read(id, environmentID: environment.id) != nil else { return }
+                  existing != nil || SavedDraft.read(id, environmentID: environment.id) != nil else { return fail(unavailable) }
             cancelOpening()
             let page = existing ?? ChatController(workspace: self, project: project, thread: nil)
             page.newDraftKey = key
@@ -271,13 +304,37 @@ extension WorkspaceController {
         case .reply(let thread):
             open(thread)
         case .local:
-            guard let saved = SavedDraft.read(id, environmentID: environment.id) else { return }
-            cancelOpening()
-            skipRestoration()
-            let page = LocalDraftViewController(saved, workspace: self)
-            let nav = UINavigationController(rootViewController: page)
-            placeSheet(nav)
-            present(nav, animated: true)
+            guard let saved = SavedDraft.read(id, environmentID: environment.id) else { return fail(unavailable) }
+            showRecovery(saved)
+        }
+    }
+
+    private func showRecovery(_ saved: SavedDraft) {
+        cancelOpening()
+        skipRestoration()
+        let nav = UINavigationController(rootViewController: LocalDraftViewController(saved, workspace: self))
+        placeSheet(nav)
+        present(nav, animated: true)
+    }
+
+    func copyDraftToProject(_ id: String) {
+        ComposerDrafts.persist()
+        guard let saved = SavedDraft.read(id, environmentID: environment.id), saved.pending || saved.canCopy else {
+            reportFailure(ComposerProblem("Add a message or attachment before copying."))
+            return
+        }
+        if saved.pending { showRecovery(saved); return }
+        let nav = UINavigationController(rootViewController: copyDestination(for: saved))
+        placeSheet(nav, leading: hasInspector)
+        present(nav, animated: true)
+    }
+
+    fileprivate func copyDestination(for saved: SavedDraft) -> MachineCompose {
+        let machines = [self] + (sessions?.machines.filter { $0.environment.id != environment.id } ?? [])
+        return MachineCompose(machines: machines, copying: (self, saved)) { [weak self] id, action in
+            guard let self else { return }
+            if environment.id == id { action(self) }
+            else { sessions?.select(id, then: action) }
         }
     }
 }
@@ -302,19 +359,23 @@ extension SavedDraft {
 
 private final class LocalDraftViewController: UITableViewController {
     private enum Item {
+        case copy
         case text(String)
         case file(ComposerAttachment)
     }
 
-    private let pending: Bool
+    private let saved: SavedDraft
+    private weak var workspace: WorkspaceController?
     private let sections: [[Item]]
     private let machine: String
 
     init(_ saved: SavedDraft, workspace: WorkspaceController) {
-        pending = saved.pending
+        self.saved = saved
+        self.workspace = workspace
         sections = saved.messages.map { message in
             var items = message.attachments.map(Item.file)
             if !message.text.isEmpty { items.insert(.text(message.text), at: 0) }
+            if saved.canCopy { items.insert(.copy, at: 0) }
             return items
         }
         machine = MachineInbox.name(workspace.environment, among: workspace.sessions?.machines.map(\.environment) ?? [])
@@ -338,7 +399,7 @@ private final class LocalDraftViewController: UITableViewController {
     override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
         guard section == 0 else { return String(localized: "Draft") }
         let note = String(localized: "The original destination is unavailable. Copy the message or open an attachment to save it.")
-        guard pending else { return note }
+        guard saved.pending else { return note }
         return note + "\n\n" + String(localized: "Send was not confirmed. Check the original thread before sending again.")
     }
 
@@ -350,6 +411,10 @@ private final class LocalDraftViewController: UITableViewController {
         let cell = tableView.dequeueReusableCell(withIdentifier: "item") ?? UITableViewCell(style: .default, reuseIdentifier: "item")
         var content = UIListContentConfiguration.subtitleCell()
         switch sections[path.section][path.row] {
+        case .copy:
+            content.text = String(localized: "Copy to Project…")
+            content.textProperties.color = .systemBlue
+            content.image = UIImage(systemName: "doc.on.doc")
         case .file(let file):
             content.text = file.name
             content.image = UIImage(systemName: "paperclip")
@@ -367,6 +432,9 @@ private final class LocalDraftViewController: UITableViewController {
     override func tableView(_ tableView: UITableView, didSelectRowAt path: IndexPath) {
         tableView.deselectRow(at: path, animated: true)
         switch sections[path.section][path.row] {
+        case .copy:
+            guard let workspace else { return }
+            navigationController?.pushViewController(workspace.copyDestination(for: saved), animated: true)
         case .file(let file):
             let viewer = AssetViewer(name: file.name) {
                 try await Task.detached(priority: .userInitiated) { try LocalAsset.copy(file) }.value

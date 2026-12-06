@@ -270,7 +270,7 @@ final class SharedItemsController: SettingsList {
             case .project(let id): addToProject(id)
             case .thread(let id): addToThread(id, share: selected)
             case .message(let thread, _): addToThread(thread.id, share: selected)
-            case .machine, .action: break
+            case .machine, .action, .draft: break
             }
         }
         present(UINavigationController(rootViewController: picker), animated: true)

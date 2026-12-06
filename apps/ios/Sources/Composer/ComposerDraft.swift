@@ -179,3 +179,25 @@ struct ComposerDraft: Codable, Equatable {
         removeUnused(files)
     }
 }
+
+extension DraftMessage {
+    // Sending or discarding either draft must leave the other draft's files intact.
+    @concurrent func independentDraft() async throws -> ComposerDraft {
+        var copy = ComposerDraft(text: text)
+        do {
+            for file in attachments {
+                let next = ComposerAttachment(id: UUID(), name: file.name, mimeType: file.mimeType,
+                                              sizeBytes: file.sizeBytes, pastedText: file.pastedText)
+                copy.attachments.append(next)
+                try FileManager.default.copyItem(at: file.fileURL, to: next.fileURL)
+                guard try next.fileURL.resourceValues(forKeys: [.fileSizeKey]).fileSize == next.sizeBytes else {
+                    throw ComposerProblem("Could not read \(file.name).")
+                }
+            }
+            return copy
+        } catch {
+            copy.attachments.forEach { $0.remove() }
+            throw error
+        }
+    }
+}

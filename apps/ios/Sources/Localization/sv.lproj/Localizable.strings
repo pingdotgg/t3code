@@ -55,6 +55,7 @@
 "Add" = "Lägg till";
 "Add %@ to favorites" = "Lägg till %@ i favoriter";
 "Add a matching project on that machine first." = "Lägg först till ett matchande projekt på den datorn.";
+"Add a message or attachment before copying." = "Lägg till ett meddelande eller en bilaga innan du kopierar.";
 "Add a project before you schedule a task." = "Lägg till ett projekt innan du schemalägger en uppgift.";
 "Add a prompt" = "Lägg till en instruktion";
 "Add a question for the side chat." = "Skriv en fråga till sidochatten.";
@@ -296,6 +297,8 @@
 "Convert to draft" = "Konvertera till utkast";
 "Copied" = "Kopierat";
 "Copies" = "Kopior";
+"Copies the result with your choices. The original file and your draft stay unchanged." = "Kopierar resultatet med de ändringar du valt. Originalfilen och utkastet ändras inte.";
+"Copies your draft without the comparison choices. The original file and your draft stay unchanged." = "Kopierar utkastet utan de ändringar du valt i jämförelsen. Originalfilen och utkastet ändras inte.";
 "Copy" = "Kopiera";
 "Copy address" = "Kopiera adress";
 "Copy All" = "Kopiera allt";
@@ -318,6 +321,7 @@
 "Copy selection" = "Kopiera markering";
 "Copy thread link" = "Kopiera trådlänk";
 "Copy title" = "Kopiera titel";
+"Copy to Project…" = "Kopiera till projekt…";
 "Cost" = "Kostnad";
 "Cost by speed" = "Kostnad per hastighet";
 "Cost by type" = "Kostnad per typ";
@@ -911,7 +915,7 @@
 "Project" = "Projekt";
 "Project name" = "Projektnamn";
 "Project settings" = "Projektinställningar";
-"Project unavailable. Copy your draft to another project." = "Projektet är inte tillgängligt. Kopiera utkastet till ett annat projekt.";
+"Project unavailable" = "Projektet är inte tillgängligt";
 "Prompt" = "Prompt";
 "Proposed plan" = "Föreslagen plan";
 "Provider" = "Leverantör";
@@ -1132,6 +1136,7 @@
 "Scheduled tasks" = "Schemalagda uppgifter";
 "Search" = "Sök";
 "Search issues" = "Sök ärenden";
+"Search models" = "Sök modeller";
 "Search models and providers" = "Sök modeller och leverantörer";
 "Search older messages" = "Sök i tidigare meddelanden";
 "Search options" = "Sökalternativ";

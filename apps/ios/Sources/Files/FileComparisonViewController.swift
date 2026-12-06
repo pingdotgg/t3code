@@ -147,14 +147,16 @@ final class FileComparisonViewController: UITableViewController {
     }
 
     private let path: String
+    private let folder: String
     enum Mode {
         case inspect
         case merge((FileComparisonViewController, String) -> Void)
         case repair(DamagedFile, draft: FileEdits.Draft, (FileComparisonViewController) -> Void)
     }
     private let mode: Mode
-    var saveDraftCopy: ((FileComparisonViewController) -> Void)?
+    var saveCopy: ((FileComparisonViewController, FileCopyViewController.Contents) -> Void)?
     private var canResolve: Bool { if case .merge = mode { return true }; return false }
+    private var canCopyResult: Bool { canResolve && !choices.contains(nil) && choices.contains { $0 != .draft } }
     private var firstChangeSection: Int { if case .repair = mode { return 1 }; return 0 }
     private var comparison = FileComparison(server: "", draft: "")
     var previewChanges: String? {
@@ -170,15 +172,18 @@ final class FileComparisonViewController: UITableViewController {
     private lazy var action = UIBarButtonItem(title: nil, style: .done, target: self, action: #selector(advance))
     private lazy var codeFont = currentFont()
 
-    init(path: String, server: String, draft: String, mode: Mode) {
+    init(path: String, folder: String, checkout: String, server: String, draft: String, mode: Mode) {
         self.path = path
+        self.folder = folder
         self.mode = mode
         super.init(style: .plain)
         title = (path as NSString).lastPathComponent
         navigationItem.largeTitleDisplayMode = .never
         navigationItem.titleMenuProvider = { [weak self] _ in
-            var items = [UIAction(title: String(localized: "Copy path"), image: UIImage(systemName: "folder")) { _ in
+            var items = [UIAction(title: String(localized: "Copy path"), subtitle: path, image: UIImage(systemName: "doc.on.doc")) { _ in
                 UIPasteboard.general.string = path
+            }, UIAction(title: String(localized: "Copy checkout path"), subtitle: checkout, image: UIImage(systemName: "folder")) { _ in
+                UIPasteboard.general.string = checkout
             }]
             if let close = self?.navigationItem.leftBarButtonItem, close.isHidden, let action = close.primaryAction {
                 items.insert(action, at: 0)
@@ -191,10 +196,11 @@ final class FileComparisonViewController: UITableViewController {
             guard let self, !Task.isCancelled else { return }
             comparison = diff
             self.sections = sections
-            if saveDraftCopy != nil, !sections.isEmpty { self.sections[0].insert(.saveCopy, at: 0) }
             if case let .repair(damage, draft, _) = mode {
-                self.sections.insert([.damage, .exportAll], at: 0)
+                self.sections.insert(saveCopy == nil ? [.damage, .exportAll] : [.damage, .saveCopy, .exportAll], at: 0)
                 self.sections.append(draft.repairExports(damage).map(Row.export))
+            } else if saveCopy != nil, !sections.isEmpty {
+                self.sections[0].insert(.saveCopy, at: 0)
             }
             choices = Array(repeating: nil, count: diff.changes.count)
             task = nil
@@ -338,6 +344,10 @@ final class FileComparisonViewController: UITableViewController {
             tableView.scrollToRow(at: IndexPath(row: 0, section: index), at: .top, animated: !UIAccessibility.isReduceMotionEnabled)
             return
         }
+        withResult(onApply)
+    }
+
+    private func withResult(_ use: @escaping (FileComparisonViewController, String) -> Void) {
         guard task == nil else { return }
         action.isEnabled = false
         tableView.isUserInteractionEnabled = false
@@ -347,7 +357,7 @@ final class FileComparisonViewController: UITableViewController {
             task = nil
             action.isEnabled = true
             tableView.isUserInteractionEnabled = true
-            if let result, navigationController?.topViewController === self { onApply(self, result) }
+            if let result, navigationController?.topViewController === self { use(self, result) }
         }
     }
 
@@ -359,8 +369,10 @@ final class FileComparisonViewController: UITableViewController {
     override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { sections[section].count }
 
     override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
-        guard comparison.changes.count > 1, comparison.changes.indices.contains(section - firstChangeSection) else { return nil }
-        return "\(section - firstChangeSection + 1) / \(comparison.changes.count)"
+        let title = section == 0 ? folder : nil
+        guard comparison.changes.count > 1, comparison.changes.indices.contains(section - firstChangeSection) else { return title }
+        let count = "\(section - firstChangeSection + 1) / \(comparison.changes.count)"
+        return title.map { "\($0) · \(count)" } ?? count
     }
 
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
@@ -435,7 +447,7 @@ final class FileComparisonViewController: UITableViewController {
             content.image = UIImage(systemName: "square.and.arrow.down")
             if row == .saveCopy {
                 content.image = UIImage(systemName: "plus.square.on.square")
-                content.text = String(localized: "Save Draft as a Copy…")
+                content.text = canCopyResult ? String(localized: "Save a Copy…") : String(localized: "Save Draft as a Copy…")
             } else if case let .export(copy) = row {
                 content.text = copy.title
                 content.secondaryText = copy.detail
@@ -473,7 +485,12 @@ final class FileComparisonViewController: UITableViewController {
         let index = indexPath.section
         if sections[index][indexPath.row] == .saveCopy {
             tableView.deselectRow(at: indexPath, animated: true)
-            saveDraftCopy?(self)
+            guard let saveCopy else { return }
+            if canCopyResult {
+                withResult { page, text in saveCopy(page, .comparison(result: text)) }
+            } else {
+                saveCopy(self, canResolve ? .comparison(result: nil) : .draft)
+            }
             return
         }
         if sections[index][indexPath.row] == .exportAll, case let .repair(damage, draft, _) = mode {
@@ -496,7 +513,8 @@ final class FileComparisonViewController: UITableViewController {
             let visible = tableView.indexPathsForVisibleRows ?? []
             tableView.reconfigureRows(at: visible.filter { path in
                 let section = path.section
-                return section == index || (choices[section] == .both && previousOffsets[section] != resultOffsets[section])
+                return section == index || sections[section][path.row] == .saveCopy
+                    || (choices[section] == .both && previousOffsets[section] != resultOffsets[section])
             })
             return
         }
@@ -506,16 +524,17 @@ final class FileComparisonViewController: UITableViewController {
             var rows = await Self.rows(in: comparison, index: index, canResolve: true, combined: choice == .both)
             guard let self, !Task.isCancelled else { return }
             task = nil
-            if index == 0, saveDraftCopy != nil { rows.insert(.saveCopy, at: 0) }
+            if index == 0, saveCopy != nil { rows.insert(.saveCopy, at: 0) }
             sections[index] = rows
             choices[index] = choice
             updateChoices()
             tableView.isUserInteractionEnabled = true
             tableView.reloadData()
             if let row = rows.firstIndex(of: .choice(choice)) {
-                let target = IndexPath(row: row, section: index)
+                let selected = IndexPath(row: row, section: index)
+                let target = choice == .both && rows.first == .saveCopy ? IndexPath(row: 0, section: index) : selected
                 tableView.scrollToRow(at: target, at: choice == .both ? .top : .none, animated: false)
-                UIAccessibility.post(notification: .layoutChanged, argument: tableView.cellForRow(at: target))
+                UIAccessibility.post(notification: .layoutChanged, argument: tableView.cellForRow(at: selected))
             }
         }
     }

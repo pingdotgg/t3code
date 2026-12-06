@@ -55,6 +55,7 @@
 "Add" = "Añadir";
 "Add %@ to favorites" = "Añadir %@ a favoritos";
 "Add a matching project on that machine first." = "Primero añade un proyecto que coincida en ese equipo.";
+"Add a message or attachment before copying." = "Añade un mensaje o un archivo adjunto antes de copiar.";
 "Add a project before you schedule a task." = "Añade un proyecto antes de programar una tarea.";
 "Add a prompt" = "Añadir un prompt";
 "Add a question for the side chat." = "Escribe una pregunta para el chat aparte.";
@@ -296,6 +297,8 @@
 "Convert to draft" = "Convertir en borrador";
 "Copied" = "Copiado";
 "Copies" = "Copias";
+"Copies the result with your choices. The original file and your draft stay unchanged." = "Copia el resultado con los cambios que elegiste. El archivo original y tu borrador no cambian.";
+"Copies your draft without the comparison choices. The original file and your draft stay unchanged." = "Copia tu borrador sin los cambios que elegiste en la comparación. El archivo original y tu borrador no cambian.";
 "Copy" = "Copiar";
 "Copy address" = "Copiar dirección";
 "Copy All" = "Copiar todo";
@@ -318,6 +321,7 @@
 "Copy selection" = "Copiar selección";
 "Copy thread link" = "Copiar enlace del hilo";
 "Copy title" = "Copiar título";
+"Copy to Project…" = "Copiar a un proyecto…";
 "Cost" = "Coste";
 "Cost by speed" = "Coste por velocidad";
 "Cost by type" = "Coste por tipo";
@@ -911,7 +915,7 @@
 "Project" = "Proyecto";
 "Project name" = "Nombre del proyecto";
 "Project settings" = "Ajustes del proyecto";
-"Project unavailable. Copy your draft to another project." = "El proyecto no está disponible. Copia tu borrador a otro proyecto.";
+"Project unavailable" = "Proyecto no disponible";
 "Prompt" = "Prompt";
 "Proposed plan" = "Plan propuesto";
 "Provider" = "Proveedor";
@@ -1132,6 +1136,7 @@
 "Scheduled tasks" = "Tareas programadas";
 "Search" = "Buscar";
 "Search issues" = "Buscar issues";
+"Search models" = "Buscar modelos";
 "Search models and providers" = "Buscar modelos y proveedores";
 "Search older messages" = "Buscar en mensajes anteriores";
 "Search options" = "Opciones de búsqueda";

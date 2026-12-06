@@ -71,6 +71,21 @@ final class ThreadTools: WorkspaceColumn, UINavigationControllerDelegate {
         setViewControllers(next, animated: false)
     }
 
+    func resumeEditor(path: String, from chat: ChatController) -> Bool {
+        guard source === chat, let workspace, workspace.chat === chat,
+              context == Context(thread: chat.threadID, directory: chat.cwd) else { return false }
+        // Files and Changes can both own an editor. Reopening the draft loses its Undo stack.
+        for action in Self.tools {
+            let stack = action == selected ? viewControllers : saved[action] ?? []
+            guard let editor = stack.compactMap({ $0 as? SourceFileViewController })
+                .first(where: { $0.resumeIfEditing(path: path, cwd: chat.cwd) }) else { continue }
+            workspace.showTool(action, from: chat, preserveStack: true) { editor }
+            popToViewController(editor, animated: false)
+            return true
+        }
+        return false
+    }
+
     override func didMove(toParent parent: UIViewController?) {
         super.didMove(toParent: parent)
         updateButtons()

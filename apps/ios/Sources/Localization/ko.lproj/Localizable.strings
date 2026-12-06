@@ -55,6 +55,7 @@
 "Add" = "추가";
 "Add %@ to favorites" = "즐겨찾기에 %@ 추가";
 "Add a matching project on that machine first." = "먼저 해당 기기에 일치하는 프로젝트를 추가하세요.";
+"Add a message or attachment before copying." = "복사하기 전에 메시지를 입력하거나 파일을 첨부하세요.";
 "Add a project before you schedule a task." = "작업을 예약하기 전에 프로젝트를 추가하세요.";
 "Add a prompt" = "프롬프트 추가";
 "Add a question for the side chat." = "보조 채팅에 질문을 입력하세요.";
@@ -296,6 +297,8 @@
 "Convert to draft" = "초안으로 변환";
 "Copied" = "복사됨";
 "Copies" = "사본";
+"Copies the result with your choices. The original file and your draft stay unchanged." = "선택한 내용을 반영한 결과를 복사합니다. 원본 파일과 초안은 그대로 유지됩니다.";
+"Copies your draft without the comparison choices. The original file and your draft stay unchanged." = "비교 화면에서 선택한 내용을 반영하지 않고 초안을 복사합니다. 원본 파일과 초안은 그대로 유지됩니다.";
 "Copy" = "복사";
 "Copy address" = "주소 복사";
 "Copy All" = "모두 복사";
@@ -318,6 +321,7 @@
 "Copy selection" = "선택 항목 복사";
 "Copy thread link" = "스레드 링크 복사";
 "Copy title" = "제목 복사";
+"Copy to Project…" = "프로젝트에 복사…";
 "Cost" = "비용";
 "Cost by speed" = "속도별 비용";
 "Cost by type" = "유형별 비용";
@@ -911,7 +915,7 @@
 "Project" = "프로젝트";
 "Project name" = "프로젝트 이름";
 "Project settings" = "프로젝트 설정";
-"Project unavailable. Copy your draft to another project." = "프로젝트를 사용할 수 없습니다. 초안을 다른 프로젝트에 복사하세요.";
+"Project unavailable" = "프로젝트를 사용할 수 없습니다";
 "Prompt" = "프롬프트";
 "Proposed plan" = "제안된 계획";
 "Provider" = "제공자";
@@ -1132,6 +1136,7 @@
 "Scheduled tasks" = "예약된 작업";
 "Search" = "검색";
 "Search issues" = "이슈 검색";
+"Search models" = "모델 검색";
 "Search models and providers" = "모델 및 공급자 검색";
 "Search older messages" = "이전 메시지 검색";
 "Search options" = "검색 옵션";

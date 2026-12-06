@@ -125,9 +125,32 @@ final class NewConversationTests: XCTestCase {
         XCTAssertEqual(list.rows, [.group(.drafts), .draft(key), .group(.project("new"))])
         XCTAssertEqual(saved.messages.map(\.text), ["Original", "Edited"])
         XCTAssertEqual(saved.messages.first?.attachments, [file])
+        XCTAssertFalse(saved.canCopy)
         XCTAssertFalse(saved.discard(open: []))
         XCTAssertEqual(ComposerDrafts.read(key).pendingSend, pending)
         XCTAssertEqual(ComposerDrafts.read(id + "/new/new"), ComposerDraft())
+    }
+
+    @MainActor
+    func testCopyKeepsIndependentFilesAndLeavesTheOldDestinationBehind() async throws {
+        let environment = UUID().uuidString
+        let original = environment + "/new/removed"
+        let destination = environment + "/new/current"
+        let file = try ComposerAttachment.paste("Keep this", name: "notes.txt")
+        defer { ComposerDrafts.remove(environmentID: environment); file.remove() }
+        let choice = ChatSelection(instanceId: "old", model: "old", runtimeMode: "full-access")
+        let draft = ComposerDraft(text: "Review", attachments: [file], choice: choice, freshContext: true,
+                                  workspace: ["type": "existing_worktree", "worktreePath": "/old"])
+        ComposerDrafts.save(draft, for: original)
+        let copy = try await draft.message.independentDraft()
+        ComposerDrafts.save(copy, for: destination)
+        let attachment = try XCTUnwrap(copy.attachments.first)
+        XCTAssertEqual(copy, ComposerDraft(text: draft.text, attachments: [attachment]))
+        XCTAssertNotEqual(file.id, attachment.id)
+        XCTAssertEqual(file.name, attachment.name)
+        XCTAssertEqual(file.pastedText, attachment.pastedText)
+        XCTAssertTrue(try XCTUnwrap(SavedDraft.read(original, environmentID: environment)).discard(open: []))
+        XCTAssertEqual(try Data(contentsOf: attachment.fileURL), Data("Keep this".utf8))
     }
 
     @MainActor

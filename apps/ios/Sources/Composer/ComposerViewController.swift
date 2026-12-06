@@ -52,6 +52,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate {
     private var current: ChatSelection?
     private var catalog: ProviderCatalog?
     private var catalogReady = false
+    private var catalogProblem: String?
     private weak var modelPicker: ModelPickerController?
     private var confirmedDuringDiscovery = false
     private var provider: ChatProvider? {
@@ -284,7 +285,8 @@ final class ComposerViewController: UIViewController, UITextViewDelegate {
             threadID == nil && catalog?.matchesConfiguredModel(choice) == false ? nil : choice
         }
         let steer = supportsSteer == true
-        guard self.catalog != catalog || self.catalogReady != catalogReady || current != selection ||
+        let problem = catalogReady ? nil : (parent as? ChatController)?.workspace?.catalogProblem
+        guard self.catalog != catalog || self.catalogReady != catalogReady || catalogProblem != problem || current != selection ||
                 running != isRunning || enabled != canSend || self.supportsSteer != steer ||
                 self.redirectingApproval != redirectingApproval else { return }
         self.redirectingApproval = redirectingApproval
@@ -294,6 +296,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate {
         }
         self.catalog = catalog
         self.catalogReady = catalogReady
+        catalogProblem = problem
         current = selection
         running = isRunning
         enabled = canSend
@@ -304,7 +307,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate {
         } else if threadID == nil, let target, draft.modelHint != modelHint, ComposerDrafts.read(target.id) == draft {
             save()
         }
-        modelPicker?.update(catalog: catalogReady ? catalog : nil, selection: self.selection)
+        modelPicker?.update(catalog: catalogReady ? catalog : nil, selection: self.selection, problem: problem)
         if isViewLoaded {
             renderControls()
             suggest(force: true)
@@ -675,7 +678,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate {
 
     @objc private func showModels() {
         guard let target, !savingEdit, presentedViewController == nil else { return }
-        let list = ModelPickerController(catalog: catalogReady ? catalog : nil, selection: selection,
+        let list = ModelPickerController(catalog: catalogReady ? catalog : nil, selection: selection, problem: catalogProblem,
                                          environment: environmentID, rpc: target.rpc)
         modelPicker = list
         list.onSelect = { [weak self, draftIdentity] provider, model in
@@ -711,8 +714,19 @@ final class ComposerViewController: UIViewController, UITextViewDelegate {
         nav.sheetPresentationController?.detents = [.medium(), .large()]
         nav.sheetPresentationController?.prefersGrabberVisible = true
         if let workspace = (parent as? ChatController)?.workspace {
+            list.onRetry = { [weak workspace, weak nav] in
+                guard let workspace else { return }
+                if workspace.requiresSignIn {
+                    nav?.dismiss(animated: true) { workspace.retry() }
+                } else {
+                    workspace.retry()
+                }
+            }
             workspace.placeSheet(nav, leading: workspace.hasInspector)
-            if workspace.hasHinge { nav.sheetPresentationController?.selectedDetentIdentifier = .large }
+            if workspace.hasHinge {
+                nav.preferredContentSize.height = 520
+                nav.sheetPresentationController?.selectedDetentIdentifier = .large
+            }
         }
         present(nav, animated: true)
     }

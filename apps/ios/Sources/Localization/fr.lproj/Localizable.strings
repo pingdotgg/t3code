@@ -55,6 +55,7 @@
 "Add" = "Ajouter";
 "Add %@ to favorites" = "Ajouter %@ aux favoris";
 "Add a matching project on that machine first." = "Ajoutez d’abord un projet correspondant sur cette machine.";
+"Add a message or attachment before copying." = "Ajoutez un message ou une pièce jointe avant de copier le brouillon.";
 "Add a project before you schedule a task." = "Ajoutez un projet avant de planifier une tâche.";
 "Add a prompt" = "Ajouter une demande";
 "Add a question for the side chat." = "Ajoutez une question pour la discussion parallèle.";
@@ -296,6 +297,8 @@
 "Convert to draft" = "Convertir en brouillon";
 "Copied" = "Copié";
 "Copies" = "Copies";
+"Copies the result with your choices. The original file and your draft stay unchanged." = "Copie le résultat de vos choix. Le fichier d’origine et votre brouillon restent inchangés.";
+"Copies your draft without the comparison choices. The original file and your draft stay unchanged." = "Copie votre brouillon sans appliquer vos choix de comparaison. Le fichier d’origine et votre brouillon restent inchangés.";
 "Copy" = "Copier";
 "Copy address" = "Copier l’adresse";
 "Copy All" = "Tout copier";
@@ -318,6 +321,7 @@
 "Copy selection" = "Copier la sélection";
 "Copy thread link" = "Copier le lien du fil";
 "Copy title" = "Copier le titre";
+"Copy to Project…" = "Copier dans un projet…";
 "Cost" = "Coût";
 "Cost by speed" = "Coût par vitesse";
 "Cost by type" = "Coût par type";
@@ -911,7 +915,7 @@
 "Project" = "Projet";
 "Project name" = "Nom du projet";
 "Project settings" = "Paramètres du projet";
-"Project unavailable. Copy your draft to another project." = "Le projet est indisponible. Copiez votre brouillon dans un autre projet.";
+"Project unavailable" = "Projet indisponible";
 "Prompt" = "Prompt";
 "Proposed plan" = "Plan proposé";
 "Provider" = "Fournisseur";
@@ -1132,6 +1136,7 @@
 "Scheduled tasks" = "Tâches planifiées";
 "Search" = "Rechercher";
 "Search issues" = "Rechercher des tickets";
+"Search models" = "Rechercher des modèles";
 "Search models and providers" = "Rechercher des modèles et fournisseurs";
 "Search older messages" = "Rechercher dans les messages précédents";
 "Search options" = "Options de recherche";

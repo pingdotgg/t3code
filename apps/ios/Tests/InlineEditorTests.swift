@@ -119,11 +119,11 @@ final class InlineEditorTests: XCTestCase {
         draft.text = "\u{feff}" + String(draft.text.dropLast()) + "a"
         XCTAssertEqual(draft.text.utf8.count, limit)
         XCTAssertNil(draft.saveIssue(retainingBOM: true))
-        let saved = original.afterSaving(draft.text)
+        let saved = WorkspaceDocument(saved: draft.text, using: original.writes)
         XCTAssertTrue(saved.contains(draft))
         XCTAssertEqual(saved.bytes, Data(draft.text.utf8))
         draft.text = "new\r\n"
-        let request = try XCTUnwrap(saved.copy(draft, cwd: "/repo", path: "copy.txt"))
+        let request = try XCTUnwrap(saved.writes.copy(draft, cwd: "/repo", path: "copy.txt"))
         XCTAssertEqual(request, ["cwd": "/repo", "relativePath": "copy.txt", "create": ["contents": "\u{feff}new\r\n"]])
         draft.text = "a\0b"
         XCTAssertNotNil(draft.saveIssue(retainingBOM: false))

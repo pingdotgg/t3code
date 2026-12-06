@@ -50,7 +50,7 @@ struct ComposerModelKey: Hashable, Codable {
     }
 }
 
-final class ModelPickerController: UITableViewController, UISearchResultsUpdating {
+final class ModelPickerController: UITableViewController {
     private struct Row {
         let provider: ChatProvider
         let model: ChatModel
@@ -58,6 +58,8 @@ final class ModelPickerController: UITableViewController, UISearchResultsUpdatin
     }
 
     var onSelect: ((ChatProvider, ChatModel) throws -> Void)?
+    var onRetry: (() -> Void)?
+    private var problem: String?
     private var providers: [ChatProvider]?
     private var selection: ChatSelection?
     private let recent: [ComposerModelKey]
@@ -65,10 +67,11 @@ final class ModelPickerController: UITableViewController, UISearchResultsUpdatin
     private var favorites: [ComposerModelKey]
     private var updating = false
     private var sections: [(title: String, showProvider: Bool, rows: [Row])] = []
-    private let search = UISearchController(searchResultsController: nil)
+    private let search = NavigationSearchField()
 
-    init(catalog: ProviderCatalog?, selection: ChatSelection?, environment: String, rpc: RPCClient) {
+    init(catalog: ProviderCatalog?, selection: ChatSelection?, problem: String?, environment: String, rpc: RPCClient) {
         providers = catalog?.providers
+        self.problem = problem
         favorites = catalog?.favorites.compactMap(ComposerModelKey.init) ?? []
         recent = ComposerModelKey.recent(in: environment)
         self.selection = selection
@@ -91,34 +94,33 @@ final class ModelPickerController: UITableViewController, UISearchResultsUpdatin
     override func viewDidLoad() {
         super.viewDidLoad()
         title = String(localized: "Model")
-        navigationItem.rightBarButtonItem = UIBarButtonItem(systemItem: .close, primaryAction: UIAction { [weak self] _ in
+        search.placeholder = String(localized: "Search models")
+        search.addTarget(self, action: #selector(filter), for: .editingChanged)
+        search.addTarget(search, action: #selector(UIResponder.resignFirstResponder), for: .editingDidEndOnExit)
+        navigationItem.titleView = search.header { [weak self] in
             self?.navigationController?.presentingViewController?.dismiss(animated: true)
-        })
-        search.obscuresBackgroundDuringPresentation = false
-        search.searchBar.placeholder = String(localized: "Search models and providers")
-        search.searchResultsUpdater = self
-        navigationItem.searchController = search
-        navigationItem.preferredSearchBarPlacement = .stacked
-        navigationItem.hidesSearchBarWhenScrolling = false
-        definesPresentationContext = true
+        }
+        search.accessibilityLabel = String(localized: "Search models and providers")
         tableView.backgroundColor = .systemBackground
         tableView.separatorStyle = .none
         tableView.keyboardDismissMode = .onDrag
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: "model")
-        updateSearchResults(for: search)
+        filter()
     }
 
-    func update(catalog: ProviderCatalog?, selection: ChatSelection?) {
+    func update(catalog: ProviderCatalog?, selection: ChatSelection?, problem: String?) {
         let favorites = updating ? self.favorites : catalog?.favorites.compactMap(ComposerModelKey.init) ?? []
-        guard providers != catalog?.providers || self.selection != selection || self.favorites != favorites else { return }
+        guard providers != catalog?.providers || self.selection != selection || self.favorites != favorites ||
+                self.problem != problem else { return }
+        self.problem = problem
         providers = catalog?.providers
         self.selection = selection
         self.favorites = favorites
-        if isViewLoaded { updateSearchResults(for: search) }
+        if isViewLoaded { filter() }
     }
 
-    func updateSearchResults(for searchController: UISearchController) {
-        let terms = (searchController.searchBar.text ?? "").split(whereSeparator: \.isWhitespace)
+    @objc private func filter() {
+        let terms = (search.text ?? "").split(whereSeparator: \.isWhitespace)
         let promoted = terms.isEmpty ? Set(favorites + recent) : []
         var available: [ComposerModelKey: Row] = [:]
         sections = (providers ?? []).compactMap { provider in
@@ -137,14 +139,6 @@ final class ModelPickerController: UITableViewController, UISearchResultsUpdatin
             if !last.isEmpty { sections.insert((String(localized: "Recent"), true, last), at: 0) }
             if !starred.isEmpty { sections.insert((String(localized: "Favorites"), true, starred), at: 0) }
         }
-        if sections.isEmpty {
-            var empty = UIContentUnavailableConfiguration.empty()
-            empty.text = providers == nil ? String(localized: "Reconnecting…")
-                : terms.isEmpty ? String(localized: "No providers available.") : String(localized: "No results")
-            contentUnavailableConfiguration = empty
-        } else {
-            contentUnavailableConfiguration = nil
-        }
         tableView.reloadData()
     }
 
@@ -157,7 +151,7 @@ final class ModelPickerController: UITableViewController, UISearchResultsUpdatin
     }
 
     @objc private func navigate(_ command: UIKeyCommand) {
-        guard !sections.isEmpty, search.searchBar.searchTextField.markedTextRange == nil else { return }
+        guard !sections.isEmpty, search.markedTextRange == nil else { return }
         let selected = tableView.indexPathForSelectedRow
         let first = IndexPath(row: 0, section: 0)
         if command.input == "\r" {
@@ -177,16 +171,41 @@ final class ModelPickerController: UITableViewController, UISearchResultsUpdatin
         tableView.selectRow(at: index, animated: false, scrollPosition: .middle)
     }
 
-    override func numberOfSections(in tableView: UITableView) -> Int { sections.count }
+    private var canRetry: Bool { providers == nil && problem != nil && onRetry != nil }
+
+    override func numberOfSections(in tableView: UITableView) -> Int { max(1, sections.count) }
     override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
-        sections[section].rows.count
+        sections.isEmpty ? 1 : sections[section].rows.count
     }
 
     override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
-        sections[section].title
+        sections.isEmpty ? nil : sections[section].title
     }
 
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+        if sections.isEmpty {
+            let cell = UITableViewCell()
+            var content = UIListContentConfiguration.subtitleCell()
+            if providers == nil {
+                content.text = problem ?? String(localized: "Loading…")
+            } else {
+                let empty = (search.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                content.text = empty ? String(localized: "No providers available.") : String(localized: "No results")
+            }
+            cell.backgroundColor = .clear
+            if canRetry {
+                content.secondaryText = String(localized: "Retry connection")
+                content.secondaryTextProperties.color = .systemBlue
+                content.textToSecondaryTextVerticalPadding = 8
+                cell.isAccessibilityElement = true
+                cell.accessibilityLabel = [content.text, content.secondaryText].compactMap { $0 }.joined(separator: ", ")
+                cell.accessibilityTraits.insert(.button)
+            } else {
+                cell.selectionStyle = .none
+            }
+            cell.contentConfiguration = content
+            return cell
+        }
         let cell = tableView.dequeueReusableCell(withIdentifier: "model", for: indexPath)
         let group = sections[indexPath.section]
         let row = group.rows[indexPath.row]
@@ -226,9 +245,9 @@ final class ModelPickerController: UITableViewController, UISearchResultsUpdatin
         let adding = !prior.contains(key)
         if adding { favorites.append(key) } else { favorites.removeAll { $0 == key } }
         UISelectionFeedbackGenerator(view: tableView).selectionChanged()
-        updateSearchResults(for: search)
+        filter()
         Task {
-            defer { updating = false; updateSearchResults(for: search) }
+            defer { updating = false; filter() }
             do {
                 let settings = try await rpc.call("server.updateSettings", key.favoritePatch(adding))
                 favorites = (settings["favorites"].array ?? []).compactMap(ComposerModelKey.init)
@@ -243,6 +262,11 @@ final class ModelPickerController: UITableViewController, UISearchResultsUpdatin
     }
 
     override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
+        if sections.isEmpty {
+            tableView.deselectRow(at: indexPath, animated: false)
+            if canRetry { onRetry?() }
+            return
+        }
         guard let onSelect, sections.indices.contains(indexPath.section),
               sections[indexPath.section].rows.indices.contains(indexPath.row) else { return }
         let row = sections[indexPath.section].rows[indexPath.row]

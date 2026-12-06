@@ -59,7 +59,7 @@ enum WorkspaceAction: String, CaseIterable, Sendable {
 
 struct PaletteIndex: Sendable {
     enum Target: Equatable, Sendable {
-        case action(WorkspaceAction), project(String), thread(String), machine(String), message(ThreadSummary, String)
+        case action(WorkspaceAction), project(String), draft(String), thread(String), machine(String), message(ThreadSummary, String)
     }
 
     struct Source: Sendable {
@@ -157,7 +157,12 @@ struct PaletteIndex: Sendable {
             let hidden = tags.hiddenIDs(in: shell.threads, isCached: shell.isCached)
             var replies: [String: String] = [:]
             for (draft, route) in SidebarDraft.routes(source.drafts, shell: shell, tags: tags, hidden: hidden) {
-                if case .reply(let thread) = route { replies[thread.id] = draft.title }
+                if case .reply(let thread) = route {
+                    replies[thread.id] = draft.title
+                } else if !choosingDraft {
+                    let label = draft.label(destination: route.destination(scratchRoot: source.scratchRoot))
+                    add(host.row(.draft(draft.id), label.title, label.detail, "square.and.pencil"))
+                }
             }
             for thread in shell.threads {
                 if Task.isCancelled { return }
@@ -255,11 +260,11 @@ struct PaletteIndex: Sendable {
     }
 }
 
-final class CommandPalette: UITableViewController, UISearchBarDelegate {
+final class CommandPalette: UITableViewController {
     private let choosingDraft: Bool
     private let index: Task<PaletteIndex, Never>
-    private let run: (String, PaletteIndex.Target) -> Void
-    private let search = UISearchBar()
+    private let run: (PaletteIndex.Row, String) -> Void
+    private let search = NavigationSearchField()
     private var rows: [PaletteIndex.Row] = []
     private var lookup: Task<Void, Never>?
     private var selection = 0
@@ -267,7 +272,7 @@ final class CommandPalette: UITableViewController, UISearchBarDelegate {
     private var submitWhenReady = false
 
     convenience init(active: WorkspaceController, machines: [WorkspaceController], chat: ChatController?,
-                     run: @escaping (String, PaletteIndex.Target) -> Void) {
+                     run: @escaping (PaletteIndex.Row, String) -> Void) {
         let all = [active] + machines.filter { $0.environment.id != active.environment.id }
         let environments = all.map(\.environment)
         let sources = all.map { workspace -> PaletteIndex.Source in
@@ -284,11 +289,11 @@ final class CommandPalette: UITableViewController, UISearchBarDelegate {
                      run: @escaping (PaletteIndex.Target) -> Void) {
         var source = PaletteIndex.Source(shell: shell, tags: tags, canCreate: actions.contains(.newThread), current: current)
         if let data { source.search = { try await data.search($0) } }
-        self.init(actions: actions, machines: machines, sources: [source], choosingDraft: choosingDraft) { _, target in run(target) }
+        self.init(actions: actions, machines: machines, sources: [source], choosingDraft: choosingDraft) { row, _ in run(row.target) }
     }
 
     private init(actions: [WorkspaceAction], machines: [SavedEnvironment], sources: [PaletteIndex.Source],
-                 choosingDraft: Bool, run: @escaping (String, PaletteIndex.Target) -> Void) {
+                 choosingDraft: Bool, run: @escaping (PaletteIndex.Row, String) -> Void) {
         self.choosingDraft = choosingDraft
         self.run = run
         index = Task.detached(priority: .userInitiated) {
@@ -306,24 +311,30 @@ final class CommandPalette: UITableViewController, UISearchBarDelegate {
         tableView.keyboardDismissMode = .interactive
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: "result")
         search.placeholder = choosingDraft ? String(localized: "Choose a project or thread") : String(localized: "Commands, threads, projects")
-        search.autocapitalizationType = .none
-        search.autocorrectionType = .no
-        search.enablesReturnKeyAutomatically = false
-        search.delegate = self
+        search.addTarget(self, action: #selector(searchChanged), for: .editingChanged)
+        search.addTarget(self, action: #selector(submitSearch), for: .editingDidEndOnExit)
         title = choosingDraft ? search.placeholder : String(localized: "Command palette")
-        navigationItem.titleView = search
-        navigationItem.rightBarButtonItem = UIBarButtonItem(systemItem: .close, primaryAction: UIAction { [weak self] _ in
-            self?.cancel()
-        })
-        searchBar(search, textDidChange: "")
+        navigationItem.titleView = search.header { [weak self] in self?.cancel() }
+        searchFor(search.text ?? "")
     }
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         search.becomeFirstResponder()
+        if let prompt = navigationItem.prompt { UIAccessibility.post(notification: .announcement, argument: prompt) }
     }
 
-    func searchBar(_ searchBar: UISearchBar, textDidChange query: String) {
+    func restore(_ query: String, error: Error) {
+        search.text = query
+        navigationItem.prompt = error.localizedDescription
+    }
+
+    @objc private func searchChanged() {
+        navigationItem.prompt = nil
+        searchFor(search.text ?? "")
+    }
+
+    private func searchFor(_ query: String) {
         lookup?.cancel()
         resultsReady = false
         submitWhenReady = false
@@ -384,6 +395,10 @@ final class CommandPalette: UITableViewController, UISearchBarDelegate {
         } else {
             content.secondaryTextProperties.numberOfLines = 1
         }
+        if case .draft = row.target {
+            content.textProperties.numberOfLines = 2
+            content.secondaryTextProperties.numberOfLines = 2
+        }
         content.secondaryTextProperties.color = .secondaryLabel
         content.image = UIImage.workspaceIcon(row.symbol)
         cell.contentConfiguration = content
@@ -392,7 +407,7 @@ final class CommandPalette: UITableViewController, UISearchBarDelegate {
     }
 
     override func tableView(_ tableView: UITableView, didSelectRowAt path: IndexPath) { choose(path.row) }
-    func searchBarSearchButtonClicked(_ searchBar: UISearchBar) {
+    @objc private func submitSearch() {
         if resultsReady && !rows.isEmpty { choose(selection) }
         else { submitWhenReady = true }
     }
@@ -403,7 +418,8 @@ final class CommandPalette: UITableViewController, UISearchBarDelegate {
         submitWhenReady = false
         resultsReady = false
         let result = rows[row]
-        dismiss(animated: true) { [run] in run(result.hostID, result.target) }
+        let query = search.text ?? ""
+        dismiss(animated: true) { [run] in run(result, query) }
     }
 
     override var keyCommands: [UIKeyCommand]? {

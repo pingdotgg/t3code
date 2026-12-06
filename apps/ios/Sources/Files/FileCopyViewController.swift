@@ -2,6 +2,11 @@ import UIKit
 
 // Keep the destination and any name conflict in the file pane, including across a fold.
 final class FileCopyViewController: UITableViewController {
+    enum Contents {
+        case draft
+        case comparison(result: String?)
+    }
+
     enum Failure: Error {
         case occupied
         case message(String)
@@ -11,18 +16,22 @@ final class FileCopyViewController: UITableViewController {
     private let folder: String
     private let files: WorkspaceFiles
     private let directory: String
-    private let create: (String) async -> Result<SourceFileViewController, Failure>
+    private let contents: Contents
+    private let create: (String, String?) async -> Result<SourceFileViewController, Failure>
+    private let versions = UISegmentedControl(items: [String(localized: "Result"), String(localized: "Draft")])
+    private let help = UILabel()
     private let problem = UILabel()
     private let suggestion = UIButton(type: .system)
     private var base: String
     private var occupied = Set<String>()
     private var lookup: Task<Void, Never>?
 
-    init(filename: String, folder: String, files: WorkspaceFiles, directory: String,
-         create: @escaping (String) async -> Result<SourceFileViewController, Failure>) {
+    init(filename: String, folder: String, files: WorkspaceFiles, directory: String, contents: Contents,
+         create: @escaping (String, String?) async -> Result<SourceFileViewController, Failure>) {
         self.folder = folder
         self.files = files
         self.directory = directory
+        self.contents = contents
         self.create = create
         base = filename + ".copy.txt"
         super.init(style: .plain)
@@ -45,6 +54,9 @@ final class FileCopyViewController: UITableViewController {
         tableView.backgroundColor = .black
         tableView.keyboardDismissMode = .interactive
         tableView.separatorStyle = .none
+        versions.selectedSegmentIndex = 0
+        versions.addTarget(self, action: #selector(versionChanged), for: .valueChanged)
+        updateHelp()
         problem.isHidden = true
         problem.textColor = .systemOrange
         suggestion.isHidden = true
@@ -61,17 +73,31 @@ final class FileCopyViewController: UITableViewController {
     override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { 1 }
 
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
-        let path = UILabel()
-        path.text = folder
-        let help = UILabel()
+        var config = UIButton.Configuration.plain()
+        config.title = folder
+        config.titleLineBreakMode = .byTruncatingMiddle
+        config.image = UIImage(systemName: "folder")
+        config.imagePadding = 8
+        config.contentInsets = .zero
+        let path = UIButton(configuration: config)
+        path.contentHorizontalAlignment = .leading
+        path.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+        let fullPath = directory.isEmpty ? files.cwd : (files.cwd as NSString).appendingPathComponent(directory)
+        path.menu = UIMenu(children: [
+            UIAction(title: String(localized: "Copy path"), subtitle: fullPath, image: UIImage(systemName: "doc.on.doc")) { _ in
+                UIPasteboard.general.string = fullPath
+            }
+        ])
+        path.showsMenuAsPrimaryAction = true
+        path.accessibilityValue = fullPath
         help.textColor = .secondaryLabel
-        help.text = String(localized: "Choose a new name in this folder. The original file and your draft will stay unchanged.")
-        for label in [problem, path, help] {
+        for label in [problem, help] {
             label.font = .preferredFont(forTextStyle: .subheadline)
             label.adjustsFontForContentSizeCategory = true
             label.numberOfLines = 0
         }
         let stack = UIStackView(arrangedSubviews: [name, problem, suggestion, path, help])
+        if case .comparison(.some) = contents { stack.insertArrangedSubview(versions, at: 1) }
         stack.axis = .vertical
         stack.spacing = 14
         let cell = ProjectFormCell(stack)
@@ -82,6 +108,26 @@ final class FileCopyViewController: UITableViewController {
 
     override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
         String(localized: "File name")
+    }
+
+    private var selectedResult: String? {
+        guard case let .comparison(result) = contents, versions.selectedSegmentIndex == 0 else { return nil }
+        return result
+    }
+
+    private func updateHelp() {
+        if case .draft = contents {
+            help.text = String(localized: "Choose a new name in this folder. The original file and your draft will stay unchanged.")
+        } else {
+            help.text = selectedResult == nil
+                ? String(localized: "Copies your draft without the comparison choices. The original file and your draft stay unchanged.")
+                : String(localized: "Copies the result with your choices. The original file and your draft stay unchanged.")
+        }
+    }
+
+    @objc private func versionChanged() {
+        updateHelp()
+        tableView.performBatchUpdates(nil)
     }
 
     @objc private func beginEditingName() {
@@ -139,11 +185,13 @@ final class FileCopyViewController: UITableViewController {
         lookup?.cancel()
         suggestion.isHidden = true
         name.isEnabled = false
+        versions.isEnabled = false
         navigationItem.rightBarButtonItem?.isEnabled = false
-        Task { [weak self, create] in
-            let result = await create(value)
+        Task { [weak self, create, selectedResult] in
+            let result = await create(value, selectedResult)
             guard let self else { return }
             name.isEnabled = true
+            versions.isEnabled = true
             navigationItem.rightBarButtonItem?.isEnabled = true
             guard let navigationController, navigationController.topViewController === self else { return }
             switch result {

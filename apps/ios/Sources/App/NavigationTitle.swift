@@ -27,3 +27,32 @@ extension UINavigationItem {
         attributedSubtitle = value
     }
 }
+
+final class NavigationSearchField: UISearchTextField {
+    override var intrinsicContentSize: CGSize {
+        CGSize(width: UIView.layoutFittingExpandedSize.width, height: 44)
+    }
+
+    init() {
+        super.init(frame: .zero)
+        autocapitalizationType = .none
+        autocorrectionType = .no
+        clearButtonMode = .whileEditing
+        returnKeyType = .search
+        setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    func header(close: @escaping () -> Void) -> UIView {
+        // Duo can move a system Close item to the side of the first search result.
+        let button = UIButton(type: .close)
+        button.accessibilityLabel = String(localized: "Close")
+        button.addAction(UIAction { _ in close() }, for: .touchUpInside)
+        button.widthAnchor.constraint(equalToConstant: 44).isActive = true
+        let stack = UIStackView(arrangedSubviews: [button, self])
+        stack.spacing = 8
+        accessibilityLabel = placeholder
+        return stack
+    }
+}

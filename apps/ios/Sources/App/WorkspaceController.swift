@@ -17,6 +17,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
     var shellReady: Bool { connected && snapshot.synchronizedSocketID == socketID && shellError == nil && !stopped }
     var canOperate: Bool { canWrite && shellReady }
     var catalogReady: Bool { socketID != nil && catalog?.synchronizedSocketID == socketID && catalogError == nil }
+    var catalogProblem: String? { transportError ?? catalogError }
     var onSettings: (() -> Void)?
     var onReconnect: (() -> Void)?
     var onSwitch: ((SavedEnvironment, WorkspaceRoute?) -> Void)?
@@ -346,6 +347,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         config.text = String(localized: "Select a thread")
         if canWrite {
             config.button.title = String(localized: "New thread")
+            config.button.buttonSize = .large
             config.buttonProperties.primaryAction = UIAction { [weak self] _ in self?.composeFromList() }
         }
         empty.contentUnavailableConfiguration = config
@@ -406,8 +408,13 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
     }
 
     func showChat(_ controller: ChatController, linked: Bool) {
+        if !connected { wake() }
         saveReadingPosition()
         restoredSelection = true
+        if controller === chat, canShowInspector, let tools = controller.threadTools, inspector === tools {
+            revealChat()
+            return
+        }
         closeInspector()
         let visible = chat?.viewIfLoaded?.window != nil
         if linked, chat != nil {

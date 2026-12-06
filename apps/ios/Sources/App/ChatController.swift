@@ -38,7 +38,7 @@ final class ChatController: UIViewController {
     private let banner = UIButton(type: .system)
     private let queue = UIButton(type: .system)
     private let start = UIButton(type: .system)
-    private let missingProject = UILabel()
+    private let missingProject = UIButton(type: .system)
     private let empty = UILabel()
     private lazy var heading = UIButton(type: .system)
     weak var git: GitViewController?
@@ -161,18 +161,26 @@ final class ChatController: UIViewController {
         banner.addAction(UIAction { [weak self] _ in self?.workspace?.retry() }, for: .touchUpInside)
         queue.isHidden = true
         queue.showsMenuAsPrimaryAction = true
-        for button in [banner, queue, start] {
+        for button in [banner, queue, start, missingProject] {
             let height = button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44)
             height.priority = .init(999)
             height.isActive = true
         }
         start.addAction(UIAction { [weak self] _ in self?.chooseWorkspace() }, for: .touchUpInside)
-        missingProject.text = String(localized: "Project unavailable. Copy your draft to another project.")
-        missingProject.font = .preferredFont(forTextStyle: .subheadline)
-        missingProject.adjustsFontForContentSizeCategory = true
-        missingProject.numberOfLines = 0
-        missingProject.textAlignment = .center
-        missingProject.textColor = .systemOrange
+        var copy = UIButton.Configuration.plain()
+        copy.title = String(localized: "Project unavailable")
+        copy.image = UIImage(systemName: "doc.on.doc")
+        copy.imagePadding = 8
+        copy.baseForegroundColor = .systemOrange
+        missingProject.configuration = copy
+        missingProject.addAction(UIAction { [weak self] _ in
+            guard let self else { return }
+            view.endEditing(true)
+            do {
+                try composer.validateRestore([])
+                workspace?.copyDraftToProject(draftID)
+            } catch { reportFailure(error) }
+        }, for: .touchUpInside)
         missingProject.isHidden = true
         guest.addAction(UIAction { [weak self] _ in self?.shareThread() }, for: .touchUpInside)
         controls.axis = .vertical
@@ -743,6 +751,11 @@ final class ChatController: UIViewController {
         let newDraft = thread == nil && canWrite
         let missing = newDraft && workspace?.shellReady == true && workspace?.project(project.id)?.raw["archivedAt"] != .null
         missingProject.isHidden = !missing
+        if missing {
+            missingProject.configuration?.subtitle = composer.pendingSend == nil
+                ? String(localized: "Copy to Project…") : String(localized: "Saved on this device")
+            missingProject.accessibilityValue = missingProject.configuration?.subtitle
+        }
         start.isHidden = !newDraft || missing || project.isScratch(root: workspace?.catalog?.scratchWorkspaceRoot)
         guard !start.isHidden else { return }
         start.isEnabled = canOperate

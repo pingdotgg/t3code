@@ -4,6 +4,7 @@ import Foundation
 // Keep undecodable bytes out of the editable document and the line merge.
 struct DamagedFile: Error {
     let bytes: Data
+    let writes: FileWriteOptions
 
     init(_ json: JSON) throws {
         guard json["truncated"] == false, json["readOnly"] == true, json["contents"] == "",
@@ -11,11 +12,12 @@ struct DamagedFile: Error {
               data.count == json["byteLength"].int, !data.contains(0), String(data: data, encoding: .utf8) == nil
         else { throw CocoaError(.fileReadCorruptFile) }
         bytes = data
+        writes = FileWriteOptions(json, hasBOM: data.starts(with: WorkspaceDocument.bom))
     }
 
     var preview: String {
         let bom = WorkspaceDocument.bom
-        let skip = bytes.starts(with: bom) ? bom.count : 0
+        let skip = writes.hasBOM ? bom.count : 0
         return String(decoding: bytes.dropFirst(skip), as: UTF8.self)
     }
 

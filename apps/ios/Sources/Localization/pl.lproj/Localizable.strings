@@ -55,6 +55,7 @@
 "Add" = "Dodaj";
 "Add %@ to favorites" = "Dodaj %@ do ulubionych";
 "Add a matching project on that machine first." = "Najpierw dodaj pasujący projekt na tamtym komputerze.";
+"Add a message or attachment before copying." = "Przed skopiowaniem dodaj wiadomość lub załącznik.";
 "Add a project before you schedule a task." = "Dodaj projekt przed zaplanowaniem zadania.";
 "Add a prompt" = "Dodaj polecenie";
 "Add a question for the side chat." = "Wpisz pytanie do czatu pobocznego.";
@@ -296,6 +297,8 @@
 "Convert to draft" = "Przekształć w szkic";
 "Copied" = "Skopiowano";
 "Copies" = "Kopie";
+"Copies the result with your choices. The original file and your draft stay unchanged." = "Kopiuje wynik z wybranymi zmianami. Oryginalny plik i szkic pozostają bez zmian.";
+"Copies your draft without the comparison choices. The original file and your draft stay unchanged." = "Kopiuje szkic bez zmian wybranych podczas porównywania. Oryginalny plik i szkic pozostają bez zmian.";
 "Copy" = "Skopiuj";
 "Copy address" = "Skopiuj adres";
 "Copy All" = "Skopiuj wszystko";
@@ -318,6 +321,7 @@
 "Copy selection" = "Skopiuj zaznaczenie";
 "Copy thread link" = "Kopiuj link do wątku";
 "Copy title" = "Kopiuj tytuł";
+"Copy to Project…" = "Kopiuj do projektu…";
 "Cost" = "Koszt";
 "Cost by speed" = "Koszt według szybkości";
 "Cost by type" = "Koszt według typu";
@@ -911,7 +915,7 @@
 "Project" = "Projekt";
 "Project name" = "Nazwa projektu";
 "Project settings" = "Ustawienia projektu";
-"Project unavailable. Copy your draft to another project." = "Projekt jest niedostępny. Skopiuj wersję roboczą do innego projektu.";
+"Project unavailable" = "Projekt niedostępny";
 "Prompt" = "Prompt";
 "Proposed plan" = "Proponowany plan";
 "Provider" = "Dostawca";
@@ -1132,6 +1136,7 @@
 "Scheduled tasks" = "Zaplanowane zadania";
 "Search" = "Szukaj";
 "Search issues" = "Szukaj zgłoszeń";
+"Search models" = "Szukaj modeli";
 "Search models and providers" = "Szukaj modeli i dostawców";
 "Search older messages" = "Szukaj we wcześniejszych wiadomościach";
 "Search options" = "Opcje wyszukiwania";

@@ -57,6 +57,9 @@ final class CommandPaletteTests: XCTestCase {
         for thread in ["visible", "hidden"] {
             ComposerDrafts.save(.init(text: "Unsent reply"), for: id + "/thread/" + thread)
         }
+        let draftID = id + "/checkout/2/p"
+        ComposerDrafts.save(.init(text: "Check the forecast"), for: draftID)
+        ComposerDrafts.save(.init(text: "Recover notes"), for: id + "/new/removed")
         let workspace = WorkspaceController(environment: host)
         defer { workspace.stop(); ComposerDrafts.remove(environmentID: id); SidebarTags.remove(for: id) }
         let sidebar = workspace.sidebar
@@ -71,11 +74,13 @@ final class CommandPaletteTests: XCTestCase {
             PaletteIndex(actions: workspace.availableActions, machines: [], sources: [.workspace(workspace)])
         }
         XCTAssertTrue(index().results("Map").isEmpty)
+        XCTAssertEqual(index().results("Recover notes").map(\.target), [.draft(id + "/new/removed")])
         sidebar.hiddenTags = ["private"]
         let palette = index()
         XCTAssertTrue(workspace.availableActions.contains(.newThread))
         XCTAssertFalse(workspace.availableActions.contains(.newProject))
-        XCTAssertEqual(palette.results("Orbit").map(\.target), [.project("p"), .thread("visible")])
+        XCTAssertEqual(palette.results("Orbit forecast").map(\.target), [.draft(draftID)])
+        XCTAssertEqual(palette.results("Orbit").map(\.target), [.project("p"), .draft(draftID), .thread("visible")])
         XCTAssertEqual(palette.results("Unsent").map(\.target), [.thread("visible")])
         XCTAssertTrue(palette.results("Scratch").isEmpty)
     }

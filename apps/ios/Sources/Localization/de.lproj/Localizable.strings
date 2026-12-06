@@ -55,6 +55,7 @@
 "Add" = "Hinzufügen";
 "Add %@ to favorites" = "%@ zu Favoriten hinzufügen";
 "Add a matching project on that machine first." = "Füge zuerst ein passendes Projekt auf diesem Rechner hinzu.";
+"Add a message or attachment before copying." = "Füge vor dem Kopieren eine Nachricht oder einen Anhang hinzu.";
 "Add a project before you schedule a task." = "Füge ein Projekt hinzu, bevor du eine Aufgabe planst.";
 "Add a prompt" = "Eingabe hinzufügen";
 "Add a question for the side chat." = "Gib eine Frage für den Nebenchat ein.";
@@ -296,6 +297,8 @@
 "Convert to draft" = "In Entwurf umwandeln";
 "Copied" = "Kopiert";
 "Copies" = "Kopien";
+"Copies the result with your choices. The original file and your draft stay unchanged." = "Kopiert das Ergebnis mit deiner Auswahl. Die Originaldatei und dein Entwurf bleiben unverändert.";
+"Copies your draft without the comparison choices. The original file and your draft stay unchanged." = "Kopiert deinen Entwurf ohne die Änderungen aus dem Vergleich. Die Originaldatei und dein Entwurf bleiben unverändert.";
 "Copy" = "Kopieren";
 "Copy address" = "Adresse kopieren";
 "Copy All" = "Alles kopieren";
@@ -318,6 +321,7 @@
 "Copy selection" = "Auswahl kopieren";
 "Copy thread link" = "Thread-Link kopieren";
 "Copy title" = "Titel kopieren";
+"Copy to Project…" = "In Projekt kopieren…";
 "Cost" = "Kosten";
 "Cost by speed" = "Kosten nach Geschwindigkeit";
 "Cost by type" = "Kosten nach Typ";
@@ -911,7 +915,7 @@
 "Project" = "Projekt";
 "Project name" = "Projektname";
 "Project settings" = "Projekteinstellungen";
-"Project unavailable. Copy your draft to another project." = "Das Projekt ist nicht verfügbar. Kopiere deinen Entwurf in ein anderes Projekt.";
+"Project unavailable" = "Projekt nicht verfügbar";
 "Prompt" = "Prompt";
 "Proposed plan" = "Vorgeschlagener Plan";
 "Provider" = "Anbieter";
@@ -1132,6 +1136,7 @@
 "Scheduled tasks" = "Geplante Aufgaben";
 "Search" = "Suchen";
 "Search issues" = "Issues durchsuchen";
+"Search models" = "Modelle suchen";
 "Search models and providers" = "Modelle und Anbieter suchen";
 "Search older messages" = "Ältere Nachrichten durchsuchen";
 "Search options" = "Suchoptionen";

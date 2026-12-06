@@ -55,6 +55,7 @@
 "Add" = "追加";
 "Add %@ to favorites" = "%@ をお気に入りに追加";
 "Add a matching project on that machine first." = "先にそのマシンに対応するプロジェクトを追加してください。";
+"Add a message or attachment before copying." = "コピーする前に、メッセージを入力するかファイルを添付してください。";
 "Add a project before you schedule a task." = "タスクを予約する前にプロジェクトを追加してください。";
 "Add a prompt" = "プロンプトを追加";
 "Add a question for the side chat." = "サイドチャットに質問を入力してください。";
@@ -296,6 +297,8 @@
 "Convert to draft" = "下書きに変換";
 "Copied" = "コピーしました";
 "Copies" = "バックアップ";
+"Copies the result with your choices. The original file and your draft stay unchanged." = "選択内容を反映した結果をコピーします。元のファイルと下書きは変更されません。";
+"Copies your draft without the comparison choices. The original file and your draft stay unchanged." = "比較画面での選択を反映せずに下書きをコピーします。元のファイルと下書きは変更されません。";
 "Copy" = "コピー";
 "Copy address" = "アドレスをコピー";
 "Copy All" = "すべてコピー";
@@ -318,6 +321,7 @@
 "Copy selection" = "選択範囲をコピー";
 "Copy thread link" = "スレッドのリンクをコピー";
 "Copy title" = "タイトルをコピー";
+"Copy to Project…" = "プロジェクトにコピー…";
 "Cost" = "費用";
 "Cost by speed" = "速度別の費用";
 "Cost by type" = "種類別の費用";
@@ -911,7 +915,7 @@
 "Project" = "プロジェクト";
 "Project name" = "プロジェクト名";
 "Project settings" = "プロジェクトの設定";
-"Project unavailable. Copy your draft to another project." = "プロジェクトを利用できません。下書きを別のプロジェクトにコピーしてください。";
+"Project unavailable" = "プロジェクトを利用できません";
 "Prompt" = "プロンプト";
 "Proposed plan" = "提案されたプラン";
 "Provider" = "プロバイダー";
@@ -1132,6 +1136,7 @@
 "Scheduled tasks" = "スケジュールタスク";
 "Search" = "検索";
 "Search issues" = "Issue を検索";
+"Search models" = "モデルを検索";
 "Search models and providers" = "モデルとプロバイダーを検索";
 "Search older messages" = "以前のメッセージを検索";
 "Search options" = "検索オプション";

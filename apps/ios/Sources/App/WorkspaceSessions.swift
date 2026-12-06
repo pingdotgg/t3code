@@ -146,6 +146,7 @@ final class WorkspaceSessions {
 
     func select(_ id: String, combined: Bool? = nil, then: @escaping (WorkspaceController) -> Void = { _ in }) {
         guard let target = machine(id) else { return }
+        if !target.connected { target.wake() }
         if let combined {
             singleMachine = !combined
             defaults.set(singleMachine, forKey: "showOneMachine")
@@ -170,7 +171,9 @@ final class WorkspaceSessions {
     }
 
     private func updatePicker() {
-        guard active?.inbox != nil, let picker = active?.presentedViewController?.children.first as? MachineCompose else { return }
+        guard let navigation = active?.presentedViewController as? UINavigationController,
+              let picker = navigation.topViewController as? MachineCompose,
+              active?.inbox != nil || picker.isCopying else { return }
         picker.configure(machines: preferredFirst)
     }
 

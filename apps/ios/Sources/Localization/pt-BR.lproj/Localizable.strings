@@ -55,6 +55,7 @@
 "Add" = "Adicionar";
 "Add %@ to favorites" = "Adicionar %@ aos favoritos";
 "Add a matching project on that machine first." = "Primeiro, adicione um projeto correspondente nessa máquina.";
+"Add a message or attachment before copying." = "Adicione uma mensagem ou um anexo antes de copiar.";
 "Add a project before you schedule a task." = "Adicione um projeto antes de agendar uma tarefa.";
 "Add a prompt" = "Adicionar prompt";
 "Add a question for the side chat." = "Digite uma pergunta para o chat paralelo.";
@@ -296,6 +297,8 @@
 "Convert to draft" = "Converter em rascunho";
 "Copied" = "Copiado";
 "Copies" = "Cópias";
+"Copies the result with your choices. The original file and your draft stay unchanged." = "Copia o resultado com as alterações que você escolheu. O arquivo original e seu rascunho não são alterados.";
+"Copies your draft without the comparison choices. The original file and your draft stay unchanged." = "Copia o rascunho sem as alterações que você escolheu na comparação. O arquivo original e seu rascunho não são alterados.";
 "Copy" = "Copiar";
 "Copy address" = "Copiar endereço";
 "Copy All" = "Copiar tudo";
@@ -318,6 +321,7 @@
 "Copy selection" = "Copiar seleção";
 "Copy thread link" = "Copiar link da thread";
 "Copy title" = "Copiar título";
+"Copy to Project…" = "Copiar para um projeto…";
 "Cost" = "Custo";
 "Cost by speed" = "Custo por velocidade";
 "Cost by type" = "Custo por tipo";
@@ -911,7 +915,7 @@
 "Project" = "Projeto";
 "Project name" = "Nome do projeto";
 "Project settings" = "Configurações do projeto";
-"Project unavailable. Copy your draft to another project." = "O projeto não está disponível. Copie seu rascunho para outro projeto.";
+"Project unavailable" = "Projeto indisponível";
 "Prompt" = "Prompt";
 "Proposed plan" = "Plano proposto";
 "Provider" = "Provedor";
@@ -1132,6 +1136,7 @@
 "Scheduled tasks" = "Tarefas agendadas";
 "Search" = "Pesquisar";
 "Search issues" = "Pesquisar issues";
+"Search models" = "Buscar modelos";
 "Search models and providers" = "Buscar modelos e provedores";
 "Search older messages" = "Buscar em mensagens anteriores";
 "Search options" = "Opções de busca";

@@ -103,29 +103,41 @@ extension WorkspaceController {
         presentPalette(from: chat)
     }
 
-    private func presentPalette(from source: ChatController?) {
+    private func presentPalette(from source: ChatController?, restoring: (query: String, error: Error)? = nil) {
         guard presentedViewController == nil else { return }
-        let palette = CommandPalette(active: self, machines: sessions?.machines ?? [self], chat: source) { [weak self] id, target in
+        let palette = CommandPalette(active: self, machines: sessions?.machines ?? [self], chat: source) { [weak self] row, query in
             guard let self else { return }
-            if case .action(let action) = target { run(action, from: source); return }
-            if case .machine(let id) = target {
-                sessions?.select(id, combined: false) { $0.show(.primary) }
+            let id = row.hostID
+            guard id == environment.id || sessions?.machine(id) != nil else {
+                presentPalette(from: chat, restoring: (query, WorkspaceError.missingMachine))
                 return
             }
             let open: (WorkspaceController) -> Void = { machine in
-                switch target {
+                // A lookup can outlive the machine switch. Only restore search
+                // if the reader is still on the machine that handled the tap.
+                let retry: (Error) -> Void = { [weak machine] error in
+                    guard !Task.isCancelled, let machine, machine.viewIfLoaded?.window != nil else { return }
+                    machine.presentPalette(from: machine.chat, restoring: (query, error))
+                }
+                switch row.target {
+                case .action(let action):
+                    machine.run(action, from: source) { retry(WorkspaceReadError.missingItem) }
                 case .project(let id):
-                    guard let project = machine.draftProject(id) else { machine.reportFailure(WorkspaceError.unavailable); return }
+                    guard let project = machine.draftProject(id) else { retry(WorkspaceReadError.missingItem); return }
                     machine.startFreshDraft(project)
-                case .thread(let id): machine.openThread(ThreadDestination(id: id), fromList: true)
+                case .draft(let id): machine.openDraft(id, onFailure: retry)
+                case .thread(let id): machine.openThread(ThreadDestination(id: id), fromList: true, onFailure: retry)
                 case .message(let thread, let query):
-                    machine.openThread(ThreadDestination(id: thread.id, search: (query, thread.searchMessageID)), fromList: true)
-                case .machine, .action: break
+                    machine.openThread(ThreadDestination(id: thread.id, search: (query, thread.searchMessageID)),
+                                       fromList: true, onFailure: retry)
+                case .machine: break
                 }
             }
-            if id == environment.id { open(self) }
+            if case .machine = row.target { sessions?.select(id, combined: false) { $0.show(.primary) } }
+            else if id == environment.id { open(self) }
             else { sessions?.select(id, then: open) }
         }
+        if let restoring { palette.restore(restoring.query, error: restoring.error) }
         self.palette = palette
         let nav = UINavigationController(rootViewController: palette)
         nav.modalPresentationStyle = .formSheet
@@ -158,9 +170,9 @@ extension WorkspaceController {
         run(action, from: chat)
     }
 
-    private func run(_ action: WorkspaceAction, from chat: ChatController?) {
+    private func run(_ action: WorkspaceAction, from chat: ChatController?, unavailable: () -> Void = {}) {
         guard chat == nil || chat === self.chat,
-              availableActions(for: chat).contains(action) else { return }
+              availableActions(for: chat).contains(action) else { unavailable(); return }
         switch action {
         case .newThread:
             if inbox == nil, let chat, let project = draftProject(chat.project.id) { startFreshDraft(project) }
@@ -284,9 +296,11 @@ extension WorkspaceController {
         openThread(ThreadDestination(id: id, alternate: alternate, text: text, linked: linked), environmentID: environmentID)
     }
 
-    func openThread(_ destination: ThreadDestination, environmentID: String? = nil, fromList: Bool = false) {
+    func openThread(_ destination: ThreadDestination, environmentID: String? = nil, fromList: Bool = false,
+                    onFailure: ((Error) -> Void)? = nil) {
         cancelOpening()
         skipRestoration()
+        let fail = onFailure ?? { [weak self] error in self?.reportFailure(error) }
         if let environmentID, environmentID != environment.id {
             opening = Task { [weak self] in
                 do {
@@ -294,41 +308,52 @@ extension WorkspaceController {
                     try Task.checkCancellation()
                     guard let next = saved.first(where: { $0.id == environmentID }) else { throw WorkspaceError.missingMachine }
                     self?.onSwitch?(next, .thread(destination))
-                } catch { self?.reportFailure(error) }
+                } catch { fail(error) }
             }
             return
         }
         guard environment.permissions.contains("orchestration:read") else {
-            reportFailure(RPCError(String(localized: "No permission to read threads")))
+            fail(RPCError(String(localized: "No permission to read threads")))
             return
         }
         let id = destination.id
         let shell = fromList ? sidebar.displayedShell : snapshot
+        let unavailable = RPCError(String(localized: "This thread is no longer available."))
         let local = shell.threads.first(where: { $0.id == id }) ??
             destination.alternate.flatMap { other in shell.threads.first { $0.id == other } }
         if fromList {
-            guard receivedShell, !shell.isCached || local != nil else { return }
+            guard receivedShell, !shell.isCached || local != nil else {
+                fail(unavailable)
+                return
+            }
         } else if !receivedShell || (shell.isCached && !sidebar.canOpenCachedThread(local?.id ?? id, in: shell)) {
             pendingThread = destination
             return
         }
         opening = Task { [weak self, data] in
             do {
-                let target: ThreadSummary
+                var target: ThreadSummary
                 if let local { target = local }
                 else { target = try await data.lookupThread(id) }
                 guard let self, !Task.isCancelled else { return }
                 opening = nil
                 if fromList {
                     let current = sidebar.displayedShell
+                    if let latest = current.threads.first(where: { $0.id == target.id }) {
+                        target = latest
+                    } else if current.isCached || local != nil {
+                        throw unavailable
+                    }
                     guard !current.isCached || sidebar.canOpenCachedThread(target.id, in: current),
-                          !sidebar.visibleThreads([target]).isEmpty else { return }
+                          !sidebar.visibleThreads([target]).isEmpty else {
+                        throw unavailable
+                    }
                 }
                 guard project(target.projectId) != nil else { throw WorkspaceError.unavailable }
                 guard let opened = open(target, linked: destination.linked) else { return }
                 if let text = destination.text { prefill(text, in: opened) }
                 if let search = destination.search { opened.find(search.query, messageID: search.messageID) }
-            } catch { self?.reportFailure(error) }
+            } catch { fail(error) }
         }
     }
 

@@ -1,14 +1,31 @@
 import UIKit
 
+// A repair and a normal save both keep the host's byte order mark and write capabilities.
+struct FileWriteOptions: Sendable {
+    let conditional: Bool
+    let createOnly: Bool
+    fileprivate(set) var hasBOM: Bool
+
+    init(_ json: JSON, hasBOM: Bool) {
+        conditional = json["supportsConditionalWrite"] == true
+        createOnly = json["supportsCreateOnly"] == true
+        self.hasBOM = hasBOM
+    }
+
+    func copy(_ draft: FileEdits.Draft, cwd: String, path: String) -> JSON? {
+        guard createOnly, draft.saveIssue(retainingBOM: hasBOM) == nil else { return nil }
+        let contents = WorkspaceDocument(saved: draft.text, using: self).source
+        return ["cwd": .string(cwd), "relativePath": .string(path), "create": ["contents": .string(contents)]]
+    }
+}
+
 struct WorkspaceDocument {
     static let bom = Data("\u{feff}".utf8)
     let text: String
     let editable: Bool
     let truncated: Bool
-    private let hasBOM: Bool
-    let supportsConditionalWrite: Bool
-    let supportsCreateOnly: Bool
-    var source: String { hasBOM ? "\u{feff}" + text : text }
+    let writes: FileWriteOptions
+    var source: String { writes.hasBOM ? "\u{feff}" + text : text }
     var bytes: Data { Data(source.utf8) }
     static let formattingLimit = 256 * 1024
     var canFormat: Bool { text.utf8.count <= Self.formattingLimit }
@@ -19,28 +36,27 @@ struct WorkspaceDocument {
         self.text = text
         truncated = json["truncated"].bool != false
         editable = !truncated && json["readOnly"].bool != true
-        supportsCreateOnly = json["supportsCreateOnly"] == true
-        supportsConditionalWrite = json["supportsConditionalWrite"] == true
         // The host decodes away one UTF-8 BOM but reports the original byte count.
         let length = json["byteLength"].int
-        hasBOM = !truncated && length == text.utf8.count + Self.bom.count
+        let hasBOM = !truncated && length == text.utf8.count + Self.bom.count
         guard truncated || hasBOM || length == text.utf8.count else { throw CocoaError(.fileReadCorruptFile) }
+        writes = FileWriteOptions(json, hasBOM: hasBOM)
     }
 
-    init(saved: String, retainingBOM: Bool, host: WorkspaceDocument? = nil) {
+    init(saved: String, using options: FileWriteOptions) {
         let prefixed = saved.utf8.starts(with: Self.bom)
         text = prefixed ? String(decoding: saved.utf8.dropFirst(Self.bom.count), as: UTF8.self) : saved
-        hasBOM = retainingBOM || prefixed
+        var options = options
+        if prefixed { options.hasBOM = true }
+        writes = options
         editable = true
         truncated = false
-        supportsConditionalWrite = host?.supportsConditionalWrite == true
-        supportsCreateOnly = host?.supportsCreateOnly == true
     }
 
     func contains(_ draft: FileEdits.Draft) -> Bool {
         guard !truncated else { return false }
         if text.utf8.elementsEqual(draft.text.utf8) { return true }
-        return hasBOM && draft.text.utf8.starts(with: Self.bom)
+        return writes.hasBOM && draft.text.utf8.starts(with: Self.bom)
             && text.utf8.elementsEqual(draft.text.utf8.dropFirst(Self.bom.count))
     }
 
@@ -74,24 +90,14 @@ struct WorkspaceDocument {
         if contains(draft) { return draft.backup == nil ? .current : .copies }
         // Older servers ignore the digest. Keep the preflight check for those hosts.
         guard editable, draft.matches(text) else { return .review }
-        if let issue = draft.saveIssue(retainingBOM: hasBOM) { return .invalid(issue) }
+        if let issue = draft.saveIssue(retainingBOM: writes.hasBOM) { return .invalid(issue) }
         if let confirmation {
-            guard confirmation == .overwrite(bytes, conditional: supportsConditionalWrite) else { return .review }
-        } else if agentWorking || !supportsConditionalWrite { return .confirm }
+            guard confirmation == .overwrite(bytes, conditional: writes.conditional) else { return .review }
+        } else if agentWorking || !writes.conditional { return .confirm }
         return .write([
             "cwd": .string(cwd), "relativePath": .string(path), "contents": .string(draft.text),
             "expectedContentSha256": .string(draft.baseline),
         ])
-    }
-
-    func copy(_ draft: FileEdits.Draft, cwd: String, path: String) -> JSON? {
-        guard supportsCreateOnly, editable, draft.saveIssue(retainingBOM: hasBOM) == nil else { return nil }
-        let contents = afterSaving(draft.text).source
-        return ["cwd": .string(cwd), "relativePath": .string(path), "create": ["contents": .string(contents)]]
-    }
-
-    func afterSaving(_ text: String) -> Self {
-        Self(saved: text, retainingBOM: hasBOM, host: self)
     }
 
     static func saveFailure(_ error: Error, attemptedWrite: Bool) -> String {
@@ -423,6 +429,13 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
 
     var folderName: String {
         displayPath.split(whereSeparator: { $0 == "/" || $0 == "\\" }).dropLast().last.map(String.init) ?? checkoutName
+    }
+
+    private var folderTitle: String {
+        let directory = (displayPath as NSString).deletingLastPathComponent
+        let folder = directory.isEmpty ? checkoutName : "\(checkoutName)/\(directory)"
+        if #available(iOS 26, *), navigationController is ThreadTools { return folder }
+        return "\(machine) · \(folder)"
     }
 
     private var fileIdentity: String { "\(machine) · \(checkoutName)/\(displayPath)" }
@@ -785,7 +798,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
 
     private var copyActions: [UIAction] {
         guard let edit, !saving else { return [] }
-        guard document?.supportsCreateOnly == true, canEditDraft else { return [exportDraft] }
+        guard document?.writes.createOnly == true, canEditDraft else { return [exportDraft] }
         let copy = UIAction(title: String(localized: "Save a Copy…"), image: UIImage(systemName: "plus.square.on.square")) {
             [weak self] _ in self?.saveCopy(edit)
         }
@@ -800,20 +813,22 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         }
     }
 
-    private func saveCopy(_ draft: FileEdits.Draft, from source: UIViewController? = nil) {
-        guard stillEditing(draft), canEditDraft, let document, document.supportsCreateOnly,
+    private func saveCopy(_ draft: FileEdits.Draft, from source: UIViewController? = nil,
+                          writes: FileWriteOptions? = nil, contents: FileCopyViewController.Contents = .draft) {
+        guard stillEditing(draft), canEditDraft, let writes = writes ?? document?.writes, writes.createOnly,
               let navigationController, navigationController.topViewController === (source ?? self) else { return }
         let directory = (displayPath as NSString).deletingLastPathComponent
-        let folder = directory.isEmpty ? files.cwd : (files.cwd as NSString).appendingPathComponent(directory)
         let page = FileCopyViewController(filename: (displayPath as NSString).lastPathComponent,
-                                          folder: "\(machine)\n\(folder)", files: files, directory: directory) {
-            [weak self] name in
+                                          folder: folderTitle, files: files, directory: directory, contents: contents) {
+            [weak self] name, result in
             guard let self, stillEditing(draft), canEditDraft else {
                 return .failure(.message(String(localized: "Couldn’t save")))
             }
             let target = directory.isEmpty ? name : directory + "/" + name
-            guard let payload = document.copy(draft, cwd: files.cwd, path: target) else {
-                let issue = draft.saveIssue(retainingBOM: document.bytes.starts(with: WorkspaceDocument.bom))
+            var copy = draft
+            if let result { copy.text = result }
+            guard let payload = writes.copy(copy, cwd: files.cwd, path: target) else {
+                let issue = copy.saveIssue(retainingBOM: writes.hasBOM)
                 return .failure(.message(issue ?? String(localized: "Couldn’t save")))
             }
             let unknown = String(localized: "Copy not confirmed. Check the folder before trying again. You can also use Save to Files.")
@@ -888,12 +903,12 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         let merge = FileComparisonViewController.Mode.merge { [weak self] page, merged in
             self?.apply(merged, to: draft, against: latest, from: page)
         }
-        let page = FileComparisonViewController(path: path, server: latest.text, draft: draft.text,
+        let page = FileComparisonViewController(path: path, folder: folderTitle, checkout: files.cwd,
+                                                server: latest.text, draft: draft.text,
                                                 mode: canEditDraft && changed ? merge : .inspect)
-        if canEditDraft && latest.supportsCreateOnly {
-            page.saveDraftCopy = { [weak self] page in self?.saveCopy(draft, from: page) }
+        if canEditDraft && latest.writes.createOnly {
+            page.saveCopy = { [weak self] page, contents in self?.saveCopy(draft, from: page, contents: contents) }
         }
-        page.navigationItem.prompt = fileIdentity
         navigationController?.pushViewController(page, animated: true)
     }
 
@@ -1153,11 +1168,14 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         showConflict(damaged: true)
         configureEditorButtons()
         guard canEditDraft, navigationController?.topViewController === self, viewIfLoaded?.window != nil else { return }
-        let page = FileComparisonViewController(path: path, server: damage.preview, draft: draft.text,
+        let page = FileComparisonViewController(path: path, folder: folderTitle, checkout: files.cwd,
+                                                server: damage.preview, draft: draft.text,
                                                 mode: .repair(damage, draft: draft) { [weak self] page in
             self?.confirmRepair(damage, draft: draft, from: page)
         })
-        page.navigationItem.prompt = fileIdentity
+        if damage.writes.createOnly {
+            page.saveCopy = { [weak self] page, _ in self?.saveCopy(draft, from: page, writes: damage.writes) }
+        }
         navigationController?.pushViewController(page, animated: true)
     }
 
@@ -1181,7 +1199,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
             .compactMap { $0 }.joined(separator: "\n")
         confirm(draft, from: page, question: question,
                 warning: String(localized: "Recovery copies stay on this device after repair."),
-                action: String(localized: "Replace"), damage: damage) { $0.saveDraft(repair: damage) }
+                action: String(localized: "Replace"), damage: damage, offerCopy: true) { $0.saveDraft(repair: damage) }
     }
 
     @objc private func save() {
@@ -1230,21 +1248,22 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
             confirmSpace(draft, from: self)
             return
         }
-        let question = latest.supportsConditionalWrite ? String(localized: "An agent is working in this checkout.")
+        let question = latest.writes.conditional ? String(localized: "An agent is working in this checkout.")
             : String(localized: "Save on this older server?")
-        let warning = latest.supportsConditionalWrite
+        let warning = latest.writes.conditional
             ? String(localized: "Saving here can overwrite another edit. Save a separate copy to keep both versions.")
             : String(localized: "This save could overwrite changes made after the file check.")
         confirm(draft, from: self, question: question, warning: warning, action: String(localized: "Save Anyway"),
-                offerCopy: latest.supportsCreateOnly) {
-            $0.saveDraft(confirmation: .overwrite(original, conditional: latest.supportsConditionalWrite))
+                offerCopy: true) {
+            $0.saveDraft(confirmation: .overwrite(original, conditional: latest.writes.conditional))
         }
     }
 
     private func confirmSpace(_ draft: FileEdits.Draft, from source: UIViewController, damage: DamagedFile? = nil) {
         let action = String(localized: "Delete earlier backups")
         let warning = String(localized: "There is no room for another backup. Export the copies you need before you delete the earlier backups. The first backup, the latest text and repair backups and your draft will stay on this device.")
-        confirm(draft, from: source, question: action, warning: warning, action: action, damage: damage, intent: .deleteCopies) {
+        confirm(draft, from: source, question: action, warning: warning, action: action, damage: damage,
+                intent: .deleteCopies, offerCopy: true) {
             $0.deleteEarlierBackups()
         }
     }
@@ -1280,6 +1299,15 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         page.title = title
         var rows = [SettingsList.Row(question, detail: destination, symbol: "exclamationmark.triangle")]
         if let warning { rows.append(.init(warning)) }
+        if offerCopy, let writes = damage?.writes ?? document?.writes, writes.createOnly {
+            rows.append(.init(String(localized: "Save a Copy…"), symbol: "plus.square.on.square",
+                              color: .systemBlue, accessory: .disclosure) { [weak self, weak page, weak source] in
+                guard let self, let page, let source, let navigation = self.navigationController,
+                      navigation.topViewController === page, stillEditing(draft) else { return }
+                navigation.popToViewController(source, animated: false)
+                saveCopy(draft, from: source, writes: writes)
+            })
+        }
         let cancel = intent == .discard ? String(localized: "Keep Editing") : String(localized: "Cancel")
         rows.append(.init(cancel, color: .systemBlue) { [weak page] in
             guard let page, page.navigationController?.topViewController === page else { return }
@@ -1290,15 +1318,6 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
                   page.viewIfLoaded?.window != nil, stillEditing(draft) else { return }
             navigation.popToViewController(self, animated: false)
             proceed(self)
-        }
-        if offerCopy {
-            rows.append(.init(String(localized: "Save a Copy…"), symbol: "plus.square.on.square", color: .systemBlue) {
-                [weak self, weak page] in
-                guard let self, let page, let navigation = self.navigationController,
-                      navigation.topViewController === page, stillEditing(draft) else { return }
-                navigation.popToViewController(self, animated: false)
-                saveCopy(draft)
-            })
         }
         let copies = damage.map(draft.repairExports) ?? draft.backupExports
         if !copies.isEmpty {
@@ -1371,7 +1390,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
     private func send(_ draft: FileEdits.Draft, repair: DamagedFile?, confirmation: WorkspaceDocument.Confirmation?,
                       workspace: WorkspaceController?) async {
         // Catch invalid drafts even offline. A normal save also checks the BOM on the fresh read.
-        if let issue = draft.saveIssue(retainingBOM: repair?.bytes.starts(with: WorkspaceDocument.bom) == true) {
+        if let issue = draft.saveIssue(retainingBOM: repair?.writes.hasBOM == true) {
             showInvalidDraft(issue)
             return
         }
@@ -1379,11 +1398,11 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         do {
             let payload: JSON
             let original: Data
-            let saved: WorkspaceDocument
+            let writes: FileWriteOptions
             if let repair {
                 payload = repair.replacement(draft, cwd: files.cwd, path: path)
                 original = repair.bytes
-                saved = WorkspaceDocument(saved: draft.text, retainingBOM: original.starts(with: WorkspaceDocument.bom))
+                writes = repair.writes
             } else {
                 let latest = try await files.read(path, forDraft: true)
                 switch latest.save(draft, cwd: files.cwd, path: path, agentWorking: workspace?.isWorking(in: files.cwd) == true,
@@ -1409,7 +1428,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
                 case .write(let write):
                     payload = write
                     original = latest.bytes
-                    saved = latest.afterSaving(draft.text)
+                    writes = latest.writes
                 }
             }
             var protected = draft
@@ -1418,6 +1437,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
             }
             attemptedWrite = true
             _ = try await files.rpc.call("projects.writeFile", payload)
+            let saved = WorkspaceDocument(saved: draft.text, using: writes)
             if repair != nil || draft.backup != nil { keepCopies(after: saved) }
             else { finish(saved) }
         } catch is FileEdits.BackupLimitReached {

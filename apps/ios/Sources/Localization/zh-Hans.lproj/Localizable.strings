@@ -55,6 +55,7 @@
 "Add" = "添加";
 "Add %@ to favorites" = "将 %@ 添加到收藏";
 "Add a matching project on that machine first." = "请先在那台机器上添加匹配的项目。";
+"Add a message or attachment before copying." = "请先输入消息或添加附件，再复制草稿。";
 "Add a project before you schedule a task." = "请先添加项目，再安排任务。";
 "Add a prompt" = "添加提示词";
 "Add a question for the side chat." = "输入旁聊问题。";
@@ -296,6 +297,8 @@
 "Convert to draft" = "转为草稿";
 "Copied" = "已复制";
 "Copies" = "副本";
+"Copies the result with your choices. The original file and your draft stay unchanged." = "复制按你的选择生成的结果。原文件和草稿保持不变。";
+"Copies your draft without the comparison choices. The original file and your draft stay unchanged." = "复制草稿，不应用你在比较时所做的选择。原文件和草稿保持不变。";
 "Copy" = "复制";
 "Copy address" = "复制地址";
 "Copy All" = "全部复制";
@@ -318,6 +321,7 @@
 "Copy selection" = "复制所选内容";
 "Copy thread link" = "复制会话链接";
 "Copy title" = "复制标题";
+"Copy to Project…" = "复制到项目…";
 "Cost" = "费用";
 "Cost by speed" = "按速度统计的费用";
 "Cost by type" = "按类型统计的费用";
@@ -911,7 +915,7 @@
 "Project" = "项目";
 "Project name" = "项目名称";
 "Project settings" = "项目设置";
-"Project unavailable. Copy your draft to another project." = "项目不可用。请将草稿复制到其他项目。";
+"Project unavailable" = "项目不可用";
 "Prompt" = "提示词";
 "Proposed plan" = "拟定计划";
 "Provider" = "提供方";
@@ -1132,6 +1136,7 @@
 "Scheduled tasks" = "定时任务";
 "Search" = "搜索";
 "Search issues" = "搜索 issue";
+"Search models" = "搜索模型";
 "Search models and providers" = "搜索模型和提供商";
 "Search older messages" = "搜索更早的消息";
 "Search options" = "查找选项";
