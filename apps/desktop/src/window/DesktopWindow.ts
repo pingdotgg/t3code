@@ -536,8 +536,14 @@ export const make = Effect.gen(function* () {
       return Option.none();
     }
     if (options.background) agentTabsWindow = window;
+    let revealWanted = !options.background;
+    const wantReveal = () => {
+      revealWanted = true;
+      if (agentTabsWindow === window) agentTabsWindow = null;
+    };
 
-    pendingMainReveals.set(window, Effect.void);
+    // An activation before the reveal handler below exists still counts once the renderer is ready.
+    pendingMainReveals.set(window, Effect.sync(wantReveal));
     yield* rendererHistory.register(window.webContents, { surface: "main" });
     if (environment.platform === "darwin") {
       window.setAutoHideCursor(false);
@@ -1148,7 +1154,6 @@ export const make = Effect.gen(function* () {
     }
     let rendererReady = false;
     let firstRevealComplete = false;
-    let revealWanted = !options.background;
     const revealWhenReady = Effect.gen(function* () {
       if (
         !revealWanted ||
@@ -1168,8 +1173,7 @@ export const make = Effect.gen(function* () {
     pendingMainReveals.set(
       window,
       Effect.suspend(() => {
-        revealWanted = true;
-        if (agentTabsWindow === window) agentTabsWindow = null;
+        wantReveal();
         return revealWhenReady;
       }),
     );
