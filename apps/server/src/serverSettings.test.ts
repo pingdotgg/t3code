@@ -2109,6 +2109,30 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       assert.include(persisted, '"valueRedacted": true');
     }).pipe(Effect.provide(layerServerSettings())),
   );
+  it.effect("keeps a managed MCP server's sensitive variable in the secret store", () =>
+    Effect.gen(function* () {
+      const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
+      const serverConfig = yield* ServerConfig.ServerConfig;
+      const fileSystem = yield* FileSystem.FileSystem;
+
+      yield* serverSettings.updateSettings({
+        managedMcpServers: [
+          {
+            id: "github",
+            enabled: true,
+            transport: { type: "http", url: "https://mcp.example", headers: {} },
+            environment: [{ name: "TOKEN", value: "ghp-managed-secret", sensitive: true }],
+          },
+        ],
+      });
+
+      const settings = yield* serverSettings.getSettings;
+      const persisted = yield* fileSystem.readFileString(serverConfig.settingsPath);
+      assert.equal(settings.managedMcpServers[0]?.environment[0]?.value, "ghp-managed-secret");
+      assert.notInclude(persisted, "ghp-managed-secret");
+      assert.include(persisted, '"valueRedacted": true');
+    }).pipe(Effect.provide(layerServerSettings())),
+  );
   it.effect("rolls back provider secret changes when the settings file commit fails", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;

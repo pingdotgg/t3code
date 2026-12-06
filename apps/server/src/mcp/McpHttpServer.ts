@@ -51,6 +51,7 @@ import {
 import { advertisedJsonSchema } from "./advertisedJsonSchema.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
+import * as ManagedMcpGateway from "./ManagedMcpGateway.ts";
 import * as McpToolExposure from "./McpToolExposure.ts";
 import { MCP_TOOL_EXPOSURE_HEADER } from "@t3tools/provider-core/server/mcpSession";
 import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
@@ -1464,4 +1465,54 @@ export const layerToolSearch = Layer.mergeAll(
   layerDeferredListing,
 ).pipe(Layer.provide(layerToolExposure));
 
-export const layer = layerMcpTransport(Layer.mergeAll(layerTools, layerToolSearch));
+/** Tools of the user's managed MCP servers, behind the same access check as T3's own. */
+export const layerManagedMcp = ManagedMcpGateway.layer.pipe(
+  Layer.provide(
+    Layer.effect(
+      ManagedMcpGateway.ManagedToolRegistry,
+      Effect.gen(function* () {
+        const server = yield* McpServer.McpServer;
+        return {
+          add: Effect.fn("McpHttpServer.addManagedTool")(function* (tool, call) {
+            yield* server.addTool({
+              tool,
+              annotations: Context.empty(),
+              // The auth middleware provides the invocation context for each /mcp request.
+              handle: (payload) =>
+                Effect.withFiber((fiber) =>
+                  McpToolAccess.managedServerCall(call(payload)).pipe(
+                    Effect.provideService(
+                      McpInvocationContext.McpInvocationContext,
+                      Context.getUnsafe(fiber.context, McpInvocationContext.McpInvocationContext),
+                    ),
+                    Effect.catch((failure) =>
+                      Effect.succeed(ManagedMcpGateway.managedToolError(failure.message)),
+                    ),
+                  ),
+                ),
+            });
+          }),
+          toolsChanged: server.notifications["notifications/tools/list_changed"]({}),
+        };
+      }),
+    ),
+  ),
+  Layer.merge(
+    McpServer.visibility(
+      Effect.gen(function* () {
+        const routes = yield* ManagedMcpGateway.ManagedMcpRoutes;
+        return ({ method, target }: McpServer.MiddlewareOptions) =>
+          Effect.succeed(
+            method !== "tools/list" || !ManagedMcpGateway.isHiddenManagedTool(routes, target),
+          );
+      }),
+      { global: true },
+    ),
+  ),
+  Layer.provide(ManagedMcpGateway.ManagedMcpRoutes.layer),
+);
+
+/** Managed servers sit outside layerTools: their tools are the user's, not T3's budget. */
+export const layer = layerMcpTransport(
+  Layer.mergeAll(layerTools, layerToolSearch, layerManagedMcp),
+);
