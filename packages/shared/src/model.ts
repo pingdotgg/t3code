@@ -573,15 +573,17 @@ export function resolvePromptInjectedEffort(
   return null;
 }
 
+// Command names allow any token without a second slash.
+const SLASH_COMMAND_PATTERN = /^\/[^\s/]+(?:\s|$)/u;
+
 /**
- * Trims a message for sending. Before further lines, the first line's indentation is part of
- * the code or outline the lines form, so only blank lines are dropped from the start. A slash
- * command only runs when it opens the message, so it is never left indented.
+ * Before further lines, the first line's indentation belongs to the code or outline they form, so
+ * only leading blank lines go. A slash command only runs at the very start, so it is never indented.
  */
 export function trimMessageText(text: string): string {
   const trimmed = text.replace(/^\s*\n/u, "").trimEnd();
   const body = trimmed.trimStart();
-  return trimmed.includes("\n") && !/^\/[\w:-]+(?:\s|$)/u.test(body) ? trimmed : body;
+  return trimmed.includes("\n") && !SLASH_COMMAND_PATTERN.test(body) ? trimmed : body;
 }
 
 export function applyClaudePromptEffortPrefix(
@@ -589,15 +591,11 @@ export function applyClaudePromptEffortPrefix(
   effort: string | null | undefined,
 ): string {
   const trimmed = trimMessageText(text);
-  if (!trimmed) {
+  // Prefixing slash commands prevents Claude invocation.
+  if (!trimmed || effort !== "ultrathink" || SLASH_COMMAND_PATTERN.test(trimmed)) {
     return trimmed;
   }
-  const body = trimmed.trimStart();
-  // Prefixing slash commands prevents Claude invocation; command names allow any token without a second slash.
-  if (effort !== "ultrathink" || /^\/[^\s/]+(?:\s|$)/u.test(body)) {
-    return trimmed;
-  }
-  if (body.startsWith("Ultrathink:")) {
+  if (trimmed.trimStart().startsWith("Ultrathink:")) {
     return trimmed;
   }
   return `Ultrathink:\n${trimmed}`;
