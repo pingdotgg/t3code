@@ -249,7 +249,8 @@ export function composerCommandKeyHandler(input: {
         key === "ArrowDown" ||
         key === "ArrowUp" ||
         key === "Enter" ||
-        key === "Tab")
+        key === "Tab" ||
+        key === "ArrowRight")
         ? resolveActiveComposerTrigger().trigger
         : null;
     const menuIsActive = trigger !== null;
