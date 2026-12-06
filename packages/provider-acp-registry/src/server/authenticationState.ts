@@ -121,8 +121,16 @@ export const makeAcpRegistryAuthenticationState = Effect.fn("makeAcpRegistryAuth
     });
     const saved = yield* writer.lock.withPermit(
       fs.readFileString(filePath).pipe(
-        Effect.flatMap(decodeState),
-        Effect.orElseSucceed(() => undefined),
+        Effect.catchIf(
+          (error) => error.reason._tag === "NotFound",
+          () => Effect.undefined,
+        ),
+        Effect.retry({ times: 1 }),
+        Effect.flatMap((contents) =>
+          contents === undefined
+            ? Effect.undefined
+            : decodeState(contents).pipe(Effect.orElseSucceed(() => undefined)),
+        ),
       ),
     );
     const agent = yield* hash([

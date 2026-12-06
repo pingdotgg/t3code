@@ -450,8 +450,8 @@ export interface AcpRegistryModelDiscovery {
 }
 
 export interface AcpRegistryConfigurationProbeInput {
+  readonly verifiedAnotherSession?: Effect.Effect<boolean>;
   readonly sessionExtraRoots?: AcpSessionRuntime.AcpSessionRuntimeOptions["sessionExtraRoots"];
-  readonly verifiedAnotherSession?: boolean;
   readonly requireDisposableSession?: boolean;
   readonly existingSessionId?: string;
   readonly onSessionRead?: (error?: EffectAcpErrors.AcpError) => Effect.Effect<void>;
@@ -705,8 +705,11 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
         yield* input.onSessionRead(Result.isFailure(startResult) ? startResult.failure : undefined);
       if (Result.isFailure(startResult)) {
         const initialized = yield* Ref.get(initialization);
+        const verifiedAnotherSession = input.verifiedAnotherSession
+          ? yield* input.verifiedAnotherSession
+          : false;
         listing =
-          !input.verifiedAnotherSession &&
+          !verifiedAnotherSession &&
           startResult.failure._tag === "AcpRequestError" &&
           startResult.failure.code === -32000 &&
           initialized?.agentCapabilities?.sessionCapabilities?.list != null;
@@ -718,8 +721,7 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
             authAction: yield* Ref.get(authActionRef),
             initialized,
             canReadSessions:
-              input.verifiedAnotherSession === true ||
-              (read !== undefined && Result.isSuccess(read)),
+              verifiedAnotherSession || (read !== undefined && Result.isSuccess(read)),
             operation:
               read && Result.isFailure(read)
                 ? "list"

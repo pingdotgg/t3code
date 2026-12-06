@@ -120,6 +120,7 @@ function makeTestAdapter(input: {
   readonly nativeThreadGeneration?: Ref.Ref<number>;
   readonly failResume?: boolean;
   readonly failResumeOnce?: Ref.Ref<boolean>;
+  readonly resumeFailureCause?: unknown;
   /** Like a replacement runtime whose initialize timed out. */
   readonly failForcedNativeThreadOnce?: Ref.Ref<boolean>;
   readonly initialContextUsage?: OrchestrationV2ProviderThread["contextUsage"];
@@ -281,7 +282,14 @@ function makeTestAdapter(input: {
                 (input.failResumeOnce !== undefined &&
                   (yield* Ref.getAndSet(input.failResumeOnce, false)))
               )
-                return yield* unimplemented(input.driver, "simulated native resume failure");
+                return yield* input.resumeFailureCause === undefined
+                  ? unimplemented(input.driver, "simulated native resume failure")
+                  : new ProviderAdapter.ProviderAdapterResumeThreadError({
+                      driver: input.driver,
+                      providerThreadId: providerThread.id,
+                      providerSessionId: sessionInput.providerSessionId,
+                      cause: input.resumeFailureCause,
+                    });
               return providerThread;
             }),
           ...(input.injectedHistory === undefined
@@ -2532,55 +2540,85 @@ describe("orchestration v2 provider switching", () => {
     ),
   ];
 
-  it.live("fails without retrying when a failed resume's replacement reuses the session", () =>
-    Effect.gen(function* () {
-      const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
-      const failResumeOnce = yield* Ref.make(false);
-      yield* unverifiedReplacementHarness(
-        "unverified-replacement-reused-resume",
-        [
-          // Without a generation every ensureThread returns the same native id, like Muse.
-          makeTestAdapter({
-            instanceId: CLAUDE_MODEL_SELECTION.instanceId,
-            driver: CLAUDE_DRIVER,
-            capabilities: ClaudeProviderCapabilitiesV2,
-            modelSelection: CLAUDE_MODEL_SELECTION,
-            responseByRunOrdinal: {},
-            capturedTurns,
-            failResumeOnce,
-          }),
-        ],
-        ({ orchestrator, worker, dispatchRequest, awaitSettled }) =>
-          Effect.gen(function* () {
-            yield* dispatchRequest(1, CLAUDE_MODEL_SELECTION);
-            yield* awaitSettled(1);
-            const original = (yield* orchestrator.getThreadProjection(threadId))
-              .providerThreads[0]!;
-            yield* orchestrator.dispatch({
-              type: "provider-session.detach",
-              commandId: CommandId.make("unverified-replacement:detach"),
-              threadId,
-              providerSessionId: original.providerSessionId!,
-            });
-            yield* worker.drain();
-            // Only the first attempt fails to resume; a retry would find the session loaded.
-            yield* Ref.set(failResumeOnce, true);
-            yield* dispatchRequest(2, CLAUDE_MODEL_SELECTION);
-            yield* awaitSettled(2);
+  it.live.each(["reused replacement", "registry initialize"] as const)(
+    "preserves the original binding after a failed resume: %s",
+    (scenario) =>
+      Effect.gen(function* () {
+        const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+        const failResumeOnce = yield* Ref.make(false);
+        yield* unverifiedReplacementHarness(
+          "unverified-replacement-reused-resume",
+          [
+            // Without a generation every ensureThread returns the same native id, like Muse.
+            makeTestAdapter({
+              instanceId: CLAUDE_MODEL_SELECTION.instanceId,
+              driver: CLAUDE_DRIVER,
+              capabilities:
+                scenario === "reused replacement"
+                  ? ClaudeProviderCapabilitiesV2
+                  : {
+                      ...AcpProviderCapabilitiesV2,
+                      threads: {
+                        ...AcpProviderCapabilitiesV2.threads,
+                        preservesImportedSession: true,
+                      },
+                    },
+              modelSelection: CLAUDE_MODEL_SELECTION,
+              responseByRunOrdinal: {},
+              capturedTurns,
+              failResumeOnce,
+              ...(scenario === "registry initialize"
+                ? {
+                    resumeFailureCause: EffectAcpErrors.AcpRequestError.fromProtocolError(
+                      { code: -32603, message: "Temporary initialization failure" },
+                      { method: "initialize" },
+                    ),
+                  }
+                : {}),
+            }),
+          ],
+          ({ orchestrator, worker, dispatchRequest, awaitSettled }) =>
+            Effect.gen(function* () {
+              yield* dispatchRequest(1, CLAUDE_MODEL_SELECTION);
+              yield* awaitSettled(1);
+              const original = (yield* orchestrator.getThreadProjection(threadId))
+                .providerThreads[0]!;
+              yield* orchestrator.dispatch({
+                type: "provider-session.detach",
+                commandId: CommandId.make("unverified-replacement:detach"),
+                threadId,
+                providerSessionId: original.providerSessionId!,
+              });
+              yield* worker.drain();
+              // Only the first attempt fails to resume; a retry would find the session loaded.
+              yield* Ref.set(failResumeOnce, true);
+              yield* dispatchRequest(2, CLAUDE_MODEL_SELECTION);
+              yield* awaitSettled(2);
 
-            const projection = yield* orchestrator.getThreadProjection(threadId);
-            const run2 = projection.runs.at(-1)!;
-            assert.equal(run2.status, "failed");
-            assert.deepEqual(replacementRecordsFor(projection, run2.id), []);
-            const failure = projection.turnItems.findLast((item) => item.type === "error");
-            assert.equal(
-              failure?.type === "error" ? failure.failure.message : null,
-              "claudeAgent provider protocol error: the provider returned its existing session when asked for a fresh one, so the conversation context could not be moved to a new session.",
-            );
-            assert.equal((yield* Ref.get(capturedTurns)).length, 1);
-          }),
-      );
-    }),
+              const projection = yield* orchestrator.getThreadProjection(threadId);
+              const run2 = projection.runs.at(-1)!;
+              assert.equal(run2.status, scenario === "reused replacement" ? "failed" : "completed");
+              assert.deepEqual(replacementRecordsFor(projection, run2.id), []);
+              const failure = projection.turnItems.findLast((item) => item.type === "error");
+              if (scenario === "reused replacement")
+                assert.equal(
+                  failure?.type === "error" ? failure.failure.message : null,
+                  "claudeAgent provider protocol error: the provider returned its existing session when asked for a fresh one, so the conversation context could not be moved to a new session.",
+                );
+              else {
+                assert.equal(projection.providerThreads.length, 1);
+                assert.equal(
+                  projection.providerThreads[0]?.nativeThreadRef?.nativeId,
+                  original.nativeThreadRef?.nativeId,
+                );
+              }
+              assert.equal(
+                (yield* Ref.get(capturedTurns)).length,
+                scenario === "reused replacement" ? 1 : 2,
+              );
+            }),
+        );
+      }),
   );
 
   // regression: #44152 agy lost the trajectory while T3 still held the thread as loaded.

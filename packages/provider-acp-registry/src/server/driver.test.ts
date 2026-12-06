@@ -19,6 +19,7 @@ import * as PtyAdapter from "@t3tools/shared/PtyAdapter";
 import { AcpRegistrySettings } from "../settings.ts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -553,6 +554,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       result: { protocolVersion: 1, agentCapabilities: { loadSession: !!process.argv[3], sessionCapabilities:{...(process.argv[4] === "load-only" ? {} : {list:{}}),additionalDirectories:{},delete:{}},auth:{logout:{}},providers:{} }, authMethods: offersLogin ? [{id:"login", name:"Sign in", type:"terminal"}] : [], agentInfo: { name: "fake", version: "1.5.9" } },
     });
   } else if (method === "session/load") {
+    if (process.argv[4]) appendFileSync(process.argv[3] + ".loads", (process.env.MISE_OFFLINE ?? "unset") + "\\n");
     if (process.argv[4] && JSON.stringify(params.additionalDirectories) !== JSON.stringify(["/shared", "/repos/" + params.sessionId]))
       return send({id,error:{code:-32602,message:"Workspace roots changed"}});
     send(readFileSync(process.argv[3], "utf8") === "valid" && params.sessionId !== "excluded"
@@ -910,6 +912,7 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
           .subscribe;
         let viewed: ReadonlyArray<{ nativeId: string; cwd: string }> | null =
           mode === "credentials" ? [] : null;
+        const primaryStarted = yield* Deferred.make<void>();
         const instance = yield* createRegistryInstance(
           ProviderInstanceId.make(mode === "credentials" ? "credentials" : "lookup"),
           {
@@ -928,7 +931,11 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
           Effect.provideService(ProviderHost.ProviderHost, {
             ...host,
             viewedNativeSessions: () => Effect.succeed(viewed),
-            nativeSessionExtraRoots: (_instance, id) => Effect.succeed(["/shared", "/repos/" + id]),
+            nativeSessionExtraRoots: (_instance, id) =>
+              (id === "excluded"
+                ? Deferred.succeed(primaryStarted, undefined)
+                : Deferred.await(primaryStarted)
+              ).pipe(Effect.as(["/shared", "/repos/" + id])),
           }),
         );
         const initialized = yield* instance.snapshot.streamChanges.pipe(
@@ -945,9 +952,7 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
         const snapshot = yield* Fiber.join(initialized);
         expect(Option.getOrThrow(snapshot).message).toBeUndefined();
         expect(Option.getOrThrow(snapshot).version).toBe("1.5.9");
-        expect((yield* fs.readFileString(credential + ".probe")).trim().split("\n").at(-1)).toBe(
-          "1",
-        );
+        expect((yield* fs.readFileString(credential + ".probe")).trim().split("\n")).toContain("1");
         expect(yield* fs.exists(credential + ".created")).toBe(false);
         viewed = [
           { nativeId: "excluded", cwd },
@@ -960,7 +965,6 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
           Stream.runHead,
           Effect.forkScoped({ startImmediately: true }),
         );
-        yield* fs.writeFileString(credential + ".probe", "");
         yield* instance.snapshot.refresh.pipe(Effect.provideService(ExplicitProviderRefresh, true));
         const reads = yield* changes.pipe(Stream.take(viewed.length), Stream.runCollect);
         expect(reads.map((read) => read.nativeId).sort()).toEqual(
@@ -968,7 +972,7 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
         );
         expect(reads[0]?.isSessionAccessDenied("excluded")).toBe(true);
         const restricted = Option.getOrThrow(yield* Fiber.join(denied));
-        expect((yield* fs.readFileString(credential + ".probe")).trim().split("\n")).toEqual(
+        expect((yield* fs.readFileString(credential + ".loads")).trim().split("\n")).toEqual(
           viewed.map(() => "1"),
         );
         expect(restricted.auth.status).not.toBe("unauthenticated");

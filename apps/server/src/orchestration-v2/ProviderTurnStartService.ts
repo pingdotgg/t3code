@@ -301,10 +301,13 @@ const ACP_CONNECTION_LOST_TAGS = [
   "AcpInputStreamEndedError",
 ] as const;
 
-const nativeSessionLoadFailed = (error: unknown): boolean =>
-  (isAcpRequestError(error) && NATIVE_SESSION_LOAD_METHODS.has(error.method)) ||
+const nativeSessionLoadFailed = (error: unknown, binding?: "imported" | "existing"): boolean =>
+  (isAcpRequestError(error) &&
+    ((binding !== undefined && error.method === "initialize") ||
+      (NATIVE_SESSION_LOAD_METHODS.has(error.method) &&
+        (binding !== "existing" || error.code !== -32002)))) ||
   ACP_CONNECTION_LOST_TAGS.some((tag) => Predicate.isTagged(error, tag)) ||
-  (Predicate.hasProperty(error, "cause") && nativeSessionLoadFailed(error.cause));
+  (Predicate.hasProperty(error, "cause") && nativeSessionLoadFailed(error.cause, binding));
 
 /**
  * Whether a non-truncating provider's native session lost the conversation kept before `run`.
@@ -1266,6 +1269,9 @@ export const layer: Layer.Layer<
       const keepImportedSession =
         isUserImportedConversation &&
         session.providerSession.capabilities.threads.preservesImportedSession === true;
+      const keepBoundSessionOnFailure = (error: unknown) =>
+        session.providerSession.capabilities.threads.preservesImportedSession === true &&
+        nativeSessionLoadFailed(error, keepImportedSession ? "imported" : "existing");
       if (!(yield* isCurrentAttemptInStatus("starting"))) return;
       // A compaction carries no inline history, so with a full summary still pending the native
       // session holds none of the conversation: compacting it would summarize nothing.
@@ -2228,7 +2234,7 @@ export const layer: Layer.Layer<
           resumed._tag === "Failure" &&
           (resumed.failure._tag === "ProviderAdapterThreadInUseError" ||
             sessionAccessDenied(resumed.failure) ||
-            (keepImportedSession && nativeSessionLoadFailed(resumed.failure)) ||
+            keepBoundSessionOnFailure(resumed.failure) ||
             outcomeUnknown(resumed.failure))
         ) {
           return yield* loadFromProvider(Effect.fail(resumed.failure));
@@ -2643,7 +2649,9 @@ export const layer: Layer.Layer<
           yield* operation.pipe(
             // Clear pending handoff markers for refused prompts so the next turn retains the native session.
             Effect.tapError((error) =>
-              refusedBeforePrompt(error) || nativeSessionLoadFailed(error)
+              refusedBeforePrompt(error) ||
+              nativeSessionLoadFailed(error) ||
+              keepBoundSessionOnFailure(error)
                 ? delivery.unsent.pipe(
                     Effect.catchCause(() =>
                       Effect.logWarning("Failed to restore unsent context handoffs", {
@@ -2713,7 +2721,7 @@ export const layer: Layer.Layer<
           if (
             resumeFellBack ||
             !nativeSessionLoadFailed(error) ||
-            keepImportedSession ||
+            keepBoundSessionOnFailure(error) ||
             sessionAccessDenied(error) ||
             outcomeUnknown(error) ||
             !(yield* isCurrentAttemptInStatus("running")) ||

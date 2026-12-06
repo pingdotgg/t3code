@@ -18,6 +18,7 @@ import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Equal from "effect/Equal";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -696,7 +697,17 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
         settings: effectiveConfig,
         environment,
         processEnvironment,
-      });
+      }).pipe(
+        Effect.mapError(
+          (cause) =>
+            new ProviderDriverError({
+              driver: DRIVER_KIND,
+              instanceId,
+              detail: "Could not read the saved ACP session access state.",
+              cause,
+            }),
+        ),
+      );
     const sessionExtraRoots = (id: string) =>
       host.nativeSessionExtraRoots?.(instanceId, id) ?? Effect.succeed([]);
     const verifySessionRead = Effect.fn("AcpRegistryDriver.verifySessionRead")(function* (
@@ -910,14 +921,6 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
       const viewed = (sessions ?? []).filter(
         (session) => !confirmedAuthentication.isSessionAccessDenied(session.nativeId),
       );
-      let verifiedAnotherSession = false;
-      for (const session of viewed.slice(1)) {
-        const readable = yield* verifySessionRead(session.nativeId, session.cwd, "probe").pipe(
-          Effect.orElseSucceed(() => false),
-        );
-        yield* publishRead(session.nativeId, readable);
-        verifiedAnotherSession ||= readable;
-      }
       const recoveredSessionId = yield* confirmedAuthentication.recoveredSession;
       if (
         !explicitRefresh ||
@@ -976,6 +979,15 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
         };
       }
       const modelsFromSelectRef = yield* Ref.make(false);
+      const secondaryReads = yield* Effect.forEach(
+        viewed.slice(1),
+        (session) =>
+          verifySessionRead(session.nativeId, session.cwd, "probe").pipe(
+            Effect.orElseSucceed(() => false),
+            Effect.tap((readable) => publishRead(session.nativeId, readable)),
+          ),
+        { concurrency: 3 },
+      ).pipe(Effect.forkChild);
       const existingSessionId = viewed[0]?.nativeId ?? recoveredSessionId;
       const cwd =
         viewed[0]?.cwd ??
@@ -1015,7 +1027,9 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
               ? {
                   existingSessionId,
                   sessionExtraRoots,
-                  verifiedAnotherSession,
+                  verifiedAnotherSession: Fiber.join(secondaryReads).pipe(
+                    Effect.map((results) => results.some(Boolean)),
+                  ),
                   onSessionRead: Effect.fn("AcpRegistryDriver.recordSessionProbe")(
                     function* (error) {
                       if (error === undefined || isAcpSessionAccessDenied(error)) {
@@ -1058,6 +1072,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
         Effect.provideService(Path.Path, path),
         Effect.provideService(SecureRandom.SecureRandom, random),
       );
+      yield* Fiber.join(secondaryReads);
       return { provider, modelsFromModelSelect: yield* Ref.get(modelsFromSelectRef) };
     }, Effect.scoped);
     const hasRegistryAgent =

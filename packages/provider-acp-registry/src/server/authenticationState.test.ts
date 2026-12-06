@@ -6,6 +6,7 @@ import { ProviderInstanceId } from "@t3tools/contracts";
 import { AcpRegistrySettings } from "../settings.ts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 import { AcpRequestError } from "effect-acp/errors";
 
@@ -42,7 +43,25 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, AcpRegistryRuntime
         assert.isFalse(yield* restarted.get);
         yield* (yield* restarted.beginVerification("original"))(false);
         yield* finishOldRead(true);
-        const reloaded = yield* makeAcpRegistryAuthenticationState(input);
+        let attempts = 0;
+        const reloaded = yield* makeAcpRegistryAuthenticationState(input).pipe(
+          Effect.provideService(FileSystem.FileSystem, {
+            ...fs,
+            readFileString: (...args) =>
+              Effect.suspend(() =>
+                ++attempts === 1
+                  ? Effect.fail(
+                      PlatformError.systemError({
+                        _tag: "Busy",
+                        module: "FileSystem",
+                        method: "readFile",
+                      }),
+                    )
+                  : fs.readFileString(...args),
+              ),
+          }),
+        );
+        assert.equal(attempts, 2);
         assert.isTrue(reloaded.isSessionAccessDenied("original"));
       }),
     );
