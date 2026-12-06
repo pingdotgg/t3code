@@ -591,6 +591,9 @@ describe("CursorAdapterV2", () => {
         assert(completedTurn?.type === "provider_turn.updated");
         assert.deepInclude(completedTurn.providerTurn.turnTokenUsage, usage);
         assert.deepInclude(completedTurn.providerTurn.tokenUsage, contextFill);
+        // The run result names the model Cursor ran.
+        assert.equal(completedTurn.providerTurn.model, "claude-fable-5");
+        assert.deepEqual(completedTurn.providerTurn.turnTokenUsage?.models, ["claude-fable-5"]);
       }
     }).pipe(
       Effect.scoped,
