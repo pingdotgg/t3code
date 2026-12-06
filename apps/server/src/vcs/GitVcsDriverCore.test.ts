@@ -2893,6 +2893,136 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         }),
     );
 
+    it.effect(
+      "omits a file read's fingerprint when content or attributes change only while Git reads the patch",
+      () =>
+        Effect.gen(function* () {
+          const cwd = yield* makeTmpDir();
+          yield* initRepoWithCommit(cwd);
+          yield* writeTextFile(cwd, "a.txt", "base\n");
+          yield* git(cwd, ["add", "a.txt"]);
+          yield* git(cwd, ["commit", "-m", "Add a"]);
+          yield* writeTextFile(cwd, "a.txt", "AAA\n");
+          const fileSystem = yield* FileSystem.FileSystem;
+          const write = (relativePath: string, contents: string) =>
+            fileSystem
+              .writeFileString(NodePath.join(cwd, relativePath), contents)
+              .pipe(Effect.orDie);
+          // Runs right before `git diff --patch` starts and right after it exits.
+          let aroundPatch:
+            | { readonly before: Effect.Effect<void>; readonly after: Effect.Effect<void> }
+            | undefined;
+          const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+          const spawner = ChildProcessSpawner.make((command) =>
+            Effect.gen(function* () {
+              const hooks =
+                ChildProcess.isStandardCommand(command) && command.args.includes("--patch")
+                  ? aroundPatch
+                  : undefined;
+              if (hooks === undefined) return yield* delegate.spawn(command);
+              yield* hooks.before;
+              const handle = yield* delegate.spawn(command);
+              return ChildProcessSpawner.makeHandle({
+                ...handle,
+                exitCode: handle.exitCode.pipe(Effect.tap(() => hooks.after)),
+              });
+            }),
+          );
+          const driver = yield* makeGitVcsDriverCore().pipe(
+            Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+            Effect.provide(layerServerConfig),
+          );
+          const readPatch = () =>
+            driver.getReviewDiffPreview({
+              cwd,
+              includeFileFingerprints: true,
+              file: {
+                sourceKind: "working-tree",
+                path: "a.txt",
+                previousPath: null,
+                changeType: "change",
+              },
+            });
+          const preview = yield* driver.getReviewDiffPreview({
+            cwd,
+            sourceKind: "working-tree",
+            metadataOnly: true,
+            includeFileFingerprints: true,
+          });
+          const fingerprint = preview.sources[0]!.files?.find(
+            (file) => file.path === "a.txt",
+          )?.fingerprint;
+          assert.isDefined(fingerprint);
+          assert.equal((yield* readPatch()).sources[0]!.files?.[0]?.fingerprint, fingerprint);
+
+          // A -> B -> A: the stats before and after the patch both hash AAA, but Git diffed BBB.
+          aroundPatch = { before: write("a.txt", "BBB\n"), after: write("a.txt", "AAA\n") };
+          const swapped = yield* readPatch();
+          assert.include(swapped.sources[0]!.diff, "+BBB");
+          assert.isUndefined(swapped.sources[0]!.files?.[0]?.fingerprint);
+
+          // An attribute added before Git reads the patch makes it binary; it is removed only
+          // after the request, so the stat after the patch must read attributes again.
+          aroundPatch = { before: write(".gitattributes", "a.txt -diff\n"), after: Effect.void };
+          const binary = yield* readPatch();
+          aroundPatch = undefined;
+          yield* fileSystem.remove(NodePath.join(cwd, ".gitattributes"));
+          assert.include(binary.sources[0]!.diff, "Binary files");
+          assert.isUndefined(binary.sources[0]!.files?.[0]?.fingerprint);
+          assert.equal((yield* readPatch()).sources[0]!.files?.[0]?.fingerprint, fingerprint);
+        }),
+    );
+
+    it.effect("changes worktree fingerprints when the index entry changes CRLF conversion", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        // Same automatic CRLF handling as `core.autocrlf=true`, which the test setup turns off.
+        yield* writeTextFile(cwd, ".gitattributes", "* text=auto\n");
+        yield* writeTextFile(cwd, "a.txt", "line1\n");
+        yield* git(cwd, ["add", ".gitattributes", "a.txt"]);
+        yield* git(cwd, ["commit", "-m", "Add a"]);
+        // Git keeps a worktree file's CRLF when its index entry already has CRLF.
+        yield* writeTextFile(cwd, "a.txt", "line1\r\nline2\r\n");
+        const crlfBlob = yield* git(cwd, ["hash-object", "-w", "--no-filters", "a.txt"]);
+        yield* git(cwd, ["update-index", "--cacheinfo", `100644,${crlfBlob},a.txt`]);
+        yield* writeTextFile(cwd, "a.txt", "line1\r\nline2\r\nline3\r\n");
+        yield* writeTextFile(cwd, "new.txt", "new\r\n");
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        const read = Effect.fnUntraced(function* (filePath: string) {
+          const preview = yield* driver.getReviewDiffPreview({
+            cwd,
+            sourceKind: "working-tree",
+            metadataOnly: true,
+            includeFileFingerprints: true,
+          });
+          const stat = preview.sources[0]!.files?.find((file) => file.path === filePath);
+          assert.isDefined(stat?.fingerprint);
+          const patch = yield* driver.getReviewDiffPreview({
+            cwd,
+            includeFileFingerprints: true,
+            file: {
+              sourceKind: "working-tree",
+              path: filePath,
+              previousPath: null,
+              ...(stat?.changeType ? { changeType: stat.changeType } : {}),
+            },
+          });
+          // Tracked and untracked files carry the same fingerprint in the preview and file read.
+          assert.equal(patch.sources[0]!.files?.[0]?.fingerprint, stat?.fingerprint);
+          return { fingerprint: stat?.fingerprint, diff: patch.sources[0]!.diff };
+        });
+        const staged = yield* read("a.txt");
+        const untracked = yield* read("new.txt");
+        yield* git(cwd, ["restore", "--staged", "a.txt"]);
+        const restored = yield* read("a.txt");
+        assert.include(staged.diff, "-line1");
+        assert.notInclude(restored.diff, "-line1");
+        assert.notEqual(restored.fingerprint, staged.fingerprint);
+        assert.equal((yield* read("new.txt")).fingerprint, untracked.fingerprint);
+      }),
+    );
+
     it.effect("omits fingerprints while replace refs swap diffed objects", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
