@@ -139,6 +139,7 @@ interface StepInspection {
   readonly selected: LastStep | undefined;
   readonly hasPlannerResponseAfterBound: boolean;
   readonly progressLowerBound: number;
+  readonly completionLowerBound: number | undefined;
 }
 
 const parseStep = (
@@ -164,6 +165,7 @@ const inspectStepsAfter =
     ignoreTurnEvidenceAtOrBefore?: number,
     stopBeforeUserInputAfterIndex?: number,
     requireUserInputUpperBound?: boolean,
+    requireUserInputBeforeComplete?: boolean,
   ) =>
   (database: NodeSqlite.DatabaseSync): StepInspection | undefined => {
     const hasStatus =
@@ -243,15 +245,44 @@ const inspectStepsAfter =
       ignoreTurnEvidenceAtOrBefore === undefined
         ? errorLowerBound
         : Math.max(errorLowerBound, ignoreTurnEvidenceAtOrBefore);
+    const ownUserInputRow =
+      requireUserInputBeforeComplete === true
+        ? maxExclusiveIndex === undefined
+          ? database
+              .prepare("SELECT min(idx) AS idx FROM steps WHERE idx > ? AND step_type = ?")
+              .get(startIndex, USER_INPUT_STEP_TYPE)
+          : database
+              .prepare(
+                "SELECT min(idx) AS idx FROM steps WHERE idx > ? AND idx < ? AND step_type = ?",
+              )
+              .get(startIndex, maxExclusiveIndex, USER_INPUT_STEP_TYPE)
+        : undefined;
+    const ownUserInputIndex =
+      typeof ownUserInputRow?.idx === "number" ? ownUserInputRow.idx : undefined;
+    const completionLowerBound =
+      requireUserInputBeforeComplete !== true
+        ? progressLowerBound
+        : ownUserInputIndex === undefined
+          ? undefined
+          : Math.max(progressLowerBound, ownUserInputIndex);
     const hasPlannerResponseAfterBound =
-      (maxExclusiveIndex === undefined
-        ? database
-            .prepare("SELECT 1 FROM steps WHERE idx > ? AND step_type = ? LIMIT 1")
-            .get(progressLowerBound, PLANNER_RESPONSE_STEP_TYPE)
-        : database
-            .prepare("SELECT 1 FROM steps WHERE idx > ? AND idx < ? AND step_type = ? LIMIT 1")
-            .get(progressLowerBound, maxExclusiveIndex, PLANNER_RESPONSE_STEP_TYPE)) !== undefined;
-    return { newest, selected, hasPlannerResponseAfterBound, progressLowerBound };
+      completionLowerBound === undefined
+        ? false
+        : (maxExclusiveIndex === undefined
+            ? database
+                .prepare("SELECT 1 FROM steps WHERE idx > ? AND step_type = ? LIMIT 1")
+                .get(completionLowerBound, PLANNER_RESPONSE_STEP_TYPE)
+            : database
+                .prepare("SELECT 1 FROM steps WHERE idx > ? AND idx < ? AND step_type = ? LIMIT 1")
+                .get(completionLowerBound, maxExclusiveIndex, PLANNER_RESPONSE_STEP_TYPE)) !==
+          undefined;
+    return {
+      newest,
+      selected,
+      hasPlannerResponseAfterBound,
+      progressLowerBound,
+      completionLowerBound,
+    };
   };
 
 function resetAtFrom(text: string, now: DateTime.Utc | undefined): string | undefined {
@@ -417,6 +448,7 @@ type PromptOutcomeCheck = ((
     readonly ignoreTurnEvidenceAtOrBefore?: number;
     readonly stopBeforeUserInputAfter?: () => unknown;
     readonly requireUserInputUpperBound?: boolean;
+    readonly requireUserInputBeforeComplete?: boolean;
     readonly onStepBound?: (stepIndex: number) => void;
   },
 ) => Effect.Effect<ReturnType<typeof turnFailure> | "completed" | "inconclusive">) & {
@@ -561,6 +593,7 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
         readonly ignoreTurnEvidenceAtOrBefore?: number;
         readonly stopBeforeUserInputAfter?: () => unknown;
         readonly requireUserInputUpperBound?: boolean;
+        readonly requireUserInputBeforeComplete?: boolean;
         readonly onStepBound?: (stepIndex: number) => void;
       },
     ) {
@@ -606,6 +639,7 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
                 options?.ignoreTurnEvidenceAtOrBefore,
                 stopBeforeUserInputAfterIndex,
                 options?.requireUserInputUpperBound,
+                options?.requireUserInputBeforeComplete,
               ),
             ).pipe(
               Effect.map((inspection) => ({ _tag: "ok" as const, inspection })),
@@ -631,9 +665,11 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
         readOutcome._tag === "ok" &&
         failure === undefined &&
         ((retired &&
-          inspection?.newest.type === PLANNER_RESPONSE_STEP_TYPE &&
+          inspection !== undefined &&
+          inspection.completionLowerBound !== undefined &&
+          inspection.newest.type === PLANNER_RESPONSE_STEP_TYPE &&
           inspection.newest.status === DONE_STEP_STATUS &&
-          inspection.newest.index > inspection.progressLowerBound) ||
+          inspection.newest.index > inspection.completionLowerBound) ||
           (options?.reportProgress === true && inspection?.hasPlannerResponseAfterBound === true));
       return finished
         ? ("completed" as const)

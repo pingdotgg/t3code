@@ -2686,14 +2686,42 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
   // A wake run has no prompt of its own, yet agy can keep working in it for minutes.
   it.effect("steers a continuation run that keeps working after its wake", () =>
     Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const profileDirectory = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "t3-agy-steer-continuation-",
+      });
+      const conversations = path.join(profileDirectory, "antigravity-acp", "conversations");
+      yield* fileSystem.makeDirectory(conversations, { recursive: true });
+      let nextIdx = 0;
+      const appendStatusSteps = (steps: ReadonlyArray<readonly [number, number, Uint8Array]>) => {
+        const database = new NodeSqlite.DatabaseSync(path.join(conversations, "mock-session-1.db"));
+        try {
+          database.exec(
+            "CREATE TABLE IF NOT EXISTS steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, step_payload BLOB)",
+          );
+          const insert = database.prepare("INSERT INTO steps VALUES (?, ?, ?, ?)");
+          for (const [type, status, payload] of steps) {
+            insert.run(nextIdx++, type, status, payload);
+          }
+        } finally {
+          database.close();
+        }
+      };
+
       const opened = yield* openSessionWithRunningCommand(
         { IsDaemon: true, WaitMsBeforeAsync: 500 },
         undefined,
         { agentVersion: "1.5.11", holdsFirstPrompt: false },
+        { profileDirectory },
       );
       const { session, providerThread, command, offers, send, startTurn, until, throughTerminal } =
         opened;
       yield* startTurn(1, false);
+      appendStatusSteps([
+        [14, 3, Buffer.from("start daemon")],
+        [15, 3, Buffer.from("I'll render once the fetch finishes.")],
+      ]);
       yield* throughTerminal;
       yield* send({
         sessionUpdate: "tool_call_update",
@@ -2739,14 +2767,27 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
       assert.deepEqual(opened.prompts[1]!.prompt, [{ type: "text", text: "Skip the build" }]);
 
       yield* send({ sessionUpdate: "tool_call_update", ...followUp, status: "completed" });
+      // A late wake PLANNER_RESPONSE(DONE) with no steer USER_INPUT must not complete the steer.
+      appendStatusSteps([[15, 3, Buffer.from("Late wake answer without processing the steer.")]]);
       yield* TestClock.adjust("16 minutes");
       const silent = yield* until((event) => event.type === "turn.terminal");
       const terminal = silent.at(-1);
       assert.equal(
         terminal?.type === "turn.terminal" && terminal.status,
         "failed",
-        "a silent steer prompt must still hit the inactivity timeout",
+        "a silent steer prompt must still hit the inactivity timeout even if a late wake reply completes",
       );
+      const steerStatuses = silent.flatMap((event) =>
+        event.type === "steer.updated" && event.messageId === "message-antigravity-steer"
+          ? [event.status]
+          : [],
+      );
+      assert.notInclude(
+        steerStatuses,
+        "completed",
+        "an unanswered steer must not be marked completed from a late wake planner response",
+      );
+      assert.equal(steerStatuses.at(-1), "pending");
     }).pipe(Effect.provide(layerSession)),
   );
 

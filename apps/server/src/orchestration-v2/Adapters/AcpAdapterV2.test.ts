@@ -14596,8 +14596,137 @@ describe("AcpAdapterV2", () => {
           assert.equal((yield* awaitFreshTurn(12)).terminal.status, "completed");
           assert.isFalse(yield* freshRuntime.hasPendingBackgroundWork!);
 
-          // 5. Watchdog isolation: a fresh detached pending tool discarded by hung user Turn 13
-          // stays off Turn 13 and must not refresh Turn 13's inactivity timer.
+          // 5. Direct replay of a pending wake edit onto a continuation without an intervening
+          // user turn must retain wake ownership and diff if the continuation settles before done.
+          yield* freshUpdateHandler!({
+            sessionId: "mock-session-1",
+            update: {
+              sessionUpdate: "tool_call",
+              toolCallId: "edit-wake-direct-replay",
+              title: "Direct replay edit",
+              kind: "edit",
+              status: "pending",
+              locations: [{ path: insidePath }],
+            },
+          });
+          assert.lengthOf(freshOffers, 6);
+          yield* freshUpdateHandler!({
+            sessionId: "mock-session-1",
+            update: {
+              sessionUpdate: "agent_message_chunk",
+              content: { type: "text", text: "Direct replay host wake" },
+            },
+          });
+          assert.lengthOf(freshOffers, 7);
+          assert.isTrue(Option.isSome(yield* freshOffers[6]!.dispatchIfCurrent!(Effect.void)));
+          yield* freshRuntime.startTurn(
+            makeTurnInput({
+              threadId: freshThreadId,
+              providerThread: freshProviderThread,
+              instanceId,
+              runtimePolicy,
+              now: yield* DateTime.now,
+              ordinal: 13,
+              messageCreatedBy: "agent",
+              messageCreationSource: "provider",
+              messageText: "Background task completed.",
+            }),
+          );
+          yield* freshUpdateHandler!({
+            sessionId: "mock-session-1",
+            update: {
+              sessionUpdate: "tool_call_content_chunk",
+              toolCallId: "edit-wake-direct-replay",
+              content: {
+                type: "diff",
+                changes: [{ operation: "modify", path: outsidePath }],
+                patch: { format: "unified", text: "+direct-replay-diff" },
+              },
+            },
+          });
+          yield* freshUpdateHandler!({
+            sessionId: "mock-session-1",
+            update: { sessionUpdate: "usage_update", size: 100, used: 18 },
+          });
+          yield* TestClock.adjust("3 seconds");
+          assert.equal((yield* awaitFreshTurn(13)).terminal.status, "completed");
+          assert.isFalse(yield* freshRuntime.hasPendingBackgroundWork!);
+          const turn14Gate = {
+            entered: yield* Deferred.make<void>(),
+            release: yield* Deferred.make<EffectAcpSchema.PromptResponse>(),
+          };
+          nextFreshPromptMode = turn14Gate;
+          yield* freshRuntime.startTurn(
+            makeTurnInput({
+              threadId: freshThreadId,
+              providerThread: freshProviderThread,
+              instanceId,
+              runtimePolicy,
+              now: yield* DateTime.now,
+              ordinal: 14,
+            }),
+          );
+          yield* Deferred.await(turn14Gate.entered);
+          yield* freshUpdateHandler!({
+            sessionId: "mock-session-1",
+            update: {
+              sessionUpdate: "tool_call_update",
+              toolCallId: "edit-wake-direct-replay",
+              status: "completed",
+            },
+          });
+          yield* freshUpdateHandler!({
+            sessionId: "mock-session-1",
+            update: { sessionUpdate: "usage_update", size: 100, used: 19 },
+          });
+          assert.lengthOf(freshOffers, 8);
+          yield* Deferred.succeed(turn14Gate.release, { stopReason: "end_turn" });
+          const freshTurn14 = yield* awaitFreshTurn(14);
+          assert.equal(freshTurn14.terminal.status, "completed");
+          assert.isFalse(
+            freshTurn14.events.some(
+              (event) =>
+                event.type === "turn_item.updated" &&
+                (event.turnItem.nativeItemRef?.nativeId?.endsWith("edit-wake-direct-replay") ??
+                  false),
+            ),
+            "terminal update for a directly replayed pending wake tool must stay off an active user turn",
+          );
+          assert.isTrue(Option.isSome(yield* freshOffers[7]!.dispatchIfCurrent!(Effect.void)));
+          yield* freshRuntime.startTurn(
+            makeTurnInput({
+              threadId: freshThreadId,
+              providerThread: freshProviderThread,
+              instanceId,
+              runtimePolicy,
+              now: yield* DateTime.now,
+              ordinal: 15,
+              messageCreatedBy: "agent",
+              messageCreationSource: "provider",
+              messageText: "Background task completed.",
+            }),
+          );
+          yield* TestClock.adjust("2 minutes");
+          const freshTurn15 = yield* awaitFreshTurn(15);
+          assert.equal(freshTurn15.terminal.status, "completed");
+          const directReplayItem = freshTurn15.events.findLast(
+            (event): event is Extract<typeof event, { type: "turn_item.updated" }> =>
+              event.type === "turn_item.updated" &&
+              event.turnItem.type === "file_change" &&
+              (event.turnItem.nativeItemRef?.nativeId?.endsWith("edit-wake-direct-replay") ??
+                false),
+          );
+          if (directReplayItem === undefined || directReplayItem.turnItem.type !== "file_change") {
+            return assert.fail(
+              "directly replayed pending wake edit must preserve edit kind and diff after settlement",
+            );
+          }
+          assert.equal(directReplayItem.turnItem.status, "completed");
+          assert.include(directReplayItem.turnItem.diffStr ?? "", "+direct-replay-diff");
+          assert.isFalse(yield* freshRuntime.hasPendingBackgroundWork!);
+
+          // 6. Watchdog isolation: a fresh detached pending tool discarded by hung user Turn 16
+          // stays off Turn 16 and must not refresh Turn 16's inactivity timer.
           yield* freshUpdateHandler!({
             sessionId: "mock-session-1",
             update: {
@@ -14609,9 +14738,9 @@ describe("AcpAdapterV2", () => {
               locations: [{ path: insidePath }],
             },
           });
-          assert.lengthOf(freshOffers, 6);
-          const turn13HungStarted = yield* Deferred.make<void>();
-          nextFreshPromptMode = { entered: turn13HungStarted };
+          assert.lengthOf(freshOffers, 8);
+          const turn16HungStarted = yield* Deferred.make<void>();
+          nextFreshPromptMode = { entered: turn16HungStarted };
           yield* freshRuntime.startTurn(
             makeTurnInput({
               threadId: freshThreadId,
@@ -14619,10 +14748,10 @@ describe("AcpAdapterV2", () => {
               instanceId,
               runtimePolicy,
               now: yield* DateTime.now,
-              ordinal: 13,
+              ordinal: 16,
             }),
           );
-          yield* Deferred.await(turn13HungStarted);
+          yield* Deferred.await(turn16HungStarted);
           yield* TestClock.adjust("55 seconds");
           yield* freshUpdateHandler!({
             sessionId: "mock-session-1",
@@ -14644,16 +14773,16 @@ describe("AcpAdapterV2", () => {
               },
             },
           });
-          // If wake-owned updates had refreshed Turn 13's lastProgressAt at 55s, +5s would not retire.
+          // If wake-owned updates had refreshed Turn 16's lastProgressAt at 55s, +5s would not retire.
           yield* TestClock.adjust("5 seconds");
-          const freshTurn13 = yield* awaitFreshTurn(13);
+          const freshTurn16 = yield* awaitFreshTurn(16);
           assert.equal(
-            freshTurn13.terminal.status,
+            freshTurn16.terminal.status,
             "failed",
             "delayed wake-owned tool updates and chunks must not refresh the user turn's inactivity timer even after discarding an unoffered wake buffer",
           );
           assert.isFalse(
-            freshTurn13.events.some(
+            freshTurn16.events.some(
               (event) =>
                 event.type === "turn_item.updated" &&
                 (event.turnItem.nativeItemRef?.nativeId?.endsWith("edit-wake-inactive") ?? false),
@@ -15382,6 +15511,7 @@ describe("AcpAdapterV2", () => {
             readonly release: Deferred.Deferred<void>;
           } | null = null;
           let emitWake502 = false;
+          let part1PromptCalls = 0;
 
           const instanceId = ProviderInstanceId.make("acp-test");
           const adapter = yield* makeAcpAdapterV2({
@@ -15469,11 +15599,15 @@ describe("AcpAdapterV2", () => {
                     }).pipe(Effect.andThen(runtime.handleSessionUpdate(handler))),
                   prompt: (_payload, promptOptions) =>
                     Effect.gen(function* () {
+                      part1PromptCalls += 1;
                       if (promptOptions?.dispatched !== undefined) {
                         yield* Deferred.succeed(promptOptions.dispatched, undefined);
                       }
-                      yield* Deferred.succeed(turn1PromptStarted, undefined);
-                      return yield* Deferred.await(turn1PromptGate);
+                      if (part1PromptCalls === 1) {
+                        yield* Deferred.succeed(turn1PromptStarted, undefined);
+                        return yield* Deferred.await(turn1PromptGate);
+                      }
+                      return { stopReason: "end_turn" as const };
                     }),
                 }),
               }),
@@ -15686,8 +15820,28 @@ describe("AcpAdapterV2", () => {
             .join("\n");
           assert.include(turn3Text, "Live tail C");
           assert.notInclude(turn3Text, "Wake before live replay");
-          // Post-replay interruption with zero remaining messages must still restore captured 502.
+          // Post-replay interruption with zero remaining messages must still restore captured 502
+          // and keep it preserved across an intervening ordinary user turn.
           yield* Deferred.await(offer3Ready);
+          yield* runtime.startTurn(
+            makeTurnInput({
+              threadId,
+              providerThread,
+              instanceId,
+              runtimePolicy,
+              now: yield* DateTime.now,
+              ordinal: 4,
+            }),
+          );
+          assert.equal(
+            (yield* awaitTurn(4)).terminal.status,
+            "completed",
+            "intervening ordinary user turn must complete cleanly without consuming the preserved wake 502",
+          );
+          assert.isTrue(
+            yield* runtime.hasPendingBackgroundWork!,
+            "preserved wake 502 continuation offer must remain pending after the intervening user turn",
+          );
           assert.isTrue(
             Option.isSome(yield* continuationOffers[2]!.dispatchIfCurrent!(Effect.void)),
           );
@@ -15698,28 +15852,28 @@ describe("AcpAdapterV2", () => {
               instanceId,
               runtimePolicy,
               now: yield* DateTime.now,
-              ordinal: 4,
+              ordinal: 5,
               messageCreatedBy: "agent",
               messageCreationSource: "provider",
               messageText: "Background task completed.",
             }),
           );
           yield* TestClock.adjust("3 seconds");
-          const turn4 = yield* awaitTurn(4);
+          const turn5 = yield* awaitTurn(5);
           assert.equal(
-            turn4.terminal.status,
+            turn5.terminal.status,
             "failed",
-            "interrupting post-replay reconcileOutlivingSubagents must still restore capturedWakeFailure onto the replacement continuation",
+            "interrupting post-replay reconcileOutlivingSubagents must still restore capturedWakeFailure onto the replacement continuation after an intervening user turn",
           );
-          assert.equal(turn4.terminal.failure?.message, "Preserved wake 502");
-          const turn4Text = turn4.events
+          assert.equal(turn5.terminal.failure?.message, "Preserved wake 502");
+          const turn5Text = turn5.events
             .filter(
               (event): event is Extract<typeof event, { type: "message.updated" }> =>
                 event.type === "message.updated" && event.message.role === "assistant",
             )
             .map((event) => event.message.text)
             .join("\n");
-          assert.notInclude(turn4Text, "Live tail C");
+          assert.notInclude(turn5Text, "Live tail C");
         }
 
         // Part 2: ACP v2 (followAgentWorkState) recovery preserves full agent_message offer
@@ -16858,6 +17012,66 @@ describe("AcpAdapterV2", () => {
             yield* runtime.hasPendingBackgroundWork!,
             "interrupting usage reconciliation with available_commands_update/config_option_update in the tail must leave hasPendingBackgroundWork false",
           );
+
+          // Detached completed compaction_update with no subsequent usage_update must publish
+          // contextUsage: null and prevent a stale caller providerThread from restoring usage 88.
+          yield* sessionUpdateHandler!({
+            sessionId: "mock-session-1",
+            update: {
+              sessionUpdate: "compaction_update",
+              compactionId: "cmp-detached-clear",
+              status: "completed",
+            },
+          });
+          yield* sessionUpdateHandler!({
+            sessionId: "mock-session-1",
+            update: { sessionUpdate: "session_info_update", title: "after-detached-compaction" },
+          });
+          const detachedCompactionUsages: Array<typeof providerThread.contextUsage> = [];
+          while (true) {
+            const event = yield* Queue.take(events);
+            if (event.type === "provider_thread.updated") {
+              detachedCompactionUsages.push(event.providerThread.contextUsage);
+              if (event.providerThread.nativeMetadata?.title === "after-detached-compaction") {
+                break;
+              }
+            }
+          }
+          assert.isAtLeast(detachedCompactionUsages.length, 2);
+          for (const usage of detachedCompactionUsages) {
+            assert.isNull(
+              usage,
+              "detached compaction_update must publish contextUsage: null instead of restoring cached usage",
+            );
+          }
+          yield* runtime.startTurn(
+            makeTurnInput({
+              threadId,
+              providerThread: {
+                ...providerThread,
+                contextUsage: { usedTokens: 88, maxTokens: 100 },
+              },
+              instanceId,
+              runtimePolicy,
+              now: yield* DateTime.now,
+              ordinal: 11,
+            }),
+          );
+          const turn11 = yield* awaitTurn(11);
+          assert.equal(turn11.terminal.status, "completed");
+          const turn11ThreadUsages = turn11.events
+            .filter(
+              (event): event is Extract<typeof event, { type: "provider_thread.updated" }> =>
+                event.type === "provider_thread.updated",
+            )
+            .map((event) => event.providerThread.contextUsage);
+          assert.isNotEmpty(turn11ThreadUsages);
+          for (const usage of turn11ThreadUsages) {
+            assert.isNull(
+              usage,
+              "next turn attachment must keep contextUsage null after detached compaction even with a stale providerThread snapshot",
+            );
+          }
         }
       }).pipe(Effect.provide(layerTest)),
   );

@@ -890,6 +890,77 @@ describe("watchAntigravityPromptOutcome", () => {
       } finally {
         NodeSqlite.DatabaseSync.prototype.prepare = originalPrepare;
       }
+      // Requiring USER_INPUT before completion prevents a late wake PLANNER_RESPONSE(DONE)
+      // from falsely completing an unanswered steer or pre-attach-wake turn.
+      const steerOwnershipCheck = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        progressBoundSessionId,
+      );
+      writeStatusSteps([[PLANNER_RESPONSE, 3, reply]]);
+      assert.isUndefined(
+        yield* steerOwnershipCheck(
+          { stopReason: "end_turn" },
+          { retired: true, requireUserInputBeforeComplete: true },
+        ),
+      );
+      assert.isUndefined(
+        yield* steerOwnershipCheck(
+          { stopReason: "end_turn" },
+          { reportProgress: true, requireUserInputBeforeComplete: true },
+        ),
+      );
+      writeStatusSteps([[USER_INPUT, 3, input]]);
+      assert.isUndefined(
+        yield* steerOwnershipCheck(
+          { stopReason: "end_turn" },
+          { retired: true, requireUserInputBeforeComplete: true },
+        ),
+      );
+      assert.isUndefined(
+        yield* steerOwnershipCheck(
+          { stopReason: "end_turn" },
+          { reportProgress: true, requireUserInputBeforeComplete: true },
+        ),
+      );
+      writeStatusSteps([[PLANNER_RESPONSE, 3, reply]]);
+      assert.equal(
+        yield* steerOwnershipCheck(
+          { stopReason: "end_turn" },
+          { retired: true, requireUserInputBeforeComplete: true },
+        ),
+        "completed",
+      );
+      assert.equal(
+        yield* steerOwnershipCheck(
+          { stopReason: "end_turn" },
+          { reportProgress: true, requireUserInputBeforeComplete: true },
+        ),
+        "completed",
+      );
+      // Even when the session DB is absent, an unresolved stopBeforeUserInputAfter upper bound
+      // must return inconclusive while a valid absent-DB same-session upper bound returns undefined.
+      const absentSessionId = "b84c5910-6320-41ef-a822-2b34f5c79e10";
+      const absentWakeCheck = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        absentSessionId,
+      );
+      const absentUserCheck = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        absentSessionId,
+      );
+      assert.equal(
+        yield* absentWakeCheck(
+          { stopReason: "end_turn" },
+          { stopBeforeUserInputAfter: () => () => Effect.undefined },
+        ),
+        "inconclusive",
+      );
+      assert.isUndefined(
+        yield* absentWakeCheck(
+          { stopReason: "end_turn" },
+          { stopBeforeUserInputAfter: () => absentUserCheck },
+        ),
+      );
       // The agent maps the SDK's QUOTA_EXHAUSTED stop reason to `refusal`.
       const refusal = yield* rawTurn([], { stopReason: "refusal" });
       assert.isUndefined(refusal?.evidenceId);
