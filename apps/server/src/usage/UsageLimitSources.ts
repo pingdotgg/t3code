@@ -162,6 +162,15 @@ export const make = Effect.gen(function* () {
             endpoint: `${url.origin}${url.pathname.replace(/(\/management\.html)?\/*$/i, "")}`,
           }
         : {}),
+      // A token or query can scope the dataset, and neither may reach clients, so only an
+      // anonymous bare URL names a source that environments share. Its path is kept as is.
+      ...(config.kind === "http" &&
+      url &&
+      /^https?:$/.test(url.protocol) &&
+      !url.search &&
+      config.managementKey === ""
+        ? { endpoint: `${url.origin}${url.pathname}` }
+        : {}),
       checkedAt,
     } as const;
     const managementKey = yield* readManagementKey(config);
@@ -202,7 +211,12 @@ export const make = Effect.gen(function* () {
       yield* Effect.logDebug("usage limit source read failed", { id, cause: accounts.failure });
       return { ...base, accounts: [], error: accounts.failure.detail };
     }
-    return { ...base, accounts: accounts.success };
+    const { unreadProviders } = accounts.success;
+    return {
+      ...base,
+      accounts: accounts.success.accounts,
+      ...(unreadProviders.length > 0 ? { unreadProviders } : {}),
+    };
   });
 
   const publish = Effect.fn("UsageLimitSources.publish")(function* (
@@ -226,7 +240,7 @@ export const make = Effect.gen(function* () {
     const snapshots = yield* Effect.forEach(
       entries,
       ([id, config]) => readSource(id as UsageLimitSourceId, config),
-      { concurrency: 4 },
+      { concurrency: "unbounded" },
     );
     yield* publish(keepLastGoodReadings(yield* Ref.get(stateRef), snapshots));
   }).pipe(refreshLock.withPermits(1), Effect.ignoreCause({ log: true }));

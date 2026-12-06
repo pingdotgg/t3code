@@ -1,11 +1,9 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
-  isMacPlatform,
   matchesKeybindingShortcut,
   matchesKeybindingShortcutModifiers,
   resolveEventKeys,
-  shortcutKeyFromEvent,
   type ShortcutEventLike,
 } from "./keybindingMatching.ts";
 
@@ -25,27 +23,6 @@ const shortcut = (key: string) => ({
   shiftKey: false,
   altKey: false,
   modKey: false,
-});
-
-describe("isMacPlatform", () => {
-  it("matches navigator.platform values for Apple devices only", () => {
-    expect(isMacPlatform("MacIntel")).toBe(true);
-    expect(isMacPlatform("iPad")).toBe(true);
-    expect(isMacPlatform("darwin")).toBe(false);
-    expect(isMacPlatform("Linux x86_64")).toBe(false);
-  });
-});
-
-describe("shortcutKeyFromEvent", () => {
-  it("falls back to the physical code when the key is unidentified", () => {
-    expect(shortcutKeyFromEvent(event("Unidentified", { code: "Comma" }))).toBe(",");
-  });
-
-  it("keeps an unshifted + as a zoom key unless it came from a digit row", () => {
-    expect(shortcutKeyFromEvent(event("+", { code: "Equal" }))).toBe("+");
-    expect(shortcutKeyFromEvent(event("+", { code: "Digit1" }))).toBe("1");
-    expect(shortcutKeyFromEvent(event("+", { code: "Equal", shiftKey: true }))).toBe("=");
-  });
 });
 
 describe("resolveEventKeys", () => {

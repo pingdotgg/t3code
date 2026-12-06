@@ -24,8 +24,13 @@ import {
 } from "@t3tools/contracts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
+import * as Stream from "effect/Stream";
+import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import { RpcClient, RpcSerialization } from "effect/rpc";
 import { Socket } from "effect/socket";
@@ -38,7 +43,25 @@ export const uuid = Effect.flatMap(SecureRandom.SecureRandom, (random) => random
 
 export class EnvironmentError extends Schema.TaggedError<EnvironmentError>()("EnvironmentError", {
   message: Schema.String,
+  cause: Schema.optional(Schema.Defect()),
 }) {}
+
+/**
+ * Spawns `command` with its stdout and stderr written to `logPath`. The log keeps draining until
+ * the process has stopped, so its shutdown output is kept.
+ */
+export const spawnLogged = Effect.fn("environment.spawnLogged")(function* (
+  command: ChildProcess.Command,
+  logPath: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  // Closes after the process's own finalizer, which was registered later.
+  const logs = yield* Scope.fork(yield* Effect.scope);
+  const handle = yield* spawner.spawn(command);
+  yield* handle.all.pipe(Stream.run(fs.sink(logPath)), Effect.ignore, Effect.forkIn(logs));
+  return handle;
+});
 
 export const freePort = () =>
   Effect.callback<number>((resume) => {
@@ -151,34 +174,37 @@ export const startEnvironment = Effect.fn("environment.start")(function* (
   const home = NodePath.join(input.baseDir, "home");
   NodeFS.mkdirSync(home, { recursive: true });
   const port = yield* freePort();
-  const log = NodeFS.openSync(NodePath.join(input.baseDir, "server.log"), "w");
-  yield* Effect.acquireRelease(
-    Effect.sync(() =>
-      NodeChildProcess.spawn(
-        "node",
-        [
-          "apps/server/src/bin.ts",
-          "serve",
-          "--host",
-          "0.0.0.0",
-          "--port",
-          String(port),
-          "--base-dir",
-          input.baseDir,
-          "--no-browser",
-          "--log-level",
-          "warn",
-          workspace,
-        ],
-        // A scratch HOME keeps the user's own skills and config out of the app under test.
-        {
-          cwd: REPO_ROOT,
-          stdio: ["ignore", log, log],
-          env: { ...process.env, ...input.serverEnv, HOME: home },
-        },
-      ),
+  yield* spawnLogged(
+    ChildProcess.make(
+      "node",
+      [
+        "apps/server/src/bin.ts",
+        "serve",
+        "--host",
+        "0.0.0.0",
+        "--port",
+        String(port),
+        "--base-dir",
+        input.baseDir,
+        "--no-browser",
+        "--log-level",
+        "warn",
+        workspace,
+      ],
+      // A scratch HOME keeps the user's own skills and config out of the app under test.
+      {
+        cwd: REPO_ROOT,
+        stdin: "ignore",
+        extendEnv: true,
+        env: { ...input.serverEnv, HOME: home },
+        forceKillAfter: "10 seconds",
+      },
     ),
-    (child) => Effect.sync(() => child.kill("SIGTERM")),
+    NodePath.join(input.baseDir, "server.log"),
+  ).pipe(
+    Effect.mapError(
+      (cause) => new EnvironmentError({ message: "Starting the server failed.", cause }),
+    ),
   );
   yield* waitForPort(port);
   const origin = `http://127.0.0.1:${port}`;
@@ -326,6 +352,25 @@ export const startEnvironment = Effect.fn("environment.start")(function* (
     return yield* new EnvironmentError({ message: `Thread ${threadId} never settled.` });
   });
 
+  /** Whether a message with `text` is persisted in the thread; false when none lands in 30 seconds. */
+  const delivered = Effect.fn("environment.delivered")(function* (
+    threadId: ThreadId,
+    text: string,
+  ) {
+    const head = yield* client["orchestration.subscribeThread"]({ threadId }).pipe(
+      Stream.filter((item) =>
+        item.kind === "snapshot"
+          ? item.projection.messages.some((message) => message.text === text)
+          : item.kind === "event" &&
+            item.event.type === "message.updated" &&
+            item.event.payload.text === text,
+      ),
+      Stream.runHead,
+      Effect.timeoutOption("30 seconds"),
+    );
+    return Option.isSome(Option.flatten(head));
+  });
+
   /** A settled thread of `turns` request and reply pairs, for scroll and jank cases. */
   const longThread = Effect.fn("environment.longThread")(function* (title: string, turns: number) {
     const threadId = yield* launch(title, "Summarize the module. [[eval:stream:400:0]]");
@@ -385,6 +430,8 @@ export const startEnvironment = Effect.fn("environment.start")(function* (
       for (const thread of threads)
         if ((yield* projection(thread.id)).runs.length) yield* settled(thread.id);
     }),
+    createEmptyThread: (title: string) => create(title),
+    delivered,
     waitForPendingInput: (threadId: ThreadId) =>
       until("a pending question", threadId, (value) =>
         value.runtimeRequests.find((request) => request.status === "pending"),

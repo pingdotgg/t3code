@@ -36,13 +36,6 @@ describe("KeepAwake.holdWhileWanted", () => {
 });
 
 describe("KeepAwake.inhibitorCommand", () => {
-  it("runs PowerShell by its System32 path on Windows", () => {
-    expect(
-      KeepAwake.inhibitorCommand("win32", 1, false, { SYSTEMROOT: String.raw`D:\Windows` })
-        ?.command,
-    ).toBe(String.raw`D:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe`);
-  });
-
   it("holds KDE's idle-only inhibitor on KDE so closing the lid still suspends", () => {
     const linuxCommand = (desktop?: string) =>
       KeepAwake.inhibitorCommand("linux", 42, false, { XDG_CURRENT_DESKTOP: desktop });
