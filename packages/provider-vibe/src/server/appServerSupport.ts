@@ -171,6 +171,11 @@ export const serveVibeFileTool = Effect.fn("VibeAppServer.serveFileTool")(functi
   }
   const content = record["content"];
   if (typeof content !== "string") return yield* refuse("invalid_params", "content is required");
+  // Writing to a FIFO or device can block forever, and the protocol reader awaits this handler.
+  const existing = yield* Effect.option(fileSystem.stat(resolved));
+  if (Option.isSome(existing) && existing.value.type !== "File") {
+    return yield* refuse("invalid_params", "path must identify a regular file");
+  }
   yield* fileSystem.writeFileString(resolved, content).pipe(
     Effect.mapError(
       (cause) =>

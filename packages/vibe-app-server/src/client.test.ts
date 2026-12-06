@@ -214,6 +214,11 @@ describe("VibeAppServerClient over in-memory stdio", () => {
         yield* client.initialized();
 
         const account = yield* client.accountRead("s1");
+        // `initialized` is a notification: the fake server records only frames that carry an id.
+        expect(seenRequests.map((request) => request.method)).toEqual([
+          "initialize",
+          "account/read",
+        ]);
         expect(account.status).toBe("ready");
         expect(account.budget?.usagePercentage).toBe(12.5);
         expect((yield* client.sessionList()).items[0]?.tokenUsage?.cachedInputTokens).toBe(90);

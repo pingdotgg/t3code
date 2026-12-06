@@ -167,6 +167,12 @@ const uvAnswers = (toolDir: string) => (_command: string, args: ReadonlyArray<st
   return { stdout: `${toolDir}\n` };
 };
 
+function uvConfigHome() {
+  const home = makeTempDir("vibe-uv-config");
+  NodeFS.mkdirSync(NodePath.join(home, "uv"), { recursive: true });
+  NodeFS.writeFileSync(NodePath.join(home, "uv", "uv.toml"), "");
+  return home;
+}
 const PYPI_STUB = Effect.succeed("9.9.9" as string | null);
 const canManageUvOnHost = HostProcess.Platform.defaultValue() !== "win32";
 
@@ -225,6 +231,11 @@ it.layer(Layer.mergeAll(NodeServices.layer, Layer.succeed(HostProcess.Environmen
     it.effect.each([
       { name: "pinned", receipt: receipt(pinnedRequirement), env: {} },
       { name: "a custom index", receipt: receipt(), env: { UV_INDEX_URL: "https://example.test" } },
+      {
+        name: "a user-level uv.toml",
+        receipt: receipt(),
+        env: { XDG_CONFIG_HOME: uvConfigHome() },
+      },
     ])(
       "keeps uv installs with $name on manual updates on Unix",
       (input) =>

@@ -174,11 +174,25 @@ export const makeVibeMaintenanceResolver = (
             const receipt = yield* fileSystem
               .readFileString(path.join(installDir, "uv-receipt.toml"))
               .pipe(Effect.orElseSucceed(() => null));
+            // `uv tool` also reads user and system uv.toml, which can redirect or cap a resolve.
+            const userConfigDir =
+              env.XDG_CONFIG_HOME || (env.HOME ? path.join(env.HOME, ".config") : "");
+            const configDirs = [
+              userConfigDir,
+              ...(env.XDG_CONFIG_DIRS || "/etc/xdg").split(":"),
+              "/etc",
+            ].filter((dir) => dir !== "");
+            const configured = yield* Effect.forEach(configDirs, (dir) =>
+              fileSystem
+                .exists(path.join(dir, "uv", "uv.toml"))
+                .pipe(Effect.orElseSucceed(() => true)),
+            );
             // uv upgrades retain the requirement and resolver options from installation.
             if (
               receipt === null ||
               !isUnconstrainedVibeUvReceipt(receipt) ||
-              UV_CUSTOM_SOURCE_ENV.some((key) => env[key])
+              UV_CUSTOM_SOURCE_ENV.some((key) => env[key]) ||
+              configured.includes(true)
             ) {
               return manual({
                 installPath: context.realCommandPath,
