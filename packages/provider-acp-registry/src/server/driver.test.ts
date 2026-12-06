@@ -919,7 +919,8 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
             mode === "credentials" ? "credentials" : true,
           ),
         );
-        yield* Fiber.join(initialized);
+        const snapshot = yield* Fiber.join(initialized);
+        expect(Option.getOrThrow(snapshot).message).toBeUndefined();
         expect(yield* fs.exists(credential + ".created")).toBe(false);
         viewed = [
           { nativeId: "primary", cwd },

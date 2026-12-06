@@ -22,6 +22,7 @@ import * as Effect from "effect/Effect";
 import * as Function from "effect/Function";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
+import * as Schedule from "effect/Schedule";
 import * as Semaphore from "effect/Semaphore";
 
 import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
@@ -213,10 +214,11 @@ export const layerSessionAccessChanges = Layer.effectDiscard(
             ),
             queuedAtDenial,
           ).pipe(
-            Effect.andThen(recorded),
-            Effect.catch((cause) =>
+            Effect.tapError((cause) =>
               Effect.logError("Could not update disconnected conversation", cause._tag),
             ),
+            Effect.retry({ schedule: Schedule.spaced("1 second") }),
+            Effect.andThen(recorded),
           ),
       ),
       Effect.forkScoped,

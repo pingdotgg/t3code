@@ -918,11 +918,20 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
           Effect.provideService(SecureRandom.SecureRandom, random),
           Effect.option,
         );
-        if (Option.isNone(initialized)) return { provider: base, modelsFromModelSelect: false };
+        if (Option.isNone(initialized))
+          return {
+            provider: {
+              ...base,
+              status: "warning" as const,
+              message: "The ACP agent did not complete initialization. Refresh to try again.",
+            },
+            modelsFromModelSelect: false,
+          };
         const capabilities = initialized.value.agentCapabilities;
+        const { message: _progress, ...ready } = base;
         return {
           provider: {
-            ...base,
+            ...ready,
             setup: {
               ...base.setup,
               canInstall: false,

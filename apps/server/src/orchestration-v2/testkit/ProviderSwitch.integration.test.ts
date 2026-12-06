@@ -814,8 +814,25 @@ describe("orchestration v2 provider switching", () => {
           const sql = yield* SqlClient.SqlClient;
           const commands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
           const reconcile = yield* Deferred.make<void>();
+          const projections = yield* ProjectionStore.ProjectionStoreV2;
+          let failRead = !fresh;
           yield* Layer.build(
             ProviderAuthService.layerSessionAccessChanges.pipe(
+              Layer.provide(
+                Layer.succeed(ProjectionStore.ProjectionStoreV2, {
+                  ...projections,
+                  findNativeSessionBindings: (instanceId, nativeId) =>
+                    Effect.suspend(() => {
+                      if (failRead) {
+                        failRead = false;
+                        return Effect.fail(
+                          new ProjectionStore.ProjectionStoreReadError({ threadId }),
+                        );
+                      }
+                      return projections.findNativeSessionBindings(instanceId, nativeId);
+                    }),
+                }),
+              ),
               Layer.provide(
                 Layer.succeed(ThreadCommandExecutor.ThreadCommandExecutor, {
                   ...commands,
