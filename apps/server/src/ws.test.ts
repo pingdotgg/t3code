@@ -533,12 +533,25 @@ it.effect("shell groups read distinct threads once and keep each event's own seq
     );
     shellReads.length = 0;
     batchFails = false;
-    assert.deepEqual(yield* collectSummary(after), [
-      ["thread.removed", archived, "thread:archived"],
-      ["project.updated", projectUpdated, project.id],
-      ["thread.removed", missing, "thread:missing"],
-      ["thread.updated", longGapHead, "thread:active"],
-    ]);
+    const longGapItems = Array.from(yield* collect(after));
+    assert.deepEqual(
+      longGapItems.flatMap((item): ReadonlyArray<ReadonlyArray<string | number>> =>
+        item.kind === "thread.updated"
+          ? [[item.kind, item.sequence, item.thread.id]]
+          : item.kind === "thread.removed"
+            ? [[item.kind, item.sequence, item.threadId]]
+            : item.kind === "project.updated"
+              ? [[item.kind, item.sequence, item.project.id]]
+              : [],
+      ),
+      [
+        ["thread.removed", archived, "thread:archived"],
+        ["project.updated", projectUpdated, project.id],
+        ["thread.removed", missing, "thread:missing"],
+        ["thread.updated", longGapHead, "thread:active"],
+      ],
+    );
+    assert.deepEqual(longGapItems.at(-1), { kind: "synchronized", throughSequence: longGapHead });
     assert.deepEqual(shellReads, [["thread:archived", "thread:missing", "thread:active"]]);
   }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
 );
@@ -623,14 +636,16 @@ it.effect(
       const afterFiltered = yield* insertFilteredSubagentMessages(900);
       assert.equal(afterFiltered, 10_900);
 
-      let failProjectLookup = false;
-      const runShell = (input: Parameters<typeof subscribeOrchestrationV2Shell>[0]) =>
+      const runShell = (
+        input: Parameters<typeof subscribeOrchestrationV2Shell>[0],
+        eventStore: OrchestrationEventStore.OrchestrationEventStore["Service"] = {
+          ...store,
+          streamProjectedApplicationEvents: () => Stream.empty,
+        },
+      ) =>
         subscribeOrchestrationV2Shell(input).pipe(
           Effect.flatMap(Stream.runCollect),
-          Effect.provideService(OrchestrationEventStore.OrchestrationEventStore, {
-            ...store,
-            streamProjectedApplicationEvents: () => Stream.empty,
-          }),
+          Effect.provideService(OrchestrationEventStore.OrchestrationEventStore, eventStore),
           Effect.provideService(ThreadManagement.ThreadManagementService, {
             listActiveSubagentThreadIds: () => Effect.succeed([subagentId]),
             listActiveShellIndex: () => Effect.succeed([]),
@@ -648,8 +663,7 @@ it.effect(
             listShells: () => Effect.succeed([]),
           } as unknown as ProjectStore.ProjectStoreV2["Service"]),
           Effect.provideService(ProjectService.ProjectService, {
-            getShell: () =>
-              failProjectLookup ? Effect.fail("project read failed") : Effect.succeedSome(project),
+            getShell: () => Effect.succeedSome(project),
           } as unknown as ProjectService.ProjectService["Service"]),
           Effect.provideServiceEffect(
             ProjectEnrichment.ProjectEnrichmentService,
@@ -739,51 +753,173 @@ it.effect(
       assert.deepEqual(staleResume, [{ kind: "snapshot-required" }]);
 
       // 3. A mid-replay projection failure fails the stream and never emits synchronized.
-      failProjectLookup = true;
-      const emittedBeforeFailure: Array<unknown> = [];
-      const failedExit = yield* subscribeOrchestrationV2Shell({
-        afterSequence: afterFiltered,
-        httpSnapshotFallback: true,
-        requestCompletionMarker: true,
-      }).pipe(
-        Effect.flatMap((stream) =>
-          stream.pipe(
-            Stream.tap((item) =>
-              Effect.sync(() => {
-                emittedBeforeFailure.push(item);
-              }),
+      const runFailingReplay = (afterSequence: number) =>
+        Effect.gen(function* () {
+          const emittedBeforeFailure: Array<unknown> = [];
+          const exit = yield* subscribeOrchestrationV2Shell({
+            afterSequence,
+            httpSnapshotFallback: true,
+            requestCompletionMarker: true,
+          }).pipe(
+            Effect.flatMap((stream) =>
+              stream.pipe(
+                Stream.tap((item) =>
+                  Effect.sync(() => {
+                    emittedBeforeFailure.push(item);
+                  }),
+                ),
+                Stream.runDrain,
+              ),
             ),
-            Stream.runDrain,
-          ),
-        ),
-        Effect.provideService(OrchestrationEventStore.OrchestrationEventStore, {
-          ...store,
-          streamProjectedApplicationEvents: () => Stream.empty,
+            Effect.provideService(OrchestrationEventStore.OrchestrationEventStore, {
+              ...store,
+              streamProjectedApplicationEvents: () => Stream.empty,
+            }),
+            Effect.provideService(ThreadManagement.ThreadManagementService, {
+              listActiveSubagentThreadIds: () => Effect.succeed([subagentId]),
+            } as unknown as ThreadManagement.ThreadManagementService["Service"]),
+            Effect.provideService(ProjectStore.ProjectStoreV2, {
+              listShells: () => Effect.succeed([]),
+            } as unknown as ProjectStore.ProjectStoreV2["Service"]),
+            Effect.provideService(ProjectService.ProjectService, {
+              getShell: () => Effect.fail("project read failed"),
+            } as unknown as ProjectService.ProjectService["Service"]),
+            Effect.provideServiceEffect(
+              ProjectEnrichment.ProjectEnrichmentService,
+              PubSub.unbounded().pipe(
+                Effect.map(
+                  (changes) =>
+                    ({
+                      subscribeChanges: PubSub.subscribe(changes),
+                    }) as unknown as ProjectEnrichment.ProjectEnrichmentService["Service"],
+                ),
+              ),
+            ),
+            Effect.exit,
+          );
+          assert.isTrue(Exit.isFailure(exit));
+          assert.deepEqual(emittedBeforeFailure, []);
+        });
+      yield* runFailingReplay(afterFiltered);
+
+      // 4. Changed-key replay (> 1,000 events in ShellChangeLog) certifies throughSequence on
+      //    both visible+filtered and all-filtered/empty replays, and never on failed or evicted resumes.
+      const publishRange = (fromExclusive: number, throughInclusive: number) =>
+        store
+          .readApplicationEvents({
+            afterSequence: fromExclusive,
+            throughSequence: throughInclusive,
+          })
+          .pipe(Stream.runCollect, Effect.flatMap(store.publishCommitted));
+      yield* publishRange(baseline - 1, afterSecondGap);
+
+      const changesWithVisible = Array.from(
+        yield* runShell({
+          afterSequence: baseline,
+          httpSnapshotFallback: true,
+          requestCompletionMarker: true,
         }),
-        Effect.provideService(ThreadManagement.ThreadManagementService, {
-          listActiveSubagentThreadIds: () => Effect.succeed([subagentId]),
-        } as unknown as ThreadManagement.ThreadManagementService["Service"]),
-        Effect.provideService(ProjectStore.ProjectStoreV2, {
-          listShells: () => Effect.succeed([]),
-        } as unknown as ProjectStore.ProjectStoreV2["Service"]),
-        Effect.provideService(ProjectService.ProjectService, {
-          getShell: () => Effect.fail("project read failed"),
-        } as unknown as ProjectService.ProjectService["Service"]),
-        Effect.provideServiceEffect(
-          ProjectEnrichment.ProjectEnrichmentService,
-          PubSub.unbounded().pipe(
-            Effect.map(
-              (changes) =>
-                ({
-                  subscribeChanges: PubSub.subscribe(changes),
-                }) as unknown as ProjectEnrichment.ProjectEnrichmentService["Service"],
-            ),
-          ),
-        ),
-        Effect.exit,
       );
-      assert.isTrue(Exit.isFailure(failedExit));
-      assert.deepEqual(emittedBeforeFailure, []);
+      assert.deepEqual(
+        changesWithVisible.map((item) =>
+          item.kind === "project.updated" ? { kind: item.kind, sequence: item.sequence } : item,
+        ),
+        [
+          { kind: "project.updated", sequence: visible },
+          { kind: "synchronized", throughSequence: afterSecondGap },
+        ],
+      );
+
+      // Changed-key replay mid-projection failure never emits synchronized.
+      yield* runFailingReplay(baseline);
+
+      // Purely filtered > 1,000-event changed-key replay emits only synchronized(throughSequence).
+      const afterLongFiltered = yield* insertFilteredSubagentMessages(1_050);
+      yield* publishRange(afterSecondGap, afterLongFiltered);
+      const changesAllFiltered = Array.from(
+        yield* runShell({
+          afterSequence: afterSecondGap,
+          httpSnapshotFallback: true,
+          requestCompletionMarker: true,
+        }),
+      );
+      assert.deepEqual(changesAllFiltered, [
+        { kind: "synchronized", throughSequence: afterLongFiltered },
+      ]);
+
+      // Oversize event replay falls back to verified changed-key replay when covered, or refuses when not.
+      const oversizeStore: OrchestrationEventStore.OrchestrationEventStore["Service"] = {
+        ...store,
+        streamProjectedApplicationEvents: () => Stream.empty,
+        getReplayStats: () => Effect.succeed({ eventCount: 1, rawPayloadBytes: 9 * 1024 * 1024 }),
+      };
+      const oversizeCovered = Array.from(
+        yield* runShell(
+          {
+            afterSequence: afterSecondGap,
+            httpSnapshotFallback: true,
+            requestCompletionMarker: true,
+          },
+          oversizeStore,
+        ),
+      );
+      assert.deepEqual(oversizeCovered, [
+        { kind: "synchronized", throughSequence: afterLongFiltered },
+      ]);
+
+      // Evicting the cursor from ShellChangeLog (> 50 distinct keys) forces snapshot-required or an
+      // authoritative snapshot without throughSequence.
+      const evictedHead = yield* sql.withTransaction(
+        Effect.gen(function* () {
+          let last = afterLongFiltered;
+          for (let index = 0; index < 51; index++) {
+            const evictProjectId = ProjectId.make(`project:evict:${index}`);
+            const version = nextVersion++;
+            const [row] = yield* sql<{ sequence: number }>`
+              INSERT INTO orchestration_events (
+                event_id, aggregate_kind, stream_id, stream_version, event_type,
+                occurred_at, actor_kind, payload_json, metadata_json, application_event_version
+              ) VALUES (
+                ${`filtered-replay:evict:${version}`}, 'project', ${evictProjectId}, 0,
+                'project.meta-updated', ${now}, 'server',
+                ${JSON.stringify({ projectId: evictProjectId, updatedAt: now })}, '{}', 2
+              ) RETURNING sequence
+            `;
+            last = row!.sequence;
+          }
+          return last;
+        }),
+      );
+      yield* publishRange(afterLongFiltered, evictedHead);
+      const evictedRefused = Array.from(
+        yield* runShell({
+          afterSequence: baseline,
+          httpSnapshotFallback: true,
+          requestCompletionMarker: true,
+        }),
+      );
+      assert.deepEqual(evictedRefused, [{ kind: "snapshot-required" }]);
+      const evictedSnapshot = Array.from(
+        yield* runShell({
+          afterSequence: baseline,
+          requestCompletionMarker: true,
+        }),
+      );
+      assert.deepEqual(
+        evictedSnapshot.map((item) => (item.kind === "synchronized" ? item : { kind: item.kind })),
+        [{ kind: "snapshot" }, { kind: "synchronized" }],
+      );
+      const oversizeEvicted = Array.from(
+        yield* runShell(
+          {
+            afterSequence: afterLongFiltered,
+            httpSnapshotFallback: true,
+            requestCompletionMarker: true,
+          },
+          oversizeStore,
+        ),
+      );
+      assert.deepEqual(oversizeEvicted, [{ kind: "snapshot-required" }]);
     }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
 );
 
@@ -2543,7 +2679,10 @@ it.effect.each(["thread", "shell"] as const)(
         const stream =
           scope === "thread"
             ? yield* subscribeOrchestrationV2Thread({ threadId, afterSequence: first!.sequence })
-            : yield* subscribeOrchestrationV2Shell({ afterSequence: first!.sequence });
+            : yield* subscribeOrchestrationV2Shell({
+                afterSequence: first!.sequence,
+                requestCompletionMarker: true,
+              });
         return stream;
       }).pipe(
         Effect.provideService(Statement.CurrentTransformer, gateReplayRead),

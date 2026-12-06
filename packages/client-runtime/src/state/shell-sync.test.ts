@@ -1713,6 +1713,69 @@ describe("environment shell cold start", () => {
         yield* Queue.offer(fourth.events, { kind: "synchronized" });
         const afterLegacy = yield* h.liveAt(11_001);
         expect(Option.getOrThrow(afterLegacy.snapshot)).toBe(bundledSnapshot);
+
+        // Midstream authoritative snapshot with a later cursor followed by an older marker
+        // (separate chunks and bundled in one chunk) keeps the snapshot's cursor and rows.
+        yield* h.connect(FAMILY_CONFIG);
+        const fifth = yield* Queue.take(h.subscriptions);
+        expect(fifth.input).toMatchObject({ afterSequence: 11_001 });
+        const midstreamSnapshot = {
+          ...bundledSnapshot,
+          snapshotSequence: 11_500,
+          threads: [{ ...v2ThreadShell, title: "Midstream snapshot" }],
+        };
+        yield* Queue.offer(fifth.events, { kind: "snapshot", snapshot: midstreamSnapshot });
+        yield* SubscriptionRef.changes(h.shellState).pipe(
+          Stream.filter((state) =>
+            Option.exists(state.snapshot, (snapshot) => snapshot.snapshotSequence === 11_500),
+          ),
+          Stream.runHead,
+        );
+        yield* Queue.offer(fifth.events, { kind: "synchronized", throughSequence: 11_200 });
+        const afterMidstream = yield* h.liveAt(11_500);
+        expect(Option.getOrThrow(afterMidstream.snapshot).threads[0]?.title).toBe(
+          "Midstream snapshot",
+        );
+        // Stale delta <= 11_500 is ignored; live delta at 11_501 applies.
+        yield* Queue.offerAll(fifth.events, [
+          {
+            kind: "thread.updated",
+            sequence: 11_400,
+            location: "active",
+            thread: { ...v2ThreadShell, title: "Stale delta" },
+          },
+          {
+            kind: "thread.updated",
+            sequence: 11_501,
+            location: "active",
+            thread: { ...v2ThreadShell, title: "Live after midstream" },
+          },
+        ]);
+        const afterLive = yield* h.liveAt(11_501);
+        expect(Option.getOrThrow(afterLive.snapshot).threads[0]?.title).toBe(
+          "Live after midstream",
+        );
+
+        // Authoritative snapshot + older or higher throughSequence in one chunk never lets
+        // throughSequence overwrite the authoritative snapshot's cursor.
+        yield* h.connect(FAMILY_CONFIG);
+        const sixth = yield* Queue.take(h.subscriptions);
+        expect(sixth.input).toMatchObject({ afterSequence: 11_501 });
+        yield* Queue.offerAll(sixth.events, [
+          {
+            kind: "snapshot",
+            snapshot: {
+              ...bundledSnapshot,
+              snapshotSequence: 11_700,
+              threads: [{ ...v2ThreadShell, title: "Authoritative rewind" }],
+            },
+          },
+          { kind: "synchronized", throughSequence: 11_900 },
+        ]);
+        const afterAuthoritativeBundled = yield* h.liveAt(11_700);
+        expect(Option.getOrThrow(afterAuthoritativeBundled.snapshot).threads[0]?.title).toBe(
+          "Authoritative rewind",
+        );
       }),
   );
 

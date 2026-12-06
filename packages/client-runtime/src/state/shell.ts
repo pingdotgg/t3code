@@ -174,6 +174,8 @@ interface ShellSubscription {
   readonly identity: ShellOriginIdentity | null;
   /** Set on pipelined opening sessions until initialConfig validates environmentId and flags. */
   readonly verification?: Deferred.Deferred<OpeningVerification>;
+  /** Once an authoritative WS snapshot lands on this attempt, throughSequence must not advance past it. */
+  readonly receivedAuthoritativeSnapshot?: boolean;
 }
 
 function shellIdentity(
@@ -571,10 +573,13 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
       flushDeltas();
       if (item.kind === "synchronized") {
         if (Option.isSome(next.snapshot)) {
+          const wasWaiting = waiting;
           waiting = false;
           const currentSnapshot = next.snapshot.value;
           const snapshot =
+            wasWaiting &&
             allowThroughSequence &&
+            !receivedAuthoritativeSnapshot &&
             item.throughSequence !== undefined &&
             item.throughSequence > currentSnapshot.snapshotSequence
               ? { ...currentSnapshot, snapshotSequence: item.throughSequence }
@@ -655,7 +660,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
         identity === null ? undefined : { ...identity, snapshotAt: yield* Clock.currentTimeMillis };
       yield* Ref.set(origin, nextOrigin);
     }
-    if (next === initial) return;
+    if (next === initial) return receivedAuthoritativeSnapshot;
     if (pendingLinkIds !== undefined && Option.isSome(next.snapshot)) {
       pendingLinkRows =
         pendingLinkIds.size === 0
@@ -672,6 +677,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
     if (next.snapshot !== initial.snapshot && Option.isSome(next.snapshot)) {
       yield* Queue.offer(persistence, next.snapshot.value);
     }
+    return receivedAuthoritativeSnapshot;
   });
 
   const applyItems = Effect.fn("EnvironmentShellState.applyItems")(function* (
@@ -708,13 +714,21 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
           input === subscription.input ? [item] : [],
         );
         if (matchedItems.length === 0) return;
-        yield* applyLocked(
+        const receivedAuthoritativeSnapshot = yield* applyLocked(
           matchedItems,
           subscription.identity,
           undefined,
           subscription.session,
-          subscription.input.afterSequence !== undefined,
+          subscription.input.afterSequence !== undefined &&
+            subscription.receivedAuthoritativeSnapshot !== true,
         );
+        if (receivedAuthoritativeSnapshot) {
+          yield* Ref.update(activeSubscription, (active) =>
+            active?.attemptId === subscription.attemptId
+              ? { ...active, receivedAuthoritativeSnapshot: true }
+              : active,
+          );
+        }
         if (
           !(yield* Ref.get(awaitingCompletion)) ||
           (yield* Ref.get(activeSubscription))?.attemptId !== subscription.attemptId
