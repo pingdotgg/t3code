@@ -6739,6 +6739,7 @@
   "646a8bc95b317f8c": "Thread kopieren",
   "a9d175e987c826db": "Pull Request mit Thread verknüpfen",
   "521642b9445bb6f1": "Verknüpfte Elemente anzeigen",
+  "1157f537c401b4c1": "Subagenten anzeigen",
   "ee6c5844f9bfa854": "Mit Gast teilen",
   "2d3d7b18b952105e": "Agentensitzung neu starten",
   "9f8126ae246984b2": "Die Agentensitzung wird neu gestartet",
@@ -7749,12 +7750,14 @@
   "8bd90cda18ebade3": "Der Branch dieses Threads hat noch keinen Pull Request.",
   "a6eca6c52b605d23": "Dieser Thread hat keine verknüpften Elemente.",
   "7c0ef22b4d86d3b2": "Geräte sind nur aus einem Thread verfügbar.",
+  "812a2837be6f89a7": "Dieser Thread hat noch keine Subagenten.",
   "55c60f20f43cc38d": "Nur in der Desktop-App verfügbar.",
   "867cd06c54968cc5": "Verfügbar, wenn ein Projekt geöffnet ist.",
   "087a6522627d7159": "Verfügbar für Git-Repositorys.",
   "73b40c54f292b3df": "Noch kein Pull Request auf diesem Branch.",
   "e5fd2e5bc474f6f6": "Keine verknüpften Elemente verfügbar.",
   "386a6a7a91f8971f": "Aus einem Thread verfügbar.",
+  "af78759c2937cec5": "In diesem Thread gibt es noch keine Subagenten.",
   "a431afada3e32d25": "Nach der ersten Nachricht verfügbar.",
   "e16e8202786b7d0a": "Tab-Ton einschalten",
   "b9a80f392159f169": "Tab stummschalten",
@@ -7765,6 +7768,8 @@
   "3b14d39c5094189f": "Verknüpfte Elemente",
   "1764defd1d3b1deb": "Gerät",
   "c3117cc485d775d5": "Einen iOS-Simulator oder Android-Emulator ansehen.",
+  "9a471246c0b75e69": "Subagenten",
+  "87c43dba480dd8e0": "Subagenten beobachten und öffnen, die für diesen Thread laufen.",
   "e00d3a5841d2ccdc": "Stelle eine Nebenfrage, während dieser Thread weiterarbeitet.",
   "39727ba5f67a4a40": ["Thread auf ", ["label"]],
   "f95dc5670367329e": "Genehmigung nötig",
@@ -10019,6 +10024,7 @@
   "cef6c171c6d117e9": "Erstelle dort einen und füge es diesem Gerät als Umgebung hinzu.",
   "d5604fd43cb6d42a": ["Öffne diesen Thread auf ", ["label"], ", um diese Darstellung zu sehen."],
   "96049c45cbd5f0e5": "Frühere Runden konnten nicht geladen werden. Versuche es erneut.",
+  "37369a29116b293b": "Zurück zu Subagenten",
   "0014ce0aaf1bd68a": "Schreibgeschützt",
   "10ca916def8211d4": "Code eingeben",
   "a446e3bda256c2b3": "Verbinden, um zu interagieren",
@@ -10031,6 +10037,13 @@
     " gelesen …"
   ],
   "c3e8cd9bf44e2f43": "Angezeigt wird, was zuvor gelesen wurde.",
+  "df5fdc7a4d8c2be3": [
+    "auf ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "40feda290b02e463": ["Sprache: ", ["language"]],
   "851e344cd1d660bb": "Zeilenumbruch deaktivieren",
   "7680872380257a67": "Zeilen umbrechen",
@@ -10417,9 +10430,14 @@
   "c4e024a0269050de": ["Nebenchat „", ["title"], "“ löschen?"],
   "a64b88f40d61fcbb": "Dadurch wird sein Gesprächsverlauf dauerhaft gelöscht.",
   "a35ead4a249eb413": "Der Nebenchat konnte nicht gelöscht werden",
+  "82da957e7e4f0b27": "Workflow konnte nicht gestoppt werden",
+  "4366cec76d6e7174": "Subagent konnte nicht gestoppt werden",
   "1c6364f171ad0ff0": "Fügt diesen Nebenchat der nächsten Nachricht des Haupt-Threads hinzu.",
   "45c215da3febd92d": "Nebenchat löschen",
   "62f78eb2a68beddf": "Nebenchat schließen",
+  "8d085c9ed0273724": "Gesamten Workflow stoppen",
+  "e7f34f4a3a1ad8ad": "Subagent stoppen",
+  "1568dc7dbcf25750": "Subagent schließen",
   "a5e57fdfde50aade": "Zum Chat hinzufügen",
   "492a438bf9dbd45d": "Dieser Nebenchat wurde gelöscht.",
   "255a537ab23ddd2d": "Dieser Thread ist nicht mehr verfügbar.",
@@ -10886,8 +10904,6 @@
   "2f1833ad03b2c8e2": "Frühere Agenten",
   "a5e8accd9ab1ecdd": "Zurückführen fehlgeschlagen",
   "23d9cb78e50a71b5": "Agentensitzung konnte nicht getrennt werden",
-  "4366cec76d6e7174": "Subagent konnte nicht gestoppt werden",
-  "82da957e7e4f0b27": "Workflow konnte nicht gestoppt werden",
   "7816664d19416de2": ["In ", ["parentTitle"], " zurückführen"],
   "4573882893fc6858": "In die Quellunterhaltung zurückführen",
   "7de8abc5df9004cc": "Schließe einen Lauf in diesem Fork ab, bevor du ihn zurückführst",
@@ -10896,6 +10912,7 @@
   "70072b424c800470": ["Subagent ", ["threadTitle"], " stoppen"],
   "010274c4de338057": ["Abstammung · ", ["runningCount"], " laufen"],
   "205aebd39280171b": "Abstammung",
+  "06dea1c0b1c820eb": "Subagenten im Panel öffnen",
   "e9cc11706d0f04d4": "Weitere Thread-Aktionen",
   "e570baebc968676c": ["Nebenchats · ", ["runningSideChats"], " laufen"],
   "f3867dc4375508d8": "Nebenchats",
@@ -10905,13 +10922,6 @@
       "v": "v"
     },
     " fehlgeschlagen"
-  ],
-  "df5fdc7a4d8c2be3": [
-    "auf ",
-    {
-      "i": 1,
-      "v": "v"
-    }
   ],
   "3237699bd13dd4bb": "Subagent stoppen",
   "075398ac562d74b0": "Agentensitzung trennen",
@@ -10955,6 +10965,53 @@
   ],
   "92347683e33e9f02": "An diesen Rechner weiterleiten, für jede App hier",
   "3c7763243445b28d": "Server stoppen",
+  "de041d35ed556162": "In Tab öffnen",
+  "e889ecd4b86eec0d": [["title"], " einklappen"],
+  "75d04b62348c9c64": [["title"], " ausklappen"],
+  "9646374dc9331969": ["Workflow ", ["title"], " stoppen"],
+  "04de0f6ab2778d97": ["Subagent ", ["title"], " stoppen"],
+  "8e922e5211799412": ["Aktionen für ", ["title"]],
+  "71012dae47a55aa3": "Übergeordneter Agent",
+  "b7baba85924d8b52": "Geforkt von",
+  "1a7607803e04e69e": "Kontextübertragung",
+  "ae995bf13359c919": "Fork",
+  "a94c6cab2f6e990a": ["Zurück in ", ["title"], " zusammenführen"],
+  "9518c0f373f254e4": ["Diese Unterhaltung zurück in ", ["title"], " zusammenführen"],
+  "6d57d44e56da252c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " erfordert Aufmerksamkeit"],
+        "other": [["count"], " erfordern Aufmerksamkeit"]
+      }
+    ]
+  ],
+  "70b680b668086869": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " verknüpfter Thread"],
+        "other": [["count"], " verknüpfte Threads"]
+      }
+    ]
+  ],
+  "ab3eb29c2afd79f9": "Eingabe erforderlich",
+  "4fecd10e4bc281b8": "In Seitenleiste öffnen",
+  "750af44c1cdd4667": "In Hauptansicht öffnen",
+  "5359431584a9c4ac": "Delegiert von",
+  "3dba942198d121a7": "Subagenten nicht verfügbar",
+  "df4b63b33c6f0a3d": "Die Umgebung dieses Threads ist nicht verfügbar.",
+  "4a38903b3ffc7e64": "Subagenten werden geladen…",
+  "bb587c71ad619254": "Subagenten konnten nicht geladen werden",
+  "60c873e019baf936": "Die Thread-Familie konnte aus dieser Umgebung nicht geladen werden.",
+  "56a3cb02e961194c": "Noch keine Subagenten",
+  "59e77571150e1b7a": "Subagenten, die aus diesem Thread delegiert oder gestartet wurden, erscheinen hier samt verschachtelten Agenten und Abstammung.",
+  "897bc8e9412ef7b2": "Übergeordnet",
+  "78fd6b4fbfd33603": "Subagenten",
+  "0393de22f4c75ab3": "Nebenchats",
+  "e4b1838ed72214c3": "Verwandt",
   "98221e86b713e652": "Wird geprüft…",
   "82bae19370780d87": "Erneut prüfen",
   "16a8dea865f34121": "Zielprojekt",
@@ -18621,7 +18678,6 @@
   "93efe2d31392f93f": "Pausiert",
   "1c4e8f979f5fe1f0": "Lauscht",
   "9eef6c4b1c023fee": [["title"], " aktivieren"],
-  "8e922e5211799412": ["Aktionen für ", ["title"]],
   "8b56e0605e19e3dc": "Geplante Ausführung",
   "f0d49fad92e40d2e": "An den Agenten gesendeter Prompt",
   "bb1b44f68d7576b1": "Ausführung geplant, wenn das Zeitfenster endet; noch keine Ausführung gestartet.",
@@ -18988,7 +19044,7 @@
   "5b0e2687bc15a535": "Thread-Zeilen der Seitenleiste",
   "7ab7e47220db2448": "Standardzustand von Diff-Dateien",
   "705185649eb930eb": "Leerzeichenänderungen im Diff",
-  "462923364881e9ec": "Pull-Request- und Änderungs-Panels proaktiv öffnen",
+  "1108860eb12b1a2c": "Subagenten-, Pull-Request- und Änderungs-Panels proaktiv öffnen",
   "086390aaf8ac8864": "Skills im Slash-Menü anzeigen",
   "a8b9148b7c375981": "Rich-Text-Eingabefeld",
   "707775b217e0ff0b": "Tastenkürzel zum Senden",
@@ -19100,7 +19156,7 @@
   "ff16061e72d7207b": "Standardzustand von Diff-Dateien auf Standard zurücksetzen",
   "2af9803f8d97f2e2": "Eingeklappt",
   "0f2f621b14cb9594": "Ausgeklappt",
-  "ac6e0ccffc526b89": "Verknüpfte Pull Requests zuerst öffnen. Andernfalls „Änderungen“ bei Bearbeitungen an mindestens 3 Dateien oder 50 Zeilen öffnen.",
+  "5343a6d5a58c9fee": "Aktive Subagenten und verknüpfte Pull Requests zuerst öffnen. Andernfalls „Änderungen“ bei Bearbeitungen an mindestens 3 Dateien oder 50 Zeilen öffnen.",
   "04f0afcb696860e0": "Proaktive Panels auf Standard zurücksetzen",
   "d0f59e3bd18a620a": "Wann ein inaktiver Claude-Thread über 200.000 Tokens komprimiert wird: nach deiner Rückkehr, kurz bevor sein Prompt-Cache abläuft, oder nie. Jeder Claude-Anbieter kann das überschreiben.",
   "c4187917b1a58a7f": "Inaktive Threads komprimieren auf Standard zurücksetzen",
@@ -21103,7 +21159,7 @@
   "70b8c36ffa9244b8": "diff leerzeichen ignorieren bearbeitungen standard",
   "3d6868c98d7d9bc1": "eingeklappt ausgeklappt einklappen ausklappen dateien pull request pr code tab",
   "569646fa8c570d95": "untereinander nebeneinander geteilt vereinheitlicht inline ansicht",
-  "3e887183b5762f70": "proaktiv automatisch öffnen diff pull request pr rechter bereich agent abschluss",
+  "03f05e395eb0ecad": "proaktiv automatisch öffnen subagenten agenten diff pull request pr rechter bereich agent abschluss",
   "4a474a930795b92a": "befehlsmenü dollar $ slash /",
   "6f260bda07e34519": "eingabefeld rich text tiptap fett kursiv markdown formatiert wysiwyg",
   "6aa85bf2d9d5f5e1": "enter return befehl strg ctrl mehrzeilig prompt neue zeile eingabefeld",

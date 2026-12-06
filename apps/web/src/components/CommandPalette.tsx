@@ -64,6 +64,7 @@ import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { useLocation, useNavigate, useRouter } from "@tanstack/react-router";
 import {
   ArrowLeftIcon,
+  BotIcon,
   BugIcon,
   ChartNoAxesColumnIcon,
   CheckIcon,
@@ -150,14 +151,17 @@ import {
 } from "../state/environments";
 import {
   useAnyEnvironmentHiding,
+  useDescendantSubagentShells,
   useHiddenThreadKeys,
   useEnvironmentThreadRefs,
   useProjects,
+  useQuietThreadProjection,
   useServerConfigs,
   useVisibleThreadShells,
   waitForProject,
 } from "../state/entities";
 import { visibleLinkedThreads } from "@t3tools/client-runtime/state/threads";
+import { hasThreadSubagentsSurface } from "./chat/threadSubagentsPanel.logic";
 import { filterSearchableThreads } from "@t3tools/client-runtime/state/thread-search";
 import {
   resolveThreadActionProjectRef,
@@ -584,6 +588,12 @@ function OpenCommandPaletteDialog(props: {
   const threads = filterSearchableThreads(useVisibleThreadShells());
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const providersByEnvironment = useEnvironmentProviders();
+  const activeThreadRefForSubagents = activeThread
+    ? scopeThreadRef(activeThread.environmentId, activeThread.id)
+    : null;
+  const activeThreadProjection =
+    useQuietThreadProjection(activeThreadRefForSubagents)?.projection ?? null;
+  const activeDescendantSubagentShells = useDescendantSubagentShells(activeThreadRefForSubagents);
   const { changeThemeItem, changeAppearanceItem, themeEditorItem } = useCommandPaletteThemeItems();
   const portForwardItem = useCommandPalettePortForwardItem({
     activeThread: activeThread ?? null,
@@ -1693,6 +1703,29 @@ function OpenCommandPaletteDialog(props: {
       icon: <PullRequestGlyph.link className={ITEM_ICON_CLASS} />,
       run: async () => {
         useRightPanelStore.getState().open(threadRef, "pull-requests");
+      },
+    });
+  }
+
+  if (activeThread != null) {
+    const threadRef = scopeThreadRef(activeThread.environmentId, activeThread.id);
+    const hasSubagents = hasThreadSubagentsSurface({
+      projectedSubagentCount: activeThreadProjection?.subagents.length ?? 0,
+      hasPendingSubagentTask: activeThread.pendingBackgroundTasks.some(
+        (task) => task.kind === "subagent",
+      ),
+      runningSubagentCount: activeThread.runningSubagentCount ?? 0,
+      descendantSubagentCount: activeDescendantSubagentShells.length,
+    });
+    actionItems.push({
+      kind: "action",
+      value: "action:open-thread-subagents",
+      searchTerms: ["subagents", "agents", "lineage", "delegated", "children", "panel"],
+      title: gt`Show subagents`,
+      disabled: !hasSubagents,
+      icon: <BotIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        useRightPanelStore.getState().open(threadRef, "subagents");
       },
     });
   }

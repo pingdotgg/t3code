@@ -6665,6 +6665,7 @@
   "646a8bc95b317f8c": "Copiar hilo",
   "a9d175e987c826db": "Vincular una pull request al hilo",
   "521642b9445bb6f1": "Mostrar elementos vinculados",
+  "1157f537c401b4c1": "Mostrar subagentes",
   "ee6c5844f9bfa854": "Compartir con un invitado",
   "2d3d7b18b952105e": "Reiniciar sesión del agente",
   "9f8126ae246984b2": "La sesión del agente se reiniciará",
@@ -7687,12 +7688,14 @@
   "8bd90cda18ebade3": "La rama de este hilo aún no tiene ninguna pull request.",
   "a6eca6c52b605d23": "Este hilo no tiene elementos vinculados.",
   "7c0ef22b4d86d3b2": "Los dispositivos solo están disponibles desde un hilo.",
+  "812a2837be6f89a7": "Este hilo aún no tiene subagentes.",
   "55c60f20f43cc38d": "Solo disponible en la app de escritorio.",
   "867cd06c54968cc5": "Disponible cuando hay un proyecto abierto.",
   "087a6522627d7159": "Disponible para repositorios Git.",
   "73b40c54f292b3df": "Aún no hay ninguna pull request en esta rama.",
   "e5fd2e5bc474f6f6": "No hay elementos vinculados disponibles.",
   "386a6a7a91f8971f": "Disponible desde un hilo.",
+  "af78759c2937cec5": "Aún no hay subagentes en este hilo.",
   "a431afada3e32d25": "Disponible después del primer mensaje.",
   "e16e8202786b7d0a": "Activar sonido de la pestaña",
   "b9a80f392159f169": "Silenciar pestaña",
@@ -7703,6 +7706,8 @@
   "3b14d39c5094189f": "Elementos vinculados",
   "1764defd1d3b1deb": "Dispositivo",
   "c3117cc485d775d5": "Mira un simulador de iOS o un emulador de Android.",
+  "9a471246c0b75e69": "Subagentes",
+  "87c43dba480dd8e0": "Sigue y abre los subagentes en ejecución de este hilo.",
   "e00d3a5841d2ccdc": "Haz una pregunta aparte mientras este hilo sigue trabajando.",
   "39727ba5f67a4a40": ["Hilo en ", ["label"]],
   "f95dc5670367329e": "necesita aprobación",
@@ -9924,6 +9929,7 @@
   "cef6c171c6d117e9": "Crea uno allí y añádelo a este dispositivo como entorno.",
   "d5604fd43cb6d42a": ["Abre este hilo en ", ["label"], " para ver este elemento visual."],
   "96049c45cbd5f0e5": "No se pudieron cargar los turnos anteriores. Vuelve a intentarlo.",
+  "37369a29116b293b": "Volver a subagentes",
   "0014ce0aaf1bd68a": "Solo lectura",
   "10ca916def8211d4": "Introducir código",
   "a446e3bda256c2b3": "Conectar para interactuar",
@@ -9936,6 +9942,13 @@
     "…"
   ],
   "c3e8cd9bf44e2f43": "Se muestra lo que se leyó antes.",
+  "df5fdc7a4d8c2be3": [
+    "en ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "40feda290b02e463": ["Lenguaje: ", ["language"]],
   "851e344cd1d660bb": "Desactivar ajuste de línea",
   "7680872380257a67": "Ajustar líneas",
@@ -10305,9 +10318,14 @@
   "c4e024a0269050de": ["¿Eliminar el chat lateral \"", ["title"], "\"?"],
   "a64b88f40d61fcbb": "Esto borra de forma permanente su historial de conversación.",
   "a35ead4a249eb413": "No se pudo eliminar el chat lateral",
+  "82da957e7e4f0b27": "No se pudo detener el flujo de trabajo",
+  "4366cec76d6e7174": "No se pudo detener el subagente",
   "1c6364f171ad0ff0": "Añade este chat lateral al próximo mensaje del hilo principal.",
   "45c215da3febd92d": "Eliminar chat lateral",
   "62f78eb2a68beddf": "Cerrar chat lateral",
+  "8d085c9ed0273724": "Detener todo el flujo de trabajo",
+  "e7f34f4a3a1ad8ad": "Detener subagente",
+  "1568dc7dbcf25750": "Cerrar subagente",
   "a5e57fdfde50aade": "Añadir al chat",
   "492a438bf9dbd45d": "Este chat lateral se eliminó.",
   "255a537ab23ddd2d": "Este hilo ya no está disponible.",
@@ -10747,8 +10765,6 @@
   "2f1833ad03b2c8e2": "Agentes anteriores",
   "a5e8accd9ab1ecdd": "No se pudo fusionar de vuelta",
   "23d9cb78e50a71b5": "No se pudo desconectar la sesión del agente",
-  "4366cec76d6e7174": "No se pudo detener el subagente",
-  "82da957e7e4f0b27": "No se pudo detener el flujo de trabajo",
   "7816664d19416de2": ["Fusionar de vuelta en ", ["parentTitle"]],
   "4573882893fc6858": "Fusionar de vuelta en la conversación original",
   "7de8abc5df9004cc": "Completa una ejecución en esta bifurcación antes de fusionarla de vuelta",
@@ -10757,6 +10773,7 @@
   "70072b424c800470": ["Detener el subagente ", ["threadTitle"]],
   "010274c4de338057": ["Linaje · ", ["runningCount"], " en ejecución"],
   "205aebd39280171b": "Linaje",
+  "06dea1c0b1c820eb": "Abrir subagentes en el panel",
   "e9cc11706d0f04d4": "Más acciones del hilo",
   "e570baebc968676c": ["Chats laterales · ", ["runningSideChats"], " en curso"],
   "f3867dc4375508d8": "Chats laterales",
@@ -10766,13 +10783,6 @@
       "v": "v"
     },
     " falló"
-  ],
-  "df5fdc7a4d8c2be3": [
-    "en ",
-    {
-      "i": 1,
-      "v": "v"
-    }
   ],
   "3237699bd13dd4bb": "Detener subagente",
   "075398ac562d74b0": "Desconectar la sesión del agente",
@@ -10816,6 +10826,53 @@
   ],
   "92347683e33e9f02": "Reenviar a este equipo, para cualquier app aquí",
   "3c7763243445b28d": "Detener servidor",
+  "de041d35ed556162": "Abrir en pestaña",
+  "e889ecd4b86eec0d": ["Contraer ", ["title"]],
+  "75d04b62348c9c64": ["Expandir ", ["title"]],
+  "9646374dc9331969": ["Detener flujo de trabajo ", ["title"]],
+  "04de0f6ab2778d97": ["Detener subagente ", ["title"]],
+  "8e922e5211799412": ["Acciones de ", ["title"]],
+  "71012dae47a55aa3": "Agente principal",
+  "b7baba85924d8b52": "Bifurcado desde",
+  "1a7607803e04e69e": "Transferencia de contexto",
+  "ae995bf13359c919": "Bifurcación",
+  "a94c6cab2f6e990a": ["Fusionar de vuelta en ", ["title"]],
+  "9518c0f373f254e4": ["Fusionar esta conversación de vuelta en ", ["title"]],
+  "6d57d44e56da252c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " requiere atención"],
+        "other": [["count"], " requieren atención"]
+      }
+    ]
+  ],
+  "70b680b668086869": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " hilo relacionado"],
+        "other": [["count"], " hilos relacionados"]
+      }
+    ]
+  ],
+  "ab3eb29c2afd79f9": "Necesita respuesta",
+  "4fecd10e4bc281b8": "Abrir en el panel lateral",
+  "750af44c1cdd4667": "Abrir en la vista principal",
+  "5359431584a9c4ac": "Delegado desde",
+  "3dba942198d121a7": "Subagentes no disponibles",
+  "df4b63b33c6f0a3d": "El entorno de este hilo no está disponible.",
+  "4a38903b3ffc7e64": "Cargando subagentes…",
+  "bb587c71ad619254": "No se pudieron cargar los subagentes",
+  "60c873e019baf936": "No se pudo cargar la familia de hilos desde este entorno.",
+  "56a3cb02e961194c": "Aún no hay subagentes",
+  "59e77571150e1b7a": "Los subagentes delegados o iniciados desde este hilo aparecen aquí, junto con sus agentes anidados y su linaje.",
+  "897bc8e9412ef7b2": "Principal",
+  "78fd6b4fbfd33603": "Subagentes",
+  "0393de22f4c75ab3": "Chats laterales",
+  "e4b1838ed72214c3": "Relacionados",
   "98221e86b713e652": "Comprobando…",
   "82bae19370780d87": "Volver a comprobar",
   "16a8dea865f34121": "Proyecto de destino",
@@ -18561,7 +18618,6 @@
   "93efe2d31392f93f": "En pausa",
   "1c4e8f979f5fe1f0": "Escuchando",
   "9eef6c4b1c023fee": ["Activar ", ["title"]],
-  "8e922e5211799412": ["Acciones de ", ["title"]],
   "8b56e0605e19e3dc": "Ejecución programada",
   "f0d49fad92e40d2e": "Prompt enviado al agente",
   "bb1b44f68d7576b1": "Ejecución programada para cuando se cierre la ventana; aún no se ha iniciado ninguna.",
@@ -18929,7 +18985,7 @@
   "5b0e2687bc15a535": "Filas de hilos de la barra lateral",
   "7ab7e47220db2448": "Estado predeterminado de los archivos del diff",
   "705185649eb930eb": "Cambios de espacios en blanco en el diff",
-  "462923364881e9ec": "Abrir los paneles de pull requests y cambios de forma proactiva",
+  "1108860eb12b1a2c": "Abrir los paneles de subagentes, pull requests y cambios de forma proactiva",
   "086390aaf8ac8864": "Mostrar skills en el menú de barra",
   "a8b9148b7c375981": "Cuadro de mensaje con texto enriquecido",
   "707775b217e0ff0b": "Atajo de envío",
@@ -19041,7 +19097,7 @@
   "ff16061e72d7207b": "Restablecer el estado predeterminado de archivos del diff al valor predeterminado",
   "2af9803f8d97f2e2": "Contraídos",
   "0f2f621b14cb9594": "Expandidos",
-  "ac6e0ccffc526b89": "Abre primero las pull requests vinculadas. Si no hay, abre Cambios cuando se editan al menos 3 archivos o 50 líneas.",
+  "5343a6d5a58c9fee": "Abre primero los subagentes activos y las pull requests vinculadas. Si no hay, abre Cambios cuando se editan al menos 3 archivos o 50 líneas.",
   "04f0afcb696860e0": "Restablecer los paneles proactivos al valor predeterminado",
   "d0f59e3bd18a620a": "Cuándo compactar un hilo inactivo de Claude con más de 200 000 tokens: al volver, justo antes de que caduque su caché de prompts o nunca. Cada proveedor de Claude puede anularlo.",
   "c4187917b1a58a7f": "Restablecer la compactación de hilos inactivos al valor predeterminado",
@@ -21021,7 +21077,7 @@
   "70b8c36ffa9244b8": "diff ignorar espacios ediciones predeterminado",
   "3d6868c98d7d9bc1": "contraído expandido contraer expandir archivos pull request pr código pestaña",
   "569646fa8c570d95": "apilado dividido en paralelo unificado en línea vista",
-  "3e887183b5762f70": "proactivo abrir automáticamente diff pull request pr panel derecho agente finalización",
+  "03f05e395eb0ecad": "proactivo abrir automáticamente subagentes agentes diff pull request pr panel derecho agente finalización",
   "4a474a930795b92a": "menú de comandos dólar $ barra /",
   "6f260bda07e34519": "cuadro mensaje compositor texto enriquecido tiptap negrita cursiva markdown con estilo wysiwyg",
   "6aa85bf2d9d5f5e1": "enter intro comando ctrl multilínea prompt nueva línea cuadro mensaje compositor",

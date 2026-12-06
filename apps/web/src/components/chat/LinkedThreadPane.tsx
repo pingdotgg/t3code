@@ -1,8 +1,9 @@
 import { isLinkedThreadWorking, linkedThreadFailure } from "@t3tools/client-runtime/linked-thread";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { T, useGT, useMessages, Var } from "gt-react";
-import { EyeIcon, PlugIcon } from "lucide-react";
+import { ArrowLeftIcon, ArrowUpRightIcon, EyeIcon, PlugIcon, XIcon } from "lucide-react";
 import { useEffect, useEffectEvent, useState, type ReactNode } from "react";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { type LinkedThreadSurface, linkedThreadTitle } from "../../linkedThreadSurface";
@@ -273,6 +274,69 @@ export function LinkedThreadPane(props: {
   readonly surface: LinkedThreadSurface;
   /** Whether the tab is showing. */
   readonly visible: boolean;
+  readonly onBackToSubagents?: (() => void) | undefined;
+  readonly onOpenInMainView?: (() => void) | undefined;
+  readonly onClose?: (() => void) | undefined;
 }) {
-  return <LinkedThread panelRef={props.panelRef} surface={props.surface} visible={props.visible} />;
+  const gt = useGT();
+  const renderHeader = props.onBackToSubagents
+    ? (title: string) => (
+        <div className="flex h-9 shrink-0 items-center gap-1.5 border-b border-border/60 pr-1.5 pl-2">
+          <SharedTooltipTrigger
+            render={
+              <Button
+                variant="ghost-muted"
+                size="icon-xs"
+                aria-label={gt`Back to subagents`}
+                onClick={props.onBackToSubagents}
+              >
+                <ArrowLeftIcon />
+              </Button>
+            }
+            label={gt`Back to subagents`}
+            side="bottom"
+          />
+          <h2 className="min-w-0 flex-1 truncate text-xs font-medium text-foreground">{title}</h2>
+          <span className="shrink-0 text-2xs text-muted-foreground">
+            <T>
+              on <Var>{props.surface.label}</Var>
+            </T>
+          </span>
+          {props.onOpenInMainView ? (
+            <SharedTooltipTrigger
+              render={
+                <Button
+                  variant="ghost-muted"
+                  size="icon-xs"
+                  aria-label={gt`Open in main view`}
+                  onClick={props.onOpenInMainView}
+                >
+                  <ArrowUpRightIcon />
+                </Button>
+              }
+              label={gt`Open in main view`}
+              side="bottom"
+            />
+          ) : null}
+          {props.onClose ? (
+            <Button
+              variant="ghost-muted"
+              size="icon-xs"
+              aria-label={gt`Close`}
+              onClick={props.onClose}
+            >
+              <XIcon />
+            </Button>
+          ) : null}
+        </div>
+      )
+    : undefined;
+  return (
+    <LinkedThread
+      panelRef={props.panelRef}
+      surface={props.surface}
+      visible={props.visible}
+      {...(renderHeader ? { renderHeader } : {})}
+    />
+  );
 }
