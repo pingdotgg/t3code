@@ -2,6 +2,8 @@ import { assert, it } from "@effect/vitest";
 import {
   ContextTransferId,
   MessageId,
+  NodeId,
+  PROVIDER_SESSION_ACCESS_DENIED_CODE,
   ProjectId,
   ProviderInstanceId,
   ProviderThreadId,
@@ -401,8 +403,54 @@ const readClearFork = Effect.fn(function* (
     sourceRuns.at(-1)!,
     fork,
   );
-  return items.map((item) => (item.type === "user_message" ? item.text : ""));
+  return items.map((item) =>
+    item.type === "user_message" || item.type === "assistant_message" ? item.text : "",
+  );
 });
+
+it.effect(
+  "portable history retains accepted items from a run whose steering restart was denied",
+  () =>
+    Effect.gen(function* () {
+      const run = clearRun(RunId.make("restarted"), clearSourceId, 1);
+      const original = {
+        ...clearUserItem("original", clearSourceId, run.id, "Accepted", 1),
+        nodeId: NodeId.make("original"),
+      };
+      const reply = {
+        ...importedItem({ role: "assistant", id: "answer", text: "Answer", ordinal: 2 }),
+        threadId: clearSourceId,
+        runId: run.id,
+        nodeId: original.nodeId,
+      };
+      const restarted = {
+        ...clearUserItem("steer", clearSourceId, run.id, "Denied", 3),
+        nodeId: NodeId.make("restart"),
+      };
+      if (restarted.type !== "user_message") throw new Error("Expected steering input");
+      const texts = yield* readClearFork(
+        [run],
+        [
+          original,
+          reply,
+          restarted,
+          {
+            ...restarted,
+            type: "error",
+            id: TurnItemId.make("denial"),
+            ordinal: 4,
+            failure: {
+              class: "provider_error",
+              message: "Denied",
+              code: PROVIDER_SESSION_ACCESS_DENIED_CODE,
+              retryable: false,
+            },
+          },
+        ],
+      );
+      assert.deepEqual(texts, ["ancestor history", "Accepted", "Answer"]);
+    }),
+);
 
 it.effect("portable fork history stops at /clear (freshContext) and drops ancestor history", () =>
   Effect.gen(function* () {

@@ -11,17 +11,23 @@ import {
 export const disconnectedSessionMessage =
   "Disconnected. You can still read local history. Reconnect the provider in Settings to continue this conversation.";
 
-export function withoutDeniedRuns(history: ReadonlyArray<OrchestrationV2TurnItem>) {
-  const denied = new Set(
-    history.flatMap((item) =>
-      item.type === "error" &&
-      (item.failure.code === PROVIDER_SESSION_ACCESS_DENIED_CODE ||
-        item.failure.code === PROVIDER_PROMPT_ACCESS_DENIED_CODE)
-        ? [item.runId]
-        : [],
-    ),
+export function withoutDeniedAttempts(history: ReadonlyArray<OrchestrationV2TurnItem>) {
+  const deniedNodes = new Set<OrchestrationV2TurnItem["nodeId"]>();
+  const unboundRuns = new Set<OrchestrationV2TurnItem["runId"]>();
+  for (const item of history) {
+    if (
+      item.type !== "error" ||
+      (item.failure.code !== PROVIDER_SESSION_ACCESS_DENIED_CODE &&
+        item.failure.code !== PROVIDER_PROMPT_ACCESS_DENIED_CODE)
+    )
+      continue;
+    if (item.nodeId !== null) deniedNodes.add(item.nodeId);
+    else unboundRuns.add(item.runId);
+  }
+  if (!deniedNodes.size && !unboundRuns.size) return history;
+  return history.filter((item) =>
+    item.nodeId === null ? !unboundRuns.has(item.runId) : !deniedNodes.has(item.nodeId),
   );
-  return denied.size ? history.filter((item) => !denied.has(item.runId)) : history;
 }
 
 export function nativeSessionAccessSummary(

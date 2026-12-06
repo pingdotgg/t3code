@@ -1,3 +1,4 @@
+import { withoutDeniedAttempts } from "@t3tools/shared/orchestrationV2ThreadError";
 import {
   type OrchestrationV2AppThread,
   OrchestrationV2ContextHandoff,
@@ -181,7 +182,7 @@ const readOwnHistoryItems = Effect.fn("orchestrationV2.contextHandoff.readOwnHis
     return {
       items: visibleConversationItems(
         { runs: throughRuns, attempts: source.attempts },
-        withoutDeniedRuns(bounded.turnItems),
+        withoutDeniedAttempts(bounded.turnItems),
       ),
       cleared: bounded.boundary > 0,
     };
@@ -643,4 +644,3 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
 
 export const layer: Layer.Layer<ContextHandoffServiceV2, never, IdAllocator.IdAllocatorV2> =
   Layer.effect(ContextHandoffServiceV2, makeContextHandoffService());
-import { withoutDeniedRuns } from "@t3tools/shared/orchestrationV2ThreadError";

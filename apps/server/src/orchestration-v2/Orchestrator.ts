@@ -11,7 +11,7 @@ import {
   latestExecutedRun,
   disconnectedSessionMessage,
   nativeSessionAccessSummary,
-  withoutDeniedRuns,
+  withoutDeniedAttempts,
   latestRootProviderFailure,
   orchestrationV2WorktreePending,
   runRanAfter,
@@ -2110,7 +2110,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         runIds === undefined ? undefined : { turnItemRunIds: runIds },
       )
       .pipe(
-        Effect.map((records) => withoutDeniedRuns(records.turnItems)),
+        Effect.map((records) => withoutDeniedAttempts(records.turnItems)),
         Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })),
       );
 

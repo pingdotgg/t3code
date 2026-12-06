@@ -5,7 +5,7 @@ import {
 } from "@t3tools/contracts";
 import { classifyCodexManagedError } from "../provider/CodexManagedErrors.ts";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
-import { withoutDeniedRuns } from "@t3tools/shared/orchestrationV2ThreadError";
+import { withoutDeniedAttempts } from "@t3tools/shared/orchestrationV2ThreadError";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
 import {
@@ -1654,7 +1654,7 @@ export const layer: Layer.Layer<
               : (yield* projectionStore.getTurnStartHistory(input.threadId, [
                   ...missedRunIds,
                 ])).filter((item) => item.runId !== null && missedRunIds.has(item.runId));
-          const missedHistory = withoutDeniedRuns(history);
+          const missedHistory = withoutDeniedAttempts(history);
           const missedItems = missedHistory.filter(
             (item) => !coveredItemIds.has(item.id) && historicalMessage(item) !== null,
           );
@@ -1714,7 +1714,7 @@ export const layer: Layer.Layer<
             type: "provider_resume_fallback",
           });
           const createdAt = yield* DateTime.now;
-          const history = withoutDeniedRuns(
+          const history = withoutDeniedAttempts(
             yield* projectionStore.getTurnStartHistory(input.threadId),
           );
           const boundary = contextBoundaryOrdinal({ runs: projection.runs, turnItems: history });
