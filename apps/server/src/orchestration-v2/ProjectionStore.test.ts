@@ -12375,16 +12375,20 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         };
         const providerThreadId = ProviderThreadId.make("pt:prune-off-window-messages");
         const settledBgRunId = RunId.make("run:prune:bg-task");
+        const deliveredWakeRunId = RunId.make("run:prune:delivered-wake");
         const checkpointRunId = RunId.make("run:prune:checkpoint");
         const activeRunId = RunId.make("run:prune:active");
+        const queuedWakeRunId = RunId.make("run:prune:queued-wake");
         const bgUserId = MessageId.make("msg:prune:bg-user");
         const bgOldAssistantId = MessageId.make("msg:prune:bg-asst-old");
         const bgLatestAssistantId = MessageId.make("msg:prune:bg-asst-latest");
+        const deliveredWakeId = MessageId.make("msg:prune:delivered-wake");
         const cpUserId = MessageId.make("msg:prune:cp-user");
         const cpLatestAssistantId = MessageId.make("msg:prune:cp-asst-latest");
         const activeUserId = MessageId.make("msg:prune:active-user");
         const steerUserId = MessageId.make("msg:prune:steer-user");
-        const delegatedId = MessageId.make("msg:prune:delegated");
+        const activeWakeId = MessageId.make("msg:prune:active-wake");
+        const queuedWakeId = MessageId.make("msg:prune:queued-wake");
         const deliveryId = MessageId.make("msg:prune:delivery");
         const handoffSummaryId = MessageId.make("msg:prune:handoff-summary");
         const streamingId = MessageId.make("msg:prune:streaming");
@@ -12458,7 +12462,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         const applyRun = (
           id: RunId,
           ordinal: number,
-          status: "completed" | "running",
+          status: "completed" | "running" | "queued",
           userMessageId: MessageId,
           at: DateTime.Utc,
         ) =>
@@ -12480,24 +12484,25 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
               activeAttemptId: null,
               status,
               requestedAt: at,
-              startedAt: at,
+              startedAt: status === "queued" ? null : at,
               completedAt: status === "completed" ? at : null,
               checkpointId: null,
               contextHandoffId: null,
             },
           });
         yield* applyRun(settledBgRunId, 1, "completed", bgUserId, ts(1));
-        yield* applyRun(checkpointRunId, 2, "completed", cpUserId, ts(2));
+        yield* applyRun(deliveredWakeRunId, 2, "completed", deliveredWakeId, ts(2));
+        yield* applyRun(checkpointRunId, 3, "completed", cpUserId, ts(3));
         yield* store.apply({
           id: EventId.make("ev:prune:run:active"),
           type: "run.created",
           threadId,
           runId: activeRunId,
-          occurredAt: ts(3),
+          occurredAt: ts(4),
           payload: {
             id: activeRunId,
             threadId,
-            ordinal: 3,
+            ordinal: 4,
             providerInstanceId,
             modelSelection,
             providerThreadId,
@@ -12505,8 +12510,8 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
             rootNodeId: null,
             activeAttemptId: null,
             status: "running",
-            requestedAt: ts(3),
-            startedAt: ts(3),
+            requestedAt: ts(4),
+            startedAt: ts(4),
             completedAt: null,
             checkpointId: null,
             contextHandoffId: null,
@@ -12521,6 +12526,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
             },
           },
         });
+        yield* applyRun(queuedWakeRunId, 5, "queued", queuedWakeId, ts(11));
         const scopeId = CheckpointScopeId.make("scope:prune:1");
         yield* store.apply({
           id: EventId.make("ev:prune:scope"),
@@ -12625,12 +12631,19 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         yield* applyMessage(bgUserId, "user", settledBgRunId, ts(1));
         yield* applyMessage(bgOldAssistantId, "assistant", settledBgRunId, ts(2));
         yield* applyMessage(bgLatestAssistantId, "assistant", settledBgRunId, ts(3));
+        yield* applyMessage(deliveredWakeId, "user", deliveredWakeRunId, ts(3), {
+          delegatedCompletion: {
+            parentRunId: settledBgRunId,
+            generation: 1,
+            taskIds: [NodeId.make("task:prune:delivered")],
+          },
+        });
         yield* applyMessage(cpUserId, "user", checkpointRunId, ts(4));
         yield* applyMessage(cpLatestAssistantId, "assistant", checkpointRunId, ts(5));
         yield* applyMessage(handoffSummaryId, "assistant", null, ts(6));
         yield* applyMessage(activeUserId, "user", activeRunId, ts(7));
         yield* applyMessage(deliveryId, "user", null, ts(8));
-        yield* applyMessage(delegatedId, "user", null, ts(9), {
+        yield* applyMessage(activeWakeId, "user", activeRunId, ts(9), {
           delegatedCompletion: {
             parentRunId: activeRunId,
             generation: 1,
@@ -12638,6 +12651,13 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           },
         });
         yield* applyMessage(steerUserId, "user", activeRunId, ts(10));
+        yield* applyMessage(queuedWakeId, "user", queuedWakeRunId, ts(11), {
+          delegatedCompletion: {
+            parentRunId: activeRunId,
+            generation: 2,
+            taskIds: [NodeId.make("task:prune:queued")],
+          },
+        });
 
         const bgCmdId = TurnItemId.make("item:prune:bg-cmd");
         yield* store.apply({
@@ -12774,10 +12794,11 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           .pipe(Effect.withTracer(tracer));
 
         const prunedIds = new Set(pruned.projection.messages.map((message) => message.id));
-        // Off-window completed assistant messages are pruned (except the 1 latest/visible).
+        // Off-window completed assistant messages and delivered wakes from finished runs are pruned.
         assert.isFalse(prunedIds.has(MessageId.make("msg:prune:off-000")));
         assert.isFalse(prunedIds.has(MessageId.make("msg:prune:off-020")));
         assert.isFalse(prunedIds.has(bgOldAssistantId));
+        assert.isFalse(prunedIds.has(deliveredWakeId));
         // Every referenced message stays intact.
         for (const expectedId of [
           bgUserId,
@@ -12787,7 +12808,8 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           handoffSummaryId,
           activeUserId,
           deliveryId,
-          delegatedId,
+          activeWakeId,
+          queuedWakeId,
           steerUserId,
           streamingId,
           visibleAssistantId,
@@ -12798,37 +12820,58 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           );
         }
 
-        // Verify the pruned messages query uses index seeks and never scans the full messages table.
+        // Verify the pruned messages query uses index seeks and never scans any aliased table.
         const prunedMessagesQuery = statements.find(
           (statement) =>
-            statement.includes("orchestration_v2_projection_messages_delegated_task_idx") &&
-            statement.includes("orchestration_v2_projection_messages_latest_user_idx"),
+            statement.includes("orchestration_v2_projection_messages_latest_user_idx") &&
+            statement.includes("orchestration_v2_projection_messages_run_idx"),
         );
         assert.isDefined(prunedMessagesQuery);
         assert.notInclude(prunedMessagesQuery!, "$.workflowScript");
+        assert.notInclude(
+          prunedMessagesQuery!,
+          "orchestration_v2_projection_messages_delegated_task_idx",
+        );
+        assert.isAtMost((prunedMessagesQuery!.match(/\bUNION\b/g) ?? []).length + 1, 7);
         const plan = (yield* sql.unsafe<{ readonly detail: string }>(
           `EXPLAIN QUERY PLAN ${prunedMessagesQuery}`,
         )).map((row) => row.detail);
-        assert.isTrue(
-          plan.some((detail) =>
-            detail.includes("sqlite_autoindex_orchestration_v2_projection_messages_1"),
-          ),
+        assert.equal(
+          plan.filter((detail) =>
+            /^SEARCH message USING INDEX sqlite_autoindex_orchestration_v2_projection_messages_1\b/.test(
+              detail,
+            ),
+          ).length,
+          3,
+          `Expected 3 message PK seeks, got:\n${plan.join("\n")}`,
+        );
+        assert.equal(
+          plan.filter((detail) => /^SEARCH run USING INDEX \w+ \(run_id=\?\)/.test(detail)).length,
+          1,
+          `Expected 1 run_id seek, got:\n${plan.join("\n")}`,
         );
         assert.equal(
           plan.filter((detail) =>
-            detail.includes("orchestration_v2_projection_messages_latest_user_idx"),
+            /^SEARCH message USING INDEX orchestration_v2_projection_messages_latest_user_idx\b/.test(
+              detail,
+            ),
           ).length,
           1,
+          `Expected 1 latest-user seek, got:\n${plan.join("\n")}`,
         );
-        assert.isTrue(
+        assert.isFalse(
           plan.some((detail) =>
             detail.includes("orchestration_v2_projection_messages_delegated_task_idx"),
           ),
         );
         assert.equal(
-          plan.filter((detail) => detail.includes("orchestration_v2_projection_messages_run_idx"))
-            .length,
+          plan.filter((detail) =>
+            /^SEARCH (?:message|candidate) USING INDEX orchestration_v2_projection_messages_run_idx\b/.test(
+              detail,
+            ),
+          ).length,
           2,
+          `Expected 2 run-index seeks, got:\n${plan.join("\n")}`,
         );
         assert.isFalse(
           plan.some((detail) =>
@@ -12836,7 +12879,12 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           ),
         );
         for (const detail of plan) {
-          assert.notMatch(detail, /^SCAN orchestration_v2_projection_messages\b/);
+          if (!/\bSCAN\b/.test(detail)) continue;
+          assert.match(
+            detail,
+            /^SCAN (?:(?:wanted|extra_run|active_run|target_run) VIRTUAL TABLE INDEX\b|\(subquery-\d+\)$|SUBQUERY \d+$)/,
+            `Unexpected table scan in pruned messages query plan: ${detail}\nFull plan:\n${plan.join("\n")}`,
+          );
         }
 
         // History paging brings back the pending background task item with nativeItemRef intact.
@@ -12845,6 +12893,29 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           snapshotSequence: pruned.snapshotSequence,
           pruneOffWindowMessages: true,
         });
+        const boundedIds = new Set(bounded.projection.messages.map((message) => message.id));
+        assert.isFalse(boundedIds.has(deliveredWakeId));
+        assert.isTrue(boundedIds.has(deliveryId));
+        assert.isTrue(boundedIds.has(activeWakeId));
+        assert.isTrue(boundedIds.has(queuedWakeId));
+
+        // Trimming visibleAssistantId's turn item still retains visibleAssistantId (newer by createdAt)
+        // alongside streamingId (older unitemized streaming message sorted after it by turn-item order).
+        const tightlyBounded = buildBoundedThreadProjection({
+          projection: pruned.projection,
+          snapshotSequence: pruned.snapshotSequence,
+          policy: { maxItems: 5, maxEncodedBytes: 10_000_000 },
+          pruneOffWindowMessages: true,
+        });
+        assert.isFalse(
+          tightlyBounded.projection.turnItems.some(
+            (item) => "messageId" in item && item.messageId === visibleAssistantId,
+          ),
+        );
+        const tightIds = new Set(tightlyBounded.projection.messages.map((message) => message.id));
+        assert.isTrue(tightIds.has(visibleAssistantId));
+        assert.isTrue(tightIds.has(streamingId));
+
         assert.isNotNull(bounded.historyCursor);
         const page = yield* store.getThreadHistoryPage(threadId, bounded.historyCursor!, bgCmdId);
         const historyBgCmd = page.items.find((row) => row.sourceItemId === bgCmdId)?.item;
@@ -13171,37 +13242,62 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
 
         const prunedMessagesQuery = statements.find(
           (statement) =>
-            statement.includes("orchestration_v2_projection_messages_delegated_task_idx") &&
-            statement.includes("orchestration_v2_projection_messages_latest_user_idx"),
+            statement.includes("orchestration_v2_projection_messages_latest_user_idx") &&
+            statement.includes("orchestration_v2_projection_messages_run_idx"),
         );
         assert.isDefined(prunedMessagesQuery);
-        assert.isAtMost((prunedMessagesQuery!.match(/\bUNION\b/g) ?? []).length + 1, 9);
+        assert.notInclude(
+          prunedMessagesQuery!,
+          "orchestration_v2_projection_messages_delegated_task_idx",
+        );
+        assert.isAtMost((prunedMessagesQuery!.match(/\bUNION\b/g) ?? []).length + 1, 7);
         const plan = (yield* sql.unsafe<{ readonly detail: string }>(
           `EXPLAIN QUERY PLAN ${prunedMessagesQuery}`,
         )).map((row) => row.detail);
         assert.equal(
-          plan.filter((detail) => detail.includes("orchestration_v2_projection_messages_run_idx"))
-            .length,
+          plan.filter((detail) =>
+            /^SEARCH (?:message|candidate) USING INDEX orchestration_v2_projection_messages_run_idx\b/.test(
+              detail,
+            ),
+          ).length,
           2,
+          `Expected 2 run-index seeks, got:\n${plan.join("\n")}`,
         );
         assert.equal(
           plan.filter((detail) =>
-            detail.includes("orchestration_v2_projection_messages_latest_user_idx"),
+            /^SEARCH message USING INDEX orchestration_v2_projection_messages_latest_user_idx\b/.test(
+              detail,
+            ),
           ).length,
           1,
+          `Expected 1 latest-user seek, got:\n${plan.join("\n")}`,
         );
         assert.isFalse(
           plan.some((detail) =>
             detail.includes("orchestration_v2_projection_messages_thread_created_idx"),
           ),
         );
-        assert.isTrue(
-          plan.some((detail) =>
-            detail.includes("sqlite_autoindex_orchestration_v2_projection_messages_1"),
-          ),
+        assert.equal(
+          plan.filter((detail) =>
+            /^SEARCH message USING INDEX sqlite_autoindex_orchestration_v2_projection_messages_1\b/.test(
+              detail,
+            ),
+          ).length,
+          3,
+          `Expected 3 message PK seeks, got:\n${plan.join("\n")}`,
+        );
+        assert.equal(
+          plan.filter((detail) => /^SEARCH run USING INDEX \w+ \(run_id=\?\)/.test(detail)).length,
+          1,
+          `Expected 1 run_id seek, got:\n${plan.join("\n")}`,
         );
         for (const detail of plan) {
-          assert.notMatch(detail, /^SCAN orchestration_v2_projection_messages\b/);
+          if (!/\bSCAN\b/.test(detail)) continue;
+          assert.match(
+            detail,
+            /^SCAN (?:(?:wanted|extra_run|active_run|target_run) VIRTUAL TABLE INDEX\b|\(subquery-\d+\)$|SUBQUERY \d+$)/,
+            `Unexpected table scan in pruned messages query plan: ${detail}\nFull plan:\n${plan.join("\n")}`,
+          );
         }
       }),
   );

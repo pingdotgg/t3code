@@ -710,6 +710,7 @@ describe("threadHistoryPaging", () => {
   });
 
   it("prunes off-window completed assistant messages from running turns only when opted in", () => {
+    const settledWakeRunId = RunId.make("run-settled-wake");
     const activeRunId = RunId.make("run-running");
     const queuedRunId = RunId.make("run-queued");
     const visibleAssistantId = MessageId.make("msg-visible");
@@ -718,7 +719,8 @@ describe("threadHistoryPaging", () => {
     const activeUserId = MessageId.make("msg-active-user");
     const steerUserId = MessageId.make("msg-steer-user");
     const queuedUserId = MessageId.make("msg-queued-user");
-    const delegatedId = MessageId.make("msg-delegated");
+    const deliveredWakeId = MessageId.make("msg-delivered-wake");
+    const activeWakeId = MessageId.make("msg-active-wake");
     const scriptId = MessageId.make("msg-workflow-script");
 
     const rows: OrchestrationV2ProjectedTurnItem[] = [
@@ -750,26 +752,30 @@ describe("threadHistoryPaging", () => {
         },
       },
     ];
+    let messageOrder = 0;
     const message = (
       id: MessageId,
       role: "user" | "assistant",
       runId: RunId | null,
       extra?: Record<string, unknown>,
-    ) => ({
-      id,
-      threadId: THREAD,
-      runId,
-      nodeId: null,
-      role,
-      text: `body:${id}`,
-      attachments: [],
-      streaming: false,
-      createdBy: role === "user" ? "user" : "agent",
-      creationSource: role === "user" ? "web" : "provider",
-      createdAt: NOW,
-      updatedAt: NOW,
-      ...extra,
-    });
+    ) => {
+      const at = DateTime.add(NOW, { seconds: (messageOrder += 1) });
+      return {
+        id,
+        threadId: THREAD,
+        runId,
+        nodeId: null,
+        role,
+        text: `body:${id}`,
+        attachments: [],
+        streaming: false,
+        createdBy: role === "user" ? "user" : "agent",
+        creationSource: role === "user" ? "web" : "provider",
+        createdAt: at,
+        updatedAt: at,
+        ...extra,
+      };
+    };
 
     const offWindowIds = Array.from({ length: 20 }, (_, index) =>
       MessageId.make(`msg-off-window-${index}`),
@@ -778,16 +784,20 @@ describe("threadHistoryPaging", () => {
     const full = {
       ...base,
       runs: [
-        { id: activeRunId, ordinal: 1, status: "running", userMessageId: activeUserId },
-        { id: queuedRunId, ordinal: 2, status: "queued", userMessageId: queuedUserId },
+        { id: settledWakeRunId, ordinal: 1, status: "completed", userMessageId: deliveredWakeId },
+        { id: activeRunId, ordinal: 2, status: "running", userMessageId: activeUserId },
+        { id: queuedRunId, ordinal: 3, status: "queued", userMessageId: queuedUserId },
       ],
       messages: [
+        message(deliveredWakeId, "user", settledWakeRunId, {
+          delegatedCompletion: { parentRunId: settledWakeRunId, generation: 1, taskIds: [NODE] },
+        }),
         message(activeUserId, "user", activeRunId),
         ...offWindowIds.map((id) => message(id, "assistant", activeRunId)),
         message(steerUserId, "user", activeRunId),
         message(visibleAssistantId, "assistant", activeRunId),
         message(streamingAssistantId, "assistant", activeRunId, { streaming: true }),
-        message(delegatedId, "user", null, {
+        message(activeWakeId, "user", activeRunId, {
           delegatedCompletion: { parentRunId: activeRunId, generation: 1, taskIds: [NODE] },
         }),
         message(scriptId, "user", null, { workflowScript: true }),
@@ -811,7 +821,7 @@ describe("threadHistoryPaging", () => {
       steerUserId,
       visibleAssistantId,
       streamingAssistantId,
-      delegatedId,
+      activeWakeId,
       scriptId,
       latestAssistantId,
       queuedUserId,
@@ -894,26 +904,30 @@ describe("threadHistoryPaging", () => {
       pendingQuestionRow,
       ...Array.from({ length: 10 }, (_, index) => makeRow(index + 3)),
     ];
+    let messageOrder = 0;
     const message = (
       id: MessageId,
       role: "user" | "assistant",
       runId: RunId | null,
       extra?: Record<string, unknown>,
-    ) => ({
-      id,
-      threadId: THREAD,
-      runId,
-      nodeId: null,
-      role,
-      text: `body:${id}`,
-      attachments: [],
-      streaming: false,
-      createdBy: role === "user" ? "user" : "agent",
-      creationSource: role === "user" ? "web" : "provider",
-      createdAt: NOW,
-      updatedAt: NOW,
-      ...extra,
-    });
+    ) => {
+      const at = DateTime.add(NOW, { seconds: (messageOrder += 1) });
+      return {
+        id,
+        threadId: THREAD,
+        runId,
+        nodeId: null,
+        role,
+        text: `body:${id}`,
+        attachments: [],
+        streaming: false,
+        createdBy: role === "user" ? "user" : "agent",
+        creationSource: role === "user" ? "web" : "provider",
+        createdAt: at,
+        updatedAt: at,
+        ...extra,
+      };
+    };
 
     const base = makeProjection(rows);
     const full = {
@@ -990,5 +1004,112 @@ describe("threadHistoryPaging", () => {
     expect(pruned.projection.turnItems.some((item) => item.id === pendingQuestionRow.item.id)).toBe(
       true,
     );
+  });
+
+  it("retains the latest assistant message by createdAt even when sorted before an older streaming message", () => {
+    const activeRunId = RunId.make("run-active-order");
+    const cpRunId = RunId.make("run-cp-tie");
+    const activeUserId = MessageId.make("msg-active-user");
+    const cpUserId = MessageId.make("msg-cp-user");
+    const newerCompletedId = MessageId.make("msg-completed-newer");
+    const olderStreamingId = MessageId.make("msg-streaming-older");
+    const tieWinnerId = MessageId.make("msg-tie-z");
+    const tieLoserId = MessageId.make("msg-tie-a");
+
+    const trimmedAssistantRow: OrchestrationV2ProjectedTurnItem = {
+      position: 0,
+      visibility: "local",
+      sourceThreadId: THREAD,
+      sourceItemId: TurnItemId.make("item-trimmed-assistant"),
+      item: {
+        id: TurnItemId.make("item-trimmed-assistant"),
+        threadId: THREAD,
+        runId: activeRunId,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 1,
+        status: "completed",
+        title: null,
+        startedAt: DateTime.add(NOW, { seconds: 20 }),
+        completedAt: DateTime.add(NOW, { seconds: 20 }),
+        updatedAt: DateTime.add(NOW, { seconds: 20 }),
+        type: "assistant_message",
+        messageId: newerCompletedId,
+        text: "Newer completed reply",
+        streaming: false,
+      },
+    };
+    const rows: OrchestrationV2ProjectedTurnItem[] = [
+      trimmedAssistantRow,
+      ...Array.from({ length: 6 }, (_, index) => makeRow(index + 2)),
+    ];
+    const message = (
+      id: MessageId,
+      role: "user" | "assistant",
+      runId: RunId,
+      createdAt: DateTime.Utc,
+      streaming = false,
+    ) => ({
+      id,
+      threadId: THREAD,
+      runId,
+      nodeId: null,
+      role,
+      text: `body:${id}`,
+      attachments: [],
+      streaming,
+      createdBy: role === "user" ? "user" : "agent",
+      creationSource: role === "user" ? "web" : "provider",
+      createdAt,
+      updatedAt: createdAt,
+    });
+
+    const base = makeProjection(rows);
+    const full = {
+      ...base,
+      runs: [
+        { id: cpRunId, ordinal: 1, status: "completed", userMessageId: cpUserId },
+        { id: activeRunId, ordinal: 2, status: "running", userMessageId: activeUserId },
+      ],
+      checkpoints: [{ id: "cp-tie", runId: cpRunId, appRunOrdinal: 1, status: "ready", files: [] }],
+      // Mirrors ProjectionStore.sortMessagesByTurnItemOrder: newerCompletedId (has turn item)
+      // comes before olderStreamingId (no turn item), and tieWinnerId comes before tieLoserId.
+      messages: [
+        message(cpUserId, "user", cpRunId, DateTime.add(NOW, { seconds: 1 })),
+        message(activeUserId, "user", activeRunId, DateTime.add(NOW, { seconds: 2 })),
+        message(newerCompletedId, "assistant", activeRunId, DateTime.add(NOW, { seconds: 20 })),
+        message(
+          olderStreamingId,
+          "assistant",
+          activeRunId,
+          DateTime.add(NOW, { seconds: 10 }),
+          true,
+        ),
+        message(tieWinnerId, "assistant", cpRunId, DateTime.add(NOW, { seconds: 5 })),
+        message(tieLoserId, "assistant", cpRunId, DateTime.add(NOW, { seconds: 5 })),
+      ],
+    } as unknown as typeof base;
+
+    const bounded = buildBoundedThreadProjection({
+      projection: full,
+      snapshotSequence: 7,
+      policy: { maxItems: 3, maxEncodedBytes: 10_000_000 },
+      pruneOffWindowMessages: true,
+    });
+    expect(
+      bounded.projection.turnItems.some(
+        (item) => "messageId" in item && item.messageId === newerCompletedId,
+      ),
+    ).toBe(false);
+    expect(bounded.projection.messages.map((entry) => entry.id)).toEqual([
+      cpUserId,
+      activeUserId,
+      newerCompletedId,
+      olderStreamingId,
+      tieWinnerId,
+    ]);
   });
 });

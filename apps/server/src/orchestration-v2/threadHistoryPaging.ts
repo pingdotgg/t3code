@@ -6,6 +6,7 @@ import {
   type ThreadId,
   type TurnItemId,
 } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 
 /**
@@ -679,6 +680,17 @@ function localTurnItemsForVisibleWindow(
   return visible.filter((row) => isLocalProjectedRow(projection, row)).map((row) => row.item);
 }
 
+function compareMessageTimeAndId(
+  leftTime: DateTime.Utc,
+  leftId: string,
+  rightTime: DateTime.Utc,
+  rightId: string,
+): number {
+  const timeDiff = DateTime.toEpochMillis(leftTime) - DateTime.toEpochMillis(rightTime);
+  if (timeDiff !== 0) return timeDiff;
+  return leftId < rightId ? -1 : leftId > rightId ? 1 : 0;
+}
+
 function messagesForBoundedProjection(
   projection: OrchestrationV2ThreadProjection,
   turnItems: ReadonlyArray<OrchestrationV2TurnItem>,
@@ -700,7 +712,6 @@ function messagesForBoundedProjection(
     null,
   );
   const retainedRunIds = new Set<string>();
-  const activeOrQueuedRunIds = new Set<string>();
   for (const run of projection.runs) {
     const activeOrQueued =
       run.status === "preparing" ||
@@ -711,9 +722,6 @@ function messagesForBoundedProjection(
     if (run.id === latestRun?.id || activeOrQueued) {
       retainedRunIds.add(String(run.id));
       retainedMessageIds.add(String(run.userMessageId));
-    }
-    if (activeOrQueued) {
-      activeOrQueuedRunIds.add(String(run.id));
     }
   }
 
@@ -743,38 +751,77 @@ function messagesForBoundedProjection(
     }
   }
   for (const run of projection.runs) {
-    const runId = String(run.id);
-    if (!latestAssistantRunIds.has(runId) && !turnItemRunIds.has(runId)) continue;
-    retainedMessageIds.add(String(run.userMessageId));
     if (run.delegatedCompletion?.delivery?.messageId !== undefined) {
       retainedMessageIds.add(String(run.delegatedCompletion.delivery.messageId));
     }
+    const runId = String(run.id);
+    if (!latestAssistantRunIds.has(runId) && !turnItemRunIds.has(runId)) continue;
+    retainedMessageIds.add(String(run.userMessageId));
   }
 
-  // Keep the latest assistant message per active/latest/checkpoint/pending-task run so summaries resolve off-window.
-  const latestAssistantByRun = new Map<string, string>();
-  let latestUserMessageId: string | undefined;
+  // Match ProjectionStore's timestamp + id ordering so sortMessagesByTurnItemOrder
+  // cannot let an older unitemized message (e.g. streaming) mask a newer one.
+  const latestAssistantByRun = new Map<
+    string,
+    OrchestrationV2ThreadProjection["messages"][number]
+  >();
+  let latestUser: OrchestrationV2ThreadProjection["messages"][number] | undefined;
+  let firstUser: OrchestrationV2ThreadProjection["messages"][number] | undefined;
+  const keepFirstUser = isProviderNativeSubagentThread(projection.thread);
   for (const message of projection.messages) {
     if (message.role === "user") {
-      latestUserMessageId = String(message.id);
+      if (
+        latestUser === undefined ||
+        compareMessageTimeAndId(
+          message.updatedAt,
+          String(message.id),
+          latestUser.updatedAt,
+          String(latestUser.id),
+        ) > 0
+      ) {
+        latestUser = message;
+      }
+      if (
+        keepFirstUser &&
+        (firstUser === undefined ||
+          compareMessageTimeAndId(
+            message.createdAt,
+            String(message.id),
+            firstUser.createdAt,
+            String(firstUser.id),
+          ) < 0)
+      ) {
+        firstUser = message;
+      }
     }
     if (
       message.role === "assistant" &&
       message.runId !== null &&
       latestAssistantRunIds.has(String(message.runId))
     ) {
-      latestAssistantByRun.set(String(message.runId), String(message.id));
+      const runId = String(message.runId);
+      const current = latestAssistantByRun.get(runId);
+      if (
+        current === undefined ||
+        compareMessageTimeAndId(
+          message.createdAt,
+          String(message.id),
+          current.createdAt,
+          String(current.id),
+        ) > 0
+      ) {
+        latestAssistantByRun.set(runId, message);
+      }
     }
   }
-  if (latestUserMessageId !== undefined) {
-    retainedMessageIds.add(latestUserMessageId);
+  if (latestUser !== undefined) {
+    retainedMessageIds.add(String(latestUser.id));
   }
-  for (const messageId of latestAssistantByRun.values()) {
-    retainedMessageIds.add(messageId);
+  if (firstUser !== undefined) {
+    retainedMessageIds.add(String(firstUser.id));
   }
-  if (isProviderNativeSubagentThread(projection.thread)) {
-    const firstUser = projection.messages.find((message) => message.role === "user");
-    if (firstUser !== undefined) retainedMessageIds.add(String(firstUser.id));
+  for (const message of latestAssistantByRun.values()) {
+    retainedMessageIds.add(String(message.id));
   }
 
   return projection.messages.filter(
@@ -784,7 +831,6 @@ function messagesForBoundedProjection(
       (message.role === "user" &&
         message.runId !== null &&
         latestAssistantRunIds.has(String(message.runId))) ||
-      message.delegatedCompletion !== undefined ||
       message.workflowScript === true,
   );
 }

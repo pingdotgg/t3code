@@ -5324,27 +5324,17 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     AND (message.role = 'user' OR message.streaming = 1)
                 `);
               }
-              branches.push(
-                sql`
+              branches.push(sql`
+                SELECT payload_json, created_at, message_id FROM (
                   SELECT message.payload_json, message.created_at, message.message_id
                   FROM orchestration_v2_projection_messages AS message
-                    INDEXED BY orchestration_v2_projection_messages_delegated_task_idx
+                    INDEXED BY orchestration_v2_projection_messages_latest_user_idx
                   WHERE message.thread_id = ${threadId}
-                    AND ${sql.literal(DELEGATED_TASK_MESSAGE_CONDITION)}
-                    AND json_extract(message.payload_json, '$.delegatedCompletion') IS NOT NULL
-                `,
-                sql`
-                  SELECT payload_json, created_at, message_id FROM (
-                    SELECT message.payload_json, message.created_at, message.message_id
-                    FROM orchestration_v2_projection_messages AS message
-                      INDEXED BY orchestration_v2_projection_messages_latest_user_idx
-                    WHERE message.thread_id = ${threadId}
-                      AND message.role = 'user'
-                    ORDER BY message.updated_at DESC, message.message_id DESC
-                    LIMIT 1
-                  )
-                `,
-              );
+                    AND message.role = 'user'
+                  ORDER BY message.updated_at DESC, message.message_id DESC
+                  LIMIT 1
+                )
+              `);
               if (isProviderNativeSubagentThread(thread)) {
                 branches.push(sql`
                   SELECT payload_json, created_at, message_id FROM (
