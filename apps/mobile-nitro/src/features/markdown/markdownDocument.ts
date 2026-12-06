@@ -1,3 +1,4 @@
+import { markdownWithTableBreaks } from "@t3tools/shared/markdownNativeDocument";
 import { fileLinkLabel } from "@t3tools/shared/fileLinks";
 import { resolveMarkdownFileIcon } from "@t3tools/shared/markdownFileIcon";
 import {
@@ -160,6 +161,11 @@ export const markdownWithMultilineFileLinks = cached((markdown: string): string 
   }
   return cursor === 0 ? markdown : out + markdown.slice(cursor);
 });
+
+/** Both visible and prewarmed documents need paragraph starts for md4c tables. */
+export const markdownForNativeRendering = cached((markdown: string): string =>
+  markdownWithTableBreaks(markdownWithMultilineFileLinks(markdown)),
+);
 
 /** Destinations and inline code spans the renderer links, as it will see their URLs. */
 function linkUrls(markdown: string): ReadonlySet<string> {
