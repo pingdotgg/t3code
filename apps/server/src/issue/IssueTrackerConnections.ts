@@ -15,6 +15,7 @@ import {
   IssueTrackerAccountId,
   IssueTrackerConnectionError,
   IssueTrackerKind,
+  issueTrackerBindingScopes,
   type IssueTrackerBindProjectInput,
   type IssueTrackerConnectInput,
   type IssueTrackerConnection,
@@ -326,7 +327,8 @@ const make = Effect.gen(function* () {
   const bindProject: IssueTrackerConnections["Service"]["bindProject"] = Effect.fn(
     "IssueTrackerConnections.bindProject",
   )(function* (input) {
-    if (input.binding === null) {
+    let binding = input.binding;
+    if (binding === null) {
       // Older clients cannot see a project bound with an added account and offer it as unbound;
       // an unbind that does not name the binding's account leaves it alone.
       const current = (yield* bindings
@@ -336,16 +338,43 @@ const make = Effect.gen(function* () {
         )).get(input.projectId);
       if (current !== undefined && current.accountId !== input.accountId) return;
     } else {
-      yield* requireAccount(
-        (yield* requireTracker(input.binding.tracker)).kind,
-        input.binding.accountId,
-      );
+      yield* requireAccount((yield* requireTracker(binding.tracker)).kind, binding.accountId);
+      if (binding.subScopes === undefined) {
+        const current = (yield* bindings
+          .list(input.projectId)
+          .pipe(
+            Effect.mapError(
+              secretFailure(binding.tracker, "The project bindings could not be read."),
+            ),
+          )).get(input.projectId);
+        if (
+          current?.tracker === binding.tracker &&
+          current.accountId === binding.accountId &&
+          current.subScopes !== undefined
+        ) {
+          const prev = issueTrackerBindingScopes(current).map((s) => s.trim().toLowerCase());
+          const next = new Set(
+            issueTrackerBindingScopes(binding).map((s) => s.trim().toLowerCase()),
+          );
+          if (prev.every((s) => next.has(s)))
+            binding = { ...binding, subScopes: current.subScopes };
+          else if (prev.some((s) => next.has(s))) {
+            // Older clients omit subScopes; reject partial team removal rather than dropping or stranding them.
+            return yield* new IssueTrackerConnectionError({
+              tracker: binding.tracker,
+              reason: "failed",
+              detail:
+                "This project has sub-scope filters that this client cannot update while removing scopes. Update the client or unbind the project first.",
+            });
+          }
+        }
+      }
     }
     // Unbinding names no tracker; the first registered one carries any report.
-    const tracker = input.binding?.tracker ?? anyTracker;
+    const tracker = binding?.tracker ?? anyTracker;
     const updatedAt = DateTime.formatIso(yield* DateTime.now);
     yield* bindings
-      .set({ projectId: input.projectId, binding: input.binding, updatedAt })
+      .set({ projectId: input.projectId, binding, updatedAt })
       .pipe(Effect.mapError(secretFailure(tracker, "The project binding could not be saved.")));
   }, accountLock.withPermits(1));
 

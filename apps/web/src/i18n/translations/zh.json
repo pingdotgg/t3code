@@ -21467,5 +21467,7 @@
   "15cf1e5f6faf65ee": "没有匹配的声音。",
   "466fedece1f482ae": "模型",
   "b04d07a7e53f477b": "用于转写你的听写内容的 OpenRouter 模型。",
-  "e7099a2abf7a2773": "tts 文字转语音 朗读 语音 播放 Grok OpenRouter ElevenLabs"
+  "e7099a2abf7a2773": "tts 文字转语音 朗读 语音 播放 Grok OpenRouter ElevenLabs",
+  "8ebbb82b7ac702e5": "为每个项目选择一个或多个 Linear 团队，并可按需限定到特定的项目。它们的 issue 会列在仓库自身的 issue 旁；除非另有指定，智能体会在第一个中创建新 issue。",
+  "94d5d871c2a5247f": [["project"], " · Linear 项目"]
 }

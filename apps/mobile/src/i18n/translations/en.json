@@ -13485,5 +13485,7 @@
     ]
   ],
   "172bd168010e1783": "No speech model matches.",
-  "15cf1e5f6faf65ee": "No voice matches."
+  "15cf1e5f6faf65ee": "No voice matches.",
+  "8ebbb82b7ac702e5": "Pick one or more Linear teams for each project, and optionally narrow to specific projects. Their issues list beside the repository's own, and agents file new issues in the first one unless asked for another.",
+  "94d5d871c2a5247f": [["project"], " · Linear projects"]
 }

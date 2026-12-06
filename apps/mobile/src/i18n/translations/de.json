@@ -13738,5 +13738,7 @@
     ]
   ],
   "172bd168010e1783": "Kein Sprachmodell passt.",
-  "15cf1e5f6faf65ee": "Keine Stimme passt."
+  "15cf1e5f6faf65ee": "Keine Stimme passt.",
+  "8ebbb82b7ac702e5": "Wähle für jedes Projekt ein oder mehrere Linear-Teams und grenze sie optional auf bestimmte Projekte ein. Ihre Issues erscheinen neben denen des Repositorys, und Agenten legen neue Issues im ersten an, sofern kein anderes verlangt wird.",
+  "94d5d871c2a5247f": [["project"], " · Linear-Projekte"]
 }

@@ -1,11 +1,16 @@
 import {
-  boundIssueTrackerScopes,
+  boundIssueTrackerPick,
+  issueTrackerAllSubScopesLabel,
   issueTrackerBindInput,
   issueTrackerBindingFor,
   issueTrackerBindings,
   issueTrackerConnectFailure,
   issueTrackerScopeOptions,
+  issueTrackerSubScopeLabel,
+  issueTrackerSubScopeOptions,
+  issueTrackerSubScopeValue,
   issueTrackerSummary,
+  type IssueTrackerProjectPick,
 } from "@t3tools/client-runtime/state/issue-trackers";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type {
@@ -273,26 +278,38 @@ export function IssueTrackerProjectRows(props: {
   readonly disabled: boolean;
 }) {
   const gt = useGT();
+  const messages = useMessages();
   const { environmentId, tracker } = props;
   const bind = useAtomCommand(issueTrackerEnvironment.bindProject, {
     label: `bind project to ${tracker.displayName}`,
   });
   const projects = useProjects().filter((project) => project.environmentId === environmentId);
-  const [picks, setPicks] = useState<Partial<Record<ProjectId, ReadonlyArray<string>>>>({});
+  const [picks, setPicks] = useState<Partial<Record<ProjectId, IssueTrackerProjectPick>>>({});
   const [saving, setSaving] = useState(false);
-  const held = Object.values(picks).some((scopes) => scopes !== undefined);
+  const held = Object.values(picks).some((pick) => pick !== undefined);
   if (held && !saving && !props.refreshing && !props.refreshFailed) setPicks({});
   const busy = saving || (held && props.refreshing);
   const bound = (projectId: ProjectId) =>
-    picks[projectId] ?? boundIssueTrackerScopes(tracker, props.bindings[projectId]);
-  const change = async (projectId: ProjectId, scopes: ReadonlyArray<string>) => {
+    picks[projectId] ?? boundIssueTrackerPick(tracker, props.bindings[projectId]);
+  const change = async (
+    projectId: ProjectId,
+    scopes: ReadonlyArray<string>,
+    subScopes?: ReadonlyArray<string>,
+  ) => {
     if (props.disabled || busy) return;
-    const binding = issueTrackerBindingFor(tracker, bound(projectId), scopes);
+    const current = bound(projectId);
+    const binding = issueTrackerBindingFor(
+      tracker,
+      current.scopes,
+      scopes,
+      current.subScopes,
+      subScopes,
+    );
     const before = picks[projectId];
     setSaving(true);
     setPicks((current) => ({
       ...current,
-      [projectId]: boundIssueTrackerScopes(tracker, binding ?? undefined),
+      [projectId]: boundIssueTrackerPick(tracker, binding ?? undefined),
     }));
     const result = await bind({
       environmentId,
@@ -301,10 +318,11 @@ export function IssueTrackerProjectRows(props: {
     if (result._tag !== "Success") setPicks((current) => ({ ...current, [projectId]: before }));
     setSaving(false);
   };
-  return projects.map((project) => {
+  return projects.flatMap((project) => {
     // A project bound to another tracker or account keeps that binding; this row shows it unbound.
-    const value = bound(project.id);
+    const { scopes: value, subScopes: subValue } = bound(project.id);
     const options = issueTrackerScopeOptions(tracker, value);
+    const subOptions = issueTrackerSubScopeOptions(tracker, value, subValue);
     const toggle = (key: string) =>
       key === UNBOUND
         ? []
@@ -312,7 +330,7 @@ export function IssueTrackerProjectRows(props: {
           ? value.filter((scope) => scope !== key)
           : [...value, key];
     const locked = props.disabled || busy;
-    return (
+    const teamMenu = (
       <Menu
         key={project.id}
         title={gt`${{ tracker: tracker.displayName }} ${{ scope: tracker.scopeNoun }} for ${{ project: project.title }}`}
@@ -347,5 +365,47 @@ export function IssueTrackerProjectRows(props: {
         />
       </Menu>
     );
+    if (subOptions.length === 0) return [teamMenu];
+    return [
+      teamMenu,
+      <Menu
+        key={`${project.id}:sub-scopes`}
+        title={issueTrackerSubScopeLabel(tracker, project.title, messages)}
+        actions={[
+          {
+            id: UNBOUND,
+            title: issueTrackerAllSubScopesLabel(tracker, messages),
+            state: subValue.length === 0 ? "on" : "off",
+            attributes: { disabled: locked },
+          },
+          ...subOptions.map((subScope) => ({
+            id: subScope.key,
+            title: subScope.name,
+            state: subValue.includes(subScope.key) ? ("on" as const) : ("off" as const),
+            attributes: { disabled: locked || !subScope.addable },
+          })),
+        ]}
+        onPressAction={({ nativeEvent }) => {
+          const key = nativeEvent.event;
+          void change(
+            project.id,
+            value,
+            key === UNBOUND
+              ? []
+              : subValue.includes(key)
+                ? subValue.filter((id) => id !== key)
+                : [...subValue, key],
+          );
+        }}
+      >
+        <SettingsRow
+          icon="doc.text"
+          label={issueTrackerSubScopeLabel(tracker, project.title, messages)}
+          valuePosition="trailing"
+          value={issueTrackerSubScopeValue(tracker, subValue, messages)}
+          disabled={locked}
+        />
+      </Menu>,
+    ];
   });
 }

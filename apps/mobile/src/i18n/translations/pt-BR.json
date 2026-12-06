@@ -13688,5 +13688,7 @@
     ]
   ],
   "172bd168010e1783": "Nenhum modelo de voz corresponde.",
-  "15cf1e5f6faf65ee": "Nenhuma voz corresponde."
+  "15cf1e5f6faf65ee": "Nenhuma voz corresponde.",
+  "8ebbb82b7ac702e5": "Escolha uma ou mais equipes do Linear para cada projeto e, se quiser, restrinja a projetos específicos. As issues delas aparecem ao lado das do repositório, e os agentes criam novas issues na primeira equipe, a menos que outra seja pedida.",
+  "94d5d871c2a5247f": [["project"], " · Projetos do Linear"]
 }

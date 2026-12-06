@@ -1,13 +1,18 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
-  boundIssueTrackerScopes,
+  boundIssueTrackerPick,
   hasIssueTrackerTeams,
   issueTrackerBindInput,
   issueTrackerBindingFor,
   issueTrackerBindings,
   issueTrackerConnectFailure,
+  issueTrackerProjectsDescription,
   issueTrackerScopeOptions,
+  issueTrackerSubScopeLabel,
+  issueTrackerSubScopeOptions,
+  issueTrackerSubScopeValue,
   issueTrackerSummary,
+  type IssueTrackerProjectPick,
 } from "@t3tools/client-runtime/state/issue-trackers";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { T, useGT, useMessages } from "gt-react";
@@ -328,27 +333,39 @@ function ProjectBindings({
   readonly refreshFailed: boolean;
 }) {
   const gt = useGT();
+  const messages = useMessages();
   const projects = useProjects().filter((project) => project.environmentId === environmentId);
   const bind = useAtomCommand(issueTrackerEnvironment.bindProject, {
     label: `bind project to ${tracker.displayName}`,
   });
-  const [picks, setPicks] = useState<Partial<Record<ProjectId, ReadonlyArray<string>>>>({});
+  const [picks, setPicks] = useState<Partial<Record<ProjectId, IssueTrackerProjectPick>>>({});
   const [saving, setSaving] = useState(false);
-  const held = Object.values(picks).some((scopes) => scopes !== undefined);
+  const held = Object.values(picks).some((pick) => pick !== undefined);
   if (held && !saving && !refreshing && !refreshFailed) setPicks({});
   const busy = saving || (held && refreshing);
   const bound = (projectId: ProjectId) =>
-    picks[projectId] ?? boundIssueTrackerScopes(tracker, bindings[projectId]);
+    picks[projectId] ?? boundIssueTrackerPick(tracker, bindings[projectId]);
   if (projects.length === 0 || !hasIssueTrackerTeams(tracker, bindings)) return null;
 
-  const change = async (projectId: ProjectId, scopes: ReadonlyArray<string>) => {
+  const change = async (
+    projectId: ProjectId,
+    scopes: ReadonlyArray<string>,
+    subScopes?: ReadonlyArray<string>,
+  ) => {
     if (busy) return;
-    const binding = issueTrackerBindingFor(tracker, bound(projectId), scopes);
+    const current = bound(projectId);
+    const binding = issueTrackerBindingFor(
+      tracker,
+      current.scopes,
+      scopes,
+      current.subScopes,
+      subScopes,
+    );
     const before = picks[projectId];
     setSaving(true);
     setPicks((current) => ({
       ...current,
-      [projectId]: boundIssueTrackerScopes(tracker, binding ?? undefined),
+      [projectId]: boundIssueTrackerPick(tracker, binding ?? undefined),
     }));
     const result = await bind({
       environmentId,
@@ -362,55 +379,92 @@ function ProjectBindings({
     <>
       <SettingsRow
         title={gt`Projects`}
-        description={gt`Pick one or more ${{ tracker: tracker.displayName }} ${{ scope: tracker.scopeNoun }}s for each project. Their issues list beside the repository's own, and agents file new issues in the first one unless asked for another.`}
+        description={issueTrackerProjectsDescription(tracker, messages)}
       />
       {projects.map((project) => {
         // A project bound to another tracker or account keeps that binding; this picker shows it unbound.
-        const value = bound(project.id);
+        const { scopes: value, subScopes: subValue } = bound(project.id);
         const options = issueTrackerScopeOptions(tracker, value);
+        const subOptions = issueTrackerSubScopeOptions(tracker, value, subValue);
         return (
           <SettingsRow
             key={project.id}
             title={project.title}
             control={
-              <Select
-                multiple
-                value={[...value]}
-                disabled={busy}
-                onValueChange={(next) => void change(project.id, next)}
-              >
-                <SelectTrigger
-                  aria-label={gt`${{ tracker: tracker.displayName }} ${{ scope: tracker.scopeNoun }} for ${{ project: project.title }}`}
-                  className="w-full @min-[32rem]/settings-row:w-56"
-                  size="sm"
+              <div className="flex w-full flex-col gap-1.5 @min-[32rem]/settings-row:w-56">
+                <Select
+                  multiple
+                  value={[...value]}
+                  disabled={busy}
+                  onValueChange={(next) => void change(project.id, next)}
                 >
-                  <SelectValue>
-                    {value.length === 0
-                      ? gt`Not bound`
-                      : value
-                          .map(
-                            (key) => tracker.scopes.find((scope) => scope.key === key)?.name ?? key,
-                          )
-                          .join(", ")}
-                  </SelectValue>
-                </SelectTrigger>
-                <SelectPopup>
-                  {options.map((scope) => (
-                    <SelectItem
-                      key={scope.key}
-                      value={scope.key}
-                      disabled={!scope.addable}
-                      // The checkbox marks each pick; Base UI's shading of selected rows reads as a cursor.
-                      data-selected={undefined}
+                  <SelectTrigger
+                    aria-label={gt`${{ tracker: tracker.displayName }} ${{ scope: tracker.scopeNoun }} for ${{ project: project.title }}`}
+                    className="w-full"
+                    size="sm"
+                  >
+                    <SelectValue>
+                      {value.length === 0
+                        ? gt`Not bound`
+                        : value
+                            .map(
+                              (key) =>
+                                tracker.scopes.find((scope) => scope.key === key)?.name ?? key,
+                            )
+                            .join(", ")}
+                    </SelectValue>
+                  </SelectTrigger>
+                  <SelectPopup>
+                    {options.map((scope) => (
+                      <SelectItem
+                        key={scope.key}
+                        value={scope.key}
+                        disabled={!scope.addable}
+                        // The checkbox marks each pick; Base UI's shading of selected rows reads as a cursor.
+                        data-selected={undefined}
+                      >
+                        <span className="flex items-center gap-2">
+                          <CheckboxMark checked={value.includes(scope.key)} />
+                          {scope.name} ({scope.key})
+                        </span>
+                      </SelectItem>
+                    ))}
+                  </SelectPopup>
+                </Select>
+                {subOptions.length > 0 ? (
+                  <Select
+                    multiple
+                    value={[...subValue]}
+                    disabled={busy}
+                    onValueChange={(next) => void change(project.id, value, next)}
+                  >
+                    <SelectTrigger
+                      aria-label={issueTrackerSubScopeLabel(tracker, project.title, messages)}
+                      className="w-full"
+                      size="sm"
                     >
-                      <span className="flex items-center gap-2">
-                        <CheckboxMark checked={value.includes(scope.key)} />
-                        {scope.name} ({scope.key})
-                      </span>
-                    </SelectItem>
-                  ))}
-                </SelectPopup>
-              </Select>
+                      <SelectValue>
+                        {issueTrackerSubScopeValue(tracker, subValue, messages)}
+                      </SelectValue>
+                    </SelectTrigger>
+                    <SelectPopup>
+                      {subOptions.map((subScope) => (
+                        <SelectItem
+                          key={subScope.key}
+                          value={subScope.key}
+                          disabled={!subScope.addable}
+                          data-selected={undefined}
+                        >
+                          <span className="flex items-center gap-2">
+                            <CheckboxMark checked={subValue.includes(subScope.key)} />
+                            {subScope.name}
+                          </span>
+                        </SelectItem>
+                      ))}
+                    </SelectPopup>
+                  </Select>
+                ) : null}
+              </div>
             }
           />
         );

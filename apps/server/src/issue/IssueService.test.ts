@@ -788,4 +788,186 @@ describe("IssueService with a standalone tracker", () => {
       });
     }),
   );
+
+  it.effect(
+    "keeps bindings on the same team with different sub-scopes separate and forwards them on create",
+    () =>
+      Effect.gen(function* () {
+        const listed: Array<{
+          readonly scope: string;
+          readonly subScopes: ReadonlyArray<string> | undefined;
+        }> = [];
+        const created: Array<{
+          readonly scope: string;
+          readonly subScopes: ReadonlyArray<string> | undefined;
+        }> = [];
+        const service = yield* makeService({
+          projects: [project({ id: "web" }), project({ id: "api" })],
+          trackers: [
+            fakeStandaloneTracker({
+              listIssues: (input) =>
+                Effect.sync(() => {
+                  listed.push({ scope: input.scope, subScopes: input.subScopes });
+                  const suffix = input.subScopes?.[0] ?? "all";
+                  return {
+                    items: [issue(`ENG-${suffix === "proj_web" ? 1 : 2}`)],
+                    nextCursor: `cur_${suffix}`,
+                  };
+                }),
+              create: (input) =>
+                Effect.sync(() => {
+                  created.push({ scope: input.scope, subScopes: input.subScopes });
+                  return {
+                    key: "ENG-99",
+                    displayKey: "ENG-99",
+                    url: "https://linear.app/acme/issue/ENG-99",
+                  };
+                }),
+            }),
+          ],
+          bindings: {
+            ["web" as ProjectId]: { tracker: LINEAR, scope: "ENG", subScopes: ["proj_web"] },
+            ["api" as ProjectId]: { tracker: LINEAR, scope: "ENG", subScopes: ["proj_api"] },
+          },
+        });
+
+        const page = yield* service.list({ state: "open" });
+        expect(listed).toEqual([
+          { scope: "ENG", subScopes: ["proj_web"] },
+          { scope: "ENG", subScopes: ["proj_api"] },
+        ]);
+        expect(page.entries.map((entry) => [entry.projectId, entry.key])).toEqual([
+          ["web", "ENG-1"],
+          ["api", "ENG-2"],
+        ]);
+        expect(page.nextCursors).toEqual({
+          "linear.app eng:proj_web": "cur_proj_web",
+          "linear.app eng:proj_api": "cur_proj_api",
+        });
+
+        yield* service.create({
+          projectId: "web" as ProjectId,
+          tracker: LINEAR,
+          scope: "ENG",
+          title: "New web issue",
+          body: "",
+          labels: [],
+          assignees: [],
+        });
+        expect(created).toEqual([{ scope: "ENG", subScopes: ["proj_web"] }]);
+
+        // Overlapping team-wide and project-specific bindings assign a consistent narrowest owner
+        // across continuation pages, and URL resolution honors preferred covering / exact / team-wide order.
+        let detailSubScope: string | undefined = "proj_api";
+        const overlapping = yield* makeService({
+          projects: [project({ id: "web" }), project({ id: "all-eng" }), project({ id: "api" })],
+          trackers: [
+            fakeStandaloneTracker({
+              listIssues: (input) =>
+                Effect.succeed({
+                  items:
+                    input.subScopes === undefined
+                      ? input.cursor === "cur_all_2"
+                        ? [{ ...issue("ENG-1"), subScope: "proj_web" }]
+                        : [
+                            { ...issue("ENG-1"), subScope: "proj_web" },
+                            { ...issue("ENG-2"), subScope: "proj_api" },
+                          ]
+                      : [
+                          ...(input.subScopes.includes("proj_web")
+                            ? [{ ...issue("ENG-1"), subScope: "proj_web" }]
+                            : []),
+                          ...(input.subScopes.includes("proj_api")
+                            ? [{ ...issue("ENG-2"), subScope: "proj_api" }]
+                            : []),
+                        ],
+                  nextCursor: input.subScopes === undefined && !input.cursor ? "cur_all_2" : null,
+                }),
+              getIssue: (input) =>
+                Effect.succeed({
+                  ...issue(input.key),
+                  url: `https://linear.app/acme/issue/${input.key}/canonical-title`,
+                  ...(detailSubScope === undefined ? {} : { subScope: detailSubScope }),
+                  body: "",
+                  viewer: "user",
+                  viewerPermissions: {
+                    setState: true,
+                    comment: true,
+                    edit: true,
+                    labels: true,
+                    assignees: true,
+                  },
+                  states: [],
+                  comments: [],
+                  commentsCursor: null,
+                  events: [],
+                  linkedPullRequests: [],
+                }),
+            }),
+          ],
+          bindings: {
+            ["web" as ProjectId]: { tracker: LINEAR, scope: "ENG", subScopes: ["proj_web"] },
+            ["all-eng" as ProjectId]: { tracker: LINEAR, scope: "ENG" },
+            ["api" as ProjectId]: {
+              tracker: LINEAR,
+              scope: "ENG",
+              subScopes: ["proj_web", "proj_api"],
+            },
+          },
+        });
+        const deduped = yield* overlapping.list({ state: "open" });
+        expect(deduped.entries.map((entry) => [entry.projectId, entry.key]).sort()).toEqual([
+          ["api", "ENG-2"],
+          ["web", "ENG-1"],
+        ]);
+        expect(deduped.entries[0]).not.toHaveProperty("subScope");
+        // Continuation page from team-wide binding still attributes ENG-1 to canonical owner `web`.
+        const page2 = yield* overlapping.list({
+          state: "open",
+          cursors: { "linear.app eng": "cur_all_2" },
+        });
+        expect(page2.entries.map((entry) => [entry.projectId, entry.key])).toEqual([
+          ["web", "ENG-1"],
+        ]);
+        // Sibling sub-scope bindings on the same team/account emit one filter scope entry.
+        expect(deduped.scopes).toHaveLength(1);
+        const resolvedApi = yield* overlapping.resolveUrl(
+          "https://linear.app/acme/issue/ENG-1/issue-title",
+        );
+        expect(resolvedApi).toMatchObject({ projectId: "api", writable: true });
+        expect(resolvedApi.issue).not.toHaveProperty("subScope");
+        // A covering preferredProjectId is respected instead of overridden.
+        expect(
+          yield* overlapping.resolveUrl(
+            "https://linear.app/acme/issue/ENG-1/issue-title",
+            "all-eng" as ProjectId,
+          ),
+        ).toMatchObject({ projectId: "all-eng", writable: true });
+        // An issue with no matching Linear project routes to team-wide `all-eng`, not narrowed `web`.
+        detailSubScope = undefined;
+        expect(
+          yield* overlapping.resolveUrl("https://linear.app/acme/issue/ENG-1/issue-title"),
+        ).toMatchObject({ projectId: "all-eng", writable: true });
+
+        // Two separate Linear accounts with the same team and issue key are NOT deduplicated.
+        const secondAccount = IssueTrackerAccountId.make("second");
+        const multiAccount = yield* makeService({
+          projects: [project({ id: "work" }), project({ id: "home" })],
+          trackers: [
+            fakeStandaloneTracker({
+              listIssues: () => Effect.succeed({ items: [issue("ENG-1")], nextCursor: null }),
+            }),
+          ],
+          bindings: {
+            ["work" as ProjectId]: { tracker: LINEAR, scope: "ENG" },
+            ["home" as ProjectId]: { tracker: LINEAR, accountId: secondAccount, scope: "ENG" },
+          },
+        });
+        const acrossAccounts = yield* multiAccount.list({ state: "open" });
+        expect(acrossAccounts.entries.map((entry) => [entry.projectId, entry.key]).sort()).toEqual([
+          ["home", "ENG-1"],
+          ["work", "ENG-1"],
+        ]);
+      }),
+  );
 });

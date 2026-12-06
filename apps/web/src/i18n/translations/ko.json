@@ -21848,5 +21848,7 @@
   "15cf1e5f6faf65ee": "일치하는 음성이 없습니다.",
   "466fedece1f482ae": "모델",
   "b04d07a7e53f477b": "받아쓰기를 전사하는 OpenRouter 모델입니다.",
-  "e7099a2abf7a2773": "tts 텍스트 음성 변환 소리 내어 읽기 음성 재생 Grok OpenRouter ElevenLabs"
+  "e7099a2abf7a2773": "tts 텍스트 음성 변환 소리 내어 읽기 음성 재생 Grok OpenRouter ElevenLabs",
+  "8ebbb82b7ac702e5": "각 프로젝트에 Linear 팀을 하나 이상 선택하고, 필요하면 특정 프로젝트로 범위를 좁힐 수 있습니다. 해당 이슈는 저장소 자체 이슈와 함께 표시되며, 에이전트는 다른 대상을 지정받지 않으면 첫 번째 항목에 새 이슈를 만듭니다.",
+  "94d5d871c2a5247f": [["project"], " · Linear 프로젝트"]
 }

@@ -22015,5 +22015,7 @@
   "15cf1e5f6faf65ee": "一致する音声はありません。",
   "466fedece1f482ae": "モデル",
   "b04d07a7e53f477b": "音声入力を文字起こしする OpenRouter のモデル。",
-  "e7099a2abf7a2773": "tts 音声合成 読み上げ 音声 再生 Grok OpenRouter ElevenLabs"
+  "e7099a2abf7a2773": "tts 音声合成 読み上げ 音声 再生 Grok OpenRouter ElevenLabs",
+  "8ebbb82b7ac702e5": "各プロジェクトに Linear のチームを1つ以上選択し、必要に応じて特定のプロジェクトに絞り込みます。その Issue はリポジトリ自身の Issue と並べて表示され、エージェントは別のチームを指定されない限り、最初のものに新しい Issue を作成します。",
+  "94d5d871c2a5247f": [["project"], " · Linear プロジェクト"]
 }

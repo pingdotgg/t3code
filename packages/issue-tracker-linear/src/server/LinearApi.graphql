@@ -70,6 +70,9 @@ fragment LinearIssue on Issue {
   team {
     key
   }
+  project {
+    id
+  }
   creator {
     ...LinearUser
   }
@@ -103,6 +106,50 @@ query T3Viewer {
       id
       key
       name
+    }
+  }
+}
+
+query T3Projects($first: Int!, $after: String) {
+  projects(first: $first, after: $after, orderBy: updatedAt) {
+    nodes {
+      id
+      name
+      teams(first: 25) {
+        nodes {
+          key
+        }
+        pageInfo {
+          ...LinearPageInfo
+        }
+      }
+    }
+    pageInfo {
+      ...LinearPageInfo
+    }
+  }
+}
+
+query T3ProjectTeams($id: String!, $first: Int!, $after: String) {
+  project(id: $id) {
+    teams(first: $first, after: $after) {
+      nodes {
+        key
+      }
+      pageInfo {
+        ...LinearPageInfo
+      }
+    }
+  }
+}
+
+query T3TeamProjects($key: String!, $ids: [ID!]!, $first: Int!) {
+  projects(
+    first: $first
+    filter: { id: { in: $ids }, accessibleTeams: { some: { key: { eq: $key } } } }
+  ) {
+    nodes {
+      id
     }
   }
 }

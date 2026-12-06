@@ -13745,5 +13745,7 @@
     ]
   ],
   "172bd168010e1783": "Aucun modèle vocal ne correspond.",
-  "15cf1e5f6faf65ee": "Aucune voix ne correspond."
+  "15cf1e5f6faf65ee": "Aucune voix ne correspond.",
+  "8ebbb82b7ac702e5": "Choisissez une ou plusieurs équipes Linear pour chaque projet, et affinez éventuellement par projets. Leurs tickets s'affichent à côté de ceux du dépôt, et les agents créent les nouveaux tickets dans la première équipe, sauf si vous leur indiquez une autre destination.",
+  "94d5d871c2a5247f": [["project"], " · Projets Linear"]
 }

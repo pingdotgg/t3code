@@ -93,7 +93,45 @@ describe("IssueTrackerConnections", () => {
       });
       yield* connections.bindProject({
         projectId: "work" as ProjectId,
-        binding: { tracker: LINEAR, scope: "ENG" },
+        binding: { tracker: LINEAR, scope: "ENG", subScopes: ["proj_web"] },
+      });
+      // An older client editing teams omits `subScopes`; the server preserves the stored filter.
+      yield* connections.bindProject({
+        projectId: "work" as ProjectId,
+        binding: { tracker: LINEAR, scope: "ENG", additionalScopes: ["OPS"] },
+      });
+      expect((yield* connections.list).bindings["work" as ProjectId]).toEqual({
+        tracker: LINEAR,
+        scope: "ENG",
+        additionalScopes: ["OPS"],
+        subScopes: ["proj_web"],
+      });
+      // An older client partially removing teams from a sub-scoped binding is rejected instead of
+      // silently erasing or stranding stored sub-scopes; switching to a disjoint team drops them.
+      expect(
+        yield* Effect.flip(
+          connections.bindProject({
+            projectId: "work" as ProjectId,
+            binding: { tracker: LINEAR, scope: "OPS" },
+          }),
+        ),
+      ).toMatchObject({ reason: "failed" });
+      yield* connections.bindProject({
+        projectId: "work" as ProjectId,
+        binding: { tracker: LINEAR, scope: "QA" },
+      });
+      expect((yield* connections.list).bindings["work" as ProjectId]).toEqual({
+        tracker: LINEAR,
+        scope: "QA",
+      });
+      // Updated clients clear sub-scopes explicitly with `[]`.
+      yield* connections.bindProject({
+        projectId: "work" as ProjectId,
+        binding: { tracker: LINEAR, scope: "ENG", subScopes: ["proj_web"] },
+      });
+      yield* connections.bindProject({
+        projectId: "work" as ProjectId,
+        binding: { tracker: LINEAR, scope: "ENG", subScopes: [] },
       });
       yield* connections.bindProject({
         projectId: "home" as ProjectId,
