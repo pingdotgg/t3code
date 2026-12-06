@@ -199,7 +199,13 @@ const toBoardAgent = (
   name: agent.name,
   role: agent.role,
   cardId: agent.cardId,
-  cardTitle: agent.cardId === null ? null : (titles.get(agent.cardId) ?? null),
+  // The app's own title wins: a card of an earlier Goal may share its id with a current card.
+  cardTitle:
+    agent.cardTitle !== undefined
+      ? agent.cardTitle
+      : agent.cardId === null
+        ? null
+        : (titles.get(agent.cardId) ?? null),
   status: agent.status,
   startedAt: isoTime(agent.createdAt),
   endedAt: agent.status === "running" ? null : isoTime(agent.updatedAt),
