@@ -17,6 +17,7 @@ import {
   AuthOrchestrationOperateScope,
   EnvironmentId,
   ThreadId,
+  type OrchestrationV2ThreadShell,
   type ScopedThreadRef,
   type WorkflowRunDetail,
 } from "@t3tools/contracts";
@@ -25,6 +26,11 @@ import {
   squashAtomCommandFailure,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
+import {
+  applyOptimisticThreadUpdates,
+  type OptimisticThreadShellUpdate,
+} from "@t3tools/client-runtime/state/threads";
+import { Atom } from "effect/reactivity";
 import { T, Var, useGT } from "gt-react-native";
 import { useState, type ReactNode } from "react";
 import { View } from "react-native";
@@ -34,12 +40,13 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
 import { cn } from "../../lib/cn";
+import { appAtomRegistry } from "../../state/atom-registry";
 import { useThreadShell } from "../../state/entities";
 import { useEnvironments } from "../../state/environments";
 import { useLinkedEnvironments } from "../../state/peerLinks";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
-import { threadEnvironment } from "../../state/threads";
+import { threadEnvironment, threadFamilies } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useOpenLinkedThreadRead } from "../threads/useOpenLinkedThread";
 
@@ -117,6 +124,9 @@ export function useWorkflowThreadOpener(
   };
 }
 
+const NO_FAMILY_THREAD = Atom.make<OrchestrationV2ThreadShell | null>(null);
+const NO_PENDING_THREAD_UPDATES = Atom.make<ReadonlyArray<OptimisticThreadShellUpdate>>([]);
+
 function WorkflowStepSidebarButton(props: {
   readonly environmentId: EnvironmentId;
   readonly thread: NonNullable<WorkflowBeat["thread"]>;
@@ -132,6 +142,18 @@ function WorkflowStepSidebarButton(props: {
   );
   const connected = presentationById.get(ref.environmentId)?.connection.phase === "connected";
   const shell = useThreadShell(connected ? ref : null);
+  // The shell can omit older settled threads; their family read still carries the row.
+  const rawFamilyThread = useAtomValue(
+    connected && shell === null
+      ? threadFamilies.familyThreadAtom(ref.environmentId, ref.threadId)
+      : NO_FAMILY_THREAD,
+  );
+  const pendingUpdates = useAtomValue(
+    rawFamilyThread !== null
+      ? threadEnvironment.pendingThreadUpdatesAtom(ref.environmentId, ref.threadId)
+      : NO_PENDING_THREAD_UPDATES,
+  );
+  const thread = shell ?? applyOptimisticThreadUpdates(rawFamilyThread, pendingUpdates);
   const serverConfig = useAtomValue(serverEnvironment.configValueAtom(ref.environmentId));
   const canOperate = useEnvironmentScope(ref.environmentId, AuthOrchestrationOperateScope);
   const setWorkflowListed = useAtomCommand(threadEnvironment.setWorkflowListed, {
@@ -140,19 +162,23 @@ function WorkflowStepSidebarButton(props: {
 
   if (
     !connected ||
-    !canToggleWorkflowThreadSidebar(shell, serverConfig?.environment.capabilities)
+    !canToggleWorkflowThreadSidebar(thread, serverConfig?.environment.capabilities)
   ) {
     return null;
   }
 
-  const listed = shell.lineage.workflowStep !== true;
+  const listed = thread.lineage.workflowStep !== true;
   const toggle = async () => {
     if (pending || !canOperate) return;
+    const fromFamily = shell === null;
     setPending(true);
     const result = await setWorkflowListed({
       environmentId: ref.environmentId,
       input: { threadId: ref.threadId, listed: !listed },
     });
+    if (result._tag === "Success" && fromFamily) {
+      threadFamilies.refresh(appAtomRegistry, ref.environmentId, ref.threadId);
+    }
     setPending(false);
     reportFailure(gt`Could not update sidebar visibility`, result);
   };

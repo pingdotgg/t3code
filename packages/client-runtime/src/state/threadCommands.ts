@@ -11,7 +11,12 @@ import {
   type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts";
 
-import { createOptimisticThreadLifecycle } from "./threadLifecycle.ts";
+import {
+  applyOptimisticThreadUpdates,
+  createOptimisticThreadLifecycle,
+  type OptimisticThreadShellUpdate,
+} from "./threadLifecycle.ts";
+export { applyOptimisticThreadUpdates, type OptimisticThreadShellUpdate };
 import { scopedThreadKey } from "../environment/scoped.ts";
 import * as ThreadUndo from "./threadUndo.ts";
 import {
@@ -669,6 +674,7 @@ export function createThreadEnvironmentAtoms<R, E>(
     mcpSignedInAtom,
     snapshotAtom: optimistic.snapshotAtom,
     pendingThreadIdsAtom: optimistic.pendingThreadIdsAtom,
+    pendingThreadUpdatesAtom: optimistic.pendingThreadUpdatesAtom,
     pendingSyncAtom: triage.pendingSyncAtom,
     // Queued inside the optimistic update, so it stays shown until the queued entry replaces it.
     settle: optimistic.wrap(

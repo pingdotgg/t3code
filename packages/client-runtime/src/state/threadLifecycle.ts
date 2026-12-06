@@ -16,9 +16,23 @@ import {
   shellCommandHistoryInvalidated,
 } from "./shell.ts";
 
+export type OptimisticThreadShellUpdate = (
+  thread: OrchestrationV2ThreadShell,
+) => OrchestrationV2ThreadShell;
+
+const NO_PENDING_UPDATES: ReadonlyArray<OptimisticThreadShellUpdate> = Object.freeze([]);
+
+export function applyOptimisticThreadUpdates(
+  thread: OrchestrationV2ThreadShell | null,
+  updates: ReadonlyArray<OptimisticThreadShellUpdate>,
+): OrchestrationV2ThreadShell | null {
+  if (thread === null || updates.length === 0) return thread;
+  return updates.reduce((current, apply) => apply(current), thread);
+}
+
 interface PendingThreadUpdate {
   readonly threadId: ThreadId;
-  readonly apply: (thread: OrchestrationV2ThreadShell) => OrchestrationV2ThreadShell;
+  readonly apply: OptimisticThreadShellUpdate;
   sequence?: number;
 }
 
@@ -65,6 +79,33 @@ export function createOptimisticThreadLifecycle(
         new Set(get(pendingAtom(environmentId)).map((update) => update.threadId)),
     ),
   );
+  const pendingThreadUpdatesAtom = Atom.family((key: string) => {
+    const [environmentId, threadId] = JSON.parse(key) as [EnvironmentId, ThreadId];
+    let previous = NO_PENDING_UPDATES;
+    return Atom.make((get): ReadonlyArray<OptimisticThreadShellUpdate> => {
+      const pending = get(pendingAtom(environmentId));
+      if (pending.length === 0) {
+        previous = NO_PENDING_UPDATES;
+        return NO_PENDING_UPDATES;
+      }
+      const snapshotSequence =
+        get(sourceSnapshotAtom(environmentId))?.snapshotSequence ?? -Infinity;
+      const next = pending.flatMap((update) =>
+        update.threadId === threadId &&
+        (update.sequence === undefined || update.sequence > snapshotSequence)
+          ? [update.apply]
+          : [],
+      );
+      if (
+        next.length === previous.length &&
+        next.every((apply, index) => apply === previous[index])
+      ) {
+        return previous;
+      }
+      previous = next.length === 0 ? NO_PENDING_UPDATES : next;
+      return previous;
+    });
+  });
 
   function wrap<Input extends { readonly threadId: ThreadId }, E>(
     command: AtomCommand<
@@ -134,5 +175,11 @@ export function createOptimisticThreadLifecycle(
     };
   }
 
-  return { snapshotAtom, pendingThreadIdsAtom, wrap };
+  return {
+    snapshotAtom,
+    pendingThreadIdsAtom,
+    pendingThreadUpdatesAtom: (environmentId: EnvironmentId, threadId: ThreadId) =>
+      pendingThreadUpdatesAtom(JSON.stringify([environmentId, threadId])),
+    wrap,
+  };
 }

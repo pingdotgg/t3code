@@ -45,7 +45,7 @@ import {
   type ThreadTriageOutboxStoreShape,
 } from "../platform/threadTriageOutboxStore.ts";
 import type { EnvironmentShellState, EnvironmentShellStatus } from "./shell.ts";
-import { createThreadEnvironmentAtoms } from "./threadCommands.ts";
+import { applyOptimisticThreadUpdates, createThreadEnvironmentAtoms } from "./threadCommands.ts";
 import * as ThreadHistoryController from "./threadHistoryController.ts";
 
 const ENVIRONMENT_ID = EnvironmentId.make("remote");
@@ -2055,6 +2055,94 @@ describe("settle and snooze while the environment is offline", () => {
         yield* Deferred.succeed(hideRequest.reply, { sequence: 3 });
         yield* Fiber.join(hide);
         expect(h.registry.get(h.visibleAtom)?.threads[0]?.lineage.workflowStep).toBe(true);
+      }),
+  );
+
+  it.effect(
+    "applies optimistic workflow hide updates to family rows omitted from the shell until the shell catches up",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness({ connected: true });
+        const omittedWorkflowThread = {
+          ...SNAPSHOT.threads[0]!,
+          workflowRun: {
+            environmentId: ENVIRONMENT_ID,
+            runId: "run-1",
+            workflow: "triage",
+            step: "fix",
+          },
+          settledOverride: "settled" as const,
+          settledAt: DateTime.makeUnsafe("2026-08-01T00:00:00.000Z"),
+        };
+        // Shell snapshot omits the older-settled promoted workflow thread.
+        h.registry.set(h.snapshotAtom(ENVIRONMENT_ID), {
+          ...SNAPSHOT,
+          snapshotSequence: 1,
+          threads: [],
+        });
+        const pendingUpdatesAtom = h.commands.pendingThreadUpdatesAtom(ENVIRONMENT_ID, THREAD_ID);
+        expect(h.registry.get(pendingUpdatesAtom)).toEqual([]);
+
+        const hide = yield* Effect.forkChild(
+          h.commands.setWorkflowListed.run(h.registry, {
+            environmentId: ENVIRONMENT_ID,
+            input: { threadId: THREAD_ID, listed: false },
+          }),
+          { startImmediately: true },
+        );
+        const request = yield* Queue.take(h.requests);
+        expect(request.command).toMatchObject({
+          type: "thread.workflow-listed.set",
+          threadId: THREAD_ID,
+          listed: false,
+        });
+        // Optimistic update flips the family row immediately while in flight.
+        expect(
+          applyOptimisticThreadUpdates(omittedWorkflowThread, h.registry.get(pendingUpdatesAtom))
+            ?.lineage.workflowStep,
+        ).toBe(true);
+
+        // Reply arrives before the shell stream delta: keep the optimistic state so label never flickers back.
+        yield* Deferred.succeed(request.reply, { sequence: 2 });
+        yield* Fiber.join(hide);
+        expect(
+          applyOptimisticThreadUpdates(omittedWorkflowThread, h.registry.get(pendingUpdatesAtom))
+            ?.lineage.workflowStep,
+        ).toBe(true);
+
+        // Once the shell stream delivers the updated row at sequence 2, pending updates clear.
+        h.registry.set(h.snapshotAtom(ENVIRONMENT_ID), {
+          ...SNAPSHOT,
+          snapshotSequence: 2,
+          threads: [
+            {
+              ...omittedWorkflowThread,
+              lineage: { ...omittedWorkflowThread.lineage, workflowStep: true },
+            },
+          ],
+        });
+        expect(h.registry.get(pendingUpdatesAtom)).toEqual([]);
+
+        // Failed commands roll back pending updates immediately.
+        h.registry.set(h.snapshotAtom(ENVIRONMENT_ID), {
+          ...SNAPSHOT,
+          snapshotSequence: 2,
+          threads: [],
+        });
+        const failingHide = yield* Effect.forkChild(
+          Effect.exit(
+            h.commands.setWorkflowListed.run(h.registry, {
+              environmentId: ENVIRONMENT_ID,
+              input: { threadId: THREAD_ID, listed: false },
+            }),
+          ),
+          { startImmediately: true },
+        );
+        const failRequest = yield* Queue.take(h.requests);
+        expect(h.registry.get(pendingUpdatesAtom)).toHaveLength(1);
+        yield* Deferred.fail(failRequest.reply, new Error("rejected"));
+        expect(Exit.isFailure(yield* Fiber.join(failingHide))).toBe(true);
+        expect(h.registry.get(pendingUpdatesAtom)).toEqual([]);
       }),
   );
 });

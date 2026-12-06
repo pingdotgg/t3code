@@ -68,7 +68,7 @@ function configLoaded(thread: Thread) {
 }
 
 /** The host answered and does not grant the scope. */
-function scopeDenied(thread: Thread) {
+function scopeDenied(thread: Pick<Thread, "environmentId">) {
   const session = appAtomRegistry.get(environmentSession.sessionStateAtom(thread.environmentId));
   return (
     AsyncResult.isSuccess(session) &&
@@ -77,7 +77,11 @@ function scopeDenied(thread: Thread) {
 }
 
 /** Settle, snooze and their undo queue offline, so `triage` allows them until the host refuses. */
-function checkPermission(thread: Thread, title: string, triage = false): boolean {
+function checkPermission(
+  thread: Pick<Thread, "environmentId">,
+  title: string,
+  triage = false,
+): boolean {
   if (
     triage
       ? !scopeDenied(thread)
@@ -551,11 +555,13 @@ export async function setThreadAutoSettle(input: Thread, enabled: boolean) {
   return true;
 }
 
-export async function setThreadWorkflowListed(input: Thread, listed: boolean) {
-  const thread = liveThread(input);
+export async function setThreadWorkflowListed(
+  input: Pick<Thread, "environmentId" | "id">,
+  listed: boolean,
+) {
   const title = m(msg("Could not update sidebar visibility"));
-  if (!checkPermission(thread, title)) return false;
-  const capabilities = appAtomRegistry.get(environmentServerConfigsAtom).get(thread.environmentId)
+  if (!checkPermission(input, title)) return false;
+  const capabilities = appAtomRegistry.get(environmentServerConfigsAtom).get(input.environmentId)
     ?.environment.capabilities;
   if (capabilities?.threadWorkflowPromotion !== true) {
     alert(
@@ -572,7 +578,7 @@ export async function setThreadWorkflowListed(input: Thread, listed: boolean) {
   const result = await runAtomCommand(
     appAtomRegistry,
     threadEnvironment.setWorkflowListed,
-    { environmentId: thread.environmentId, input: { threadId: thread.id, listed } },
+    { environmentId: input.environmentId, input: { threadId: input.id, listed } },
     { reportFailure: false },
   );
   if (result._tag === "Failure") {

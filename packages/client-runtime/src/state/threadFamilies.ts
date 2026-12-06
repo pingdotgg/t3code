@@ -86,6 +86,11 @@ export function createThreadFamilyAtoms<R, ER, E>(
       Atom.withLabel(`environment-shell-generation:${environmentId}`),
     ),
   );
+  const removedAtAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get) => shellStateValue(get(shellStateAtom(environmentId)))?.removedAt ?? null).pipe(
+      Atom.withLabel(`environment-shell-removed-at:${environmentId}`),
+    ),
+  );
 
   // The generation is part of the key, so a read from before the latest authoritative snapshot is
   // never used again, even while a new read is pending or failed.
@@ -130,6 +135,17 @@ export function createThreadFamilyAtoms<R, ER, E>(
   });
   const familyKey = (environmentId: EnvironmentId, threadId: ThreadId) =>
     JSON.stringify([environmentId, threadId]);
+
+  const familyThreadAtom = Atom.family((key: string) => {
+    const [environmentId, threadId] = JSON.parse(key) as [EnvironmentId, ThreadId];
+    return Atom.make((get): OrchestrationV2ThreadShell | null => {
+      const family = selectEnvironmentQueryData(get(familyAtom(key)));
+      if (family === null) return null;
+      const removedAt = get(removedAtAtom(environmentId))?.get(threadId) ?? -1;
+      if (removedAt > family.snapshotSequence) return null;
+      return family.threads.find((thread) => thread.id === threadId) ?? null;
+    }).pipe(Atom.withLabel(`environment-thread-family-row:${key}`));
+  });
 
   /** Reads the current generation's family again, so a failed read does not last the session. */
   const refresh = (
@@ -254,6 +270,9 @@ export function createThreadFamilyAtoms<R, ER, E>(
     /** The current generation's family read, for decisions that need a settled answer. */
     familyAtom: (environmentId: EnvironmentId, threadId: ThreadId) =>
       familyAtom(familyKey(environmentId, threadId)),
+    /** One thread's row from its family read, excluding rows removed after that read. */
+    familyThreadAtom: (environmentId: EnvironmentId, threadId: ThreadId) =>
+      familyThreadAtom(familyKey(environmentId, threadId)),
     mount,
     mountRows,
     refresh,

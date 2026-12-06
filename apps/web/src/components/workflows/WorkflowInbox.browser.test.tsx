@@ -1,8 +1,13 @@
+import { RegistryContext } from "@effect/atom-react";
 import { AsyncResult, Atom } from "effect/reactivity";
 import * as Cause from "effect/Cause";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import type { OptimisticThreadShellUpdate } from "@t3tools/client-runtime/state/threads";
 import {
   EnvironmentId,
+  ThreadId,
   WorkflowRequestError,
+  type OrchestrationV2ThreadShell,
   type WorkflowQuestion,
   type WorkflowRun,
 } from "@t3tools/contracts";
@@ -11,7 +16,9 @@ import { page as browserPage, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { render } from "../../../test/render";
+import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { WorkflowInbox } from "./WorkflowInbox";
+import { WorkflowThreadSidebarToggle } from "./WorkflowThreadSidebarToggle";
 
 const environmentId = EnvironmentId.make("laptop");
 const at = (minute: number) => new Date(Date.UTC(2026, 10, 1, 0, minute)).toISOString();
@@ -58,8 +65,15 @@ const state = vi.hoisted(() => ({
   onAnswer: null as (() => void) | null,
   // Holds the answer's reply until it settles, as on a slow connection.
   reply: null as Promise<void> | null,
+  shell: null as OrchestrationV2ThreadShell | null,
+  familyThreadAtom: null as Atom.Writable<OrchestrationV2ThreadShell | null> | null,
+  pendingUpdatesAtom: null as Atom.Writable<ReadonlyArray<OptimisticThreadShellUpdate>> | null,
+  refreshFamily: vi.fn(),
+  setThreadWorkflowListed: vi.fn(),
 }));
 const canOperate = Atom.make(true);
+const defaultFamilyThreadAtom = Atom.make<OrchestrationV2ThreadShell | null>(null);
+const defaultPendingUpdatesAtom = Atom.make<ReadonlyArray<OptimisticThreadShellUpdate>>([]);
 
 vi.mock(import("../../state/server"), async (original) => {
   const actual = await original();
@@ -150,6 +164,41 @@ vi.mock(import("../../state/environments"), async (original) => ({
   ...(await original()),
   useEnvironment: ((id: EnvironmentId | null) =>
     id === environmentId ? { environmentId, label: "Laptop" } : null) as never,
+  useConnectedEnvironmentIds: (() => [environmentId]) as never,
+}));
+vi.mock(import("../../state/entities"), async (original) => ({
+  ...(await original()),
+  useQuietThreadShell: (() => state.shell) as never,
+  useServerConfigs: (() =>
+    new Map([
+      [environmentId, { environment: { capabilities: { threadWorkflowPromotion: true } } }],
+    ])) as never,
+}));
+vi.mock(import("../../state/session"), async (original) => ({
+  ...(await original()),
+  useEnvironmentScope: (() => true) as never,
+}));
+vi.mock(import("../../state/threads"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    threadFamilies: {
+      ...actual.threadFamilies,
+      familyThreadAtom: (() => state.familyThreadAtom ?? defaultFamilyThreadAtom) as never,
+      refresh: ((...args: unknown[]) => state.refreshFamily(...args)) as never,
+    },
+    threadEnvironment: {
+      ...actual.threadEnvironment,
+      pendingThreadUpdatesAtom: (() =>
+        state.pendingUpdatesAtom ?? defaultPendingUpdatesAtom) as never,
+    },
+  };
+});
+vi.mock(import("../../hooks/useThreadActions"), async (original) => ({
+  ...(await original()),
+  useThreadActions: (() => ({
+    setThreadWorkflowListed: state.setThreadWorkflowListed,
+  })) as never,
 }));
 // The run detail is the Runs view's own; here only where it shows and how it comes back matters.
 vi.mock(import("./WorkflowRunFeed"), async (original) => ({
@@ -197,6 +246,11 @@ function setup() {
   state.references = {};
   state.onAnswer = null;
   state.reply = null;
+  state.shell = null;
+  state.familyThreadAtom = null;
+  state.pendingUpdatesAtom = null;
+  state.refreshFamily.mockReset();
+  state.setThreadWorkflowListed.mockReset();
 }
 
 describe("WorkflowInbox", () => {
@@ -253,5 +307,62 @@ describe("WorkflowInbox", () => {
       { runId: "a", name: "triage", choice: "Bug" },
       { runId: "b", name: "triage", choice: "Intended" },
     ]);
+  });
+
+  it("shows and toggles Hide from sidebar for an older-settled promoted workflow thread omitted from the shell", async () => {
+    setup();
+    const threadId = ThreadId.make("older-settled-workflow");
+    const threadRef = scopeThreadRef(environmentId, threadId);
+    const familyThread = Atom.make<OrchestrationV2ThreadShell | null>({
+      id: threadId,
+      archivedAt: null,
+      workflowRun: {
+        environmentId,
+        runId: "run-1",
+        workflow: "issue-triage",
+        step: "fix",
+      },
+      lineage: {
+        parentThreadId: null,
+        relationshipToParent: null,
+        rootThreadId: threadId,
+      },
+    } as unknown as OrchestrationV2ThreadShell);
+    const pendingUpdates = Atom.make<ReadonlyArray<OptimisticThreadShellUpdate>>([]);
+    state.familyThreadAtom = familyThread;
+    state.pendingUpdatesAtom = pendingUpdates;
+    state.setThreadWorkflowListed.mockImplementation(async () => {
+      appAtomRegistry.set(pendingUpdates, [
+        (thread) => ({ ...thread, lineage: { ...thread.lineage, workflowStep: true } }),
+      ]);
+      return AsyncResult.success({ sequence: 12 });
+    });
+
+    await using screen = await render(
+      <RegistryContext.Provider value={appAtomRegistry}>
+        <WorkflowThreadSidebarToggle
+          viaEnvironmentId={environmentId}
+          threadRef={threadRef}
+          variant="label"
+        />
+      </RegistryContext.Provider>,
+    );
+    const button = screen.getByRole("button", { name: "Hide from sidebar" });
+    await expect.element(button).toBeVisible();
+
+    await button.click();
+    await expect.element(screen.getByRole("button", { name: "Show in sidebar" })).toBeVisible();
+    expect(state.setThreadWorkflowListed).toHaveBeenCalledExactlyOnceWith(threadRef, false);
+    expect(state.refreshFamily).toHaveBeenCalledExactlyOnceWith(
+      appAtomRegistry,
+      environmentId,
+      threadId,
+    );
+
+    // Dropping the family row (for example after archive or delete) hides the toggle.
+    appAtomRegistry.set(familyThread, null);
+    await expect
+      .element(screen.getByRole("button", { name: "Show in sidebar" }))
+      .not.toBeInTheDocument();
   });
 });

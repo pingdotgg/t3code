@@ -615,6 +615,8 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     shell.handoff?.state !== "departed" &&
     shell.handoff?.state !== "departing";
 
+  const workflowSidebarThread = shell ?? projection?.thread ?? null;
+
   // apps/mobile reaches these from its command palette and the thread row; Nitro has no palette.
   const threadMenuItems = [
     ...(hasDevin && editorCwd !== null
@@ -642,16 +644,21 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           },
         ]
       : []),
-    ...(canOperate && canToggleWorkflowThreadSidebar(shell, serverConfig?.environment.capabilities)
+    ...(canOperate &&
+    canToggleWorkflowThreadSidebar(workflowSidebarThread, serverConfig?.environment.capabilities)
       ? [
           {
             id: "thread-workflow-sidebar",
             title:
-              shell.lineage.workflowStep === true
+              workflowSidebarThread.lineage.workflowStep === true
                 ? m(msg("Show in sidebar"))
                 : m(msg("Hide from sidebar")),
             icon: "sidebar.left",
-            onPress: () => void setThreadWorkflowListed(shell, shell.lineage.workflowStep === true),
+            onPress: () =>
+              void setThreadWorkflowListed(
+                { environmentId, id: workflowSidebarThread.id },
+                workflowSidebarThread.lineage.workflowStep === true,
+              ),
           },
         ]
       : []),
