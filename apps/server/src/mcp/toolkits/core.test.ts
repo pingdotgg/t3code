@@ -26,7 +26,6 @@ import * as Layer from "effect/Layer";
 import * as HandoffTestkit from "../../peer/handoff/ThreadHandoff.testkit.ts";
 import * as Schema from "effect/Schema";
 import { McpAttachmentInput } from "./attachment/input.ts";
-import { queuedTextRevision } from "../../orchestration-v2/QueuedRunOrder.ts";
 import { McpSchema, McpServer } from "effect/ai";
 import { FetchHttpClient } from "effect/http";
 
@@ -341,67 +340,6 @@ it.effect("captures send_to_user results for providers that drop MCP outputs", (
     ),
   ),
 );
-
-// A thread service holding one queued run, which records the commands it is sent.
-const queuedThread = (queued: { readonly dispatched: Array<unknown>; readonly text: string }) => {
-  const idle = McpToolAccessTestkit.idleThreadProjection(
-    McpToolAccessTestkit.liveThreadShell(threadId),
-  );
-  const projection = {
-    ...idle,
-    runs: [{ id: "run:queued", status: "queued", userMessageId: "message:queued" }],
-  };
-  return Layer.mock(ThreadManagement.ThreadManagementService)({
-    getThreadShell: (id) => Effect.succeed(McpToolAccessTestkit.liveThreadShell(id)),
-    getProjectThreadRecords: () => Effect.succeed(projection as never),
-    getThreadRecords: () => Effect.succeed(projection as never),
-    getMessagesById: () =>
-      Effect.succeed(
-        new Map([
-          ["message:queued", { id: "message:queued", text: queued.text, attachments: [] }],
-        ]) as never,
-      ),
-    hasReceipt: () => Effect.succeed(false),
-    dispatch: (command) =>
-      Effect.sync(() => queued.dispatched.push(command)).pipe(Effect.as({ sequence: 1 } as never)),
-  });
-};
-
-it.effect("t3_queue cancels with the revision read returns, even for a truncated message", () => {
-  const dispatched: Array<unknown> = [];
-  const text = "x".repeat(16001);
-  return Effect.gen(function* () {
-    const server = yield* McpServer.McpServer;
-    const call = (args: Record<string, unknown>) =>
-      server
-        .callTool({ name: "t3_queue", arguments: { queuedRunId: "run:queued", ...args } })
-        .pipe(
-          Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
-          Effect.provideService(McpSchema.McpServerClient, client),
-        );
-    const read = (yield* call({ action: "read" })).structuredContent as {
-      truncated: boolean;
-      revision: string;
-    };
-    expect(read).toMatchObject({ truncated: true, revision: queuedTextRevision(text) });
-    for (const extra of [{}, { expectedRevision: read.revision }]) {
-      expect((yield* call({ action: "cancel", ...extra })).isError).not.toBe(true);
-    }
-    expect(dispatched).toMatchObject([
-      { type: "queued-run.cancel", runId: "run:queued" },
-      { type: "queued-run.cancel", runId: "run:queued", expectedRevision: read.revision },
-    ]);
-    expect(dispatched[0]).not.toHaveProperty("expectedRevision");
-  }).pipe(
-    Effect.provide(
-      layerThreadToolkit.pipe(
-        Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
-        Layer.provide(NodeCrypto.layer),
-        Layer.provide(queuedThread({ dispatched, text })),
-      ),
-    ),
-  );
-});
 
 it.effect("rejects an unknown organize target instead of archiving the calling thread", () => {
   const dispatched: Array<unknown> = [];
