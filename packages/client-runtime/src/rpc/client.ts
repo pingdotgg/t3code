@@ -119,10 +119,17 @@ export class EnvironmentRpcSubscriptionObserver extends Context.Reference<{
 }) {}
 
 export const isRpcClientError = Schema.is(RpcClientError.RpcClientError);
+
+/** The socket dropped before the reply arrived, so the server may or may not have applied it. */
+export const isLostTransportCause = (cause: Cause.Cause<unknown>) =>
+  // Closing the session interrupts the request, which can beat the protocol error.
+  Cause.hasInterruptsOnly(cause) ||
+  cause.reasons.some((reason) => reason._tag === "Fail" && isRpcClientError(reason.error));
+
 const isEnvironmentAuthorizationError = Schema.is(EnvironmentAuthorizationError);
 
 export function scopeRequiredError(scope: AuthEnvironmentScope): EnvironmentAuthorizationError {
-  const text = msg("This connection requires {scope}.", { scope });
+  const text = msg`This connection requires ${{ scope }}.`;
   return withI18nMessage(
     new EnvironmentAuthorizationError({
       ...authScopeRequiredResponse(scope),
@@ -177,9 +184,7 @@ export const currentSession = Effect.fn("EnvironmentRpc.currentSession")(functio
           Effect.fail(
             new EnvironmentRpcUnavailableError({
               environmentId: supervisor.target.environmentId,
-              ...translatableMessage(
-                msg("{host} is not connected.", { host: supervisor.target.label }),
-              ),
+              ...translatableMessage(msg`${{ host: supervisor.target.label }} is not connected.`),
             }),
           ),
         onSome: Effect.succeed,
@@ -292,6 +297,8 @@ interface SubscriptionOptions<TTag extends EnvironmentSubscriptionRpcTag> {
   readonly onExpectedFailure?: (
     cause: Cause.Cause<EnvironmentRpcStreamFailure<TTag>>,
   ) => Effect.Effect<void, never, never>;
+  /** Runs when the inner subscription stream ends cleanly without failing or being interrupted. */
+  readonly onComplete?: (session: RpcSession) => Effect.Effect<void, never, never>;
   readonly retryExpectedFailureAfter?: Duration.Input;
   readonly resubscribe?: Stream.Stream<unknown, never, never>;
   /** Start subscribing while the socket is synchronizing initial config, before `session` publishes. */
@@ -379,7 +386,14 @@ function subscribeDynamicMapped<TTag extends EnvironmentSubscriptionRpcTag, A>(
                           }),
                         ),
                       );
-                      return stream.pipe(Stream.ensuring(completeObservation));
+                      const completedStream =
+                        options?.onComplete === undefined
+                          ? stream
+                          : Stream.concat(
+                              stream,
+                              Stream.fromEffect(options.onComplete(session)).pipe(Stream.drain),
+                            );
+                      return completedStream.pipe(Stream.ensuring(completeObservation));
                     }),
                   ).pipe(
                     Stream.tapCause((cause) =>
@@ -479,6 +493,11 @@ function subscribeDynamicMapped<TTag extends EnvironmentSubscriptionRpcTag, A>(
                       if (options?.onDefect !== undefined && Cause.hasDies(cause)) {
                         return Stream.empty;
                       }
+                      // Closing an RpcClient (e.g. a failed opening route) fails its open streams
+                      // with an interrupt. Park until the next session rather than end for good.
+                      if (Cause.hasInterruptsOnly(cause)) {
+                        return Stream.empty;
+                      }
                       return Stream.failCause(cause);
                     }),
                   ),
@@ -496,7 +515,7 @@ function subscribeDynamicMapped<TTag extends EnvironmentSubscriptionRpcTag, A>(
   );
 }
 
-export function subscribeDynamic<TTag extends EnvironmentSubscriptionRpcTag>(
+function subscribeDynamic<TTag extends EnvironmentSubscriptionRpcTag>(
   tag: TTag,
   makeInput: (session: RpcSession) => Effect.Effect<EnvironmentRpcInput<TTag>>,
   options?: SubscriptionOptions<TTag>,

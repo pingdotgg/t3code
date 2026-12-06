@@ -173,6 +173,7 @@ export const MuseDriver: ProviderDriver<MuseSettings, MuseDriverEnv, MuseUsageRe
         Effect.provideService(FileSystem.FileSystem, fileSystem),
         Effect.provideService(Path.Path, path),
       ),
+      awaitEnrichmentOnRefresh: true,
       enrichSnapshot: ({ settings, snapshot: currentSnapshot, publishSnapshot }) =>
         resolveMaintenance().pipe(
           Effect.flatMap((maintenanceCapabilities) =>
@@ -227,7 +228,7 @@ export const MuseDriver: ProviderDriver<MuseSettings, MuseDriverEnv, MuseUsageRe
       displayName,
       accentColor,
       enabled,
-      snapshot: { ...snapshot, resolveMaintenance, refreshUsage: Effect.void },
+      snapshot: { ...snapshot, resolveMaintenance, refreshUsage: () => Effect.void },
       orchestrationAdapter,
       textGeneration,
     } satisfies ProviderInstance;

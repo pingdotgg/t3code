@@ -1,15 +1,14 @@
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
-  isAtomCommandInterrupted,
-  squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId } from "@t3tools/contracts";
+  AuthSettingsWriteScope,
+  ENVIRONMENT_NAME_MAX_LENGTH,
+  type EnvironmentId,
+  type ServerConfig,
+} from "@t3tools/contracts";
 import { useRef, useState } from "react";
 import { T, useGT } from "gt-react";
 
-import { environmentCatalog } from "~/connection/catalog";
-import { m } from "~/i18n/messages";
-import { useAtomCommand } from "~/state/use-atom-command";
+import { useUpdateEnvironmentSettings } from "~/hooks/useSettings";
+import { useEnvironmentScope } from "~/state/session";
 import { Button } from "../ui/button";
 import {
   Dialog,
@@ -22,46 +21,59 @@ import {
 } from "../ui/dialog";
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
-import { stackedThreadToast, toastManager } from "../ui/toast";
 
-// The popup unmounts when closed, so each open starts from the current label.
+interface RenameEnvironmentTarget {
+  readonly environmentId: EnvironmentId;
+  /** The name the server reports, which every device shows. */
+  readonly label: string;
+  /** Null while this device is not connected to the environment. */
+  readonly serverConfig: Pick<ServerConfig, "environment"> | null;
+}
+
+// The popup unmounts when closed, so each open starts from the current name.
 function RenameEnvironmentForm({
-  environmentId,
-  label: currentLabel,
+  target,
   onSaveStart,
 }: {
-  readonly environmentId: EnvironmentId;
-  readonly label: string;
+  readonly target: RenameEnvironmentTarget;
   readonly onSaveStart: () => () => void;
 }) {
   const gt = useGT();
-  const [label, setLabel] = useState(currentLabel);
+  const { environmentId, serverConfig } = target;
+  const canWriteSettings = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
+  const blocked =
+    serverConfig === null
+      ? gt`Connect to this environment to rename it.`
+      : serverConfig.environment.capabilities.environmentName !== true
+        ? gt`Update T3 Code on this environment to rename it.`
+        : !canWriteSettings
+          ? gt`Your session on this environment cannot change its settings.`
+          : null;
+  // Follows the live name until edited, so a rename from another device is not undone here.
+  const [draft, setDraft] = useState<string | null>(null);
+  const name = draft ?? target.label;
   const [saving, setSaving] = useState(false);
-  const setEnvironmentLabel = useAtomCommand(environmentCatalog.setLabel);
-  const canSave = !saving && label.trim() !== "";
+  const updateSettings = useUpdateEnvironmentSettings(environmentId);
+  const trimmed = name.trim();
+  const canSave =
+    !saving &&
+    blocked === null &&
+    trimmed !== target.label &&
+    trimmed.length <= ENVIRONMENT_NAME_MAX_LENGTH;
 
   const save = async () => {
     if (!canSave) return;
     const onDone = onSaveStart();
     setSaving(true);
-    const result = await setEnvironmentLabel({ environmentId, label });
-    setSaving(false);
-    if (result._tag === "Success") {
-      onDone();
-      return;
-    }
-    if (isAtomCommandInterrupted(result)) return;
-    const error = squashAtomCommandFailure(result);
-    toastManager.add(
-      stackedThreadToast({
-        type: "error",
-        title: gt("Could not rename environment"),
-        description:
-          error instanceof Error
-            ? (thrownErrorMessage(error, m) ?? error.message)
-            : gt("The label was not saved."),
-      }),
+    // An empty name gives the environment its machine's name. A failure shows its own toast.
+    const saved = await new Promise<boolean>((resolve) =>
+      updateSettings(
+        { environmentName: trimmed },
+        { onSaved: () => resolve(true), onFailed: () => resolve(false) },
+      ),
     );
+    setSaving(false);
+    if (saved) onDone();
   };
 
   return (
@@ -80,16 +92,20 @@ function RenameEnvironmentForm({
       <DialogPanel>
         <div className="grid gap-1.5">
           <Label htmlFor="environment-label">
-            <T>Label</T>
+            <T>Name</T>
           </Label>
           <Input
             id="environment-label"
-            value={label}
-            onChange={(event) => setLabel(event.target.value)}
-            disabled={saving}
-            required
+            value={name}
+            onChange={(event) =>
+              setDraft(event.target.value === target.label ? null : event.target.value)
+            }
+            placeholder={gt`Machine name`}
+            maxLength={ENVIRONMENT_NAME_MAX_LENGTH}
+            disabled={saving || blocked !== null}
             autoFocus
           />
+          {blocked !== null ? <p className="text-sm text-muted-foreground">{blocked}</p> : null}
         </div>
       </DialogPanel>
       <DialogFooter>
@@ -97,23 +113,22 @@ function RenameEnvironmentForm({
           <T>Cancel</T>
         </DialogClose>
         <Button type="submit" disabled={!canSave}>
-          {saving ? gt("Saving…") : gt("Save")}
+          {saving ? gt`Saving…` : gt`Save`}
         </Button>
       </DialogFooter>
     </form>
   );
 }
 
+/** Renames an environment on its server, so every device shows the new name. */
 export function RenameEnvironmentDialog({
   open,
   onOpenChange,
-  environmentId,
-  label,
+  target,
 }: {
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
-  readonly environmentId: EnvironmentId;
-  readonly label: string;
+  readonly target: RenameEnvironmentTarget;
 }) {
   const openingRef = useRef(0);
   const handleOpenChange = (nextOpen: boolean) => {
@@ -125,8 +140,7 @@ export function RenameEnvironmentDialog({
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogPopup className="max-w-md">
         <RenameEnvironmentForm
-          environmentId={environmentId}
-          label={label}
+          target={target}
           onSaveStart={() => {
             const opening = openingRef.current;
             return () => {

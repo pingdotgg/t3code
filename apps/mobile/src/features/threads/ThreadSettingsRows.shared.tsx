@@ -109,25 +109,25 @@ export function ModelRowContent(
             {props.option.isDefault ? (
               <View className="rounded-md bg-subtle-strong px-1.5 py-0.5">
                 <Text className="text-3xs font-t3-bold text-foreground-muted">
-                  {gt("Default", { $context: "badge on the default model" })}
+                  {gt({ context: "badge on the default model" })`Default`}
                 </Text>
               </View>
             ) : null}
             {props.option.isLegacy ? (
               <View className="rounded-md bg-subtle px-1.5 py-0.5">
                 <Text className="text-3xs font-t3-bold text-foreground-muted">
-                  {gt("Legacy", { $context: "badge on an older model" })}
+                  {gt({ context: "badge on an older model" })`Legacy`}
                 </Text>
               </View>
             ) : null}
             {props.option.isHidden ? (
               <Text className="text-xs text-foreground-muted">
-                {gt("Hidden", { $context: "model is hidden from the picker" })}
+                {gt({ context: "model is hidden from the picker" })`Hidden`}
               </Text>
             ) : null}
             {props.option.isUnavailable ? (
               <Text className="text-xs text-foreground">
-                {gt("Unavailable", { $context: "model cannot be used" })}
+                {gt({ context: "model cannot be used" })`Unavailable`}
               </Text>
             ) : null}
           </View>
@@ -146,14 +146,8 @@ export function ModelRowContent(
         <Pressable
           accessibilityLabel={
             props.option.isHidden
-              ? gt("Show model: {provider}, {model}", {
-                  provider: props.option.providerLabel,
-                  model: props.option.label,
-                })
-              : gt("Hide model: {provider}, {model}", {
-                  provider: props.option.providerLabel,
-                  model: props.option.label,
-                })
+              ? gt`Show model: ${{ provider: props.option.providerLabel }}, ${{ model: props.option.label }}`
+              : gt`Hide model: ${{ provider: props.option.providerLabel }}, ${{ model: props.option.label }}`
           }
           accessibilityRole="button"
           accessibilityState={{ disabled: props.hiddenUpdatePending === true }}
@@ -172,14 +166,8 @@ export function ModelRowContent(
       <Pressable
         accessibilityLabel={
           props.isFavorite
-            ? gt("Remove from favorites: {provider}, {model}", {
-                provider: props.option.providerLabel,
-                model: props.option.label,
-              })
-            : gt("Add to favorites: {provider}, {model}", {
-                provider: props.option.providerLabel,
-                model: props.option.label,
-              })
+            ? gt`Remove from favorites: ${{ provider: props.option.providerLabel }}, ${{ model: props.option.label }}`
+            : gt`Add to favorites: ${{ provider: props.option.providerLabel }}, ${{ model: props.option.label }}`
         }
         accessibilityRole="button"
         accessibilityState={{ disabled: !props.favoritesLoaded, selected: props.isFavorite }}

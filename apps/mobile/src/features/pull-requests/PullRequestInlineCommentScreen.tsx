@@ -90,13 +90,13 @@ export function PullRequestInlineCommentScreen({ route }: StaticScreenProps<Inli
   return (
     <PullRequestSheetContent
       busy={busy}
-      title={saved ? gt("Edit review comment") : gt("Review comment")}
+      title={saved ? gt`Edit review comment` : gt`Review comment`}
       subtitle={`#${params.number} · ${reviewPositionLabel(params.position, m)}`}
       footer={
         <Button
           fullWidth
           tone="contrast"
-          label={busy ? gt("Saving…") : gt("Save draft")}
+          label={busy ? gt`Saving…` : gt`Save draft`}
           loading={busy}
           disabled={
             !store.ready ||
@@ -124,8 +124,8 @@ export function PullRequestInlineCommentScreen({ route }: StaticScreenProps<Inli
         onBlur={completions.onBlur}
         editable={store.ready && !busy}
         autoFocus
-        accessibilityLabel={gt("Inline review comment")}
-        placeholder={gt("Write feedback on this line…")}
+        accessibilityLabel={gt`Inline review comment`}
+        placeholder={gt`Write feedback on this line…`}
         placeholderTextColorClassName="accent-foreground-muted"
         maxLength={65536}
         value={body}
@@ -146,12 +146,12 @@ export function PullRequestInlineCommentScreen({ route }: StaticScreenProps<Inli
       ) : null}
       {saved ? (
         <Button
-          label={gt("Delete draft")}
+          label={gt`Delete draft`}
           onPress={() =>
-            Dialog.alert(gt("Delete this draft?"), gt("Your other review comments will be kept."), [
-              { text: gt("Cancel"), style: "cancel" },
+            Dialog.alert(gt`Delete this draft?`, gt`Your other review comments will be kept.`, [
+              { text: gt`Cancel`, style: "cancel" },
               {
-                text: gt("Delete"),
+                text: gt`Delete`,
                 style: "destructive",
                 onPress: () => {
                   store.update((draft) => ({
