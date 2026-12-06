@@ -383,6 +383,7 @@ const SNOOZED_SHELF_EXPANDED_KEY = "t3code:sidebar:snoozed-expanded";
 const WORKING_SHELF_EXPANDED_KEY = "t3code:sidebar:working-expanded";
 const COLLAPSED_GROUPS_KEY = "t3code:sidebar:collapsed-groups";
 const CollapsedGroupIds = Schema.Array(Schema.String);
+const MAX_COLLAPSED_GROUPS = 200;
 const NO_COLLAPSED_GROUPS: ReadonlyArray<string> = [];
 
 const inboxReturns = createInboxReturnTracker();
@@ -1443,9 +1444,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     } else if (revealedGroupId === groupId && storedCollapsedGroups.includes(groupId)) {
       setRevealedGroupId(null);
     } else {
-      // Groups that no longer exist drop out of storage here.
-      const known = new Set(threads.flatMap((thread) => (thread.group ? [thread.group.id] : [])));
-      setStoredCollapsedGroups((ids) => [...ids.filter((id) => known.has(id)), groupId]);
+      // The list can hide a group's threads, so ids it does not show stay saved. The cap bounds storage.
+      setStoredCollapsedGroups((ids) => [...ids, groupId].slice(-MAX_COLLAPSED_GROUPS));
     }
   };
   const logicalProjectKeys = new Map(
@@ -1471,12 +1471,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     collapsedGroups.size === 0
       ? allOrderedThreadKeys
       : allOrderedThreadKeys.filter((key) => !outlines.get(key)?.collapsed);
-  // The route can arrive before its thread loads, so it stays pending until the row has an outline.
+  // The route can arrive before its thread loads, so it stays pending until its row is listed.
   const [previousGroupRoute, setPreviousGroupRoute] = useState<string | null>(null);
   if (previousGroupRoute !== routeRowThreadKey) {
     const outline = routeRowThreadKey ? outlines.get(routeRowThreadKey) : null;
     if (outline?.collapsed) setRevealedGroupId(outline.group.id);
-    if (routeRowThreadKey === null || outline) setPreviousGroupRoute(routeRowThreadKey);
+    if (routeRowThreadKey === null || outline || allOrderedThreadKeys.includes(routeRowThreadKey))
+      setPreviousGroupRoute(routeRowThreadKey);
   }
   // Ranked across environments as the palette ranks them, so one
   // environment's list does not sit above another's better matches; rows

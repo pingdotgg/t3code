@@ -362,6 +362,15 @@ export interface DerivedThreadListShelves<T> {
   readonly hiddenSettledCount: number;
 }
 
+/** What the settled page limit counts: a group counts once. Older pages load in the same units. */
+export function settledPageUnits(
+  threads: ReadonlyArray<Pick<EnvironmentThreadShell, "group">>,
+): number {
+  const groups = new Set<string>();
+  for (const thread of threads) if (thread.group) groups.add(thread.group.id);
+  return groups.size + threads.filter((thread) => !thread.group).length;
+}
+
 // A group counts once toward the limit and shows whole, so a large group cannot stall "Show more".
 function settledPage<T extends Pick<EnvironmentThreadShell, "group">>(
   threads: readonly T[],
