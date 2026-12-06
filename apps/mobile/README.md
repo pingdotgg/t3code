@@ -1,7 +1,7 @@
-# T3 Code Mobile
+# Halo Mobile
 
 > [!NOTE]
-> To install the released app from the App Store or Google Play, see [Mobile app](../../docs/user/install.md#mobile-app). This guide covers building it from source.
+> This guide covers building Halo Mobile from source and testing it on the local iOS Simulator or shipping internal TestFlight builds.
 
 ## Quickstart
 
@@ -10,9 +10,9 @@
 
 This app has three variants:
 
-- `development`: Expo dev client, installable side-by-side as `T3 Code Dev`
-- `preview`: persistent internal preview build, installable side-by-side as `T3 Code Preview`
-- `production`: store/release build as `T3 Code`
+- `development`: Expo dev client, installable side-by-side as `Halo Dev`
+- `preview`: persistent internal preview build, installable side-by-side as `Halo Preview`
+- `production`: store/release build as `Halo`
 
 Run commands from `apps/mobile`.
 
@@ -33,17 +33,14 @@ vp run dev:client
 
 The device argument can be omitted when exactly one device is booted or connected. The helper
 compares this checkout's Expo fingerprint and the installed binary with its last install record,
-and reuses a matching client. Otherwise it installs the build for that fingerprint from
-`~/.cache/t3code/native-clients/artifacts`, then the shared task cache, and builds only when
-neither has it. A build runs in the `Mobile Dev Client` workflow (Blacksmith runners with warm
-Gradle and ccache state, and a macOS runner for iOS) when `gh` may dispatch workflows on
-`pingdotgg/t3code` and HEAD is pushed; the helper waits for the client in the shared cache.
-Otherwise, or when HEAD lacks your native edits or `T3_NATIVE_CLIENT_BUILD=local` is set, it builds
-on this machine. Main's client is built there on every native change, so most checkouts hit. One iOS simulator build serves every iPhone and iPad simulator, and one APK per
-ABI (x86_64 or arm64-v8a) serves every emulator and phone of that ABI. Build output goes to the
-log file it prints (`T3_NATIVE_CLIENT_VERBOSE=1` streams it instead). Builds are shared back when
-your task-cache login (`bash infra/task-cache/install.sh`) can write. `T3_NATIVE_CLIENT_CACHE=read`
-skips the upload and `off` skips the shared cache. Physical iPhones still use `vp run ios:dev`.
+reuses a matching client from `~/.cache/t3code/native-clients/artifacts`, and builds locally on this
+machine when no cached client matches. Halo keeps CI and automation free of charge on standard
+GitHub-hosted runners (no paid Blacksmith runners or external remote dev-client builders), so local
+iOS Simulator development builds on your Mac via `vp run mobile:install ios` or `vp run ios:dev`
+followed by `vp run dev:client`. Set `T3_NATIVE_CLIENT_BUILD=local` to force a local build and
+`T3_NATIVE_CLIENT_VERBOSE=1` to stream build output instead of writing only to the log file. One
+iOS simulator build serves every iPhone and iPad simulator. Physical iPhones still use
+`vp run ios:dev`.
 
 `--session <name>` installs into an agent-device session opened elsewhere, such as a device pool
 or a cloud simulator, instead of a local device: `vp run mobile:install android --session pool-1
@@ -93,18 +90,25 @@ T3CODE_IOS_PERSONAL_TEAM_BUNDLE_ID=com.example.t3code.dev \
 vp run ios:dev
 ```
 
-Build and install a self-contained Release app that does not need Metro:
+The `ios`, `ios:prod`, and `ios:release` commands create a production iOS archive with Xcode and a bundled Metro build:
 
 ```bash
-vp run ios:release
+vp run ios:release --app-version 3.0.0 --build 42
 ```
 
-The Personal Team equivalent also needs a unique bundle identifier:
+For a local run from the production project, add `--check` and open the native
+workspace printed by the command. Note that `--check` still validates the Columbus Labs
+Apple Distribution signing certificate and all three Halo App Store provisioning profiles
+locally, so those signing assets must be installed on the machine. In Xcode, select the Halo
+scheme and an iOS simulator, then run it; if running the `Debug` configuration, start Metro
+(`vp run dev:client`) first because `Debug` skips JS bundling (`SKIP_BUNDLING=1`).
+
+For a separate local Personal Team install, pass a unique bundle identifier:
 
 ```bash
 T3CODE_IOS_PERSONAL_TEAM=1 \
 T3CODE_IOS_PERSONAL_TEAM_BUNDLE_ID=com.example.t3code \
-vp run ios:release
+vp run ios:release:personal
 ```
 
 Build and run the local iOS preview app:
@@ -130,24 +134,50 @@ The native lint task runs SwiftLint for Swift plus ktlint and detekt for Kotlin.
 
 ## Halo Internal TestFlight
 
-From `apps/mobile`, set `APP_VARIANT=production`, `T3CODE_MOBILE_VERSION`, and
-`HALO_IOS_BUILD_NUMBER` before running Expo prebuild for iOS. Expo uses that build
-number for Halo, its widgets, and its sharing extension. Use the same version and
-build number if you pass Xcode build-setting overrides.
+Production iOS builds use the checked-in project in
+[`native/ios`](native/ios/Halo.xcodeproj/project.pbxproj). The CLI stages it
+from the exact Git commit, installs its Pods, and runs Xcode. The stage uses
+`apps/mobile/ios` so it can resolve the package dependencies and widget sources
+from the mobile app. The production archive and upload use Xcode CLI and have
+no Expo Prebuild or EAS step. Metro and the existing Expo runtime modules supply
+the app and widget bundles.
 
-After archiving with the Columbus Labs signing profiles, use the CLI to upload
-to internal TestFlight. Set `HALO_ASC_KEY_PATH`, `HALO_ASC_KEY_ID`, and
-`HALO_ASC_ISSUER_ID` from the authorized App Store Connect key.
+Run the Halo release CLI from `apps/mobile` on the Mac that has the Columbus Labs
+distribution certificate and the Halo app, widget, and sharing provisioning profiles.
+Set `HALO_ASC_KEY_PATH`, `HALO_ASC_KEY_ID`, and `HALO_ASC_ISSUER_ID` for App Store
+Connect, in the shell or the git-ignored repo-root `.env.local`. The CLI checks the Halo app and internal group before selecting a build number.
 
 ```bash
-vp run testflight:upload --archive "$archive" --app-version "$T3CODE_MOBILE_VERSION" \
-  --build "$HALO_IOS_BUILD_NUMBER" --export-options "$export_options" --export-path "$export_path"
+vp run testflight:release --app-version 3.0.0 --compare-only
 ```
 
-The command checks the signed app and extensions, and requires internal-only
-export options that preserve the archive's build number. Add `--verify-only` to
-run those checks without uploading. After upload, verify processing and
-availability in Halo Internal, and publish the build's What to Test notes.
+The command records the committed source, reserved local build number, and exact
+previous TestFlight build in the release directory it prints. The release CLI
+generates en-US testing steps when it recognizes the changed code. When a
+change needs specific steps, write them from that run’s
+`previous-testflight.diff` and pass them with `--notes-file`. If the prior
+source is unavailable, use testing steps from the verified candidate.
+
+```bash
+vp run testflight:release --app-version 3.0.0 --resume "$build" --upload
+```
+
+Use `--check` for native preflight without compiling, or omit `--upload` to
+produce and verify the signed archive locally. A local `--build "$build"`
+can be used without Apple credentials. Use `--source "$commit"` to select a
+specific commit instead of HEAD. Release receipts and archives are under
+`apps/mobile/build`. The native cache is in
+`~/Library/Caches/com.columbuslabs.halo-testflight`. Set
+`HALO_TESTFLIGHT_CACHE_DIR` to use another physical cache directory.
+
+After an interruption, rerun with the same `--app-version`, `--resume`, and
+`--upload`. The CLI reuses the signed archive and checks Apple for the existing
+upload by the ID in Xcode’s delivery log before finishing the notes and
+availability checks. The outcome is
+recorded in `testflight-receipt.json`. If an upload remains unconfirmed, check
+Apple's Build Uploads before using `--retry-upload` with the same release.
+The standalone `testflight:upload` command can still verify an existing archive
+with `--verify-only`.
 
 ## EAS Builds
 

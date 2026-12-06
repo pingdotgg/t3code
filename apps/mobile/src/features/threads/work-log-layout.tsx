@@ -14,7 +14,11 @@ export function WorkLogBlock({
   continues?: boolean | undefined;
 }) {
   return (
-    <View className={continues || layout === "group-header" ? "-mx-1 px-1" : "-mx-1 mb-1 px-1"}>
+    <View
+      className={
+        layout === "group-header" ? "my-1 px-1" : continues ? "-mx-1 px-1" : "-mx-1 mb-1 px-1"
+      }
+    >
       {children}
     </View>
   );

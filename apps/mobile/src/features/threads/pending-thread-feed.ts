@@ -1,5 +1,6 @@
 import {
   isCompactionCommandMessage,
+  type RunId,
   type ThreadGuestMessage,
   type ThreadGuestShare,
 } from "@t3tools/contracts";
@@ -10,6 +11,7 @@ import { resolveUserMessageGrouping } from "@t3tools/client-runtime/user-message
 import { msg } from "gt-react-native";
 
 import { m, type MessageResolver } from "../../i18n/messages";
+import type { ThreadTurnChangeSummary } from "./thread-changes-summary";
 import type {
   AcknowledgedThreadMessage,
   QueuedThreadMessage,
@@ -55,18 +57,89 @@ export function selectPendingAcknowledgedMessages(
 }
 
 /**
- * Holds the turn's fold slot while a sent message waits for its run, so the live "Working for"
- * row replaces it in place instead of being inserted.
+ * Holds the activity slot while a sent message waits for its run.
  */
 export interface PendingFoldFeedEntry {
   readonly type: "pending-fold";
   readonly id: string;
   readonly createdAt: string;
   readonly messageId: string;
+  readonly label: string;
 }
 
 /** A row of the thread feed's list. */
-export type ThreadFeedRow = PendingThreadFeedEntry | GuestPendingFeedEntry | PendingFoldFeedEntry;
+export type ThreadFeedRow =
+  | PendingThreadFeedEntry
+  | GuestPendingFeedEntry
+  | PendingFoldFeedEntry
+  | TurnChangesFeedEntry;
+
+interface TurnChangesFeedEntry {
+  readonly type: "turn-changes";
+  readonly id: string;
+  readonly createdAt: string;
+  readonly summary: ThreadTurnChangeSummary;
+}
+
+const turnChangeRows = new WeakMap<ThreadTurnChangeSummary, TurnChangesFeedEntry>();
+
+export function appendThreadTurnChanges(
+  feed: ReadonlyArray<ThreadFeedRow>,
+  summaries: ReadonlyMap<RunId, ThreadTurnChangeSummary>,
+): ReadonlyArray<ThreadFeedRow> {
+  if (summaries.size === 0) return feed;
+  const anchorByRun = new Map<RunId, number>();
+  const answerByRun = new Map<RunId, number>();
+  for (const [index, entry] of feed.entries()) {
+    const runId =
+      entry.type === "message"
+        ? entry.message.runId
+        : entry.type === "run-fold" && entry.activityRunId !== undefined
+          ? entry.activityRunId
+          : "runId" in entry
+            ? entry.runId
+            : null;
+    if (runId == null || !summaries.has(runId)) continue;
+    anchorByRun.set(runId, index);
+    if (entry.type === "message") {
+      if (entry.message.role === "assistant") {
+        const item = entry.message.projectedItem?.item;
+        if (
+          !entry.message.streaming &&
+          item?.type === "assistant_message" &&
+          item.phase === "final_answer"
+        ) {
+          answerByRun.set(runId, index);
+        } else {
+          answerByRun.delete(runId);
+        }
+      }
+    } else {
+      answerByRun.delete(runId);
+    }
+  }
+  if (anchorByRun.size === 0) return feed;
+  const summaryAtIndex = new Map(
+    Array.from(anchorByRun, ([runId, index]) => [
+      answerByRun.get(runId) ?? index,
+      summaries.get(runId)!,
+    ]),
+  );
+  return feed.flatMap((entry, index) => {
+    const summary = summaryAtIndex.get(index);
+    if (!summary) return [entry];
+    const previous = turnChangeRows.get(summary);
+    if (previous) return [entry, previous];
+    const row: TurnChangesFeedEntry = {
+      id: `turn-changes:${summary.runId}`,
+      type: "turn-changes",
+      createdAt: entry.createdAt,
+      summary,
+    };
+    turnChangeRows.set(summary, row);
+    return [entry, row];
+  });
+}
 
 export type GroupedThreadFeedRow = ThreadFeedRow & {
   readonly userMessageGrouping: ReturnType<typeof resolveUserMessageGrouping>;
@@ -191,9 +264,7 @@ export function appendAcceptedThreadMessages(
 }
 
 /**
- * Ends the feed with the rows a starting run will fill, while its last row is a sent message no
- * run has picked up: the fold slot and the live activity row, under the activity row's own key.
- * The run's rows then replace them in place instead of being inserted.
+ * Appends a single status while the last sent message is waiting for its run.
  */
 export function createPendingTurnAppender() {
   let fold: PendingFoldFeedEntry | null = null;
@@ -219,25 +290,28 @@ export function createPendingTurnAppender() {
       return feed;
     }
     const label = last.acknowledged ? resolve(msg("Starting…")) : resolve(msg("Sending…"));
-    if (activity?.createdAt !== last.createdAt || activity.label !== label) {
-      activity = {
-        type: "thinking",
-        id: LIVE_ACTIVITY_ROW_ID,
-        createdAt: last.createdAt,
-        runId: null,
-        label,
-      };
+    if (options.zen) {
+      if (activity?.createdAt !== last.createdAt || activity.label !== label) {
+        activity = {
+          type: "thinking",
+          id: LIVE_ACTIVITY_ROW_ID,
+          createdAt: last.createdAt,
+          runId: null,
+          label,
+        };
+      }
+      return [...feed, activity];
     }
-    if (options.zen) return [...feed, activity];
-    if (fold?.messageId !== last.id) {
+    if (fold?.messageId !== last.id || fold.label !== label) {
       fold = {
         type: "pending-fold",
         id: `pending-fold:${last.id}`,
         createdAt: last.createdAt,
         messageId: last.id,
+        label,
       };
     }
-    return [...feed, fold, activity];
+    return [...feed, fold];
   };
 }
 

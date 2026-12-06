@@ -231,6 +231,8 @@ export function newTaskDestination(options: {
   readonly projects: ReadonlyArray<EnvironmentProject>;
   readonly requestId: string;
   readonly useLastProject: boolean | undefined;
+  /** A project picked for this chat, such as a project row's new-chat button. */
+  readonly chosenProject?: ProjectRef | undefined;
   readonly currentProject: ProjectRef | undefined;
   readonly filteredProject: ProjectRef | undefined;
   readonly lastProject: ProjectRef | undefined;
@@ -243,11 +245,12 @@ export function newTaskDestination(options: {
   // A remembered project that was archived since opens the picker; the current one still wins.
   const last = find(options.lastProject);
   const project =
-    options.useLastProject === false
+    find(options.chosenProject) ??
+    (options.useLastProject === false
       ? undefined
       : (find(options.currentProject) ??
         find(options.filteredProject) ??
-        (last?.archivedAt == null ? last : undefined));
+        (last?.archivedAt == null ? last : undefined)));
   return project
     ? {
         draft: {

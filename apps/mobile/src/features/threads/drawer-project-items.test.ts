@@ -1,0 +1,242 @@
+import { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import { describe, expect, it } from "vite-plus/test";
+
+import type { HomeProjectScope } from "../home/homeThreadList";
+import type { ThreadListV2ListItem } from "./threadListV2";
+import {
+  chronologicalDrawerItems,
+  drawerDateBucket,
+  drawerListOptions,
+  drawerProjectItems,
+  showDrawerProjectGroups,
+} from "./drawer-project-items";
+
+const environmentId = EnvironmentId.make("env");
+const project = (key: string, refs: string[], pinned = false): HomeProjectScope =>
+  ({
+    key,
+    title: key,
+    pinned,
+    projectRefs: refs.map((ref) => ({ environmentId, projectId: ProjectId.make(ref) })),
+  }) as unknown as HomeProjectScope;
+const thread = (key: string, projectId: string, updatedAt = "2026-12-05T12:00:00.000Z") =>
+  ({
+    type: "v2-thread",
+    key,
+    item: { thread: { environmentId, projectId: ProjectId.make(projectId), updatedAt } },
+  }) as ThreadListV2ListItem;
+const pending = (key: string, projectId: string): ThreadListV2ListItem =>
+  ({
+    type: "v2-pending",
+    key,
+    pendingTask: { environmentId, projectId: ProjectId.make(projectId) },
+  }) as ThreadListV2ListItem;
+
+describe("drawer project groups", () => {
+  it("hides project copies for non-empty search queries", () => {
+    expect(showDrawerProjectGroups(true, "review")).toBe(false);
+    expect(showDrawerProjectGroups(true, "  ")).toBe(true);
+    expect(showDrawerProjectGroups(false, "")).toBe(false);
+  });
+
+  it("searches all environments and projects while leaving the saved filters intact", () => {
+    const saved = {
+      selectedEnvironmentId: environmentId,
+      selectedProjectKey: "specific-project",
+      projectSortOrder: "updated_at" as const,
+      projectGroupingMode: "repository" as const,
+    };
+    const drawer = drawerListOptions(saved, true);
+    expect(drawer).toEqual({
+      ...saved,
+      selectedEnvironmentId: null,
+      selectedProjectKey: null,
+    });
+    expect(saved.selectedEnvironmentId).toBe(environmentId);
+    expect(saved.selectedProjectKey).toBe("specific-project");
+    expect(drawerListOptions(saved, false)).toBe(saved);
+  });
+
+  it("shows collapsed project headings without rendering their threads", () => {
+    const rows = drawerProjectItems([project("project", ["a"])], [thread("chat", "a")], new Set());
+    expect(rows.map((row) => row.type)).toEqual(["drawer-section-label", "drawer-project"]);
+    expect(rows[1]).toMatchObject({ title: "project", expanded: false, count: 1 });
+  });
+
+  it("expands matching chats and drafts as stable list rows for grouped project roots", () => {
+    const rows = drawerProjectItems(
+      [project("group", ["a", "b"]), project("other", ["c"])],
+      [thread("chat-a", "a"), pending("draft-b", "b"), thread("chat-c", "c")],
+      new Set(["group"]),
+    );
+    expect(rows.map((row) => row.type)).toEqual([
+      "drawer-section-label",
+      "drawer-project",
+      "drawer-project-thread",
+      "drawer-project-thread",
+      "drawer-project",
+    ]);
+    expect(rows[2]).toMatchObject({
+      key: "drawer-project-thread:group:chat-a",
+      item: { key: "chat-a" },
+    });
+    expect(rows[3]).toMatchObject({
+      key: "drawer-project-thread:group:draft-b",
+      item: { key: "draft-b" },
+    });
+    expect(rows[4]).toMatchObject({ title: "other", expanded: false, count: 1 });
+  });
+
+  it("shows five chats per open project with a row to reveal the rest", () => {
+    const chats = Array.from({ length: 8 }, (_, index) => thread(`chat-${index}`, "a"));
+    const keys = (rows: ReturnType<typeof drawerProjectItems>) =>
+      rows.flatMap((row) => (row.type === "drawer-project-thread" ? [row.item.key] : []));
+    const capped = drawerProjectItems([project("p", ["a"])], chats, new Set(["p"]));
+    expect(keys(capped)).toEqual(["chat-0", "chat-1", "chat-2", "chat-3", "chat-4"]);
+    expect(capped.at(-1)).toMatchObject({
+      type: "drawer-project-more",
+      projectKey: "p",
+      hiddenCount: 3,
+      showingAll: false,
+    });
+
+    const all = drawerProjectItems([project("p", ["a"])], chats, new Set(["p"]), new Set(["p"]));
+    expect(keys(all)).toHaveLength(8);
+    expect(all.at(-1)).toMatchObject({ type: "drawer-project-more", showingAll: true });
+  });
+
+  it("keeps the open chat visible past the limit and adds no row at five or fewer", () => {
+    const chats = Array.from({ length: 7 }, (_, index) => thread(`chat-${index}`, "a"));
+    const rows = drawerProjectItems(
+      [project("p", ["a"])],
+      chats,
+      new Set(["p"]),
+      new Set(),
+      (item) => item.key === "chat-6",
+    );
+    expect(
+      rows.flatMap((row) => (row.type === "drawer-project-thread" ? [row.item.key] : [])),
+    ).toEqual(["chat-0", "chat-1", "chat-2", "chat-3", "chat-4", "chat-6"]);
+    expect(rows.at(-1)).toMatchObject({ type: "drawer-project-more", hiddenCount: 1 });
+
+    const few = drawerProjectItems([project("p", ["a"])], chats.slice(0, 5), new Set(["p"]));
+    expect(few.some((row) => row.type === "drawer-project-more")).toBe(false);
+  });
+
+  it("does not create project sections when no projects are present", () => {
+    expect(drawerProjectItems([], [thread("chat", "a")], new Set())).toEqual([]);
+  });
+
+  it("lists pinned projects under their own heading ahead of the rest", () => {
+    const rows = drawerProjectItems(
+      [project("pinned", ["a"], true), project("other", ["b"])],
+      [],
+      new Set(),
+    );
+    expect(
+      rows.map((row) => (row.type === "drawer-section-label" ? row.section : row.key)),
+    ).toEqual(["pinned", "drawer-project:pinned", "projects", "drawer-project:other"]);
+  });
+
+  it("buckets dates relative to the start of today", () => {
+    const now = new Date(2026, 11, 5, 9);
+    const at = (days: number) => new Date(2026, 11, 5 - days, 12).getTime();
+    expect(drawerDateBucket(at(0), now)).toEqual({ kind: "today" });
+    expect(drawerDateBucket(at(1), now)).toEqual({ kind: "yesterday" });
+    expect(drawerDateBucket(at(5), now)).toEqual({ kind: "week" });
+    expect(drawerDateBucket(at(20), now)).toEqual({ kind: "month" });
+    expect(drawerDateBucket(new Date(2026, 8, 3).getTime(), now)).toEqual({
+      kind: "calendar",
+      year: 2026,
+      month: 8,
+    });
+  });
+
+  it("lists chats newest first under date headings, with drafts leading", () => {
+    const now = new Date("2026-12-05T18:00:00.000Z");
+    const rows = chronologicalDrawerItems(
+      [
+        thread("old", "a", "2026-12-01T12:00:00.000Z"),
+        pending("draft", "a"),
+        thread("new", "b", "2026-12-05T17:00:00.000Z"),
+      ],
+      now,
+    );
+    expect(rows.map((row) => row.key)).toEqual([
+      "drawer-section:recent",
+      "drawer-chrono:draft",
+      "drawer-date:today",
+      "drawer-chrono:new",
+      "drawer-date:week",
+      "drawer-chrono:old",
+    ]);
+  });
+
+  it("handles DST spring-forward and fall-back boundaries using local calendar dates", () => {
+    const previousTz = process.env.TZ;
+    process.env.TZ = "America/New_York";
+    try {
+      // Spring-forward: 2026-03-08 is a 23-hour day in America/New_York.
+      const afterSpringForward = new Date(2026, 2, 9, 9, 0);
+      expect(drawerDateBucket(new Date(2026, 2, 7, 23, 30).getTime(), afterSpringForward)).toEqual({
+        kind: "week",
+      });
+      expect(drawerDateBucket(new Date(2026, 2, 8, 0, 30).getTime(), afterSpringForward)).toEqual({
+        kind: "yesterday",
+      });
+
+      // Fall-back: 2026-11-01 is a 25-hour day in America/New_York.
+      const afterFallBack = new Date(2026, 10, 2, 9, 0);
+      expect(drawerDateBucket(new Date(2026, 10, 1, 0, 30).getTime(), afterFallBack)).toEqual({
+        kind: "yesterday",
+      });
+      expect(drawerDateBucket(new Date(2026, 9, 31, 23, 30).getTime(), afterFallBack)).toEqual({
+        kind: "week",
+      });
+    } finally {
+      if (previousTz === undefined) delete process.env.TZ;
+      else process.env.TZ = previousTz;
+    }
+  });
+
+  it("falls back to createdAt and buckets missing or invalid timestamps safely as older", () => {
+    const now = new Date(2026, 11, 5, 18, 0);
+    expect(drawerDateBucket(Number.NEGATIVE_INFINITY, now)).toEqual({ kind: "older" });
+    expect(drawerDateBucket(Number.NaN, now)).toEqual({ kind: "older" });
+    expect(drawerDateBucket(1e16, now)).toEqual({ kind: "older" });
+
+    const createdOnly = {
+      type: "v2-thread",
+      key: "created-only",
+      item: {
+        thread: {
+          environmentId,
+          projectId: ProjectId.make("a"),
+          updatedAt: "",
+          createdAt: new Date(2026, 11, 5, 10, 0).toISOString(),
+        },
+      },
+    } as ThreadListV2ListItem;
+    const undated = {
+      type: "v2-thread",
+      key: "undated",
+      item: {
+        thread: {
+          environmentId,
+          projectId: ProjectId.make("a"),
+          updatedAt: "not-a-date",
+          createdAt: "also-invalid",
+        },
+      },
+    } as ThreadListV2ListItem;
+
+    const rows = chronologicalDrawerItems([undated, createdOnly], now);
+    expect(rows.map((row) => row.key)).toEqual([
+      "drawer-section:recent",
+      "drawer-date:today",
+      "drawer-chrono:created-only",
+      "drawer-date:older",
+      "drawer-chrono:undated",
+    ]);
+  });
+});

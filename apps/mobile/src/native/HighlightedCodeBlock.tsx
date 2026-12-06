@@ -1,6 +1,6 @@
 import { msg, useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
-import { Pressable, ScrollView, Text } from "react-native";
+import { Pressable, Text } from "react-native";
 import type { MarkdownStyle } from "react-native-enriched-markdown";
 
 import { Menu } from "../components/ui/Menu";
@@ -12,6 +12,7 @@ import { themeColorWithAlpha } from "../lib/mobileTheme";
 import { CodeBlockFrame, CodeBlockHeaderButton } from "./CodeBlockFrame";
 import { fencedCodeMarkdown } from "./codeBlockMarkdown";
 import type { NativeMarkdownTextStyle } from "./SelectableMarkdownText.types";
+import { HorizontalScrollView } from "../components/HorizontalScrollView";
 
 // Header names from enriched-markdown's CodeBlockLanguages.cpp that are not the fence capitalized.
 const FENCE_DISPLAY_NAMES: Readonly<Record<string, string>> = {
@@ -46,7 +47,7 @@ export function HighlightedCodeBlock(props: {
   readonly code: string;
   readonly fence: string;
   readonly language: string;
-  /** False only while the library withholds an unclosed fence (`streamingAnimation`, which T3 never enables, so always true today); highlighting waits for it. */
+  /** False while an unclosed fence is still streaming; highlighting waits for completion. */
   readonly complete: boolean;
   readonly scheme: HighlightScheme;
   readonly textStyle: NativeMarkdownTextStyle;
@@ -130,14 +131,13 @@ export function HighlightedCodeBlock(props: {
       {wrapped ? (
         content
       ) : (
-        <ScrollView
-          horizontal
+        <HorizontalScrollView
           // As in the thread feed: with the keyboard open, the first long-press reaches the copy menu.
           keyboardShouldPersistTaps="always"
           contentContainerStyle={{ flexGrow: 1 }}
         >
           {content}
-        </ScrollView>
+        </HorizontalScrollView>
       )}
     </CodeBlockFrame>
   );

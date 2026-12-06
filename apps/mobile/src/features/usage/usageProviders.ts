@@ -37,6 +37,15 @@ export function useProviderColors(): Record<UsageProviderKind, string> {
   return providerColors(useAppearancePreferences().themeAppearance);
 }
 
+export function useQuotaColors(): Record<UsageProviderKind, string> {
+  const { themeAppearance } = useAppearancePreferences();
+  return {
+    ...providerColors(themeAppearance),
+    codex: themeAppearance === "dark" ? "#53afbf" : "#127184",
+    antigravity: themeAppearance === "dark" ? "#67c790" : "#23784a",
+  };
+}
+
 export function useUsageMixColors() {
   const { themeAppearance: scheme } = useAppearancePreferences();
   const dark = scheme === "dark";

@@ -15,6 +15,7 @@ export function ComposerPopoverAnchor(props: { readonly children: ReactNode }) {
   );
   return (
     <View
+      pointerEvents="box-none"
       className="absolute inset-x-0 bottom-full z-10 mb-2"
       onLayout={(event) => {
         popoverHeight?.set(event.nativeEvent.layout.height);

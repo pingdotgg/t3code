@@ -37,9 +37,21 @@ import {
 export function SettingsLabsRouteScreen() {
   const gt = useGT();
   const insets = useSafeAreaInsets();
+  const { environments } = useEnvironments();
+  const connected = environments.filter(
+    (environment) => environment.connection.phase === "connected",
+  );
+  const hasSupportedFeature = connected.some((environment) => {
+    const capabilities = environment.serverConfig?.environment.capabilities;
+    return (
+      capabilities?.peerLinks === true ||
+      capabilities?.fastWorktreeCheckout === true ||
+      capabilities?.agentFeedback === true
+    );
+  });
 
   return (
-    <SettingsScreen title={gt`Labs`}>
+    <SettingsScreen title={gt`Features`}>
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
         showsVerticalScrollIndicator={false}
@@ -47,21 +59,31 @@ export function SettingsLabsRouteScreen() {
         contentContainerClassName="gap-6 px-5 pt-4"
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
       >
-        <MachineBetaSection
-          title={gt`Linked environments`}
-          icon="link"
-          capability="peerLinks"
-          setting="linkedEnvironmentsEnabled"
-          description={gt`Let agents on a machine work on your other machines, and theirs on it. Turn it on for each machine. While off, nothing new starts over a link; running tasks finish.`}
-        />
-        <MachineBetaSection
-          title={gt`Fast worktree checkout`}
-          icon="bolt.circle"
-          capability="fastWorktreeCheckout"
-          setting="fastWorktreeCheckout"
-          description={gt`On a Mac, clone new worktrees from a checkout cached in the T3 home folder instead of writing every file. Uses Git’s normal checkout when it can’t. Turning it off deletes the cache.`}
-        />
-        <AgentFeedbackSection />
+        {hasSupportedFeature ? (
+          <>
+            <MachineBetaSection
+              title={gt`Linked environments`}
+              icon="link"
+              capability="peerLinks"
+              setting="linkedEnvironmentsEnabled"
+              description={gt`Let agents on a machine work on your other machines, and theirs on it. Turn it on for each machine. While off, nothing new starts over a link; running tasks finish.`}
+            />
+            <MachineBetaSection
+              title={gt`Fast worktree checkout`}
+              icon="bolt.circle"
+              capability="fastWorktreeCheckout"
+              setting="fastWorktreeCheckout"
+              description={gt`On a Mac, clone new worktrees from a checkout cached in the T3 home folder instead of writing every file. Uses Git’s normal checkout when it can’t. Turning it off deletes the cache.`}
+            />
+            <AgentFeedbackSection />
+          </>
+        ) : (
+          <Text className="px-2 text-base text-foreground-muted">
+            {connected.length === 0
+              ? gt`Connect an environment first.`
+              : gt`Unavailable on this environment`}
+          </Text>
+        )}
       </ScrollView>
     </SettingsScreen>
   );
@@ -288,7 +310,7 @@ function AgentFeedbackSection() {
   );
   const writable = useEnvironmentsWithScope(supported, AuthSettingsWriteScope);
   const updateSettings = useAtomCommand(serverEnvironment.updateSettings, {
-    label: "agentFeedback beta update",
+    label: "agentFeedback feature update",
     reportFailure: true,
   });
   if (supported.length === 0) return null;
@@ -303,8 +325,8 @@ function AgentFeedbackSection() {
             key={environment.environmentId}
             title={
               supported.length === 1
-                ? gt`Beta: Agent feedback`
-                : gt`Beta: Agent feedback · ${{ label: environment.label }}`
+                ? gt`Agent feedback`
+                : gt`Agent feedback · ${{ label: environment.label }}`
             }
             {...(managed
               ? { footer: gt`Managed by ${{ organization: policy?.organization }}.` }
@@ -340,7 +362,7 @@ function AgentFeedbackSection() {
   );
 }
 
-/** One switch per connected machine that offers the beta, since each machine's own setting decides. */
+/** One switch per connected machine that offers the feature, since each machine's own setting decides. */
 function MachineBetaSection({
   title,
   icon,
@@ -363,13 +385,13 @@ function MachineBetaSection({
   );
   const writable = useEnvironmentsWithScope(supported, AuthSettingsWriteScope);
   const updateSettings = useAtomCommand(serverEnvironment.updateSettings, {
-    label: `${setting} beta update`,
+    label: `${setting} feature update`,
     reportFailure: true,
   });
   if (supported.length === 0) return null;
   return (
     <View className="gap-3">
-      <SettingsSection title={gt`Beta: ${{ feature: title }}`}>
+      <SettingsSection title={title}>
         {supported.map((environment) => {
           const policy = environment.serverConfig?.managedPolicy;
           const managed = isManagedSettingPath(policy, setting);

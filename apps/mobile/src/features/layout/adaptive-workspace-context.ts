@@ -1,6 +1,7 @@
 import type { WorkspaceTab } from "./workspace/workspace-tabs-state";
 import { createContext, use } from "react";
 import type { InspectorContent } from "./inspector-panes";
+import type { HomeProjectScope } from "../home/homeThreadList";
 import type { WorkspaceDetail, WorkspaceDetailSheet } from "./workspace/workspace-detail-selection";
 import {
   deriveFileInspectorPaneLayout,
@@ -14,6 +15,8 @@ import {
 /** The workspace's actions; their identities never change. */
 export interface AdaptiveWorkspaceActions {
   readonly startNewTask: () => void;
+  /** Starts a chat in one of the project's machines, ahead of any remembered project. */
+  readonly startNewTaskIn: (project: HomeProjectScope) => void;
   /** Use `useSelectWorkspaceDetail`, which also works outside the layout. */
   readonly selectDetail?: (detail: WorkspaceDetail, sheet?: WorkspaceDetailSheet) => void;
   readonly registerWorkspaceInspector: (
@@ -77,6 +80,7 @@ const compactFileInspector = deriveFileInspectorPaneLayout({
 export const AdaptiveWorkspaceContext = createContext<AdaptiveWorkspaceLayoutValue>({
   layout: compactLayout,
   startNewTask: () => undefined,
+  startNewTaskIn: () => undefined,
   registerWorkspaceInspector: () => () => undefined,
   setPrimarySidebarSearchQuery: () => undefined,
   showInspector: () => undefined,

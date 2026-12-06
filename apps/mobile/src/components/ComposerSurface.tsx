@@ -1,5 +1,6 @@
-import { useState, type ReactNode } from "react";
-import { I18nManager, Platform, type ViewStyle } from "react-native";
+import { useId, useState, type ReactNode } from "react";
+import { I18nManager, Platform, View, type ViewStyle } from "react-native";
+import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 import Animated, {
   FadeIn,
   type LayoutAnimationFunction,
@@ -49,7 +50,11 @@ export function useCompactComposerEditor(
   text: ScaledTextRole,
   value: string,
   animate: boolean,
-  { keepExpanded = false, lineLimit = 4 }: { keepExpanded?: boolean; lineLimit?: number } = {},
+  {
+    keepExpanded = false,
+    lineLimit = 4,
+    collapsed = false,
+  }: { keepExpanded?: boolean; lineLimit?: number; collapsed?: boolean } = {},
 ) {
   const [contentSize, setContentSize] = useState({ width: 0, height: 0 });
   const [compactWidth, setCompactWidth] = useState(0);
@@ -74,7 +79,14 @@ export function useCompactComposerEditor(
   const compactRowHeight = Math.max(44, minimum);
   const compactBottom = (compactRowHeight - minimum) / 2;
   const isRTL = I18nManager.isRTL;
-  const expandedRowHeight = height + EXPANDED_EDITOR_BOTTOM;
+  const animatedHeight = useDerivedValue(() =>
+    animate
+      ? withTiming(height, {
+          duration: COMPOSER_TRANSITION_DURATION_MS,
+          reduceMotion: ReduceMotion.System,
+        })
+      : height,
+  );
   const expansion = useDerivedValue(() => {
     const target = isExpanded ? 1 : 0;
     return animate
@@ -100,16 +112,19 @@ export function useCompactComposerEditor(
       overflow: "hidden",
       // The compact slot is unknown until its first layout, so the editor would draw over the + button.
       opacity: isExpanded || editorWidth.value > 0 ? 1 : 0,
-      height,
+      height: animatedHeight.value,
       top: compactBottom * (1 - progress),
       left: compactInsets.left + (EXPANDED_EDITOR_INSET - compactInsets.left) * progress,
       // Snapping the far edge keeps the line from rewrapping while the near edge moves.
       right: isExpanded ? EXPANDED_EDITOR_INSET : compactInsets.right,
     };
   });
-  const containerStyle = useAnimatedStyle(() => ({
-    height: compactRowHeight + (expandedRowHeight - compactRowHeight) * expansion.value,
-  }));
+  const containerStyle = useAnimatedStyle(() => {
+    const expandedRowHeight = animatedHeight.value + EXPANDED_EDITOR_BOTTOM;
+    return {
+      height: compactRowHeight + (expandedRowHeight - compactRowHeight) * expansion.value,
+    };
+  });
   return {
     isExpanded,
     containerStyle,
@@ -136,7 +151,8 @@ export function useCompactComposerEditor(
     },
     editorProps: {
       singleLineCentered: !isExpanded,
-      scrollEnabled: Platform.OS === "android" || contentHeight >= text.lineHeight * lineLimit,
+      scrollEnabled:
+        !collapsed && (Platform.OS === "android" || contentHeight >= text.lineHeight * lineLimit),
       contentInsetVertical: inset,
       onContentSizeChange: (size: { width: number; height: number }) => {
         setContentSize(size);
@@ -292,4 +308,43 @@ export function useComposerBottomInset() {
 /** The editor's text style: the composer's scaled role in the theme's foreground color. */
 export function useComposerTextStyle(text: ScaledTextRole) {
   return { ...text, color: useUniwindTheme()["--color-foreground"] };
+}
+
+const COMPOSER_SCRIM_FEATHER_HEIGHT = 36;
+const COMPOSER_SCRIM_TOP_BLEED = 24;
+
+/** Soft canvas fade behind the floating composer so scrolled rows dissolve instead of bleeding through glass. */
+export function ComposerBottomScrim(props: {
+  readonly bottomBleed: number;
+  readonly leftBleed?: number;
+  readonly rightBleed?: number;
+}) {
+  const screenColor = String(useUniwindTheme()["--color-screen"]);
+  const gradientId = `composer-bottom-scrim-${useId().replaceAll(":", "")}`;
+  return (
+    <View
+      pointerEvents="none"
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
+      style={{
+        position: "absolute",
+        left: -(props.leftBleed ?? 0),
+        right: -(props.rightBleed ?? 0),
+        top: -COMPOSER_SCRIM_TOP_BLEED,
+        bottom: -props.bottomBleed,
+      }}
+    >
+      <Svg width="100%" height={COMPOSER_SCRIM_FEATHER_HEIGHT}>
+        <Defs>
+          <LinearGradient id={gradientId} x1="0%" x2="0%" y1="0%" y2="100%">
+            <Stop offset="0%" stopColor={screenColor} stopOpacity={0} />
+            <Stop offset="60%" stopColor={screenColor} stopOpacity={0.78} />
+            <Stop offset="100%" stopColor={screenColor} stopOpacity={1} />
+          </LinearGradient>
+        </Defs>
+        <Rect width="100%" height="100%" fill={`url(#${gradientId})`} />
+      </Svg>
+      <View style={{ flex: 1, backgroundColor: screenColor }} />
+    </View>
+  );
 }

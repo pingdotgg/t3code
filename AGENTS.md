@@ -77,15 +77,12 @@ See [00_development.md](docs/operations/00_development.md) for setup, ports, see
 
 ## Verifying
 
-- Keep Halo CI, upstream syncs, and repository automation free of charge. Use standard GitHub-hosted runners on the public fork, such as `ubuntu-24.04` and `macos-26`. Check runner and service pricing before enabling inherited workflows, including those that use Blacksmith. Get Zach's explicit approval before enabling or triggering anything that can incur charges.
 - GitHub Actions automatically merges ready pull requests from repository admins and maintainers into `columbus/main` once their branch is up to date and `Halo CI` passes. Maintainers can open a draft to hold a pull request while work is in progress.
 - The Halo upstream sync checks T3 Code daily and opens a PR through the Halo sync GitHub App when Git can merge cleanly. Use the Halo upstream sync state on the base commit to find unresolved work. The workflow's default dry run previews conflicts and protected changes without writing that state or opening a PR.
 - Define Halo Actions in `.github/workflows/`. The inherited T3 Code workflow files in `.github/upstream-workflows/` are inactive test fixtures. Run native mobile CI for iOS only.
-- Before you push, run `vp run check:changed`. **Do not run repo-wide checks** (`vp check`, `vp run -r test`, `vp run -r typecheck`) unless asked—CI owns the full suite.
-- Iterate with `vp test run <files>` (add `-t "<name>"` for large files) and `vp run typecheck` (`effect-tsgo tsrs --noEmit`). Run `node -e` snippets from the owning package (`effect` does not resolve from repo root).
-- Follow [15_testing.md](docs/internals/15_testing.md) for what to test, bug-fix proof, draining async work (no sleeps/polling), web browser tests (`await using screen = await render(...)`), and real-app [Scenarios](docs/internals/15_testing.md#scenarios) (`vp run scenarios:prove`).
-- Give user-visible web and desktop changes an integrated pass in the affected client. Use `test-t3-app` for web and the free `Replay (dev)` provider when available. The primary agent owns interactive verification and dev servers.
-- For Halo on iOS, run targeted checks and CI first. Use the local iOS Simulator only when the changed behavior needs runtime verification those checks cannot provide, such as native launch, navigation, layout, or platform integration. Follow `test-t3-mobile` for that case. The T3 Device panel and Android work are outside Halo verification. State what remains unverified if a necessary simulator check cannot run.
+- Match verification to the risk of the change—do not over-test simple or routine edits. Run targeted tests where necessary (`vp test run <files>`, adding `-t "<name>"` for large files) and package-level `vp run typecheck` (`effect-tsgo tsrs --noEmit`) only when types or signatures change non-trivially. Run `node -e` snippets from the owning package (`effect` does not resolve from repo root).
+- Skip `vp run check:changed` on simple or routine changes—the pre-commit hook already runs format, lint, and knip, and CI owns the full suite. Reserve `vp run check:changed <base-ref>` for larger, cross-package, or higher-risk changes, or when asked. **Do not run repo-wide checks** (`vp check`, `vp run -r test`, `vp run -r typecheck`) unless asked.
+- Follow [15_testing.md](docs/internals/15_testing.md) for what to test (and what to skip—no new tests for simple wiring, static props, or routine UI tweaks), bug-fix proof, draining async work (no sleeps/polling), web browser tests (`await using screen = await render(...)`), and real-app [Scenarios](docs/internals/15_testing.md#scenarios) (`vp run scenarios:prove`).
 
 ## Evals
 

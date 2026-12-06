@@ -1,5 +1,6 @@
 import { decodeComposerContextFragment } from "@t3tools/shared/composerContextClipboard";
 import {
+  deferPendingStreamingTableBreak,
   markdownForNativeRendering,
   markdownWithFileEmbeds,
   markdownForNativeParsing,
@@ -26,6 +27,8 @@ import { MermaidCodeBlock } from "./MermaidCodeBlock";
 import type { SelectableMarkdownTextProps } from "./SelectableMarkdownText.types";
 
 import { useAppearancePreferences } from "../features/settings/appearance/AppearancePreferencesProvider";
+import { useReduceMotionEnabled } from "../lib/appState";
+import { resolveMarkdownStreamingConfig } from "./markdownStreaming";
 import { Menu } from "../components/ui/Menu";
 import { useEnrichedLinkVariants } from "./useEnrichedLinkVariants";
 import { useRetryingImageSource } from "./useRetryingImageSource";
@@ -65,7 +68,7 @@ function enrichedStyle(
     fontSize: style.fontSize,
     lineHeight: style.lineHeight,
     marginTop: 0,
-    marginBottom: 8,
+    marginBottom: 16,
   };
   const heading = (level: number) => {
     const fontSize = style.headingFontSizes?.[level - 1] ?? style.fontSize * (1.6 - level * 0.1);
@@ -76,7 +79,7 @@ function enrichedStyle(
       fontWeight: boldFontWeight,
       fontSize,
       lineHeight: fontSize * 1.35,
-      marginTop: 8,
+      marginTop: 14,
     };
   };
   return {
@@ -101,20 +104,21 @@ function enrichedStyle(
       fontFamily: style.boldFontFamily,
       fontWeight: boldFontWeight,
     },
-    link: { color: style.linkColor, underline: false },
+    link: { color: style.linkColor, underline: true },
+    // Inline code stays in the sentence's flow: the native span cannot round or pad a fill.
     code: {
       fontFamily: monospace,
       color: style.inlineCodeColor,
       backgroundColor: "transparent",
       borderColor: "transparent",
-      fontSize: style.fontSize * 0.9,
+      fontSize: style.fontSize * 0.84,
     },
     codeBlock: {
       ...body,
       color: style.codeColor,
       backgroundColor: style.codeBlockBackgroundColor,
       fontFamily: monospace,
-      fontSize: style.fontSize * 0.9,
+      fontSize: style.fontSize * 0.84,
       ...block,
       padding: 12,
       syntaxColors: dark
@@ -157,8 +161,9 @@ function enrichedStyle(
       markerColor: style.mutedColor,
       // The bullet is centred on the gap's edge and scales with the system text size; the gap must too.
       gapWidth: 12 * fontScale,
+      itemSpacing: 8,
     },
-    thematicBreak: { color: style.dividerColor, height: 1, marginTop: 8, marginBottom: 8 },
+    thematicBreak: { color: style.dividerColor, height: 1, marginTop: 12, marginBottom: 12 },
     table: {
       ...body,
       ...block,
@@ -235,6 +240,8 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
   const { renderImage, resolveImageSource, fileEmbedLabel } = props;
   const gt = useGT();
   const { themeAppearance, mathRenderingEnabled } = useAppearancePreferences();
+  const reduceMotion = useReduceMotionEnabled();
+  const streamingConfig = resolveMarkdownStreamingConfig(reduceMotion);
   // The library fills in {n}, {content} and {speech} itself when VoiceOver or TalkBack speaks.
   const accessibilityLabels = useMemo<AccessibilityLabels>(
     () => ({
@@ -269,16 +276,19 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
     [gt],
   );
   const { markdown, fileHrefs } = useMemo(() => {
+    const source = props.streaming
+      ? deferPendingStreamingTableBreak(props.markdown)
+      : props.markdown;
     if (!fileEmbedLabel) {
       return {
         markdown: markdownWithTextDirection(
-          markdownForNativeRendering(props.markdown, ENRICHED_INLINE_FILE_LINK_REGEX),
+          markdownForNativeRendering(source, ENRICHED_INLINE_FILE_LINK_REGEX),
         ),
         fileHrefs: new Set<string>(),
       };
     }
     const content = markdownWithInlineFileLinks(
-      markdownForNativeParsing(props.markdown),
+      markdownForNativeParsing(source),
       ENRICHED_INLINE_FILE_LINK_REGEX,
     );
     const files = markdownWithFileEmbeds(content, fileEmbedLabel);
@@ -286,7 +296,7 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
       ...files,
       markdown: markdownWithTextDirection(markdownWithTableBreaks(files.markdown)),
     };
-  }, [props.markdown, fileEmbedLabel]);
+  }, [props.markdown, props.streaming, fileEmbedLabel]);
   const [parsedLinkUrls, setParsedLinkUrls] = useState<ReadonlyArray<string>>([]);
   const onLinksChange = (links: MarkdownLinkOccurrence[]) => {
     const urls = [...new Set(links.map((link) => link.url))];
@@ -462,6 +472,8 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
           linkRecognition={linkRecognition}
           containerStyle={{ flexShrink: 1, minWidth: 0 }}
           flavor="github"
+          streaming={props.streaming === true}
+          streamingConfig={streamingConfig}
           selectable
           contextMenuItems={
             props.onCiteText

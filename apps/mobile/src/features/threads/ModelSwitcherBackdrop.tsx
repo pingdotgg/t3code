@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { AccessibilityInfo, Platform, Pressable, StyleSheet } from "react-native";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 
-export function ModelSwitcherBackdrop(props: { readonly onDismiss: () => void }) {
+export function ModelSwitcherBackdrop(props: { readonly onPress: () => void }) {
   const { themeAppearance } = useAppearancePreferences();
   const [canBlur, setCanBlur] = useState(false);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- observes the system transparency preference while the overlay is mounted
@@ -33,7 +33,7 @@ export function ModelSwitcherBackdrop(props: { readonly onDismiss: () => void })
       accessibilityElementsHidden
       importantForAccessibility="no-hide-descendants"
       className="absolute inset-0 bg-backdrop"
-      onPress={props.onDismiss}
+      onPress={props.onPress}
     >
       {canBlur ? (
         <BlurView

@@ -2,7 +2,12 @@ import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { ChatGptUsageSummary } from "./ChatGptUsageSummary";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { EnvironmentId, USAGE_CONTRACT_VERSION, type UsageProviderKind } from "@t3tools/contracts";
-import { type RouteProp, useIsFocused, useRoute } from "@react-navigation/native";
+import {
+  type RouteProp,
+  type StaticScreenProps,
+  useIsFocused,
+  useRoute,
+} from "@react-navigation/native";
 import {
   updatingProvidersLabel,
   usageEnvironmentProgress,
@@ -98,14 +103,33 @@ const WIDE_WIDTH = 600;
 const MAX_CONTENT_WIDTH = 1080;
 const providerLabel = (provider: UsageProviderKind) => PROVIDER_LABEL[provider];
 
+export type SettingsUsageRouteParams = {
+  readonly tab?: string;
+  readonly tabRequestId?: number;
+  readonly returnToDrawer?: boolean;
+};
+
+export function SettingsUsageRouteScreen({
+  route,
+}: StaticScreenProps<SettingsUsageRouteParams | undefined>) {
+  return <UsageScreen tabParam={route.params?.tab} tabRequestId={route.params?.tabRequestId} />;
+}
+
 export function UsageRouteScreen(props: { readonly workspace?: boolean }) {
-  const route = useRoute<RouteProp<{ Usage: { tab?: string } | undefined }, "Usage">>();
-  return <UsageScreen workspace={props.workspace} tabParam={route.params?.tab} />;
+  const route = useRoute<RouteProp<{ Usage: SettingsUsageRouteParams | undefined }, "Usage">>();
+  return (
+    <UsageScreen
+      workspace={props.workspace}
+      tabParam={route.params?.tab}
+      tabRequestId={route.params?.tabRequestId}
+    />
+  );
 }
 
 function UsageScreen(props: {
   readonly workspace?: boolean;
   readonly tabParam: string | undefined;
+  readonly tabRequestId?: number | undefined;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -117,18 +141,19 @@ function UsageScreen(props: {
   }));
   const insets = useSafeAreaInsets();
   const headerOnly = use(NativeWorkspaceTabActivityContext)?.headerOnly === true;
+  const tabKey = `${props.tabParam ?? ""}:${props.tabRequestId ?? ""}`;
   const [selection, setSelection] = useState(() => ({
-    params: props.tabParam,
+    key: tabKey,
     view: (props.tabParam === "usage" ? "cost" : "limits") as UsageView,
   }));
-  if (selection.params !== props.tabParam) {
+  if (selection.key !== tabKey) {
     setSelection({
-      params: props.tabParam,
+      key: tabKey,
       view: props.tabParam === "usage" ? "cost" : "limits",
     });
   }
   const { view } = selection;
-  const setView = (view: UsageView) => setSelection({ params: props.tabParam, view });
+  const setView = (view: UsageView) => setSelection({ key: tabKey, view });
   const [measuredWidth, setWidth] = useState(0);
   // A workspace pane knows its width in the render that resizes it; measuring lags a frame.
   const width = useWorkspaceSettledContentWidth() ?? measuredWidth;
@@ -322,6 +347,7 @@ function UsageScreen(props: {
                 <UsageLimitsSection
                   now={limits.now}
                   failedLabels={limits.failedLabels}
+                  failedEnvironmentIds={limits.failedIds}
                   selectedEnvironmentIds={selectedEnvironmentIds}
                   wide={wide}
                 />

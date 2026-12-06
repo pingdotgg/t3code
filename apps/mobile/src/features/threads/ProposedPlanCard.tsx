@@ -22,7 +22,8 @@ export function ProposedPlanCard(props: {
   readonly environmentId: EnvironmentId;
   readonly workspaceRoot: string | null | undefined;
   readonly markdown: string;
-  readonly renderMarkdown: (text: string) => ReactNode;
+  readonly streaming?: boolean;
+  readonly renderMarkdown: (text: string, streaming?: boolean) => ReactNode;
 }) {
   const gt = useGT();
   const canWrite = useAtomValue(projectEnvironment.writeFile.permissionAtom(props.environmentId));
@@ -65,7 +66,7 @@ export function ProposedPlanCard(props: {
         </Text>
         <CopyTextButton accessibilityLabel={gt`Copy plan`} text={contents} />
       </View>
-      {props.renderMarkdown(stripDisplayedPlanMarkdown(props.markdown))}
+      {props.renderMarkdown(stripDisplayedPlanMarkdown(props.markdown), props.streaming)}
       <View className="flex-row">
         <Button
           label={saving ? gt`Saving...` : gt`Save to workspace`}

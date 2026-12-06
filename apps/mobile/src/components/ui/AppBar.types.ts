@@ -79,6 +79,8 @@ export interface AppBarSearch {
 
 export interface AppBarProps {
   readonly title: string;
+  /** iOS: uses a smaller, lighter title so longer chat titles fit cleanly on one line. */
+  readonly compactTitle?: boolean;
   /** Android: replaces the title text, such as the brand title. iOS ignores it. */
   readonly titleContent?: ReactNode;
   readonly subtitle?: string | null;

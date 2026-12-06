@@ -7,6 +7,7 @@ import {
 } from "@t3tools/client-runtime/state/subagent-display";
 import {
   isActiveSubagentStatus,
+  isSettledSubagent,
   promptTitle,
   type RuntimeSubagent,
   type SubagentWorkflowGroup,
@@ -95,17 +96,21 @@ function rowTitle(
   return promptTitle(prompt);
 }
 
-function rowTone(status: OrchestrationV2Subagent["status"]): SubagentRowTone {
+function rowTone(status: OrchestrationV2Subagent["status"], finished: boolean): SubagentRowTone {
   if (isActiveSubagentStatus(status)) return "working";
-  if (status === "completed") return "completed";
+  if (status === "completed" || (status === "idle" && finished)) return "completed";
   if (status === "failed") return "failed";
   return "stopped";
 }
 
 function rowStatusLabel(
   status: OrchestrationV2Subagent["status"],
+  finished: boolean,
   resolve: MessageResolver,
 ): string {
+  if (status === "idle" && finished) {
+    return resolve(msg({ context: "agent status" })`Completed`);
+  }
   switch (status) {
     case "pending":
     case "running":
@@ -128,17 +133,27 @@ function rowStatusLabel(
 export function resolveSubagentRowPresentation(
   subagent: Pick<
     OrchestrationV2Subagent,
-    "title" | "prompt" | "status" | "progress" | "result" | "childThreadId" | "remoteChild"
+    | "title"
+    | "prompt"
+    | "status"
+    | "progress"
+    | "result"
+    | "childThreadId"
+    | "remoteChild"
+    | "workflow"
   >,
   canOpenRemote = false,
   resolve: MessageResolver = m,
+  /** A member of a workflow: idle means it has not finished its phase. */
+  workflowMember = false,
 ): SubagentRowPresentation {
   const live = isActiveSubagentStatus(subagent.status);
+  const finished = !workflowMember && isSettledSubagent(subagent);
   return {
     title: rowTitle(subagent, resolve),
     detail: subagentDetailPreview(subagent),
-    statusLabel: rowStatusLabel(subagent.status, resolve),
-    tone: rowTone(subagent.status),
+    statusLabel: rowStatusLabel(subagent.status, finished, resolve),
+    tone: rowTone(subagent.status, finished),
     live,
     canOpenThread:
       subagent.childThreadId !== null || (subagent.remoteChild !== undefined && canOpenRemote),

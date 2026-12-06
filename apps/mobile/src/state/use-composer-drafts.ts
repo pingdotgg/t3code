@@ -1466,7 +1466,6 @@ export function appendComposerDraftAttachments(
   options?: {
     readonly restore?: boolean;
     readonly appendReference?: boolean;
-    readonly skipImageReferencesWithoutText?: boolean;
     readonly insertion?: ComposerDraftInsertion;
     readonly maxAttachments?: number;
   },
@@ -1479,12 +1478,9 @@ export function appendComposerDraftAttachments(
   let duplicates: ReadonlyArray<DraftComposerAttachment> = [];
   updateComposerDrafts((current) => {
     const existing = normalizeDraft(current[draftKey]);
-    const skipImageReferences =
-      options?.skipImageReferencesWithoutText === true &&
-      replaceComposerContextReferences(existing.text, () => "").trim().length === 0;
+    // An image shows as a thumbnail in the strip, so it never gets an inline reference.
     const needsReference = (attachment: DraftComposerAttachment) =>
-      options?.appendReference === true &&
-      !(skipImageReferences && isImageDraftAttachment(attachment));
+      options?.appendReference === true && attachment.type !== "image";
     const plan = (retained: ComposerDraft, allowReferences: boolean) => {
       const seen = [...retained.attachments];
       const unique = options?.restore

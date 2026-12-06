@@ -79,6 +79,11 @@ const ThreadListFilters = Schema.Struct({
 });
 export type ThreadListFilters = typeof ThreadListFilters.Type;
 
+/** How the iPhone sidebar lists conversations under its projects. */
+export const DrawerOrganization = Schema.Literals(["priority", "project", "chronological"]);
+export type DrawerOrganization = typeof DrawerOrganization.Type;
+const isDrawerOrganization = Schema.is(DrawerOrganization);
+
 const PullRequestListPreferences = Schema.Struct({
   environmentId: Schema.NullOr(Schema.String),
   controls: Schema.Record(Schema.String, PullRequestListControls),
@@ -191,6 +196,7 @@ export interface Preferences {
   readonly workflowQuestionKind?: string;
   readonly useLastProjectForNewThreads?: boolean;
   readonly lastThreadProject?: typeof ThreadProject.Type;
+  readonly drawerOrganization?: DrawerOrganization;
   readonly modelPresets?: ReadonlyArray<ModelPreset>;
   readonly modelFavorites?: ReadonlyArray<{
     readonly provider: ProviderInstanceId;
@@ -291,6 +297,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     workflowQuestionKind?: string;
     useLastProjectForNewThreads?: boolean;
     lastThreadProject?: typeof ThreadProject.Type;
+    drawerOrganization?: DrawerOrganization;
     modelFavorites?: Preferences["modelFavorites"];
     modelPresets?: Preferences["modelPresets"];
     threadListSettledShelfExpanded?: boolean;
@@ -466,6 +473,9 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   }
   if (isThreadProject(parsed.lastThreadProject)) {
     preferences.lastThreadProject = parsed.lastThreadProject;
+  }
+  if (isDrawerOrganization(parsed.drawerOrganization)) {
+    preferences.drawerOrganization = parsed.drawerOrganization;
   }
   const modelPresets = sanitizeModelPresets(parsed.modelPresets);
   if (modelPresets !== undefined) preferences.modelPresets = modelPresets;

@@ -287,13 +287,17 @@ export function resolveDefaultableModelSelection(
 export function resolveNewTaskModelSelection(input: {
   readonly draftSelection: ModelSelection | null;
   readonly projectDefaultSelection: ModelSelection | null;
+  readonly mobileDefaultSelection: ModelSelection | null;
   readonly stickySelection: ModelSelection | null;
+  readonly environmentDefaultSelection: ModelSelection | null;
   readonly modelOptions: ReadonlyArray<ModelOption>;
 }): ModelSelection | null {
   return (
     input.draftSelection ??
     input.projectDefaultSelection ??
+    input.mobileDefaultSelection ??
     input.stickySelection ??
+    input.environmentDefaultSelection ??
     input.modelOptions.find((option) => option.isDefault && !option.isUnavailable)?.selection ??
     input.modelOptions.find((option) => !option.isUnavailable)?.selection ??
     null
@@ -357,22 +361,26 @@ export function buildModelOptions(
     const accentColor = normalizeProviderAccentColor(
       snapshot?.accentColor ?? instance?.accentColor,
     );
+    const showBadge = shouldShowInstanceBadge(
+      {
+        driverKind: driver,
+        accentColor,
+        acpRegistryAgentId: registryAgentId(instanceId),
+        enabled: snapshot?.enabled ?? instance?.enabled ?? false,
+      },
+      badgeEntries,
+    );
     return {
-      displayName: resolveProviderInstanceDisplayName({
-        instanceId,
-        driver,
-        displayName: snapshot?.displayName ?? instance?.displayName,
-      }),
-      ...(accentColor ? { accentColor } : {}),
-      showBadge: shouldShowInstanceBadge(
+      displayName: resolveProviderInstanceDisplayName(
         {
-          driverKind: driver,
-          accentColor,
-          acpRegistryAgentId: registryAgentId(instanceId),
-          enabled: snapshot?.enabled ?? instance?.enabled ?? false,
+          instanceId,
+          driver,
+          displayName: snapshot?.displayName ?? instance?.displayName,
         },
-        badgeEntries,
+        { disambiguate: showBadge },
       ),
+      ...(accentColor ? { accentColor } : {}),
+      showBadge,
     };
   };
 

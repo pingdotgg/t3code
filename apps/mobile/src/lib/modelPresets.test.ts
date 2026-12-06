@@ -114,4 +114,36 @@ describe("model presets", () => {
     ]);
     expect(sanitizeModelPresets(undefined)).toBeUndefined();
   });
+
+  it("keeps at most one default preset per environment and drops it when the preset is removed", () => {
+    const decoded = sanitizeModelPresets([
+      { ...preset, id: "a", isDefault: true },
+      { ...preset, id: "b", isDefault: true },
+      { ...preset, id: "c", isDefault: false },
+      { ...preset, id: "d", environmentId: EnvironmentId.make("other"), isDefault: true },
+      { ...preset, id: "e", environmentId: EnvironmentId.make("other"), isDefault: true },
+    ]);
+    expect(decoded).toEqual([
+      { ...preset, id: "a", isDefault: true },
+      { ...preset, id: "b" },
+      { ...preset, id: "c" },
+      { ...preset, id: "d", environmentId: EnvironmentId.make("other"), isDefault: true },
+      { ...preset, id: "e", environmentId: EnvironmentId.make("other") },
+    ]);
+
+    const afterReload = sanitizeModelPresets(JSON.parse(JSON.stringify(decoded)));
+    expect(afterReload?.filter((entry) => entry.isDefault)).toEqual([
+      { ...preset, id: "a", isDefault: true },
+      { ...preset, id: "d", environmentId: EnvironmentId.make("other"), isDefault: true },
+    ]);
+
+    const afterRemovingDefault = sanitizeModelPresets(
+      afterReload?.filter((entry) => entry.id !== "a"),
+    );
+    expect(
+      afterRemovingDefault?.find(
+        (entry) => entry.environmentId === preset.environmentId && entry.isDefault,
+      ),
+    ).toBeUndefined();
+  });
 });

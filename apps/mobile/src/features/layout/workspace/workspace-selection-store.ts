@@ -4,6 +4,7 @@ import * as Linking from "expo-linking";
 import { AppState, Dimensions, Platform } from "react-native";
 
 import { environmentCatalog } from "../../../connection/catalog";
+import { deriveDeviceType } from "../../../lib/device-type";
 import { deriveLayout } from "../../../lib/layout";
 import {
   NATIVE_METRICS_TIMEOUT_MS,
@@ -136,6 +137,13 @@ export function workspaceHasColumns() {
     nativeMetrics: metrics,
     nativeWorkspace: nativeWorkspaceColumnsSupportedFor(metrics),
   }).usesSplitView;
+}
+
+/** Whether the workspace uses the phone's slide-over drawer rather than columns or Android tabs. */
+export function workspaceUsesPhoneDrawer() {
+  if (Platform.OS !== "ios") return false;
+  const metrics = currentNativeLayoutMetrics();
+  return deriveDeviceType({ isPad: Platform.isPad, metrics }) === "phone" && !workspaceHasColumns();
 }
 
 /** The Settings page a bare `settings` link opens beside the list when there are columns. */

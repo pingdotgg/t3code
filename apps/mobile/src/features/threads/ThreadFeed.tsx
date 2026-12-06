@@ -137,6 +137,7 @@ import { isDuoDevice } from "../../lib/device-type";
 import {
   memo,
   useCallback,
+  useContext,
   useEffect,
   useEffectEvent,
   useLayoutEffect,
@@ -190,10 +191,20 @@ import { MARKDOWN_IMAGE_MAX_WIDTH, resolveMarkdownImageDisplaySize } from "./mar
 import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
 import { inlineFilePreviewKind, isPdfFile } from "../../lib/filePreview";
 import { ThreadInlineFilePreview } from "./ThreadInlineFilePreview";
-import { flattenThemeColor, themeColorWithContrast } from "../../lib/mobileTheme";
+import {
+  flattenThemeColor,
+  themeColorWithAlpha,
+  themeColorWithContrast,
+} from "../../lib/mobileTheme";
 import { PresentationSource } from "../../components/ui/NativePresentation";
 import { NativeScrollViewMarker } from "../../native/NativeScrollViewMarker";
-import Animated, { FadeIn, FadeInDown, type SharedValue } from "react-native-reanimated";
+import Animated, {
+  FadeIn,
+  FadeInDown,
+  runOnJS,
+  type SharedValue,
+  useAnimatedReaction,
+} from "react-native-reanimated";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { SYSTEM_FONT_FAMILY } from "../../lib/fontFamilies";
 import { scopedThreadKey } from "../../lib/scopedEntities";
@@ -211,6 +222,10 @@ import {
   type NativeMarkdownTextStyle,
   type SelectableMarkdownSkill,
 } from "../../native/SelectableMarkdownText";
+import {
+  isAssistantMessageStreaming,
+  isStreamingMarkdownBlock,
+} from "../../native/markdownStreaming";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { VideoPreviewModal, type VideoPreviewSource } from "../../components/ui/VideoPreviewModal";
@@ -264,6 +279,7 @@ import {
   type ThreadFeedEntry,
   type ThreadFeedLatestRun,
   messageFoldRunId,
+  type ThreadFeedPlanStep,
   threadFeedEntryMatchesSource,
 } from "../../lib/threadActivity";
 import {
@@ -272,6 +288,7 @@ import {
 } from "@t3tools/client-runtime/state/threads";
 import type { ThreadContentPresentation } from "./threadContentPresentation";
 import { type ThreadWorkGroupScrollPosition } from "./thread-feed-scroll-position";
+import { LiveActivityDots, LiveActivityLabel } from "./live-activity-dots";
 import {
   collapsedWorkLogHeight,
   ThreadDisclosureChevron,
@@ -279,10 +296,10 @@ import {
   ThreadWorkGroupToggle,
   ThreadThinkingRow,
   ThreadWorkLog,
-  WORK_GROUP_TOGGLE_HEIGHT,
 } from "./thread-work-log";
 import {
   appendGuestPendingMessages,
+  appendThreadTurnChanges,
   appendPendingThreadMessages,
   createPendingTurnAppender,
   createThreadFeedGrouping,
@@ -291,6 +308,7 @@ import {
   type ThreadFeedRow,
 } from "./pending-thread-feed";
 import type { QueuedThreadMessage } from "../../state/thread-outbox-model";
+import { ThreadTurnChanges, useThreadTurnChanges } from "./ThreadTurnChanges";
 import { resolveThreadFeedFixedItemSize } from "./thread-feed-item-size";
 import { htmlRenderFrameHeight } from "@t3tools/shared/htmlRender";
 import { htmlRenderRowHeight, ThreadHtmlRender } from "./HtmlRenderWebView";
@@ -358,6 +376,7 @@ import { loopbackUrlForDevice } from "../browser/browserTabs";
 import { useOpenLocalPreview } from "../browser/useOpenLocalPreview";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import {
+  isThreadFeedNearEndForButton,
   THREAD_FEED_MAINTAIN_SCROLL_AT_END,
   THREAD_FEED_MAINTAIN_SCROLL_AT_END_THRESHOLD,
 } from "./threadFeedEndFollow";
@@ -378,7 +397,7 @@ const WIDE_MARKDOWN_BLOCK_OPTIONS = {
 const TURN_FOLD_HEIGHT = 42;
 const FEED_PADDING_TOP = 12;
 const VIEWED_IMAGE_GAP = 8;
-const USER_BUBBLE_HORIZONTAL_PADDING = 3.5 * 3.5;
+const USER_BUBBLE_HORIZONTAL_PADDING = 4 * 3.5;
 const ASSISTANT_ROW_HORIZONTAL_PADDING = 3.5;
 // Virtualization remounts old rows; only newly created content should replay an entrance.
 const FRESH_ENTRY_WINDOW_MS = 3_000;
@@ -419,7 +438,9 @@ export interface ThreadFeedProps {
   readonly contentPresentation: ThreadContentPresentation;
   readonly latestRun: ThreadFeedLatestRun | null;
   readonly activeWorkStartedAt: string | null;
+  readonly activityPauseLabel?: string | null;
   readonly runlessWorkActive?: boolean;
+  readonly activePlanStep?: ThreadFeedPlanStep | null;
   readonly listRef: RefObject<LegendListRef | null>;
   readonly freeze: SharedValue<boolean>;
   readonly anchorMessageId: MessageId | null;
@@ -1372,6 +1393,7 @@ function ArtifactTemplateCard(props: {
 
 const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
   readonly markdown: string;
+  readonly streaming?: boolean;
   readonly environmentId: EnvironmentId;
   readonly citationSource?: Pick<AssistantCitation, "threadId" | "messageId">;
   readonly onCiteAssistantText?: (citation: AssistantCitation) => void;
@@ -1425,6 +1447,7 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
     <>
       <AssistantMarkdownBlocks
         markdown={liveMarkdown}
+        streaming={props.streaming}
         onCiteText={
           props.onCiteAssistantText && props.citationSource
             ? (text, path) => {
@@ -1484,6 +1507,7 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
 // Folds split first, so an artifact card inside a fold stays inside it.
 function AssistantMarkdownBlocks(props: {
   readonly markdown: string;
+  readonly streaming?: boolean;
   readonly citationPath?: string;
   readonly onCiteText?: (text: string, path: string) => void;
   /** The reply's reference definitions, passed down by the enclosing fold. */
@@ -1511,6 +1535,7 @@ function AssistantMarkdownBlocks(props: {
     };
   }, [m, props.markdown, props.definitions]);
   return blocks.map((block, blockIndex) => {
+    const blockStreaming = isStreamingMarkdownBlock(props.streaming, blockIndex, blocks.length);
     if (block.kind === "details") {
       return (
         <MarkdownDetailsFold
@@ -1521,6 +1546,7 @@ function AssistantMarkdownBlocks(props: {
           <AssistantMarkdownBlocks
             {...props}
             markdown={block.body}
+            streaming={blockStreaming}
             definitions={definitions}
             citationPath={`${props.citationPath ?? ""}${blockIndex}/`}
           />
@@ -1545,6 +1571,7 @@ function AssistantMarkdownBlocks(props: {
           markdown={renderCodexInlineDirectivesAsMarkdown(
             withReferenceDefinitions(segment.markdown, definitions),
           )}
+          streaming={isStreamingMarkdownBlock(blockStreaming, segmentIndex, block.segments.length)}
           skills={props.skills}
           models={props.models}
           textStyle={props.markdownStyles.nativeTextStyle}
@@ -1610,7 +1637,11 @@ function useMarkdownStyles(): MarkdownStyleSets {
   const markdownBlockquoteBorder = theme["--color-md-blockquote-border"];
   const markdownCodeBg = theme["--color-md-code-bg"];
   const markdownCodeText = theme["--color-md-code-text"];
-  const markdownInlineCodeText = theme["--color-foreground-secondary"];
+  // A step quieter than the prose, so identifiers don't outweigh the sentence around them.
+  const markdownInlineCodeText = flattenThemeColor(
+    themeColorWithAlpha(markdownBodyColor, 0.78),
+    theme["--color-thread-canvas"],
+  );
   const markdownHrColor = theme["--color-md-hr"];
   // Native chip drawing parses opaque hex only, and this role is translucent.
   const contextChipBorderColor = flattenThemeColor(
@@ -1618,7 +1649,6 @@ function useMarkdownStyles(): MarkdownStyleSets {
     theme["--color-user-bubble"],
   );
   const markdownUserBodyColor = theme["--color-user-bubble-foreground"];
-  const markdownUserCodeBg = theme["--color-md-user-code-bg"];
   const markdownUserCodeText = theme["--color-md-user-code-text"];
   const markdownUserInlineCodeText = theme["--color-user-bubble-foreground-muted"];
   const markdownUserFenceBg = theme["--color-md-user-fence-bg"];
@@ -1631,7 +1661,6 @@ function useMarkdownStyles(): MarkdownStyleSets {
         linkColor: themeColorWithContrast(markdownLinkColor, theme["--color-user-bubble"]),
         inlineCodeColor: markdownUserInlineCodeText,
         codeColor: markdownUserCodeText,
-        codeBackgroundColor: markdownUserCodeBg,
         codeBlockBackgroundColor: markdownUserFenceBg,
         fileTextColor: markdownUserBodyColor,
         quoteMarkerColor: markdownUserBodyColor,
@@ -1654,7 +1683,6 @@ function useMarkdownStyles(): MarkdownStyleSets {
         linkColor: markdownLinkColor,
         inlineCodeColor: markdownInlineCodeText,
         codeColor: markdownCodeText,
-        codeBackgroundColor: markdownCodeBg,
         codeBlockBackgroundColor: markdownCodeBg,
         fileTextColor: markdownCodeText,
         quoteMarkerColor: markdownBlockquoteBorder,
@@ -1897,48 +1925,70 @@ function compactionLabel(
   return text.replace(/ (→|tokens)/g, "\u00A0$1").replace(/→ /g, "→\u00A0");
 }
 
-function RunFoldWorking(props: {
-  environmentId: EnvironmentId;
-  startedAt: string;
-  rowSizing: ReturnType<typeof deriveThreadWorkLogSizing>;
+function RunFoldWorking({
+  environmentId,
+  startedAt,
+  currentOperation,
+  pausedLabel,
+  quiet,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly startedAt: string;
+  readonly currentOperation: string | undefined;
+  readonly pausedLabel: string | null;
+  readonly quiet: boolean;
 }) {
-  const nowMs = toServerClock(props.environmentId, useVisibleSecondClock(true));
-  const seconds = Math.floor((nowMs - Date.parse(props.startedAt)) / 1_000);
+  const visible = useContext(ThreadMediaVisibleContext);
+  const nowMs = toServerClock(
+    environmentId,
+    useVisibleSecondClock(visible && pausedLabel === null && !quiet),
+  );
+  const seconds = Math.floor((nowMs - Date.parse(startedAt)) / 1_000);
   const gt = useGT();
   const messages = useMessages();
+  const duration = seconds > 0 ? formatDuration(seconds * 1_000, messages) : gt`${{ seconds: 0 }}s`;
+  if (pausedLabel !== null) {
+    return (
+      <Text numberOfLines={1} className="shrink text-sm text-foreground-muted">
+        {pausedLabel}
+      </Text>
+    );
+  }
+  // Under a streaming reply only the dots show, so the row does not compete with the text.
+  if (quiet) {
+    return (
+      <View accessible accessibilityLabel={gt`Working`}>
+        <LiveActivityDots animate={visible} />
+      </View>
+    );
+  }
   return (
-    <View
-      className="min-h-11 min-w-0 flex-1 flex-row items-center"
-      style={{ minHeight: Math.max(TURN_FOLD_HEIGHT - 3.5, props.rowSizing.estimatedRowHeight) }}
-    >
-      <Text
-        key={props.rowSizing.textSizeKey}
-        numberOfLines={1}
-        className="shrink font-t3-medium text-sm tabular-nums text-foreground-muted"
-      >
-        {gt`Working for ${{
-          duration:
-            seconds > 0 ? formatDuration(seconds * 1_000, messages) : gt`${{ seconds: 0 }}s`,
-        }}`}
+    <View className="min-w-0 shrink flex-row items-center gap-2">
+      <LiveActivityDots animate={visible} />
+      <LiveActivityLabel label={currentOperation ?? gt`Working`} />
+      <Text numberOfLines={1} className="shrink-0 text-sm tabular-nums text-foreground-muted">
+        {duration}
       </Text>
     </View>
   );
 }
 
-function RunFoldButton({
+function RunFoldRow({
   entry,
   environmentId,
   threadId,
   onToggle,
   rowSizing,
   iconColor,
+  pausedLabel,
 }: {
   entry: Extract<ThreadFeedEntry, { type: "run-fold" }>;
   environmentId: EnvironmentId;
   threadId: ThreadId;
-  onToggle: (runId: RunId) => void;
+  onToggle: (runId: RunId, rowId: string) => void;
   rowSizing: ReturnType<typeof deriveThreadWorkLogSizing>;
   iconColor: ColorValue;
+  pausedLabel: string | null;
 }) {
   const gt = useGT();
   const loadWork = useAtomCommand(threadEnvironment.loadEarlierHistory, { reportFailure: false });
@@ -1966,34 +2016,71 @@ function RunFoldButton({
   const toggle = () => {
     setFailed(false);
     if (error && entry.expanded) load();
-    else onToggle(entry.runId);
+    else onToggle(entry.runId, entry.id);
   };
 
+  const minHeight = Math.max(TURN_FOLD_HEIGHT - 7, rowSizing.estimatedRowHeight);
+  const isLiveWorking = entry.workingSince !== undefined && error === null;
+  const content = isLiveWorking ? (
+    <RunFoldWorking
+      environmentId={environmentId}
+      startedAt={entry.workingSince!}
+      currentOperation={entry.currentOperation}
+      pausedLabel={pausedLabel}
+      quiet={entry.quiet === true}
+    />
+  ) : (
+    <Text
+      key={rowSizing.textSizeKey}
+      numberOfLines={1}
+      className={cn(
+        "shrink text-sm tabular-nums",
+        entry.failed ? "font-t3-medium text-danger-foreground" : "text-foreground-muted",
+      )}
+    >
+      {entry.label}
+      {error ? ` · ${error}` : ""}
+    </Text>
+  );
+  // Omit the explicit label while live so screen readers aggregate the operation and localized
+  // duration from child text on focus without live-region announcements on every tick.
+  const accessibilityLabel = isLiveWorking
+    ? undefined
+    : error
+      ? `${entry.label} · ${error}`
+      : entry.label;
+
   return (
-    <View className="min-w-0 flex-1">
-      <Pressable
-        accessibilityRole="button"
-        accessibilityState={{ expanded: entry.expanded, busy: loading }}
-        onPress={toggle}
-        hitSlop={4}
-        className="min-h-11 min-w-0 flex-1 flex-row items-center gap-2"
-        style={{ minHeight: Math.max(TURN_FOLD_HEIGHT - 3.5, rowSizing.estimatedRowHeight) }}
-      >
-        <Text
-          key={rowSizing.textSizeKey}
-          numberOfLines={1}
-          className="shrink font-t3-medium text-sm tabular-nums text-foreground-muted"
+    <View className="my-1 min-w-0 flex-1 px-1">
+      {entry.canExpand === false ? (
+        <View
+          className="max-w-full self-start flex-row items-center gap-1.5 py-0.5"
+          style={{ minHeight }}
         >
-          {entry.label}
-          {error ? ` · ${error}` : ""}
-        </Text>
-        <ThreadDisclosureChevron
-          expanded={entry.expanded}
-          collapsedDirection="right"
-          size={15}
-          tintColor={iconColor}
-        />
-      </Pressable>
+          {content}
+        </View>
+      ) : (
+        <Pressable
+          accessibilityRole="button"
+          {...(accessibilityLabel !== undefined ? { accessibilityLabel } : {})}
+          accessibilityState={{ expanded: entry.expanded, busy: loading }}
+          onPress={() => {
+            void Haptics.selectionAsync();
+            toggle();
+          }}
+          hitSlop={6}
+          className="max-w-full self-start flex-row items-center gap-1.5 py-0.5 active:opacity-70"
+          style={{ minHeight }}
+        >
+          {content}
+          <ThreadDisclosureChevron
+            expanded={entry.expanded}
+            collapsedDirection="right"
+            size={11}
+            tintColor={iconColor}
+          />
+        </Pressable>
+      )}
       {loading ? (
         <View
           accessible={false}
@@ -2026,6 +2113,7 @@ function renderFeedEntry(
     | "workspaceRoot"
     | "worktreeSetup"
   > & {
+    readonly activityPauseLabel: string | null;
     /** The fold row of the turn the worktree setup handed off to. */
     readonly setupFoldRowId: string | null;
     readonly setupDetailsOpen: boolean;
@@ -2045,13 +2133,18 @@ function renderFeedEntry(
     readonly onToggleWorkRow: (rowId: string, anchorKey: string) => void;
     readonly onToggleToolRow: (rowId: string, anchorKey: string, groupId?: string) => void;
     readonly onToggleUserMessage: (rowId: string, anchorKey: string) => void;
-    readonly onToggleTurnFold: (runId: RunId) => void;
+    readonly onToggleTurnFold: (runId: RunId, rowId: string) => void;
+    readonly preserveDisclosurePosition: (rowId: string) => void;
     readonly onPressPreview: (source: FilePreviewSource) => void;
     readonly onPlaybackStart: () => void;
     readonly markdownLinkHandlers: MarkdownLinkHandlers;
     readonly renderMarkdownImage: MarkdownImageRenderer;
     readonly renderViewedImage: MarkdownImageRenderer;
-    readonly renderReasoning: (text: string, sourceId?: MessageId) => ReactNode;
+    readonly renderReasoning: (
+      text: string,
+      sourceId?: MessageId,
+      streaming?: boolean,
+    ) => ReactNode;
     readonly iconSubtleColor: string | import("react-native").ColorValue;
     readonly replyActionSize: { readonly button: number; readonly icon: number };
     readonly screenColor: string;
@@ -2072,6 +2165,18 @@ function renderFeedEntry(
 ) {
   const entry = info.item;
   const { markdownStyles, iconSubtleColor, userBubbleColor, m } = props;
+
+  if (entry.type === "turn-changes") {
+    return (
+      <ThreadTurnChanges
+        key={entry.id}
+        summary={entry.summary}
+        environmentId={props.environmentId}
+        threadId={props.threadId}
+        onWillExpand={() => props.preserveDisclosurePosition(entry.id)}
+      />
+    );
+  }
 
   if (entry.type === "guest-pending") {
     return (
@@ -2094,19 +2199,19 @@ function renderFeedEntry(
 
   if (entry.type === "pending-fold") {
     return (
-      <View className="mb-1 flex-row items-center border-b border-border-subtle px-2">
+      <View className="my-1 flex-row items-center px-1">
         <View
-          className="min-h-11 min-w-0 flex-1 flex-row items-center"
+          className="min-w-0 flex-1 flex-row items-center"
           style={{
-            minHeight: Math.max(TURN_FOLD_HEIGHT - 3.5, props.workRowSizing.estimatedRowHeight),
+            minHeight: Math.max(TURN_FOLD_HEIGHT - 7, props.workRowSizing.estimatedRowHeight),
           }}
         >
           <Text
             key={props.workRowSizing.textSizeKey}
             numberOfLines={1}
-            className="shrink font-t3-medium text-sm text-foreground-muted"
+            className="shrink text-sm text-foreground-muted"
           >
-            {m(msg({ context: "message not yet sent" })`Pending`)}
+            {props.activityPauseLabel ?? entry.label}
           </Text>
         </View>
       </View>
@@ -2115,24 +2220,17 @@ function renderFeedEntry(
 
   if (entry.type === "run-fold") {
     return (
-      <View className="mb-1 flex-row items-center border-b border-border-subtle px-2">
-        {entry.workingSince ? (
-          <RunFoldWorking
-            environmentId={props.environmentId}
-            startedAt={entry.workingSince}
-            rowSizing={props.workRowSizing}
-          />
-        ) : (
-          <RunFoldButton
-            key={entry.id}
-            entry={entry}
-            environmentId={props.environmentId}
-            threadId={props.threadId}
-            onToggle={props.onToggleTurnFold}
-            rowSizing={props.workRowSizing}
-            iconColor={iconSubtleColor}
-          />
-        )}
+      <View className="flex-row items-center">
+        <RunFoldRow
+          key={entry.id}
+          entry={entry}
+          environmentId={props.environmentId}
+          threadId={props.threadId}
+          onToggle={props.onToggleTurnFold}
+          rowSizing={props.workRowSizing}
+          iconColor={iconSubtleColor}
+          pausedLabel={props.activityPauseLabel}
+        />
         {props.worktreeSetup && entry.id === props.setupFoldRowId ? (
           <WorktreeSetupFoldChip
             {...props.worktreeSetup}
@@ -2150,6 +2248,7 @@ function renderFeedEntry(
         rowSizing={props.workRowSizing}
         iconSubtleColor={iconSubtleColor}
         label={entry.label}
+        pausedLabel={props.activityPauseLabel}
         providerStartingLabel={entry.providerStartingLabel}
         providerStartingDriver={entry.providerStartingDriver}
       />
@@ -2170,7 +2269,7 @@ function renderFeedEntry(
 
   if (entry.type === "sent-message") {
     return (
-      <View className="mb-1 px-1">
+      <View className="my-4 px-1">
         <MarkdownImageAvailableWidthContext value={props.markdownContentWidth}>
           <AssistantMarkdownContent
             markdown={entry.text}
@@ -2228,7 +2327,6 @@ function renderFeedEntry(
   if (entry.type === "work-toggle") {
     return (
       <ThreadWorkGroupToggle
-        environmentId={props.environmentId}
         rowSizing={props.workRowSizing}
         expanded={entry.expanded}
         hiddenCount={entry.hiddenCount}
@@ -2236,12 +2334,9 @@ function renderFeedEntry(
         summary={entry.summary}
         summaryKind={entry.summaryKind}
         themeAppearance={props.themeAppearance}
-        toolSurface={entry.toolSurface}
-        toolIcon={entry.toolIcon}
-        summaryToolIcon={entry.summaryToolIcon}
         hasFailure={entry.hasFailure}
-        shimmer={entry.shimmer}
-        thought={entry.thought}
+        shimmer={entry.shimmer && props.activityPauseLabel === null}
+        currentOperation={props.activityPauseLabel === null ? entry.currentOperation : undefined}
         onToggle={() => props.onToggleWorkGroup(entry.groupId, entry.id)}
       />
     );
@@ -2317,9 +2412,7 @@ function renderFeedEntry(
               ? labels.compacting
               : compactionLabel(label, labels?.title, item, m)
         }
-        icon={
-          item.status === "failed" ? "exclamationmark.circle" : "arrow.down.right.and.arrow.up.left"
-        }
+        icon={item.status === "failed" ? "exclamationmark.circle" : undefined}
         iconColor={iconSubtleColor}
         active={active}
         failed={item.status === "failed"}
@@ -2378,7 +2471,6 @@ function renderFeedEntry(
                 ? m(msg("Compacting context"))
                 : props.m(IDLE_COMPACTING_LABELS[reason])
           }
-          icon="arrow.down.right.and.arrow.up.left"
           iconColor={iconSubtleColor}
           active={active}
         />
@@ -2462,10 +2554,18 @@ function renderFeedEntry(
         (foldRowId !== null ||
           presentation.text.trim().length > 0 ||
           visibleAttachments.length + pendingBubbleAttachments.length > 0);
+      const metaRowId = `meta:${message.id}`;
+      const pending = entry.pendingMessage !== undefined && !entry.acknowledged;
+      // The time and copy row stays hidden unless it carries state or the user holds the bubble.
+      const showsUserMeta =
+        pending ||
+        Boolean(intentBadge) ||
+        (foldRowId !== null && senderRef !== null) ||
+        props.expandedWorkRows[metaRowId] === true;
       return (
         <Animated.View
           // A prompt sits close to its own response; the answer's margin separates turns.
-          className={cn("items-end", props.userMessageGrouping.groupedWithNext ? "mb-1" : "mb-2")}
+          className={cn("items-end", props.userMessageGrouping.groupedWithNext ? "mb-1.5" : "mb-4")}
           {...(enterAnimated ? { entering: FadeInDown.duration(220) } : {})}
         >
           {presentation.attribution === "t3code" ? (
@@ -2522,7 +2622,9 @@ function renderFeedEntry(
             </View>
           ) : null}
           {hasBubble ? (
-            <View
+            <Pressable
+              accessibilityHint={m(msg("Tap to show the time and copy button"))}
+              onPress={() => props.onToggleWorkRow(metaRowId, entry.id)}
               className="min-w-0 rounded-[20px]"
               style={{
                 backgroundColor: userBubbleColor,
@@ -2554,7 +2656,7 @@ function renderFeedEntry(
                 />
               ) : null}
               {bubbleBodyVisible ? (
-                <View className={cn("gap-2 px-3.5 pb-2.5", foldRowId === null && "pt-2.5")}>
+                <View className={cn("gap-2 px-4 pb-3", foldRowId === null && "pt-3")}>
                   {pendingBubbleAttachments.map((attachment) =>
                     attachment.type === "image" && attachment.uploadedAttachmentId ? (
                       <MessageAttachmentImage
@@ -2653,10 +2755,10 @@ function renderFeedEntry(
                   ) : null}
                 </View>
               ) : null}
-            </View>
+            </Pressable>
           ) : null}
-          {bubbleBodyVisible ? (
-            <View className="mt-1 flex-row items-center justify-end gap-1 pr-0.5">
+          {bubbleBodyVisible && showsUserMeta ? (
+            <View className="mt-1.5 flex-row items-center justify-end gap-1 pr-0.5">
               {foldRowId !== null && senderRef ? (
                 <OpenSenderThreadButton
                   environmentId={senderRef.environmentId}
@@ -2739,12 +2841,13 @@ function renderFeedEntry(
     }
 
     const enterAnimated = isFreshTimestamp(message.createdAt);
+    const assistantStreaming = isAssistantMessageStreaming(message, props.unsettledTurnId);
     return (
       <Animated.View
         className={cn(
           showAssistantMeta && !(message.runId && props.failedRunIds.has(message.runId))
-            ? "mb-5 px-1"
-            : "mb-1 px-1",
+            ? "mb-6 mt-4 px-1"
+            : "my-4 px-1",
           hasWideBlock && "w-full",
         )}
         {...(enterAnimated ? { entering: FadeIn.duration(220) } : {})}
@@ -2753,6 +2856,7 @@ function renderFeedEntry(
           <MarkdownImageAvailableWidthContext value={props.markdownContentWidth}>
             <AssistantMarkdownContent
               markdown={renderedText}
+              streaming={assistantStreaming}
               environmentId={props.environmentId}
               citationSource={{ threadId: props.threadId, messageId: message.id }}
               onCiteAssistantText={props.onCiteAssistantText}
@@ -2772,7 +2876,7 @@ function renderFeedEntry(
           onPlaybackStart={props.onPlaybackStart}
         />
         {showAssistantMeta ? (
-          <View className="mt-1 flex-row items-center gap-1">
+          <View className="mt-2 flex-row items-center gap-1.5">
             <CopyTextButton
               accessibilityLabel={m(msg("Copy message"))}
               text={renderedText}
@@ -3089,7 +3193,11 @@ function useThreadFeedPresentation(
       props.activeWorkStartedAt,
       props.runlessWorkActive ?? false,
       feedCache,
-      { toolCallVisibility: props.toolCallVisibility ?? "showAll", revealedMessageId },
+      {
+        toolCallVisibility: props.toolCallVisibility ?? "showAll",
+        revealedMessageId,
+        activePlanStep: props.activePlanStep ?? null,
+      },
       messages,
       locale,
     ),
@@ -3183,9 +3291,15 @@ function DisclosureRow(props: {
   );
 }
 
-// A thread switch remounts the feed. Starting from the last split pane's size lays rows out once,
-// instead of at width 0 and again when the new feed's own layout reports the same width.
-let lastSplitViewport: { windowWidth: number; width: number; height: number } | null = null;
+// A thread switch remounts the feed. Starting from the last viewport size lays rows out once,
+// instead of waiting for a native onLayout pass and re-rendering before scrolling to the end.
+let lastFeedViewport: {
+  splitLayout: boolean;
+  windowWidth: number;
+  windowHeight: number;
+  width: number;
+  height: number;
+} | null = null;
 
 /** Tells mobile:metrics' probe the commit that first showed this thread's rows. */
 function PerfContentMark(props: { readonly probe: PerfProbe; readonly thread: string }) {
@@ -3196,6 +3310,7 @@ function PerfContentMark(props: { readonly probe: PerfProbe; readonly thread: st
 }
 
 export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
+  const activityPauseLabel = props.activityPauseLabel ?? null;
   const gt = useGT();
   const locale = useLocale();
   const m = useMessages();
@@ -3220,7 +3335,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const { themeAppearance } = useAppearancePreferences();
   const copyFeedbackTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const headerMaterialVisibleRef = useRef(false);
-  const { width: windowWidth, fontScale } = useWindowDimensions();
+  const { width: windowWidth, height: windowHeight, fontScale } = useWindowDimensions();
   const { appearance } = useAppearancePreferences();
   const workRowSizing = deriveThreadWorkLogSizing({
     baseFontSize: appearance.baseFontSize,
@@ -3228,15 +3343,22 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   });
   const settledPaneWidth = useWorkspaceSettledContentWidth();
   const splitLayout = (props.layoutVariant ?? "compact") !== "compact";
-  const [initialSplitViewport] = useState(() =>
-    splitLayout && lastSplitViewport?.windowWidth === windowWidth ? lastSplitViewport : null,
+  const [initialViewport] = useState(() =>
+    lastFeedViewport &&
+    lastFeedViewport.splitLayout === splitLayout &&
+    lastFeedViewport.windowWidth === windowWidth &&
+    lastFeedViewport.windowHeight === windowHeight
+      ? lastFeedViewport
+      : null,
   );
   const [measuredViewportWidth, setViewportWidth] = useState(() =>
-    splitLayout ? (initialSplitViewport?.width ?? 0) : windowWidth,
+    splitLayout ? (initialViewport?.width ?? 0) : (initialViewport?.width ?? windowWidth),
   );
   const viewportWidth =
     settledPaneWidth !== null ? Math.round(settledPaneWidth) : measuredViewportWidth;
-  const [viewportHeight, setViewportHeight] = useState(() => initialSplitViewport?.height ?? 0);
+  const [viewportHeight, setViewportHeight] = useState(
+    () => initialViewport?.height ?? (splitLayout ? 0 : windowHeight),
+  );
   const [disclosureLayout, setDisclosureLayout] = useState<DisclosureLayout | null>(null);
   const disclosureMotionRef = useRef<DisclosureLayout | null>(null);
   const disclosureMotionTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -3814,9 +3936,10 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     ) : null;
   };
   const markdownStyles = useMarkdownStyles();
-  const renderReasoning = (text: string, sourceId?: MessageId) => (
+  const renderReasoning = (text: string, sourceId?: MessageId, streaming?: boolean) => (
     <AssistantMarkdownContent
       markdown={text}
+      streaming={streaming}
       environmentId={props.environmentId}
       {...(sourceId
         ? {
@@ -3846,6 +3969,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const listAppearanceData = {
     // Rows hold translated text, so a language switch has to invalidate them.
     locale,
+    activityPauseLabel,
     setupDetailsOpen,
     disclosureLayout,
     reduceMotion,
@@ -3883,19 +4007,33 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   // still leave it hundreds of points short of the end; isAtEnd stays true through that.
   const settling = props.feed.length > 0 && landedListKey !== feedThreadKey;
   const landingFallback = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const reportMetrics = (ready: boolean) => {
+  const reportMetrics = (ready: boolean): boolean => {
     const state = listRef.current?.getState();
-    if (!state) return;
+    if (!state) return false;
+    let landed = !settling;
     if (
       settling &&
       ready &&
-      (state.distanceFromEnd <= 2 || !state.isFollowingEnd || props.jumpToMessageId)
+      (state.distanceFromEnd <= 8 || !state.isFollowingEnd || props.jumpToMessageId)
     ) {
+      if (landingFallback.current !== null) {
+        clearTimeout(landingFallback.current);
+        landingFallback.current = null;
+      }
       setLandedListKey(feedThreadKey);
+      landed = true;
     }
     // Offset 0 before the first positioning, and the gaps while rows measure in, are not the
-    // user leaving the end; only a scroll away stops end following.
-    onIsAtEndChange?.(settling || state.isAtEnd || state.isFollowingEnd);
+    // user leaving the end; only a meaningful scroll away shows the jump-to-end button.
+    onIsAtEndChange?.(
+      isThreadFeedNearEndForButton({
+        settling: !landed,
+        isAtEnd: state.isAtEnd,
+        isFollowingEnd: state.isFollowingEnd,
+        distanceFromEnd: state.distanceFromEnd,
+      }),
+    );
+    return landed;
   };
   const handleMetricsChange = () => reportMetrics(loadedListKey === feedThreadKey);
   const handleScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
@@ -3904,6 +4042,15 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     );
     handleMetricsChange();
   };
+  useAnimatedReaction(
+    () => props.contentInsetEndAdjustment.value,
+    (next, previous) => {
+      if (previous !== null && next !== previous) {
+        runOnJS(handleMetricsChange)();
+      }
+    },
+    [props.contentInsetEndAdjustment, handleMetricsChange],
+  );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to the list's end state to report it to the parent
   useLayoutEffect(() => {
     const state = listRef.current?.getState();
@@ -3940,14 +4087,22 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     setInteractionState((current) => ({ ...current, revealedMessageId: jumpToMessageId }));
   }
   const [appendPendingTurn] = useState(createPendingTurnAppender);
-  const presentedFeed = appendGuestPendingMessages(
-    appendPendingTurn(
-      useThreadFeedPresentation(props, expandedTurnIds, expandedWorkGroups, revealedMessageId),
-      { zen: props.toolCallVisibility === "zen" },
+  const turnChanges = useThreadTurnChanges(
+    props.detailRef,
+    props.feed,
+    props.workspaceRoot ?? null,
+  );
+  const presentedFeed = appendThreadTurnChanges(
+    appendGuestPendingMessages(
+      appendPendingTurn(
+        useThreadFeedPresentation(props, expandedTurnIds, expandedWorkGroups, revealedMessageId),
+        { zen: props.toolCallVisibility === "zen" },
+        m,
+      ),
+      guestShare,
       m,
     ),
-    guestShare,
-    m,
+    turnChanges,
   );
   const pendingFoldMessageId =
     presentedFeed.findLast((entry) => entry.type === "pending-fold")?.messageId ?? null;
@@ -3986,7 +4141,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     setupAnchorIndex: props.worktreeSetup || props.preparingWorktree ? setupAnchorIndex : undefined,
   });
   const gapSeamsByRow = historyGapSeamsByRow(props.historyControls?.gaps, groupedFeed, (row) =>
-    row.type === "guest-pending" || row.type === "pending-fold"
+    row.type === "guest-pending" || row.type === "pending-fold" || row.type === "turn-changes"
       ? undefined
       : feedEntryHistoryEndOrdinal(row),
   );
@@ -4031,7 +4186,15 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const handleViewportLayout = (event: LayoutChangeEvent) => {
     const nextWidth = Math.round(event.nativeEvent.layout.width);
     const nextHeight = Math.round(event.nativeEvent.layout.height);
-    if (splitLayout) lastSplitViewport = { windowWidth, width: nextWidth, height: nextHeight };
+    if (nextWidth > 0 && nextHeight > 0) {
+      lastFeedViewport = {
+        splitLayout,
+        windowWidth,
+        windowHeight,
+        width: nextWidth,
+        height: nextHeight,
+      };
+    }
     setViewportWidth((current) => (Math.abs(current - nextWidth) > 1 ? nextWidth : current));
     setViewportHeight((current) => (Math.abs(current - nextHeight) > 1 ? nextHeight : current));
   };
@@ -4052,30 +4215,6 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     }
     return new Set(terminalIdsByTurn.values());
   })();
-  // An interrupted run unfolds; a run that is no longer latest folds back.
-  const [previousLatestRun, setPreviousLatestRun] = useState(props.latestRun);
-  if (previousLatestRun !== props.latestRun) {
-    setPreviousLatestRun(props.latestRun);
-    const latest = props.latestRun;
-    const previous = previousLatestRun;
-    if (latest && previous) {
-      if (latest.runId !== previous.runId) {
-        if (expandedTurnIds.has(previous.runId)) {
-          setInteractionState((current) => {
-            const next = new Set(current.expandedTurnIds);
-            next.delete(previous.runId);
-            return { ...current, expandedTurnIds: next };
-          });
-        }
-      } else if (previous.status === "running" && latest.status === "interrupted") {
-        setInteractionState((current) => ({
-          ...current,
-          expandedTurnIds: new Set(current.expandedTurnIds).add(latest.runId),
-        }));
-      }
-    }
-  }
-
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears copy feedback and disclosure animation timers and frames on unmount
   useEffect(
     () => () => {
@@ -4234,15 +4373,12 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     onToggleWorkRow(rowId, anchorKey);
   };
 
-  const onToggleTurnFold = (runId: RunId) => {
-    preserveDisclosurePosition(`run-fold:${runId}`);
+  const onToggleTurnFold = (runId: RunId, rowId: string) => {
+    preserveDisclosurePosition(rowId);
     setInteractionState((current) => {
       const next = new Set(current.expandedTurnIds);
-      if (next.has(runId)) {
-        next.delete(runId);
-      } else {
-        next.add(runId);
-      }
+      if (next.has(runId)) next.delete(runId);
+      else next.add(runId);
       return { ...current, expandedTurnIds: next };
     });
   };
@@ -4271,11 +4407,14 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     }
     switch (entry.type) {
       case "run-fold":
+        if (entry.expanded && entry.deferredWorkItemIds?.length) return undefined;
         return resolveThreadFeedFixedItemSize(entry.type);
       case "work-toggle":
-        return entry.thought ? undefined : WORK_GROUP_TOGGLE_HEIGHT;
+        return entry.currentOperation && activityPauseLabel === null
+          ? undefined
+          : resolveThreadFeedFixedItemSize("work-toggle");
       case "thinking":
-        return WORK_GROUP_TOGGLE_HEIGHT;
+        return undefined;
       case "activity-group":
         if (entry.activities[0]?.projectedItem.item.type === "subagent") {
           return undefined;
@@ -4360,6 +4499,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
           ) : null}
           {renderFeedEntry(info, {
             m,
+            activityPauseLabel,
             userMessageGrouping: info.item.userMessageGrouping,
             formatMessageTime,
             environmentId: props.environmentId,
@@ -4387,6 +4527,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             onToggleToolRow,
             onToggleUserMessage,
             onToggleTurnFold,
+            preserveDisclosurePosition,
             onPressPreview,
             onPlaybackStart: onInlinePlaybackStart,
             markdownLinkHandlers,
@@ -4497,7 +4638,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             drawDistance={500}
             {...(retainedMediaRowId ? { alwaysRender: { keys: [retainedMediaRowId] } } : {})}
             keyboardShouldPersistTaps="always"
-            keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "none"}
+            // Dragging the chat down pulls the keyboard away with the finger, as in Messages.
+            keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
             // Android scrolls a tapped selectable message into view when it takes focus, which reads
             // as a user scroll and drops end following before the keyboard closes.
             scrollsChildToFocus={false}
@@ -4512,9 +4654,17 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             initialScrollAtEnd
             onReady={() => {
               setLoadedListKey(feedThreadKey);
-              reportMetrics(true);
-              // Never leave the feed hidden if end following stalls short of the end.
-              landingFallback.current = setTimeout(() => setLandedListKey(feedThreadKey), 1000);
+              if (landingFallback.current !== null) {
+                clearTimeout(landingFallback.current);
+                landingFallback.current = null;
+              }
+              if (!reportMetrics(true)) {
+                // Never leave the feed hidden if end following stalls short of the end.
+                landingFallback.current = setTimeout(() => {
+                  landingFallback.current = null;
+                  setLandedListKey(feedThreadKey);
+                }, 250);
+              }
             }}
             onLayout={handleMetricsChange}
             onItemSizeChanged={handleItemSizeChanged}

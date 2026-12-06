@@ -785,6 +785,7 @@ describe("mobile composer drafts", () => {
         previewUri: "file:///image.png",
       };
       appendComposerDraftAttachments(key, [file, image], { appendReference: true });
+      expect(getComposerDraftSnapshot(key).text).not.toContain("image.png");
       const fileLink = formatComposerContextReference(
         getComposerDraftSnapshot(key).context!.records[0]!,
       );
@@ -948,16 +949,16 @@ describe("mobile composer drafts", () => {
       sizeBytes: 4,
       fileUri: "file:///notes.txt",
     };
-    const options = { appendReference: true, skipImageReferencesWithoutText: true } as const;
+    const options = { appendReference: true } as const;
 
-    it("adds image chips only once the prompt has text, and always chips other files", () => {
+    it("never adds an inline reference for an image, and always chips other files", () => {
       const key = "environment-1:image-only-draft";
       expect(appendComposerDraftAttachments(key, [image, pickedImage, video, notes], options)).toBe(
         0,
       );
       const empty = getComposerDraftSnapshot(key);
       expect(empty.text).toBe(
-        "[clip.mp4](t3-context://v1/file/clip) [notes.txt](t3-context://v1/file/notes) ",
+        "![scan.jpg](t3-context://v1/image/picked-image) [clip.mp4](t3-context://v1/file/clip) [notes.txt](t3-context://v1/file/notes) ",
       );
       expect(empty.attachments).toEqual([image, pickedImage, video, notes]);
 
@@ -965,9 +966,8 @@ describe("mobile composer drafts", () => {
       setComposerDraftText(textKey, "Look at ");
       const insertion = captureComposerDraftInsertion(textKey, { start: 8, end: 8 });
       expect(appendComposerDraftAttachments(textKey, [image], { ...options, insertion })).toBe(0);
-      expect(getComposerDraftSnapshot(textKey).text).toBe(
-        "Look at ![photo.png](t3-context://v1/image/photo) ",
-      );
+      expect(getComposerDraftSnapshot(textKey).text).toBe("Look at ");
+      expect(getComposerDraftSnapshot(textKey).attachments).toEqual([image]);
     });
 
     it("treats a prompt holding only chips as empty and leaves its selected chip in place", () => {

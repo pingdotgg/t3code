@@ -17,10 +17,11 @@ import * as DateTime from "effect/DateTime";
 import { Atom } from "effect/reactivity";
 import * as Haptics from "expo-haptics";
 import { T, useGT, useMessages } from "gt-react-native";
-import { useMemo } from "react";
+import { useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { SheetHeader } from "../../components/ui/SheetHeader";
 import { AppText as Text } from "../../components/ui/AppText";
 import { environmentThreadDetails } from "../../state/threads";
@@ -64,15 +65,16 @@ export function ThreadAgentsSheet({ route }: StaticScreenProps<AgentsTarget>) {
   const turn = useThreadTurnSubagents(target);
   const subagents = turn?.subagents ?? [];
   const hasLiveAgent = (turn?.liveCount ?? 0) > 0;
-  const workflowGroups = useMemo(
-    () =>
-      new Map(
-        deriveWorkflowGroups(projectedSubagentsToRuntime(subagents), messages).map((group) => [
-          group.workflow.id,
-          group,
-        ]),
-      ),
-    [messages, subagents],
+  const [filter, setFilter] = useState<"active" | "all">(hasLiveAgent ? "active" : "all");
+  const visible =
+    filter === "all"
+      ? subagents
+      : subagents.filter((subagent) => isOrchestrationV2WorkActive(subagent.status));
+  const workflowGroups = new Map(
+    deriveWorkflowGroups(projectedSubagentsToRuntime(subagents), messages).map((group) => [
+      group.workflow.id,
+      group,
+    ]),
   );
 
   const openChildThread = (child: SubagentThreadTarget, title: string | null = null) => {
@@ -107,15 +109,18 @@ export function ThreadAgentsSheet({ route }: StaticScreenProps<AgentsTarget>) {
       contentContainerClassName="px-5 pb-6"
       contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 16) + 8 }}
     >
-      {subagents.length === 0 ? (
+      {visible.length === 0 ? (
         <Text className="pt-6 text-center text-sm text-foreground-muted">
-          <T>No agents in this turn.</T>
+          {subagents.length === 0 ? <T>No agents in this turn.</T> : <T>No active agents.</T>}
         </Text>
       ) : (
-        orderAgentsSheetRows(subagents).map((subagent) => {
+        orderAgentsSheetRows(visible).map((subagent, index) => {
           const group = workflowGroups.get(subagent.id);
           return group === undefined ? (
-            <View key={subagent.id} className="border-b border-border">
+            <View
+              key={subagent.id}
+              className={index < visible.length - 1 ? "border-b border-border" : undefined}
+            >
               <AgentRow
                 subagent={subagent}
                 environmentId={target.environmentId}
@@ -136,12 +141,32 @@ export function ThreadAgentsSheet({ route }: StaticScreenProps<AgentsTarget>) {
           );
         })
       )}
+      {visible.length > 0 ? (
+        <Text className="pt-5 text-center text-sm text-foreground-muted">
+          <T>Tap an agent to view details</T>
+        </Text>
+      ) : null}
     </ScrollView>
   );
 
   return (
     <View collapsable={false} className="flex-1 bg-sheet">
-      <SheetHeader title={gt`Agents`} onClose={() => navigation.goBack()} />
+      <SheetHeader
+        title={gt`Agents`}
+        onClose={() => navigation.goBack()}
+        trailing={
+          <SegmentedControl
+            size="compact"
+            className="w-36"
+            options={[
+              { value: "active", label: gt({ context: "agents filter" })`Active` },
+              { value: "all", label: gt({ context: "agents filter" })`All` },
+            ]}
+            selected={filter}
+            onSelect={setFilter}
+          />
+        }
+      />
       <ScreenContent>{content}</ScreenContent>
     </View>
   );
@@ -169,6 +194,7 @@ function AgentRow(props: {
         environmentId={props.environmentId}
         subagent={subagent}
         canOpenRemote={target !== null}
+        layout="sheet"
         elapsed={<AgentElapsed subagent={subagent} tickSeconds={props.tickSeconds} />}
       />
     </View>
@@ -212,7 +238,9 @@ function AgentElapsed(props: {
 }) {
   const elapsed = useSubagentElapsed(props.subagent, props.tickSeconds);
   return elapsed === null ? null : (
-    <Text className="shrink-0 text-xs tabular-nums text-foreground-muted">{elapsed}</Text>
+    <Text className="min-w-14 shrink-0 text-right text-sm tabular-nums text-foreground-muted">
+      {elapsed}
+    </Text>
   );
 }
 

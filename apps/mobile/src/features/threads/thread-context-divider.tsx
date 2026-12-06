@@ -13,7 +13,7 @@ export function ThreadContextDivider(props: {
   children?: ReactNode;
 }) {
   return (
-    <View className="mb-3 flex-row items-center gap-3 px-1 py-1">
+    <View className="my-2.5 flex-row items-center gap-3 px-1 py-1">
       <View className="h-px min-w-4 flex-1 bg-separator" />
       <View className="shrink flex-row flex-wrap items-center justify-center gap-1.5">
         {/* One row, so a long label wraps beside its icon instead of under it. */}
@@ -24,7 +24,6 @@ export function ThreadContextDivider(props: {
           {props.active ? (
             <ShimmeringWorkContent
               className="flex-none"
-              textClassName="font-t3-medium"
               compact
               icon="brain"
               iconSubtleColor={props.iconColor}
@@ -36,7 +35,7 @@ export function ThreadContextDivider(props: {
               className={
                 props.failed
                   ? "shrink font-t3-medium text-xs text-danger-foreground"
-                  : "shrink font-t3-medium text-xs text-foreground-muted"
+                  : "shrink text-xs text-foreground-muted"
               }
             >
               {props.label}

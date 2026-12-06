@@ -12,7 +12,7 @@ import {
   inlineCodeFilePathCandidate,
   parseMarkdownFileLink,
 } from "@t3tools/shared/markdownLinks";
-import { isWindowsAbsolutePath } from "@t3tools/shared/path";
+import { fileDisplayName, isWindowsAbsolutePath } from "@t3tools/shared/path";
 import { hasRightToLeftLetter, textDirection } from "@t3tools/shared/textDirection";
 
 const parser = unified().use(remarkParse).use(remarkGfm).use(remarkKeepWindowsProsePaths);
@@ -326,20 +326,31 @@ export function markdownWithHtml(markdown: string): string {
   return applyMarkdownEdits(markdown, edits);
 }
 
-/** Reference definitions as authored, one line each, so a Windows destination keeps its backslashes. */
-export function markdownReferenceDefinitions(markdown: string): string[] {
+interface ParsedReferenceDefinition {
+  readonly identifier: string;
+  readonly text: string;
+}
+
+function normalizeDefinitionLabel(identifier: string): string {
+  return identifier.trim().replace(/\s+/g, " ").toUpperCase();
+}
+
+function parseReferenceDefinitions(markdown: string): ParsedReferenceDefinition[] {
   if (!markdown.includes("]:")) return [];
   // Flattened as the renderer does it: a raw HTML block hides the definitions inside it.
   const flattened = markdownWithHtml(markdown);
   const [, source] = splitLeadingBom(flattened);
-  const definitions: string[] = [];
+  const definitions: ParsedReferenceDefinition[] = [];
   const visit = (node: MarkdownNode, quotes: number) => {
     if (node.type === "definition") {
       // A wrapped definition drops its indent and the enclosing quotes' markers, not a literal ">".
       const wrap = new RegExp(`(?:\\r\\n|\\r|\\n)(?:[ \\t]*>){0,${quotes}}[ \\t]*`, "g");
-      definitions.push(
-        source.slice(node.position?.start.offset, node.position?.end.offset).replace(wrap, " "),
-      );
+      definitions.push({
+        identifier: node.identifier,
+        text: source
+          .slice(node.position?.start.offset, node.position?.end.offset)
+          .replace(wrap, " "),
+      });
     }
     if (!("children" in node)) return;
     for (const child of node.children) visit(child, quotes + (node.type === "blockquote" ? 1 : 0));
@@ -348,18 +359,36 @@ export function markdownReferenceDefinitions(markdown: string): string[] {
   return definitions;
 }
 
+/** Reference definitions as authored, one line each, so a Windows destination keeps its backslashes. */
+export function markdownReferenceDefinitions(markdown: string): string[] {
+  return parseReferenceDefinitions(markdown).map((definition) => definition.text);
+}
+
 /**
  * A reply split into folds and cards renders each fragment as its own document, so each one
- * carries the reply's definitions. The first definition of a label wins, so the fragment's own
- * lead: the renderer then prefers them by its own label matching, with none reimplemented here.
+ * carries only the external definitions it does not already define itself. Leaving the fragment's
+ * own definitions in place keeps streaming prefixes stable when a trailing definition grows.
  */
 export function withReferenceDefinitions(
   fragment: string,
   replyDefinitions: ReadonlyArray<string>,
 ): string {
   if (replyDefinitions.length === 0 || !fragment.includes("[")) return fragment;
-  const definitions = new Set([...markdownReferenceDefinitions(fragment), ...replyDefinitions]);
-  return `${[...definitions].join("\n")}\n\n${fragment}`;
+  const fragmentLabels = new Set(
+    parseReferenceDefinitions(fragment).map((definition) =>
+      normalizeDefinitionLabel(definition.identifier),
+    ),
+  );
+  const external: string[] = [];
+  const seenExternalLabels = new Set<string>();
+  for (const definition of parseReferenceDefinitions(replyDefinitions.join("\n"))) {
+    const label = normalizeDefinitionLabel(definition.identifier);
+    if (fragmentLabels.has(label) || seenExternalLabels.has(label)) continue;
+    seenExternalLabels.add(label);
+    external.push(definition.text);
+  }
+  if (external.length === 0) return fragment;
+  return `${external.join("\n")}\n\n${fragment}`;
 }
 
 // Start only at the beginning of a backtick run to avoid retrying every suffix.
@@ -374,6 +403,14 @@ function isInlineCodeFileLink(code: string, fileLink: RegExp): boolean {
 
 export function markdownWithInlineFileLinks(markdown: string, fileLink: RegExp): string {
   return transformNativeMarkdown(markdown, fileLink, false);
+}
+
+/** A file reference reads as its name and line, like the rest of the sentence: `ThreadFeed.tsx:42`. */
+export function fileLinkText(path: string): string {
+  const target = parseMarkdownFileLink(path);
+  const name = target ? fileDisplayName(target.path) || path : path;
+  const text = target?.line ? `${name}:${target.line}` : name;
+  return text.normalize("NFC").replace(/[\\[\]&|*_`<>]/g, "\\$&");
 }
 
 function transformNativeMarkdown(
@@ -416,7 +453,7 @@ function transformNativeMarkdown(
         const edit = {
           start,
           end,
-          content: `[${escaped}](<${escaped}>)`,
+          content: `[${fileLinkText(node.value)}](<${escaped}>)`,
         };
         edits.push(edit);
         fileEdits.push(edit);
@@ -436,7 +473,7 @@ function transformNativeMarkdown(
         const edit = {
           start: start + index,
           end: start + index + path.length,
-          content: `[${escaped}](<${escaped}>)`,
+          content: `[${fileLinkText(path)}](<${escaped}>)`,
         };
         edits.push(edit);
         fileEdits.push(edit);
@@ -490,6 +527,57 @@ function mayHaveTableUnderText(markdown: string): boolean {
     if (isTableDelimiterRow(lines[index]!) && /[^\s>]/.test(lines[index - 2]!)) return true;
   }
   return false;
+}
+
+const PARTIAL_TABLE_DELIMITER = /^[ \t>|:-]*$/;
+
+function lastParagraphBlock(node: MarkdownNode): MarkdownNode | null {
+  if (node.type === "paragraph") return node;
+  if (!("children" in node) || node.children.length === 0) return null;
+  return lastParagraphBlock(node.children.at(-1)!);
+}
+
+/**
+ * While streaming, holds back a trailing candidate GFM table header starting with `|` (and any
+ * partial delimiter row beneath it) directly under a paragraph so completing the delimiter appends
+ * instead of rewriting the prefix passed to the native streaming pacer. Restricting to lines that
+ * open with an unescaped `|` guarantees we never retract already-emitted text or hold escaped-pipe prose.
+ */
+export function deferPendingStreamingTableBreak(markdown: string): string {
+  if (!markdown.includes("|") || !markdown.includes("\n")) return markdown;
+  const trimmedEnd = markdown.replace(/(?:\r\n|\r|\n)$/, "");
+  const lastBreak = Math.max(trimmedEnd.lastIndexOf("\n"), trimmedEnd.lastIndexOf("\r"));
+  if (lastBreak < 0) return markdown;
+  const lastLineStart = lastBreak + 1;
+  const lastLine = trimmedEnd.slice(lastLineStart);
+
+  let candidateStart: number | null = null;
+  if (lastLine.length > 0 && PARTIAL_TABLE_DELIMITER.test(lastLine)) {
+    const prevEnd =
+      trimmedEnd[lastBreak] === "\n" && trimmedEnd[lastBreak - 1] === "\r"
+        ? lastBreak - 1
+        : lastBreak;
+    const prevBreak = Math.max(
+      trimmedEnd.lastIndexOf("\n", prevEnd - 1),
+      trimmedEnd.lastIndexOf("\r", prevEnd - 1),
+    );
+    if (prevBreak >= 0) {
+      const prevLineStart = prevBreak + 1;
+      const prevLine = trimmedEnd.slice(prevLineStart, prevEnd);
+      if (prevLine.startsWith("|") && !isTableDelimiterRow(prevLine)) {
+        candidateStart = prevLineStart;
+      }
+    }
+  }
+  if (candidateStart === null && lastLine.startsWith("|") && !isTableDelimiterRow(lastLine)) {
+    candidateStart = lastLineStart;
+  }
+  if (candidateStart === null) return markdown;
+
+  const paragraph = lastParagraphBlock(parser.parse(markdown));
+  const paragraphStart = paragraph?.position?.start.offset;
+  if (paragraphStart === undefined || candidateStart <= paragraphStart) return markdown;
+  return markdown.slice(0, candidateStart);
 }
 
 /** md4c starts tables only at paragraph starts; insert breaks to match GFM. */

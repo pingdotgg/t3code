@@ -3,7 +3,6 @@ import { useCallback, useRef, useState } from "react";
 import {
   Platform,
   Pressable,
-  ScrollView,
   View,
   type LayoutChangeEvent,
   type NativeScrollEvent,
@@ -19,13 +18,15 @@ import { cn } from "../lib/cn";
 import { AppText as Text } from "./ui/AppText";
 import { SymbolView } from "./ui/AppSymbol";
 import { useAndroidControlSizing } from "./ui/useAndroidControlSizing";
+import { HorizontalScrollView } from "./HorizontalScrollView";
 
 const COMPOSER_TOOLBAR_GAP = 8;
 const COMPOSER_TOOLBAR_FADE_WIDTH = 18;
 const COMPOSER_TOOLBAR_SCROLL_EPSILON = 4;
 const INLINE_CONTROL_LABEL_ENTERING = FadeIn.duration(160);
 export function ComposerInlineControl(props: {
-  readonly size?: "regular" | "large";
+  /** compact is a filled chip with a 44pt touch target, for dense context rows. */
+  readonly size?: "regular" | "large" | "compact";
   readonly accessibilityHint?: string;
   readonly accessibilityLabel?: string;
   readonly disabled?: boolean;
@@ -35,6 +36,8 @@ export function ComposerInlineControl(props: {
   readonly icon?: ComponentProps<typeof SymbolView>["name"];
   readonly renderIcon?: (size: number) => ReactNode;
   readonly label: string;
+  /** Overrides the label's text color, for a control that wears its subject's color. */
+  readonly labelColor?: string;
   readonly labelEllipsizeMode?: ComponentProps<typeof Text>["ellipsizeMode"];
   readonly suffix?: ReactNode;
   readonly suffixWidth?: number;
@@ -43,6 +46,7 @@ export function ComposerInlineControl(props: {
   readonly maxWidth?: ViewStyle["maxWidth"];
   readonly onPress?: () => void;
   readonly onLongPress?: () => void;
+  readonly longPressAccessibilityLabel?: string;
   readonly selected?: boolean;
   readonly static?: boolean;
   readonly chevronDirection?: "down" | "right";
@@ -52,7 +56,8 @@ export function ComposerInlineControl(props: {
   const reducedMotion = useReducedMotion();
   // Keep the picker anchored to its parent while the editor changes height.
   const animatesLabel = props.iconOnly !== undefined;
-  const iconSize = props.size === "large" ? 20 : smallIconSize;
+  const compact = props.size === "compact";
+  const iconSize = props.size === "large" ? 20 : compact ? smallIconSize - 2 : smallIconSize;
   return (
     <Animated.View
       style={{
@@ -67,10 +72,25 @@ export function ComposerInlineControl(props: {
         accessibilityState={
           props.static ? undefined : { disabled: props.disabled, selected: props.selected }
         }
-        className="h-[44px] flex-row items-center gap-2 rounded-xl px-2 active:bg-subtle"
+        className={
+          compact
+            ? "h-8 flex-row items-center gap-1.5 rounded-full bg-subtle px-2.5 active:bg-subtle-strong"
+            : "h-[44px] flex-row items-center gap-2 rounded-xl px-2 active:bg-subtle"
+        }
+        hitSlop={compact ? { top: 6, bottom: 6 } : undefined}
         disabled={props.disabled || props.static}
         onPress={props.onPress}
         onLongPress={props.onLongPress}
+        accessibilityActions={
+          props.onLongPress && props.longPressAccessibilityLabel && !props.disabled && !props.static
+            ? [{ name: "longPressMenu", label: props.longPressAccessibilityLabel }]
+            : undefined
+        }
+        onAccessibilityAction={({ nativeEvent }) => {
+          if (nativeEvent.actionName === "longPressMenu" && !props.disabled && !props.static) {
+            props.onLongPress?.();
+          }
+        }}
         style={{ opacity: props.disabled ? 0.45 : 1 }}
       >
         {props.renderIcon ? (
@@ -101,13 +121,18 @@ export function ComposerInlineControl(props: {
           >
             <Text
               className={cn(
-                props.size === "large" ? "text-base font-t3-medium" : "text-sm font-t3-medium",
+                props.size === "large"
+                  ? "text-base font-t3-medium"
+                  : compact
+                    ? "text-[13px] font-t3-medium"
+                    : "text-sm font-t3-medium",
                 props.tone === "warning"
                   ? "text-warning-foreground"
                   : props.emphasized || props.selected
                     ? "text-foreground"
                     : "text-foreground-muted",
               )}
+              style={props.labelColor ? { color: props.labelColor } : undefined}
               numberOfLines={1}
               ellipsizeMode={props.labelEllipsizeMode}
             >
@@ -126,7 +151,7 @@ export function ComposerInlineControl(props: {
         {props.showChevron === false ? null : (
           <SymbolView
             name={props.chevronDirection === "right" ? "chevron.right" : "chevron.down"}
-            size={Math.round((props.size === "large" ? 12 : 10) * scale)}
+            size={Math.round((props.size === "large" ? 12 : compact ? 8 : 10) * scale)}
             tintColorClassName={
               props.emphasized || props.selected ? "accent-icon" : "accent-icon-muted"
             }
@@ -226,8 +251,7 @@ export function ComposerToolbarScroller(props: {
 
   return (
     <View className="relative min-w-0 flex-1">
-      <ScrollView
-        horizontal
+      <HorizontalScrollView
         keyboardShouldPersistTaps="always"
         onContentSizeChange={handleContentSizeChange}
         onLayout={handleLayout}
@@ -244,7 +268,7 @@ export function ComposerToolbarScroller(props: {
         }}
       >
         {props.children}
-      </ScrollView>
+      </HorizontalScrollView>
       {scrollEdges.showLeftFade ? (
         <View
           className={cn(

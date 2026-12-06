@@ -312,6 +312,7 @@ export interface LimitAccount {
     readonly environmentId: EnvironmentId;
     readonly label: string;
   }>;
+  readonly sourceEnvironmentIds?: readonly EnvironmentId[];
   readonly sourceLabel: string | null;
   readonly redeem: {
     readonly environmentId: EnvironmentId;
@@ -328,6 +329,7 @@ export function collectHttpQuotaSources(presentations: Parameters<typeof collect
             {
               ...source,
               key: `${environmentId}:${source.id}`,
+              rawLabel: source.label,
               label:
                 presentations.size > 1
                   ? `${presentation.entry.target.label} · ${source.label}`
@@ -383,6 +385,9 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
           !previous.environments.some((seen) => seen.environmentId === candidate.environmentId),
       ),
     ];
+    const sourceEnvironmentIds = [
+      ...new Set([...(previous.sourceEnvironmentIds ?? []), ...(next.sourceEnvironmentIds ?? [])]),
+    ];
     const winner = fresher ? next : previous;
     const creditSource = creditSources.get(key);
     // A hub e-mail names the account better than the driver's default instance name.
@@ -400,6 +405,7 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
       plan: planSources.get(key)?.plan ?? previous.plan ?? next.plan,
       accentColor: previous.accentColor ?? next.accentColor,
       environments,
+      ...(sourceEnvironmentIds.length > 0 ? { sourceEnvironmentIds } : {}),
       sourceLabel: environments.length > 0 ? null : (previous.sourceLabel ?? next.sourceLabel),
       redeem:
         hubRedeems.get(key)?.redeem ??
@@ -451,6 +457,7 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
           plan: account.plan,
           accentColor: undefined,
           environments: [],
+          sourceEnvironmentIds: [environmentId],
           sourceLabel,
           redeem: account.usageLimits.resetCredits?.nextCreditId
             ? {

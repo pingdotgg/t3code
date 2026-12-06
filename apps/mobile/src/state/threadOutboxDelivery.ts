@@ -24,6 +24,7 @@ import {
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   type EnvironmentId,
 } from "@t3tools/contracts";
+import { restoreAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
 import { buildTemporaryWorktreeBranchName } from "@t3tools/shared/git";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -1028,7 +1029,10 @@ export function createThreadOutboxDelivery(): {
           messageId: queuedMessage.messageId,
           role: "user",
           ...serializeComposerMessageForServer(
-            queuedMessage.text,
+            restoreAttachmentOnlyBootstrapPrompt(
+              queuedMessage.text,
+              prepared.attachments.length > 0,
+            ),
             uploadedComposerContext(
               queuedMessage.context,
               queuedMessage.attachments,
@@ -1211,7 +1215,10 @@ export function createThreadOutboxDelivery(): {
         createdAt: queuedMessage.createdAt,
         titleText: queuedMessage.text,
         ...serializeComposerMessageForServer(
-          queuedMessage.text.trim(),
+          restoreAttachmentOnlyBootstrapPrompt(
+            queuedMessage.text.trim(),
+            prepared.attachments.length > 0,
+          ),
           uploadedComposerContext(
             queuedMessage.context,
             queuedMessage.attachments,

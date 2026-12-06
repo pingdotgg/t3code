@@ -12,6 +12,8 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { ListChoiceRow as SettingsChoiceRow } from "../../components/ui/ListChoiceRow";
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsScreen } from "./components/SettingsScreen";
+import { SettingsRow } from "./components/SettingsRow";
+import { ToolCallsAppearanceSection } from "./appearance/sections/ToolCallsAppearanceSection";
 
 const FOLLOW_UP_OPTIONS: ReadonlyArray<{
   readonly behavior: FollowUpBehavior;
@@ -49,6 +51,14 @@ export function SettingsFollowUpRouteScreen() {
       contentContainerClassName="gap-3 px-5 pt-4"
       contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
     >
+      <SettingsSection>
+        <SettingsRow
+          icon="desktopcomputer"
+          label={gt`Environment defaults`}
+          target="SettingsThreads"
+        />
+      </SettingsSection>
+      <ToolCallsAppearanceSection />
       <SettingsSection title={gt`While the agent is running`}>
         {FOLLOW_UP_OPTIONS.map((option, index) => (
           <SettingsChoiceRow
@@ -73,5 +83,5 @@ export function SettingsFollowUpRouteScreen() {
     </ScrollView>
   );
 
-  return <SettingsScreen title={gt`Chat`}>{content}</SettingsScreen>;
+  return <SettingsScreen title={gt`Conversations`}>{content}</SettingsScreen>;
 }

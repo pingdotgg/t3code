@@ -26,6 +26,7 @@ import { threadContextsOutsideEnvironment } from "@t3tools/shared/composerContex
 import { isTriagePrompt, replaceTriagePlaybookLink } from "@t3tools/shared/triagePrompt";
 import * as Arr from "effect/Array";
 import { pipe } from "effect/Function";
+import { AsyncResult } from "effect/reactivity";
 
 import { useProjects, useServerConfigs, useThreadShells } from "../../state/entities";
 import type { TurnCommandMetadata } from "../../lib/commandMetadata";
@@ -39,9 +40,11 @@ import {
   resolveSelectableModelSelection,
   serverConfigForCwd,
 } from "../../lib/modelOptions";
+import { resolveModelPreset } from "../../lib/modelPresets";
 import { scopedProjectKey } from "../../lib/scopedEntities";
 import { useAtomValue } from "@effect/atom-react";
 import { appAtomRegistry } from "../../state/atom-registry";
+import { mobilePreferencesAtom } from "../../state/preferences";
 import { projectEnvironment } from "../../state/projects";
 import { useLinkedEnvironments } from "../../state/peerLinks";
 import { useEnvironmentQuery } from "../../state/query";
@@ -98,6 +101,7 @@ import {
   resolveEnvironmentProjectMatch,
   workspaceFolderName,
 } from "./new-task-project-selection";
+import { modelSupportsPresetRuntime } from "./model-preset-switcher";
 import { useNewTaskProjectDefaults } from "./use-new-task-project-defaults";
 import { resolveNewThreadRuntimeMode } from "./thread-settings-options";
 import { resolveProjectThreadCreationBranch } from "./projectThreadCreationValidation";
@@ -368,6 +372,7 @@ export function NewTaskFlowProvider(
         null);
 
   const linkedEnvironments = useLinkedEnvironments(selectedProject?.environmentId ?? null);
+  const mobilePreferences = useAtomValue(mobilePreferencesAtom);
   const storedStickyModelSelection = useStickyComposerModelSelection();
   const modelSelectionNow = useNowMinuteMs();
   const projectDefaults = useNewTaskProjectDefaults(selectedProject);
@@ -472,11 +477,18 @@ export function NewTaskFlowProvider(
     selectedProjectDraft.modelSelection ?? null,
     selectedProject?.id ?? null,
   );
-  const projectDefaultModelSelection = resolveDefaultableModelSelection(
+  const configuredDefaultModelSelection = resolveDefaultableModelSelection(
     selectedEnvironmentServerConfig,
     projectSettings.settings.defaultModelSelection,
     selectedProject?.id ?? null,
   );
+  const isProjectModelOverride = projectSettings.sources.defaultModelSelection !== "environment";
+  const projectDefaultModelSelection = isProjectModelOverride
+    ? configuredDefaultModelSelection
+    : null;
+  const environmentDefaultModelSelection = isProjectModelOverride
+    ? null
+    : configuredDefaultModelSelection;
   const stickyModelSelection = resolveDefaultableModelSelection(
     selectedEnvironmentServerConfig,
     storedStickyModelSelection,
@@ -484,21 +496,43 @@ export function NewTaskFlowProvider(
   );
   const modelOptions = buildModelOptions(
     selectedEnvironmentServerConfig,
-    draftModelSelection ?? projectDefaultModelSelection ?? stickyModelSelection,
+    draftModelSelection ??
+      projectDefaultModelSelection ??
+      stickyModelSelection ??
+      environmentDefaultModelSelection,
     undefined,
     selectedProject?.id ?? null,
   );
+  const activeEnvironmentId = selectedProject?.environmentId ?? selectedEnvironmentId;
+  const mobileDefaultPreset =
+    activeEnvironmentId !== null && AsyncResult.isSuccess(mobilePreferences)
+      ? (mobilePreferences.value.modelPresets?.find(
+          (preset) => preset.environmentId === activeEnvironmentId && preset.isDefault,
+        ) ?? null)
+      : null;
+  const resolvedMobileDefaultOption = mobileDefaultPreset
+    ? resolveModelPreset(mobileDefaultPreset, modelOptions)
+    : null;
+  const mobileDefaultModelSelection =
+    mobileDefaultPreset &&
+    resolvedMobileDefaultOption !== null &&
+    modelSupportsPresetRuntime(resolvedMobileDefaultOption, runtimeMode)
+      ? mobileDefaultPreset.selection
+      : null;
 
   const selectedDefaultModel = resolveNewTaskModelSelection({
     draftSelection: draftModelSelection,
     projectDefaultSelection: projectDefaultModelSelection,
+    mobileDefaultSelection: mobileDefaultModelSelection,
     stickySelection: stickyModelSelection,
+    environmentDefaultSelection: environmentDefaultModelSelection,
     modelOptions,
   });
   const selectedModel = resolveNewThreadModelSelection({
     defaultSelection: selectedDefaultModel,
     explicitSelection:
-      draftModelSelection ?? (projectDefaultModelSelection ? null : stickyModelSelection),
+      draftModelSelection ??
+      (projectDefaultModelSelection || mobileDefaultModelSelection ? null : stickyModelSelection),
     fallbackSelection: selectedEnvironmentServerConfig?.settings.fallbackModelSelection ?? null,
     providers: selectedEnvironmentServerConfig?.providers ?? [],
     ...(selectedEnvironmentServerConfig
@@ -583,7 +617,6 @@ export function NewTaskFlowProvider(
     }
     return appendComposerDraftAttachments(selectedProjectDraftKey, nextAttachments, {
       appendReference: true,
-      skipImageReferencesWithoutText: true,
       insertion,
     });
   };

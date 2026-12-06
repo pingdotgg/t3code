@@ -18,6 +18,8 @@ export const CHAT_CONTENT_MAX_WIDTH = 960;
 export const ANDROID_READING_MAX_WIDTH = 640;
 // min-h-8 uses the 14px rem configured in metro.config.js.
 export const THREAD_WORK_ROW_MIN_HEIGHT = 28;
+// Single-line disclosure pressables add py-0.5 (3.5px at rem=14) around their footnote line.
+const THREAD_WORK_TOGGLE_VERTICAL_PADDING = 3.5;
 
 export function deriveThreadArrangementSizing(input: {
   readonly baseFontSize: number;
@@ -45,9 +47,10 @@ export function deriveThreadWorkLogSizing(input: {
       THREAD_WORK_ROW_MIN_HEIGHT,
       Math.ceil(lineHeight * input.fontScale),
     ),
-    // Accessibility scaling can exceed authored line heights; leave those rows measured.
+    // Accessibility scaling or large in-app text sizes can exceed the fixed row box; leave those rows measured.
     fixedRowHeight:
-      input.fontScale <= 1 && lineHeight <= THREAD_WORK_ROW_MIN_HEIGHT
+      input.fontScale <= 1 &&
+      lineHeight + THREAD_WORK_TOGGLE_VERTICAL_PADDING <= THREAD_WORK_ROW_MIN_HEIGHT
         ? THREAD_WORK_ROW_MIN_HEIGHT
         : undefined,
   };

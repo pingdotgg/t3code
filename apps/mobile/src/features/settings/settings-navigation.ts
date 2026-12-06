@@ -37,6 +37,13 @@ export function settingsOpenIn(workspaceRoutes: readonly { readonly name: string
   );
 }
 
+let nextUsageTabRequestId = 0;
+
+export interface SettingsLinkOptions {
+  /** Phone slide-over drawer owns Usage links instead of the Settings tab list. */
+  readonly phoneDrawer?: boolean;
+}
+
 /**
  * A `settings/...` link names only its page, so put the Settings tab's route under it. A bare
  * `settings` link opens `page` beside the list when the window has columns.
@@ -44,14 +51,28 @@ export function settingsOpenIn(workspaceRoutes: readonly { readonly name: string
 export function restoreSettingsLinkState(
   state: PartialState<NavigationState> | undefined,
   page: SettingsPageName | undefined,
+  options?: SettingsLinkOptions,
 ) {
   if (!state) return state;
   const routes = [...state.routes];
   const list = routes.findIndex((route) => route.name === "Settings");
   const first = routes.findIndex((route) => isSettingsRoute(route.name));
   if (first < 0) return state;
-  if (list < 0) routes.splice(first, 0, { name: "Settings" });
   const top = routes.at(-1);
+  if (options?.phoneDrawer && list < 0 && top?.name === "SettingsUsage") {
+    const tabRequestId = ++nextUsageTabRequestId;
+    const params =
+      top.params && typeof top.params === "object"
+        ? { ...top.params, returnToDrawer: true, tabRequestId }
+        : { returnToDrawer: true, tabRequestId };
+    const nextRoutes = routes.slice(0, -1);
+    if (!nextRoutes.some((route) => route.name === "Home")) {
+      nextRoutes.unshift({ name: "Home" });
+    }
+    nextRoutes.push({ ...top, params });
+    return { ...state, index: nextRoutes.length - 1, routes: nextRoutes };
+  }
+  if (list < 0) routes.splice(first, 0, { name: "Settings" });
   if (page && top?.name === "Settings") routes.push({ name: page });
   return routes.length === state.routes.length
     ? state
@@ -98,9 +119,38 @@ export function settingsNavigationState<State extends { readonly routes: readonl
 export function settingsLinkAction(
   link: PartialState<NavigationState>,
   current: NavigationState | undefined,
+  options?: SettingsLinkOptions,
 ) {
   const top = link.routes.at(-1);
   if (!current || !top || top.state || !isSettingsRoute(top.name)) return undefined;
+  if (options?.phoneDrawer && top.name === "SettingsUsage") {
+    const activeRoutes = current.routes.slice(0, current.index + 1);
+    const home = activeRoutes.find((route) => route.name === "Home") ?? { name: "Home" };
+    const existingUsage = activeRoutes.find((route) => route.name === "SettingsUsage");
+    const baseCandidates = existingUsage
+      ? activeRoutes.slice(0, activeRoutes.indexOf(existingUsage))
+      : activeRoutes;
+    const base =
+      baseCandidates.length === 2 &&
+      baseCandidates[0]?.name === "Home" &&
+      baseCandidates[1]?.name === "Thread"
+        ? baseCandidates
+        : [home];
+    const tabRequestId = ++nextUsageTabRequestId;
+    const params =
+      top.params && typeof top.params === "object"
+        ? { ...top.params, returnToDrawer: true, tabRequestId }
+        : { returnToDrawer: true, tabRequestId };
+    const usageRoute = existingUsage
+      ? { key: existingUsage.key, name: "SettingsUsage", params }
+      : { name: "SettingsUsage", params };
+    const routes = [...base, usageRoute];
+    return {
+      type: "RESET" as const,
+      payload: { ...current, index: routes.length - 1, routes },
+      target: current.key,
+    };
+  }
   const page = top.name === "Settings" ? undefined : (top.name as SettingsPageName);
   return {
     type: "RESET" as const,

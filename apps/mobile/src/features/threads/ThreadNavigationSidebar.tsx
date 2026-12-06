@@ -1,7 +1,8 @@
-import { useGT, useMessages } from "gt-react-native";
+import { useGT, useLocale, useMessages } from "gt-react-native";
 import { useActiveNewTask } from "../../state/active-new-task";
 import { ThreadUndoNotice } from "../home/ThreadUndoNotice";
 import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
+import type { EnvironmentId } from "@t3tools/contracts";
 import { pickableProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
 import {
   useAppearancePreferences,
@@ -15,10 +16,11 @@ import { threadSearchMatchKey } from "@t3tools/client-runtime/state/thread-searc
 import type { OpenThread } from "../home/HostPressurePill";
 import type { LegendListRef } from "@legendapp/list/react-native";
 import { AnimatedLegendList } from "@legendapp/list/reanimated";
+import { LiveActivityVisibleContext } from "./live-activity-dots";
 import { THREAD_LIST_ROW_LAYOUT } from "./threadListAnimations";
 import { useAtomValue } from "@effect/atom-react";
-import { use, useMemo, useRef, useState } from "react";
-import { Platform, StyleSheet, View } from "react-native";
+import { use, useMemo, useRef, useState, type ReactNode } from "react";
+import { Platform, Pressable, StyleSheet, View } from "react-native";
 import { GestureDetector, useNativeGesture } from "react-native-gesture-handler";
 import type { SwipeableMethods } from "react-native-gesture-handler/ReanimatedSwipeable";
 import { FLOATING_TABS } from "../layout/workspace/floating-workspace-tabs";
@@ -26,6 +28,19 @@ import { useWorkspaceTabControls } from "../layout/workspace/WorkspaceTabsContex
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppText as Text } from "../../components/ui/AppText";
+import { SymbolView } from "../../components/ui/AppSymbol";
+import { cn } from "../../lib/cn";
+import {
+  chronologicalDrawerItems,
+  drawerListOptions,
+  drawerProjectItems,
+  showDrawerProjectGroups,
+  type DrawerDateBucket,
+  type DrawerProjectItem,
+} from "./drawer-project-items";
+import { Menu } from "../../components/ui/Menu";
+import type { DrawerOrganization } from "../../persistence/mobile-preferences";
+import { useProjectPin } from "../projects/useProjectPin";
 import { Button } from "../../components/ui/Button";
 import { useBarInset } from "../../components/ui/useBarInset";
 import { scopedProjectKey, scopedThreadKey } from "../../lib/scopedEntities";
@@ -62,6 +77,7 @@ import {
   homeProjectIconFallbacksByKey,
   resolveHomeProjectFilterScope,
   sortHomeProjectScopes,
+  type HomeProjectScope,
 } from "../home/homeThreadList";
 import { SwipeableScrollGateProvider, useSwipeableScrollGate } from "../home/thread-swipe-actions";
 import { usePendingTaskListActions } from "../home/usePendingTaskListActions";
@@ -83,6 +99,8 @@ import type { ThreadPrPresentation } from "../../state/thread-pr-presentation";
 import { ThreadPrDemandProvider } from "../../state/thread-pr-demand";
 import { showMoreOlderSettled } from "../../state/olderSettledShelf";
 import {
+  buildThreadListV2Items,
+  buildThreadListV2ListItems,
   isThreadListV2ListItem,
   threadListV2ListItemsAreEqual,
   THREAD_LIST_V2_SETTLED_INITIAL_COUNT,
@@ -100,7 +118,7 @@ import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { useThreadSearchHistory } from "../home/useThreadSearchHistory";
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 
-type SidebarListItem =
+type OriginalSidebarListItem =
   | ThreadListV2ListItem
   | ThreadListV2ShelfSpacerItem
   | {
@@ -110,9 +128,20 @@ type SidebarListItem =
       readonly state?: "loading" | "failed";
     };
 
+const EMPTY_ENVIRONMENT_IDS: ReadonlyArray<EnvironmentId> = [];
+
+type SidebarListItem = OriginalSidebarListItem | DrawerProjectItem;
+
 interface ThreadNavigationSidebarProps {
   readonly width: number;
   readonly visible: boolean;
+  readonly showProjectGroups?: boolean;
+  readonly expandedProjects?: ReadonlySet<string>;
+  readonly onToggleProject?: (key: string) => void;
+  /** How the iPhone drawer lists conversations; defaults to inside their projects. */
+  readonly organization?: DrawerOrganization;
+  readonly phoneDrawer?: boolean;
+  readonly onNewChatInProject?: (project: HomeProjectScope) => void;
   readonly selectedThreadKey: string | null;
   readonly onOpenSettings: () => void;
   readonly onOpenEnvironmentSettings: () => void;
@@ -132,17 +161,21 @@ interface ThreadNavigationSidebarProps {
 }
 
 export function ThreadNavigationSidebar(props: ThreadNavigationSidebarProps) {
+  const hostVisible = use(LiveActivityVisibleContext);
   return (
     <ThreadPrDemandProvider visible={props.visible}>
-      <WorkspaceSidebarColumn width={props.width}>
-        <ThreadNavigationSidebarPane {...props} />
-      </WorkspaceSidebarColumn>
+      <LiveActivityVisibleContext value={hostVisible && props.visible}>
+        <WorkspaceSidebarColumn width={props.width} compact={props.showProjectGroups}>
+          <ThreadNavigationSidebarPane {...props} />
+        </WorkspaceSidebarColumn>
+      </LiveActivityVisibleContext>
     </ThreadPrDemandProvider>
   );
 }
 
 function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   const gt = useGT();
+  const locale = useLocale();
   const searchHistory = useThreadSearchHistory(props.onSearchQueryChange);
   const rowLayout = useThreadRowLayout();
   const messages = useMessages();
@@ -191,8 +224,12 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   const availableEnvironmentIds = new Set(
     environments.map((environment) => environment.environmentId),
   );
-  const { options, setSelectedEnvironmentId, setSelectedProjectKey } =
-    useHomeListOptions(availableEnvironmentIds);
+  const {
+    options: savedOptions,
+    setSelectedEnvironmentId,
+    setSelectedProjectKey,
+  } = useHomeListOptions(availableEnvironmentIds);
+  const options = drawerListOptions(savedOptions, props.showProjectGroups === true);
   const searchEnvironmentIds =
     options.selectedEnvironmentId === null
       ? workspaceEnvironments
@@ -249,8 +286,8 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   );
   const selectedProjectScope = resolveHomeProjectFilterScope(projectScopes, projects, options);
   const threadSearch = useThreadSearch(
-    searchEnvironmentIds,
-    props.searchQuery,
+    props.visible ? searchEnvironmentIds : EMPTY_ENVIRONMENT_IDS,
+    props.visible ? props.searchQuery : "",
     selectedProjectScope === null
       ? {}
       : { projectIds: selectedProjectScope.projectRefs.map((ref) => ref.projectId) },
@@ -267,6 +304,11 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     return map;
   }, [projects]);
 
+  const [localExpandedProjects, setExpandedProjects] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+  const expandedProjects = props.expandedProjects ?? localExpandedProjects;
+  const [showAllProjects, setShowAllProjects] = useState<ReadonlySet<string>>(() => new Set());
   const [noticeClearance, setNoticeClearance] = useState(0);
   const [settledVisibleCount, setSettledVisibleCount] = useState(
     THREAD_LIST_V2_SETTLED_INITIAL_COUNT,
@@ -335,7 +377,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     settledShelfExpanded,
     selectedThreadKey,
   });
-  const baseListItems: readonly Exclude<SidebarListItem, ThreadListV2ShelfSpacerItem>[] =
+  const baseListItems: readonly Exclude<OriginalSidebarListItem, ThreadListV2ShelfSpacerItem>[] =
     settledShelfExpanded && threadListV2Layout.hiddenSettledCount > 0
       ? [
           ...threadListV2Items,
@@ -351,7 +393,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
           },
         ]
       : threadListV2Items;
-  const listItems: readonly SidebarListItem[] = insertThreadListShelfSpacer(baseListItems);
+  const listItems: readonly OriginalSidebarListItem[] = insertThreadListShelfSpacer(baseListItems);
   const iosListPaddingBottom = Math.max(noticeClearance, Math.max(insets.bottom, 16) + 16);
   const androidListPaddingBottom = Math.max(
     // The list ends this inset above the bottom the notice measures from.
@@ -369,6 +411,123 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     paddingBottom: Platform.OS === "ios" ? iosListPaddingBottom : androidListPaddingBottom,
     hasShelves: listItems !== baseListItems,
   });
+
+  const selectedProjectRefs = selectedProjectScope?.projectRefs ?? null;
+  const showProjects = showDrawerProjectGroups(props.showProjectGroups === true, props.searchQuery);
+  const organization = props.organization ?? "project";
+  // Expanded projects and the chronological list need every chat, not just the open shelves.
+  const projectThreadItems = (() => {
+    if (!showProjects || (expandedProjects.size === 0 && organization !== "chronological")) {
+      return threadListV2Items;
+    }
+    const layout = buildThreadListV2Items({
+      threads: launchingThreads,
+      environmentId: options.selectedEnvironmentId,
+      projectRefs: selectedProjectRefs,
+      searchQuery: props.searchQuery,
+      matchedThreadKeys: new Set(threadSearchMatchByKey.keys()),
+      settlementEnvironmentIds,
+      snoozeEnvironmentIds,
+      queuedThreadKeys,
+      now,
+      workingShelfEnabled,
+      workingShelfExpanded: true,
+      snoozedShelfExpanded: true,
+      settledShelfExpanded: true,
+    });
+    const pendingItems = threadListV2Items.filter((item) => item.type === "v2-pending");
+    return [
+      ...pendingItems,
+      ...buildThreadListV2ListItems({
+        items: layout.items,
+        pendingTasks: [],
+        snoozeLabelNow: now,
+        snoozeEnvironmentIds,
+        queuedThreadKeys,
+      }),
+    ];
+  })();
+
+  const drawerScopes = showProjects
+    ? sortHomeProjectScopes({
+        scopes: projectScopes.filter((scope) => !scope.archived),
+        threads,
+        pendingTasks,
+        projectSortOrder: "updated_at",
+      })
+    : [];
+  const drawerScopeByKey = new Map(drawerScopes.map((scope) => [scope.key, scope]));
+  const projectRows = showProjects
+    ? drawerProjectItems(
+        drawerScopes,
+        projectThreadItems,
+        expandedProjects,
+        showAllProjects,
+        (item) =>
+          item.type === "v2-thread" &&
+          scopedThreadKey(item.item.thread.environmentId, item.item.thread.id) ===
+            selectedThreadKey,
+      )
+    : [];
+  const drawerItems: readonly SidebarListItem[] = !showProjects
+    ? listItems
+    : organization === "project"
+      ? projectRows
+      : organization === "chronological"
+        ? [...projectRows, ...chronologicalDrawerItems(projectThreadItems, new Date(now))]
+        : [
+            ...projectRows,
+            ...(projectRows.length > 0 && listItems.length > 0
+              ? [
+                  {
+                    type: "drawer-section-label" as const,
+                    key: "drawer-section:recent",
+                    section: "recent" as const,
+                  },
+                ]
+              : []),
+            ...listItems,
+          ];
+  const { canPin, togglePin } = useProjectPin();
+  const dateBucketLabel = (bucket: DrawerDateBucket) => {
+    switch (bucket.kind) {
+      case "today":
+        return gt`Today`;
+      case "yesterday":
+        return gt`Yesterday`;
+      case "week":
+        return gt`Previous 7 days`;
+      case "month":
+        return gt`Previous 30 days`;
+      case "older":
+        return gt({ context: "date heading for older chats" })`Older`;
+      case "calendar":
+        return new Date(bucket.year, bucket.month).toLocaleDateString(locale, {
+          month: "long",
+          ...(bucket.year === new Date(now).getFullYear() ? {} : { year: "numeric" }),
+        });
+    }
+  };
+
+  const toggleProject = (key: string) => {
+    if (expandedProjects.has(key) && showAllProjects.has(key)) {
+      setShowAllProjects((current) => {
+        const next = new Set(current);
+        next.delete(key);
+        return next;
+      });
+    }
+    if (props.onToggleProject) {
+      props.onToggleProject(key);
+      return;
+    }
+    setExpandedProjects((current) => {
+      const next = new Set(current);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  };
 
   const handleSwipeableWillOpen = (methods: SwipeableMethods) => {
     if (openSwipeableRef.current !== methods) {
@@ -413,9 +572,13 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     onScrollBeginDrag: handleScrollBeginDrag,
   });
   // Recycle equality needs project/search data for titles and favicons; keep the minute clock on items to limit updates.
+  const phoneDrawer = props.phoneDrawer === true;
   const listExtraData = {
     snoozeMenuLocale,
     activeNewTask,
+    expandedProjects,
+    showAllProjects,
+    phoneDrawer,
     selectedThreadKey: selectedThreadKey ?? "",
     projectByKey,
     projectIconFallbacksByKey,
@@ -435,13 +598,182 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     if (isThreadListV2ListItem(previous) && isThreadListV2ListItem(item)) {
       return threadListV2ListItemsAreEqual(previous, item);
     }
+    if (previous.type === "drawer-project" && item.type === "drawer-project") {
+      return (
+        previous.key === item.key &&
+        previous.title === item.title &&
+        previous.pinned === item.pinned &&
+        previous.expanded === item.expanded &&
+        previous.count === item.count
+      );
+    }
+    if (
+      (previous.type === "drawer-project-thread" && item.type === "drawer-project-thread") ||
+      (previous.type === "drawer-chrono-thread" && item.type === "drawer-chrono-thread")
+    ) {
+      return previous.key === item.key && threadListV2ListItemsAreEqual(previous.item, item.item);
+    }
+    if (
+      (previous.type === "drawer-section-label" && item.type === "drawer-section-label") ||
+      (previous.type === "drawer-date-label" && item.type === "drawer-date-label")
+    )
+      return previous.key === item.key;
+    if (previous.type === "drawer-project-more" && item.type === "drawer-project-more") {
+      return (
+        previous.key === item.key &&
+        previous.hiddenCount === item.hiddenCount &&
+        previous.showingAll === item.showingAll
+      );
+    }
     if (previous.type === "v2-show-more" && item.type === "v2-show-more") {
       return previous.hiddenCount === item.hiddenCount && previous.state === item.state;
     }
     return false;
   };
-  const renderListItem = ({ item }: { readonly item: SidebarListItem }) => {
+  const renderListItem = (
+    { item }: { readonly item: SidebarListItem },
+    placement?: "project",
+  ): ReactNode => {
     switch (item.type) {
+      case "drawer-section-label":
+        return (
+          <Text
+            className={cn(
+              "px-3 font-t3-medium text-drawer-foreground-muted",
+              phoneDrawer ? "pb-1.5 pt-6 text-base" : "pb-1 pt-4 text-xs",
+            )}
+          >
+            {item.section === "pinned"
+              ? gt`Pinned`
+              : item.section === "projects"
+                ? gt`Projects`
+                : gt`Chats`}
+          </Text>
+        );
+      case "drawer-date-label":
+        return (
+          <Text
+            className={cn(
+              "px-3 text-drawer-foreground-muted",
+              phoneDrawer ? "pb-1.5 pt-5 text-base" : "pb-1 pt-3 text-xs",
+            )}
+          >
+            {dateBucketLabel(item.bucket)}
+          </Text>
+        );
+      case "drawer-project": {
+        const scope = drawerScopeByKey.get(item.projectKey);
+        const pinAllowed = scope !== undefined && canPin(scope);
+        return (
+          <View
+            testID={item.key}
+            className={cn(phoneDrawer ? "min-h-[52px]" : "min-h-11", "flex-row items-center")}
+          >
+            <Menu
+              style={{ flex: 1 }}
+              shouldOpenOnLongPress
+              title={item.title}
+              actions={[
+                ...(props.onNewChatInProject
+                  ? [{ id: "new-chat", title: gt`New chat`, image: "square.and.pencil" }]
+                  : []),
+                ...(pinAllowed
+                  ? [
+                      {
+                        id: "pin",
+                        title: item.pinned ? gt`Unpin project` : gt`Pin project`,
+                        image: item.pinned ? "pin.slash" : "pin",
+                      },
+                    ]
+                  : []),
+              ]}
+              onPressAction={({ nativeEvent }) => {
+                if (!scope) return;
+                if (nativeEvent.event === "new-chat") props.onNewChatInProject?.(scope);
+                if (nativeEvent.event === "pin") void togglePin(scope);
+              }}
+            >
+              <Pressable
+                accessibilityRole="button"
+                accessibilityState={{ expanded: item.expanded }}
+                accessibilityLabel={item.title}
+                accessibilityHint={gt`Shows this project's chats. Touch and hold for more.`}
+                onPress={() => toggleProject(item.projectKey)}
+                className={cn(
+                  phoneDrawer ? "min-h-[52px]" : "min-h-11",
+                  "flex-row items-center pl-3",
+                )}
+              >
+                <SymbolView
+                  name={item.expanded ? "folder.fill" : "folder"}
+                  size={phoneDrawer ? 20 : 15}
+                  tintColorClassName="accent-drawer-foreground-muted"
+                />
+                <Text
+                  className={cn("ml-3 flex-1", phoneDrawer ? "text-lg" : "text-sm")}
+                  numberOfLines={1}
+                >
+                  {item.title}
+                </Text>
+                {item.pinned ? (
+                  <SymbolView
+                    name="pin"
+                    size={phoneDrawer ? 14 : 11}
+                    tintColorClassName="accent-drawer-foreground-muted"
+                  />
+                ) : null}
+              </Pressable>
+            </Menu>
+            {props.onNewChatInProject && scope ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={gt`New chat in ${{ project: item.title }}`}
+                onPress={() => props.onNewChatInProject?.(scope)}
+                hitSlop={4}
+                className={cn(
+                  phoneDrawer ? "h-12 w-12" : "h-11 w-11",
+                  "items-center justify-center active:opacity-60",
+                )}
+              >
+                <SymbolView
+                  name="square.and.pencil"
+                  size={phoneDrawer ? 19 : 15}
+                  tintColorClassName="accent-drawer-foreground-muted"
+                />
+              </Pressable>
+            ) : null}
+          </View>
+        );
+      }
+      case "drawer-project-thread":
+        return <View testID={item.key}>{renderListItem({ item: item.item }, "project")}</View>;
+      case "drawer-chrono-thread":
+        return <View testID={item.key}>{renderListItem({ item: item.item })}</View>;
+      case "drawer-project-more":
+        return (
+          <Pressable
+            testID={item.key}
+            accessibilityRole="button"
+            onPress={() =>
+              setShowAllProjects((current) => {
+                const next = new Set(current);
+                if (next.has(item.projectKey)) next.delete(item.projectKey);
+                else next.add(item.projectKey);
+                return next;
+              })
+            }
+            className={cn(
+              phoneDrawer ? "min-h-[52px]" : "min-h-11",
+              "justify-center pl-10 pr-3 active:opacity-60",
+            )}
+          >
+            <Text
+              className={cn(phoneDrawer ? "text-base" : "text-sm", "text-drawer-foreground-muted")}
+            >
+              {item.showingAll ? gt`Show less` : gt`Show ${{ count: item.hiddenCount }} more`}
+            </Text>
+          </Pressable>
+        );
       case "v2-shelf-spacer":
         return <ThreadListV2ShelfSpacer store={shelfAnchor.store} />;
       case "v2-pending": {
@@ -469,6 +801,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             }
             environmentMachine={machineByEnvironmentId.get(item.pendingTask.environmentId)}
             pane="sidebar"
+            phoneDrawer={phoneDrawer}
             showPendingDivider={item.showPendingDivider}
             onSelectPendingTask={props.onOpenPendingTask}
             onDeletePendingTask={confirmDeletePendingTask}
@@ -482,10 +815,20 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
       case "v2-thread": {
         const thread = item.item.thread;
         const scopeKey = scopedProjectKey(thread.environmentId, thread.projectId);
+        const compact = !showProjects ? undefined : placement === "project" ? "indented" : "flush";
         const rowPermissions =
           rowPermissionsByEnvironmentId.get(thread.environmentId) ?? DEFAULT_THREAD_ROW_PERMISSIONS;
         return (
           <ThreadListV2Row
+            compact={compact}
+            phoneDrawer={phoneDrawer}
+            compactContext={
+              compact === "flush"
+                ? (projectTitleByProjectKey.get(scopeKey) ??
+                  projectByKey.get(scopeKey)?.title ??
+                  null)
+                : null
+            }
             rowLayout={rowLayout}
             onNewThreadOnBranch={props.onNewThreadOnBranch}
             thread={thread}
@@ -577,6 +920,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             expanded={item.expanded}
             onToggle={toggleWorkingShelf}
             pane="sidebar"
+            phoneDrawer={phoneDrawer}
           />
         );
       case "v2-snoozed-shelf":
@@ -587,6 +931,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             expanded={item.expanded}
             onToggle={toggleSnoozedShelf}
             pane="sidebar"
+            phoneDrawer={phoneDrawer}
           />
         );
       case "v2-settled-shelf":
@@ -597,12 +942,14 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             expanded={item.expanded}
             onToggle={toggleSettledShelf}
             pane="sidebar"
+            phoneDrawer={phoneDrawer}
           />
         );
       case "v2-show-more":
         return (
           <ThreadListV2ShowMoreRow
             pane="sidebar"
+            phoneDrawer={phoneDrawer}
             hiddenCount={item.hiddenCount}
             {...(item.state === undefined ? {} : { state: item.state })}
             onPress={() => showMoreOlderSettled(olderSettledShelf, showMoreSettled)}
@@ -686,26 +1033,30 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   if (Platform.OS === "ios") {
     return (
       <>
-        {header}
+        {props.showProjectGroups ? null : header}
         <View className="flex-1">
-          <SwipeableScrollGateProvider enabled={swipeEnabled}>
+          <SwipeableScrollGateProvider enabled={swipeEnabled && !phoneDrawer}>
             <GestureDetector gesture={sidebarScrollGesture}>
-              <AnimatedLegendList
+              <AnimatedLegendList<SidebarListItem>
                 ref={listRef}
                 onLayout={shelfAnchor.sync}
                 onLoad={shelfAnchor.sync}
                 renderScrollComponent={NativeScrollView}
                 itemLayoutAnimation={THREAD_LIST_ROW_LAYOUT}
-                data={listItems}
+                data={drawerItems}
                 drawDistance={500}
                 estimatedItemSize={64}
                 extraData={listExtraData}
                 getItemType={(item) =>
-                  item.type === "v2-thread" ? `v2-thread:${item.item.variant}` : item.type
+                  item.type === "drawer-project-thread" || item.type === "drawer-chrono-thread"
+                    ? `${item.type}:${item.item.type}`
+                    : item.type === "v2-thread"
+                      ? `v2-thread:${item.item.variant}`
+                      : item.type
                 }
                 itemsAreEqual={sidebarItemsAreEqual}
                 keyExtractor={(item) => item.key}
-                renderItem={renderListItem}
+                renderItem={(info) => renderListItem(info)}
                 automaticallyAdjustsScrollIndicatorInsets
                 // The column lays the list under its bar, glass or solid; UIKit insets it past both.
                 contentInsetAdjustmentBehavior="automatic"
@@ -754,7 +1105,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
         {listItems.length === 0 ? (
           <View className="flex-1 items-center justify-center">{listEmpty}</View>
         ) : (
-          <SwipeableScrollGateProvider enabled={swipeEnabled}>
+          <SwipeableScrollGateProvider enabled={swipeEnabled && !phoneDrawer}>
             <GestureDetector gesture={sidebarScrollGesture}>
               {/* oxlint-disable-next-line t3code/require-registered-list-scroll -- The Android sidebar has no native header to register with. */}
               <AnimatedLegendList
@@ -771,7 +1122,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
                 }
                 itemsAreEqual={sidebarItemsAreEqual}
                 keyExtractor={(item) => item.key}
-                renderItem={renderListItem}
+                renderItem={(info) => renderListItem(info)}
                 contentContainerStyle={{
                   paddingBottom: androidListPaddingBottom,
                   paddingTop: 6,

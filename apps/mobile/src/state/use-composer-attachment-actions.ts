@@ -47,7 +47,6 @@ export function useComposerAttachmentActions(props: {
     }
     return appendComposerDraftAttachments(key, attachments, {
       appendReference: true,
-      skipImageReferencesWithoutText: true,
       insertion,
     });
   };

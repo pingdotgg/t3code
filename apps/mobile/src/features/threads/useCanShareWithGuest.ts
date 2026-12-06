@@ -6,7 +6,7 @@ import { canShareWithGuest } from "./guestShareAvailability";
 
 /**
  * Whether this environment offers "Share with guest": the user may create links there, and its
- * Guest links beta is on (Settings > Labs). The server refuses links while the beta is off.
+ * Guest links feature is on (Settings > Advanced > Features). The server refuses links while it is off.
  * Guests arrive through T3 Connect, so a policy that turns Connect off hides sharing too.
  */
 export function useCanShareWithGuest(environmentId: EnvironmentId | null): boolean {

@@ -6,8 +6,10 @@ import * as NodeVM from "node:vm";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  isThreadFeedNearEndForButton,
   THREAD_FEED_MAINTAIN_SCROLL_AT_END,
   THREAD_FEED_MAINTAIN_SCROLL_AT_END_THRESHOLD,
+  THREAD_FEED_SCROLL_TO_END_BUTTON_THRESHOLD,
 } from "./threadFeedEndFollow";
 
 const require = NodeModule.createRequire(import.meta.url);
@@ -103,5 +105,32 @@ describe("patched LegendList end detection in the thread feed", () => {
 
     expect(values.get("isFollowingEnd")).toBe(false);
     expect(values.get("isWithinMaintainScrollAtEndThreshold")).toBe(false);
+  });
+
+  it("hides the scroll-to-end button until scrolled meaningfully past the bottom", () => {
+    expect(
+      isThreadFeedNearEndForButton({
+        settling: false,
+        isAtEnd: false,
+        isFollowingEnd: false,
+        distanceFromEnd: THREAD_FEED_SCROLL_TO_END_BUTTON_THRESHOLD,
+      }),
+    ).toBe(true);
+    expect(
+      isThreadFeedNearEndForButton({
+        settling: false,
+        isAtEnd: false,
+        isFollowingEnd: false,
+        distanceFromEnd: THREAD_FEED_SCROLL_TO_END_BUTTON_THRESHOLD + 1,
+      }),
+    ).toBe(false);
+    expect(
+      isThreadFeedNearEndForButton({
+        settling: false,
+        isAtEnd: false,
+        isFollowingEnd: true,
+        distanceFromEnd: 400,
+      }),
+    ).toBe(true);
   });
 });

@@ -24,6 +24,7 @@ import type { AppBarMenu, AppBarMenuItem, AppBarProps } from "./AppBar.types";
 import type { AppSymbolName } from "./AppSymbol";
 import { useNativeMailSearchToolbar } from "../../native/use-native-mail-search-toolbar";
 import { useControlTheme } from "./useControlTheme";
+import { usePhoneWorkspaceDrawer } from "../../features/layout/workspace/phone-workspace-drawer-context";
 
 function iosIcon(icon: AppSymbolName) {
   return typeof icon === "string" ? icon : icon.ios;
@@ -53,6 +54,7 @@ export function AppBar(props: AppBarProps) {
   const headerId = useId();
   const { layout } = useAdaptiveWorkspaceLayout();
   const sidebarToggle = useSidebarToggle();
+  const phoneDrawer = usePhoneWorkspaceDrawer();
   const closeInspector = use(InspectorCloseContext);
   const setOptions = useScreenOptionsWriter();
   const ownsInspectorBar = closeInspector !== null && !props.embedded && !props.sheet;
@@ -69,16 +71,23 @@ export function AppBar(props: AppBarProps) {
       : null;
   const navigation = use(NavigationContext);
   const route = use(NavigationRouteContext);
-  // A thread opened from another thread sits on it, not beside the list, so it keeps Back.
-  const threadBelow = useSyncExternalStore(
+  const parentRouteName = useSyncExternalStore(
     (onChange) => navigation?.addListener("state", onChange) ?? (() => {}),
     () => {
       const routes = navigation?.getState()?.routes;
       const index = routes?.findIndex((candidate) => candidate.key === route?.key) ?? -1;
-      return route?.name === "Thread" && index > 0 && routes?.[index - 1]?.name === "Thread";
+      return index > 0 ? routes?.[index - 1]?.name : undefined;
     },
   );
-  const listBeside = layout.usesSplitView && props.onBackToList !== undefined && !threadBelow;
+  // A conversation drilled into from another page keeps Back.
+  const threadParent =
+    route?.name === "Thread" &&
+    (parentRouteName === "Thread" || parentRouteName === "AgentActivity");
+  const listBeside = layout.usesSplitView && props.onBackToList !== undefined && !threadParent;
+  const phoneThreadAboveHome =
+    phoneDrawer !== null && route?.name === "Thread" && parentRouteName === "Home";
+  const phoneDrawerButton = phoneThreadAboveHome && props.onBackToList ? phoneDrawer : null;
+  const blocksHomeSwipe = phoneThreadAboveHome;
   const rootBack =
     !layout.usesSplitView && props.onBackToList && navigation?.canGoBack() === false
       ? props.onBackToList
@@ -157,16 +166,27 @@ export function AppBar(props: AppBarProps) {
   return (
     <>
       <NativeStackScreenOptions
-        optionsVersion={[props.optionsVersion, compactSearch ? menu : undefined, locale]}
+        optionsVersion={[
+          props.optionsVersion,
+          compactSearch ? menu : undefined,
+          locale,
+          blocksHomeSwipe,
+          props.guardBack,
+          props.compactTitle,
+        ]}
         options={{
           headerShown: true,
           headerBackVisible:
             props.onClose === undefined &&
+            phoneDrawerButton === null &&
             splitBack === null &&
             !listBeside &&
             !(props.guardBack && props.onBack),
-          ...(props.guardBack ? { gestureEnabled: false } : undefined),
+          gestureEnabled: !(props.guardBack || blocksHomeSwipe),
           title: props.title,
+          ...(props.compactTitle
+            ? { headerTitleStyle: { fontSize: 15, fontWeight: "500" as const } }
+            : undefined),
           unstable_headerSubtitle: props.subtitle || undefined,
           ...(props.matchSearchSurface
             ? { contentStyle: { backgroundColor: themeVariables["--color-sheet-solid"] } }
@@ -225,9 +245,17 @@ export function AppBar(props: AppBarProps) {
             onPress={props.onClose}
           />
         </Toolbar>
-      ) : rootBack || splitBack || sidebarToggle || compose ? (
+      ) : rootBack || splitBack || sidebarToggle || compose || phoneDrawerButton ? (
         <Toolbar placement="left">
-          {rootBack ? (
+          {phoneDrawerButton ? (
+            <ScreenHeaderButton
+              accessibilityLabel={gt`Show sidebar`}
+              icon="line.3.horizontal"
+              onPress={phoneDrawerButton.open}
+              separateBackground
+            />
+          ) : null}
+          {rootBack && !phoneDrawerButton ? (
             <ScreenHeaderButton
               accessibilityLabel={gt`Back`}
               icon="chevron.left"

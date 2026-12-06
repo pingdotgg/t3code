@@ -106,14 +106,11 @@ import { useSelectedThreadWorktree } from "../../state/use-selected-thread-workt
 import { useMissingWorkspace } from "./useThreadWorkspace";
 import { useThreadComposerState } from "../../state/use-thread-composer-state";
 import { resolveMergeBackTargetThreadId } from "@t3tools/client-runtime/state/thread-relationships";
-import { resolveProjectDisplayTitle } from "@t3tools/client-runtime/state/project-grouping";
-import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { resolveLatestMergeBackRun } from "@t3tools/client-runtime/state/thread-workflows";
 import { threadEnvironment } from "../../state/threads";
 import { threadErrorText } from "@t3tools/client-runtime/state/threads";
 import { workspacePreparationRetryRunIds } from "@t3tools/client-runtime/state/turn-item-presentation";
 import { useProjects } from "../../state/entities";
-import { useMobileProjectGroupingSettings } from "../../state/project-grouping";
 import {
   projectThreadContentPresentation,
   THREAD_CONTENT_READY,
@@ -589,21 +586,12 @@ function LiveThreadRouteController(props: ThreadRouteScreenProps) {
 
 function ThreadRouteHeader(
   props: Omit<ComponentProps<typeof ThreadHeader>, "subtitle"> & {
-    readonly project: EnvironmentProject | null;
     readonly statusLabel: string | null;
-    readonly environmentLabel: string | null;
     readonly originLabel: string | null;
   },
 ) {
-  const projects = useProjects();
-  const projectGroupingSettings = useMobileProjectGroupingSettings();
-  const { project, statusLabel, environmentLabel, originLabel, ...headerProps } = props;
-  const projectTitle = project
-    ? resolveProjectDisplayTitle(project, projects, projectGroupingSettings)
-    : null;
-  const subtitle =
-    statusLabel ?? [projectTitle, environmentLabel, originLabel].filter(Boolean).join(" · ");
-  return <ThreadHeader {...headerProps} subtitle={subtitle} />;
+  const { statusLabel, originLabel, ...headerProps } = props;
+  return <ThreadHeader {...headerProps} subtitle={statusLabel ?? originLabel ?? ""} />;
 }
 
 function ThreadRouteContent(
@@ -1387,10 +1375,10 @@ function ThreadRouteContent(
           props.inspectorPresentation ? null : (
             <ThreadRouteHeader
               title={selectedThread.title}
-              project={selectedThreadProject}
               statusLabel={threadStatusLabel}
-              environmentLabel={selectedEnvironmentConnection?.environmentLabel ?? null}
               originLabel={headerOriginLabel}
+              providers={serverConfig?.providers}
+              modelSelection={(selectedThreadWithDraftSettings ?? selectedThread).modelSelection}
               gitControls={threadGitControlProps}
               hasThreadCwd={selectedThreadCwd !== null}
               cwd={requiresWorktreePath ? selectedThreadWorktreePath : selectedThreadCwd}
@@ -1426,6 +1414,7 @@ function ThreadRouteContent(
         isCompacting={composer.isCompacting}
         compactBeforeSend={composer.compactBeforeSend}
         runlessWorkActive={composer.runlessWorkActive}
+        activePlanStep={composer.selectedThreadPlanStep}
         extensionStatuses={composer.extensionStatuses}
         providerSubagentStatus={composer.providerSubagentStatus}
         creationState={creationState}

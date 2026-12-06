@@ -1,4 +1,5 @@
 import { msg, plural, part, select } from "gt-react-native";
+import type { ScheduledTask } from "@t3tools/contracts";
 
 import { m, type MessageResolver } from "../../i18n/messages";
 
@@ -170,4 +171,28 @@ export function formatNextScheduledTaskRun(
     ...(next.getFullYear() !== current.getFullYear() ? { year: "numeric" as const } : {}),
   });
   return resolve(msg`Next run ${{ date }} at ${{ time }}`);
+}
+
+export function formatScheduledTaskLastRun(
+  task: Pick<ScheduledTask, "lastRunStatus" | "lastRunAt">,
+  locale: string,
+  resolve: MessageResolver = m,
+): string {
+  if (task.lastRunStatus === "never") return resolve(msg("Never run"));
+  const status =
+    task.lastRunStatus === "running"
+      ? resolve(msg({ context: "scheduled task run status" })`Running`)
+      : task.lastRunStatus === "succeeded"
+        ? resolve(msg("Succeeded"))
+        : resolve(msg({ context: "scheduled task run status" })`Failed`);
+  const timestamp = task.lastRunAt === null ? NaN : Date.parse(task.lastRunAt);
+  if (!Number.isFinite(timestamp)) return resolve(msg`Last run: ${{ status }}`);
+  const date = new Intl.DateTimeFormat(locale, {
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  }).format(timestamp);
+  return resolve(msg`Last run: ${{ status }} · ${{ date }}`);
 }

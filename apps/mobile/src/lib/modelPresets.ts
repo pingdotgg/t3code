@@ -9,6 +9,7 @@ export type ModelPreset = {
   readonly environmentId: EnvironmentId;
   readonly selection: ModelSelection;
   readonly label?: string;
+  readonly isDefault?: boolean;
 };
 
 export const MAX_MODEL_PRESETS = 7;
@@ -19,6 +20,7 @@ const PresetSchema = Schema.Struct({
   environmentId: EnvironmentId,
   selection: ModelSelection,
   label: Schema.optional(Schema.String),
+  isDefault: Schema.optional(Schema.Boolean),
 });
 const decodePreset = Schema.decodeUnknownOption(PresetSchema);
 
@@ -26,6 +28,7 @@ export function sanitizeModelPresets(value: unknown): ReadonlyArray<ModelPreset>
   if (!Array.isArray(value)) return undefined;
   const counts = new Map<string, number>();
   const ids = new Set<string>();
+  const defaults = new Set<string>();
   const presets: ModelPreset[] = [];
   for (const entry of value) {
     const decoded = decodePreset(entry);
@@ -36,7 +39,15 @@ export function sanitizeModelPresets(value: unknown): ReadonlyArray<ModelPreset>
     if (!preset.id.trim() || ids.has(key) || count >= MAX_MODEL_PRESETS) continue;
     ids.add(key);
     counts.set(preset.environmentId, count + 1);
-    presets.push(preset);
+    if (preset.isDefault && !defaults.has(preset.environmentId)) {
+      defaults.add(preset.environmentId);
+      presets.push(preset);
+    } else if (preset.isDefault !== undefined) {
+      const { isDefault: _, ...rest } = preset;
+      presets.push(rest);
+    } else {
+      presets.push(preset);
+    }
   }
   return presets;
 }

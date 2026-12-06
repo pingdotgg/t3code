@@ -376,6 +376,7 @@ export function useRefreshLimits(
     now,
     refreshing,
     failedLabels,
+    failedIds,
     refresh: refreshManually,
   };
 }

@@ -7,7 +7,6 @@ export interface NativeMarkdownTextStyle {
   readonly linkColor: string;
   readonly inlineCodeColor: string;
   readonly codeColor: string;
-  readonly codeBackgroundColor: string;
   readonly codeBlockBackgroundColor: string;
   readonly fileTextColor: string;
   readonly quoteMarkerColor: string;
@@ -73,6 +72,7 @@ export interface MarkdownLinkCustomization {
 
 export interface SelectableMarkdownTextProps {
   readonly markdown: string;
+  readonly streaming?: boolean;
   readonly textStyle: NativeMarkdownTextStyle;
   readonly skills?: ReadonlyArray<SelectableMarkdownSkill>;
   readonly models?: ReadonlyArray<SelectableMarkdownModel>;

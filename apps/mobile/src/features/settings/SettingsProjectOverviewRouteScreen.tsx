@@ -4,6 +4,8 @@ import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScroll
 import { AppText as Text, AppTextInput } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { ProjectFavicon } from "../../components/ProjectFavicon";
+import { SymbolView } from "../../components/ui/AppSymbol";
+import { ListRow } from "../../components/ui/ListRow";
 import * as Dialog from "../../components/ui/Dialog";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
 import { planProjectRemoval } from "@t3tools/client-runtime/state/projects";
@@ -15,14 +17,22 @@ import {
   deriveProjectGroupLabel,
   type ProjectGroup,
 } from "@t3tools/client-runtime/state/project-grouping";
-import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
+import {
+  threadRuntimeIsActive,
+  type EnvironmentProject,
+  type EnvironmentThreadShell,
+} from "@t3tools/client-runtime/state/shell";
 import { useNavigation } from "@react-navigation/native";
 import { useRef, useState } from "react";
 import { Platform, Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { projectEnvironment } from "../../state/projects";
-import { useThreadShells } from "../../state/entities";
+import { useNavigationThreadShells, useThreadShells } from "../../state/entities";
+import { useEnvironments } from "../../state/environments";
+import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
+import { compareTimestamps } from "../../lib/time";
+import { uuidv4 } from "../../lib/uuid";
 import { appAtomRegistry } from "../../state/atom-registry";
 import {
   clearComposerDraft,
@@ -54,6 +64,9 @@ export function SettingsProjectOverviewRouteScreen() {
   const environmentMenu = useSettingsEnvironmentMenu();
   const insets = useSafeAreaInsets();
   const [isRemoving, setIsRemoving] = useState(false);
+  const [search, setSearch] = useState("");
+  const threads = useNavigationThreadShells();
+  const { environments } = useEnvironments();
   const removalPending = useRef(false);
   const startRemoval = () => {
     if (removalPending.current) return false;
@@ -68,6 +81,7 @@ export function SettingsProjectOverviewRouteScreen() {
   const {
     availableTargets,
     selectedTargets,
+    selectedIds,
     projectGroups,
     selectedProjectKey,
     selectProject,
@@ -82,11 +96,26 @@ export function SettingsProjectOverviewRouteScreen() {
     selectProject(null);
   };
   const group = projectGroups.find((entry) => entry.key === selectedProjectKey);
-  const selectedEnvironmentIds = new Set(selectedTargets.map((entry) => entry.environmentId));
   const members =
     group?.members
       .map((entry) => entry.project)
-      .filter((project) => selectedEnvironmentIds.has(project.environmentId)) ?? [];
+      .filter((project) =>
+        selectedTargets.some((target) => target.environmentId === project.environmentId),
+      ) ?? [];
+  const searchTerm = search.trim().toLocaleLowerCase();
+  const visibleGroups = projectGroups
+    .filter((projectGroup) =>
+      projectGroup.members.some(({ project }) => {
+        if (selectedIds !== null && !selectedIds.has(project.environmentId)) return false;
+        const environment = environments.find(
+          (entry) => entry.environmentId === project.environmentId,
+        );
+        return [projectGroup.label, project.workspaceRoot, environment?.label ?? ""].some((value) =>
+          value.toLocaleLowerCase().includes(searchTerm),
+        );
+      }),
+    )
+    .sort((left, right) => Number(right.pinned) - Number(left.pinned));
 
   return (
     <SettingsScreen title={gt`Projects`} menus={[environmentMenu]}>
@@ -98,9 +127,111 @@ export function SettingsProjectOverviewRouteScreen() {
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
       >
         {selectedProjectKey === null ? (
-          <Text className="px-2 text-base text-foreground-muted">
-            <T>Choose a project with the filter above to manage its name, checkouts and removal.</T>
-          </Text>
+          <>
+            <AppTextInput
+              accessibilityLabel={gt`Search projects`}
+              placeholder={gt`Search projects`}
+              value={search}
+              onChangeText={setSearch}
+              autoCapitalize="none"
+              returnKeyType="search"
+              className="min-h-11 rounded-xl border-continuous bg-card px-3 text-base text-foreground"
+            />
+            {visibleGroups.length === 0 ? (
+              <Text className="px-2 text-base text-foreground-muted">
+                <T>No projects found</T>
+              </Text>
+            ) : (
+              <View className="gap-3">
+                {visibleGroups.map((projectGroup) => {
+                  const matchingMembers = projectGroup.members
+                    .map(({ project }) => project)
+                    .filter(
+                      (project) => selectedIds === null || selectedIds.has(project.environmentId),
+                    );
+                  const member = matchingMembers[0]!;
+                  const matchingThreads = threadsForProject(projectGroup, threads);
+                  const active = matchingThreads.filter(
+                    (thread) =>
+                      threadRuntimeIsActive(thread.runtime) &&
+                      (selectedIds === null || selectedIds.has(thread.environmentId)) &&
+                      availableTargets.some(
+                        (target) => target.environmentId === thread.environmentId,
+                      ),
+                  ).length;
+                  const environmentLabels = [
+                    ...new Set(
+                      matchingMembers.map(
+                        (project) =>
+                          environments.find(
+                            (entry) => entry.environmentId === project.environmentId,
+                          )?.label ?? gt`Environment`,
+                      ),
+                    ),
+                  ].join(" · ");
+                  return (
+                    <Pressable
+                      key={projectGroup.key}
+                      accessibilityRole="button"
+                      accessibilityLabel={projectGroup.label}
+                      onPress={() => selectProject(projectGroup.key)}
+                      className="flex-row items-center gap-3 rounded-2xl bg-card p-4"
+                    >
+                      <ProjectFavicon
+                        environmentId={member.environmentId}
+                        projectTitle={member.title}
+                        workspaceRoot={member.workspaceRoot}
+                        faviconPath={member.faviconPath}
+                        projectIcon={member.projectIcon}
+                        size={40}
+                      />
+                      <View className="min-w-0 flex-1 gap-1">
+                        <View className="flex-row items-center gap-2">
+                          <Text
+                            className="shrink text-base font-t3-semibold text-foreground"
+                            numberOfLines={1}
+                          >
+                            {projectGroup.label}
+                          </Text>
+                          {projectGroup.pinned ? (
+                            <SymbolView
+                              name="pin"
+                              size={12}
+                              tintColorClassName="accent-foreground-muted"
+                            />
+                          ) : null}
+                        </View>
+                        <Text className="text-sm text-foreground-muted" numberOfLines={1}>
+                          {environmentLabels}
+                        </Text>
+                        {active > 0 ? (
+                          <Text className="text-sm text-foreground-muted">
+                            {gt`${plural(
+                              { count: active },
+                              {
+                                one: part`${{ count: active }} active agent`,
+                                other: part`${{ count: active }} active agents`,
+                              },
+                            )}`}
+                          </Text>
+                        ) : null}
+                        {projectGroup.archived ? (
+                          <Text className="text-xs text-foreground-muted">
+                            <T>Archived</T>
+                          </Text>
+                        ) : null}
+                      </View>
+                      <SymbolView
+                        name="chevron.right"
+                        size={14}
+                        tintColorClassName="accent-chevron"
+                      />
+                    </Pressable>
+                  );
+                })}
+              </View>
+            )}
+          </>
         ) : !group || members.length === 0 ? (
           <Text className="px-2 text-base text-foreground-muted">
             <T>
@@ -122,6 +253,7 @@ export function SettingsProjectOverviewRouteScreen() {
             finishRemoval={finishRemoval}
             projectKey={selectedProjectKey}
             onProjectRemoved={finishProjectRemoval}
+            onShowProjects={() => selectProject(null)}
           />
         )}
       </ScrollView>
@@ -142,10 +274,28 @@ function ProjectOverviewContent(props: {
   readonly finishRemoval: () => void;
   readonly projectKey: string | null;
   readonly onProjectRemoved: (projectKey: string | null) => void;
+  readonly onShowProjects: () => void;
 }) {
   const gt = useGT();
+  const selectDetail = useSelectWorkspaceDetail();
+  const navigationThreads = useNavigationThreadShells();
+  const recentThreads = threadsForProject(props.group, navigationThreads)
+    .filter((thread) =>
+      props.members.some(
+        (member) => member.environmentId === thread.environmentId && member.id === thread.projectId,
+      ),
+    )
+    .slice(0, 5);
   const { isRemoving, setIsRemoving, startRemoval, finishRemoval } = props;
   const representative = props.members[0]!;
+  const allMembers = props.group.members.map((member) => member.project);
+  const operableEnvironments = useEnvironmentsWithScope(allMembers, AuthOrchestrationOperateScope);
+  const writableMembers = props.members.filter(
+    (member) =>
+      props.connectedTargets.some((target) => target.environmentId === member.environmentId) &&
+      operableEnvironments.has(member.environmentId),
+  );
+  const newChatProject = writableMembers[0];
   const displayName = deriveProjectGroupLabel({
     groupKey: props.group.key,
     representative,
@@ -154,10 +304,8 @@ function ProjectOverviewContent(props: {
   const [draftName, setDraftName] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const threads = useThreadShells();
-  const allMembers = props.group.members.map((member) => member.project);
-  const removableEnvironments = useEnvironmentsWithScope(allMembers, AuthOrchestrationOperateScope);
   const canRemoveGroup = props.members.every((member) =>
-    removableEnvironments.has(member.environmentId),
+    operableEnvironments.has(member.environmentId),
   );
   const deleteProject = useAtomCommand(projectEnvironment.delete, { reportFailure: false });
   const updateProject = useAtomCommand(projectEnvironment.update, {
@@ -178,7 +326,7 @@ function ProjectOverviewContent(props: {
   const canOrganize =
     allMembers.every(
       (member, index) =>
-        memberTargets[index] === undefined || removableEnvironments.has(member.environmentId),
+        memberTargets[index] === undefined || operableEnvironments.has(member.environmentId),
     ) &&
     memberTargets.every(
       (target) =>
@@ -213,7 +361,8 @@ function ProjectOverviewContent(props: {
     setIsOrganizing(false);
   };
   const nextName = (draftName ?? displayName).trim();
-  const canSave = !isSaving && nextName.length > 0 && nextName !== displayName;
+  const canEditName = writableMembers.length > 0;
+  const canSave = canEditName && !isSaving && nextName.length > 0 && nextName !== displayName;
 
   const checkRemovalAccess = (members: readonly EnvironmentProject[]) => {
     const denied = members.find(
@@ -304,10 +453,14 @@ function ProjectOverviewContent(props: {
 
   const saveName = () => {
     if (!canSave) return;
+    const targets = writableMembers.filter((member) =>
+      readEnvironmentScope(member.environmentId, AuthOrchestrationOperateScope),
+    );
+    if (targets.length === 0) return;
     setIsSaving(true);
     void (async () => {
       const results = await Promise.all(
-        props.members.map((member) =>
+        targets.map((member) =>
           updateProject({
             environmentId: member.environmentId,
             input: { projectId: member.id, title: nextName },
@@ -321,6 +474,26 @@ function ProjectOverviewContent(props: {
 
   return (
     <>
+      <View className="flex-row items-center justify-between gap-3">
+        <Button label={gt`All projects`} tone="secondary" onPress={props.onShowProjects} />
+        <Button
+          label={gt`New chat`}
+          onPress={() => {
+            if (!newChatProject) return;
+            selectDetail({
+              name: "Thread",
+              params: {
+                draft: {
+                  requestId: uuidv4(),
+                  environmentId: String(newChatProject.environmentId),
+                  projectId: String(newChatProject.id),
+                },
+              },
+            });
+          }}
+          disabled={!newChatProject}
+        />
+      </View>
       <View className="flex-row items-center gap-4 px-2">
         <ProjectFavicon
           environmentId={representative.environmentId}
@@ -346,6 +519,27 @@ function ProjectOverviewContent(props: {
         </View>
       </View>
 
+      {recentThreads.length > 0 ? (
+        <SettingsSection title={gt`Recent chats`}>
+          {recentThreads.map((thread) => (
+            <ListRow
+              key={`${thread.environmentId}:${thread.id}`}
+              label={thread.title}
+              {...(thread.branch ? { description: thread.branch } : {})}
+              onPress={() =>
+                selectDetail({
+                  name: "Thread",
+                  params: {
+                    environmentId: String(thread.environmentId),
+                    threadId: String(thread.id),
+                  },
+                })
+              }
+            />
+          ))}
+        </SettingsSection>
+      ) : null}
+
       <SettingsSection title={gt`Project`}>
         <View className="gap-3 p-4">
           <Text className="text-sm font-t3-medium text-foreground-muted">
@@ -359,7 +553,7 @@ function ProjectOverviewContent(props: {
               onChangeText={setDraftName}
               onSubmitEditing={saveName}
               returnKeyType="done"
-              editable={!isSaving}
+              editable={canEditName && !isSaving}
             />
             {canSave ? (
               <Button
@@ -507,4 +701,18 @@ function RemoveCheckoutAction(props: {
       </Text>
     </Pressable>
   );
+}
+
+function threadsForProject(group: ProjectGroup, threads: readonly EnvironmentThreadShell[]) {
+  return threads
+    .filter(
+      (thread) =>
+        !thread.deletedAt &&
+        !thread.archivedAt &&
+        group.members.some(
+          ({ project }) =>
+            project.environmentId === thread.environmentId && project.id === thread.projectId,
+        ),
+    )
+    .sort((left, right) => compareTimestamps(right.updatedAt, left.updatedAt));
 }

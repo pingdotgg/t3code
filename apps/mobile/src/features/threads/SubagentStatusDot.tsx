@@ -17,6 +17,13 @@ export const SUBAGENT_TONE_TEXT_CLASS = {
   stopped: "text-foreground-muted",
 } as const satisfies Record<SubagentRowTone, string>;
 
+export const SUBAGENT_TONE_PILL_CLASS = {
+  working: "bg-sky-500/15",
+  completed: "bg-emerald-500/15",
+  failed: "bg-rose-500/15",
+  stopped: "bg-subtle",
+} as const satisfies Record<SubagentRowTone, string>;
+
 export function SubagentStatusDot({
   tone,
   placement = "inline",

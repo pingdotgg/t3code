@@ -14,7 +14,7 @@ import { deriveSubagentElapsedMs } from "@t3tools/shared/orchestrationTiming";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { T, useGT, useMessages, select } from "gt-react-native";
 import { useState, type ReactNode } from "react";
-import { ScrollView, View } from "react-native";
+import { View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
@@ -35,6 +35,7 @@ import {
   type WorkflowRailTone,
 } from "./threadAgentsPresentation";
 import { useVisibleSecondClock } from "./use-visible-second-clock";
+import { HorizontalScrollView } from "../../components/HorizontalScrollView";
 
 const RAIL_ICON = {
   working: "circle.inset.filled",
@@ -97,8 +98,7 @@ export function ThreadWorkflowGroup(props: {
           />
         </View>
         {rail.length > 0 ? (
-          <ScrollView
-            horizontal
+          <HorizontalScrollView
             showsHorizontalScrollIndicator={false}
             contentContainerClassName="gap-2 px-4 pb-3"
           >
@@ -140,7 +140,7 @@ export function ThreadWorkflowGroup(props: {
                 />
               );
             })}
-          </ScrollView>
+          </HorizontalScrollView>
         ) : null}
         {open === undefined ? null : open.members.length === 0 ? (
           <Text
@@ -189,6 +189,7 @@ function WorkflowMemberRow(props: {
     },
     false,
     m,
+    true,
   );
   const { detail, error } = workflowMemberDetail(member);
   const metadata = workflowMemberMetadata(member, props.provider, m);

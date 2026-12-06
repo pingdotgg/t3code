@@ -175,7 +175,11 @@ export function makeAntigravityAcpAdapterFlavor(
           options.makeRuntime({
             ...input,
             clientFileReads: true,
-            sessionSystemPromptAppend: PULL_REQUEST_LINKING_INSTRUCTIONS,
+            sessionSystemPromptAppend: `${PULL_REQUEST_LINKING_INSTRUCTIONS}
+
+<conversation_progress>
+For work involving multiple steps or tools, send a brief progress update to the user in your normal assistant message before starting. Share another brief update when you make a meaningful discovery or decision. Keep routine execution details in tool calls, and answer simple requests directly.
+</conversation_progress>`,
           }),
         )
         .pipe(Effect.provideService(Scope.Scope, scope));

@@ -122,6 +122,7 @@ import { SettingsModelSwitcherRouteScreen } from "./features/settings/SettingsMo
 import { SettingsLanguageRouteScreen } from "./features/settings/SettingsLanguageRouteScreen";
 import {
   SettingsEnvironmentMaintenanceRouteScreen,
+  SettingsPermissionsRouteScreen,
   SettingsThreadsRouteScreen,
   SettingsWorktreesRouteScreen,
   SettingsEnvironmentSourceControlRouteScreen,
@@ -147,15 +148,21 @@ import {
 import { SettingsProjectGroupingRouteScreen } from "./features/settings/SettingsProjectGroupingRouteScreen";
 import { SettingsProjectOverviewRouteScreen } from "./features/settings/SettingsProjectOverviewRouteScreen";
 import { UsageLimitAccountScreen } from "./features/usage/UsageLimitsPooled";
-import { UsageRouteScreen } from "./features/usage/UsageRouteScreen";
+import { SettingsUsageRouteScreen } from "./features/usage/UsageRouteScreen";
+import { AgentActivityRouteScreen } from "./features/agent-awareness/AgentActivityRouteScreen";
 import { WorkflowRunRouteScreen } from "./features/workflows/WorkflowRunRouteScreen";
 import { WorkflowStepSheet } from "./features/workflows/WorkflowStepSheet";
+import { SettingsAdvancedRouteScreen } from "./features/settings/SettingsAdvancedRouteScreen";
 import { SettingsAboutRouteScreen } from "./features/settings/SettingsAboutRouteScreen";
 import { SettingsNotificationsRouteScreen } from "./features/settings/SettingsNotificationsRouteScreen";
 import { SettingsRouteScreen } from "./features/settings/SettingsRouteScreen";
 import { SettingsLabsRouteScreen } from "./features/settings/ThreadSettingsSections";
 import { SettingsEnvironmentFilterProvider } from "./features/settings/settings-environment-filter";
-import { openSettings, settingsOpenIn } from "./features/settings/settings-navigation";
+import {
+  isSettingsRoute,
+  openSettings,
+  settingsOpenIn,
+} from "./features/settings/settings-navigation";
 import { DEFAULT_SETTINGS_PAGE } from "./features/layout/workspace/workspace-tab-navigation";
 import {
   isWorkspaceOverlayRoute,
@@ -186,11 +193,13 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   SettingsIssueTracker: msg("Issue tracker"),
   SettingsEnvironmentAgentBehavior: msg("Threads"),
   SettingsWorktrees: msg("Worktrees"),
-  SettingsLabs: msg("Labs"),
+  SettingsLabs: msg("Features"),
   SettingsProviderAccounts: msg("Providers"),
   SettingsEnvironmentMaintenance: msg("Maintenance"),
   SettingsNotifications: msg("Notifications"),
   SettingsThreads: msg("Threads"),
+  SettingsPermissions: msg("Permissions"),
+  SettingsAdvanced: msg("Advanced"),
   SettingsAbout: msg("About"),
   SettingsEnvironmentNew: msg("Add Environment"),
   SettingsArchive: msg({ context: "noun, settings page of archived threads" })`Archive`,
@@ -203,14 +212,15 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   SettingsProjectOverview: msg("Projects"),
   SettingsKeyboard: msg("Keyboard"),
   SettingsVoice: msg("Voice"),
-  SettingsFollowUp: msg({ context: "noun, settings page title" })`Chat`,
-  SettingsModelSwitcher: msg("Model Switcher"),
-  SettingsScheduledTasks: msg("Scheduled tasks"),
+  SettingsFollowUp: msg("Conversations"),
+  SettingsModelSwitcher: msg("Models"),
+  SettingsScheduledTasks: msg("Automations"),
+  AgentActivity: msg("Agent activity"),
   SettingsScheduledTaskNew: msg("New scheduled task"),
   SettingsScheduledTaskEdit: msg("Edit scheduled task"),
   SettingsScheduledTaskBranch: msg("Base branch"),
   SettingsScheduledTaskThread: msg("Destination"),
-  SettingsClientStorage: msg("Client Storage"),
+  SettingsClientStorage: msg("Data & Storage"),
   SettingsDiagnostics: msg("Diagnostics"),
   SettingsUsageAccount: msg("Account"),
   SettingsOpenSourceLicenses: msg("Open source licenses"),
@@ -315,6 +325,16 @@ const SETTINGS_SCREENS = {
   SettingsThreads: createNativeStackScreen({
     screen: SettingsThreadsRouteScreen,
     linking: "settings/thread-preferences",
+    options: settingsPage(),
+  }),
+  SettingsPermissions: createNativeStackScreen({
+    screen: SettingsPermissionsRouteScreen,
+    linking: "settings/permissions",
+    options: settingsPage(),
+  }),
+  SettingsAdvanced: createNativeStackScreen({
+    screen: SettingsAdvancedRouteScreen,
+    linking: "settings/advanced",
     options: settingsPage(),
   }),
   SettingsAbout: createNativeStackScreen({
@@ -447,7 +467,7 @@ const SETTINGS_SCREENS = {
     options: settingsPage(),
   }),
   SettingsUsage: createNativeStackScreen({
-    screen: UsageRouteScreen,
+    screen: SettingsUsageRouteScreen,
     linking: "settings/usage",
     options: settingsPage(),
   }),
@@ -492,11 +512,18 @@ function RootStackLayout(props: {
 }) {
   const pathname = rootPathnameFromState(props.state);
   const workspaceLocation = workspaceLocationFromState(props.state);
-  const settingsOpen = settingsOpenIn(
-    props.state.routes
-      .slice(0, props.state.index + 1)
-      .filter((route) => !isWorkspaceOverlayRoute(route.name)),
-  );
+  const workspaceRoutes = props.state.routes
+    .slice(0, props.state.index + 1)
+    .filter((route) => !isWorkspaceOverlayRoute(route.name));
+  const settingsFilterOpen =
+    settingsOpenIn(workspaceRoutes) ||
+    (isSettingsRoute(workspaceLocation.routeName ?? "") &&
+      workspaceRoutes.some(
+        ({ name }) =>
+          name === "SettingsProjectOverview" ||
+          name === "SettingsScheduledTasks" ||
+          name === "SettingsEnvironments",
+      ));
   // The flow follows the draft route even while a pushed Thread covers it, so
   // its state lives exactly as long as the route.
   const draftRoute = props.state.routes.findLast(isDraftThreadRoute);
@@ -518,7 +545,7 @@ function RootStackLayout(props: {
     >
       <HardwareKeyboardCommandProvider pathname={pathname}>
         <ShowcaseReadyMarker />
-        <SettingsEnvironmentFilterProvider open={settingsOpen}>
+        <SettingsEnvironmentFilterProvider open={settingsFilterOpen}>
           <WorkspaceConnectionStatusProvider>
             <AndroidWorkspaceTabsProvider state={props.state}>
               <AdaptiveWorkspaceLayout
@@ -606,6 +633,11 @@ const RootStackConfig = createWorkspaceStackNavigator({
         contentStyle: { backgroundColor: "transparent" },
         ...compactBrandHeaderOptions,
       },
+    }),
+    AgentActivity: createNativeStackScreen({
+      screen: AgentActivityRouteScreen,
+      linking: "activity",
+      options: pageRoute(),
     }),
     PullRequest: createNativeStackScreen({
       screen: PullRequestRouteScreen,
