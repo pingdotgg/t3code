@@ -692,6 +692,173 @@ describe("settle and snooze while the environment is offline", () => {
       }),
   );
 
+  it.effect.each(["settle", "snooze"] as const)(
+    "replays a restored %s immediately when the shell becomes live before promotion fails",
+    (action) =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness({ connected: false });
+        yield* h.commands[action].run(h.registry, snooze);
+        const [entry] = yield* queued(h);
+        yield* h.reconnect("synchronizing");
+
+        const promote = yield* Effect.forkChild(
+          Effect.exit(
+            h.commands.setWorkflowListed.run(h.registry, {
+              ...target,
+              input: { ...target.input, listed: true },
+            }),
+          ),
+          { startImmediately: true },
+        );
+        const promoteRequest = yield* Queue.take(h.requests);
+        expect(promoteRequest.command.type).toBe("thread.workflow-listed.set");
+
+        // Shell becomes live while promotion is in flight, so the initial live replay sees an empty store.
+        h.registry.set(h.statusAtom(ENVIRONMENT_ID), "live");
+        yield* Deferred.fail(promoteRequest.reply, new Error("Promotion rejected"));
+        expect((yield* Fiber.join(promote))._tag).toBe("Failure");
+
+        const replayed = yield* Queue.take(h.requests);
+        expect(replayed.command).toMatchObject({
+          type: `thread.${action}`,
+          commandId: entry!.commandId,
+        });
+        yield* Deferred.succeed(replayed.reply, { sequence: 2 });
+        yield* nothingPending(h);
+      }),
+  );
+
+  it.effect(
+    "does not restore a stale queued settle when another tab already promoted the thread",
+    () =>
+      Effect.gen(function* () {
+        const storage = { value: null as string | null };
+        const tabA = yield* makeHarness({ connected: false, storage });
+        const tabB = yield* makeHarness({ connected: true, storage });
+
+        yield* tabA.commands.settle.run(tabA.registry, target);
+        expect(yield* queued(tabA)).toHaveLength(1);
+        yield* tabA.reconnect("synchronizing");
+
+        const promoteA = yield* Effect.forkChild(
+          Effect.exit(
+            tabA.commands.setWorkflowListed.run(tabA.registry, {
+              ...target,
+              input: { ...target.input, listed: true },
+            }),
+          ),
+          { startImmediately: true },
+        );
+        const reqA = yield* Queue.take(tabA.requests);
+        expect(reqA.command.type).toBe("thread.workflow-listed.set");
+
+        const promoteB = yield* Effect.forkChild(
+          tabB.commands.setWorkflowListed.run(tabB.registry, {
+            ...target,
+            input: { ...target.input, listed: true },
+          }),
+          { startImmediately: true },
+        );
+        const reqB = yield* Queue.take(tabB.requests);
+        yield* Deferred.succeed(reqB.reply, { sequence: 2 });
+        yield* Fiber.join(promoteB);
+
+        yield* Deferred.fail(reqA.reply, new Error("Connection lost"));
+        expect((yield* Fiber.join(promoteA))._tag).toBe("Failure");
+        expect(yield* queued(tabA)).toEqual([]);
+        tabA.registry.set(tabA.statusAtom(ENVIRONMENT_ID), "live");
+        yield* expectNothingSent(tabA);
+      }),
+  );
+
+  it.effect("does not delete a triage entry queued while promotion is in flight", () =>
+    Effect.gen(function* () {
+      const storage = { value: null as string | null };
+      const tabA = yield* makeHarness({ connected: true, storage });
+      const tabB = yield* makeHarness({ connected: false, storage });
+
+      const promote = yield* Effect.forkChild(
+        tabA.commands.setWorkflowListed.run(tabA.registry, {
+          ...target,
+          input: { ...target.input, listed: true },
+        }),
+        { startImmediately: true },
+      );
+      const req = yield* Queue.take(tabA.requests);
+      expect(req.command.type).toBe("thread.workflow-listed.set");
+
+      yield* tabB.commands.settle.run(tabB.registry, target);
+      const newer = yield* queued(tabB);
+      expect(newer).toHaveLength(1);
+      // Sync storage into tabA's entriesAtom before the promotion reply arrives.
+      tabA.registry.set(tabA.statusAtom(ENVIRONMENT_ID), "synchronizing");
+      yield* waitFor(tabA.registry, tabA.pendingSyncAtom, (threads) => threads.has(THREAD_ID));
+
+      yield* Deferred.succeed(req.reply, { sequence: 2 });
+      yield* Fiber.join(promote);
+      expect(yield* queued(tabA)).toEqual(newer);
+    }),
+  );
+
+  it.effect("suppresses stale snooze restore in pending pin Undo after promotion", () =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness({ connected: true });
+      const key = scopedThreadKey({ environmentId: ENVIRONMENT_ID, threadId: THREAD_ID });
+      const pendingUnpinPlan = ThreadUndo.planThreadUndo("unpin", {
+        pinnedAt: "2026-01-01T00:00:00.000Z",
+        pinOrderKey: "saved-pin",
+        snoozedUntil: "2099-01-01T00:00:00.000Z",
+      });
+      const pinUndo = ThreadUndo.begin("pin", key);
+
+      const promote = yield* Effect.forkChild(
+        h.commands.setWorkflowListed.run(h.registry, {
+          environmentId: ENVIRONMENT_ID,
+          input: { threadId: THREAD_ID, listed: true },
+        }),
+        { startImmediately: true },
+      );
+      const request = yield* Queue.take(h.requests);
+      yield* Deferred.succeed(request.reply, { sequence: 2 });
+      yield* Fiber.join(promote);
+      expect(pinUndo.isCurrent()).toBe(true);
+
+      const pendingSteps: string[] = [];
+      yield* Effect.promise(() =>
+        ThreadUndo.executeThreadUndo(
+          pendingUnpinPlan,
+          async (step) => {
+            pendingSteps.push(step.action);
+            return true;
+          },
+          (result) => result,
+          key,
+        ),
+      );
+      expect(pendingSteps).toEqual(["pin"]);
+
+      // A new unpin Undo planned after promotion still restores its saved snooze.
+      const freshUnpinPlan = ThreadUndo.planThreadUndo("unpin", {
+        pinnedAt: "2026-01-01T00:00:00.000Z",
+        pinOrderKey: "saved-pin",
+        snoozedUntil: "2099-01-01T00:00:00.000Z",
+      });
+      const freshSteps: string[] = [];
+      yield* Effect.promise(() =>
+        ThreadUndo.executeThreadUndo(
+          freshUnpinPlan,
+          async (step) => {
+            freshSteps.push(step.action);
+            return true;
+          },
+          (result) => result,
+          key,
+        ),
+      );
+      expect(freshSteps).toEqual(["pin", "snooze"]);
+    }),
+  );
+
   it.effect(
     "optimistically toggles workflow thread sidebar visibility and reconciles on reply",
     () =>

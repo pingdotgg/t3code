@@ -2,8 +2,26 @@
 const currentActions = new Map<string, symbol>();
 const listeners = new Set<() => void>();
 const runningUndos = new Map<string, Set<Set<ThreadUndoStep["action"]>>>();
+let stepSuppressionRevision = 0;
+const suppressedStepRevisions = new Map<string, number>();
+const planCreatedRevisions = new WeakMap<ThreadUndoPlan, number>();
+
+const ALL_UNDO_STEP_ACTIONS: readonly ThreadUndoStep["action"][] = [
+  "unsettle",
+  "unsnooze",
+  "pin",
+  "reorderActive",
+  "snooze",
+];
+
+const suppressedStepKey = (threadKey: string, action: ThreadUndoStep["action"]) =>
+  JSON.stringify([threadKey, action]);
 
 export function cancelRunning(threadKey: string, actions?: readonly ThreadUndoStep["action"][]) {
+  stepSuppressionRevision += 1;
+  for (const action of actions ?? ALL_UNDO_STEP_ACTIONS) {
+    suppressedStepRevisions.set(suppressedStepKey(threadKey, action), stepSuppressionRevision);
+  }
   for (const remaining of runningUndos.get(threadKey) ?? []) {
     if (actions === undefined) remaining.clear();
     else for (const action of actions) remaining.delete(action);
@@ -63,7 +81,11 @@ export function planThreadUndo(
     readonly snoozedUntil?: string | null;
   } | null,
 ): ThreadUndoPlan {
-  if (action === "snooze") return [{ action: "unsnooze" }];
+  const stamp = (plan: ThreadUndoPlan): ThreadUndoPlan => {
+    planCreatedRevisions.set(plan, stepSuppressionRevision);
+    return plan;
+  };
+  if (action === "snooze") return stamp([{ action: "unsnooze" }]);
   const pin: ThreadUndoStep = {
     action: "pin",
     ...(thread != null ? { orderKey: thread.pinOrderKey ?? null } : {}),
@@ -73,7 +95,7 @@ export function planThreadUndo(
     thread?.snoozedUntil != null
       ? [{ action: "snooze" as const, snoozedUntil: thread.snoozedUntil }]
       : [];
-  if (action === "unpin") return [pin, ...snooze];
+  if (action === "unpin") return stamp([pin, ...snooze]);
   // Settling clears a manual active position; pinned threads are placed by their pin instead.
   const placement: ThreadUndoStep[] =
     thread?.pinnedAt != null
@@ -85,7 +107,7 @@ export function planThreadUndo(
     thread == null
       ? { action: "unsettle" }
       : { action: "unsettle", restoreUnsettledAt: thread.unsettledAt ?? null };
-  return [unsettle, ...placement, ...snooze];
+  return stamp([unsettle, ...placement, ...snooze]);
 }
 
 /**
@@ -114,7 +136,16 @@ export async function executeThreadUndo<Result>(
   succeeded: (result: Result) => boolean,
   threadKey: string,
 ): Promise<Result> {
-  const remaining = new Set(plan.map((step) => step.action));
+  const createdAt = planCreatedRevisions.get(plan);
+  const remaining = new Set(
+    plan
+      .map((step) => step.action)
+      .filter(
+        (action) =>
+          createdAt === undefined ||
+          (suppressedStepRevisions.get(suppressedStepKey(threadKey, action)) ?? -1) <= createdAt,
+      ),
+  );
   const running = runningUndos.get(threadKey) ?? new Set<Set<ThreadUndoStep["action"]>>();
   running.add(remaining);
   runningUndos.set(threadKey, running);

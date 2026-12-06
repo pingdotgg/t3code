@@ -41,7 +41,11 @@ const isTransient = (cause: Cause.Cause<unknown>) =>
  * What the user acted on: the thread's work and every triage decision with its time. A rename,
  * tag change or visit is left out, so it does not drop the queued change.
  */
-function seenState(thread: OrchestrationV2ThreadShell, withOrder = true) {
+function seenState(
+  thread: OrchestrationV2ThreadShell,
+  options: { readonly withOrder?: boolean; readonly withWorkflowStep?: boolean } = {},
+) {
+  const { withOrder = true, withWorkflowStep = true } = options;
   return JSON.stringify([
     thread.latestRunId,
     thread.status,
@@ -56,8 +60,14 @@ function seenState(thread: OrchestrationV2ThreadShell, withOrder = true) {
       thread.pinnedAt,
     ].map((time) => (time == null ? null : DateTime.toEpochMillis(time))),
     ...(withOrder ? [[thread.pinOrderKey ?? null, thread.activeOrderKey ?? null]] : []),
+    ...(withWorkflowStep ? [thread.lineage.workflowStep === true] : []),
   ]);
 }
+
+const matchesSeen = (thread: OrchestrationV2ThreadShell, seen: string) =>
+  seenState(thread) === seen ||
+  seenState(thread, { withWorkflowStep: false }) === seen ||
+  seenState(thread, { withOrder: false, withWorkflowStep: false }) === seen;
 
 const sameEntries = (a: PendingThreadTriages, b: PendingThreadTriages) =>
   a.length === b.length && a.every((entry, index) => entry.commandId === b[index]!.commandId);
@@ -88,6 +98,12 @@ export function createThreadTriageOutbox<R, E, SendError, RE>(input: {
   const entriesAtom = Atom.make<PendingThreadTriages>([]).pipe(Atom.keepAlive);
   // Storage is shared with other tabs, so memory takes each result in the order storage gave it.
   const order = Semaphore.makeUnsafe(1);
+  const syncEntries = (registry: AtomRegistry.AtomRegistry, entries: PendingThreadTriages) =>
+    Effect.sync(() => {
+      if (!sameEntries(registry.get(entriesAtom), entries)) {
+        registry.set(entriesAtom, entries);
+      }
+    });
   // Untraced, like `replay`: both run on every shell status of every environment, mostly to read
   // an empty store, and a traced call captures a stack each time.
   const update = Effect.fnUntraced(function* (
@@ -96,13 +112,7 @@ export function createThreadTriageOutbox<R, E, SendError, RE>(input: {
   ) {
     const store = yield* ThreadTriageOutboxStore;
     return yield* store.update(change).pipe(
-      Effect.tap((entries) =>
-        Effect.sync(() => {
-          if (!sameEntries(registry.get(entriesAtom), entries)) {
-            registry.set(entriesAtom, entries);
-          }
-        }),
-      ),
+      Effect.tap((entries) => syncEntries(registry, entries)),
       order.withPermit,
     );
   });
@@ -125,6 +135,21 @@ export function createThreadTriageOutbox<R, E, SendError, RE>(input: {
             ? stored.filter((entry) => entry.commandId !== commandId)
             : stored,
         ).pipe(provideAtomRuntime(registry, input.runtime), Effect.ignore);
+  const settleDecision = Effect.fn("ThreadTriageOutbox.settleDecision")(
+    function* (
+      registry: AtomRegistry.AtomRegistry,
+      environmentId: EnvironmentId,
+      threadId: ThreadId,
+      commandId?: CommandId,
+    ) {
+      const store = yield* ThreadTriageOutboxStore;
+      return yield* store.settleDecision({ environmentId, threadId, commandId }).pipe(
+        Effect.tap((entries) => syncEntries(registry, entries)),
+        order.withPermit,
+      );
+    },
+    (effect, registry) => effect.pipe(provideAtomRuntime(registry, input.runtime), Effect.ignore),
+  );
 
   // The live shell is the server's state: it wins over a change made against an older one.
   const replay = Effect.fnUntraced(function* (
@@ -155,8 +180,8 @@ export function createThreadTriageOutbox<R, E, SendError, RE>(input: {
       const thread = find(family?.value ?? shell());
       if (
         thread !== undefined &&
-        // A change stored before order keys were compared has none, so it matches without them.
-        (seenState(thread) === entry.seen || seenState(thread, false) === entry.seen) &&
+        // Entries stored before order keys or workflowStep were tracked still match without them.
+        matchesSeen(thread, entry.seen) &&
         input.apply(thread, entry.action, DateTime.nowUnsafe()) !== thread
       ) {
         const sent = yield* Effect.exit(input.send(registry, entry));
@@ -248,11 +273,10 @@ export function createThreadTriageOutbox<R, E, SendError, RE>(input: {
           // Read before sending: the change is judged against what the user saw when acting.
           const snapshot = registry.get(input.sourceSnapshotAtom(environmentId));
           const thread = snapshot?.threads.find((candidate) => candidate.id === threadId);
+          const pendingBefore = pendingFor(registry, environmentId, threadId)?.commandId;
           return command.run(registry, target).pipe(
             // The server now has a newer decision than the queued one.
-            Effect.tap(() =>
-              forget(registry, pendingFor(registry, environmentId, threadId)?.commandId),
-            ),
+            Effect.tap(() => settleDecision(registry, environmentId, threadId, pendingBefore)),
             Effect.catchIf(isUnavailable, (unavailable) => {
               const action = toAction(target.input);
               const queuedAt = DateTime.nowUnsafe();
@@ -308,40 +332,63 @@ export function createThreadTriageOutbox<R, E, SendError, RE>(input: {
         const actionTypes = typeof cancels === "string" ? [cancels] : cancels;
         const live = registry.get(input.shellStatusAtom(environmentId)) === "live";
         let removed: PendingThreadTriage | undefined;
-        const remove = update(registry, (stored) => {
-          const matches = (entry: PendingThreadTriage) =>
-            entry.environmentId === environmentId &&
-            entry.threadId === threadId &&
-            actionTypes.includes(entry.action.type);
-          removed = stored.find(matches);
-          return removed ? stored.filter((entry) => !matches(entry)) : stored;
+        let holdToken: string | undefined;
+        const remove = Effect.gen(function* () {
+          if (options?.alwaysSend) {
+            const store = yield* ThreadTriageOutboxStore;
+            const random = yield* SecureRandom.SecureRandom;
+            const token = yield* random.uuidV4();
+            const suspended = yield* store
+              .suspend({ environmentId, threadId, actionTypes, token })
+              .pipe(
+                Effect.tap(({ entries }) => syncEntries(registry, entries)),
+                order.withPermit,
+              );
+            removed = suspended.removed;
+            holdToken = suspended.removed !== undefined ? token : undefined;
+            return;
+          }
+          yield* update(registry, (stored) => {
+            const matches = (entry: PendingThreadTriage) =>
+              entry.environmentId === environmentId &&
+              entry.threadId === threadId &&
+              actionTypes.includes(entry.action.type);
+            removed = stored.find(matches);
+            return removed ? stored.filter((entry) => !matches(entry)) : stored;
+          });
         }).pipe(provideAtomRuntime(registry, input.runtime));
         const sent = command.run(registry, target).pipe(
-          Effect.tap(() =>
-            forget(registry, pendingFor(registry, environmentId, threadId)?.commandId),
-          ),
+          Effect.tap(() => settleDecision(registry, environmentId, threadId, removed?.commandId)),
           // The connection dropped before the shell noticed, so nothing was sent.
           Effect.catchIf(isUnavailable, (unavailable) =>
             removed && !options?.alwaysSend ? Effect.succeed(cancelled) : Effect.fail(unavailable),
           ),
-          Effect.onExit((exit) => {
-            const entry = removed;
-            if (Exit.isSuccess(exit) || !options?.alwaysSend || entry === undefined)
-              return Effect.void;
-            return update(registry, (stored) =>
-              stored.some(
-                (current) =>
-                  current.environmentId === environmentId && current.threadId === threadId,
-              )
-                ? stored
-                : [...stored, entry],
-            ).pipe(provideAtomRuntime(registry, input.runtime), Effect.orDie);
-          }),
         );
         return yield* remove.pipe(
           Effect.flatMap(() =>
             removed && !live && !options?.alwaysSend ? Effect.succeed(cancelled) : sent,
           ),
+          Effect.onExit((exit) => {
+            const entry = removed;
+            const token = holdToken;
+            if (
+              Exit.isSuccess(exit) ||
+              !options?.alwaysSend ||
+              entry === undefined ||
+              token === undefined
+            )
+              return Effect.void;
+            return Effect.gen(function* () {
+              const store = yield* ThreadTriageOutboxStore;
+              const { restored } = yield* store.restore({ entry, token }).pipe(
+                Effect.tap(({ entries }) => syncEntries(registry, entries)),
+                order.withPermit,
+              );
+              if (restored && registry.get(input.shellStatusAtom(environmentId)) === "live") {
+                registry.refresh(syncAtom(environmentId));
+              }
+            }).pipe(provideAtomRuntime(registry, input.runtime), Effect.orDie);
+          }),
         );
       }),
     };
