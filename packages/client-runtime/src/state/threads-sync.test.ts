@@ -5252,4 +5252,318 @@ describe("EnvironmentThreads", () => {
       expect(diskSnapshot.projection.subagents.map((s) => s.status)).toEqual(["completed"]);
     }),
   );
+
+  it.effect(
+    "does not overwrite a legitimately reopened subagent with an older completed turn item from disk",
+    () =>
+      Effect.gen(function* () {
+        const t1 = DateTime.makeUnsafe("2026-06-20T00:00:00.000Z");
+        const t2 = DateTime.makeUnsafe("2026-06-20T00:05:00.000Z");
+        const subagentId = NodeId.make("subagent-reopen");
+        const itemId = TurnItemId.make("subagent-item-reopen");
+        const makeSubagent = (
+          status: "completed" | "running",
+          startedAt: DateTime.Utc,
+          updatedAt: DateTime.Utc,
+        ): OrchestrationV2Subagent => ({
+          id: subagentId,
+          threadId: THREAD_ID,
+          runId: null,
+          parentNodeId: NodeId.make("parent-reopen"),
+          origin: "provider_native",
+          createdBy: "agent",
+          driver: ProviderDriverKind.make("codex"),
+          providerInstanceId: ProviderInstanceId.make("codex"),
+          providerThreadId: null,
+          childThreadId: ThreadId.make("thread:child-reopen"),
+          nativeTaskRef: null,
+          prompt: "Check again",
+          title: "Subagent",
+          model: null,
+          status,
+          result: status === "completed" ? "done" : null,
+          startedAt,
+          completedAt: status === "completed" ? updatedAt : null,
+          updatedAt,
+        });
+        const makeSubagentItem = (
+          status: "completed" | "running",
+          startedAt: DateTime.Utc,
+          updatedAt: DateTime.Utc,
+        ): Extract<OrchestrationV2TurnItem, { type: "subagent" }> => ({
+          id: itemId,
+          threadId: THREAD_ID,
+          runId: null,
+          nodeId: subagentId,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 1,
+          status,
+          title: "Subagent",
+          startedAt,
+          completedAt: status === "completed" ? updatedAt : null,
+          updatedAt,
+          type: "subagent",
+          subagentId,
+          origin: "provider_native",
+          driver: ProviderDriverKind.make("codex"),
+          providerInstanceId: ProviderInstanceId.make("codex"),
+          childThreadId: ThreadId.make("thread:child-reopen"),
+          prompt: "Check again",
+          result: status === "completed" ? "done" : null,
+        });
+
+        const completedItem = makeSubagentItem("completed", t1, t1);
+        const reopenedItem = makeSubagentItem("running", t2, t2);
+        let diskSnapshot: OrchestrationV2ThreadDetailSnapshot = {
+          snapshotSequence: CACHED_SNAPSHOT_SEQUENCE,
+          projection: {
+            ...makeStopCommandProjection([completedItem]),
+            subagents: [makeSubagent("completed", t1, t1)],
+            updatedAt: t1,
+          },
+          historyCursor: "older-7",
+          hasMoreHistory: true,
+        };
+
+        const scope = yield* Scope.make();
+        const harness = yield* makeHarness({
+          loadCached: Effect.sync(() => Option.some(diskSnapshot)),
+          saveThread: (_env, snapshot) =>
+            Effect.sync(() => {
+              diskSnapshot = snapshot;
+            }),
+        }).pipe(Effect.provideService(Scope.Scope, scope));
+
+        yield* awaitThreadState(harness.observed, (value) => value.status === "live");
+        yield* Queue.offer(harness.inputs, {
+          kind: "snapshot",
+          snapshotSequence: 9,
+          projection: {
+            ...makeStopCommandProjection([reopenedItem]),
+            subagents: [makeSubagent("running", t2, t2)],
+            updatedAt: t2,
+          },
+          historyCursor: "older-9",
+          hasMoreHistory: true,
+        });
+        yield* awaitThreadState(harness.observed, (value) => value.sequence === 9);
+
+        yield* Scope.close(scope, Exit.void);
+
+        expect(diskSnapshot.snapshotSequence).toBe(9);
+        expect(diskSnapshot.projection.subagents[0]?.status).toBe("running");
+        expect(diskSnapshot.projection.turnItems[0]?.status).toBe("running");
+        expect(diskSnapshot.projection.visibleTurnItems[0]?.item.status).toBe("running");
+      }),
+  );
+
+  it.effect(
+    "prevents Stop settlements from crossing into a newer recreated thread incarnation",
+    () =>
+      Effect.gen(function* () {
+        const t1 = DateTime.makeUnsafe("2026-06-20T00:00:00.000Z");
+        const t2 = DateTime.makeUnsafe("2026-06-21T00:00:00.000Z");
+        const cmdId = TurnItemId.make("cross-incarnation-cmd");
+        const oldProjection: OrchestrationV2ThreadProjection = {
+          ...makeStopCommandProjection([makeStopCommand(cmdId, 1, "running", t1)]),
+          thread: {
+            ...BASE_PROJECTION.thread,
+            title: "Incarnation 1",
+            createdAt: t1,
+            updatedAt: t1,
+          },
+          updatedAt: t1,
+        };
+        const newProjection: OrchestrationV2ThreadProjection = {
+          ...makeStopCommandProjection([makeStopCommand(cmdId, 1, "running", t2)]),
+          thread: {
+            ...BASE_PROJECTION.thread,
+            title: "Incarnation 2",
+            createdAt: t2,
+            updatedAt: t2,
+          },
+          updatedAt: t2,
+        };
+
+        // Case 1: delayed Stop reply returns after a recreation snapshot replaces the thread without a deletion event.
+        let disk1: OrchestrationV2ThreadDetailSnapshot = {
+          snapshotSequence: CACHED_SNAPSHOT_SEQUENCE,
+          projection: oldProjection,
+        };
+        const asked = yield* Deferred.make<void>();
+        const releaseAnswer = yield* Deferred.make<OrchestrationV2TurnItem>();
+        const scope1 = yield* Scope.make();
+        const harness1 = yield* makeHarness({
+          loadCached: Effect.sync(() => Option.some(disk1)),
+          getTurnItem: () =>
+            Deferred.succeed(asked, undefined).pipe(
+              Effect.andThen(Deferred.await(releaseAnswer)),
+              Effect.map((item) => ({ item })),
+            ),
+          saveThread: (_env, snapshot) =>
+            Effect.sync(() => {
+              disk1 = snapshot;
+            }),
+        }).pipe(Effect.provideService(Scope.Scope, scope1));
+
+        yield* awaitThreadState(harness1.observed, (value) => value.status === "live");
+        const reconciling = yield* harness1.reconcilePendingWork.pipe(Effect.forkChild);
+        yield* Deferred.await(asked);
+
+        yield* Queue.offer(harness1.inputs, {
+          kind: "snapshot",
+          snapshotSequence: 10,
+          projection: newProjection,
+        });
+        yield* awaitThreadState(harness1.observed, (value) => value.sequence === 10);
+
+        yield* Deferred.succeed(releaseAnswer, makeStopCommand(cmdId, 1, "completed", t1));
+        yield* Fiber.join(reconciling);
+        yield* Scope.close(scope1, Exit.void);
+
+        expect(disk1.snapshotSequence).toBe(10);
+        expect(disk1.projection.thread.title).toBe("Incarnation 2");
+        expect(disk1.projection.turnItems[0]?.status).toBe("running");
+
+        // Case 2: expanded-history remount with no retained baseline must not settle a newer disk incarnation.
+        let disk2: OrchestrationV2ThreadDetailSnapshot = {
+          snapshotSequence: CACHED_SNAPSHOT_SEQUENCE,
+          projection: oldProjection,
+          historyCursor: "older-7",
+          hasMoreHistory: true,
+        };
+        const resumeCache: NonNullable<Parameters<typeof makeEnvironmentThreadState>[1]> = {
+          snapshot: undefined,
+          owner: undefined,
+        };
+        const scope2 = yield* Scope.make();
+        const harness2 = yield* makeHarness({
+          loadCached: Effect.sync(() => Option.some(disk2)),
+          resumeCache,
+          historyHttpClient: emptyHistoryClient(CACHED_SNAPSHOT_SEQUENCE),
+        }).pipe(Effect.provideService(Scope.Scope, scope2));
+
+        yield* awaitThreadState(harness2.observed, (value) => value.status === "live");
+        expect(yield* harness2.loadEarlier()).toEqual({ _tag: "loaded" });
+        yield* Scope.close(scope2, Exit.void);
+
+        // Another tab replaces disk with the newer incarnation while this tab is closed.
+        disk2 = {
+          snapshotSequence: 10,
+          projection: newProjection,
+          historyCursor: "older-10",
+          hasMoreHistory: true,
+        };
+        if (resumeCache.snapshot !== undefined) {
+          resumeCache.snapshot = {
+            state: resumeCache.snapshot.state,
+            sequence: resumeCache.snapshot.sequence,
+            persisted: resumeCache.snapshot.persisted,
+            ...(resumeCache.snapshot.acceptsBoundedSnapshots === undefined
+              ? {}
+              : { acceptsBoundedSnapshots: resumeCache.snapshot.acceptsBoundedSnapshots }),
+          };
+        }
+
+        const scope3 = yield* Scope.make();
+        const harness3 = yield* makeHarness({
+          loadCached: Effect.sync(() => Option.some(disk2)),
+          resumeCache,
+          getTurnItem: () => Effect.succeed({ item: makeStopCommand(cmdId, 1, "completed", t1) }),
+          saveThread: (_env, snapshot) =>
+            Effect.sync(() => {
+              disk2 = snapshot;
+            }),
+        }).pipe(Effect.provideService(Scope.Scope, scope3));
+
+        yield* awaitThreadState(harness3.observed, (value) => value.status === "live");
+        yield* harness3.reconcilePendingWork;
+        yield* Scope.close(scope3, Exit.void);
+
+        expect(disk2.snapshotSequence).toBe(10);
+        expect(disk2.projection.thread.title).toBe("Incarnation 2");
+        expect(disk2.projection.turnItems[0]?.status).toBe("running");
+      }),
+  );
+
+  it.effect(
+    "does not let a delayed same-sequence authoritative save reverse another tab's newer subagent completion",
+    () =>
+      Effect.gen(function* () {
+        const t1 = DateTime.makeUnsafe("2026-06-20T00:00:00.000Z");
+        const t2 = DateTime.makeUnsafe("2026-06-20T00:05:00.000Z");
+        const waiting: OrchestrationV2Subagent = {
+          id: NodeId.make("subagent-delayed-same-seq"),
+          threadId: THREAD_ID,
+          runId: null,
+          parentNodeId: NodeId.make("parent-delayed-same-seq"),
+          origin: "app_owned",
+          createdBy: "agent",
+          driver: ProviderDriverKind.make("opencode"),
+          providerInstanceId: ProviderInstanceId.make("opencode"),
+          providerThreadId: null,
+          childThreadId: ThreadId.make("thread:child-delayed-same-seq"),
+          nativeTaskRef: null,
+          prompt: "Reply pong",
+          title: "Pong response",
+          model: null,
+          status: "waiting",
+          result: null,
+          startedAt: t1,
+          completedAt: null,
+          updatedAt: t1,
+        };
+        const completed: OrchestrationV2Subagent = {
+          ...waiting,
+          status: "completed",
+          completedAt: t2,
+          updatedAt: t2,
+        };
+
+        let diskSnapshot: OrchestrationV2ThreadDetailSnapshot | undefined;
+        const scopeA = yield* Scope.make();
+        const harnessA = yield* makeHarness({
+          loadCached: Effect.sync(() => Option.fromNullishOr(diskSnapshot)),
+          completionMarker: true,
+          saveThread: (_env, snapshot) =>
+            Effect.sync(() => {
+              diskSnapshot = snapshot;
+            }),
+        }).pipe(Effect.provideService(Scope.Scope, scopeA));
+
+        yield* Queue.offer(harnessA.inputs, {
+          kind: "snapshot",
+          snapshotSequence: CACHED_SNAPSHOT_SEQUENCE,
+          projection: { ...BASE_PROJECTION, subagents: [waiting], updatedAt: t1 },
+          historyCursor: "older-7",
+          hasMoreHistory: true,
+        });
+        yield* Queue.offer(harnessA.inputs, synchronized());
+        yield* awaitThreadState(
+          harnessA.observed,
+          (value) =>
+            value.status === "live" &&
+            Option.exists(value.data, (data) => data.subagents[0]?.status === "waiting"),
+        );
+
+        // Tab B persists the completed subagent at the same sequence with a later updatedAt.
+        diskSnapshot = {
+          snapshotSequence: CACHED_SNAPSHOT_SEQUENCE,
+          projection: { ...BASE_PROJECTION, subagents: [completed], updatedAt: t2 },
+          historyCursor: "older-7",
+          hasMoreHistory: true,
+        };
+
+        yield* Scope.close(scopeA, Exit.void);
+
+        expect(diskSnapshot.snapshotSequence).toBe(CACHED_SNAPSHOT_SEQUENCE);
+        expect(diskSnapshot.projection.subagents[0]?.status).toBe("completed");
+        expect(DateTime.Equivalence(diskSnapshot.projection.subagents[0]!.updatedAt, t2)).toBe(
+          true,
+        );
+      }),
+  );
 });

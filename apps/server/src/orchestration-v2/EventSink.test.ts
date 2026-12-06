@@ -13,6 +13,7 @@ import * as Effect from "effect/Effect";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
+import * as Stream from "effect/Stream";
 
 import * as Sqlite from "../persistence/Sqlite.ts";
 import * as EventSink from "./EventSink.ts";
@@ -152,4 +153,110 @@ it.effect("skips a project command's pre-commit write when a thread command owns
       .pipe(Effect.flip);
     assert.isFalse(wrote);
   }).pipe(Effect.provide(layer)),
+);
+
+it.effect("fails bounded live catch-up when pruning advances after a page read", () =>
+  Effect.gen(function* () {
+    let prunedThrough = 0;
+    let shouldAdvancePruneOnRead = false;
+    const wrappedEventStoreLayer = Layer.effect(
+      EventStore.EventStoreV2,
+      Effect.gen(function* () {
+        const base = yield* EventStore.EventStoreV2;
+        return EventStore.EventStoreV2.of({
+          ...base,
+          read: (input) =>
+            base.read(input).pipe(
+              Stream.ensuring(
+                Effect.sync(() => {
+                  if (shouldAdvancePruneOnRead) prunedThrough = 2;
+                }),
+              ),
+            ),
+          prunedThroughSequence: Effect.sync(() => prunedThrough),
+        });
+      }),
+    ).pipe(Layer.provide(EventStore.layer));
+    const prunedLayer = EventSink.layer.pipe(
+      Layer.provideMerge(
+        Layer.merge(
+          wrappedEventStoreLayer,
+          ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest)),
+        ),
+      ),
+      Layer.provide(Sqlite.layerMemory),
+    );
+
+    yield* Effect.gen(function* () {
+      const sink = yield* EventSink.EventSinkV2;
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make("pruned-catchup-thread");
+      const providerInstanceId = ProviderInstanceId.make("codex");
+      const thread: OrchestrationV2AppThread = {
+        id: threadId,
+        projectId: ProjectId.make("project-pruned"),
+        title: "Initial",
+        createdBy: "user",
+        creationSource: "web",
+        providerInstanceId,
+        modelSelection: { instanceId: providerInstanceId, model: "gpt-5" },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        activeProviderThreadId: null,
+        lineage: { rootThreadId: threadId, parentThreadId: null, relationshipToParent: null },
+        forkedFrom: null,
+        createdAt: now,
+        updatedAt: now,
+        archivedAt: null,
+        deletedAt: null,
+        settledOverride: null,
+        settledAt: null,
+        snoozedUntil: null,
+        snoozedAt: null,
+        lastVisitedAt: null,
+      };
+      yield* sink.write({
+        events: [
+          {
+            id: EventId.make("prune-ev-1"),
+            type: "thread.created",
+            threadId,
+            occurredAt: now,
+            payload: thread,
+          },
+          {
+            id: EventId.make("prune-ev-2"),
+            type: "thread.metadata-updated",
+            threadId,
+            occurredAt: now,
+            payload: { ...thread, title: "Updated 2" },
+          },
+          {
+            id: EventId.make("prune-ev-3"),
+            type: "thread.metadata-updated",
+            threadId,
+            occurredAt: now,
+            payload: { ...thread, title: "Updated 3" },
+          },
+        ],
+      });
+
+      shouldAdvancePruneOnRead = true;
+      const yielded: Array<unknown> = [];
+      const error = yield* sink.stream({ threadId, afterSequence: 1, bounded: true }).pipe(
+        Stream.tap((event) =>
+          Effect.sync(() => {
+            yielded.push(event);
+          }),
+        ),
+        Stream.runDrain,
+        Effect.flip,
+      );
+      assert.instanceOf(error, EventSink.EventSinkStreamError);
+      assert.instanceOf(error.cause, EventStore.EventStoreReadEventsError);
+      assert.deepEqual(yielded, []);
+    }).pipe(Effect.provide(prunedLayer));
+  }),
 );

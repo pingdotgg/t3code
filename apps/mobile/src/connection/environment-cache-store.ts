@@ -15,11 +15,11 @@ import {
   ServerProviders,
   VcsListRefsResult,
 } from "@t3tools/contracts";
+import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import * as Semaphore from "effect/Semaphore";
 
 import * as MobileDatabase from "../persistence/mobile-database";
 import { waitUntilScrollIdle } from "../lib/list-scroll-activity";
@@ -149,28 +149,12 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* () {
     yieldToHost: yieldToScrollIdle,
   });
   const threadWriteOrder = makeThreadCacheWriteOrder();
-  const threadLocks = new Map<string, { semaphore: Semaphore.Semaphore; users: number }>();
+  const threadLocks = yield* KeyedLock.make<string>();
   const withThreadLock = <A, E, R>(
     environmentId: EnvironmentId,
     threadId: string,
     effect: Effect.Effect<A, E, R>,
-  ) =>
-    Effect.suspend(() => {
-      const key = `${environmentId}:${threadId}`;
-      const lane = threadLocks.get(key) ?? { semaphore: Semaphore.makeUnsafe(1), users: 0 };
-      lane.users += 1;
-      threadLocks.set(key, lane);
-      return lane.semaphore
-        .withPermits(1)(effect)
-        .pipe(
-          Effect.ensuring(
-            Effect.sync(() => {
-              lane.users -= 1;
-              if (lane.users === 0 && threadLocks.get(key) === lane) threadLocks.delete(key);
-            }),
-          ),
-        );
-    });
+  ) => threadLocks.withLock(`${environmentId}:${threadId}`, effect);
   const loadThreadRaw = (environmentId: EnvironmentId, threadId: string) =>
     loadDecodedCache({
       database,

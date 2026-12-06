@@ -5,6 +5,7 @@ import {
   ORCHESTRATION_V2_WS_METHODS,
   OrchestrationV2GetThreadProjectionError,
   type EnvironmentId as EnvironmentIdType,
+  type OrchestrationV2Subagent,
   type OrchestrationV2ThreadDetailSnapshot,
   type OrchestrationV2ThreadHistoryPage,
   type OrchestrationV2ThreadProjection,
@@ -170,8 +171,34 @@ function shouldPersistThread(
   );
 }
 
-// Only still-active local copies take the server's item: events applied meanwhile win,
-// and inherited rows belong to another thread.
+function canSettleTurnItem(
+  local: OrchestrationV2TurnItem,
+  settled: OrchestrationV2TurnItem,
+): boolean {
+  if (!isOrchestrationV2WorkActive(local.status)) return false;
+  if (local.type !== settled.type) return false;
+  if (local.runId !== settled.runId) return false;
+  if (local.providerTurnId !== null && local.providerTurnId !== settled.providerTurnId) {
+    return false;
+  }
+  if (
+    local.startedAt !== null &&
+    (settled.startedAt === null || DateTime.isGreaterThan(local.startedAt, settled.startedAt))
+  ) {
+    return false;
+  }
+  if (DateTime.isGreaterThan(local.updatedAt, settled.updatedAt)) return false;
+  if (
+    settled.completedAt !== null &&
+    DateTime.isGreaterThan(local.updatedAt, settled.completedAt)
+  ) {
+    return false;
+  }
+  return true;
+}
+
+// Only still-active local copies from the same execution take the server's item: events
+// applied meanwhile and reopened executions win, and inherited rows belong to another thread.
 function settleTurnItems(
   threadId: ThreadIdType,
   projection: OrchestrationV2ThreadProjection,
@@ -180,7 +207,7 @@ function settleTurnItems(
   let changed = false;
   const settle = (item: OrchestrationV2TurnItem, id: string) => {
     const server = settled.get(id);
-    if (server === undefined || !isOrchestrationV2WorkActive(item.status)) return item;
+    if (server === undefined || !canSettleTurnItem(item, server)) return item;
     changed = true;
     return server;
   };
@@ -258,6 +285,232 @@ function supersedesDifferentIncarnation(
   return authoritativeReplacement && candidate.snapshotSequence > disk.snapshotSequence;
 }
 
+function pickSameSequenceField<T>(
+  diskValue: T,
+  candidateValue: T,
+  baselineValue: T | undefined,
+  preferDiskOnTie: boolean,
+): T {
+  if (deepEqualSnapshotValue(diskValue, candidateValue)) return diskValue;
+  if (baselineValue !== undefined) {
+    const diskChanged = !deepEqualSnapshotValue(diskValue, baselineValue);
+    const candidateChanged = !deepEqualSnapshotValue(candidateValue, baselineValue);
+    if (diskChanged && !candidateChanged) return diskValue;
+    if (candidateChanged && !diskChanged) return candidateValue;
+  }
+  return preferDiskOnTie ? diskValue : candidateValue;
+}
+
+function pickNewerSubagent(
+  diskSub: OrchestrationV2Subagent,
+  candidateSub: OrchestrationV2Subagent,
+  baselineSub: OrchestrationV2Subagent | undefined,
+): OrchestrationV2Subagent {
+  if (deepEqualSnapshotValue(diskSub, candidateSub)) return diskSub;
+  if (baselineSub !== undefined) {
+    const diskChanged = !deepEqualSnapshotValue(diskSub, baselineSub);
+    const candidateChanged = !deepEqualSnapshotValue(candidateSub, baselineSub);
+    if (diskChanged && !candidateChanged) return diskSub;
+    if (candidateChanged && !diskChanged) return candidateSub;
+  }
+  if (DateTime.isGreaterThan(diskSub.updatedAt, candidateSub.updatedAt)) return diskSub;
+  if (DateTime.isGreaterThan(candidateSub.updatedAt, diskSub.updatedAt)) return candidateSub;
+  if (
+    !isOrchestrationV2WorkActive(diskSub.status) &&
+    isOrchestrationV2WorkActive(candidateSub.status)
+  ) {
+    return diskSub;
+  }
+  if (
+    isOrchestrationV2WorkActive(diskSub.status) &&
+    !isOrchestrationV2WorkActive(candidateSub.status)
+  ) {
+    return candidateSub;
+  }
+  return candidateSub;
+}
+
+function mergeSameSequenceSubagents(
+  diskSubagents: ReadonlyArray<OrchestrationV2Subagent>,
+  candidateSubagents: ReadonlyArray<OrchestrationV2Subagent>,
+  baselineSubagents: ReadonlyArray<OrchestrationV2Subagent> | undefined,
+): ReadonlyArray<OrchestrationV2Subagent> {
+  const diskById = new Map(diskSubagents.map((sub) => [sub.id, sub]));
+  const baselineById =
+    baselineSubagents === undefined
+      ? undefined
+      : new Map(baselineSubagents.map((sub) => [sub.id, sub]));
+  const seen = new Set<string>();
+  const merged: Array<OrchestrationV2Subagent> = [];
+  for (const cand of candidateSubagents) {
+    seen.add(cand.id);
+    const diskSub = diskById.get(cand.id);
+    merged.push(
+      diskSub === undefined ? cand : pickNewerSubagent(diskSub, cand, baselineById?.get(cand.id)),
+    );
+  }
+  for (const diskSub of diskSubagents) {
+    if (seen.has(diskSub.id)) continue;
+    if (baselineById === undefined || !baselineById.has(diskSub.id)) {
+      merged.push(diskSub);
+    }
+  }
+  return merged;
+}
+
+function mergeAuthoritativeSameSequenceSnapshot(
+  threadId: ThreadIdType,
+  existing: OrchestrationV2ThreadDetailSnapshot,
+  candidate: OrchestrationV2ThreadDetailSnapshot,
+  settledItems: ReadonlyMap<string, OrchestrationV2TurnItem>,
+  baseline: OrchestrationV2ThreadDetailSnapshot | undefined,
+): OrchestrationV2ThreadDetailSnapshot {
+  const effectiveBaseline =
+    baseline !== undefined &&
+    baseline.snapshotSequence === existing.snapshotSequence &&
+    DateTime.Equivalence(baseline.projection.thread.createdAt, existing.projection.thread.createdAt)
+      ? baseline
+      : undefined;
+  const preferDiskOnTie = DateTime.isGreaterThan(
+    existing.projection.updatedAt,
+    candidate.projection.updatedAt,
+  );
+  const baseProj = effectiveBaseline?.projection;
+  const existingProj = existing.projection;
+  const candProj = candidate.projection;
+  const mergedBaseProjection: OrchestrationV2ThreadProjection = {
+    thread: pickSameSequenceField(
+      existingProj.thread,
+      candProj.thread,
+      baseProj?.thread,
+      DateTime.isGreaterThan(existingProj.thread.updatedAt, candProj.thread.updatedAt),
+    ),
+    runs: pickSameSequenceField(existingProj.runs, candProj.runs, baseProj?.runs, preferDiskOnTie),
+    attempts: pickSameSequenceField(
+      existingProj.attempts,
+      candProj.attempts,
+      baseProj?.attempts,
+      preferDiskOnTie,
+    ),
+    nodes: pickSameSequenceField(
+      existingProj.nodes,
+      candProj.nodes,
+      baseProj?.nodes,
+      preferDiskOnTie,
+    ),
+    subagents: mergeSameSequenceSubagents(
+      existingProj.subagents,
+      candProj.subagents,
+      baseProj?.subagents,
+    ),
+    providerSessions: pickSameSequenceField(
+      existingProj.providerSessions,
+      candProj.providerSessions,
+      baseProj?.providerSessions,
+      preferDiskOnTie,
+    ),
+    providerThreads: pickSameSequenceField(
+      existingProj.providerThreads,
+      candProj.providerThreads,
+      baseProj?.providerThreads,
+      preferDiskOnTie,
+    ),
+    providerTurns: pickSameSequenceField(
+      existingProj.providerTurns,
+      candProj.providerTurns,
+      baseProj?.providerTurns,
+      preferDiskOnTie,
+    ),
+    runtimeRequests: pickSameSequenceField(
+      existingProj.runtimeRequests,
+      candProj.runtimeRequests,
+      baseProj?.runtimeRequests,
+      preferDiskOnTie,
+    ),
+    messages: pickSameSequenceField(
+      existingProj.messages,
+      candProj.messages,
+      baseProj?.messages,
+      preferDiskOnTie,
+    ),
+    plans: pickSameSequenceField(
+      existingProj.plans,
+      candProj.plans,
+      baseProj?.plans,
+      preferDiskOnTie,
+    ),
+    turnItems: pickSameSequenceField(
+      existingProj.turnItems,
+      candProj.turnItems,
+      baseProj?.turnItems,
+      preferDiskOnTie,
+    ),
+    checkpointScopes: pickSameSequenceField(
+      existingProj.checkpointScopes,
+      candProj.checkpointScopes,
+      baseProj?.checkpointScopes,
+      preferDiskOnTie,
+    ),
+    checkpoints: pickSameSequenceField(
+      existingProj.checkpoints,
+      candProj.checkpoints,
+      baseProj?.checkpoints,
+      preferDiskOnTie,
+    ),
+    contextHandoffs: pickSameSequenceField(
+      existingProj.contextHandoffs,
+      candProj.contextHandoffs,
+      baseProj?.contextHandoffs,
+      preferDiskOnTie,
+    ),
+    contextTransfers: pickSameSequenceField(
+      existingProj.contextTransfers,
+      candProj.contextTransfers,
+      baseProj?.contextTransfers,
+      preferDiskOnTie,
+    ),
+    visibleTurnItems: pickSameSequenceField(
+      existingProj.visibleTurnItems,
+      candProj.visibleTurnItems,
+      baseProj?.visibleTurnItems,
+      preferDiskOnTie,
+    ),
+    updatedAt: preferDiskOnTie ? existingProj.updatedAt : candProj.updatedAt,
+  };
+  const combined = new Map(collectTerminalItems(existingProj));
+  for (const [id, item] of collectTerminalItems(candProj)) combined.set(id, item);
+  for (const [id, item] of settledItems) combined.set(id, item);
+  const projection =
+    combined.size === 0
+      ? mergedBaseProjection
+      : settleTurnItems(threadId, mergedBaseProjection, combined);
+  const historyCursor = pickSameSequenceField(
+    existing.historyCursor,
+    candidate.historyCursor,
+    effectiveBaseline?.historyCursor,
+    preferDiskOnTie,
+  );
+  const hasMoreHistory = pickSameSequenceField(
+    existing.hasMoreHistory,
+    candidate.hasMoreHistory,
+    effectiveBaseline?.hasMoreHistory,
+    preferDiskOnTie,
+  );
+  const latestLocalTurnOrdinal = pickSameSequenceField(
+    existing.latestLocalTurnOrdinal,
+    candidate.latestLocalTurnOrdinal,
+    effectiveBaseline?.latestLocalTurnOrdinal,
+    preferDiskOnTie,
+  );
+  return {
+    snapshotSequence: candidate.snapshotSequence,
+    projection,
+    ...(historyCursor === undefined ? {} : { historyCursor }),
+    ...(hasMoreHistory === undefined ? {} : { hasMoreHistory }),
+    ...(latestLocalTurnOrdinal === undefined ? {} : { latestLocalTurnOrdinal }),
+  };
+}
+
 function mergeThreadSnapshotForDisk(
   threadId: ThreadIdType,
   disk: Option.Option<OrchestrationV2ThreadDetailSnapshot>,
@@ -320,14 +573,13 @@ function mergeThreadSnapshotForDisk(
   }
   if (existing.snapshotSequence === candidate.snapshotSequence) {
     if (authoritativeReplacement) {
-      const combined = new Map(collectTerminalItems(existing.projection));
-      for (const [id, item] of collectTerminalItems(candidate.projection)) combined.set(id, item);
-      for (const [id, item] of settledItems) combined.set(id, item);
-      const projection =
-        combined.size === 0
-          ? candidate.projection
-          : settleTurnItems(threadId, candidate.projection, combined);
-      const next = projection === candidate.projection ? candidate : { ...candidate, projection };
+      const next = mergeAuthoritativeSameSequenceSnapshot(
+        threadId,
+        existing,
+        candidate,
+        settledItems,
+        invalidatedDisk,
+      );
       return sameFullSnapshot(existing, next) ? Option.none() : Option.some(next);
     }
     const combined = new Map(collectTerminalItems(candidate.projection));
@@ -751,6 +1003,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   let savedSnapshot = inheritedRepair !== undefined ? undefined : queuedPersist?.snapshot;
   const resolveFreshestRepairBaseline = Effect.fnUntraced(function* (
     fallback: OrchestrationV2ThreadDetailSnapshot | undefined,
+    expectedCreatedAt: DateTime.Utc,
   ): Effect.fn.Return<OrchestrationV2ThreadDetailSnapshot | undefined> {
     syncInheritedSaveState();
     const disk = Option.getOrUndefined(
@@ -758,36 +1011,40 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         .loadThread(environmentId, threadId)
         .pipe(Effect.orElseSucceed(() => Option.none())),
     );
-    if (disk === undefined) return fallback;
-    if (fallback === undefined) {
+    const validFallback =
+      fallback !== undefined &&
+      DateTime.Equivalence(fallback.projection.thread.createdAt, expectedCreatedAt)
+        ? fallback
+        : undefined;
+    if (disk === undefined) return validFallback;
+    if (!DateTime.Equivalence(disk.projection.thread.createdAt, expectedCreatedAt)) {
+      if (validFallback === undefined) return undefined;
+      return supersedesDifferentIncarnation(
+        disk,
+        validFallback,
+        authoritativeReplacement,
+        invalidatedDisk,
+      )
+        ? validFallback
+        : undefined;
+    }
+    if (validFallback === undefined) {
       return invalidatedDisk !== undefined && sameFullSnapshot(disk, invalidatedDisk)
         ? undefined
         : disk;
     }
-    if (
-      !DateTime.Equivalence(disk.projection.thread.createdAt, fallback.projection.thread.createdAt)
-    ) {
-      return supersedesDifferentIncarnation(
-        disk,
-        fallback,
-        authoritativeReplacement,
-        invalidatedDisk,
-      )
-        ? fallback
-        : undefined;
-    }
-    if (fallback.snapshotSequence > disk.snapshotSequence) return fallback;
-    if (fallback.snapshotSequence === disk.snapshotSequence && authoritativeReplacement) {
-      return fallback;
+    if (validFallback.snapshotSequence > disk.snapshotSequence) return validFallback;
+    if (validFallback.snapshotSequence === disk.snapshotSequence && authoritativeReplacement) {
+      return validFallback;
     }
     if (
       authoritativeReplacement &&
       invalidatedDisk !== undefined &&
       disk.snapshotSequence === invalidatedDisk.snapshotSequence &&
       sameFullSnapshot(disk, invalidatedDisk) &&
-      !sameFullSnapshot(fallback, invalidatedDisk)
+      !sameFullSnapshot(validFallback, invalidatedDisk)
     ) {
-      return fallback;
+      return validFallback;
     }
     return disk;
   });
@@ -1951,6 +2208,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       const startDeletionGeneration = deletionGeneration;
       const current = yield* SubscriptionRef.get(state);
       if (current.status === "deleted" || Option.isNone(current.data)) return;
+      const startCreatedAt = current.data.value.thread.createdAt;
       const pending = pendingBackgroundTurnItems(current.data.value);
       if (pending.length === 0) return;
       const queried = new Set<string>(pending.map((item) => item.id));
@@ -1973,7 +2231,12 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         Effect.gen(function* () {
           if (startDeletionGeneration !== deletionGeneration) return;
           const latest = yield* SubscriptionRef.get(state);
-          if (latest.status === "deleted" || Option.isNone(latest.data)) return;
+          if (
+            latest.status === "deleted" ||
+            Option.isNone(latest.data) ||
+            !DateTime.Equivalence(latest.data.value.thread.createdAt, startCreatedAt)
+          )
+            return;
           const thread = settleTurnItems(threadId, latest.data.value, settled);
           if (thread !== latest.data.value) {
             for (const [id, item] of settled) unpersistedSettledItems.set(id, item);
@@ -2017,9 +2280,10 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           } else if (repairBaseline?.generation === repairGeneration) {
             fallback = repairBaseline.snapshot;
           }
-          const saved = yield* resolveFreshestRepairBaseline(fallback);
+          const saved = yield* resolveFreshestRepairBaseline(fallback, startCreatedAt);
           if (
             saved === undefined ||
+            !DateTime.Equivalence(saved.projection.thread.createdAt, startCreatedAt) ||
             startDeletionGeneration !== deletionGeneration ||
             repairGeneration !== persistGeneration
           )
