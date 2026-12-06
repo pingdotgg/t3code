@@ -1,0 +1,2 @@
+export { makeContextAgentAcpAdapterFlavor } from "./server/adapter.ts";
+export { CONTEXT_AGENT_WORK_NOTIFICATION } from "./server/acpSupport.ts";
