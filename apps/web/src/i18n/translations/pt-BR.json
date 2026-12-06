@@ -1,4 +1,5 @@
 {
+  "8d3e6472f547dd47": "Plugin",
   "58340a699c9ec941": "Chat paralelo",
   "ee478f4526b4ca8f": "Thread",
   "e059497cb4d3306a": ["Thread em ", ["machine"]],
@@ -9589,6 +9590,7 @@
   "e77138751ebb3336": "Skill do projeto",
   "fafab0bfb3ad9d97": "Pessoal",
   "d97769037cd3f5c1": "Skill pessoal",
+  "c911b5cce38e77e3": "Skill de plugin",
   "73c7d011dc4a1460": "Sistema",
   "aa1023c0da042671": "Skill do sistema",
   "6f176bfd1cc995af": "Provedor",

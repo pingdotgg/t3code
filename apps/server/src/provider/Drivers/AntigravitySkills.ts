@@ -298,7 +298,9 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
       path: skillPath,
       scope,
       enabled: true,
-      ...(pluginName === undefined ? {} : { displayName: `${pluginName}:${skill.name}` }),
+      ...(pluginName === undefined
+        ? {}
+        : { displayName: `${pluginName}:${skill.name}`, plugin: pluginName }),
     });
   });
 
