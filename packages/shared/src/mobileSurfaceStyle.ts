@@ -5,7 +5,7 @@ import {
   themeColorWithAlpha,
   themeColorWithContrast,
   type MobileThemeVariables,
-} from "./mobileTheme";
+} from "./mobileTheme.ts";
 
 export const MOBILE_SURFACE_STYLE_LABELS: Readonly<Record<SurfaceStyle, string | Msg>> = {
   "gradient-rim": msg({ context: "surface style" })`Standard`,
