@@ -1,9 +1,12 @@
 import {
   type ContextAgentBoardUpdate,
   type ContextAgentCardAgentUpdate,
+  type ContextAgentCardDetailsResult,
   ContextAgentCommandError,
   type ContextAgentCommandInput,
   ContextAgentCommandResult,
+  type ContextAgentReadCardInput,
+  type ContextAgentReadError,
   type ContextAgentSubscribeCardAgentInput,
   type OrchestrationV2ProviderThread,
   type ServerSettings,
@@ -13,6 +16,7 @@ import {
   ContextAgentDriver,
   ContextAgentSettings,
   makeContextAgentBoardFeeds,
+  readCardDetails,
   sendAgentMessage,
   type ContextAgentBoardTarget,
 } from "@t3tools/provider-context-agent/server";
@@ -45,6 +49,10 @@ export class ContextAgentBoard extends Context.Service<
     readonly command: (
       input: ContextAgentCommandInput,
     ) => Effect.Effect<ContextAgentCommandResult, ContextAgentCommandError>;
+    /** One card's task and folder, read when a person opens the card. */
+    readonly readCard: (
+      input: ContextAgentReadCardInput,
+    ) => Effect.Effect<ContextAgentCardDetailsResult, ContextAgentReadError>;
   }
 >()("t3/contextAgent/ContextAgentBoard") {}
 
@@ -144,11 +152,21 @@ const make = Effect.gen(function* () {
     });
   });
 
+  const readCard = Effect.fn("ContextAgentBoard.readCard")(function* ({
+    threadId,
+    cardId,
+  }: ContextAgentReadCardInput) {
+    const found = yield* target(threadId);
+    if (Option.isNone(found)) return null;
+    return yield* readCardDetails(httpClient, found.value.appUrl, found.value.sessionId, cardId);
+  });
+
   return ContextAgentBoard.of({
     subscribe: (threadId) => follow(threadId, feeds.subscribe),
     subscribeAgent: ({ threadId, subagentId, limit }) =>
       follow(threadId, (found) => feeds.subscribeAgent({ ...found, subagentId, limit })),
     command,
+    readCard,
   });
 });
 
