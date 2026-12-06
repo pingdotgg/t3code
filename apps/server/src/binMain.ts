@@ -5,6 +5,13 @@ import { enableCliCompileCache } from "./cliCompileCache.ts";
 // paths dispatch before the full CLI module graph (seconds of evaluation) loads.
 export async function runCliCommand() {
   const command = process.argv[2];
+  if (process.argv.length === 3 && (command === "--version" || command === "-v")) {
+    // SSH setup probes the installed version; print directly without loading
+    // outboundHttp or Effect/CLI so `t3 --version` avoids ~400ms of startup work.
+    const packageJson = await import("../package.json", { with: { type: "json" } });
+    process.stdout.write(`t3 v${packageJson.default.version}\n`);
+    return;
+  }
   // Install the socket guards before importing code that can open outbound connections.
   // Fast paths such as the Cursor SDK worker never reach runCli, so they need these here too.
   const { extendConnectionAttemptTimeout, ignoreMacosTypeOfServiceEinval } =
@@ -39,19 +46,6 @@ export async function runCliCommand() {
       import("@t3tools/provider-cursor/server/worker"),
     ]);
     await runCursorSdkWorker(NodeServices.layer);
-  } else if (process.argv.length === 3 && (command === "--version" || command === "-v")) {
-    // SSH setup probes the installed version; a bare command renders Effect's own version output.
-    const [NodeRuntime, NodeServices, Effect, { Command }, packageJson] = await Promise.all([
-      import("@effect/platform-node/NodeRuntime"),
-      import("@effect/platform-node/NodeServices"),
-      import("effect/Effect"),
-      import("effect/cli"),
-      import("../package.json", { with: { type: "json" } }),
-    ]);
-    Command.run(Command.make("t3"), { version: packageJson.default.version }).pipe(
-      Effect.provide(NodeServices.layer),
-      NodeRuntime.runMain,
-    );
   } else {
     enableCliCompileCache();
     // Windows desktop launches without stdin; attach before reading, except on fast paths using pipes.
