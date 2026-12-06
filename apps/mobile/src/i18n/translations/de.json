@@ -13739,7 +13739,7 @@
   ],
   "172bd168010e1783": "Kein Sprachmodell passt.",
   "15cf1e5f6faf65ee": "Keine Stimme passt.",
-  "15ef136b211cf917": "In Warteschlange",
+  "15ef136b211cf917": "In der Warteschlange",
   "8a868a425257955f": [["queued"], " in der Warteschlange · ", ["running"], " aktiv"],
   "52139c135ff3c4ea": [["queued"], " in der Warteschlange"],
   "1a546fffa5482545": "Checks in der Warteschlange"
