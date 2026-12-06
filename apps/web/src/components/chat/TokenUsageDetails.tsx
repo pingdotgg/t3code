@@ -3,8 +3,9 @@ import {
   formatContextWindowTokens,
   formatPercentage,
 } from "~/lib/contextWindow";
+import { useFormattingLocale } from "../../i18n/I18nProvider";
 
-function lastTurnSummary(usage: ContextWindowSnapshot): string | null {
+function lastTurnSummary(usage: ContextWindowSnapshot, locale: string | undefined): string | null {
   const lastInputTokens = usage.lastInputTokens ?? null;
   const lastCachedInputTokens = usage.lastCachedInputTokens ?? null;
   const lastOutputTokens = usage.lastOutputTokens ?? null;
@@ -12,12 +13,12 @@ function lastTurnSummary(usage: ContextWindowSnapshot): string | null {
   if (lastInputTokens !== null) {
     const cached =
       lastCachedInputTokens !== null && lastCachedInputTokens > 0
-        ? ` (${formatContextWindowTokens(lastCachedInputTokens)} cached)`
+        ? ` (${formatContextWindowTokens(lastCachedInputTokens, locale)} cached)`
         : "";
-    parts.push(`${formatContextWindowTokens(lastInputTokens)} in${cached}`);
+    parts.push(`${formatContextWindowTokens(lastInputTokens, locale)} in${cached}`);
   }
   if (lastOutputTokens !== null) {
-    parts.push(`${formatContextWindowTokens(lastOutputTokens)} out`);
+    parts.push(`${formatContextWindowTokens(lastOutputTokens, locale)} out`);
   }
   return parts.length > 0 ? parts.join(" · ") : null;
 }
@@ -27,7 +28,8 @@ export function TokenUsageDetails(props: { usage: ContextWindowSnapshot; heading
   const usedPercentage = formatPercentage(usage.usedPercentage);
   const maxTokens = usage.maxTokens ?? null;
   const totalTokens = usage.threadTotalTokens;
-  const lastTurn = lastTurnSummary(usage);
+  const locale = useFormattingLocale();
+  const lastTurn = lastTurnSummary(usage, locale);
 
   return (
     <div className="space-y-1.5 leading-tight">
@@ -38,18 +40,18 @@ export function TokenUsageDetails(props: { usage: ContextWindowSnapshot; heading
         <div className="whitespace-nowrap text-xs font-medium text-foreground">
           <span>{usedPercentage}</span>
           <span className="mx-1">⋅</span>
-          <span>{formatContextWindowTokens(usage.usedTokens)}</span>
+          <span>{formatContextWindowTokens(usage.usedTokens, locale)}</span>
           <span>/</span>
-          <span>{formatContextWindowTokens(maxTokens)} context used</span>
+          <span>{formatContextWindowTokens(maxTokens, locale)} context used</span>
         </div>
       ) : (
         <div className="text-xs font-medium text-foreground">
-          {formatContextWindowTokens(usage.usedTokens)} tokens in context
+          {formatContextWindowTokens(usage.usedTokens, locale)} tokens in context
         </div>
       )}
       {totalTokens > usage.usedTokens ? (
         <div className="text-xs text-muted-foreground">
-          Total processed: {formatContextWindowTokens(totalTokens)} tokens
+          Total processed: {formatContextWindowTokens(totalTokens, locale)} tokens
         </div>
       ) : null}
       {lastTurn ? <div className="text-xs text-muted-foreground">Last turn: {lastTurn}</div> : null}

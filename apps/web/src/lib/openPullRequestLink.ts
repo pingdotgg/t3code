@@ -1,8 +1,9 @@
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { parsePullRequestAnchor } from "@t3tools/shared/pullRequestAnchor";
 import type { EnvironmentId, ProjectId, ScopedThreadRef } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
-import { useNavigate } from "@tanstack/react-router";
+import { useNavigate, useRouter } from "@tanstack/react-router";
 import { type MouseEvent } from "react";
 import { msg } from "gt-react";
 
@@ -88,6 +89,7 @@ export function useOpenChangeRequestLink(
   onCommitUnavailable?: () => void,
 ) => boolean {
   const navigate = useNavigate();
+  const router = useRouter();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const openInApp = useClientSettings((settings) => settings.pullRequestLinksOpenInApp);
   const ignoreWhitespace = useClientSettings((settings) => settings.diffIgnoreWhitespace);
@@ -99,13 +101,17 @@ export function useOpenChangeRequestLink(
   const openLink = useOpenLink(threadRef);
   return (event, targetUrl, targetThreadRef, targetEnvironmentId, onCommitUnavailable) => {
     if (!openInApp || shouldOpenPullRequestExternally(event)) return false;
-    const resolvedThreadRef = targetThreadRef ?? threadRef;
+    const clickedThreadRef = targetThreadRef ?? threadRef;
+    const resolvedThreadRef = clickedThreadRef ? rightPanelHostRef(clickedThreadRef) : undefined;
     const resolvedPanelRef = panelRef ?? resolvedThreadRef;
     const openPullRequest = () => {
       const target = pullRequestLinkPanelTarget({
         url: targetUrl,
-        environmentId: resolvedThreadRef?.environmentId ?? targetEnvironmentId,
-        projectId: commitThread?.projectId,
+        environmentId: clickedThreadRef?.environmentId ?? targetEnvironmentId,
+        projectId:
+          (clickedThreadRef && clickedThreadRef !== resolvedThreadRef
+            ? readThreadShell(clickedThreadRef)?.projectId
+            : undefined) ?? commitThread?.projectId,
         primaryEnvironmentId,
         lendHostProject: resolvedPanelRef !== undefined,
       });
@@ -179,6 +185,7 @@ export function useOpenChangeRequestLink(
     if (
       parsedCommit !== null &&
       commitThread &&
+      clickedThreadRef &&
       resolvedThreadRef &&
       commitProject?.environmentId === resolvedThreadRef.environmentId &&
       identity &&
@@ -188,8 +195,14 @@ export function useOpenChangeRequestLink(
       const commit = parsedCommit.link;
       event.preventDefault();
       event.stopPropagation();
+      const hostKey = scopedThreadKey(resolvedThreadRef);
       const userActionRevision = useRightPanelStore.getState().markUserAction(resolvedThreadRef);
       const isLatestOpen = takeLatestDeferredLinkOpen();
+      // Leaving the thread cancels the open for good, so returning before the lookup ends cannot revive it.
+      let leftThread = false;
+      const stopWatchingRoute = router.subscribe("onBeforeLoad", ({ pathChanged }) => {
+        if (pathChanged) leftThread = true;
+      });
       const baseRef = selectThreadBranchBaseRef(useDiffPanelStore.getState(), resolvedThreadRef);
       const selection = selectThreadDiffPanelSelection(
         useDiffPanelStore.getState().byThreadKey,
@@ -206,7 +219,9 @@ export function useOpenChangeRequestLink(
       })
         .then((result) => {
           if (
+            leftThread ||
             !isLatestOpen() ||
+            scopedThreadKey(rightPanelHostRef(clickedThreadRef)) !== hostKey ||
             useRightPanelStore.getState().getUserActionRevision(resolvedThreadRef) !==
               userActionRevision ||
             selectThreadDiffPanelSelection(
@@ -252,7 +267,8 @@ export function useOpenChangeRequestLink(
             threadRef: resolvedThreadRef,
           });
         })
-        .catch((error: unknown) => console.error(error));
+        .catch((error: unknown) => console.error(error))
+        .finally(stopWatchingRoute);
       return true;
     }
     if (!openPullRequest()) return false;

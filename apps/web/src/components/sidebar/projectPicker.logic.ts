@@ -5,7 +5,7 @@ import {
 } from "@t3tools/client-runtime/state/thread-sort";
 
 import type { SidebarThreadSummary } from "../../types";
-import { filterSidebarV2VisibleThreads } from "../Sidebar.logic";
+import { filterVisibleThreadListThreads } from "@t3tools/client-runtime/state/thread-list";
 
 /** Chats newer than this count toward a project's tile rank. */
 export const PROJECT_PICKER_RECENT_WINDOW_MS = 14 * 24 * 60 * 60 * 1000;
@@ -54,11 +54,9 @@ export function summarizeProjectPickerActivity<TThread extends PickerThread>(inp
   }
   const recentSince = input.nowMs - PROJECT_PICKER_RECENT_WINDOW_MS;
   const activity = new Map<string, ProjectPickerActivity>();
-  for (const thread of filterSidebarV2VisibleThreads(
-    input.threads,
-    null,
-    input.delegatedUnderParent,
-  )) {
+  for (const thread of filterVisibleThreadListThreads(input.threads, {
+    delegatedUnderParent: input.delegatedUnderParent,
+  })) {
     const projectKey = projectKeyByRef.get(`${thread.environmentId}\0${thread.projectId}`);
     if (projectKey === undefined) continue;
     const timestamp = getThreadSortTimestamp(thread, "updated_at");

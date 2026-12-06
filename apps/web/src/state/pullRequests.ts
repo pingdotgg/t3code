@@ -49,6 +49,7 @@ import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import {
+  UNDATED_PULL_REQUEST_UPDATED_AT,
   mergePullRequestLists,
   type EnvironmentPullRequestStat,
   type MergedPullRequestList,
@@ -584,7 +585,7 @@ export function threadPullRequestLinkToSummary(
     number: link.number,
     url: link.url,
     // Undated links supply fallback fields and can still establish a final merged state.
-    updatedAt: link.snapshot.updatedAt ?? "1970-01-01T00:00:00.000Z",
+    updatedAt: link.snapshot.updatedAt ?? UNDATED_PULL_REQUEST_UPDATED_AT,
   };
 }
 
@@ -977,8 +978,15 @@ export function usePullRequestTurnRefreshes(
   ).values;
 }
 
-export function usePullRequestTurnRefresh(environmentId: EnvironmentId): number | null {
-  const result = useAtomValue(pullRequestEnvironment.refreshes({ environmentId, input: {} }));
+export function usePullRequestTurnRefresh(
+  environmentId: EnvironmentId,
+  reference?: PullRequestRef | undefined,
+): number | null {
+  const result = useAtomValue(
+    reference === undefined
+      ? pullRequestEnvironment.refreshes({ environmentId, input: {} })
+      : pullRequestEnvironment.refreshesForRef({ environmentId, input: reference }),
+  );
   return AsyncResult.getOrElse(result, () => null);
 }
 

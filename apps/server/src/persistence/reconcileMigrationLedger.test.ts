@@ -178,6 +178,14 @@ describe("reconcileMigrationLedger", () => {
         [127, "WorkflowRunTagIndex"],
         [128, "PullRequestThreadIndex"],
         [129, "WorkflowRunReferenceLookup"],
+        [130, "ScheduledTaskPendingOutcome"],
+        [131, "ScheduledRunPromptIndex"],
+        [132, "RunRestartContinuationIndex"],
+        [133, "PendingSettleScripts"],
+        [134, "CleanMessageSearchIndex"],
+        [135, "WorkflowRunResultPreviews"],
+        [136, "DropCommandReceiptSequenceIndex"],
+        [137, "StripStoredToolOutputImageBytes"],
       ]);
       assert.deepStrictEqual(yield* readLedger, migrationManifest);
 
@@ -273,7 +281,7 @@ describe("reconcileMigrationLedger", () => {
           90,
           91,
           92,
-          ...range(93, 130),
+          ...range(93, 138),
         ],
       );
       assert.deepStrictEqual(yield* readLedger, migrationManifest);

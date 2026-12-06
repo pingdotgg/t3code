@@ -31,6 +31,7 @@ import {
   formatContextWindowTokens,
   latestProviderTurnTokenUsage,
 } from "../lib/contextWindow";
+import { useFormattingLocale } from "../i18n/I18nProvider";
 import { makePausableAtomRegistry } from "../lib/pausableAtomRegistry";
 import { observeResize } from "../lib/observeResize";
 import {
@@ -116,6 +117,7 @@ function reportTileActionFailure(title: string, result: AtomCommandResult<unknow
 
 /** Its own component so streaming usage updates re-render this badge, not the whole tile. */
 function TileTokenCount({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
+  const formattingLocale = useFormattingLocale();
   const projection = useQuietThreadProjection(threadRef)?.projection ?? null;
   const items = useQuietThreadVisibleTurnItems(threadRef);
   const providerThread = projection?.providerThreads.find(
@@ -128,7 +130,7 @@ function TileTokenCount({ threadRef }: { readonly threadRef: ScopedThreadRef }) 
     projection?.providerTurns ?? [],
   );
   if (usage === null) return null;
-  const tokens = formatContextWindowTokens(usage.threadTotalTokens);
+  const tokens = formatContextWindowTokens(usage.threadTotalTokens, formattingLocale);
   return (
     <Tooltip>
       <TooltipTrigger

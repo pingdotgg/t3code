@@ -6,7 +6,7 @@ import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2Pe
 import { effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 
-import { filterSidebarV2VisibleThreads } from "../components/Sidebar.logic";
+import { filterVisibleThreadListThreads } from "@t3tools/client-runtime/state/thread-list";
 
 /** Chat tiles read best a little taller than wide; the grid is chosen to land near this. */
 const TARGET_TILE_ASPECT = 0.9;
@@ -42,7 +42,9 @@ export function selectTileWallThreads(input: {
   readonly now?: string;
 }): ReadonlyArray<EnvironmentThreadShell> {
   const now = input.now ?? new Date().toISOString();
-  return filterSidebarV2VisibleThreads(input.threads, null, input.delegatedUnderParent)
+  return filterVisibleThreadListThreads(input.threads, {
+    delegatedUnderParent: input.delegatedUnderParent,
+  })
     .filter(
       (thread) =>
         thread.deletedAt === null &&

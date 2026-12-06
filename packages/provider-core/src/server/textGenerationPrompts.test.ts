@@ -7,7 +7,7 @@ import {
   normalizeCliError,
   sanitizeThreadTitle,
 } from "./textGenerationUtils.ts";
-import { buildThreadTitlePrompt } from "./textGenerationPrompts.ts";
+import { buildPrContentPrompt, buildThreadTitlePrompt } from "./textGenerationPrompts.ts";
 
 describe("normalizeCliError", () => {
   it("does not expose CLI failure details in the public error message", () => {
@@ -94,5 +94,31 @@ describe("buildThreadTitlePrompt", () => {
       // Fork: the default length rule is shorter than upstream's 3-8 words.
       "2-6 words, at most 36 characters.",
     );
+  });
+});
+
+describe("buildPrContentPrompt", () => {
+  const change = {
+    baseBranch: "main",
+    headBranch: "feature/subtract",
+    commitSummary: "Add subtract helper",
+    diffSummary: "math.ts | 4 ++++",
+    diffPatch: "+export function subtract(a: number, b: number) {",
+  };
+  const requiredHeadings =
+    "body must be markdown and include headings '## Summary' and '## Testing'";
+
+  it("lets custom instructions replace the default body format", () => {
+    const { prompt } = buildPrContentPrompt({
+      ...change,
+      policy: {
+        kind: "custom",
+        inferRepositoryConventions: false,
+        changeRequestInstructions:
+          "Always leave the PR/MR description completely empty. Do not include headings, summaries, testing notes, or attribution.",
+      },
+    });
+    expect(prompt).toContain("Always leave the PR/MR description completely empty.");
+    expect(prompt).not.toContain(requiredHeadings);
   });
 });

@@ -115,10 +115,13 @@ export const HEADER_USAGE_STAT_DEFINITIONS: ReadonlyArray<HeaderUsageStatDefinit
   },
 ];
 
-function contextTooltip(contextWindow: ContextWindowSnapshot): string | undefined {
+function contextTooltip(
+  contextWindow: ContextWindowSnapshot,
+  locale: string | undefined,
+): string | undefined {
   const percentage = formatPercentage(contextWindow.usedPercentage);
   if (contextWindow.maxTokens == null || !percentage) return undefined;
-  return `${percentage} of the ${formatContextWindowTokens(contextWindow.maxTokens)} context window used`;
+  return `${percentage} of the ${formatContextWindowTokens(contextWindow.maxTokens, locale)} context window used`;
 }
 
 export function selectHeaderUsageStatsVisibility(
@@ -313,6 +316,8 @@ export function selectHeaderUsageStats(input: {
   readonly geminiUsage?: HeaderGeminiUsage | null;
   readonly stockQuote?: StockQuoteResult;
   readonly stockSymbol?: string;
+  /** From `useFormattingLocale()`. */
+  readonly locale?: string | undefined;
 }): HeaderUsageStatItem[] {
   const { visibility, contextWindow, claudeUsage } = input;
   const codexUsage = input.codexUsage ?? null;
@@ -384,12 +389,12 @@ export function selectHeaderUsageStats(input: {
       }
       case "context": {
         if (contextWindow) {
-          const tooltip = contextTooltip(contextWindow);
+          const tooltip = contextTooltip(contextWindow, input.locale);
           stats.push({
             id: definition.id,
             label: "Context",
             shortLabel: "Ctx",
-            value: formatContextWindowTokens(contextWindow.usedTokens),
+            value: formatContextWindowTokens(contextWindow.usedTokens, input.locale),
             colorClass: definition.colorClass,
             ...(tooltip ? { tooltip } : {}),
           });
@@ -487,13 +492,14 @@ export function selectHeaderUsageBadges(input: {
   readonly stats: ReadonlyArray<HeaderUsageStatItem>;
   readonly contextWindow: ContextWindowSnapshot | null;
   readonly claudeUsage: HeaderClaudeUsage | null;
+  readonly locale?: string | undefined;
 }): { readonly tokens: boolean; readonly claudeLimit: HeaderUsageLimit | null } {
   const { stats, contextWindow, claudeUsage } = input;
   const shown = new Set(stats.map((stat) => stat.id));
   const contextStat = stats.find((stat) => stat.id === "context");
   const tokens =
     contextWindow !== null &&
-    contextStat?.value !== formatContextWindowTokens(contextWindow.threadTotalTokens);
+    contextStat?.value !== formatContextWindowTokens(contextWindow.threadTotalTokens, input.locale);
   let claudeLimit: HeaderUsageLimit | null = null;
   for (const limit of claudeUsage?.limits ?? []) {
     if (shown.has(LIMIT_STAT_IDS[limit.kind])) continue;
