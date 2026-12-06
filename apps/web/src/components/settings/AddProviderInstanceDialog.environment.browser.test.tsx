@@ -2,6 +2,7 @@ import { EnvironmentId, ProviderDriverKind, type AcpRegistrySearchAgent } from "
 import { page, userEvent } from "vite-plus/test/browser";
 import { describe, expect, it, vi } from "vite-plus/test";
 
+import "~/index.css";
 import { act, render } from "../../../test/render";
 
 const actions = vi.hoisted(() => ({
@@ -81,6 +82,21 @@ vi.mock(import("./ProviderWizardAuthenticationStep"), async (original) => ({
       {props.environmentId}/{props.instanceId}
       <button type="button" onClick={props.onFinish}>
         Finish sign-in
+      </button>
+    </section>
+  ),
+}));
+vi.mock(import("./ProviderSetupSection"), async (original) => ({
+  ...(await original()),
+  ProviderWizardAntigravitySetupStep: (props: {
+    environmentId: string;
+    instanceId: string;
+    onFinish: () => void;
+  }) => (
+    <section aria-label="Antigravity setup step">
+      {props.environmentId}/{props.instanceId}
+      <button type="button" onClick={props.onFinish}>
+        Finish Antigravity setup
       </button>
     </section>
   ),
@@ -241,5 +257,39 @@ describe("AddProviderInstanceDialog environment routing", () => {
     });
     expect(actions.onOpenChange).toHaveBeenCalledWith(false);
     expect(signInStep()).toBeNull();
+  });
+
+  it("advances Antigravity into the in-dialog setup step and keeps the footer visible at 600px and 900px heights", async () => {
+    setup();
+    await page.viewport(1024, 600);
+    await using _screen = await render(dialog());
+    const cancelAt600 = page.getByRole("button", { name: "Cancel" });
+    await expect.element(cancelAt600).toBeVisible();
+    expect(cancelAt600.element().getBoundingClientRect().bottom).toBeLessThanOrEqual(600);
+
+    await page.viewport(1024, 900);
+    await expect.element(cancelAt600).toBeVisible();
+    expect(cancelAt600.element().getBoundingClientRect().bottom).toBeLessThanOrEqual(900);
+
+    await page.viewport(1024, 600);
+    await userEvent.click(page.getByRole("radio", { name: "Antigravity" }));
+    await click("Next");
+    await click("Next");
+    await click("Continue to setup");
+
+    expect(settingsHooks.mutate).toHaveBeenCalledWith({
+      operation: "create",
+      instanceId: "antigravity",
+      instance: {
+        driver: ProviderDriverKind.make("antigravity"),
+        enabled: true,
+        displayName: "Antigravity",
+      },
+    });
+    expect(actions.onOpenChange).not.toHaveBeenCalled();
+    const setupStep = document.querySelector('[aria-label="Antigravity setup step"]');
+    expect(setupStep?.textContent).toContain("remote-device/antigravity");
+    await click("Finish Antigravity setup");
+    expect(actions.onOpenChange).toHaveBeenCalledWith(false);
   });
 });
