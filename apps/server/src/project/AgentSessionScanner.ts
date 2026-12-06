@@ -1963,6 +1963,7 @@ export const make = Effect.gen(function* () {
         return leftDefault - rightDefault;
       });
       const homes: Array<{ homePath: string; providerInstanceId: ProviderInstanceId }> = [];
+      const legacyHomes: Array<{ homePath: string; providerInstanceId: ProviderInstanceId }> = [];
       const seenHomes = new Set<string>();
       for (const { instanceId, config: instance } of instances) {
         const environmentHome = (name: "CLAUDE_CONFIG_DIR" | "CODEX_HOME") => {
@@ -2000,6 +2001,9 @@ export const make = Effect.gen(function* () {
               config.value,
             ).pipe(Effect.provideService(Path.Path, path));
             homePath = layout.effectiveHomePath ?? layout.sharedHomePath;
+            if (layout.sharedHomePath !== homePath) {
+              legacyHomes.push({ homePath: layout.sharedHomePath, providerInstanceId: instanceId });
+            }
           } else {
             const codexHome = environmentHome("CODEX_HOME");
             const codexSettings =
@@ -2019,6 +2023,13 @@ export const make = Effect.gen(function* () {
         if (seenHomes.has(homeKey)) continue;
         seenHomes.add(homeKey);
         homes.push({ homePath, providerInstanceId: instanceId });
+      }
+      // Keep pre-upgrade managed history discoverable when no CLI Codex instance owns sharedHome.
+      for (const legacy of legacyHomes) {
+        const homeKey = `${source}\0${yield* directoryIdentity(legacy.homePath)}`;
+        if (seenHomes.has(homeKey)) continue;
+        seenHomes.add(homeKey);
+        homes.push(legacy);
       }
 
       const transcriptCandidates: Array<TranscriptCandidate> = [];
@@ -2061,9 +2072,19 @@ export const make = Effect.gen(function* () {
         }
         starved = starved.filter((index) => discovered[index]!.truncated);
       }
+      const seenCodexRelativePaths = new Set<string>();
       for (const result of discovered) {
         truncated ||= result.truncated;
-        transcriptCandidates.push(...result.transcripts);
+        for (const transcript of result.transcripts) {
+          if (source === "codex") {
+            // Managed upgrade copies legacy rollouts into effectiveHomePath at the same relative
+            // path; primary homes are scanned first, so keep the managed copy once per owner.
+            const dedupeKey = `${transcript.providerInstanceId}\0${path.relative(transcript.homePath, transcript.filePath)}`;
+            if (seenCodexRelativePaths.has(dedupeKey)) continue;
+            seenCodexRelativePaths.add(dedupeKey);
+          }
+          transcriptCandidates.push(transcript);
+        }
       }
 
       transcriptCandidates.sort(

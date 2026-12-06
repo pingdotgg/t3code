@@ -3,12 +3,16 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 
 import { CodexSettings } from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
   CodexShadowHomeEntryConflictError,
+  CodexShadowHomeFileSystemError,
   CodexShadowHomePathConflictError,
+  codexHomeLaunchArgs,
   materializeCodexShadowHome,
   resolveCodexHomeLayout,
 } from "./CodexHomeLayout.ts";
@@ -83,7 +87,14 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
           sharedHomePath: sharedHome,
           effectiveHomePath: shadowHome,
           continuationKey: `codex:home:${shadowHome}:provider:openai_token_sharing`,
+          modelProvider: "openai_token_sharing",
         });
+        expect(codexHomeLaunchArgs(path, layout, "")).toContain(
+          "marketplaces.openai-bundled.source=",
+        );
+        expect(codexHomeLaunchArgs(path, layout, "")).toContain(
+          path.join(shadowHome, ".tmp", "bundled-marketplaces", "openai-bundled"),
+        );
       }),
     );
   });
@@ -294,8 +305,27 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
           yield* writeTextFile(path.join(sharedHome, "config.toml"), 'model = "gpt-5.4"\n');
           yield* writeTextFile(path.join(sharedHome, "AGENTS.md"), "# Shared rules\n");
           yield* writeTextFile(
+            path.join(
+              sharedHome,
+              ".tmp",
+              "bundled-marketplaces",
+              "openai-bundled",
+              "marketplace.json",
+            ),
+            '{"name":"openai-bundled"}\n',
+          );
+          yield* writeTextFile(path.join(sharedHome, ".tmp", "git-scratch", "tmp.txt"), "scratch");
+          yield* writeTextFile(
             path.join(sharedHome, "sessions", "2026", "12", "06", "rollout-shared.jsonl"),
-            "{}\n",
+            `${JSON.stringify({ type: "session_meta", payload: { id: "std-1", model_provider: "openai" } })}\n`,
+          );
+          yield* writeTextFile(
+            path.join(sharedHome, "sessions", "2026", "12", "06", "rollout-managed.jsonl"),
+            `${JSON.stringify({ type: "session_meta", payload: { id: "mgd-1", model_provider: "openai_token_sharing" } })}\n{"type":"turn"}\n`,
+          );
+          yield* writeTextFile(
+            path.join(sharedHome, "archived_sessions", "rollout-archived-managed.jsonl"),
+            `${JSON.stringify({ type: "session_meta", payload: { id: "mgd-2", model_provider: "openai_token_sharing" } })}\n`,
           );
           yield* writeTextFile(path.join(sharedHome, "state_5.sqlite"), "shared-db");
           yield* writeTextFile(path.join(sharedHome, "session_index.jsonl"), "{}\n");
@@ -307,6 +337,7 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
             path.join(sharedHome, "sessions"),
             path.join(shadowHome, "sessions"),
           );
+          yield* fileSystem.symlink(path.join(sharedHome, ".tmp"), path.join(shadowHome, ".tmp"));
           yield* fileSystem.symlink(
             path.join(sharedHome, "state_5.sqlite"),
             path.join(shadowHome, "state_5.sqlite"),
@@ -342,9 +373,33 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
           expect(yield* fileSystem.readLink(path.join(shadowHome, "mcp-oauth-locks"))).toBe(
             path.join(sharedHome, "mcp-oauth-locks"),
           );
+          expect(
+            yield* fileSystem.readLink(path.join(shadowHome, ".tmp", "bundled-marketplaces")),
+          ).toBe(path.join(sharedHome, ".tmp", "bundled-marketplaces"));
+          expect(yield* fileSystem.exists(path.join(shadowHome, ".tmp", "git-scratch"))).toBe(
+            false,
+          );
 
-          // Session and SQLite symlinks were removed without deleting shared targets.
-          expect(yield* fileSystem.exists(path.join(shadowHome, "sessions"))).toBe(false);
+          // Session and SQLite symlinks were detached; only managed rollouts were migrated locally.
+          const sessionsLinkResult = yield* fileSystem
+            .readLink(path.join(shadowHome, "sessions"))
+            .pipe(Effect.result);
+          expect(sessionsLinkResult._tag).toBe("Failure");
+          expect(
+            yield* fileSystem.readFileString(
+              path.join(shadowHome, "sessions", "2026", "12", "06", "rollout-managed.jsonl"),
+            ),
+          ).toContain("openai_token_sharing");
+          expect(
+            yield* fileSystem.exists(
+              path.join(shadowHome, "archived_sessions", "rollout-archived-managed.jsonl"),
+            ),
+          ).toBe(true);
+          expect(
+            yield* fileSystem.exists(
+              path.join(shadowHome, "sessions", "2026", "12", "06", "rollout-shared.jsonl"),
+            ),
+          ).toBe(false);
           expect(yield* fileSystem.exists(path.join(shadowHome, "state_5.sqlite"))).toBe(false);
           expect(yield* fileSystem.exists(path.join(shadowHome, "session_index.jsonl"))).toBe(
             false,
@@ -360,6 +415,146 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
           );
           expect(yield* fileSystem.readFileString(path.join(shadowHome, "local-note.txt"))).toBe(
             "keep-local",
+          );
+        }),
+    );
+
+    it.effect(
+      "configOverlay copies and refreshes shared config files on Windows without symlink privileges, and propagates junction errors",
+      () =>
+        Effect.gen(function* () {
+          const realFs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const sharedHome = yield* makeTempDir("t3code-codex-win-shared-");
+          const shadowRoot = yield* makeTempDir("t3code-codex-win-shadow-");
+          const shadowHome = path.join(shadowRoot, "shadow");
+
+          yield* writeTextFile(path.join(sharedHome, "config.toml"), 'model = "gpt-5.4"\n');
+          yield* writeTextFile(path.join(sharedHome, "AGENTS.md"), "# Initial rules\n");
+
+          const epermFs: FileSystem.FileSystem = {
+            ...realFs,
+            symlink: (_from, to) =>
+              Effect.fail(
+                PlatformError.systemError({
+                  _tag: "PermissionDenied",
+                  module: "FileSystem",
+                  method: "symlink",
+                  pathOrDescriptor: to,
+                  cause: Object.assign(new Error("EPERM"), { code: "EPERM" }),
+                }),
+              ),
+          };
+
+          const layout = yield* resolveCodexHomeLayout(
+            decodeCodexSettings({
+              homePath: sharedHome,
+              shadowHomePath: shadowHome,
+            }),
+            { mode: "configOverlay", modelProvider: "openai_token_sharing" },
+          );
+
+          yield* materializeCodexShadowHome(layout).pipe(
+            Effect.provideService(FileSystem.FileSystem, epermFs),
+            Effect.provideService(HostProcess.Platform, "win32"),
+          );
+
+          expect(yield* realFs.readFileString(path.join(shadowHome, "config.toml"))).toBe(
+            'model = "gpt-5.4"\n',
+          );
+          expect(yield* realFs.readFileString(path.join(shadowHome, "AGENTS.md"))).toBe(
+            "# Initial rules\n",
+          );
+
+          // Shared file updates refresh the copied files; deletions remove unmodified copies.
+          yield* writeTextFile(path.join(sharedHome, "config.toml"), 'model = "gpt-5.5"\n');
+          yield* realFs.remove(path.join(sharedHome, "AGENTS.md"));
+
+          yield* materializeCodexShadowHome(layout).pipe(
+            Effect.provideService(FileSystem.FileSystem, epermFs),
+            Effect.provideService(HostProcess.Platform, "win32"),
+          );
+
+          expect(yield* realFs.readFileString(path.join(shadowHome, "config.toml"))).toBe(
+            'model = "gpt-5.5"\n',
+          );
+          expect(yield* realFs.exists(path.join(shadowHome, "AGENTS.md"))).toBe(false);
+
+          // Junction creation errors must propagate rather than being silently ignored.
+          const brokenShadow = path.join(shadowRoot, "broken-shadow");
+          const brokenLayout = yield* resolveCodexHomeLayout(
+            decodeCodexSettings({
+              homePath: sharedHome,
+              shadowHomePath: brokenShadow,
+            }),
+            { mode: "configOverlay", modelProvider: "openai_token_sharing" },
+          );
+          const failingStatFs: FileSystem.FileSystem = {
+            ...epermFs,
+            stat: (target) =>
+              target.endsWith("skills")
+                ? Effect.fail(
+                    PlatformError.systemError({
+                      _tag: "PermissionDenied",
+                      module: "FileSystem",
+                      method: "stat",
+                      pathOrDescriptor: target,
+                    }),
+                  )
+                : realFs.stat(target),
+          };
+          const error = yield* materializeCodexShadowHome(brokenLayout).pipe(
+            Effect.provideService(FileSystem.FileSystem, failingStatFs),
+            Effect.provideService(HostProcess.Platform, "win32"),
+            Effect.flip,
+          );
+          expect(error).toBeInstanceOf(CodexShadowHomeFileSystemError);
+        }),
+    );
+
+    it.effect.skipIf(!symlinksSupported)(
+      "treats concurrent EEXIST symlink creation for the same target as idempotent",
+      () =>
+        Effect.gen(function* () {
+          const realFs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const sharedHome = yield* makeTempDir("t3code-codex-race-shared-");
+          const shadowRoot = yield* makeTempDir("t3code-codex-race-shadow-");
+          const shadowHome = path.join(shadowRoot, "shadow");
+          yield* writeTextFile(path.join(sharedHome, "config.toml"), 'model = "gpt-5.4"\n');
+
+          const racingFs: FileSystem.FileSystem = {
+            ...realFs,
+            symlink: (from, to) =>
+              realFs.symlink(from, to).pipe(
+                Effect.andThen(
+                  Effect.fail(
+                    PlatformError.systemError({
+                      _tag: "AlreadyExists",
+                      module: "FileSystem",
+                      method: "symlink",
+                      pathOrDescriptor: to,
+                      cause: Object.assign(new Error("EEXIST"), { code: "EEXIST" }),
+                    }),
+                  ),
+                ),
+              ),
+          };
+
+          const layout = yield* resolveCodexHomeLayout(
+            decodeCodexSettings({
+              homePath: sharedHome,
+              shadowHomePath: shadowHome,
+            }),
+            { mode: "configOverlay", modelProvider: "openai_token_sharing" },
+          );
+
+          yield* materializeCodexShadowHome(layout).pipe(
+            Effect.provideService(FileSystem.FileSystem, racingFs),
+          );
+
+          expect(yield* realFs.readLink(path.join(shadowHome, "config.toml"))).toBe(
+            path.join(sharedHome, "config.toml"),
           );
         }),
     );

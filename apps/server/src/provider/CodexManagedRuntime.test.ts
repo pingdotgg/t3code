@@ -142,6 +142,10 @@ it.live.each(
           const args = codexAppServerArgs(effective.config.launchArgs);
           assert.include(args, 'model_provider="openai_token_sharing"');
           assert.include(args, `sqlite_home=${JSON.stringify(effective.config.homePath)}`);
+          assert.include(
+            args,
+            `marketplaces.openai-bundled.source=${JSON.stringify(path.join(effective.config.homePath, ".tmp", "bundled-marketplaces", "openai-bundled"))}`,
+          );
           const provider = args.find((arg) =>
             arg.startsWith("model_providers.openai_token_sharing="),
           )!;

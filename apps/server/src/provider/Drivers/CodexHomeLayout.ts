@@ -1,8 +1,9 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off - Effect's symlink has no type argument, and Windows needs a junction to link without elevation.
+// @effect-diagnostics-next-line nodeBuiltinImport:off - Effect's symlink has no type argument, Windows needs junctions without elevation, and bounded first-line reads use a file handle.
 import * as NodeFSP from "node:fs/promises";
 import { ProviderDriverKind, type CodexSettings } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as PlatformError from "effect/PlatformError";
@@ -15,6 +16,7 @@ export interface CodexHomeLayout {
   readonly sharedHomePath: string;
   readonly effectiveHomePath: string | undefined;
   readonly continuationKey: string;
+  readonly modelProvider?: string;
 }
 
 export interface ResolveCodexHomeLayoutOptions {
@@ -113,19 +115,51 @@ export const resolveCodexHomeLayout = Effect.fn("resolveCodexHomeLayout")(functi
     sharedHomePath,
     effectiveHomePath,
     continuationKey,
+    ...(options?.modelProvider ? { modelProvider: options.modelProvider } : {}),
   };
 });
 
 // Codex accepts bundled plugins only from this path under CODEX_HOME. The shared
 // config names the original home, so shadow homes must override it through their .tmp link.
 const BUNDLED_MARKETPLACE = "openai-bundled";
+const BUNDLED_MARKETPLACES_DIR = "bundled-marketplaces";
+const SHARED_CONFIG_COPIES_MANIFEST = ".t3-shared-config-copies.json";
+const LEGACY_ROLLOUT_MIGRATION_MARKER = ".t3-legacy-rollouts-migrated.json";
+const LEGACY_ROLLOUT_SUBDIRECTORIES = ["sessions", "archived_sessions"] as const;
+const ROLLOUT_HEADER_BYTES = 64 * 1024;
+
+const SharedConfigCopiesSchema = Schema.fromJsonString(Schema.Record(Schema.String, Schema.String));
+const decodeSharedConfigCopies = Schema.decodeUnknownOption(SharedConfigCopiesSchema);
+const encodeSharedConfigCopies = Schema.encodeSync(SharedConfigCopiesSchema);
+
+const LegacyRolloutMigrationMarkerSchema = Schema.fromJsonString(
+  Schema.Struct({
+    version: Schema.Literal(1),
+    sharedHomePath: Schema.String,
+    modelProvider: Schema.String,
+  }),
+);
+const decodeLegacyRolloutMigrationMarker = Schema.decodeUnknownOption(
+  LegacyRolloutMigrationMarkerSchema,
+);
+const encodeLegacyRolloutMigrationMarker = Schema.encodeSync(LegacyRolloutMigrationMarkerSchema);
+
+const RolloutSessionMetaLineSchema = Schema.fromJsonString(
+  Schema.Struct({
+    type: Schema.Literal("session_meta"),
+    payload: Schema.Struct({
+      model_provider: Schema.String,
+    }),
+  }),
+);
+const decodeRolloutSessionMetaLine = Schema.decodeUnknownOption(RolloutSessionMetaLineSchema);
 
 const quoteCliArg = (value: string) => `"${value.replace(/["\\$`]/g, "\\$&")}"`;
 
 export function codexHomeLaunchArgs(path: Path.Path, layout: CodexHomeLayout, launchArgs: string) {
   const homePath = layout.effectiveHomePath;
-  if (layout.mode !== "authOverlay" || homePath === undefined) return launchArgs;
-  const source = path.join(homePath, ".tmp", "bundled-marketplaces", BUNDLED_MARKETPLACE);
+  if (layout.mode === "direct" || homePath === undefined) return launchArgs;
+  const source = path.join(homePath, ".tmp", BUNDLED_MARKETPLACES_DIR, BUNDLED_MARKETPLACE);
   const setting = `marketplaces.${BUNDLED_MARKETPLACE}.source=${JSON.stringify(source)}`;
   const override = `-c ${quoteCliArg(setting)}`;
   // User launch args come last so an explicit source still wins.
@@ -141,7 +175,17 @@ export class CodexShadowHomeFileSystemError extends Schema.TaggedError<CodexShad
   "CodexShadowHomeFileSystemError",
   {
     ...CodexShadowHomeContext,
-    operation: Schema.Literals(["readLink", "makeDirectory", "readDirectory", "remove", "symlink"]),
+    operation: Schema.Literals([
+      "readLink",
+      "makeDirectory",
+      "readDirectory",
+      "remove",
+      "symlink",
+      "stat",
+      "readFile",
+      "writeFile",
+      "copyFile",
+    ]),
     path: Schema.String,
     targetPath: Schema.optional(Schema.String),
     entryName: Schema.optional(Schema.String),
@@ -280,6 +324,20 @@ const removePrivateSymlink = Effect.fn("CodexHomeLayout.removePrivateSymlink")(f
   }
 });
 
+function isAlreadyExistsError(error: unknown): boolean {
+  if (
+    typeof error === "object" &&
+    error !== null &&
+    "reason" in error &&
+    typeof error.reason === "object" &&
+    error.reason !== null
+  ) {
+    if ("_tag" in error.reason && error.reason._tag === "AlreadyExists") return true;
+    if ("cause" in error.reason) return isAlreadyExistsError(error.reason.cause);
+  }
+  return typeof error === "object" && error !== null && "code" in error && error.code === "EEXIST";
+}
+
 function isPermissionDeniedError(error: PlatformError.PlatformError): boolean {
   if (error.reason._tag === "PermissionDenied") return true;
   const cause = error.reason.cause;
@@ -335,6 +393,8 @@ const ensureSymlink = Effect.fn("CodexHomeLayout.ensureSymlink")(function* (inpu
   readonly effectiveHomePath: string;
   readonly entryName: string;
   readonly mode: "authOverlay" | "configOverlay";
+  readonly copiedFiles?: Map<string, string>;
+  readonly onCopiedFilesMutated?: () => void;
 }): Effect.fn.Return<void, CodexShadowHomeError, Path.Path> {
   const path = yield* Path.Path;
   const platform = yield* HostProcess.Platform;
@@ -345,44 +405,83 @@ const ensureSymlink = Effect.fn("CodexHomeLayout.ensureSymlink")(function* (inpu
     linkPath: link,
   });
 
-  const symlinkError = (cause: unknown) =>
+  const fsError = (
+    operation: CodexShadowHomeFileSystemError["operation"],
+    filePath: string,
+    cause: unknown,
+    targetPath?: string,
+  ) =>
     new CodexShadowHomeFileSystemError({
       sharedHomePath: input.sharedHomePath,
       effectiveHomePath: input.effectiveHomePath,
-      operation: "symlink",
-      path: link,
-      targetPath: target,
+      operation,
+      path: filePath,
+      ...(targetPath === undefined ? {} : { targetPath }),
       entryName: input.entryName,
       cause,
     });
+
+  const symlinkError = (cause: unknown) => fsError("symlink", link, cause, target);
+
+  const verifyConcurrentLinkOrFail = (originalError: CodexShadowHomeError) =>
+    readLinkState({ ...input, linkPath: link }).pipe(
+      Effect.flatMap((current) =>
+        current._tag === "Symlink" &&
+        samePath(platform, path.resolve(path.dirname(link), current.target), path.resolve(target))
+          ? Effect.void
+          : Effect.fail(originalError),
+      ),
+    );
+
+  const syncCopiedFile = Effect.gen(function* () {
+    const source = yield* input.fileSystem
+      .readFileString(target)
+      .pipe(Effect.mapError((cause) => fsError("readFile", target, cause)));
+    const copiedFiles = input.copiedFiles;
+    const previous = copiedFiles?.get(input.entryName);
+    if (previous !== undefined) {
+      const current = yield* input.fileSystem
+        .readFileString(link)
+        .pipe(Effect.mapError((cause) => fsError("readFile", link, cause)));
+      // Keep local edits to a copied file untouched; refresh unmodified copies from sharedHome.
+      if (current !== previous) return;
+      if (current === source) return;
+    }
+    yield* input.fileSystem
+      .writeFileString(link, source)
+      .pipe(Effect.mapError((cause) => fsError("writeFile", link, cause, target)));
+    copiedFiles?.set(input.entryName, source);
+    input.onCopiedFilesMutated?.();
+  });
 
   const createLink: Effect.Effect<void, CodexShadowHomeError> = input.fileSystem
     .symlink(target, link)
     .pipe(
       Effect.catchTags({
         PlatformError: (cause) => {
+          if (isAlreadyExistsError(cause)) {
+            return verifyConcurrentLinkOrFail(symlinkError(cause));
+          }
           if (
             input.mode === "configOverlay" &&
             platform === "win32" &&
             isPermissionDeniedError(cause)
           ) {
             return input.fileSystem.stat(target).pipe(
+              Effect.mapError((statCause) => fsError("stat", target, statCause)),
               Effect.flatMap((info) =>
                 info.type === "Directory"
                   ? Effect.tryPromise({
                       try: () => NodeFSP.symlink(target, link, "junction"),
-                      catch: symlinkError,
-                    })
-                  : Effect.logDebug(
-                      "Skipped linking shared Codex config file without symlink privileges.",
-                      { link, target },
-                    ),
-              ),
-              Effect.catch(() =>
-                Effect.logDebug(
-                  "Skipped linking shared Codex config entry without symlink privileges.",
-                  { link, target },
-                ),
+                      catch: (junctionCause) => ({ junctionCause }),
+                    }).pipe(
+                      Effect.catch(({ junctionCause }) =>
+                        isAlreadyExistsError(junctionCause)
+                          ? verifyConcurrentLinkOrFail(symlinkError(junctionCause))
+                          : Effect.fail(symlinkError(junctionCause)),
+                      ),
+                    )
+                  : syncCopiedFile,
               ),
             );
           }
@@ -392,6 +491,9 @@ const ensureSymlink = Effect.fn("CodexHomeLayout.ensureSymlink")(function* (inpu
     );
 
   if (state._tag === "NotSymlink") {
+    if (input.mode === "configOverlay" && input.copiedFiles?.has(input.entryName)) {
+      return yield* syncCopiedFile;
+    }
     if (!REPLACEABLE_SHARED_RUNTIME_ENTRIES.has(input.entryName)) {
       return yield* new CodexShadowHomeEntryConflictError({
         sharedHomePath: input.sharedHomePath,
@@ -447,7 +549,7 @@ const ensureSymlink = Effect.fn("CodexHomeLayout.ensureSymlink")(function* (inpu
   }
 
   const resolvedExisting = path.resolve(path.dirname(link), state.target);
-  if (resolvedExisting !== target) {
+  if (!samePath(platform, resolvedExisting, path.resolve(target))) {
     yield* input.fileSystem.remove(link).pipe(
       Effect.catchTags({
         PlatformError: (cause) =>
@@ -464,6 +566,150 @@ const ensureSymlink = Effect.fn("CodexHomeLayout.ensureSymlink")(function* (inpu
     yield* createLink;
   }
 });
+
+const readFirstLine = (filePath: string) =>
+  Effect.promise(async () => {
+    try {
+      const handle = await NodeFSP.open(filePath, "r");
+      try {
+        const buffer = Buffer.allocUnsafe(ROLLOUT_HEADER_BYTES);
+        const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
+        const chunk = buffer.toString("utf8", 0, bytesRead);
+        const newlineIndex = chunk.indexOf("\n");
+        return (newlineIndex === -1 ? chunk : chunk.slice(0, newlineIndex)).trim();
+      } finally {
+        await handle.close();
+      }
+    } catch {
+      return "";
+    }
+  });
+
+const migrateLegacyManagedRollouts = Effect.fn("CodexHomeLayout.migrateLegacyManagedRollouts")(
+  function* (input: {
+    readonly fileSystem: FileSystem.FileSystem;
+    readonly sharedHomePath: string;
+    readonly effectiveHomePath: string;
+    readonly modelProvider: string;
+  }): Effect.fn.Return<void, CodexShadowHomeError, Path.Path> {
+    const path = yield* Path.Path;
+    const platform = yield* HostProcess.Platform;
+    const markerPath = path.join(input.effectiveHomePath, LEGACY_ROLLOUT_MIGRATION_MARKER);
+    const existingMarker = yield* input.fileSystem.readFileString(markerPath).pipe(
+      Effect.map((content) => decodeLegacyRolloutMigrationMarker(content)),
+      Effect.orElseSucceed(() => Option.none()),
+    );
+    if (
+      Option.isSome(existingMarker) &&
+      samePath(platform, existingMarker.value.sharedHomePath, input.sharedHomePath) &&
+      existingMarker.value.modelProvider === input.modelProvider
+    ) {
+      return;
+    }
+
+    const pendingDirs: Array<{ readonly sourceDir: string; readonly destDir: string }> =
+      LEGACY_ROLLOUT_SUBDIRECTORIES.map((subdirectory) => ({
+        sourceDir: path.join(input.sharedHomePath, subdirectory),
+        destDir: path.join(input.effectiveHomePath, subdirectory),
+      }));
+
+    while (pendingDirs.length > 0) {
+      const current = pendingDirs.pop()!;
+      const dirEntries = yield* input.fileSystem.readDirectory(current.sourceDir).pipe(
+        Effect.catchTags({
+          PlatformError: (cause) =>
+            cause.reason._tag === "NotFound"
+              ? Effect.succeed<ReadonlyArray<string>>([])
+              : Effect.logWarning(
+                  "Could not read legacy Codex sessions directory during migration.",
+                  { path: current.sourceDir, cause },
+                ).pipe(Effect.as<ReadonlyArray<string>>([])),
+        }),
+      );
+      for (const entryName of dirEntries) {
+        const sourceEntry = path.join(current.sourceDir, entryName);
+        const destEntry = path.join(current.destDir, entryName);
+        const linkState = yield* readLinkState({
+          fileSystem: input.fileSystem,
+          sharedHomePath: input.sharedHomePath,
+          effectiveHomePath: input.effectiveHomePath,
+          entryName,
+          linkPath: sourceEntry,
+        }).pipe(Effect.orElseSucceed((): LinkState => ({ _tag: "Missing" })));
+        if (linkState._tag !== "NotSymlink") continue;
+        const info = yield* input.fileSystem
+          .stat(sourceEntry)
+          .pipe(Effect.orElseSucceed(() => undefined));
+        if (info === undefined) continue;
+        if (info.type === "Directory") {
+          pendingDirs.push({ sourceDir: sourceEntry, destDir: destEntry });
+          continue;
+        }
+        if (info.type !== "File" || !entryName.endsWith(".jsonl")) continue;
+        const firstLine = yield* readFirstLine(sourceEntry);
+        if (firstLine.length === 0) continue;
+        const meta = decodeRolloutSessionMetaLine(firstLine);
+        if (Option.isNone(meta) || meta.value.payload.model_provider !== input.modelProvider) {
+          continue;
+        }
+        const destExists = yield* input.fileSystem
+          .exists(destEntry)
+          .pipe(Effect.orElseSucceed(() => false));
+        if (destExists) continue;
+        yield* input.fileSystem.makeDirectory(path.dirname(destEntry), { recursive: true }).pipe(
+          Effect.catchTags({
+            PlatformError: (cause) =>
+              new CodexShadowHomeFileSystemError({
+                sharedHomePath: input.sharedHomePath,
+                effectiveHomePath: input.effectiveHomePath,
+                operation: "makeDirectory",
+                path: path.dirname(destEntry),
+                cause,
+              }),
+          }),
+        );
+        yield* input.fileSystem.copyFile(sourceEntry, destEntry).pipe(
+          Effect.catchTags({
+            PlatformError: (cause) =>
+              cause.reason._tag === "NotFound" || isAlreadyExistsError(cause)
+                ? Effect.void
+                : new CodexShadowHomeFileSystemError({
+                    sharedHomePath: input.sharedHomePath,
+                    effectiveHomePath: input.effectiveHomePath,
+                    operation: "copyFile",
+                    path: destEntry,
+                    targetPath: sourceEntry,
+                    entryName,
+                    cause,
+                  }),
+          }),
+        );
+      }
+    }
+
+    yield* input.fileSystem
+      .writeFileString(
+        markerPath,
+        encodeLegacyRolloutMigrationMarker({
+          version: 1,
+          sharedHomePath: input.sharedHomePath,
+          modelProvider: input.modelProvider,
+        }),
+      )
+      .pipe(
+        Effect.catchTags({
+          PlatformError: (cause) =>
+            new CodexShadowHomeFileSystemError({
+              sharedHomePath: input.sharedHomePath,
+              effectiveHomePath: input.effectiveHomePath,
+              operation: "writeFile",
+              path: markerPath,
+              cause,
+            }),
+        }),
+      );
+  },
+);
 
 const ensureShadowAuthIsPrivate = Effect.fn("CodexHomeLayout.ensureShadowAuthIsPrivate")(
   function* (input: {
@@ -564,20 +810,58 @@ export const materializeCodexShadowHome = Effect.fn("materializeCodexShadowHome"
     }
   }
 
+  const copiedFilesManifestPath = path.join(effectiveHomePath, SHARED_CONFIG_COPIES_MANIFEST);
+  const initialCopiedFiles =
+    mode === "configOverlay"
+      ? yield* fileSystem.readFileString(copiedFilesManifestPath).pipe(
+          Effect.map((content) => Option.getOrElse(decodeSharedConfigCopies(content), () => ({}))),
+          Effect.orElseSucceed((): Record<string, string> => ({})),
+        )
+      : {};
+  const copiedFiles = new Map<string, string>(Object.entries(initialCopiedFiles));
+  let copiedFilesMutated = false;
+
   yield* Effect.forEach(
     shadowEntryNames,
     (entryName) => {
       if (entryName === "auth.json") return Effect.void;
       if (mode === "configOverlay") {
-        return entries.has(entryName)
-          ? Effect.void
-          : removeStaleSharedSymlink({
-              fileSystem,
-              sharedHomePath: layout.sharedHomePath,
-              effectiveHomePath,
-              entryName,
-              removePrivate: isPrivateEntryName(entryName),
-            });
+        if (entries.has(entryName)) return Effect.void;
+        if (copiedFiles.has(entryName)) {
+          const copiedPath = path.join(effectiveHomePath, entryName);
+          const previous = copiedFiles.get(entryName);
+          return fileSystem.readFileString(copiedPath).pipe(
+            Effect.flatMap((current) =>
+              current === previous ? fileSystem.remove(copiedPath) : Effect.void,
+            ),
+            Effect.catchTags({
+              PlatformError: (cause) =>
+                cause.reason._tag === "NotFound"
+                  ? Effect.void
+                  : new CodexShadowHomeFileSystemError({
+                      sharedHomePath: layout.sharedHomePath,
+                      effectiveHomePath,
+                      operation: "remove",
+                      path: copiedPath,
+                      entryName,
+                      cause,
+                    }),
+            }),
+            Effect.tap(() =>
+              Effect.sync(() => {
+                copiedFiles.delete(entryName);
+                copiedFilesMutated = true;
+              }),
+            ),
+          );
+        }
+        return removeStaleSharedSymlink({
+          fileSystem,
+          sharedHomePath: layout.sharedHomePath,
+          effectiveHomePath,
+          entryName,
+          removePrivate: isPrivateEntryName(entryName),
+        });
       }
       return isPrivateEntryName(entryName)
         ? removePrivateSymlink({
@@ -603,10 +887,90 @@ export const materializeCodexShadowHome = Effect.fn("materializeCodexShadowHome"
         effectiveHomePath,
         entryName,
         mode,
+        ...(mode === "configOverlay"
+          ? {
+              copiedFiles,
+              onCopiedFilesMutated: () => {
+                copiedFilesMutated = true;
+              },
+            }
+          : {}),
       });
     },
     { discard: true },
   );
+
+  if (mode === "configOverlay") {
+    const bundledEntryName = path.join(".tmp", BUNDLED_MARKETPLACES_DIR);
+    const sharedBundledDir = path.join(layout.sharedHomePath, bundledEntryName);
+    const sharedBundledExists = yield* fileSystem
+      .exists(sharedBundledDir)
+      .pipe(Effect.orElseSucceed(() => false));
+    if (sharedBundledExists) {
+      yield* makeDirectory(path.join(effectiveHomePath, ".tmp"));
+      yield* ensureSymlink({
+        fileSystem,
+        sharedHomePath: layout.sharedHomePath,
+        effectiveHomePath,
+        entryName: bundledEntryName,
+        mode,
+      });
+    } else {
+      yield* removeStaleSharedSymlink({
+        fileSystem,
+        sharedHomePath: layout.sharedHomePath,
+        effectiveHomePath,
+        entryName: bundledEntryName,
+        removePrivate: false,
+      });
+    }
+
+    if (copiedFilesMutated) {
+      if (copiedFiles.size === 0) {
+        yield* fileSystem.remove(copiedFilesManifestPath).pipe(
+          Effect.catchTags({
+            PlatformError: (cause) =>
+              cause.reason._tag === "NotFound"
+                ? Effect.void
+                : new CodexShadowHomeFileSystemError({
+                    sharedHomePath: layout.sharedHomePath,
+                    effectiveHomePath,
+                    operation: "remove",
+                    path: copiedFilesManifestPath,
+                    cause,
+                  }),
+          }),
+        );
+      } else {
+        yield* fileSystem
+          .writeFileString(
+            copiedFilesManifestPath,
+            encodeSharedConfigCopies(Object.fromEntries(copiedFiles)),
+          )
+          .pipe(
+            Effect.catchTags({
+              PlatformError: (cause) =>
+                new CodexShadowHomeFileSystemError({
+                  sharedHomePath: layout.sharedHomePath,
+                  effectiveHomePath,
+                  operation: "writeFile",
+                  path: copiedFilesManifestPath,
+                  cause,
+                }),
+            }),
+          );
+      }
+    }
+
+    if (layout.modelProvider !== undefined) {
+      yield* migrateLegacyManagedRollouts({
+        fileSystem,
+        sharedHomePath: layout.sharedHomePath,
+        effectiveHomePath,
+        modelProvider: layout.modelProvider,
+      });
+    }
+  }
 
   yield* ensureShadowAuthIsPrivate({
     fileSystem,

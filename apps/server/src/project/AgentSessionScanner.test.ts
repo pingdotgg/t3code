@@ -455,6 +455,148 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
       }),
     );
 
+    it.effect(
+      "discovers both isolated and pre-upgrade shared sessions for managed Codex without double-counting migrated rollouts",
+      () =>
+        Effect.gen(function* () {
+          const path = yield* Path.Path;
+          const nowMs = Date.parse("2026-08-24T12:00:00.000Z");
+          yield* TestClock.setTime(nowMs);
+          const claudeHomePath = yield* makeTempDir("t3code-claude-managed-");
+          const sharedCodexHome = yield* makeTempDir("t3code-codex-managed-shared-");
+          const managedShadowHome = yield* makeTempDir("t3code-codex-managed-shadow-");
+          const legacyOnlyWorkspace = yield* makeTempDir("t3code-workspace-legacy-");
+          const migratedWorkspace = yield* makeTempDir("t3code-workspace-migrated-");
+          const freshManagedWorkspace = yield* makeTempDir("t3code-workspace-fresh-");
+
+          // Legacy rollout only in shared home, plus a migrated rollout present in both homes.
+          yield* writeTranscript({
+            filePath: path.join(
+              sharedCodexHome,
+              "sessions",
+              "2026",
+              "08",
+              "22",
+              "rollout-2026-08-22T10-00-00-019a5f00-0000-7000-8000-000000000001.jsonl",
+            ),
+            contents: [
+              encodeTranscriptRecord({
+                type: "session_meta",
+                payload: {
+                  id: "019a5f00-0000-7000-8000-000000000001",
+                  cwd: legacyOnlyWorkspace,
+                },
+              }),
+              encodeTranscriptRecord({
+                type: "event_msg",
+                timestamp: "2026-08-22T10:00:00.000Z",
+                payload: { type: "user_message", message: "Legacy prompt" },
+              }),
+              encodeTranscriptRecord({
+                type: "response_item",
+                timestamp: "2026-08-22T10:01:00.000Z",
+                payload: {
+                  type: "message",
+                  role: "assistant",
+                  content: [{ type: "output_text", text: "Legacy answer" }],
+                },
+              }),
+            ].join("\n"),
+            mtimeMs: nowMs - 2 * 24 * 60 * 60 * 1000,
+          });
+          for (const home of [sharedCodexHome, managedShadowHome]) {
+            yield* writeTranscript({
+              filePath: path.join(home, "sessions", "2026", "08", "23", "rollout-migrated.jsonl"),
+              contents: codexRolloutLine(migratedWorkspace),
+              mtimeMs: nowMs - 24 * 60 * 60 * 1000,
+            });
+          }
+          yield* writeTranscript({
+            filePath: path.join(
+              managedShadowHome,
+              "sessions",
+              "2026",
+              "08",
+              "24",
+              "rollout-fresh.jsonl",
+            ),
+            contents: codexRolloutLine(freshManagedWorkspace),
+            mtimeMs: nowMs - 60 * 60 * 1000,
+          });
+
+          const managedId = ProviderInstanceId.make("codex");
+          const result = yield* runScan({
+            claudeHomePath,
+            codexHomePath: sharedCodexHome,
+            providerInstances: {
+              [managedId]: {
+                driver: ProviderDriverKind.make("codex"),
+                config: {
+                  setupMode: "managed",
+                  homePath: sharedCodexHome,
+                  shadowHomePath: managedShadowHome,
+                },
+              },
+            },
+          });
+
+          expect(result.candidates).toHaveLength(3);
+          expect(result.candidates.map((candidate) => candidate.path).sort()).toEqual(
+            [legacyOnlyWorkspace, migratedWorkspace, freshManagedWorkspace].sort(),
+          );
+          expect(
+            result.candidates.find((candidate) => candidate.path === migratedWorkspace)
+              ?.threadCount,
+          ).toBe(1);
+
+          // Managed instance discovers legacy recent threads when no separate CLI instance exists.
+          const legacyThreadsManagedOnly = yield* runRecentThreads({
+            claudeHomePath,
+            codexHomePath: sharedCodexHome,
+            workspaceRoot: legacyOnlyWorkspace,
+            providerInstances: {
+              [managedId]: {
+                driver: ProviderDriverKind.make("codex"),
+                config: {
+                  setupMode: "managed",
+                  homePath: sharedCodexHome,
+                  shadowHomePath: managedShadowHome,
+                },
+              },
+            },
+          });
+          expect(legacyThreadsManagedOnly).toHaveLength(1);
+          expect(legacyThreadsManagedOnly[0]?.providerInstanceId).toBe(managedId);
+
+          // When a separate CLI Codex instance owns sharedCodexHome, it retains ownership there.
+          const cliId = ProviderInstanceId.make("codex-cli");
+          const legacyThreadsWithCli = yield* runRecentThreads({
+            claudeHomePath,
+            codexHomePath: sharedCodexHome,
+            workspaceRoot: legacyOnlyWorkspace,
+            providerInstances: {
+              [managedId]: {
+                driver: ProviderDriverKind.make("codex"),
+                config: {
+                  setupMode: "managed",
+                  homePath: sharedCodexHome,
+                  shadowHomePath: managedShadowHome,
+                },
+              },
+              [cliId]: {
+                driver: ProviderDriverKind.make("codex"),
+                config: {
+                  setupMode: "existing",
+                  homePath: sharedCodexHome,
+                },
+              },
+            },
+          });
+          expect(legacyThreadsWithCli).toHaveLength(1);
+          expect(legacyThreadsWithCli[0]?.providerInstanceId).toBe(cliId);
+        }),
+    );
+
     it.effect("honors provider instance home directory environment variables", () =>
       Effect.gen(function* () {
         const path = yield* Path.Path;
