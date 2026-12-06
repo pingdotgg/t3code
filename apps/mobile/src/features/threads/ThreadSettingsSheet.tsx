@@ -32,6 +32,7 @@ import {
   getProviderOptionCurrentValue,
 } from "@t3tools/shared/model";
 import {
+  useFocusEffect,
   useNavigation,
   useRoute,
   type RouteProp,
@@ -43,13 +44,21 @@ import { AsyncResult } from "effect/reactivity";
 import {
   createContext,
   use,
+  useCallback,
   useEffect,
   useEffectEvent,
   useRef,
   useState,
   type ReactNode,
 } from "react";
-import { Pressable, ScrollView, View } from "react-native";
+import {
+  Platform,
+  Pressable,
+  ScrollView,
+  useWindowDimensions,
+  View,
+  type LayoutChangeEvent,
+} from "react-native";
 import { READABLE_WIDTH_STYLE, ROW_MIN_HEIGHT } from "../../components/ui/listMetrics";
 import { RefreshControl } from "../../components/ui/RefreshControl";
 import Animated, {
@@ -65,7 +74,9 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { AppBar } from "../../components/ui/AppBar";
 import { ProviderIcon } from "../../components/ProviderIcon";
 import { ThemedSwitch } from "../../components/ui/ThemedSwitch";
-import { SliderRow } from "../../components/ui/SliderRow";
+import { Menu } from "../../components/ui/Menu";
+import type { MenuAction } from "@react-native-menu/menu";
+import { EffortPillSlider } from "./EffortPillSlider";
 import { cn } from "../../lib/cn";
 import { useReduceMotionEnabled } from "../../lib/appState";
 import {
@@ -1325,6 +1336,7 @@ function ThreadSettingsChoiceContent(props: {
 
 type ThreadSettingsPickerStackParams = {
   ThreadSettingsQuick: undefined;
+  ThreadSettingsDetail: undefined;
   ThreadSettingsModels: undefined;
   ThreadSettingsChoice: ThreadSettingsSubmenuPage & { readonly title: string };
 };
@@ -1366,6 +1378,7 @@ function ThreadSettingsModelsScreen() {
     compactToolbar: true,
   };
   const searchToolbarInset = useSearchToolbarInset(search);
+  useSheetDetent("full");
   const providerFilters = [
     { id: "all-providers", title: gt("All providers"), value: null },
     { id: "favorites", title: gt("Favorites"), value: FAVORITES_PROVIDER_FILTER },
@@ -1380,8 +1393,12 @@ function ThreadSettingsModelsScreen() {
     <>
       <AppBar
         title={gt("Thread settings")}
-        onClose={presentation.onClose}
-        closeAccessibilityLabel={gt("Cancel thread settings")}
+        {...(navigation.canGoBack()
+          ? { onBack: () => navigation.goBack() }
+          : {
+              onClose: presentation.onClose,
+              closeAccessibilityLabel: gt("Cancel thread settings"),
+            })}
         search={search}
         menus={[
           {
@@ -1445,12 +1462,41 @@ function ThreadSettingsModelsScreen() {
   );
 }
 
+/**
+ * The quick panel and the detail screen size the sheet to their content; the model list fills
+ * it. Android pushes the settings as a card, where detents do not apply.
+ */
+function useSheetDetent(fit: "content" | "full") {
+  const navigation = useNavigation();
+  const { height: windowHeight } = useWindowDimensions();
+  const [contentHeight, setContentHeight] = useState<number | null>(null);
+  const detent =
+    fit === "full" ? 1 : contentHeight === null ? null : Math.min(1, contentHeight / windowHeight);
+  useFocusEffect(
+    useCallback(() => {
+      if (Platform.OS !== "ios" || detent === null) return;
+      navigation.getParent()?.setOptions({ sheetAllowedDetents: [detent] });
+    }, [navigation, detent]),
+  );
+  return (event: LayoutChangeEvent) => setContentHeight(event.nativeEvent.layout.height);
+}
+
+function useDisplayedModel() {
+  const session = useThreadSettingsSession();
+  return session.providerGroups.flatMap((group) => group.models).find(session.isDisplayed) ?? null;
+}
+
+function useSheetBottomPadding() {
+  return Math.max(useSafeAreaInsets().bottom, 16) + 8;
+}
+
 function ThreadSettingsQuickScreen() {
   const gt = useGT();
   const messages = useMessages();
   const session = useThreadSettingsSession();
-  const presentation = useThreadSettingsPickerPresentation();
   const navigation = useNavigation<NativeStackNavigationProp<ThreadSettingsPickerStackParams>>();
+  const onContentLayout = useSheetDetent("content");
+  const paddingBottom = useSheetBottomPadding();
   const descriptor = session.displayedDescriptors.find(isReasoningSelect);
   const choices = descriptor ? selectableChoices(descriptor) : [];
   const current = descriptor
@@ -1465,56 +1511,226 @@ function ThreadSettingsQuickScreen() {
   const locked =
     session.promptTraits.ultrathinkInBodyText &&
     descriptor?.id === session.promptTraits.primarySelectDescriptor?.id;
-  const selectedModel = session.providerGroups
-    .flatMap((group) => group.models)
-    .find(session.isDisplayed);
+  const effortLabel = !choice
+    ? null
+    : locked
+      ? "Ultrathink"
+      : resolveReasoningChoiceLabel(choice.id, choice.label, messages);
+  const model = useDisplayedModel();
+  const modelLabel =
+    model?.shortName ??
+    model?.label ??
+    session.displayedModelSelection?.model ??
+    gt("Choose model");
 
   return (
-    <>
-      <AppBar title={gt("Model and reasoning settings")} onClose={presentation.onClose} />
-      <ScreenContent>
-        <ScrollView className="bg-sheet" contentInsetAdjustmentBehavior="automatic">
-          {descriptor && choice && choices.length > 1 && !locked ? (
-            <SliderRow
-              icon="slider.horizontal.3"
-              label={gt("Reasoning effort")}
-              valueLabel={resolveReasoningChoiceLabel(choice.id, choice.label, messages)}
-              min={0}
-              max={choices.length - 1}
-              step={1}
-              value={index}
-              onChange={(value) => {
-                const next = choices[value];
-                if (next) session.applyOptionChange(descriptor.id, next.id);
-              }}
+    <View className="flex-1 bg-sheet">
+      <View
+        className="gap-5 px-5 pt-7"
+        style={[READABLE_WIDTH_STYLE, { paddingBottom }]}
+        onLayout={onContentLayout}
+      >
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={[gt("Advanced settings"), modelLabel, effortLabel]
+            .filter(Boolean)
+            .join(", ")}
+          className="flex-row items-center justify-center gap-1.5 self-center active:opacity-65"
+          onPress={() => navigation.navigate("ThreadSettingsDetail")}
+        >
+          {model ? (
+            <ProviderIcon
+              iconUrl={model.providerIconUrl}
+              provider={model.providerDriver}
+              size={18}
             />
           ) : null}
-          <Pressable
-            accessibilityRole="button"
-            className="mx-4 flex-row items-center gap-3 rounded-xl bg-grouped-card px-4 py-3 active:opacity-65"
+          <Text className="shrink text-lg font-t3-medium text-foreground" numberOfLines={1}>
+            {modelLabel}
+          </Text>
+          {effortLabel ? (
+            <Text className="text-lg text-foreground-muted" numberOfLines={1}>
+              {effortLabel}
+            </Text>
+          ) : null}
+          <SymbolView name="chevron.right" size={14} tintColorClassName="accent-icon-muted" />
+        </Pressable>
+        {descriptor && choice && choices.length > 1 && !locked ? (
+          <EffortPillSlider
+            steps={choices.length}
+            value={index}
+            accessibilityLabel={gt("Reasoning effort")}
+            valueLabel={effortLabel ?? choice.label}
+            onChange={(value) => {
+              const next = choices[value];
+              if (next) session.applyOptionChange(descriptor.id, next.id);
+            }}
+          />
+        ) : null}
+      </View>
+    </View>
+  );
+}
+
+/** A grouped row whose value opens a native pull-down menu. */
+function MenuRow(props: {
+  readonly label: string;
+  readonly value: string | undefined;
+  readonly actions: MenuAction[];
+  readonly onPressAction: (id: string) => void;
+  readonly isLast?: boolean;
+}) {
+  return (
+    <Menu
+      accessibilityLabel={[props.label, props.value].filter(Boolean).join(", ")}
+      actions={props.actions}
+      onPressAction={({ nativeEvent }) => props.onPressAction(nativeEvent.event)}
+    >
+      <View
+        className={cn(
+          "flex-row items-center gap-2 bg-grouped-card px-4 py-2",
+          !props.isLast && "border-b border-border-subtle",
+        )}
+        style={{ minHeight: ROW_MIN_HEIGHT.item }}
+      >
+        <Text className="text-sm font-t3-medium text-foreground">{props.label}</Text>
+        <View className="flex-1" />
+        {props.value ? (
+          <Text className="shrink text-sm text-foreground-muted" numberOfLines={1}>
+            {props.value}
+          </Text>
+        ) : null}
+        <SymbolView
+          name="chevron.up.chevron.down"
+          size={12}
+          tintColorClassName="accent-icon-subtle"
+          type="monochrome"
+        />
+      </View>
+    </Menu>
+  );
+}
+
+function ThreadSettingsDetailScreen() {
+  const gt = useGT();
+  const messages = useMessages();
+  const session = useThreadSettingsSession();
+  const navigation = useNavigation<NativeStackNavigationProp<ThreadSettingsPickerStackParams>>();
+  const onContentLayout = useSheetDetent("content");
+  const paddingBottom = useSheetBottomPadding();
+  const model = useDisplayedModel();
+  const reasoning = session.displayedDescriptors.find(isReasoningSelect);
+  const ultrathinkLocked = (descriptor: ProviderOptionDescriptor) =>
+    session.promptTraits.ultrathinkInBodyText &&
+    descriptor.id === session.promptTraits.primarySelectDescriptor?.id;
+  const selectRow = (
+    descriptor: Extract<ProviderOptionDescriptor, { type: "select" }>,
+    label: string,
+    isLast: boolean,
+  ) => {
+    const current =
+      session.promptTraits.ultrathinkPromptControlled &&
+      descriptor.id === session.promptTraits.primarySelectDescriptor?.id
+        ? "ultrathink"
+        : getProviderOptionCurrentValue(
+            descriptor,
+            session.displayedModelSelection,
+            session.reportedModelSelection,
+          );
+    const choiceLabel = (choice: { readonly id: string; readonly label: string }) =>
+      descriptor === reasoning
+        ? resolveReasoningChoiceLabel(choice.id, choice.label, messages)
+        : choice.label;
+    const choices = selectableChoices(descriptor);
+    const currentChoice = choices.find((choice) => choice.id === current);
+    return (
+      <MenuRow
+        key={descriptor.id}
+        isLast={isLast}
+        label={label}
+        value={
+          current === "ultrathink" ? "Ultrathink" : currentChoice && choiceLabel(currentChoice)
+        }
+        actions={choices.map((choice) => ({
+          id: choice.id,
+          title: choiceLabel(choice),
+          state: choice.id === current ? ("on" as const) : ("off" as const),
+        }))}
+        onPressAction={(id) => {
+          if (ultrathinkLocked(descriptor)) {
+            Dialog.alert(
+              gt("Reasoning controlled by prompt"),
+              gt('Your prompt contains "ultrathink" in the text. Remove it to change this option.'),
+            );
+            return;
+          }
+          void Haptics.selectionAsync();
+          session.applyOptionChange(descriptor.id, id);
+        }}
+      />
+    );
+  };
+  const otherDescriptors = session.displayedDescriptors.filter(
+    (descriptor) => descriptor !== reasoning,
+  );
+  const runtimeTitle = gt("Runtime", { $context: "agent permission mode setting" });
+  const runtimeLabel = session.runtimeModeChoices.find(
+    (choice) => choice.mode === session.runtimeMode,
+  )?.label;
+
+  return (
+    <View className="flex-1 bg-sheet">
+      <View
+        className="gap-5 px-4 pt-7"
+        style={[READABLE_WIDTH_STYLE, { paddingBottom }]}
+        onLayout={onContentLayout}
+      >
+        <Text
+          accessibilityRole="header"
+          className="text-center text-lg font-t3-medium text-foreground"
+        >
+          <T>Advanced settings</T>
+        </Text>
+        <View className="overflow-hidden rounded-2xl bg-grouped-card">
+          <DisclosureRow
+            isLast={!reasoning}
+            label={gt("Model")}
+            value={model?.shortName ?? model?.label ?? session.displayedModelSelection?.model}
             onPress={() => navigation.navigate("ThreadSettingsModels")}
-          >
-            <View className="min-w-0 flex-1">
-              <Text className="text-xs text-foreground-muted">
-                <T>Model</T>
-              </Text>
-              <Text className="text-sm text-foreground" numberOfLines={1}>
-                {selectedModel?.label ??
-                  session.displayedModelSelection?.model ??
-                  gt("Choose model")}
-              </Text>
-            </View>
-            <SymbolView name="chevron.right" size={15} tintColorClassName="accent-icon-muted" />
-          </Pressable>
-        </ScrollView>
-      </ScreenContent>
-    </>
+          />
+          {reasoning ? selectRow(reasoning, gt("Reasoning effort"), true) : null}
+        </View>
+        <View className="overflow-hidden rounded-2xl bg-grouped-card">
+          {otherDescriptors.map((descriptor) =>
+            descriptor.type === "select" ? (
+              selectRow(descriptor, descriptor.label, false)
+            ) : (
+              <SwitchRow
+                key={descriptor.id}
+                label={descriptor.label}
+                value={descriptor.currentValue ?? false}
+                onValueChange={(value) => session.applyOptionChange(descriptor.id, value)}
+              />
+            ),
+          )}
+          <DisclosureRow
+            isLast
+            label={runtimeTitle}
+            value={runtimeLabel === undefined ? undefined : messages(runtimeLabel)}
+            onPress={() =>
+              navigation.navigate("ThreadSettingsChoice", { kind: "runtime", title: runtimeTitle })
+            }
+          />
+        </View>
+      </View>
+    </View>
   );
 }
 
 function ThreadSettingsChoiceScreen() {
   const navigation = useNavigation<NativeStackNavigationProp<ThreadSettingsPickerStackParams>>();
   const route = useRoute<RouteProp<ThreadSettingsPickerStackParams, "ThreadSettingsChoice">>();
+  useSheetDetent("full");
 
   return (
     <>
@@ -1547,7 +1763,12 @@ function ThreadSettingsPickerNavigator(
         <ThreadSettingsPickerStack.Screen
           name="ThreadSettingsQuick"
           component={ThreadSettingsQuickScreen}
-          options={{ headerBackVisible: false, title: gt("Model and reasoning settings") }}
+          options={{ headerShown: false, title: gt("Model and reasoning settings") }}
+        />
+        <ThreadSettingsPickerStack.Screen
+          name="ThreadSettingsDetail"
+          component={ThreadSettingsDetailScreen}
+          options={{ headerShown: false, title: gt("Advanced settings") }}
         />
         <ThreadSettingsPickerStack.Screen
           name="ThreadSettingsModels"

@@ -13,6 +13,7 @@ import {
 } from "../../state/use-model-option-memory";
 import {
   canCommitPendingModel,
+  effortStepAt,
   pendingModelAfterPress,
   threadSettingsInitialRoute,
 } from "./thread-settings-sheet-state";
@@ -77,6 +78,14 @@ describe("thread settings sheet state", () => {
     expect(threadSettingsInitialRoute(true)).toBe("ThreadSettingsQuick");
     expect(threadSettingsInitialRoute(false)).toBe("ThreadSettingsModels");
     expect(threadSettingsInitialRoute(undefined)).toBe("ThreadSettingsModels");
+  });
+
+  it("snaps a touch on the reasoning track to the nearest step, clamped to the ends", () => {
+    // 5 steps on a 300pt track: the thumb centre travels from 28 to 272, 61pt per step.
+    const at = (x: number) => effortStepAt({ x, width: 300, inset: 6, thumb: 44, steps: 5 });
+    expect([0, 28, 58, 89, 150, 272, 300].map(at)).toEqual([0, 0, 0, 1, 2, 4, 4]);
+    expect(effortStepAt({ x: 150, width: 0, inset: 6, thumb: 44, steps: 5 })).toBe(0);
+    expect(effortStepAt({ x: 150, width: 300, inset: 6, thumb: 44, steps: 1 })).toBe(0);
   });
 
   it("preserves in-progress edits when the staged model is pressed again", () => {
