@@ -951,6 +951,7 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
         const restricted = Option.getOrThrow(yield* Fiber.join(denied));
         expect(restricted.auth.status).not.toBe("unauthenticated");
         expect(restricted).toMatchObject({
+          version: "1.5.9",
           auth: { canLogout: true },
           nativeSessions: { canDelete: true },
           configurableProviders: true,

@@ -417,6 +417,7 @@ export function acpRegistryProbeFailure(
     ...(initialized === undefined
       ? {}
       : {
+          ...reportedAgentVersion(initialized),
           nativeSessions: {
             ...nativeSessionCapabilities(initialized),
             ...(initialized.agentCapabilities?.sessionCapabilities?.delete != null

@@ -496,7 +496,7 @@ export function buildCheckedAcpRegistrySnapshot(
     installed: readiness.installed,
     version:
       input.settings.source === "local"
-        ? (input.probe?.probe.agentVersion ?? readiness.version)
+        ? (input.probe?.probe.agentVersion ?? input.probeError?.agentVersion ?? readiness.version)
         : readiness.version,
     // Failed discovery is a warning: an installed agent may still run real turns.
     status: probeFailed ? "warning" : readiness.status,

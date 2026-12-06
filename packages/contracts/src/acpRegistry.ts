@@ -373,6 +373,7 @@ export class AcpRegistryOperationError extends Schema.TaggedError<AcpRegistryOpe
     ),
     authAction: Schema.optionalKey(AcpRegistryUrlAuthAction),
     nativeSessions: Schema.optionalKey(NativeSessionCapabilities),
+    agentVersion: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(128))),
     canLogout: Schema.optionalKey(Schema.Boolean),
     configurableProviders: Schema.optionalKey(Schema.Boolean),
     /** The T3 thread that owns the native session when only its history copy failed. */
