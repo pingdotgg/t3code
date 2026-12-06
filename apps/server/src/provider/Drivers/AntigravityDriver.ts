@@ -129,9 +129,13 @@ const manualAntigravityMaintenance = makeManualOnlyProviderMaintenanceCapabiliti
   packageName: null,
 });
 
+// The runner extends the host env, so the key must be present as undefined to be removed.
 function antigravityPathUpdateEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  const { AGY_CLI_DISABLE_AUTO_UPDATE: _ignored, ...rest } = env;
-  return rest;
+  const next: NodeJS.ProcessEnv = { ...env, AGY_CLI_DISABLE_AUTO_UPDATE: undefined };
+  for (const key of [...Object.keys(env), ...Object.keys(process.env)]) {
+    if (key.toUpperCase() === "AGY_CLI_DISABLE_AUTO_UPDATE") next[key] = undefined;
+  }
+  return next;
 }
 
 function antigravityPathMaintenanceCapabilities(input: {
@@ -554,10 +558,13 @@ export const AntigravityDriver: ProviderDriver<
       ]).pipe(
         Effect.map(([catalog, state, manifestLatestVersion, checksEnabled]) => {
           const snapshot = stampIdentity(ModelCatalog.applyModelCatalog(draft, catalog));
+          // A discarded failed check keeps the ready draft, so keep the observation that produced
+          // it; an accepted missing-runtime result marks the draft not installed.
+          const observation = draft.installed ? activeObservation : undefined;
           const canInstall =
             installation.supported &&
             settings.binaryPath.trim() === "" &&
-            !(activeObservation?.pathCompatible ?? false);
+            !(observation?.pathCompatible ?? false);
           return withVersionAdvisory({
             snapshot: {
               ...snapshot,
@@ -569,7 +576,7 @@ export const AntigravityDriver: ProviderDriver<
             },
             state: checksEnabled ? state : undefined,
             manifestLatestVersion: checksEnabled ? manifestLatestVersion : null,
-            activeObservation,
+            activeObservation: observation,
             runManagedUpdate: updateManagedRuntime,
           });
         }),
@@ -932,11 +939,6 @@ export const AntigravityDriver: ProviderDriver<
         yield* Effect.forkIn(installation.checkForUpdate, driverScope);
       }
       const executable = yield* installation.resolve(settings.binaryPath, processEnvironment).pipe(
-        Effect.tapError(() =>
-          Effect.sync(() => {
-            activeObservation = undefined;
-          }),
-        ),
         Effect.mapError(
           (cause) =>
             new ProviderSetupError({
@@ -992,7 +994,7 @@ export const AntigravityDriver: ProviderDriver<
       }
       activeObservation = {
         executable,
-        pathCompatible: executable.source === "path",
+        pathCompatible: executable.source === "path" && executable.version !== null,
         pathMaintenance,
       };
       return {

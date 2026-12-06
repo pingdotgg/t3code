@@ -649,6 +649,21 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
                     installationGate.update(
                       sharingInstances,
                       Effect.gen(function* () {
+                        // The drain can take minutes; recheck ownership before running the command.
+                        const current =
+                          yield* providerRegistry.getProviderMaintenanceCapabilitiesForInstance(
+                            instanceId,
+                            provider,
+                            { fresh: true },
+                          );
+                        if (
+                          updateLockKey(current) !== lockKey ||
+                          current.update?.executable !== fresh.update?.executable
+                        ) {
+                          postDrainFailure =
+                            "Provider installation changed. Refresh and try again.";
+                          return MANAGED_UPDATE_SUCCEEDED;
+                        }
                         if (
                           targetVersion === undefined &&
                           fresh.requireVerifiedLatestVersion === true

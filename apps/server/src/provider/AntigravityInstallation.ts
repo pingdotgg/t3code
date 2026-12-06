@@ -636,7 +636,7 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
           forceKillAfter: "1 second",
         }),
       );
-      const [output, exitCode] = yield* Effect.all(
+      return yield* Effect.all(
         [
           collectStdout
             ? collectUint8StreamText({
@@ -648,13 +648,13 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
         ],
         { concurrency: "unbounded" },
       );
-      return exitCode === 0 ? output : null;
     },
     Effect.scoped,
     Effect.timeoutOption("5 seconds"),
+    // Timeouts and nonzero exits can be transient (cold start, antivirus), so retry after the cooldown.
     Effect.map((result) =>
-      Option.isSome(result)
-        ? { output: result.value, retryable: false }
+      Option.isSome(result) && result.value[1] === 0
+        ? { output: result.value[0], retryable: false }
         : { output: null, retryable: true },
     ),
     // Node throws ENOEXEC synchronously for non-executable-format files, which Effect surfaces as a defect.
@@ -844,6 +844,7 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
     processEnvironment: NodeJS.ProcessEnv,
   ) {
     let incompatible: AntigravityExecutable | null = null;
+    let unversioned: AntigravityExecutable | null = null;
     for (const candidate of yield* commandCandidates("agy", processEnvironment)) {
       if (!(yield* executableFile(candidate))) continue;
       const resolved = yield* fs.realPath(candidate).pipe(Effect.option);
@@ -852,7 +853,16 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
       if (yield* isInsideManagedDirectory(realExecutablePath)) continue;
       if (!isAntigravityCli(candidate, realExecutablePath)) continue;
       const probed = yield* probeExternalVersion(candidate, realExecutablePath, processEnvironment);
-      if (probed === null) continue;
+      if (probed === null) {
+        // A failed or slow probe must not hide a PATH CLI; the ACP handshake still checks its version.
+        unversioned ??= {
+          executablePath: candidate,
+          source: "path",
+          version: null,
+          managedVersionDirectory: null,
+        };
+        continue;
+      }
       const executable = {
         executablePath: candidate,
         source: "path" as const,
@@ -868,9 +878,8 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
         incompatible ??= executable;
       }
     }
-    return incompatible === null
-      ? null
-      : { _tag: "incompatible" as const, executable: incompatible };
+    const fallback = incompatible ?? unversioned;
+    return fallback === null ? null : { _tag: "incompatible" as const, executable: fallback };
   });
 
   const resolve: AntigravityInstallationService["resolve"] = Effect.fn(
@@ -1588,21 +1597,36 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
           ),
           Effect.onExit((exit) =>
             Exit.isFailure(exit)
-              ? SubscriptionRef.update(state, (value) => {
-                  if (value.operationId !== operationId || value.phase === "succeeded")
-                    return value;
-                  const error = Cause.findErrorOption(exit.cause);
-                  const cancelled = Cause.hasInterruptsOnly(exit.cause);
-                  return {
-                    ...value,
-                    phase: cancelled ? "cancelled" : "failed",
-                    message: cancelled
-                      ? "Installation cancelled. The previous runtime is unchanged."
-                      : Option.isSome(error)
-                        ? error.value.detail
-                        : "Could not finish the Antigravity installation. Check disk space and directory access.",
-                  } satisfies ProviderInstallState;
-                })
+              ? SubscriptionRef.updateEffect(state, (value) =>
+                  Effect.gen(function* () {
+                    if (value.operationId !== operationId || value.phase === "succeeded")
+                      return value;
+                    const error = Cause.findErrorOption(exit.cause);
+                    const cancelled = Cause.hasInterruptsOnly(exit.cause);
+                    // A release withdrawn mid-install cannot be retried; offer what is still eligible.
+                    const offerWithdrawn =
+                      value.version !== null && (yield* isWithdrawn(value.version));
+                    const keepInstalled =
+                      value.installedVersion !== null &&
+                      !(yield* isWithdrawn(value.installedVersion));
+                    return {
+                      ...value,
+                      ...(offerWithdrawn
+                        ? {
+                            version:
+                              (yield* currentEligibleReleaseVersion) ??
+                              (keepInstalled ? value.installedVersion : null),
+                          }
+                        : {}),
+                      phase: cancelled ? "cancelled" : "failed",
+                      message: cancelled
+                        ? "Installation cancelled. The previous runtime is unchanged."
+                        : Option.isSome(error)
+                          ? error.value.detail
+                          : "Could not finish the Antigravity installation. Check disk space and directory access.",
+                    } satisfies ProviderInstallState;
+                  }),
+                )
               : Effect.void,
           ),
           Effect.ignoreCause,
