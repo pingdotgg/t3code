@@ -112,6 +112,10 @@ const taskCacheConfig = {
   ...(cacheUrl ? { remote: { url: cacheUrl } } : {}),
 };
 
+// Some `vp staged` versions call a staged callback once per file batch, and a stale install in the
+// checkout that owns the shared hooks can run this config. One repo-wide knip pass per commit.
+let knipQueued = false;
+
 export default defineConfig({
   run: {
     cache: taskCacheConfig,
@@ -187,7 +191,11 @@ export default defineConfig({
     "*": ["vp fmt --no-error-on-unmatched-pattern", "vp lint --no-error-on-unmatched-pattern"],
     // knip checks the whole repo, so it takes no file list. Any code or manifest change can leave
     // a file, export, or dependency unused.
-    "{*.{js,jsx,ts,tsx,mjs,cjs,mts,cts},package.json,knip.jsonc}": () => "vp run knip:check",
+    "{*.{js,jsx,ts,tsx,mjs,cjs,mts,cts},package.json,knip.jsonc}": () => {
+      if (knipQueued) return [];
+      knipQueued = true;
+      return "vp run knip:check";
+    },
   },
   fmt: {
     ignorePatterns: [
