@@ -1,7 +1,16 @@
 import { assert, describe, it } from "@effect/vitest";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import type { ManagedPolicyLimits } from "@t3tools/contracts";
-import { EDITORS, REMOTE_CAPABLE_EDITOR_IDS } from "@t3tools/contracts";
+import {
+  EDITORS,
+  PRIMARY_LOCAL_ENVIRONMENT_ID,
+  REMOTE_CAPABLE_EDITOR_IDS,
+} from "@t3tools/contracts";
+import {
+  DESKTOP_BOOTSTRAP_TOKEN_WINDOW_MS,
+  currentDesktopBootstrapToken,
+} from "@t3tools/shared/desktopBootstrapToken";
 import { resolveEditorCommand } from "@t3tools/shared/editor";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { makePathDirectoryListings, PathDirectoryListings } from "@t3tools/shared/shell";
@@ -11,6 +20,7 @@ import * as Path from "effect/Path";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { vi } from "vite-plus/test";
@@ -31,6 +41,8 @@ import * as DesktopBackendPool from "../../backend/DesktopBackendPool.ts";
 import * as DesktopAppSettings from "../../settings/DesktopAppSettings.ts";
 import * as DesktopShellEnvironment from "../../shell/DesktopShellEnvironment.ts";
 import * as DesktopManagedPolicy from "../../app/DesktopManagedPolicy.ts";
+import * as DesktopState from "../../app/DesktopState.ts";
+import type { DetachedBackendHandoff } from "../../updates/quietRelaunchMarker.ts";
 import * as DesktopWslEnvironment from "../../wsl/DesktopWslEnvironment.ts";
 import * as ElectronDialog from "../../electron/ElectronDialog.ts";
 import * as ElectronWindow from "../../electron/ElectronWindow.ts";
@@ -95,8 +107,42 @@ const backendConfigurationLayer = Layer.succeed(
   } satisfies DesktopBackendConfiguration.DesktopBackendConfiguration["Service"],
 );
 
-const bootstrapsLayer = (instances: ReadonlyArray<DesktopBackendManager.DesktopBackendInstance>) =>
-  Layer.merge(DesktopBackendPool.layerTest([...instances]), backendConfigurationLayer);
+const stateLayerWithHandoff = (handoff: Option.Option<DetachedBackendHandoff>) =>
+  Layer.effect(
+    DesktopState.DesktopState,
+    Effect.gen(function* () {
+      const state = yield* DesktopState.DesktopState;
+      yield* Ref.set(state.detachedBackendHandoff, handoff);
+      return state;
+    }),
+  ).pipe(Layer.provide(DesktopState.layer));
+
+const bootstrapsLayer = (
+  instances: ReadonlyArray<DesktopBackendManager.DesktopBackendInstance>,
+  detachedHandoff: Option.Option<DetachedBackendHandoff> = Option.none(),
+) =>
+  Layer.mergeAll(
+    DesktopBackendPool.layerTest([...instances]),
+    backendConfigurationLayer,
+    stateLayerWithHandoff(detachedHandoff),
+    NodeCrypto.layerMac,
+  );
+
+const unstartedPrimaryInstance: DesktopBackendManager.DesktopBackendInstance = {
+  id: DesktopBackendManager.BackendInstanceId(PRIMARY_LOCAL_ENVIRONMENT_ID),
+  label: Effect.succeed("Local environment"),
+  start: Effect.void,
+  stop: () => Effect.void,
+  currentConfig: Effect.succeedNone,
+  snapshot: Effect.succeed({
+    desiredRunning: false,
+    ready: false,
+    activePid: Option.none(),
+    restartAttempt: 0,
+    restartScheduled: false,
+  }),
+  waitForReady: () => Effect.succeed(false),
+};
 
 describe("getLocalEnvironmentBootstraps", () => {
   it.effect("hands out the current window's token to a backend launched with the secret", () =>
@@ -222,6 +268,78 @@ describe("getLocalEnvironmentBootstraps", () => {
       assert.deepEqual(result, []);
     }).pipe(Effect.provide(bootstrapsLayer([stoppedInstance])));
   });
+
+  it.effect(
+    "exposes the primary entry from a live detached backend handoff when primary has no config",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(DESKTOP_BOOTSTRAP_TOKEN_WINDOW_MS * 3 + 1);
+        const result = yield* getLocalEnvironmentBootstraps.handler().pipe(
+          Effect.provide(
+            bootstrapsLayer(
+              [unstartedPrimaryInstance],
+              Option.some({
+                createdAt: 1_000,
+                expiresAt: 61_000,
+                pid: process.pid,
+                port: 3773,
+                httpBaseUrl: "http://127.0.0.1:3773",
+                serverVersion: "1.2.3",
+                protocolVersion: 2,
+                targetVersion: "1.2.4",
+                desktopBootstrapSecret: "adopted-secret",
+              }),
+            ),
+          ),
+        );
+
+        const expectedToken = yield* currentDesktopBootstrapToken(
+          "adopted-secret",
+          DESKTOP_BOOTSTRAP_TOKEN_WINDOW_MS * 3 + 1,
+        ).pipe(Effect.provide(NodeCrypto.layerMac));
+        assert.deepEqual(result, [
+          {
+            id: PRIMARY_LOCAL_ENVIRONMENT_ID,
+            label: "Local environment",
+            runningDistro: null,
+            httpBaseUrl: "http://127.0.0.1:3773/",
+            wsBaseUrl: "ws://127.0.0.1:3773/",
+            bootstrapToken: expectedToken,
+          },
+        ]);
+      }).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it.effect("omits the primary entry when the detached backend handoff pid is dead", () =>
+    Effect.gen(function* () {
+      const result = yield* getLocalEnvironmentBootstraps.handler();
+      assert.deepEqual(result, []);
+    }).pipe(
+      Effect.provide(
+        bootstrapsLayer(
+          [unstartedPrimaryInstance],
+          Option.some({
+            createdAt: 1_000,
+            expiresAt: 61_000,
+            pid: 0,
+            port: 3773,
+            httpBaseUrl: "http://127.0.0.1:3773",
+            serverVersion: "1.2.3",
+            protocolVersion: 2,
+            targetVersion: "1.2.4",
+            desktopBootstrapSecret: "adopted-secret",
+          }),
+        ),
+      ),
+    ),
+  );
+
+  it.effect("omits an unstarted primary entry when there is no detached backend handoff", () =>
+    Effect.gen(function* () {
+      const result = yield* getLocalEnvironmentBootstraps.handler();
+      assert.deepEqual(result, []);
+    }).pipe(Effect.provide(bootstrapsLayer([unstartedPrimaryInstance]))),
+  );
 });
 
 describe("toLocalBackendPath", () => {
