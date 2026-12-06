@@ -145,7 +145,7 @@ internal fun isConsumableLaunchIntent(
 ): Boolean = when (kind) {
   "url" ->
     dataString != null &&
-      !dataString.contains("://expo-development-client") &&
+      Uri.parse(dataString).host != "expo-development-client" &&
       (action == Intent.ACTION_VIEW || action == "android.nfc.action.NDEF_DISCOVERED")
   "shortcut" -> action == "expo.modules.quickactions.SHORTCUT"
   else -> false
