@@ -2448,12 +2448,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
     initialized: EffectAcpSchema.InitializeResponse,
     sessionId?: string,
   ) {
-    if (
-      !sessionId ||
-      !options.sessionExtraRoots ||
-      initialized.agentCapabilities?.sessionCapabilities?.additionalDirectories == null
-    )
-      return sessionSetupFields(initialized);
+    if (!sessionId || !options.sessionExtraRoots) return sessionSetupFields(initialized);
     const roots = yield* options.sessionExtraRoots(sessionId);
     if (roots === null)
       return yield* new EffectAcpErrors.AcpTransportError({

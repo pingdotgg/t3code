@@ -551,7 +551,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     const offersLogin = process.argv[3] && (params.clientInfo?.name !== "t3-code-session-manager" || params.clientCapabilities?.auth?.terminal);
     send({
       id,
-      result: { protocolVersion: 1, agentCapabilities: { loadSession: !!process.argv[3], sessionCapabilities:{...(process.argv[4] === "load-only" ? {} : {list:{}}),additionalDirectories:{},delete:{}},auth:{logout:{}},providers:{} }, authMethods: offersLogin ? [{id:"login", name:"Sign in", type:"terminal"}] : [], agentInfo: { name: "fake", version: "1.5.9" } },
+      result: { protocolVersion: 1, agentCapabilities: { loadSession: !!process.argv[3], sessionCapabilities:{...(process.argv[4] === "load-only" ? {} : {list:{}}),...(process.argv[4] ? {additionalDirectories:{}} : {}),delete:{}},auth:{logout:{}},providers:{} }, authMethods: offersLogin ? [{id:"login", name:"Sign in", type:"terminal"}] : [], agentInfo: { name: "fake", version: "1.5.9" } },
     });
   } else if (method === "session/load") {
     if (process.argv[4]) appendFileSync(process.argv[3] + ".loads", (process.env.MISE_OFFLINE ?? "unset") + "\\n");
@@ -1123,6 +1123,7 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
         const instance = yield* createRegistryInstance(instanceId, agent.spawn, "1.0.0").pipe(
           Effect.provideService(ProviderHost.ProviderHost, {
             ...host,
+            nativeSessionExtraRoots: () => Effect.succeed([]),
             viewedNativeSessions: () =>
               Effect.succeed(viewed ? [{ nativeId: "import", cwd: host.paths.cwd }] : []),
           }),
