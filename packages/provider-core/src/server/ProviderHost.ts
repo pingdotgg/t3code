@@ -2,6 +2,7 @@ import type {
   BackgroundScope,
   ChatAttachment,
   ProviderInstanceId,
+  RunId,
   ServerSettings,
   ServerSettingsError,
 } from "@t3tools/contracts";
@@ -35,6 +36,10 @@ export class ProviderHost extends Context.Service<
   ProviderHost,
   {
     readonly paths: ProviderHostPaths;
+    readonly queuedNativeSessionRuns?: (
+      instanceId: ProviderInstanceId,
+      nativeId: string,
+    ) => Effect.Effect<ReadonlyArray<RunId> | null>;
     readonly viewedNativeSessions?: (
       instanceId: ProviderInstanceId,
     ) => Effect.Effect<ReadonlyArray<{ readonly nativeId: string; readonly cwd: string }> | null>;

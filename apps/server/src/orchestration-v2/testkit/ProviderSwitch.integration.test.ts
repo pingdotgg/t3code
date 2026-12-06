@@ -43,6 +43,10 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProjectionStore from "../ProjectionStore.ts";
 import * as ProviderAuthService from "../../provider/ProviderAuthService.ts";
+import * as ProviderInstanceRegistry from "../../provider/ProviderInstanceRegistry.ts";
+import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
+import * as ProviderSessionAccessChanges from "@t3tools/provider-core/server/ProviderSessionAccessChanges";
+import * as TestClock from "effect/testing/TestClock";
 import {
   ClaudeAgentSdkQueryRunnerError,
   ClaudeAppendSystemPromptFileError,
@@ -797,12 +801,24 @@ describe("orchestration v2 provider switching", () => {
               responseByRunOrdinal: {},
             }),
             canSendToSession: (id) => id !== "original" || !denied,
+            isSessionAccessDenied: () => denied,
           },
         ];
         const registry = ProviderAdapterRegistry.layerFromAdapters(adapters);
         yield* Effect.gen(function* () {
           const orchestrator = yield* Orchestrator.OrchestratorV2;
           const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+          const changes = yield* ProviderSessionAccessChanges.ProviderSessionAccessChanges;
+          yield* Layer.build(
+            ProviderAuthService.layerSessionAccessChanges.pipe(
+              Layer.provide(
+                Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({
+                  getInstance: () =>
+                    Effect.succeed({ orchestrationAdapter: adapters[0]! } as ProviderInstance),
+                }),
+              ),
+            ),
+          );
           yield* orchestrator.dispatch({
             type: "thread.create",
             commandId: CommandId.make("create"),
@@ -835,28 +851,41 @@ describe("orchestration v2 provider switching", () => {
             });
           yield* send("First", false);
           yield* Deferred.await(started);
-          yield* send("Queued", true);
+          const fixedClock = TestClock.layer();
+          yield* send("Queued", true).pipe(Effect.provide(fixedClock));
           const queuedId = (yield* orchestrator.getThreadProjection(threadId)).runs[1]!.id;
-          const deniedAt = yield* DateTime.now;
-          yield* send("Queued after recovery", true);
+          const queuedAtDenial = new Set([queuedId]);
+          yield* send("Queued after recovery", true).pipe(Effect.provide(fixedClock));
+          const queuedRuns = (yield* orchestrator.getThreadProjection(threadId)).runs;
+          assert.deepEqual(queuedRuns[1]?.requestedAt, queuedRuns[2]?.requestedAt);
           const record = yield* ProviderAuthService.makeRecordSessionRead;
           const commands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
-          const delayed = yield* commands.withLock(
+          const hold = yield* orchestrator.streamStoredEvents.pipe(
+            Stream.filter(
+              ({ event }) =>
+                event.type === "run.updated" &&
+                event.runId === queuedId &&
+                event.payload.queueHoldReason === "session_access_denied",
+            ),
+            Stream.runHead,
+            Effect.forkScoped({ startImmediately: true }),
+          );
+          yield* commands.withLock(
             threadId,
             Effect.gen(function* () {
               const issuingAdapter = adapters[0]!;
-              const read = yield* record(
-                CLAUDE_MODEL_SELECTION.instanceId,
-                "original",
-                Effect.sync(() => (adapters[0] === issuingAdapter ? denied : undefined)),
-                deniedAt,
-              ).pipe(Effect.forkScoped({ startImmediately: true }));
-              denied = false;
-              if (fresh) adapters[0] = { ...issuingAdapter };
-              return read;
+              denied = true;
+              yield* PubSub.publish(changes, {
+                instanceId: CLAUDE_MODEL_SELECTION.instanceId,
+                nativeId: "original",
+                queuedAtDenial,
+                isSessionAccessDenied: issuingAdapter.isSessionAccessDenied!,
+              });
+              if (fresh) adapters[0] = { ...issuingAdapter, isSessionAccessDenied: () => false };
+              else denied = false;
             }),
           );
-          yield* Fiber.join(delayed);
+          yield* Fiber.join(hold);
           assert.isUndefined(
             (yield* orchestrator.getThreadProjection(threadId)).runs[2]?.queueHoldReason,
           );
@@ -958,6 +987,7 @@ describe("orchestration v2 provider switching", () => {
           Effect.provide(
             Layer.mergeAll(
               ProviderReplayHarness.layerWithRegistry({ name: "denied-queue" }, registry),
+              ProviderSessionAccessChanges.layer,
               IdAllocator.layer,
               ProjectionStore.layer.pipe(
                 Layer.provide(Layer.merge(SqlitePersistence.layerMemory, NodeCrypto.layer)),

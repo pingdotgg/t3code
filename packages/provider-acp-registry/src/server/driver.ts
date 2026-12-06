@@ -859,6 +859,26 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
         learned: yield* learnedModelOptions.get,
       });
     });
+    const publishRead = Effect.fn("AcpRegistryDriver.publishRead")(function* (
+      nativeId: string,
+      readable: boolean,
+    ) {
+      if (
+        Option.isNone(accessChanges) ||
+        (!readable && !confirmedAuthentication.isSessionAccessDenied(nativeId))
+      )
+        return;
+      const queued =
+        !readable && host.queuedNativeSessionRuns
+          ? yield* host.queuedNativeSessionRuns(instanceId, nativeId)
+          : null;
+      yield* PubSub.publish(accessChanges.value, {
+        instanceId,
+        nativeId,
+        queuedAtDenial: readable ? null : queued ? new Set(queued) : "unavailable",
+        isSessionAccessDenied: confirmedAuthentication.isSessionAccessDenied,
+      });
+    });
     const enrichProvider = Effect.fn("AcpRegistryDriver.enrichProvider")(function* (
       base: ServerProvider,
       explicitRefresh: ProviderRefreshIntent,
@@ -878,17 +898,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
         const readable = yield* verifySessionRead(session.nativeId, session.cwd, false).pipe(
           Effect.orElseSucceed(() => false),
         );
-        if (
-          (confirmedAuthentication.isSessionAccessDenied(session.nativeId) || readable) &&
-          Option.isSome(accessChanges)
-        ) {
-          yield* PubSub.publish(accessChanges.value, {
-            instanceId,
-            nativeId: session.nativeId,
-            deniedAt: readable ? null : yield* DateTime.now,
-            isSessionAccessDenied: confirmedAuthentication.isSessionAccessDenied,
-          });
-        }
+        yield* publishRead(session.nativeId, readable);
       }
       const recoveredSessionId = yield* confirmedAuthentication.recoveredSession;
       if (
@@ -976,17 +986,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
                     function* (error) {
                       if (error === undefined || isAcpSessionAccessDenied(error)) {
                         const readable = yield* recordProbeRead(error === undefined);
-                        if (
-                          (readable ||
-                            confirmedAuthentication.isSessionAccessDenied(existingSessionId)) &&
-                          Option.isSome(accessChanges)
-                        )
-                          yield* PubSub.publish(accessChanges.value, {
-                            instanceId,
-                            nativeId: existingSessionId,
-                            deniedAt: readable ? null : yield* DateTime.now,
-                            isSessionAccessDenied: confirmedAuthentication.isSessionAccessDenied,
-                          });
+                        yield* publishRead(existingSessionId, readable);
                       } else if (
                         error._tag === "AcpRequestError" &&
                         error.code === -32002 &&

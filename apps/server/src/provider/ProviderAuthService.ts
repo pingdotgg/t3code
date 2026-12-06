@@ -8,6 +8,7 @@ import {
   type ProviderAuthState,
   type ProviderInstanceId,
   type ProviderSessionId,
+  type RunId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import { latestRootProviderFailure } from "@t3tools/shared/orchestrationV2ThreadError";
@@ -94,7 +95,7 @@ export const makeRecordSessionRead = Effect.gen(function* () {
     instanceId: ProviderInstanceId,
     nativeId: string,
     currentDenial: Effect.Effect<boolean | undefined>,
-    deniedAt: DateTime.Utc | null = null,
+    queuedAtDenial: ReadonlySet<RunId> | "unavailable" | null = null,
   ) {
     for (const { threadId, bindingId } of yield* projections.findNativeSessionBindings(
       instanceId,
@@ -111,7 +112,7 @@ export const makeRecordSessionRead = Effect.gen(function* () {
           const statusChanged =
             isDenied !== undefined &&
             isDenied !== (shell.lastErrorCode === PROVIDER_SESSION_ACCESS_DENIED_CODE);
-          if (!statusChanged && !deniedAt) return;
+          if (!statusChanged && !queuedAtDenial) return;
           const { deniedNativeHistoryBinding: _denial, ...metadata } = thread;
           const { runs } = yield* projections.getThreadRecords(threadId, ["runs"], {
             runStatuses: ["queued"],
@@ -122,7 +123,8 @@ export const makeRecordSessionRead = Effect.gen(function* () {
               (run) =>
                 run.queueHoldReason !== "session_access_denied" &&
                 (isDenied === true ||
-                  (deniedAt ? DateTime.isLessThanOrEqualTo(run.requestedAt, deniedAt) : !_denial)),
+                  queuedAtDenial === "unavailable" ||
+                  (queuedAtDenial ? queuedAtDenial.has(run.id) : !_denial)),
             ),
             (run) =>
               Effect.gen(function* () {
@@ -199,20 +201,18 @@ export const layerSessionAccessChanges = Layer.effectDiscard(
     const registry = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
     const record = yield* makeRecordSessionRead;
     yield* Stream.fromSubscription(changes).pipe(
-      Stream.runForEach(({ instanceId, nativeId, deniedAt, isSessionAccessDenied }) =>
+      Stream.runForEach(({ instanceId, nativeId, queuedAtDenial, isSessionAccessDenied }) =>
         record(
           instanceId,
           nativeId,
-          registry
-            .getInstance(instanceId)
-            .pipe(
-              Effect.map((instance) =>
-                instance?.orchestrationAdapter.isSessionAccessDenied === isSessionAccessDenied
-                  ? isSessionAccessDenied(nativeId)
-                  : undefined,
-              ),
+          Effect.suspend(() => registry.getInstance(instanceId)).pipe(
+            Effect.map((instance) =>
+              instance?.orchestrationAdapter.isSessionAccessDenied === isSessionAccessDenied
+                ? isSessionAccessDenied(nativeId)
+                : undefined,
             ),
-          deniedAt,
+          ),
+          queuedAtDenial,
         ).pipe(
           Effect.catch((cause) =>
             Effect.logError("Could not update disconnected conversation", cause._tag),
