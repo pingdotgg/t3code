@@ -3171,6 +3171,16 @@ describe("EnvironmentThreads", () => {
         const restoredRunning: OrchestrationV2ThreadProjection = {
           ...BASE_PROJECTION,
           thread: { ...BASE_PROJECTION.thread, title: "Restored running" },
+          turnItems: [runningItem],
+          visibleTurnItems: [
+            {
+              position: 0,
+              visibility: "local",
+              sourceThreadId: THREAD_ID,
+              sourceItemId: runningItem.id,
+              item: runningItem,
+            },
+          ],
           runs: [
             {
               id: RunId.make("run-restored-reconcile"),
@@ -3273,6 +3283,11 @@ describe("EnvironmentThreads", () => {
 
         yield* Deferred.succeed(releaseAnswer, pendingCommand("completed"));
         yield* Fiber.join(reconciling);
+        const afterStaleReply = Option.getOrThrow(
+          (yield* SubscriptionRef.get(harness.threadState)).data,
+        );
+        expect(afterStaleReply.turnItems[0]?.status).toBe("running");
+        expect(afterStaleReply.visibleTurnItems[0]?.item.status).toBe("running");
 
         if (mode === "running") {
           yield* TestClock.adjust("500 millis");
@@ -3631,6 +3646,287 @@ describe("EnvironmentThreads", () => {
 
         const saved = yield* Ref.get(harness.savedThreads);
         expect(saved).toHaveLength(1);
+        expect(saved[0]?.projection.turnItems[0]?.status).toBe("completed");
+      }),
+  );
+
+  it.effect(
+    "retains a shell restore signal arriving during a post-deletion reconnect recheck",
+    () =>
+      Effect.gen(function* () {
+        const reconnectHttpStarted = yield* Deferred.make<void>();
+        const releaseReconnectHttp = yield* Deferred.make<ThreadSnapshotLoadResult>();
+        const restoredProjection: OrchestrationV2ThreadProjection = {
+          ...BASE_PROJECTION,
+          thread: { ...BASE_PROJECTION.thread, title: "Restored during reconnect recheck" },
+        };
+        const harness = yield* makeHarness({
+          cached: BASE_PROJECTION,
+          withShell: true,
+          loadHttpSnapshot: (call) =>
+            call === 1
+              ? Deferred.succeed(reconnectHttpStarted, undefined).pipe(
+                  Effect.andThen(Deferred.await(releaseReconnectHttp)),
+                )
+              : Effect.succeed({
+                  _tag: "present",
+                  snapshot: { snapshotSequence: 9, projection: restoredProjection },
+                }),
+        });
+
+        yield* awaitThreadState(harness.observed, (value) => value.status === "live");
+        yield* Queue.offer(harness.inputs, deleted(CACHED_SNAPSHOT_SEQUENCE + 1));
+        yield* awaitThreadState(harness.observed, (value) => value.status === "deleted");
+        expect(hasWatchedShellThreads(harness.supervisor)).toBe(false);
+
+        yield* harness.replaceSession;
+        yield* Deferred.await(reconnectHttpStarted);
+        expect(hasWatchedShellThreads(harness.supervisor)).toBe(true);
+
+        yield* Queue.offerAll(harness.shellInputs, [
+          {
+            kind: "snapshot",
+            snapshot: {
+              ...v2ShellSnapshot,
+              snapshotSequence: 9,
+              threads: [{ ...v2ThreadShell, title: "Restored during reconnect recheck" }],
+            },
+          },
+          { kind: "synchronized" },
+        ]);
+        yield* SubscriptionRef.changes(harness.shellState!).pipe(
+          Stream.filter((shell) => shell.status === "live"),
+          Stream.runHead,
+        );
+
+        yield* Deferred.succeed(releaseReconnectHttp, { _tag: "missing" });
+        const restored = yield* awaitThreadState(
+          harness.observed,
+          (value) =>
+            value.status === "live" &&
+            Option.isSome(value.data) &&
+            value.data.value.thread.title === "Restored during reconnect recheck",
+        );
+        expect(restored.sequence).toBe(9);
+        expect(yield* SubscriptionRef.get(harness.loaderCalls)).toBe(2);
+      }),
+  );
+
+  it.effect(
+    "preserves the replacement repair baseline across remounts and settles in-flight Stop repairs across ordinary replacements",
+    () =>
+      Effect.gen(function* () {
+        const at = DateTime.makeUnsafe("2026-06-20T00:00:00.000Z");
+        const runId = RunId.make("run-remount-repair");
+        const pendingCommand = (
+          status: "running" | "completed",
+        ): Extract<OrchestrationV2TurnItem, { type: "command_execution" }> => ({
+          id: TurnItemId.make("remount-bg-command"),
+          threadId: THREAD_ID,
+          runId,
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 1,
+          status,
+          title: null,
+          startedAt: at,
+          completedAt: status === "completed" ? at : null,
+          updatedAt: at,
+          type: "command_execution",
+          input: "sleep 10",
+          output: "",
+          ...(status === "completed" ? { exitCode: 0 } : {}),
+        });
+        const makeRun = (status: "running" | "completed") => ({
+          id: runId,
+          threadId: THREAD_ID,
+          ordinal: 1,
+          providerInstanceId: BASE_PROJECTION.thread.providerInstanceId,
+          modelSelection: BASE_PROJECTION.thread.modelSelection,
+          providerThreadId: null,
+          userMessageId: MessageId.make("message-remount-repair"),
+          rootNodeId: null,
+          activeAttemptId: null,
+          status,
+          requestedAt: at,
+          startedAt: at,
+          completedAt: status === "completed" ? at : null,
+          checkpointId: null,
+          contextHandoffId: null,
+        });
+        const runningItem = pendingCommand("running");
+        const oldDiskProjection: OrchestrationV2ThreadProjection = {
+          ...BASE_PROJECTION,
+          thread: { ...BASE_PROJECTION.thread, title: "Old disk title" },
+          runs: [makeRun("running")],
+          turnItems: [runningItem],
+          visibleTurnItems: [
+            {
+              position: 0,
+              visibility: "local",
+              sourceThreadId: THREAD_ID,
+              sourceItemId: runningItem.id,
+              item: runningItem,
+            },
+          ],
+        };
+        const replacementProjection: OrchestrationV2ThreadProjection = {
+          ...oldDiskProjection,
+          thread: { ...BASE_PROJECTION.thread, title: "Replaced title" },
+        };
+        const resumeCache: NonNullable<Parameters<typeof makeEnvironmentThreadState>[1]> = {
+          snapshot: undefined,
+          owner: undefined,
+        };
+        const asked = yield* Deferred.make<void>();
+        const releaseAnswer = yield* Deferred.make<OrchestrationV2TurnItem>();
+        const attempt2Queue = yield* Queue.unbounded<OrchestrationV2ThreadStreamItem>();
+        const scope1 = yield* Scope.make();
+        const harness1 = yield* makeHarness({
+          cached: oldDiskProjection,
+          cachedHistory: { historyCursor: "older-7", hasMoreHistory: true },
+          resumeCache,
+          historyHttpClient: HttpClient.make((request) =>
+            Effect.succeed(
+              HttpClientResponse.fromWeb(
+                request,
+                Response.json({
+                  snapshotSequence: 9,
+                  items: [],
+                  subagents: [],
+                  nextCursor: null,
+                  hasMoreHistory: false,
+                }),
+              ),
+            ),
+          ),
+          getTurnItem: () =>
+            Deferred.succeed(asked, undefined).pipe(
+              Effect.andThen(Deferred.await(releaseAnswer)),
+              Effect.map((item) => ({ item })),
+            ),
+          streamFor: (count) =>
+            count === 1
+              ? Stream.concat(Stream.make(synchronized()), Stream.never)
+              : Stream.concat(
+                  Stream.make(
+                    {
+                      kind: "snapshot",
+                      snapshotSequence: 9,
+                      projection: replacementProjection,
+                      historyCursor: "older-9",
+                      hasMoreHistory: true,
+                      latestLocalTurnOrdinal: 1,
+                    },
+                    synchronized(),
+                  ),
+                  Stream.fromQueue(attempt2Queue),
+                ),
+        }).pipe(Effect.provideService(Scope.Scope, scope1));
+
+        yield* awaitThreadState(harness1.observed, (value) => value.status === "live");
+        const reconciling = yield* harness1.reconcilePendingWork.pipe(Effect.forkChild);
+        yield* Deferred.await(asked);
+
+        // Trigger an ordinary foreground resubscription with a replacement snapshot.
+        yield* Queue.offer(harness1.wakeups, "application-active");
+        yield* awaitThreadState(
+          harness1.observed,
+          (value) =>
+            value.status === "live" &&
+            Option.isSome(value.data) &&
+            value.data.value.thread.title === "Replaced title",
+        );
+
+        // In-flight Stop reply must still settle the same active item after an ordinary replacement.
+        yield* Deferred.succeed(releaseAnswer, pendingCommand("completed"));
+        yield* Fiber.join(reconciling);
+        const settledInScope1 = Option.getOrThrow(
+          (yield* SubscriptionRef.get(harness1.threadState)).data,
+        );
+        expect(settledInScope1.turnItems[0]?.status).toBe("completed");
+        expect(settledInScope1.visibleTurnItems[0]?.item.status).toBe("completed");
+        yield* Scope.close(scope1, Exit.void);
+
+        // Now verify remount after replacement + expanded history never falls back to seq 7 disk.
+        const remountCache: NonNullable<Parameters<typeof makeEnvironmentThreadState>[1]> = {
+          snapshot: undefined,
+          owner: undefined,
+        };
+        const scope2 = yield* Scope.make();
+        const scope2Queue = yield* Queue.unbounded<OrchestrationV2ThreadStreamItem>();
+        const harness2 = yield* makeHarness({
+          cached: oldDiskProjection,
+          cachedHistory: { historyCursor: "older-7", hasMoreHistory: true },
+          resumeCache: remountCache,
+          historyHttpClient: HttpClient.make((request) =>
+            Effect.succeed(
+              HttpClientResponse.fromWeb(
+                request,
+                Response.json({
+                  snapshotSequence: 9,
+                  items: [],
+                  subagents: [],
+                  nextCursor: null,
+                  hasMoreHistory: false,
+                }),
+              ),
+            ),
+          ),
+          streamFor: (count) =>
+            count === 1
+              ? Stream.fromEffect(Effect.die("replay defect"))
+              : Stream.concat(
+                  Stream.make(
+                    {
+                      kind: "snapshot",
+                      snapshotSequence: 9,
+                      projection: replacementProjection,
+                      historyCursor: "older-9",
+                      hasMoreHistory: true,
+                      latestLocalTurnOrdinal: 1,
+                    },
+                    synchronized(),
+                  ),
+                  Stream.fromQueue(scope2Queue),
+                ),
+        }).pipe(Effect.provideService(Scope.Scope, scope2));
+
+        yield* awaitThreadState(harness2.observed, (value) => value.status === "live");
+        expect(yield* harness2.loadEarlier()).toEqual({ _tag: "loaded" });
+        yield* Queue.offer(scope2Queue, {
+          kind: "event",
+          sequence: 10,
+          event: {
+            id: EventId.make("event-remount-run-completed"),
+            type: "run.updated",
+            threadId: THREAD_ID,
+            runId,
+            occurredAt: at,
+            payload: makeRun("completed"),
+          },
+        });
+        yield* awaitThreadState(harness2.observed, (value) => value.sequence === 10);
+        yield* Scope.close(scope2, Exit.void);
+
+        const scope3 = yield* Scope.make();
+        const harness3 = yield* makeHarness({
+          cached: oldDiskProjection,
+          resumeCache: remountCache,
+          getTurnItem: () => Effect.succeed({ item: pendingCommand("completed") }),
+          streamFor: () => Stream.concat(Stream.make(synchronized()), Stream.never),
+        }).pipe(Effect.provideService(Scope.Scope, scope3));
+        yield* awaitThreadState(harness3.observed, (value) => value.status === "live");
+        yield* harness3.reconcilePendingWork;
+        yield* Scope.close(scope3, Exit.void);
+
+        const saved = yield* Ref.get(harness3.savedThreads);
+        expect(saved).toHaveLength(1);
+        expect(saved[0]?.snapshotSequence).toBe(9);
+        expect(saved[0]?.projection.thread.title).toBe("Replaced title");
         expect(saved[0]?.projection.turnItems[0]?.status).toBe("completed");
       }),
   );

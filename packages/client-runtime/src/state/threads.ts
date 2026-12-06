@@ -196,6 +196,8 @@ interface ThreadResumeSnapshot {
   readonly sequence: number;
   readonly persisted: boolean;
   readonly acceptsBoundedSnapshots?: boolean;
+  readonly repairBaseline?: OrchestrationV2ThreadDetailSnapshot;
+  readonly diskSuperseded?: boolean;
 }
 
 interface ThreadResumeCache {
@@ -322,6 +324,8 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     sequence: initialSequence,
     persisted: retained?.persisted ?? Option.isSome(cached),
     acceptsBoundedSnapshots: canLoadHistory,
+    ...(retained?.repairBaseline === undefined ? {} : { repairBaseline: retained.repairBaseline }),
+    ...(retained?.diskSuperseded === true ? { diskSuperseded: true } : {}),
   };
   if (resumeCache?.owner === owner) resumeCache.snapshot = committed;
   const awaitingCompletion = yield* Ref.make(false);
@@ -340,13 +344,24 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     if (owns && current.status === "deleted") announceRequests([]);
     else if (owns && current.status === "live" && Option.isSome(current.data))
       announceRequests(current.data.value.runtimeRequests);
+    const persisted =
+      committed.persisted &&
+      matchesThreadSnapshot(committed, Option.getOrNull(current.data), sequence, current.history);
+    const retainedRepairBaseline =
+      current.status === "deleted"
+        ? undefined
+        : queuedPersist?.generation === persistGeneration
+          ? queuedPersist.snapshot
+          : repairBaseline?.generation === persistGeneration
+            ? repairBaseline.snapshot
+            : undefined;
     committed = {
       state: current,
       sequence,
       acceptsBoundedSnapshots: yield* Ref.get(acceptsBoundedSocketSnapshots),
-      persisted:
-        committed.persisted &&
-        matchesThreadSnapshot(committed, Option.getOrNull(current.data), sequence, current.history),
+      persisted,
+      ...(retainedRepairBaseline === undefined ? {} : { repairBaseline: retainedRepairBaseline }),
+      ...(diskSuperseded ? { diskSuperseded: true } : {}),
     };
     if (resumeCache?.owner === owner) resumeCache.snapshot = committed;
   });
@@ -354,16 +369,22 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     readonly generation: number;
     readonly snapshot: OrchestrationV2ThreadDetailSnapshot;
   }
+  let deletionGeneration = 0;
   let persistGeneration = 0;
+  let diskSuperseded = retained?.diskSuperseded === true;
   const persistence = yield* Queue.sliding<PendingPersist>(1);
   let queuedPersist: PendingPersist | undefined = Option.match(cached, {
     onNone: () => undefined,
     onSome: (snapshot) => ({ generation: persistGeneration, snapshot }),
   });
-  let repairBaseline: PendingPersist | undefined;
+  let repairBaseline: PendingPersist | undefined =
+    retained?.repairBaseline === undefined
+      ? undefined
+      : { generation: persistGeneration, snapshot: retained.repairBaseline };
   let savedSnapshot = queuedPersist?.snapshot;
   const invalidatePendingPersistence = Effect.sync(() => {
     persistGeneration += 1;
+    diskSuperseded = true;
     queuedPersist = undefined;
     repairBaseline = undefined;
     savedSnapshot = undefined;
@@ -402,6 +423,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         Effect.sync(() => {
           if (generation !== persistGeneration) return;
           savedSnapshot = snapshot;
+          diskSuperseded = false;
           if (
             !matchesThreadSnapshot(
               committed,
@@ -409,9 +431,27 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
               snapshot.snapshotSequence,
               historyMetaFromSnapshot(snapshot),
             )
-          )
+          ) {
+            committed = {
+              state: committed.state,
+              sequence: committed.sequence,
+              persisted: committed.persisted,
+              ...(committed.acceptsBoundedSnapshots === undefined
+                ? {}
+                : { acceptsBoundedSnapshots: committed.acceptsBoundedSnapshots }),
+              repairBaseline: snapshot,
+            };
+            if (resumeCache?.owner === owner) resumeCache.snapshot = committed;
             return;
-          committed = { ...committed, persisted: true };
+          }
+          committed = {
+            state: committed.state,
+            sequence: committed.sequence,
+            persisted: true,
+            ...(committed.acceptsBoundedSnapshots === undefined
+              ? {}
+              : { acceptsBoundedSnapshots: committed.acceptsBoundedSnapshots }),
+          };
           if (resumeCache?.owner === owner) resumeCache.snapshot = committed;
         }),
       ),
@@ -700,8 +740,9 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       history: EMPTY_THREAD_HISTORY_META,
       sequence: yield* SubscriptionRef.get(lastSequence),
     });
-    yield* remember;
+    deletionGeneration += 1;
     yield* invalidatePendingPersistence;
+    yield* remember;
     if (resumeCache !== undefined && resumeCache.owner !== owner) return;
     yield* cache.removeThread(environmentId, threadId).pipe(
       Effect.catch((error) =>
@@ -1205,7 +1246,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   // inferring status from what a snapshot omits, and settles only those items.
   const reconcilePendingWork = Effect.fn("EnvironmentThreadState.reconcilePendingWork")(
     function* () {
-      const generation = persistGeneration;
+      const startDeletionGeneration = deletionGeneration;
       const current = yield* SubscriptionRef.get(state);
       if (current.status === "deleted" || Option.isNone(current.data)) return;
       const pending = pendingBackgroundTurnItems(current.data.value);
@@ -1228,7 +1269,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       );
       yield* applyLock.withPermits(1)(
         Effect.gen(function* () {
-          if (generation !== persistGeneration) return;
+          if (startDeletionGeneration !== deletionGeneration) return;
           const latest = yield* SubscriptionRef.get(state);
           if (latest.status === "deleted" || Option.isNone(latest.data)) return;
           const thread = settleTurnItems(threadId, latest.data.value, settled);
@@ -1249,22 +1290,28 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
             }
           }
           if (latestItems.size === 0) return;
+          const repairGeneration = persistGeneration;
           const saved =
-            queuedPersist?.generation === generation
+            queuedPersist?.generation === repairGeneration
               ? queuedPersist.snapshot
-              : repairBaseline?.generation === generation
+              : repairBaseline?.generation === repairGeneration
                 ? repairBaseline.snapshot
-                : generation === 0
+                : !diskSuperseded
                   ? Option.getOrUndefined(
                       yield* cache
                         .loadThread(environmentId, threadId)
                         .pipe(Effect.orElseSucceed(() => Option.none())),
                     )
                   : undefined;
-          if (saved === undefined || generation !== persistGeneration) return;
+          if (
+            saved === undefined ||
+            startDeletionGeneration !== deletionGeneration ||
+            repairGeneration !== persistGeneration
+          )
+            return;
           const projection = settleTurnItems(threadId, saved.projection, latestItems);
           if (projection !== saved.projection) {
-            yield* queuePersist({ ...saved, projection }, generation);
+            yield* queuePersist({ ...saved, projection }, repairGeneration);
           }
         }),
       );
@@ -1449,6 +1496,10 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         // for an event-confirmed deletion, distinct from a cold open that got a 404.
         const recheckDeletion =
           !restoringDeleted && current.status === "deleted" && httpMisses === 0;
+        if (recheckDeletion || restoringDeleted || confirmedDeletionRecovery) {
+          setWatchingShellAppearance(true);
+          consumedShellAppearanceVersion = shellAppearanceVersion;
+        }
 
         const config = yield* Effect.option(session.initialConfig);
         yield* Ref.set(awaitingCompletion, true);
@@ -1632,6 +1683,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
                   persisted: false,
                 };
                 if (resumeCache?.owner === owner) resumeCache.snapshot = undefined;
+                deletionGeneration += 1;
                 yield* invalidatePendingPersistence;
                 // Keep shared disk state and skip the empty request announcement so a concurrent
                 // restore and any unsent question answer in another tab stay intact.
