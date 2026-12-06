@@ -244,11 +244,32 @@ export function applyInlineMarks(
         });
       }
     }
+    // Merge adjacent inline-code spans on the same row so `posts.md` renders as one pill.
+    const merged: CodeshapeStyledSpan[] = [];
+    for (const span of spans) {
+      const prev = merged[merged.length - 1];
+      if (
+        prev &&
+        prev.style.code &&
+        span.style.code &&
+        prev.style.bold === span.style.bold &&
+        prev.style.italic === span.style.italic &&
+        prev.style.strike === span.style.strike &&
+        prev.style.href === span.style.href
+      ) {
+        merged[merged.length - 1] = {
+          ...prev,
+          text: prev.text + span.text,
+        };
+      } else {
+        merged.push(span);
+      }
+    }
     return {
       indent: row.indent,
       kind: row.kind,
       plain: row.plain,
-      spans,
+      spans: merged,
     };
   });
 }
