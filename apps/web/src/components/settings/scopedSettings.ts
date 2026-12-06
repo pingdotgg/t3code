@@ -625,10 +625,14 @@ export function createScopedSettingsWriter(
           const copy = readSettings(environmentId);
           const response = responses.get(environmentId);
           // A copy equal to one of our earlier responses is a delayed echo, older than the latest.
-          const isOwnEcho = (settings: ServerSettings) =>
-            response?.saved.some((saved) => Equal.equals(saved, settings)) === true;
+          // Echoes arrive in order, so responses before the newest echo seen can no longer arrive.
+          const sinceEcho = (saved: readonly ServerSettings[], settings: ServerSettings) => {
+            const index = saved.findLastIndex((entry) => Equal.equals(entry, settings));
+            return index === -1 ? null : saved.slice(index);
+          };
+          const echoed = copy === null || !response ? null : sinceEcho(response.saved, copy);
           const continues =
-            copy !== null && response !== undefined && (response.copy === copy || isOwnEcho(copy));
+            copy !== null && response !== undefined && (response.copy === copy || echoed !== null);
           const settings = continues ? response.settings : copy;
           const replanned =
             settings === null ? null : plan(withSettings(environments, environmentId, settings));
@@ -638,16 +642,13 @@ export function createScopedSettingsWriter(
           const savedCopy = readSettings(environmentId);
           if (result._tag === "Success" && result.value !== undefined && savedCopy !== null) {
             // A changed copy may be a newer remote push or the delayed echo of our previous save.
-            if (
-              savedCopy === copy ||
-              Equal.equals(savedCopy, settings) ||
-              Equal.equals(savedCopy, result.value) ||
-              isOwnEcho(savedCopy)
-            ) {
+            const history = [...(continues ? (echoed ?? response.saved) : []), result.value];
+            const savedEcho = sinceEcho(history, savedCopy);
+            if (savedCopy === copy || Equal.equals(savedCopy, settings) || savedEcho !== null) {
               responses.set(environmentId, {
                 settings: result.value,
                 copy: savedCopy,
-                saved: [...(continues ? response.saved : []), result.value].slice(-OWN_ECHO_LIMIT),
+                saved: (savedEcho ?? history).slice(-OWN_ECHO_LIMIT),
               });
             } else {
               responses.delete(environmentId);
