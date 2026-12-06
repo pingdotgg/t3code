@@ -24,6 +24,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 
 import { withCommandMetrics } from "../observability/Metrics.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
@@ -239,6 +240,8 @@ export const make = Effect.gen(function* () {
   // with the disk when a project is read, at most this often. Server work reads the disk itself.
   const folderSyncDue = new Map<ProjectId, number>();
   const scanningRoots = new Set<string>();
+  // Listing forks one sync per project: unbounded, a large catalog starves every other request.
+  const folderScans = yield* Semaphore.make(1);
   const syncFolders = Effect.fn("ProjectService.syncFolders")(function* (
     row: ProjectStore.ProjectRow,
   ) {
@@ -251,6 +254,7 @@ export const make = Effect.gen(function* () {
     const discovered = yield* discoverFolders(row.workspaceRoot).pipe(
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(Path.Path, path),
+      folderScans.withPermits(1),
       Effect.ensuring(Effect.sync(() => scanningRoots.delete(row.workspaceRoot))),
     );
     if (sameProjectFolders(mergeProjectFolders(discovered, row.trackedFolders), row.trackedFolders))
@@ -404,9 +408,9 @@ export const make = Effect.gen(function* () {
     refine?: (
       current: ProjectStore.ProjectRow | undefined,
     ) => Effect.Effect<ProjectCommand | null, ProjectServiceError>,
-    // Runs under the same lock only when this call commits, so retries skip it and writes keep
-    // the commit order.
-    onCommitted?: Effect.Effect<void, ProjectOperationError>,
+    // Runs under the same lock just before the command first commits; a failure commits nothing,
+    // so a retry runs it again, while a retry of a committed command skips it.
+    beforeCommit?: Effect.Effect<void, ProjectOperationError>,
   ) {
     const { projectId } = initial;
     const dispatchError = (cause: unknown) =>
@@ -440,14 +444,14 @@ export const make = Effect.gen(function* () {
         now,
       });
       if (Result.isSuccess(planned)) {
-        const { receipt, committed } = yield* eventSink.commitProjectCommand({
+        const { receipt } = yield* eventSink.commitProjectCommand({
           commandId: command.commandId,
           projectId,
           commandType: command.type,
           acceptedAt: now,
           event: planned.success,
+          ...(beforeCommit === undefined ? {} : { beforeCommit }),
         });
-        if (committed && onCommitted !== undefined) yield* onCommitted;
         return { receipt };
       }
       const receipt = yield* eventSink.commitRejectedProjectCommand({

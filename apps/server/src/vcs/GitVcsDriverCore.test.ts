@@ -334,7 +334,9 @@ const git = (
 const [, gitMajor, gitMinor] =
   /(\d+)\.(\d+)/u.exec(NodeChildProcess.execFileSync("git", ["--version"], { encoding: "utf8" })) ??
   [];
-const gitHasReftable = Number(gitMajor) > 2 || (Number(gitMajor) === 2 && Number(gitMinor) >= 45);
+const gitAtLeast = (minor: number) =>
+  Number(gitMajor) > 2 || (Number(gitMajor) === 2 && Number(gitMinor) >= minor);
+const gitHasReftable = gitAtLeast(45);
 
 const gitWithStdin = (
   cwd: string,
@@ -4254,6 +4256,43 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
 
           assert.equal(yield* packCount, "2");
         }),
+    );
+
+    it.effect("repacks the packs that background upstream fetches pile up", (ctx) =>
+      Effect.gen(function* () {
+        if (!gitAtLeast(41))
+          return ctx.skip("Needs Git 2.41 or later for a safe geometric repack.");
+        const cwd = yield* makeTmpDir();
+        const remote = yield* makeTmpDir("git-vcs-driver-remote-");
+        const { initialBranch } = yield* initRepoWithCommit(cwd);
+        yield* git(remote, ["init", "--bare"]);
+        yield* git(cwd, ["remote", "add", "origin", remote]);
+        yield* git(cwd, ["push", "-u", "origin", initialBranch]);
+        // A fetch of 100 objects or more leaves a pack, as each of these commits does.
+        const pileUpPacks = Effect.forEach(Array.from({ length: 51 }), () =>
+          git(cwd, ["commit", "--allow-empty", "-m", "fetched"]).pipe(
+            Effect.andThen(git(cwd, ["repack", "-d", "-q"])),
+          ),
+        );
+        const packCount = git(cwd, ["count-objects", "-v"]).pipe(
+          Effect.map((stdout) => Number(stdout.match(/^packs: (\d+)$/m)?.[1])),
+        );
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+
+        yield* pileUpPacks;
+        yield* driver.statusDetailsRemote(cwd);
+        assert.isAtMost(yield* packCount, 2);
+
+        // A repack that cannot get under the limit must not run again on every poll.
+        yield* pileUpPacks;
+        yield* TestClock.adjust("1 minute");
+        yield* driver.statusDetailsRemote(cwd);
+        assert.isAtLeast(yield* packCount, 51);
+        yield* TestClock.adjust("1 hour");
+        yield* driver.statusDetailsRemote(cwd);
+        assert.isAtMost(yield* packCount, 2);
+        yield* git(cwd, ["fsck", "--strict"]);
+      }),
     );
 
     it.effect("leaves FETCH_HEAD to the user's own pulls in background upstream fetches", () =>

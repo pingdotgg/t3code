@@ -1,11 +1,23 @@
 import { describe, expect, it } from "vite-plus/test";
-import { ThreadId, TurnItemId, type OrchestrationV2TurnItem } from "@t3tools/contracts";
+import {
+  CheckpointId,
+  CheckpointScopeId,
+  NodeId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  ThreadId,
+  TurnItemId,
+  type OrchestrationV2TurnItem,
+} from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 
 import {
+  fileReadExcerpt,
   isJsonToolText,
   toolArgumentLanguage,
   toolCallLines,
+  turnItemHasDetail,
+  turnItemNeedsDetailFetch,
   turnItemOutputImages,
   turnItemOutputText,
 } from "./itemDetail.ts";
@@ -46,7 +58,7 @@ it("highlights JSON scalars inline and keeps structured JSON in blocks", () => {
   ]);
 });
 
-function toolItem(output: unknown): OrchestrationV2TurnItem {
+function toolItem(output: unknown): Extract<OrchestrationV2TurnItem, { type: "dynamic_tool" }> {
   return {
     id: TurnItemId.make("images"),
     threadId: ThreadId.make("thread"),
@@ -68,6 +80,167 @@ function toolItem(output: unknown): OrchestrationV2TurnItem {
     output,
   };
 }
+
+describe("fileReadExcerpt", () => {
+  const path = "/repo/src/main.ts";
+  const excerpt = { path, startLine: 21, lines: ["  const rows = [", "", "\t];"] };
+
+  it.each([
+    {
+      output: {
+        type: "text",
+        file: { filePath: path, startLine: 21, numLines: 3, content: "  const rows = [\n\n\t];\n" },
+      },
+    },
+    { output: "   21\t  const rows = [\n   22\t\n   23\t\t];" },
+    {
+      output: [
+        {
+          type: "text",
+          text: `Read file ${path}, lines 21-23\r\n21:   const rows = [\r\n22:\r\n23: \t];`,
+        },
+      ],
+    },
+  ])("keeps the original indentation, blank lines, and offset in %j", ({ output }) => {
+    const item = { ...toolItem(output), toolName: "Read", input: { file_path: path } };
+    expect(fileReadExcerpt(item)).toEqual(excerpt);
+  });
+
+  const body = "  const rows = [\n\n\t];";
+  it.each([
+    { name: "Cursor SDK", output: { content: body + "\n", totalLines: 4, fileSize: 22 } },
+    {
+      name: "Claude structured",
+      output: {
+        type: "text",
+        file: { filePath: path, content: body, startLine: 1, numLines: 3, totalLines: 3 },
+      },
+    },
+    {
+      name: "Antigravity's child projection",
+      output: "1:   const rows = [\n2:\n3: \t];",
+      input: { Path: path, path },
+    },
+    { name: "Pi plain text", output: body },
+    {
+      name: "Kiro's ACP file envelope",
+      output: {
+        message:
+          '<file name="' +
+          path +
+          '" language="typescript" >\n<content>\n' +
+          body +
+          "\n</content>\n</file>",
+      },
+    },
+    { name: "Muse tool output", output: body, toolName: "read_file" },
+    {
+      name: "fx numbered ACP text",
+      output: [
+        {
+          type: "content",
+          content: {
+            type: "text",
+            text:
+              "<path>" + path + "</path>\n<content>\n1\t  const rows = [\n2\t\n3\t\t];\n</content>",
+          },
+        },
+      ],
+    },
+    { name: "generic ACP raw output", output: { content: body } },
+    {
+      name: "OpenCode 2",
+      output: [
+        {
+          type: "text",
+          text: "Read file " + path + ", lines 1-3\n1:   const rows = [\n2:\n3: \t];",
+        },
+      ],
+    },
+  ])("shows a whole $name read without line numbers", ({ output, input, toolName }) => {
+    expect(
+      fileReadExcerpt({
+        ...toolItem(output),
+        toolName: toolName ?? "Read",
+        input: input ?? { path },
+      }),
+    ).toEqual({ path, startLine: null, lines: excerpt.lines });
+  });
+
+  it("keeps a Pi continuation note separate from the numbered file content", () => {
+    const note = "[Showing lines 21-23 of 100. Use offset=24 to continue.]";
+    const item = {
+      ...toolItem(body + "\n\n" + note),
+      toolName: "read",
+      input: { path, offset: 21 },
+    };
+    expect(fileReadExcerpt(item)).toEqual({ ...excerpt, note });
+  });
+
+  it("shows the available lines from an fx preview clipped before the closing tag", () => {
+    const item = {
+      ...toolItem("<path>" + path + "</path>\n<content>\n21\t  const rows = [\n22\t"),
+      toolName: "Read",
+      input: { path, start_line: 21, line_count: 3 },
+    };
+    expect(fileReadExcerpt(item)).toEqual({
+      path,
+      startLine: 21,
+      lines: excerpt.lines.slice(0, 2),
+    });
+  });
+
+  it("leaves tab-separated values in the source of an unnumbered read", () => {
+    const item = {
+      ...toolItem("1\tred\n2\tblue\n"),
+      toolName: "Read",
+      input: { path: "colors.tsv" },
+    };
+    expect(fileReadExcerpt(item)).toEqual({
+      path: "colors.tsv",
+      startLine: null,
+      lines: ["1\tred", "2\tblue"],
+    });
+  });
+
+  it("removes line prefixes from OpenCode reads without an EOF footer", () => {
+    const item = {
+      ...toolItem("1: hello\n2: </content> literal\n3: world"),
+      toolName: "read",
+      input: { filePath: path },
+    };
+    expect(
+      fileReadExcerpt({
+        ...item,
+        nativeItemRef: {
+          driver: ProviderDriverKind.make("opencode"),
+          nativeId: "read",
+          strength: "strong",
+        },
+      }),
+    ).toEqual({ path, startLine: null, lines: ["hello", "</content> literal", "world"] });
+    expect(fileReadExcerpt(item)?.lines).toEqual(["1: hello", "2: </content> literal", "3: world"]);
+  });
+
+  it("omits startLine for an empty file read", () => {
+    const output = {
+      type: "text",
+      file: { filePath: path, content: "", startLine: 1, numLines: 0, totalLines: 10 },
+    };
+    expect(
+      fileReadExcerpt({ ...toolItem(output), toolName: "Read", input: { file_path: path } }),
+    ).toEqual({ path, startLine: null, lines: [] });
+  });
+
+  it.each([
+    `Read file ${path}, lines 21-23\n21: first\n23: third`,
+    `Read file ${path}, lines 21-22\n21: first\n22: second\nOutput truncated`,
+    "The file could not be read.",
+  ])("keeps unrecognized output available as text: %j", (output) => {
+    const item = toolItem(output);
+    expect(fileReadExcerpt(item)).toBeNull();
+  });
+});
 
 describe("tool image output parsing", () => {
   it.each(["image-only", "summary", "json"] as const)(
@@ -195,5 +368,132 @@ describe("file search output text", () => {
     expect(turnItemOutputText(searchItem([{ fileName: "a.ts" }, { fileName: "b.ts" }]))).toBe(
       "a.ts\nb.ts",
     );
+  });
+});
+
+describe("compacted item detail fetch predicates", () => {
+  const baseFields = {
+    threadId: ThreadId.make("thread"),
+    runId: null,
+    nodeId: null,
+    providerThreadId: null,
+    providerTurnId: null,
+    nativeItemRef: null,
+    parentItemId: null,
+    ordinal: 1,
+    status: "completed" as const,
+    title: null,
+    startedAt: null,
+    completedAt: null,
+    updatedAt: DateTime.makeUnsafe("2026-06-20T00:00:00.000Z"),
+  };
+
+  it("triggers detail fetch for omitted reasoning, subagent, and checkpoint items", () => {
+    const compactedReasoning: OrchestrationV2TurnItem = {
+      ...baseFields,
+      id: TurnItemId.make("reasoning-omitted"),
+      type: "reasoning",
+      text: "Preview…",
+      textOmitted: true,
+      streaming: false,
+    };
+    const fullReasoning: OrchestrationV2TurnItem = {
+      ...baseFields,
+      id: TurnItemId.make("reasoning-full"),
+      type: "reasoning",
+      text: "Full reasoning",
+      streaming: false,
+    };
+    const omittedSubagent: OrchestrationV2TurnItem = {
+      ...baseFields,
+      id: TurnItemId.make("subagent-omitted"),
+      type: "subagent",
+      subagentId: NodeId.make("node:sub"),
+      origin: "app_owned",
+      driver: ProviderDriverKind.make("codex"),
+      providerInstanceId: ProviderInstanceId.make("codex"),
+      childThreadId: null,
+      prompt: "",
+      promptOmitted: true,
+      result: "Preview…",
+      resultOmitted: true,
+    };
+    const fullSubagent: OrchestrationV2TurnItem = {
+      ...baseFields,
+      id: TurnItemId.make("subagent-full"),
+      type: "subagent",
+      subagentId: NodeId.make("node:sub-full"),
+      origin: "app_owned",
+      driver: ProviderDriverKind.make("codex"),
+      providerInstanceId: ProviderInstanceId.make("codex"),
+      childThreadId: null,
+      prompt: "Do the task",
+      result: "Done",
+    };
+    const omittedCheckpoint: OrchestrationV2TurnItem = {
+      ...baseFields,
+      id: TurnItemId.make("checkpoint-omitted"),
+      type: "checkpoint",
+      checkpointId: CheckpointId.make("cp-1"),
+      scopeId: CheckpointScopeId.make("scope-1"),
+      files: [],
+      filesTotal: { count: 40, additions: 100, deletions: 20 },
+      filesOmitted: true,
+    };
+    const fullCheckpoint: OrchestrationV2TurnItem = {
+      ...baseFields,
+      id: TurnItemId.make("checkpoint-full"),
+      type: "checkpoint",
+      checkpointId: CheckpointId.make("cp-2"),
+      scopeId: CheckpointScopeId.make("scope-1"),
+      files: [{ path: "src/a.ts", kind: "modified", additions: 1, deletions: 0 }],
+    };
+
+    expect(turnItemNeedsDetailFetch(compactedReasoning)).toBe(true);
+    expect(turnItemHasDetail(compactedReasoning)).toBe(true);
+    expect(turnItemHasDetail({ ...compactedReasoning, text: "" })).toBe(true);
+    expect(turnItemNeedsDetailFetch(fullReasoning)).toBe(false);
+
+    expect(turnItemNeedsDetailFetch(omittedSubagent)).toBe(true);
+    expect(turnItemNeedsDetailFetch(fullSubagent)).toBe(false);
+
+    expect(turnItemNeedsDetailFetch(omittedCheckpoint)).toBe(true);
+    expect(turnItemNeedsDetailFetch(fullCheckpoint)).toBe(false);
+  });
+
+  it("marks childless subagents with omitted prompt or result as expandable", () => {
+    const childlessSubagent: Extract<OrchestrationV2TurnItem, { type: "subagent" }> = {
+      ...baseFields,
+      id: TurnItemId.make("subagent-childless"),
+      type: "subagent",
+      subagentId: NodeId.make("node:sub-childless"),
+      origin: "app_owned",
+      driver: ProviderDriverKind.make("codex"),
+      providerInstanceId: ProviderInstanceId.make("codex"),
+      childThreadId: null,
+      prompt: "Do the task",
+      result: "Done",
+    };
+
+    expect(turnItemHasDetail(childlessSubagent)).toBe(false);
+    expect(turnItemHasDetail({ ...childlessSubagent, prompt: "", promptOmitted: true })).toBe(true);
+    expect(
+      turnItemHasDetail({ ...childlessSubagent, result: "Preview…", resultOmitted: true }),
+    ).toBe(true);
+    expect(
+      turnItemHasDetail({
+        ...childlessSubagent,
+        prompt: "",
+        promptOmitted: true,
+        result: "Preview…",
+        resultOmitted: true,
+      }),
+    ).toBe(true);
+    expect(
+      turnItemHasDetail({
+        ...childlessSubagent,
+        childThreadId: ThreadId.make("child-thread"),
+      }),
+    ).toBe(true);
   });
 });
