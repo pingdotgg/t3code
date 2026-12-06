@@ -81,7 +81,7 @@ export const adoptDiscoveredEnvironments = Effect.fn("connection.adoptDiscovered
   function* () {
     const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
     const discovery = yield* RelayEnvironmentDiscovery.RelayEnvironmentDiscovery;
-    // Unset until a listing starts here: a list discovery already holds may predate a sign-out.
+    // Unset until a listing starts here: what discovery already holds may predate a sign-out.
     let listingGeneration: number | undefined;
     let asked = false;
     const scope = yield* Effect.scope;
@@ -90,12 +90,13 @@ export const adoptDiscoveredEnvironments = Effect.fn("connection.adoptDiscovered
       // generation it started in and a sign-out cleanup in between still rejects it.
       Stream.mapEffect(
         Effect.fnUntraced(function* (current) {
-          if (!current.listed) listingGeneration = yield* registry.relayGeneration;
-          // Discovery lists only on request, and nothing else asks before a settings page opens.
-          // Asked once this subscription is live, so the start of that listing is seen here.
           if (!asked) {
+            // The first state replays what discovery holds. Discovery lists only on request, and
+            // nothing else asks before a settings page opens, so ask once this subscription is live.
             asked = true;
             yield* discovery.refresh.pipe(Effect.forkIn(scope));
+          } else if (!current.listed) {
+            listingGeneration = yield* registry.relayGeneration;
           }
           return { current, generation: listingGeneration };
         }),
