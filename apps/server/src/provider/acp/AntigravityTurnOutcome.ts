@@ -105,11 +105,23 @@ const readSteps = <A>(file: string, read: (database: NodeSqlite.DatabaseSync) =>
       const database = new NodeSqlite.DatabaseSync(file, { readOnly: true });
       try {
         database.exec("PRAGMA busy_timeout = 100");
-        const hasSteps =
-          database
-            .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'steps'")
-            .get() !== undefined;
-        return hasSteps ? read(database) : undefined;
+        // Hold one read snapshot across upper-bound, step, and progress queries.
+        database.exec("BEGIN");
+        try {
+          const hasSteps =
+            database
+              .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'steps'")
+              .get() !== undefined;
+          return hasSteps ? read(database) : undefined;
+        } finally {
+          if (database.isTransaction) {
+            try {
+              database.exec("ROLLBACK");
+            } catch {
+              // Preserve any original read failure if SQLite already ended the transaction.
+            }
+          }
+        }
       } finally {
         database.close();
       }
@@ -126,6 +138,7 @@ interface StepInspection {
   readonly newest: LastStep;
   readonly selected: LastStep | undefined;
   readonly hasPlannerResponseAfterBound: boolean;
+  readonly progressLowerBound: number;
 }
 
 const parseStep = (
@@ -222,15 +235,19 @@ const inspectStepsAfter =
     const selected =
       errorStep ??
       (newest.type === ERROR_STEP_TYPE && newest.index <= errorLowerBound ? undefined : newest);
+    const progressLowerBound =
+      ignoreTurnEvidenceAtOrBefore === undefined
+        ? errorLowerBound
+        : Math.max(errorLowerBound, ignoreTurnEvidenceAtOrBefore);
     const hasPlannerResponseAfterBound =
       (maxExclusiveIndex === undefined
         ? database
             .prepare("SELECT 1 FROM steps WHERE idx > ? AND step_type = ? LIMIT 1")
-            .get(errorLowerBound, PLANNER_RESPONSE_STEP_TYPE)
+            .get(progressLowerBound, PLANNER_RESPONSE_STEP_TYPE)
         : database
             .prepare("SELECT 1 FROM steps WHERE idx > ? AND idx < ? AND step_type = ? LIMIT 1")
-            .get(errorLowerBound, maxExclusiveIndex, PLANNER_RESPONSE_STEP_TYPE)) !== undefined;
-    return { newest, selected, hasPlannerResponseAfterBound };
+            .get(progressLowerBound, maxExclusiveIndex, PLANNER_RESPONSE_STEP_TYPE)) !== undefined;
+    return { newest, selected, hasPlannerResponseAfterBound, progressLowerBound };
   };
 
 function resetAtFrom(text: string, now: DateTime.Utc | undefined): string | undefined {
@@ -579,7 +596,8 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
       failure === undefined &&
       ((retired &&
         inspection?.newest.type === PLANNER_RESPONSE_STEP_TYPE &&
-        inspection.newest.status === DONE_STEP_STATUS) ||
+        inspection.newest.status === DONE_STEP_STATUS &&
+        inspection.newest.index > inspection.progressLowerBound) ||
         (options?.reportProgress === true && inspection?.hasPlannerResponseAfterBound === true));
     return finished
       ? ("completed" as const)

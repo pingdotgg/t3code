@@ -728,6 +728,140 @@ describe("watchAntigravityPromptOutcome", () => {
         "completed",
       );
       assert.equal(cleanWakeStepBound, cleanWakeStepIdx);
+      // A wake planner response at or before ignoreTurnEvidenceAtOrBefore must not satisfy
+      // reportProgress or retired completion, while error selection stays independent.
+      const progressBoundSessionId = "e6aba774-5472-4277-b6ee-27b2e05570a9";
+      const progressBoundDbPath = path.join(conversations, `${progressBoundSessionId}.db`);
+      const writeStatusSteps = (steps: ReadonlyArray<readonly [number, number, Uint8Array]>) => {
+        const database = new NodeSqlite.DatabaseSync(progressBoundDbPath);
+        try {
+          database.exec("PRAGMA journal_mode = WAL");
+          database.exec(
+            "CREATE TABLE IF NOT EXISTS steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, step_payload BLOB)",
+          );
+          const next = database
+            .prepare("SELECT coalesce(max(idx), -1) + 1 AS next FROM steps")
+            .get()?.next as number;
+          const insert = database.prepare("INSERT INTO steps VALUES (?, ?, ?, ?)");
+          steps.forEach(([type, status, payload], offset) => {
+            insert.run(next + offset, type, status, payload);
+          });
+          return next;
+        } finally {
+          database.close();
+        }
+      };
+      writeStatusSteps([[PLANNER_RESPONSE, 3, reply]]);
+      const silentUserCheck = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        progressBoundSessionId,
+      );
+      const ignoredWakePlannerIdx = writeStatusSteps([[PLANNER_RESPONSE, 3, reply]]);
+      assert.isUndefined(
+        yield* silentUserCheck(
+          { stopReason: "end_turn" },
+          { reportProgress: true, ignoreTurnEvidenceAtOrBefore: ignoredWakePlannerIdx },
+        ),
+      );
+      assert.isUndefined(
+        yield* silentUserCheck(
+          { stopReason: "end_turn" },
+          { retired: true, ignoreTurnEvidenceAtOrBefore: ignoredWakePlannerIdx },
+        ),
+      );
+      const userNotFoundAfterWakeIdx = writeStatusSteps([[ERROR_MESSAGE, 3, NOT_FOUND_ERROR]]);
+      const userNotFoundAfterWake = yield* silentUserCheck(
+        { stopReason: "end_turn" },
+        { ignoreTurnEvidenceAtOrBefore: ignoredWakePlannerIdx },
+      );
+      assert.equal(failureOf(userNotFoundAfterWake)?.failure.code, "NOT_FOUND");
+      assert.equal(failureOf(userNotFoundAfterWake)?.failure.retryable, false);
+      assert.isUndefined(failureOf(userNotFoundAfterWake)?.resumeWith);
+      writeStatusSteps([[PLANNER_RESPONSE, 3, reply]]);
+      assert.equal(
+        yield* silentUserCheck(
+          { stopReason: "end_turn" },
+          {
+            reportProgress: true,
+            ignoreErrorAtOrBefore: userNotFoundAfterWakeIdx,
+            ignoreTurnEvidenceAtOrBefore: userNotFoundAfterWakeIdx,
+          },
+        ),
+        "completed",
+      );
+      assert.equal(
+        yield* silentUserCheck(
+          { stopReason: "end_turn" },
+          {
+            retired: true,
+            ignoreErrorAtOrBefore: userNotFoundAfterWakeIdx,
+            ignoreTurnEvidenceAtOrBefore: userNotFoundAfterWakeIdx,
+          },
+        ),
+        "completed",
+      );
+      // Reading the upper bound and step rows in one SQLite snapshot prevents a concurrent
+      // provider write of USER_INPUT + error between queries from leaking into the wake check.
+      const snapshotWakeCheck = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        progressBoundSessionId,
+      );
+      const snapshotUserCheck = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        progressBoundSessionId,
+      );
+      const snapshotWakeErrorIdx = writeStatusSteps([[ERROR_MESSAGE, 3, BAD_GATEWAY_ERROR]]);
+      const originalPrepare = NodeSqlite.DatabaseSync.prototype.prepare;
+      let injectedBetweenReads = false;
+      NodeSqlite.DatabaseSync.prototype.prepare = function (sql: string) {
+        const statement = originalPrepare.call(this, sql);
+        if (
+          !injectedBetweenReads &&
+          sql.includes("SELECT min(idx) AS idx FROM steps WHERE idx > ? AND step_type = ?")
+        ) {
+          const originalGet = statement.get;
+          const wrappedGet: typeof statement.get = (...args: ReadonlyArray<unknown>) => {
+            const row = Reflect.apply(originalGet, statement, args) as ReturnType<
+              typeof statement.get
+            >;
+            if (!injectedBetweenReads) {
+              injectedBetweenReads = true;
+              writeStatusSteps([
+                [USER_INPUT, 3, input],
+                [ERROR_MESSAGE, 3, INVALID_ARGUMENT_ERROR],
+              ]);
+            }
+            return row;
+          };
+          statement.get = wrappedGet;
+        }
+        return statement;
+      };
+      try {
+        let snapshotStepBound: number | undefined = undefined;
+        const snapshotOutcome = yield* snapshotWakeCheck(
+          { stopReason: "end_turn" },
+          {
+            stopBeforeUserInputAfter: () => snapshotUserCheck,
+            onStepBound: (idx) => {
+              snapshotStepBound = idx;
+            },
+          },
+        );
+        assert.isTrue(injectedBetweenReads);
+        assert.equal(snapshotStepBound, snapshotWakeErrorIdx);
+        assert.equal(failureOf(snapshotOutcome)?.failure.code, "502 Bad Gateway");
+        assert.equal(
+          snapshotOutcome !== undefined &&
+            snapshotOutcome !== "completed" &&
+            snapshotOutcome !== "inconclusive"
+            ? snapshotOutcome.evidenceId
+            : undefined,
+          snapshotWakeErrorIdx,
+        );
+      } finally {
+        NodeSqlite.DatabaseSync.prototype.prepare = originalPrepare;
+      }
       // The agent maps the SDK's QUOTA_EXHAUSTED stop reason to `refusal`.
       const refusal = yield* rawTurn([], { stopReason: "refusal" });
       assert.isUndefined(refusal?.evidenceId);

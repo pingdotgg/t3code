@@ -2222,6 +2222,7 @@ export interface AcpPromptSteerBoundary {
   }) => "release_deferred" | "none";
   /** Called when the adapter learns another provider reply is pending or resuming. */
   readonly onReplyResumed?: () => void;
+  readonly onReplyClosed?: () => void;
 }
 
 interface PendingPromptSteer {
@@ -8615,16 +8616,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             if (typeof sameKindId === "string") {
               return sameKindId !== incomingMessageId;
             }
-            if (sameKindId === null) {
-              return false;
-            }
-            if (
-              replyKind === "thought" &&
-              typeof liveContext.preAttachWakeAssistantMessageId === "string" &&
-              liveContext.preAttachWakeAssistantMessageId !== incomingMessageId
-            ) {
-              return true;
-            }
           }
           return false;
         };
@@ -8659,7 +8650,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
 
         const handleSessionUpdate = Effect.fnUntraced(function* (
           notification: EffectAcpSchema.SessionNotification,
-          updateOptions?: { readonly arrivedBeforeActiveTurn?: boolean },
+          updateOptions?: {
+            readonly arrivedBeforeActiveTurn?: boolean;
+            readonly replayingBufferedWake?: boolean;
+          },
         ) {
           const liveContext = yield* Ref.get(activeTurn);
           const update = notification.update;
@@ -8670,7 +8664,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             (yield* Ref.get(stoppedRunQuarantine))
           )
             return;
-          yield* projectExtractedContextUsage(notification, true);
+          if (updateOptions?.replayingBufferedWake !== true) {
+            yield* projectExtractedContextUsage(notification, true);
+          }
           if (yield* projectAgentTerminalUpdate(notification, liveContext)) return;
           if (yield* projectDetachedBackgroundCommand(notification, liveContext)) return;
           if (
@@ -8833,6 +8829,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               context.nativeThreadId === notification.sessionId
             ) {
               yield* applySteerBoundaryUpdate(context, notification);
+            }
+            if (updateOptions?.replayingBufferedWake === true) {
+              return;
             }
             const stateEvent = parseSessionUpdateEvent(notification).events.find(
               (event) => event._tag === "UsageUpdated" || event._tag === "SessionInfoUpdated",
@@ -12080,14 +12079,35 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           if (!errorBoundaryCoversObserved && !turnEvidenceBoundaryAdvanced) {
             return outcome;
           }
+          const fallbackNonRetryable = (
+            failure: AcpPromptOutcomeFailure,
+          ): AcpPromptOutcomeFailure => {
+            const nonResumable = stripOutcomeResumeWith(failure);
+            return nonResumable.failure.code === "NOT_FOUND" || failure.resumeWith !== undefined
+              ? {
+                  ...nonResumable,
+                  failure: {
+                    ...nonResumable.failure,
+                    retryable: false,
+                  },
+                }
+              : nonResumable;
+          };
           const recheckBudget = yield* remainingBudget;
           if (recheckBudget === undefined) {
-            return errorBoundaryCoversObserved ? undefined : stripOutcomeResumeWith(outcome);
+            return errorBoundaryCoversObserved ? undefined : fallbackNonRetryable(outcome);
           }
-          return yield* checkTurnOutcomeRaw(context, checkOutcome, {
+          const rechecked = yield* checkTurnOutcomeRaw(context, checkOutcome, {
             ...checkOptions,
             timeout: recheckBudget,
           });
+          if (
+            !errorBoundaryCoversObserved &&
+            (rechecked === "inconclusive" || rechecked === undefined || rechecked === "completed")
+          ) {
+            return fallbackNonRetryable(outcome);
+          }
+          return rechecked;
         });
 
         const checkTurnOutcomeFiltered = Effect.fnUntraced(function* (
@@ -15131,7 +15151,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     const { drained } = yield* takeWakeBuffer;
                     yield* Effect.forEach(
                       drained,
-                      (notification) => handleSessionUpdate(notification),
+                      (notification) =>
+                        handleSessionUpdate(notification, { replayingBufferedWake: true }),
                       {
                         discard: true,
                       },
@@ -15148,7 +15169,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   const { drained, inferredClosed } = yield* takeWakeBuffer;
                   yield* Effect.forEach(
                     drained,
-                    (notification) => handleSessionUpdate(notification),
+                    (notification) =>
+                      handleSessionUpdate(notification, { replayingBufferedWake: true }),
                     {
                       concurrency: 1,
                       discard: true,
@@ -15156,6 +15178,14 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   );
                   if (inferredClosed && flavor.replyEndsWithUsageUpdate === true) {
                     context.replyOpen = false;
+                    if (context.steerBoundary?.onReplyClosed !== undefined) {
+                      context.steerBoundary.onReplyClosed();
+                    } else {
+                      yield* applySteerBoundaryUpdate(context, {
+                        sessionId: requestedSessionId,
+                        update: { sessionUpdate: "usage_update", size: 0, used: 0 },
+                      });
+                    }
                   }
                   return drained.length;
                 }),

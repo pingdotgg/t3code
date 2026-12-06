@@ -10076,6 +10076,8 @@ describe("AcpAdapterV2", () => {
     "late wake failure after attach does not fail clean user turn",
     "delayed wake check bounded before next user failure",
     "successful late wake does not make user first 404 retryable",
+    "successful late wake preserves non-retryable 404 when recheck fails",
+    "steered continuation after clean inferred wake separates reply",
     "pending wake usage check finishing after admission timeout",
     "steered continuation retires unsettled preserved wake check",
     "handoff budget is shared across pending wake check and outcome read",
@@ -10102,6 +10104,10 @@ describe("AcpAdapterV2", () => {
         mode === "delayed wake check bounded before next user failure";
       const isSuccessfulLateWake404RealSqliteMode =
         mode === "successful late wake does not make user first 404 retryable";
+      const isFailedRecheck404RealSqliteMode =
+        mode === "successful late wake preserves non-retryable 404 when recheck fails";
+      const isSteeredCleanInferredWakeMode =
+        mode === "steered continuation after clean inferred wake separates reply";
       const isMixedKindUnnamedWakeMode =
         mode === "pre-attach wake preserves mixed-kind thought and unnamed messageId";
       const isWakeBeforeBaselineMode =
@@ -10118,6 +10124,7 @@ describe("AcpAdapterV2", () => {
         isLateWakeFailureRealSqliteMode ||
         isDelayedWakeUserFailureRealSqliteMode ||
         isSuccessfulLateWake404RealSqliteMode ||
+        isFailedRecheck404RealSqliteMode ||
         isOmittedUsagePromptEchoMode ||
         isOmittedUsageDistinctMessageIdMode;
       const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -10221,11 +10228,18 @@ describe("AcpAdapterV2", () => {
             isOmittedUsageDistinctMessageIdMode ||
             isLateWakeFailureRealSqliteMode ||
             isDelayedWakeUserFailureRealSqliteMode ||
-            isSuccessfulLateWake404RealSqliteMode,
+            isSuccessfulLateWake404RealSqliteMode ||
+            isFailedRecheck404RealSqliteMode ||
+            isSteeredCleanInferredWakeMode,
+          ...(isSteeredCleanInferredWakeMode
+            ? { promptSteerBoundary: createAntigravityPromptSteerBoundary }
+            : {}),
           steersWithPrompt: () =>
             isUnavailableRefreshRealSqliteMode ||
             isSteeredPreservedContinuationMode ||
-            isSuccessfulLateWake404RealSqliteMode,
+            isSuccessfulLateWake404RealSqliteMode ||
+            isFailedRecheck404RealSqliteMode ||
+            isSteeredCleanInferredWakeMode,
           rewriteUserText: (text, turnInput) =>
             mode === "prompt preparation" && turnInput.providerTurnOrdinal === 2
               ? Deferred.succeed(pauseEntered, undefined).pipe(
@@ -10236,7 +10250,9 @@ describe("AcpAdapterV2", () => {
           watchPromptOutcome: (_sessionId, turnStart) => {
             const id = ++watchCalls;
             if (
-              (isDelayedWakeUserFailureRealSqliteMode || isSuccessfulLateWake404RealSqliteMode) &&
+              (isDelayedWakeUserFailureRealSqliteMode ||
+                isSuccessfulLateWake404RealSqliteMode ||
+                isFailedRecheck404RealSqliteMode) &&
               id === 1
             ) {
               return watchAntigravityPromptOutcome(realProfileDir!, realSessionId, turnStart).pipe(
@@ -10280,10 +10296,29 @@ describe("AcpAdapterV2", () => {
                 ),
               );
             }
+            if (isFailedRecheck404RealSqliteMode && id === 2) {
+              return watchAntigravityPromptOutcome(realProfileDir!, realSessionId, turnStart).pipe(
+                Effect.map((realCheck) =>
+                  Object.assign(
+                    (
+                      result: EffectAcpSchema.PromptResponse,
+                      checkOptions?: Parameters<typeof realCheck>[1],
+                    ) => {
+                      turn2CheckCalls += 1;
+                      return turn2CheckCalls >= 2
+                        ? Effect.succeed("inconclusive" as const)
+                        : realCheck(result, checkOptions);
+                    },
+                    { baseCheck: realCheck },
+                  ),
+                ),
+              );
+            }
             if (
               isLateWakeFailureRealSqliteMode ||
               isDelayedWakeUserFailureRealSqliteMode ||
               isSuccessfulLateWake404RealSqliteMode ||
+              isFailedRecheck404RealSqliteMode ||
               isOmittedUsagePromptEchoMode ||
               isOmittedUsageDistinctMessageIdMode
             ) {
@@ -10707,13 +10742,22 @@ describe("AcpAdapterV2", () => {
                     }
                     if (isMixedKindUnnamedWakeMode) {
                       // First explicit assistant messageId latches onto the unnamed assistant chunk,
-                      // and a subsequent thought with the wake's thought messageId stays in wakeBuffer.
+                      // and the wake's first thought (arriving after assistant) plus a matching
+                      // second thought chunk both stay in wakeBuffer without crossing message kinds.
                       yield* sessionUpdateHandler!({
                         sessionId: "mock-session-1",
                         update: {
                           sessionUpdate: "agent_message_chunk",
                           messageId: "answer-1",
                           content: { type: "text", text: "wake-named-2" },
+                        },
+                      });
+                      yield* sessionUpdateHandler!({
+                        sessionId: "mock-session-1",
+                        update: {
+                          sessionUpdate: "agent_thought_chunk",
+                          messageId: "reason-1",
+                          content: { type: "text", text: "wake-thought-1" },
                         },
                       });
                       yield* sessionUpdateHandler!({
@@ -10792,7 +10836,7 @@ describe("AcpAdapterV2", () => {
                       ]);
                       yield* Deferred.succeed(turn2PromptStarted, undefined);
                     }
-                    if (isSuccessfulLateWake404RealSqliteMode) {
+                    if (isSuccessfulLateWake404RealSqliteMode || isFailedRecheck404RealSqliteMode) {
                       // Clean wake writes PLANNER_RESPONSE at step 1 after Turn 2's baseline (step 0)
                       // and closes; Turn 2 then hits 404 at step 3 before answering.
                       appendRealSteps([[15, Buffer.from("Wake clean planner reply")]]);
@@ -10846,7 +10890,8 @@ describe("AcpAdapterV2", () => {
                         sessionUpdate: "agent_message_chunk",
                         ...(isOmittedUsageDistinctMessageIdMode ||
                         isWakeBeforeBaselineMode ||
-                        isMixedKindUnnamedWakeMode
+                        isMixedKindUnnamedWakeMode ||
+                        isSteeredCleanInferredWakeMode
                           ? { messageId: "turn-2-msg" }
                           : {}),
                         content: { type: "text", text: "Answer 2" },
@@ -10861,13 +10906,29 @@ describe("AcpAdapterV2", () => {
                       isOmittedUsageDistinctMessageIdMode ||
                       isLateWakeFailureRealSqliteMode ||
                       isDelayedWakeUserFailureRealSqliteMode ||
-                      isSuccessfulLateWake404RealSqliteMode
+                      isSuccessfulLateWake404RealSqliteMode ||
+                      isFailedRecheck404RealSqliteMode ||
+                      isSteeredCleanInferredWakeMode
                     ) {
                       yield* sessionUpdateHandler!({
                         sessionId: "mock-session-1",
                         update: { sessionUpdate: "usage_update", size: 100, used: 20 },
                       });
                     }
+                  }
+                  if (isSteeredCleanInferredWakeMode && promptCalls === 3) {
+                    yield* sessionUpdateHandler!({
+                      sessionId: "mock-session-1",
+                      update: {
+                        sessionUpdate: "agent_message_chunk",
+                        content: { type: "text", text: "Steer response" },
+                      },
+                    });
+                    yield* sessionUpdateHandler!({
+                      sessionId: "mock-session-1",
+                      update: { sessionUpdate: "usage_update", size: 100, used: 25 },
+                    });
+                    return { stopReason: "end_turn" as const };
                   }
                   if (isSteeredPreservedContinuationMode && promptCalls === 3) {
                     yield* Deferred.succeed(steeredPromptStarted, undefined);
@@ -11020,31 +11081,25 @@ describe("AcpAdapterV2", () => {
         isOmittedUsageDistinctMessageIdMode ||
         isLateWakeFailureRealSqliteMode ||
         isDelayedWakeUserFailureRealSqliteMode ||
-        isSuccessfulLateWake404RealSqliteMode
+        isSuccessfulLateWake404RealSqliteMode ||
+        isFailedRecheck404RealSqliteMode ||
+        isSteeredCleanInferredWakeMode
       ) {
         if (isWakeBeforeBaselineMode || isMixedKindUnnamedWakeMode) {
           wakeFailed = true;
-        }
-        if (isMixedKindUnnamedWakeMode) {
-          yield* sessionUpdateHandler!({
-            sessionId: "mock-session-1",
-            update: {
-              sessionUpdate: "agent_thought_chunk",
-              messageId: "reason-1",
-              content: { type: "text", text: "wake-thought-1" },
-            },
-          });
         }
         // Buffer the first wake chunk BEFORE Turn 2 even starts baseline capture (no usage_update).
         yield* sessionUpdateHandler!({
           sessionId: "mock-session-1",
           update: {
             sessionUpdate: "agent_message_chunk",
-            ...(isWakeBeforeBaselineMode || isOmittedUsageDistinctMessageIdMode
+            ...(isWakeBeforeBaselineMode ||
+            isOmittedUsageDistinctMessageIdMode ||
+            isSteeredCleanInferredWakeMode
               ? { messageId: "wake-msg-1" }
               : isLateWakeFailureRealSqliteMode || isDelayedWakeUserFailureRealSqliteMode
                 ? { messageId: "wake-late-1" }
-                : isSuccessfulLateWake404RealSqliteMode
+                : isSuccessfulLateWake404RealSqliteMode || isFailedRecheck404RealSqliteMode
                   ? { messageId: "wake-clean-1" }
                   : {}),
             content: {
@@ -11053,9 +11108,11 @@ describe("AcpAdapterV2", () => {
                 ? "wake-before-1"
                 : isMixedKindUnnamedWakeMode
                   ? "wake-unnamed-1"
-                  : isSuccessfulLateWake404RealSqliteMode
-                    ? "Wake done"
-                    : "502 Bad Gateway",
+                  : isSteeredCleanInferredWakeMode
+                    ? "Wake text"
+                    : isSuccessfulLateWake404RealSqliteMode || isFailedRecheck404RealSqliteMode
+                      ? "Wake done"
+                      : "502 Bad Gateway",
             },
           },
         });
@@ -11070,7 +11127,11 @@ describe("AcpAdapterV2", () => {
             ordinal: 2,
           }),
         );
-        if (isDelayedWakeUserFailureRealSqliteMode || isSuccessfulLateWake404RealSqliteMode) {
+        if (
+          isDelayedWakeUserFailureRealSqliteMode ||
+          isSuccessfulLateWake404RealSqliteMode ||
+          isFailedRecheck404RealSqliteMode
+        ) {
           yield* Deferred.await(pendingUsageEntered);
           yield* Deferred.await(turn2PromptStarted);
           yield* Deferred.succeed(pendingUsageRelease, undefined);
@@ -11317,7 +11378,8 @@ describe("AcpAdapterV2", () => {
         isMixedKindUnnamedWakeMode ||
         isLateWakeFailureRealSqliteMode ||
         isDelayedWakeUserFailureRealSqliteMode ||
-        isSuccessfulLateWake404RealSqliteMode
+        isSuccessfulLateWake404RealSqliteMode ||
+        isFailedRecheck404RealSqliteMode
       ) {
         const turn2ThreadUpdates = turn2.events.filter(
           (event): event is Extract<typeof event, { type: "provider_thread.updated" }> =>
@@ -11364,7 +11426,7 @@ describe("AcpAdapterV2", () => {
         );
         assert.equal(delayedWakeCheckStepBound, 1);
         return;
-      } else if (isSuccessfulLateWake404RealSqliteMode) {
+      } else if (isSuccessfulLateWake404RealSqliteMode || isFailedRecheck404RealSqliteMode) {
         assert.equal(turn2.terminal.status, "failed");
         assert.equal(turn2.terminal.failure?.code, "NOT_FOUND");
         assert.equal(
@@ -11379,6 +11441,13 @@ describe("AcpAdapterV2", () => {
         );
         assert.isUndefined(delayedWakeCheckOutcome);
         assert.equal(delayedWakeCheckStepBound, 1);
+        if (isFailedRecheck404RealSqliteMode) {
+          assert.isAtLeast(
+            turn2CheckCalls,
+            2,
+            "failed recheck case must exercise the inconclusive corrective reread",
+          );
+        }
         return;
       } else {
         assert.equal(turn2.terminal.status, "completed");
@@ -11480,11 +11549,64 @@ describe("AcpAdapterV2", () => {
         );
         return;
       }
+      if (isSteeredCleanInferredWakeMode) {
+        // Steer during the 3-second debounce after a clean wake closed by inferred boundary;
+        // Antigravity's steer classifier must treat the prior wake reply as closed and separate
+        // the unnamed steer response into a distinct assistant message.
+        const turn3Id = idAllocator.derive.providerTurn({
+          driver: ACP_TEST_DRIVER,
+          nativeTurnId: acpScopedNativeId(instanceId, "mock-session-1:turn:3"),
+        });
+        yield* runtime.steerTurn({
+          threadId,
+          runId: RunId.make(`run:${threadId}:3`),
+          providerThread,
+          providerTurnId: turn3Id,
+          message: {
+            createdBy: "user",
+            creationSource: "web",
+            messageId: MessageId.make("msg-steer-after-inferred-wake"),
+            text: "Follow up during debounce",
+            attachments: [],
+          },
+        });
+        const steeredContinued = yield* awaitTurnEvents(3);
+        assert.equal(steeredContinued.terminal.status, "completed");
+        const finalAssistantById = new Map<string, string>();
+        for (const event of steeredContinued.events) {
+          if (event.type === "message.updated" && event.message.role === "assistant") {
+            finalAssistantById.set(event.message.id, event.message.text);
+          }
+        }
+        assert.deepEqual(
+          Array.from(finalAssistantById.values()),
+          ["Wake text", "Steer response"],
+          "inferred wake closure must close the steer classifier so steer output does not merge into wake text",
+        );
+        return;
+      }
       yield* TestClock.adjust("3 seconds");
       if (mode === "live check timeout") {
         yield* TestClock.adjust("10 seconds");
       }
       const continued = yield* awaitTurnEvents(3);
+      if (
+        isWakeBeforeBaselineMode ||
+        isMixedKindUnnamedWakeMode ||
+        isLateWakeFailureRealSqliteMode
+      ) {
+        const continuedThreadUpdates = continued.events.filter(
+          (event): event is Extract<typeof event, { type: "provider_thread.updated" }> =>
+            event.type === "provider_thread.updated",
+        );
+        assert.isNotEmpty(continuedThreadUpdates);
+        assert.isTrue(
+          continuedThreadUpdates.every(
+            (event) => event.providerThread.contextUsage?.usedTokens === 20,
+          ),
+          "replaying buffered wake usage_update must not roll back newer context usage from Turn 2",
+        );
+      }
       assert.equal(continued.terminal.status, "failed");
       assert.equal(
         continued.terminal.failure?.message,
@@ -15383,6 +15505,8 @@ describe("AcpAdapterV2", () => {
       let promptCalls = 0;
       let secondCommandAppended = false;
       let probeWroteFailure = false;
+      let stalledProbeStarted = false;
+      let checksAfterStalledProbe = 0;
       let turn1Terminal = false;
       const badGateway = {
         class: "provider_error",
@@ -15414,7 +15538,13 @@ describe("AcpAdapterV2", () => {
               ? {
                   hasPendingReply: () => {
                     probeCalls += 1;
-                    return (isConsistentlyStalledProbeMode ? !turn1Terminal : probeCalls === 2)
+                    const shouldStall = isConsistentlyStalledProbeMode
+                      ? !turn1Terminal
+                      : probeCalls === 2;
+                    if (shouldStall) {
+                      stalledProbeStarted = true;
+                    }
+                    return shouldStall
                       ? Deferred.succeed(stalledProbeEntered, undefined).pipe(
                           Effect.andThen(Effect.never),
                         )
@@ -15429,14 +15559,14 @@ describe("AcpAdapterV2", () => {
                 return Effect.succeed("completed" as const);
               }
               if (isConsistentlyStalledProbeMode) {
-                return Effect.succeed(
-                  checks === 1 || turn1Terminal
-                    ? ("completed" as const)
-                    : ({
-                        failure: badGateway,
-                        threadDisposition: "reusable" as const,
-                      } as const),
-                );
+                if (stalledProbeStarted && !turn1Terminal) {
+                  checksAfterStalledProbe += 1;
+                  return Effect.succeed({
+                    failure: badGateway,
+                    threadDisposition: "reusable" as const,
+                  } as const);
+                }
+                return Effect.succeed("completed" as const);
               }
               if (isFinalProbeMode || isImmediateProbeMode) {
                 return Effect.succeed(
@@ -15638,10 +15768,10 @@ describe("AcpAdapterV2", () => {
               1,
               "consistently stalled hasPendingReply must share one 5s budget instead of probing twice",
             );
-            assert.isAtLeast(
-              checks,
-              2,
-              "stalled hasPendingReply probe must reserve budget for the final outcome check",
+            assert.equal(
+              checksAfterStalledProbe,
+              1,
+              "stalled hasPendingReply probe must reserve budget for a final outcome read after the probe starts",
             );
           }
         }
