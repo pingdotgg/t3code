@@ -3,6 +3,8 @@ import { mFallback, type Msg } from "gt-react";
 
 import {
   filterAvailableSettingsSearchItems,
+  getSettingsSearchTargetScope,
+  isSettingsSearchScopeAvailable,
   searchSettings,
   settingsNavGroups,
   SETTINGS_NAV_LABELS,
@@ -152,5 +154,36 @@ describe("searchSettings", () => {
       id: "keybinding-thread.copyReference",
       to: "/settings/keybindings",
     });
+  });
+
+  it("allows Labs search targets in All environments scope except worktree-fast-checkout", () => {
+    const labsItems = filterAvailableSettingsSearchItems({
+      hasCloudPublicConfig: true,
+      hasEnvironment: true,
+      hasProviderSettingsEnvironment: true,
+      canManageLocalBackend: true,
+      isWslSettingsRowVisible: true,
+      hasThreadAutoSettlement: true,
+      hasPrimaryEnvironment: true,
+      managedTunnelActive: true,
+      hasPeerLinkHost: true,
+      hasFastWorktreeCheckoutEnvironment: true,
+      hasAgentFeedbackEnvironment: true,
+      hasTextGeneratorsEnvironment: true,
+      hasSecretProvidersEnvironment: true,
+      hasMcpGatewayEnvironment: true,
+    }).filter((item) => item.to === "/settings/labs");
+
+    const blockedInAllScope = labsItems
+      .filter((item) => {
+        const target = getSettingsSearchTargetScope(item.id);
+        return target !== null && !isSettingsSearchScopeAvailable(target.scope, "all");
+      })
+      .map((item) => item.id);
+
+    expect(blockedInAllScope).toEqual(["worktree-fast-checkout"]);
+    expect(isSettingsSearchScopeAvailable("environment-defaults", "environment")).toBe(true);
+    expect(isSettingsSearchScopeAvailable("environment-defaults", "project")).toBe(false);
+    expect(isSettingsSearchScopeAvailable("environment-defaults", "checkout")).toBe(false);
   });
 });
