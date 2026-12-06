@@ -2,6 +2,8 @@ package expo.modules.t3nativecontrols
 
 import android.content.Context
 import android.view.KeyEvent
+import android.view.inputmethod.BaseInputConnection
+import android.widget.TextView
 import expo.modules.kotlin.AppContext
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
@@ -35,15 +37,28 @@ class T3KeyboardCommandsView(
   }
 
   private fun commandFor(event: KeyEvent): String? {
-    if (event.action != KeyEvent.ACTION_DOWN || event.repeatCount != 0 || !event.isCtrlPressed) {
+    if (event.action != KeyEvent.ACTION_DOWN || event.repeatCount != 0) {
       return null
     }
     return when {
+      event.keyCode == KeyEvent.KEYCODE_ESCAPE &&
+        event.hasNoModifiers() &&
+        !hasActiveComposition() -> "clearSearch"
+      !event.isCtrlPressed -> null
       event.keyCode == KeyEvent.KEYCODE_C && event.isShiftPressed && !event.isAltPressed ->
         "copyThreadReference"
       event.keyCode == KeyEvent.KEYCODE_H && event.isShiftPressed && !event.isAltPressed ->
         "cycleHost"
       else -> null
     }
+  }
+
+  private fun hasActiveComposition(): Boolean {
+    val editable = ((findFocus() ?: rootView?.findFocus()) as? TextView)?.editableText
+    return editable?.let { text ->
+      val start = BaseInputConnection.getComposingSpanStart(text)
+      val end = BaseInputConnection.getComposingSpanEnd(text)
+      start >= 0 && end > start
+    } == true
   }
 }

@@ -13,6 +13,7 @@ import sym_arrow_right from "./android/arrow-right.svg";
 import sym_arrow_right_circle from "./android/arrow-right-circle.svg";
 import sym_arrow_back_up from "./android/arrow-back-up.svg";
 import sym_arrow_up from "./android/arrow-up.svg";
+import sym_arrows_sort from "./android/arrows-sort.svg";
 import sym_arrow_up_circle from "./android/arrow-up-circle.svg";
 import sym_arrows_diagonal2 from "./android/arrows-diagonal2.svg";
 import sym_arrow_up_right from "./android/arrow-up-right.svg";
@@ -166,6 +167,7 @@ export const androidSymbolIcons: Record<string, ImageLoader> = {
   "arrow.right.circle": sym_arrow_right_circle,
   "arrow.turn.left.up": sym_arrow_back_up,
   "arrow.up": sym_arrow_up,
+  "arrow.up.arrow.down": sym_arrows_sort,
   "arrow.up.circle": sym_arrow_up_circle,
   "arrow.up.left.and.arrow.down.right": sym_arrows_diagonal2,
   "arrow.up.right": sym_arrow_up_right,

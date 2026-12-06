@@ -15234,6 +15234,14 @@
   "8f6d43742110dd63": "Vom Agenten verknüpft",
   "3b86a20ad2f01d95": "Im Stack gefunden",
   "edd5611a96a67013": "Verworfen",
+  "c25af012d8b60677": "Offen",
+  "5fff69737b24d87d": "Entwurf",
+  "a47b852425d1385a": "Gemergt",
+  "bcdbd67c1aa33eca": "Geschlossen",
+  "8b71c990ec24c8ee": "Zuletzt verknüpft",
+  "093d5b4900e8179d": "Am längsten nicht aktualisiert",
+  "ae85d5cf07fc237c": "Repository",
+  "c0ecb573a6e43cdf": "Status",
   "3d6039f3e56f6448": "Warte auf Status des Hosts",
   "e1a0ce2e00552177": "Beobachtet",
   "ec8cd2e1f02440f1": [
@@ -15259,6 +15267,24 @@
   "4b45e056cfaefaf6": "Aus dem Thread entfernen",
   "5f029a6440de2840": "Verknüpfte Elemente nicht verfügbar",
   "f4c3f09d10b451b3": "Die Umgebung des Threads ist nicht verfügbar.",
+  "706a53222ae29ad3": "Verknüpfte Elemente durchsuchen",
+  "7396d44bd1e6a2d7": "Suche leeren",
+  "94420f8b8513354b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Filter, ", ["count"], " aktiv"],
+        "other": ["Filter, ", ["count"], " aktiv"]
+      }
+    ]
+  ],
+  "7ca67020ced5876a": "Verknüpfte Elemente filtern",
+  "6546888f0ecb18c5": ["Sortierung: ", ["sort"]],
+  "ee5cebdabbfefbd3": ["Statusfilter entfernen: ", ["state"]],
+  "179e0a6b750abd82": ["Repository-Filter entfernen: ", ["repository"]],
+  "3cf673721b364f36": ["Sortierung zurücksetzen: ", ["sort"]],
+  "0e59aa604cecfd47": [["shown"], " von ", ["total"], " angezeigt"],
   "7079fde621bea037": [
     [
       "openCount",
@@ -15282,6 +15308,14 @@
   "15a560968264b0ed": "Öffnen",
   "a4e0e1e0bad3dcd8": "Keine verknüpften Pull Requests",
   "973b668999e33451": "Pull Requests, die der Agent aus diesem Thread öffnet, landen hier. Verknüpfe selbst einen über URL oder Nummer.",
+  "66e7fe4bdf19f6cc": "Status",
+  "e78b045e289a3cc8": "Repository",
+  "9d67576540538403": "Filter zurücksetzen",
+  "780e88e063c4279e": "Sortieren",
+  "003aa9115365f752": "Sortieren nach",
+  "b0ff57835d51b91a": "Keine passenden verknüpften Elemente",
+  "4b375c89f97ea250": "Passe deine Suche an oder lösche die aktiven Filter.",
+  "3fe9728594a7340c": "Filter löschen",
   "24303a7d08e18647": "Issues",
   "c90f05b0ffda7189": [
     "synchronisiert",
@@ -15361,10 +15395,6 @@
       }
     ]
   ],
-  "c25af012d8b60677": "Offen",
-  "5fff69737b24d87d": "Entwurf",
-  "bcdbd67c1aa33eca": "Geschlossen",
-  "a47b852425d1385a": "Gemergt",
   "1b604ba15b1939c0": "Auf dem Host öffnen",
   "90affb45e8855742": ["Auf ", ["host"], " öffnen"],
   "3e8600bbd366d3b6": "Link kopieren",
@@ -20892,7 +20922,6 @@
   "a4f43ec3d6dbdef6": "Automatisch",
   "dc4980666a27677e": "Alle Sprachen",
   "111dbc8f88feacff": "Keine passenden Sprachen.",
-  "003aa9115365f752": "Sortieren nach",
   "736406a96ddadcd8": "Nur heruntergeladene",
   "0b5ab0399461fdbd": "Vorhandenes verwenden",
   "790951b4fc82052f": "Modell testen",

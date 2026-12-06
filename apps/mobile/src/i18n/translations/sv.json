@@ -1,6 +1,4 @@
 {
-  "20bcb51b72f81d18": "Läs in ändå",
-  "ff043b6f11a3c75e": "Filen är för stor för att förhandsgranska.",
   "1cddd78588e82fc5": "Chattar",
   "b6bcd5a674924f68": "Pull requests",
   "fa6d4078ba835d1f": "Ärenden",
@@ -441,11 +439,17 @@
   "e415d3fa370ee1ca": "Öppna i webbläsaren",
   "67e986f069cdaa44": "Öppna i Safari",
   "6a46665bf291e113": "Dela",
-  "aaa8d2ef5b9ce1ab": "Spara video",
-  "e5d6452f7cc33d19": "Spara bild",
   "803b8be95bc84f86": ["Sparad i ", ["folder"]],
+  "206e7ded56e57bd0": "Sparat i Bilder",
   "adf5b34fa8c2558e": "Kunde inte spara videon",
   "5d9ec13a4496fad2": "Kunde inte spara bilden",
+  "3ddbe29369a0f958": "Videon är för stor för att delas som fil",
+  "83eb023509d8d7e6": "Videor över 50 MB kan inte delas direkt. Spara den i Bilder i stället eller dela en tillfällig länk (mottagarna måste kunna nå den här servern).",
+  "9c628cb3fde9da73": "Videor över 50 MB kan inte delas direkt. Spara den på enheten i stället eller dela en tillfällig länk (mottagarna måste kunna nå den här servern).",
+  "fac006738a9bb6b1": "Dela länk",
+  "155b5572ac312150": "Kunde inte dela filen",
+  "aaa8d2ef5b9ce1ab": "Spara video",
+  "e5d6452f7cc33d19": "Spara bild",
   "02a856cd05be1a3a": "Dela",
   "a2abf7c762846f68": "Bild",
   "0b303b3ba7026e1f": "Filer",
@@ -469,15 +473,20 @@
   "54b1dcb4f1e09e57": "Läser in PDF...",
   "78f92f77b25e0470": "Kunde inte läsa in PDF-filen",
   "64419c6b039ed4f0": "PDF-filen kunde inte läsas in.",
+  "3d7f0127e2fee356": "Sparar…",
+  "c8e72948aaef7156": "Sparad",
+  "d7607321ec3bd1a8": "Spara",
+  "4a9289e77a1b2b26": "Öppnar delningsbladet…",
   "0510d67033913b3f": "Kunde inte bläddra i ZIP-filen",
   "af8f2a96e9672196": [["error"], " Spara ZIP-filen för att öppna den i en annan app."],
   "7fcd2323ff2d0db8": "Den kan vara ofullständig eller skadad. Spara ZIP-filen för att öppna den i en annan app.",
-  "c93f1b3dfbe58a92": "För stor för att bläddra i här",
+  "ff043b6f11a3c75e": "Filen är för stor för att förhandsgranska.",
   "b401dc3c2f7e61bb": "Kunde inte ladda ned ZIP-filen",
   "8c18fd07bd45995d": "Kontrollera anslutningen till miljön och försök igen.",
   "da7046455e7d4ecb": "Öppnar ZIP...",
   "ea130b171ebcb8cd": "Nedladdningen avbröts",
   "bde787813659d239": "ZIP-filen laddades inte ned. Försök igen för att lista dess filer.",
+  "20bcb51b72f81d18": "Läs in ändå",
   "fecb660d5f347ef9": "Spara ZIP",
   "1b3dad9b33723237": [
     [
@@ -504,6 +513,7 @@
     ]
   ],
   "dacf5e91681c0bf1": "Tillbaka",
+  "c93f1b3dfbe58a92": "För stor för att bläddra i här",
   "e484739922d1e141": [
     "Förhandsvisningar stannar vid ",
     ["size"],
@@ -803,7 +813,6 @@
   "a08dc15d5a75f0af": "Titel",
   "9c14882e16c9eef8": "Skriv i Markdown…",
   "08e6731c7e71f01a": "Du kan inte redigera det här ärendet.",
-  "3d7f0127e2fee356": "Sparar…",
   "f014b8c4f111a8d0": "Kunde inte ändra etiketter",
   "ceb04aa7bec4922a": "Att ändra etiketter kräver triageåtkomst i den här ärendehanteraren.",
   "bc34dd4771eb7472": "Kunde inte ändra tilldelade",
@@ -905,9 +914,7 @@
   "12f9d264060c664a": "In messages",
   "97d101d919c70e1e": "Searching messages…",
   "6e8122bde65de7f1": "Sök kommandon, projekt och trådar…",
-  "80cd3498537b75c5": "Command palette",
   "a480b18658a30b68": "Öppna länk",
-  "fac006738a9bb6b1": "Dela länk",
   "1d6d1bc6b624d711": "Kopiera som Markdown",
   "83d282f3430621a8": "Kopiera bild-URL",
   "63be85f17b77b3ff": "Kopiera bild-URL:er",
@@ -2490,6 +2497,7 @@
   "de336a36ed3702e1": "Gäller inmatningsfältet när ett fysiskt tangentbord är anslutet.",
   "6fd8b0f580e69288": "Shortcuts",
   "3dd3065dbcc29dd1": "Open command palette",
+  "80cd3498537b75c5": "Command palette",
   "3c5d787d0d7f483a": "Jump to thread",
   "20651692094c6a10": "Next machine",
   "e98b74aba820f414": "Gruppera efter repo",
@@ -3570,6 +3578,13 @@
   "46537f0d9f731ba8": "Kunde inte öppna inloggningssidan.",
   "26b95e1b582381ed": "Godkänn åtkomsten i webbläsaren. Den öppnar sedan en sida som kanske inte laddas: kopiera sidans adress och klistra in den här.",
   "08ace06c89b1257e": "Slutför inloggningen",
+  "59663bc2895bd020": "Tråden hittades inte",
+  "c7e754bdace59255": ["Den kan vara borttagen eller inte finnas på ", ["environment"], "."],
+  "9950fe1527269349": "Miljön är inte tillagd",
+  "1ff116090cdf42cb": "Lägg till den för att öppna tråden.",
+  "3751256d2cd6d469": "Kopiera fullständig sökväg",
+  "a8d56811af708de0": "Kopiera relativ sökväg",
+  "dc739255cb39d311": "Öppna i filvisaren",
   "9fe86c1eda93d28b": ["Bilden är inte tillgänglig. ", ["detail"]],
   "b0869ddd3f0cf8c2": "Den här anslutningen kan inte läsa värdens filer. Parkoppla igen med en ny länk för att visa den.",
   "bd07c6957afd1119": "Kunde inte läsa in underagentens arbete.",
@@ -3714,6 +3729,10 @@
     " medan den här datorn är överbelastad. Att stoppa den hjälper resten."
   ],
   "3d6039f3e56f6448": "Väntar på värdens status",
+  "78e42c000b7e9a64": "Utkast",
+  "8b71c990ec24c8ee": "Senast länkade",
+  "ae85d5cf07fc237c": "Repo",
+  "c0ecb573a6e43cdf": "Status",
   "3b9a568cd929340c": [
     [
       "term",
@@ -3776,6 +3795,7 @@
       }
     ]
   ],
+  "706a53222ae29ad3": "Sök länkade objekt",
   "e74b637152a098bd": [
     [
       "term",
@@ -3787,6 +3807,10 @@
       }
     ]
   ],
+  "347c1aa78d55e4b6": "Repo",
+  "3e856c7815b1b0d0": "Filtrera efter repo",
+  "89a13c7190850571": "Alla repon",
+  "86264df46e6c30e2": "Sortera länkade objekt",
   "62c7726581979402": [
     [
       "term",
@@ -3798,6 +3822,9 @@
       }
     ]
   ],
+  "dbdc5f81bc1a6cc8": "Inga matchande länkade objekt.",
+  "edbf20fd9c940163": "Rensa filter",
+  "0e59aa604cecfd47": [["shown"], " av ", ["total"], " visas"],
   "62f99ca5873199c0": [["open"], " öppna · ", ["linked"], " länkade"],
   "e24e37b097fc521a": ["Öppna i ", ["editor"]],
   "6e1ce29c65b7790b": [
@@ -3852,6 +3879,7 @@
   "2a114c4f5385d50d": "Läser in utdata…",
   "6c7a46304d5a10a9": ["Användningsgränsen har nåtts. Försök igen efter ", ["resetTime"], "."],
   "1879b8ed43369156": "Användningsgränsen har nåtts.",
+  "8657b4fbc05cc08e": "Verifiera Google-konto",
   "6000c9d9d237a5f1": "Ange en sökväg i arbetsytan",
   "0cd7bc65f49511c7": "Planen sparades i arbetsytan",
   "63dd1b5421a581ed": "Kunde inte spara planen",
@@ -3944,6 +3972,7 @@
   "9740d4ee4eb5763d": "Avbruten",
   "efb476970bebe324": "Avbruten",
   "9e54267112d61252": "Övrigt",
+  "47405be6479f2642": "Tråd",
   "4c363d865e9f082e": "Välj ett projekt",
   "5d3ec9d6b326fe06": "Kunde inte starta felsökningen",
   "38f9abb166d8185b": [
@@ -7957,7 +7986,6 @@
   "1fd83569bffef27c": "Avsluta snooze",
   "ffb70d35dc17a8fa": "Välj repon",
   "3b547051bce84063": "Inga repon",
-  "89a13c7190850571": "Alla repon",
   "ce2c6aa6b8e857c1": [
     [
       "count",
@@ -10370,7 +10398,6 @@
   "8d312dd412580772": "Återanslut till den här miljön och försök igen.",
   "5cc512fd5cc02f57": "Den lokala filen är inte tillgänglig.",
   "42c2b330d1501e1d": "Bilagan är inte tillgänglig.",
-  "155b5572ac312150": "Kunde inte dela filen",
   "6c987c36a20ce867": "Försök igen.",
   "fd9d2ae3840573a0": "Att spara och dela filer är inte tillgängligt på den här enheten.",
   "5190febb53736f24": "Kunde inte öppna delningsbladet. Försök igen.",
@@ -10484,15 +10511,10 @@
   ],
   "aa738d5fa6a52e05": "Den här anslutningen kan inte ändra bilagor.",
   "887ada5ce3e05577": "Ta bort bilagor från inmatningsfältet innan du redigerar meddelandet.",
-  "47405be6479f2642": "Tråd",
   "3326a14ee3ac5341": "Lägg till i chatten",
-  "3751256d2cd6d469": "Kopiera fullständig sökväg",
-  "a8d56811af708de0": "Kopiera relativ sökväg",
   "e3c66e03f487e479": "Kopiera URL",
-  "dc739255cb39d311": "Öppna i filvisaren",
   "bfea4e1c08096661": "Sparar videon…",
   "185e40f146327a75": "Sparar bilden…",
-  "4a9289e77a1b2b26": "Öppnar delningsbladet…",
   "e08b80d1dd34d864": "Det gick inte att läsa in refs.",
   "ee22957b5fbb641a": "Den här anslutningen kan inte söka i värdens filer.",
   "7ecfc36e54bf413d": "Meddelandet har redan startat. Din redigering finns kvar i inmatningsfältet.",
@@ -10828,6 +10850,7 @@
   "25ea9413fd563724": "Kunde inte parkoppla med miljön.",
   "ba2b444c4aebc6ec": "Den här anslutningen kan inte uppdatera trådens gren.",
   "9ca21d8f7622f31a": "Bilagorna är inte klara",
+  "42e35a6d1296e101": "För många bilagor",
   "e8e508394f9ae7ab": "Vänta tills uppladdningarna är klara, eller försök igen med misslyckade uppladdningar.",
   "7f900c33fec31cf9": [
     [
@@ -10852,7 +10875,6 @@
   "ee73f305272c8fa9": "Kunde inte spara det köade meddelandet",
   "023ea5007bca3f66": "Vänta tills ändringarna i utkastet är klara innan du sparar.",
   "452f59906fb9d03b": "Lägg till ett meddelande",
-  "42e35a6d1296e101": "För många bilagor",
   "84c79b5ed7054100": "Det köade meddelandet uppdaterades inte",
   "d73ffe0a484114e2": [
     "Ett köat meddelande kan inte flyttas till en sidochatt. Ta bort ",
@@ -12638,6 +12660,8 @@
   "5576fbfe6ee82d77": "Läser in trådar…",
   "234faf7d865dd9e7": "Kunde inte söka i trådmeddelanden",
   "de4527462589ccca": ["Inga trådar i ", ["project"]],
+  "b35f3e01cce70c76": "Återställ",
+  "352a2ae7e27245df": "Återställ filter och sortering",
   "660cc8dae49b790d": "Kunde inte skicka köat meddelande",
   "5d10a3131a8d5949": "Automatisering",
   "4fb2612d7b539d95": "Kunde inte återuppta kön",
@@ -12647,12 +12671,8 @@
   "62180f6d3648fd2f": "Inga meddelanden väntar i kön.",
   "d506b798402041ab": "Skicka nu",
   "93588122692ad0be": "Öppnar tråden…",
-  "9950fe1527269349": "Miljön är inte tillagd",
-  "1ff116090cdf42cb": "Lägg till den för att öppna tråden.",
   "8f8642c009bcb299": [["environment"], " är avstängd"],
-  "59663bc2895bd020": "Tråden hittades inte",
   "25d88defe97b83fd": "Slå på den för att öppna tråden.",
-  "c7e754bdace59255": ["Den kan vara borttagen eller inte finnas på ", ["environment"], "."],
   "3736b4f57bef5d72": "Slå på",
   "867fcf71df86d4e0": ["Ansluter till ", ["environment"]],
   "004a7c346792b455": ["Kan inte nå ", ["environment"]],
@@ -12869,7 +12889,6 @@
   "dcdf040dcbb09692": "Försök förbereda arbetsytan igen",
   "63023e9894d35df8": [["summary"], ": ", ["message"]],
   "7d74a624fd65f8a2": "Tryck länge för att kopiera.",
-  "8657b4fbc05cc08e": "Verifiera Google-konto",
   "5bc8a1e94c73fec7": [["preview"], ", verktygsanropet misslyckades"],
   "8c619cae0c6c6a08": [["preview"], ", inloggad"],
   "366f45c9a43941f7": "Öppnar agentens tråd. Tryck länge för att kopiera.",

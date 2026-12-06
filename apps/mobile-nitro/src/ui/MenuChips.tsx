@@ -72,16 +72,16 @@ export function FilterMenuChip(props: {
   readonly onSelect: (id: string) => void;
   readonly active?: boolean;
   readonly icon?: boolean;
+  readonly leadingIcon?: string;
 }) {
   const theme = useTheme();
   const active = props.active === true;
   const tint = active ? theme.primaryForeground : theme.iconMuted;
+  const leadingIcon = props.icon === true ? "line.3.horizontal.decrease" : props.leadingIcon;
   const { onSelect } = props;
   return (
     <View layout={CHIP_LAYOUT} style={chipStyle(theme, active)}>
-      {props.icon === true ? (
-        <Icon name="line.3.horizontal.decrease" size={15} color={tint} />
-      ) : null}
+      {leadingIcon !== undefined ? <Icon name={leadingIcon} size={15} color={tint} /> : null}
       <Text
         fontSize={13}
         fontWeight="medium"

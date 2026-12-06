@@ -34,6 +34,7 @@ import com.margelo.nitro.renderer.NativeView
 import com.margelo.nitro.renderer.NitroViewGroup
 import com.margelo.nitro.renderer.ViewOperations
 import com.margelo.nitro.renderer.ViewState
+import java.lang.ref.WeakReference
 import java.util.WeakHashMap
 import kotlin.math.roundToInt
 
@@ -138,7 +139,8 @@ private constructor(
   private var onFilterSelected: Callback<(id: String) -> Unit>? = null
   private var onActionSelected: Callback<(id: String) -> Unit>? = null
   private var onStatusTitlePressed: Callback<() -> Unit>? = null
-  private var configuredToolbar: Toolbar? = null
+  private var configuredToolbar: WeakReference<Toolbar>? = null
+  private var activeSearchView: WeakReference<SearchView>? = null
   private var lastSignature: String? = null
   private var buttonMenu: ListPopupWindow? = null
   private var lastTitleSignature: String? = null
@@ -154,13 +156,19 @@ private constructor(
     val shown = isHostFragmentVisible()
     if (shown && !wasShown) {
       wasShown = true
-      lastSignature = null
-      lastTitleSignature = null
       applyToToolbar()
     } else if (!shown && wasShown) {
-      clearToolbar()
+      wasShown = false
+      buttonMenu?.dismiss()
+      buttonMenu = null
+      val toolbar = configuredToolbar?.get()
+      if (toolbar == null) {
+        if (configuredToolbar != null) clearToolbar()
+      } else if (!toolbar.isAttachedToWindow || !isVisibleWithinToolbarHost(toolbar)) {
+        clearToolbar()
+      }
     } else if (shown) {
-      val toolbar = configuredToolbar
+      val toolbar = configuredToolbar?.get()
       if (toolbar != null && !usesCustomTitleView()) {
         val expected = leadingTitle
         if (!expected.isNullOrEmpty() && toolbar.title?.toString() != expected) {
@@ -188,10 +196,31 @@ private constructor(
     return true
   }
 
+  private fun isVisibleWithinToolbarHost(toolbar: Toolbar): Boolean {
+    val host = toolbar.parent as? ViewGroup ?: return false
+    var current = nativeState.view.parent
+    while (current is View) {
+      if (current === host) return true
+      if (current.visibility != View.VISIBLE) return false
+      current = current.parent
+    }
+    return false
+  }
+
+  private fun detachSearchListeners(toolbar: Toolbar? = null) {
+    val trackedSearchView = activeSearchView?.get()
+    trackedSearchView?.setOnQueryTextListener(null)
+    trackedSearchView?.setOnCloseListener(null)
+    val menuSearchView = toolbar?.menu?.findItem(ID_SEARCH)?.actionView as? SearchView
+    if (menuSearchView != null && menuSearchView !== trackedSearchView) {
+      menuSearchView.setOnQueryTextListener(null)
+      menuSearchView.setOnCloseListener(null)
+    }
+    activeSearchView = null
+  }
+
   override fun onActivityAttached(activity: FragmentActivity) {
-    configuredToolbar = null
-    lastSignature = null
-    lastTitleSignature = null
+    clearToolbar()
     nativeState.view.post {
       applyToToolbar()
       AndroidNavigationChrome.applyWindowChrome(activity)
@@ -199,9 +228,7 @@ private constructor(
   }
 
   override fun onActivityDetached() {
-    configuredToolbar = null
-    lastSignature = null
-    lastTitleSignature = null
+    clearToolbar()
   }
 
   override fun setOnTitleMenuSelected(listener: Callback<(id: String) -> Unit>?) {
@@ -543,30 +570,52 @@ private constructor(
 
   private fun clearToolbar() {
     buttonMenu?.dismiss()
-    val toolbar = configuredToolbar ?: return
+    buttonMenu = null
+    val toolbar = configuredToolbar?.get()
     configuredToolbar = null
     lastSignature = null
     lastTitleSignature = null
     wasShown = false
-    if (activeOwnerByToolbar[toolbar] === this) {
+    if (toolbar != null && activeOwnerByToolbar[toolbar]?.get() === this) {
       activeOwnerByToolbar.remove(toolbar)
       removeCustomTitleView(toolbar)
       toolbar.subtitle = null
+      // Detach SearchView listeners before collapsing/clearing so teardown cannot re-emit JS queries.
+      detachSearchListeners(toolbar)
+      if (toolbar.hasExpandedActionView()) {
+        toolbar.collapseActionView()
+      }
       toolbar.menu.clear()
       toolbar.setOnMenuItemClickListener(null)
       toolbar.setOnClickListener(null)
+    } else {
+      detachSearchListeners()
     }
   }
 
   private fun applyToToolbar() {
     if (!isHostFragmentVisible()) return
     val toolbar = findHostingToolbar() ?: return
-    if (configuredToolbar != null && configuredToolbar !== toolbar) {
+    if (!toolbar.isAttachedToWindow) return
+    val currentToolbar = configuredToolbar?.get()
+    if (currentToolbar != null && currentToolbar !== toolbar) {
       clearToolbar()
     }
-    configuredToolbar = toolbar
+    val previousOwner = activeOwnerByToolbar[toolbar]?.get()
+    if (previousOwner != null && previousOwner !== this) {
+      previousOwner.clearToolbar()
+    }
+    if (previousOwner !== this) {
+      lastSignature = null
+      lastTitleSignature = null
+    }
+    if (currentToolbar !== toolbar) {
+      configuredToolbar = WeakReference(toolbar)
+    }
     wasShown = true
-    activeOwnerByToolbar[toolbar] = this
+    if (previousOwner !== this) {
+      activeOwnerByToolbar[toolbar] = WeakReference(this)
+    }
     val palette = AndroidNavigationChrome.paletteFor(toolbar.context)
 
     val titleSig = buildString {
@@ -650,7 +699,12 @@ private constructor(
     buttonMenu?.dismiss()
 
     val menu = toolbar.menu
+    // Collapse before clearing/detaching so an active SearchView reports the reset to JS.
+    if (toolbar.hasExpandedActionView()) {
+      toolbar.collapseActionView()
+    }
     menu.clear()
+    detachSearchListeners()
 
     val searchText = searchPlaceholder
     if (searchText != null) {
@@ -678,6 +732,7 @@ private constructor(
           false
         }
       }
+      activeSearchView = WeakReference(searchView)
       styleSearchView(searchView, palette)
       searchItem.actionView = searchView
     }
@@ -774,6 +829,14 @@ private constructor(
     }
   }
 
+  private fun shouldClearOnDetach(v: View, hostingToolbar: Toolbar?): Boolean {
+    val toolbar = configuredToolbar?.get()
+    return v.parent == null ||
+      hostingToolbar == null ||
+      !hostingToolbar.isAttachedToWindow ||
+      (configuredToolbar != null && toolbar !== hostingToolbar)
+  }
+
   init {
     AndroidHost.register(this)
     nativeState.bind(this)
@@ -790,14 +853,28 @@ private constructor(
         override fun onViewDetachedFromWindow(v: View) {
           AndroidNavigationChrome.removeListener(chromeListener)
           v.viewTreeObserver.removeOnPreDrawListener(titleGuardListener)
-          clearToolbar()
+          buttonMenu?.dismiss()
+          buttonMenu = null
+          wasShown = false
+          val hostingToolbar = findHostingToolbar()
+          // Popped screens keep child parent links while detaching their Toolbar from the window.
+          if (hostingToolbar == null || shouldClearOnDetach(v, hostingToolbar)) {
+            clearToolbar()
+          } else {
+            // ViewGroup dispatches detach before clearing mParent; re-check once removal finishes.
+            hostingToolbar.post {
+              if (!v.isAttachedToWindow && shouldClearOnDetach(v, findHostingToolbar())) {
+                clearToolbar()
+              }
+            }
+          }
         }
       },
     )
   }
 
   companion object : HybridNavigationBarItemsSpec.Companion {
-    private val activeOwnerByToolbar = WeakHashMap<Toolbar, HybridNavigationBarItems>()
+    private val activeOwnerByToolbar = WeakHashMap<Toolbar, WeakReference<HybridNavigationBarItems>>()
     private const val CUSTOM_TITLE_TAG = "t3_custom_title"
     private const val ID_SEARCH = 1001
     private const val ID_FILTER = 1003

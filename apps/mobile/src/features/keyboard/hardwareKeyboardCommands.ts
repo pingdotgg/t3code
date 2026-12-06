@@ -11,6 +11,7 @@ export type HardwareKeyboardCommand =
   | "paletteDismiss"
   | "newTask"
   | "focusSearch"
+  | "clearSearch"
   | "back"
   | "files"
   | "terminal"

@@ -16,8 +16,12 @@ import {
   planThreadPullRequestMutation,
 } from "@t3tools/client-runtime/thread-pull-request-compatibility";
 import {
-  type PullRequestListLine,
+  filterAndSortPullRequestListLines,
+  linkedPullRequestRepositories,
   pullRequestListLines,
+  type LinkedPullRequestSort,
+  type LinkedPullRequestStateFilter,
+  type PullRequestListLine,
   resolveThreadPullRequestChains,
   threadPullRequestKeyOf,
 } from "@t3tools/client-runtime/thread-pull-requests";
@@ -26,7 +30,7 @@ import {
   type ScopedThreadRef,
   type ThreadPullRequestLink,
 } from "@t3tools/contracts";
-import { msg, select } from "gt-i18n";
+import { msg, select, type Msg } from "gt-i18n";
 import { useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
@@ -43,8 +47,10 @@ import {
   projectAtomOrNone,
   threadEnvironment,
 } from "../../state/threads.ts";
+import { Button } from "../../ui/Button.tsx";
 import { ContextMenu, type MenuEntry } from "../../ui/ContextMenu.tsx";
 import { Icon } from "../../ui/Icon.tsx";
+import { ChipRow, FilterMenuChip } from "../../ui/MenuChips.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
@@ -130,6 +136,28 @@ function LinkedPullRequestRow(props: {
   );
 }
 
+const STATE_OPTIONS: ReadonlyArray<{
+  readonly value: LinkedPullRequestStateFilter;
+  readonly label: string | Msg;
+}> = [
+  { value: "all", label: msg("All states") },
+  { value: "open", label: msg({ context: "pull request state filter" })`Open` },
+  { value: "draft", label: msg({ context: "pull request state filter" })`Draft` },
+  { value: "merged", label: msg({ context: "pull request state filter" })`Merged` },
+  { value: "closed", label: msg({ context: "pull request state filter" })`Closed` },
+];
+
+const SORT_OPTIONS: ReadonlyArray<{
+  readonly value: LinkedPullRequestSort;
+  readonly label: string | Msg;
+}> = [
+  { value: "updated", label: msg("Recently updated") },
+  { value: "linked", label: msg("Recently linked") },
+  { value: "oldest", label: msg("Oldest updated") },
+  { value: "repository", label: msg({ context: "sort option" })`Repository` },
+  { value: "state", label: msg({ context: "sort option" })`State` },
+];
+
 /** apps/mobile's ThreadPullRequestsSheet: the thread's linked pull requests, open ones first. */
 export function ThreadPullRequestsScreen() {
   const theme = useTheme();
@@ -140,6 +168,12 @@ export function ThreadPullRequestsScreen() {
     environmentId: params.environmentId,
     threadId: params.threadId,
   }));
+  const [query, setQuery] = useState("");
+  const [searchResetKey, setSearchResetKey] = useState(0);
+  const [stateFilter, setStateFilter] = useState<LinkedPullRequestStateFilter>("all");
+  const [repositoryFilter, setRepositoryFilter] = useState<string | null>(null);
+  const [sort, setSort] = useState<LinkedPullRequestSort>("updated");
+
   const thread = useAtomValue(environmentThreadShells.threadShellAtom(threadRef));
   const project = useAtomValue(projectAtomOrNone(threadRef.environmentId, thread?.projectId));
   const capabilities = useAtomValue(
@@ -157,12 +191,39 @@ export function ThreadPullRequestsScreen() {
     threadRef.environmentId,
     thread?.pullRequests,
   );
-  const chains = resolveThreadPullRequestChains(capabilities === undefined ? [] : pullRequests);
-  const lines = [
-    ...pullRequestListLines(chains.filter((chain) => chain.layers.some(isOpenLink))),
-    ...pullRequestListLines(chains.filter((chain) => !chain.layers.some(isOpenLink))),
-  ];
-  const openCount = lines.filter((line) => isOpenLink(line.link)).length;
+  const rawLinks = capabilities === undefined ? [] : pullRequests;
+  const repositories = linkedPullRequestRepositories(rawLinks);
+  const chains = resolveThreadPullRequestChains(rawLinks);
+  const allLinks = pullRequestListLines(chains).map((line) => line.link);
+  const lines = filterAndSortPullRequestListLines(chains, {
+    query,
+    state: stateFilter,
+    repository: repositoryFilter,
+    sort,
+    openFirst: true,
+  });
+  const totalCount = allLinks.length;
+  const openCount = allLinks.filter(isOpenLink).length;
+  if (totalCount === 0 && query !== "") setQuery("");
+  const hasActiveFilter =
+    query.trim().length > 0 || stateFilter !== "all" || repositoryFilter !== null;
+  const hasCustomView = hasActiveFilter || sort !== "updated";
+  const clearFilters = () => {
+    if (query !== "") {
+      setQuery("");
+      setSearchResetKey((count) => count + 1);
+    }
+    setStateFilter("all");
+    setRepositoryFilter(null);
+  };
+  const clearAll = () => {
+    clearFilters();
+    setSort("updated");
+  };
+  const stateOption =
+    STATE_OPTIONS.find((option) => option.value === stateFilter) ?? STATE_OPTIONS[0]!;
+  const sortOption = SORT_OPTIONS.find((option) => option.value === sort) ?? SORT_OPTIONS[0]!;
+  const activeRepoOption = repositories.find((repo) => repo.key === repositoryFilter) ?? null;
 
   const setLinked = (
     reference: { host: string; repository: string; number: number; url: string },
@@ -307,11 +368,20 @@ export function ThreadPullRequestsScreen() {
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       <NavigationBar
+        key={searchResetKey}
         title={{
           text: m(
             msg`${select({ term }, { mr: "Linked merge requests", cr: "Linked change requests", other: "Linked pull requests" })}`,
           ),
         }}
+        {...(totalCount > 0
+          ? {
+              search: {
+                placeholder: m(msg("Search linked items")),
+                onChange: setQuery,
+              },
+            }
+          : {})}
         {...(canEdit
           ? {
               actions: {
@@ -330,7 +400,65 @@ export function ThreadPullRequestsScreen() {
           : {})}
       />
       <ScrollPage paddingHorizontal={8} paddingBottom={24}>
-        {lines.length === 0 ? (
+        {totalCount > 0 ? (
+          <ChipRow key="filters" inset={8}>
+            <FilterMenuChip
+              key="state"
+              label={m(stateOption.label)}
+              accessibilityTitle={m(msg("Filter by state"))}
+              active={stateFilter !== "all"}
+              items={STATE_OPTIONS.map((option) => ({
+                id: option.value,
+                title: m(option.label),
+                group: "state",
+                on: option.value === stateFilter,
+              }))}
+              onSelect={(next) => setStateFilter(next as LinkedPullRequestStateFilter)}
+            />
+            {repositories.length > 1 || repositoryFilter !== null ? (
+              <FilterMenuChip
+                key="repository"
+                label={
+                  activeRepoOption?.label ??
+                  repositoryFilter ??
+                  m(msg({ context: "filter menu" })`Repository`)
+                }
+                accessibilityTitle={m(msg("Filter by repository"))}
+                active={repositoryFilter !== null}
+                items={[
+                  {
+                    id: "",
+                    title: m(msg("All repositories")),
+                    group: "repository",
+                    on: repositoryFilter === null,
+                  },
+                  ...repositories.map((repo) => ({
+                    id: repo.key,
+                    title: `${repo.label} (${repo.count})`,
+                    group: "repository",
+                    on: repo.key === repositoryFilter,
+                  })),
+                ]}
+                onSelect={(next) => setRepositoryFilter(next === "" ? null : next)}
+              />
+            ) : null}
+            <FilterMenuChip
+              key="sort"
+              label={m(sortOption.label)}
+              leadingIcon="arrow.up.arrow.down"
+              accessibilityTitle={m(msg("Sort linked items"))}
+              active={sort !== "updated"}
+              items={SORT_OPTIONS.map((option) => ({
+                id: option.value,
+                title: m(option.label),
+                group: "sort",
+                on: option.value === sort,
+              }))}
+              onSelect={(next) => setSort(next as LinkedPullRequestSort)}
+            />
+          </ChipRow>
+        ) : null}
+        {totalCount === 0 ? (
           <Text
             key="empty"
             fontSize={14}
@@ -342,16 +470,54 @@ export function ThreadPullRequestsScreen() {
               msg`${select({ term }, { mr: "No linked merge requests.", cr: "No linked change requests.", other: "No linked pull requests." })}`,
             )}
           </Text>
+        ) : lines.length === 0 ? (
+          <View
+            key="no-matches"
+            layout={{ alignItems: "center", gap: 12, paddingTop: 28, paddingHorizontal: 16 }}
+          >
+            <Text fontSize={14} color={theme.muted} textAlign="center">
+              {m(msg("No matching linked items."))}
+            </Text>
+            {hasActiveFilter ? (
+              <Button
+                label={m(msg("Clear filters"))}
+                tone="secondary"
+                compact
+                onPress={clearFilters}
+              />
+            ) : null}
+          </View>
         ) : (
           <>
-            <Text
+            <View
               key="summary"
-              fontSize={12}
-              color={theme.muted}
-              layout={{ paddingLeft: 16, paddingTop: 8, paddingBottom: 4 }}
+              layout={{
+                flexDirection: "row",
+                alignItems: "center",
+                justifyContent: "space-between",
+                paddingLeft: 16,
+                paddingRight: 16,
+                paddingTop: 4,
+                paddingBottom: 4,
+              }}
             >
-              {m(msg`${{ open: openCount }} open · ${{ linked: lines.length }} linked`)}
-            </Text>
+              <Text fontSize={12} color={theme.muted}>
+                {hasActiveFilter
+                  ? m(msg`${{ shown: lines.length }} of ${{ total: totalCount }} shown`)
+                  : m(msg`${{ open: openCount }} open · ${{ linked: totalCount }} linked`)}
+              </Text>
+              {hasCustomView ? (
+                <Pressable
+                  onPress={clearAll}
+                  layout={{ flexDirection: "row", alignItems: "center", gap: 4 }}
+                >
+                  <Icon name="xmark" size={11} color={theme.muted} />
+                  <Text fontSize={12} fontWeight="medium" color={theme.muted}>
+                    {m(msg("Reset"))}
+                  </Text>
+                </Pressable>
+              ) : null}
+            </View>
             {lines.map((line) => (
               <LinkedPullRequestRow
                 key={threadPullRequestKeyOf(line.link)}
