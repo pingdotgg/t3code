@@ -80,9 +80,11 @@ final class SourceKeys: UIScrollView {
     @objc func update() {
         guard let container = superview, let editor else { return }
         let keyboard = container.keyboardLayoutGuide.layoutFrame
-        // A hardware keyboard can leave a shortcut strip at the bottom.
-        let typing = editor.isFirstResponder && editor.isEditable && keyboard.height > 100
-        let canResume = editor.isEditable && !editor.isFirstResponder && keyboard.height <= 100
+        // On the cover, the guide can extend below the pane even with the keyboard closed.
+        // A hardware keyboard can also leave a short strip above the bottom edge.
+        let keyboardVisible = keyboard.height > 100 && keyboard.minY < container.safeAreaLayoutGuide.layoutFrame.maxY
+        let typing = editor.isEditable && editor.isFirstResponder && keyboardVisible
+        let canResume = editor.isEditable && !editor.isFirstResponder && !keyboardVisible
         if isHidden == typing { isHidden = !typing }
         if resume.isHidden == canResume { resume.isHidden = !canResume }
         let visible = typing || canResume
