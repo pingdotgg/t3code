@@ -788,10 +788,11 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     // Resumed already, and held back until it has its places again or its engine is resumed.
     if (yield* store.placesPending(row.run_id)) return;
     const result = yield* withEngine(engine.poll(row.run_id));
-    // No result may be a start cut off before the engine got it: once a process is enough.
+    // No result may be a start cut off before the engine got it: once a process is enough,
+    // but a dispatch that failed is tried again by the next sweep.
     if (Option.isNone(result) && !dispatched.has(row.run_id)) {
-      dispatched.add(row.run_id);
       yield* dispatch(row);
+      dispatched.add(row.run_id);
     }
     if (Option.isNone(result) || result.value._tag !== "Suspended") return;
     if (result.value.failed !== true) return;
