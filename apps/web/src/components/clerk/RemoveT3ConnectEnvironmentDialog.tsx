@@ -51,7 +51,7 @@ export function RemoveT3ConnectEnvironmentDialog({
       <T>D3 Connect settings</T>
     </InlineButton>
   ) : (
-    gt("D3 Connect settings")
+    gt`D3 Connect settings`
   );
 
   return (
@@ -79,7 +79,7 @@ export function RemoveT3ConnectEnvironmentDialog({
                   <Var>{accountPageLink}</Var> to free it.
                 </T>
               ) : shown.registration === "unregistered" ? (
-                gt("It's no longer on your D3 Connect account.")
+                gt`It's no longer on your D3 Connect account.`
               ) : (
                 <T>
                   This doesn't change your D3 Connect account. To deregister it there, use{" "}

@@ -11,6 +11,7 @@ import { useGT } from "gt-react";
 import { memo } from "react";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 
+import { useHiddenNavigationEntries } from "../../hooks/useHiddenNavigationEntries";
 import { useTheme } from "../../hooks/useTheme";
 import { cn } from "../../lib/utils";
 import { useIssuesSupported, usePullRequestsSupported } from "../../state/environments";
@@ -33,7 +34,7 @@ export function ForkThemeToggle() {
   const { resolvedTheme, setAppearanceMode } = useTheme();
   const gt = useGT();
   const next = resolvedTheme === "dark" ? "light" : "dark";
-  const label = next === "dark" ? gt("Switch to dark mode") : gt("Switch to light mode");
+  const label = next === "dark" ? gt`Switch to dark mode` : gt`Switch to light mode`;
   return (
     <div className="relative z-10 shrink-0 [-webkit-app-region:no-drag]">
       <Tooltip>
@@ -105,6 +106,7 @@ export const ForkSidebarNav = memo(function ForkSidebarNav() {
   const isCode = !isSidebarUtilityPage(pathname) && !isAppModalPage(pathname);
   const pullRequestsSupported = usePullRequestsSupported();
   const issuesSupported = useIssuesSupported();
+  const [hiddenEntries] = useHiddenNavigationEntries();
   const closeMobileSidebar = () => {
     if (isMobile) {
       setOpenMobile(false);
@@ -142,42 +144,44 @@ export const ForkSidebarNav = memo(function ForkSidebarNav() {
     <SidebarMenu className="flex-row items-center">
       <ForkNavItem
         icon={<CodeXmlIcon />}
-        label={gt("Threads")}
+        label={gt`Threads`}
         active={isCode}
         onClick={handleThreadsClick}
       />
-      {pullRequestsSupported ? (
+      {pullRequestsSupported && !hiddenEntries.includes("pullRequests") ? (
         <ForkNavItem
           icon={<PullRequestGlyph.pullRequest />}
-          label={gt("Pull requests")}
+          label={gt`Pull requests`}
           active={isPullRequests}
           onClick={handlePullRequestsClick}
         />
       ) : null}
-      {issuesSupported ? (
+      {issuesSupported && !hiddenEntries.includes("issues") ? (
         <ForkNavItem
           icon={<IssueGlyph.issue />}
-          label={gt("Issues", { $context: "sidebar link to the list of issues" })}
+          label={gt({ context: "sidebar link to the list of issues" })`Issues`}
           active={isIssues}
           onClick={handleIssuesClick}
         />
       ) : null}
       <ForkNavItem
         icon={<KanbanIcon />}
-        label={gt("Board")}
+        label={gt`Board`}
         active={isBoard}
         onClick={handleBoardClick}
       />
-      <ForkNavItem
-        icon={<ChartNoAxesColumnIcon />}
-        label={gt("Usage")}
-        active={isUsage}
-        onClick={handleUsageClick}
-      />
+      {!hiddenEntries.includes("usage") ? (
+        <ForkNavItem
+          icon={<ChartNoAxesColumnIcon />}
+          label={gt`Usage`}
+          active={isUsage}
+          onClick={handleUsageClick}
+        />
+      ) : null}
       <SidebarThreadUndoNotice />
       <ForkNavItem
         icon={<SettingsIcon />}
-        label={gt("Settings")}
+        label={gt`Settings`}
         active={isSettings}
         className="ml-auto"
         onClick={handleSettingsClick}

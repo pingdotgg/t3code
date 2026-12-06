@@ -59,7 +59,7 @@ export const DraftProjectChip = memo(function DraftProjectChip({
   const active = options.find(({ project }) => project.id === projectId);
   const needle = query.trim().toLowerCase();
   const filtered = options.filter(({ project }) => project.title.toLowerCase().includes(needle));
-  const label = active?.project.title ?? gt("Project");
+  const label = active?.project.title ?? gt`Project`;
   const content = (
     <>
       <FolderIcon className="size-3 shrink-0" />
@@ -97,14 +97,14 @@ export const DraftProjectChip = memo(function DraftProjectChip({
       <ComboboxTrigger
         render={<ComposerControl size="xs" />}
         className="min-w-0 max-w-full"
-        aria-label={gt("Project")}
+        aria-label={gt`Project`}
       >
         {content}
         <ChevronDownIcon className="size-3 shrink-0 opacity-50" />
       </ComboboxTrigger>
       <ComboboxPopup align="start" side="top" className="w-72" {...composerFloatingLayerProps}>
         <ComboboxSearchInput
-          placeholder={gt("Search projects...")}
+          placeholder={gt`Search projects...`}
           value={query}
           onChange={(event) => setQuery(event.target.value)}
         />

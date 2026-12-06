@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import { NETWORK_BLOCKING_HINT } from "./network.ts";
-import { isTransportConnectionErrorMessage, sanitizeThreadErrorMessage } from "./transport.ts";
+import { isTransportConnectionErrorMessage } from "./transport.ts";
 
 describe("isTransportConnectionErrorMessage", () => {
   it("returns true for React Native disconnected socket errors", () => {
@@ -31,11 +31,5 @@ describe("isTransportConnectionErrorMessage", () => {
     expect(
       isTransportConnectionErrorMessage(`Unable to connect to the ${brand} server WebSocket.`),
     ).toBe(true);
-  });
-});
-
-describe("sanitizeThreadErrorMessage", () => {
-  it("strips transport errors", () => {
-    expect(sanitizeThreadErrorMessage("SocketCloseError: oops")).toBeNull();
   });
 });

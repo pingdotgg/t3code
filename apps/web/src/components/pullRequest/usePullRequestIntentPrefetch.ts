@@ -1,13 +1,10 @@
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
-import { useRef, useState } from "react";
 
-import { useStableCallback } from "~/hooks/useStableCallback";
+import { useIntentTarget } from "~/hooks/useIntentTarget";
 import { pullRequestEnvironment } from "~/state/pullRequests";
 import { useEnvironmentQuery } from "~/state/query";
 
 import { pullRequestPanelReference } from "./usePullRequestDetail";
-
-const INTENT_DELAY_MS = 150;
 
 interface PullRequestIntentTarget {
   readonly environmentId: EnvironmentId;
@@ -18,20 +15,15 @@ interface PullRequestIntentTarget {
 }
 
 /**
- * Reads the detail and activity a row's panel will ask for once the pointer or focus rests on it,
- * so the click paints from them. Passing over rows asks the host nothing, and leaving a row stops
- * reading it.
+ * Reads the detail a row's panel will ask for once the pointer or focus rests on it, so the click
+ * paints from it without eagerly fetching full activity payloads on row hover.
  */
 export function usePullRequestIntentPrefetch(
   isListed: (target: PullRequestIntentTarget) => boolean,
 ) {
-  const [target, setTarget] = useState<PullRequestIntentTarget | null>(null);
-  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  // A removed row fires no leave event.
-  const listed = target !== null && isListed(target);
-  if (target !== null && !listed) setTarget(null);
+  const [target, setIntent] = useIntentTarget(isListed);
   const reference =
-    target === null || !listed
+    target === null
       ? null
       : pullRequestPanelReference({ ...target, host: target.host.toLowerCase() });
   useEnvironmentQuery(
@@ -42,17 +34,5 @@ export function usePullRequestIntentPrefetch(
           input: { ...reference, allowStale: false },
         }),
   );
-  useEnvironmentQuery(
-    target === null || reference === null
-      ? null
-      : pullRequestEnvironment.activity({ environmentId: target.environmentId, input: reference }),
-  );
-  return useStableCallback((next: PullRequestIntentTarget | null) => {
-    clearTimeout(timer.current);
-    if (next === null) {
-      setTarget(null);
-      return;
-    }
-    timer.current = setTimeout(() => setTarget(next), INTENT_DELAY_MS);
-  });
+  return setIntent;
 }

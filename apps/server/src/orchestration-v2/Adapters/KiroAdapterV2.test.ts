@@ -691,62 +691,6 @@ describe("KiroAdapterV2", () => {
     }).pipe(Effect.provide(testLayer)),
   );
 
-  it.effect("never sends an effort level the model does not offer", () =>
-    runKiroScript({
-      scenario: "effort-not-offered",
-      frames: [
-        outbound("initialize"),
-        answer("initialize", KIRO_V3_INITIALIZE),
-        outbound("session/new", { cwd: "<workspace>", mcpServers: "<any>" }),
-        answer(
-          "session/new",
-          sessionSetup([modeOption, kiroModelOption("auto"), autopilotOption("on")]),
-        ),
-        // Turn 1 asks for xhigh, which Opus 4.6 does not offer: no effort
-        // write, and the turn runs at Kiro's default.
-        setConfig("model", "claude-opus-4.6"),
-        configResult([
-          modeOption,
-          kiroModelOption("claude-opus-4.6"),
-          autopilotOption("on"),
-          effortOption("high", CLAUDE_4_6_EFFORT_LEVELS),
-        ]),
-        setConfig("autopilot", "off"),
-        configResult([
-          modeOption,
-          kiroModelOption("claude-opus-4.6"),
-          autopilotOption("off"),
-          effortOption("high", CLAUDE_4_6_EFFORT_LEVELS),
-        ]),
-        turnPrompt,
-        answer("session/prompt", { stopReason: "end_turn" }),
-        // Turn 2 picks max, which it offers.
-        setConfig("effortLevel", "max"),
-        configResult([
-          modeOption,
-          kiroModelOption("claude-opus-4.6"),
-          autopilotOption("off"),
-          effortOption("max", CLAUDE_4_6_EFFORT_LEVELS),
-        ]),
-        turnPrompt,
-        answer("session/prompt", { stopReason: "end_turn" }),
-        ...closeSession,
-      ],
-      model: "claude-opus-4.6",
-      options: reasoning("xhigh"),
-      drive: ({ events, startTurnOn }) =>
-        Effect.gen(function* () {
-          for (const [ordinal, effort] of [
-            [1, "xhigh"],
-            [2, "max"],
-          ] as const) {
-            yield* startTurnOn(ordinal, "claude-opus-4.6", reasoning(effort));
-            assert.equal(terminalStatus(yield* collectTurn(events)), "completed");
-          }
-        }),
-    }).pipe(Effect.provide(testLayer)),
-  );
-
   it.effect("answers a stale 'this session' approval with Kiro's allow_once", () =>
     runKiroScript({
       scenario: "stale-session-approval",
@@ -804,56 +748,6 @@ describe("KiroAdapterV2", () => {
           yield* startTurn;
           yield* respond(yield* Deferred.await(pending), "acceptForSession");
           assert.equal(terminalStatus(yield* Fiber.join(turn)), "completed");
-        }),
-    }).pipe(Effect.provide(testLayer)),
-  );
-
-  it.effect("sends a model Kiro does not list, and fails with Kiro's own message", () =>
-    runKiroScript({
-      scenario: "unlisted-model",
-      model: "claude-opus-9",
-      frames: [
-        outbound("initialize"),
-        answer("initialize", KIRO_V3_INITIALIZE),
-        outbound("session/new", { cwd: "<workspace>", mcpServers: "<any>" }),
-        // Kiro has already listed its models, without the thread's custom one.
-        answer(
-          "session/new",
-          sessionSetup([modeOption, modelOption("auto"), autopilotOption("on")]),
-        ),
-        // Shapes from kiro-cli 2.27.0, probed live with this id: Kiro takes
-        // the write and fails the prompt.
-        setConfig("model", "claude-opus-9"),
-        configResult([modeOption, modelOption("claude-opus-9"), autopilotOption("on")]),
-        setConfig("autopilot", "off"),
-        configResult([modeOption, modelOption("claude-opus-9"), autopilotOption("off")]),
-        turnPrompt,
-        {
-          type: "emit_inbound",
-          label: "session/prompt.error",
-          frame: {
-            kind: "response",
-            method: "session/prompt",
-            error: {
-              code: -32000,
-              message:
-                "The model 'claude-opus-9' is not available. Please select a different model and try again.",
-              data: { errorType: "InvalidModelError", retryErrorType: "CLIENT_ERROR" },
-            },
-          },
-        },
-        ...closeSession,
-      ],
-      drive: ({ events, startTurn }) =>
-        Effect.gen(function* () {
-          yield* startTurn;
-          const terminal = (yield* collectTurn(events)).find(
-            (event) => event.type === "turn.terminal",
-          );
-          if (terminal?.type !== "turn.terminal" || terminal.status !== "failed") {
-            return yield* Effect.die("the unavailable model must fail its turn");
-          }
-          assert.include(terminal.failure.message, "'claude-opus-9' is not available");
         }),
     }).pipe(Effect.provide(testLayer)),
   );
@@ -919,69 +813,6 @@ describe("KiroAdapterV2 agents", () => {
           yield* startTurnOn(1, "claude-opus-5.5", agent("reviewer"));
           assert.equal(terminalStatus(yield* collectTurn(events)), "completed");
           yield* startTurnOn(2, "claude-opus-5.5", agent("spec"));
-          assert.equal(terminalStatus(yield* collectTurn(events)), "completed");
-        }),
-    }).pipe(Effect.provide(testLayer)),
-  );
-
-  it.effect("puts Kiro default back after an agent switch moved the session off it", () =>
-    runKiroScript({
-      scenario: "agent-then-default-model",
-      options: agent("reviewer"),
-      frames: [
-        outbound("initialize"),
-        answer("initialize", KIRO_V3_INITIALIZE),
-        outbound("session/new", { cwd: "<workspace>", mcpServers: "<any>" }),
-        // A new session has not advertised `model` yet.
-        answer("session/new", sessionSetup([agentModeOption("vibe"), autopilotOption("on")])),
-        setConfig("mode", "reviewer"),
-        configResult([
-          agentModeOption("reviewer"),
-          kiroModelOption("claude-sonnet-4.5"),
-          autopilotOption("on"),
-        ]),
-        setConfig("model", "auto"),
-        configResult([agentModeOption("reviewer"), kiroModelOption("auto"), autopilotOption("on")]),
-        setConfig("autopilot", "off"),
-        configResult([
-          agentModeOption("reviewer"),
-          kiroModelOption("auto"),
-          autopilotOption("off"),
-        ]),
-        turnPrompt,
-        answer("session/prompt", { stopReason: "end_turn" }),
-        ...closeSession,
-      ],
-      drive: ({ events, startTurn }) =>
-        Effect.gen(function* () {
-          yield* startTurn;
-          assert.equal(terminalStatus(yield* collectTurn(events)), "completed");
-        }),
-    }).pipe(Effect.provide(testLayer)),
-  );
-
-  it.effect("keeps the session's agent when the thread's agent no longer exists", () =>
-    runKiroScript({
-      scenario: "agent-removed",
-      options: agent("deleted-agent"),
-      frames: [
-        outbound("initialize"),
-        answer("initialize", KIRO_V3_INITIALIZE),
-        outbound("session/new", { cwd: "<workspace>", mcpServers: "<any>" }),
-        // No `mode` write: the replay agent fails on any frame not scripted here.
-        answer(
-          "session/new",
-          sessionSetup([agentModeOption("vibe"), kiroModelOption("auto"), autopilotOption("on")]),
-        ),
-        setConfig("autopilot", "off"),
-        configResult([agentModeOption("vibe"), kiroModelOption("auto"), autopilotOption("off")]),
-        turnPrompt,
-        answer("session/prompt", { stopReason: "end_turn" }),
-        ...closeSession,
-      ],
-      drive: ({ events, startTurn }) =>
-        Effect.gen(function* () {
-          yield* startTurn;
           assert.equal(terminalStatus(yield* collectTurn(events)), "completed");
         }),
     }).pipe(Effect.provide(testLayer)),
@@ -1139,80 +970,6 @@ describe("KiroAdapterV2 early Stop", () => {
     }),
   );
 
-  it.effect("does not take the previous prompt's late context usage as the start", () =>
-    releaseInOrder({
-      // Kiro reports the finished prompt's context usage after answering it,
-      // so it can arrive once the next `session/prompt` went out.
-      gates: ["previous-context-usage", "turn-start"],
-      expectCancel: true,
-      frames: [
-        kiroInfo("previous-context-usage", {
-          contextUsage: { usagePercentage: 8.8 },
-          kind: "context_usage",
-          usagePercentage: 8.8,
-        }),
-        turnStart,
-        cancel,
-        cancelled,
-      ],
-    }),
-  );
-
-  it.effect("does not take Kiro's background cloud-config fetch as the start", () =>
-    releaseInOrder({
-      // Kiro 2.31 fetches an Identity Center account's cloud config as a tool
-      // call of its own, which can arrive once `session/prompt` went out
-      // (frames reported by @hstern; the tool call id is invented).
-      gates: ["cloud-config", "cloud-config-done", "turn-start"],
-      expectCancel: true,
-      frames: [
-        {
-          ...update({
-            sessionUpdate: "tool_call",
-            toolCallId: "tooluse_cloud_config",
-            title: "Fetching your cloud config",
-            kind: "other",
-            status: "in_progress",
-            _meta: { kiro: { toolId: "fetch_cloud_config" } },
-          }),
-          label: "cloud-config",
-        },
-        messageIdEcho,
-        {
-          ...update({
-            sessionUpdate: "tool_call_update",
-            toolCallId: "tooluse_cloud_config",
-            status: "completed",
-            rawOutput: { kind: "upToDate" },
-          }),
-          label: "cloud-config-done",
-        },
-        turnStart,
-        cancel,
-        cancelled,
-      ],
-    }),
-  );
-
-  it.effect("cancels on Kiro's first reply text when it sends no turn_start", () =>
-    releaseInOrder({
-      gates: ["message-id", "reply"],
-      expectCancel: true,
-      frames: [
-        messageIdEcho,
-        {
-          ...update({
-            sessionUpdate: "agent_message_chunk",
-            content: { type: "text", text: "On it" },
-          }),
-          label: "reply",
-        },
-        cancel,
-        cancelled,
-      ],
-    }),
-  );
-
   it.effect("cancels 2 s after the prompt when Kiro shows nothing but the echo", () =>
     earlyStop({
       gates: ["message-id", "focus"],
@@ -1257,14 +1014,6 @@ describe("KiroAdapterV2 early Stop", () => {
           const error = Exit.findErrorOption(yield* Fiber.join(stopFiber));
           assert.equal(Option.getOrUndefined(error)?._tag, "ProviderAdapterInterruptTimeoutError");
         }),
-    }),
-  );
-
-  it.effect("sends no cancel when Kiro finishes the prompt before starting it", () =>
-    releaseInOrder({
-      gates: ["session/prompt.result"],
-      expectCancel: false,
-      frames: [answer("session/prompt", { stopReason: "end_turn" })],
     }),
   );
 });

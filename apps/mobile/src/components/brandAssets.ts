@@ -4,5 +4,5 @@ const appVariant = Constants.expoConfig?.extra?.appVariant;
 
 export const D3_CODE_BRAND_MARK_SOURCE =
   appVariant === "development"
-    ? require("../../../../assets/dev/blueprint-ios-1024.png")
-    : require("../../../../assets/prod/black-ios-1024.png");
+    ? require("../../../../assets/dev/blueprint-web-apple-touch-180.png")
+    : require("../../../../assets/prod/d3-web-apple-touch-180.png");

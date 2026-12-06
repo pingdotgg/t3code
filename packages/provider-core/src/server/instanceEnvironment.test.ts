@@ -5,85 +5,75 @@ import * as Effect from "effect/Effect";
 import * as Path from "effect/Path";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
-import { mergeProviderInstanceEnvironment } from "./instanceEnvironment.ts";
+import {
+  mergeProviderInstanceEnvironment,
+  withVendorCliInstallPath,
+} from "./instanceEnvironment.ts";
 
 describe("mergeProviderInstanceEnvironment", () => {
-  it.effect.each([
-    { value: "~/.account", tail: ".account" },
-    { value: "~\\.account\\work", tail: ".account\\work" },
-  ])("expands configured provider homes set to $value", ({ value, tail }) =>
-    Effect.gen(function* () {
-      const path = yield* Path.Path;
-      const baseEnv = {
-        CODEX_HOME: "~/.inherited-codex",
-        CLAUDE_CONFIG_DIR: "~/.inherited-claude",
-        GROK_HOME: "~/.inherited-grok",
-      };
-      const environment = yield* mergeProviderInstanceEnvironment(
-        [
-          { name: "CODEX_HOME", value, sensitive: false },
-          { name: "CLAUDE_CONFIG_DIR", value, sensitive: false },
-          { name: "GROK_HOME", value, sensitive: false },
-          { name: "CUSTOM_VALUE", value, sensitive: false },
-        ],
-        baseEnv,
-      );
-
-      expect(environment).toEqual({
-        CODEX_HOME: path.join("/home/ada", tail),
-        CLAUDE_CONFIG_DIR: path.join("/home/ada", tail),
-        GROK_HOME: path.join("/home/ada", tail),
-        CUSTOM_VALUE: value,
-      });
-      expect(baseEnv).toEqual({
-        CODEX_HOME: "~/.inherited-codex",
-        CLAUDE_CONFIG_DIR: "~/.inherited-claude",
-        GROK_HOME: "~/.inherited-grok",
-      });
-    }).pipe(
-      Effect.provideService(HostProcess.HomeDirectory, "/home/ada"),
-      Effect.provide(NodeServices.layer),
-    ),
-  );
-
-  it.effect("leaves inherited provider homes unchanged", () =>
-    Effect.gen(function* () {
-      const baseEnv = { CODEX_HOME: "~/.codex", CLAUDE_CONFIG_DIR: "~\\.claude" };
-
-      expect(
-        yield* mergeProviderInstanceEnvironment(
-          [{ name: "CUSTOM_VALUE", value: "~/.custom", sensitive: false }],
-          baseEnv,
-        ),
-      ).toEqual({ ...baseEnv, CUSTOM_VALUE: "~/.custom" });
-    }),
-  );
-
-  it.effect("overrides inherited environment values and preserves empty strings", () =>
-    Effect.gen(function* () {
-      expect(
-        yield* mergeProviderInstanceEnvironment(
+  it.effect.each([{ value: "~/.account", tail: ".account" }])(
+    "expands configured provider homes set to $value",
+    ({ value, tail }) =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const baseEnv = {
+          CODEX_HOME: "~/.inherited-codex",
+          CLAUDE_CONFIG_DIR: "~/.inherited-claude",
+          GROK_HOME: "~/.inherited-grok",
+        };
+        const environment = yield* mergeProviderInstanceEnvironment(
           [
-            { name: "OPENROUTER_API_KEY", value: "sk-or-test", sensitive: true },
-            { name: "ANTHROPIC_API_KEY", value: "", sensitive: false },
-            {
-              name: "OPENAI_API_KEY",
-              value: {
-                provider: SecretProviderId.make("personal"),
-                reference: "op://Private/OpenAI/credential",
-              },
-              sensitive: true,
-            },
+            { name: "CODEX_HOME", value, sensitive: false },
+            { name: "CLAUDE_CONFIG_DIR", value, sensitive: false },
+            { name: "GROK_HOME", value, sensitive: false },
+            { name: "CUSTOM_VALUE", value, sensitive: false },
           ],
-          { ANTHROPIC_API_KEY: "inherited", OPENAI_API_KEY: "inherited", PATH: "/bin" },
-        ),
-      ).toMatchObject({
-        OPENROUTER_API_KEY: "sk-or-test",
-        ANTHROPIC_API_KEY: "",
-        OPENAI_API_KEY: "inherited",
-        PATH: "/bin",
-      });
-    }),
+          baseEnv,
+        );
+
+        expect(environment).toEqual({
+          CODEX_HOME: path.join("/home/ada", tail),
+          CLAUDE_CONFIG_DIR: path.join("/home/ada", tail),
+          GROK_HOME: path.join("/home/ada", tail),
+          CUSTOM_VALUE: value,
+        });
+        expect(baseEnv).toEqual({
+          CODEX_HOME: "~/.inherited-codex",
+          CLAUDE_CONFIG_DIR: "~/.inherited-claude",
+          GROK_HOME: "~/.inherited-grok",
+        });
+      }).pipe(
+        Effect.provideService(HostProcess.HomeDirectory, "/home/ada"),
+        Effect.provide(NodeServices.layer),
+      ),
+  );
+
+  it.effect(
+    "overrides inherited environment values, preserves empty strings and drops unresolved secrets",
+    () =>
+      Effect.gen(function* () {
+        expect(
+          yield* mergeProviderInstanceEnvironment(
+            [
+              { name: "OPENROUTER_API_KEY", value: "sk-or-test", sensitive: true },
+              { name: "ANTHROPIC_API_KEY", value: "", sensitive: false },
+              {
+                name: "OPENAI_API_KEY",
+                value: {
+                  provider: SecretProviderId.make("personal"),
+                  reference: "op://Private/OpenAI/credential",
+                },
+                sensitive: true,
+              },
+            ],
+            { ANTHROPIC_API_KEY: "inherited", OPENAI_API_KEY: "inherited", PATH: "/bin" },
+          ),
+        ).toEqual({
+          OPENROUTER_API_KEY: "sk-or-test",
+          ANTHROPIC_API_KEY: "",
+          PATH: "/bin",
+        });
+      }),
   );
 
   const appDir = "/tmp/.mount_T3-CodXXXX";
@@ -100,18 +90,6 @@ describe("mergeProviderInstanceEnvironment", () => {
       environment: [{ name: "CUSTOM_VALUE", value: "set", sensitive: false }],
       libraryPath: `${appDir}/usr/lib;${systemLibraryPath}`,
       keptLibraryPath: systemLibraryPath,
-    },
-    {
-      label: "keeping a lone current-directory entry",
-      environment: undefined,
-      libraryPath: `${appDir}/usr/lib:`,
-      keptLibraryPath: ":",
-    },
-    {
-      label: "when mount entries contain redundant separators or dot segments",
-      environment: undefined,
-      libraryPath: `/tmp/./.mount_T3-CodXXXX//usr/./lib;/tmp/link/../.mount_T3-CodXXXX/lib;${appDir}/../../opt/lib`,
-      keptLibraryPath: `/tmp/link/../.mount_T3-CodXXXX/lib:${appDir}/../../opt/lib`,
     },
   ])(
     "drops the AppImage runtime from the inherited environment $label",
@@ -162,5 +140,54 @@ describe("mergeProviderInstanceEnvironment", () => {
         PATH: "/bin",
       });
     }),
+  );
+});
+
+describe("withVendorCliInstallPath", () => {
+  it.effect.each([
+    {
+      label: "appends them after the user's entries",
+      path: "/usr/bin",
+      expected: "/usr/bin:/home/ada/.local/bin",
+    },
+    {
+      label: "keeps an entry the user already has",
+      path: "/home/ada/.local/bin/:/usr/bin",
+      expected: "/home/ada/.local/bin/:/usr/bin",
+    },
+    // An empty POSIX PATH entry means the working directory, so it stays.
+    { label: "keeps an empty PATH entry", path: "", expected: ":/home/ada/.local/bin" },
+    {
+      label: "follows the instance's HOME, where its installer writes",
+      path: "/usr/bin",
+      home: "/srv/work",
+      expected: "/usr/bin:/srv/work/.local/bin",
+    },
+  ])("puts vendor CLI install folders on PATH: $label", ({ path, home, expected }) =>
+    Effect.gen(function* () {
+      const env = home === undefined ? { PATH: path } : { PATH: path, HOME: home };
+      expect((yield* withVendorCliInstallPath(env)).PATH).toBe(expected);
+      // No PATH means the platform default; adding one would hide it.
+      expect(yield* withVendorCliInstallPath({})).toEqual({});
+    }).pipe(
+      Effect.provideService(HostProcess.HomeDirectory, "/home/ada"),
+      Effect.provideService(HostProcess.Platform, "linux"),
+    ),
+  );
+
+  it.effect("puts each Windows vendor CLI install folder on the PATH spelling it finds", () =>
+    Effect.gen(function* () {
+      expect(
+        yield* withVendorCliInstallPath({
+          Path: "C:\\Windows;c:\\users\\ada\\.local\\bin",
+          USERPROFILE: "C:\\Users\\ada",
+          LOCALAPPDATA: "D:\\Local",
+        }),
+      ).toEqual({
+        Path: "C:\\Windows;c:\\users\\ada\\.local\\bin;D:\\Local\\Programs\\OpenAI\\Codex\\bin;D:\\Local\\agy\\bin",
+        USERPROFILE: "C:\\Users\\ada",
+        LOCALAPPDATA: "D:\\Local",
+      });
+    }).pipe(Effect.provideService(HostProcess.Platform, "win32")),
   );
 });

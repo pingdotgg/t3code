@@ -24,15 +24,14 @@ The SVG layers in `dev/app-icon.icon`, `nightly/app-icon.icon`, and
 above own the exported application artwork. Do not edit generated PNG or ICO
 files directly.
 
-## Android launcher and splash artwork
+## Android launcher artwork
 
 Run `vp run icons:export:android` after changing the Android foreground or channel
-backgrounds. Android masks the central 72dp of a 108dp adaptive canvas and the
-central two thirds of a 288dp splash canvas, so the transparent keyboard must
-remain inside those safe zones.
+backgrounds. Android masks the central 72dp of a 108dp adaptive canvas, so the
+transparent keyboard must remain inside that safe zone.
 
-The exporter writes the shared foreground, development and nightly backgrounds,
-and channel splash images to `apps/mobile/assets`. Production uses a solid
-background. `android-icon-mark.png` supplies Android's monochrome themed icon;
-the notification image and widget use the compact D3 vector. `icons:check`
-also verifies all generated Android resources.
+The exporter writes the shared foreground and the development and nightly
+backgrounds to `apps/mobile/assets`. Production uses a solid background.
+`android-icon-mark.png` supplies Android's monochrome themed icon, sized to the
+same safe zone; the notification image and widget use the compact D3 vector.
+`icons:check` also verifies all generated Android resources.

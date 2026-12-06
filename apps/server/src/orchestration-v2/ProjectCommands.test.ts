@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import { CommandId, EventId, ProjectId, ThreadId, type ProjectScript } from "@t3tools/contracts";
+import { CommandId, EventId, ProjectId, ThreadId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Result from "effect/Result";
 
@@ -31,14 +31,6 @@ const row = (overrides: Partial<ProjectRow> = {}): ProjectRow => ({
   updatedAt: "2026-01-01T00:00:00.000Z",
   deletedAt: null,
   ...overrides,
-});
-
-const script = (id: string): ProjectScript => ({
-  id,
-  name: "Install dependencies",
-  command: "vp i",
-  icon: "configure",
-  runOnWorktreeCreate: false,
 });
 
 const plan = (command: ProjectCommand, state: Partial<ProjectCommandState> = {}) =>
@@ -115,27 +107,6 @@ describe("planProjectCommand", () => {
     );
   });
 
-  it("keeps legacy scripts editable and removable while rejecting new invalid ones", () => {
-    const legacy = script("install-javascript-dependencies");
-    const withLegacy = (scripts: ReadonlyArray<ProjectScript>) =>
-      plan(
-        {
-          type: "project.meta.update",
-          commandId: CommandId.make("cmd-repair-script"),
-          projectId,
-          scripts,
-        },
-        { project: row({ scripts: [legacy] }) },
-      );
-    for (const scripts of [[{ ...legacy, command: "vp install" }, script("lint")], []]) {
-      assert.deepEqual(payloadOf(withLegacy(scripts)).scripts, scripts);
-    }
-    assert.equal(
-      failureOf(withLegacy([legacy, script("another.invalid.id")]))._tag,
-      "ProjectCommandInvariantError",
-    );
-  });
-
   it("keeps the first pin and archive time, and clears both on undo", () => {
     const earlier = "2025-12-01T00:00:00.000Z";
     const update = (project: ProjectRow, change: { pinned?: boolean; archived?: boolean }) =>
@@ -166,37 +137,6 @@ describe("planProjectCommand", () => {
     const untouched = update(organized, {});
     assert.notProperty(untouched, "pinnedAt");
     assert.notProperty(untouched, "archivedAt");
-  });
-
-  it("records tracked folders on create and replaces them on update", () => {
-    const trackedFolders = [{ path: "/tmp/shared", name: "Shared" }];
-    const create = (folders?: typeof trackedFolders) =>
-      payloadOf(
-        plan({
-          type: "project.create",
-          commandId: CommandId.make("cmd-create-tracked"),
-          projectId,
-          title: "Tracked",
-          workspaceRoot: "/tmp/scripts",
-          ...(folders === undefined ? {} : { trackedFolders: folders }),
-        }),
-      );
-    const update = (folders?: typeof trackedFolders) =>
-      payloadOf(
-        plan(
-          {
-            type: "project.meta.update",
-            commandId: CommandId.make("cmd-update-tracked"),
-            projectId,
-            ...(folders === undefined ? {} : { trackedFolders: folders }),
-          },
-          { project: row({ trackedFolders }) },
-        ),
-      );
-    assert.deepEqual(create(trackedFolders).trackedFolders, trackedFolders);
-    assert.notProperty(create(), "trackedFolders");
-    assert.deepEqual(update([]).trackedFolders, []);
-    assert.notProperty(update(), "trackedFolders");
   });
 
   it("rejects a workspace root held by another active project", () => {

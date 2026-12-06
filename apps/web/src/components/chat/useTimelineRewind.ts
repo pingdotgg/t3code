@@ -15,7 +15,7 @@ import {
   type RunId,
 } from "@t3tools/contracts";
 import { readLocalApi } from "../../localApi";
-import { findRevertCheckpoint } from "../../session-logic";
+import { findRevertCheckpoint } from "@t3tools/client-runtime/state/thread-checkpoints";
 import { type ChatMessage } from "../../types";
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { threadEnvironment } from "../../state/threads";
@@ -113,9 +113,7 @@ export function useTimelineRewind(input: TimelineRewindInput) {
       setThreadError(
         activeThread.id,
         m(
-          msg("Reconnect {environment} before reverting checkpoints.", {
-            environment: activeEnvironmentUnavailableLabel,
-          }),
+          msg`Reconnect ${{ environment: activeEnvironmentUnavailableLabel }} before reverting checkpoints.`,
         ),
       );
       return;
@@ -184,7 +182,7 @@ export function useTimelineRewind(input: TimelineRewindInput) {
       environmentId,
       sourceThreadId: input.sourceThreadId,
       runId: input.runId,
-      title: `${activeThread.title} fork`,
+      title: m(msg`${{ title: activeThread.title }} fork`),
       ...(input.newWorktree ? { newWorktree: input.newWorktree } : {}),
       projectCwd,
       reportError: (message) =>

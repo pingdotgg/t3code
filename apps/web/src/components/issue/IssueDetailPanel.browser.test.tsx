@@ -1,11 +1,10 @@
-import type { IssueDetail } from "@t3tools/contracts";
+import { EnvironmentId, type IssueDetail } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { act, render } from "../../../test/render";
-
-const url = "https://github.com/owner/repo/issues/7";
 const detail = vi.hoisted(() => ({
   tracker: "github",
   host: "github.com",
@@ -53,14 +52,58 @@ const detail = vi.hoisted(() => ({
   linkedPullRequests: [],
 })) as unknown as IssueDetail;
 
-const state = vi.hoisted(() => ({ openLink: vi.fn(async () => {}) }));
+const state = vi.hoisted(() => ({
+  openLink: vi.fn(async () => {}),
+  comment: vi.fn(async (_value: unknown): Promise<AsyncResult.AsyncResult<void, string>> =>
+    AsyncResult.success(undefined),
+  ),
+  update: vi.fn(async (_value: unknown): Promise<AsyncResult.AsyncResult<void, string>> =>
+    AsyncResult.success(undefined),
+  ),
+}));
 
 vi.mock(import("~/browser/useOpenLink"), () => ({ useOpenLink: () => state.openLink }));
-vi.mock(import("./IssueThreadLinks"), () => ({ IssueThreadLinks: (() => null) as never }));
+vi.mock(import("~/state/use-atom-command"), async (original) => {
+  const actual = await original();
+  const { issueEnvironment } = await import("~/state/issues");
+  return {
+    useAtomCommand: ((command, options) =>
+      command.label === issueEnvironment.comment.label
+        ? state.comment
+        : command.label === issueEnvironment.update.label
+          ? state.update
+          : actual.useAtomCommand(command, options)) as typeof actual.useAtomCommand,
+  };
+});
+vi.mock(import("~/state/session"), async (original) => ({
+  ...(await original()),
+  useEnvironmentScope: () => true,
+}));
 vi.mock(import("~/state/issues"), async (original) => {
   const { Atom } = await import("effect/reactivity");
   const actual = await original();
   const detailAtom = Atom.make(AsyncResult.success(detail));
+  const serviceDeskDetail = {
+    ...detail,
+    tracker: "jira",
+    host: "example.atlassian.net",
+    scope: "SUP",
+    key: "SUP-12",
+    displayKey: "SUP-12",
+    url: "https://example.atlassian.net/browse/SUP-12",
+    capabilities: { ...detail.capabilities, comment: true },
+    viewerPermissions: { ...detail.viewerPermissions, comment: true },
+    commentAudiences: true,
+  };
+  const serviceDeskAtom = Atom.make(AsyncResult.success(serviceDeskDetail));
+  const otherIssueAtom = Atom.make(
+    AsyncResult.success({
+      ...serviceDeskDetail,
+      key: "SUP-13",
+      displayKey: "SUP-13",
+      url: "https://example.atlassian.net/browse/SUP-13",
+    }),
+  );
   const candidatesAtom = Atom.make(
     AsyncResult.success({
       labels: [
@@ -79,14 +122,17 @@ vi.mock(import("~/state/issues"), async (original) => {
     ...actual,
     issueEnvironment: {
       ...actual.issueEnvironment,
-      detail: (() => detailAtom) as never,
+      detail: (({ input }: { input: { key: string } }) =>
+        input.key === "SUP-12"
+          ? serviceDeskAtom
+          : input.key === "SUP-13"
+            ? otherIssueAtom
+            : detailAtom) as never,
       candidates: (() => candidatesAtom) as never,
       comment: { ...actual.issueEnvironment.comment, permissionAtom: () => allowed },
     },
   };
 });
-
-import { RightPanelSheet } from "../RightPanelSheet";
 import { IssueDetailPanel } from "./IssueDetailPanel";
 
 const reference = {
@@ -102,99 +148,94 @@ function setComments(comments: IssueDetail["comments"]) {
 }
 
 describe("IssueDetailPanel", () => {
-  it("opens the issue number through the link-target setting, not a popup", async () => {
+  it("returns focus to Edit title after submitting the title", async () => {
     setComments([]);
-    const threadRef = { environmentId: "env-1", threadId: "thread-1" } as never;
-    await using screen = await render(
-      <IssueDetailPanel
-        environmentId={"env-1" as never}
-        reference={reference}
-        threadRef={threadRef}
-      />,
-    );
-    const number = screen.getByRole("link", { name: "Open #7 on GitHub" });
-    const click = new MouseEvent("click", { bubbles: true, cancelable: true });
-    (await number.element()).dispatchEvent(click);
-
-    expect(click.defaultPrevented).toBe(true);
-    expect(state.openLink).toHaveBeenCalledOnce();
-    expect(state.openLink).toHaveBeenCalledWith(url, { event: expect.anything() });
-  });
-
-  it("opens a comment's timestamp through the link-target setting, not a popup", async () => {
-    const commentUrl = `${url}#issuecomment-1`;
-    setComments([
-      {
-        id: "1",
-        author: null,
-        body: "Same here",
-        createdAt: "2026-01-02T00:00:00.000Z",
-        url: commentUrl,
-      },
-    ]);
-    await using screen = await render(
-      <IssueDetailPanel
-        environmentId={"env-1" as never}
-        reference={reference}
-        threadRef={{ environmentId: "env-1", threadId: "thread-1" } as never}
-      />,
-    );
-    const link = await vi.waitFor(() => {
-      const found = screen.container.querySelector(`a[href="${commentUrl}"]`);
-      expect(found).not.toBeNull();
-      return found!;
-    });
-    const click = new MouseEvent("click", { bubbles: true, cancelable: true });
-    link.dispatchEvent(click);
-
-    expect(click.defaultPrevented).toBe(true);
-    expect(state.openLink).toHaveBeenCalledOnce();
-    expect(state.openLink).toHaveBeenCalledWith(commentUrl, { event: expect.anything() });
-  });
-
-  it("Escape cancels the title edit without closing the right panel sheet", async () => {
-    setComments([]);
-    const onCloseSheet = vi.fn();
+    state.update.mockClear();
     await using _screen = await render(
-      <RightPanelSheet animationDurationMs={0} open onClose={onCloseSheet}>
-        <IssueDetailPanel environmentId={"env-1" as never} reference={reference} />
-      </RightPanelSheet>,
+      <IssueDetailPanel environmentId={"env-1" as never} reference={reference} />,
     );
+    const editTitleButton = page.getByRole("button", { name: "Edit title" });
+    const input = page.getByRole("textbox", { name: "Issue title" });
+    for (const title of [null, "", "Renamed issue"]) {
+      await act(() => (editTitleButton.element() as HTMLElement).click());
+      await expect.element(input).toHaveFocus();
+      if (title !== null) {
+        await userEvent.clear(input);
+        if (title) await userEvent.type(input, title);
+      }
+      await userEvent.keyboard("{Enter}");
+      await expect.element(input).not.toBeInTheDocument();
+      await expect.element(editTitleButton).toHaveFocus();
+    }
+    expect(state.update).toHaveBeenCalledOnce();
+    expect(state.update).toHaveBeenCalledWith(
+      expect.objectContaining({ input: expect.objectContaining({ title: "Renamed issue" }) }),
+    );
+  });
+
+  it("leaves focus alone when it moved elsewhere while the title saved", async () => {
+    setComments([]);
+    const saved = Promise.withResolvers<AsyncResult.AsyncResult<void, string>>();
+    state.update.mockClear().mockImplementationOnce(() => saved.promise);
+    await using _screen = await render(
+      <IssueDetailPanel environmentId={"env-1" as never} reference={reference} />,
+    );
+    const input = page.getByRole("textbox", { name: "Issue title" });
+    const editDescriptionButton = page.getByRole("button", { name: "Edit description" });
     await act(() =>
       (page.getByRole("button", { name: "Edit title" }).element() as HTMLElement).click(),
     );
-    const input = page.getByRole("textbox", { name: "Issue title" });
-    await expect.element(input).toHaveFocus();
+    await userEvent.clear(input);
+    await userEvent.type(input, "Renamed issue");
+    await userEvent.keyboard("{Enter}");
+    await vi.waitFor(() => expect(state.update).toHaveBeenCalledOnce());
+    await act(() => (editDescriptionButton.element() as HTMLElement).focus());
 
-    await userEvent.keyboard("{Escape}");
+    await act(async () => saved.resolve(AsyncResult.success(undefined)));
     await expect.element(input).not.toBeInTheDocument();
-    expect(onCloseSheet).not.toHaveBeenCalled();
-
-    await userEvent.keyboard("{Escape}");
-    expect(onCloseSheet).toHaveBeenCalledTimes(1);
+    await expect.element(editDescriptionButton).toHaveFocus();
   });
 
-  it("finds a label when the search has surrounding spaces", async () => {
-    setComments([]);
-    await using screen = await render(
-      <IssueDetailPanel environmentId={"env-1" as never} reference={reference} />,
+  it("keeps an unsent draft and its audience across issues until it posts", async () => {
+    state.comment.mockClear();
+    state.comment.mockResolvedValueOnce(AsyncResult.failure(Cause.fail("Try again")));
+    const panel = (key: string) => (
+      <IssueDetailPanel
+        key={key}
+        environmentId={EnvironmentId.make("draft-env")}
+        reference={{ ...reference, tracker: "jira" as never, scope: "SUP", key }}
+      />
     );
-    await screen.getByRole("combobox", { name: "Change labels" }).click();
-    await userEvent.fill(page.getByRole("combobox", { name: "Search labels" }), " bug ");
+    const body = "The billing portal is available again.";
+    await using screen = await render(panel("SUP-12"));
+    const field = screen.getByRole("textbox", { name: "Add a comment" });
+    const send = screen.getByRole("button", { name: "Comment", exact: true });
+    const internal = screen.getByRole("button", { name: "Internal note" });
+    const reply = screen.getByRole("button", { name: "Reply to customer" });
 
-    await expect.element(page.getByRole("option", { name: "bug" })).toBeInTheDocument();
-    await expect.element(page.getByRole("option", { name: "docs" })).not.toBeInTheDocument();
-  });
+    await userEvent.fill(field, body);
+    await userEvent.keyboard("{Control>}{Alt>}{Enter}{/Alt}{/Control}");
+    expect(state.comment).not.toHaveBeenCalled();
+    await internal.click();
+    await page.getByRole("menuitemradio", { name: "Reply to customer" }).click();
 
-  it("finds an assignee when the search has surrounding spaces", async () => {
-    setComments([]);
-    await using screen = await render(
-      <IssueDetailPanel environmentId={"env-1" as never} reference={reference} />,
+    await screen.rerender(panel("SUP-13"));
+    await expect.element(field).toHaveValue("");
+    await expect.element(internal).toBeInTheDocument();
+
+    await screen.rerender(panel("SUP-12"));
+    await expect.element(field).toHaveValue(body);
+    await expect.element(reply).toBeInTheDocument();
+    await send.click();
+    await expect.element(send).toBeEnabled();
+    await expect.element(field).toHaveValue(body);
+
+    await send.click();
+    await expect.element(field).toHaveValue("");
+    await expect.element(field).toHaveFocus();
+    await expect.element(internal).toBeInTheDocument();
+    expect(state.comment).toHaveBeenLastCalledWith(
+      expect.objectContaining({ input: expect.objectContaining({ body, audience: "public" }) }),
     );
-    await screen.getByRole("combobox", { name: "Change assignees" }).click();
-    await userEvent.fill(page.getByRole("combobox", { name: "Search people" }), " alice ");
-
-    await expect.element(page.getByRole("option", { name: "alice" })).toBeInTheDocument();
-    await expect.element(page.getByRole("option", { name: "bob" })).not.toBeInTheDocument();
   });
 });

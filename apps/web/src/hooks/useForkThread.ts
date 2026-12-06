@@ -1,16 +1,19 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts";
 import { buildTemporaryWorktreeBranchName } from "@t3tools/shared/git";
-import { useNavigate } from "@tanstack/react-router";
+import { useNavigate, useRouter } from "@tanstack/react-router";
 import * as Cause from "effect/Cause";
+import { msg } from "gt-react";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
 
 import { stackedThreadToast, toastManager } from "../components/ui/toast";
+import { m } from "../i18n/messages";
 import { newThreadId, randomUUID } from "../lib/utils";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { waitForThreadShell } from "../state/entities";
@@ -41,6 +44,7 @@ export interface ForkThreadInput {
  */
 export function useForkThread() {
   const navigate = useNavigate();
+  const router = useRouter();
   const forkThread = useAtomCommand(threadEnvironment.forkFromRun, { reportFailure: false });
   const createGitWorktree = useAtomCommand(vcsEnvironment.createWorktree, {
     reportFailure: false,
@@ -57,6 +61,7 @@ export function useForkThread() {
 
   return async (input: ForkThreadInput) => {
     const { environmentId } = input;
+    const sourcePathname = (router.state.resolvedLocation ?? router.state.location).pathname;
     const targetThreadId = newThreadId();
     const targetThreadRef = scopeThreadRef(environmentId, targetThreadId);
     const result = await forkThread({
@@ -71,14 +76,18 @@ export function useForkThread() {
     if (result._tag === "Failure") {
       if (!isAtomCommandInterrupted(result)) {
         const error = squashAtomCommandFailure(result);
-        input.reportError(error instanceof Error ? error.message : null);
+        input.reportError(thrownErrorMessage(error, m));
       }
       return;
     }
     const targetThreadReady = await waitForThreadShell(targetThreadRef);
     if (!targetThreadReady) {
       input.reportError(
-        "The fork was created, but its thread data did not reach this client. Reconnect and try opening it from the sidebar.",
+        m(
+          msg(
+            "The fork was created, but its thread data did not reach this client. Reconnect and try opening it from the sidebar.",
+          ),
+        ),
       );
       return;
     }
@@ -127,7 +136,7 @@ export function useForkThread() {
               toastManager.add(
                 stackedThreadToast({
                   type: "error",
-                  title: "Worktree setup script did not start",
+                  title: m(msg`Worktree setup script did not start`),
                   description: reasonOf(setup),
                 }),
               );
@@ -140,12 +149,14 @@ export function useForkThread() {
         toastManager.add(
           stackedThreadToast({
             type: "error",
-            title: "Fork is using the original worktree",
-            description: `Its new worktree could not be set up: ${setupFailure}`,
+            title: m(msg`Fork is using the original worktree`),
+            description: m(msg`Its new worktree could not be set up: ${{ reason: setupFailure }}`),
           }),
         );
       }
     }
+    // The source is the chat on screen; latestLocation also holds a pending navigation away from it.
+    if (router.latestLocation.pathname !== sourcePathname) return;
     await navigate({
       to: "/$environmentId/$threadId",
       params: buildThreadRouteParams(targetThreadRef),

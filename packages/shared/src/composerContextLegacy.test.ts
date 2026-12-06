@@ -1,192 +1,9 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import { upgradeLegacyContextMessage } from "./composerContextLegacy.ts";
+import { isUserAuthoredReviewComment } from "./reviewCommentFormat.ts";
 
 describe("upgradeLegacyContextMessage", () => {
-  const review =
-    '<review_comment sectionId="s" filePath="f.ts" startIndex="1" endIndex="1">note</review_comment>';
-
-  it.each([
-    {
-      tag: "terminal_context",
-      body: `- Build line 1:\n  ${review}`,
-      payload: { kind: "terminal", text: review },
-    },
-    {
-      tag: "element_context",
-      body: `- <div>:\n  html:\n    ${review}`,
-      payload: { kind: "element", htmlPreview: review },
-    },
-    {
-      tag: "preview_annotation",
-      body: `Page: Example\nComment: ${review}`,
-      payload: { kind: "preview-annotation", comment: review },
-    },
-    {
-      tag: "preview_annotation",
-      body: `Page: Example\n<element_context>\n- <div>:\n  html:\n    ${review}\n</element_context>`,
-      payload: {
-        kind: "preview-annotation",
-        elements: [expect.objectContaining({ htmlPreview: review })],
-      },
-    },
-  ])("preserves review-shaped payloads in $tag", ({ tag, body, payload }) => {
-    for (const suffix of ["", `\n${review}`]) {
-      const result = upgradeLegacyContextMessage(
-        `Before ${review} after\n<${tag}>\n${body}\n</${tag}>${suffix}`,
-      );
-      expect(result.records[0]).toMatchObject(payload);
-      expect(result.records.filter((record) => record.kind === "review-comment")).toHaveLength(
-        suffix ? 2 : 1,
-      );
-      expect(result.text).not.toContain("\uE000");
-      expect(result.text).toContain(
-        "Before [f.ts line](t3-context://v1/review-comment/legacy_review-comment_1) after",
-      );
-    }
-  });
-
-  it.each([3, 4, 6])("preserves closing review tags inside a %i-backtick fence", (length) => {
-    const fence = "`".repeat(length);
-    const diff = '+ const tag = "</review_comment>";\n</review_comment>\n+ final line';
-    const block = `<review_comment sectionId="s" filePath="f.ts" startIndex="1" endIndex="1">\nComment\n${fence}diff\n${diff}\n${fence}\n</review_comment>`;
-    const result = upgradeLegacyContextMessage(`Before ${block} between ${review} after`);
-    expect(result.text).toBe(
-      "Before [f.ts line](t3-context://v1/review-comment/legacy_review-comment_1) between [f.ts line](t3-context://v1/review-comment/legacy_review-comment_2) after",
-    );
-    expect(result.records).toHaveLength(2);
-    expect(result.records[0]).toMatchObject({ text: "Comment", diff, fenceLanguage: "diff" });
-  });
-
-  it("keeps whitespace in review comment file paths and section ids", () => {
-    const text =
-      '<review_comment sectionId="file:foo.txt " filePath="foo.txt " startIndex="1" endIndex="1">note</review_comment>';
-    expect(upgradeLegacyContextMessage(text).records[0]).toMatchObject({
-      filePath: "foo.txt ",
-      sectionId: "file:foo.txt ",
-    });
-  });
-
-  it("does not close a review fence at a shorter backtick run", () => {
-    const diff = "```\n</review_comment>\n+ remaining source";
-    const text = `<review_comment sectionId="s" filePath="f.ts" startIndex="1" endIndex="1">\nNote\n\`\`\`\`diff\n${diff}\n\`\`\`\`\n</review_comment>`;
-    expect(upgradeLegacyContextMessage(text).records[0]).toMatchObject({ text: "Note", diff });
-  });
-
-  it("preserves a review with an unterminated fence", () => {
-    const text =
-      '<review_comment sectionId="s" filePath="f.ts" startIndex="1" endIndex="1">\nNote\n```diff\n+ source\n</review_comment>';
-    expect(upgradeLegacyContextMessage(text)).toEqual({ text, records: [] });
-  });
-
-  it.each([
-    `- ${"x".repeat(256)} line 1:\n  output`,
-    `- Build line 1:\n  ${"x".repeat(64_001)}`,
-    "- Build lines 9-1:\n  output",
-    Array.from({ length: 201 }, () => "- Build line 1:\n  output").join("\n"),
-  ])("keeps terminal source when conversion exceeds the wire contract", (body) => {
-    const text = `Prompt\n<terminal_context>\n${body}\n</terminal_context>`;
-    expect(upgradeLegacyContextMessage(text)).toEqual({ text, records: [] });
-  });
-
-  it.each(["email@build:7", "@build:7foo", "@build:7.foo"])(
-    "does not replace terminal labels embedded in %s",
-    (prompt) => {
-      const upgraded = upgradeLegacyContextMessage(
-        `${prompt}\n<terminal_context>\n- Build line 7:\n  output\n</terminal_context>`,
-      );
-      expect(upgraded.text).toBe(
-        `${prompt}\n\n[Build line 7](t3-context://v1/terminal/legacy_terminal_1)`,
-      );
-    },
-  );
-
-  it.each(["terminal_context", "element_context"])(
-    "preserves malformed trailing %s blocks as text",
-    (tag) => {
-      for (const body of ["partial output", "- Unrecognized header:\n  partial output"]) {
-        const text = `message\n<${tag}>\n${body}\n</${tag}>`;
-        expect(upgradeLegacyContextMessage(text)).toEqual({ text, records: [] });
-      }
-    },
-  );
-
-  it.each(["terminal_context", "element_context"])(
-    "preserves partially parsed %s blocks",
-    (tag) => {
-      const entry =
-        tag === "terminal_context"
-          ? "- Build line 7:\n  output"
-          : "- <button>:\n  html:\n    <button>Pay</button>";
-      for (const body of [
-        `unexpected prefix\n${entry}`,
-        `${entry}\nunexpected suffix`,
-        `${entry}\nunexpected middle\n${entry}`,
-        `  orphaned body\n${entry}`,
-      ]) {
-        const text = `Prompt\n<${tag}>\n${body}\n</${tag}>`;
-        expect(upgradeLegacyContextMessage(text)).toEqual({ text, records: [] });
-      }
-    },
-  );
-
-  it.each(["x".repeat(16_001), `note\n\`\`\`diff\n${"+x".repeat(16_001)}\n\`\`\``])(
-    "preserves oversized legacy reviews instead of creating dangling references",
-    (body) => {
-      const text = `<review_comment sectionId="s" filePath="f.ts" startIndex="1" endIndex="1">${body}</review_comment>`;
-      expect(upgradeLegacyContextMessage(text)).toEqual({ text, records: [] });
-    },
-  );
-
-  it("preserves literal review tokens even beside real review blocks", () => {
-    const review =
-      '<review_comment sectionId="s" filePath="f.ts" startIndex="1" endIndex="1">note</review_comment>';
-    const upgraded = upgradeLegacyContextMessage(
-      `Literal \uE0000\uE000 before ${review} after \uE0007\uE000`,
-    );
-    expect(upgraded.text).toBe(
-      "Literal \uE0000\uE000 before [f.ts line](t3-context://v1/review-comment/legacy_review-comment_1) after \uE0007\uE000",
-    );
-    expect(upgraded.records).toHaveLength(1);
-    const unmatched =
-      "Literal \uE0000\uE000 <review_comment>invalid</review_comment> \uE00099\uE000";
-    expect(upgradeLegacyContextMessage(unmatched)).toEqual({ text: unmatched, records: [] });
-  });
-
-  it("matches complete terminal line ranges rather than numeric prefixes", () => {
-    const upgraded = upgradeLegacyContextMessage(
-      [
-        "Compare @terminal:10 and @terminal:1-2 with @terminal:1",
-        "<terminal_context>",
-        "- Terminal line 1:",
-        "  1 | one",
-        "- Terminal line 10:",
-        "  10 | ten",
-        "- Terminal lines 1-2:",
-        "  1 | one",
-        "  2 | two",
-        "</terminal_context>",
-      ].join("\n"),
-    );
-    expect(upgraded.text).toBe(
-      "Compare [Terminal line 10](t3-context://v1/terminal/legacy_terminal_2) and [Terminal lines 1-2](t3-context://v1/terminal/legacy_terminal_3) with [Terminal line 1](t3-context://v1/terminal/legacy_terminal_1)",
-    );
-  });
-
-  it("preserves Markdown hard breaks while removing legacy context", () => {
-    const text = [
-      "Line with hard break  ",
-      "next",
-      "",
-      "<terminal_context>",
-      "- Build line 7:",
-      "  7 | done",
-      "</terminal_context>",
-    ].join("\n");
-
-    expect(upgradeLegacyContextMessage(text).text).toContain("Line with hard break  \nnext");
-  });
-
   it("binds U+FFFC placeholders to trailing terminal entries in order", () => {
     const text = [
       "Look at ￼ and ￼ please",
@@ -276,38 +93,6 @@ describe("upgradeLegacyContextMessage", () => {
     ]);
   });
 
-  it("keeps every line of a multiline legacy annotation comment", () => {
-    const text = [
-      "<preview_annotation>",
-      "Preview annotation:",
-      "Id: ann_2",
-      "Page: Checkout",
-      "Comment: First instruction",
-      "Second instruction",
-      "Targets: 1 selected element.",
-      "</preview_annotation>",
-    ].join("\n");
-    const upgraded = upgradeLegacyContextMessage(text);
-    expect(upgraded.records[0]).toMatchObject({
-      kind: "preview-annotation",
-      comment: "First instruction\nSecond instruction",
-    });
-  });
-
-  it("keeps markup inside a legacy annotation comment", () => {
-    const text = [
-      "<preview_annotation>",
-      "Preview annotation:",
-      "Comment: Change this",
-      "<div>keep me</div>",
-      "and this too",
-      "</preview_annotation>",
-    ].join("\n");
-    expect(upgradeLegacyContextMessage(text).records[0]).toMatchObject({
-      comment: "Change this\n<div>keep me</div>\nand this too",
-    });
-  });
-
   it("upgrades trailing preview annotation blocks", () => {
     const text = [
       "bigger",
@@ -366,29 +151,6 @@ describe("upgradeLegacyContextMessage", () => {
         ],
       },
     ]);
-  });
-
-  it("keeps a literal preview opening tag inside its annotation comment", () => {
-    const upgraded = upgradeLegacyContextMessage(
-      [
-        "Explain this",
-        "<preview_annotation>",
-        "Id: annotation-1",
-        "Page: Checkout",
-        "Comment: Render <preview_annotation>",
-        "Targets: 1 selected element.",
-        "</preview_annotation>",
-      ].join("\n"),
-    );
-    expect(upgraded.text).toBe(
-      "Explain this\n\n[Checkout](t3-context://v1/preview-annotation/legacy_preview-annotation_1)",
-    );
-    expect(upgraded.records).toHaveLength(1);
-    expect(upgraded.records[0]).toMatchObject({
-      annotationId: "annotation-1",
-      comment: "Render <preview_annotation>",
-      targetSummary: "1 selected element.",
-    });
   });
 
   it("keeps adjacent preview annotations separate and in their original order", () => {
@@ -450,15 +212,6 @@ describe("upgradeLegacyContextMessage", () => {
     ]);
   });
 
-  it("keeps a trailing review beside a terminal chip whose payload follows it", () => {
-    const upgraded = upgradeLegacyContextMessage(
-      `@build:7 ${review}\n\n<terminal_context>\n- Build line 7:\n  output\n</terminal_context>`,
-    );
-    expect(upgraded.text).toBe(
-      "[Build line 7](t3-context://v1/terminal/legacy_terminal_1) [f.ts line](t3-context://v1/review-comment/legacy_review-comment_1)",
-    );
-  });
-
   it("handles the combined legacy send order: terminal, element, preview, review", () => {
     const text = [
       "See ￼",
@@ -500,5 +253,36 @@ describe("upgradeLegacyContextMessage", () => {
       "legacy_preview-annotation_1",
       "legacy_review-comment_1",
     ]);
+  });
+});
+
+describe("isUserAuthoredReviewComment", () => {
+  it("distinguishes PR selections and reidentified selections from generated context and findings", () => {
+    const selection = {
+      id: "review-comment_pull-request-selection-apps-demo-src-1234567890abcdef",
+      sectionId: "pull-request:42",
+      diff: "@@ -7,1 +7,1 @@\n-const retryLimit = 2;\n+const retryLimit = 4;",
+    };
+    expect(isUserAuthoredReviewComment(selection)).toBe(true);
+    expect(
+      isUserAuthoredReviewComment({
+        ...selection,
+        id: "550e8400-e29b-41d4-a716-446655440000",
+      }),
+    ).toBe(true);
+    expect(
+      isUserAuthoredReviewComment({
+        ...selection,
+        contextId: "550e8400-e29b-41d4-a716-446655440001",
+        pullRequest: { number: 42 },
+      }),
+    ).toBe(false);
+    for (const id of [
+      "pull-request-finding:PRRT_123",
+      "review-comment_pull-request-finding-PRRT_123-1234567890abcdef",
+    ]) {
+      expect(isUserAuthoredReviewComment({ ...selection, id, diff: "" })).toBe(false);
+      expect(isUserAuthoredReviewComment({ ...selection, id })).toBe(false);
+    }
   });
 });

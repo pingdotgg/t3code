@@ -52,7 +52,14 @@ export async function uploadProjectIcon(
       transport: (url) =>
         Effect.tryPromise({
           try: (signal) =>
-            uploadBytes({ url, file, mimeType, signal, onProgress: onProgress ?? (() => {}) }),
+            uploadBytes({
+              url,
+              file,
+              mimeType,
+              signal,
+              onProgress: onProgress ?? (() => {}),
+              onTransportFailure: () => {},
+            }),
           catch: attachmentUploadError,
         }),
     }),

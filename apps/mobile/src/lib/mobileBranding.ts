@@ -1,8 +1,8 @@
-export type MobileStageLabel = "Beta" | "Dev";
+export type MobileStageLabel = "Dev";
 
-/** The stage badge beside the brand title; the preview variant is the D3 Code app and has none. */
+/** Only development builds get a stage badge; the preview variant is the D3 Code app. */
 export function resolveMobileStageLabel(appVariant: unknown): MobileStageLabel | null {
+  // oxlint-disable-next-line t3code/no-untranslated-copy -- release channel names
   if (appVariant === "development") return "Dev";
-  if (appVariant === "preview") return null;
-  return "Beta";
+  return null;
 }
