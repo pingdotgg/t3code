@@ -114,7 +114,7 @@ export const make = Effect.gen(function* () {
       ) {
         const project = projects.find((candidate) => candidate.id === projectId);
         if (project === undefined) return false;
-        const key = JSON.stringify([projectId, realWorktreePath]);
+        const key = `${projectId}\0${realWorktreePath}`;
         const checked = checkedWorktrees.get(key);
         if (checked !== undefined) return checked;
         const listed = yield* git

@@ -1625,8 +1625,8 @@ it.effect("lists only current working tree roots of the requested repository", (
         [root, [], []],
       ] as const) {
         validationCwds.length = 0;
-        assert.deepEqual(yield* driver.listWorktreePaths(checkout, { only }), expected);
-        assert.deepEqual(validationCwds, expectedProbes);
+        assert.deepEqual(yield* driver.listWorktreePaths(checkout, { only }), [...expected]);
+        assert.deepEqual(validationCwds, [...expectedProbes]);
       }
     }),
   ).pipe(
