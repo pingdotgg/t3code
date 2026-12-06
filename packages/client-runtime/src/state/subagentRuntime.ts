@@ -113,7 +113,7 @@ export function settleStaleSubagentStatus(input: {
   readonly detailBehindShell: boolean;
   readonly shell: Pick<
     EnvironmentThread,
-    "runtime" | "runningSubagentCount" | "pendingBackgroundTasks"
+    "runtime" | "latestRun" | "runningSubagentCount" | "pendingBackgroundTasks"
   > | null;
   readonly providerInstanceId: ProviderInstanceId;
 }): RuntimeSubagentStatus {
@@ -127,7 +127,11 @@ export function settleStaleSubagentStatus(input: {
   ) {
     return input.status;
   }
-  return "completed";
+  const runStatus = input.shell.latestRun?.status;
+  if (runStatus === "cancelled" || runStatus === "failed") {
+    return runStatus;
+  }
+  return "interrupted";
 }
 
 export function waitingOnSubagentsLabel(count: number, resolve: M = mFallback): string {

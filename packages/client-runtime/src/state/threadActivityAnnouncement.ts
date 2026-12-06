@@ -102,6 +102,19 @@ const TERMINAL_RUN_STATUSES: ReadonlySet<OrchestrationV2RunStatus> = new Set([
   "rolled_back",
 ]);
 
+function parseIsoMs(iso: string | null | undefined): number | null {
+  if (iso == null) return null;
+  const ms = Date.parse(iso);
+  return Number.isFinite(ms) ? ms : null;
+}
+
+function compareTimestamp(detailIso: string | null | undefined, shellIso: string | null | undefined): number | null {
+  const detailMs = parseIsoMs(detailIso);
+  const shellMs = parseIsoMs(shellIso);
+  if (detailMs === null || shellMs === null || detailMs === shellMs) return null;
+  return shellMs > detailMs ? 1 : -1;
+}
+
 /**
  * True when the loaded or cached thread projection lags behind the live thread shell
  * (distinct from when the detail stream has already advanced past a lagging shell).
@@ -117,13 +130,24 @@ export function isProjectionBehindShell(
   if (detailRun === null) return true;
   if (detailRun.runId === shellRun.runId) {
     if (detailRun.status === shellRun.status) return false;
+    const requestedOrder = compareTimestamp(detailRun.requestedAt, shellRun.requestedAt);
+    if (requestedOrder !== null) return requestedOrder > 0;
+    const startedOrder = compareTimestamp(detailRun.startedAt, shellRun.startedAt);
+    if (startedOrder !== null) return startedOrder > 0;
+    const completedOrder = compareTimestamp(detailRun.completedAt, shellRun.completedAt);
+    if (completedOrder !== null) return completedOrder > 0;
     const shellTerminal = TERMINAL_RUN_STATUSES.has(shellRun.status);
     const detailTerminal = TERMINAL_RUN_STATUSES.has(detailRun.status);
     if (shellTerminal !== detailTerminal) return shellTerminal;
     return (ACTIVE_RUN_RANK[shellRun.status] ?? -1) > (ACTIVE_RUN_RANK[detailRun.status] ?? -1);
   }
   const shellIndex = projection.runs.findIndex((run) => run.id === shellRun.runId);
-  if (shellIndex < 0) return true;
+  if (shellIndex < 0) {
+    // Absence from a bounded run window does not prove staleness; compare timestamps first.
+    const requestedOrder = compareTimestamp(detailRun.requestedAt, shellRun.requestedAt);
+    if (requestedOrder !== null) return requestedOrder > 0;
+    return true;
+  }
   const detailIndex = projection.runs.findIndex((run) => run.id === detailRun.runId);
   return detailIndex < shellIndex;
 }

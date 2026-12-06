@@ -279,26 +279,41 @@ describe("resolveWorkflowOpening", () => {
 describe("settleStaleSubagentStatus", () => {
   const instanceId = ProviderInstanceId.make("claudeAgent");
 
-  it("settles a stale active subagent when detail lags behind an idle shell with no background subagents", () => {
+  it("settles a stale active subagent to a stopped or failed status without claiming completed", () => {
+    const idleRuntime = {
+      activeRunId: null,
+      activeRunStatus: null,
+      activeTurnId: null,
+      isInterrupted: false,
+      lastError: null,
+      lastErrorSource: null,
+    };
     expect(
       settleStaleSubagentStatus({
         status: "running",
         detailBehindShell: true,
         providerInstanceId: instanceId,
         shell: {
-          runtime: {
-            activeRunId: null,
-            activeRunStatus: null,
-            activeTurnId: null,
-            isInterrupted: false,
-            lastError: null,
-            lastErrorSource: null,
-          },
+          runtime: idleRuntime,
+          latestRun: { status: "completed" } as never,
           runningSubagentCount: 0,
           pendingBackgroundTasks: [],
         },
       }),
-    ).toBe("completed");
+    ).toBe("interrupted");
+    expect(
+      settleStaleSubagentStatus({
+        status: "running",
+        detailBehindShell: true,
+        providerInstanceId: instanceId,
+        shell: {
+          runtime: idleRuntime,
+          latestRun: { status: "cancelled" } as never,
+          runningSubagentCount: 0,
+          pendingBackgroundTasks: [],
+        },
+      }),
+    ).toBe("cancelled");
   });
 
   it("keeps active subagents running when the shell still reports running or background subagents", () => {
@@ -316,6 +331,7 @@ describe("settleStaleSubagentStatus", () => {
             lastError: null,
             lastErrorSource: null,
           },
+          latestRun: null,
           runningSubagentCount: 1,
           pendingBackgroundTasks: [],
         },
@@ -336,6 +352,7 @@ describe("settleStaleSubagentStatus", () => {
             lastError: null,
             lastErrorSource: null,
           },
+          latestRun: null,
           runningSubagentCount: 0,
           pendingBackgroundTasks: [
             {

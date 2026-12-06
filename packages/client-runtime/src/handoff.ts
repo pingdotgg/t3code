@@ -41,19 +41,17 @@ export function resolvePendingHandoff(
     shell != null &&
     "thread" in projection &&
     isProjectionBehindShell(projection, shell);
+  // When the cached projection lags behind the live shell, its runs list is stale and
+  // shell.modelSelection reflects the mutable composer choice rather than the last
+  // executed run, so omit the banner until the projection catches up.
+  if (behindShell) return null;
   // The handoff row is committed before the provider starts. Use its destination
   // during startup so the footer does not duplicate the committed handoff.
-  // When the cached projection lags behind the live shell, trust the shell's
-  // current model selection so an already-completed handoff is not shown as pending.
-  const from = behindShell
-    ? shell.latestRun === null
-      ? undefined
-      : shell.modelSelection
-    : projection.runs.findLast(
-        (run) =>
-          run.status !== "rolled_back" &&
-          (run.startedAt !== null || (run.status === "starting" && run.contextHandoffId !== null)),
-      )?.modelSelection;
+  const from = projection.runs.findLast(
+    (run) =>
+      run.status !== "rolled_back" &&
+      (run.startedAt !== null || (run.status === "starting" && run.contextHandoffId !== null)),
+  )?.modelSelection;
   if (from === undefined || selection == null) return null;
   const source = providers.find((provider) => provider.instanceId === from.instanceId);
   const target = providers.find((provider) => provider.instanceId === selection.instanceId);

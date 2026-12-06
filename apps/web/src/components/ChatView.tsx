@@ -995,10 +995,12 @@ export default function ChatView(props: ChatViewProps) {
         );
   const serverRuntime =
     serverProjection === null ? null : deriveThreadStructureRuntime(serverProjection);
-  const projectionBehindShell =
-    isServerThread && isProjectionBehindShell(serverProjection, serverThread);
+  const staleProjectionBehindIdleShell =
+    isServerThread &&
+    isProjectionBehindShell(serverProjection, serverThread) &&
+    !threadRuntimeIsActive(serverThread?.runtime ?? null);
   const runlessWorkStartedAt =
-    serverProjection === null || projectionBehindShell
+    serverProjection === null || staleProjectionBehindIdleShell
       ? null
       : deriveRunlessWorkStartedAt(serverProjection);
   const providerSubagentStatus =
@@ -1008,13 +1010,17 @@ export default function ChatView(props: ChatViewProps) {
     sideThreadKind !== null && sideThreadComposer(sideThreadKind) === "read-only";
   const supportsProviderSwitchingViaHandoff = threadSupportsProviderHandoff(serverProjection);
   const activeLatestRun =
-    isServerThread && !projectionBehindShell ? serverLatestRun : (activeThread?.latestRun ?? null);
+    isServerThread && !staleProjectionBehindIdleShell
+      ? serverLatestRun
+      : (activeThread?.latestRun ?? null);
   const activeActivityRun =
-    isServerThread && !projectionBehindShell
+    isServerThread && !staleProjectionBehindIdleShell
       ? serverActivityRun
       : (activeThread?.latestRun ?? null);
   const activeRuntime =
-    isServerThread && !projectionBehindShell ? serverRuntime : (activeThread?.runtime ?? null);
+    isServerThread && !staleProjectionBehindIdleShell
+      ? serverRuntime
+      : (activeThread?.runtime ?? null);
   const hasHeldQueuedRuns =
     isServerThread &&
     serverProjection?.runs.some((run) => run.status === "queued" && run.queueHeld === true) ===

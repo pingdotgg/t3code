@@ -50,7 +50,7 @@ describe("pending context handoff", () => {
     expect(resolvePendingHandoff(projection, { instanceId: from, model: "other" }, [])).toBeNull();
   });
 
-  it("trusts the live shell's model when a cached projection lags behind the shell", () => {
+  it("omits the pending handoff banner when a cached projection lags behind the live shell", () => {
     const staleProjection = {
       ...projection,
       thread: { id: "thread-1" },
@@ -73,10 +73,7 @@ describe("pending context handoff", () => {
     ).toBeNull();
     expect(
       resolvePendingHandoff(staleProjection, { instanceId: from, model: "source" }, [], shell),
-    ).toEqual({
-      from: [{ instanceId: to, model: "first" }],
-      to: { instanceId: from, model: "source" },
-    });
+    ).toBeNull();
   });
 });
 

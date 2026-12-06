@@ -112,5 +112,33 @@ describe("isProjectionBehindShell", () => {
     expect(isProjectionBehindShell(staleRunning, shellCompletedSecond)).toBe(true);
     expect(isProjectionBehindShell(aheadRunning, shellCompletedFirst)).toBe(false);
     expect(isProjectionBehindShell(aheadRunning, { latestRun: null })).toBe(false);
+
+    const boundedNewer = makeProjection([{ id: secondRun, status: "running" }]);
+    expect(
+      isProjectionBehindShell(
+        {
+          ...boundedNewer!,
+          runs: boundedNewer!.runs.map((run) => ({
+            ...run,
+            requestedAt: "2026-12-06T12:00:00Z",
+          })),
+        } as unknown as Parameters<typeof isProjectionBehindShell>[0],
+        shellCompletedFirst,
+      ),
+    ).toBe(false);
+
+    const retriedFirst = makeProjection([{ id: firstRun, status: "preparing" }]);
+    expect(
+      isProjectionBehindShell(
+        {
+          ...retriedFirst!,
+          runs: retriedFirst!.runs.map((run) => ({
+            ...run,
+            requestedAt: "2026-12-06T12:00:00Z",
+          })),
+        } as unknown as Parameters<typeof isProjectionBehindShell>[0],
+        shellCompletedFirst,
+      ),
+    ).toBe(false);
   });
 });

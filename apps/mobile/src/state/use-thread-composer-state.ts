@@ -376,16 +376,15 @@ export function useThreadComposerState(input: {
     thread: selectedThreadShell,
     projection: selectedThreadProjection?.projection,
   });
-  const projectionBehindShell = isProjectionBehindShell(
-    selectedThreadProjection?.projection ?? null,
-    selectedThreadShell,
-  );
+  const staleProjectionBehindIdleShell =
+    isProjectionBehindShell(selectedThreadProjection?.projection ?? null, selectedThreadShell) &&
+    !threadRuntimeIsActive(selectedThreadShell?.runtime ?? null);
   const selectedThreadRuntime =
-    selectedThreadProjection && !projectionBehindShell
+    selectedThreadProjection && !staleProjectionBehindIdleShell
       ? deriveThreadRuntime(selectedThreadProjection.projection)
       : (selectedThreadShell?.runtime ?? null);
   const selectedThreadActivityRun =
-    selectedThreadProjection && !projectionBehindShell
+    selectedThreadProjection && !staleProjectionBehindIdleShell
       ? deriveThreadActivityRun(selectedThreadProjection.projection, serverConfig?.providers)
       : (selectedThreadShell?.latestRun ?? null);
   const selectedThreadAnnouncedRun = announcedRun(
@@ -457,7 +456,7 @@ export function useThreadComposerState(input: {
     : queueHeld;
 
   const runlessWorkStartedAt =
-    selectedThreadProjection && !projectionBehindShell
+    selectedThreadProjection && !staleProjectionBehindIdleShell
       ? deriveRunlessWorkStartedAt(selectedThreadProjection.projection)
       : null;
   const activeWorkStartedAt = (() => {
