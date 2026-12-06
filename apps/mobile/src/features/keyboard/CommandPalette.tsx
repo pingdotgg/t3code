@@ -247,7 +247,7 @@ export function CommandPalette(props: {
   const sidebarOrderedProjects = useProjectsInSidebarOrder(projects);
   const threads = useVisibleThreadShells();
   const activeThreadRef = parseActiveThreadPath(props.pathname);
-  const isOnThreadDetails = /\/details(?:\/|$)/.test(props.pathname);
+  const isOnThreadDetails = /^\/threads\/[^/]+\/[^/]+\/details(?:[/?#]|$)/.test(props.pathname);
   const activeThread = useThreadShell(activeThreadRef);
   const visitThread = useAtomCommand(threadEnvironment.visit, { reportFailure: false });
   const environments = useWorkspaceEnvironments();

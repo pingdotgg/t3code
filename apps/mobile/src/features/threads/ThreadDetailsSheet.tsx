@@ -1041,7 +1041,10 @@ function ThreadDetailsSheetContent(props: ThreadDetailsSheetProps) {
         ))}
       </ListSection>
 
-      {offersGit || linkedPrLines.length > 0 || linkedIssues.length > 0 ? (
+      {offersGit ||
+      linkedPrLines.length > 0 ||
+      linkedPrActions.canLink ||
+      linkedIssues.length > 0 ? (
         <ListSection title={gt`Source control`}>
           {offersGit ? (
             <>
