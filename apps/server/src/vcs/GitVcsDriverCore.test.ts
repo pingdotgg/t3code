@@ -3442,7 +3442,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
     );
 
     it.effect(
-      "changes working-tree fingerprints when attributes, indexed .gitattributes, or conversion config changes and omits them when conversion config exceeds budget",
+      "changes working-tree fingerprints when attributes, indexed .gitattributes, or conversion config changes and omits them for external clean filters or oversized conversion config",
       () =>
         Effect.gen(function* () {
           const cwd = yield* makeTmpDir();
@@ -3504,18 +3504,115 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           assert.isDefined(docWithNoIdent);
           assert.notEqual(docWithNoIdent, docWithIdent);
 
-          // Changing filter.<name>.clean in .git/config changes the fingerprint without changing file bytes.
+          // Changing built-in conversion config (core.autocrlf) changes fingerprints without changing file bytes.
+          yield* git(cwd, ["config", "core.autocrlf", "false"]);
+          const docWithAutocrlfFalse = yield* readFp(cwd, "doc.txt");
+          assert.isDefined(docWithAutocrlfFalse);
+          yield* git(cwd, ["config", "core.autocrlf", "input"]);
+          const docWithAutocrlfInput = yield* readFp(cwd, "doc.txt");
+          assert.isDefined(docWithAutocrlfInput);
+          assert.notEqual(docWithAutocrlfInput, docWithAutocrlfFalse);
+          yield* git(cwd, ["config", "--unset", "core.autocrlf"]);
+
+          // Dirty files using external clean filters (filter.<name>.clean / .process) omit
+          // fingerprints so mutating the external filter script never produces a stale cache key,
+          // while non-filtered files in the same repo keep their fingerprints.
+          const filterScriptsDir = yield* makeTmpDir("git-filter-scripts-");
+          const cleanScriptPath = NodePath.join(filterScriptsDir, "clean.mjs");
+          const processScriptPath = NodePath.join(filterScriptsDir, "process.mjs");
+          const nodeBin = process.execPath.replaceAll("\\", "/");
+          const readDocPatch = (targetCwd: string) =>
+            driver
+              .getReviewDiffPreview({
+                cwd: targetCwd,
+                sourceKind: "working-tree",
+                file: { sourceKind: "working-tree", path: "doc.txt", previousPath: null },
+              })
+              .pipe(Effect.map((preview) => preview.sources[0]!.diff));
+          const writeProcessScript = (output: string) =>
+            writeTextFile(
+              filterScriptsDir,
+              "process.mjs",
+              [
+                'const pkt = (s) => { const b = Buffer.from(s); return Buffer.concat([Buffer.from((b.length + 4).toString(16).padStart(4, "0")), b]); };',
+                'const flush = Buffer.from("0000");',
+                'let buf = Buffer.alloc(0); let state = "handshake";',
+                'process.stdin.on("data", (chunk) => {',
+                "  buf = Buffer.concat([buf, chunk]);",
+                "  while (buf.length >= 4) {",
+                '    const len = Number.parseInt(buf.subarray(0, 4).toString("ascii"), 16);',
+                "    if (len === 0) {",
+                "      buf = buf.subarray(4);",
+                '      if (state === "handshake") { process.stdout.write(Buffer.concat([pkt("git-filter-server\\n"), pkt("version=2\\n"), flush])); state = "caps"; }',
+                '      else if (state === "caps") { process.stdout.write(Buffer.concat([pkt("capability=clean\\n"), flush])); state = "cmd"; }',
+                '      else if (state === "cmd") { state = "content"; }',
+                `      else { process.stdout.write(Buffer.concat([pkt("status=success\\n"), flush, pkt(${JSON.stringify(output)}), flush, flush])); state = "cmd"; }`,
+                "      continue;",
+                "    }",
+                "    if (buf.length < len) break;",
+                "    buf = buf.subarray(len);",
+                "  }",
+                "});",
+                "",
+              ].join("\n"),
+            );
+          yield* writeTextFile(
+            filterScriptsDir,
+            "clean.mjs",
+            'process.stdout.write("filtered-v1\\n");\n',
+          );
+          yield* writeProcessScript("proc-v1\n");
+
           yield* writeTextFile(cwd, ".gitattributes", "doc.txt filter=custom\n");
-          const docWithFilterAttr = yield* readFp(cwd, "doc.txt");
-          assert.isDefined(docWithFilterAttr);
-          yield* git(cwd, ["config", "filter.custom.clean", "sed s/before/one/"]);
+          const docWithUnconfiguredFilter = yield* readFp(cwd, "doc.txt");
+          const childBeforeFilterConfig = yield* readFp(cwd, "nested/child.txt");
+          assert.isDefined(docWithUnconfiguredFilter);
+          assert.isDefined(childBeforeFilterConfig);
+
+          yield* git(cwd, [
+            "config",
+            "filter.custom.clean",
+            `"${nodeBin}" "${cleanScriptPath.replaceAll("\\", "/")}"`,
+          ]);
           const docWithCleanV1 = yield* readFp(cwd, "doc.txt");
-          assert.isDefined(docWithCleanV1);
-          assert.notEqual(docWithCleanV1, docWithFilterAttr);
-          yield* git(cwd, ["config", "filter.custom.clean", "sed s/before/two/"]);
+          const childWithCleanConfig = yield* readFp(cwd, "nested/child.txt");
+          assert.isUndefined(docWithCleanV1);
+          assert.isDefined(childWithCleanConfig);
+          assert.notEqual(childWithCleanConfig, childBeforeFilterConfig);
+          assert.include(yield* readDocPatch(cwd), "+filtered-v1");
+
+          // Mutating the external filter script changes git diff output while bytes/attrs/config stay identical.
+          yield* writeTextFile(
+            filterScriptsDir,
+            "clean.mjs",
+            'process.stdout.write("filtered-v2\\n");\n',
+          );
           const docWithCleanV2 = yield* readFp(cwd, "doc.txt");
-          assert.isDefined(docWithCleanV2);
-          assert.notEqual(docWithCleanV2, docWithCleanV1);
+          assert.isUndefined(docWithCleanV2);
+          assert.isDefined(yield* readFp(cwd, "nested/child.txt"));
+          assert.include(yield* readDocPatch(cwd), "+filtered-v2");
+
+          // Disabling filter.<name>.clean with an empty value still omits fingerprints when .process is active.
+          yield* git(cwd, ["config", "--add", "filter.custom.clean", ""]);
+          yield* git(cwd, [
+            "config",
+            "filter.custom.process",
+            `"${nodeBin}" "${processScriptPath.replaceAll("\\", "/")}"`,
+          ]);
+          assert.isUndefined(yield* readFp(cwd, "doc.txt"));
+          assert.isDefined(yield* readFp(cwd, "nested/child.txt"));
+          assert.include(yield* readDocPatch(cwd), "+proc-v1");
+          yield* writeProcessScript("proc-v2\n");
+          assert.isUndefined(yield* readFp(cwd, "doc.txt"));
+          assert.include(yield* readDocPatch(cwd), "+proc-v2");
+
+          // Disabling .process too (leaving only smudge) restores fingerprinting for doc.txt.
+          yield* git(cwd, ["config", "--add", "filter.custom.process", ""]);
+          yield* git(cwd, ["config", "filter.custom.smudge", "cat"]);
+          assert.isDefined(yield* readFp(cwd, "doc.txt"));
+          yield* git(cwd, ["config", "--unset-all", "filter.custom.clean"]);
+          yield* git(cwd, ["config", "--unset-all", "filter.custom.process"]);
+          yield* git(cwd, ["config", "--unset-all", "filter.custom.smudge"]);
 
           // Deleting a staged .gitattributes from the worktree still reflects the indexed rules and updates when the index changes.
           yield* writeTextFile(cwd, ".gitattributes", "doc.txt binary\n");

@@ -6343,9 +6343,17 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const workingTreeHashCache = new Map<string, Deferred.Deferred<string | null>>();
     const symlinkTargetHashCache = new Map<string, Deferred.Deferred<string | null>>();
     const normalizedCwd = path.resolve(cwd);
-    const pathAttributesCache = new Map<string, Deferred.Deferred<string | null>>();
+    type ParsedPathAttributes = {
+      readonly encoded: string;
+      readonly filter: string | null;
+    };
+    type ConversionConfig = {
+      readonly digest: string;
+      readonly externalCleanFilters: ReadonlySet<string>;
+    };
+    const pathAttributesCache = new Map<string, Deferred.Deferred<ParsedPathAttributes | null>>();
     const combinedConversionHashCache = new Map<string, string>();
-    let conversionConfigDeferred: Deferred.Deferred<string | null> | undefined;
+    let conversionConfigDeferred: Deferred.Deferred<ConversionConfig | null> | undefined;
     const resolveRepoFilePath = (repoRelativePath: string): string | null => {
       const fullPath = path.resolve(normalizedCwd, repoRelativePath);
       const relative = path.relative(normalizedCwd, fullPath);
@@ -6368,34 +6376,68 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const parseCheckAttrOutput = (
       stdout: string,
       expectedPaths: ReadonlyArray<string>,
-    ): Map<string, string> | null => {
+    ): Map<string, ParsedPathAttributes> | null => {
       if (stdout.length > 0 && !stdout.endsWith("\0")) return null;
       const fields = stdout.length === 0 ? [] : stdout.slice(0, -1).split("\0");
       if (fields.length % 3 !== 0) return null;
-      const byPath = new Map<string, Array<string>>();
+      const byPath = new Map<string, { entries: Array<string>; filter: string | null }>();
       for (const expectedPath of expectedPaths) {
-        byPath.set(expectedPath, []);
+        byPath.set(expectedPath, { entries: [], filter: null });
       }
       for (let index = 0; index < fields.length; index += 3) {
         const filePath = fields[index]!;
         const attr = fields[index + 1]!;
         const value = fields[index + 2]!;
-        const entries = byPath.get(filePath);
-        if (entries === undefined) return null;
-        entries.push(`${attr.length}:${attr}=${value.length}:${value}`);
+        const entry = byPath.get(filePath);
+        if (entry === undefined) return null;
+        entry.entries.push(`${attr.length}:${attr}=${value.length}:${value}`);
+        if (attr === "filter") {
+          entry.filter = value;
+        }
       }
-      const encoded = new Map<string, string>();
-      for (const [filePath, entries] of byPath) {
-        entries.sort();
-        encoded.set(filePath, entries.join("\0"));
+      const parsed = new Map<string, ParsedPathAttributes>();
+      for (const [filePath, entry] of byPath) {
+        entry.entries.sort();
+        parsed.set(filePath, {
+          encoded: entry.entries.join("\0"),
+          filter: entry.filter,
+        });
       }
-      return encoded;
+      return parsed;
+    };
+    const parseExternalCleanFilters = (stdout: string): ReadonlySet<string> | null => {
+      if (stdout.length === 0) return new Set();
+      if (!stdout.endsWith("\0")) return null;
+      const cleanActive = new Map<string, boolean>();
+      const processActive = new Map<string, boolean>();
+      for (const record of stdout.slice(0, -1).split("\0")) {
+        const newlineIndex = record.indexOf("\n");
+        const key = newlineIndex === -1 ? record : record.slice(0, newlineIndex);
+        const value = newlineIndex === -1 ? null : record.slice(newlineIndex + 1);
+        if (!key.startsWith("filter.")) continue;
+        // Treat valueless keys (omitting `\n`) as active so malformed config fails closed;
+        // an explicit empty value (`""`) disables an inherited clean/process filter.
+        const isActive = value === null || value.length > 0;
+        if (key.endsWith(".clean") && key.length >= "filter.".length + ".clean".length) {
+          cleanActive.set(key.slice("filter.".length, -".clean".length), isActive);
+        } else if (key.endsWith(".process") && key.length >= "filter.".length + ".process".length) {
+          processActive.set(key.slice("filter.".length, -".process".length), isActive);
+        }
+      }
+      const filters = new Set<string>();
+      for (const [name, active] of cleanActive) {
+        if (active) filters.add(name);
+      }
+      for (const [name, active] of processActive) {
+        if (active) filters.add(name);
+      }
+      return filters;
     };
     const readConversionConfig = Effect.fnUntraced(function* () {
       if (conversionConfigDeferred !== undefined) {
         return yield* Deferred.await(conversionConfigDeferred);
       }
-      const deferred = Deferred.makeUnsafe<string | null>();
+      const deferred = Deferred.makeUnsafe<ConversionConfig | null>();
       conversionConfigDeferred = deferred;
       return yield* Effect.gen(function* () {
         const hostEnv = yield* HostProcess.Environment;
@@ -6421,12 +6463,26 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         ).pipe(Effect.orElseSucceed(() => null));
         if (result === null || result.stdoutTruncated) return null;
         // Git exits 1 when no key matches, even if tracing wrote to stderr.
-        if (result.exitCode === 1 && result.stdout === "") return "";
+        if (result.exitCode === 1 && result.stdout === "") {
+          return {
+            digest: "",
+            externalCleanFilters: new Set<string>(),
+          };
+        }
         if (result.exitCode !== 0) return null;
-        return yield* digest.digest(Digest.sha256, new TextEncoder().encode(result.stdout)).pipe(
-          Effect.map(Hex.encode),
-          Effect.orElseSucceed(() => null),
-        );
+        const externalCleanFilters = parseExternalCleanFilters(result.stdout);
+        if (externalCleanFilters === null) return null;
+        const configDigest = yield* digest
+          .digest(Digest.sha256, new TextEncoder().encode(result.stdout))
+          .pipe(
+            Effect.map(Hex.encode),
+            Effect.orElseSucceed(() => null),
+          );
+        if (configDigest === null) return null;
+        return {
+          digest: configDigest,
+          externalCleanFilters,
+        };
       }).pipe(
         Effect.tap((value) => Deferred.succeed(deferred, value)),
         Effect.ensuring(
@@ -6442,11 +6498,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     ) {
       const indexScope = env?.GIT_INDEX_FILE ?? "";
       const cacheKeyFor = (repoPath: string) => `${indexScope}\0${repoPath}`;
-      const missing: Array<readonly [string, Deferred.Deferred<string | null>]> = [];
+      const missing: Array<readonly [string, Deferred.Deferred<ParsedPathAttributes | null>]> = [];
       for (const repoPath of repoPaths) {
         const cacheKey = cacheKeyFor(repoPath);
         if (!pathAttributesCache.has(cacheKey)) {
-          const deferred = Deferred.makeUnsafe<string | null>();
+          const deferred = Deferred.makeUnsafe<ParsedPathAttributes | null>();
           pathAttributesCache.set(cacheKey, deferred);
           missing.push([repoPath, deferred]);
         }
@@ -6488,7 +6544,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           ),
         );
       }
-      const resolved = new Map<string, string | null>();
+      const resolved = new Map<string, ParsedPathAttributes | null>();
       yield* Effect.forEach(
         repoPaths,
         (repoPath) => {
@@ -6748,7 +6804,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         }
         const conversionHashByFile = new Map<ReviewDiffFileStat, string | null>();
         if (uniqueAttrPaths.size > 0) {
-          const [conversionConfigDigest, pathAttrs] = yield* Effect.all(
+          const [conversionConfig, pathAttrs] = yield* Effect.all(
             [
               readConversionConfig(),
               readPathAttributes([...uniqueAttrPaths].toSorted(), options.env),
@@ -6757,7 +6813,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           );
           for (const entry of inspected) {
             if (entry._tag === "done") continue;
-            if (conversionConfigDigest === null) {
+            if (conversionConfig === null) {
               conversionHashByFile.set(entry.file, null);
               continue;
             }
@@ -6773,10 +6829,20 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               conversionHashByFile.set(entry.file, null);
               continue;
             }
+            // External clean filters transform worktree bytes via scripts whose edits do not
+            // change raw file bytes, attributes, or config; omit fingerprints so clients refetch.
+            if (
+              entry._tag !== "resolved" &&
+              fileAttrs.filter !== null &&
+              conversionConfig.externalCleanFilters.has(fileAttrs.filter)
+            ) {
+              conversionHashByFile.set(entry.file, null);
+              continue;
+            }
             const payload =
-              entry.file.previousPath === null
-                ? `cfg:${conversionConfigDigest}\0p:${fileAttrs}`
-                : `cfg:${conversionConfigDigest}\0p:${fileAttrs}\0prev:${previousAttrs}`;
+              previousAttrs === null
+                ? `cfg:${conversionConfig.digest}\0p:${fileAttrs.encoded}`
+                : `cfg:${conversionConfig.digest}\0p:${fileAttrs.encoded}\0prev:${previousAttrs.encoded}`;
             let hash = combinedConversionHashCache.get(payload);
             if (hash === undefined) {
               const digested = yield* digest
