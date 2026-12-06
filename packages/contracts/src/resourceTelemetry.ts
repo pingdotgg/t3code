@@ -476,6 +476,14 @@ export const DesktopQuietRestartReleaseRequest = Schema.Struct({
 });
 export type DesktopQuietRestartReleaseRequest = typeof DesktopQuietRestartReleaseRequest.Type;
 
+export const DesktopQuietRestartDetachRequest = Schema.Struct({
+  version: Schema.Literal(1),
+  type: Schema.Literal("quietRestartDetach"),
+  requestId: TrimmedNonEmptyString,
+  detached: Schema.Boolean,
+});
+export type DesktopQuietRestartDetachRequest = typeof DesktopQuietRestartDetachRequest.Type;
+
 export const DesktopHostTelemetryMessage = Schema.Union([
   DesktopHostTelemetryHello,
   DesktopShellEnvironmentSnapshot,
@@ -483,6 +491,7 @@ export const DesktopHostTelemetryMessage = Schema.Union([
   DesktopUpdateStatusReport,
   DesktopQuietRestartProbeRequest,
   DesktopQuietRestartReleaseRequest,
+  DesktopQuietRestartDetachRequest,
 ]);
 export type DesktopHostTelemetryMessage = typeof DesktopHostTelemetryMessage.Type;
 
@@ -562,6 +571,16 @@ export const DesktopTelemetryIdleTransition = Schema.Struct({
 });
 export type DesktopTelemetryIdleTransition = typeof DesktopTelemetryIdleTransition.Type;
 
+/** Server acknowledgement that its launcher-loss watchdog detachment state was applied. */
+export const DesktopTelemetryQuietRestartDetachResult = Schema.Struct({
+  version: Schema.Literal(1),
+  type: Schema.Literal("quietRestartDetachResult"),
+  requestId: TrimmedNonEmptyString,
+  detached: Schema.Boolean,
+});
+export type DesktopTelemetryQuietRestartDetachResult =
+  typeof DesktopTelemetryQuietRestartDetachResult.Type;
+
 export const DesktopTelemetryControlMessage = Schema.Union([
   DesktopTelemetryServerReady,
   DesktopTelemetrySetDiagnosticsDemand,
@@ -571,6 +590,7 @@ export const DesktopTelemetryControlMessage = Schema.Union([
   DesktopTelemetryCancelDesktopUpdate,
   DesktopTelemetryQuietRestartProbeResult,
   DesktopTelemetryIdleTransition,
+  DesktopTelemetryQuietRestartDetachResult,
 ]);
 export type DesktopTelemetryControlMessage = typeof DesktopTelemetryControlMessage.Type;
 

@@ -2,13 +2,19 @@ import * as NodeOS from "node:os";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import type { DesktopUpdateState } from "@t3tools/contracts";
+import type {
+  DesktopQuietRestartDetachRequest,
+  DesktopTelemetryQuietRestartDetachResult,
+  DesktopUpdateState,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
+import * as PubSub from "effect/PubSub";
+import * as Stream from "effect/Stream";
 
 import * as DesktopBackendPool from "../backend/DesktopBackendPool.ts";
 import * as DesktopConfig from "../app/DesktopConfig.ts";
@@ -18,6 +24,7 @@ import * as ElectronUpdater from "../electron/ElectronUpdater.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopSshEnvironment from "../ssh/DesktopSshEnvironment.ts";
+import * as DesktopTelemetryPublisher from "../telemetry/DesktopTelemetryPublisher.ts";
 import * as DesktopState from "../app/DesktopState.ts";
 import * as DesktopUpdatePolicy from "./DesktopUpdatePolicy.ts";
 import * as DesktopUpdates from "./DesktopUpdates.ts";
@@ -53,6 +60,13 @@ export interface UpdatesHarnessOptions {
   readonly activeTunnelCount?: Effect.Effect<number>;
   readonly acquireQuietInstallFence?: Effect.Effect<boolean>;
   readonly releaseQuietInstallFence?: Effect.Effect<void>;
+  readonly liveHomeOwner?: {
+    readonly pid: number;
+    readonly port: number;
+    readonly serverVersion?: string;
+  };
+  /** Controls how the test backend answers `quietRestartDetach` requests (default: "ack"). */
+  readonly detachHandshake?: "ack" | "refuse" | "timeout";
 }
 
 export function makeHarness(options: UpdatesHarnessOptions = {}) {
@@ -66,6 +80,7 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
   const listeners = new Map<string, Set<(...args: readonly unknown[]) => void>>();
   const sentStates: DesktopUpdateState[] = [];
   const installSteps: string[] = [];
+  const detachRequests: DesktopQuietRestartDetachRequest[] = [];
   let sshQuietInstallFenceHeld = false;
   let sshQuietInstallFenceAcquires = 0;
   let sshQuietInstallFenceReleases = 0;
@@ -157,6 +172,42 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
     }),
     syncAllAppearance: () => Effect.void,
   } satisfies ElectronWindow.ElectronWindow["Service"]);
+
+  const layerTelemetry = Layer.effect(
+    DesktopTelemetryPublisher.DesktopTelemetryPublisher,
+    Effect.gen(function* () {
+      const detachResults = yield* PubSub.unbounded<DesktopTelemetryQuietRestartDetachResult>();
+      const mode = options.detachHandshake ?? "ack";
+      return {
+        latest: Effect.succeedNone,
+        changes: Stream.empty,
+        encoded: Stream.empty,
+        handleControlForSource: () => Effect.void,
+        removeControlSource: () => Effect.void,
+        publishUpdateReport: () => Effect.void,
+        publishQuietRestartProbe: () => Effect.void,
+        publishQuietRestartRelease: () => Effect.void,
+        publishQuietRestartDetach: Effect.fn("publishQuietRestartDetach")(function* (request) {
+          detachRequests.push(request);
+          installSteps.push(request.detached ? "detachBackend" : "rearmBackend");
+          if (mode === "timeout") return;
+          const result: DesktopTelemetryQuietRestartDetachResult = {
+            version: 1,
+            type: "quietRestartDetachResult",
+            requestId: request.requestId,
+            detached: mode === "ack" ? request.detached : false,
+          };
+          yield* PubSub.publish(detachResults, result);
+        }),
+        updateRequests: Stream.empty,
+        updateCommits: Stream.empty,
+        updateCancellations: Stream.empty,
+        quietRestartProbeResults: Stream.empty,
+        quietRestartIdleTransitions: Stream.empty,
+        quietRestartDetachResults: Stream.fromPubSub(detachResults),
+      } satisfies DesktopTelemetryPublisher.DesktopTelemetryPublisher["Service"];
+    }),
+  );
 
   const layerSshEnvironment = Layer.mock(DesktopSshEnvironment.DesktopSshEnvironment, {
     activeTunnelCount: options.activeTunnelCount ?? Effect.succeed(0),
@@ -302,6 +353,9 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
         ? (installRecords.get(path) ?? previousInstallRecord)
         : undefined;
       if (installRecord !== undefined) return Effect.succeed(installRecord);
+      if (path.endsWith("/server-runtime.json") && options.liveHomeOwner !== undefined) {
+        return Effect.succeed(JSON.stringify(options.liveHomeOwner));
+      }
       return path === "/missing/resources/package-type" && options.packageType !== undefined
         ? Effect.succeed(options.packageType)
         : Effect.fail(
@@ -354,6 +408,7 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
     Layer.provideMerge(layerPowerMonitor),
     Layer.provideMerge(layerWindow),
     Layer.provideMerge(layerBackend),
+    Layer.provideMerge(layerTelemetry),
     Layer.provideMerge(layerSshEnvironment),
     Layer.provideMerge(DesktopState.layer),
     Layer.provideMerge(layerSettings),
@@ -377,6 +432,11 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
       [...updateMarkerContents].find(([path]) =>
         path.endsWith("/desktop-quiet-relaunch.json"),
       )?.[1],
+    detachedBackendHandoff: () =>
+      [...updateMarkerContents].find(([path]) =>
+        path.endsWith("/desktop-detached-backend.json"),
+      )?.[1],
+    detachRequests,
     installRecords,
     /** Paths removed behind the app's back, as by a cache cleaner. */
     deletedFiles,

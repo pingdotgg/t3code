@@ -20,6 +20,7 @@ import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -46,6 +47,7 @@ import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import * as IpcChannels from "../ipc/channels.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopSshEnvironment from "../ssh/DesktopSshEnvironment.ts";
+import * as DesktopTelemetryPublisher from "../telemetry/DesktopTelemetryPublisher.ts";
 import * as DesktopUpdatePolicy from "./DesktopUpdatePolicy.ts";
 import {
   removeDetachedBackendHandoff,
@@ -80,6 +82,7 @@ const AUTO_UPDATE_STARTUP_DELAY = "15 seconds";
 const AUTO_UPDATE_POLL_INTERVAL = "1 hour";
 const AUTO_UPDATE_RETRY_DELAY = "2 minutes";
 const UPDATE_CHECK_WAIT = Duration.seconds(90);
+const DETACH_HANDSHAKE_TIMEOUT = Duration.seconds(5);
 
 type UpdateAction = "check" | "download" | "install" | "install-recovery" | "channel";
 
@@ -424,6 +427,7 @@ export const make = Effect.gen(function* () {
   const config = yield* DesktopConfig.DesktopConfig;
   const pool = yield* DesktopBackendPool.DesktopBackendPool;
   const sshEnvironment = yield* DesktopSshEnvironment.DesktopSshEnvironment;
+  const telemetry = yield* DesktopTelemetryPublisher.DesktopTelemetryPublisher;
   const desktopState = yield* DesktopState.DesktopState;
   const electronUpdater = yield* ElectronUpdater.ElectronUpdater;
   const powerMonitor = yield* ElectronPowerMonitor.ElectronPowerMonitor;
@@ -933,10 +937,55 @@ export const make = Effect.gen(function* () {
   const releaseSshQuietInstallFence = Ref.getAndSet(sshQuietInstallFenceHeldRef, false).pipe(
     Effect.flatMap((held) => (held ? sshEnvironment.releaseQuietInstallFence : Effect.void)),
   );
+  const detachCounterRef = yield* Ref.make(0);
+  const detachedBackendRequestIdRef = yield* Ref.make<Option.Option<string>>(Option.none());
+
+  const requestBackendDetach = Effect.fn("desktop.updates.requestBackendDetach")(function* (
+    detached: boolean,
+    requestId: string,
+  ) {
+    return yield* Effect.scoped(
+      Effect.gen(function* () {
+        const ackFiber = yield* telemetry.quietRestartDetachResults.pipe(
+          Stream.filter((result) => result.requestId === requestId),
+          Stream.runHead,
+          Effect.timeoutOption(DETACH_HANDSHAKE_TIMEOUT),
+          Effect.map(Option.flatten),
+          Effect.forkScoped({ startImmediately: true }),
+        );
+        yield* telemetry.publishQuietRestartDetach({
+          version: 1,
+          type: "quietRestartDetach",
+          requestId,
+          detached,
+        });
+        const result = yield* Fiber.join(ackFiber);
+        return Option.isSome(result) && result.value.detached === detached;
+      }),
+    ).pipe(Effect.orElseSucceed(() => false));
+  });
+
+  const rearmDetachedBackend = Ref.getAndSet(detachedBackendRequestIdRef, Option.none()).pipe(
+    Effect.flatMap(
+      Option.match({
+        onNone: () => Effect.void,
+        onSome: (requestId) =>
+          telemetry
+            .publishQuietRestartDetach({
+              version: 1,
+              type: "quietRestartDetach",
+              requestId: `${requestId}-rearm`,
+              detached: false,
+            })
+            .pipe(Effect.ignore),
+      }),
+    ),
+  );
 
   const resetInstallAction = Effect.all(
     [
       releaseSshQuietInstallFence,
+      rearmDetachedBackend,
       finishUpdateAction("install"),
       Ref.set(desktopState.quitting, false),
       Ref.set(installRunningBackendsRef, []),
@@ -960,6 +1009,7 @@ export const make = Effect.gen(function* () {
     if (!ownsRecovery) return;
 
     yield* releaseSshQuietInstallFence;
+    yield* rearmDetachedBackend;
     yield* Ref.set(desktopState.quitting, false);
     yield* removeUpdateRestartMarker;
     yield* removeUpdateInProgressMarker;
@@ -1088,7 +1138,7 @@ export const make = Effect.gen(function* () {
               Effect.provideContext(markerServices),
             );
             if (Option.isSome(liveOwner) && downloadedVersion !== null) {
-              yield* writeDetachedBackendHandoff(environment.baseDir, {
+              const handoffWritten = yield* writeDetachedBackendHandoff(environment.baseDir, {
                 pid: liveOwner.value.pid,
                 port: liveOwner.value.port,
                 httpBaseUrl: `http://127.0.0.1:${liveOwner.value.port}`,
@@ -1101,12 +1151,30 @@ export const make = Effect.gen(function* () {
                 targetVersion: downloadedVersion,
               }).pipe(
                 Effect.provideContext(markerServices),
+                Effect.as(true),
                 Effect.catch((error) =>
-                  logUpdaterWarning("Could not write the detached backend handoff record.", {
-                    errorTag: error._tag,
-                  }),
+                  logUpdaterWarning(
+                    "Could not write the detached backend handoff record; deferring the UI-only swap.",
+                    { errorTag: error._tag },
+                  ).pipe(Effect.as(false)),
                 ),
               );
+              if (!handoffWritten) {
+                yield* resetInstallAction;
+                return { accepted: false, completed: false, failed: false };
+              }
+              const detachSeq = yield* Ref.updateAndGet(detachCounterRef, (n) => n + 1);
+              const detachRequestId = `quiet-detach-${detachSeq}`;
+              yield* Ref.set(detachedBackendRequestIdRef, Option.some(detachRequestId));
+              const detached = yield* requestBackendDetach(true, detachRequestId);
+              if (!detached) {
+                yield* logUpdaterWarning(
+                  "Local backend did not acknowledge detach before UI-only swap; deferring the quiet install.",
+                  { pid: liveOwner.value.pid, requestId: detachRequestId },
+                );
+                yield* resetInstallAction;
+                return { accepted: false, completed: false, failed: false };
+              }
             }
             if (downloadedVersion !== null) yield* writeInstallRecord(downloadedVersion);
             yield* logUpdaterInfo("swapping UI shell while preserving detached local backend", {

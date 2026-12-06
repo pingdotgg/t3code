@@ -25,6 +25,7 @@ import packageJson from "../../package.json" with { type: "json" };
 import * as SessionStore from "../auth/SessionStore.ts";
 import { queryHasActiveRun } from "../background/KeepAwake.ts";
 import * as ServerConfig from "../config.ts";
+import * as LauncherWatch from "../launcherWatch.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import * as DesktopTelemetryReceiver from "../resourceTelemetry/DesktopTelemetryReceiver.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
@@ -277,6 +278,7 @@ export const layer = Layer.effect(
     const events = yield* OrchestrationEventStore.OrchestrationEventStore;
     const receiver = yield* DesktopTelemetryReceiver.DesktopTelemetryReceiver;
     const admission = yield* Admission.QuietRestartAdmission;
+    const launcherWatch = yield* LauncherWatch.LauncherWatch;
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
 
@@ -374,6 +376,25 @@ export const layer = Layer.effect(
       yield* receiver.quietRestartRequests.pipe(
         Stream.runForEach((request) => {
           if (request.type === "quietRestartRelease") return gate.releaseLease(request.requestId);
+          if (request.type === "quietRestartDetach") {
+            return launcherWatch.setDetached(request.detached).pipe(
+              Effect.andThen(
+                receiver.sendQuietRestartDetachResult({
+                  requestId: request.requestId,
+                  detached: request.detached,
+                }),
+              ),
+              Effect.catchCause((cause) =>
+                (request.detached ? launcherWatch.setDetached(false) : Effect.void).pipe(
+                  Effect.andThen(
+                    Effect.logWarning("Failed to handle quiet restart detach request", {
+                      cause: String(cause),
+                    }),
+                  ),
+                ),
+              ),
+            );
+          }
           return gate.probe(request).pipe(
             Effect.flatMap((result) => receiver.sendQuietRestartProbeResult(result)),
             Effect.catchCause((cause) =>
