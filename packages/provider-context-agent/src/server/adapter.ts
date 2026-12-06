@@ -38,6 +38,7 @@ import {
 } from "@t3tools/provider-acp/server/adapter";
 
 import {
+  CONTEXT_AGENT_CLIENT_CAPABILITIES_META,
   CONTEXT_AGENT_DEFAULT_MODEL_SLUG,
   CONTEXT_AGENT_DRIVER_KIND,
   CONTEXT_AGENT_EFFORT_CONFIG_ID,
@@ -150,7 +151,7 @@ const applyContextAgentModelSelection = Effect.fn("applyContextAgentModelSelecti
   return model?.model;
 });
 
-function makeContextAgentAcpAdapterFlavor(
+export function makeContextAgentAcpAdapterFlavor(
   options: ContextAgentAdapterV2Options,
 ): AcpAdapterV2Flavor {
   return {
@@ -214,6 +215,10 @@ function makeContextAgentAcpAdapterFlavor(
     // The engine starts runs by itself (the board calls the planner, a notification wakes the
     // conversation) and the bridge sends them outside a prompt; each shows as a turn of its own.
     enablePostSettleContinuation: true,
+    // Such a run can stop for an approval. T3 says it answers one outside a prompt, so the bridge
+    // asks it; one that arrives before the continuation turn starts waits for that turn.
+    clientCapabilitiesMeta: CONTEXT_AGENT_CLIENT_CAPABILITIES_META,
+    wakeOnDetachedRequest: true,
     // A message sent while a turn runs goes into the engine's running run.
     steersWithPrompt: contextAgentSteersWithPrompt,
     // The bridge says when a run it relays outside a prompt begins and ends, so the
