@@ -45,6 +45,15 @@ const RequestBody = Schema.Struct({
 type RequestBody = typeof RequestBody.Type;
 const decodeRequest = Schema.decodeUnknownSync(Schema.fromJsonString(RequestBody));
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
+const decodeClaim = Schema.decodeUnknownSync(
+  Schema.fromJsonString(
+    Schema.Struct({ program: Schema.String, grant_id: Schema.String, request_id: Schema.String }),
+  ),
+);
+const claudeAnswer = (claim: unknown) => (request: RequestBody) =>
+  request.url?.endsWith("/api/oauth/profile")
+    ? { status: 200, body: { organization: { uuid: "org/1" } } }
+    : { status: 200, body: claim };
 
 function fixture(
   options: {
@@ -254,13 +263,13 @@ describe("CLIProxyAPI built-in management API", () => {
     }),
   );
 
-  it.effect("maps Claude scoped windows without a scheduler plugin", () =>
+  it.effect("maps Claude scoped windows and banked resets without a scheduler plugin", () =>
     Effect.gen(function* () {
       const test = fixture({
         accounts: [{ ...accounts[0]!, provider: "claude" }],
         // The usage endpoint answers 429 to requests without a Claude Code user agent.
         upstream: (request) => ({
-          status: request.header?.["User-Agent"]?.startsWith("claude-code/") ? 200 : 429,
+          status: request.header?.["User-Agent"]?.startsWith("claude-cli/") ? 200 : 429,
           body: {
             five_hour: { utilization: 10, resets_at: null },
             seven_day: { utilization: 50, resets_at: "2099-01-01T00:00:00Z" },
@@ -272,6 +281,24 @@ describe("CLIProxyAPI built-in management API", () => {
                 scope: { model: { display_name: "Fable" } },
               },
             ],
+            // Anthropic withholds resets from requests that do not come from Claude Code's CLI.
+            cedar_ember:
+              request.url?.includes("cedar_ember=1") &&
+              request.header?.["User-Agent"]?.endsWith("(external, cli)")
+                ? {
+                    eligible: true,
+                    next_grant_id: "grant",
+                    grants: [
+                      {
+                        id: "grant",
+                        resets_left: 2,
+                        ends_at: "2099-01-01T00:00:00Z",
+                        usable_now: true,
+                        type: "full",
+                      },
+                    ],
+                  }
+                : { eligible: false, ineligible_reason: "surface" },
           },
         }),
       });
@@ -284,6 +311,10 @@ describe("CLIProxyAPI built-in management API", () => {
         ["seven_day", 50],
         ["seven_day_fable", 80],
       ]);
+      expect(result[0]?.usageLimits.resetCredits).toMatchObject({
+        availableCount: 2,
+        nextCreditId: "grant",
+      });
     }),
   );
 
@@ -372,6 +403,28 @@ describe("CLIProxyAPI built-in management API", () => {
         unreadProviders: ["antigravity", "kimi-ai"],
       });
       expect(test.requests.every((request) => request.path.endsWith("/auth-files"))).toBe(true);
+    }),
+  );
+
+  it.effect("claims a Claude reset for the profile's organization and clears its cooldown", () =>
+    Effect.gen(function* () {
+      const test = fixture({
+        accounts: [accounts[0]!, { ...accounts[1]!, provider: "claude" }],
+        upstream: claudeAnswer({ result: "reset" }),
+      });
+      const api = yield* test.api;
+      expect(yield* api.consume(config, "second.json", "grant")).toEqual({ outcome: "reset" });
+      const claim = test.requests.find((request) => request.body?.method === "POST")?.body;
+      expect(claim?.url).toBe(
+        "https://api.anthropic.com/api/organizations/org%2F1/reset_rate_limits",
+      );
+      expect(claim?.header?.["User-Agent"]).toMatch(/^claude-cli\//);
+      expect(decodeClaim(claim?.data)).toMatchObject({ program: "cedar_ember", grant_id: "grant" });
+      expect(
+        test.requests
+          .filter((request) => request.path.endsWith("/reset-quota"))
+          .map((request) => request.body?.auth_index),
+      ).toEqual(["b"]);
     }),
   );
 });
