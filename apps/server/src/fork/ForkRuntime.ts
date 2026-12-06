@@ -91,12 +91,17 @@ export function parseForkRepository(
   return { source: { repository, branch: FORK_BRANCH } };
 }
 
-/** The same for every spelling of one repository and branch, so clients can group hosts by fork. */
-export const forkSourceKey = (source: ForkSource): string =>
-  NodeCrypto.createHash("sha256")
-    .update(`${normalizeGitRemoteUrl(source.repository)}\n${source.branch}`)
+/**
+ * The same for every spelling of one repository and branch, so clients can group hosts by fork.
+ * The port stays in it: two servers on one host are two repositories.
+ */
+export const forkSourceKey = (source: ForkSource): string => {
+  const port = /^[a-z][a-z0-9+.-]*:\/\/[^/]*:(\d+)(?:\/|$)/i.exec(source.repository)?.[1] ?? "";
+  return NodeCrypto.createHash("sha256")
+    .update(`${normalizeGitRemoteUrl(source.repository)}\n${port}\n${source.branch}`)
     .digest("hex")
     .slice(0, 16);
+};
 
 /** `owner/repo`: the last two parts of the repository's path, with no host or login. */
 export const forkSourceLabel = (source: ForkSource): string =>

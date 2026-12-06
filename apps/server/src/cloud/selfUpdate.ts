@@ -200,11 +200,11 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
   const [forkHead, forgetForkHead] = yield* Effect.cachedInvalidateWithTTL(
     Effect.gen(function* () {
       const source = yield* forkSource;
-      return Option.isNone(source)
-        ? undefined
-        : yield* forkRuntime
-            .resolveHead(source.value)
-            .pipe(Effect.option, Effect.map(Option.getOrUndefined));
+      if (Option.isNone(source)) return undefined;
+      const head = yield* forkRuntime
+        .resolveHead(source.value)
+        .pipe(Effect.option, Effect.map(Option.getOrUndefined));
+      return { sourceKey: ForkRuntime.forkSourceKey(source.value), head };
     }),
     "30 seconds",
   );
@@ -212,9 +212,16 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
   const forkStatus: ServerSelfUpdate["Service"]["forkStatus"] = Effect.gen(function* () {
     const source = yield* forkSource;
     if (Option.isNone(source)) return null;
-    const head = yield* forkHead;
+    const sourceKey = ForkRuntime.forkSourceKey(source.value);
+    let cached = yield* forkHead;
+    // `t3 fork <other repository>` can change the source while this server keeps running.
+    if (cached?.sourceKey !== sourceKey) {
+      yield* forgetForkHead;
+      cached = yield* forkHead;
+    }
+    const head = cached?.sourceKey === sourceKey ? cached.head : undefined;
     return {
-      sourceKey: ForkRuntime.forkSourceKey(source.value),
+      sourceKey,
       label: ForkRuntime.forkSourceLabel(source.value),
       branch: source.value.branch,
       ...(head === undefined ? {} : { head }),

@@ -34,6 +34,11 @@ const asError = (cause: unknown) =>
     cause,
   });
 
+const timedOut = () =>
+  new EnvironmentUpdateCheckError({
+    message: m(msg("Checking for updates timed out. Try again.")),
+  });
+
 /**
  * Looks up the newest T3 Code release for one environment. The atom is not
  * kept alive, so leaving the screen interrupts the lookup and aborts its fetch.
@@ -50,6 +55,7 @@ export const environmentReleaseCheckAtom = Atom.family((environmentId: Environme
         get.registry.refresh(forkStatus);
         const status = yield* awaitAtomResult(get.registry, forkStatus).pipe(
           Effect.mapError(asError),
+          Effect.timeoutOrElse({ duration: "20 seconds", orElse: () => Effect.fail(timedOut()) }),
         );
         // No commit means the host could not read the repository, not that it is current.
         if (status?.head === undefined) {
@@ -66,15 +72,7 @@ export const environmentReleaseCheckAtom = Atom.family((environmentId: Environme
         try: (signal) => findEnvironmentUpdate(fromVersion, signal),
         catch: asError,
       }).pipe(
-        Effect.timeoutOrElse({
-          duration: "20 seconds",
-          orElse: () =>
-            Effect.fail(
-              new EnvironmentUpdateCheckError({
-                message: m(msg("Checking for updates timed out. Try again.")),
-              }),
-            ),
-        }),
+        Effect.timeoutOrElse({ duration: "20 seconds", orElse: () => Effect.fail(timedOut()) }),
       );
       return { fromVersion, targetVersion } satisfies EnvironmentReleaseCheck;
     }),
