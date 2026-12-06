@@ -233,9 +233,22 @@ it("pre-selects the right-clicked element when started from the context menu", (
   expect(attach?.disabled).toBe(false);
   expect(shadowRoot.textContent).toContain("button#checkout");
 
-  // A subsequent toolbar start or a right-click cleared by scrolling does not pre-select.
-  hitTest.mockClear();
+  invokeWindowListeners("contextmenu", { isTrusted: true, clientX: 64, clientY: 96 });
+  const replacement = document.createElement("button");
+  replacement.id = "replacement";
+  replacement.getBoundingClientRect = button.getBoundingClientRect;
+  button.replaceWith(replacement);
+  hitTest.mockReturnValue([replacement]);
+  const replacedRoot = startAnnotation(true);
+  const replacedAttach = Array.from(replacedRoot.querySelectorAll("button")).find(
+    (candidate) => candidate.textContent === "Attach",
+  );
+  expect(replacedAttach?.disabled).toBe(true);
+  expect(replacedRoot.textContent).not.toContain("button#replacement");
+
+  // A right-click cleared by scrolling does not pre-select.
   invokeWindowListeners("contextmenu", { isTrusted: true, clientX: 10, clientY: 20 });
+  hitTest.mockClear();
   invokeWindowListeners("scroll", { isTrusted: true });
   const clearedRoot = startAnnotation(true);
   expect(hitTest).not.toHaveBeenCalled();

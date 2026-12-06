@@ -197,18 +197,19 @@ const applyAnnotationTheme = (
   }
 };
 
-let lastContextMenuPoint: PreviewAnnotationPoint | null = null;
-const clearContextMenuPoint = (): void => {
-  if (lastContextMenuPoint !== null) lastContextMenuPoint = null;
+let lastContextMenuTarget: Element | null = null;
+const clearContextMenuTarget = (): void => {
+  lastContextMenuTarget = null;
 };
-const recordContextMenuPoint = (event: MouseEvent): void => {
+const recordContextMenuTarget = (event: MouseEvent): void => {
   if (!event.isTrusted) return;
-  lastContextMenuPoint = { x: event.clientX, y: event.clientY };
+  lastContextMenuTarget =
+    document.contentType === "application/pdf" ? null : pickFromPoint(event.clientX, event.clientY);
 };
 
 const reportHumanPointerInput = (event: PointerEvent): void => {
   if (!event.isTrusted) return;
-  clearContextMenuPoint();
+  clearContextMenuTarget();
   // The guest does not always take focus on a click, so the host's webview
   // `focus` event can't be relied on to dismiss open menus and popovers.
   ipcRenderer.sendToHost(POINTER_DOWN_HOST_CHANNEL);
@@ -230,8 +231,8 @@ const reportHumanKeyInput = (event: KeyboardEvent): void => {
 };
 
 window.addEventListener("pointerdown", reportHumanPointerInput, true);
-window.addEventListener("contextmenu", recordContextMenuPoint, true);
-window.addEventListener("scroll", clearContextMenuPoint, { capture: true, passive: true });
+window.addEventListener("contextmenu", recordContextMenuTarget, true);
+window.addEventListener("scroll", clearContextMenuTarget, { capture: true, passive: true });
 window.addEventListener("keydown", reportHumanKeyInput, true);
 
 // Capture runs before a page can stop the event; the task delay lets every page
@@ -592,12 +593,10 @@ function startAnnotation(
   voice: DesktopPreviewAnnotationVoiceConfig | undefined,
   selectContextTarget = false,
 ): void {
-  const initialPoint = selectContextTarget ? lastContextMenuPoint : null;
-  lastContextMenuPoint = null;
+  const initialTarget = selectContextTarget ? lastContextMenuTarget : null;
+  lastContextMenuTarget = null;
   activeSession?.teardown(false);
   const isPdf = document.contentType === "application/pdf";
-  const initialTarget =
-    !isPdf && initialPoint ? pickFromPoint(initialPoint.x, initialPoint.y) : null;
   let finished = false;
   const host = document.createElement("div");
   host.setAttribute(OVERLAY_ATTRIBUTE, "");
