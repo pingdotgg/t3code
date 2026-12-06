@@ -1,0 +1,11 @@
+{
+  "slug": "demo-minimal",
+  "closed": false,
+  "totalWave": 0,
+  "totalRunning": 0,
+  "totalSettled": 0,
+  "totalCostUsd": 0,
+  "started": "2026-11-21T10:00:00Z",
+  "touched": "2026-11-21T10:00:00Z",
+  "liveUntil": "2026-11-21T10:10:00Z"
+}

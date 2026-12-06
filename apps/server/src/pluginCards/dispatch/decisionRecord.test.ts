@@ -1,10 +1,29 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { assert, it } from "@effect/vitest";
+import { assert, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
 
 import { listDecisionRecords, toDecisionCardData } from "./decisionRecord.ts";
+
+const decodeManifest = Schema.decodeUnknownSync(
+  Schema.fromJsonString(
+    Schema.Struct({
+      schema: Schema.Literal("dp-golden/1"),
+      fixtures: Schema.Array(
+        Schema.Struct({
+          file: Schema.String,
+          kind: Schema.Literals(["live-registry", "decision-record"]),
+          variant: Schema.String,
+          stageAs: Schema.String,
+          producedBy: Schema.String,
+          lastWrittenBy: Schema.optionalKey(Schema.String),
+        }),
+      ),
+    }),
+  ),
+);
 
 const openRecord = {
   schema: "decision/1",
@@ -92,6 +111,20 @@ const writeDecisions = Effect.fnUntraced(function* (files: Record<string, string
   for (const [name, contents] of Object.entries(files)) {
     yield* fs.writeFileString(path.join(directory, name), contents);
   }
+  return checkout;
+});
+
+const stageDecisionFixture = Effect.fnUntraced(function* (
+  stageAs: string,
+  id: string,
+  bytes: Uint8Array,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const checkout = yield* fs.makeTempDirectoryScoped({ prefix: "t3-dispatch-decisions-golden-" });
+  const staged = path.join(checkout, stageAs.replaceAll("<id>", id));
+  yield* fs.makeDirectory(path.dirname(staged), { recursive: true });
+  yield* fs.writeFile(staged, bytes);
   return checkout;
 });
 
@@ -199,6 +232,59 @@ it.layer(NodeServices.layer)("dispatch decision records", (it) => {
         answerable: "terminal-only",
         answer: progress,
       });
+    }),
+  );
+
+  it.effect("decodes and maps every dp decision record fixture", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const fixturesDir = path.join(import.meta.dirname, "../sources/fixtures/dp");
+      const manifest = decodeManifest(
+        yield* fs.readFileString(path.join(fixturesDir, "manifest.json")),
+      );
+      const fixtures = manifest.fixtures.filter(({ kind }) => kind === "decision-record");
+      const variants = fixtures.map(({ variant }) => variant);
+      for (const variant of ["open", "answered-needs-person"]) {
+        assert.include(variants, variant, `missing decision record fixture variant ${variant}`);
+      }
+
+      for (const { file, stageAs, variant } of fixtures) {
+        const bytes = yield* fs.readFile(path.join(fixturesDir, file));
+        const parsed = JSON.parse(new TextDecoder().decode(bytes)) as {
+          id: string;
+          state: string;
+          options: ReadonlyArray<{ key: string }>;
+          applyAfter: string;
+          resolvedAt: string;
+        };
+        const checkout = yield* stageDecisionFixture(stageAs, parsed.id, bytes);
+        const records = yield* listDecisionRecords(checkout);
+        expect(records, variant).toStrictEqual([{ ...parsed, dir: checkout }]);
+
+        const card = toDecisionCardData(records[0]!, null, "yes");
+        expect(card.decisionId, variant).toBe(parsed.id);
+        expect(card.state, variant).toBe(parsed.state);
+        expect(
+          card.options.map(({ key }) => key),
+          variant,
+        ).toStrictEqual(parsed.options.map(({ key }) => key));
+        if (variant === "open") {
+          expect(card, variant).toMatchObject({
+            state: "open",
+            applyAfter: parsed.applyAfter,
+            resolvedAt: null,
+            needsPerson: false,
+          });
+        }
+        if (variant === "answered-needs-person") {
+          expect(card, variant).toMatchObject({
+            applyAfter: null,
+            resolvedAt: parsed.resolvedAt,
+            needsPerson: true,
+          });
+        }
+      }
     }),
   );
 });

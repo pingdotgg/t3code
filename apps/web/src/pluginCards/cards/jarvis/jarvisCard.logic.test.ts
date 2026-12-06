@@ -80,7 +80,7 @@ const sessionReply = proposal({
   id: "card-session",
   kind: "reply",
   title: "Answer for remote config bundle",
-  source: "sezzle-mobile · remote config bundle",
+  source: "example-mobile · remote config bundle",
   options: [
     { label: "Wait for next start", description: null, suggested: false },
     { label: "Retry on next foreground", description: null, suggested: true },
