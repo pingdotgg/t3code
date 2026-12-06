@@ -2858,3 +2858,270 @@ it.effect("a message waits for the worktree a launch is still preparing", () =>
     assert.lengthOf(projection.runs, 1);
   }).pipe(Effect.provide(Layer.mergeAll(layerTest, WorktreeSetupTracker.layer))),
 );
+
+it.effect(
+  "queued-run edit, reorder, cancel and steer read only the live runs of a long thread",
+  () => {
+    const settledRuns = 30;
+    let reading: string | null = null;
+    const largestRead = new Map<string, { runs: number; messages: number; subagents: number }>();
+    const testLayer = makeTestLayer((store) => ({
+      ...store,
+      getThreadRecords: (threadId, fields, filter) =>
+        store.getThreadRecords(threadId, fields, filter).pipe(
+          Effect.tap((records) =>
+            Effect.sync(() => {
+              if (reading === null) return;
+              const read = records as {
+                readonly runs?: ReadonlyArray<unknown>;
+                readonly messages?: ReadonlyArray<unknown>;
+                readonly subagents?: ReadonlyArray<unknown>;
+              };
+              const previous = largestRead.get(reading) ?? { runs: 0, messages: 0, subagents: 0 };
+              largestRead.set(reading, {
+                runs: Math.max(previous.runs, read.runs?.length ?? 0),
+                messages: Math.max(previous.messages, read.messages?.length ?? 0),
+                subagents: Math.max(previous.subagents, read.subagents?.length ?? 0),
+              });
+            }),
+          ),
+        ),
+    }));
+    return Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const threadId = ThreadId.make("thread:queued-live-reads");
+      const driver = ProviderDriverKind.make("codex");
+      const now = yield* DateTime.now;
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("create-queued-live-reads"),
+        threadId,
+        projectId: ProjectId.make("project:queued-live-reads"),
+        title: "Queued live reads",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const providerThreadId = ProviderThreadId.make("provider-thread:queued-live-reads");
+      yield* projections.apply({
+        id: EventId.make("event:queued-live-reads:provider-thread"),
+        type: "provider-thread.updated",
+        threadId,
+        driver,
+        providerInstanceId: instanceId,
+        occurredAt: now,
+        payload: {
+          id: providerThreadId,
+          appThreadId: threadId,
+          ownerNodeId: null,
+          driver,
+          providerInstanceId: instanceId,
+          providerSessionId: null,
+          nativeThreadRef: null,
+          nativeConversationHeadRef: null,
+          status: "idle",
+          firstRunOrdinal: 1,
+          lastRunOrdinal: settledRuns + 1,
+          handoffIds: [],
+          forkedFrom: null,
+          createdAt: now,
+          updatedAt: now,
+          pendingBackgroundTasks: [],
+        },
+      });
+      const dispatch = (name: string) =>
+        orchestrator
+          .dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make(`dispatch:queued-live-reads:${name}`),
+            threadId,
+            messageId: MessageId.make(`message:queued-live-reads:${name}`),
+            text: `Request ${name}`,
+            attachments: [],
+            dispatchMode: { type: "defer_start" },
+            createdBy: "user",
+            creationSource: "web",
+          })
+          .pipe(
+            Effect.andThen(projections.getThreadProjection(threadId)),
+            Effect.map((projection) => projection.runs.at(-1)!),
+          );
+      for (let index = 0; index <= settledRuns; index++) {
+        const active = index === settledRuns;
+        const run = yield* dispatch(active ? "active" : `${index}`);
+        yield* projections.apply({
+          id: EventId.make(`event:queued-live-reads:${index}:run`),
+          type: "run.updated",
+          threadId,
+          runId: run.id,
+          occurredAt: now,
+          payload: {
+            ...run,
+            providerThreadId,
+            status: active ? "running" : "completed",
+            queuePosition: null,
+            startedAt: now,
+            completedAt: active ? null : now,
+          },
+        });
+        if (active) continue;
+        // Each settled run delegated a task whose result was delivered long ago.
+        const taskId = NodeId.make(`node:queued-live-reads:task:${index}`);
+        yield* projections.apply({
+          id: EventId.make(`event:queued-live-reads:${index}:task`),
+          type: "subagent.updated",
+          threadId,
+          runId: run.id,
+          nodeId: taskId,
+          driver,
+          providerInstanceId: instanceId,
+          occurredAt: now,
+          payload: {
+            id: taskId,
+            threadId,
+            runId: run.id,
+            parentNodeId: run.rootNodeId!,
+            origin: "app_owned",
+            createdBy: "agent",
+            driver,
+            providerInstanceId: instanceId,
+            providerThreadId: ProviderThreadId.make(`provider-thread:queued-live-reads:${index}`),
+            childThreadId: ThreadId.make(`thread:queued-live-reads:child:${index}`),
+            nativeTaskRef: null,
+            prompt: "Do the work",
+            title: null,
+            model: null,
+            completionDelivery: { state: "delivered", observedByRunId: null },
+            status: "completed",
+            result: null,
+            startedAt: now,
+            completedAt: now,
+            updatedAt: now,
+          },
+        });
+      }
+      const activeRun = (yield* projections.getThreadProjection(threadId)).runs.at(-1)!;
+      yield* projections.apply({
+        id: EventId.make("event:queued-live-reads:active-turn"),
+        type: "provider-turn.updated",
+        threadId,
+        runId: activeRun.id,
+        occurredAt: now,
+        payload: {
+          id: ProviderTurnId.make("provider-turn:queued-live-reads"),
+          providerThreadId,
+          nodeId: activeRun.rootNodeId!,
+          runAttemptId: activeRun.activeAttemptId!,
+          nativeTurnRef: { driver, nativeId: "native:queued-live-reads", strength: "strong" },
+          ordinal: settledRuns + 1,
+          // A turn not yet running parks the steer, so promote needs no live provider session.
+          status: "pending",
+          startedAt: now,
+          completedAt: null,
+        },
+      });
+      const first = yield* dispatch("first");
+      const second = yield* dispatch("second");
+      assert.deepEqual([first.status, second.status], ["queued", "queued"]);
+
+      const measured = <A, E, R>(label: string, effect: Effect.Effect<A, E, R>) =>
+        Effect.sync(() => {
+          reading = label;
+        }).pipe(
+          Effect.andThen(effect),
+          Effect.ensuring(
+            Effect.sync(() => {
+              reading = null;
+            }),
+          ),
+        );
+      yield* measured(
+        "queued-run.edit",
+        orchestrator.dispatch({
+          type: "queued-run.edit",
+          commandId: CommandId.make("edit:queued-live-reads"),
+          threadId,
+          runId: first.id,
+          text: "Request first, edited",
+        }),
+      );
+      yield* measured(
+        "queued-run.reorder",
+        orchestrator.dispatch({
+          type: "queued-run.reorder",
+          commandId: CommandId.make("reorder:queued-live-reads"),
+          threadId,
+          runId: second.id,
+          beforeRunId: first.id,
+        }),
+      );
+      yield* measured(
+        "queued-run.cancel",
+        orchestrator.dispatch({
+          type: "queued-run.cancel",
+          commandId: CommandId.make("cancel:queued-live-reads"),
+          threadId,
+          runId: second.id,
+        }),
+      );
+      yield* measured(
+        "queued-message.promote-to-steer",
+        orchestrator.dispatch({
+          type: "queued-message.promote-to-steer",
+          commandId: CommandId.make("promote:queued-live-reads"),
+          threadId,
+          queuedRunId: first.id,
+          targetRunId: activeRun.id,
+        }),
+      );
+
+      // Steering into a running turn re-reads the thread but still skips its settled tasks.
+      // With no provider session in this test, the steer itself fails after that read.
+      yield* projections.apply({
+        id: EventId.make("event:queued-live-reads:active-turn-running"),
+        type: "provider-turn.updated",
+        threadId,
+        runId: activeRun.id,
+        occurredAt: now,
+        payload: {
+          id: ProviderTurnId.make("provider-turn:queued-live-reads"),
+          providerThreadId,
+          nodeId: activeRun.rootNodeId!,
+          runAttemptId: activeRun.activeAttemptId!,
+          nativeTurnRef: { driver, nativeId: "native:queued-live-reads", strength: "strong" },
+          ordinal: settledRuns + 1,
+          status: "running",
+          startedAt: now,
+          completedAt: null,
+        },
+      });
+      yield* measured(
+        "steer into running turn",
+        orchestrator
+          .dispatch({
+            type: "queued-message.promote-to-steer",
+            commandId: CommandId.make("promote-running:queued-live-reads"),
+            threadId,
+            queuedRunId: first.id,
+            targetRunId: activeRun.id,
+          })
+          .pipe(Effect.exit),
+      );
+      // A restart's handoff needs every run, as a steering message.dispatch reads them.
+      const steerRead = largestRead.get("steer into running turn");
+      assert.deepEqual([steerRead?.subagents, (steerRead?.messages ?? 0) <= 5], [0, true]);
+      largestRead.delete("steer into running turn");
+
+      // The thread holds 30 settled runs and their delivered tasks; none of these commands needs them.
+      const historyReads = [...largestRead].filter(
+        ([, read]) => read.runs > 5 || read.messages > 5 || read.subagents > 5,
+      );
+      assert.deepEqual(historyReads, []);
+    }).pipe(Effect.provide(testLayer));
+  },
+);

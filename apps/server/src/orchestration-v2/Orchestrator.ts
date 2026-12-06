@@ -12926,23 +12926,28 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
     effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
   ) {
-    const projection = yield* loadProjectionForCommand(
+    const keepRunIds = [command.queuedRunId, command.targetRunId];
+    // Deciding reads only the queue and the target; steering into the run reads more below.
+    const { runs: queuedRuns } = yield* loadProjectionForCommand(command, ["runs"], {
+      runStatuses: ["queued"],
+    });
+    const records = yield* loadProjectionForCommand(
       command,
-      [
-        "runs",
-        "nodes",
-        "attempts",
-        "messages",
-        "providerThreads",
-        "providerTurns",
-        "providerSessions",
-        "turnItems",
-        "runtimeRequests",
-        "subagents",
-      ],
-      // User messages measure a restart's model switch. Steering reads root and live nodes only.
-      { turnItemTypes: ["user_message"], messageRoles: ["user"], omitSettledLeafNodes: true },
+      ["runs", "nodes", "attempts", "messages", "providerThreads", "providerTurns"],
+      {
+        runIds: [command.targetRunId],
+        messageRoles: ["user"],
+        omitSettledLeafNodes: true,
+        recentCommandRuns: { keepRunIds },
+      },
     );
+    const projection = {
+      ...records,
+      runs: [
+        ...queuedRuns.filter((run) => run.id !== command.targetRunId),
+        ...records.runs,
+      ].toSorted((left, right) => left.ordinal - right.ordinal),
+    };
     if (projection.thread.archivedAt !== null || projection.thread.deletedAt !== null) {
       return yield* new OrchestratorDispatchError({
         commandId: command.commandId,
@@ -13202,7 +13207,31 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       command,
       events,
       effects,
-      projection,
+      // Every run, as a steering message.dispatch reads, for a restart's handoff.
+      projection: yield* loadProjectionForCommand(
+        command,
+        [
+          "runs",
+          "nodes",
+          "attempts",
+          "messages",
+          "providerThreads",
+          "providerTurns",
+          "providerSessions",
+          "turnItems",
+          "runtimeRequests",
+          "subagents",
+        ],
+        // User messages measure a restart's model switch. Steering reads root and live nodes only.
+        {
+          turnItemTypes: ["user_message"],
+          messageRoles: ["user"],
+          omitSettledLeafNodes: true,
+          omitSettledSubagents: true,
+          omitSettledSubagentRecords: true,
+          recentCommandRuns: { keepRunIds },
+        },
+      ),
       modelSelection,
       targetRunId: command.targetRunId,
       messageId: queuedMessage.id,
@@ -13231,8 +13260,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     command: Extract<OrchestrationV2Command, { readonly type: "queued-run.reorder" }>,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
   ) {
+    // The queued runs, and messages only of recent runs, which include every queued one.
     const projection = yield* loadProjectionForCommand(command, ["runs", "messages"], {
+      runStatuses: ["queued"],
       messageRoles: ["user"],
+      recentCommandRuns: { keepRunIds: [] },
     });
     const queuedRuns = queuedRunsInDeliveryOrder(projection);
     const moving = queuedRuns.find((run) => run.id === command.runId);
@@ -13321,13 +13353,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   ) {
     const projection = yield* loadProjectionForCommand(
       command,
-      ["runs", "messages", "nodes", "attempts", "subagents", "turnItems"],
+      ["runs", "messages", "nodes", "attempts", "turnItems"],
       // Cancelling reads the queued run's own message and root node, never a settled leaf.
       {
+        runIds: [command.runId],
         turnItemTypes: [],
         messageRoles: ["user"],
         messageRunIds: [command.runId],
         omitSettledLeafNodes: true,
+        recentCommandRuns: { keepRunIds: [command.runId] },
       },
     );
     const queuedRun = projection.runs.find((candidate) => candidate.id === command.runId);
@@ -13343,11 +13377,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     );
     const now = yield* DateTime.now;
     if (queuedMessage?.delegatedCompletion !== undefined) {
+      const parentRunId = queuedMessage.delegatedCompletion.parentRunId;
+      // Disposing reads only the parent run and the tasks it started.
+      const parent = yield* loadProjectionForCommand(command, ["runs", "subagents"], {
+        runIds: [parentRunId],
+        subagentRunIds: [parentRunId],
+      });
       yield* disposeDelegatedCompletionCohort({
         command,
         events,
-        projection,
-        parentRunId: queuedMessage.delegatedCompletion.parentRunId,
+        projection: {
+          ...projection,
+          runs: [...projection.runs, ...parent.runs],
+          subagents: parent.subagents,
+        },
+        parentRunId,
         disposition: "disposed",
         now,
         cancelQueuedDelivery: false,
@@ -13436,9 +13480,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: `Queued run ${command.runId} cannot be edited to an empty message.`,
       });
     }
+    // Queuing moves a message and its prompt to the queued run, so the run's own records suffice.
     const projection = yield* loadProjectionForCommand(command, ["runs", "messages", "turnItems"], {
-      turnItemTypes: ["user_message"],
+      runIds: [command.runId],
+      turnItemRunIds: [command.runId],
       messageRoles: ["user"],
+      messageRunIds: [command.runId],
     });
     const queuedRun = projection.runs.find((candidate) => candidate.id === command.runId);
     if (queuedRun === undefined || queuedRun.status !== "queued") {
