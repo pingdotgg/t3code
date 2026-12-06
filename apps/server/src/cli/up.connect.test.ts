@@ -69,7 +69,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
         events: ["link", "restart", "unlink", "restart"],
       },
       {
-        label: "service.env is read-only on an older install",
+        label: "service.env cannot be written",
         prior: null,
         env: "",
         writable: false,
