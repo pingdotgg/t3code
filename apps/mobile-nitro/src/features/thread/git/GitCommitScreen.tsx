@@ -1,4 +1,5 @@
 import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
+import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
@@ -6,6 +7,11 @@ import { Text, TextInput, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../../i18n/messages.ts";
 import type { DetailRoutes } from "../../../routes.ts";
+import { formatQueryError } from "../../../state/forge.ts";
+import { useOptionalAtomValue } from "../../../state/optionalAtom.ts";
+import { appAtomRegistry } from "../../../state/registry.ts";
+import { vcsEnvironment } from "../../../state/vcs.ts";
+import { ActivityIndicator } from "../../../ui/ActivityIndicator.tsx";
 import { Button } from "../../../ui/Button.tsx";
 import { Icon } from "../../../ui/Icon.tsx";
 import { NavigationBar } from "../../../ui/NavigationBar.tsx";
@@ -16,7 +22,11 @@ import { CardGroup } from "../../pull-requests/PullRequestUI.tsx";
 import { SelectionRow } from "../../pull-requests/PullRequestLabelsScreen.tsx";
 import { returnToThread, runThreadGitAction, useThreadGit } from "./threadGit.ts";
 
-type Draft = { readonly commitMessage: string; readonly excluded: ReadonlySet<string> };
+type Draft = {
+  readonly refName: string | null;
+  readonly commitMessage: string;
+  readonly excluded: ReadonlySet<string>;
+};
 
 // The screen closes on submit; a failed commit hands its draft back when the screen reopens.
 const retainedDrafts = new Map<string, Draft>();
@@ -32,23 +42,63 @@ export function GitCommitScreen() {
     threadId: params.threadId,
   }));
   const git = useThreadGit(threadRef);
-  const { status, target } = git;
+  const { status: slimStatus, target } = git;
+  const fullStatusAtom =
+    target === null
+      ? null
+      : vcsEnvironment.status({
+          environmentId: target.environmentId,
+          input: { cwd: target.cwd, omitWorkingTreeFiles: false },
+        });
+  const fullStatusResult = useOptionalAtomValue(fullStatusAtom);
+  const refreshFullStatus = () => {
+    if (fullStatusAtom !== null) appAtomRegistry.refresh(fullStatusAtom);
+  };
+  const fullStatus =
+    fullStatusResult === null ? null : AsyncResult.getOrElse(fullStatusResult, () => null);
+  // Retained full-file status can lag behind slim status across the idle TTL after a branch change.
+  const hasStaleBranchFullStatus =
+    fullStatus !== null && slimStatus !== null && fullStatus.refName !== slimStatus.refName;
+  const status = hasStaleBranchFullStatus ? slimStatus : (fullStatus ?? slimStatus);
+  const hasFullFiles = status !== null && status.workingTree.filesOmitted !== true;
+  const isAwaitingBranchFiles = hasStaleBranchFullStatus && !hasFullFiles;
+  const fullStatusError =
+    fullStatusResult !== null && fullStatusResult._tag === "Failure"
+      ? formatQueryError(fullStatusResult.cause)
+      : null;
+  const rawFilesError = fullStatusError ?? (!hasFullFiles ? git.statusError : null) ?? null;
+  const isFullStatusPending =
+    fullStatusResult !== null && (fullStatusResult._tag === "Initial" || fullStatusResult.waiting);
+  const isFilesLoading =
+    (isFullStatusPending && (!hasFullFiles || rawFilesError !== null)) ||
+    (status !== null && !hasFullFiles && rawFilesError === null);
+  const filesError = isFilesLoading ? null : rawFilesError;
+  const hasCurrentFiles = hasFullFiles && rawFilesError === null;
+
   const key = target === null ? null : `${target.environmentId}\u0000${target.cwd}`;
   const [retained] = useState(() => (key === null ? undefined : retainedDrafts.get(key)));
   const [message, setMessage] = useState(retained?.commitMessage ?? "");
   const [excluded, setExcluded] = useState<ReadonlySet<string>>(retained?.excluded ?? new Set());
+  const [selectionBranch, setSelectionBranch] = useState(
+    retained !== undefined ? retained.refName : (status?.refName ?? null),
+  );
+  if (!isAwaitingBranchFiles && status !== null && selectionBranch !== status.refName) {
+    setSelectionBranch(status.refName);
+    setExcluded(new Set());
+  }
   const busy = git.operationLabel !== null;
-  const files = status?.workingTree.files ?? [];
+  const files = hasCurrentFiles ? status.workingTree.files : [];
   const selected = files.filter((file) => !excluded.has(file.path));
   const allSelected = selected.length === files.length;
   const insertions = selected.reduce((sum, file) => sum + file.insertions, 0);
   const deletions = selected.reduce((sum, file) => sum + file.deletions, 0);
-  const canCommit = git.canWrite && selected.length > 0 && !busy && target !== null;
+  const canCommit =
+    git.canWrite && hasCurrentFiles && selected.length > 0 && !busy && target !== null;
 
   const commit = async (featureBranch: boolean) => {
     if (!canCommit || target === null || (featureBranch && !git.canChangeBranch)) return;
     dismissKeyboard();
-    const draft = { commitMessage: message, excluded };
+    const draft: Draft = { refName: selectionBranch, commitMessage: message, excluded };
     if (key !== null) retainedDrafts.set(key, draft);
     returnToThread(navigation, threadRef);
     const commitMessage = message.trim();
@@ -58,6 +108,7 @@ export function GitCommitScreen() {
         action: "commit",
         featureBranch,
         ...(commitMessage ? { commitMessage } : {}),
+        ...(status?.refName ? { expectedBranch: status.refName } : {}),
         ...(excluded.size > 0 ? { filePaths: selected.map((file) => file.path) } : {}),
       },
       navigation,
@@ -114,13 +165,15 @@ export function GitCommitScreen() {
               <Text fontSize={16} fontWeight="bold" color={theme.foreground}>
                 {m(msg("Changed files"))}
               </Text>
-              <Text fontSize={12} color={theme.secondary}>
-                {m(
-                  msg`${{ selected: selected.length }} of ${{ total: files.length }} selected · +${{ insertions: formatDiffCount(insertions) }} −${{ deletions: formatDiffCount(deletions) }}`,
-                )}
-              </Text>
+              {hasCurrentFiles ? (
+                <Text fontSize={12} color={theme.secondary}>
+                  {m(
+                    msg`${{ selected: selected.length }} of ${{ total: files.length }} selected · +${{ insertions: formatDiffCount(insertions) }} −${{ deletions: formatDiffCount(deletions) }}`,
+                  )}
+                </Text>
+              ) : null}
             </View>
-            {files.length > 0 ? (
+            {hasCurrentFiles && files.length > 0 ? (
               <Button
                 label={
                   allSelected
@@ -135,7 +188,29 @@ export function GitCommitScreen() {
               />
             ) : null}
           </View>
-          {files.length === 0 ? (
+          {isFilesLoading ? (
+            <View layout={{ paddingTop: 12, paddingBottom: 12, alignItems: "center" }}>
+              <ActivityIndicator />
+            </View>
+          ) : filesError !== null ? (
+            <View
+              style={{ background: theme.groupedCard, cornerRadius: 16 }}
+              layout={{ padding: 14, gap: 10 }}
+            >
+              <Text fontSize={14} color={theme.danger} numberOfLines={0}>
+                {filesError}
+              </Text>
+              <Button
+                label={m(msg("Retry"))}
+                tone="secondary"
+                compact
+                onPress={() => {
+                  refreshFullStatus();
+                  if (git.statusError !== null) git.refreshStatusQuery();
+                }}
+              />
+            </View>
+          ) : !hasCurrentFiles || files.length === 0 ? (
             <Text fontSize={14} color={theme.secondary}>
               {m(msg("No changed files to commit."))}
             </Text>
