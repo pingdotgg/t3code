@@ -1,4 +1,5 @@
 import {
+  AuthOrchestrationReadScope,
   NonNegativeInt,
   OrchestratorMcpFailure,
   OrchestratorMcpThreadListResult,
@@ -39,6 +40,12 @@ import * as ProcessRunner from "../processRunner.ts";
 import { readLiveServerRuntimeState } from "../serverRuntimeState.ts";
 import { unsetInheritedRepositoryEnv } from "../vcs/VcsProcess.ts";
 import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
+import {
+  formatThreadWatchEvent,
+  makeThreadWatchReducer,
+  openThreadStream,
+  ThreadWatchError,
+} from "./threadWatch.ts";
 
 /**
  * Short enough that a run which stops to ask the user something is noticed
@@ -152,6 +159,7 @@ const ThreadCliError = Schema.Union([
   ThreadProjectNotFoundError,
   ThreadNeedsInputError,
   ThreadRunEndedError,
+  ThreadWatchError,
 ]);
 const isThreadCliError = Schema.is(ThreadCliError);
 
@@ -1261,12 +1269,102 @@ const threadShowCommand = Command.make("show", {
   ),
 );
 
+const waitForStdoutClose = Effect.callback<void>((resume) => {
+  if (process.stdout.destroyed || process.stdout.writableEnded) {
+    resume(Effect.void);
+    return;
+  }
+  const onError = (error: NodeJS.ErrnoException) => {
+    if (error.code === "EPIPE") resume(Effect.void);
+  };
+  const onClose = () => {
+    resume(Effect.void);
+  };
+  process.stdout.on("error", onError);
+  process.stdout.on("close", onClose);
+  return Effect.sync(() => {
+    process.stdout.off("error", onError);
+    process.stdout.off("close", onClose);
+  });
+});
+
+const watchThread = Effect.fn("cli.thread.watch")(function* (
+  flags: {
+    readonly baseDir: Option.Option<string>;
+    readonly json: boolean;
+  },
+  threadId: ThreadId,
+) {
+  const logLevel = yield* GlobalFlag.LogLevel;
+  const config = yield* resolveCliAuthConfig(flags, logLevel, { quietLogs: flags.json });
+  const minimumLogLevel = flags.json ? "Error" : config.logLevel;
+  return yield* Effect.gen(function* () {
+    const runtimeState = yield* readLiveServerRuntimeState(config.serverRuntimeStatePath);
+    if (Option.isNone(runtimeState)) {
+      return yield* new ThreadServerNotRunningError({ baseDir: config.baseDir });
+    }
+    const origin = runtimeState.value.origin;
+    const environmentAuth = yield* EnvironmentAuth.EnvironmentAuth;
+    const issued = yield* Effect.acquireRelease(
+      environmentAuth.issueSession({
+        scopes: [AuthOrchestrationReadScope],
+        subject: "cli",
+        label: "t3 thread watch",
+      }),
+      (session) =>
+        environmentAuth.revokeSession(session.sessionId).pipe(Effect.ignore({ log: true })),
+    );
+    const reduce = makeThreadWatchReducer(threadId);
+    const watchLoop = openThreadStream({ origin, token: issued.token, threadId }).pipe(
+      Stream.map(reduce),
+      Stream.takeUntil((step) => step.done),
+      Stream.runForEach((step) =>
+        Effect.forEach(
+          step.events,
+          (event) => (flags.json ? printJson(event) : Console.log(formatThreadWatchEvent(event))),
+          { discard: true },
+        ),
+      ),
+      Effect.catchTags({
+        RpcClientError: (cause) => Effect.fail(new ThreadServerUnreachableError({ origin, cause })),
+      }),
+    );
+    yield* Effect.raceFirst(watchLoop, waitForStdoutClose);
+  }).pipe(
+    Effect.scoped,
+    Effect.provideService(References.MinimumLogLevel, minimumLogLevel),
+    Effect.provide(
+      EnvironmentAuth.layerRuntime.pipe(
+        Layer.provide(ServerConfig.layer(config)),
+        Layer.provide(Layer.succeed(References.MinimumLogLevel, minimumLogLevel)),
+      ),
+    ),
+  );
+});
+
+const threadWatchCommand = Command.make("watch", {
+  ...projectLocationFlags,
+  thread: threadArgument,
+  json: jsonFlag,
+}).pipe(
+  Command.withDescription(
+    "Watch a thread's live events (run started, run finished, message added, waiting for input).",
+  ),
+  Command.withHandler((flags) =>
+    Effect.gen(function* () {
+      const threadId = yield* decodeThreadId(flags.thread);
+      yield* watchThread(flags, threadId);
+    }).pipe(reportThreadErrors),
+  ),
+);
+
 export const threadCommand = Command.make("thread").pipe(
-  Command.withDescription("Start, message, and read threads on the running server."),
+  Command.withDescription("Start, message, read, and watch threads on the running server."),
   Command.withSubcommands([
     threadListCommand,
     threadStartCommand,
     threadSendCommand,
     threadShowCommand,
+    threadWatchCommand,
   ]),
 );
