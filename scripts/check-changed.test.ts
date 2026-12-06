@@ -3,6 +3,7 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import * as NodeURL from "node:url";
 import { expect } from "vite-plus/test";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Option from "effect/Option";
@@ -405,7 +406,7 @@ it("lists the ignored inputs that main's pathspecs list, without entering node_m
   assert.deepStrictEqual(await inFixture(ignoredCheckInputs(project.root)), old);
 });
 
-function launcherFixture() {
+function launcherFixture(compilerCase?: "matching" | "missing" | "skipped" | "partial") {
   const root = NodeFS.realpathSync(
     NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3 checks & (fixture) ")),
   );
@@ -445,8 +446,13 @@ function launcherFixture() {
     `
     import fs from 'node:fs';
     import path from 'node:path';
+    import { spawnSync } from 'node:child_process';
     const args = process.argv.slice(2);
     fs.writeFileSync(path.join(process.env.RECORDS, process.pid + '.json'), JSON.stringify({ args, cwd: process.cwd() }));
+    if (args[0] === 'test' && args.includes('-t') && process.env.REAL_VP) {
+      const result = spawnSync(process.execPath, [process.env.REAL_VP, ...args, '--config', 'vite.config.ts'], { stdio: 'inherit' });
+      process.exit(result.status ?? 1);
+    }
     console.log('fixture stdout: ' + args[0]);
     console.error('fixture stderr: ' + args[0]);
     process.exit(args[0] === process.env.FAIL_STEP ? 23 : 0);
@@ -467,6 +473,22 @@ function launcherFixture() {
       NodeFS.realpathSync(NodePath.join(import.meta.dirname, "node_modules", name)),
       dest,
       "junction",
+    );
+  }
+  if (compilerCase) {
+    write("vite.config.ts", "export default { test: { include: ['apps/web/src/*.test.ts'] } };");
+    write("apps/web/package.json", JSON.stringify({ name: "@t3tools/web" }));
+    write("apps/web/src/Example.tsx", "export const Example = 1;");
+    write("apps/web/src/Other.tsx", "export const Other = 1;");
+    write(
+      "apps/web/src/reactCompilerCoverage.test.ts",
+      `
+      import { describe, it, expect } from ${JSON.stringify(import.meta.resolve("vite-plus/test"))};
+      describe("React Compiler coverage", () => {
+        it.skipIf(${compilerCase === "skipped"})("compiles ${compilerCase === "missing" ? "renamed" : "apps/web/src/Example.tsx"}", () => expect(true).toBe(true));
+        it("unrelated check", () => expect(true).toBe(true));
+      });
+    `,
     );
   }
   const git = (...args: Array<string>) =>
@@ -496,7 +518,13 @@ function launcherFixture() {
       return NodeChildProcess.spawnSync(process.execPath, ["scripts/check-changed.ts", "HEAD"], {
         cwd: root,
         encoding: "utf8",
-        env: { ...env, TEMP: NodeOS.tmpdir(), RECORDS: records, FAIL_STEP: failStep },
+        env: {
+          ...env,
+          TEMP: NodeOS.tmpdir(),
+          RECORDS: records,
+          FAIL_STEP: failStep,
+          REAL_VP: compilerCase ? NodeURL.fileURLToPath(import.meta.resolve("vite-plus/bin")) : "",
+        },
       });
     },
     calls: (): Array<{ args: Array<string>; cwd: string }> =>
@@ -567,3 +595,19 @@ it.each(["install", "lint"])("reports a failing %s step with its output", (step)
     NodeFS.existsSync(NodePath.join(project.root, "node_modules/.cache/check-changed.json")),
   ).toBe(false);
 });
+it.each(["matching", "missing", "skipped", "partial"] as const)(
+  "verifies executed compiler targets when cases are %s",
+  (mode) => {
+    using project = launcherFixture(mode);
+    project.write("apps/web/src/Example.tsx", "export const Example = 2;");
+    if (mode === "partial") project.write("apps/web/src/Other.tsx", "export const Other = 2;");
+    const result = project.run();
+    expect(result.status, result.stdout + result.stderr).toBe(mode === "matching" ? 0 : 1);
+    if (mode !== "matching") {
+      expect(result.stdout).toContain("Compiler cases did not pass");
+      expect(
+        NodeFS.existsSync(NodePath.join(project.root, "node_modules/.cache/check-changed.json")),
+      ).toBe(false);
+    }
+  },
+);
