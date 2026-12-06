@@ -97,7 +97,7 @@ Use **Sort and group** to group machines by type, by network, or by availability
 
 Open a machine and turn on **Always online** for machines that must stay up. If one of them disconnects, it shows **Unreachable** instead of **Offline**. This setting stays on this device and does not change the machine's sleep settings.
 
-To recognize a machine by its background, open it and choose **Use desktop wallpaper**. This needs file access and a supported desktop on the host. T3 Code saves a thumbnail on this device. Import it again after a wallpaper change, use **Choose image** for a different picture, or select **Remove image** to clear it. The **Wallpaper** layout shows the picture behind each machine's name.
+To recognize a machine by its background, open it and choose **Use desktop wallpaper**. This needs file access and a supported desktop on the host. T3 Code saves a thumbnail on this device. Import it again after a wallpaper change, use **Choose image** for a different picture, or select **Remove image** to clear it. The list shows the picture behind the machine's name.
 
 ## Link another environment
 

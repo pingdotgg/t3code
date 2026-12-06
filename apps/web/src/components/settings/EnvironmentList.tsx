@@ -7,7 +7,7 @@ import { type ComponentProps, type ReactNode, useEffect, useEffectEvent, useStat
 import { isDesktopLocalConnectionTarget } from "~/connection/desktopLocal";
 import { useLocalStorage, writeLocalStorageValue } from "~/hooks/useLocalStorage";
 import { useNowMinute } from "~/hooks/useNowMinute";
-import { cn, normalizeSearchText } from "~/lib/utils";
+import { normalizeSearchText } from "~/lib/utils";
 import { clearEnvironmentLastSeen, useEnvironmentLastSeen } from "~/state/environmentLastSeen";
 import type { EnvironmentPresentation } from "~/state/environments";
 import { formatRelativeTimeLabel } from "~/timestampFormat";
@@ -24,7 +24,6 @@ import {
   MenuSeparator,
   MenuTrigger,
 } from "../ui/menu";
-import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import {
   EnvironmentDetail,
@@ -45,16 +44,13 @@ import {
 import {
   groupEnvironments,
   listGroups,
-  listLayouts,
   listSorts,
   orderEnvironments,
   type EnvironmentListItem,
-  type ListLayout,
   type ListSort,
 } from "./environmentList.logic";
 import { useEnvironmentInventory } from "./useEnvironmentInventory";
 
-const layoutSchema = Schema.Literals(listLayouts);
 const groupSchema = Schema.Literals(listGroups);
 const sortSchema = Schema.Struct({ key: Schema.Literals(listSorts), reverse: Schema.Boolean });
 const alwaysKey = "t3code:environments:always-online";
@@ -75,7 +71,6 @@ export function clearEnvironmentListPreferences(id: EnvironmentId) {
 
 /** List settings live on the page, because the toolbar sits in the section header. */
 export function useEnvironmentListControls() {
-  const [layout, setLayout] = useLocalStorage("t3code:environments:layout", "fleet", layoutSchema);
   const [group, setGroup] = useLocalStorage("t3code:environments:group", "type", groupSchema);
   const [sort, setSort] = useLocalStorage(
     "t3code:environments:sort",
@@ -84,8 +79,6 @@ export function useEnvironmentListControls() {
   );
   const [query, setQuery] = useState<string | null>(null);
   return {
-    layout,
-    setLayout,
     group,
     setGroup,
     sort,
@@ -101,13 +94,6 @@ type Controls = ReturnType<typeof useEnvironmentListControls>;
 
 export function EnvironmentListToolbar({ controls }: { controls: Controls }) {
   const gt = useGT();
-  const layoutNames = {
-    fleet: gt({ context: "environment list layout: the full table" })`Fleet`,
-    compact: gt({ context: "environment list layout: dense rows" })`Compact`,
-    wallpaper: gt({ context: "environment list layout: desktop wallpaper thumbnails" })`Wallpaper`,
-    activity: gt({ context: "environment list layout: what each machine is running" })`Activity`,
-    inspector: gt({ context: "environment list layout: details beside the list" })`Inspector`,
-  };
   const groupNames = {
     type: gt`Machine type`,
     net: gt({ context: "group machines by network location" })`Network`,
@@ -126,27 +112,8 @@ export function EnvironmentListToolbar({ controls }: { controls: Controls }) {
     disk: gt({ context: "column: disk space in use" })`Disk`,
     up: gt({ context: "column: time since the machine started" })`Uptime`,
   };
-  const layouts = listLayouts.map((value) => ({ value, label: layoutNames[value] }));
   return (
     <>
-      <Select
-        items={layouts}
-        value={controls.layout}
-        onValueChange={(value) => {
-          if (value) controls.setLayout(value);
-        }}
-      >
-        <SelectTrigger variant="ghost" size="compact" aria-label={gt`List layout`}>
-          <SelectValue />
-        </SelectTrigger>
-        <SelectPopup align="end" alignItemWithTrigger={false}>
-          {layouts.map(({ value, label }) => (
-            <SelectItem key={value} value={value}>
-              {label}
-            </SelectItem>
-          ))}
-        </SelectPopup>
-      </Select>
       <SharedTooltipTrigger
         label={gt`Search environments`}
         render={
@@ -336,10 +303,8 @@ function EnvironmentTable({
 }) {
   const gt = useGT();
   const [open, setOpen] = useState<EnvironmentId | null>(null);
-  const [inspected, setInspected] = useState<EnvironmentId | null>(null);
-  const [standIn, setStandIn] = useState<EnvironmentId | null>(null);
   const [folded, setFolded] = useState<readonly string[]>([]);
-  const { layout, group, sort, query } = controls;
+  const { group, sort, query } = controls;
   const needle = normalizeSearchText((query ?? "").trim());
   const filtered = needle
     ? items.filter((item) =>
@@ -358,22 +323,10 @@ function EnvironmentTable({
       )
     : items;
   const ordered = orderEnvironments(filtered, sort.key, sort.reverse);
-  const inspecting = layout === "inspector";
-  const chosen = ordered.find((item) => item.id === inspected);
-  const focused = inspecting
-    ? (chosen ?? ordered.find((item) => item.id === standIn) ?? ordered[0])
-    : undefined;
-  // The inspector holds its machine by id, so a new sort order from fresh measurements
-  // cannot swap the pane under an open dialog. A search that hides the chosen machine
-  // shows one match in its place and keeps the choice for when the search ends.
-  if (focused && !chosen) {
-    if (!items.some((item) => item.id === inspected)) setInspected(focused.id);
-    else if (focused.id !== standIn) setStandIn(focused.id);
-  }
   const mark = (id: EnvironmentId) => (checked: boolean) => onAlways(id, checked);
 
   return (
-    <div className="@container/fleet -mb-px min-w-0 overflow-clip rounded-xl">
+    <div className="@container/table -mb-px min-w-0 overflow-clip rounded-xl">
       {query === null ? null : (
         <div className="flex items-center gap-1 border-b border-border/60 px-3 py-2">
           <div className="min-w-0 flex-1">
@@ -412,59 +365,37 @@ function EnvironmentTable({
           >{gt`Clear search`}</Button>
         </div>
       ) : (
-        <div
-          className={cn(
-            inspecting &&
-              "@min-[47rem]/fleet:grid @min-[47rem]/fleet:grid-cols-[minmax(0,1fr)_18rem] @min-[47rem]/fleet:items-start",
-          )}
-        >
-          <div className="@container/table min-w-0">
-            <FleetColumns layout={layout} sort={sort} onSort={controls.sortBy} />
-            {/* One flat list: a machine that changes group keeps its open drawer and dialogs. */}
-            {groupEnvironments(ordered, group).flatMap(({ key, items: members }) => {
-              const foldKey = `${group}:${key}`;
-              const shown = !folded.includes(foldKey);
-              return [
-                group === "none" ? null : (
-                  <GroupBand
-                    key={foldKey}
-                    group={key}
-                    items={members}
-                    open={shown}
-                    layout={layout}
-                    onToggle={() =>
-                      setFolded(shown ? [...folded, foldKey] : folded.filter((k) => k !== foldKey))
-                    }
-                  />
-                ),
-                ...(shown ? members : []).map((item) => (
-                  <Entry
-                    key={item.id}
-                    item={item}
-                    layout={layout}
-                    open={inspecting ? focused?.id === item.id : open === item.id}
-                    onToggle={() => {
-                      if (inspecting) setInspected(item.id);
-                      else setOpen(open === item.id ? null : item.id);
-                    }}
-                    onAlways={mark(item.id)}
-                    actions={actions}
-                  />
-                )),
-              ];
-            })}
-          </div>
-          {focused ? (
-            <div className="min-w-0 p-3 @min-[47rem]/fleet:sticky @min-[47rem]/fleet:top-0 @min-[47rem]/fleet:border-l @min-[47rem]/fleet:border-border/60">
-              <Inspector
-                key={focused.id}
-                item={focused}
-                onAlways={mark(focused.id)}
-                actions={actions}
-              />
-            </div>
-          ) : null}
-        </div>
+        <>
+          <FleetColumns sort={sort} onSort={controls.sortBy} />
+          {/* One flat list: a machine that changes group keeps its open drawer and dialogs. */}
+          {groupEnvironments(ordered, group).flatMap(({ key, items: members }) => {
+            const foldKey = `${group}:${key}`;
+            const shown = !folded.includes(foldKey);
+            return [
+              group === "none" ? null : (
+                <GroupBand
+                  key={foldKey}
+                  group={key}
+                  items={members}
+                  open={shown}
+                  onToggle={() =>
+                    setFolded(shown ? [...folded, foldKey] : folded.filter((k) => k !== foldKey))
+                  }
+                />
+              ),
+              ...(shown ? members : []).map((item) => (
+                <Entry
+                  key={item.id}
+                  item={item}
+                  open={open === item.id}
+                  onToggle={() => setOpen(open === item.id ? null : item.id)}
+                  onAlways={mark(item.id)}
+                  actions={actions}
+                />
+              )),
+            ];
+          })}
+        </>
       )}
     </div>
   );
@@ -478,26 +409,18 @@ type EntryProps = {
 
 function Entry({
   item,
-  layout,
   open,
   onToggle,
   onAlways,
   actions,
-}: EntryProps & { layout: ListLayout; open: boolean; onToggle: () => void }) {
+}: EntryProps & { open: boolean; onToggle: () => void }) {
   const { wallpaper, controls } = useEnvironmentWallpaper(item.id);
   return (
     <div className="border-b border-border/50">
-      <FleetRow
-        item={item}
-        layout={layout}
-        wallpaper={wallpaper}
-        expanded={open}
-        onToggle={onToggle}
-      />
-      {open && layout !== "inspector" ? (
+      <FleetRow item={item} wallpaper={wallpaper} expanded={open} onToggle={onToggle} />
+      {open ? (
         <Detail
           item={item}
-          pane={false}
           wallpaper={wallpaper}
           wallpaperControls={controls}
           onAlways={onAlways}
@@ -508,17 +431,12 @@ function Entry({
   );
 }
 
-function Inspector(props: EntryProps) {
-  const { wallpaper, controls } = useEnvironmentWallpaper(props.item.id);
-  return <Detail {...props} pane wallpaper={wallpaper} wallpaperControls={controls} />;
-}
-
 /** A saved environment brings its connection controls. This machine itself has none. */
 function Detail({
   item,
   actions,
   ...view
-}: EntryProps & { pane: boolean; wallpaper: string | null; wallpaperControls: ReactNode }) {
+}: EntryProps & { wallpaper: string | null; wallpaperControls: ReactNode }) {
   const detail = (row?: ComponentProps<typeof EnvironmentRow>) => (
     <EnvironmentDetail item={item} row={row} {...view} />
   );
