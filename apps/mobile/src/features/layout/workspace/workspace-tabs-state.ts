@@ -17,9 +17,31 @@ export type WorkspaceTab = NavigationTab;
 export type WorkspaceSearchTab = WorkspaceTab | "settings";
 export type WorkspaceSearchMode = "resting" | "active" | "expanded";
 
-/** Settings, Chats, pull requests and issues pair a list with a detail column; the others are one page. */
-export function workspaceUsesColumns(tab: WorkspaceTab, settingsOpen = false) {
-  return settingsOpen || (tab !== "usage" && tab !== "workflows");
+/**
+ * Settings, Chats, pull requests and issues pair a list with a detail column; Usage and Workflows
+ * fill one page, except in a pre-iOS-26 iPad split where the sidebar owns the opaque tab bar.
+ */
+export function workspaceUsesColumns(
+  tab: WorkspaceTab,
+  settingsOpen = false,
+  nativeColumns = true,
+  splitView = true,
+) {
+  return settingsOpen || (!nativeColumns && splitView) || (tab !== "usage" && tab !== "workflows");
+}
+
+/** Whether the iPad sidebar column hosts the tab dock instead of the content window. */
+export function padTabsInSidebarColumn(input: {
+  readonly deviceType: string;
+  readonly workspacePage: boolean;
+  readonly nativeColumns: boolean;
+  readonly usesSplitView: boolean;
+}) {
+  return (
+    input.deviceType === "pad" &&
+    !input.workspacePage &&
+    (input.nativeColumns || input.usesSplitView)
+  );
 }
 
 export interface WorkspaceTabState {
