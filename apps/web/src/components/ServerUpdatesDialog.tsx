@@ -6,8 +6,11 @@ import { Atom } from "effect/reactivity";
 import { T, useGT } from "gt-react";
 import { CircleArrowUpIcon } from "lucide-react";
 import { type ReactNode, useRef, useState } from "react";
+import { isDesktopLocalConnectionTarget } from "~/connection/desktopLocal";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { environmentAtomList, environmentIdsKey } from "~/state/environmentAtomList";
 import { environmentPresentations } from "~/state/presentation";
+import { localEnvironmentIdAtom } from "~/state/primaryEnvironment";
 import { serverEnvironment } from "~/state/server";
 import { ServerUpdateProgress, useServerUpdate } from "./ServerUpdateAction";
 import { Button } from "./ui/button";
@@ -39,7 +42,24 @@ const serverUpdateCandidateAtom = Atom.family((environmentId: EnvironmentId) =>
     );
     if (offer.kind !== "available" && offer.kind !== "no-permission" && offer.kind !== "manual")
       return null;
-    return { environment: { environmentId, label: environment.entry.target.label }, offer };
+    if (offer.kind === "available") {
+      const update = get(serverEnvironment.updateStateAtom(environmentId));
+      if (
+        update.status === "failed" &&
+        update.offerChanged &&
+        update.targetVersion === offer.version
+      )
+        return null;
+    }
+    const { target } = environment.entry;
+    const capabilities = environment.serverConfig?.environment.capabilities;
+    const desktopOwned =
+      isDesktopLocalConnectionTarget(target) ||
+      ((capabilities?.serverSelfUpdate === "desktop-managed" ||
+        capabilities?.desktopAppUpdate === true) &&
+        (target._tag === "PrimaryConnectionTarget" ||
+          get(localEnvironmentIdAtom) === environmentId));
+    return { environment: { environmentId, label: target.label }, offer, desktopOwned };
   }),
 );
 
@@ -85,7 +105,12 @@ function canUpdate(row: UpdateRow) {
   );
 }
 
-type UpdateOutcome = "running" | "updated" | "failed";
+function restartsLocalDesktop(row: UpdateRow): boolean {
+  return row.kind === "desktop" || (row.kind === "server" && row.candidate.desktopOwned);
+}
+
+type UpdateOutcome = "running" | "updated" | "failed" | "offer-changed";
+type UpdateRowOutcome = UpdateOutcome | "reconfirm";
 
 function UpdateProgressRow({
   row,
@@ -93,7 +118,7 @@ function UpdateProgressRow({
   onRetry,
 }: {
   readonly row: UpdateRow;
-  readonly outcome: UpdateOutcome | undefined;
+  readonly outcome: UpdateRowOutcome | undefined;
   readonly onRetry: (() => void) | undefined;
 }) {
   const gt = useGT();
@@ -109,7 +134,7 @@ function UpdateProgressRow({
     detail = state.status === "running" ? <ServerUpdateProgress state={state} /> : gt`Updating…`;
   } else if (outcome === "updated") {
     detail = gt`Updated to ${{ version }}.`;
-  } else if (outcome === "failed") {
+  } else if (outcome === "failed" || outcome === "offer-changed") {
     detail = state.status === "failed" ? <ServerUpdateProgress state={state} /> : gt`Update failed`;
   } else if (row.kind === "unavailable") {
     detail = gt`Unavailable`;
@@ -139,7 +164,7 @@ function UpdateProgressRow({
       <span className="min-w-0 break-words">{row.label}</span>
       <div className="flex items-center gap-2 text-right text-muted-foreground">
         <span>{detail}</span>
-        {outcome === "failed" ? (
+        {outcome === "failed" || outcome === "offer-changed" || outcome === "reconfirm" ? (
           <Button size="xs" variant="outline" disabled={!onRetry} onClick={onRetry}>
             {gt({ context: "verb, retries the server update" })`Retry`}
           </Button>
@@ -174,18 +199,53 @@ export function UpdateEverythingDialog({
       setOutcomes(new Map());
     }
   }
-  const visibleRows = batch ?? rows;
-  const restartsDesktop = visibleRows.some((row) => row.kind === "desktop");
-  const restartsServers = visibleRows.some((row) => row.kind === "server" && canUpdate(row));
-  const actionable = visibleRows.filter(
-    (row) => canUpdate(row) && outcomes.get(row.id) !== "updated",
+  // A desktop offer that arrives during a batch still needs confirmation.
+  const lateDesktopRows =
+    batch && !running
+      ? rows.filter(
+          (row) =>
+            canUpdate(row) &&
+            restartsLocalDesktop(row) &&
+            !batch.some((saved) => saved.id === row.id && canUpdate(saved)),
+        )
+      : [];
+  const visibleRows = batch
+    ? [
+        ...batch.filter((row) => !lateDesktopRows.some((late) => late.id === row.id)),
+        ...lateDesktopRows,
+      ]
+    : rows;
+  const progressRows = visibleRows.map((row) => {
+    const outcome: UpdateRowOutcome | undefined = outcomes.get(row.id);
+    if (outcome === "offer-changed" && row.kind === "server") {
+      const current = rows.find((candidate) => candidate.id === row.id);
+      if (
+        current?.kind === "server" &&
+        current.candidate.offer.kind === "available" &&
+        current.candidate.offer.version !== row.candidate.offer.version
+      ) {
+        return { row: current, outcome: "reconfirm" as const };
+      }
+    }
+    return { row, outcome };
+  });
+  const restartsDesktop = progressRows.some(({ row }) => restartsLocalDesktop(row));
+  const restartsServers = progressRows.some(
+    ({ row }) => row.kind === "server" && !restartsLocalDesktop(row) && canUpdate(row),
   );
+  const actionable = progressRows
+    .filter(
+      ({ row, outcome }) => canUpdate(row) && outcome !== "updated" && outcome !== "offer-changed",
+    )
+    .map(({ row }) => row);
 
   async function run(selected: readonly UpdateRow[]) {
     if (runningRef.current || selected.length === 0) return;
     runningRef.current = true;
     setRunning(true);
-    setBatch(visibleRows);
+    setBatch(
+      visibleRows.map((row) => selected.find((candidate) => candidate.id === row.id) ?? row),
+    );
     const finished = new Map(outcomes);
     async function update(row: UpdateRow): Promise<boolean | undefined> {
       if (row.kind === "server" && row.candidate.offer.kind === "available") {
@@ -198,18 +258,37 @@ export function UpdateEverythingDialog({
     async function runRow(row: UpdateRow) {
       setOutcomes((previous) => new Map(previous).set(row.id, "running"));
       const succeeded = await update(row).catch(() => false);
-      const outcome = succeeded ? "updated" : "failed";
+      let outcome: UpdateOutcome = succeeded ? "updated" : "failed";
+      if (!succeeded && row.kind === "server") {
+        const { environmentId } = row.candidate.environment;
+        const state = appAtomRegistry.get(serverEnvironment.updateStateAtom(environmentId));
+        if (
+          state.status === "failed" &&
+          state.offerChanged &&
+          state.targetVersion === row.candidate.offer.version
+        ) {
+          outcome = "offer-changed";
+          serverEnvironment.refreshUpdateStatus(appAtomRegistry, environmentId);
+        }
+      }
       finished.set(row.id, outcome);
       setOutcomes((previous) => new Map(previous).set(row.id, outcome));
     }
 
     await Promise.all(selected.filter((row) => row.kind === "provider").map(runRow));
-    await Promise.all(selected.filter((row) => row.kind === "server").map(runRow));
+    await Promise.all(
+      selected.filter((row) => row.kind === "server" && !restartsLocalDesktop(row)).map(runRow),
+    );
+    for (const row of selected) {
+      if (row.kind === "server" && restartsLocalDesktop(row)) await runRow(row);
+    }
     // Keep the dialog available for retries before the desktop app quits.
     const desktop = selected.find((row) => row.kind === "desktop");
     if (
       desktop &&
-      actionable.every((row) => row.kind === "desktop" || finished.get(row.id) === "updated")
+      visibleRows.every(
+        (row) => row.kind === "desktop" || !canUpdate(row) || finished.get(row.id) === "updated",
+      )
     ) {
       await runRow(desktop);
     }
@@ -243,13 +322,15 @@ export function UpdateEverythingDialog({
           </DialogDescription>
         </DialogHeader>
         <ul className="max-h-64 divide-y overflow-y-auto px-4">
-          {visibleRows.map((row) => (
+          {progressRows.map(({ row, outcome }) => (
             <UpdateProgressRow
               key={row.id}
               row={row}
-              outcome={outcomes.get(row.id)}
+              outcome={outcome}
               onRetry={
-                running || (row.kind === "desktop" && actionable.length > 1)
+                running ||
+                outcome === "offer-changed" ||
+                (row.kind === "desktop" && actionable.length > 1)
                   ? undefined
                   : () => void run([row])
               }
