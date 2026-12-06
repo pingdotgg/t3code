@@ -7,6 +7,7 @@ import type {
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Option from "effect/Option";
 import { Atom } from "effect/reactivity";
 
 import type { AtomCommand } from "./runtime.ts";
@@ -32,7 +33,7 @@ export function applyOptimisticThreadUpdates(
 
 interface PendingThreadUpdate {
   readonly threadId: ThreadId;
-  readonly apply: OptimisticThreadShellUpdate;
+  apply: OptimisticThreadShellUpdate;
   sequence?: number;
 }
 
@@ -81,13 +82,9 @@ export function createOptimisticThreadLifecycle(
   );
   const pendingThreadUpdatesAtom = Atom.family((key: string) => {
     const [environmentId, threadId] = JSON.parse(key) as [EnvironmentId, ThreadId];
-    let previous = NO_PENDING_UPDATES;
     return Atom.make((get): ReadonlyArray<OptimisticThreadShellUpdate> => {
       const pending = get(pendingAtom(environmentId));
-      if (pending.length === 0) {
-        previous = NO_PENDING_UPDATES;
-        return NO_PENDING_UPDATES;
-      }
+      if (pending.length === 0) return NO_PENDING_UPDATES;
       const snapshotSequence =
         get(sourceSnapshotAtom(environmentId))?.snapshotSequence ?? -Infinity;
       const next = pending.flatMap((update) =>
@@ -96,14 +93,18 @@ export function createOptimisticThreadLifecycle(
           ? [update.apply]
           : [],
       );
+      if (next.length === 0) return NO_PENDING_UPDATES;
+      const previous = Option.getOrUndefined(
+        get.self<ReadonlyArray<OptimisticThreadShellUpdate>>(),
+      );
       if (
+        previous !== undefined &&
         next.length === previous.length &&
         next.every((apply, index) => apply === previous[index])
       ) {
         return previous;
       }
-      previous = next.length === 0 ? NO_PENDING_UPDATES : next;
-      return previous;
+      return next;
     });
   });
 
@@ -133,9 +134,13 @@ export function createOptimisticThreadLifecycle(
           const source = sourceSnapshotAtom(target.environmentId);
           const history = commandHistoryAtom(target.environmentId);
           let latestSequence = registry.get(source)?.snapshotSequence ?? -Infinity;
+          const makeApply =
+            (accepted: boolean): OptimisticThreadShellUpdate =>
+            (thread) =>
+              apply(thread, target.input, now, accepted);
           const update: PendingThreadUpdate = {
             threadId: target.input.threadId,
-            apply: (thread) => apply(thread, target.input, now, update.sequence !== undefined),
+            apply: makeApply(false),
           };
           const remove = () =>
             registry.update(pending, (current) => current.filter((item) => item !== update));
@@ -143,6 +148,7 @@ export function createOptimisticThreadLifecycle(
           // or the shell rewinds (a restored backup) past the event log the reply refers to.
           const confirm = ({ value: { sequence }, dispatched }: ShellCommandReceipt) => {
             update.sequence = sequence;
+            update.apply = makeApply(true);
             registry.update(pending, (current) => [...current]);
             const reconcile = () => {
               const snapshot = registry.get(source);

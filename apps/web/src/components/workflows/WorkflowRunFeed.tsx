@@ -1812,6 +1812,7 @@ function WorkflowAgentCard({
             <div className="flex items-center gap-1">
               {threadRef === null ? null : (
                 <WorkflowThreadSidebarToggle
+                  key={`${threadRef.environmentId}:${threadRef.threadId}`}
                   viaEnvironmentId={environmentId}
                   threadRef={threadRef}
                   variant="icon"

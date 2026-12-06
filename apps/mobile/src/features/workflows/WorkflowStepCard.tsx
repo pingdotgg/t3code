@@ -141,10 +141,12 @@ function WorkflowStepSidebarButton(props: {
     ThreadId.make(props.thread.threadId),
   );
   const connected = presentationById.get(ref.environmentId)?.connection.phase === "connected";
+  const serverConfig = useAtomValue(serverEnvironment.configValueAtom(ref.environmentId));
+  const supportsPromotion = serverConfig?.environment.capabilities.threadWorkflowPromotion === true;
   const shell = useThreadShell(connected ? ref : null);
   // The shell can omit older settled threads; their family read still carries the row.
   const rawFamilyThread = useAtomValue(
-    connected && shell === null
+    connected && supportsPromotion && shell === null
       ? threadFamilies.familyThreadAtom(ref.environmentId, ref.threadId)
       : NO_FAMILY_THREAD,
   );
@@ -154,7 +156,6 @@ function WorkflowStepSidebarButton(props: {
       : NO_PENDING_THREAD_UPDATES,
   );
   const thread = shell ?? applyOptimisticThreadUpdates(rawFamilyThread, pendingUpdates);
-  const serverConfig = useAtomValue(serverEnvironment.configValueAtom(ref.environmentId));
   const canOperate = useEnvironmentScope(ref.environmentId, AuthOrchestrationOperateScope);
   const setWorkflowListed = useAtomCommand(threadEnvironment.setWorkflowListed, {
     reportFailure: false,
@@ -296,7 +297,11 @@ export function BeatCard(props: {
                 }
                 onPress={() => opener?.(thread)}
               />
-              <WorkflowStepSidebarButton environmentId={props.environmentId} thread={thread} />
+              <WorkflowStepSidebarButton
+                key={`${thread.environmentId ?? props.environmentId}:${thread.threadId}`}
+                environmentId={props.environmentId}
+                thread={thread}
+              />
             </>
           )}
           {child === null ? null : (

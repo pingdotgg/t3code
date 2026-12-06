@@ -46,10 +46,13 @@ export function WorkflowThreadSidebarToggle({
   const gt = useGT();
   const [pending, setPending] = useState(false);
   const threadOpen = useWorkflowThreadOpen(viaEnvironmentId, threadRef.environmentId);
+  const serverConfigs = useServerConfigs();
+  const capabilities = serverConfigs.get(threadRef.environmentId)?.environment.capabilities;
+  const supportsPromotion = capabilities?.threadWorkflowPromotion === true;
   const shell = useQuietThreadShell(threadRef);
   // The shell can omit older settled threads; their family read still carries the row.
   const rawFamilyThread = useAtomValue(
-    threadOpen.open === "direct" && shell === null
+    threadOpen.open === "direct" && supportsPromotion && shell === null
       ? threadFamilies.familyThreadAtom(threadRef.environmentId, threadRef.threadId)
       : NO_FAMILY_THREAD,
   );
@@ -59,17 +62,10 @@ export function WorkflowThreadSidebarToggle({
       : NO_PENDING_THREAD_UPDATES,
   );
   const thread = shell ?? applyOptimisticThreadUpdates(rawFamilyThread, pendingUpdates);
-  const serverConfigs = useServerConfigs();
   const canOperate = useEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope);
   const { setThreadWorkflowListed } = useThreadActions();
 
-  if (
-    threadOpen.open !== "direct" ||
-    !canToggleWorkflowThreadSidebar(
-      thread,
-      serverConfigs.get(threadRef.environmentId)?.environment.capabilities,
-    )
-  ) {
+  if (threadOpen.open !== "direct" || !canToggleWorkflowThreadSidebar(thread, capabilities)) {
     return null;
   }
 

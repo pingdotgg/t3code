@@ -90,7 +90,6 @@ export function ThreadHeader(props: {
     actions.push({
       accessibilityLabel: action.listed ? gt`Hide from sidebar` : gt`Show in sidebar`,
       icon: action.listed ? "eye.slash" : "eye",
-      selected: action.listed,
       tintColor: action.listed ? colors["--color-primary"] : undefined,
       separateBackground: false,
       overflowOnly: true,

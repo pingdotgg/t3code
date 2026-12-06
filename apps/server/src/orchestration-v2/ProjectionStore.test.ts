@@ -60,6 +60,7 @@ import {
   THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
   THREAD_HISTORY_TURN_SNAPSHOT_ROW_LIMIT,
 } from "./threadHistoryPaging.ts";
+import { loadSubscriberShellSnapshot } from "./ShellStream.ts";
 import { buildBoundedThreadStreamSnapshot } from "./ThreadStream.ts";
 
 import { layerReaderDatabase, traceSqlRouting } from "../persistence/testkit/SqliteRouting.ts";
@@ -3110,6 +3111,7 @@ it.effect("SQL shells read a subagent family and a worktree's threads", () =>
 it.effect("SQL list older settled threads below a cursor", () =>
   Effect.gen(function* () {
     const store = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
     const now = yield* DateTime.now;
     const id = (name: string) => ThreadId.make(`thread:older:${name}`);
     const at = (day: number) => DateTime.makeUnsafe(Date.UTC(2026, 9, day));
@@ -3118,6 +3120,7 @@ it.effect("SQL list older settled threads below a cursor", () =>
       readonly settledDay: number | null;
       readonly project?: string;
       readonly subagent?: boolean;
+      readonly workflowStep?: boolean;
       readonly archived?: boolean;
       readonly snoozedUntilDay?: number;
     }) =>
@@ -3143,6 +3146,7 @@ it.effect("SQL list older settled threads below a cursor", () =>
             parentThreadId: input.subagent === true ? id("b") : null,
             relationshipToParent: input.subagent === true ? "subagent" : null,
             rootThreadId: input.subagent === true ? id("b") : id(input.name),
+            ...(input.workflowStep === true ? { workflowStep: true } : {}),
           },
           forkedFrom: null,
           createdAt: now,
@@ -3163,6 +3167,7 @@ it.effect("SQL list older settled threads below a cursor", () =>
     yield* createThread({ name: "recent", settledDay: 20 });
     yield* createThread({ name: "unsettled", settledDay: null });
     yield* createThread({ name: "child", settledDay: 1, subagent: true });
+    yield* createThread({ name: "workflow-hidden", settledDay: 1, workflowStep: true });
     yield* createThread({ name: "archived", settledDay: 1, archived: true });
 
     const list = (
@@ -3193,6 +3198,25 @@ it.effect("SQL list older settled threads below a cursor", () =>
     assert.deepEqual(next.threadIds, [id("c"), id("d"), id("snoozed")]);
     assert.deepEqual(yield* list(before, 25, []), { threadIds: [], counts: [] });
     yield* assertShellIndexCoversShells();
+    const hiddenWorkflowIndex = (yield* store.listActiveShellIndex()).find(
+      (entry) => entry.id === id("workflow-hidden"),
+    );
+    assert.equal(hiddenWorkflowIndex?.lineage.workflowStep, true);
+    const trimmed = yield* loadSubscriberShellSnapshot({
+      sql,
+      listShellIndex: store.listActiveShellIndex(),
+      readThreads: (threadIds) =>
+        store.readShellSnapshot({
+          location: "active",
+          ...(threadIds === undefined ? {} : { threadIds }),
+        }),
+      listProjects: Effect.succeed([]),
+      latestSequence: Effect.succeed(1),
+      options: { omitIdleSubagents: true, omitOlderSettled: true },
+    });
+    // Day 1 belongs to the hidden workflow thread; the cut must stay on day 2 (snoozed).
+    assert.equal(trimmed.snapshot.olderSettled?.before, DateTime.formatIso(at(2)));
+    assert.deepEqual(trimmed.snapshot.olderSettled?.counts, []);
     const scoped = yield* list(before, 0, [ProjectId.make("project:b")]);
     assert.deepEqual(scoped, {
       threadIds: [],

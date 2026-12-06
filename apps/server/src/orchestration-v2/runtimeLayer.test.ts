@@ -4038,6 +4038,53 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         DateTime.toEpochMillis(hidden.unsettledAt!),
       );
 
+      // Settling a promoted workflow thread and hiding it preserves settlement while excluding it
+      // from older-settled paging and keeping workflowStep: true in the active shell index.
+      yield* orchestrator.dispatch({
+        type: "thread.settle",
+        commandId: CommandId.make("workflow-promote-settle-listed"),
+        threadId: workflowThreadId,
+      });
+      const futureCursor = { settledAt: "2099-01-01T00:00:00.000Z" };
+      assert.deepEqual(
+        (yield* orchestrator.listOlderSettledThreads({
+          before: futureCursor,
+          projectIds: [projectId],
+          limit: 10,
+        })).threadIds,
+        [workflowThreadId],
+      );
+      yield* orchestrator.dispatch({
+        type: "thread.workflow-listed.set",
+        commandId: CommandId.make("workflow-promote-hide-settled"),
+        threadId: workflowThreadId,
+        listed: false,
+      });
+      const hiddenSettled = (yield* orchestrator.getThreadProjection(workflowThreadId)).thread;
+      assert.equal(hiddenSettled.lineage.workflowStep, true);
+      assert.equal(hiddenSettled.settledOverride, "settled");
+      assert.isNotNull(hiddenSettled.settledAt);
+      const hiddenIndexEntry = (yield* orchestrator.listActiveShellIndex()).find(
+        (entry) => entry.id === workflowThreadId,
+      );
+      assert.equal(hiddenIndexEntry?.lineage.workflowStep, true);
+      assert.deepEqual(
+        yield* orchestrator.listOlderSettledThreads({
+          before: futureCursor,
+          projectIds: [projectId],
+          limit: 10,
+        }),
+        { threadIds: [], counts: [] },
+      );
+      assert.deepEqual(
+        yield* orchestrator.listOlderSettledThreads({
+          before: futureCursor,
+          projectIds: [projectId],
+          limit: 0,
+        }),
+        { threadIds: [], counts: [] },
+      );
+
       // Archived workflow threads reject visibility changes.
       yield* orchestrator.dispatch({
         type: "thread.archive",
