@@ -2085,18 +2085,21 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
       // The run-end reaction must see the capture in flight before it fails.
       const captureSeenInFlight = yield* Deferred.make<void>();
       const readEffect = outbox.get;
-      const getSpy = vi
-        .spyOn(outbox, "get")
-        .mockImplementation((effectId) =>
-          readEffect(effectId).pipe(
-            Effect.tap((effect) =>
-              effectId === captureEffectId &&
-              Option.exists(effect, ({ status }) => status === "pending" || status === "running")
-                ? Deferred.succeed(captureSeenInFlight, undefined)
-                : Effect.void,
-            ),
+      let unreadable = true;
+      const getSpy = vi.spyOn(outbox, "get").mockImplementation((effectId) => {
+        if (effectId === captureEffectId && unreadable) {
+          unreadable = false;
+          return Effect.fail(new EffectOutbox.EffectOutboxError({ operation: "get", effectId }));
+        }
+        return readEffect(effectId).pipe(
+          Effect.tap((effect) =>
+            effectId === captureEffectId &&
+            Option.exists(effect, ({ status }) => status === "pending" || status === "running")
+              ? Deferred.succeed(captureSeenInFlight, undefined)
+              : Effect.void,
           ),
         );
+      });
       yield* Effect.addFinalizer(() => Effect.sync(() => getSpy.mockRestore()));
       const now = yield* DateTime.now;
       yield* eventSink.writeWithEffects({

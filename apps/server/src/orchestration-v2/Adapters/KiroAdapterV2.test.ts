@@ -321,6 +321,7 @@ const runKiroScript = Effect.fn("runKiroScript")(function* (input: {
       options?: ModelSelection["options"],
     ) => Effect.Effect<void, ProviderAdapterV2Error>;
     /** Runs T3's compact action as turn `ordinal`. */
+    readonly canCompact: Effect.Effect<boolean>;
     readonly compact: (ordinal: number) => Effect.Effect<void, ProviderAdapterV2Error>;
     readonly interrupt: (
       providerTurnId: ProviderTurnId,
@@ -459,6 +460,7 @@ const runKiroScript = Effect.fn("runKiroScript")(function* (input: {
       startTurn: startTurnOn(1, modelSelection.model, input.options),
       startTurnOn,
       compact,
+      canCompact: session.canCompactThread?.(providerThread) ?? Effect.succeed(false),
       interrupt: (providerTurnId) => session.interruptTurn({ providerThread, providerTurnId }),
       respond: (requestId, decision) => session.respondToRuntimeRequest({ requestId, decision }),
     });
@@ -496,10 +498,11 @@ describe("KiroAdapterV2", () => {
         }),
         answer("session/prompt", { stopReason: "end_turn" }),
       ],
-      drive: ({ events, startTurn, compact }) =>
+      drive: ({ events, startTurn, compact, canCompact }) =>
         Effect.gen(function* () {
           yield* startTurn;
           assert.equal(terminalStatus(yield* collectTurn(events)), "completed");
+          assert.isFalse(yield* canCompact);
           // `_kiro/session/compact` is not advertised, so T3 must not send it.
           const compacted = yield* Effect.exit(compact(2));
           const error = Exit.isFailure(compacted) ? Cause.squash(compacted.cause) : undefined;

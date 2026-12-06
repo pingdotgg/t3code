@@ -136,6 +136,51 @@ it("requires matching saved native state for an unfinished root run", () => {
     assert.isUndefined(restartContinuationRun(invalid as OrchestrationV2ThreadProjection, now));
 });
 
+it("recovers a live continuation that already requested its next compaction", () => {
+  const base = makeProjection();
+  const run = { ...base.runs[0]!, agentCompactionPhase: "continue" as const };
+  const projection = {
+    ...base,
+    thread: {
+      ...base.thread,
+      activeProviderThreadId: providerThreadId,
+      pendingAgentCompaction: {
+        stage: "awaiting_owner_end" as const,
+        ownerRunId: run.id,
+        providerThreadId,
+        providerInstanceId: instanceId,
+        modelSelection: run.modelSelection,
+      },
+    },
+    runs: [run],
+  };
+  assert.equal(restartContinuationRun(projection, now)?.id, run.id);
+  const droppedTurns = [{ ...base.providerTurns[0]!, promptDropped: true as const }];
+  assert.isUndefined(restartContinuationRun({ ...projection, providerTurns: droppedTurns }, now));
+  assert.equal(
+    restartContinuationRun(
+      {
+        ...projection,
+        thread: {
+          ...projection.thread,
+          pendingAgentCompaction: {
+            stage: "compacting" as const,
+            ownerRunId: RunId.make("run:owner"),
+            compactionRunId: RunId.make("run:compact"),
+            continuationRunId: run.id,
+            providerThreadId,
+            providerInstanceId: instanceId,
+            modelSelection: run.modelSelection,
+          },
+        },
+        providerTurns: droppedTurns,
+      },
+      now,
+    )?.id,
+    run.id,
+  );
+});
+
 it("continues a live turn whose session the adapter never marked running", () => {
   const projection = makeProjection();
   const withSessionStatus = (status: string) =>
@@ -559,6 +604,11 @@ it.effect.each([
               ]
             : [],
       } as unknown as OrchestrationV2ThreadProjection;
+      const continuation = { ...projection.runs[0]!, agentCompactionPhase: "continue" as const };
+      assert.equal(
+        restartContinuationRun({ ...projection, runs: [continuation] }, now)?.id,
+        wakes ? runId : undefined,
+      );
       for (const trigger of ["startup", "shutdown"] as const) {
         const commits: Parameters<EventSink.EventSinkV2["Service"]["commitCommand"]>[0][] = [];
         const writes: Parameters<EventSink.EventSinkV2["Service"]["writeWithEffects"]>[0][] = [];

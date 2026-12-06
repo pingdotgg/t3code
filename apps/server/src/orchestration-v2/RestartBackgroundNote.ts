@@ -278,10 +278,14 @@ export function isAwaitedWork(work: Pick<Work, "kind" | "awaited">): boolean {
 }
 
 export function runOutcome(
-  run: Pick<OrchestrationV2Run, "status" | "restartCancelledBackgroundWork">,
+  run: Pick<
+    OrchestrationV2Run,
+    "status" | "restartCancelledBackgroundWork" | "agentCompactionContinuationDropped"
+  >,
 ): OrchestrationV2Run["status"] {
   return (run.status === "completed" || run.status === "cancelled") &&
-    (run.restartCancelledBackgroundWork ?? []).some(isAwaitedWork)
+    (run.agentCompactionContinuationDropped ||
+      (run.restartCancelledBackgroundWork ?? []).some(isAwaitedWork))
     ? "interrupted"
     : run.status;
 }
