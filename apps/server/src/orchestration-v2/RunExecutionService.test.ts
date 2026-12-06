@@ -92,7 +92,12 @@ const layerRunExecutionTest = RunExecutionService.layer.pipe(
     Layer.mergeAll(
       McpAppModelContext.layerEmpty,
       PreviewAgentActivity.layer,
-      Layer.mock(CheckpointService.CheckpointServiceV2)({ captureBaseline: () => Effect.void }),
+      Layer.mock(CheckpointService.CheckpointServiceV2)({
+        captureBaseline: (input) =>
+          Effect.sync(() => {
+            assert.strictEqual(input.startOrdinalWithinScope, input.ordinalWithinScope + 1);
+          }),
+      }),
       layerTurnItemPositionsTest,
       mockEventSink({}),
       IdAllocator.layer,
@@ -1418,7 +1423,12 @@ it.effect("ingests new member threads of an owned child after the root turn term
           }),
           McpAppModelContext.layerEmpty,
           PreviewAgentActivity.layer,
-          Layer.mock(CheckpointService.CheckpointServiceV2)({ captureBaseline: () => Effect.void }),
+          Layer.mock(CheckpointService.CheckpointServiceV2)({
+            captureBaseline: (input) =>
+              Effect.sync(() => {
+                assert.strictEqual(input.startOrdinalWithinScope, input.ordinalWithinScope + 1);
+              }),
+          }),
           layerTurnItemPositionsTest,
           mockEventSink({
             write: () => Effect.succeed([]),
@@ -3333,7 +3343,12 @@ function captureRootRunTermination(input: {
           Layer.mock(McpAppModelContext.McpAppModelContext)({
             forThread: () => input.appContext ?? Effect.succeed([]),
           }),
-          Layer.mock(CheckpointService.CheckpointServiceV2)({ captureBaseline: () => Effect.void }),
+          Layer.mock(CheckpointService.CheckpointServiceV2)({
+            captureBaseline: (input) =>
+              Effect.sync(() => {
+                assert.strictEqual(input.startOrdinalWithinScope, input.ordinalWithinScope + 1);
+              }),
+          }),
           layerTurnItemPositionsTest,
           mockEventSink({
             write: (payload) =>
@@ -3916,7 +3931,12 @@ function runBackgroundItemScenario(
         Layer.mergeAll(
           McpAppModelContext.layerEmpty,
           Layer.succeed(PreviewAgentActivity.PreviewAgentActivity, previewActivity),
-          Layer.mock(CheckpointService.CheckpointServiceV2)({ captureBaseline: () => Effect.void }),
+          Layer.mock(CheckpointService.CheckpointServiceV2)({
+            captureBaseline: (input) =>
+              Effect.sync(() => {
+                assert.strictEqual(input.startOrdinalWithinScope, input.ordinalWithinScope + 1);
+              }),
+          }),
           layerTurnItemPositionsTest,
           mockEventSink({
             ...(coordinator === undefined
