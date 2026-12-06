@@ -200,6 +200,8 @@ For mobile verification, a missing or outdated native client is an install step,
 - Merge into `main` once a review of the current HEAD reaches the Accept verdict in [Merge review](#merge-review). Passing checks alone are not a review.
 - Conventional commit titles, plain language: `fix(web): new threads no longer spike CPU`.
 - Body: the problem in a sentence or two, then how you fixed it. End with the model and harness that did the work.
+- Never include local absolute filesystem paths, OS usernames, or hostnames in GitHub PR descriptions, comments, reviews, or issues. Use repository-relative paths or neutral placeholders such as `<worktree>`.
+- When a maintainer's review explicitly requests live verification and an evidence comment, both are already authorized. Run the verification and post the evidence directly on the target PR; do not ask permission again or create throwaway PRs or branches for testing.
 - UI changes need before/after images. Motion or timing needs a short video.
 - Upload PR evidence to GitHub. Never commit PR-only screenshots or assets such as `.github/pr-assets/`.
 - One request is one PR. Split it only when the maintainer asks.
