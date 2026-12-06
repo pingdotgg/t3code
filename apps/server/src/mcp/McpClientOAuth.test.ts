@@ -421,20 +421,27 @@ it.effect("finds metadata under an issuer's path and in a sign-in challenge", ()
   }).pipe(Effect.scoped, Effect.provide(layer)),
 );
 
-it.effect("offers no sign-in where it can't get a client", () =>
+it.effect("leaves a server on its Authorization header where it can't get a client", () =>
   Effect.gen(function* () {
     const mock = yield* oauthServer({ noRegistration: true });
     const oauth = yield* McpClientOAuth.McpClientOAuth;
+    const header = [{ name: "Authorization", value: "Bearer pat", sensitive: true }];
+    const withHeader: ResolvedMcpServer = {
+      name: "with-header",
+      transport: { type: "http", url: mock.url, headers: header },
+    };
+    assert.strictEqual(yield* oauth.status(withHeader), "noSignIn");
+    // Without a header, the sign-in it offers says to add a client ID.
     const unregistered: ResolvedMcpServer = {
       name: "unregistered",
       transport: { type: "http", url: mock.url, headers: [] },
     };
-    assert.strictEqual(yield* oauth.status(unregistered), "noSignIn");
+    assert.strictEqual(yield* oauth.status(unregistered), "signedOut");
     const refused = yield* Effect.flip(oauth.start(unregistered));
     assert.include(refused.detail, "needs a client you register");
     const configured: ResolvedMcpServer = {
       name: "configured",
-      transport: { type: "http", url: mock.url, headers: [], oauth: { clientId: "mine" } },
+      transport: { type: "http", url: mock.url, headers: header, oauth: { clientId: "mine" } },
     };
     assert.strictEqual(yield* oauth.status(configured), "signedOut");
   }).pipe(Effect.scoped, Effect.provide(layer)),
