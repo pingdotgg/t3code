@@ -47,6 +47,7 @@ import {
   isLayoutTabSelected,
   readSelectedLayoutTabIds,
 } from "./paneTabSelection";
+import type { WorkspaceTabPageKind } from "./pageRegistry";
 import { requestLayoutSurfacePlacement } from "./surfaceSync";
 
 export type LayoutDragSurface =
@@ -57,9 +58,7 @@ export type LayoutDragSurface =
 export type LayoutDragSource =
   | { kind: "tab"; tabId: string; tabIds?: readonly string[] }
   | { kind: "thread"; threadRef: ScopedThreadRef }
-  | { kind: "pull-requests" }
-  | { kind: "issues" }
-  | { kind: "workflows" }
+  | { kind: WorkspaceTabPageKind }
   | {
       kind: "surface";
       threadRef: ScopedThreadRef;
@@ -345,15 +344,15 @@ export function layoutDragContent(source: LayoutDragContentSource): LayoutTabCon
   if (source.kind === "thread") {
     return { kind: "chat", target: { kind: "server", threadRef: source.threadRef } };
   }
-  if (source.kind === "pull-requests") return { kind: "pull-requests" };
-  if (source.kind === "issues") return { kind: "issues" };
-  if (source.kind === "workflows") return { kind: "workflows" };
   if (source.kind === "new-tab") return source.content;
-  return {
-    kind: "surface",
-    threadRef: layoutDragSurfaceOwner(source),
-    surfaceId: source.surface.id,
-  };
+  if (source.kind === "surface") {
+    return {
+      kind: "surface",
+      threadRef: layoutDragSurfaceOwner(source),
+      surfaceId: source.surface.id,
+    };
+  }
+  return { kind: source.kind };
 }
 
 function layoutDragSurfaceOwner(source: Extract<LayoutDragSource, { kind: "surface" }>) {

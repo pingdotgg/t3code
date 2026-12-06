@@ -4,6 +4,8 @@ import type { ScopedThreadRef } from "@t3tools/contracts";
 import { dismissContextMenu } from "../contextMenuFallback";
 import { findLayoutTab, selectFocusedTab } from "../layout/layoutModel";
 import { selectIntendedLayout, useLayoutStore } from "../layout/layoutStore";
+import { layoutRoutePage } from "../layout/pageNavigation";
+import { isWorkspaceTabPageKind } from "../layout/pageRoutes";
 import { useRightPanelStore } from "../rightPanelStore";
 
 const AREA_SELECTOR = "[data-workspace-area]";
@@ -369,10 +371,7 @@ export function createWorkspaceFocusController(doc: Document) {
         ? (candidates.find((element) => element.dataset.workspaceArea === "composer") ??
           candidates.find(
             (element) =>
-              element.dataset.workspaceArea === "pull-requests" ||
-              element.dataset.workspaceArea === "issues" ||
-              element.dataset.workspaceArea === "workflows" ||
-              element.matches("main"),
+              isWorkspaceTabPageKind(element.dataset.workspaceArea) || element.matches("main"),
           ) ??
           candidates.find((element) => element.dataset.workspaceArea === "conversation") ??
           candidates.find((element) => element.dataset.workspaceArea === "panel") ??
@@ -675,12 +674,9 @@ export function startWorkspaceFocus(router: AnyRouter): () => void {
     }
   });
   const stopRoute = router.subscribe("onResolved", ({ fromLocation, toLocation }) => {
-    if (toLocation.pathname === "/pull-requests" && fromLocation?.pathname !== "/pull-requests")
-      requestWorkspaceFocus({ area: "pull-requests" });
-    if (toLocation.pathname === "/issues" && fromLocation?.pathname !== "/issues")
-      requestWorkspaceFocus({ area: "issues" });
-    if (toLocation.pathname === "/workflows" && fromLocation?.pathname !== "/workflows")
-      requestWorkspaceFocus({ area: "workflows" });
+    const page = layoutRoutePage(toLocation);
+    if (page && fromLocation?.pathname !== toLocation.pathname)
+      requestWorkspaceFocus({ area: page.kind });
   });
   return () => {
     stopPanels();

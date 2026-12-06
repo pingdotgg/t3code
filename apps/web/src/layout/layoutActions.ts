@@ -9,7 +9,7 @@ import {
   terminalTitlesForThreadSurface,
 } from "../components/ThreadSurfaceTab";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { useClosedViewStore, WORKFLOWS_PAGE_REF } from "../closedViewStore";
+import { useClosedViewStore } from "../closedViewStore";
 import { DraftId, useComposerDraftStore } from "../composerDraftStore";
 import { confirmTerminalClose } from "../lib/terminalCloseConfirm";
 import { readLocalApi } from "../localApi";
@@ -19,6 +19,7 @@ import {
   createLayoutLauncherContent,
   findLayoutTab,
   findLayoutTabByContent,
+  isLayoutPageContent,
   selectFocusedChatTab,
   selectFocusedTab,
   type LayoutLauncherContent,
@@ -31,9 +32,9 @@ import {
   readSelectedLayoutTabIds,
 } from "./paneTabSelection";
 import { readThreadLineage } from "../state/entities";
-import { ISSUES_PANEL_REF, PULL_REQUESTS_PANEL_REF } from "../rightPanelStore";
 import type { ThreadRouteTarget } from "../threadRoutes";
 import { useLayoutStore } from "./layoutStore";
+import { isWorkspaceTabPageKind, WORKSPACE_PAGE_ROUTES } from "./pageRoutes";
 import { followLayoutCompanions, restoreThreadSidePaneFill } from "./openRules";
 import type { LauncherSurfaceKind } from "../components/SurfaceLauncher";
 import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts";
@@ -150,6 +151,21 @@ export function splitLayoutTab(tabId: string, side: "right" | "down"): void {
   openLayoutNewTab(side === "right" ? "new-column" : "split-down");
 }
 
+function rememberClosedPage(
+  content: LayoutTabContent,
+  location: { pane: { id: string }; tabIndex: number },
+): void {
+  if (!isLayoutPageContent(content) || !isWorkspaceTabPageKind(content.kind)) return;
+  useClosedViewStore.getState().remember({
+    kind: "page",
+    threadRef: WORKSPACE_PAGE_ROUTES[content.kind].closedViewRef,
+    page: content.kind,
+    ...(content.href === undefined ? {} : { href: content.href }),
+    paneId: location.pane.id,
+    index: location.tabIndex,
+  });
+}
+
 /**
  * A user's close of any tab (its close button, middle click, its menu,
  * cmd+W). A surface asks first where it runs something (a terminal, a
@@ -208,26 +224,7 @@ export function closeLayoutTabByUser(tabId: string, options: { bulk?: boolean } 
       return;
     }
   }
-  if (
-    location &&
-    (tab?.content.kind === "issues" ||
-      tab?.content.kind === "pull-requests" ||
-      tab?.content.kind === "workflows")
-  ) {
-    useClosedViewStore.getState().remember({
-      kind: "page",
-      threadRef:
-        tab.content.kind === "issues"
-          ? ISSUES_PANEL_REF
-          : tab.content.kind === "pull-requests"
-            ? PULL_REQUESTS_PANEL_REF
-            : WORKFLOWS_PAGE_REF,
-      page: tab.content.kind,
-      ...(tab.content.href === undefined ? {} : { href: tab.content.href }),
-      paneId: location.pane.id,
-      index: location.tabIndex,
-    });
-  }
+  if (location && tab) rememberClosedPage(tab.content, location);
   store.closeTabByUser(tabId);
 }
 
@@ -326,24 +323,8 @@ export function closeLayoutTabsByUser(tabIds: readonly string[]): void {
             ...(target.kind === "draft" ? { draftId: target.draftId } : {}),
           });
         }
-      } else if (
-        tab.content.kind === "issues" ||
-        tab.content.kind === "pull-requests" ||
-        tab.content.kind === "workflows"
-      ) {
-        useClosedViewStore.getState().remember({
-          kind: "page",
-          threadRef:
-            tab.content.kind === "issues"
-              ? ISSUES_PANEL_REF
-              : tab.content.kind === "pull-requests"
-                ? PULL_REQUESTS_PANEL_REF
-                : WORKFLOWS_PAGE_REF,
-          page: tab.content.kind,
-          ...(tab.content.href === undefined ? {} : { href: tab.content.href }),
-          paneId: location.pane.id,
-          index: location.tabIndex,
-        });
+      } else {
+        rememberClosedPage(tab.content, location);
       }
     };
     // Remember inactive non-surfaces first, then close surfaces (active surface's thread last),
