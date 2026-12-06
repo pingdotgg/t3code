@@ -122,7 +122,7 @@ const decodeMembers = Schema.decodeUnknownResult(
         uniqueName: Schema.String,
         displayName: Schema.optional(Schema.NullOr(Schema.String)),
         imageUrl: Schema.optional(Schema.NullOr(Schema.String)),
-        isContainer: Schema.optional(Schema.Boolean),
+        isContainer: Schema.optional(Schema.NullOr(Schema.Boolean)),
       }),
     }),
   ),
