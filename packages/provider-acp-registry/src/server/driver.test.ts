@@ -549,7 +549,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     const offersLogin = process.argv[3] && (params.clientInfo?.name !== "t3-code-session-manager" || params.clientCapabilities?.auth?.terminal);
     send({
       id,
-      result: { protocolVersion: 1, agentCapabilities: { loadSession: !!process.argv[3], sessionCapabilities:{list:{},delete:{}},auth:{logout:{}},providers:{} }, authMethods: offersLogin ? [{id:"login", name:"Sign in", type:"terminal"}] : [], agentInfo: { name: "fake", version: "1.5.9" } },
+      result: { protocolVersion: 1, agentCapabilities: { loadSession: !!process.argv[3], sessionCapabilities:{...(process.argv[4] === "load-only" ? {} : {list:{}}),delete:{}},auth:{logout:{}},providers:{} }, authMethods: offersLogin ? [{id:"login", name:"Sign in", type:"terminal"}] : [], agentInfo: { name: "fake", version: "1.5.9" } },
     });
   } else if (method === "session/load") {
     send(readFileSync(process.argv[3], "utf8") === "valid" && params.sessionId !== "excluded"
@@ -908,7 +908,15 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
           mode === "credentials" ? [] : null;
         const instance = yield* createRegistryInstance(
           ProviderInstanceId.make(mode === "credentials" ? "credentials" : "lookup"),
-          { command: process.execPath, args: [agent, path.join(cwd, "models"), credential] },
+          {
+            command: process.execPath,
+            args: [
+              agent,
+              path.join(cwd, "models"),
+              credential,
+              mode === "credentials" ? "load-only" : "list",
+            ],
+          },
           "1.0.0",
           undefined,
           true,
@@ -935,7 +943,7 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
         expect(yield* fs.exists(credential + ".created")).toBe(false);
         viewed = [
           { nativeId: "excluded", cwd },
-          { nativeId: "secondary", cwd },
+          ...(mode === "credentials" ? [{ nativeId: "secondary", cwd }] : []),
         ];
         const denied = yield* instance.snapshot.streamChanges.pipe(
           Stream.filter(
@@ -945,8 +953,10 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
           Effect.forkScoped({ startImmediately: true }),
         );
         yield* instance.snapshot.refresh.pipe(Effect.provideService(ExplicitProviderRefresh, true));
-        const reads = yield* changes.pipe(Stream.take(2), Stream.runCollect);
-        expect(reads.map((read) => read.nativeId).sort()).toEqual(["excluded", "secondary"]);
+        const reads = yield* changes.pipe(Stream.take(viewed.length), Stream.runCollect);
+        expect(reads.map((read) => read.nativeId).sort()).toEqual(
+          viewed.map((session) => session.nativeId),
+        );
         expect(reads[0]?.isSessionAccessDenied("excluded")).toBe(true);
         const restricted = Option.getOrThrow(yield* Fiber.join(denied));
         expect(restricted.auth.status).not.toBe("unauthenticated");

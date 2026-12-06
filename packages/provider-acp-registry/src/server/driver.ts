@@ -902,11 +902,13 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
       const viewed = (sessions ?? []).filter(
         (session) => !confirmedAuthentication.isSessionAccessDenied(session.nativeId),
       );
+      let verifiedAnotherSession = false;
       for (const session of viewed.slice(1)) {
         const readable = yield* verifySessionRead(session.nativeId, session.cwd, false).pipe(
           Effect.orElseSucceed(() => false),
         );
         yield* publishRead(session.nativeId, readable);
+        verifiedAnotherSession ||= readable;
       }
       const recoveredSessionId = yield* confirmedAuthentication.recoveredSession;
       if (
@@ -1003,6 +1005,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
             ...(existingSessionId && recordProbeRead
               ? {
                   existingSessionId,
+                  verifiedAnotherSession,
                   onSessionRead: Effect.fn("AcpRegistryDriver.recordSessionProbe")(
                     function* (error) {
                       if (error === undefined || isAcpSessionAccessDenied(error)) {

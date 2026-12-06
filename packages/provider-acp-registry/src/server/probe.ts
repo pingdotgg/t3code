@@ -446,6 +446,7 @@ export interface AcpRegistryModelDiscovery {
 }
 
 export interface AcpRegistryConfigurationProbeInput {
+  readonly verifiedAnotherSession?: boolean;
   readonly requireDisposableSession?: boolean;
   readonly existingSessionId?: string;
   readonly onSessionRead?: (error?: EffectAcpErrors.AcpError) => Effect.Effect<void>;
@@ -698,6 +699,7 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
       if (Result.isFailure(startResult)) {
         const initialized = yield* Ref.get(initialization);
         const read =
+          !input.verifiedAnotherSession &&
           startResult.failure._tag === "AcpRequestError" &&
           startResult.failure.code === -32000 &&
           initialized?.agentCapabilities?.sessionCapabilities?.list != null
@@ -709,7 +711,9 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
             authMethods: normalizeAcpRegistryAuthMethods(initialized?.authMethods, resolved.spawn),
             authAction: yield* Ref.get(authActionRef),
             initialized,
-            canReadSessions: read !== undefined && Result.isSuccess(read),
+            canReadSessions:
+              input.verifiedAnotherSession === true ||
+              (read !== undefined && Result.isSuccess(read)),
             operation: input.existingSessionId ? "reopen" : "create",
           },
         );
