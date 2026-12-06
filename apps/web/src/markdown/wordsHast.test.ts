@@ -201,6 +201,18 @@ describe("wordsHast", () => {
     expect(html.match(/<svg /g)).toHaveLength(2);
     expect(html).toContain('aria-label="x^2 \\text{ for } n"');
     expect(html).toContain('style="white-space:pre"> for </text>');
+    for (const [source, expected] of [
+      ["$x^2$", '<p dir="ltr">$x^2$</p>'],
+      ["$$\n\\frac{a}{b}\n$$", '<p dir="ltr">$$\n\\frac{a}{b}\n$$</p>'],
+      ["\\(x^2\\)", '<p dir="ltr">(x^2)</p>'],
+      ["\\[x^2\\]", '<p dir="ltr">[x^2]</p>'],
+      ["```math\nx^2\n```", '<pre><code class="language-math">x^2\n</code></pre>'],
+    ] as const) {
+      expect(wordsHtml(source, { math: true })).toContain("<svg ");
+      const userHtml = wordsHtml(source, { math: true, extensions: { userMessage: true } });
+      expect(userHtml).toBe(expected);
+      expect(userHtml).toBe(wordsHtml(source, { extensions: { userMessage: true } }));
+    }
   });
 
   it("keeps control bytes, blank lines, unclosed blocks, shell vars, and table dollars intact in math", () => {
