@@ -323,6 +323,9 @@ export function useWelcomeSetup({
       if (step === "turnOn") {
         if (!(await turnOn(provider))) return;
       } else if (step === "install") {
+        // The server picks an install stream when it is subscribed, and Set up can have moved
+        // Codex from its ChatGPT account installer to the CLI's since then.
+        appAtomRegistry.refresh(installAtom(instanceId));
         if (!(await install(provider, signal))) return;
         void refreshProviders({ environmentId, input: { instanceId } });
       } else {
