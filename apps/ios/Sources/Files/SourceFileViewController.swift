@@ -779,7 +779,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         }
         let page = FileComparisonViewController(path: path, server: latest.text, draft: draft.text,
                                                 mode: canEditDraft && changed ? merge : .inspect)
-        page.navigationItem.prompt = comparisonTitle
+        page.navigationItem.prompt = fileIdentity
         navigationController?.pushViewController(page, animated: true)
     }
 
@@ -991,7 +991,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         }
     }
 
-    private var comparisonTitle: String { "\(machine) · \((displayPath as NSString).lastPathComponent)" }
+    var fileIdentity: String { "\(machine) · \((displayPath as NSString).lastPathComponent)" }
 
     private func reviewDamage(_ damage: DamagedFile, draft: FileEdits.Draft) {
         document = nil
@@ -1002,7 +1002,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
                                                 mode: .repair(damage, draft: draft) { [weak self] page in
             self?.confirmRepair(damage, draft: draft, from: page)
         })
-        page.navigationItem.prompt = comparisonTitle
+        page.navigationItem.prompt = fileIdentity
         navigationController?.pushViewController(page, animated: true)
     }
 

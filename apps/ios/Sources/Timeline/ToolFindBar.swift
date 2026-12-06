@@ -59,7 +59,7 @@ final class ToolFindBar: FindBar {
     private var needsReveal: Bool { !revealResult && !matchVisible }
     private var replacingAll: Task<Void, Never>?
     var onReplacementError: ((String) -> Void)?
-    weak var replacementOwner: UIViewController?
+    weak var replacementOwner: SourceFileViewController?
 
     init(text: any FindText) {
         self.text = text

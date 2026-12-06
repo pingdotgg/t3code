@@ -68,7 +68,7 @@ final class SourceReplacement: UIStackView {
     }
 
     // Menu titles can truncate the change. Keep the full, quoted values in the file pane.
-    func confirm(in owner: UIViewController, query: TimelineQuery, count: Int, apply: @escaping (String) -> Void) {
+    func confirm(in owner: SourceFileViewController, query: TimelineQuery, count: Int, apply: @escaping (String) -> Void) {
         guard let navigation = owner.navigationController, navigation.topViewController === owner else { return }
         let value = field.text ?? ""
         let action = value.isEmpty ? String(localized: "Delete") : String(localized: "Replace All")
@@ -82,12 +82,12 @@ final class SourceReplacement: UIStackView {
         let method = query.matchEnd ? String(localized: "Whole Words")
             : query.matchStart ? String(localized: "Starts With") : String(localized: "Contains")
         let matchCase = query.options.contains(.caseInsensitive) ? String(localized: "Off") : String(localized: "On")
-        let options = method + " · " + String(localized: "Match Case") + " (\(matchCase))"
+        let find = String(localized: "Find") + " · " + method + " · " + String(localized: "Match Case") + " (\(matchCase))"
         page.sections = [.init(nil, [
-            .init(String(localized: "Find"), detail: query.text.debugDescription),
+            .init(find, detail: query.text.debugDescription),
             .init(String(localized: "Replacement"), detail: value.debugDescription),
-            .init(String(localized: "Search options"), detail: options),
-            .init("\(action) (\(count.formatted()))", color: value.isEmpty ? .systemRed : .systemBlue) {
+            .init("\(action) (\(count.formatted()))", detail: owner.fileIdentity,
+                  color: value.isEmpty ? .systemRed : .systemBlue) {
                 [weak page, weak owner] in
                 guard let page, let owner, let navigation = page.navigationController,
                       navigation.topViewController === page, page.viewIfLoaded?.window != nil else { return }
