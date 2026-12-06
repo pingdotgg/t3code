@@ -20,10 +20,11 @@ import { Button } from "../../components/ui/Button";
 import { environmentCatalog } from "../../connection/catalog";
 import { cn } from "../../lib/cn";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
+import { serverEnvironment } from "../../state/server";
 
 const HOP_MARK = { ok: "✓", failed: "✕", unchecked: "–" } as const;
 
-/** Same model as the web Settings row; null while connected, off, or not failed. */
+/** Same model as the web Settings row; null while connected, off, updating, or not failed. */
 export function useConnectionDiagnosis(
   environmentId: EnvironmentId,
   presentation: EnvironmentPresentation | null,
@@ -33,9 +34,15 @@ export function useConnectionDiagnosis(
     useAtomValue(environmentCatalog.stateAtom(environmentId)),
     () => AVAILABLE_CONNECTION_STATE,
   );
-  if (presentation === null || !presentation.entry.enabled) return { diagnosis: null, state };
+  const updateState = useAtomValue(serverEnvironment.updateStateAtom(environmentId));
+  const updatingServer = presentation?.entry.enabled === true && updateState.status === "running";
+  if (presentation === null || !presentation.entry.enabled || updatingServer) {
+    return { diagnosis: null, state, updatingServer };
+  }
   const phase = presentation.connection.phase;
-  if (phase === "connected" || phase === "unsupported") return { diagnosis: null, state };
+  if (phase === "connected" || phase === "unsupported") {
+    return { diagnosis: null, state, updatingServer };
+  }
   const relayOnly =
     connectionRoutes(presentation.entry).length === 1 && hasRelayRoute(presentation.entry);
   const diagnosis = presentConnectionDiagnosis(
@@ -48,7 +55,7 @@ export function useConnectionDiagnosis(
     },
     messages,
   );
-  return { diagnosis, state };
+  return { diagnosis, state, updatingServer };
 }
 
 export function ConnectionDiagnosisDetails(props: {
