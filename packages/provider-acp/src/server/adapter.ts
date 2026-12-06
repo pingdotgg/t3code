@@ -496,6 +496,14 @@ export interface AcpAdapterV2Flavor {
    * the update says nothing about it. With this hook the goal outlives the prompt that set it:
    * the agent, not the prompt's end, says when it is over.
    */
+  /**
+   * Gives the agent's native session the thread's new title. ACP has no request for it, so only
+   * a flavor whose agent takes a title some other way has this.
+   */
+  readonly applyThreadTitle?: (input: {
+    readonly sessionId: string;
+    readonly title: string;
+  }) => Effect.Effect<void, EffectAcpErrors.AcpError>;
   readonly readGoal?: (
     notification: EffectAcpSchema.SessionNotification,
   ) => OrchestrationV2ProviderGoal | null | undefined;
@@ -12769,6 +12777,22 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   }
                   yield* rearmDeferredFinalize(context);
                   return { matched: [...new Set(taskIds)] };
+                }),
+              }),
+          ...(flavor.applyThreadTitle === undefined
+            ? {}
+            : {
+                applyThreadTitle: Effect.fn("AcpAdapterV2.applyThreadTitle")(function* ({
+                  providerThread,
+                  title,
+                }: {
+                  readonly providerThread: OrchestrationV2ProviderThread;
+                  readonly title: string;
+                }) {
+                  const sessionId = providerThread.nativeThreadRef?.nativeId;
+                  if (sessionId == null || flavor.applyThreadTitle === undefined) return;
+                  // A title the agent did not take is only missing there; the thread keeps it.
+                  yield* flavor.applyThreadTitle({ sessionId, title }).pipe(Effect.ignore);
                 }),
               }),
           interruptTurn: Effect.fn("AcpAdapterV2.interruptTurn")(
