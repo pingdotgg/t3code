@@ -3,7 +3,11 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { previewThreads } from "../threadRowPreviewThreads.ts";
 // Through the entry apps import, which evaluates threadListV2.ts before threadList.ts.
-import { buildThreadListV2Items, buildThreadListV2ListItems } from "./threadList.ts";
+import {
+  buildThreadListV2Items,
+  buildThreadListV2ListItems,
+  partitionThreadList,
+} from "./threadList.ts";
 
 const NOW = "2026-06-02T00:00:00.000Z";
 const [pinned, active, working, settledOpen, settledOther] = previewThreads({
@@ -62,5 +66,17 @@ describe("buildThreadListV2Items", () => {
       "v2-settled-shelf",
       settledOpen!.id,
     ]);
+  });
+});
+
+describe("partitionThreadList snoozed shelf", () => {
+  it("orders threads that wake together the same whatever order they arrive in", () => {
+    const wakeAt = "2026-06-03T09:00:00.000Z";
+    const first = { ...active!, snoozedAt: NOW, snoozedUntil: wakeAt };
+    const second = { ...working!, snoozedAt: NOW, snoozedUntil: wakeAt };
+    const order = (threads: ReadonlyArray<typeof first>) =>
+      partitionThreadList({ threads, now: NOW }).snoozedThreads.map((thread) => thread.id);
+
+    expect(order([first, second])).toEqual(order([second, first]));
   });
 });
