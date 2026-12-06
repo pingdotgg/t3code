@@ -17,6 +17,8 @@ import { antigravityManagedPath, antigravityProfileRoot } from "./AntigravityPro
 const ERROR_STEP_TYPE = 17;
 // CORTEX_STEP_TYPE_PLANNER_RESPONSE: the model answered within this turn.
 const PLANNER_RESPONSE_STEP_TYPE = 15;
+// CORTEX_STEP_TYPE_USER_INPUT: marks the start of a user prompt, bounding prior wakes.
+const USER_INPUT_STEP_TYPE = 14;
 // CORTEX_STEP_STATUS_DONE.
 const DONE_STEP_STATUS = 3;
 // The harness error text leads the payload; a Go stack trace follows it.
@@ -79,6 +81,7 @@ const GO_DURATION_UNIT_MS: Record<string, number> = {
 const NATIVE_SESSION_ID = /^[\w-]+$/;
 
 interface LastStep {
+  readonly index: number;
   readonly type: number;
   readonly status: number | null;
   readonly payload: Uint8Array | null;
@@ -102,11 +105,23 @@ const readSteps = <A>(file: string, read: (database: NodeSqlite.DatabaseSync) =>
       const database = new NodeSqlite.DatabaseSync(file, { readOnly: true });
       try {
         database.exec("PRAGMA busy_timeout = 100");
-        const hasSteps =
-          database
-            .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'steps'")
-            .get() !== undefined;
-        return hasSteps ? read(database) : undefined;
+        // Hold one read snapshot across upper-bound, step, and progress queries.
+        database.exec("BEGIN");
+        try {
+          const hasSteps =
+            database
+              .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'steps'")
+              .get() !== undefined;
+          return hasSteps ? read(database) : undefined;
+        } finally {
+          if (database.isTransaction) {
+            try {
+              database.exec("ROLLBACK");
+            } catch {
+              // Preserve any original read failure if SQLite already ended the transaction.
+            }
+          }
+        }
       } finally {
         database.close();
       }
@@ -119,31 +134,124 @@ const lastStepIndex = (database: NodeSqlite.DatabaseSync) => {
   return typeof index === "number" ? index : -1;
 };
 
+interface StepInspection {
+  readonly newest: LastStep;
+  readonly selected: LastStep | undefined;
+  readonly hasPlannerResponseAfterBound: boolean;
+  readonly progressLowerBound: number;
+}
+
+const parseStep = (
+  row: Record<string, unknown> | undefined,
+  reachedModel: boolean,
+): LastStep | undefined => {
+  if (typeof row?.idx !== "number" || typeof row?.type !== "number") return undefined;
+  return {
+    index: row.idx,
+    type: row.type,
+    status: typeof row.status === "number" ? row.status : null,
+    payload: row.payload instanceof Uint8Array ? row.payload : null,
+    reachedModel,
+  };
+};
+
 // The final step is the current prompt's own; whether the model answered spans the whole turn.
-const lastStepAfter =
-  (index: number, turnStartIndex: number) =>
-  (database: NodeSqlite.DatabaseSync): LastStep | undefined => {
+const inspectStepsAfter =
+  (
+    startIndex: number,
+    turnStartIndex: number,
+    ignoreErrorAtOrBefore?: number,
+    ignoreTurnEvidenceAtOrBefore?: number,
+    stopBeforeUserInputAfterIndex?: number,
+    requireUserInputUpperBound?: boolean,
+  ) =>
+  (database: NodeSqlite.DatabaseSync): StepInspection | undefined => {
     const hasStatus =
       database.prepare("SELECT 1 FROM pragma_table_info('steps') WHERE name = 'status'").get() !==
       undefined;
-    const row = database
-      .prepare(
-        `SELECT step_type AS type, ${hasStatus ? "status" : "NULL"} AS status,
+    const nextUserInputRow =
+      stopBeforeUserInputAfterIndex === undefined
+        ? undefined
+        : database
+            .prepare("SELECT min(idx) AS idx FROM steps WHERE idx > ? AND step_type = ?")
+            .get(stopBeforeUserInputAfterIndex, USER_INPUT_STEP_TYPE);
+    const maxExclusiveIndex =
+      typeof nextUserInputRow?.idx === "number" ? nextUserInputRow.idx : undefined;
+    if (requireUserInputUpperBound === true && maxExclusiveIndex === undefined) {
+      return undefined;
+    }
+    const selectStep = (whereClause: string) =>
+      database.prepare(
+        `SELECT idx, step_type AS type, ${hasStatus ? "status" : "NULL"} AS status,
            substr(step_payload, 1, ?) AS payload
-         FROM steps WHERE idx > ? ORDER BY idx DESC LIMIT 1`,
-      )
-      .get(MAX_ERROR_PAYLOAD_BYTES, index);
-    if (typeof row?.type !== "number") return undefined;
-    const reachedModel =
+         FROM steps WHERE ${whereClause} ORDER BY idx DESC LIMIT 1`,
+      );
+    const newestRow =
+      maxExclusiveIndex === undefined
+        ? selectStep("idx > ?").get(MAX_ERROR_PAYLOAD_BYTES, startIndex)
+        : selectStep("idx > ? AND idx < ?").get(
+            MAX_ERROR_PAYLOAD_BYTES,
+            startIndex,
+            maxExclusiveIndex,
+          );
+    if (typeof newestRow?.idx !== "number" || typeof newestRow?.type !== "number") return undefined;
+    const errorLowerBound =
+      ignoreErrorAtOrBefore === undefined
+        ? startIndex
+        : Math.max(startIndex, ignoreErrorAtOrBefore);
+    const effectiveTurnStartIndex =
+      ignoreTurnEvidenceAtOrBefore === undefined
+        ? turnStartIndex
+        : Math.max(turnStartIndex, ignoreTurnEvidenceAtOrBefore);
+    const errorRow =
+      newestRow.type === ERROR_STEP_TYPE && newestRow.idx > errorLowerBound
+        ? newestRow
+        : maxExclusiveIndex === undefined
+          ? selectStep("idx > ? AND step_type = ?").get(
+              MAX_ERROR_PAYLOAD_BYTES,
+              errorLowerBound,
+              ERROR_STEP_TYPE,
+            )
+          : selectStep("idx > ? AND idx < ? AND step_type = ?").get(
+              MAX_ERROR_PAYLOAD_BYTES,
+              errorLowerBound,
+              maxExclusiveIndex,
+              ERROR_STEP_TYPE,
+            );
+    const reachedModelBefore = (stepIndex: number) =>
       database
-        .prepare("SELECT 1 FROM steps WHERE idx > ? AND step_type = ? LIMIT 1")
-        .get(turnStartIndex, PLANNER_RESPONSE_STEP_TYPE) !== undefined;
-    return {
-      type: row.type,
-      status: typeof row.status === "number" ? row.status : null,
-      payload: row.payload instanceof Uint8Array ? row.payload : null,
-      reachedModel,
-    };
+        .prepare("SELECT 1 FROM steps WHERE idx > ? AND idx < ? AND step_type = ? LIMIT 1")
+        .get(effectiveTurnStartIndex, stepIndex, PLANNER_RESPONSE_STEP_TYPE) !== undefined;
+    const newest = parseStep(
+      newestRow,
+      newestRow.type === ERROR_STEP_TYPE ? reachedModelBefore(newestRow.idx) : false,
+    );
+    if (newest === undefined) return undefined;
+    const errorStep =
+      typeof errorRow?.idx === "number" && typeof errorRow?.type === "number"
+        ? errorRow === newestRow
+          ? newest
+          : parseStep(
+              errorRow,
+              errorRow.type === ERROR_STEP_TYPE ? reachedModelBefore(errorRow.idx) : false,
+            )
+        : undefined;
+    const selected =
+      errorStep ??
+      (newest.type === ERROR_STEP_TYPE && newest.index <= errorLowerBound ? undefined : newest);
+    const progressLowerBound =
+      ignoreTurnEvidenceAtOrBefore === undefined
+        ? errorLowerBound
+        : Math.max(errorLowerBound, ignoreTurnEvidenceAtOrBefore);
+    const hasPlannerResponseAfterBound =
+      (maxExclusiveIndex === undefined
+        ? database
+            .prepare("SELECT 1 FROM steps WHERE idx > ? AND step_type = ? LIMIT 1")
+            .get(progressLowerBound, PLANNER_RESPONSE_STEP_TYPE)
+        : database
+            .prepare("SELECT 1 FROM steps WHERE idx > ? AND idx < ? AND step_type = ? LIMIT 1")
+            .get(progressLowerBound, maxExclusiveIndex, PLANNER_RESPONSE_STEP_TYPE)) !== undefined;
+    return { newest, selected, hasPlannerResponseAfterBound, progressLowerBound };
   };
 
 function resetAtFrom(text: string, now: DateTime.Utc | undefined): string | undefined {
@@ -217,6 +325,7 @@ function turnFailure(
       readonly failure: OrchestrationV2ProviderFailure;
       readonly threadDisposition: "reusable" | "broken";
       readonly resumeWith?: string;
+      readonly evidenceId?: number;
     }
   | undefined {
   const errorText =
@@ -225,10 +334,11 @@ function turnFailure(
       : undefined;
   // The agent maps only the SDK's QUOTA_EXHAUSTED stop reason to `refusal`.
   if (errorText === undefined && stopReason !== "refusal") return undefined;
+  const evidence = step?.type === ERROR_STEP_TYPE ? { evidenceId: step.index } : {};
   const text = errorText ?? "";
   const apiError = API_ERROR.exec(text) ?? statusError(text);
   const reusable = (failure: OrchestrationV2ProviderFailure) =>
-    ({ failure, threadDisposition: "reusable" }) as const;
+    ({ failure, threadDisposition: "reusable", ...evidence }) as const;
   if (stopReason === "refusal" || QUOTA_EXHAUSTED.test(text)) {
     return reusable(
       makeProviderFailure({
@@ -250,6 +360,7 @@ function turnFailure(
         retryable: true,
       }),
       threadDisposition: "broken",
+      ...evidence,
     };
   }
   const verification = verificationErrorInfo(text);
@@ -284,16 +395,34 @@ function turnFailure(
     resetAt: resetAtFrom(text, now) ?? null,
   });
   return transientNotFound
-    ? { failure, threadDisposition: "reusable", resumeWith: "continue" }
+    ? { failure, threadDisposition: "reusable", resumeWith: "continue", ...evidence }
     : reusable(failure);
 }
 
+const isMissingPath = (filePath: string) =>
+  NodeFSP.lstat(filePath).then(
+    () => false,
+    (error: unknown) =>
+      typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT",
+  );
+
 const conversationSegments = ["antigravity-acp", "conversations"];
 
-type PromptOutcomeCheck = (
+type PromptOutcomeCheck = ((
   result: EffectAcpSchema.PromptResponse,
-  options?: { readonly retired?: boolean },
-) => Effect.Effect<ReturnType<typeof turnFailure> | "completed">;
+  options?: {
+    readonly retired?: boolean;
+    readonly reportProgress?: boolean;
+    readonly ignoreErrorAtOrBefore?: number;
+    readonly ignoreTurnEvidenceAtOrBefore?: number;
+    readonly stopBeforeUserInputAfter?: () => unknown;
+    readonly requireUserInputUpperBound?: boolean;
+    readonly onStepBound?: (stepIndex: number) => void;
+  },
+) => Effect.Effect<ReturnType<typeof turnFailure> | "completed" | "inconclusive">) & {
+  readonly baselineUnavailable?: boolean;
+  readonly hasUserInputSinceBaseline?: () => Effect.Effect<boolean>;
+};
 
 interface PromptBaseline {
   readonly root: string;
@@ -303,7 +432,7 @@ interface PromptBaseline {
 }
 
 // Where each check's prompt started, so a prompt-steer can read the whole turn.
-const promptBaselines = new WeakMap<PromptOutcomeCheck, PromptBaseline>();
+const promptBaselines = new WeakMap<object, PromptBaseline>();
 
 /**
  * Antigravity reports an upstream API failure as a chat message and `end_turn`. Its
@@ -314,10 +443,22 @@ const promptBaselines = new WeakMap<PromptOutcomeCheck, PromptBaseline>();
 export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.watch")(function* (
   profileDirectory: string,
   sessionId: string,
-  turnStart?: PromptOutcomeCheck,
+  turnStart?:
+    | PromptOutcomeCheck
+    | {
+        readonly baseCheck?: unknown;
+        readonly minTurnStartIndex?: number;
+      },
 ) {
-  const typedOnly: PromptOutcomeCheck = (result) =>
-    DateTime.now.pipe(Effect.map((now) => turnFailure(result.stopReason, undefined, now)));
+  const typedOnly: PromptOutcomeCheck = Object.assign(
+    (result: EffectAcpSchema.PromptResponse) =>
+      DateTime.now.pipe(
+        Effect.map(
+          (now) => turnFailure(result.stopReason, undefined, now) ?? ("inconclusive" as const),
+        ),
+      ),
+    { baselineUnavailable: true as const },
+  );
   if (!NATIVE_SESSION_ID.test(sessionId)) return typedOnly;
   const segments = [...conversationSegments, `${sessionId}.db`];
   const before = yield* Effect.tryPromise({
@@ -328,13 +469,10 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
         return undefined;
       }
       const database = await antigravityManagedPath(root, segments, "file");
-      // A path that exists but fails the proof is a link or other foreign entry.
+      // A path that exists but fails the proof is a link or other foreign entry; only ENOENT is absent.
       if (database === undefined) {
-        const present = await NodeFSP.lstat(NodePath.join(root, ...segments)).then(
-          () => true,
-          () => false,
-        );
-        return present ? undefined : { root, identity: undefined, startIndex: -1 };
+        const missing = await isMissingPath(NodePath.join(root, ...segments));
+        return missing ? { root, identity: undefined, startIndex: -1 } : undefined;
       }
       return { root, identity: database.info, startIndex: undefined };
     },
@@ -355,8 +493,12 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
     return typedOnly;
   }
   // A turn baseline from an earlier copy of this session's log has no bearing on this one.
-  const turnBaseline = turnStart === undefined ? undefined : promptBaselines.get(turnStart);
-  const turnStartIndex =
+  const rawTurnStart =
+    turnStart !== undefined && "baseCheck" in turnStart && typeof turnStart.baseCheck === "function"
+      ? turnStart.baseCheck
+      : turnStart;
+  const turnBaseline = rawTurnStart === undefined ? undefined : promptBaselines.get(rawTurnStart);
+  const matchedTurnBaseline =
     turnBaseline !== undefined &&
     turnBaseline.root === before.root &&
     turnBaseline.sessionId === sessionId &&
@@ -364,42 +506,136 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
     (turnBaseline.identity === undefined ||
       (before.identity !== undefined &&
         turnBaseline.identity.dev === before.identity.dev &&
-        turnBaseline.identity.ino === before.identity.ino))
-      ? turnBaseline.startIndex
-      : startIndex;
-  const check: PromptOutcomeCheck = Effect.fn("AntigravityTurnOutcome.check")(function* (
-    result: EffectAcpSchema.PromptResponse,
-    options?: { readonly retired?: boolean },
-  ) {
+        turnBaseline.identity.ino === before.identity.ino));
+  const baseTurnStartIndex = matchedTurnBaseline ? turnBaseline.startIndex : startIndex;
+  const turnStartIndex =
+    matchedTurnBaseline &&
+    turnStart !== undefined &&
+    "minTurnStartIndex" in turnStart &&
+    typeof turnStart.minTurnStartIndex === "number"
+      ? Math.min(startIndex, Math.max(baseTurnStartIndex, turnStart.minTurnStartIndex))
+      : baseTurnStartIndex;
+  const lookupManagedLogAfter = Effect.fnUntraced(function* () {
     // The same file as before the prompt, or one this prompt created, still unlinked.
-    const after = yield* Effect.tryPromise({
-      try: () => antigravityManagedPath(before.root, segments, "file"),
+    const afterPath = NodePath.join(before.root, ...segments);
+    const afterLookup = yield* Effect.tryPromise({
+      try: async () => {
+        const managed = await antigravityManagedPath(before.root, segments, "file");
+        if (managed !== undefined) return { _tag: "managed" as const, file: managed };
+        if (before.identity !== undefined) return { _tag: "unreadable" as const };
+        const missing = await isMissingPath(afterPath);
+        return missing ? { _tag: "absent" as const } : { _tag: "unreadable" as const };
+      },
       catch: sessionLogError,
-    }).pipe(Effect.orElseSucceed(() => undefined));
+    }).pipe(Effect.orElseSucceed(() => ({ _tag: "unreadable" as const })));
     const sameFile =
-      after !== undefined &&
+      afterLookup._tag === "managed" &&
       (before.identity === undefined ||
-        (after.info.dev === before.identity.dev && after.info.ino === before.identity.ino));
-    const step = sameFile
-      ? yield* readSteps(after.path, lastStepAfter(startIndex, turnStartIndex)).pipe(
-          Effect.tapError(() =>
-            Effect.logWarning("Could not read the Antigravity session log after the prompt."),
-          ),
-          Effect.orElseSucceed(() => undefined),
-        )
-      : undefined;
-    // A retired prompt's check runs long after the error, so a relative delay has no anchor.
-    const retired = options?.retired === true;
-    const now = retired ? undefined : yield* DateTime.now;
-    const failure = turnFailure(result.stopReason, step, now);
-    // The reply finished but session/prompt never answered.
-    const finished =
-      retired &&
-      failure === undefined &&
-      step?.type === PLANNER_RESPONSE_STEP_TYPE &&
-      step.status === DONE_STEP_STATUS;
-    return finished ? ("completed" as const) : failure;
+        (afterLookup.file.info.dev === before.identity.dev &&
+          afterLookup.file.info.ino === before.identity.ino));
+    return { afterLookup, sameFile } as const;
   });
+  const hasUserInputSinceBaseline = Effect.fn("AntigravityTurnOutcome.hasUserInputSinceBaseline")(
+    function* () {
+      const { afterLookup, sameFile } = yield* lookupManagedLogAfter();
+      if (!sameFile || afterLookup._tag !== "managed") return false;
+      return yield* readSteps(
+        afterLookup.file.path,
+        (database) =>
+          database
+            .prepare("SELECT 1 FROM steps WHERE idx > ? AND step_type = ? LIMIT 1")
+            .get(startIndex, USER_INPUT_STEP_TYPE) !== undefined,
+      ).pipe(
+        Effect.map((found) => found === true),
+        Effect.orElseSucceed(() => false),
+      );
+    },
+  );
+  const check: PromptOutcomeCheck = Object.assign(
+    Effect.fn("AntigravityTurnOutcome.check")(function* (
+      result: EffectAcpSchema.PromptResponse,
+      options?: {
+        readonly retired?: boolean;
+        readonly reportProgress?: boolean;
+        readonly ignoreErrorAtOrBefore?: number;
+        readonly ignoreTurnEvidenceAtOrBefore?: number;
+        readonly stopBeforeUserInputAfter?: () => unknown;
+        readonly requireUserInputUpperBound?: boolean;
+        readonly onStepBound?: (stepIndex: number) => void;
+      },
+    ) {
+      const { afterLookup, sameFile } = yield* lookupManagedLogAfter();
+      const rawUpperBound = options?.stopBeforeUserInputAfter?.();
+      const unwrappedUpperBound =
+        typeof rawUpperBound === "function" &&
+        "baseCheck" in rawUpperBound &&
+        typeof rawUpperBound.baseCheck === "function"
+          ? rawUpperBound.baseCheck
+          : rawUpperBound;
+      const upperBoundBaseline =
+        unwrappedUpperBound !== null &&
+        (typeof unwrappedUpperBound === "object" || typeof unwrappedUpperBound === "function")
+          ? promptBaselines.get(unwrappedUpperBound)
+          : undefined;
+      const stopBeforeUserInputAfterIndex =
+        sameFile &&
+        afterLookup._tag === "managed" &&
+        upperBoundBaseline !== undefined &&
+        upperBoundBaseline.root === before.root &&
+        upperBoundBaseline.sessionId === sessionId &&
+        (upperBoundBaseline.identity === undefined ||
+          (afterLookup.file.info.dev === upperBoundBaseline.identity.dev &&
+            afterLookup.file.info.ino === upperBoundBaseline.identity.ino))
+          ? upperBoundBaseline.startIndex
+          : undefined;
+      const readOutcome:
+        | { readonly _tag: "ok"; readonly inspection: StepInspection | undefined }
+        | { readonly _tag: "unreadable" } =
+        sameFile && afterLookup._tag === "managed"
+          ? yield* readSteps(
+              afterLookup.file.path,
+              inspectStepsAfter(
+                startIndex,
+                turnStartIndex,
+                options?.ignoreErrorAtOrBefore,
+                options?.ignoreTurnEvidenceAtOrBefore,
+                stopBeforeUserInputAfterIndex,
+                options?.requireUserInputUpperBound,
+              ),
+            ).pipe(
+              Effect.map((inspection) => ({ _tag: "ok" as const, inspection })),
+              Effect.tapError(() =>
+                Effect.logWarning("Could not read the Antigravity session log after the prompt."),
+              ),
+              Effect.orElseSucceed(() => ({ _tag: "unreadable" as const })),
+            )
+          : afterLookup._tag === "absent"
+            ? { _tag: "ok" as const, inspection: undefined }
+            : { _tag: "unreadable" as const };
+      const inspection = readOutcome._tag === "ok" ? readOutcome.inspection : undefined;
+      if (inspection !== undefined) {
+        options?.onStepBound?.(inspection.newest.index);
+      }
+      // A retired prompt's check runs long after the error, so a relative delay has no anchor.
+      const retired = options?.retired === true;
+      const now = retired ? undefined : yield* DateTime.now;
+      const failure = turnFailure(result.stopReason, inspection?.selected, now);
+      // The reply finished while session/prompt never answered, or a caller asked whether
+      // a newer planner response appeared after this check's baseline.
+      const finished =
+        readOutcome._tag === "ok" &&
+        failure === undefined &&
+        ((retired &&
+          inspection?.newest.type === PLANNER_RESPONSE_STEP_TYPE &&
+          inspection.newest.status === DONE_STEP_STATUS &&
+          inspection.newest.index > inspection.progressLowerBound) ||
+          (options?.reportProgress === true && inspection?.hasPlannerResponseAfterBound === true));
+      return finished
+        ? ("completed" as const)
+        : (failure ?? (readOutcome._tag === "unreadable" ? ("inconclusive" as const) : undefined));
+    }),
+    { hasUserInputSinceBaseline },
+  );
   promptBaselines.set(check, {
     root: before.root,
     sessionId,

@@ -1193,5 +1193,8 @@ export function createAntigravityPromptSteerBoundary(): AcpPromptSteerBoundary {
     onReplyResumed: () => {
       replyOpen = true;
     },
+    onReplyClosed: () => {
+      replyOpen = false;
+    },
   };
 }

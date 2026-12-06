@@ -122,8 +122,16 @@ const QUOTED_NOTICE = Buffer.from(
 );
 const reusable = (failure: OrchestrationV2ProviderFailure) =>
   ({ failure, threadDisposition: "reusable" }) as const;
-const failureOf = <A>(outcome: A | "completed") =>
-  outcome === "completed" ? assert.fail("expected no completed outcome") : outcome;
+const failureOf = <A extends { readonly evidenceId?: number }>(
+  outcome: A | "completed" | "inconclusive" | undefined,
+) => {
+  if (outcome === "completed" || outcome === "inconclusive") {
+    return assert.fail(`expected no ${outcome} outcome`);
+  }
+  if (outcome === undefined) return undefined;
+  const { evidenceId: _evidenceId, ...rest } = outcome;
+  return rest;
+};
 
 describe("watchAntigravityPromptOutcome", () => {
   it.effect("fails only turns whose own steps end in an upstream error", () =>
@@ -147,7 +155,7 @@ describe("watchAntigravityPromptOutcome", () => {
           database.close();
         }
       };
-      const turn = (
+      const rawTurn = (
         steps: ReadonlyArray<readonly [number, Uint8Array]>,
         result: EffectAcpSchema.PromptResponse = { stopReason: "end_turn" },
         options?: { readonly retired?: boolean },
@@ -155,8 +163,16 @@ describe("watchAntigravityPromptOutcome", () => {
         Effect.gen(function* () {
           const check = yield* watchAntigravityPromptOutcome(profileDirectory, sessionId);
           appendSteps(steps);
-          return failureOf(yield* check(result, options));
+          const outcome = yield* check(result, options);
+          return outcome === "completed" || outcome === "inconclusive"
+            ? assert.fail(`expected no ${outcome} outcome`)
+            : outcome;
         });
+      const turn = (
+        steps: ReadonlyArray<readonly [number, Uint8Array]>,
+        result: EffectAcpSchema.PromptResponse = { stopReason: "end_turn" },
+        options?: { readonly retired?: boolean },
+      ) => rawTurn(steps, result, options).pipe(Effect.map(failureOf));
       const input = Buffer.from("Run the fixture.");
       const reply = Buffer.from("FIXTURE_OK");
 
@@ -261,17 +277,22 @@ describe("watchAntigravityPromptOutcome", () => {
           retryable: false,
         }),
       );
-      assert.deepInclude(
-        (yield* turn([
-          [USER_INPUT, input],
-          [ERROR_MESSAGE, BAD_GATEWAY_ERROR],
-        ]))?.failure,
-        {
-          class: "provider_error",
-          message: "Bad Gateway: Failed to connect to backend API",
-          retryable: true,
-        },
-      );
+      const firstBadGateway = yield* rawTurn([
+        [USER_INPUT, input],
+        [ERROR_MESSAGE, BAD_GATEWAY_ERROR],
+      ]);
+      assert.deepInclude(firstBadGateway?.failure, {
+        class: "provider_error",
+        message: "Bad Gateway: Failed to connect to backend API",
+        retryable: true,
+      });
+      assert.equal(firstBadGateway?.evidenceId, nextIndex - 1);
+      const secondBadGateway = yield* rawTurn([
+        [USER_INPUT, input],
+        [ERROR_MESSAGE, BAD_GATEWAY_ERROR],
+      ]);
+      assert.equal(secondBadGateway?.evidenceId, nextIndex - 1);
+      assert.notEqual(secondBadGateway?.evidenceId, firstBadGateway?.evidenceId);
       // A prompt the watchdog retired keeps an absolute reset time but drops a relative one.
       assert.deepEqual(
         (yield* turn(
@@ -441,9 +462,411 @@ describe("watchAntigravityPromptOutcome", () => {
           [PLANNER_RESPONSE, reply],
         ]),
       );
+      // reportProgress distinguishes a newer model/tool step from unchanged, user-only, or unreadable logs.
+      const progressCheck = yield* watchAntigravityPromptOutcome(profileDirectory, sessionId);
+      assert.isUndefined(
+        yield* progressCheck({ stopReason: "end_turn" }, { reportProgress: true }),
+      );
+      appendSteps([[USER_INPUT, input]]);
+      assert.isUndefined(
+        yield* progressCheck({ stopReason: "end_turn" }, { reportProgress: true }),
+      );
+      // An unrelated background tool step without a planner response must not satisfy reportProgress.
+      appendSteps([[TOOL, reply]]);
+      assert.isUndefined(
+        yield* progressCheck({ stopReason: "end_turn" }, { reportProgress: true }),
+      );
+      const dbPath = path.join(conversations, `${sessionId}.db`);
+      const originalBytes = yield* fs.readFile(dbPath);
+      yield* fs.writeFile(dbPath, Buffer.from("not a sqlite database"));
+      assert.equal(
+        yield* progressCheck({ stopReason: "end_turn" }, { reportProgress: true }),
+        "inconclusive",
+      );
+      yield* fs.writeFile(dbPath, originalBytes);
+      appendSteps([[PLANNER_RESPONSE, reply]]);
+      assert.equal(
+        yield* progressCheck({ stopReason: "end_turn" }, { reportProgress: true }),
+        "completed",
+      );
+      // An intervening background tool or later reply must not hide an earlier error even on the first read.
+      const deferredErrorCheck = yield* watchAntigravityPromptOutcome(profileDirectory, sessionId);
+      appendSteps([
+        [USER_INPUT, input],
+        [ERROR_MESSAGE, BAD_GATEWAY_ERROR],
+        [TOOL, reply],
+      ]);
+      const errorBeforeTool = yield* deferredErrorCheck(
+        { stopReason: "end_turn" },
+        { reportProgress: true },
+      );
+      assert.notEqual(errorBeforeTool, "completed");
+      assert.deepInclude(failureOf(errorBeforeTool)?.failure, {
+        class: "provider_error",
+        message: "Bad Gateway: Failed to connect to backend API",
+        retryable: true,
+      });
+      appendSteps([[PLANNER_RESPONSE, reply]]);
+      assert.deepInclude(
+        failureOf(yield* deferredErrorCheck({ stopReason: "end_turn" }))?.failure,
+        {
+          class: "provider_error",
+          message: "Bad Gateway: Failed to connect to backend API",
+        },
+      );
+      // Ignoring an already-known error boundary lets a subsequent planner response confirm progress.
+      const knownErrorIndex =
+        errorBeforeTool !== undefined &&
+        errorBeforeTool !== "completed" &&
+        errorBeforeTool !== "inconclusive"
+          ? errorBeforeTool.evidenceId
+          : undefined;
+      assert.isDefined(knownErrorIndex);
+      assert.equal(
+        yield* deferredErrorCheck(
+          { stopReason: "end_turn" },
+          { reportProgress: true, ignoreErrorAtOrBefore: knownErrorIndex },
+        ),
+        "completed",
+      );
+      // Explicitly ignoring an error at the newest row must not fall back to returning that error.
+      const ignoredNewestCheck = yield* watchAntigravityPromptOutcome(profileDirectory, sessionId);
+      appendSteps([[ERROR_MESSAGE, BAD_GATEWAY_ERROR]]);
+      const ignoredNewestError = yield* ignoredNewestCheck({ stopReason: "end_turn" });
+      const ignoredNewestIdx =
+        ignoredNewestError !== undefined &&
+        ignoredNewestError !== "completed" &&
+        ignoredNewestError !== "inconclusive"
+          ? ignoredNewestError.evidenceId
+          : undefined;
+      assert.isDefined(ignoredNewestIdx);
+      assert.isUndefined(
+        yield* ignoredNewestCheck(
+          { stopReason: "end_turn" },
+          { reportProgress: true, ignoreErrorAtOrBefore: ignoredNewestIdx },
+        ),
+      );
+      // An unreadable SQLite baseline (e.g. SQLITE_BUSY) must mark baselineUnavailable and report
+      // "inconclusive" on non-refusal checks (both for typedOnly and for valid watchers hitting a lock).
+      const lockConnection = new NodeSqlite.DatabaseSync(dbPath);
+      try {
+        lockConnection.exec("BEGIN EXCLUSIVE");
+        const lockedCheck = yield* watchAntigravityPromptOutcome(profileDirectory, sessionId);
+        assert.isTrue(lockedCheck.baselineUnavailable);
+        assert.equal(yield* lockedCheck({ stopReason: "end_turn" }), "inconclusive");
+        assert.equal(
+          failureOf(yield* lockedCheck({ stopReason: "refusal" }))?.failure.code,
+          "QUOTA_EXHAUSTED",
+        );
+        assert.equal(yield* progressCheck({ stopReason: "end_turn" }), "inconclusive");
+      } finally {
+        lockConnection.exec("ROLLBACK");
+        lockConnection.close();
+      }
+      // A non-ENOENT lstat error (e.g. EACCES on the conversations directory) must not be treated
+      // as an absent database starting at index -1.
+      if (typeof process.getuid === "function" && process.getuid() !== 0) {
+        yield* fs.chmod(conversations, 0o000);
+        try {
+          const unreadableDirCheck = yield* watchAntigravityPromptOutcome(
+            profileDirectory,
+            sessionId,
+          );
+          assert.isTrue(unreadableDirCheck.baselineUnavailable);
+          assert.equal(yield* unreadableDirCheck({ stopReason: "end_turn" }), "inconclusive");
+        } finally {
+          yield* fs.chmod(conversations, 0o700);
+        }
+      }
+      const unlockedCheck = yield* watchAntigravityPromptOutcome(profileDirectory, sessionId);
+      assert.isUndefined(unlockedCheck.baselineUnavailable);
+      // Historical wake planner responses excluded via ignoreTurnEvidenceAtOrBefore / minTurnStartIndex
+      // must not make a new user turn's first 404 (or a subsequent steer's 404) look resumable.
+      const wakeBoundedCheck = yield* watchAntigravityPromptOutcome(profileDirectory, sessionId);
+      appendSteps([
+        [PLANNER_RESPONSE, reply],
+        [ERROR_MESSAGE, BAD_GATEWAY_ERROR],
+      ]);
+      const wakeError = yield* wakeBoundedCheck({ stopReason: "end_turn" });
+      const wakeErrorIdx =
+        wakeError !== undefined && wakeError !== "completed" && wakeError !== "inconclusive"
+          ? wakeError.evidenceId
+          : undefined;
+      assert.isDefined(wakeErrorIdx);
+      appendSteps([
+        [USER_INPUT, input],
+        [ERROR_MESSAGE, NOT_FOUND_ERROR],
+      ]);
+      const newTurn404 = yield* wakeBoundedCheck(
+        { stopReason: "end_turn" },
+        { ignoreErrorAtOrBefore: wakeErrorIdx, ignoreTurnEvidenceAtOrBefore: wakeErrorIdx },
+      );
+      assert.isDefined(newTurn404);
+      assert.notEqual(newTurn404, "completed");
+      assert.notEqual(newTurn404, "inconclusive");
+      if (newTurn404 !== undefined && newTurn404 !== "completed" && newTurn404 !== "inconclusive") {
+        assert.equal(newTurn404.failure.code, "NOT_FOUND");
+        assert.isUndefined(newTurn404.resumeWith);
+      }
+      const steeredWithoutTurnProgress = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        sessionId,
+        { baseCheck: wakeBoundedCheck, minTurnStartIndex: wakeErrorIdx },
+      );
+      appendSteps([
+        [USER_INPUT, input],
+        [ERROR_MESSAGE, NOT_FOUND_ERROR],
+      ]);
+      const steerBeforeAnswer404 = yield* steeredWithoutTurnProgress({ stopReason: "end_turn" });
+      assert.isDefined(steerBeforeAnswer404);
+      assert.notEqual(steerBeforeAnswer404, "completed");
+      assert.notEqual(steerBeforeAnswer404, "inconclusive");
+      if (
+        steerBeforeAnswer404 !== undefined &&
+        steerBeforeAnswer404 !== "completed" &&
+        steerBeforeAnswer404 !== "inconclusive"
+      ) {
+        assert.equal(steerBeforeAnswer404.failure.code, "NOT_FOUND");
+        assert.isUndefined(steerBeforeAnswer404.resumeWith);
+      }
+      appendSteps([[PLANNER_RESPONSE, reply]]);
+      const steeredAfterTurnProgress = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        sessionId,
+        { baseCheck: wakeBoundedCheck, minTurnStartIndex: wakeErrorIdx },
+      );
+      appendSteps([
+        [USER_INPUT, input],
+        [ERROR_MESSAGE, NOT_FOUND_ERROR],
+      ]);
+      const steerAfterAnswer404 = yield* steeredAfterTurnProgress({ stopReason: "end_turn" });
+      assert.isDefined(steerAfterAnswer404);
+      assert.notEqual(steerAfterAnswer404, "completed");
+      assert.notEqual(steerAfterAnswer404, "inconclusive");
+      if (
+        steerAfterAnswer404 !== undefined &&
+        steerAfterAnswer404 !== "completed" &&
+        steerAfterAnswer404 !== "inconclusive"
+      ) {
+        assert.equal(steerAfterAnswer404.failure.code, "NOT_FOUND");
+        assert.equal(steerAfterAnswer404.resumeWith, "continue");
+      }
+      // A later planner response after a 404 must not retroactively mark that 404 as resumable.
+      const earlyNotFound = yield* turn([
+        [USER_INPUT, input],
+        [ERROR_MESSAGE, NOT_FOUND_ERROR],
+        [PLANNER_RESPONSE, reply],
+      ]);
+      assert.equal(earlyNotFound?.failure.code, "NOT_FOUND");
+      assert.equal(earlyNotFound?.failure.retryable, false);
+      assert.isUndefined(earlyNotFound?.resumeWith);
+      // Bounding a delayed wake check before the next user prompt keeps wake and user errors
+      // separate and reports the wake's final step bound on success without crossing USER_INPUT.
+      const delayedWakeCheck = yield* watchAntigravityPromptOutcome(profileDirectory, sessionId);
+      const userTurnCheck = yield* watchAntigravityPromptOutcome(profileDirectory, sessionId);
+      const wakeErrorStepIdx = nextIndex;
+      appendSteps([[ERROR_MESSAGE, BAD_GATEWAY_ERROR]]);
+      const userInputStepIdx = nextIndex;
+      const userErrorStepIdx = userInputStepIdx + 1;
+      appendSteps([
+        [USER_INPUT, input],
+        [ERROR_MESSAGE, INVALID_ARGUMENT_ERROR],
+      ]);
+      let delayedWakeStepBound: number | undefined = undefined;
+      const delayedWakeOutcome = yield* delayedWakeCheck(
+        { stopReason: "end_turn" },
+        {
+          stopBeforeUserInputAfter: () => userTurnCheck,
+          onStepBound: (idx) => {
+            delayedWakeStepBound = idx;
+          },
+        },
+      );
+      assert.equal(delayedWakeStepBound, wakeErrorStepIdx);
+      assert.equal(failureOf(delayedWakeOutcome)?.failure.code, "502 Bad Gateway");
+      assert.equal(
+        delayedWakeOutcome !== undefined &&
+          delayedWakeOutcome !== "completed" &&
+          delayedWakeOutcome !== "inconclusive"
+          ? delayedWakeOutcome.evidenceId
+          : undefined,
+        wakeErrorStepIdx,
+      );
+      const userTurnOutcome = yield* userTurnCheck(
+        { stopReason: "end_turn" },
+        { ignoreErrorAtOrBefore: wakeErrorStepIdx },
+      );
+      assert.equal(failureOf(userTurnOutcome)?.failure.code, "INVALID_ARGUMENT");
+      assert.equal(
+        userTurnOutcome !== undefined &&
+          userTurnOutcome !== "completed" &&
+          userTurnOutcome !== "inconclusive"
+          ? userTurnOutcome.evidenceId
+          : undefined,
+        userErrorStepIdx,
+      );
+      const cleanWakeCheck = yield* watchAntigravityPromptOutcome(profileDirectory, sessionId);
+      const nextUserCheck = yield* watchAntigravityPromptOutcome(profileDirectory, sessionId);
+      const cleanWakeStepIdx = nextIndex;
+      appendSteps([[PLANNER_RESPONSE, reply]]);
+      appendSteps([
+        [USER_INPUT, input],
+        [PLANNER_RESPONSE, reply],
+      ]);
+      let cleanWakeStepBound: number | undefined = undefined;
+      assert.equal(
+        yield* cleanWakeCheck(
+          { stopReason: "end_turn" },
+          {
+            reportProgress: true,
+            stopBeforeUserInputAfter: () => nextUserCheck,
+            onStepBound: (idx) => {
+              cleanWakeStepBound = idx;
+            },
+          },
+        ),
+        "completed",
+      );
+      assert.equal(cleanWakeStepBound, cleanWakeStepIdx);
+      // A wake planner response at or before ignoreTurnEvidenceAtOrBefore must not satisfy
+      // reportProgress or retired completion, while error selection stays independent.
+      const progressBoundSessionId = "e6aba774-5472-4277-b6ee-27b2e05570a9";
+      const progressBoundDbPath = path.join(conversations, `${progressBoundSessionId}.db`);
+      const writeStatusSteps = (steps: ReadonlyArray<readonly [number, number, Uint8Array]>) => {
+        const database = new NodeSqlite.DatabaseSync(progressBoundDbPath);
+        try {
+          database.exec("PRAGMA journal_mode = WAL");
+          database.exec(
+            "CREATE TABLE IF NOT EXISTS steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, step_payload BLOB)",
+          );
+          const next = database
+            .prepare("SELECT coalesce(max(idx), -1) + 1 AS next FROM steps")
+            .get()?.next as number;
+          const insert = database.prepare("INSERT INTO steps VALUES (?, ?, ?, ?)");
+          steps.forEach(([type, status, payload], offset) => {
+            insert.run(next + offset, type, status, payload);
+          });
+          return next;
+        } finally {
+          database.close();
+        }
+      };
+      writeStatusSteps([[PLANNER_RESPONSE, 3, reply]]);
+      const silentUserCheck = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        progressBoundSessionId,
+      );
+      const ignoredWakePlannerIdx = writeStatusSteps([[PLANNER_RESPONSE, 3, reply]]);
+      assert.isUndefined(
+        yield* silentUserCheck(
+          { stopReason: "end_turn" },
+          { reportProgress: true, ignoreTurnEvidenceAtOrBefore: ignoredWakePlannerIdx },
+        ),
+      );
+      assert.isUndefined(
+        yield* silentUserCheck(
+          { stopReason: "end_turn" },
+          { retired: true, ignoreTurnEvidenceAtOrBefore: ignoredWakePlannerIdx },
+        ),
+      );
+      const userNotFoundAfterWakeIdx = writeStatusSteps([[ERROR_MESSAGE, 3, NOT_FOUND_ERROR]]);
+      const userNotFoundAfterWake = yield* silentUserCheck(
+        { stopReason: "end_turn" },
+        { ignoreTurnEvidenceAtOrBefore: ignoredWakePlannerIdx },
+      );
+      assert.equal(failureOf(userNotFoundAfterWake)?.failure.code, "NOT_FOUND");
+      assert.equal(failureOf(userNotFoundAfterWake)?.failure.retryable, false);
+      assert.isUndefined(failureOf(userNotFoundAfterWake)?.resumeWith);
+      writeStatusSteps([[PLANNER_RESPONSE, 3, reply]]);
+      assert.equal(
+        yield* silentUserCheck(
+          { stopReason: "end_turn" },
+          {
+            reportProgress: true,
+            ignoreErrorAtOrBefore: userNotFoundAfterWakeIdx,
+            ignoreTurnEvidenceAtOrBefore: userNotFoundAfterWakeIdx,
+          },
+        ),
+        "completed",
+      );
+      assert.equal(
+        yield* silentUserCheck(
+          { stopReason: "end_turn" },
+          {
+            retired: true,
+            ignoreErrorAtOrBefore: userNotFoundAfterWakeIdx,
+            ignoreTurnEvidenceAtOrBefore: userNotFoundAfterWakeIdx,
+          },
+        ),
+        "completed",
+      );
+      // Reading the upper bound and step rows in one SQLite snapshot prevents a concurrent
+      // provider write of USER_INPUT + error between queries from leaking into the wake check.
+      const snapshotWakeCheck = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        progressBoundSessionId,
+      );
+      const snapshotUserCheck = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        progressBoundSessionId,
+      );
+      const snapshotWakeErrorIdx = writeStatusSteps([[ERROR_MESSAGE, 3, BAD_GATEWAY_ERROR]]);
+      const originalPrepare = NodeSqlite.DatabaseSync.prototype.prepare;
+      let injectedBetweenReads = false;
+      NodeSqlite.DatabaseSync.prototype.prepare = function (sql: string) {
+        const statement = originalPrepare.call(this, sql);
+        if (
+          !injectedBetweenReads &&
+          sql.includes("SELECT min(idx) AS idx FROM steps WHERE idx > ? AND step_type = ?")
+        ) {
+          const originalGet = statement.get;
+          const wrappedGet: typeof statement.get = (...args: ReadonlyArray<unknown>) => {
+            const row = Reflect.apply(originalGet, statement, args) as ReturnType<
+              typeof statement.get
+            >;
+            if (!injectedBetweenReads) {
+              injectedBetweenReads = true;
+              writeStatusSteps([
+                [USER_INPUT, 3, input],
+                [ERROR_MESSAGE, 3, INVALID_ARGUMENT_ERROR],
+              ]);
+            }
+            return row;
+          };
+          statement.get = wrappedGet;
+        }
+        return statement;
+      };
+      try {
+        let snapshotStepBound: number | undefined = undefined;
+        const snapshotOutcome = yield* snapshotWakeCheck(
+          { stopReason: "end_turn" },
+          {
+            stopBeforeUserInputAfter: () => snapshotUserCheck,
+            onStepBound: (idx) => {
+              snapshotStepBound = idx;
+            },
+          },
+        );
+        assert.isTrue(injectedBetweenReads);
+        assert.equal(snapshotStepBound, snapshotWakeErrorIdx);
+        assert.equal(failureOf(snapshotOutcome)?.failure.code, "502 Bad Gateway");
+        assert.equal(
+          snapshotOutcome !== undefined &&
+            snapshotOutcome !== "completed" &&
+            snapshotOutcome !== "inconclusive"
+            ? snapshotOutcome.evidenceId
+            : undefined,
+          snapshotWakeErrorIdx,
+        );
+      } finally {
+        NodeSqlite.DatabaseSync.prototype.prepare = originalPrepare;
+      }
       // The agent maps the SDK's QUOTA_EXHAUSTED stop reason to `refusal`.
+      const refusal = yield* rawTurn([], { stopReason: "refusal" });
+      assert.isUndefined(refusal?.evidenceId);
       assert.deepEqual(
-        yield* turn([], { stopReason: "refusal" }),
+        failureOf(refusal),
         reusable({
           class: "usage_limit",
           message: "You have reached your Antigravity quota for this period.",
