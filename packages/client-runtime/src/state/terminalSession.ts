@@ -208,12 +208,16 @@ export function applyTerminalAttachStreamEvent(
         event.snapshot.sessionGeneration !== undefined &&
         current.sessionGeneration === event.snapshot.sessionGeneration
       ) {
+        const alreadyApplied =
+          event.snapshot.sequence !== undefined &&
+          current.lastSequence !== null &&
+          event.snapshot.sequence <= current.lastSequence;
         return {
           ...current,
           pid: event.snapshot.pid,
           supportsConditionalWrites: event.snapshot.supportsConditionalWrites === true,
           output:
-            event.snapshot.history.length > 0
+            !alreadyApplied && event.snapshot.history.length > 0
               ? appendOutput(current.output, event.snapshot.history, maxBufferBytes)
               : current.output,
           grid: nextGrid(current.grid, event.snapshot),
@@ -223,7 +227,7 @@ export function applyTerminalAttachStreamEvent(
           version: current.version + 1,
           attachGeneration: current.attachGeneration + 1,
           sessionGeneration: event.snapshot.sessionGeneration,
-          lastSequence: event.snapshot.sequence ?? current.lastSequence,
+          lastSequence: nextSequence(current.lastSequence, event.snapshot.sequence),
         };
       }
       // A later full snapshot is a new server attachment, as after a socket reconnect or eviction.
@@ -243,6 +247,13 @@ export function applyTerminalAttachStreamEvent(
         lifecycleVersion: current.lifecycleVersion + 1,
       };
     case "output":
+      if (
+        event.sequence !== undefined &&
+        current.lastSequence !== null &&
+        event.sequence <= current.lastSequence
+      ) {
+        return current;
+      }
       return {
         ...current,
         output: appendOutput(current.output, event.data, maxBufferBytes),

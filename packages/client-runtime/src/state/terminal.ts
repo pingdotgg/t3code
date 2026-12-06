@@ -2,6 +2,7 @@ import {
   DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
   type EnvironmentId,
   type TerminalAttachInput,
+  type TerminalAttachStreamEvent,
   type TerminalCloseInput,
   type TerminalOpenInput,
   type TerminalResizeInput,
@@ -11,6 +12,7 @@ import {
   WS_METHODS,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
 import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
 
@@ -23,7 +25,8 @@ import {
   runAtomCommand,
 } from "./runtime.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
-import { subscribe, subscribeDynamic, type EnvironmentRpcInput } from "../rpc/client.ts";
+import type * as EnvironmentSupervisor from "../connection/supervisor.ts";
+import { subscribe, subscribeDynamicWithInput, type EnvironmentRpcInput } from "../rpc/client.ts";
 import {
   applyTerminalAttachStreamEvent,
   applyTerminalMetadataStreamEvent,
@@ -114,6 +117,46 @@ export function createTerminalEnvironmentAtoms<R, E>(
           afterSequence: buffer.lastSequence,
         }
       : {};
+  const subscribeTerminalBuffer = <Input, StreamError>(
+    cacheKey: string,
+    resumable: TerminalBufferState | undefined,
+    buildInput: (latest: TerminalBufferState) => Input,
+    subscribeAttempts: (
+      makeInput: () => Effect.Effect<Input>,
+    ) => Stream.Stream<
+      readonly [attempt: unknown, event: TerminalAttachStreamEvent],
+      StreamError,
+      EnvironmentSupervisor.EnvironmentSupervisor
+    >,
+    options?: {
+      readonly attachSignature?: string;
+      readonly onReply?: () => void;
+    },
+  ) => {
+    let latest = resumable ?? nextTerminalAttachSeedState();
+    // Drop queued events from replaced attempts so a reconnect cannot apply them after sampling `latest`.
+    let activeAttempt: unknown;
+    const updates = subscribeAttempts(() =>
+      Effect.sync(() => {
+        const attempt = buildInput(latest);
+        activeAttempt = attempt;
+        return attempt;
+      }),
+    ).pipe(
+      Stream.filterMap(([attempt, event]) => {
+        if (attempt !== activeAttempt) return Result.failVoid;
+        options?.onReply?.();
+        const next = applyTerminalAttachStreamEvent(latest, event);
+        latest = next;
+        writeCachedBuffer(cacheKey, next, options?.attachSignature);
+        return Result.succeed(next);
+      }),
+    );
+    // Do not emit a cached pre-detach buffer as authoritative before the server responds.
+    return resumable === undefined
+      ? Stream.concat(Stream.fromEffect(Effect.sync(() => latest)), updates)
+      : updates;
+  };
   const metadataFeed = createEnvironmentSubscriptionAtomFamily(runtime, {
     label: "environment-data:terminal:metadata",
     subscribe: (_input: null) =>
@@ -146,26 +189,17 @@ export function createTerminalEnvironmentAtoms<R, E>(
           cached !== undefined && cached.version > 0 && cached.status !== "closed"
             ? cached
             : undefined;
-        let latest = resumable ?? nextTerminalAttachSeedState();
-        const scanned = subscribeDynamic(WS_METHODS.terminalObserve, () =>
-          Effect.sync(() => ({
+        return subscribeTerminalBuffer(
+          cacheKey,
+          resumable,
+          (latest) => ({
             ...input,
             maxHistoryBytes: DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
             ...incrementalCursor(latest),
             supportsSnapshotSequenceState: true,
-          })),
-        ).pipe(
-          Stream.scan(
-            () => latest,
-            (current, event) => {
-              const next = applyTerminalAttachStreamEvent(current, event);
-              latest = next;
-              writeCachedBuffer(cacheKey, next);
-              return next;
-            },
-          ),
+          }),
+          (makeInput) => subscribeDynamicWithInput(WS_METHODS.terminalObserve, makeInput),
         );
-        return resumable === undefined ? scanned : scanned.pipe(Stream.drop(1));
       },
     }),
     attach: createEnvironmentSubscriptionAtomFamily(runtime, {
@@ -183,7 +217,6 @@ export function createTerminalEnvironmentAtoms<R, E>(
           cached !== undefined && cached.buffer.version > 0 && cached.buffer.status !== "closed"
             ? cached.buffer
             : undefined;
-        let latest = resumable ?? nextTerminalAttachSeedState();
         // Retry an unanswered first attach unchanged so it can still open or configure the shell;
         // only resume a prior matching attachment so fresh launches keep restartIfNotRunning and stopOnSettle.
         let replied =
@@ -196,32 +229,24 @@ export function createTerminalEnvironmentAtoms<R, E>(
             resumable.status !== "running" &&
             resumable.status !== "starting"
           );
-        const scanned = subscribeDynamic(WS_METHODS.terminalAttach, () =>
-          Effect.sync(() => ({
+        return subscribeTerminalBuffer(
+          cacheKey,
+          resumable,
+          (latest) => ({
             ...input,
             ...(replied ? { resume: true } : {}),
             ...incrementalCursor(latest),
             maxHistoryBytes: DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
             supportsSnapshotSequenceState: true,
-          })),
-        ).pipe(
-          Stream.onFirst(() =>
-            Effect.sync(() => {
+          }),
+          (makeInput) => subscribeDynamicWithInput(WS_METHODS.terminalAttach, makeInput),
+          {
+            attachSignature: launchSignature,
+            onReply: () => {
               replied = true;
-            }),
-          ),
-          Stream.scan(
-            () => latest,
-            (current, event) => {
-              const next = applyTerminalAttachStreamEvent(current, event);
-              latest = next;
-              writeCachedBuffer(cacheKey, next, launchSignature);
-              return next;
             },
-          ),
+          },
         );
-        // Do not emit a cached pre-detach buffer as authoritative before the server responds.
-        return resumable === undefined ? scanned : scanned.pipe(Stream.drop(1));
       },
     }),
     metadataFeed,

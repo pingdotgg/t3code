@@ -388,22 +388,45 @@ const TERMINAL_TEST_TARGET = new PrimaryConnectionTarget({
   wsBaseUrl: "wss://terminal.example.test",
 });
 
-const makeTerminalAtomsHarness = Effect.fnUntraced(function* () {
+const makeTerminalAtomsHarness = Effect.fnUntraced(function* (options?: {
+  readonly attachStream?: (
+    input: TerminalAttachInput,
+    attempt: number,
+  ) => Stream.Stream<TerminalAttachStreamEvent>;
+  readonly observeStream?: (
+    input: TerminalObserveInput,
+    attempt: number,
+  ) => Stream.Stream<TerminalAttachStreamEvent>;
+  readonly onEmit?: (value: unknown) => Effect.Effect<void>;
+}) {
   const attachInputs = yield* Queue.unbounded<TerminalAttachInput>();
   const observeInputs = yield* Queue.unbounded<TerminalObserveInput>();
   const events = yield* Queue.unbounded<TerminalAttachStreamEvent>();
-  const client = {
-    [WS_METHODS.terminalAttach]: (input: TerminalAttachInput) =>
-      Stream.fromEffect(Queue.offer(attachInputs, input)).pipe(
-        Stream.drain,
-        Stream.concat(Stream.fromQueue(events)),
-      ),
-    [WS_METHODS.terminalObserve]: (input: TerminalObserveInput) =>
-      Stream.fromEffect(Queue.offer(observeInputs, input)).pipe(
-        Stream.drain,
-        Stream.concat(Stream.fromQueue(events)),
-      ),
-  } as unknown as RpcSession.RpcSession["client"];
+  let attachAttempt = 0;
+  let observeAttempt = 0;
+  const makeClient = () =>
+    ({
+      [WS_METHODS.terminalAttach]: (input: TerminalAttachInput) => {
+        const attempt = ++attachAttempt;
+        return Stream.fromEffect(Queue.offer(attachInputs, input)).pipe(
+          Stream.drain,
+          Stream.concat(
+            options?.attachStream ? options.attachStream(input, attempt) : Stream.fromQueue(events),
+          ),
+        );
+      },
+      [WS_METHODS.terminalObserve]: (input: TerminalObserveInput) => {
+        const attempt = ++observeAttempt;
+        return Stream.fromEffect(Queue.offer(observeInputs, input)).pipe(
+          Stream.drain,
+          Stream.concat(
+            options?.observeStream
+              ? options.observeStream(input, attempt)
+              : Stream.fromQueue(events),
+          ),
+        );
+      },
+    }) as unknown as RpcSession.RpcSession["client"];
   const supervisorState = yield* SubscriptionRef.make<SupervisorConnectionState>({
     ...AVAILABLE_CONNECTION_STATE,
     desired: true,
@@ -413,7 +436,7 @@ const makeTerminalAtomsHarness = Effect.fnUntraced(function* () {
     generation: 1,
   });
   const supervisorSession = yield* SubscriptionRef.make(
-    Option.some({ client } as RpcSession.RpcSession),
+    Option.some({ client: makeClient() } as RpcSession.RpcSession),
   );
   const streamGeneration = yield* SubscriptionRef.make(0);
   const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
@@ -433,7 +456,11 @@ const makeTerminalAtomsHarness = Effect.fnUntraced(function* () {
   ) =>
     SubscriptionRef.changes(streamGeneration).pipe(
       Stream.switchMap(() =>
-        Stream.provideService(stream, EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+        Stream.provideService(
+          options?.onEmit ? Stream.tap(stream, options.onEmit) : stream,
+          EnvironmentSupervisor.EnvironmentSupervisor,
+          supervisor,
+        ),
       ),
     );
   const environmentRegistry = EnvironmentRegistry.EnvironmentRegistry.of({
@@ -450,6 +477,11 @@ const makeTerminalAtomsHarness = Effect.fnUntraced(function* () {
     observeInputs,
     events,
     streamGeneration,
+    reconnectSession: () =>
+      SubscriptionRef.set(
+        supervisorSession,
+        Option.some({ client: makeClient() } as RpcSession.RpcSession),
+      ),
   };
 });
 
@@ -1186,3 +1218,255 @@ effectIt.effect(
       });
     }),
 );
+
+for (const mode of ["attach", "observe"] as const) {
+  effectIt.effect(
+    `${mode} drops stale queued output from a replaced attempt before applying incremental replay`,
+    () =>
+      Effect.gen(function* () {
+        const terminalId = `term-dedup-${mode}`;
+        const attempt1Events = yield* Queue.unbounded<TerminalAttachStreamEvent>();
+        const attempt2Events = yield* Queue.unbounded<TerminalAttachStreamEvent>();
+        const attempt3Events = yield* Queue.unbounded<TerminalAttachStreamEvent>();
+        const attempt4Events = yield* Queue.unbounded<TerminalAttachStreamEvent>();
+        const snapshot1Landed = yield* Deferred.make<void>();
+        const releaseAfterSnapshot1 = yield* Deferred.make<void>();
+        const snapshot2Landed = yield* Deferred.make<void>();
+        const releaseAfterSnapshot2 = yield* Deferred.make<void>();
+        const attempt1Queued = yield* Deferred.make<void>();
+        const attempt2Queued = yield* Deferred.make<void>();
+        const attempt2StaleQueued = yield* Deferred.make<void>();
+        const attempt3Queued = yield* Deferred.make<void>();
+
+        const streamForAttempt = (attempt: number): Stream.Stream<TerminalAttachStreamEvent> => {
+          if (attempt === 1) {
+            return Stream.fromQueue(attempt1Events).pipe(
+              Stream.take(2),
+              Stream.concat(
+                Stream.fromEffect(Deferred.succeed(attempt1Queued, undefined)).pipe(
+                  Stream.drain,
+                  Stream.concat(Stream.never),
+                ),
+              ),
+            );
+          }
+          if (attempt === 2) {
+            return Stream.fromQueue(attempt2Events).pipe(
+              Stream.take(1),
+              Stream.concat(
+                Stream.fromEffect(Deferred.succeed(attempt2Queued, undefined)).pipe(
+                  Stream.drain,
+                  Stream.concat(
+                    Stream.fromQueue(attempt2Events).pipe(
+                      Stream.take(1),
+                      Stream.concat(
+                        Stream.fromEffect(Deferred.succeed(attempt2StaleQueued, undefined)).pipe(
+                          Stream.drain,
+                          Stream.concat(Stream.never),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            );
+          }
+          if (attempt === 3) {
+            return Stream.fromQueue(attempt3Events).pipe(
+              Stream.take(1),
+              Stream.concat(
+                Stream.fromEffect(Deferred.succeed(attempt3Queued, undefined)).pipe(
+                  Stream.drain,
+                  Stream.concat(Stream.never),
+                ),
+              ),
+            );
+          }
+          return Stream.fromQueue(attempt4Events);
+        };
+
+        const harness = yield* makeTerminalAtomsHarness({
+          ...(mode === "attach"
+            ? { attachStream: (_input, attempt) => streamForAttempt(attempt) }
+            : { observeStream: (_input, attempt) => streamForAttempt(attempt) }),
+          onEmit: (value) => {
+            const buffer = value as TerminalBufferState;
+            if (buffer.attachGeneration === 1 && buffer.lastSequence === 2) {
+              return Deferred.succeed(snapshot1Landed, undefined).pipe(
+                Effect.andThen(Deferred.await(releaseAfterSnapshot1)),
+              );
+            }
+            if (buffer.attachGeneration === 2 && buffer.lastSequence === 3) {
+              return Deferred.succeed(snapshot2Landed, undefined).pipe(
+                Effect.andThen(Deferred.await(releaseAfterSnapshot2)),
+              );
+            }
+            return Effect.void;
+          },
+        });
+
+        const attachInput = { threadId, terminalId, cwd: "/repo", restartIfNotRunning: true };
+        const observeInput = { threadId, terminalId };
+        const atom =
+          mode === "attach"
+            ? harness.atoms.attach({ environmentId, input: attachInput })
+            : harness.atoms.observe({ environmentId, input: observeInput });
+        const inputs = mode === "attach" ? harness.attachInputs : harness.observeInputs;
+
+        const firstRegistry = AtomRegistry.make();
+        const afterExactReplay = yield* Deferred.make<TerminalBufferState>();
+        const afterPartialReplay = yield* Deferred.make<TerminalBufferState>();
+        const unmountFirst = firstRegistry.subscribe(
+          atom,
+          (result) => {
+            if (!AsyncResult.isSuccess(result)) return;
+            if (result.value.attachGeneration >= 2) {
+              Deferred.doneUnsafe(afterExactReplay, Exit.succeed(result.value));
+            }
+            if (result.value.attachGeneration >= 3) {
+              Deferred.doneUnsafe(afterPartialReplay, Exit.succeed(result.value));
+            }
+          },
+          { immediate: true },
+        );
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            unmountFirst();
+            firstRegistry.dispose();
+          }),
+        );
+
+        // Attempt 1 delivers seq=2, then queues seq=3 in switchMap before downstream pulls it.
+        yield* Queue.take(inputs);
+        yield* Queue.offer(attempt1Events, {
+          type: "snapshot",
+          snapshot: makeSnapshot({
+            terminalId,
+            history: "hello\r\n",
+            sessionGeneration: "gen-1",
+            sequence: 2,
+          }),
+        });
+        yield* Deferred.await(snapshot1Landed);
+
+        yield* Queue.offer(attempt1Events, {
+          type: "output",
+          threadId,
+          terminalId,
+          data: "dup\r\n",
+          sequence: 3,
+        });
+        yield* Deferred.await(attempt1Queued);
+
+        // Reconnect starts attempt 2 while attempt 1's output(seq=3) is still queued downstream.
+        yield* harness.reconnectSession();
+        const attempt2Input = yield* Queue.take(inputs);
+        expect(attempt2Input).toMatchObject({
+          sessionGeneration: "gen-1",
+          afterSequence: 2,
+          ...(mode === "attach" ? { resume: true } : {}),
+        });
+
+        yield* Queue.offer(attempt2Events, {
+          type: "snapshot",
+          snapshot: makeSnapshot({
+            terminalId,
+            history: "dup\r\n",
+            incremental: true,
+            sessionGeneration: "gen-1",
+            sequence: 3,
+          }),
+        });
+        yield* Deferred.await(attempt2Queued);
+
+        // Release downstream: stale attempt 1 output(seq=3) must be dropped before attempt 2's replay.
+        yield* Deferred.succeed(releaseAfterSnapshot1, undefined);
+        yield* Deferred.await(snapshot2Landed);
+
+        // Also exercise partial overlap: attempt 2 queues seq=4 before attempt 3 replays seq=4..5.
+        yield* Queue.offer(attempt2Events, {
+          type: "output",
+          threadId,
+          terminalId,
+          data: "partial\r\n",
+          sequence: 4,
+        });
+        yield* Deferred.await(attempt2StaleQueued);
+
+        yield* harness.reconnectSession();
+        const attempt3Input = yield* Queue.take(inputs);
+        expect(attempt3Input).toMatchObject({
+          sessionGeneration: "gen-1",
+          afterSequence: 3,
+          ...(mode === "attach" ? { resume: true } : {}),
+        });
+
+        yield* Queue.offer(attempt3Events, {
+          type: "snapshot",
+          snapshot: makeSnapshot({
+            terminalId,
+            history: "partial\r\ntail\r\n",
+            incremental: true,
+            sessionGeneration: "gen-1",
+            sequence: 5,
+          }),
+        });
+        yield* Deferred.await(attempt3Queued);
+        yield* Deferred.succeed(releaseAfterSnapshot2, undefined);
+
+        const exactReplayed = yield* Deferred.await(afterExactReplay);
+        expect(terminalOutputText(exactReplayed.output)).toBe("hello\r\ndup\r\n");
+        expect(exactReplayed.lastSequence).toBe(3);
+        expect(exactReplayed.version).toBe(2);
+
+        const partialReplayed = yield* Deferred.await(afterPartialReplay);
+        expect(terminalOutputText(partialReplayed.output)).toBe(
+          "hello\r\ndup\r\npartial\r\ntail\r\n",
+        );
+        expect(partialReplayed.lastSequence).toBe(5);
+        expect(partialReplayed.version).toBe(3);
+
+        // Verify the cached buffer also contains each chunk exactly once across remount.
+        unmountFirst();
+        firstRegistry.dispose();
+
+        const secondRegistry = AtomRegistry.make();
+        const afterRemount = yield* Deferred.make<TerminalBufferState>();
+        const unmountSecond = secondRegistry.subscribe(
+          atom,
+          (result) => {
+            if (AsyncResult.isSuccess(result) && result.value.attachGeneration >= 4) {
+              Deferred.doneUnsafe(afterRemount, Exit.succeed(result.value));
+            }
+          },
+          { immediate: true },
+        );
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            unmountSecond();
+            secondRegistry.dispose();
+          }),
+        );
+
+        const remountInput = yield* Queue.take(inputs);
+        expect(remountInput).toMatchObject({
+          sessionGeneration: "gen-1",
+          afterSequence: 5,
+          ...(mode === "attach" ? { resume: true } : {}),
+        });
+        yield* Queue.offer(attempt4Events, {
+          type: "snapshot",
+          snapshot: makeSnapshot({
+            terminalId,
+            history: "",
+            incremental: true,
+            sessionGeneration: "gen-1",
+            sequence: 5,
+          }),
+        });
+        const cached = yield* Deferred.await(afterRemount);
+        expect(terminalOutputText(cached.output)).toBe("hello\r\ndup\r\npartial\r\ntail\r\n");
+        expect(cached.lastSequence).toBe(5);
+      }),
+  );
+}

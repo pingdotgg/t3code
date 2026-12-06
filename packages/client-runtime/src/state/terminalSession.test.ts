@@ -450,6 +450,31 @@ describe("terminal session reducers", () => {
     expect(state.lastSequence).toBe(3);
     cursor = appended.cursor;
 
+    // Duplicate output or already-applied incremental replay must not double-append or regress lastSequence.
+    const duplicateOutput = applyTerminalAttachStreamEvent(state, {
+      type: "output",
+      threadId: TARGET.threadId,
+      terminalId: TARGET.terminalId,
+      data: " world",
+      sequence: 3,
+    });
+    expect(duplicateOutput).toBe(state);
+
+    const staleIncremental = applyTerminalAttachStreamEvent(state, {
+      type: "snapshot",
+      snapshot: {
+        ...BASE_SNAPSHOT,
+        history: " world",
+        incremental: true,
+        sessionGeneration: "gen-1",
+        sequence: 2,
+      },
+    });
+    expect(staleIncremental.output).toBe(state.output);
+    expect(staleIncremental.lastSequence).toBe(3);
+    expect(staleIncremental.attachGeneration).toBe(4);
+    expect(terminalOutputText(staleIncremental.output)).toBe("hello world");
+
     // A mismatched sessionGeneration falls back to a full reset even if flagged incremental.
     const reset = applyTerminalAttachStreamEvent(state, {
       type: "snapshot",
