@@ -688,6 +688,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
       directory?: string,
     ) {
       const cwd = confirmedAuthentication.sessionDirectory(id, directory) ?? host.paths.cwd;
+      const record = confirmedAuthentication.beginVerification(id, cwd);
       return yield* makeAcpRegistryManagementRuntime({
         ...identity,
         settings: effectiveConfig,
@@ -696,20 +697,14 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
         terminalAuthentication,
       }).pipe(
         Effect.flatMap((runtime) => runtime.verifyReadAccess(id, cwd)),
-        Effect.tap(() => confirmedAuthentication.recordSessionAccess(id, true)),
-        Effect.tapError((cause) =>
-          isAcpSessionAccessDenied(cause)
-            ? confirmedAuthentication.recordSessionAccess(id, false)
-            : Effect.void,
-        ),
         Effect.scoped,
         Effect.provideService(AcpRegistrySupport.AcpRegistryCatalog, catalog),
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
         Effect.provideService(SecureRandom.SecureRandom, random),
-        Effect.as(true),
+        Effect.andThen(record(true)),
         Effect.catch((cause) =>
           isAcpSessionAccessDenied(cause)
-            ? Effect.succeed(false)
+            ? record(false)
             : Effect.fail(
                 new ProviderAdapterProtocolError({
                   driver: DRIVER_KIND,
@@ -733,8 +728,11 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
         ...adapter,
         isSessionAccessDenied: confirmedAuthentication.isSessionAccessDenied,
         verifySessionRead,
-        canSendToSession: (nativeId: string) =>
-          confirmedAuthentication.canSendToSession(nativeId, verifySessionRead(nativeId)),
+        canSendToSession: (nativeId: string, directory: Effect.Effect<string | undefined>) =>
+          confirmedAuthentication.canSendToSession(
+            nativeId,
+            directory.pipe(Effect.flatMap((cwd) => verifySessionRead(nativeId, cwd))),
+          ),
       })),
       Effect.mapError(
         (cause) =>
@@ -907,10 +905,13 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
         };
       }
       const modelsFromSelectRef = yield* Ref.make(false);
+      const existingSessionId = yield* confirmedAuthentication.recoveredSession;
       const provider = yield* checkAcpRegistryProviderStatus(
         {
           ...readinessInput,
-          cwd: host.paths.cwd,
+          cwd:
+            (existingSessionId && confirmedAuthentication.sessionDirectory(existingSessionId)) ??
+            host.paths.cwd,
           modelDiscovery: {
             // Publish what the probe found first; discovery only adds options to it.
             onProbed: (provider) =>
@@ -932,7 +933,10 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
           },
         },
         (input) =>
-          probeAcpRegistryConfiguration(input).pipe(
+          probeAcpRegistryConfiguration({
+            ...input,
+            ...(existingSessionId ? { existingSessionId } : {}),
+          }).pipe(
             Effect.tap((result) =>
               Ref.set(modelsFromSelectRef, result.modelsFromModelSelect === true),
             ),
@@ -1297,7 +1301,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
     const controller = yield* AcpRegistryAuth.makeAcpRegistryAuth({
       recoverySessionIds: confirmedAuthentication.recoverySessionIds,
       sessionDirectory: confirmedAuthentication.sessionDirectory,
-      recordSessionAccess: confirmedAuthentication.recordSessionAccess,
+      beginVerification: confirmedAuthentication.beginVerification,
       instanceId,
       settings: effectiveConfig,
       cwd: host.paths.cwd,

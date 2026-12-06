@@ -22,7 +22,7 @@ const decodeState = Schema.decodeUnknownEffect(
       deniedSessions: Schema.optionalKey(Schema.Array(Schema.String)),
       recoveringSessions: Schema.optionalKey(Schema.Array(Schema.String)),
       sessionDirectories: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
-      recoveredSession: Schema.optionalKey(Schema.Boolean),
+      recoveredSessionId: Schema.optionalKey(Schema.String),
     }),
   ),
 );
@@ -114,10 +114,11 @@ export const makeAcpRegistryAuthenticationState = Effect.fn("makeAcpRegistryAuth
     const confirmed = yield* Ref.make(saved?.binding === binding && saved.authenticated);
     const denied = new Set(saved?.binding === binding ? saved.deniedSessions : []);
     const revisions = new Map<string, number>();
+    let nextRevision = 0;
     const directories = new Map(
       Object.entries(saved?.agent === agent ? (saved.sessionDirectories ?? {}) : {}),
     );
-    let recoveredSession = saved?.agent === agent && saved.recoveredSession === true;
+    let recoveredSessionId = saved?.binding === binding ? saved.recoveredSessionId : undefined;
     const recovering = new Set(
       saved?.binding === binding || saved?.agent === agent
         ? (saved.recoveringSessions ?? saved.deniedSessions)
@@ -136,7 +137,7 @@ export const makeAcpRegistryAuthenticationState = Effect.fn("makeAcpRegistryAuth
           deniedSessions: [...denied],
           recoveringSessions: [...recovering],
           sessionDirectories: Object.fromEntries(directories),
-          recoveredSession,
+          recoveredSessionId,
         }),
       }).pipe(
         Effect.provideService(FileSystem.FileSystem, fs),
@@ -160,24 +161,30 @@ export const makeAcpRegistryAuthenticationState = Effect.fn("makeAcpRegistryAuth
       get: Ref.get(confirmed),
       recoverySessionIds: Effect.sync(() => [...recovering]),
       sessionDirectory: (id: string, current?: string) => current ?? directories.get(id),
-      recordSessionAccess: (id: string, readable: boolean) =>
-        lock.withPermit(
-          Effect.gen(function* () {
-            if (readable) {
-              revisions.set(id, (revisions.get(id) ?? 0) + 1);
-              denied.delete(id);
-              recovering.delete(id);
-              recoveredSession = true;
-              directories.delete(id);
-            } else {
-              denied.add(id);
-              recovering.add(id);
-            }
-            yield* persist(yield* Ref.get(confirmed));
-          }),
-        ),
+      recoveredSession: Effect.sync(() => recoveredSessionId),
+      beginVerification: (id: string, cwd?: string) => {
+        const revision = ++nextRevision;
+        return (readable: boolean) =>
+          lock.withPermit(
+            Effect.gen(function* () {
+              if ((revisions.get(id) ?? 0) > revision) return !denied.has(id);
+              revisions.set(id, revision);
+              if (cwd !== undefined) directories.set(id, cwd);
+              if (readable) {
+                denied.delete(id);
+                recovering.delete(id);
+                recoveredSessionId = id;
+              } else {
+                denied.add(id);
+                recovering.add(id);
+              }
+              yield* persist(yield* Ref.get(confirmed));
+              return readable;
+            }),
+          );
+      },
       usePassiveStatusCheck: Effect.sync(() => {
-        const passive = recovering.size > 0 || replacedRecoveringAgent || recoveredSession;
+        const passive = recovering.size > 0 || replacedRecoveringAgent;
         replacedRecoveringAgent = false;
         return passive;
       }),
@@ -195,8 +202,9 @@ export const makeAcpRegistryAuthenticationState = Effect.fn("makeAcpRegistryAuth
         guard(id, operation, cwd).pipe(
           Effect.tap(() => {
             if (id === undefined || denied.has(id) || !recovering.delete(id)) return Effect.void;
-            recoveredSession = true;
-            directories.delete(id);
+            revisions.set(id, ++nextRevision);
+            recoveredSessionId = id;
+            if (cwd !== undefined) directories.set(id, cwd);
             return save;
           }),
         ),

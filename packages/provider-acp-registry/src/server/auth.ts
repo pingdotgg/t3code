@@ -100,7 +100,7 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
   readonly onChanged: (authenticated: boolean) => Effect.Effect<void>;
   readonly recoverySessionIds?: Effect.Effect<ReadonlyArray<string>>;
   readonly sessionDirectory?: (id: string) => string | undefined;
-  readonly recordSessionAccess?: (id: string, readable: boolean) => Effect.Effect<void>;
+  readonly beginVerification?: (id: string) => (readable: boolean) => Effect.Effect<boolean>;
   readonly makeRuntime?: (
     spawn: AcpSessionRuntime.AcpSpawnInput,
   ) => Effect.Effect<Runtime, ProviderSetupError, Scope.Scope>;
@@ -379,19 +379,19 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
             let lastFailure: EffectAcpErrors.AcpError | undefined;
             let verified = false;
             for (const id of ids) {
+              const record = options.beginVerification?.(id);
               const read = yield* Effect.result(
                 session.verifyReadAccess(id, options.sessionDirectory?.(id)),
               );
               if (read._tag === "Success") {
+                if (record && !(yield* record(true))) continue;
                 yield* context.onSessionReadVerified?.(id) ?? Effect.void;
-                yield* options.recordSessionAccess?.(id, true) ?? Effect.void;
                 verified = true;
                 continue;
               }
               lastFailure = read.failure;
               if (!isAcpRequestError(lastFailure)) break;
-              if (lastFailure.code === -32000)
-                yield* options.recordSessionAccess?.(id, false) ?? Effect.void;
+              if (lastFailure.code === -32000) yield* record?.(false) ?? Effect.void;
             }
             if (verified) return;
             return yield* failure(

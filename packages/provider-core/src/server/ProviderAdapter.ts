@@ -925,6 +925,7 @@ export class ProviderAdapterV2 extends Context.Service<
     readonly isSessionAccessDenied?: (nativeThreadId: string) => boolean;
     readonly canSendToSession?: (
       nativeThreadId: string,
+      directory: Effect.Effect<string | undefined>,
     ) => Effect.Effect<boolean, ProviderAdapterV2Error>;
     readonly verifySessionRead?: (
       nativeThreadId: string,

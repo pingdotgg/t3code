@@ -286,12 +286,12 @@ function InstanceSessionManagement(
       return;
     }
     const error = result._tag === "Failure" ? squashAtomCommandFailure(result) : undefined;
-    const threadId = isAcpRegistryOperationError(error) ? error.threadId : undefined;
-    if (threadId !== undefined) {
+    if (isAcpRegistryOperationError(error) && error.threadId !== undefined) {
       // The thread now owns the native session; only its history copy needs a retry.
       recordOwnership(session.sessionId, {
-        importedThreadId: threadId,
+        importedThreadId: error.threadId,
         nativeHistoryPending: true,
+        ...(error.disconnected === undefined ? {} : { disconnected: error.disconnected }),
       });
     }
     reportFailure(gt`Could not import ACP session`, result);

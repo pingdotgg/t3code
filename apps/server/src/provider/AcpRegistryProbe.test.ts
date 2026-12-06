@@ -315,9 +315,9 @@ describe("ACP Registry probe", () => {
     );
   });
 
-  it.live.each(["fails"] as const)(
-    "deletes its health-probe session when deletion is advertised and %s",
-    (deleteOutcome) =>
+  it.live.each(["temporary", "recovered"] as const)(
+    "reads models and only attempts cleanup for a temporary session: %s",
+    (session) =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const directory = yield* fs.makeTempDirectoryScoped({ prefix: "acp-probe-delete-" });
@@ -346,13 +346,14 @@ describe("ACP Registry probe", () => {
                   ...process.env,
                   T3_ACP_V2_MANAGEMENT: "1",
                   T3_ACP_REQUEST_LOG_PATH: requestLogPath,
-                  ...(deleteOutcome === "fails" ? { T3_ACP_FAIL_DELETE_SESSION: "1" } : {}),
+                  T3_ACP_FAIL_DELETE_SESSION: "1",
                 },
               },
             }),
         });
 
         const result = yield* probeAcpRegistryConfiguration({
+          ...(session === "recovered" ? { existingSessionId: "original" } : {}),
           instanceId,
           settings: decodeSettings({ agentId: "mock-agent" }),
           cwd: process.cwd(),
@@ -365,6 +366,12 @@ describe("ACP Registry probe", () => {
           .split("\n")
           .filter((line) => line.length > 0)
           .map((line) => JSON.parse(line));
+        if (session === "recovered") {
+          expect(result.probe.models.length).toBeGreaterThan(0);
+          expect(requests.map((request) => request.method)).not.toContain("session/new");
+          expect(requests.map((request) => request.method)).not.toContain("session/delete");
+          return;
+        }
         expect(requests.filter((request) => request.method === "session/delete")).toEqual([
           expect.objectContaining({ params: { sessionId: "mock-session-1" } }),
         ]);

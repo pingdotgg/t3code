@@ -422,6 +422,7 @@ export interface AcpRegistryModelDiscovery {
 }
 
 export interface AcpRegistryConfigurationProbeInput {
+  readonly existingSessionId?: string;
   readonly instanceId: ProviderInstanceId;
   readonly settings: AcpRegistrySettings;
   readonly cwd: string;
@@ -576,6 +577,7 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
         AcpSessionRuntime.layer({
           spawn,
           cwd: input.cwd,
+          ...(input.existingSessionId ? { resumeSessionId: input.existingSessionId } : {}),
           clientCapabilities: {
             auth: { terminal: Option.isSome(pty) },
             elicitation: { url: {} },
@@ -675,11 +677,12 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
       const started = startResult.success;
       // Agents that persist sessions (OpenCode) would otherwise keep one empty session per probe.
       // The runtime only sends session/delete when the agent advertises it.
-      yield* Effect.addFinalizer(() =>
-        runtime
-          .deleteSession(started.sessionId)
-          .pipe(Effect.timeoutOption(PROBE_SESSION_DELETE_TIMEOUT), Effect.ignore),
-      );
+      if (!input.existingSessionId)
+        yield* Effect.addFinalizer(() =>
+          runtime
+            .deleteSession(started.sessionId)
+            .pipe(Effect.timeoutOption(PROBE_SESSION_DELETE_TIMEOUT), Effect.ignore),
+        );
       const hasInitialModels = acpRegistryAdvertisesModelCatalog(
         started.sessionSetupResult.configOptions,
         started.sessionSetupResult.models,
@@ -743,7 +746,7 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
         modelsFromModelSelect: session.liveConfiguration.modelsFromModelSelect === true,
       };
       // Runs in the probe session before it is deleted, outside the setup deadline.
-      if (input.modelDiscovery !== undefined) {
+      if (input.modelDiscovery !== undefined && !input.existingSessionId) {
         yield* discoverAcpRegistryModelOptions(
           session.runtime,
           session.liveConfiguration.currentModelId,

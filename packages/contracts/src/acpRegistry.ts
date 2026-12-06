@@ -374,6 +374,7 @@ export class AcpRegistryOperationError extends Schema.TaggedError<AcpRegistryOpe
     nativeSessions: Schema.optionalKey(NativeSessionCapabilities),
     /** The T3 thread that owns the native session when only its history copy failed. */
     threadId: Schema.optionalKey(ThreadId),
+    disconnected: Schema.optionalKey(Schema.Boolean),
     cause: Schema.optionalKey(Schema.Defect()),
   },
 ) {}

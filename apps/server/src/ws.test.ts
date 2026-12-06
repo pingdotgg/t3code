@@ -2802,7 +2802,10 @@ it.effect("ACP session RPCs list a thread missing its history and repair it on i
       projectId: otherProjectId,
       sessionId: "cross-project",
     });
-    assert.isFalse(yield* Effect.isSuccess(repair));
+    const copyFailure = yield* Effect.flip(repair);
+    assert.isTrue(
+      copyFailure._tag === "AcpRegistryOperationError" && copyFailure.disconnected === false,
+    );
     assert.isTrue(verified);
     const retried = yield* repair;
     assert.strictEqual(retried.imported, true);

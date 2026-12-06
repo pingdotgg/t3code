@@ -306,19 +306,7 @@ const make = Effect.gen(function* () {
         );
       }
       if (!repairing) return { threadId, imported: false } as const;
-      yield* agentSessionImporter
-        .importNativeHistory({ threadId, workspaceRoot: historyDirectory })
-        .pipe(
-          Effect.mapError(
-            (cause) =>
-              new AcpRegistryOperationError({
-                reason: "session_import_failed",
-                message: "Could not import the ACP session history.",
-                threadId,
-                cause,
-              }),
-          ),
-        );
+      yield* importHistory(threadId, historyDirectory);
       return { threadId, imported: true } as const;
     }
 
@@ -377,21 +365,33 @@ const make = Effect.gen(function* () {
     }
     const launchedThreadId = launched.success.threadId;
     // The launched thread stays history-pending, so importing this session again repairs it.
-    yield* agentSessionImporter
-      .importNativeHistory({ threadId: launchedThreadId, workspaceRoot })
-      .pipe(
-        Effect.mapError(
-          (cause) =>
-            new AcpRegistryOperationError({
-              reason: "session_import_failed",
-              message: "Could not import the ACP session history.",
-              threadId: launchedThreadId,
-              cause,
-            }),
-        ),
-      );
+    yield* importHistory(launchedThreadId, workspaceRoot);
     return { threadId: launchedThreadId, imported: true } as const;
   }, coordinator.withSessionMutation);
+
+  const importHistory = Effect.fn("AcpRegistrySessions.importHistory")(function* (
+    threadId: ThreadId,
+    workspaceRoot: string,
+  ) {
+    yield* agentSessionImporter.importNativeHistory({ threadId, workspaceRoot }).pipe(
+      Effect.catch((cause) =>
+        Effect.gen(function* () {
+          const shell = yield* threadManagement
+            .getThreadShell(threadId)
+            .pipe(Effect.orElseSucceed(() => null));
+          return yield* new AcpRegistryOperationError({
+            reason: "session_import_failed",
+            message: "Could not import the ACP session history.",
+            threadId,
+            ...(shell
+              ? { disconnected: shell.lastErrorCode === PROVIDER_SESSION_ACCESS_DENIED_CODE }
+              : {}),
+            cause,
+          });
+        }),
+      ),
+    );
+  });
 
   return AcpRegistrySessions.of({
     project,

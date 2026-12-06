@@ -1817,18 +1817,29 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const providerAdapters = yield* ProviderAdapterRegistryV2;
   const sessionSendError = Effect.fn("Orchestrator.sessionSendError")(function* (
     binding: OrchestrationV2ProviderThread | undefined,
+    thread: OrchestrationV2AppThread,
   ) {
     if (!binding?.nativeThreadRef?.nativeId) return null;
     const adapter = yield* providerAdapters.get(binding.providerInstanceId).pipe(Effect.option);
     if (Option.isNone(adapter)) return null;
     const nativeId = binding.nativeThreadRef.nativeId;
     if (adapter.value.canSendToSession)
-      return yield* adapter.value.canSendToSession(nativeId).pipe(
-        Effect.match({
-          onFailure: () => "Could not verify access to this conversation. Try again.",
-          onSuccess: (allowed) => (allowed ? null : disconnectedSessionMessage),
-        }),
-      );
+      return yield* adapter.value
+        .canSendToSession(
+          nativeId,
+          thread.worktreePath
+            ? Effect.succeed(thread.worktreePath)
+            : projects.get(thread.projectId).pipe(
+                Effect.map((project) => Option.getOrUndefined(project)?.workspaceRoot),
+                Effect.orElseSucceed(() => undefined),
+              ),
+        )
+        .pipe(
+          Effect.match({
+            onFailure: () => "Could not verify access to this conversation. Try again.",
+            onSuccess: (allowed) => (allowed ? null : disconnectedSessionMessage),
+          }),
+        );
     return adapter.value.isSessionAccessDenied?.(nativeId) ? disconnectedSessionMessage : null;
   });
   const continuationRequests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
@@ -2832,6 +2843,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         projection.providerThreads.find(
           (candidate) => candidate.id === projection.thread.activeProviderThreadId,
         ),
+        projection.thread,
       );
       if (worktreeMissing || instanceDisabled || providerFailed || sendError) {
         // A buffered wake prompts nothing: it replays output the CLI already produced.
@@ -7805,7 +7817,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       (candidate) => candidate.id === projection.thread.activeProviderThreadId,
     );
     const activeProviderInstanceId = activeBinding?.providerInstanceId;
-    const sendError = yield* sessionSendError(activeBinding);
+    const sendError = yield* sessionSendError(activeBinding, projection.thread);
     if (sendError) {
       return yield* new OrchestratorDispatchError({
         commandId: command.commandId,
@@ -17404,6 +17416,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         const queued = runs.filter((run) => run.status === "queued");
         const sendError = yield* sessionSendError(
           providerThreads.find((candidate) => candidate.id === thread.activeProviderThreadId),
+          thread,
         );
         if (sendError) {
           return yield* new OrchestratorDispatchError({
