@@ -11,6 +11,10 @@
       "types": "./src/png.ts",
       "import": "./src/png.ts"
     },
+    "./macUpdateSignature": {
+      "types": "./src/macUpdateSignature.ts",
+      "import": "./src/macUpdateSignature.ts"
+    },
     "./pullRequestAnchor": {
       "types": "./src/pullRequestAnchor.ts",
       "import": "./src/pullRequestAnchor.ts"

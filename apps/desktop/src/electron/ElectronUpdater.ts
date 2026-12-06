@@ -220,6 +220,7 @@ export const make = ElectronUpdater.of({
     isForceRunAfter,
   }) {
     const executable = yield* HostProcess.ExecutablePath;
+    const arch = yield* HostProcess.Architecture;
     const environment = yield* HostProcess.Environment;
     return yield* Effect.suspend(() => {
       const channel = autoUpdater.channel;
@@ -231,13 +232,28 @@ export const make = ElectronUpdater.of({
         new ElectronUpdaterQuitAndInstallError({ channel, isSilent, isForceRunAfter, cause });
       const bundlePath = autoUpdater instanceof MacUpdater ? macAppBundlePath(executable) : null;
       if (bundlePath !== null && needsBundleSwap(bundlePath)) {
-        const zipPath = (
-          autoUpdater as unknown as { downloadedUpdateHelper: { file: string | null } | null }
-        ).downloadedUpdateHelper?.file;
+        const downloaded = (
+          autoUpdater as unknown as {
+            downloadedUpdateHelper: {
+              file: string | null;
+              versionInfo: { version: string } | null;
+              fileInfo: { info: { signature?: string } } | null;
+            } | null;
+          }
+        ).downloadedUpdateHelper;
         return Effect.tryPromise({
           try: () => {
-            if (!zipPath) throw new Error("No downloaded update to install.");
-            return stageBundleSwap({ zipPath, bundlePath, relaunch: isForceRunAfter });
+            const zipPath = downloaded?.file;
+            const version = downloaded?.versionInfo?.version;
+            if (!zipPath || !version) throw new Error("No downloaded update to install.");
+            return stageBundleSwap({
+              zipPath,
+              bundlePath,
+              version,
+              signature: downloaded?.fileInfo?.info.signature,
+              arch,
+              relaunch: isForceRunAfter,
+            });
           },
           catch: toError,
         }).pipe(Effect.andThen(Effect.sync(() => app.quit())));

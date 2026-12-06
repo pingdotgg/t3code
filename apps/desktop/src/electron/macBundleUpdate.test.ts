@@ -6,7 +6,16 @@ import * as NodePath from "node:path";
 
 import { afterEach, describe, expect, it } from "vite-plus/test";
 
-import { SWAP_BUNDLE_SCRIPT, isAdHocOrUnsigned } from "./macBundleUpdate.ts";
+import { DESKTOP_APP_ID } from "@t3tools/shared/productIdentity";
+import { macUpdateSignedMessage } from "@t3tools/shared/macUpdateSignature";
+import * as NodeCrypto from "node:crypto";
+
+import {
+  SWAP_BUNDLE_SCRIPT,
+  checkStagedBundle,
+  isAdHocOrUnsigned,
+  verifyUpdateArchive,
+} from "./macBundleUpdate.ts";
 
 const directories: Array<string> = [];
 afterEach(() => {
@@ -55,6 +64,66 @@ describe("SWAP_BUNDLE_SCRIPT", () => {
     const { app, status } = setup({ stageNewBundle: false });
     expect(status).toBe(0);
     expect(NodeFS.readFileSync(NodePath.join(app, "version"), "utf8")).toBe("old");
+  });
+});
+
+describe("verifyUpdateArchive", () => {
+  const keys = NodeCrypto.generateKeyPairSync("ed25519");
+  const publicKey = keys.publicKey.export({ type: "spki", format: "der" }).toString("base64");
+
+  function signedArchive() {
+    const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-update-archive-"));
+    directories.push(root);
+    const zipPath = NodePath.join(root, "update.zip");
+    NodeFS.writeFileSync(zipPath, "archive");
+    const sha512 = NodeCrypto.createHash("sha512").update("archive").digest("base64");
+    const message = macUpdateSignedMessage({ version: "1.2.0", arch: "arm64", sha512 });
+    const signature = NodeCrypto.sign(null, Buffer.from(message), keys.privateKey);
+    return { zipPath, signature: signature.toString("base64") };
+  }
+
+  it("accepts the signed archive", async () => {
+    const { zipPath, signature } = signedArchive();
+    await expect(
+      verifyUpdateArchive({ zipPath, version: "1.2.0", arch: "arm64", signature, publicKey }),
+    ).resolves.toBeUndefined();
+  });
+
+  it.each([
+    { case: "another version", version: "1.3.0", arch: "arm64", tamper: false, sign: true },
+    { case: "another CPU", version: "1.2.0", arch: "x64", tamper: false, sign: true },
+    { case: "altered bytes", version: "1.2.0", arch: "arm64", tamper: true, sign: true },
+    { case: "no signature", version: "1.2.0", arch: "arm64", tamper: false, sign: false },
+  ])("rejects $case", async ({ version, arch, tamper, sign }) => {
+    const { zipPath, signature } = signedArchive();
+    if (tamper) NodeFS.appendFileSync(zipPath, "!");
+    await expect(
+      verifyUpdateArchive({
+        zipPath,
+        version,
+        arch,
+        signature: sign ? signature : undefined,
+        publicKey,
+      }),
+    ).rejects.toThrow();
+  });
+});
+
+describe("checkStagedBundle", () => {
+  const expected = { version: "1.2.0", arch: "arm64" };
+
+  it("accepts this app at the expected version and CPU", () => {
+    expect(() =>
+      checkStagedBundle({ bundleId: DESKTOP_APP_ID, version: "1.2.0", archs: "arm64\n" }, expected),
+    ).not.toThrow();
+  });
+
+  it.each([
+    { bundleId: "com.example.other", version: "1.2.0", archs: "arm64" },
+    { bundleId: DESKTOP_APP_ID, version: "1.1.0", archs: "arm64" },
+    { bundleId: DESKTOP_APP_ID, version: "1.2.0", archs: "x86_64" },
+  ])("rejects %o", (staged) => {
+    expect(() => checkStagedBundle(staged, expected)).toThrow();
   });
 });
 

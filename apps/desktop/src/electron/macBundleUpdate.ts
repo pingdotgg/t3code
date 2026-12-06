@@ -1,8 +1,14 @@
 // @effect-diagnostics nodeBuiltinImport:off - Runs macOS tools outside Electron's updater.
 import * as NodeChildProcess from "node:child_process";
+import * as NodeCrypto from "node:crypto";
+import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
+import * as NodeStreamPromises from "node:stream/promises";
 import * as NodeUtil from "node:util";
+
+import { MAC_UPDATE_PUBLIC_KEY, macUpdateSignedMessage } from "@t3tools/shared/macUpdateSignature";
+import { DESKTOP_APP_ID } from "@t3tools/shared/productIdentity";
 
 const execFile = NodeUtil.promisify(NodeChildProcess.execFile);
 
@@ -24,6 +30,59 @@ export function needsBundleSwap(bundlePath: string): boolean {
   return isAdHocOrUnsigned({ status: result.status, stderr: result.stderr ?? "" });
 }
 
+export async function verifyUpdateArchive(input: {
+  readonly zipPath: string;
+  readonly version: string;
+  readonly arch: string;
+  readonly signature: string | undefined;
+  readonly publicKey?: string;
+}): Promise<void> {
+  if (!input.signature) throw new Error("The update is not signed for this installer.");
+  const hash = NodeCrypto.createHash("sha512");
+  await NodeStreamPromises.pipeline(NodeFS.createReadStream(input.zipPath), hash);
+  const message = macUpdateSignedMessage({
+    version: input.version,
+    arch: input.arch,
+    sha512: hash.digest("base64"),
+  });
+  const publicKey = NodeCrypto.createPublicKey({
+    key: Buffer.from(input.publicKey ?? MAC_UPDATE_PUBLIC_KEY, "base64"),
+    format: "der",
+    type: "spki",
+  });
+  if (
+    !NodeCrypto.verify(
+      null,
+      Buffer.from(message),
+      publicKey,
+      Buffer.from(input.signature, "base64"),
+    )
+  ) {
+    throw new Error("The update signature does not match this product, version, and CPU.");
+  }
+}
+
+const LIPO_ARCH: Record<string, string> = { arm64: "arm64", x64: "x86_64" };
+
+export function checkStagedBundle(
+  staged: { readonly bundleId: string; readonly version: string; readonly archs: string },
+  expected: { readonly version: string; readonly arch: string },
+): void {
+  if (staged.bundleId !== DESKTOP_APP_ID) {
+    throw new Error(`The update is ${staged.bundleId}, not ${DESKTOP_APP_ID}.`);
+  }
+  if (staged.version !== expected.version) {
+    throw new Error(`The update is version ${staged.version}, not ${expected.version}.`);
+  }
+  const lipoArch = LIPO_ARCH[expected.arch];
+  if (lipoArch === undefined || !staged.archs.split(/\s+/).includes(lipoArch)) {
+    throw new Error(`The update does not run on ${expected.arch} (${staged.archs.trim()}).`);
+  }
+}
+
+const plistValue = async (plist: string, key: string) =>
+  (await execFile("/usr/bin/plutil", ["-extract", key, "raw", "-o", "-", plist])).stdout.trim();
+
 // Waits for the app to exit, swaps the bundle, and restores the old one if the move fails.
 export const SWAP_BUNDLE_SCRIPT = [
   "pid=$1; stage=$2; staged=$3; app=$4; relaunch=$5",
@@ -37,14 +96,20 @@ export const SWAP_BUNDLE_SCRIPT = [
 ].join("\n");
 
 /**
- * Extracts the downloaded update next to the installed bundle, so a failure surfaces before the
- * app quits and the final move stays on one volume, then hands the swap to a detached shell.
+ * Verifies the downloaded update, extracts it next to the installed bundle so any failure
+ * surfaces before the app quits and the final move stays on one volume, checks what it extracted,
+ * then hands the swap to a detached shell.
  */
 export async function stageBundleSwap(input: {
   readonly zipPath: string;
   readonly bundlePath: string;
+  readonly version: string;
+  readonly signature: string | undefined;
+  readonly arch: string;
   readonly relaunch: boolean;
 }): Promise<void> {
+  const arch = input.arch;
+  await verifyUpdateArchive(input);
   const stage = await NodeFSP.mkdtemp(
     NodePath.join(
       NodePath.dirname(input.bundlePath),
@@ -53,8 +118,24 @@ export async function stageBundleSwap(input: {
   );
   try {
     await execFile("/usr/bin/ditto", ["-x", "-k", input.zipPath, stage]);
-    const staged = (await NodeFSP.readdir(stage)).find((entry) => entry.endsWith(".app"));
-    if (staged === undefined) throw new Error(`No app bundle in ${input.zipPath}.`);
+    const bundles = (await NodeFSP.readdir(stage)).filter((entry) => entry.endsWith(".app"));
+    if (bundles.length !== 1) throw new Error(`Expected one app bundle in ${input.zipPath}.`);
+    const staged = NodePath.join(stage, bundles[0]!);
+    const plist = NodePath.join(staged, "Contents", "Info.plist");
+    const executable = await plistValue(plist, "CFBundleExecutable");
+    checkStagedBundle(
+      {
+        bundleId: await plistValue(plist, "CFBundleIdentifier"),
+        version: await plistValue(plist, "CFBundleShortVersionString"),
+        archs: (
+          await execFile("/usr/bin/lipo", [
+            "-archs",
+            NodePath.join(staged, "Contents", "MacOS", executable),
+          ])
+        ).stdout,
+      },
+      { version: input.version, arch },
+    );
     const child = NodeChildProcess.spawn(
       "/bin/sh",
       [
@@ -63,7 +144,7 @@ export async function stageBundleSwap(input: {
         "t3-update",
         String(process.pid),
         stage,
-        NodePath.join(stage, staged),
+        staged,
         input.bundlePath,
         input.relaunch ? "1" : "0",
       ],
