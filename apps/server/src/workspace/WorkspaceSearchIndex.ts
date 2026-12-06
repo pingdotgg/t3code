@@ -627,8 +627,6 @@ function decideByIgnoreFiles(
 
 const GLOB_WORD = /[*?]|\{[^}]*,/;
 const EXTENSION_GLOB = /^\*\.([^*?{}/]+)$/;
-// Bounds the brace and `**/` expansion of a typed glob; real queries stay far below it.
-const GLOB_ALTERNATIVES_MAX = 64;
 
 /**
  * Reads filter words out of a query the way fff does: bare `*.ext` words are case-insensitive
@@ -660,87 +658,130 @@ function parseGlobQuery(query: string) {
 }
 
 function exclusionMatcher(word: string): (path: string) => boolean {
-  const extension = EXTENSION_GLOB.exec(word)?.[1]?.toLowerCase();
+  // fff reads every `!*.x` as a literal extension, braces included.
+  const extension = /^\*\.([^*?/]+)$/.exec(word)?.[1]?.toLowerCase();
   if (extension) return (path) => path.toLowerCase().endsWith(`.${extension}`);
   if (GLOB_WORD.test(word)) return globMatcher(word);
   const needle = word.toLowerCase();
-  // fff reads a word with a slash as whole folder names, wherever they sit in the path.
-  if (needle.includes("/")) {
+  // fff reads a word with a leading or trailing slash as whole folder names.
+  if (needle.startsWith("/") || needle.endsWith("/")) {
     const folders = `/${needle.replace(/^\/+|\/+$/g, "")}/`;
     return (path) => `/${path.toLowerCase()}`.includes(folders);
   }
   return (path) => path.toLowerCase().includes(needle);
 }
 
-// fff's `*` and `?` cross folders. Matching expanded wildcards stays linear per alternative,
-// where a regex with several `.*` backtracks without bound on a long path.
+type GlobToken =
+  | { readonly kind: "char"; readonly char: string }
+  | { readonly kind: "any" }
+  | { readonly kind: "star" }
+  | { readonly kind: "alternatives"; readonly options: ReadonlyArray<ReadonlyArray<GlobToken>> };
+
+// fff's `*` and `?` cross folders. Matching tracks every reachable path offset at once, so a
+// typed glob costs its length times the path length, however many wildcards or braces it has.
 function globMatcher(glob: string): (path: string) => boolean {
-  const alternatives: string[] = [];
-  const pending = [glob];
-  while (pending.length > 0 && alternatives.length < GLOB_ALTERNATIVES_MAX) {
-    const next = pending.pop()!;
-    const expanded = expandGlobOnce(next);
-    if (expanded) pending.push(...expanded);
-    else alternatives.push(next);
-  }
-  return (path) => alternatives.some((alternative) => matchesWildcards(alternative, path));
+  const tokens = parseGlob(glob, 0, glob.length);
+  return (path) => {
+    const start = new Uint8Array(path.length + 1);
+    start[0] = 1;
+    return matchGlobTokens(tokens, path, start)[path.length] === 1;
+  };
 }
 
-// Expands the first `**/` (zero or more folders) or `{a,b}` group, if the glob has one.
-function expandGlobOnce(glob: string): string[] | undefined {
-  const globstar = glob.search(/(?:^|\/)\*\*\//);
-  if (globstar !== -1) {
-    const start = glob[globstar] === "/" ? globstar + 1 : globstar;
-    return [
-      glob.slice(0, start) + glob.slice(start + 3),
-      `${glob.slice(0, start)}*/${glob.slice(start + 3)}`,
-    ];
-  }
-  for (let open = glob.indexOf("{"); open !== -1; open = glob.indexOf("{", open + 1)) {
-    const options: string[] = [];
-    let depth = 0;
-    let optionStart = open + 1;
-    for (let index = open + 1; index < glob.length; index += 1) {
-      const char = glob[index];
-      if (char === "{") depth += 1;
-      else if (char === "}" && depth > 0) depth -= 1;
-      else if (char === "," && depth === 0) {
-        options.push(glob.slice(optionStart, index));
-        optionStart = index + 1;
-      } else if (char === "}") {
-        if (options.length === 0) break;
-        options.push(glob.slice(optionStart, index));
-        const prefix = glob.slice(0, open);
-        const suffix = glob.slice(index + 1);
-        return options.map((option) => prefix + option + suffix);
+function parseGlob(glob: string, start: number, end: number): GlobToken[] {
+  const tokens: GlobToken[] = [];
+  let index = start;
+  while (index < end) {
+    const char = glob[index]!;
+    // `**/` is zero or more folders.
+    if (glob.startsWith("**/", index) && (index === start || glob[index - 1] === "/")) {
+      tokens.push({
+        kind: "alternatives",
+        options: [[], [{ kind: "star" }, { kind: "char", char: "/" }]],
+      });
+      index += 3;
+    } else if (char === "*") {
+      tokens.push({ kind: "star" });
+      index += 1;
+    } else if (char === "?") {
+      tokens.push({ kind: "any" });
+      index += 1;
+    } else if (char === "{") {
+      const close = closingBrace(glob, index, end);
+      if (close === undefined) {
+        tokens.push({ kind: "char", char });
+        index += 1;
+        continue;
       }
+      const options: GlobToken[][] = [];
+      let optionStart = index + 1;
+      let depth = 0;
+      for (let cursor = index + 1; cursor < close; cursor += 1) {
+        if (glob[cursor] === "{") depth += 1;
+        else if (glob[cursor] === "}") depth -= 1;
+        else if (glob[cursor] === "," && depth === 0) {
+          options.push(parseGlob(glob, optionStart, cursor));
+          optionStart = cursor + 1;
+        }
+      }
+      options.push(parseGlob(glob, optionStart, close));
+      tokens.push({ kind: "alternatives", options });
+      index = close + 1;
+    } else {
+      tokens.push({ kind: "char", char });
+      index += 1;
+    }
+  }
+  return tokens;
+}
+
+function closingBrace(glob: string, open: number, end: number): number | undefined {
+  let depth = 0;
+  for (let index = open + 1; index < end; index += 1) {
+    if (glob[index] === "{") depth += 1;
+    else if (glob[index] === "}") {
+      if (depth === 0) return index;
+      depth -= 1;
     }
   }
   return undefined;
 }
 
-function matchesWildcards(pattern: string, path: string): boolean {
-  let patternIndex = 0;
-  let pathIndex = 0;
-  let starIndex = -1;
-  let starPathIndex = 0;
-  while (pathIndex < path.length) {
-    const char = pattern[patternIndex];
-    if (char === "*") {
-      starIndex = patternIndex;
-      starPathIndex = pathIndex;
-      patternIndex += 1;
-    } else if (char !== undefined && (char === "?" || char === path[pathIndex])) {
-      patternIndex += 1;
-      pathIndex += 1;
-    } else if (starIndex !== -1) {
-      patternIndex = starIndex + 1;
-      starPathIndex += 1;
-      pathIndex = starPathIndex;
-    } else return false;
+// `reach[offset]` is 1 when the tokens so far can end at that path offset.
+function matchGlobTokens(
+  tokens: ReadonlyArray<GlobToken>,
+  path: string,
+  start: Uint8Array,
+): Uint8Array {
+  let reach = start;
+  for (const token of tokens) {
+    const next = new Uint8Array(path.length + 1);
+    let reachable = false;
+    if (token.kind === "alternatives") {
+      for (const option of token.options) {
+        const optionReach = matchGlobTokens(option, path, reach);
+        for (let offset = 0; offset < optionReach.length; offset += 1) {
+          if (optionReach[offset] === 1) next[offset] = 1;
+        }
+      }
+      reachable = next.includes(1);
+    } else if (token.kind === "star") {
+      for (let offset = 0; offset <= path.length; offset += 1) {
+        reachable ||= reach[offset] === 1;
+        if (reachable) next[offset] = 1;
+      }
+    } else {
+      for (let offset = 0; offset < path.length; offset += 1) {
+        if (reach[offset] === 1 && (token.kind === "any" || path[offset] === token.char)) {
+          next[offset + 1] = 1;
+          reachable = true;
+        }
+      }
+    }
+    if (!reachable) return next;
+    reach = next;
   }
-  while (pattern[patternIndex] === "*") patternIndex += 1;
-  return patternIndex === pattern.length;
+  return reach;
 }
 
 /** Places each symlink before the first index result that matches the query less closely. */
