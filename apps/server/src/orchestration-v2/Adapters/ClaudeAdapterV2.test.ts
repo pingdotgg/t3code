@@ -6742,7 +6742,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         );
         const options =
           card?.type === "turn_item.updated" && card.turnItem.type === "approval_request"
-            ? card.turnItem.options
+            ? (card.turnItem.options ?? [])
             : [];
         assert.deepInclude(options, {
           decision: "acceptAlways",
