@@ -39,6 +39,7 @@ import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterReg
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
 import * as ProviderSessionRuntime from "../persistence/ProviderSessionRuntime.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import * as AgentSessionScanner from "./AgentSessionScanner.ts";
 import * as ProjectService from "./ProjectService.ts";
 
@@ -146,6 +147,7 @@ const make = Effect.gen(function* () {
   const scanner = yield* AgentSessionScanner.AgentSessionScanner;
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const projects = yield* ProjectService.ProjectService;
+  const workspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
   const eventSink = yield* EventSink.EventSinkV2;
   const idAllocator = yield* IdAllocator.IdAllocatorV2;
   const runtimes = yield* ProviderSessionRuntime.ProviderSessionRuntimeRepository;
@@ -567,6 +569,10 @@ const make = Effect.gen(function* () {
     });
     // The registry admits this open against sign-in changes, like any other open.
     const adapter = yield* registry.get(thread.modelSelection.instanceId);
+    const workspace = yield* workspaceFolders.forThread({
+      projectId: thread.projectId,
+      worktreePath: thread.worktreePath,
+    });
     const snapshot = yield* adapter
       .openSession({
         threadId: input.threadId,
@@ -576,6 +582,7 @@ const make = Effect.gen(function* () {
           runtimeMode: thread.runtimeMode,
           interactionMode: thread.interactionMode,
           cwd: thread.worktreePath ?? input.workspaceRoot,
+          ...(workspace.folders.length ? { workspace } : {}),
         },
         initialNativeThreadId: nativeThreadId,
         preserveImportedSession: true,

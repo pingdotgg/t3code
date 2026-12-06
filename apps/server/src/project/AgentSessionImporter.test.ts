@@ -44,6 +44,7 @@ import * as ProviderSessionRuntime from "../persistence/ProviderSessionRuntime.t
 import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import * as AgentSessionImporter from "./AgentSessionImporter.ts";
 import * as AgentSessionScanner from "./AgentSessionScanner.ts";
 import * as ProjectService from "./ProjectService.ts";
@@ -183,6 +184,11 @@ const seedOwner = Effect.fn(function* (
   return threadId;
 });
 
+const historyWorkspace = {
+  folders: [{ name: "Shared", path: "/workspace/shared", isGitRepository: false }],
+  extraRoots: ["/workspace/shared"],
+};
+
 const makeImporter = Effect.fn(function* (
   candidates: ReadonlyArray<AgentSessionScanner.AgentSessionRecentThread>,
   beforeTransaction: Effect.Effect<void> = Effect.void,
@@ -232,6 +238,9 @@ const makeImporter = Effect.fn(function* (
         Layer.mergeAll(
           sinkLayer,
           settings,
+          Layer.mock(WorkspaceFolders.WorkspaceFolders)({
+            forThread: () => Effect.succeed(historyWorkspace),
+          }),
           Layer.succeed(IdAllocator.IdAllocatorV2, yield* IdAllocator.IdAllocatorV2),
           Layer.succeed(
             ProjectionMaintenance.ProjectionMaintenanceV2,
@@ -721,12 +730,13 @@ it.effect(
         CODEX_MODEL_SELECTION.instanceId,
         CODEX_MODEL_SELECTION.instanceId,
       ]);
-      expect(opened[1]).toMatchObject({
-        threadId,
-        initialNativeThreadId: source.source.providerSessionId,
-        preserveImportedSession: true,
-        runtimePolicy: { cwd: "/workspace/project" },
-      });
+      for (const attempt of opened)
+        expect(attempt).toMatchObject({
+          threadId,
+          initialNativeThreadId: source.source.providerSessionId,
+          preserveImportedSession: true,
+          runtimePolicy: { cwd: "/workspace/project", workspace: historyWorkspace },
+        });
       // Forks keep run-less history only for this origin.
       expect((yield* projections.getThreadRecords(threadId, [])).thread.historyOrigin).toBe(
         "v1_import",
