@@ -640,6 +640,59 @@ describe("AgentAwarenessRelay", () => {
       assert.equal(publications.at(-1)?.state ?? null, null);
     }),
   );
+
+  it.effect("hides a waiting thread while snoozed and shows it again when the snooze ends", () =>
+    Effect.gen(function* () {
+      const events = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
+      const pulls = yield* Queue.unbounded<void>();
+      const { relay, currentShell, publications } = yield* makeTestRelay({
+        domainEvents: Stream.fromEffectRepeat(
+          Queue.offer(pulls, undefined).pipe(Effect.andThen(Queue.take(events))),
+        ),
+      });
+      yield* relay.start();
+      yield* Queue.take(pulls);
+      const now = yield* DateTime.now;
+      const waiting = shell({
+        pendingRuntimeRequest: {
+          id: RuntimeRequestId.make("input-request"),
+          kind: "user_input",
+          createdAt: now,
+        },
+      });
+      yield* Ref.set(currentShell, waiting);
+      yield* relay.publishThread(THREAD_ID);
+
+      const snoozed = {
+        ...waiting,
+        snoozedAt: now,
+        snoozedUntil: DateTime.add(now, { hours: 1 }),
+        lastVisitedAt: null,
+      };
+      yield* Ref.set(currentShell, snoozed);
+      yield* Queue.offer(events, {
+        id: EventId.make("event:snoozed"),
+        type: "thread.snoozed",
+        threadId: THREAD_ID,
+        occurredAt: now,
+        payload: snoozed,
+      });
+      yield* Queue.take(pulls);
+      yield* TestClock.adjust("5 seconds");
+      yield* relay.drain;
+      assert.deepEqual(
+        publications.map((publication) => publication.state?.phase ?? null),
+        ["waiting_for_input", null],
+      );
+
+      yield* TestClock.adjust("1 hour");
+      yield* relay.drain;
+      assert.deepEqual(
+        publications.map((publication) => publication.state?.phase ?? null),
+        ["waiting_for_input", null, "waiting_for_input"],
+      );
+    }),
+  );
 });
 
 it.effect("catches up after startup without polling after success", () =>
