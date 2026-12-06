@@ -146,8 +146,9 @@ describe("applyClaudePromptEffortPrefix", () => {
     expect(applyClaudePromptEffortPrefix(`\n${fragment}\n\n`, null)).toBe(fragment);
     expect(applyClaudePromptEffortPrefix(fragment, "ultrathink")).toBe(`Ultrathink:\n${fragment}`);
     expect(applyClaudePromptEffortPrefix("  /compact\n  keep errors", "ultrathink")).toBe(
-      "  /compact\n  keep errors",
+      "/compact\n  keep errors",
     );
+    expect(applyClaudePromptEffortPrefix("\r\n  a:\r\n    b\r\n", null)).toBe("  a:\r\n    b");
     expect(applyClaudePromptEffortPrefix("  one line  ", null)).toBe("one line");
   });
 

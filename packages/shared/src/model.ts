@@ -575,11 +575,13 @@ export function resolvePromptInjectedEffort(
 
 /**
  * Trims a message for sending. Before further lines, the first line's indentation is part of
- * the code or outline the lines form, so only blank lines are dropped from the start.
+ * the code or outline the lines form, so only blank lines are dropped from the start. A slash
+ * command only runs when it opens the message, so it is never left indented.
  */
 export function trimMessageText(text: string): string {
-  const trimmed = text.replace(/^(?:[^\S\n]*\n)+/u, "").trimEnd();
-  return trimmed.includes("\n") ? trimmed : trimmed.trimStart();
+  const trimmed = text.replace(/^\s*\n/u, "").trimEnd();
+  const body = trimmed.trimStart();
+  return trimmed.includes("\n") && !/^\/[\w:-]+(?:\s|$)/u.test(body) ? trimmed : body;
 }
 
 export function applyClaudePromptEffortPrefix(
