@@ -118,6 +118,7 @@ function makeThreadListItem(thread: EnvironmentThreadShell): ThreadListV2ListIte
     snoozePresetMinute: undefined,
     showTrailingDivider: true,
     hasQueuedMessages: false,
+    reorderSupported: false,
     canMoveUp: false,
     canMoveDown: false,
   };

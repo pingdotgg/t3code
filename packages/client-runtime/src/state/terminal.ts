@@ -83,6 +83,7 @@ export function createTerminalEnvironmentAtoms<R, E>(
         Stream.suspend(() =>
           subscribe(WS_METHODS.terminalObserve, {
             ...input,
+            maxHistoryBytes: DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
             supportsSnapshotSequenceState: true,
           }).pipe(Stream.scan(nextTerminalAttachSeedState, applyTerminalAttachStreamEvent)),
         ),

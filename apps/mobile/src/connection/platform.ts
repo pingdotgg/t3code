@@ -2,6 +2,8 @@ import { ClientCapabilities, PlatformConnectionSource } from "@t3tools/client-ru
 import {
   ConnectionBlockedError,
   ConnectionTransientError,
+  Connectivity,
+  type NetworkStatus,
   Wakeups,
 } from "@t3tools/client-runtime/connection";
 import { managedRelayAccountChanges, managedRelaySessionAtom } from "@t3tools/client-runtime/relay";
@@ -25,7 +27,7 @@ import { appAtomRegistry } from "../state/atom-registry";
 import { createMobileAppStateWakeupTracker } from "./app-state-wakeups";
 import * as EnvironmentOwnedDataCleanup from "./environment-owned-data-cleanup";
 import { refreshActiveLaunchHint } from "./launch-hint";
-import * as NetworkStatus from "./network-status";
+import { createMobileNetworkState } from "./network-state";
 import * as ConnectionStorage from "./storage";
 
 // Keep gt-react-native / i18n/messages referenced only inside error-formatting branches so
@@ -46,38 +48,45 @@ function formatSshUnsupported(): string {
   return m(msg`${{ feature: "SSH" }} environments are only available in the desktop app.`);
 }
 
-/** Wake connections on network path changes; online/offline misses Wi-Fi-to-cellular moves. */
-const networkPathChanges = Stream.callback<"network-changed">((queue) =>
-  Effect.acquireRelease(
-    Effect.sync(() => {
-      let active = true;
-      let previous: Network.NetworkStateType | undefined;
-      const record = (state: Network.NetworkState) => {
-        const type = state.isConnected === true ? state.type : undefined;
-        if (previous !== undefined && type !== undefined && type !== previous) {
-          Queue.offerUnsafe(queue, "network-changed");
-        }
-        previous = type ?? previous;
-      };
-      // Seed the current type: the listener reports only changes and would miss the first move.
-      void Network.getNetworkStateAsync()
-        .then((state) => {
-          if (active && previous === undefined && state.isConnected === true) {
-            previous = state.type;
-          }
-        })
-        .catch(() => undefined);
-      const subscription = Network.addNetworkStateListener(record);
-      return {
-        remove: () => {
-          active = false;
-          subscription.remove();
-        },
-      };
-    }),
-    (subscription) => Effect.sync(() => subscription.remove()),
-  ).pipe(Effect.asVoid),
+const mobileNetworkState = createMobileNetworkState({
+  getNetworkState: () => Network.getNetworkStateAsync(),
+  addNetworkStateListener: (listener) => Network.addNetworkStateListener(listener),
+  addAppStateListener: (listener) => AppState.addEventListener("change", listener),
+});
+
+// The registry reads the status when it builds. Answer from the read started with the module
+// instead of waiting on native IPC; "unknown" connects as the network allows.
+let latestNetworkStatus: NetworkStatus | undefined;
+void mobileNetworkState.readNetworkState().then(
+  (state) => {
+    latestNetworkStatus ??=
+      state.isConnected === true ? "online" : state.isConnected === false ? "offline" : "unknown";
+  },
+  () => {
+    latestNetworkStatus ??= "unknown";
+  },
 );
+
+const layerConnectivity = Layer.effect(
+  Connectivity.Connectivity,
+  Effect.gen(function* () {
+    const shared = yield* Connectivity.Connectivity;
+    return Connectivity.Connectivity.of({
+      status: Effect.sync(() => latestNetworkStatus ?? "unknown"),
+      // A subscriber may have read "unknown" before the launch read answered, so each one
+      // starts with the shared read's answer, which never reports a state older than a change.
+      changes: Stream.merge(Stream.fromEffect(shared.status), shared.changes).pipe(
+        Stream.tap((status) =>
+          Effect.sync(() => {
+            latestNetworkStatus = status;
+          }),
+        ),
+      ),
+    });
+  }),
+).pipe(Layer.provide(mobileNetworkState.layerConnectivity));
+
+const networkPathChanges = mobileNetworkState.networkPathChanges;
 
 const layerWakeups = Wakeups.layer({
   changes: Stream.mergeAll(
@@ -219,7 +228,7 @@ const layerProvidedCapabilities = layerCapabilities.pipe(Layer.provide(Runtime.l
 type ConnectionPlatformLayerSource =
   | typeof layerProvidedConnectionStorage
   | typeof Runtime.layer
-  | typeof NetworkStatus.layer
+  | typeof layerConnectivity
   | typeof layerWakeups
   | typeof layerProvidedCapabilities
   | typeof layerPlatformConnectionSource
@@ -232,7 +241,7 @@ export const layer: Layer.Layer<
 > = Layer.mergeAll(
   layerProvidedConnectionStorage,
   Runtime.layer,
-  NetworkStatus.layer,
+  layerConnectivity,
   layerWakeups,
   layerProvidedCapabilities,
   layerPlatformConnectionSource,

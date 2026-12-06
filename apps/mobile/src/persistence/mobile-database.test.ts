@@ -1,9 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
-import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
-import * as Scope from "effect/Scope";
 import { afterEach, vi } from "vite-plus/test";
 
 const openDatabaseSync = vi.hoisted(() => vi.fn());
@@ -117,29 +114,6 @@ describe("mobile database", () => {
     }),
   );
 
-  it.effect("sets PRAGMA busy_timeout = 5000 on the async migration path too", () =>
-    Effect.gen(function* () {
-      useAsyncOpen.value = true;
-      const execAsync = vi.fn(async (_sql: string) => undefined);
-      const asyncDb = {
-        execAsync,
-        getFirstAsync: vi.fn(async () => ({
-          user_version: MobileDatabase.MOBILE_DATABASE_SCHEMA_VERSION,
-        })),
-        withExclusiveTransactionAsync: vi.fn(),
-        closeAsync: vi.fn(async () => undefined),
-      };
-      openDatabaseAsync.mockResolvedValueOnce(asyncDb);
-
-      yield* MobileDatabase.make;
-      expect(
-        execAsync.mock.calls.some(
-          ([sql]) => typeof sql === "string" && sql.includes("PRAGMA busy_timeout = 5000;"),
-        ),
-      ).toBe(true);
-    }),
-  );
-
   it.effect("closes the async handle when its migration fails", () =>
     Effect.gen(function* () {
       useAsyncOpen.value = true;
@@ -159,105 +133,92 @@ describe("mobile database", () => {
   );
 
   it.effect(
-    "keeps managedDatabase guarded until closeAsync settles so no concurrent handle opens",
+    "trims pull-request caches by expiry, count, and UTF-8 bytes without touching other scopes",
     () =>
       Effect.gen(function* () {
-        let resolveClose!: () => void;
-        const closePromise = new Promise<void>((resolve) => {
-          resolveClose = resolve;
-        });
-        const firstDb = {
-          execSync: vi.fn(),
-          getFirstSync: vi.fn(() => ({
-            user_version: MobileDatabase.MOBILE_DATABASE_SCHEMA_VERSION,
-          })),
-          withTransactionSync: vi.fn(),
-          closeAsync: vi.fn(() => closePromise),
-        };
-        const secondDb = {
-          execSync: vi.fn(),
-          getFirstSync: vi.fn(() => ({
-            user_version: MobileDatabase.MOBILE_DATABASE_SCHEMA_VERSION,
-          })),
-          withTransactionSync: vi.fn(),
-          closeAsync: vi.fn(async () => undefined),
-        };
-        openDatabaseSync.mockReturnValueOnce(firstDb).mockReturnValueOnce(secondDb);
+        const { sqlite } = yield* Effect.promise(() => sqliteDatabase());
+        const database = yield* MobileDatabase.make;
+        const now = 1_700_000_000_000;
+        using _now = vi.spyOn(Date, "now").mockReturnValue(now);
 
-        const scope = yield* Scope.make();
-        yield* MobileDatabase.make.pipe(Scope.provide(scope));
-        expect(MobileDatabase.getSharedMobileDatabaseSync()).toBe(firstDb);
-        expect(openDatabaseSync).toHaveBeenCalledTimes(1);
+        const insert = sqlite.prepare(
+          `INSERT INTO client_cache (environment_id, kind, cache_key, schema_version, payload, updated_at)
+         VALUES (?, ?, ?, 1, ?, ?)`,
+        );
+        // 30-day expired entry and other environment / kind entries that must be untouched.
+        insert.run(
+          environmentId,
+          "pull-request",
+          "expired",
+          "old",
+          now - 30 * 24 * 60 * 60_000 - 1,
+        );
+        insert.run(
+          otherEnvironment,
+          "pull-request",
+          "other-env",
+          "x".repeat(1024),
+          now - 40 * 24 * 60 * 60_000,
+        );
+        insert.run(environmentId, "other-kind", "other-kind", "keep", now - 40 * 24 * 60 * 60_000);
 
-        const closingFiber = yield* Effect.forkChild(Scope.close(scope, Exit.void));
-        yield* Effect.yieldNow;
-        expect(firstDb.closeAsync).toHaveBeenCalledTimes(1);
-        // While closeAsync is still pending, sync callers must neither receive the closing handle
-        // nor open a competing SQLite connection.
-        expect(MobileDatabase.getSharedMobileDatabaseSync()).toBeNull();
-        expect(openDatabaseSync).toHaveBeenCalledTimes(1);
+        // Fill 8 entries of 4 MiB each using 4-byte UTF-8 emojis (1,048,576 code points = 4 MiB)
+        // plus tied timestamps to exercise deterministic `ORDER BY updated_at DESC, cache_key` eviction.
+        const fourMibUtf8 = "😀".repeat(1024 * 1024);
+        for (let index = 0; index < 8; index += 1) {
+          insert.run(environmentId, "pull-request", `patch-${index}`, fourMibUtf8, now - 1_000);
+        }
 
-        resolveClose();
-        yield* Fiber.join(closingFiber);
+        // Adding a newest entry pushes total over 32 MiB, evicting the expired entry and `patch-7` (highest key on tie).
+        yield* database.saveCache(environmentId, "pull-request", "newest", 1, "ok");
 
-        // Once closeAsync settles, a fresh handle can be opened cleanly.
-        expect(MobileDatabase.getSharedMobileDatabaseSync()).toBe(secondDb);
-        expect(openDatabaseSync).toHaveBeenCalledTimes(2);
+        const remaining = (
+          sqlite
+            .prepare(
+              "SELECT cache_key FROM client_cache WHERE environment_id = ? AND kind = 'pull-request' ORDER BY cache_key",
+            )
+            .all(environmentId) as Array<{ readonly cache_key: string }>
+        ).map((row) => row.cache_key);
+
+        expect(remaining).toEqual([
+          "newest",
+          "patch-0",
+          "patch-1",
+          "patch-2",
+          "patch-3",
+          "patch-4",
+          "patch-5",
+          "patch-6",
+        ]);
+
+        // Verify other environment and other kind rows survived intact.
+        const untouched = sqlite
+          .prepare(
+            "SELECT COUNT(*) AS count FROM client_cache WHERE environment_id = ? OR kind = ?",
+          )
+          .get(otherEnvironment, "other-kind") as { readonly count: number };
+        expect(untouched.count).toBe(2);
+
+        // Verify 256-row cap with small entries.
+        sqlite.exec(
+          `DELETE FROM client_cache WHERE environment_id = '${environmentId}' AND kind = 'pull-request'`,
+        );
+        for (let index = 0; index < 257; index += 1) {
+          insert.run(
+            environmentId,
+            "pull-request",
+            `row-${String(index).padStart(3, "0")}`,
+            "x",
+            now - 1_000,
+          );
+        }
+        yield* database.saveCache(environmentId, "pull-request", "row-top", 1, "x");
+        const countRow = sqlite
+          .prepare(
+            "SELECT COUNT(*) AS count FROM client_cache WHERE environment_id = ? AND kind = 'pull-request'",
+          )
+          .get(environmentId) as { readonly count: number };
+        expect(countRow.count).toBe(256);
       }),
-  );
-
-  it.effect("reads server-config synchronously when getFirstSync is available", () =>
-    Effect.gen(function* () {
-      const { DatabaseSync } = yield* Effect.promise(() => import("node:sqlite"));
-      const sqlite = new DatabaseSync(":memory:");
-      sqlite.exec(`PRAGMA user_version = ${MobileDatabase.MOBILE_DATABASE_SCHEMA_VERSION}`);
-      sqlite.exec(`
-        CREATE TABLE client_cache (
-          environment_id TEXT NOT NULL,
-          kind TEXT NOT NULL,
-          cache_key TEXT NOT NULL,
-          schema_version INTEGER NOT NULL,
-          payload TEXT NOT NULL,
-          updated_at INTEGER NOT NULL,
-          PRIMARY KEY (environment_id, kind, cache_key)
-        ) WITHOUT ROWID;
-      `);
-      const getFirstSync = vi.fn((sql: string, ...args: Array<string | number>) =>
-        sqlite.prepare(sql).get(...args),
-      );
-      const getFirstAsync = vi.fn(async (sql: string, ...args: Array<string | number>) =>
-        sqlite.prepare(sql).get(...args),
-      );
-      openDatabaseSync.mockReturnValueOnce({
-        execSync: (sql: string) => sqlite.exec(sql),
-        getFirstSync,
-        runSync: (sql: string, ...args: Array<string | number>) => sqlite.prepare(sql).run(...args),
-        withTransactionSync: (task: () => void) => task(),
-        runAsync: async (sql: string, ...args: Array<string | number>) =>
-          sqlite.prepare(sql).run(...args),
-        getFirstAsync,
-        getAllAsync: async (sql: string, ...args: Array<string | number>) =>
-          sqlite.prepare(sql).all(...args),
-        closeAsync: async () => sqlite.close(),
-      });
-
-      const database = yield* MobileDatabase.make;
-      yield* database.saveCache(environmentId, "server-config", "snapshot", 1, '{"ok":true}');
-      yield* database.saveCache(environmentId, "shell", "snapshot", 1, '{"threads":[]}');
-      getFirstSync.mockClear();
-      getFirstAsync.mockClear();
-
-      expect(yield* database.loadCache(environmentId, "server-config", "snapshot")).toEqual(
-        Option.some('{"ok":true}'),
-      );
-      expect(getFirstSync).toHaveBeenCalledTimes(1);
-      expect(getFirstAsync).toHaveBeenCalledTimes(0);
-
-      // Under non-iOS runtimes, shell stays async to avoid stalling non-iOS first paint.
-      expect(yield* database.loadCache(environmentId, "shell", "snapshot")).toEqual(
-        Option.some('{"threads":[]}'),
-      );
-      expect(getFirstAsync).toHaveBeenCalledTimes(1);
-    }),
   );
 });

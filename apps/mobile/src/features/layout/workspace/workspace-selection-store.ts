@@ -32,11 +32,8 @@ import type { WorkspaceSelections } from "../../../persistence/mobile-preference
 import { appAtomRegistry } from "../../../state/atom-registry";
 import { resolveComposerDraftEnvironment } from "../../../state/new-task-draft-key";
 import { environmentPresentations } from "../../../state/presentation";
-import {
-  environmentThreadShells,
-  startOpeningEnvironmentThread,
-  threadEnvironment,
-} from "../../../state/threads";
+import { environmentShell } from "../../../state/shell";
+import { environmentThreadShells, startOpeningEnvironmentThread } from "../../../state/threads";
 import {
   newTaskFlowKey,
   readNewTaskFlowState,
@@ -45,6 +42,8 @@ import {
 import { workspaceRoutesOf } from "../workspace-overlay-routes";
 import {
   rememberedSettingsPage,
+  rememberedThreadReopens,
+  threadHasPageOpened,
   workspaceSelectionsIn,
   type WorkspaceSelectionCheck,
 } from "./workspace-tab-navigation";
@@ -237,6 +236,9 @@ function maybeStartOpeningLaunchThread(thread: WorkspaceSelections["threads"] | 
   startedOpeningLaunchThreadKey = key;
   startOpeningEnvironmentThread(thread.environmentId as EnvironmentId, thread.threadId as ThreadId);
 }
+// The chat a tab switch or a cold start reopened by itself, until the user opens something.
+let reopened: WorkspaceSelections["threads"];
+let reopenings = 0;
 
 function save() {
   const writing = selections;
@@ -469,6 +471,10 @@ export function recordWorkspaceSelections(state: NavigationState | undefined) {
         return { ...sessionWithoutDraft, ...userDelta };
       })();
   const next = workspaceSelectionsIn(routes, selections);
+  // Opening another chat, or anything from the reopened one, makes what is on screen the user's.
+  if (reopened && (!sameThread(reopened, next.threads) || threadHasPageOpened(routes, reopened))) {
+    reopened = undefined;
+  }
   if (nextSession === sessionSelections && next === selections) return;
   const sessionChanged = nextSession !== sessionSelections;
   sessionSelections = nextSession;
@@ -481,6 +487,31 @@ export function recordWorkspaceSelections(state: NavigationState | undefined) {
   }
 }
 
+function sameThread(
+  left: { readonly environmentId: string; readonly threadId: string },
+  right: { readonly environmentId: string; readonly threadId: string } | undefined,
+) {
+  return left.environmentId === right?.environmentId && left.threadId === right.threadId;
+}
+
+/** Marks the chat a tab switch reopened by itself; see `threadReopenedByTab`. */
+export function markWorkspaceThreadReopened(thread: WorkspaceSelections["threads"]) {
+  reopened = thread;
+  if (thread) reopenings += 1;
+}
+
+/**
+ * The number of the reopening that put this chat on screen, or null when somebody opened it.
+ * Nobody asked for a reopened chat, so its screen closes it when it turns out archived or
+ * deleted, where a chat somebody opened shows what it has. iOS keeps a screen mounted across tab
+ * switches, so what the screen learned counts for one reopening only.
+ */
+export function workspaceThreadReopening(environmentId: EnvironmentId, threadId: ThreadId) {
+  return reopened !== undefined && sameThread(reopened, { environmentId, threadId })
+    ? reopenings
+    : null;
+}
+
 function environmentRemoved(environmentId: string) {
   const catalog = appAtomRegistry.get(environmentCatalog.catalogValueAtom);
   return (
@@ -491,22 +522,35 @@ function environmentRemoved(environmentId: string) {
   );
 }
 
-/**
- * A remembered chat is gone once its environment was removed, or once that environment's
- * snapshot has loaded without it. Before it loads there is nothing to contradict it.
- */
+/** Reads what `rememberedThreadReopens` decides from: the shell rows and the removals it applied. */
 export const workspaceSelectionCheck: WorkspaceSelectionCheck = {
   thread: (selection) => {
     if (environmentRemoved(selection.environmentId)) return false;
     const environmentId = selection.environmentId as EnvironmentId;
-    if (!appAtomRegistry.get(threadEnvironment.snapshotAtom(environmentId))) return true;
-    return appAtomRegistry
-      .get(environmentThreadShells.environmentThreadIndexAtom(environmentId))
-      .has(selection.threadId as ThreadId);
+    const threadId = selection.threadId as ThreadId;
+    return rememberedThreadReopens({
+      listed: appAtomRegistry
+        .get(environmentThreadShells.environmentThreadIndexAtom(environmentId))
+        .has(threadId),
+      removed: appAtomRegistry
+        .get(environmentShell.stateValueAtom(environmentId))
+        .removedAt.has(threadId),
+    });
   },
   pullRequest: (selection) => !environmentRemoved(selection.environmentId),
   issue: (selection) => !environmentRemoved(selection.environmentId),
 };
+
+/** Stops reopening a chat its own screen found archived or deleted. */
+export function forgetWorkspaceThread(environmentId: EnvironmentId, threadId: ThreadId) {
+  const { threads, ...rest } = selections;
+  if (threads && sameThread(threads, { environmentId, threadId })) selections = rest;
+  const { threads: sessionThreads, ...sessionRest } = sessionSelections;
+  if (sessionThreads && sameThread(sessionThreads, { environmentId, threadId })) {
+    sessionSelections = sessionRest;
+  }
+  if (reopened && sameThread(reopened, { environmentId, threadId })) reopened = undefined;
+}
 
 /** Whether the window lays the workspace out in columns, by the rule the layout itself uses. */
 export function workspaceHasColumns() {
@@ -552,6 +596,7 @@ export function readLaunchLink(): Promise<string | null> {
 function reopenedThreadURL(): string | null {
   const thread = selections.threads;
   if (!thread || !workspaceHasColumns() || !workspaceSelectionCheck.thread(thread)) return null;
+  markWorkspaceThreadReopened(thread);
   // createURL runs encodeURI over its path, which would encode each segment a second time.
   return `${Linking.createURL("/")}threads/${encodeURIComponent(thread.environmentId)}/${encodeURIComponent(thread.threadId)}`;
 }
@@ -620,4 +665,6 @@ export function resetWorkspaceSelectionStoreForTests(): void {
   launchLinkRead = null;
   removedEnvironmentIds.clear();
   rememberedDraftFlows.clear();
+  reopened = undefined;
+  reopenings = 0;
 }

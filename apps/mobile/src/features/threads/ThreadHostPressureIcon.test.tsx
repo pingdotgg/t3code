@@ -190,8 +190,8 @@ describe("ThreadHostPressureIcon", () => {
 
     expect(observed.get(normalId)).toBeNull();
     expect(observed.get(culpritId)).toEqual({
-      title: "Memory is slowing agents down",
-      detail: "Using 2.0 GB while memory is slowing agents down. Stopping it helps the rest.",
+      title: "Low on memory",
+      detail: "Using 2.0 GB while this machine is low on memory. Stopping it helps the rest.",
     });
     expect(gtHookSpy).not.toHaveBeenCalled();
 

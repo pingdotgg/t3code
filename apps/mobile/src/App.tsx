@@ -66,6 +66,7 @@ import {
   hydrateWorkspaceSelections,
   launchURLNow,
   launchWorkspaceURL,
+  markWorkspaceThreadReopened,
   readLaunchLink,
   recordWorkspaceSelections,
   settingsLinkPage,
@@ -173,9 +174,12 @@ const appLinking: LinkingOptions<ReactNavigation.RootParamList> = {
     options: Parameters<typeof getActionFromState>[1],
   ): ReturnType<typeof getActionFromState> => {
     const current = rootNavigationRef.isReady() ? rootNavigationRef.getRootState() : undefined;
+    const selection = workspaceDetailLinkAction(state);
+    // A link to a chat is a choice of that chat, also when the app had reopened that same chat.
+    if (selection?.payload.detail.name === "Thread") markWorkspaceThreadReopened(undefined);
     return (
       // Our router handles the selection; React Navigation's type only lists its own actions.
-      (workspaceDetailLinkAction(state) as ReturnType<typeof getActionFromState>) ??
+      (selection as ReturnType<typeof getActionFromState>) ??
       pairingFormLinkAction(state, current) ??
       settingsLinkAction(state, current) ??
       getActionFromState(state, options)

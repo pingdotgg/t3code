@@ -51,7 +51,7 @@ import {
 import { EmptyState } from "../../components/ui/EmptyState";
 import { FloatingActionButton } from "../../components/ui/FloatingActionButton";
 import type { WorkspaceEnvironment, WorkspaceState } from "../../state/workspaceModel";
-import type { SavedRemoteConnection } from "../../lib/connection";
+import { useSavedEnvironmentLabels } from "../../state/use-remote-environment-registry";
 import { scopedProjectKey, scopedThreadKey } from "../../lib/scopedEntities";
 import { NativePrimaryColumnContext } from "../../native/v5-workspace-context";
 import { nativeHeaderScrollEdgeEffects } from "../../native/scrollEdgeEffects";
@@ -161,7 +161,6 @@ interface HomeScreenProps {
   readonly threads: ReadonlyArray<EnvironmentThreadShell>;
   readonly pendingTasks: ReadonlyArray<PendingNewTask>;
   readonly catalogState: WorkspaceState;
-  readonly savedConnectionsById: Readonly<Record<string, SavedRemoteConnection>>;
   readonly environments: ReadonlyArray<
     HomeListFilterMenuEnvironment & Pick<WorkspaceEnvironment, "connectionState">
   >;
@@ -216,7 +215,6 @@ type HomeListItem = ThreadListV2ListItem | ThreadListV2ShelfSpacerItem;
 const THREAD_LIST_V2_DRAW_DISTANCE = 1_000;
 const FIRST_PAINT_SAFETY_TIMEOUT_MS = 2_000;
 const LAYOUT_ANIMATIONS_IDLE_SETTLE_MS = 750;
-const EMPTY_ENVIRONMENT_LABELS: ReadonlyMap<string, string | null> = new Map();
 const EMPTY_SNOOZE_PRESETS: ReadonlyMap<EnvironmentId, undefined> = new Map();
 const EMPTY_THREAD_LIST_V2_ITEMS: ReadonlyArray<ThreadListV2ListItem> = [];
 const EMPTY_ROW_PERMISSIONS: ReadonlyMap<EnvironmentId, ThreadRowPermissions> = new Map();
@@ -449,33 +447,13 @@ export function HomeScreen(props: HomeScreenProps) {
     }
     return map;
   }, [projects]);
-  const multiEnvironmentLabelKey = (() => {
-    const entries = Object.entries(props.savedConnectionsById);
-    if (entries.length <= 1) return "";
-    return entries
-      .map(([id, connection]) => `${id}\u0000${connection.environmentLabel ?? ""}`)
-      .sort()
-      .join("\u0001");
-  })();
-  const environmentLabelById = useMemo(() => {
-    if (multiEnvironmentLabelKey === "") return EMPTY_ENVIRONMENT_LABELS;
-    const map = new Map<string, string | null>();
-    for (const pair of multiEnvironmentLabelKey.split("\u0001")) {
-      const separator = pair.indexOf("\u0000");
-      if (separator === -1) continue;
-      const id = pair.slice(0, separator);
-      const label = pair.slice(separator + 1);
-      map.set(id, label.length > 0 ? label : null);
-    }
-    return map;
-  }, [multiEnvironmentLabelKey]);
-
   const v2ProjectScopeKey = props.selectedProjectKey;
   // An archived project's filter reads as all projects, matching the filter menu.
   const v2ScopedProjectGroup = findHomeProjectScope(
     pickableProjectGroups(projectScopes),
     v2ProjectScopeKey,
   );
+  const environmentLabelsById = useSavedEnvironmentLabels();
   const {
     search: threadSearch,
     searchMatches: threadSearchMatchByKey,
@@ -484,7 +462,7 @@ export function HomeScreen(props: HomeScreenProps) {
   } = useThreadListSearchMatches({
     threads: props.threads,
     projects: props.projects,
-    savedConnectionsById: props.savedConnectionsById,
+    environmentLabelsById,
     environmentIds: searchEnvironmentIds,
     projectRefs: v2ScopedProjectGroup?.projectRefs ?? null,
     query: props.searchQuery,
@@ -524,10 +502,6 @@ export function HomeScreen(props: HomeScreenProps) {
   const now = useThreadListNow(props.threads);
   const shellCachesRead = useAtomValue(shellCachesReadAtom);
   const postSplashReady = usePostSplashReady();
-  const listEnvironments = useAtomValue(threadListEnvironmentsAtom);
-  const rowPermissionsByEnvironmentId = useAtomValue(
-    firstPaintReady ? threadRowPermissionsAtom : EMPTY_ROW_PERMISSIONS_ATOM,
-  );
   const {
     providersByEnvironmentId,
     machineByEnvironmentId,
@@ -539,7 +513,10 @@ export function HomeScreen(props: HomeScreenProps) {
     pinReorderEnvironmentIds,
     activeReorderEnvironmentIds,
     titleRegenerationEnvironmentIds,
-  } = listEnvironments;
+  } = useAtomValue(threadListEnvironmentsAtom);
+  const rowPermissionsByEnvironmentId = useAtomValue(
+    firstPaintReady ? threadRowPermissionsAtom : EMPTY_ROW_PERMISSIONS_ATOM,
+  );
   const effectiveSettlementEnvironmentIds =
     props.bootFirstScreen && settlementEnvironmentIds.size === 0
       ? props.bootFirstScreen.settlementEnvironmentIds
@@ -690,7 +667,11 @@ export function HomeScreen(props: HomeScreenProps) {
           }
           project={projectByKey.get(pendingScopeKey) ?? null}
           projectIconFallbacks={projectIconFallbacksByKey.get(pendingScopeKey)}
-          environmentLabel={environmentLabelById.get(item.pendingTask.environmentId) ?? null}
+          environmentLabel={
+            environmentLabelsById.size > 1
+              ? (environmentLabelsById.get(item.pendingTask.environmentId) ?? null)
+              : null
+          }
           environmentMachine={machineByEnvironmentId.get(item.pendingTask.environmentId)}
           showPendingDivider={item.showPendingDivider}
           showTrailingDivider={item.showTrailingDivider}
@@ -769,7 +750,11 @@ export function HomeScreen(props: HomeScreenProps) {
         )}
         providerInstance={resolveProviderInstance(thread)}
         providers={providersByEnvironmentId.get(thread.environmentId)}
-        environmentLabel={environmentLabelById.get(thread.environmentId) ?? null}
+        environmentLabel={
+          environmentLabelsById.size > 1
+            ? (environmentLabelsById.get(thread.environmentId) ?? null)
+            : null
+        }
         environmentMachine={machineByEnvironmentId.get(thread.environmentId)}
         searchMatch={
           // Only rows listed for their messages show one and open at it.
@@ -799,11 +784,7 @@ export function HomeScreen(props: HomeScreenProps) {
         snoozePresets={snoozePresetsByEnvironmentId.get(thread.environmentId)}
         pinningSupported={pinningEnvironmentIds.has(thread.environmentId)}
         autoSettleOptOutSupported={autoSettleOptOutEnvironmentIds.has(thread.environmentId)}
-        reorderSupported={
-          item.item.pinned
-            ? pinReorderEnvironmentIds.has(thread.environmentId)
-            : !workingShelfEnabled && activeReorderEnvironmentIds.has(thread.environmentId)
-        }
+        reorderSupported={item.reorderSupported}
         canMoveUp={item.canMoveUp}
         canMoveDown={item.canMoveDown}
         onSnoozeThread={handleSnoozeThread}
@@ -822,20 +803,27 @@ export function HomeScreen(props: HomeScreenProps) {
   };
   const v2KeyExtractor = (item: HomeListItem) => item.key;
 
-  // extraData changes invalidate every visible row; keep all fields referentially stable across ticks.
+  // extraData changes invalidate every visible row; keep every field referentially stable across
+  // ticks, and put reorder support and the minute clock on items to limit updates.
   const v2ExtraData = useMemo(
     () => ({
       snoozeMenuLocale,
       activeNewTask,
       projectByKey,
       projectIconFallbacksByKey,
-      listEnvironments,
+      providersByEnvironmentId,
+      machineByEnvironmentId,
+      settlementEnvironmentIds,
+      snoozeEnvironmentIds,
+      pinningEnvironmentIds,
+      autoSettleOptOutEnvironmentIds,
+      titleRegenerationEnvironmentIds,
+      snoozePresetsByEnvironmentId,
       rowPermissionsByEnvironmentId: effectiveRowPermissionsByEnvironmentId,
-      environmentLabelById,
+      environmentLabelsById,
       searchQuery: props.searchQuery,
       selectedThreadKey,
       threadSearchMatchByKey,
-      workingShelfEnabled,
       rowLayout,
     }),
     [
@@ -843,13 +831,19 @@ export function HomeScreen(props: HomeScreenProps) {
       activeNewTask,
       projectByKey,
       projectIconFallbacksByKey,
-      listEnvironments,
+      providersByEnvironmentId,
+      machineByEnvironmentId,
+      settlementEnvironmentIds,
+      snoozeEnvironmentIds,
+      pinningEnvironmentIds,
+      autoSettleOptOutEnvironmentIds,
+      titleRegenerationEnvironmentIds,
+      snoozePresetsByEnvironmentId,
       effectiveRowPermissionsByEnvironmentId,
-      environmentLabelById,
+      environmentLabelsById,
       props.searchQuery,
       selectedThreadKey,
       threadSearchMatchByKey,
-      workingShelfEnabled,
       rowLayout,
     ],
   );
@@ -960,8 +954,7 @@ export function HomeScreen(props: HomeScreenProps) {
   const selectedEnvironmentLabel =
     props.selectedEnvironmentId === null
       ? null
-      : (props.savedConnectionsById[props.selectedEnvironmentId]?.environmentLabel ??
-        "this environment");
+      : (environmentLabelsById.get(props.selectedEnvironmentId) ?? "this environment");
   const emptyState = deriveHomeEmptyState(props.catalogState, props.projects.length, m);
 
   if (!hasAnyThreads) {

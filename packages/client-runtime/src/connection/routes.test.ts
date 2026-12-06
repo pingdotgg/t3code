@@ -1,6 +1,8 @@
 import { EnvironmentId } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Option from "effect/Option";
+import { mFallback } from "gt-i18n";
+import type { M } from "gt-i18n";
 
 import {
   BearerConnectionProfile,
@@ -13,6 +15,7 @@ import {
   addressKeepsItsHost,
   connectionRouteId,
   connectionRouteKind,
+  connectionRouteLabelText,
   credentialConnectionId,
   earlyDialRoute,
   insertRoute,
@@ -86,6 +89,17 @@ describe("connection routes", () => {
     expect(addressKeepsItsHost("https://desk.example.com/")).toBe(true);
     expect(addressKeepsItsHost("ftp://127.0.0.1/")).toBe(false);
     expect(addressKeepsItsHost("file://localhost/tmp")).toBe(false);
+  });
+
+  it("translates the Tailscale HTTPS label", () => {
+    const resolve: M = (encodedMsg, options) => {
+      const english = mFallback(encodedMsg, options);
+      return `[${english}]` as typeof english;
+    };
+    expect(connectionRouteLabelText(TAILNET, resolve)).toBe("[Tailscale HTTPS]");
+    expect(
+      connectionRouteLabelText(direct("ts", "http://desk.tail1234.ts.net:3773/"), resolve),
+    ).toBe("Tailscale");
   });
 
   it("places a new route after faster kinds and ahead of T3 Connect", () => {
