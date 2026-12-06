@@ -1,5 +1,6 @@
 import {
   PROVIDER_SESSION_ACCESS_DENIED_CODE,
+  PROVIDER_PROMPT_ACCESS_DENIED_CODE,
   WORKSPACE_MISSING_ERROR_CODE,
   missingWorkspaceMessage,
 } from "@t3tools/contracts";
@@ -293,15 +294,12 @@ const isAcpRequestError = Schema.is(EffectAcpErrors.AcpRequestError);
 const sessionAccessDenied = (error: unknown): boolean =>
   makeProviderFailure({ cause: error }).code === PROVIDER_SESSION_ACCESS_DENIED_CODE;
 
-function withoutDeniedRuns(
-  history: ReadonlyArray<OrchestrationV2TurnItem>,
-  importedSession: boolean,
-) {
+function withoutDeniedRuns(history: ReadonlyArray<OrchestrationV2TurnItem>) {
   const denied = new Set(
     history.flatMap((item) =>
       item.type === "error" &&
       (item.failure.code === PROVIDER_SESSION_ACCESS_DENIED_CODE ||
-        (importedSession && item.failure.code === "-32000"))
+        item.failure.code === PROVIDER_PROMPT_ACCESS_DENIED_CODE)
         ? [item.runId]
         : [],
     ),
@@ -1677,7 +1675,7 @@ export const layer: Layer.Layer<
               : (yield* projectionStore.getTurnStartHistory(input.threadId, [
                   ...missedRunIds,
                 ])).filter((item) => item.runId !== null && missedRunIds.has(item.runId));
-          const missedHistory = withoutDeniedRuns(history, keepImportedSession);
+          const missedHistory = withoutDeniedRuns(history);
           const missedItems = missedHistory.filter(
             (item) => !coveredItemIds.has(item.id) && historicalMessage(item) !== null,
           );
@@ -1739,7 +1737,6 @@ export const layer: Layer.Layer<
           const createdAt = yield* DateTime.now;
           const history = withoutDeniedRuns(
             yield* projectionStore.getTurnStartHistory(input.threadId),
-            keepImportedSession,
           );
           const boundary = contextBoundaryOrdinal({ runs: projection.runs, turnItems: history });
           const from = Math.max(1, boundary);

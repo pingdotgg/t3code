@@ -547,6 +547,7 @@ const OrchestrationV2LastTitleRegeneration = Schema.Struct({
 
 export const WORKSPACE_MISSING_ERROR_CODE = "t3_workspace_missing";
 export const PROVIDER_SESSION_ACCESS_DENIED_CODE = "t3_provider_session_access_denied";
+export const PROVIDER_PROMPT_ACCESS_DENIED_CODE = "t3_provider_prompt_access_denied";
 
 const MISSING_WORKSPACE_MESSAGE_PREFIX =
   "This thread's workspace folder no longer exists or is not a directory: ";

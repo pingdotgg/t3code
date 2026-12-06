@@ -12,6 +12,7 @@ import {
   ProviderInstanceId,
   ProviderSessionId,
   PROVIDER_SESSION_ACCESS_DENIED_CODE,
+  PROVIDER_PROMPT_ACCESS_DENIED_CODE,
   ThreadId,
 } from "@t3tools/contracts";
 import { pendingBackgroundTurnItems } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
@@ -548,7 +549,9 @@ describe("AcpRegistryAdapterV2", () => {
         const terminal = events.find((event) => event.type === "turn.terminal");
         assert.equal(
           terminal?.failure?.code,
-          access === "revoked" ? PROVIDER_SESSION_ACCESS_DENIED_CODE : "-32000",
+          access === "revoked"
+            ? PROVIDER_SESSION_ACCESS_DENIED_CODE
+            : PROVIDER_PROMPT_ACCESS_DENIED_CODE,
         );
         assert.equal(yield* Effect.isSuccess(open), access === "read-only");
       }).pipe(Effect.provide(layerTest)),

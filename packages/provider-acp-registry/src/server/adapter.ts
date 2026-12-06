@@ -20,7 +20,11 @@ import {
   makeCopilotSubagentRouting,
 } from "./copilotAcp.ts";
 import { prefersHttpMcpTransport } from "./mcpTransport.ts";
-import { defaultInstanceIdForDriver, ProviderDriverKind } from "@t3tools/contracts";
+import {
+  defaultInstanceIdForDriver,
+  ProviderDriverKind,
+  PROVIDER_PROMPT_ACCESS_DENIED_CODE,
+} from "@t3tools/contracts";
 import { readCustomModelEntries } from "@t3tools/shared/model";
 import { AcpRegistrySettings } from "../settings.ts";
 import { guardSessionAccess } from "./authenticationState.ts";
@@ -134,7 +138,10 @@ export function acpRegistryPromptFailure(agentId: string, cause: unknown) {
     ...(isAcpRequestError(cause)
       ? {
           message: cause.errorMessage,
-          code: String(cause.code),
+          code:
+            cause.method === "session/prompt" && cause.code === -32000
+              ? PROVIDER_PROMPT_ACCESS_DENIED_CODE
+              : String(cause.code),
           class:
             agentId === "mistral-vibe" && cause.code === MISTRAL_VIBE_RATE_LIMITED
               ? ("usage_limit" as const)
