@@ -1804,24 +1804,10 @@ export const layerWsRpc = (
                 message: "The ACP agent does not advertise session deletion.",
               });
             }
-            const ownership = yield* acpRegistrySessions
-              .getOwnership(input, instance.driverKind)
-              .pipe(
-                Effect.mapError(
-                  (cause) =>
-                    new AcpRegistryOperationError({
-                      reason: "session_delete_failed",
-                      message: "Could not inspect the imported ACP session mapping.",
-                      cause,
-                    }),
-                ),
-              );
-            if (ownership.importedThreadId !== null) {
-              return yield* new AcpRegistryOperationError({
-                reason: "session_delete_failed",
-                message: "Delete the imported T3 thread before deleting its native ACP session.",
-              });
-            }
+            yield* acpRegistrySessions.ensureUnownedForDeletion({
+              ...input,
+              driver: instance.driverKind,
+            });
             yield* manager.deleteSession({
               cwd: project.workspaceRoot,
               sessionId: input.sessionId,

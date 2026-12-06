@@ -57,6 +57,9 @@ export class AcpRegistrySessions extends Context.Service<
       input: AcpRegistrySessionOwnerInput,
       driver?: ProviderDriverKind,
     ) => Effect.Effect<AcpRegistrySessionOwnership, AcpRegistryOperationError>;
+    readonly ensureUnownedForDeletion: (
+      key: NativeSessionKey,
+    ) => Effect.Effect<void, AcpRegistryOperationError>;
     /**
      * Binds a native ACP session to a T3 thread and copies its history in. Importing a
      * session whose thread still lacks its history repairs that thread instead.
@@ -105,6 +108,7 @@ const make = Effect.gen(function* () {
 
   const resolveLocalThread = Effect.fn("AcpRegistrySessions.resolveLocalThread")(function* (
     key: NativeSessionKey,
+    operation: "list" | "import" | "delete",
   ) {
     const owner = yield* findOwner(key);
     const threadId = owner ?? importedThreadId(key);
@@ -112,8 +116,11 @@ const make = Effect.gen(function* () {
       Effect.mapError(
         (cause) =>
           new AcpRegistryOperationError({
-            reason: "session_import_failed",
-            message: "Could not inspect the imported ACP session mapping.",
+            reason: operation === "delete" ? "session_delete_failed" : "session_import_failed",
+            message:
+              operation === "list"
+                ? "Could not inspect existing imported ACP sessions."
+                : "Could not inspect the imported ACP session mapping.",
             cause,
           }),
       ),
@@ -131,15 +138,30 @@ const make = Effect.gen(function* () {
     input: AcpRegistrySessionOwnerInput,
     driver?: ProviderDriverKind,
   ) {
-    const { thread, threadId, historyPending } = yield* resolveLocalThread({
-      ...input,
-      driver: driver ?? (yield* sessionManager(input.instanceId)).instance.driverKind,
-    });
+    const { thread, threadId, historyPending } = yield* resolveLocalThread(
+      {
+        ...input,
+        driver: driver ?? (yield* sessionManager(input.instanceId)).instance.driverKind,
+      },
+      "list",
+    );
     return {
       importedThreadId: thread === null ? null : threadId,
       ...(historyPending ? { nativeHistoryPending: true } : {}),
     };
   });
+
+  const ensureUnownedForDeletion = Effect.fn("AcpRegistrySessions.ensureUnownedForDeletion")(
+    function* (key: NativeSessionKey) {
+      const { thread } = yield* resolveLocalThread(key, "delete");
+      if (thread !== null) {
+        return yield* new AcpRegistryOperationError({
+          reason: "session_delete_failed",
+          message: "Delete the imported T3 thread before deleting its native ACP session.",
+        });
+      }
+    },
+  );
 
   const project = Effect.fn("AcpRegistrySessions.project")(function* (projectId: ProjectId) {
     const found = yield* projectService.getById(projectId).pipe(
@@ -206,7 +228,7 @@ const make = Effect.gen(function* () {
       threadId,
       thread: existing,
       historyPending,
-    } = yield* resolveLocalThread(sessionKey);
+    } = yield* resolveLocalThread(sessionKey, "import");
     if (existing !== null) {
       // A derived ID alone does not verify the native session binding for a cross-project repair.
       if (owner === null && existing.projectId !== input.projectId)
@@ -301,6 +323,7 @@ const make = Effect.gen(function* () {
     project,
     sessionManager,
     getOwnership,
+    ensureUnownedForDeletion,
     importSession,
   });
 });
