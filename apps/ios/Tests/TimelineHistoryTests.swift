@@ -3,7 +3,7 @@ import XCTest
 @testable import T3Code
 
 @MainActor
-final class TimelineHistoryTests: XCTestCase {
+final class TimelineHistoryTests: TimelineTestCase {
     private func message(_ n: Int) -> TimelineItem {
         TimelineItem(id: String(n), kind: .user, text: "Message \(n)", raw: ["ordinal": .number(Double(n))])
     }

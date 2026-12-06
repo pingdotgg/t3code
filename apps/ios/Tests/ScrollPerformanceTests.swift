@@ -2,7 +2,7 @@ import UIKit
 import XCTest
 @testable import T3Code
 
-final class ScrollPerformanceTests: XCTestCase {
+final class ScrollPerformanceTests: TimelineTestCase {
     func testReflowKeepsWidthDependentMarkdownInSyncWithFreshRendering() {
         for source in ["- Parent\n    - Nested item", "![Diagram](./diagram.png)"] {
             let item = TimelineItem(id: UUID().uuidString, kind: .assistant, text: source)
@@ -114,10 +114,6 @@ final class ScrollPerformanceTests: XCTestCase {
 
     @MainActor
     private func scrollTool(inDetail: Bool) async throws {
-        let key = "chat.toolVisibility"
-        let old = UserDefaults.standard.string(forKey: key)
-        UserDefaults.standard.set(ToolVisibility.showAll.rawValue, forKey: key)
-        defer { UserDefaults.standard.set(old, forKey: key) }
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
         defer { window.isHidden = true }
@@ -519,10 +515,7 @@ final class ScrollPerformanceTests: XCTestCase {
 
     @MainActor
     func testHiddenToolCompletionsInLongHistory() async throws {
-        let key = "chat.toolVisibility"
-        let old = UserDefaults.standard.string(forKey: key)
-        UserDefaults.standard.set(ToolVisibility.zen.rawValue, forKey: key)
-        defer { UserDefaults.standard.set(old, forKey: key) }
+        useVisibility(.zen)
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
         let controller = TimelineViewController()

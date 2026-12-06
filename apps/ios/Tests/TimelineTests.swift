@@ -1,7 +1,28 @@
 import XCTest
 @testable import T3Code
 
-final class TimelineTests: XCTestCase {
+class TimelineTestCase: XCTestCase {
+    private var arguments: [String: Any] = [:]
+
+    override func setUp() {
+        super.setUp()
+        arguments = UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain)
+        useVisibility(.showAll)
+    }
+
+    override func tearDown() {
+        UserDefaults.standard.setVolatileDomain(arguments, forName: UserDefaults.argumentDomain)
+        super.tearDown()
+    }
+
+    func useVisibility(_ mode: ToolVisibility) {
+        var values = arguments
+        values["chat.toolVisibility"] = mode.rawValue
+        UserDefaults.standard.setVolatileDomain(values, forName: UserDefaults.argumentDomain)
+    }
+}
+
+final class TimelineTests: TimelineTestCase {
     @MainActor
     private func makeTimeline(height: CGFloat = 700) -> TimelineViewController {
         let timeline = TimelineViewController()
@@ -279,15 +300,6 @@ final class TimelineTests: XCTestCase {
 
     @MainActor
     func testHidingEarlierToolsKeepsTheVisibleReplyInPlace() async throws {
-        let defaults = UserDefaults.standard
-        let key = "chat.toolVisibility"
-        let original = defaults.object(forKey: key)
-        func change(_ value: Any?) {
-            defaults.set(value, forKey: key)
-            NotificationCenter.default.post(name: ToolVisibility.didChange, object: nil)
-        }
-        defer { change(original) }
-        change(ToolVisibility.showAll.rawValue)
         let timeline = TimelineViewController()
         timeline.view.frame = CGRect(x: 0, y: 0, width: 390, height: 600)
         timeline.view.layoutIfNeeded()
@@ -304,11 +316,13 @@ final class TimelineTests: XCTestCase {
             return frame.minY - list.bounds.minY
         }
         let before = try await distance(41)
-        change(ToolVisibility.hideSuccessful.rawValue)
+        useVisibility(.hideSuccessful)
+        NotificationCenter.default.post(name: ToolVisibility.didChange, object: nil)
         let hidden = try await distance(20)
         XCTAssertEqual(list.numberOfItems(inSection: 0), 80)
         XCTAssertEqual(hidden, before, accuracy: 1)
-        change(ToolVisibility.showAll.rawValue)
+        useVisibility(.showAll)
+        NotificationCenter.default.post(name: ToolVisibility.didChange, object: nil)
         let restored = try await distance(41)
         XCTAssertEqual(restored, before, accuracy: 1)
     }
@@ -979,7 +993,9 @@ final class TimelineTests: XCTestCase {
         let cell = try XCTUnwrap(list.cellForItem(at: IndexPath(item: 1, section: 0)))
         let text = try XCTUnwrap(cell.contentView.subviews.compactMap { $0 as? UITextView }.first)
         XCTAssertEqual(text.text, "Review Needle")
-        XCTAssertEqual(text.textStorage.attribute(.backgroundColor, at: 7, effectiveRange: nil) as? UIColor, .systemYellow)
+        let match = try XCTUnwrap(text.text.range(of: "Needle"))
+        let offset = NSRange(match, in: text.text).location
+        XCTAssertEqual(text.textStorage.attribute(.backgroundColor, at: offset, effectiveRange: nil) as? UIColor, .systemYellow)
         session.back()
         XCTAssertEqual(session.highlightedResultIndex, 1)
     }
