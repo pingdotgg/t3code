@@ -1728,19 +1728,19 @@ function startsResponse(entry: ThreadFeedEntry): boolean {
 
 export function latestResponseStartMessageId(
   feed: ReadonlyArray<ThreadFeedEntry>,
+  hasMoreHistory = false,
 ): MessageId | null {
   let firstMessageId: MessageId | null = null;
   for (let index = feed.length - 1; index >= 0; index -= 1) {
     const entry = feed[index]!;
     if (startsResponse(entry)) {
-      if (firstMessageId !== null) break;
-      continue;
+      return firstMessageId;
     }
     if (entry.type === "message" && entry.message.role === "assistant") {
       firstMessageId = entry.message.id;
     }
   }
-  return firstMessageId;
+  return hasMoreHistory ? null : firstMessageId;
 }
 
 function zenAnswerMessageIds(

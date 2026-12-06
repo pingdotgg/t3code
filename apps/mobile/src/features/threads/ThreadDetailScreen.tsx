@@ -193,6 +193,7 @@ import type {
   ThreadFeedLatestRun,
 } from "@t3tools/client-runtime/work-log/thread-feed";
 import {
+  buildThreadFeed,
   latestResponseStartMessageId,
   threadFeedEntryMatchesSource,
 } from "@t3tools/client-runtime/work-log/thread-feed";
@@ -425,6 +426,7 @@ const threadVisitTracker = createThreadVisitTracker({
 
 // Past the composer's 180 ms height animation.
 const COMPOSER_HEIGHT_SETTLE_MS = 220;
+const RESPONSE_START_HISTORY_PAGE_LIMIT = 10;
 const NO_RUN_STOP_ATOM = Atom.make<RunStopPresentation | null>(null).pipe(
   Atom.withLabel("mobile-thread-run-stop:empty"),
 );
@@ -965,6 +967,56 @@ function ThreadDetailBody(
     !props.draftMode && contentPresentationKind === "ready"
       ? latestResponseStartMessageId(props.selectedThreadFeed)
       : null;
+  const responseStartJump = useRef<AbortController | null>(null);
+  const loadResponseStartHistory = useAtomCommand(threadEnvironment.loadEarlierHistory, {
+    label: "load response start history",
+    reportFailure: false,
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels the response-start history request when this thread screen unmounts
+  useEffect(() => () => responseStartJump.current?.abort(), []);
+  const jumpToResponseStart = async () => {
+    if (responseStartJump.current !== null && !responseStartJump.current.signal.aborted) return;
+    const loadedMessageId = latestResponseStartMessageId(
+      props.selectedThreadFeed,
+      props.historyControls?.hasMoreHistory === true,
+    );
+    if (loadedMessageId !== null) {
+      requestThreadMessageJump(selectedThreadKey, loadedMessageId);
+      return;
+    }
+    const ref = props.selectedThreadDetailRef;
+    if (ref === null) return;
+    const controller = new AbortController();
+    responseStartJump.current = controller;
+    const resolveResponseStart = async () => {
+      for (let page = 0; page <= RESPONSE_START_HISTORY_PAGE_LIMIT; page += 1) {
+        if (controller.signal.aborted) return;
+        const history = appAtomRegistry.get(environmentThreadDetails.historyAtom(ref));
+        const feed = buildThreadFeed(
+          appAtomRegistry.get(environmentThreadDetails.visibleTurnItemsAtom(ref)),
+        );
+        const messageId = latestResponseStartMessageId(feed, history.hasMoreHistory);
+        if (messageId !== null) {
+          requestThreadMessageJump(selectedThreadKey, messageId);
+          return;
+        }
+        if (
+          !history.hasMoreHistory ||
+          history.loading ||
+          page === RESPONSE_START_HISTORY_PAGE_LIMIT
+        )
+          return;
+        const result = await loadResponseStartHistory(
+          { environmentId: ref.environmentId, input: { threadId: ref.threadId } },
+          { signal: controller.signal },
+        );
+        if (result._tag === "Failure" || result.value._tag !== "loaded") return;
+      }
+    };
+    await resolveResponseStart().finally(() => {
+      if (responseStartJump.current === controller) responseStartJump.current = null;
+    });
+  };
   const showFloatingStatus =
     showWorkingControl ||
     responseStartMessageId !== null ||
@@ -1507,6 +1559,7 @@ function ThreadDetailBody(
   };
 
   const handleScrollToEnd = () => {
+    responseStartJump.current?.abort();
     void Haptics.selectionAsync();
     void scrollMessageToEnd({ animated: !reduceMotion, closeKeyboard: false }).catch(() => {
       freeze.set(false);
@@ -1765,7 +1818,7 @@ function ThreadDetailBody(
                         ? null
                         : () => {
                             void Haptics.selectionAsync();
-                            requestThreadMessageJump(selectedThreadKey, responseStartMessageId);
+                            void jumpToResponseStart();
                           }
                     }
                     agents={agentsSegment}

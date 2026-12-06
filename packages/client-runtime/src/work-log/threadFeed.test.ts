@@ -2499,6 +2499,15 @@ describe("latestResponseStartMessageId", () => {
         buildThreadFeed([projected(userMessage(), 0), projected(command(), 1)]),
       ),
     ).toBeNull();
+    expect(
+      latestResponseStartMessageId(
+        buildThreadFeed([
+          projected(makeMessage("user-1", "user", 0), 0),
+          projected(makeMessage("assistant-1", "assistant", 1), 1),
+          projected(makeMessage("user-2", "user", 2), 2),
+        ]),
+      ),
+    ).toBeNull();
   });
 
   it("selects the first assistant message of a multi-message response across tool calls and steers", () => {
@@ -2512,6 +2521,11 @@ describe("latestResponseStartMessageId", () => {
       projected(makeMessage("assistant-2b", "assistant", 6), 6),
     ]);
     expect(latestResponseStartMessageId(feed)).toBe(MessageId.make("assistant-2a"));
+    expect(latestResponseStartMessageId(feed, true)).toBe(MessageId.make("assistant-2a"));
+    const fragment = feed.slice(3);
+    expect(latestResponseStartMessageId(fragment, true)).toBeNull();
+    expect(latestResponseStartMessageId(fragment, false)).toBe(MessageId.make("assistant-2a"));
+    expect(latestResponseStartMessageId(feed.slice(5), true)).toBeNull();
   });
 
   it("stops at notification boundaries that start a new response", () => {
@@ -2531,5 +2545,8 @@ describe("latestResponseStartMessageId", () => {
       projected(makeMessage("assistant-2b", "assistant", 6), 5),
     ]);
     expect(latestResponseStartMessageId(feed)).toBe(MessageId.make("assistant-2a"));
+    expect(latestResponseStartMessageId(feed, true)).toBe(MessageId.make("assistant-2a"));
+    expect(latestResponseStartMessageId(feed.slice(3), true)).toBeNull();
+    expect(latestResponseStartMessageId(feed.slice(0, 3), true)).toBeNull();
   });
 });
