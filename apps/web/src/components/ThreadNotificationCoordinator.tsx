@@ -44,6 +44,7 @@ import {
   type ThreadNotificationKind,
   type ThreadNotificationObservation,
 } from "./ThreadNotificationCoordinator.logic";
+import { isThreadPopoutFocused } from "../threadPopoutStore";
 import { toastManager } from "./ui/toast";
 
 interface NotificationState extends ThreadNotificationObservation {
@@ -164,6 +165,8 @@ export function startThreadNotifications(
         hasNotificationSound(getClientSettings().notificationMode),
       );
     }
+    // A thread watched in its own focused window needs no toast or OS notification.
+    if (isThreadPopoutFocused({ environmentId, threadId: thread.id })) return;
     if (
       inAppNotificationsEnabled &&
       document.visibilityState === "visible" &&

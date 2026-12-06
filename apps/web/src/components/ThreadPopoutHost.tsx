@@ -1,0 +1,105 @@
+import { useAtomValue } from "@effect/atom-react";
+import { threadKey } from "@t3tools/client-runtime/state/entities";
+import type { ScopedThreadRef } from "@t3tools/contracts";
+import { useNavigate } from "@tanstack/react-router";
+import { T } from "gt-react";
+import { useEffect } from "react";
+import { createPortal } from "react-dom";
+
+import { ComposerHandleContext } from "../composerHandleContext";
+import type { SideChatParentPanel } from "../lib/sideChatPane";
+import { OwnerWindowContext } from "../lib/ownerWindow";
+import { useQuietThreadShell } from "../state/entities";
+import { environmentThreadShells } from "../state/threads";
+import { buildThreadRouteParams } from "../threadRoutes";
+import {
+  closeThreadPopout,
+  revealThreadPopout,
+  useThreadPopoutStore,
+  type ThreadPopout,
+} from "../threadPopoutStore";
+import ChatView from "./ChatView";
+import { BackgroundThreadContext } from "./chat/backgroundThread";
+import { Button } from "./ui/button";
+import { Empty, EmptyContent, EmptyHeader, EmptyTitle } from "./ui/empty";
+import { PortalContainerContext } from "./ui/portal-container";
+import { SharedTooltipProvider } from "./ui/shared-tooltip";
+
+function ThreadPopoutWindow({ popout }: { readonly popout: ThreadPopout }) {
+  const navigate = useNavigate();
+  const { threadRef } = popout;
+  const shell = useQuietThreadShell(threadRef);
+  // The thread route leaves a thread for the same reasons.
+  const hidden = useAtomValue(environmentThreadShells.hiddenThreadKeysAtom).has(
+    threadKey(threadRef),
+  );
+  const gone = hidden || shell?.deletedAt != null || shell?.archivedAt != null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- closes the native window once its thread is deleted, archived or hidden by a tag filter
+  useEffect(() => {
+    if (gone) closeThreadPopout(threadRef);
+  }, [gone, threadRef]);
+
+  if (gone) return null;
+  // The diff panel and the terminal drawer belong to the full thread view in the main window.
+  const returnToMainWindow = () => {
+    closeThreadPopout(threadRef);
+    void window.desktopBridge?.revealWindow();
+    void navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(threadRef) });
+  };
+  const panel: SideChatParentPanel = {
+    hostRef: threadRef,
+    openToolDiff: returnToMainWindow,
+    runShellCommand: returnToMainWindow,
+  };
+  return createPortal(
+    // The attribute is how the embedded chat knows the keyboard is meant for it.
+    <div data-side-chat-pane className="flex h-dvh min-h-0 flex-col bg-background text-foreground">
+      {/* React moves a title to the head of the document it is drawn in: the native window's name. */}
+      <title>{shell?.title}</title>
+      <OwnerWindowContext value={popout.window}>
+        <PortalContainerContext value={popout.popups}>
+          <SharedTooltipProvider>
+            <BackgroundThreadContext value>
+              <ComposerHandleContext value={null}>
+                <ChatView
+                  environmentId={threadRef.environmentId}
+                  threadId={threadRef.threadId}
+                  routeKind="server"
+                  embedded={panel}
+                />
+              </ComposerHandleContext>
+            </BackgroundThreadContext>
+          </SharedTooltipProvider>
+        </PortalContainerContext>
+      </OwnerWindowContext>
+    </div>,
+    popout.chat,
+  );
+}
+
+/** Draws each popped-out thread into its window. */
+export function ThreadPopoutHost() {
+  const popouts = useThreadPopoutStore((state) => state.popouts);
+  return popouts.map((popout) => <ThreadPopoutWindow key={popout.key} popout={popout} />);
+}
+
+/** What the main window shows for a thread that is open in its own window. */
+export function PoppedOutThreadState({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
+  return (
+    <Empty className="flex-1">
+      <EmptyHeader>
+        <EmptyTitle>
+          <T>This thread is in its own window</T>
+        </EmptyTitle>
+      </EmptyHeader>
+      <EmptyContent className="flex-row justify-center">
+        <Button size="sm" onClick={() => closeThreadPopout(threadRef)}>
+          <T>Bring back here</T>
+        </Button>
+        <Button size="sm" variant="outline" onClick={() => revealThreadPopout(threadRef)}>
+          <T>Show window</T>
+        </Button>
+      </EmptyContent>
+    </Empty>
+  );
+}

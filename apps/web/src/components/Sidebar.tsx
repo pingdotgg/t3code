@@ -198,6 +198,12 @@ import {
   threadActionRequiresOperate,
 } from "./threadActionMenu.logic";
 import {
+  closeThreadPopout,
+  isThreadPoppedOut,
+  openThreadPopout,
+  threadPopoutsSupported,
+} from "../threadPopoutStore";
+import {
   applySidebarThreadDrop,
   groupSidebarThreadsByProject,
   sidebarFolderExpansionKeys,
@@ -968,6 +974,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const confirmThreadDelete = useClientSettings((s) => s.confirmThreadDelete);
   const confirmThreadArchive = useClientSettings((s) => s.confirmThreadArchive);
   const timestampFormat = useClientSettings((s) => s.timestampFormat);
+  const threadPopoutWindowsEnabled = useClientSettings((s) => s.threadPopoutWindowsEnabled);
   const projectGroupingSettings = useClientSettings(selectProjectGroupingSettings);
   const {
     settleThread,
@@ -2907,6 +2914,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 readCanMoveThreads(threadRef.environmentId),
               canTurnIntoProject: canTurnThreadIntoProject(threadRef),
               canRename: !fromSearch,
+              canPopout: threadPopoutWindowsEnabled && threadPopoutsSupported,
+              isPoppedOut: isThreadPoppedOut(threadRef),
               supports: {
                 settlement: configLoaded,
                 autoSettleOptOut: supportsAutoSettleOptOut,
@@ -2978,6 +2987,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             }
             return;
           }
+          case "popout":
+            if (isThreadPoppedOut(threadRef)) closeThreadPopout(threadRef);
+            else void openThreadPopout(threadRef);
+            return;
           case "settle":
             attemptSettle(threadRef);
             return;

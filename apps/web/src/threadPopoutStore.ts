@@ -1,0 +1,152 @@
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import type { ScopedThreadRef } from "@t3tools/contracts";
+import { create } from "zustand";
+
+import { isElectron } from "./env";
+
+export interface ThreadPopout {
+  readonly key: string;
+  /** The window's name, which is how the desktop app finds it. */
+  readonly name: string;
+  readonly threadRef: ScopedThreadRef;
+  readonly window: Window;
+  /** Where React draws the chat. */
+  readonly chat: HTMLElement;
+  /** Where the chat's menus, popovers, tooltips and dialogs mount. */
+  readonly popups: HTMLElement;
+  readonly stopMirroringStyles: () => void;
+}
+
+/**
+ * Threads shown in their own window. The window is an empty document this page draws into, so a
+ * pop-out shares this page's connections, drafts and thread state instead of starting a client.
+ *
+ * Desktop only: a browser freezes the frames, timers and resize observers of a covered or
+ * background page, which would freeze the pop-outs it draws. The desktop app keeps its page running.
+ */
+export const useThreadPopoutStore = create<{ readonly popouts: ReadonlyArray<ThreadPopout> }>(
+  () => ({ popouts: [] }),
+);
+
+export const threadPopoutsSupported = isElectron;
+
+// `window.open` reuses a window that has the same name, and a closing window keeps its name for a
+// moment. A fresh name for each pop-out always makes a new window.
+let openedPopouts = 0;
+
+function findThreadPopout(threadRef: ScopedThreadRef): ThreadPopout | undefined {
+  const key = scopedThreadKey(threadRef);
+  return useThreadPopoutStore.getState().popouts.find((popout) => popout.key === key);
+}
+
+export function useThreadPopout(threadRef: ScopedThreadRef | null): ThreadPopout | undefined {
+  const key = threadRef === null ? null : scopedThreadKey(threadRef);
+  return useThreadPopoutStore((state) => state.popouts.find((popout) => popout.key === key));
+}
+
+export function isThreadPoppedOut(threadRef: ScopedThreadRef): boolean {
+  return findThreadPopout(threadRef) !== undefined;
+}
+
+/** Whether the user is looking at the thread in its own window. */
+export function isThreadPopoutFocused(threadRef: ScopedThreadRef): boolean {
+  return findThreadPopout(threadRef)?.window.document.hasFocus() ?? false;
+}
+
+/** Raises the thread's window. A page cannot raise an Electron window by itself. */
+export function revealThreadPopout(threadRef: ScopedThreadRef): void {
+  const popout = findThreadPopout(threadRef);
+  if (popout) void window.desktopBridge?.revealThreadPopout(popout.name);
+}
+
+/** Copies this page's styles and root attributes into `child`, and keeps them current. */
+function mirrorDocumentStyles(child: Document): () => void {
+  const copies = new Map<Node, Node>();
+  const syncHead = () => {
+    const sources = document.head.querySelectorAll('style, link[rel="stylesheet"]');
+    const live = new Set<Node>(sources);
+    for (const [source, copy] of copies) {
+      if (live.has(source)) continue;
+      copy.parentNode?.removeChild(copy);
+      copies.delete(source);
+    }
+    for (const source of sources) {
+      const previous = copies.get(source);
+      if (previous?.textContent === source.textContent) continue;
+      const copy = child.importNode(source, true);
+      if (previous) previous.parentNode?.replaceChild(copy, previous);
+      else child.head.appendChild(copy);
+      copies.set(source, copy);
+    }
+  };
+  const syncRoot = () => {
+    const source = document.documentElement;
+    for (const name of child.documentElement.getAttributeNames()) {
+      if (!source.hasAttribute(name)) child.documentElement.removeAttribute(name);
+    }
+    for (const name of source.getAttributeNames()) {
+      child.documentElement.setAttribute(name, source.getAttribute(name) ?? "");
+    }
+  };
+  syncHead();
+  syncRoot();
+  const headObserver = new MutationObserver(syncHead);
+  headObserver.observe(document.head, { childList: true, subtree: true, characterData: true });
+  const rootObserver = new MutationObserver(syncRoot);
+  rootObserver.observe(document.documentElement, { attributes: true });
+  return () => {
+    headObserver.disconnect();
+    rootObserver.disconnect();
+  };
+}
+
+/**
+ * A node made by another window's document is not an instance of this page's `Element`, which
+ * breaks `instanceof` checks across the app and its libraries. React makes nodes with its
+ * container's `ownerDocument`, so the container reports this page's document: nodes are made
+ * here and adopted into the pop-out when React inserts them.
+ */
+function createPopoutContainer(child: Document): HTMLElement {
+  const container = document.createElement("div");
+  child.body.appendChild(container);
+  Object.defineProperty(container, "ownerDocument", { value: document });
+  return container;
+}
+
+/** Opens the thread in its own window, or raises the one it already has. */
+export async function openThreadPopout(threadRef: ScopedThreadRef): Promise<void> {
+  if (findThreadPopout(threadRef)) {
+    revealThreadPopout(threadRef);
+    return;
+  }
+  openedPopouts += 1;
+  const name = `t3-thread-popout:${openedPopouts}`;
+  await window.desktopBridge?.allowThreadPopout(name);
+  // A second request for the same thread can pass the check above while the first one waits.
+  if (findThreadPopout(threadRef)) return;
+  const child = window.open("about:blank", name, "popup");
+  if (child === null) return;
+  const popout: ThreadPopout = {
+    key: scopedThreadKey(threadRef),
+    name,
+    threadRef,
+    window: child,
+    chat: createPopoutContainer(child.document),
+    popups: createPopoutContainer(child.document),
+    stopMirroringStyles: mirrorDocumentStyles(child.document),
+  };
+  // The user closing the window returns the thread to the main window.
+  child.addEventListener("pagehide", () => closeThreadPopout(threadRef));
+  useThreadPopoutStore.setState((state) => ({ popouts: [...state.popouts, popout] }));
+}
+
+/** Closes the thread's window, which returns the thread to the main window. */
+export function closeThreadPopout(threadRef: ScopedThreadRef): void {
+  const popout = findThreadPopout(threadRef);
+  if (!popout) return;
+  useThreadPopoutStore.setState((state) => ({
+    popouts: state.popouts.filter((entry) => entry !== popout),
+  }));
+  popout.stopMirroringStyles();
+  popout.window.close();
+}
