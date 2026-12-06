@@ -2198,9 +2198,17 @@ it.each(
 );
 
 it.each(
-  ([["failed"], ["running"], ["completed", "failed"], ["failed", "completed"]] as const).map(
-    (statuses) => ({ statuses }),
-  ),
+  (
+    [
+      ["failed"],
+      ["running"],
+      ["completed", "failed"],
+      ["failed", "completed"],
+      ["completed", "running"],
+      ["running", "completed"],
+      ["completed", "completed"],
+    ] as const
+  ).map((statuses) => ({ statuses })),
 )(
   "keeps trailing $statuses tools after the final reply visible while preceding work collapses",
   ({ statuses }) => {
@@ -2272,7 +2280,19 @@ it.each(
         "failure",
       ]);
       const expanded = deriveThreadFeedPresentation(sourceFeed, latestRun, new Set([runId]));
-      expect(visibleIds(expanded)).toEqual([
+      const workToggle = expanded.find((entry) => entry.type === "work-toggle");
+      if (statuses.every((status) => status === "completed")) {
+        expect(workToggle).toMatchObject({ hiddenCount: 2, expanded: false });
+      } else {
+        expect(workToggle).toBeUndefined();
+      }
+      const expandedTools = deriveThreadFeedPresentation(
+        sourceFeed,
+        latestRun,
+        new Set([runId]),
+        new Set(workToggle ? [workToggle.groupId] : []),
+      );
+      expect(visibleIds(expandedTools)).toEqual([
         "command-before",
         ...trailingCommands.map((item) => item.id),
         "failure",

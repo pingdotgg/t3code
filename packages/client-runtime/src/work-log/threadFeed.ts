@@ -1720,6 +1720,40 @@ function activityGroupForVisibility(
   return group;
 }
 
+const trailingActivityGroups = new WeakMap<
+  ThreadFeedActivityGroup,
+  ReadonlyArray<ThreadFeedActivityGroup>
+>();
+
+function splitTrailingActivityGroup(entry: ThreadFeedActivityGroup) {
+  const cached = trailingActivityGroups.get(entry);
+  if (cached) return cached;
+  const groups: ThreadFeedActivity[][] = [];
+  for (const activity of entry.activities) {
+    const group = groups.at(-1);
+    if (
+      group &&
+      workEntryIsFoldableTrailingActivity(group[0]!.workEntry) ===
+        workEntryIsFoldableTrailingActivity(activity.workEntry)
+    ) {
+      group.push(activity);
+    } else {
+      groups.push([activity]);
+    }
+  }
+  const split =
+    groups.length === 1
+      ? [entry]
+      : groups.map((activities) => ({
+          ...entry,
+          id: activities[0]!.id,
+          createdAt: activities[0]!.createdAt,
+          activities,
+        }));
+  trailingActivityGroups.set(entry, split);
+  return split;
+}
+
 function isSteerMessage(message: ThreadFeedMessage): boolean {
   return (
     message.role === "user" &&
@@ -1882,6 +1916,29 @@ export function deriveThreadFeedPresentation(
         foldRetainedAssistantIds,
       )
     : null;
+  const trailingActivityGroupIds = new Set<string>();
+  const { groupsByRunId, runlessKey } = groupFeedEntriesByRun(
+    start === 0 ? feed : feed.slice(start),
+  );
+  for (const [runId, group] of groupsByRunId) {
+    if (
+      runId === activeRunId ||
+      (isWorking && runlessWorkActive && runId === runlessKey) ||
+      feedRunGroupIsStreaming(group)
+    )
+      continue;
+    const terminalIndex = group.entries.findLastIndex((entry) => entry.type === "message");
+    if (terminalIndex < 0) continue;
+    for (let index = terminalIndex + 1; index < group.entries.length; index += 1) {
+      const entry = group.entries[index]!;
+      if (
+        entry.type === "activity-group" &&
+        entry.activities[0]?.projectedItem.item.type !== "subagent"
+      ) {
+        trailingActivityGroupIds.add(entry.id);
+      }
+    }
+  }
   for (let index = start; index < feed.length; index += 1) {
     let entry = feed[index]!;
     if (
@@ -1909,8 +1966,15 @@ export function deriveThreadFeedPresentation(
     ) {
       continue;
     }
-    retainedFeed.push(entry);
-    retainedFeedIndices.push(index);
+    if (entry.type === "activity-group" && trailingActivityGroupIds.has(entry.id)) {
+      for (const group of splitTrailingActivityGroup(entry)) {
+        retainedFeed.push(group);
+        retainedFeedIndices.push(index);
+      }
+    } else {
+      retainedFeed.push(entry);
+      retainedFeedIndices.push(index);
+    }
   }
   const sourceFeed = retainedFeed.map((entry, index) =>
     settleSupersededReasoning(entry, index === retainedFeed.length - 1),
