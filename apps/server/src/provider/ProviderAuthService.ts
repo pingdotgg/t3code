@@ -215,7 +215,7 @@ export const layerSessionAccessChanges = Layer.effectDiscard(
           deniedAt,
         ).pipe(
           Effect.catch((cause) =>
-            Effect.logError("Could not update disconnected conversation", cause),
+            Effect.logError("Could not update disconnected conversation", cause._tag),
           ),
         ),
       ),
