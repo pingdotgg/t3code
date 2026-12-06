@@ -12948,6 +12948,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         const bgTieOlderId = MessageId.make("msg:queued-limit:bg-asst-a");
         const bgTieWinnerId = MessageId.make("msg:queued-limit:bg-asst-z");
         const activeUserId = MessageId.make("msg:queued-limit:active-user");
+        const activeStreamingId = MessageId.make("msg:queued-limit:active-streaming");
         const ts = (seconds: number) => DateTime.makeUnsafe(Date.UTC(2026, 8, 29, 0, 0, seconds));
 
         const applyMessage = (
@@ -12955,6 +12956,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           role: "user" | "assistant",
           runId: RunId,
           at: DateTime.Utc,
+          streaming = false,
         ) =>
           store.apply({
             id: EventId.make(`ev:queued-limit:msg:${id}`),
@@ -12970,7 +12972,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
               role,
               text: `body:${id}`,
               attachments: [],
-              streaming: false,
+              streaming,
               createdBy: role === "user" ? "user" : "agent",
               creationSource: role === "user" ? "web" : "provider",
               createdAt: at,
@@ -13165,6 +13167,8 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
                 },
               });
             }
+            // A newer streaming message must not displace off-14 as the latest completed reply.
+            yield* applyMessage(activeStreamingId, "assistant", activeRunId, ts(60), true);
 
             for (let index = 0; index < queuedCount; index += 1) {
               const suffix = String(index).padStart(3, "0");
@@ -13219,6 +13223,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           bgTieWinnerId,
           activeUserId,
           MessageId.make("msg:queued-limit:off-14"),
+          activeStreamingId,
           ...queuedUserIds,
         ]) {
           assert.isTrue(
@@ -13237,6 +13242,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         assert.isFalse(boundedIds.has(MessageId.make("msg:queued-limit:off-00")));
         assert.isTrue(boundedIds.has(bgTieWinnerId));
         assert.isTrue(boundedIds.has(MessageId.make("msg:queued-limit:off-14")));
+        assert.isTrue(boundedIds.has(activeStreamingId));
         assert.isTrue(boundedIds.has(queuedUserIds[0]!));
         assert.isTrue(boundedIds.has(queuedUserIds.at(-1)!));
 

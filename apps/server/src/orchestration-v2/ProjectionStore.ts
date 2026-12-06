@@ -5363,6 +5363,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                       WHERE candidate.run_id = target_run.value
                         AND candidate.thread_id = ${threadId}
                         AND candidate.role = 'assistant'
+                        AND candidate.streaming = 0
                       ORDER BY candidate.created_at DESC, candidate.message_id DESC
                       LIMIT 1
                     )

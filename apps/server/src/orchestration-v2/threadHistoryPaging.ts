@@ -759,8 +759,9 @@ function messagesForBoundedProjection(
     retainedMessageIds.add(String(run.userMessageId));
   }
 
-  // Match ProjectionStore's timestamp + id ordering so sortMessagesByTurnItemOrder
-  // cannot let an older unitemized message (e.g. streaming) mask a newer one.
+  // Match ProjectionStore: latest completed reply per run by timestamp + id, so
+  // sortMessagesByTurnItemOrder cannot let an older unitemized message mask a newer one.
+  // Streaming messages are retained separately by the filter below.
   const latestAssistantByRun = new Map<
     string,
     OrchestrationV2ThreadProjection["messages"][number]
@@ -796,6 +797,7 @@ function messagesForBoundedProjection(
     }
     if (
       message.role === "assistant" &&
+      !message.streaming &&
       message.runId !== null &&
       latestAssistantRunIds.has(String(message.runId))
     ) {
