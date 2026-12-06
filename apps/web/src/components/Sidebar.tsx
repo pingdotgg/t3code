@@ -18,7 +18,6 @@ import { Atom } from "effect/reactivity";
 import * as Schema from "effect/Schema";
 import {
   DndContext,
-  PointerSensor,
   useSensor,
   useSensors,
   type AutoScrollOptions,
@@ -959,7 +958,9 @@ function checkThreadOperations(
 const SIDEBAR_DRAG_DISTANCE = 6;
 const PROJECT_SCOPE_DND_MODIFIERS = [restrictToVerticalAxis, restrictToFirstScrollableAncestor];
 const PROJECT_SCOPE_POINTER_SENSOR_OPTIONS = {
-  activationConstraint: { distance: SIDEBAR_DRAG_DISTANCE },
+  distance: SIDEBAR_DRAG_DISTANCE,
+  onAttach: () => {},
+  onFinish: () => {},
 };
 
 // dnd-kit's 20% edge zone at full speed runs the list away while the pointer rests near the bottom.
@@ -1285,7 +1286,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const sidebarProjectSortOrder = useClientSettings((s) => s.sidebarProjectSortOrder);
   const reorderProjects = useUiStateStore((store) => store.reorderProjects);
   const projectScopeSensors = useSensors(
-    useSensor(PointerSensor, PROJECT_SCOPE_POINTER_SENSOR_OPTIONS),
+    useSensor(SidebarPointerSensor, PROJECT_SCOPE_POINTER_SENSOR_OPTIONS),
   );
   const handleProjectScopeDragEnd = ({ active, over }: DragEndEvent) => {
     if (!over || active.id === over.id) return;
