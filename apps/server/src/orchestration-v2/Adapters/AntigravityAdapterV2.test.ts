@@ -4324,7 +4324,7 @@ describe("AntigravityAdapterV2 runtime restart", () => {
 
 describe("AntigravityAdapterV2 session system prompt", () => {
   it.effect.each(["1.5.1"])(
-    "carries PR linking once per turn on %s, which does not advertise a system prompt append",
+    "carries PR linking and agy's T3 tool names on %s, which does not advertise a system prompt append",
     (agentVersion) =>
       Effect.gen(function* () {
         const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -4339,11 +4339,23 @@ describe("AntigravityAdapterV2 session system prompt", () => {
         type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
         const promptReceived = yield* Deferred.make<Parameters<RuntimeService["prompt"]>[0]>();
         const instanceId = ProviderInstanceId.make("antigravity-system-prompt-test");
+        const threadId = ThreadId.make("thread-antigravity-system-prompt");
+        yield* (yield* McpProviderSessions.McpProviderSessions).set({
+          environmentId: EnvironmentId.make("env-antigravity-system-prompt"),
+          threadId,
+          providerSessionId: ProviderSessionId.make("provider-session-antigravity-system-prompt"),
+          providerInstanceId: instanceId,
+          endpoint: "http://127.0.0.1:3773/mcp",
+          authorizationHeader: "Bearer antigravity-system-prompt-token",
+          browserToolsAvailable: true,
+        });
+        let systemPromptAppend: string | undefined;
         const adapter = yield* makeAntigravityAdapterV2({
           instanceId,
           selfInvocation: yield* resolveSelfInvocation(),
-          makeRuntime: (input) =>
-            makeAntigravityAcpRuntime({
+          makeRuntime: (input) => {
+            systemPromptAppend = input.sessionSystemPromptAppend;
+            return makeAntigravityAcpRuntime({
               ...input,
               childProcessSpawner,
               spawn: {
@@ -4366,7 +4378,8 @@ describe("AntigravityAdapterV2 session system prompt", () => {
                     Effect.andThen(runtime.prompt(request)),
                   ),
               })),
-            ),
+            );
+          },
           withProcess: (_stop, task) => task,
           defaultModel: Effect.undefined,
         });
@@ -4376,7 +4389,6 @@ describe("AntigravityAdapterV2 session system prompt", () => {
           interactionMode: "default",
           cwd: workspace,
         });
-        const threadId = ThreadId.make("thread-antigravity-system-prompt");
         const modelSelection = { instanceId, model: "gemini-test-low" } as const;
         const session = yield* adapter.openSession({
           threadId,
@@ -4433,7 +4445,10 @@ describe("AntigravityAdapterV2 session system prompt", () => {
             runtimePolicy,
           })
           .pipe(Effect.forkScoped);
-        const sent = JSON.stringify((yield* Deferred.await(promptReceived)).prompt);
+        const blocks = (yield* Deferred.await(promptReceived)).prompt.map((block) =>
+          block.type === "text" ? block.text : "",
+        );
+        const sent = JSON.stringify(blocks);
         const sessionNew = (yield* fileSystem.readFileString(requestLog))
           .trim()
           .split("\n")
@@ -4444,6 +4459,14 @@ describe("AntigravityAdapterV2 session system prompt", () => {
         assert.include(sent, "through the Antigravity harness, as gemini-test-low");
         assert.notInclude(append, "systemPrompt");
         assert.include(sent, "<pull_request_linking>");
+        // agy declares T3's MCP tools only under this prefix, so every carrier has to say so.
+        for (const text of [
+          blocks.find((block) => block.includes("<t3_code_instructions>")),
+          blocks.find((block) => block.includes("<pull_request_linking>")),
+          systemPromptAppend,
+        ]) {
+          assert.include(text, "mcp_t3-code_");
+        }
       }).pipe(Effect.provide(layerSession)),
   );
 });
