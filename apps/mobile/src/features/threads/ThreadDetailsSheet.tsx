@@ -88,7 +88,7 @@ import {
   useThreadReportedModelSelection,
   useThreadShell,
 } from "../../state/entities";
-import { environmentPresentations } from "../../state/presentation";
+import { environmentPresentations, useEnvironmentPresentation } from "../../state/presentation";
 import { previewEnvironment } from "../../state/preview";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
@@ -589,10 +589,10 @@ function ThreadDetailsSheetContent(props: ThreadDetailsSheetProps) {
   const formattingLocale = useFormattingLocale();
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
-  const now = useNowMinuteMs();
   const presentation = props.presentation ?? "sheet";
   const isInspector = presentation === "inspector";
   const active = props.active ?? true;
+  const now = useNowMinuteMs(active);
   const closeInspectorSheet = use(InspectorSheetContext);
   const presentRoute = (present: () => void) =>
     closeInspectorSheet ? closeInspectorSheet(present) : present();
@@ -719,8 +719,17 @@ function ThreadDetailsSheetContent(props: ThreadDetailsSheetProps) {
   const projectScripts = project
     ? resolveProjectScripts(serverConfig?.settings ?? DEFAULT_SERVER_SETTINGS, project)
     : [];
+  const preferredWorktreePath = resolvePreferredThreadWorktreePath({
+    threadShellWorktreePath: threadShell?.worktreePath ?? null,
+    threadDetailWorktreePath: projection?.thread.worktreePath ?? null,
+  });
+  const awaitingRequestedWorktree = isAwaitingRequestedWorktree({
+    worktreePath: preferredWorktreePath,
+    pendingCreationWorkspaceMode: matchingThreadCreation?.message.creation?.workspaceMode ?? null,
+    projection,
+  });
   const editorOptions =
-    threadCwd !== null && canOperateThread && serverConfig
+    threadCwd !== null && !awaitingRequestedWorktree && canOperateThread && serverConfig
       ? resolveThreadDetailsEditorOptions(serverConfig.availableEditors)
       : [];
 
@@ -772,14 +781,32 @@ function ThreadDetailsSheetContent(props: ThreadDetailsSheetProps) {
     rows: immediateThreadRelationships(relationshipGraph, threadId),
     currentThreadId: threadId,
     mergeTargetThreadId,
-  });
+  }).filter(
+    (row) =>
+      isParentThreadRelationship(row.edge, threadId) ||
+      relationshipGraph.nodes.get(row.threadId)?.thread?.lineage.sideChat !== true,
+  );
   const delegatedFrom = threadShell?.delegatedFrom ?? null;
   const delegatedFromShell = useThreadShell(
     delegatedFrom ? scopeThreadRef(delegatedFrom.environmentId, delegatedFrom.threadId) : null,
   );
+  const { presentation: delegatedFromEnvironment } = useEnvironmentPresentation(
+    delegatedFrom?.environmentId ?? null,
+  );
+  const canOpenDelegatedFrom =
+    delegatedFrom !== null &&
+    delegatedFromEnvironment !== null &&
+    delegatedFromEnvironment.entry.enabled &&
+    delegatedFromEnvironment.connection.phase === "connected";
 
   const handleOpenInEditor = async (editorId: EditorId, editorLabel: string) => {
-    if (!threadCwd || !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) return;
+    if (
+      !threadCwd ||
+      awaitingRequestedWorktree ||
+      !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)
+    ) {
+      return;
+    }
     const result = await openInEditor({
       environmentId,
       input: { cwd: threadCwd, editor: editorId },
@@ -792,15 +819,6 @@ function ThreadDetailsSheetContent(props: ThreadDetailsSheetProps) {
     }
   };
 
-  const preferredWorktreePath = resolvePreferredThreadWorktreePath({
-    threadShellWorktreePath: threadShell?.worktreePath ?? null,
-    threadDetailWorktreePath: projection?.thread.worktreePath ?? null,
-  });
-  const awaitingRequestedWorktree = isAwaitingRequestedWorktree({
-    worktreePath: preferredWorktreePath,
-    pendingCreationWorkspaceMode: matchingThreadCreation?.message.creation?.workspaceMode ?? null,
-    projection,
-  });
   const canRunProjectScript =
     threadShell !== null &&
     Boolean(project?.workspaceRoot) &&
@@ -1159,17 +1177,25 @@ function ThreadDetailsSheetContent(props: ThreadDetailsSheetProps) {
       {hasLineageOrSideChats ? (
         <ListSection title={gt`Lineage & side chats`}>
           {delegatedFrom !== null ? (
-            <ListRow
-              icon="arrow.turn.left.up"
-              label={delegatedFromShell?.title ?? delegatedFrom.title}
-              description={gt`Parent thread`}
-              onPress={() =>
-                handleOpenThreadTarget({
-                  environmentId: delegatedFrom.environmentId,
-                  threadId: delegatedFrom.threadId,
-                })
-              }
-            />
+            canOpenDelegatedFrom ? (
+              <ListRow
+                icon="arrow.turn.left.up"
+                label={delegatedFromShell?.title ?? delegatedFrom.title}
+                description={gt`Parent thread`}
+                onPress={() =>
+                  handleOpenThreadTarget({
+                    environmentId: delegatedFrom.environmentId,
+                    threadId: delegatedFrom.threadId,
+                  })
+                }
+              />
+            ) : (
+              <ListRowLayout
+                icon="arrow.turn.left.up"
+                label={delegatedFromShell?.title ?? delegatedFrom.title}
+                description={gt`Parent thread`}
+              />
+            )
           ) : null}
           {lineageRows.map((row, index) => {
             const node = relationshipGraph.nodes.get(row.threadId);
