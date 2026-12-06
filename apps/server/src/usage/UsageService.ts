@@ -46,6 +46,7 @@ import type {
   UsageRecord,
 } from "@t3tools/provider-core/server/usage";
 import { grokUsageFormat } from "./grokTranscriptUsage.ts";
+import { makeImportedHistoryReader } from "./usageImportedHistory.ts";
 import {
   canonicalModelFilter,
   makeUsageDayFormatter,
@@ -460,6 +461,7 @@ export const make = Effect.gen(function* () {
   const ratesCachePath = path.join(config.stateDir, "usage-model-rates.json");
   const scanCachePath = path.join(config.stateDir, SCAN_CACHE_FILE_NAME);
   const summaryCachePath = path.join(config.stateDir, SUMMARY_DISK_CACHE_FILE_NAME);
+  const importedHistory = makeImportedHistoryReader(config.stateDir);
   const statFingerprint = (filePath: string) =>
     fileSystem.stat(filePath).pipe(
       Effect.map((info) => ({
@@ -1363,6 +1365,7 @@ export const make = Effect.gen(function* () {
     /** Every transcript path the walk listed, in walk order, whatever its mtime. */
     readonly walked?: readonly string[];
     readonly refreshing?: true;
+    readonly imported?: true;
   }
 
   const scanTranscriptDir = Effect.fn("UsageService.scanTranscriptDir")(function* (
@@ -1519,7 +1522,7 @@ export const make = Effect.gen(function* () {
     );
 
     // Scan independent transcript directories concurrently with bounded concurrency; Effect.forEach preserves order.
-    const [transcripts, scanDirs] = yield* Effect.all(
+    const [transcripts, scanDirs, imported] = yield* Effect.all(
       [
         Effect.forEach(
           dirs,
@@ -1547,6 +1550,14 @@ export const make = Effect.gen(function* () {
           { concurrency: TRANSCRIPT_DIR_CONCURRENCY },
         ),
         scans,
+        transcriptsFromMemory
+          ? Effect.succeed({ sources: importedHistory.cachedSources(), changed: false })
+          : importedHistory
+              .read()
+              .pipe(
+                Effect.provideService(FileSystem.FileSystem, fileSystem),
+                Effect.provideService(Path.Path, path),
+              ),
       ],
       { concurrency: "unbounded" },
     );
@@ -1561,8 +1572,17 @@ export const make = Effect.gen(function* () {
     ) {
       lastScanReaderFreshAtMs = Math.max(lastScanReaderFreshAtMs, startedAtMs);
     }
-    const scanned: readonly ScannedDir[] = [...transcripts, ...pending, ...flattenedScanDirs];
-    return { scanned, effectiveScannedAtMs: oldestReusedScanAtMs };
+    const scanned: readonly ScannedDir[] = [
+      ...transcripts,
+      ...pending,
+      ...flattenedScanDirs,
+      ...imported.sources,
+    ];
+    return {
+      scanned,
+      effectiveScannedAtMs: oldestReusedScanAtMs,
+      importedChanged: imported.changed,
+    };
   });
 
   const summaryCache = new Map<
@@ -1766,13 +1786,15 @@ export const make = Effect.gen(function* () {
       return {
         scannedDirs: collected.scanned,
         effectiveScannedAtMs: collected.effectiveScannedAtMs,
+        importedChanged: collected.importedChanged,
         fromMemory,
       };
     });
-    const [{ scannedDirs, effectiveScannedAtMs, fromMemory }] = yield* Effect.all(
+    const [{ scannedDirs, effectiveScannedAtMs, importedChanged, fromMemory }] = yield* Effect.all(
       [collect, provisional ? Effect.void : ensureRates(false)],
       { concurrency: 2 },
     );
+    if (importedChanged) summaryCache.clear();
 
     const priceOverrides = createOverrideRateTable(settings.usagePriceOverrides);
     const modelAliases = resolveModelAliases(settings.usageModelAliases);
@@ -1799,9 +1821,9 @@ export const make = Effect.gen(function* () {
       readonly preFiltered: boolean;
     }
 
-    const filesByDir: DirFileEntry[][] = scannedDirs.map(({ provider, dir, files }) => {
+    const filesByDir: DirFileEntry[][] = scannedDirs.map(({ provider, dir, files, imported }) => {
       const retainedFiles: ScannedFile[] = [...(files ?? [])];
-      if (transcriptFormats.has(provider)) {
+      if (!imported && transcriptFormats.has(provider)) {
         const livePaths = new Set(retainedFiles.map((file) => file.path));
         const isRetained = withinDir(dir);
         for (const [filePath, entry] of fileCache) {
@@ -2000,8 +2022,9 @@ export const make = Effect.gen(function* () {
     const externalCollisions = new Set<string>();
     let staleFileSnapshot = false;
     for (const [dirIndex, files] of filesByDir.entries()) {
-      const dirProvider = scannedDirs[dirIndex]!.provider;
-      const isTranscriptProvider = transcriptFormats.has(dirProvider);
+      const scannedDir = scannedDirs[dirIndex]!;
+      const dirProvider = scannedDir.provider;
+      const isTranscriptProvider = !scannedDir.imported && transcriptFormats.has(dirProvider);
       for (const file of files) {
         allFiles.push(file);
         const resolvedCached =
@@ -2086,6 +2109,7 @@ export const make = Effect.gen(function* () {
         status,
         message,
         refreshing,
+        imported,
         hostId: sourceHostId,
       },
     ] of scannedDirs.entries()) {
@@ -2175,7 +2199,7 @@ export const make = Effect.gen(function* () {
             eventOccurrences.set(key, occurrence);
             usageRecord = { ...record, dedupeKey: key + ":" + occurrence };
           }
-          if (aggregator.add(usageRecord, dir)) {
+          if (aggregator.add(usageRecord, dir, imported ? { fallback: true } : undefined)) {
             counted = true;
             if (record.sessionId.length > 0) sessionIds.add(record.sessionId);
           }
@@ -2194,7 +2218,7 @@ export const make = Effect.gen(function* () {
         },
         status:
           files === null && scannedFiles === 0
-            ? "missing"
+            ? (status ?? "missing")
             : malformedRecords > 0
               ? status === undefined || status === "ok"
                 ? "partial"
@@ -2212,9 +2236,10 @@ export const make = Effect.gen(function* () {
             : sourceMessage,
         // A saved answer misses what changed since its scan, so the client must ask again. An
         // empty source stays unmarked: it would only flash a loading row.
-        ...(refreshing || (fromMemory && counted && transcriptFormats.has(provider))
+        ...(refreshing || (!imported && fromMemory && counted && transcriptFormats.has(provider))
           ? { refreshing: true }
           : {}),
+        ...(imported ? { imported: true as const } : {}),
       });
     }
 

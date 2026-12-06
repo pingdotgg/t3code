@@ -440,14 +440,14 @@ export class UsageAggregator {
     }
   }
 
-  add(input: UsageRecord, sourcePath?: string): boolean {
+  add(input: UsageRecord, sourcePath?: string, options?: { readonly fallback?: boolean }): boolean {
     if (!keepsUsageRecord(this.#options.modelFilter, input)) return false;
     const record = this.#mapModel(input);
     if (record.dedupeKey !== null) {
       const held = this.#seen.get(record.dedupeKey);
       if (held !== undefined) {
         this.#duplicatesDropped += 1;
-        if (held.bucket !== null) {
+        if (options?.fallback !== true && held.bucket !== null) {
           held.record =
             record.provider === "grok"
               ? smallestGrokCopy(held.record, record)

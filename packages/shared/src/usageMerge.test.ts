@@ -363,4 +363,74 @@ describe("mergeUsage", () => {
       }
     });
   });
+
+  it("prefers a live native source over an imported copy and fills only non-overlapping gap cells", () => {
+    const msiSource = {
+      provider: "codex" as const,
+      hostId: "aaronmsi-windows",
+      homePath: "C:\\Users\\aaron\\.codex\\sessions",
+      volumeId: "vol-msi",
+    };
+    const liveNative: UsageSummary = {
+      ...summary(
+        [
+          bucket({
+            day: "2026-08-10" as UsageDay,
+            provider: "codex",
+            model: "gpt-5.6-sol",
+            sourcePath: msiSource.homePath,
+            costUsd: 12,
+            records: 3,
+          }),
+        ],
+        [msiSource],
+      ),
+      readAt: "2026-08-10T01:00:00.000Z",
+    };
+    const importedCopy: UsageSummary = {
+      ...summary(
+        [
+          bucket({
+            day: "2026-08-10" as UsageDay,
+            provider: "codex",
+            model: "gpt-5.6-sol",
+            sourcePath: msiSource.homePath,
+            costUsd: 99,
+            records: 9,
+          }),
+          bucket({
+            day: "2026-08-05" as UsageDay,
+            provider: "codex",
+            model: "gpt-5.6-sol",
+            sourcePath: msiSource.homePath,
+            costUsd: 4,
+            records: 2,
+          }),
+        ],
+        [msiSource],
+      ),
+      readAt: "2026-08-11T01:00:00.000Z",
+      sources: [
+        {
+          ...summary([], [msiSource]).sources[0]!,
+          imported: true,
+        },
+      ],
+    };
+
+    const whenOffline = mergeUsage([environment("g14", importedCopy)], USAGE_CONTRACT_VERSION);
+    expect(whenOffline.costUsd).toBe(103);
+    expect(whenOffline.records).toBe(11);
+
+    const whenOnline = mergeUsage(
+      [environment("g14", importedCopy), environment("msi", liveNative)],
+      USAGE_CONTRACT_VERSION,
+    );
+    expect(whenOnline.costUsd).toBe(16);
+    expect(whenOnline.records).toBe(5);
+    expect(whenOnline.daily.map(({ day, costUsd }) => [day, costUsd])).toEqual([
+      ["2026-08-05", 4],
+      ["2026-08-10", 12],
+    ]);
+  });
 });

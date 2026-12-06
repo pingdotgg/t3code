@@ -3027,4 +3027,210 @@ describe("UsageService", () => {
         );
       }),
   );
+
+  it.effect(
+    "reads durable imported usage outside cache pruning, keeps native authoritative, and isolates corrupt files",
+    () =>
+      Effect.gen(function* () {
+        const { transcript, settings, home } = yield* setup;
+        const now = Date.parse("2026-12-01T12:00:00Z");
+        yield* TestClock.setTime(now);
+        yield* Effect.promise(() => NodeFSP.writeFile(transcript, claudeLine(1, 5)));
+
+        const codexHome = NodePath.join(home, "codex");
+        const codexRollout = NodePath.join(codexHome, "sessions", "rollout.jsonl");
+        const codexTimestamp = "2026-08-01T11:00:00.000Z";
+        yield* Effect.promise(async () => {
+          await NodeFSP.mkdir(NodePath.dirname(codexRollout), { recursive: true });
+          await NodeFSP.writeFile(
+            codexRollout,
+            [
+              JSON.stringify({
+                type: "session_meta",
+                timestamp: codexTimestamp,
+                payload: { type: "session_meta", id: "codex-native-session" },
+              }),
+              JSON.stringify({
+                type: "turn_context",
+                timestamp: codexTimestamp,
+                payload: { type: "turn_context", model: "gpt-5.6-sol" },
+              }),
+              JSON.stringify({
+                type: "event_msg",
+                timestamp: codexTimestamp,
+                payload: {
+                  type: "token_count",
+                  info: {
+                    last_token_usage: {
+                      input_tokens: 100,
+                      cached_input_tokens: 0,
+                      cache_write_input_tokens: 0,
+                      output_tokens: 20,
+                      reasoning_output_tokens: 5,
+                      total_tokens: 120,
+                    },
+                    total_token_usage: {
+                      input_tokens: 100,
+                      cached_input_tokens: 0,
+                      cache_write_input_tokens: 0,
+                      output_tokens: 20,
+                      reasoning_output_tokens: 5,
+                      total_tokens: 120,
+                    },
+                  },
+                },
+              }),
+            ].join("\n") + "\n",
+          );
+        });
+
+        const longWindow: UsageSummaryInput = {
+          sinceDay: UsageDay.make("2026-07-01"),
+          untilDay: UsageDay.make("2026-12-01"),
+          timeZone: "UTC",
+        };
+
+        yield* Effect.gen(function* () {
+          const config = yield* ServerConfig.ServerConfig;
+          const importsDir = NodePath.join(config.stateDir, "usage-imports");
+          const olderTs = Date.parse("2026-07-10T10:00:00Z");
+          const claudeNativeTs = Date.parse("2026-08-01T10:00:00Z");
+          const codexNativeTs = Date.parse(codexTimestamp);
+          const msiFile = NodePath.join(importsDir, "01-msi.json");
+          const dupFile = NodePath.join(importsDir, "02-dup.json");
+          const corruptFile = NodePath.join(importsDir, "03-corrupt.json");
+
+          yield* Effect.promise(async () => {
+            await NodeFSP.mkdir(importsDir, { recursive: true });
+            await NodeFSP.writeFile(
+              msiFile,
+              JSON.stringify({
+                version: 1,
+                source: { id: "aiusage-msi-windows", hostId: "aaronmsi-windows" },
+                records: [
+                  {
+                    provider: "claude",
+                    timestampMs: olderTs,
+                    model: "claude-fable-5",
+                    sessionId: "msi-session-1",
+                    totals: {
+                      uncachedInputTokens: 40,
+                      cachedInputTokens: 0,
+                      cacheCreationTokens: 0,
+                      outputTokens: 30,
+                      reasoningTokens: 0,
+                    },
+                    importId: "aiusage:msi-1",
+                  },
+                  {
+                    provider: "claude",
+                    timestampMs: claudeNativeTs,
+                    model: "claude-fable-5",
+                    sessionId: "session-1",
+                    totals: {
+                      uncachedInputTokens: 999,
+                      cachedInputTokens: 0,
+                      cacheCreationTokens: 0,
+                      outputTokens: 999,
+                      reasoningTokens: 0,
+                    },
+                    dedupeKey: "msg_1:req_1",
+                    importId: "aiusage:native-claude-dup",
+                  },
+                  {
+                    provider: "codex",
+                    timestampMs: codexNativeTs,
+                    model: "gpt-5.6-sol",
+                    sessionId: "codex-native-session",
+                    totals: {
+                      uncachedInputTokens: 100,
+                      cachedInputTokens: 0,
+                      cacheCreationTokens: 0,
+                      outputTokens: 20,
+                      reasoningTokens: 5,
+                    },
+                    importId: "aiusage:native-codex-dup",
+                  },
+                ],
+              }),
+            );
+            await NodeFSP.writeFile(
+              dupFile,
+              JSON.stringify({
+                version: 1,
+                source: { id: "aiusage-msi-duplicate", hostId: "aaronmsi-windows" },
+                records: [
+                  {
+                    provider: "claude",
+                    timestampMs: olderTs,
+                    model: "claude-fable-5",
+                    sessionId: "msi-session-1",
+                    totals: {
+                      uncachedInputTokens: 40,
+                      cachedInputTokens: 0,
+                      cacheCreationTokens: 0,
+                      outputTokens: 30,
+                      reasoningTokens: 0,
+                    },
+                    importId: "aiusage:msi-1",
+                  },
+                ],
+              }),
+            );
+            await NodeFSP.writeFile(corruptFile, "{invalid-json");
+          });
+
+          const service = yield* UsageService.make;
+          const first = yield* service.readSummary(longWindow);
+          // 5 native Claude + 20 native Codex + 30 imported July Claude; overlapping native copies and repeated importId drop.
+          assert.strictEqual(totalOutputTokens(first), 55);
+          const julyBucket = first.buckets.find((bucket) => bucket.day === "2026-07-10");
+          assert.strictEqual(julyBucket?.totals.outputTokens, 30);
+          assert.strictEqual(julyBucket?.sourcePath, "imported:aiusage-msi-windows");
+          const msiSource = first.sources.find(
+            (source) => source.fingerprint.resolvedHomePath === "imported:aiusage-msi-windows",
+          );
+          assert.strictEqual(msiSource?.fingerprint.hostId, "aaronmsi-windows");
+          assert.strictEqual(msiSource?.imported, true);
+          assert.strictEqual(msiSource?.status, "ok");
+          const corruptSource = first.sources.find(
+            (source) => source.fingerprint.resolvedHomePath === "imported:03-corrupt.json",
+          );
+          assert.strictEqual(corruptSource?.status, "failed");
+          assert.strictEqual(corruptSource?.imported, true);
+
+          // Deleting the scan cache and restarting under default 92-day retention still preserves July imported history.
+          yield* service.awaitPersisted;
+          yield* Effect.promise(async () => {
+            await NodeFSP.rm(NodePath.join(config.stateDir, SCAN_CACHE_FILE_NAME), { force: true });
+            await NodeFSP.rm(corruptFile);
+          });
+          const restarted = yield* UsageService.make;
+          const afterRestart = yield* restarted.readSummary(longWindow);
+          assert.strictEqual(totalOutputTokens(afterRestart), 55);
+          assert.isFalse(
+            afterRestart.sources.some(
+              (source) => source.fingerprint.resolvedHomePath === "imported:03-corrupt.json",
+            ),
+          );
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(
+            layerService({
+              prefix: "usage-service-imported-history-test",
+              home,
+              settings: {
+                providerInstances: {
+                  ...settings.providerInstances,
+                  [ProviderInstanceId.make("codex")]: {
+                    driver: ProviderDriverKind.make("codex"),
+                    config: { homePath: codexHome },
+                  },
+                },
+              },
+            }),
+          ),
+        );
+      }),
+  );
 });

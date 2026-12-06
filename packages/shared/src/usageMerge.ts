@@ -181,31 +181,41 @@ function claimSources(
       a.environmentId.localeCompare(b.environmentId),
   );
 
-  for (const status of ["ok", "partial", "failed"] as const) {
-    for (const environment of ordered) {
-      for (const source of environment.summary.sources) {
-        if (source.status !== status) continue;
-        const key = sourceKey(source.fingerprint);
-        if (ownerScanByFingerprint.has(key)) {
-          duplicates.push(`${environment.label}: ${source.fingerprint.resolvedHomePath}`);
-          continue;
+  for (const imported of [false, true] as const) {
+    for (const status of ["ok", "partial", "failed"] as const) {
+      for (const environment of ordered) {
+        for (const source of environment.summary.sources) {
+          if ((source.imported === true) !== imported || source.status !== status) continue;
+          const key = sourceKey(source.fingerprint);
+          if (ownerScanByFingerprint.has(key)) {
+            duplicates.push(`${environment.label}: ${source.fingerprint.resolvedHomePath}`);
+            continue;
+          }
+          ownerScanByFingerprint.set(key, { environment, source });
+          sessionsByFingerprint.set(key, source.distinctSessions);
         }
-        ownerScanByFingerprint.set(key, { environment, source });
-        sessionsByFingerprint.set(key, source.distinctSessions);
       }
     }
   }
 
-  // Keep cells unique to newer partial scans; aggregates cannot reconcile overlapping records without double-counting.
+  // Keep cells unique to newer partial scans or imported snapshots; aggregates cannot reconcile overlapping records without double-counting.
   for (const environment of ordered) {
     for (const source of environment.summary.sources) {
-      if (source.status !== "partial") continue;
+      const isImportedSupplemental = source.imported === true && source.status !== "missing";
+      if (source.status !== "partial" && !isImportedSupplemental) continue;
       const key = sourceKey(source.fingerprint);
       const owner = ownerScanByFingerprint.get(key);
       // A scan under another model filter counts different records, so its cells are not missing ones.
+      const eligible = isImportedSupplemental
+        ? owner !== undefined &&
+          owner.source.imported !== true &&
+          owner.source.status !== "failed" &&
+          owner.environment !== environment
+        : owner?.source.status === "ok" &&
+          Date.parse(environment.summary.readAt) > Date.parse(owner.environment.summary.readAt);
       if (
-        owner?.source.status !== "ok" ||
-        Date.parse(environment.summary.readAt) <= Date.parse(owner.environment.summary.readAt) ||
+        !eligible ||
+        owner === undefined ||
         JSON.stringify(environment.summary.modelFilter) !==
           JSON.stringify(owner.environment.summary.modelFilter)
       ) {
