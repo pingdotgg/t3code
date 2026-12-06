@@ -222,13 +222,14 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
     });
     let run: ChatShortcutHandler | undefined;
     // A thread pop-out is the only chat in its window, so its stop shortcut stops its thread.
-    // Escape still closes an open layer first.
+    // Escape still closes find or an open layer first.
     const stopsOwnThread =
       command === "thread.stop" &&
       pane.ownerDocument !== document &&
       !(
         event.key === "Escape" &&
-        pane.ownerDocument.querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR) !== null
+        (input.threadFindActive ||
+          pane.ownerDocument.querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR) !== null)
       );
     if (command && (SIDE_CHAT_OWN_COMMANDS.has(command) || stopsOwnThread))
       run = input.commands[command];
