@@ -36,6 +36,8 @@ export function ComposerInlineControl(props: {
   readonly icon?: ComponentProps<typeof SymbolView>["name"];
   readonly renderIcon?: (size: number) => ReactNode;
   readonly label: string;
+  /** Overrides the label's text color, for a control that wears its subject's color. */
+  readonly labelColor?: string;
   readonly labelEllipsizeMode?: ComponentProps<typeof Text>["ellipsizeMode"];
   readonly suffix?: ReactNode;
   readonly suffixWidth?: number;
@@ -130,6 +132,7 @@ export function ComposerInlineControl(props: {
                     ? "text-foreground"
                     : "text-foreground-muted",
               )}
+              style={props.labelColor ? { color: props.labelColor } : undefined}
               numberOfLines={1}
               ellipsizeMode={props.labelEllipsizeMode}
             >

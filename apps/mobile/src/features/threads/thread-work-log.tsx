@@ -12,6 +12,7 @@ import {
 import { QuestionAnswerHistory } from "./QuestionAnswerHistory";
 import { McpSignInSheet, type McpSignInTarget } from "./McpSignInSheet";
 import { ThreadCommandOutput, useCommandOutputStreaming } from "./thread-command-output";
+import { LiveActivityDots, LiveActivityLabel } from "./live-activity-dots";
 import {
   getQuestionAnswerPreview,
   hasQuestionAnswer,
@@ -167,48 +168,6 @@ function WorkLogIcon(props: {
       {...(colorClassName ? { tintColorClassName: colorClassName } : { tintColor: props.color })}
       type="monochrome"
     />
-  );
-}
-
-export function LiveActivityDots(props: { readonly animate?: boolean }) {
-  const appIsActive = useAppActive();
-  const reducedMotion = useReduceMotionEnabled();
-  const screenIsFocused = useIsFocused();
-  const animate = props.animate !== false;
-  const phase = useAnimatedValue(0, { useNativeDriver: true });
-
-  // Stepped 2-state pulse via native driver avoids per-frame commits while visible.
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- toggles the native-driven dot opacity on a coarse timer while live and visible
-  useEffect(() => {
-    phase.setValue(0);
-    if (!animate || reducedMotion || !appIsActive || !screenIsFocused) return;
-    let state = 0;
-    const timer = setInterval(() => {
-      state = state === 0 ? 1 : 0;
-      phase.setValue(state);
-    }, 450);
-    return () => clearInterval(timer);
-  }, [animate, appIsActive, phase, reducedMotion, screenIsFocused]);
-
-  const firstOpacity = phase.interpolate({ inputRange: [0, 1], outputRange: [1, 0.35] });
-  const secondOpacity = phase.interpolate({ inputRange: [0, 1], outputRange: [0.35, 1] });
-
-  return (
-    <View
-      accessible={false}
-      accessibilityElementsHidden
-      importantForAccessibility="no-hide-descendants"
-      className="flex-row items-center gap-[3px]"
-    >
-      <NativeAnimated.View
-        className="h-[5px] w-[5px] rounded-full bg-adaptive-sky-600-400"
-        style={{ opacity: firstOpacity }}
-      />
-      <NativeAnimated.View
-        className="h-[5px] w-[5px] rounded-full bg-adaptive-sky-600-400"
-        style={{ opacity: secondOpacity }}
-      />
-    </View>
   );
 }
 
@@ -1455,13 +1414,8 @@ export function ThreadWorkGroupToggle(props: {
         style={{ minHeight: props.rowSizing.estimatedRowHeight }}
       >
         <View className="max-w-full flex-row items-center gap-1.5">
-          <Text
-            numberOfLines={1}
-            className={cn(
-              "shrink text-sm",
-              props.hasFailure ? "text-danger-foreground" : "text-foreground-muted",
-            )}
-          >
+          {/* An expected non-zero exit is routine work; the failed step shows red when expanded. */}
+          <Text numberOfLines={1} className="shrink text-sm text-foreground-muted">
             {props.summary}
           </Text>
           <ThreadDisclosureChevron
@@ -1530,14 +1484,7 @@ export function ThreadThinkingRow(props: {
               <ProviderIcon provider={driver} size={14} />
             </View>
           )}
-          <ShimmeringWorkContent
-            animate={visible}
-            className="flex-none shrink"
-            icon="ellipsis"
-            iconSubtleColor={props.iconSubtleColor}
-            label={label}
-            showIcon={false}
-          />
+          <LiveActivityLabel label={label} />
         </>
       )}
     </View>

@@ -1,3 +1,4 @@
+import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
 import type { EnvironmentId, ModelSelection, RuntimeMode } from "@t3tools/contracts";
 import {
   modelPresetEffortChoices,
@@ -7,6 +8,7 @@ import {
   type ModelPreset,
 } from "../../lib/modelPresets";
 import type { ModelOption } from "../../lib/modelOptions";
+import { themeAccentWithContrast, type MobileThemeVariables } from "../../lib/mobileTheme";
 
 export function modelSupportsPresetRuntime(option: ModelOption, mode: RuntimeMode): boolean {
   const modes = option.supportedRuntimeModes;
@@ -96,4 +98,35 @@ export function modelBrand(model: string, driver: string | undefined): ModelBran
 export function modelFamilyAccent(model: string, driver: string | undefined): string | undefined {
   const brand = modelBrand(model, driver);
   return MODEL_FAMILIES.find((family) => family.brand === brand)?.color;
+}
+
+/** The color a model wears across the app: its family's, else its provider instance's. */
+export function modelAccentColor(
+  model: string,
+  driver: string | undefined,
+  providerAccentColor: string | undefined,
+): string | undefined {
+  return modelFamilyAccent(model, driver) ?? normalizeProviderAccentColor(providerAccentColor);
+}
+
+/**
+ * A model color shifted only as far as it must to stay visible on the theme's surfaces: 4.5:1 for
+ * text, 3:1 for indicators like the live dots.
+ */
+export function readableModelAccent(
+  color: string,
+  theme: MobileThemeVariables,
+  minimum = 4.5,
+): string {
+  return themeAccentWithContrast(
+    color,
+    [
+      theme["--color-thread-canvas"],
+      theme["--color-card"],
+      theme["--color-card-alt"],
+      theme["--color-grouped-card"],
+      theme["--color-thread-selected"],
+    ],
+    minimum,
+  );
 }

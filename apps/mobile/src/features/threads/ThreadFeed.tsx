@@ -267,13 +267,13 @@ import {
   type ThreadFeedEntry,
   type ThreadFeedLatestRun,
   messageFoldRunId,
+  type ThreadFeedPlanStep,
 } from "../../lib/threadActivity";
 import type { ThreadContentPresentation } from "./threadContentPresentation";
 import { type ThreadWorkGroupScrollPosition } from "./thread-feed-scroll-position";
+import { LiveActivityDots, LiveActivityLabel } from "./live-activity-dots";
 import {
   collapsedWorkLogHeight,
-  LiveActivityDots,
-  ShimmeringWorkContent,
   ThreadDisclosureChevron,
   THREAD_DISCLOSURE_TRANSITION_MS,
   ThreadWorkGroupToggle,
@@ -419,6 +419,7 @@ export interface ThreadFeedProps {
   readonly activeWorkStartedAt: string | null;
   readonly activityPauseLabel?: string | null;
   readonly runlessWorkActive?: boolean;
+  readonly activePlanStep?: ThreadFeedPlanStep | null;
   readonly listRef: RefObject<LegendListRef | null>;
   readonly freeze: SharedValue<boolean>;
   readonly anchorMessageId: MessageId | null;
@@ -1876,20 +1877,18 @@ function RunFoldWorking({
   startedAt,
   currentOperation,
   pausedLabel,
-  iconColor,
-  themeAppearance,
+  quiet,
 }: {
   readonly environmentId: EnvironmentId;
   readonly startedAt: string;
   readonly currentOperation: string | undefined;
   readonly pausedLabel: string | null;
-  readonly iconColor: ColorValue;
-  readonly themeAppearance: "light" | "dark";
+  readonly quiet: boolean;
 }) {
   const visible = useContext(ThreadMediaVisibleContext);
   const nowMs = toServerClock(
     environmentId,
-    useVisibleSecondClock(visible && pausedLabel === null),
+    useVisibleSecondClock(visible && pausedLabel === null && !quiet),
   );
   const seconds = Math.floor((nowMs - Date.parse(startedAt)) / 1_000);
   const gt = useGT();
@@ -1903,18 +1902,18 @@ function RunFoldWorking({
       </Text>
     );
   }
+  // Under a streaming reply only the dots show, so the row does not compete with the text.
+  if (quiet) {
+    return (
+      <View accessible accessibilityLabel={gt("Working")}>
+        <LiveActivityDots animate={visible} />
+      </View>
+    );
+  }
   return (
     <View className="min-w-0 shrink flex-row items-center gap-2">
       <LiveActivityDots animate={visible} />
-      <ShimmeringWorkContent
-        animate={visible}
-        className="flex-none shrink"
-        icon="ellipsis"
-        iconSubtleColor={iconColor}
-        label={currentOperation ?? gt("Working")}
-        showIcon={false}
-        themeAppearance={themeAppearance}
-      />
+      <LiveActivityLabel label={currentOperation ?? gt("Working")} />
       <Text numberOfLines={1} className="shrink-0 text-sm tabular-nums text-foreground-muted">
         {duration}
       </Text>
@@ -1935,7 +1934,7 @@ function RunFoldRow({
   entry: Extract<ThreadFeedEntry, { type: "run-fold" }>;
   environmentId: EnvironmentId;
   threadId: ThreadId;
-  onToggle: (runId: RunId, live?: boolean) => void;
+  onToggle: (runId: RunId, live: boolean, rowId: string) => void;
   rowSizing: ReturnType<typeof deriveThreadWorkLogSizing>;
   iconColor: ColorValue;
   pausedLabel: string | null;
@@ -1967,7 +1966,7 @@ function RunFoldRow({
   const toggle = () => {
     setFailed(false);
     if (error && entry.expanded) load();
-    else onToggle(entry.runId, entry.workingSince !== undefined);
+    else onToggle(entry.runId, entry.workingSince !== undefined, entry.id);
   };
 
   if (
@@ -2003,8 +2002,7 @@ function RunFoldRow({
       startedAt={entry.workingSince!}
       currentOperation={entry.currentOperation}
       pausedLabel={pausedLabel}
-      iconColor={iconColor}
-      themeAppearance={themeAppearance}
+      quiet={entry.quiet === true}
     />
   ) : (
     <Text
@@ -2109,7 +2107,7 @@ function renderFeedEntry(
     readonly onToggleWorkGroup: (groupId: string, anchorKey?: string) => void;
     readonly onToggleWorkRow: (rowId: string, anchorKey?: string) => void;
     readonly onToggleUserMessage: (rowId: string, anchorKey: string) => void;
-    readonly onToggleTurnFold: (runId: RunId, live?: boolean) => void;
+    readonly onToggleTurnFold: (runId: RunId, live: boolean, rowId: string) => void;
     readonly preserveDisclosurePosition: (rowId: string) => void;
     readonly onPressPreview: (source: FilePreviewSource) => void;
     readonly onPlaybackStart: () => void;
@@ -3118,7 +3116,11 @@ function useThreadFeedPresentation(
       props.activeWorkStartedAt,
       props.runlessWorkActive ?? false,
       feedCache,
-      { toolCallVisibility: props.toolCallVisibility ?? "showAll", revealedMessageId },
+      {
+        toolCallVisibility: props.toolCallVisibility ?? "showAll",
+        revealedMessageId,
+        activePlanStep: props.activePlanStep ?? null,
+      },
       messages,
       locale,
     ),
@@ -4230,8 +4232,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     onToggleWorkRow(rowId, anchorKey);
   };
 
-  const onToggleTurnFold = (runId: RunId, live = false) => {
-    preserveDisclosurePosition(`run-fold:${runId}`);
+  const onToggleTurnFold = (runId: RunId, live: boolean, rowId: string) => {
+    preserveDisclosurePosition(rowId);
     const thoughtGroupId = `thought:${runId}`;
     const thoughtAlreadySplit = presentedFeed.some(
       (entry) => entry.type === "work-toggle" && entry.groupId === thoughtGroupId,
@@ -4511,7 +4513,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             drawDistance={500}
             {...(retainedMediaRowId ? { alwaysRender: { keys: [retainedMediaRowId] } } : {})}
             keyboardShouldPersistTaps="always"
-            keyboardDismissMode="none"
+            // Dragging the chat down pulls the keyboard away with the finger, as in Messages.
+            keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
             // Android scrolls a tapped selectable message into view when it takes focus, which reads
             // as a user scroll and drops end following before the keyboard closes.
             scrollsChildToFocus={false}

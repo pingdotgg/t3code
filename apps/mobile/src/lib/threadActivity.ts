@@ -260,6 +260,8 @@ type ThreadFeedEntryContent =
       readonly interrupted?: boolean;
       readonly activityRunId?: RunId | null;
       readonly workingSince?: string;
+      /** A reply is streaming above the live row, so it shows only its activity dots. */
+      readonly quiet?: boolean;
       readonly id: string;
       readonly createdAt: string;
       readonly runId: RunId;
@@ -1628,9 +1630,36 @@ function liveAnswerPreview(feed: ReadonlyArray<ThreadFeedEntry>): string | null 
   return null;
 }
 
+export interface ThreadFeedPlanStep {
+  readonly runId: RunId | null;
+  readonly text: string;
+}
+
+/** The step the latest todo list is working on, if that list is still running. */
+export function runningPlanStep(
+  items: ReadonlyArray<{ readonly item: OrchestrationV2TurnItem }>,
+): ThreadFeedPlanStep | null {
+  for (let index = items.length - 1; index >= 0; index -= 1) {
+    const item = items[index]!.item;
+    if (item.type !== "todo_list") continue;
+    // Claude marks every todo list item completed and tracks progress only on its steps.
+    const step = item.steps.find((candidate) => candidate.status === "running");
+    if (!step) return null;
+    if (cachedPlanStep?.runId !== item.runId || cachedPlanStep.text !== step.text) {
+      cachedPlanStep = { runId: item.runId, text: step.text };
+    }
+    return cachedPlanStep;
+  }
+  return null;
+}
+
+let cachedPlanStep: ThreadFeedPlanStep | null = null;
+
 export interface ThreadFeedDisplay {
   readonly toolCallVisibility: ToolCallVisibility;
   readonly revealedMessageId: MessageId | null;
+  /** The running step of a run's todo list, which the feed itself drops. */
+  readonly activePlanStep?: ThreadFeedPlanStep | null;
 }
 
 const DEFAULT_THREAD_FEED_DISPLAY: ThreadFeedDisplay = {
@@ -1761,7 +1790,6 @@ export function deriveThreadFeedPresentation(
   const showsLiveWork =
     answering &&
     liveRunId !== null &&
-    !assistantStreaming &&
     !compactionCommandRunIds.has(liveRunId) &&
     !hasPendingRuntimeRequest(sourceFeed, activeRunId) &&
     !sourceFeed.some(
@@ -1780,7 +1808,10 @@ export function deriveThreadFeedPresentation(
       ? waitingOnSubagentsLabel(waitingOn, resolve)
       : liveActivity
         ? activeOperationLabel(liveActivity, liveOperation?.count ?? 1, resolve)
-        : undefined;
+        : (activeRunId !== null &&
+            display.activePlanStep?.runId === activeRunId &&
+            display.activePlanStep.text) ||
+          (answering ? recentActivityLabel(liveSource, activeRunId, resolve) : undefined);
   const blocks = zen
     ? []
     : activityBlocks(sourceFeed, answering ? liveRunId : null, activeWorkStartedAt);
@@ -1809,6 +1840,8 @@ export function deriveThreadFeedPresentation(
   const blockByEntry = new Map<string, ActivityBlock>();
   for (const block of blocks) for (const entry of block.entries) blockByEntry.set(entry.id, block);
   const splitThoughtBlocks = new Set<RunId>();
+  const summarylessLiveBlocks = new Set<RunId>();
+  const deferredLiveBlocks = new Set<RunId>();
 
   for (let sourceIndex = 0; sourceIndex < sourceFeed.length; sourceIndex += 1) {
     const entry = sourceFeed[sourceIndex]!;
@@ -1822,9 +1855,14 @@ export function deriveThreadFeedPresentation(
       let trailingThoughts: ReadonlyArray<ThreadFeedActivity> | null = null;
       if (isFirstEntry) {
         const live = block === activeBlock;
-        const currentOperation = live ? liveLabel : undefined;
         const activities = block.entries.flatMap((group) => group.activities);
-        const activitySummary = live ? undefined : summarizeActivityBlock(activities, resolve);
+        // A live block summarizes its finished work like a settled one; the live row follows it.
+        const activitySummary = summarizeActivityBlock(
+          live
+            ? activities.filter(({ projectedItem }) => projectedItem.item.status !== "running")
+            : activities,
+          resolve,
+        );
         const deferredWorkItemIds = activities.flatMap(({ projectedItem }) =>
           projectedItem.item.deferredWork ? [String(projectedItem.sourceItemId)] : [],
         );
@@ -1852,66 +1890,72 @@ export function deriveThreadFeedPresentation(
             : undefined;
         const thoughtFirst =
           firstVisibleActivity !== undefined && isVisibleThoughtActivity(firstVisibleActivity);
-        // While live, only lift thoughts that precede the active tool so the live fold stays last.
-        const thoughtActivities =
-          visibleThoughts.length > 0 &&
-          (!live || (thoughtFirst && activities.at(-1)?.workEntry.itemType !== "reasoning"))
-            ? visibleThoughts
-            : [];
-        const splitsThoughts = thoughtActivities.length > 0;
+        const splitsThoughts = visibleThoughts.length > 0;
         if (splitsThoughts) splitThoughtBlocks.add(block.id);
         if (splitsThoughts && thoughtFirst) {
-          appendBlockThoughtProcess(
-            result,
-            block,
-            thoughtActivities,
-            expandedWorkGroupIds,
-            resolve,
-          );
+          appendBlockThoughtProcess(result, block, visibleThoughts, expandedWorkGroupIds, resolve);
         } else if (splitsThoughts) {
-          trailingThoughts = thoughtActivities;
+          trailingThoughts = visibleThoughts;
         }
         const label = failed
           ? resolve(msg("Failed", { $context: "thread status" }))
-          : live
-            ? resolve(msg("Working"))
-            : settledActivityLabel(block, latestRun, resolve);
-        const nextRow = {
-          type: "run-fold" as const,
-          id: `run-fold:${block.id}`,
-          runId: block.id,
-          activityRunId: block.runId,
-          createdAt: entry.createdAt,
-          label,
-          expanded,
-          ...(activitySummary ? { activitySummary } : {}),
-          ...(deferredWorkItemIds.length > 0 ? { deferredWorkItemIds } : {}),
-          ...(live ? { workingSince: block.startedAt } : {}),
-          ...(failed ? { failed } : {}),
-          ...(interrupted ? { interrupted } : {}),
-          ...(currentOperation ? { currentOperation } : {}),
-        };
-        const cached = runFoldRowsCache.get(entry);
+          : settledActivityLabel(block, latestRun, resolve);
+        // Lifted thoughts already stand for a thoughts-only summary.
         if (
-          cached &&
-          cached.id === nextRow.id &&
-          cached.activityRunId === nextRow.activityRunId &&
-          cached.label === label &&
-          cached.expanded === expanded &&
-          cached.failed === nextRow.failed &&
-          cached.interrupted === nextRow.interrupted &&
-          cached.workingSince === nextRow.workingSince &&
-          cached.currentOperation === nextRow.currentOperation &&
-          cached.activitySummary?.label === activitySummary?.label &&
-          cached.activitySummary?.kind === activitySummary?.kind &&
-          cached.activitySummary?.count === activitySummary?.count &&
-          cached.activitySummary?.hasFailure === activitySummary?.hasFailure &&
-          cached.deferredWorkItemIds?.join("|") === nextRow.deferredWorkItemIds?.join("|")
+          live &&
+          (activitySummary === undefined ||
+            (activitySummary.kind === "reasoning" && visibleThoughts.length > 0))
         ) {
-          result.push(cached);
+          // With no summary row yet, the live row is the block's disclosure and leads its details,
+          // unless thoughts lifted after it would push it off the end.
+          summarylessLiveBlocks.add(block.id);
+          if (trailingThoughts !== null) deferredLiveBlocks.add(block.id);
+          else
+            result.push(
+              liveRunFoldRow(
+                block.id,
+                liveRunId!,
+                activeWorkStartedAt ?? block.startedAt,
+                liveLabel,
+                false,
+                resolve,
+                expanded,
+              ),
+            );
         } else {
-          runFoldRowsCache.set(entry, nextRow);
-          result.push(nextRow);
+          const nextRow = {
+            type: "run-fold" as const,
+            id: `run-fold:${block.id}`,
+            runId: block.id,
+            activityRunId: block.runId,
+            createdAt: entry.createdAt,
+            label,
+            expanded,
+            ...(activitySummary ? { activitySummary } : {}),
+            ...(deferredWorkItemIds.length > 0 ? { deferredWorkItemIds } : {}),
+            ...(failed ? { failed } : {}),
+            ...(interrupted ? { interrupted } : {}),
+          };
+          const cached = runFoldRowsCache.get(entry);
+          if (
+            cached &&
+            cached.id === nextRow.id &&
+            cached.activityRunId === nextRow.activityRunId &&
+            cached.label === label &&
+            cached.expanded === expanded &&
+            cached.failed === nextRow.failed &&
+            cached.interrupted === nextRow.interrupted &&
+            cached.activitySummary?.label === activitySummary?.label &&
+            cached.activitySummary?.kind === activitySummary?.kind &&
+            cached.activitySummary?.count === activitySummary?.count &&
+            cached.activitySummary?.hasFailure === activitySummary?.hasFailure &&
+            cached.deferredWorkItemIds?.join("|") === nextRow.deferredWorkItemIds?.join("|")
+          ) {
+            result.push(cached);
+          } else {
+            runFoldRowsCache.set(entry, nextRow);
+            result.push(nextRow);
+          }
         }
       }
       const excludeReasoning = splitThoughtBlocks.has(block.id);
@@ -1931,6 +1975,20 @@ export function deriveThreadFeedPresentation(
         if (!thoughtFirst && thoughts.length > 0) {
           appendBlockThoughtProcess(result, block, thoughts, expandedWorkGroupIds, resolve);
         }
+      }
+      const leadsDetails = summarylessLiveBlocks.has(block.id) && !deferredLiveBlocks.has(block.id);
+      if (isLastEntry && block === activeBlock && !leadsDetails) {
+        result.push(
+          liveRunFoldRow(
+            block.id,
+            liveRunId!,
+            activeWorkStartedAt ?? block.startedAt,
+            liveLabel,
+            false,
+            resolve,
+            summarylessLiveBlocks.has(block.id) ? expandedRunIds.has(block.id) : undefined,
+          ),
+        );
       }
       continue;
     }
@@ -1956,11 +2014,13 @@ export function deriveThreadFeedPresentation(
       locale,
     );
   }
-  if (!zen && showsLiveWork && liveRunId !== null && activeBlock === undefined) {
-    const boundary = newest?.type === "message" ? newest.message : undefined;
-    const boundaryAt = boundary?.updatedAt ?? newest?.createdAt;
-    const startedAt =
-      maxIsoTimestamp(activeWorkStartedAt, boundaryAt ?? null) ?? activeWorkStartedAt!;
+  if (
+    !zen &&
+    showsLiveWork &&
+    liveRunId !== null &&
+    activeWorkStartedAt !== null &&
+    activeBlock === undefined
+  ) {
     const previous = blocks.findLast((block) => block.runId === liveRunId);
     const foldId = previous && newest ? activityBlockId(liveRunId, newest, newest.id) : liveRunId;
     const startingLabel =
@@ -1968,7 +2028,16 @@ export function deriveThreadFeedPresentation(
         ? latestRun?.providerStartingLabel
         : resolve(latestRun.providerStartingLabelMsg);
     const currentOperation = liveLabel ?? startingLabel;
-    result.push(liveRunFoldRow(foldId, liveRunId, startedAt, currentOperation, resolve));
+    result.push(
+      liveRunFoldRow(
+        foldId,
+        liveRunId,
+        activeWorkStartedAt,
+        currentOperation,
+        assistantStreaming,
+        resolve,
+      ),
+    );
   }
   const latestRow = result.findLast((row) => row.type !== "run-fold");
   const replyIsStreaming =
@@ -2108,15 +2177,21 @@ function liveRunFoldRow(
   runId: RunId,
   startedAt: string,
   currentOperation: string | undefined,
+  quiet: boolean,
   resolve: MessageResolver,
+  expanded?: boolean,
 ) {
   const label = resolve(msg("Working"));
-  const id = `run-fold:${foldId}`;
+  // Keyed by run, so the row stays mounted as summary rows and replies appear around it.
+  const id = `run-fold:${runId}:live`;
   if (
     cachedLiveRunFoldRow?.id !== id ||
     cachedLiveRunFoldRow.workingSince !== startedAt ||
     cachedLiveRunFoldRow.label !== label ||
-    cachedLiveRunFoldRow.currentOperation !== currentOperation
+    cachedLiveRunFoldRow.currentOperation !== currentOperation ||
+    (cachedLiveRunFoldRow.quiet ?? false) !== quiet ||
+    cachedLiveRunFoldRow.expanded !== (expanded ?? false) ||
+    cachedLiveRunFoldRow.canExpand !== (expanded !== undefined)
   ) {
     cachedLiveRunFoldRow = {
       type: "run-fold",
@@ -2125,10 +2200,11 @@ function liveRunFoldRow(
       activityRunId: runId,
       createdAt: startedAt,
       label,
-      expanded: false,
-      canExpand: false,
+      expanded: expanded ?? false,
+      canExpand: expanded !== undefined,
       workingSince: startedAt,
       ...(currentOperation ? { currentOperation } : {}),
+      ...(quiet ? { quiet } : {}),
     };
   }
   return cachedLiveRunFoldRow;
@@ -2260,6 +2336,41 @@ function appendCompactActivityDetails(
     compactActivityImages.set(entry, images);
   }
   if (images !== null) result.push(images);
+}
+
+/** Names the latest finished step, so a live row never sits on a bare "Working". */
+function recentActivityLabel(
+  feed: ReadonlyArray<ThreadFeedEntry>,
+  runId: RunId | null,
+  resolve: MessageResolver,
+): string | undefined {
+  for (let index = feed.length - 1; index >= 0; index -= 1) {
+    const entry = feed[index]!;
+    if (entry.type === "message" && entry.message.role === "user" && !isSteerMessage(entry.message))
+      return undefined;
+    if (entry.type !== "activity-group" || entry.runId !== runId) continue;
+    for (let activityIndex = entry.activities.length - 1; activityIndex >= 0; activityIndex -= 1) {
+      const activity = entry.activities[activityIndex]!;
+      const item = activity.projectedItem.item;
+      if (item.deferredWork || item.type === "subagent") continue;
+      if (isVisibleThoughtActivity(activity)) {
+        if (item.status === "running") continue;
+        const line = activity.detail!.trim().split("\n", 1)[0]!;
+        const headline = compactWorkEntryText(line.replace(/^[#*\s]+|\*+$/gu, ""));
+        if (headline) return headline;
+        continue;
+      }
+      if (
+        activity.toolLike &&
+        activity.workEntry.itemType !== "reasoning" &&
+        activity.lifecycleStatus !== "inProgress" &&
+        activity.lifecycleStatus !== "declined"
+      ) {
+        return liveToolActivitySummary(activity, false, resolve);
+      }
+    }
+  }
+  return undefined;
 }
 
 function activeOperationLabel(

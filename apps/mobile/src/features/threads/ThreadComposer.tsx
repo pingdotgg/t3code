@@ -594,7 +594,8 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     draftMessage,
     Platform.OS === "ios" && isFocused,
     {
-      keepExpanded: hasRoomForExpandedEditor && (props.isDraft === true || isExpanded),
+      // Open or closed, the composer keeps one shape: editor above, model and controls below.
+      keepExpanded: hasRoomForExpandedEditor,
       lineLimit: hasRoomForExpandedEditor ? 4 : 2,
     },
   );

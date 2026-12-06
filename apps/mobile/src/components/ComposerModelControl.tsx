@@ -8,7 +8,10 @@ import type { ModelOption } from "../lib/modelOptions";
 import { resolveProviderOptionDescriptors } from "../lib/providerOptions";
 import { AppText as Text } from "./ui/AppText";
 import { ComposerInlineControl } from "./ComposerToolbar";
-import { ProviderIcon, ProviderInstanceIcon, providerInstanceNameLabel } from "./ProviderIcon";
+import { modelAccentColor, readableModelAccent } from "../features/threads/model-preset-switcher";
+import { useUniwindTheme } from "../lib/useUniwindTheme";
+import { ModelBrandIcon } from "./ModelBrandIcon";
+import { ProviderInstanceIcon, providerInstanceNameLabel } from "./ProviderIcon";
 
 export function ComposerModelControl(props: {
   readonly modelOption: ModelOption | null;
@@ -53,6 +56,14 @@ export function ComposerModelControl(props: {
       })
     : null;
   const shortLabel = props.modelOption?.shortName ?? label;
+  const model = props.selection?.model ?? "";
+  const driver = props.modelOption?.providerDriver ?? props.provider;
+  // The chip wears its model's logo and color, as the model slider does.
+  const theme = useUniwindTheme();
+  const modelColor = props.selection
+    ? modelAccentColor(model, driver, badge?.accentColor)
+    : undefined;
+  const accentColor = modelColor === undefined ? undefined : readableModelAccent(modelColor, theme);
   return (
     <ComposerInlineControl
       accessibilityLabel={[
@@ -83,17 +94,19 @@ export function ComposerModelControl(props: {
                 size={size}
               />
             )
-          : props.iconOnly
+          : props.selection
             ? (size) => (
-                <ProviderIcon
+                <ModelBrandIcon
+                  model={model}
+                  driver={driver}
                   iconUrl={props.modelOption?.providerIconUrl}
-                  provider={props.modelOption?.providerDriver}
                   size={size}
                 />
               )
             : undefined
       }
       label={providerNameLabel ?? shortLabel}
+      {...(accentColor && !providerNameLabel ? { labelColor: accentColor } : {})}
       labelEllipsizeMode={providerNameLabel ? "middle" : undefined}
       iconOnly={props.iconOnly}
       showChevron={props.iconOnly}

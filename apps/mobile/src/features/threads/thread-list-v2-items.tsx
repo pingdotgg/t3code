@@ -44,6 +44,8 @@ import type { SwipeableMethods } from "react-native-gesture-handler/ReanimatedSw
 
 import type { ThreadListProvider } from "../../state/thread-list-environments";
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
+import { modelAccentColor } from "./model-preset-switcher";
+import { LiveActivityDots } from "./live-activity-dots";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Menu } from "../../components/ui/Menu";
 import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
@@ -149,6 +151,35 @@ const STATUS_LABEL_BY_STATUS: Partial<Record<ThreadListV2Status, StatusLabel>> =
     iconTintClassName: "accent-warning-foreground",
   },
 };
+function ThreadRowStatusIcon(props: {
+  readonly name: AppSymbolName;
+  readonly size: number;
+  readonly tintColorClassName: string;
+  /** A working chat hops dots in its model's color, or the app accent without one. */
+  readonly working: boolean;
+  readonly workingColor: string | undefined;
+}) {
+  if (props.working) {
+    return (
+      <View
+        className="items-center justify-center"
+        style={{ width: props.size, height: props.size }}
+      >
+        <LiveActivityDots {...(props.workingColor ? { color: props.workingColor } : {})} />
+      </View>
+    );
+  }
+  return (
+    <SymbolView
+      name={props.name}
+      size={props.size}
+      tintColorClassName={props.tintColorClassName}
+      type="monochrome"
+      weight="semibold"
+    />
+  );
+}
+
 const DONE_STATUS_LABEL: StatusLabel = {
   label: msg("Done", { $context: "thread status, turn finished" }),
   icon: "checkmark.circle",
@@ -897,6 +928,15 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     label: statusEntry.label === null ? null : m(statusEntry.label),
   };
   const recede = shouldRecedeThreadRow({ status, selected });
+  // A working chat shows the hopping dots in its model's color instead of a still symbol.
+  const workingColor =
+    status === "working"
+      ? modelAccentColor(
+          thread.modelSelection.model,
+          providerInstance?.driverKind,
+          providerInstance?.accentColor,
+        )
+      : undefined;
   const pendingSync = useAtomValue(
     threadEnvironment.pendingSyncAtom(thread.environmentId),
     (threads) => threads.has(thread.id),
@@ -1469,7 +1509,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
             </Pressable>
           ) : statusLabel ? (
             <View className="flex-row items-center gap-1">
-              <SymbolView
+              <ThreadRowStatusIcon
                 name={statusLabel.icon}
                 size={13}
                 tintColorClassName={
@@ -1477,8 +1517,8 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
                     ? selectedThreadRowColors.iconTintClassName
                     : statusLabel.iconTintClassName
                 }
-                type="monochrome"
-                weight="semibold"
+                working={status === "working"}
+                workingColor={workingColor}
               />
               <Text
                 className={cn(
@@ -1696,7 +1736,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       {props.hasQueuedMessages ? <QueuedMessageIcon selected={selected} /> : null}
       {showsWoke || statusLabel ? (
         <View className="flex-row items-center gap-1">
-          <SymbolView
+          <ThreadRowStatusIcon
             name={showsWoke ? "bell.badge" : statusLabel!.icon}
             size={phoneDrawer ? 14 : 12}
             tintColorClassName={
@@ -1706,8 +1746,8 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
                   ? "accent-warning-foreground"
                   : statusLabel!.iconTintClassName
             }
-            type="monochrome"
-            weight="semibold"
+            working={!showsWoke && status === "working"}
+            workingColor={workingColor}
           />
           {showsWoke || statusLabel!.label ? (
             <Text
