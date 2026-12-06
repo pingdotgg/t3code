@@ -61,6 +61,7 @@ import {
 } from "nitro-ui-renderer";
 
 import { m as mNow, useLocale, useMessages } from "../../i18n/messages.ts";
+import { useIsFocused } from "../../lib/screenState.ts";
 import {
   SplitInspector,
   type SplitInspectorConfig,
@@ -75,7 +76,12 @@ import { useCanMoveThreads } from "../../state/peerLinks.ts";
 import { useServerBrowserEnabled, useThreadServerBrowserTabCount } from "../../state/preview.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
-import { preferencesAtom, readPreferences, savePreferences } from "../../state/preferences.ts";
+import {
+  preferencesAtom,
+  preferencesLoadedAtom,
+  readPreferences,
+  savePreferences,
+} from "../../state/preferences.ts";
 import {
   readEnvironmentScope,
   serverEnvironment,
@@ -438,23 +444,26 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     };
   }, [threadRef]);
 
+  const isFocused = useIsFocused();
+  const preferencesLoaded = useAtomValue(preferencesLoadedAtom);
+  const scratchWorkspaceRoot = useAtomValue(
+    serverEnvironment.configValueAtom(environmentId),
+    (config) => (config === null ? undefined : (config.scratchWorkspaceRoot ?? null)),
+  );
+  const rememberProject =
+    inspectorPreview === undefined &&
+    isFocused &&
+    preferencesLoaded &&
+    project !== null &&
+    scratchWorkspaceRoot !== undefined &&
+    !isScratchProject(project, scratchWorkspaceRoot);
+
   useEffect(() => {
-    if (projectId === null) return;
-    const project = appAtomRegistry.get(
-      environmentProjects.projectAtom({ environmentId, projectId }),
-    );
-    const config = appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId));
-    if (
-      project === null ||
-      config === null ||
-      isScratchProject(project, config.scratchWorkspaceRoot)
-    ) {
-      return;
-    }
+    if (!rememberProject || projectId === null) return;
     const last = readPreferences().lastThreadProject;
     if (last?.environmentId === environmentId && last.projectId === projectId) return;
     void savePreferences({ lastThreadProject: { environmentId, projectId } });
-  }, [environmentId, projectId]);
+  }, [environmentId, projectId, rememberProject]);
 
   const projection = thread?.projection ?? null;
   const isProviderSubagent = shell !== null && isProviderNativeSubagentThread(shell.source);
