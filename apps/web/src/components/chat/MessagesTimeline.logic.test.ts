@@ -4585,7 +4585,7 @@ describe("deferredTurn anchors under toolCallVisibility", () => {
         supportsConversationRollback: false,
         toolCallVisibility,
       });
-      expect(legacyCollapsed.some((row) => row.kind === "turn-fold" && row.expandable)).toBe(false);
+      expect(legacyCollapsed.some((row) => row.kind === "turn-fold" && row.foldable)).toBe(false);
     },
   );
 });
