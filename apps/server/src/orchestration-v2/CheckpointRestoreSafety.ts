@@ -134,8 +134,9 @@ export const isCheckpointRestoreIsolated = Effect.fn("orchestrationV2.isCheckpoi
               STOPPED_SUBAGENT_STATUSES.has(task.status) &&
               task.origin === (nativeSubagent ? "provider_native" : "app_owned")
             ) {
-              if (!nativeSubagent) continue;
-              // Runless shells omit background work; inspect the raw records before restoring files.
+              if (!nativeSubagent && task.status === "completed") continue;
+              // Runless shells omit background work, and a stop can leave tool work unsettled;
+              // inspect the raw records before restoring files.
               const { providerThreads, turnItems } = yield* projections.getThreadRecords(
                 otherThread.id,
                 ["providerThreads", "turnItems"],

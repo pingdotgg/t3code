@@ -316,6 +316,7 @@ it.effect.each([
   { name: "interrupted native child", isolated: true },
   { name: "native child with failed task", isolated: false },
   { name: "cancelled child", isolated: true },
+  { name: "interrupted child with running file change", isolated: false },
   { name: "native child with running tool", isolated: false },
   { name: "native child with provider background task", isolated: false },
   { name: "native child with parent background task", isolated: false },
@@ -355,9 +356,11 @@ it.effect.each([
           ? "running"
           : name === "failed child"
             ? "failed"
-            : name === "cancelled child"
-              ? "cancelled"
-              : "completed",
+            : name === "interrupted child with running file change"
+              ? "interrupted"
+              : name === "cancelled child"
+                ? "cancelled"
+                : "completed",
       pendingRuntimeRequest: null,
       pendingBackgroundTasks: [],
       lineage: {
@@ -428,9 +431,13 @@ it.effect.each([
                 ? [{ status: "idle", pendingBackgroundTasks: [{ taskId: "background" }] }]
                 : [],
           turnItems:
-            filter.turnItemStatuses !== undefined && name === "native child with running tool"
-              ? [{ type: "command_execution", status: "running" }]
-              : [],
+            filter.turnItemStatuses === undefined
+              ? []
+              : name === "native child with running tool"
+                ? [{ type: "command_execution", status: "running" }]
+                : name === "interrupted child with running file change"
+                  ? [{ type: "file_change", status: "running" }]
+                  : [],
           subagents:
             name === "missing task record"
               ? []
@@ -449,7 +456,7 @@ it.effect.each([
                     status:
                       name === "completed child with pending task"
                         ? "running"
-                        : name === "interrupted native child"
+                        : name.startsWith("interrupted")
                           ? "interrupted"
                           : name === "cancelled child"
                             ? "cancelled"
