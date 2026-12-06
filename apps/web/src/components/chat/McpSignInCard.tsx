@@ -1,4 +1,5 @@
 import type { EnvironmentId, ProviderThreadId, ThreadId } from "@t3tools/contracts";
+import { formatMcpServerDisplayName } from "@t3tools/client-runtime/work-log/presentation";
 import { useAtomValue } from "@effect/atom-react";
 import { T, useGT, useMessages } from "gt-react";
 import { CheckIcon } from "lucide-react";
@@ -31,6 +32,7 @@ export function McpSignInCard({
   readonly noticeAt: number;
 }) {
   const gt = useGT();
+  const displayServer = formatMcpServerDisplayName(server);
   const allowed = useAtomValue(threadEnvironment.mcpSignInStart.permissionAtom(environmentId));
   const signedInHere = useAtomValue(
     threadEnvironment.mcpSignedInAtom(environmentId, { threadId, server, noticeAt }),
@@ -47,7 +49,7 @@ export function McpSignInCard({
   const complete = useAtomCommand(threadEnvironment.mcpSignInComplete, { reportFailure: false });
   const input = { threadId, providerThreadId, server };
   const { begin, dialog } = useMcpSignInDialog({
-    server,
+    server: displayServer,
     start: async () => {
       const result = await start({ environmentId, input });
       return result._tag === "Failure"
@@ -72,8 +74,8 @@ export function McpSignInCard({
           <span className="flex min-w-0 items-center gap-1.5 text-body text-muted-foreground">
             <span className="truncate">
               {signedIn
-                ? gt`Signed in to ${{ server }}`
-                : gt`${{ server }} needs a sign-in in T3 Code`}
+                ? gt`Signed in to ${{ server: displayServer }}`
+                : gt`${{ server: displayServer }} needs a sign-in in T3 Code`}
             </span>
             {signedIn ? (
               <CheckIcon aria-hidden className="size-3.5 shrink-0 text-success-foreground" />
@@ -94,8 +96,8 @@ export function McpSignInCard({
       <div className="flex min-w-0 items-start gap-2">
         <McpServerIcon icon={listed?.icon} className="mt-0.5 size-4" />
         <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2 gap-y-0.5">
-          <span className="min-w-0 text-label text-foreground wrap-anywhere">
-            {gt`Sign in to ${{ server }}`}
+          <span className="min-w-0 text-label text-foreground wrap-break-word">
+            {gt`Sign in to ${{ server: displayServer }}`}
           </span>
           {listed?.summary ? (
             <span className="min-w-0 truncate text-meta text-muted-foreground">

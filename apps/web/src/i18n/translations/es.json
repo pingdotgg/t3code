@@ -24041,5 +24041,26 @@
   ],
   "1f0d16c16667a461": "Preparando opciones de instalación e inicio de sesión…",
   "63df00e96bb046c8": "Omitir por ahora",
-  "dd575299e43430f9": "Instala Antigravity arriba antes de iniciar sesión."
+  "dd575299e43430f9": "Instala Antigravity arriba antes de iniciar sesión.",
+  "70b79414be412f63": "Falló",
+  "855e01a0fb6d14ca": "Interrumpido",
+  "cf2f2aed7760e863": "Cancelado",
+  "1b308e4857934eaf": "Falló",
+  "e7e4a4d89b62114b": "Interrumpido",
+  "5a6dccf26aa79b2b": "Cancelado",
+  "785964287bb2bb17": ["Repetido ", ["count"], " veces"],
+  "7de5e681d2cb7dc4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " máquina"],
+        "other": [["count"], " máquinas"]
+      }
+    ]
+  ],
+  "7d8b2932ec87f090": "Memoria alta",
+  "676ccd5d97f3bdfc": "Poco espacio en disco",
+  "7dc250688f771cd6": "Carga alta",
+  "e9257be85e7c50a6": "Presión del sistema"
 }

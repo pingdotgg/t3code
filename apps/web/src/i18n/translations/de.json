@@ -24107,5 +24107,26 @@
   ],
   "1f0d16c16667a461": "Installations- und Anmeldeoptionen werden vorbereitet…",
   "63df00e96bb046c8": "Vorerst überspringen",
-  "dd575299e43430f9": "Installiere Antigravity oben, bevor du dich anmeldest."
+  "dd575299e43430f9": "Installiere Antigravity oben, bevor du dich anmeldest.",
+  "70b79414be412f63": "Fehlgeschlagen",
+  "855e01a0fb6d14ca": "Unterbrochen",
+  "cf2f2aed7760e863": "Abgebrochen",
+  "1b308e4857934eaf": "Fehlgeschlagen",
+  "e7e4a4d89b62114b": "Unterbrochen",
+  "5a6dccf26aa79b2b": "Abgebrochen",
+  "785964287bb2bb17": [["count"], " Mal wiederholt"],
+  "7de5e681d2cb7dc4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Rechner"],
+        "other": [["count"], " Rechner"]
+      }
+    ]
+  ],
+  "7d8b2932ec87f090": "Hohe Speicherauslastung",
+  "676ccd5d97f3bdfc": "Wenig Speicherplatz",
+  "7dc250688f771cd6": "Hohe Auslastung",
+  "e9257be85e7c50a6": "Systembelastung"
 }

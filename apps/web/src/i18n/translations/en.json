@@ -23692,5 +23692,26 @@
   "8dc09776a34c9c0d": ["Enable Antigravity on ", ["environment"], " to install and sign in."],
   "1f0d16c16667a461": "Preparing installation and sign-in options…",
   "63df00e96bb046c8": "Skip for now",
-  "dd575299e43430f9": "Install Antigravity above before signing in."
+  "dd575299e43430f9": "Install Antigravity above before signing in.",
+  "70b79414be412f63": "Failed",
+  "855e01a0fb6d14ca": "Interrupted",
+  "cf2f2aed7760e863": "Cancelled",
+  "1b308e4857934eaf": "Failed",
+  "e7e4a4d89b62114b": "Interrupted",
+  "5a6dccf26aa79b2b": "Cancelled",
+  "785964287bb2bb17": ["Repeated ", ["count"], " times"],
+  "7de5e681d2cb7dc4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " machine"],
+        "other": [["count"], " machines"]
+      }
+    ]
+  ],
+  "7d8b2932ec87f090": "High memory",
+  "676ccd5d97f3bdfc": "Low disk space",
+  "7dc250688f771cd6": "High load",
+  "e9257be85e7c50a6": "System pressure"
 }

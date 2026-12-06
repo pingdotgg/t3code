@@ -932,6 +932,7 @@ const WorkRow = memo(function WorkRow(props: {
   if (item.type === "error" && item.status === "failed") return <ErrorRow row={row} />;
   const tool = resolveWorkEntryToolPresentation(row.workEntry);
   const label = row.groupStandIn?.label ?? workEntryRowLabel(row.workEntry, expanded, m);
+  const isSystemWarning = item.type === "system_notice" && row.icon === "warning";
   const usageLimit =
     item.type === "error" && item.failure.class === "usage_limit" && item.status !== "completed";
   const destructive =
@@ -940,7 +941,12 @@ const WorkRow = memo(function WorkRow(props: {
     (row.icon === "alert" || row.icon === "warning");
   const failed = row.status === "failure";
   const toolIcon = tool?.icon;
-  const icon = item.type === "reasoning" ? "brain" : (toolIcon ?? ACTIVITY_SYMBOL[row.icon]);
+  const icon =
+    item.type === "reasoning"
+      ? "brain"
+      : isSystemWarning
+        ? "exclamationmark.circle"
+        : (toolIcon ?? ACTIVITY_SYMBOL[row.icon]);
   const tone = usageLimit ? theme.warningForeground : destructive ? theme.danger : undefined;
   // A sign-in notice opens its sheet instead; signed in, it is an ordinary row again.
   const opensMcpSignIn = mcpSignIn !== null && !mcpSignIn.signedIn;
@@ -967,7 +973,14 @@ const WorkRow = memo(function WorkRow(props: {
           <Icon
             name={icon}
             size={14}
-            color={tone ?? (failed ? `${theme.danger}66` : theme.iconSubtle)}
+            color={
+              tone ??
+              (isSystemWarning
+                ? theme.warningForeground
+                : failed
+                  ? `${theme.danger}66`
+                  : theme.iconSubtle)
+            }
           />
         </View>
         <Text
@@ -978,6 +991,11 @@ const WorkRow = memo(function WorkRow(props: {
         >
           {label}
         </Text>
+        {row.repeatCount !== undefined && row.repeatCount > 1 ? (
+          <Text fontSize={11} color={theme.muted}>
+            {`×${row.repeatCount}`}
+          </Text>
+        ) : null}
         {copied ? (
           <Text fontSize={10} fontWeight="medium" color={theme.done}>
             {m(msg("Copied"))}

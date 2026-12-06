@@ -78,6 +78,32 @@ export function contextCompactionTokenCounts(
   return { before: formatTokens(item.beforeTokenCount), after: formatTokens(item.afterTokenCount) };
 }
 
+export function formatMcpServerDisplayName(server: string): string {
+  const trimmed = server.trim();
+  const pluginScoped = /^plugin:[^:]+:([^:\s].*)$/.exec(trimmed);
+  if (pluginScoped?.[1]) return pluginScoped[1].trim();
+  const pluginBare = /^plugin:([^:\s][^:]*)$/.exec(trimmed);
+  if (pluginBare?.[1]) return pluginBare[1].trim();
+  return trimmed;
+}
+
+const INLINE_PLUGIN_MCP_SERVER_RE = /\bplugin:[^\s:"'`,;()[\]{}]+:([^\s:"'`,;()[\]{}]+)/g;
+
+export function formatSystemNoticeDisplayText(
+  message: string,
+  mcpSignIn?: { readonly server: string } | undefined,
+): string {
+  let formatted = message;
+  const server = mcpSignIn?.server;
+  if (server) {
+    const displayName = formatMcpServerDisplayName(server);
+    if (displayName && displayName !== server) {
+      formatted = formatted.replaceAll(server, displayName);
+    }
+  }
+  return formatted.replace(INLINE_PLUGIN_MCP_SERVER_RE, "$1");
+}
+
 export function contextCompactionLabel(item: CompactionLabelItem, resolve: M = mFallback): string {
   if (item.status === "failed") return resolve(msg("Context compaction failed"));
   if (item.status === "cancelled" || item.status === "interrupted")

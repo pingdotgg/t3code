@@ -7374,10 +7374,6 @@
   "55ea72d3bd6f2b84": ["Tvångsstopp avslutar processerna för ", ["name"], " och dess tur."],
   "59e5d2811cc6d5c8": "Tvångsstoppa",
   "88f29e56d5447e8d": "Stoppar...",
-  "c153f5c952ec25fd": [["count"], " datorer behöver uppmärksamhet"],
-  "3525064e6cf55976": ["Minnet gör agenterna långsamma på ", ["count"], " datorer"],
-  "a7bebb258ce00a08": [["count"], " datorer har nästan slut på diskutrymme"],
-  "363c45212a7c270b": [["count"], " datorer är överbelastade"],
   "847ec2ad5b53f900": "Minnet gör agenterna långsamma",
   "4da3405f90f44f9a": ["Minnet gör agenterna långsamma på ", ["name"]],
   "73c1c19ec2b2398d": "Nästan slut på diskutrymme",
@@ -13396,5 +13392,20 @@
   "fa35e73ba929cbdd": "Visa webbläsare",
   "5e87a2953ceaeb2f": "Visa enhet",
   "989d64cad53e883b": "Trådaktivitet, kräver uppmärksamhet",
-  "4afa6e15fb2984d8": "Transkriberar…"
+  "4afa6e15fb2984d8": "Transkriberar…",
+  "785964287bb2bb17": ["Upprepad ", ["count"], " gånger"],
+  "7de5e681d2cb7dc4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " dator"],
+        "other": [["count"], " datorer"]
+      }
+    ]
+  ],
+  "7d8b2932ec87f090": "Hög minnesanvändning",
+  "676ccd5d97f3bdfc": "Lågt diskutrymme",
+  "7dc250688f771cd6": "Hög belastning",
+  "e9257be85e7c50a6": "Systembelastning"
 }

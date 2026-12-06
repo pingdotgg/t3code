@@ -22,6 +22,7 @@ import { commandDisplayText, commandProgramName } from "./commandLabel.ts";
 import {
   commandlessCommandLabel,
   contextCompactionLabel,
+  formatSystemNoticeDisplayText,
   liveThoughtLine,
   toolItemForDisplay,
   workEntryDisplayIndicatesToolFailure,
@@ -136,6 +137,7 @@ export interface ThreadFeedActivity {
   readonly live?: boolean;
   /** Lone calls carry the group header's label and id until a second call joins. */
   readonly groupStandIn?: { readonly groupId: string; readonly label: string };
+  readonly repeatCount?: number;
   readonly projectedItem: OrchestrationV2ProjectedTurnItem;
 }
 
@@ -528,7 +530,7 @@ function itemIsProminent(item: OrchestrationV2TurnItem): boolean {
   return (
     item.type === "fork" ||
     item.type === "thread_created" ||
-    item.type === "system_notice" ||
+    (item.type === "system_notice" && item.mcpSignIn !== undefined) ||
     item.type === "proposed_plan" ||
     item.type === "secret_request" ||
     item.type === "feedback_request" ||
@@ -683,7 +685,9 @@ function itemSummary(
   resolve: M,
 ): string {
   if (item.type === "notification") return item.summary;
-  if (item.type === "system_notice") return item.message;
+  if (item.type === "system_notice") {
+    return formatSystemNoticeDisplayText(item.message, item.mcpSignIn);
+  }
   if (item.type === "compaction") return contextCompactionLabel(item, resolve);
   const title =
     (item.type === "dynamic_tool"
@@ -804,7 +808,7 @@ function itemPreview(item: OrchestrationV2TurnItem, resolve: M): string | null {
     case "run_interrupt_result":
       return item.message ? runStopReasonLabel(item.message, resolve) : null;
     case "system_notice":
-      return item.message || null;
+      return formatSystemNoticeDisplayText(item.message, item.mcpSignIn) || null;
     case "error":
       return item.failure.message;
     case "compaction":
@@ -1087,7 +1091,8 @@ function groupAdjacentActivities(
       entry.activity.workEntry.questionAnswer !== undefined ||
       entry.activity.projectedItem.item.type === "compaction" ||
       entry.activity.projectedItem.item.type === "handoff" ||
-      entry.activity.projectedItem.item.type === "notification";
+      entry.activity.projectedItem.item.type === "notification" ||
+      entry.activity.projectedItem.item.type === "system_notice";
     if (
       isStandaloneActivity ||
       entry.activity.prominent ||
@@ -1814,6 +1819,132 @@ function liveAnswerPreview(feed: ReadonlyArray<ThreadFeedEntry>): string | null 
   return null;
 }
 
+const deduplicatedFeedSystemNotices = new WeakMap<
+  ThreadFeedActivityGroup,
+  {
+    readonly count: number;
+    readonly latest: ThreadFeedActivityGroup;
+    readonly group: ThreadFeedActivityGroup;
+  }
+>();
+
+function feedSystemNoticeDedupeKey(entry: ThreadFeedEntry): string | null {
+  if (entry.type !== "activity-group" || entry.activities.length !== 1) return null;
+  const activity = entry.activities[0]!;
+  const item = activity.projectedItem.item;
+  if (item.type !== "system_notice") return null;
+  const level = item.level ?? "warning";
+  const mcpSignIn =
+    item.mcpSignIn !== undefined
+      ? `${item.mcpSignIn.server}:${item.mcpSignIn.requested === true ? "req" : "opt"}`
+      : "";
+  return `${activity.runId ?? ""}\0${activity.attemptId ?? ""}\0${level}\0${mcpSignIn}\0${activity.summary.trim()}`;
+}
+
+type PresentableFeedEntry = Exclude<
+  ThreadFeedEntry,
+  { readonly type: "run-fold" | "work-toggle" | "thinking" | "viewed-images" }
+>;
+
+function deduplicateFeedSystemNotices(
+  entries: ReadonlyArray<PresentableFeedEntry>,
+  indices: ReadonlyArray<number>,
+): {
+  readonly entries: ReadonlyArray<PresentableFeedEntry>;
+  readonly indices: ReadonlyArray<number>;
+} {
+  const indexByRunKey = new Map<string, number>();
+  const groups: Array<{
+    readonly first: ThreadFeedActivityGroup;
+    latest: ThreadFeedActivityGroup;
+    count: number;
+    readonly outIndex: number;
+  }> = [];
+  const outEntries: PresentableFeedEntry[] = [];
+  const outIndices: number[] = [];
+  let lastRunlessKey: string | null = null;
+  let lastRunlessGroup: (typeof groups)[number] | null = null;
+  let collapsedAny = false;
+
+  for (let i = 0; i < entries.length; i += 1) {
+    const entry = entries[i]!;
+    const sourceIndex = indices[i]!;
+    const key = feedSystemNoticeDedupeKey(entry);
+    if (key === null || entry.type !== "activity-group") {
+      lastRunlessKey = null;
+      lastRunlessGroup = null;
+      outEntries.push(entry);
+      outIndices.push(sourceIndex);
+      continue;
+    }
+    if (entry.runId !== null) {
+      lastRunlessKey = null;
+      lastRunlessGroup = null;
+      const existingGroupIndex = indexByRunKey.get(key);
+      if (existingGroupIndex !== undefined) {
+        const group = groups[existingGroupIndex]!;
+        group.count += 1;
+        group.latest = entry;
+        collapsedAny = true;
+        continue;
+      }
+      indexByRunKey.set(key, groups.length);
+      groups.push({ first: entry, latest: entry, count: 1, outIndex: outEntries.length });
+      outEntries.push(entry);
+      outIndices.push(sourceIndex);
+      continue;
+    }
+    if (lastRunlessKey === key && lastRunlessGroup !== null) {
+      lastRunlessGroup.count += 1;
+      lastRunlessGroup.latest = entry;
+      collapsedAny = true;
+      continue;
+    }
+    const nextGroup = { first: entry, latest: entry, count: 1, outIndex: outEntries.length };
+    groups.push(nextGroup);
+    lastRunlessKey = key;
+    lastRunlessGroup = nextGroup;
+    outEntries.push(entry);
+    outIndices.push(sourceIndex);
+  }
+
+  if (!collapsedAny) return { entries, indices };
+
+  for (const group of groups) {
+    if (group.count <= 1) continue;
+    const cached = deduplicatedFeedSystemNotices.get(group.first);
+    if (cached && cached.count === group.count && cached.latest === group.latest) {
+      outEntries[group.outIndex] = cached.group;
+      continue;
+    }
+    const firstActivity = group.first.activities[0]!;
+    const latestActivity = group.latest.activities[0]!;
+    const merged: ThreadFeedActivityGroup = {
+      ...group.first,
+      activities: [
+        {
+          ...firstActivity,
+          repeatCount: group.count,
+          projectedItem: latestActivity.projectedItem,
+          workEntry: {
+            ...firstActivity.workEntry,
+            ...(latestActivity.workEntry.structuredPayload !== undefined
+              ? { structuredPayload: latestActivity.workEntry.structuredPayload }
+              : {}),
+          },
+        },
+      ],
+    };
+    deduplicatedFeedSystemNotices.set(group.first, {
+      count: group.count,
+      latest: group.latest,
+      group: merged,
+    });
+    outEntries[group.outIndex] = merged;
+  }
+  return { entries: outEntries, indices: outIndices };
+}
+
 export interface ThreadFeedDisplay {
   readonly toolCallVisibility: ToolCallVisibility;
   readonly revealedMessageId: MessageId | null;
@@ -1915,8 +2046,12 @@ export function deriveThreadFeedPresentation(
     retainedFeed.push(entry);
     retainedFeedIndices.push(index);
   }
-  const sourceFeed = retainedFeed.map((entry, index) =>
+  const settledFeed = retainedFeed.map((entry, index) =>
     settleSupersededReasoning(entry, index === retainedFeed.length - 1),
+  );
+  const { entries: sourceFeed, indices: sourceFeedIndices } = deduplicateFeedSystemNotices(
+    settledFeed,
+    retainedFeedIndices,
   );
   const failedRunIds = failedFeedRunIds(sourceFeed, latestRun);
   const activeTailGroup = sourceFeed.at(-1);
@@ -1981,7 +2116,7 @@ export function deriveThreadFeedPresentation(
     !sourceFeed.some((entry) => isUserMessageEntry(entry) && feedEntryRunId(entry) === activeRunId);
   for (let sourceIndex = 0; sourceIndex < sourceFeed.length; sourceIndex += 1) {
     const entry = sourceFeed[sourceIndex]!;
-    const feedIndex = retainedFeedIndices[sourceIndex]!;
+    const feedIndex = sourceFeedIndices[sourceIndex]!;
     if (liveFold !== null && !liveFoldPlaced && feedEntryRunId(entry) === activeRunId) {
       if (isUserMessageEntry(entry)) {
         liveFoldReady = activeRunId !== null || entry === runlessPrompt;
@@ -2377,7 +2512,12 @@ function appendActivityGroupRows(
   for (const activity of activities) {
     const item = activity.projectedItem.item;
     const severeProviderError = item.type === "error" && item.status === "failed";
-    if (!activity.prominent && !severeProviderError && item.type !== "notification") {
+    if (
+      !activity.prominent &&
+      !severeProviderError &&
+      item.type !== "notification" &&
+      item.type !== "system_notice"
+    ) {
       groupableRun.push(activity);
       continue;
     }

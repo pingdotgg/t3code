@@ -28,6 +28,7 @@ import {
 } from "@t3tools/client-runtime/work-log/command-label";
 import {
   commandlessCommandLabel,
+  formatSystemNoticeDisplayText,
   genericCommandStatusLabel,
   liveActivityToolStatus,
   normalizeCompactToolLabel,
@@ -166,7 +167,13 @@ export function workEntryDisplayLabel(
   workspaceRoot: string | undefined,
   resolve: MessageResolver = m,
 ) {
-  if (entry.itemType === "system_notice") return entry.label;
+  if (entry.itemType === "system_notice") {
+    const item = entry.projectedItem?.item ?? entry.structuredPayload;
+    return formatSystemNoticeDisplayText(
+      entry.label,
+      item?.type === "system_notice" ? item.mcpSignIn : undefined,
+    );
+  }
   if (entry.itemType === "reasoning" || entry.tone === "thinking") {
     const thought = entry.detail?.trim().replace(/\s+/g, " ");
     return thought || entry.label;
@@ -965,7 +972,7 @@ function deriveSupersededAttemptFolds(
       entry.kind === "sent-message" ||
       timelineEntryIsPersistentResourceCard(entry) ||
       liveSubagentEntryIds.has(entry.id) ||
-      (entry.kind === "work" && entry.entry.itemType === "system_notice")
+      isActionableSystemNotice(entry)
     ) {
       continue;
     }
@@ -1062,8 +1069,14 @@ function liveSubagentCardEntryIds(
   return visible;
 }
 
+function isActionableSystemNotice(entry: TimelineEntry): boolean {
+  if (entry.kind !== "work" || entry.entry.itemType !== "system_notice") return false;
+  const item = entry.entry.projectedItem?.item ?? entry.entry.structuredPayload;
+  return item?.type === "system_notice" && item.mcpSignIn !== undefined;
+}
+
 function timelineEntryFoldRunId(entry: TimelineEntry, runlessKey: RunId | null): RunId | null {
-  if (entry.kind === "work" && entry.entry.itemType === "system_notice") return null;
+  if (isActionableSystemNotice(entry)) return null;
   if (entry.kind === "message" && entry.message.role === "assistant") {
     return entry.message.runId ?? runlessKey;
   }
@@ -1326,6 +1339,7 @@ function timelineEntryToTurnFoldReplyEntry(entry: TimelineEntry): TurnFoldReplyE
     };
   }
   if (entry.kind === "work") {
+    if (entry.entry.itemType === "system_notice") return null;
     if (entry.entry.questionAnswer !== undefined) return { kind: "question-answer" };
     if (entry.entry.itemType === "reasoning") return { kind: "reasoning" };
     return turnItemFoldReplyEntry(entry.entry.projectedItem?.item);
@@ -1853,15 +1867,7 @@ function deriveTurnFolds(input: {
       }
       continue;
     }
-    // A failed run's notices join its fold, which names the failure itself.
-    const ownRunId =
-      timelineEntryFoldRunId(entry, runlessKey) ??
-      (entry.kind === "work" &&
-      entry.entry.itemType === "system_notice" &&
-      entry.entry.runId &&
-      input.failedRunIds.has(entry.entry.runId)
-        ? entry.entry.runId
-        : null);
+    const ownRunId = timelineEntryFoldRunId(entry, runlessKey);
     if (!ownRunId) {
       continue;
     }
@@ -1932,7 +1938,11 @@ function deriveTurnFolds(input: {
       if (failed) {
         const failedItem = timelineEntryFailedItem(entry);
         const notice =
-          entry.kind === "work" && entry.entry.itemType === "system_notice" ? entry.entry : null;
+          entry.kind === "work" &&
+          entry.entry.itemType === "system_notice" &&
+          !isActionableSystemNotice(entry)
+            ? entry.entry
+            : null;
         if (failedItem !== null || notice !== null) {
           if (failedItem !== null) {
             failureMessage = failedItem.failure.message;
@@ -2293,6 +2303,118 @@ function withoutRetriedPrompts(entries: ReadonlyArray<TimelineEntry>) {
   );
 }
 
+function systemNoticeDedupeKey(entry: Extract<TimelineEntry, { kind: "work" }>): string | null {
+  if (entry.entry.itemType !== "system_notice") return null;
+  const item = entry.entry.projectedItem?.item ?? entry.entry.structuredPayload;
+  const level = item?.type === "system_notice" ? (item.level ?? "warning") : "warning";
+  const mcpSignIn =
+    item?.type === "system_notice" && item.mcpSignIn !== undefined
+      ? `${item.mcpSignIn.server}:${item.mcpSignIn.requested === true ? "req" : "opt"}`
+      : "";
+  return `${entry.entry.runId ?? ""}\0${entry.attempt?.id ?? ""}\0${level}\0${mcpSignIn}\0${entry.entry.label.trim()}`;
+}
+
+const deduplicatedSystemNoticeEntries = new WeakMap<
+  Extract<TimelineEntry, { kind: "work" }>,
+  {
+    readonly count: number;
+    readonly latest: Extract<TimelineEntry, { kind: "work" }>;
+    readonly entry: Extract<TimelineEntry, { kind: "work" }>;
+  }
+>();
+
+function deduplicateSystemNotices(
+  entries: ReadonlyArray<TimelineEntry>,
+): ReadonlyArray<TimelineEntry> {
+  const indexByRunKey = new Map<string, number>();
+  const groups: Array<{
+    readonly first: Extract<TimelineEntry, { kind: "work" }>;
+    latest: Extract<TimelineEntry, { kind: "work" }>;
+    count: number;
+    readonly outIndex: number;
+  }> = [];
+  const out: TimelineEntry[] = [];
+  let lastRunlessKey: string | null = null;
+  let lastRunlessGroup: (typeof groups)[number] | null = null;
+  let collapsedAny = false;
+
+  for (const entry of entries) {
+    if (entry.kind !== "work") {
+      lastRunlessKey = null;
+      lastRunlessGroup = null;
+      out.push(entry);
+      continue;
+    }
+    const key = systemNoticeDedupeKey(entry);
+    if (key === null) {
+      lastRunlessKey = null;
+      lastRunlessGroup = null;
+      out.push(entry);
+      continue;
+    }
+    if (entry.entry.runId != null) {
+      lastRunlessKey = null;
+      lastRunlessGroup = null;
+      const existingGroupIndex = indexByRunKey.get(key);
+      if (existingGroupIndex !== undefined) {
+        const group = groups[existingGroupIndex]!;
+        group.count += 1;
+        group.latest = entry;
+        collapsedAny = true;
+        continue;
+      }
+      indexByRunKey.set(key, groups.length);
+      groups.push({ first: entry, latest: entry, count: 1, outIndex: out.length });
+      out.push(entry);
+      continue;
+    }
+    if (lastRunlessKey === key && lastRunlessGroup !== null) {
+      lastRunlessGroup.count += 1;
+      lastRunlessGroup.latest = entry;
+      collapsedAny = true;
+      continue;
+    }
+    const group = { first: entry, latest: entry, count: 1, outIndex: out.length };
+    groups.push(group);
+    lastRunlessKey = key;
+    lastRunlessGroup = group;
+    out.push(entry);
+  }
+
+  if (!collapsedAny) return entries;
+
+  for (const group of groups) {
+    if (group.count <= 1) continue;
+    const cached = deduplicatedSystemNoticeEntries.get(group.first);
+    if (cached && cached.count === group.count && cached.latest === group.latest) {
+      out[group.outIndex] = cached.entry;
+      continue;
+    }
+    const latestPayload = group.latest.entry.structuredPayload;
+    const latestProjected = group.latest.entry.projectedItem;
+    const merged: Extract<TimelineEntry, { kind: "work" }> = {
+      ...group.first,
+      entry: {
+        ...group.first.entry,
+        ...(isActionableSystemNotice(group.latest)
+          ? {
+              ...(latestPayload ? { structuredPayload: latestPayload } : {}),
+              ...(latestProjected ? { projectedItem: latestProjected } : {}),
+            }
+          : {}),
+        repeatCount: group.count,
+      },
+    };
+    deduplicatedSystemNoticeEntries.set(group.first, {
+      count: group.count,
+      latest: group.latest,
+      entry: merged,
+    });
+    out[group.outIndex] = merged;
+  }
+  return out;
+}
+
 function workShownAsFinalAnswerOnly(
   entry: TimelineEntry,
   pendingApprovalRequestIds: ReadonlySet<RuntimeRequestId> | undefined,
@@ -2311,6 +2433,7 @@ function workShownAsFinalAnswerOnly(
     (item?.type === "approval_request" &&
       pendingApprovalRequestIds?.has(item.requestId) === true) ||
     work.questionAnswer !== undefined ||
+    isActionableSystemNotice(entry) ||
     timelineEntryIsCompaction(entry) ||
     timelineEntryStartsResponse(entry) ||
     work.tone === "error" ||
@@ -2417,7 +2540,9 @@ function timelineRowEntries(input: RowEntriesInput) {
 
 function filterRowEntries(input: RowEntriesInput) {
   const visibility = input.toolCallVisibility ?? "showAll";
-  const entries = withoutSupersededBlankReplies(withoutRetriedPrompts(input.timelineEntries));
+  const entries = deduplicateSystemNotices(
+    withoutSupersededBlankReplies(withoutRetriedPrompts(input.timelineEntries)),
+  );
   let shown = entries;
   if (visibility === "zen") {
     const answering = input.isWorking && input.latestRun?.turnEnded !== true;

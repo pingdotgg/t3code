@@ -50,8 +50,63 @@ it.each(["info", "warning", "error", undefined] as const)(
     )[0];
     expect(activity?.icon).toBe(level === "info" ? "zap" : "warning");
     expect(activity?.summary).toBe(item.message);
+    expect(activity?.prominent).toBe(false);
   },
 );
+
+it("folds non-actionable system notices, deduplicates repeats, and keeps MCP sign-in visible with cleaned server names", () => {
+  const warningA = {
+    ...base("warn-1", "2026-08-29T00:00:01.000Z", 1),
+    type: "system_notice" as const,
+    message: 'MCP server "plugin:figma:figma" is temporarily unreachable.',
+  };
+  const warningB = {
+    ...base("warn-2", "2026-08-29T00:00:02.000Z", 2),
+    type: "system_notice" as const,
+    message: 'MCP server "plugin:figma:figma" is temporarily unreachable.',
+  };
+  const signIn = {
+    ...base("signin-1", "2026-08-29T00:00:03.000Z", 3),
+    type: "system_notice" as const,
+    providerThreadId: ProviderThreadId.make("provider-thread-1"),
+    message: 'MCP server "plugin:figma:figma" requires authentication.',
+    mcpSignIn: { server: "plugin:figma:figma" },
+  };
+  const feed = buildThreadFeed([
+    projected(userMessage(), 0),
+    projected(warningA, 1),
+    projected(warningB, 2),
+    projected(signIn, 3),
+    projected(assistantMessage(), 4),
+  ]);
+
+  const collapsed = deriveThreadFeedPresentation(feed, null, new Set());
+  expect(collapsed.map((entry) => entry.type)).toEqual([
+    "message",
+    "run-fold",
+    "activity-group",
+    "message",
+  ]);
+  const visibleSignIn =
+    collapsed[2]?.type === "activity-group" ? collapsed[2].activities[0] : undefined;
+  expect(visibleSignIn?.summary).toBe('MCP server "figma" requires authentication.');
+  expect(visibleSignIn?.prominent).toBe(true);
+  expect(
+    visibleSignIn?.projectedItem.item.type === "system_notice"
+      ? visibleSignIn.projectedItem.item.mcpSignIn?.server
+      : undefined,
+  ).toBe("plugin:figma:figma");
+
+  const expanded = deriveThreadFeedPresentation(feed, null, new Set([runId]));
+  const expandedNotices = expanded.flatMap((entry) =>
+    entry.type === "activity-group"
+      ? entry.activities.filter((activity) => activity.projectedItem.item.type === "system_notice")
+      : [],
+  );
+  expect(expandedNotices).toHaveLength(2);
+  expect(expandedNotices[0]?.summary).toBe('MCP server "figma" is temporarily unreachable.');
+  expect(expandedNotices[0]?.repeatCount).toBe(2);
+});
 
 it("shows a captured MCP app for a failed deferred write", () => {
   const mcpApp = {

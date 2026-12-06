@@ -581,20 +581,25 @@ function FoldedMessageHeader(props: {
 }
 
 function UserMessageProjectedStatus({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
+  const gt = useGT();
   const status = row.projectedItem?.item.status;
-  if (
-    status === undefined ||
-    status === "completed" ||
-    status === "pending" ||
-    status === "waiting"
-  )
-    return null;
+  if (status !== "cancelled" && status !== "interrupted" && status !== "failed") return null;
+  const label =
+    status === "failed"
+      ? gt({ context: "status of a user message that failed to send" })`Failed`
+      : status === "interrupted"
+        ? gt({ context: "status of a user message that was interrupted" })`Interrupted`
+        : gt({ context: "status of a user message that was cancelled" })`Cancelled`;
   return (
-    <div className="flex items-center gap-1.5">
-      <span className="rounded-badge border border-transparent bg-error-tint px-1.5 py-0.5 text-micro text-error-foreground">
-        {status}
-      </span>
-    </div>
+    <p
+      data-user-message-status={status}
+      className={cn(
+        "pe-1 text-meta",
+        status === "failed" ? "text-error-foreground" : "text-dim-foreground",
+      )}
+    >
+      {label}
+    </p>
   );
 }
 

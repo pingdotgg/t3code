@@ -46,7 +46,7 @@ export function TimelineSystemDivider(props: {
   const hasInlineDetail = props.detail != null && typeof props.detail !== "string";
   const wrapLabel = props.wrapDetail === true || hasInlineDetail;
   const label = props.wrapDetail ? (
-    <span className="wrap-anywhere">
+    <span className="wrap-break-word">
       {verb}
       {props.detail ? (
         <>
