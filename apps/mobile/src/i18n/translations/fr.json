@@ -12668,7 +12668,6 @@
   "721cb639ea5ceb9c": "Agent géré par le fournisseur. Son travail apparaît dans la transcription.",
   "80c7d5ba3fa1bc47": "Ouvre le fil de cet agent",
   "1d6d80b2f96bbc4e": ["Ouvre une vue en lecture seule du fil de cet agent sur ", ["label"]],
-  "4c0433f2ec281a32": "Aucun agent dans ce tour.",
   "9f8dd2a1ed8088ef": ["Réordonner ", ["title"]],
   "dc00611d101531f3": "Monter et Descendre réordonnent dans cette section. Les autres actions déplacent entre les sections.",
   "667bf02685203ecc": "Fermer l’organisation des fils",
@@ -13637,5 +13636,6 @@
   "3f48a92617b7e6ce": "Épinglés",
   "f505b62311ba6476": "Autres environnements",
   "3b4b7b3a42fdd919": ["Désépingler ", ["title"]],
-  "d026e4c5624bd14c": ["Épingler ", ["title"]]
+  "d026e4c5624bd14c": ["Épingler ", ["title"]],
+  "20102b1884591f73": "Pas encore d’agent"
 }
