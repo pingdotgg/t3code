@@ -1,7 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
+type MockQuickAction = { id: string; title: string; params?: { href?: string } };
+
 const quickActionsState = vi.hoisted(() => ({
-  initial: null as { id: string; title: string; params?: { href?: string } } | null,
+  initial: null as MockQuickAction | null,
+  listeners: [] as Array<(action: MockQuickAction) => void>,
   consumeLaunchIntent: vi.fn<() => Promise<boolean>>(async () => true),
   readyQueue: [] as Array<() => void>,
   navigationReady: false,
@@ -11,7 +14,15 @@ vi.mock("expo-quick-actions", () => ({
   get initial() {
     return quickActionsState.initial;
   },
-  addListener: vi.fn(() => ({ remove: vi.fn() })),
+  addListener: vi.fn((listener: (action: MockQuickAction) => void) => {
+    quickActionsState.listeners.push(listener);
+    return {
+      remove: vi.fn(() => {
+        const index = quickActionsState.listeners.indexOf(listener);
+        if (index !== -1) quickActionsState.listeners.splice(index, 1);
+      }),
+    };
+  }),
   setItems: vi.fn(() => Promise.resolve()),
 }));
 vi.mock("react-native", () => ({ Platform: { OS: "android" } }));
@@ -87,6 +98,7 @@ describe("installAppShortcuts", () => {
 
   beforeEach(() => {
     quickActionsState.initial = null;
+    quickActionsState.listeners.length = 0;
     quickActionsState.consumeLaunchIntent.mockReset();
     quickActionsState.consumeLaunchIntent.mockResolvedValue(true);
     quickActionsState.readyQueue.length = 0;
@@ -176,5 +188,99 @@ describe("installAppShortcuts", () => {
     await Promise.resolve();
     await Promise.resolve();
     expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it("cancels pending initial navigation when a newer valid shortcut arrives", async () => {
+    quickActionsState.initial = {
+      id: "thread:/threads/env/stale",
+      title: "Stale thread",
+      params: { href: "/threads/env/stale" },
+    };
+
+    const navigate = vi.fn();
+    const emitShortcut = (action: MockQuickAction) => {
+      for (const listener of quickActionsState.listeners) listener(action);
+    };
+
+    // Newer shortcut before root navigation is ready skips initial consumption entirely.
+    const disposeBeforeReady = installAppShortcuts(navigate);
+    emitShortcut({
+      id: "thread:/threads/env/newer-before-ready",
+      title: "Newer before ready",
+      params: { href: "/threads/env/newer-before-ready" },
+    });
+    await flushReady();
+    expect(quickActionsState.consumeLaunchIntent).not.toHaveBeenCalled();
+    expect(navigate).toHaveBeenCalledTimes(1);
+    expect(navigate).toHaveBeenLastCalledWith("/threads/env/newer-before-ready");
+    disposeBeforeReady();
+
+    // Newer shortcut while consumeAndroidLaunchIntent is in flight supersedes both resolve and reject paths.
+    navigate.mockClear();
+    quickActionsState.navigationReady = true;
+    let resolveInFlight!: (value: boolean) => void;
+    quickActionsState.consumeLaunchIntent.mockImplementationOnce(
+      () =>
+        new Promise<boolean>((resolve) => {
+          resolveInFlight = resolve;
+        }),
+    );
+    const disposeResolve = installAppShortcuts(navigate);
+    emitShortcut({ id: "ignored", title: "Ignored" });
+    emitShortcut({
+      id: "thread:/threads/env/newer-resolved",
+      title: "Newer resolved",
+      params: { href: "/threads/env/newer-resolved" },
+    });
+    resolveInFlight(true);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(navigate).toHaveBeenCalledTimes(1);
+    expect(navigate).toHaveBeenLastCalledWith("/threads/env/newer-resolved");
+    disposeResolve();
+
+    navigate.mockClear();
+    let rejectInFlight!: (reason?: unknown) => void;
+    quickActionsState.consumeLaunchIntent.mockImplementationOnce(
+      () =>
+        new Promise<boolean>((_resolve, reject) => {
+          rejectInFlight = reject;
+        }),
+    );
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const disposeReject = installAppShortcuts(navigate);
+      emitShortcut({
+        id: "thread:/threads/env/newer-rejected",
+        title: "Newer rejected",
+        params: { href: "/threads/env/newer-rejected" },
+      });
+      rejectInFlight(new Error("native bridge failed"));
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(navigate).toHaveBeenCalledTimes(1);
+      expect(navigate).toHaveBeenLastCalledWith("/threads/env/newer-rejected");
+      disposeReject();
+    } finally {
+      warn.mockRestore();
+    }
+
+    // An invalid listener action does not supersede initial navigation.
+    navigate.mockClear();
+    let resolveInvalid!: (value: boolean) => void;
+    quickActionsState.consumeLaunchIntent.mockImplementationOnce(
+      () =>
+        new Promise<boolean>((resolve) => {
+          resolveInvalid = resolve;
+        }),
+    );
+    const disposeInvalid = installAppShortcuts(navigate);
+    emitShortcut({ id: "ignored", title: "Ignored" });
+    resolveInvalid(true);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(navigate).toHaveBeenCalledTimes(1);
+    expect(navigate).toHaveBeenLastCalledWith("/threads/env/stale");
+    disposeInvalid();
   });
 });

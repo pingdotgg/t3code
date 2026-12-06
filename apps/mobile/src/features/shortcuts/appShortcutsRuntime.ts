@@ -152,24 +152,30 @@ export function recordAppShortcutNavigationState(state: NavigationState): void {
  */
 export function installAppShortcuts(navigate: (href: string) => void): () => void {
   let disposed = false;
+  let initialNavigationSuperseded = false;
   const initialHref = QuickActions.initial ? shortcutHref(QuickActions.initial) : null;
   if (initialHref !== null) {
     // Wait for root navigation readiness so Android's ReactContext has an attached currentActivity.
     whenRootNavigationReady(() => {
-      if (disposed) return;
+      if (disposed || initialNavigationSuperseded) return;
       void consumeAndroidLaunchIntent("shortcut")
         .then((shouldNavigate) => {
-          if (!disposed && shouldNavigate) navigate(initialHref);
+          if (!disposed && !initialNavigationSuperseded && shouldNavigate) {
+            navigate(initialHref);
+          }
         })
         .catch((error: unknown) => {
           console.warn("[app-shortcuts] failed to consume launch shortcut intent", error);
-          if (!disposed) navigate(initialHref);
+          if (!disposed && !initialNavigationSuperseded) navigate(initialHref);
         });
     });
   }
   const subscription = QuickActions.addListener((action) => {
     const href = shortcutHref(action);
-    if (href !== null) navigate(href);
+    if (href !== null) {
+      initialNavigationSuperseded = true;
+      navigate(href);
+    }
   });
   if (Platform.OS !== "android") {
     return () => {
