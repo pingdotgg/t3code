@@ -7,7 +7,7 @@ import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import { msg, part, plural } from "gt-i18n";
 import { useEffect } from "react";
 import { Platform } from "nitro-ui-core";
-import { Text, View } from "nitro-ui-renderer";
+import { Application, Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { Icon } from "../../ui/Icon.tsx";
@@ -274,7 +274,9 @@ export function ThreadListSelectionBar(props: {
           background: theme.composerSurface,
           borderColor: theme.composerBorder,
           cornerRadius: 22,
-          boxShadow: [{ offsetX: 0, offsetY: 4, blurRadius: 16, color: theme.composerShadow }],
+          boxShadow: Application.supportsShadows
+            ? [{ offsetX: 0, offsetY: 4, blurRadius: 16, color: theme.composerShadow }]
+            : undefined,
         }}
       >
         <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>

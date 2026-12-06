@@ -61,7 +61,14 @@ import {
 } from "@t3tools/contracts";
 import { foldSearchQuery, rankMessageMatches } from "@t3tools/shared/paletteSearch";
 import { msg } from "gt-i18n";
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { Platform } from "nitro-ui-core";
 import { useNavigation } from "nitro-ui-navigation";
 import type { StackNavigationProp } from "nitro-ui-navigation";
@@ -1156,11 +1163,17 @@ function ChatsContent() {
     return true;
   });
 
-  useHardwareKeyboardCommand("back", () => {
+  useHardwareKeyboardCommand(["back", "paletteDismiss"], () => {
     if (!selectionMode) return false;
     cancelSelection();
     return true;
   });
+
+  useLayoutEffect(() => {
+    if (Platform.OS !== "android" || !focused || !selectionMode) return;
+    stackNavigation.setOptions({ onAndroidBackPress: cancelSelection });
+    return () => stackNavigation.setOptions({ onAndroidBackPress: undefined });
+  }, [stackNavigation, focused, selectionMode, cancelSelection]);
 
   const snoozeEnvironmentId = bulkPlan.snooze[0]?.environmentId;
   const snoozePresetSettings =

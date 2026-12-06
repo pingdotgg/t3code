@@ -153,7 +153,7 @@ export function useThreadListSelection(input: {
     cancelSelection();
     return true;
   });
-  useHardwareKeyboardCommand("back", () => {
+  useHardwareKeyboardCommand(["back", "paletteDismiss"], () => {
     if (!selectionMode || !input.active) return false;
     cancelSelection();
     return true;
