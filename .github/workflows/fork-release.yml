@@ -415,6 +415,13 @@ jobs:
           PLATFORM: ${{ needs.preflight.outputs.manifest_platforms }}
         run: node scripts/merge-release-update-manifests.ts --platform "$PLATFORM" release-assets
 
+      # Unsigned macOS builds install only updates carrying this signature.
+      - name: Sign macOS update archives
+        if: needs.preflight.outputs.has_update_feed == 'true'
+        env:
+          T3CODEJP_MAC_UPDATE_SIGNING_KEY: ${{ secrets.T3CODEJP_MAC_UPDATE_SIGNING_KEY }}
+        run: node scripts/sign-mac-update-manifests.ts release-assets
+
       - name: Upload validated release assets
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
