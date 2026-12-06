@@ -183,12 +183,14 @@ describe("bounded binary previews", () => {
           "14",
         ]);
         const trigger = screen.container.querySelector<HTMLButtonElement>('[aria-label="Table"]')!;
+        const firstOption = page.getByRole("option", { name: "sqliteData (1 row)" });
+        const secondOption = page.getByRole("option", { name: "zzInventory (1 row)" });
         await act(() => trigger.focus());
         await userEvent.keyboard("{Enter}");
-        await expect
-          .element(page.getByRole("option", { name: "zzInventory (1 row)" }))
-          .toBeVisible();
-        await userEvent.keyboard("{ArrowDown}{Enter}");
+        await expect.element(firstOption).toHaveFocus();
+        await userEvent.keyboard("{ArrowDown}");
+        await expect.element(secondOption).toHaveFocus();
+        await userEvent.keyboard("{Enter}");
         await vi.waitFor(
           () =>
             expect([...screen.container.querySelectorAll("td")].map((x) => x.textContent)).toEqual([
