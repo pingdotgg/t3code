@@ -10620,12 +10620,16 @@ describe("AcpAdapterV2", () => {
     "late error after steer with usage_update",
     "chunks spanning steer without usage_update",
     "chunks spanning steer with usage_update",
+    "wire settled chunks spanning steer with usage_update",
   ] as const)("separates failed 404 text when a user steer races settlement (%s)", (mode) =>
     Effect.gen(function* () {
-      const isWireSettledMode = mode.startsWith("wire settled");
+      const isWireSettledChunksMode =
+        mode === "wire settled chunks spanning steer with usage_update";
+      const isWireSettledMode = mode.startsWith("wire settled") && !isWireSettledChunksMode;
       const isBeforeWireSettlementMode = mode.startsWith("before wire settlement");
       const isLateErrorAfterSteerMode = mode.startsWith("late error after steer");
-      const isChunksSpanningSteerMode = mode.startsWith("chunks spanning steer");
+      const isChunksSpanningSteerMode =
+        mode.startsWith("chunks spanning steer") || isWireSettledChunksMode;
       const isDeferredMode = mode.startsWith("deferred");
       const withUsageUpdate = mode.endsWith("with usage_update");
       const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -10762,7 +10766,7 @@ describe("AcpAdapterV2", () => {
                 ? Deferred.succeed(firstPromptCallbackDone, undefined).pipe(Effect.asVoid)
                 : Effect.void;
             }),
-          ...(isWireSettledMode
+          ...(isWireSettledMode || isWireSettledChunksMode
             ? {
                 afterPromptWireSettled: () =>
                   Effect.suspend(() => {
@@ -10839,7 +10843,7 @@ describe("AcpAdapterV2", () => {
           });
         }
       }
-      if (isWireSettledMode) {
+      if (isWireSettledMode || isWireSettledChunksMode) {
         yield* Deferred.succeed(firstPromptGate, { stopReason: "end_turn" });
         yield* Deferred.await(wireSettledEntered);
       } else if (isDeferredMode) {
@@ -10910,7 +10914,11 @@ describe("AcpAdapterV2", () => {
         update: { sessionUpdate: "usage_update", size: 100, used: 20 },
       });
       if ((isLateErrorAfterSteerMode || isChunksSpanningSteerMode) && withUsageUpdate) {
-        yield* Deferred.succeed(firstPromptGate, { stopReason: "end_turn" });
+        if (isWireSettledChunksMode) {
+          yield* Deferred.succeed(wireSettledRelease, undefined);
+        } else {
+          yield* Deferred.succeed(firstPromptGate, { stopReason: "end_turn" });
+        }
       }
       yield* Deferred.succeed(steerPromptGate, { stopReason: "end_turn" });
 
@@ -12256,9 +12264,13 @@ describe("AcpAdapterV2", () => {
     "existing background command with pending retry reply",
     "existing background command after deferred retry 502",
     "existing background command when deferred retry usage_update check times out",
+    "existing background command when deferred retry usage_update check is inconclusive",
+    "existing background command when retry prompt check is inconclusive",
   ] as const)("handles automatic outcome retry recovery accurately (%s)", (mode) =>
     Effect.gen(function* () {
       const isExistingBgRetryMode = mode.startsWith("existing background command");
+      const isInconclusivePromptCheck =
+        mode === "existing background command when retry prompt check is inconclusive";
       const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
       const idAllocator = yield* IdAllocator.IdAllocatorV2;
       const selfInvocation = yield* resolveSelfInvocation();
@@ -12276,7 +12288,7 @@ describe("AcpAdapterV2", () => {
       let retryChecks = 0;
       let promptCalls = 0;
       let bgStepAppended = false;
-      let hasPendingRetryReply = isExistingBgRetryMode;
+      let hasPendingRetryReply = isExistingBgRetryMode && !isInconclusivePromptCheck;
       const notFound = {
         class: "provider_error",
         code: "NOT_FOUND",
@@ -12395,6 +12407,30 @@ describe("AcpAdapterV2", () => {
                   resumeWith: "continue",
                 } as const);
               }
+              if (
+                mode ===
+                "existing background command when deferred retry usage_update check is inconclusive"
+              ) {
+                retryChecks += 1;
+                if (retryChecks === 1) return Effect.succeed("completed" as const);
+                if (retryChecks === 2) {
+                  return Deferred.succeed(usageCheckEntered, undefined).pipe(Effect.as(undefined));
+                }
+                return Effect.succeed({
+                  failure: notFound,
+                  threadDisposition: "reusable" as const,
+                  resumeWith: "continue",
+                } as const);
+              }
+              if (isInconclusivePromptCheck) {
+                retryChecks += 1;
+                if (retryChecks === 1) return Effect.undefined;
+                return Effect.succeed({
+                  failure: notFound,
+                  threadDisposition: "reusable" as const,
+                  resumeWith: "continue",
+                } as const);
+              }
               return Effect.succeed("completed" as const);
             });
           },
@@ -12467,7 +12503,17 @@ describe("AcpAdapterV2", () => {
         // Retry ends its prompt with a pending reply while cmd-bg-retry is still running.
         yield* Deferred.succeed(retryPromptGate, { stopReason: "end_turn" });
         yield* Deferred.await(promptSettledWithBg);
-        if (mode === "existing background command with pending retry reply") {
+        if (isInconclusivePromptCheck) {
+          // Retry prompt settled while the session log read returned undefined (e.g. SQLITE_BUSY).
+          yield* sessionUpdateHandler!({
+            sessionId: "mock-session-1",
+            update: {
+              sessionUpdate: "tool_call_update",
+              toolCallId: "cmd-bg-retry",
+              status: "completed",
+            },
+          });
+        } else if (mode === "existing background command with pending retry reply") {
           // Background command finishes, deferred retry reply streams 404 and fails.
           yield* sessionUpdateHandler!({
             sessionId: "mock-session-1",

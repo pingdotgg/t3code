@@ -458,11 +458,22 @@ describe("watchAntigravityPromptOutcome", () => {
           [PLANNER_RESPONSE, reply],
         ]),
       );
-      // reportProgress distinguishes a newer non-error step from an unchanged log.
+      // reportProgress distinguishes a newer model/tool step from unchanged, user-only, or unreadable logs.
       const progressCheck = yield* watchAntigravityPromptOutcome(profileDirectory, sessionId);
       assert.isUndefined(
         yield* progressCheck({ stopReason: "end_turn" }, { reportProgress: true }),
       );
+      appendSteps([[USER_INPUT, input]]);
+      assert.isUndefined(
+        yield* progressCheck({ stopReason: "end_turn" }, { reportProgress: true }),
+      );
+      const dbPath = path.join(conversations, `${sessionId}.db`);
+      const originalBytes = yield* fs.readFile(dbPath);
+      yield* fs.writeFile(dbPath, Buffer.from("not a sqlite database"));
+      assert.isUndefined(
+        yield* progressCheck({ stopReason: "end_turn" }, { reportProgress: true }),
+      );
+      yield* fs.writeFile(dbPath, originalBytes);
       appendSteps([[PLANNER_RESPONSE, reply]]);
       assert.equal(
         yield* progressCheck({ stopReason: "end_turn" }, { reportProgress: true }),

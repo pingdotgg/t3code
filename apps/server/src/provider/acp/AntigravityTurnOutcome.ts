@@ -13,6 +13,8 @@ import type * as EffectAcpSchema from "effect-acp/compat";
 
 import { antigravityManagedPath, antigravityProfileRoot } from "./AntigravityProfilePaths.ts";
 
+// CORTEX_STEP_TYPE_USER_INPUT: local user prompt echoed before the model responds.
+const USER_INPUT_STEP_TYPE = 14;
 // CORTEX_STEP_TYPE_ERROR_MESSAGE in the native trajectory.
 const ERROR_STEP_TYPE = 17;
 // CORTEX_STEP_TYPE_PLANNER_RESPONSE: the model answered within this turn.
@@ -402,7 +404,9 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
     const finished =
       failure === undefined &&
       ((retired && step?.type === PLANNER_RESPONSE_STEP_TYPE && step.status === DONE_STEP_STATUS) ||
-        (options?.reportProgress === true && step !== undefined));
+        (options?.reportProgress === true &&
+          step !== undefined &&
+          step.type !== USER_INPUT_STEP_TYPE));
     return finished ? ("completed" as const) : failure;
   });
   promptBaselines.set(check, {

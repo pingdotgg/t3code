@@ -7779,16 +7779,16 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 ) {
                   const checkOutcome = context.latestOutcomeCheck;
                   const checkGeneration = yield* Ref.get(runtimeCallbackGeneration);
-                  yield* checkTurnOutcomeRaw(context, checkOutcome).pipe(
+                  yield* checkTurnOutcomeRaw(context, checkOutcome, { reportProgress: true }).pipe(
                     Effect.flatMap((outcome) => {
-                      if (outcome === "inconclusive") return Effect.void;
+                      if (outcome === "inconclusive" || outcome === undefined) return Effect.void;
                       return runRuntimeCallbackAtGeneration(
                         checkGeneration,
                         Effect.gen(function* () {
                           if (context.finalized || context.latestOutcomeCheck !== checkOutcome) {
                             return;
                           }
-                          if (outcome !== undefined && outcome !== "completed") {
+                          if (outcome !== "completed") {
                             context.capturedWakeFailure = outcome;
                             context.capturedWakeFailureTentative = false;
                             context.lastCheckedOutcomeFailure = {
@@ -12040,7 +12040,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     result.stopReason === "error" ||
                     result.stopReason === "cancelled"
                       ? undefined
-                      : yield* settle.checkPromptOutcome(result);
+                      : yield* settle.checkPromptOutcome(
+                          result,
+                          context.providerRetry?.confirmOnOutcome === true
+                            ? { reportProgress: true }
+                            : undefined,
+                        );
                   if (context.finalized || superseded()) return;
                   const hiddenFailure = outcome === "completed" ? undefined : outcome;
                   if (hiddenFailure !== undefined) {
@@ -12105,7 +12110,14 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       yield* failHeldTurnOnRuntimeExit(context);
                       return;
                     }
-                    if (status === "completed" && deferredBackgroundWork && !pendingSteerReply) {
+                    if (
+                      status === "completed" &&
+                      deferredBackgroundWork &&
+                      !pendingSteerReply &&
+                      (context.providerRetry?.confirmOnOutcome !== true ||
+                        settle.checkPromptOutcome === undefined ||
+                        outcome === "completed")
+                    ) {
                       yield* emitProviderRetry(context, "completed");
                     }
                     if (!pendingReply && !pendingSteerReply) {
@@ -13054,7 +13066,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       !priorReplyAlreadyClosedByUsage &&
                       context.currentPromptWireSettled !== null) ||
                       (previousPromptSettled &&
-                        wasPromptSettled &&
                         ((wasReplyOpen && flavor.replyEndsWithUsageUpdate === true) ||
                           steerDeferred)))
                   ) {
