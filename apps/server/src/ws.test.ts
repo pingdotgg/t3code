@@ -12,6 +12,7 @@ import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   AuthProvidersManageScope,
+  AuthSettingsWriteScope,
   type ManagedPolicySummary,
   type WorkflowRun,
   type WorkflowStep,
@@ -41,16 +42,30 @@ import {
   WsServerRefreshProvidersRpc,
   WsSubscribeServerConfigRpc,
   isListedThreadLineage,
+  OrchestrationV2ThreadStreamItem,
+  SERVER_SETTINGS_DEFAULTS_DIGEST,
+  ServerConfigStreamEvent,
+  ServerSettingsUpdateResult,
+  applyServerProviderDeltas,
+  applyServerSettingsWirePatch,
+  expandCompactServerConfig,
+  expandProviderModelCapabilities,
   type AuthAccessStreamEvent,
   type OrchestrationV2AppThread,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ShellSnapshot,
   type OrchestrationV2StoredEvent,
+  type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadShell,
   type OrchestrationProjectShell,
-  type ServerConfigStreamEvent,
+  type ProviderOptionDescriptor,
   type ServerProvider,
 } from "@t3tools/contracts";
+import {
+  DEFAULT_RESOLVED_KEYBINDINGS,
+  KEYBINDINGS_DEFAULTS_DIGEST,
+  mergeWithDefaultKeybindings,
+} from "@t3tools/shared/keybindings";
 import { SOCKET_FRAME_PARTS_QUERY_PARAM } from "@t3tools/shared/socketFrameParts";
 import * as Deferred from "effect/Deferred";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
@@ -71,7 +86,7 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as VcsProcess from "./vcs/VcsProcess.ts";
 import * as ProviderInstallationGate from "./provider/ProviderInstallationGate.ts";
 import * as Ws from "./ws.ts";
-import { RpcGroup, RpcMessage, RpcSerialization, RpcServer } from "effect/rpc";
+import { type Rpc, RpcGroup, RpcMessage, RpcSerialization, RpcServer } from "effect/rpc";
 import * as RpcTest from "effect/rpc/RpcTest";
 import * as SqlClient from "effect/sql/SqlClient";
 import {
@@ -101,6 +116,10 @@ import * as BuiltInDrivers from "./sourceControl/builtInDrivers.ts";
 import * as CodexInstallation from "./provider/CodexInstallation.ts";
 import * as DeviceService from "./device/DeviceService.ts";
 import * as DocumentText from "./provider/DocumentText.ts";
+import {
+  applyThreadStreamItem,
+  initialThreadStreamState,
+} from "../../../packages/client-runtime/src/state/threadStream.ts";
 import * as DirectEndpoints from "./environment/DirectEndpoints.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
 import * as EnvironmentTheme from "./environmentTheme.ts";
@@ -2914,6 +2933,541 @@ it.effect("thread resume replays a deleted thread's deletion and nothing recorde
   }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
 );
 
+it.effect("subscribeOrchestrationV2Thread emits text-deltas only when opted in", () =>
+  Effect.gen(function* () {
+    const now = DateTime.makeUnsafe("2026-10-13T00:00:00.000Z");
+    const later = DateTime.makeUnsafe("2026-10-13T00:00:01.000Z");
+    const threadId = ThreadId.make("thread:text-deltas-opt-in");
+    const messageId = MessageId.make("message:text-deltas");
+    const itemId = TurnItemId.make("item:text-deltas");
+    const stored = (
+      sequence: number,
+      event: Omit<OrchestrationV2DomainEvent, "id" | "threadId">,
+    ): OrchestrationV2StoredEvent => ({
+      sequence,
+      commandId: null,
+      event: {
+        id: EventId.make(`delta:${sequence}`),
+        threadId,
+        ...event,
+      } as OrchestrationV2DomainEvent,
+    });
+    const makeMessage = (text: string, streaming: boolean, updatedAt: DateTime.Utc) => ({
+      id: messageId,
+      threadId,
+      runId: null,
+      nodeId: null,
+      role: "assistant" as const,
+      text,
+      attachments: [],
+      streaming,
+      createdBy: "agent" as const,
+      creationSource: "provider" as const,
+      createdAt: now,
+      updatedAt,
+    });
+    const makeReplyItem = (text: string, streaming: boolean, updatedAt: DateTime.Utc) => ({
+      id: itemId,
+      type: "assistant_message" as const,
+      threadId,
+      runId: null,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 1,
+      status: streaming ? ("running" as const) : ("completed" as const),
+      title: null,
+      startedAt: now,
+      completedAt: streaming ? null : updatedAt,
+      updatedAt,
+      messageId,
+      text,
+      streaming,
+    });
+    const makeToolItem = (id: string, ordinal: number) => ({
+      id: TurnItemId.make(id),
+      type: "command_execution" as const,
+      threadId,
+      runId: null,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal,
+      status: "completed" as const,
+      title: "Check",
+      input: "pwd",
+      exitCode: 0,
+      startedAt: now,
+      completedAt: now,
+      updatedAt: now,
+    });
+    const liveEvents: ReadonlyArray<OrchestrationV2StoredEvent> = [
+      stored(1, {
+        type: "message.updated",
+        occurredAt: now,
+        payload: makeMessage("Hel", true, now),
+      }),
+      stored(2, {
+        type: "turn-item.updated",
+        occurredAt: now,
+        payload: makeReplyItem("Hel", true, now),
+      }),
+      // Non-coalescible completed tool flushes each streaming pair immediately without timers.
+      stored(3, {
+        type: "turn-item.updated",
+        occurredAt: now,
+        payload: makeToolItem("item:tool-1", 2),
+      }),
+      stored(4, {
+        type: "message.updated",
+        occurredAt: later,
+        payload: makeMessage("Hello", true, later),
+      }),
+      stored(5, {
+        type: "turn-item.updated",
+        occurredAt: later,
+        payload: makeReplyItem("Hello", true, later),
+      }),
+      stored(6, {
+        type: "turn-item.updated",
+        occurredAt: later,
+        payload: makeToolItem("item:tool-2", 3),
+      }),
+      stored(7, {
+        type: "message.updated",
+        occurredAt: later,
+        payload: makeMessage("Hello!", false, later),
+      }),
+      stored(8, {
+        type: "turn-item.updated",
+        occurredAt: later,
+        payload: makeReplyItem("Hello!", false, later),
+      }),
+    ];
+    const collect = (acceptTextDeltas: boolean) =>
+      subscribeOrchestrationV2Thread({
+        threadId,
+        afterSequence: 0,
+        acceptDedupedBodies: true,
+        ...(acceptTextDeltas ? { acceptTextDeltas: true } : {}),
+      }).pipe(
+        Effect.flatMap(Stream.runCollect),
+        Effect.map((items) => Array.from(items)),
+        Effect.provideService(ThreadManagement.ThreadManagementService, {
+          ensureLegacyTranscript: () => Effect.void,
+          streamStoredEventsFrom: () => Stream.fromIterable(liveEvents),
+        } as unknown as ThreadManagement.ThreadManagementService["Service"]),
+      );
+
+    const legacyItems = yield* collect(false);
+    const deltaItems = yield* collect(true);
+
+    assert.deepEqual(
+      legacyItems.map((item) => [item.kind, "sequence" in item ? item.sequence : null]),
+      liveEvents.map((event) => ["event" as const, event.sequence]),
+    );
+    assert.deepEqual(
+      deltaItems.map((item) => [item.kind, "sequence" in item ? item.sequence : null]),
+      [
+        ["event", 1],
+        ["event", 2],
+        ["event", 3],
+        ["text-delta", 5],
+        ["event", 6],
+        ["text-delta", 8],
+      ],
+    );
+    assert.deepEqual(deltaItems[3], {
+      kind: "text-delta",
+      sequence: 5,
+      target: "message",
+      id: messageId,
+      mirrorItemId: itemId,
+      offset: 3,
+      chunk: "lo",
+      occurredAt: later,
+    });
+    assert.deepEqual(deltaItems[5], {
+      kind: "text-delta",
+      sequence: 8,
+      target: "message",
+      id: messageId,
+      mirrorItemId: itemId,
+      offset: 5,
+      chunk: "!",
+      occurredAt: later,
+      done: true,
+    });
+  }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
+);
+
+it.effect(
+  "mid-turn socket drop and afterSequence resume with text-deltas matches legacy projection",
+  () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const t0 = DateTime.makeUnsafe("2026-10-13T00:00:00.000Z");
+      const t1 = DateTime.makeUnsafe("2026-10-13T00:00:01.000Z");
+      const t2 = DateTime.makeUnsafe("2026-10-13T00:00:02.000Z");
+      const t3 = DateTime.makeUnsafe("2026-10-13T00:00:03.000Z");
+      const t4 = DateTime.makeUnsafe("2026-10-13T00:00:04.000Z");
+      const threadId = ThreadId.make("thread:text-deltas-resume");
+      const projectId = ProjectId.make("project:text-deltas-resume");
+      const messageId = MessageId.make("message:text-deltas-resume");
+      const itemId = TurnItemId.make("item:text-deltas-resume");
+      const makeMessage = (text: string, streaming: boolean, updatedAt: DateTime.Utc) => ({
+        id: messageId,
+        threadId,
+        runId: null,
+        nodeId: null,
+        role: "assistant" as const,
+        text,
+        attachments: [],
+        streaming,
+        createdBy: "agent" as const,
+        creationSource: "provider" as const,
+        createdAt: t0,
+        updatedAt,
+      });
+      const makeReplyItem = (text: string, streaming: boolean, updatedAt: DateTime.Utc) => ({
+        id: itemId,
+        type: "assistant_message" as const,
+        threadId,
+        runId: null,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 1,
+        status: streaming ? ("running" as const) : ("completed" as const),
+        title: null,
+        startedAt: t0,
+        completedAt: streaming ? null : updatedAt,
+        updatedAt,
+        messageId,
+        text,
+        streaming,
+      });
+      const makeToolItem = (id: string, ordinal: number, updatedAt: DateTime.Utc) => ({
+        id: TurnItemId.make(id),
+        type: "command_execution" as const,
+        threadId,
+        runId: null,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal,
+        status: "completed" as const,
+        title: `Check ${ordinal}`,
+        input: "pwd",
+        exitCode: 0,
+        startedAt: updatedAt,
+        completedAt: updatedAt,
+        updatedAt,
+      });
+
+      let streamVersion = 0;
+      const persistEvent = (
+        event:
+          | {
+              readonly type: "message.updated";
+              readonly occurredAt: DateTime.Utc;
+              readonly payload: ReturnType<typeof makeMessage>;
+            }
+          | {
+              readonly type: "turn-item.updated";
+              readonly occurredAt: DateTime.Utc;
+              readonly payload: ReturnType<typeof makeReplyItem> | ReturnType<typeof makeToolItem>;
+            },
+      ) =>
+        Effect.gen(function* () {
+          const version = streamVersion++;
+          const eventId = EventId.make(`resume-delta:${version}`);
+          const [row] = yield* sql<{ sequence: number }>`
+            INSERT INTO orchestration_events (
+              event_id, aggregate_kind, stream_id, stream_version, event_type,
+              occurred_at, actor_kind, payload_json, metadata_json, application_event_version
+            ) VALUES (
+              ${eventId}, 'thread', ${threadId}, ${version}, ${event.type},
+              ${DateTime.formatIso(event.occurredAt)}, 'server',
+              ${JSON.stringify(event.payload)}, '{}', 2
+            ) RETURNING sequence
+          `;
+          return row!.sequence;
+        });
+
+      // Pre-drop turn: seq 1-3 already persisted, seq 4-5 arrive live as a fused text-delta before drop.
+      yield* persistEvent({
+        type: "message.updated",
+        occurredAt: t0,
+        payload: makeMessage("Hel", true, t0),
+      });
+      yield* persistEvent({
+        type: "turn-item.updated",
+        occurredAt: t0,
+        payload: makeReplyItem("Hel", true, t0),
+      });
+      const initialHighWater = yield* persistEvent({
+        type: "turn-item.updated",
+        occurredAt: t0,
+        payload: makeToolItem("item:resume-tool-1", 2, t0),
+      });
+      const preDropLive: ReadonlyArray<OrchestrationV2StoredEvent> = [
+        {
+          sequence: initialHighWater + 1,
+          commandId: null,
+          event: {
+            id: EventId.make("resume-delta:3"),
+            threadId,
+            type: "message.updated",
+            occurredAt: t1,
+            payload: makeMessage("Hello", true, t1),
+          },
+        },
+        {
+          sequence: initialHighWater + 2,
+          commandId: null,
+          event: {
+            id: EventId.make("resume-delta:4"),
+            threadId,
+            type: "turn-item.updated",
+            occurredAt: t1,
+            payload: makeReplyItem("Hello", true, t1),
+          },
+        },
+      ];
+
+      const makeLiveTailService = (
+        events: ReadonlyArray<OrchestrationV2StoredEvent>,
+        onAfterSequence?: (afterSequence: number | undefined) => void,
+      ) =>
+        ({
+          ensureLegacyTranscript: () => Effect.void,
+          streamStoredEventsFrom: (
+            input: Parameters<
+              ThreadManagement.ThreadManagementService["Service"]["streamStoredEventsFrom"]
+            >[0],
+          ) => {
+            onAfterSequence?.(input?.afterSequence);
+            const afterSequence = input?.afterSequence ?? 0;
+            return Stream.fromIterable(events.filter((event) => event.sequence > afterSequence));
+          },
+        }) as unknown as ThreadManagement.ThreadManagementService["Service"];
+
+      let preDropTailAfterSequence: number | undefined;
+      const preDropItems = yield* subscribeOrchestrationV2Thread({
+        threadId,
+        afterSequence: 0,
+        requestCompletionMarker: true,
+        acceptDedupedBodies: true,
+        acceptTextDeltas: true,
+      }).pipe(
+        Effect.flatMap(Stream.runCollect),
+        Effect.map((items) => Array.from(items)),
+        Effect.provideService(
+          ThreadManagement.ThreadManagementService,
+          makeLiveTailService(preDropLive, (afterSequence) => {
+            preDropTailAfterSequence = afterSequence;
+          }),
+        ),
+      );
+      assert.equal(preDropTailAfterSequence, initialHighWater);
+
+      // Persist the two pre-drop live events plus missed mid-turn events recorded while disconnected.
+      yield* persistEvent({
+        type: "message.updated",
+        occurredAt: t1,
+        payload: makeMessage("Hello", true, t1),
+      });
+      const dropSequence = yield* persistEvent({
+        type: "turn-item.updated",
+        occurredAt: t1,
+        payload: makeReplyItem("Hello", true, t1),
+      });
+      assert.equal(dropSequence, initialHighWater + 2);
+      yield* persistEvent({
+        type: "message.updated",
+        occurredAt: t2,
+        payload: makeMessage("Hello, ", true, t2),
+      });
+      yield* persistEvent({
+        type: "turn-item.updated",
+        occurredAt: t2,
+        payload: makeReplyItem("Hello, ", true, t2),
+      });
+      yield* persistEvent({
+        type: "turn-item.updated",
+        occurredAt: t2,
+        payload: makeToolItem("item:resume-tool-2", 3, t2),
+      });
+      yield* persistEvent({
+        type: "message.updated",
+        occurredAt: t3,
+        payload: makeMessage("Hello, world", true, t3),
+      });
+      yield* persistEvent({
+        type: "turn-item.updated",
+        occurredAt: t3,
+        payload: makeReplyItem("Hello, world", true, t3),
+      });
+      const replayEndSequence = yield* persistEvent({
+        type: "turn-item.updated",
+        occurredAt: t3,
+        payload: makeToolItem("item:resume-tool-3", 4, t3),
+      });
+
+      // Live tail events arriving after resume completes the turn.
+      const liveTail: ReadonlyArray<OrchestrationV2StoredEvent> = [
+        {
+          sequence: replayEndSequence + 1,
+          commandId: null,
+          event: {
+            id: EventId.make("resume-delta:live-msg"),
+            threadId,
+            type: "message.updated",
+            occurredAt: t4,
+            payload: makeMessage("Hello, world!", false, t4),
+          },
+        },
+        {
+          sequence: replayEndSequence + 2,
+          commandId: null,
+          event: {
+            id: EventId.make("resume-delta:live-item"),
+            threadId,
+            type: "turn-item.updated",
+            occurredAt: t4,
+            payload: makeReplyItem("Hello, world!", false, t4),
+          },
+        },
+      ];
+
+      let resumedTailAfterSequence: number | undefined;
+      const resumedItems = yield* subscribeOrchestrationV2Thread({
+        threadId,
+        afterSequence: dropSequence,
+        requestCompletionMarker: true,
+        acceptDedupedBodies: true,
+        acceptTextDeltas: true,
+      }).pipe(
+        Effect.flatMap(Stream.runCollect),
+        Effect.map((items) => Array.from(items)),
+        Effect.provideService(
+          ThreadManagement.ThreadManagementService,
+          makeLiveTailService(liveTail, (afterSequence) => {
+            resumedTailAfterSequence = afterSequence;
+          }),
+        ),
+      );
+      assert.equal(resumedTailAfterSequence, replayEndSequence);
+
+      // Unbroken legacy non-delta stream over the exact same sequence of events.
+      let legacyTailAfterSequence: number | undefined;
+      const legacyItems = yield* subscribeOrchestrationV2Thread({
+        threadId,
+        afterSequence: 0,
+        requestCompletionMarker: true,
+        acceptDedupedBodies: true,
+      }).pipe(
+        Effect.flatMap(Stream.runCollect),
+        Effect.map((items) => Array.from(items)),
+        Effect.provideService(
+          ThreadManagement.ThreadManagementService,
+          makeLiveTailService(liveTail, (afterSequence) => {
+            legacyTailAfterSequence = afterSequence;
+          }),
+        ),
+      );
+      assert.equal(legacyTailAfterSequence, replayEndSequence);
+
+      const codec = Schema.toCodecJson(OrchestrationV2ThreadStreamItem);
+      const wireRoundTrip = (items: ReadonlyArray<OrchestrationV2ThreadStreamItem>) =>
+        items.map((item) =>
+          Schema.decodeSync(codec)(JSON.parse(JSON.stringify(Schema.encodeSync(codec)(item)))),
+        );
+
+      const initialProjection: OrchestrationV2ThreadProjection = {
+        thread: {
+          id: threadId,
+          projectId,
+          title: "Resume delta test",
+          providerInstanceId: ProviderInstanceId.make("codex"),
+          modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "default" },
+          runtimeMode: "approval-required",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+          activeProviderThreadId: null,
+          lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+          forkedFrom: null,
+          createdBy: "user",
+          creationSource: "web",
+          createdAt: t0,
+          updatedAt: t0,
+          archivedAt: null,
+          deletedAt: null,
+          settledOverride: null,
+          settledAt: null,
+          lastVisitedAt: null,
+        },
+        runs: [],
+        attempts: [],
+        nodes: [],
+        messages: [],
+        turnItems: [],
+        visibleTurnItems: [],
+        checkpointScopes: [],
+        checkpoints: [],
+        plans: [],
+        subagents: [],
+        runtimeRequests: [],
+        contextHandoffs: [],
+        contextTransfers: [],
+        providerSessions: [],
+        providerThreads: [],
+        providerTurns: [],
+        updatedAt: t0,
+      };
+      const seed = applyThreadStreamItem(initialThreadStreamState, {
+        kind: "snapshot",
+        snapshotSequence: 0,
+        projection: initialProjection,
+      });
+
+      const afterDrop = wireRoundTrip(preDropItems).reduce(applyThreadStreamItem, seed);
+      const preDropSyncIndex = preDropItems.findIndex((item) => item.kind === "synchronized");
+      assert.isAbove(preDropSyncIndex, 0);
+      assert.equal(afterDrop.sequence, dropSequence);
+      assert.isTrue(
+        preDropItems
+          .slice(preDropSyncIndex + 1)
+          .some((item) => item.kind === "text-delta" && item.sequence === dropSequence),
+      );
+
+      const afterResume = wireRoundTrip(resumedItems).reduce(applyThreadStreamItem, afterDrop);
+      const legacyFinal = wireRoundTrip(legacyItems).reduce(applyThreadStreamItem, seed);
+
+      assert.isTrue(legacyItems.every((item) => item.kind !== "text-delta"));
+      const syncIndex = resumedItems.findIndex((item) => item.kind === "synchronized");
+      assert.isAbove(syncIndex, 0);
+      assert.isTrue(resumedItems.slice(0, syncIndex).some((item) => item.kind === "text-delta"));
+      assert.isTrue(
+        resumedItems
+          .slice(syncIndex + 1)
+          .some((item) => item.kind === "text-delta" && item.target === "message" && item.done),
+      );
+      assert.equal(afterResume.sequence, replayEndSequence + 2);
+      assert.deepEqual(afterResume.projection, legacyFinal.projection);
+    }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
+);
+
 // A prune pass can delete replayed rows after the boundary check; the read must not be trusted.
 it.effect.each(["thread", "shell"] as const)(
   "%s resume loads a snapshot when pruning advances during the replay read",
@@ -4007,4 +4561,798 @@ it.effect("getWorktreeThreadIds returns both active and archived threads owning 
     );
     assert.deepEqual(archivedOnlyResult.threadIds, [archivedOnlyOwnerId]);
   }).pipe(Effect.provide(Layer.fresh(layerOmittableShellTest)), Effect.scoped),
+);
+
+const serverConfigEventJsonCodec = Schema.toCodecJson(ServerConfigStreamEvent);
+const encodeServerConfigEventJson = Schema.encodeSync(serverConfigEventJsonCodec);
+const decodeServerConfigEventJson = Schema.decodeUnknownSync(serverConfigEventJsonCodec);
+const serverSettingsUpdateResultJsonCodec = Schema.toCodecJson(ServerSettingsUpdateResult);
+const encodeServerSettingsUpdateResultJson = Schema.encodeSync(serverSettingsUpdateResultJsonCodec);
+const decodeServerSettingsUpdateResultJson = Schema.decodeUnknownSync(
+  serverSettingsUpdateResultJsonCodec,
+);
+
+const compactConfigTags = [
+  WS_METHODS.subscribeServerConfig,
+  WS_METHODS.serverUpdateSettings,
+  WS_METHODS.serverUpsertKeybinding,
+  WS_METHODS.serverRemoveKeybinding,
+] as const;
+const compactConfigRpcs = WsRpcGroup.omit(
+  ...[...WsRpcGroup.requests.keys()].filter(
+    (
+      tag,
+    ): tag is Exclude<
+      keyof typeof RpcAuthorization.RPC_REQUIRED_SCOPES,
+      (typeof compactConfigTags)[number]
+    > => !(compactConfigTags as ReadonlyArray<string>).includes(tag),
+  ),
+);
+type CompactConfigRpcError = Rpc.ErrorExit<RpcGroup.Rpcs<typeof compactConfigRpcs>>;
+
+const makeCompactConfigResponseHandler =
+  (
+    streamQueues: ReadonlyMap<
+      RpcMessage.RequestId,
+      Queue.Queue<ServerConfigStreamEvent, CompactConfigRpcError>
+    >,
+    unaryReplies: Queue.Queue<readonly [string, unknown], CompactConfigRpcError>,
+  ) =>
+  (
+    response: RpcMessage.FromServer<RpcGroup.Rpcs<typeof compactConfigRpcs>>,
+  ): Effect.Effect<void> => {
+    if (response._tag === "Chunk") {
+      const target = streamQueues.get(response.requestId);
+      return target
+        ? Effect.forEach(
+            response.values,
+            (event) => Queue.offer(target, event as ServerConfigStreamEvent),
+            { discard: true },
+          )
+        : Effect.void;
+    }
+    if (response._tag === "Exit") {
+      const streamTarget = streamQueues.get(response.requestId);
+      if (streamTarget) {
+        return response.exit._tag === "Failure"
+          ? Queue.failCause(streamTarget, response.exit.cause).pipe(Effect.asVoid)
+          : Queue.failCause(
+              streamTarget,
+              Cause.die(`Subscription ${String(response.requestId)} ended unexpectedly`),
+            ).pipe(Effect.asVoid);
+      }
+      return response.exit._tag === "Success"
+        ? Queue.offer(unaryReplies, [String(response.requestId), response.exit.value]).pipe(
+            Effect.asVoid,
+          )
+        : Queue.failCause(unaryReplies, response.exit.cause).pipe(Effect.asVoid);
+    }
+    if (response._tag === "Defect") {
+      const cause = Cause.die(response.defect);
+      return Effect.forEach(streamQueues.values(), (queue) => Queue.failCause(queue, cause), {
+        discard: true,
+      }).pipe(Effect.andThen(Queue.failCause(unaryReplies, cause)), Effect.asVoid);
+    }
+    return Effect.void;
+  };
+
+it.effect(
+  "compact ServerConfig cuts bootstrap and settings-edit RX bytes while keeping exact parity with legacy clients",
+  () =>
+    Effect.gen(function* () {
+      const keybindings = yield* Keybindings.Keybindings;
+      yield* keybindings.syncDefaultKeybindingsOnStartup;
+
+      const claudeOptions: ReadonlyArray<ProviderOptionDescriptor> = [
+        {
+          id: "effort",
+          label: "Effort",
+          type: "select",
+          currentValue: "high",
+          description: "Controls reasoning depth and response latency.",
+          options: [
+            { id: "low", label: "Low" },
+            { id: "medium", label: "Medium" },
+            { id: "high", label: "High", isDefault: true },
+            { id: "max", label: "Max" },
+          ],
+        },
+        {
+          id: "fastMode",
+          label: "Fast mode",
+          type: "boolean",
+          currentValue: false,
+          description: "Use lower-latency routing when available.",
+        },
+        {
+          id: "contextWindow",
+          label: "Context window",
+          type: "select",
+          currentValue: "200k",
+          options: [
+            { id: "200k", label: "200K", isDefault: true },
+            { id: "1m", label: "1M" },
+          ],
+        },
+      ];
+      const codexOptions: ReadonlyArray<ProviderOptionDescriptor> = [
+        {
+          id: "reasoningEffort",
+          label: "Reasoning effort",
+          type: "select",
+          currentValue: "medium",
+          description: "Controls Codex reasoning token budget.",
+          options: [
+            { id: "low", label: "Low" },
+            { id: "medium", label: "Medium", isDefault: true },
+            { id: "high", label: "High" },
+            { id: "xhigh", label: "Extra high" },
+          ],
+        },
+        {
+          id: "serviceTier",
+          label: "Service tier",
+          type: "select",
+          currentValue: "default",
+          options: [
+            { id: "default", label: "Default", isDefault: true },
+            { id: "fast", label: "Fast" },
+          ],
+        },
+      ];
+      const antigravityOptions: ReadonlyArray<ProviderOptionDescriptor> = [
+        {
+          id: "thought_level",
+          label: "Thinking level",
+          type: "select",
+          currentValue: "medium",
+          description: "Controls thinking budget for Antigravity models.",
+          options: [
+            { id: "minimal", label: "Minimal" },
+            { id: "low", label: "Low" },
+            { id: "medium", label: "Medium", isDefault: true },
+            { id: "high", label: "High" },
+          ],
+        },
+      ];
+
+      const makeProvider = (
+        instanceId: string,
+        driver: string,
+        count: number,
+        optionDescriptors: ReadonlyArray<ProviderOptionDescriptor>,
+        checkedAt = "2026-11-01T00:00:00.000Z",
+      ): ServerProvider => ({
+        instanceId: ProviderInstanceId.make(instanceId),
+        driver: ProviderDriverKind.make(driver),
+        enabled: true,
+        installed: true,
+        version: "1.0.0",
+        status: "ready",
+        auth: { status: "authenticated" },
+        checkedAt,
+        models: Array.from({ length: count }, (_, index) => ({
+          slug: `${driver}-model-${index}`,
+          name: `${driver} Model ${index}`,
+          isCustom: false,
+          capabilities: { optionDescriptors },
+        })),
+        slashCommands: [],
+        skills: [],
+      });
+
+      const initialProviders: ReadonlyArray<ServerProvider> = [
+        makeProvider("claudeAgent", "claudeAgent", 10, claudeOptions),
+        makeProvider("codex", "codex", 8, codexOptions),
+        makeProvider("antigravity", "antigravity", 8, antigravityOptions),
+      ];
+      let currentProviders = initialProviders;
+      const providerChanges = yield* PubSub.unbounded<ReadonlyArray<ServerProvider>>();
+      const providerSubscribed = yield* Queue.unbounded<void>();
+      const providerPulled = yield* Queue.unbounded<void>();
+      const legacyEvents = yield* Queue.unbounded<ServerConfigStreamEvent, CompactConfigRpcError>();
+      const compactEvents = yield* Queue.unbounded<
+        ServerConfigStreamEvent,
+        CompactConfigRpcError
+      >();
+      const unaryReplies = yield* Queue.unbounded<
+        readonly [string, unknown],
+        CompactConfigRpcError
+      >();
+      const legacyRequestId = RpcMessage.RequestId("legacy-config");
+      const compactRequestId = RpcMessage.RequestId("compact-config");
+      const streamQueues = new Map([
+        [legacyRequestId, legacyEvents],
+        [compactRequestId, compactEvents],
+      ]);
+      const scopes = [AuthOrchestrationReadScope, AuthSettingsWriteScope];
+      const services = Layer.mergeAll(
+        layerUnusedConfigRpcServices,
+        Layer.mock(ExternalLauncher.ExternalLauncher)({
+          resolveAvailableEditors: () => Effect.succeed([]),
+          resolveSettledAvailableEditors: () => Effect.succeed([]),
+          resolveFileManagerRevealKind: () => Effect.undefined,
+          resolveSettledFileManagerRevealKind: () => Effect.undefined,
+        }),
+        Layer.mock(ProviderRegistry.ProviderRegistry)({
+          getProviders: Effect.sync(() => currentProviders),
+          streamChanges: Stream.unwrap(
+            PubSub.subscribe(providerChanges).pipe(
+              Effect.tap(() => Queue.offer(providerSubscribed, undefined)),
+              Effect.map((subscription) =>
+                Stream.fromSubscription(subscription).pipe(
+                  Stream.tap(() => Queue.offer(providerPulled, undefined)),
+                ),
+              ),
+            ),
+          ),
+        }),
+        Layer.mock(UsageLimitSources.UsageLimitSources)({ streamChanges: Stream.make([]) }),
+        Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({
+          resolveTargets: () => Effect.succeed([]),
+          resolveSettledTargets: () => Effect.succeed([]),
+        }),
+        Layer.mock(DirectEndpoints.DirectEndpoints)({
+          resolve: () => Effect.succeed([]),
+          resolveAvailable: () => Effect.succeed([]),
+        }),
+        Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+          scratchRoot: Effect.succeedNone,
+          namedProjectsRoot: process.cwd(),
+        }),
+        Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
+        Layer.mock(ServerEnvironment.ServerEnvironment)({
+          getDescriptor: Effect.succeed({
+            environmentId: EnvironmentId.make("compact-config-test"),
+            label: "Compact Config Test",
+            platform: { os: "linux", arch: "x64" },
+            serverVersion: "1.0.0",
+            capabilities: { repositoryIdentity: false },
+          }),
+        }),
+        Layer.mock(EnvironmentAuth.EnvironmentAuth)({
+          getDescriptor: () =>
+            Effect.succeed({
+              policy: "loopback-browser",
+              bootstrapMethods: [],
+              sessionMethods: ["browser-session-cookie"],
+              sessionCookieName: "compact-config-session",
+            }),
+        }),
+      );
+      const server = yield* RpcServer.makeNoSerialization(compactConfigRpcs, {
+        ...WS_RPC_SERVER_OPTIONS,
+        onFromServer: makeCompactConfigResponseHandler(streamQueues, unaryReplies),
+      }).pipe(
+        Effect.provide(
+          layerWsRpc(
+            {
+              sessionId: AuthSessionId.make("compact-test"),
+              subject: "compact-test",
+              method: "browser-session-cookie",
+              scopes,
+            },
+            {},
+            yield* ServerBrowser.ServerBrowser,
+            () => Effect.void,
+            { secretReferences: true },
+          ).pipe(Layer.provide(services), Layer.merge(RpcAuthorization.layer(scopes))),
+        ),
+      );
+
+      yield* server.write(0, {
+        _tag: "Request",
+        id: legacyRequestId,
+        tag: WS_METHODS.subscribeServerConfig,
+        payload: {},
+        headers: Headers.empty,
+      });
+      yield* server.write(0, {
+        _tag: "Request",
+        id: compactRequestId,
+        tag: WS_METHODS.subscribeServerConfig,
+        payload: {
+          keybindingsOverridesOnly: true,
+          keybindingsDefaultsDigest: KEYBINDINGS_DEFAULTS_DIGEST,
+          modelCapabilityProfiles: true,
+          sparseSettings: true,
+          settingsDefaultsDigest: SERVER_SETTINGS_DEFAULTS_DIGEST,
+          providerStatusDeltas: true,
+        },
+        headers: Headers.empty,
+      });
+
+      const legacyBootstrap = yield* Queue.take(legacyEvents);
+      const compactBootstrap = yield* Queue.take(compactEvents);
+      assert.equal(legacyBootstrap.type, "snapshot");
+      assert.equal(compactBootstrap.type, "compactSnapshot");
+      if (legacyBootstrap.type !== "snapshot" || compactBootstrap.type !== "compactSnapshot") {
+        return yield* Effect.die("Missing initial bootstrap snapshots");
+      }
+
+      const legacyBootstrapWire = JSON.stringify(encodeServerConfigEventJson(legacyBootstrap));
+      const compactBootstrapWire = JSON.stringify(encodeServerConfigEventJson(compactBootstrap));
+      const decodedCompactBootstrap = decodeServerConfigEventJson(JSON.parse(compactBootstrapWire));
+      assert.equal(decodedCompactBootstrap.type, "compactSnapshot");
+      if (decodedCompactBootstrap.type !== "compactSnapshot") {
+        return yield* Effect.die("Expected compactSnapshot after wire round-trip");
+      }
+      assert.deepEqual(decodedCompactBootstrap.config.keybindings, []);
+      assert.equal(decodedCompactBootstrap.config.keybindingsOverridesOnly, true);
+      assert.equal(
+        Object.keys(decodedCompactBootstrap.config.modelCapabilityProfiles ?? {}).length,
+        3,
+      );
+      assert.isDefined(decodedCompactBootstrap.config.sparseSettings);
+      assert.equal(decodedCompactBootstrap.config.sparseSettings?.idleCompaction, "onReturn");
+      assert.isAtMost(Object.keys(decodedCompactBootstrap.config.sparseSettings ?? {}).length, 3);
+
+      const expandedBootstrap = {
+        ...expandCompactServerConfig(decodedCompactBootstrap.config),
+        keybindings: mergeWithDefaultKeybindings(decodedCompactBootstrap.config.keybindings),
+      };
+      const { serverTime: _expandedServerTime, ...expandedWithoutTime } = expandedBootstrap;
+      const { serverTime: _legacyServerTime, ...legacyWithoutTime } = legacyBootstrap.config;
+      assert.deepEqual(expandedWithoutTime, legacyWithoutTime);
+      assert.isAtMost(
+        Buffer.byteLength(compactBootstrapWire),
+        Buffer.byteLength(legacyBootstrapWire) * 0.3,
+      );
+
+      yield* server.write(0, { _tag: "Ack", requestId: legacyRequestId });
+      yield* server.write(0, { _tag: "Ack", requestId: compactRequestId });
+
+      yield* server.write(0, {
+        _tag: "Request",
+        id: RpcMessage.RequestId("update-legacy"),
+        tag: WS_METHODS.serverUpdateSettings,
+        payload: { patch: { defaultAutoPull: true } },
+        headers: Headers.empty,
+      });
+      const [, legacyReplyValue] = yield* Queue.take(unaryReplies);
+      const legacySettingsEvent = yield* Queue.take(legacyEvents);
+      const compactSettingsEvent = yield* Queue.take(compactEvents);
+      yield* server.write(0, { _tag: "Ack", requestId: legacyRequestId });
+      yield* server.write(0, { _tag: "Ack", requestId: compactRequestId });
+
+      yield* server.write(0, {
+        _tag: "Request",
+        id: RpcMessage.RequestId("update-compact"),
+        tag: WS_METHODS.serverUpdateSettings,
+        payload: {
+          patch: { enableProviderUpdateChecks: false },
+          sparseResult: true,
+          settingsDefaultsDigest: SERVER_SETTINGS_DEFAULTS_DIGEST,
+        },
+        headers: Headers.empty,
+      });
+      const [, compactReplyValue] = yield* Queue.take(unaryReplies);
+      const legacySettingsEvent2 = yield* Queue.take(legacyEvents);
+      const compactSettingsEvent2 = yield* Queue.take(compactEvents);
+      yield* server.write(0, { _tag: "Ack", requestId: legacyRequestId });
+      yield* server.write(0, { _tag: "Ack", requestId: compactRequestId });
+
+      assert.equal(legacySettingsEvent.type, "settingsUpdated");
+      assert.equal(compactSettingsEvent.type, "settingsPatched");
+      assert.equal(legacySettingsEvent2.type, "settingsUpdated");
+      assert.equal(compactSettingsEvent2.type, "settingsPatched");
+      if (
+        legacySettingsEvent.type !== "settingsUpdated" ||
+        compactSettingsEvent.type !== "settingsPatched" ||
+        legacySettingsEvent2.type !== "settingsUpdated" ||
+        compactSettingsEvent2.type !== "settingsPatched"
+      ) {
+        return yield* Effect.die("Expected settings update events");
+      }
+
+      const afterFirstPatch = applyServerSettingsWirePatch(
+        expandedBootstrap.settings,
+        compactSettingsEvent.payload,
+      );
+      assert.deepEqual(afterFirstPatch, legacySettingsEvent.payload.settings);
+      const afterSecondPatch = applyServerSettingsWirePatch(
+        afterFirstPatch,
+        compactSettingsEvent2.payload,
+      );
+      assert.deepEqual(afterSecondPatch, legacySettingsEvent2.payload.settings);
+
+      const legacyFirstReplyWire = JSON.stringify(
+        encodeServerSettingsUpdateResultJson(legacyReplyValue as never),
+      );
+      assert.isUndefined((JSON.parse(legacyFirstReplyWire) as Record<string, unknown>)._tag);
+      assert.deepEqual(
+        decodeServerSettingsUpdateResultJson(JSON.parse(legacyFirstReplyWire)),
+        legacySettingsEvent.payload.settings,
+      );
+
+      // Encode an unmarked full reply for the same second edit so the size ratio isolates compaction.
+      const legacyReplyWire = JSON.stringify(
+        encodeServerSettingsUpdateResultJson(legacySettingsEvent2.payload.settings),
+      );
+      assert.isUndefined((JSON.parse(legacyReplyWire) as Record<string, unknown>)._tag);
+      const compactReplyWire = JSON.stringify(
+        encodeServerSettingsUpdateResultJson(compactReplyValue as never),
+      );
+      assert.deepEqual(
+        decodeServerSettingsUpdateResultJson(JSON.parse(compactReplyWire)),
+        legacySettingsEvent2.payload.settings,
+      );
+
+      const legacyEditRxBytes =
+        Buffer.byteLength(legacyReplyWire) +
+        Buffer.byteLength(JSON.stringify(encodeServerConfigEventJson(legacySettingsEvent2)));
+      const compactEditRxBytes =
+        Buffer.byteLength(compactReplyWire) +
+        Buffer.byteLength(JSON.stringify(encodeServerConfigEventJson(compactSettingsEvent2)));
+      assert.isAtMost(compactEditRxBytes, legacyEditRxBytes * 0.25);
+
+      yield* server.write(0, {
+        _tag: "Request",
+        id: RpcMessage.RequestId("upsert-kb"),
+        tag: WS_METHODS.serverUpsertKeybinding,
+        payload: {
+          key: "mod+d",
+          command: "diff.toggle",
+          when: "false",
+          replace: { key: "mod+d", command: "diff.toggle", when: "!terminalFocus" },
+          overridesOnly: true,
+          keybindingsDefaultsDigest: KEYBINDINGS_DEFAULTS_DIGEST,
+        },
+        headers: Headers.empty,
+      });
+      const [, upsertReply] = yield* Queue.take(unaryReplies);
+      const legacyKbEvent = yield* Queue.take(legacyEvents);
+      const compactKbEvent = yield* Queue.take(compactEvents);
+      yield* server.write(0, { _tag: "Ack", requestId: legacyRequestId });
+      yield* server.write(0, { _tag: "Ack", requestId: compactRequestId });
+
+      assert.equal(legacyKbEvent.type, "keybindingsUpdated");
+      assert.equal(compactKbEvent.type, "keybindingsUpdated");
+      if (
+        legacyKbEvent.type !== "keybindingsUpdated" ||
+        compactKbEvent.type !== "keybindingsUpdated"
+      ) {
+        return yield* Effect.die("Expected keybindingsUpdated");
+      }
+      assert.equal(compactKbEvent.payload.keybindings.length, 1);
+      assert.equal(compactKbEvent.payload.overridesOnly, true);
+      assert.deepEqual(
+        (upsertReply as { readonly keybindings: unknown }).keybindings,
+        compactKbEvent.payload.keybindings,
+      );
+      assert.equal((upsertReply as { readonly overridesOnly?: boolean }).overridesOnly, true);
+      assert.equal(
+        mergeWithDefaultKeybindings(compactKbEvent.payload.keybindings).length,
+        DEFAULT_RESOLVED_KEYBINDINGS.length,
+      );
+      assert.deepEqual(
+        mergeWithDefaultKeybindings(compactKbEvent.payload.keybindings).filter(
+          (rule) => rule.command === "diff.toggle",
+        ),
+        legacyKbEvent.payload.keybindings.filter((rule) => rule.command === "diff.toggle"),
+      );
+
+      yield* Queue.take(providerSubscribed);
+      yield* Queue.take(providerSubscribed);
+      const updatedProviders: ReadonlyArray<ServerProvider> = [
+        makeProvider("claudeAgent", "claudeAgent", 11, claudeOptions, "2026-11-01T00:05:00.000Z"),
+        initialProviders[1]!,
+        initialProviders[2]!,
+      ];
+      currentProviders = updatedProviders;
+      yield* PubSub.publish(providerChanges, updatedProviders);
+      yield* Queue.take(providerPulled);
+      yield* Queue.take(providerPulled);
+      yield* TestClock.adjust("1 second");
+
+      const legacyProviderEvent = yield* Queue.take(legacyEvents);
+      const compactProviderEvent = yield* Queue.take(compactEvents);
+      assert.equal(legacyProviderEvent.type, "providerStatuses");
+      assert.equal(compactProviderEvent.type, "providerStatusDeltas");
+      if (
+        legacyProviderEvent.type !== "providerStatuses" ||
+        compactProviderEvent.type !== "providerStatusDeltas"
+      ) {
+        return yield* Effect.die("Expected provider status events");
+      }
+      assert.isDefined(compactProviderEvent.payload.modelCapabilityProfiles);
+      const expandedDeltaProviders = applyServerProviderDeltas(
+        expandedBootstrap.providers,
+        expandProviderModelCapabilities(
+          compactProviderEvent.payload.providers,
+          compactProviderEvent.payload.modelCapabilityProfiles,
+        ),
+      );
+      assert.deepEqual(expandedDeltaProviders, legacyProviderEvent.payload.providers);
+
+      yield* server.write(0, { _tag: "Interrupt", requestId: legacyRequestId, interruptors: [] });
+      yield* server.write(0, { _tag: "Interrupt", requestId: compactRequestId, interruptors: [] });
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          Layer.fresh(layerConfigSources),
+          Layer.mock(PreviewAutomationBroker.PreviewAutomationBroker)({}),
+          Layer.mock(ServerBrowser.ServerBrowser)({}),
+        ),
+      ),
+      Effect.scoped,
+    ),
+);
+
+it.effect(
+  "falls back to full settings and keybindings when defaults digests are missing or mismatched",
+  () =>
+    Effect.gen(function* () {
+      const keybindings = yield* Keybindings.Keybindings;
+      yield* keybindings.syncDefaultKeybindingsOnStartup;
+
+      const sharedOptions: ReadonlyArray<ProviderOptionDescriptor> = [
+        {
+          id: "effort",
+          label: "Effort",
+          type: "select",
+          currentValue: "high",
+          options: [
+            { id: "low", label: "Low" },
+            { id: "high", label: "High", isDefault: true },
+          ],
+        },
+      ];
+      const providers: ReadonlyArray<ServerProvider> = [
+        {
+          instanceId: ProviderInstanceId.make("claudeAgent"),
+          driver: ProviderDriverKind.make("claudeAgent"),
+          enabled: true,
+          installed: true,
+          version: "1.0.0",
+          status: "ready",
+          auth: { status: "authenticated" },
+          checkedAt: "2026-11-01T00:00:00.000Z",
+          models: [
+            {
+              slug: "claude-a",
+              name: "Claude A",
+              isCustom: false,
+              capabilities: { optionDescriptors: sharedOptions },
+            },
+            {
+              slug: "claude-b",
+              name: "Claude B",
+              isCustom: false,
+              capabilities: { optionDescriptors: sharedOptions },
+            },
+          ],
+          slashCommands: [],
+          skills: [],
+        },
+      ];
+
+      const missingEvents = yield* Queue.unbounded<
+        ServerConfigStreamEvent,
+        CompactConfigRpcError
+      >();
+      const mismatchedEvents = yield* Queue.unbounded<
+        ServerConfigStreamEvent,
+        CompactConfigRpcError
+      >();
+      const unaryReplies = yield* Queue.unbounded<
+        readonly [string, unknown],
+        CompactConfigRpcError
+      >();
+      const missingRequestId = RpcMessage.RequestId("missing-digest-config");
+      const mismatchedRequestId = RpcMessage.RequestId("mismatched-digest-config");
+      const streamQueues = new Map([
+        [missingRequestId, missingEvents],
+        [mismatchedRequestId, mismatchedEvents],
+      ]);
+      const scopes = [AuthOrchestrationReadScope, AuthSettingsWriteScope];
+      const services = Layer.mergeAll(
+        layerUnusedConfigRpcServices,
+        Layer.mock(ExternalLauncher.ExternalLauncher)({
+          resolveAvailableEditors: () => Effect.succeed([]),
+          resolveSettledAvailableEditors: () => Effect.succeed([]),
+          resolveFileManagerRevealKind: () => Effect.undefined,
+          resolveSettledFileManagerRevealKind: () => Effect.undefined,
+        }),
+        Layer.mock(ProviderRegistry.ProviderRegistry)({
+          getProviders: Effect.succeed(providers),
+          streamChanges: Stream.never,
+        }),
+        Layer.mock(UsageLimitSources.UsageLimitSources)({ streamChanges: Stream.make([]) }),
+        Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({
+          resolveTargets: () => Effect.succeed([]),
+          resolveSettledTargets: () => Effect.succeed([]),
+        }),
+        Layer.mock(DirectEndpoints.DirectEndpoints)({
+          resolve: () => Effect.succeed([]),
+          resolveAvailable: () => Effect.succeed([]),
+        }),
+        Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+          scratchRoot: Effect.succeedNone,
+          namedProjectsRoot: process.cwd(),
+        }),
+        Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
+        Layer.mock(ServerEnvironment.ServerEnvironment)({
+          getDescriptor: Effect.succeed({
+            environmentId: EnvironmentId.make("digest-mismatch-test"),
+            label: "Digest Mismatch Test",
+            platform: { os: "linux", arch: "x64" },
+            serverVersion: "1.0.0",
+            capabilities: { repositoryIdentity: false },
+          }),
+        }),
+        Layer.mock(EnvironmentAuth.EnvironmentAuth)({
+          getDescriptor: () =>
+            Effect.succeed({
+              policy: "loopback-browser",
+              bootstrapMethods: [],
+              sessionMethods: ["browser-session-cookie"],
+              sessionCookieName: "digest-mismatch-session",
+            }),
+        }),
+      );
+      const server = yield* RpcServer.makeNoSerialization(compactConfigRpcs, {
+        ...WS_RPC_SERVER_OPTIONS,
+        onFromServer: makeCompactConfigResponseHandler(streamQueues, unaryReplies),
+      }).pipe(
+        Effect.provide(
+          layerWsRpc(
+            {
+              sessionId: AuthSessionId.make("digest-mismatch"),
+              subject: "digest-mismatch",
+              method: "browser-session-cookie",
+              scopes,
+            },
+            {},
+            yield* ServerBrowser.ServerBrowser,
+            () => Effect.void,
+            { secretReferences: true },
+          ).pipe(Layer.provide(services), Layer.merge(RpcAuthorization.layer(scopes))),
+        ),
+      );
+
+      yield* server.write(0, {
+        _tag: "Request",
+        id: missingRequestId,
+        tag: WS_METHODS.subscribeServerConfig,
+        payload: {
+          keybindingsOverridesOnly: true,
+          sparseSettings: true,
+        },
+        headers: Headers.empty,
+      });
+      yield* server.write(0, {
+        _tag: "Request",
+        id: mismatchedRequestId,
+        tag: WS_METHODS.subscribeServerConfig,
+        payload: {
+          keybindingsOverridesOnly: true,
+          keybindingsDefaultsDigest: "0000000000000000",
+          modelCapabilityProfiles: true,
+          sparseSettings: true,
+          settingsDefaultsDigest: "ffffffffffffffff",
+        },
+        headers: Headers.empty,
+      });
+
+      const missingBootstrap = yield* Queue.take(missingEvents);
+      const mismatchedBootstrap = yield* Queue.take(mismatchedEvents);
+      assert.equal(missingBootstrap.type, "snapshot");
+      assert.equal(mismatchedBootstrap.type, "compactSnapshot");
+      if (missingBootstrap.type !== "snapshot" || mismatchedBootstrap.type !== "compactSnapshot") {
+        return yield* Effect.die("Expected fallback bootstrap events");
+      }
+      assert.deepEqual(missingBootstrap.config.keybindings, DEFAULT_RESOLVED_KEYBINDINGS);
+      assert.deepEqual(mismatchedBootstrap.config.keybindings, DEFAULT_RESOLVED_KEYBINDINGS);
+      assert.isUndefined(mismatchedBootstrap.config.keybindingsOverridesOnly);
+      assert.isUndefined(mismatchedBootstrap.config.sparseSettings);
+      assert.deepEqual(mismatchedBootstrap.config.settings, missingBootstrap.config.settings);
+      assert.isDefined(mismatchedBootstrap.config.modelCapabilityProfiles);
+
+      yield* server.write(0, { _tag: "Ack", requestId: missingRequestId });
+      yield* server.write(0, { _tag: "Ack", requestId: mismatchedRequestId });
+
+      yield* server.write(0, {
+        _tag: "Request",
+        id: RpcMessage.RequestId("update-missing-digest"),
+        tag: WS_METHODS.serverUpdateSettings,
+        payload: { patch: { defaultAutoPull: true }, sparseResult: true },
+        headers: Headers.empty,
+      });
+      const [, missingUpdateReply] = yield* Queue.take(unaryReplies);
+      const missingSettingsEvent = yield* Queue.take(missingEvents);
+      const mismatchedSettingsEvent = yield* Queue.take(mismatchedEvents);
+      yield* server.write(0, { _tag: "Ack", requestId: missingRequestId });
+      yield* server.write(0, { _tag: "Ack", requestId: mismatchedRequestId });
+
+      yield* server.write(0, {
+        _tag: "Request",
+        id: RpcMessage.RequestId("update-mismatched-digest"),
+        tag: WS_METHODS.serverUpdateSettings,
+        payload: {
+          patch: { enableProviderUpdateChecks: false },
+          sparseResult: true,
+          settingsDefaultsDigest: "ffffffffffffffff",
+        },
+        headers: Headers.empty,
+      });
+      const [, mismatchedUpdateReply] = yield* Queue.take(unaryReplies);
+      const missingSettingsEvent2 = yield* Queue.take(missingEvents);
+      const mismatchedSettingsEvent2 = yield* Queue.take(mismatchedEvents);
+      yield* server.write(0, { _tag: "Ack", requestId: missingRequestId });
+      yield* server.write(0, { _tag: "Ack", requestId: mismatchedRequestId });
+
+      assert.equal(missingSettingsEvent.type, "settingsUpdated");
+      assert.equal(mismatchedSettingsEvent.type, "settingsUpdated");
+      assert.equal(missingSettingsEvent2.type, "settingsUpdated");
+      assert.equal(mismatchedSettingsEvent2.type, "settingsUpdated");
+
+      const missingReplyWire = JSON.parse(
+        JSON.stringify(encodeServerSettingsUpdateResultJson(missingUpdateReply as never)),
+      ) as Record<string, unknown>;
+      const mismatchedReplyWire = JSON.parse(
+        JSON.stringify(encodeServerSettingsUpdateResultJson(mismatchedUpdateReply as never)),
+      ) as Record<string, unknown>;
+      assert.isUndefined(missingReplyWire._tag);
+      assert.isUndefined(mismatchedReplyWire._tag);
+      assert.equal(missingReplyWire.defaultAutoPull, true);
+      assert.equal(mismatchedReplyWire.enableProviderUpdateChecks, false);
+
+      yield* server.write(0, {
+        _tag: "Request",
+        id: RpcMessage.RequestId("upsert-mismatched-digest"),
+        tag: WS_METHODS.serverUpsertKeybinding,
+        payload: {
+          key: "mod+alt+y",
+          command: "terminal.toggle",
+          replace: { key: "mod+j", command: "terminal.toggle" },
+          overridesOnly: true,
+          keybindingsDefaultsDigest: "0000000000000000",
+        },
+        headers: Headers.empty,
+      });
+      const [, mismatchedUpsertReply] = yield* Queue.take(unaryReplies);
+      const missingKbEvent = yield* Queue.take(missingEvents);
+      const mismatchedKbEvent = yield* Queue.take(mismatchedEvents);
+      yield* server.write(0, { _tag: "Ack", requestId: missingRequestId });
+      yield* server.write(0, { _tag: "Ack", requestId: mismatchedRequestId });
+
+      assert.equal(missingKbEvent.type, "keybindingsUpdated");
+      assert.equal(mismatchedKbEvent.type, "keybindingsUpdated");
+      if (
+        missingKbEvent.type !== "keybindingsUpdated" ||
+        mismatchedKbEvent.type !== "keybindingsUpdated"
+      ) {
+        return yield* Effect.die("Expected full keybindingsUpdated events");
+      }
+      assert.isUndefined(missingKbEvent.payload.overridesOnly);
+      assert.isUndefined(mismatchedKbEvent.payload.overridesOnly);
+      assert.equal(missingKbEvent.payload.keybindings.length, DEFAULT_RESOLVED_KEYBINDINGS.length);
+      assert.equal(
+        mismatchedKbEvent.payload.keybindings.length,
+        DEFAULT_RESOLVED_KEYBINDINGS.length,
+      );
+      const upsertResult = mismatchedUpsertReply as {
+        readonly keybindings: ReadonlyArray<unknown>;
+        readonly overridesOnly?: boolean;
+      };
+      assert.isUndefined(upsertResult.overridesOnly);
+      assert.equal(upsertResult.keybindings.length, DEFAULT_RESOLVED_KEYBINDINGS.length);
+
+      yield* server.write(0, { _tag: "Interrupt", requestId: missingRequestId, interruptors: [] });
+      yield* server.write(0, {
+        _tag: "Interrupt",
+        requestId: mismatchedRequestId,
+        interruptors: [],
+      });
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          Layer.fresh(layerConfigSources),
+          Layer.mock(PreviewAutomationBroker.PreviewAutomationBroker)({}),
+          Layer.mock(ServerBrowser.ServerBrowser)({}),
+        ),
+      ),
+      Effect.scoped,
+    ),
 );

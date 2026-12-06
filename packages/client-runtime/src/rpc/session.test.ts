@@ -1,17 +1,30 @@
 import {
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  SERVER_SETTINGS_DEFAULTS_DIGEST,
   ServerConfig,
   type ServerConfig as ServerConfigType,
   ServerConfigStreamEvent,
   type ServerConfigStreamEvent as ServerConfigStreamEventType,
   WS_METHODS,
   UsageLimitSourceId,
+  compactProviderModelCapabilities,
+  diffServerSettingsWire,
+  encodeSparseServerSettings,
 } from "@t3tools/contracts";
-import { splitSocketFrame } from "@t3tools/shared/socketFrameParts";
+import {
+  DEFAULT_RESOLVED_KEYBINDINGS,
+  KEYBINDINGS_DEFAULTS_DIGEST,
+  compileResolvedKeybindingsConfig,
+} from "@t3tools/shared/keybindings";
+import { DEFAULT_SOCKET_ACK_WINDOW, splitSocketFrame } from "@t3tools/shared/socketFrameParts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -159,8 +172,17 @@ const RpcRequest = Schema.TaggedStruct("Request", {
   payload: Schema.Unknown,
   tag: Schema.String,
 });
+const RpcAck = Schema.TaggedStruct("Ack", {
+  requestId: Schema.Union([Schema.String, Schema.Number]),
+});
 const decodeJson = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
 const isRpcRequest = Schema.is(RpcRequest);
+const isRpcAck = Schema.is(RpcAck);
+const sentAcks = (socket: TestWebSocket, requestId: string | number) =>
+  socket.sent
+    .map((message) => decodeJson(message))
+    .filter(isRpcAck)
+    .filter((ack) => String(ack.requestId) === String(requestId));
 const encodeJson = Schema.encodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
 const encodeServerConfig = Schema.encodeSync(ServerConfig);
 const encodeServerConfigStreamEvent = Schema.encodeSync(ServerConfigStreamEvent);
@@ -367,7 +389,9 @@ describe("RpcSessionFactory", () => {
       const readyFiber = yield* Effect.forkChild(session.ready);
       const socket = yield* awaitSocket(sockets);
 
-      expect(socket.url).toBe(`${PREPARED.socketUrl}&frameParts=1`);
+      expect(socket.url).toBe(
+        `${PREPARED.socketUrl}&frameParts=1&ackWindow=${DEFAULT_SOCKET_ACK_WINDOW}`,
+      );
       socket.open();
       yield* completeInitialConfig(socket);
       yield* Fiber.join(readyFiber);
@@ -922,5 +946,696 @@ describe("RpcSessionFactory", () => {
       expect(config.issues).toEqual([]);
       expect(config.availableEditors).toEqual(["zed"]);
     }),
+  );
+
+  it.effect("preserves RPC tracing fields on outgoing requests inside an active span", () =>
+    Effect.gen(function* () {
+      const { factory, sockets } = yield* makeFactory();
+      const session = yield* factory.connect(PREPARED);
+      const readyFiber = yield* Effect.forkChild(session.ready);
+      const socket = yield* awaitSocket(sockets);
+      socket.open();
+      yield* completeInitialConfig(socket);
+      yield* Fiber.join(readyFiber);
+
+      const probeFiber = yield* session.probe.pipe(
+        Effect.withSpan("test.caller"),
+        Effect.forkChild,
+      );
+      const probeRequest = yield* awaitRequest(socket, 1);
+      socket.serverMessage(
+        encodeJson({
+          _tag: "Exit",
+          requestId: probeRequest.id,
+          exit: { _tag: "Success", value: {} },
+        }),
+      );
+      yield* Fiber.join(probeFiber);
+
+      const rawRequests = socket.sent
+        .map((message) => decodeJson(message))
+        .filter(
+          (message): message is Record<string, unknown> =>
+            typeof message === "object" &&
+            message !== null &&
+            "_tag" in message &&
+            message._tag === "Request",
+        );
+      expect(rawRequests).toHaveLength(2);
+      const probeRaw = rawRequests[1];
+      expect(typeof probeRaw?.traceId).toBe("string");
+      expect(typeof probeRaw?.spanId).toBe("string");
+      expect(typeof probeRaw?.sampled).toBe("boolean");
+    }),
+  );
+
+  it.effect(
+    "suppresses client Ping frames during active traffic while preserving idle pings and timeout",
+    () =>
+      Effect.gen(function* () {
+        const { factory, sockets } = yield* makeFactory();
+        const session = yield* factory.connect(PREPARED);
+        const readyFiber = yield* Effect.forkChild(session.ready);
+        const closedFiber = yield* Effect.forkChild(Effect.flip(session.closed));
+        const socket = yield* awaitSocket(sockets);
+        socket.open();
+        yield* completeInitialConfig(socket);
+        yield* Fiber.join(readyFiber);
+        yield* TestClock.adjust(0);
+
+        const sentPings = () => socket.sent.filter((frame) => frame === '{"_tag":"Ping"}');
+        for (let tick = 0; tick < 5; tick++) {
+          yield* TestClock.adjust("4 seconds");
+          socket.serverMessage(encodeJson({ _tag: "Pong" }));
+          yield* TestClock.adjust(0);
+        }
+        expect(sentPings()).toHaveLength(0);
+
+        yield* TestClock.adjust("5 seconds");
+        expect(sentPings()).toHaveLength(1);
+        socket.serverMessage(encodeJson({ _tag: "Pong" }));
+        yield* TestClock.adjust(0);
+        expect(closedFiber.pollUnsafe()).toBeUndefined();
+
+        yield* TestClock.adjust("15 seconds");
+        expect(yield* Fiber.join(closedFiber)).toMatchObject({
+          _tag: "ConnectionTransientError",
+          reason: "transport",
+          detail:
+            "Test environment stopped responding for 15s. It may be overloaded, asleep, or off the network.",
+        });
+      }),
+  );
+
+  it.effect(
+    "probes instead of timing out when timer throttling delays a suppressed 10s ping tick",
+    () =>
+      Effect.gen(function* () {
+        const baseClock = yield* Clock.Clock;
+        let extraSleepDelayMs = 0;
+        const throttledClock: Clock.Clock = {
+          ...baseClock,
+          sleep: (duration) => {
+            const millis = Duration.toMillis(duration);
+            if (extraSleepDelayMs > 0 && Number.isFinite(millis)) {
+              const extra = extraSleepDelayMs;
+              extraSleepDelayMs = 0;
+              return baseClock.sleep(Duration.millis(millis + extra));
+            }
+            return baseClock.sleep(duration);
+          },
+        };
+
+        const { factory, sockets } = yield* makeFactory({ pingInterval: "10 seconds" });
+        const session = yield* factory
+          .connect(PREPARED)
+          .pipe(Effect.provideService(Clock.Clock, throttledClock));
+        const readyFiber = yield* Effect.forkChild(session.ready);
+        const closedFiber = yield* Effect.forkChild(Effect.flip(session.closed));
+        const socket = yield* awaitSocket(sockets);
+        socket.open();
+        yield* completeInitialConfig(socket);
+        yield* Fiber.join(readyFiber);
+        yield* TestClock.adjust(0);
+
+        const sentPings = () => socket.sent.filter((frame) => frame === '{"_tag":"Ping"}');
+
+        // Suppress the 10s tick with an inbound frame at 7s, then throttle the next wake by +16s.
+        yield* TestClock.adjust("7 seconds");
+        socket.serverMessage(encodeJson({ _tag: "Pong" }));
+        yield* TestClock.adjust(0);
+        extraSleepDelayMs = 16_000;
+        yield* TestClock.adjust("3 seconds");
+        expect(sentPings()).toHaveLength(0);
+
+        // Waking 26s after the last frame with no ping sent yet must probe, not drop the socket.
+        yield* TestClock.adjust("23 seconds");
+        expect(sentPings()).toHaveLength(1);
+        expect(closedFiber.pollUnsafe()).toBeUndefined();
+
+        socket.serverMessage(encodeJson({ _tag: "Pong" }));
+        yield* TestClock.adjust(0);
+
+        // Active suppression covers the full 10s interval before probing again.
+        yield* TestClock.adjust("9 seconds");
+        expect(sentPings()).toHaveLength(1);
+        expect(closedFiber.pollUnsafe()).toBeUndefined();
+
+        yield* TestClock.adjust("1 second");
+        expect(sentPings()).toHaveLength(2);
+        expect(closedFiber.pollUnsafe()).toBeUndefined();
+
+        yield* TestClock.adjust("10 seconds");
+        expect(yield* Fiber.join(closedFiber)).toMatchObject({
+          _tag: "ConnectionTransientError",
+          reason: "transport",
+          detail:
+            "Test environment stopped responding for 15s. It may be overloaded, asleep, or off the network.",
+        });
+      }),
+  );
+
+  it.effect(
+    "coalesces count-windowed stream Acks when wsAckWindow is advertised while keeping byte-windowed terminal streams 1-for-1",
+    () =>
+      Effect.gen(function* () {
+        const ackWindowConfig = {
+          ...ENCODED_SERVER_CONFIG,
+          environment: {
+            ...ENCODED_SERVER_CONFIG.environment,
+            capabilities: {
+              ...ENCODED_SERVER_CONFIG.environment.capabilities,
+              wsAckWindow: 4,
+            },
+          },
+        };
+        const { factory, sockets } = yield* makeFactory();
+        const session = yield* factory.connect(PREPARED);
+        const readyFiber = yield* Effect.forkChild(session.ready);
+        const socket = yield* awaitSocket(sockets);
+        socket.open();
+        yield* completeInitialConfig(socket, ackWindowConfig);
+        yield* Fiber.join(readyFiber);
+
+        const receivedConfig = yield* Queue.unbounded<ServerConfigStreamEventType>();
+        const configFiber = yield* session.client[WS_METHODS.subscribeServerConfig]({
+          omitKeybindings: true,
+        }).pipe(
+          Stream.runForEach((event) => Queue.offer(receivedConfig, event)),
+          Effect.forkChild,
+        );
+        const configRequest = yield* awaitRequest(socket, 1);
+        for (let index = 0; index < 16; index++) {
+          socket.serverMessage(
+            encodeJson({
+              _tag: "Chunk",
+              requestId: configRequest.id,
+              values: [
+                {
+                  version: 1,
+                  type: "keybindingsUpdated",
+                  payload: { keybindings: [], issues: [] },
+                },
+              ],
+            }),
+          );
+          yield* Queue.take(receivedConfig);
+        }
+        yield* TestClock.adjust(0);
+        expect(sentAcks(socket, configRequest.id)).toHaveLength(4);
+        yield* Fiber.interrupt(configFiber);
+
+        let requestIndex = 2;
+        for (const terminalStream of [
+          session.client[WS_METHODS.terminalAttach]({
+            threadId: "thread-1",
+            terminalId: "default",
+          }),
+          session.client[WS_METHODS.terminalObserve]({
+            threadId: "thread-1",
+            terminalId: "default",
+          }),
+        ]) {
+          const receivedTerminal = yield* Queue.unbounded<unknown>();
+          const terminalFiber = yield* terminalStream.pipe(
+            Stream.runForEach((event) => Queue.offer(receivedTerminal, event)),
+            Effect.forkChild,
+          );
+          const terminalRequest = yield* awaitRequest(socket, requestIndex++);
+          for (const [index, data] of ["hello", "x".repeat(40 * 1024)].entries()) {
+            socket.serverMessage(
+              encodeJson({
+                _tag: "Chunk",
+                requestId: terminalRequest.id,
+                values: [
+                  {
+                    type: "output",
+                    threadId: "thread-1",
+                    terminalId: "default",
+                    data,
+                  },
+                ],
+              }),
+            );
+            yield* Queue.take(receivedTerminal);
+            yield* TestClock.adjust(0);
+            expect(sentAcks(socket, terminalRequest.id)).toHaveLength(index + 1);
+          }
+          yield* Fiber.interrupt(terminalFiber);
+        }
+      }),
+  );
+
+  it.effect("activates Ack batching from chunk 1 when descriptor advertises wsAckWindow", () =>
+    Effect.gen(function* () {
+      const ackWindowDescriptor = {
+        ...SERVER_CONFIG.environment,
+        capabilities: {
+          ...SERVER_CONFIG.environment.capabilities,
+          wsAckWindow: 4,
+        },
+      };
+      const ackWindowConfig = {
+        ...ENCODED_SERVER_CONFIG,
+        environment: {
+          ...ENCODED_SERVER_CONFIG.environment,
+          capabilities: {
+            ...ENCODED_SERVER_CONFIG.environment.capabilities,
+            wsAckWindow: 4,
+          },
+        },
+      };
+      const { factory, sockets } = yield* makeFactory();
+      const session = yield* factory.connect({ ...PREPARED, descriptor: ackWindowDescriptor });
+      const readyFiber = yield* Effect.forkChild(session.ready);
+      const socket = yield* awaitSocket(sockets);
+      socket.open();
+      yield* completeInitialConfig(socket, ackWindowConfig);
+      yield* Fiber.join(readyFiber);
+      yield* TestClock.adjust(0);
+
+      const request0 = yield* awaitRequest(socket, 0);
+      expect(sentAcks(socket, request0.id)).toHaveLength(0);
+
+      const observed = yield* Queue.unbounded<ServerConfigStreamEventType>();
+      const subscriber = yield* session.subscribeServerConfig({}).pipe(
+        Stream.runForEach((event) => Queue.offer(observed, event)),
+        Effect.forkChild,
+      );
+      expect((yield* Queue.take(observed)).type).toBe("snapshot");
+
+      for (let index = 0; index < 3; index++) {
+        yield* publishConfigEvents(socket, [
+          { version: 1, type: "keybindingsUpdated", payload: { keybindings: [], issues: [] } },
+        ]);
+        yield* Queue.take(observed);
+      }
+      yield* TestClock.adjust(0);
+      expect(sentAcks(socket, request0.id)).toHaveLength(1);
+      yield* Fiber.interrupt(subscriber);
+    }),
+  );
+
+  it.effect("sends one Ack per chunk for legacy servers without wsAckWindow", () =>
+    Effect.gen(function* () {
+      const { factory, sockets } = yield* makeFactory();
+      const session = yield* factory.connect(PREPARED);
+      const readyFiber = yield* Effect.forkChild(session.ready);
+      const socket = yield* awaitSocket(sockets);
+      socket.open();
+      yield* completeInitialConfig(socket);
+      yield* Fiber.join(readyFiber);
+
+      const received = yield* Queue.unbounded<ServerConfigStreamEventType>();
+      const streamFiber = yield* session.client[WS_METHODS.subscribeServerConfig]({
+        omitKeybindings: true,
+      }).pipe(
+        Stream.runForEach((event) => Queue.offer(received, event)),
+        Effect.forkChild,
+      );
+      const streamRequest = yield* awaitRequest(socket, 1);
+      for (let index = 0; index < 4; index++) {
+        socket.serverMessage(
+          encodeJson({
+            _tag: "Chunk",
+            requestId: streamRequest.id,
+            values: [
+              {
+                version: 1,
+                type: "keybindingsUpdated",
+                payload: { keybindings: [], issues: [] },
+              },
+            ],
+          }),
+        );
+        yield* Queue.take(received);
+      }
+      yield* TestClock.adjust(0);
+      expect(sentAcks(socket, streamRequest.id)).toHaveLength(4);
+      yield* Fiber.interrupt(streamFiber);
+    }),
+  );
+
+  const COMPACT_TEST_PROVIDER: ServerConfigType["providers"][number] = {
+    instanceId: ProviderInstanceId.make("codex"),
+    driver: ProviderDriverKind.make("codex"),
+    enabled: true,
+    installed: true,
+    version: "1.0.0",
+    status: "ready",
+    auth: { status: "authenticated" },
+    checkedAt: "2026-04-10T00:00:00.000Z",
+    models: [{ slug: "gpt-a", name: "GPT A", isCustom: false, capabilities: null }],
+    slashCommands: [],
+    skills: [],
+  };
+
+  it.effect(
+    "expands compactSnapshot, modelCapabilityProfiles, settingsPatched, and keybinding overrides transparently",
+    () =>
+      Effect.gen(function* () {
+        const sharedDescriptors = [
+          {
+            id: "effort",
+            label: "Effort",
+            type: "select" as const,
+            currentValue: "high",
+            options: [
+              { id: "low", label: "Low" },
+              { id: "high", label: "High", isDefault: true },
+            ],
+          },
+        ];
+        const fullProviders = [
+          {
+            ...COMPACT_TEST_PROVIDER,
+            models: [
+              {
+                slug: "gpt-a",
+                name: "GPT A",
+                isCustom: false,
+                capabilities: { optionDescriptors: sharedDescriptors },
+              },
+              {
+                slug: "gpt-b",
+                name: "GPT B",
+                isCustom: false,
+                capabilities: { optionDescriptors: sharedDescriptors },
+              },
+            ],
+          },
+        ];
+        const compacted = compactProviderModelCapabilities(fullProviders);
+        const initialSettings = {
+          ...DEFAULT_SERVER_SETTINGS,
+          idleCompaction: "onReturn" as const,
+        };
+        const { factory, sockets } = yield* makeFactory({
+          keybindingsOverridesOnly: true,
+          modelCapabilityProfiles: true,
+          sparseSettings: true,
+        });
+        const session = yield* factory.connect(PREPARED);
+        const readyFiber = yield* Effect.forkChild(session.ready);
+        const socket = yield* awaitSocket(sockets);
+        socket.open();
+
+        const request = yield* awaitRequest(socket);
+        expect(request).toMatchObject({
+          _tag: "Request",
+          tag: WS_METHODS.subscribeServerConfig,
+          payload: {
+            keybindingsOverridesOnly: true,
+            keybindingsDefaultsDigest: KEYBINDINGS_DEFAULTS_DIGEST,
+            modelCapabilityProfiles: true,
+            sparseSettings: true,
+            settingsDefaultsDigest: SERVER_SETTINGS_DEFAULTS_DIGEST,
+            workspaceSnapshotsOnDemand: true,
+          },
+        });
+        const { settings: _omitted, ...baseServerConfig } = SERVER_CONFIG;
+        socket.serverMessage(
+          encodeJson({
+            _tag: "Chunk",
+            requestId: request.id,
+            values: [
+              encodeServerConfigStreamEvent({
+                version: 1,
+                type: "compactSnapshot",
+                config: {
+                  ...baseServerConfig,
+                  keybindingsOverridesOnly: true,
+                  providers: compacted.providers,
+                  ...(compacted.modelCapabilityProfiles === undefined
+                    ? {}
+                    : { modelCapabilityProfiles: compacted.modelCapabilityProfiles }),
+                  sparseSettings: encodeSparseServerSettings(initialSettings),
+                },
+              }),
+            ],
+          }),
+        );
+        yield* Fiber.join(readyFiber);
+
+        const initial = yield* session.initialConfig;
+        expect(initial.keybindings).toEqual(DEFAULT_RESOLVED_KEYBINDINGS);
+        expect(initial.providers).toEqual(fullProviders);
+        expect(initial.settings).toEqual(initialSettings);
+
+        const nextSettings = { ...initialSettings, defaultAutoPull: true };
+        const overrideRule = compileResolvedKeybindingsConfig([
+          { key: "mod+alt+k", command: "terminal.toggle" },
+        ]);
+        const subscribed = yield* Deferred.make<void>();
+        const eventsFiber = yield* session
+          .subscribeServerConfig({
+            keybindingsOverridesOnly: true,
+            modelCapabilityProfiles: true,
+            sparseSettings: true,
+          })
+          .pipe(
+            Stream.tap(() => Deferred.succeed(subscribed, undefined)),
+            Stream.take(3),
+            Stream.runCollect,
+            Effect.forkChild,
+          );
+        yield* Deferred.await(subscribed);
+
+        yield* publishConfigEvents(socket, [
+          {
+            version: 1,
+            type: "settingsPatched",
+            payload: diffServerSettingsWire(initialSettings, nextSettings),
+          },
+          {
+            version: 1,
+            type: "keybindingsUpdated",
+            payload: { keybindings: overrideRule, issues: [], overridesOnly: true },
+          },
+        ]);
+
+        const received = Array.from(yield* Fiber.join(eventsFiber));
+        expect(socket.sent.map((message) => decodeJson(message)).filter(isRpcRequest)).toHaveLength(
+          1,
+        );
+        expect(received[0]?.type).toBe("snapshot");
+        expect(received[1]?.type).toBe("settingsUpdated");
+        if (received[1]?.type === "settingsUpdated") {
+          expect(received[1].payload.settings).toEqual(nextSettings);
+        }
+        expect(received[2]?.type).toBe("keybindingsUpdated");
+        if (received[2]?.type === "keybindingsUpdated") {
+          expect(received[2].payload.keybindings).toHaveLength(DEFAULT_RESOLVED_KEYBINDINGS.length);
+          expect(
+            received[2].payload.keybindings.filter((rule) => rule.command === "terminal.toggle"),
+          ).toEqual(overrideRule);
+        }
+      }),
+  );
+
+  it.effect("stays compatible with an older server that ignores compact opt-in flags", () =>
+    Effect.gen(function* () {
+      const { factory, sockets } = yield* makeFactory({
+        keybindingsOverridesOnly: true,
+        modelCapabilityProfiles: true,
+        sparseSettings: true,
+      });
+      const session = yield* factory.connect(PREPARED);
+      const readyFiber = yield* Effect.forkChild(session.ready);
+      const socket = yield* awaitSocket(sockets);
+      socket.open();
+
+      yield* completeInitialConfig(
+        socket,
+        {
+          ...ENCODED_SERVER_CONFIG,
+          keybindings: DEFAULT_RESOLVED_KEYBINDINGS,
+        },
+        {
+          keybindingsOverridesOnly: true,
+          keybindingsDefaultsDigest: KEYBINDINGS_DEFAULTS_DIGEST,
+          modelCapabilityProfiles: true,
+          sparseSettings: true,
+          settingsDefaultsDigest: SERVER_SETTINGS_DEFAULTS_DIGEST,
+          workspaceSnapshotsOnDemand: true,
+        },
+      );
+      yield* Fiber.join(readyFiber);
+
+      const initial = yield* session.initialConfig;
+      expect(initial.keybindings).toEqual(DEFAULT_RESOLVED_KEYBINDINGS);
+      expect(initial.settings).toEqual(DEFAULT_SERVER_SETTINGS);
+    }),
+  );
+
+  it.effect(
+    "preserves server-owned keybindings and settings verbatim when server falls back on digest mismatch",
+    () =>
+      Effect.gen(function* () {
+        const serverCustomDefaultRules = compileResolvedKeybindingsConfig([
+          { key: "mod+shift+b", command: "sidebar.toggle" },
+        ]);
+        const serverSettings = {
+          ...DEFAULT_SERVER_SETTINGS,
+          defaultAutoPull: true,
+        };
+        const { factory, sockets } = yield* makeFactory({
+          keybindingsOverridesOnly: true,
+          modelCapabilityProfiles: true,
+          sparseSettings: true,
+        });
+        const session = yield* factory.connect(PREPARED);
+        const readyFiber = yield* Effect.forkChild(session.ready);
+        const socket = yield* awaitSocket(sockets);
+        socket.open();
+
+        yield* completeInitialConfig(
+          socket,
+          encodeServerConfig({
+            ...SERVER_CONFIG,
+            keybindings: serverCustomDefaultRules,
+            settings: serverSettings,
+          }),
+          {
+            keybindingsOverridesOnly: true,
+            keybindingsDefaultsDigest: KEYBINDINGS_DEFAULTS_DIGEST,
+            modelCapabilityProfiles: true,
+            sparseSettings: true,
+            settingsDefaultsDigest: SERVER_SETTINGS_DEFAULTS_DIGEST,
+            workspaceSnapshotsOnDemand: true,
+          },
+        );
+        yield* Fiber.join(readyFiber);
+
+        const initial = yield* session.initialConfig;
+        expect(initial.keybindings).toEqual(serverCustomDefaultRules);
+        expect(initial.settings).toEqual(serverSettings);
+      }),
+  );
+
+  it.effect(
+    "recovers on the same socket without provider deltas while keeping compact config when a delta misses its baseline",
+    () =>
+      Effect.gen(function* () {
+        const { factory, sockets } = yield* makeFactory({
+          keybindingsOverridesOnly: true,
+          modelCapabilityProfiles: true,
+          sparseSettings: true,
+          providerStatusDeltas: true,
+        });
+        const session = yield* factory.connect(PREPARED);
+        const readyFiber = yield* Effect.forkChild(session.ready);
+        const socket = yield* awaitSocket(sockets);
+        socket.open();
+
+        const firstRequest = yield* awaitRequest(socket);
+        expect(firstRequest).toMatchObject({
+          _tag: "Request",
+          tag: WS_METHODS.subscribeServerConfig,
+          payload: {
+            keybindingsOverridesOnly: true,
+            keybindingsDefaultsDigest: KEYBINDINGS_DEFAULTS_DIGEST,
+            modelCapabilityProfiles: true,
+            sparseSettings: true,
+            settingsDefaultsDigest: SERVER_SETTINGS_DEFAULTS_DIGEST,
+            providerStatusDeltas: true,
+            workspaceSnapshotsOnDemand: true,
+          },
+        });
+        const { settings: _omitted, ...baseServerConfig } = SERVER_CONFIG;
+        socket.serverMessage(
+          encodeJson({
+            _tag: "Chunk",
+            requestId: firstRequest.id,
+            values: [
+              encodeServerConfigStreamEvent({
+                version: 1,
+                type: "compactSnapshot",
+                config: {
+                  ...baseServerConfig,
+                  keybindingsOverridesOnly: true,
+                  providers: [],
+                  sparseSettings: encodeSparseServerSettings(DEFAULT_SERVER_SETTINGS),
+                },
+              }),
+            ],
+          }),
+        );
+        yield* Fiber.join(readyFiber);
+
+        const subscribed = yield* Deferred.make<void>();
+        const eventsFiber = yield* session
+          .subscribeServerConfig({
+            keybindingsOverridesOnly: true,
+            modelCapabilityProfiles: true,
+            sparseSettings: true,
+            providerStatusDeltas: true,
+          })
+          .pipe(
+            Stream.tap(() => Deferred.succeed(subscribed, undefined)),
+            Stream.take(2),
+            Stream.runCollect,
+            Effect.forkChild,
+          );
+        yield* Deferred.await(subscribed);
+
+        // Delta omits `models` for a provider never sent in the baseline -> single same-socket fallback.
+        const { models: _missingModels, ...missingBaselineDelta } = COMPACT_TEST_PROVIDER;
+        socket.serverMessage(
+          encodeJson({
+            _tag: "Chunk",
+            requestId: firstRequest.id,
+            values: [
+              {
+                version: 1,
+                type: "providerStatusDeltas",
+                payload: { providers: [missingBaselineDelta] },
+              },
+            ],
+          }),
+        );
+
+        const fallbackRequest = yield* awaitRequest(socket, 1);
+        expect(fallbackRequest).toMatchObject({
+          _tag: "Request",
+          tag: WS_METHODS.subscribeServerConfig,
+          payload: {
+            keybindingsOverridesOnly: true,
+            keybindingsDefaultsDigest: KEYBINDINGS_DEFAULTS_DIGEST,
+            modelCapabilityProfiles: true,
+            sparseSettings: true,
+            settingsDefaultsDigest: SERVER_SETTINGS_DEFAULTS_DIGEST,
+            workspaceSnapshotsOnDemand: true,
+          },
+        });
+        expect(
+          (fallbackRequest.payload as Record<string, unknown>).providerStatusDeltas,
+        ).toBeUndefined();
+
+        socket.serverMessage(
+          encodeJson({
+            _tag: "Chunk",
+            requestId: fallbackRequest.id,
+            values: [
+              encodeServerConfigStreamEvent({
+                version: 1,
+                type: "compactSnapshot",
+                config: {
+                  ...baseServerConfig,
+                  keybindingsOverridesOnly: true,
+                  providers: [COMPACT_TEST_PROVIDER],
+                  sparseSettings: encodeSparseServerSettings(DEFAULT_SERVER_SETTINGS),
+                },
+              }),
+            ],
+          }),
+        );
+
+        const received = Array.from(yield* Fiber.join(eventsFiber));
+        expect(received[1]?.type).toBe("snapshot");
+        if (received[1]?.type === "snapshot") {
+          expect(received[1].config.providers).toEqual([COMPACT_TEST_PROVIDER]);
+        }
+      }),
   );
 });
