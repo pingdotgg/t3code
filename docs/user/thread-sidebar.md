@@ -176,3 +176,7 @@ Ask a quick side question about a thread without polluting its history. A side c
 - **Find later**: Listed under **Side chats** in thread details (web/desktop) or above the composer (mobile); hidden from the main sidebar.
 - **Bring results back**: Click **Add to chat** in the side chat, or `@`-mention its title in the parent composer (not readable by external OpenCode servers).
 - **Lifecycle**: Closing an unused side chat deletes it. Deleting or archiving the parent thread deletes or archives its side chats.
+
+Choose **Settle** at the top of a side chat to close it and move it out of the active list. Expand
+**Settled side chats** in thread details to open it again; choose **Un-settle** to return it. On mobile,
+tap **Settled** in the side-chat row.

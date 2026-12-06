@@ -1047,7 +1047,7 @@ export function createEnvironmentThreadShellAtoms(input: {
     }).pipe(Atom.withLabel(`environment-child-thread-inputs:${key}`));
   });
 
-  // A parent's side chats. Rows read only ids, titles and whether one needs the user, so
+  // A parent's side chats. Rows read ids, titles, settlement and whether one needs the user, so
   // streaming updates keep the old array.
   const sideChatsAtomFamily = Atom.family((key: string) => {
     const ref = parseThreadKey(key);
@@ -1076,6 +1076,7 @@ export function createEnvironmentThreadShellAtoms(input: {
             thread.hasPendingApprovals === next[index]?.hasPendingApprovals &&
             thread.hasPendingUserInput === next[index]?.hasPendingUserInput &&
             thread.pendingGuestMessageCount === next[index]?.pendingGuestMessageCount &&
+            thread.settledOverride === next[index]?.settledOverride &&
             thread.pendingSubagentRequest === next[index]?.pendingSubagentRequest,
         )
       ) {

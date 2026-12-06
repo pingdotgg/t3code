@@ -520,6 +520,22 @@ describe("v2 thread shell lists", () => {
     expect(registry.get(parent)?.pendingSubagentRequest).toBeNull();
     expect(registry.get(sideChats).map((thread) => thread.pendingSubagentRequest)).toEqual([null]);
     expect(registry.get(inputs)).toEqual([]);
+    registry.set(snapshotAtom(environmentId), {
+      ...v2ShellSnapshot,
+      threads: [root, { ...sideChat, settledOverride: "settled", settledAt: v2Now }],
+    });
+    expect(registry.get(sideChats).map((thread) => thread.settledOverride)).toEqual(["settled"]);
+    expect(
+      registry.get(threads.threadShellAtom({ environmentId, threadId: sideChat.id }))?.id,
+    ).toBe(sideChat.id);
+    expect(registry.get(threads.navigationThreadShellsAtom).map((thread) => thread.id)).toEqual([
+      root.id,
+    ]);
+    registry.set(snapshotAtom(environmentId), {
+      ...v2ShellSnapshot,
+      threads: [root, { ...sideChat, settledOverride: "active" }],
+    });
+    expect(registry.get(sideChats).map((thread) => thread.settledOverride)).toEqual(["active"]);
     disposeSideChats();
     disposeNavigation();
     disposeInputs();

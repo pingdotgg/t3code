@@ -2,6 +2,9 @@ import { resolveThreadRequest } from "@t3tools/client-runtime/state/thread-statu
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { T, useGT } from "gt-react-native";
 import { Pressable, ScrollView, View } from "react-native";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { useState } from "react";
+import { Platform } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
@@ -22,6 +25,10 @@ export function ThreadSideChatsRow(props: {
   const openLinkedThread = useOpenLinkedThread();
   const { confirmDeleteThread } = useThreadListActions();
   const gt = useGT();
+  const [showSettled, setShowSettled] = useState(false);
+  const active = sideChats.filter((thread) => thread.settledOverride !== "settled");
+  const settled = sideChats.filter((thread) => thread.settledOverride === "settled");
+  const visible = showSettled ? [...active, ...settled] : active;
   if (sideChats.length === 0) return null;
   return (
     <View
@@ -50,7 +57,20 @@ export function ThreadSideChatsRow(props: {
       </Text>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} className="flex-1">
         <View className="flex-row gap-1 pr-4">
-          {sideChats.map((sideChat) => {
+          {settled.length > 0 ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Settled side chats"
+              accessibilityState={{ expanded: showSettled }}
+              className="justify-center rounded-full bg-subtle px-2.5 py-1"
+              onPress={() => setShowSettled(!showSettled)}
+            >
+              <Text className="text-xs text-foreground-muted">
+                {showSettled ? "Hide settled" : `Settled (${settled.length})`}
+              </Text>
+            </Pressable>
+          ) : null}
+          {visible.map((sideChat) => {
             const needs = resolveThreadRequest(sideChat);
             return (
               <Menu
