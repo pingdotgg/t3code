@@ -45,7 +45,7 @@ const POWERSHELL_PROMPT_PATH_PATTERN = /^PS ((?:[A-Za-z]:[\\/]|\\\\|\/)[^>\r\n]*
 const FILE_PATH_PATTERN =
   /(?:~[\\/]|\.{1,2}[\\/]|\/|[A-Za-z]:[\\/]|\\\\)[^\s"'`<>]+|(?<![\p{L}\p{M}\p{N}._$+@-])[\p{L}\p{M}\p{N}._$+@-]+(?:(?:[\\/](?:[\p{L}\p{M}\p{N}._$+@-]|\[{1,2}[\p{L}\p{M}\p{N}._-]+\]{1,2}|\([\p{L}\p{M}\p{N}._-]+\)(?=[\\/]))+)+|\.\p{L}[\p{L}\p{M}\p{N}_-]*(?=:\d+:\d|\(\d+,\d+\):\s+(?:error|warning) TS\d+:))(?:(?::\d+){1,2}|\(\d+,\d+\)(?=:\s+(?:error|warning) (?:TS|CS)\d+:))?|^[\p{L}\p{M}\p{N}._$+@-]+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?=: line \d+:)/gu;
 const QUOTED_PATH_CONTENT_PATTERN =
-  /^(?:(?:~[\\/]|\.{1,2}[\\/]|\/|[A-Za-z]:[\\/]|\\\\|[\p{L}\p{M}\p{N}._-][\p{L}\p{M}\p{N}._ -]*[\\/])(?:[^\r\n]*[^\s])?|[\p{L}\p{M}\p{N}._-][\p{L}\p{M}\p{N}._ -]*\.[\p{L}\p{M}\p{N}_-]+(?::\d+){0,2})$/u;
+  /^\s*(?:(?:~[\\/]|\.{1,2}[\\/]|\/|[A-Za-z]:[\\/]|\\\\|[\p{L}\p{M}\p{N}._-][\p{L}\p{M}\p{N}._ -]*[\\/])(?:[^\r\n]*[^\s])?|[\p{L}\p{M}\p{N}._-][\p{L}\p{M}\p{N}._ -]*\.[\p{L}\p{M}\p{N}_-]+(?::\d+){0,2})\s*$/u;
 const SINGLE_QUOTE_OPEN = String.raw`(?:(?<![\p{Script=Latin}\p{N}])|(?='(?:~[\\/]|\.{1,2}[\\/]|\/(?!')|[A-Za-z]:[\\/]|\\\\)))`;
 // Scan balanced spans per quote kind so closing quotes, escapes, and contractions cannot pair.
 const QUOTED_SPAN_PATTERNS = (['"', "'", "`"] as const).map((quote) => ({

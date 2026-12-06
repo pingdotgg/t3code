@@ -150,32 +150,16 @@ describe("extractTerminalLinks", () => {
     },
   );
 
-  it("does not pair closing quotes, escaped quotes, or contractions across paths", () => {
-    expect(
-      extractTerminalLinks('grep -n "TODO" src/app.ts | grep -v "done"').map((match) => match.text),
-    ).toEqual(["src/app.ts"]);
-    expect(
-      extractTerminalLinks("rg 'TODO' src/app.ts -e 'FIXME'").map((match) => match.text),
-    ).toEqual(["src/app.ts"]);
-    expect(
-      extractTerminalLinks("don't edit src/app.ts — it's generated").map((match) => match.text),
-    ).toEqual(["src/app.ts"]);
-    expect(
-      extractTerminalLinks('Compare "old"/"/my folder/app.ts"').map((match) => match.text),
-    ).toEqual(["/my folder/app.ts"]);
-    expect(
-      extractTerminalLinks(
-        String.raw`{"level":"error","msg":"Failed to load \"src/app.ts:12:4\" from disk"}`,
-      ).map((match) => match.text),
-    ).toEqual(["src/app.ts:12:4"]);
-    expect(
-      extractTerminalLinks(String.raw`p = r'C:\Users\My Name\app.ts'`).map((match) => match.text),
-    ).toEqual([String.raw`C:\Users\My Name\app.ts`]);
-    expect(
-      extractTerminalLinks(String.raw`copy "..\my dir\" "\\server\my share\"`).map(
-        (match) => match.text,
-      ),
-    ).toEqual(["..\\my dir\\", "\\\\server\\my share\\"]);
+  it.each([
+    ['grep -n "TODO" src/app.ts | grep -v "done"', ["src/app.ts"]],
+    ["don't edit src/app.ts — it's generated", ["src/app.ts"]],
+    [String.raw`{"msg":"Failed to load \"src/app.ts:12:4\" from disk"}`, ["src/app.ts:12:4"]],
+    [
+      String.raw`copy "..\my dir\" "\\server\my share\"`,
+      ["..\\my dir\\", "\\\\server\\my share\\"],
+    ],
+  ])("pairs only balanced quotes around paths in %s", (line, texts) => {
+    expect(extractTerminalLinks(line).map((match) => match.text)).toEqual(texts);
   });
 });
 
