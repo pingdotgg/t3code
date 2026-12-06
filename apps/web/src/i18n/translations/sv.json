@@ -22593,5 +22593,8 @@
   "a4225916e0fa848d": "Skicka med ett klick på sidan.",
   "8f46d266b48f6ce9": "Det gick inte att skicka sidans svar.",
   "6b1f740c0c4e1244": ["Skicka ditt svar från ", ["title"], "?"],
-  "66d798472680bf85": "Inte skickat."
+  "66d798472680bf85": "Inte skickat.",
+  "031113458ba157f7": "Den här sidan tillhör en annan tråd.",
+  "93b0a28f2abb3a1d": ["Skickade svar från ", ["title"]],
+  "0b1937a417b95e1c": ["Skickade svar från ", ["title"], ": ", ["summary"]]
 }

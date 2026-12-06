@@ -1,5 +1,6 @@
 import type {
   ComposerContextRecord,
+  OrchestrationMessageContext,
   OrchestrationV2ThreadLinkMetadata,
   GuestShareId,
   OrchestrationV2SearchThreadInput,
@@ -7713,34 +7714,51 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   // An html_render page takes one answer, from whichever client sends first; this runs under the
   // thread's dispatch lock. Cancelling a queued answer, or rolling it back, reopens the page.
   const refuseRepeatedHtmlRenderResult = Effect.fn("Orchestrator.refuseRepeatedHtmlRenderResult")(
-    function* (command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>) {
+    function* (
+      input: {
+        readonly commandId: CommandId;
+        readonly commandType: OrchestrationV2Command["type"];
+        readonly threadId: ThreadId;
+        readonly messageId: MessageId;
+        readonly createdBy: string;
+        readonly context: OrchestrationMessageContext | undefined;
+      },
+      loadedProjection?: {
+        readonly messages: ReadonlyArray<
+          Pick<OrchestrationV2ConversationMessage, "id" | "runId" | "context">
+        >;
+        readonly runs: ReadonlyArray<Pick<OrchestrationV2Run, "id" | "status" | "startedAt">>;
+      },
+    ) {
       const pageOf = (record: ComposerContextRecord) =>
         record.kind === "html-render-result" && "pageId" in record ? [record.pageId] : [];
-      const pages = new Set((command.context?.records ?? []).flatMap(pageOf));
+      const pages = new Set((input.context?.records ?? []).flatMap(pageOf));
       if (pages.size === 0) return;
       const reject = (cause: string) =>
         new OrchestratorCommandRejectedError({
-          commandId: command.commandId,
-          commandType: command.type,
+          commandId: input.commandId,
+          commandType: input.commandType,
           cause,
         });
-      if (pages.size > 1 || command.createdBy !== "user") {
+      if (pages.size > 1 || input.createdBy !== "user") {
         return yield* reject("A page answer must come from the user, for one page.");
       }
-      const projection = yield* projectionStore
-        .getThreadRecords(command.threadId, ["messages", "runs"], { messageRoles: ["user"] })
-        .pipe(
-          Effect.mapError(
-            (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
-          ),
-        );
+      const projection =
+        loadedProjection ??
+        (yield* projectionStore
+          .getThreadRecords(input.threadId, ["messages", "runs"], { messageRoles: ["user"] })
+          .pipe(
+            Effect.mapError(
+              (cause) => new OrchestratorProjectionError({ threadId: input.threadId, cause }),
+            ),
+          ));
       const withdrawn = new Set(
         projection.runs.flatMap((run) => (htmlRenderAnswerWithdrawn(run) ? [run.id] : [])),
       );
       const answered = projection.messages.some(
         (message) =>
-          // The server re-dispatches an unread steer under its own message id.
-          message.id !== command.messageId &&
+          // Excludes self for unread-steer requeues and queued-run edits retaining their own answer.
+          message.id !== input.messageId &&
           (message.runId === null || !withdrawn.has(message.runId)) &&
           (message.context?.records ?? []).some((record) =>
             pageOf(record).some((page) => pages.has(page)),
@@ -7756,7 +7774,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
   ) {
     yield* ensureWithinTurnInputLimit(command, command.text);
-    yield* refuseRepeatedHtmlRenderResult(command);
+    yield* refuseRepeatedHtmlRenderResult({
+      commandId: command.commandId,
+      commandType: command.type,
+      threadId: command.threadId,
+      messageId: command.messageId,
+      createdBy: command.createdBy,
+      context: command.context,
+    });
     const keepRunIds = [
       command.manualContinuationOfRunId,
       command.restartContinuationOfRunId,
@@ -13467,6 +13492,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: editProblem,
       });
     }
+    yield* refuseRepeatedHtmlRenderResult(
+      {
+        commandId: command.commandId,
+        commandType: command.type,
+        threadId: command.threadId,
+        messageId: queuedMessage.id,
+        createdBy: "user",
+        context: command.context ?? queuedMessage.context,
+      },
+      projection,
+    );
     const queuedTurnItem = projection.turnItems.find(
       (candidate) => candidate.type === "user_message" && candidate.messageId === queuedMessage.id,
     );

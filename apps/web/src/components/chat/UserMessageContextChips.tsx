@@ -134,33 +134,29 @@ function UserMessageSkillChip(props: {
   );
 }
 
-// The summary is the message text; the full value stays one hover away.
+// The summary is the message text; the full JSON stays one click away in a scrollable popover.
 function UserMessageHtmlRenderResultChip(props: {
   record: Extract<KnownComposerContextRecord, { kind: "html-render-result" }>;
   copyMarkdown: string;
 }) {
   const gt = useGT();
   return (
-    <SharedTooltipTrigger
-      render={
-        <ContextChip
-          tabIndex={0}
-          aria-label={gt`Answer from the page ${{ title: props.record.label }}`}
-          data-markdown-copy={props.copyMarkdown}
-        >
-          <AppWindowIcon />
-          <ContextChipLabel>{props.record.label}</ContextChipLabel>
-        </ContextChip>
-      }
-      label={
-        <div className="max-w-80">
+    <UserMessageContextPopover
+      kind="neutral"
+      icon={<AppWindowIcon />}
+      label={props.record.label}
+      accessibleLabel={gt`Answer from the page ${{ title: props.record.label }}`}
+      copyMarkdown={props.copyMarkdown}
+    >
+      <div className="space-y-1.5 p-2 text-xs">
+        <p className="font-medium text-foreground">
           <T>Sent from this page</T>
-          <pre className="mt-1 max-h-40 overflow-hidden whitespace-pre-wrap break-all font-mono text-3xs">
-            {JSON.stringify(props.record.value, null, 2)}
-          </pre>
-        </div>
-      }
-    />
+        </p>
+        <pre className="max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-md bg-muted/50 p-2 font-mono text-3xs text-foreground">
+          {JSON.stringify(props.record.value, null, 2)}
+        </pre>
+      </div>
+    </UserMessageContextPopover>
   );
 }
 

@@ -287,6 +287,7 @@ export function ThreadHtmlRender(props: {
   readonly render: HtmlRenderReference;
   readonly frameWidth: number;
   readonly iconColor: ColorValue;
+  readonly canOperateThread: boolean;
   /** The summary this page was answered with, from any client. */
   readonly answered?: string | undefined;
 }) {
@@ -391,7 +392,7 @@ export function ThreadHtmlRender(props: {
             title={title}
             nested
             onLoadError={handleLoadError}
-            answer={answer}
+            answer={props.canOperateThread ? answer : undefined}
           />
         ) : failed || asset._tag === "Failure" ? (
           <Pressable

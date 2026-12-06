@@ -2938,6 +2938,46 @@ it.effect("an html_render page takes one answer, until its queued answer is canc
     assert.equal(userFacingDispatchErrorMessage(error), "This page's answer was already sent.");
     assert.lengthOf(yield* queuedAnswers, 1);
 
+    // Editing another queued message to attach a second answer for the same page is also refused,
+    // while editing the original queued answer while retaining its own context succeeds.
+    yield* send("ordinary", { text: "Ordinary follow-up" }, { type: "queue_after_active" });
+    const [answerRun, ordinaryRun] = (yield* projections.getThreadProjection(threadId)).runs.filter(
+      (run) => run.status === "queued",
+    );
+    const duplicateEditPayload = htmlRenderResultMessage({
+      attachmentId: "thread-page-answer-00000000-0000-4000-8000-000000000000-html",
+      title: "Homelab updates",
+      value: { plex: "edited" },
+      summary: "Edited duplicate",
+    });
+    const editError = yield* orchestrator
+      .dispatch({
+        type: "queued-run.edit",
+        commandId: CommandId.make("page-answer:edit-duplicate"),
+        threadId,
+        runId: ordinaryRun!.id,
+        text: duplicateEditPayload.text,
+        context: { version: 1, records: [duplicateEditPayload.record] },
+      })
+      .pipe(Effect.flip);
+    assert.instanceOf(editError, Orchestrator.OrchestratorCommandRejectedError);
+    assert.equal(userFacingDispatchErrorMessage(editError), "This page's answer was already sent.");
+
+    yield* orchestrator.dispatch({
+      type: "queued-run.edit",
+      commandId: CommandId.make("page-answer:edit-self"),
+      threadId,
+      runId: answerRun!.id,
+      text: duplicateEditPayload.text,
+      context: { version: 1, records: [duplicateEditPayload.record] },
+    });
+    yield* orchestrator.dispatch({
+      type: "queued-run.cancel",
+      commandId: CommandId.make("page-answer:cancel-ordinary"),
+      threadId,
+      runId: ordinaryRun!.id,
+    });
+
     const queued = (yield* projections.getThreadProjection(threadId)).runs.find(
       (run) => run.status === "queued",
     )!;

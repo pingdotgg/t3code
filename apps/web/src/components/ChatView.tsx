@@ -464,6 +464,7 @@ import type { OrchestrationMessageContext } from "@t3tools/contracts";
 import { htmlRenderAnswers as htmlRenderAnswersOf } from "@t3tools/client-runtime/html-render-answers";
 import { htmlRenderResultMessage } from "@t3tools/shared/composerContextReferences";
 import type { HtmlRenderReference } from "@t3tools/shared/htmlRender";
+import { announce } from "~/lib/announce";
 
 const EMPTY_FEEDBACK_SUBMISSIONS: ReadonlyArray<CodexFeedbackSubmission> = [];
 const EMPTY_PROVIDER_SKILLS: ServerProvider["skills"] = [];
@@ -2209,14 +2210,33 @@ export default function ChatView(props: ChatViewProps) {
   const sendAppMessageStable = useStableCallback((text: string) => sendAppMessage(text));
   const htmlRenderAnswers = htmlRenderAnswersOf(serverProjection);
   const answerHtmlRenderStable = useStableCallback(
-    (render: HtmlRenderReference, value: unknown, summary: string) => {
+    async (
+      origin: ScopedThreadRef,
+      render: HtmlRenderReference,
+      value: unknown,
+      summary: string,
+    ) => {
+      if (
+        !isServerThread ||
+        activeThreadId === null ||
+        environmentId !== origin.environmentId ||
+        activeThreadId !== origin.threadId
+      ) {
+        throw new Error(gt`This page belongs to another thread.`);
+      }
       const { text, record } = htmlRenderResultMessage({
         attachmentId: render.attachmentId,
         title: render.title,
         value,
         summary,
       });
-      return sendAppMessage(text, { version: 1, records: [record] });
+      await sendAppMessage(text, { version: 1, records: [record] });
+      announce(
+        summary === ""
+          ? gt`Sent answer from ${{ title: render.title }}`
+          : gt`Sent answer from ${{ title: render.title }}: ${{ summary }}`,
+        "html-render-answer",
+      );
     },
   );
   const queuedRunsControlRef = useRef<QueuedRunsControlHandle>(null);
@@ -4008,7 +4028,7 @@ export default function ChatView(props: ChatViewProps) {
                   onUseArtifactTemplate={insertArtifactTemplateStable}
                   onSendAppMessage={sendAppMessageStable}
                   htmlRenderAnswers={htmlRenderAnswers}
-                  onAnswerHtmlRender={answerHtmlRenderStable}
+                  onAnswerHtmlRender={canOperateThread ? answerHtmlRenderStable : undefined}
                   isRevertingCheckpoint={isRevertingCheckpoint}
                   onImageExpand={onExpandTimelineImageStable}
                   onFileOpen={openFileAttachmentStable}

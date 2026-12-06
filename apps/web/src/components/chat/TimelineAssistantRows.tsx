@@ -386,20 +386,22 @@ export function HtmlRenderTimelineRow({
       </div>
     );
   }
+  const origin = ctx.threadRef;
   return (
     <div className="html-preview-lane min-w-0 px-1">
       <HtmlRenderFrame
         key={row.htmlRender.attachmentId}
         environmentId={ctx.activeThreadEnvironmentId}
         htmlRender={row.htmlRender}
-        threadRef={ctx.threadRef ?? undefined}
+        threadRef={origin ?? undefined}
         onFullscreenChange={onFullscreenChange}
         answer={
-          onAnswerHtmlRender === undefined
+          onAnswerHtmlRender === undefined || origin === null
             ? undefined
             : {
                 sent: answered !== undefined,
-                send: (value, summary) => onAnswerHtmlRender(row.htmlRender, value, summary),
+                send: (value, summary) =>
+                  onAnswerHtmlRender(origin, row.htmlRender, value, summary),
               }
         }
       />

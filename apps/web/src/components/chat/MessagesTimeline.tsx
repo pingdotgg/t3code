@@ -23,6 +23,7 @@ import {
   type MessageId,
   type OrchestrationV2TurnItem,
   type RunAttemptId,
+  type ScopedThreadRef,
   type ServerProviderSkill,
   type RunId,
   ThreadId,
@@ -325,11 +326,14 @@ interface MessagesTimelineProps {
   onUseArtifactTemplate?: (template: CodexArtifactTemplate) => void;
   onSendAppMessage?: (text: string) => Promise<void>;
   htmlRenderAnswers?: HtmlRenderAnswers;
-  onAnswerHtmlRender?: (
-    render: HtmlRenderReference,
-    value: unknown,
-    summary: string,
-  ) => Promise<void>;
+  onAnswerHtmlRender?:
+    | ((
+        origin: ScopedThreadRef,
+        render: HtmlRenderReference,
+        value: unknown,
+        summary: string,
+      ) => Promise<void>)
+    | undefined;
   onRunShellCommand?: (command: string) => void;
   isRevertingCheckpoint: boolean;
   onImageExpand: (preview: ExpandedImagePreview) => void;

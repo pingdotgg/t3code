@@ -22448,5 +22448,8 @@
   "a4225916e0fa848d": "Send from a click in the page.",
   "8f46d266b48f6ce9": "Could not send the page's answer.",
   "6b1f740c0c4e1244": ["Send your answer from ", ["title"], "?"],
-  "66d798472680bf85": "Not sent."
+  "66d798472680bf85": "Not sent.",
+  "031113458ba157f7": "This page belongs to another thread.",
+  "93b0a28f2abb3a1d": ["Sent answer from ", ["title"]],
+  "0b1937a417b95e1c": ["Sent answer from ", ["title"], ": ", ["summary"]]
 }

@@ -22808,5 +22808,8 @@
   "a4225916e0fa848d": "Sende per Klick auf der Seite.",
   "8f46d266b48f6ce9": "Die Antwort der Seite konnte nicht gesendet werden.",
   "6b1f740c0c4e1244": ["Deine Antwort von ", ["title"], " senden?"],
-  "66d798472680bf85": "Nicht gesendet."
+  "66d798472680bf85": "Nicht gesendet.",
+  "031113458ba157f7": "Diese Seite gehört zu einem anderen Thread.",
+  "93b0a28f2abb3a1d": ["Antwort von ", ["title"], " gesendet"],
+  "0b1937a417b95e1c": ["Antwort von ", ["title"], " gesendet: ", ["summary"]]
 }

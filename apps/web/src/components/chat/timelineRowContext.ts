@@ -74,7 +74,12 @@ export interface TimelineRowSharedState {
   htmlRenderAnswers: HtmlRenderAnswers;
   /** Absent where a page cannot answer its thread, as in the guest view. */
   onAnswerHtmlRender:
-    | ((render: HtmlRenderReference, value: unknown, summary: string) => Promise<void>)
+    | ((
+        origin: ScopedThreadRef,
+        render: HtmlRenderReference,
+        value: unknown,
+        summary: string,
+      ) => Promise<void>)
     | undefined;
   onAppFullscreenChange: (rowId: string, fullscreen: boolean) => void;
   onRunShellCommand: ((command: string) => void) | undefined;

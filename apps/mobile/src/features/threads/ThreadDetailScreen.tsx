@@ -1588,6 +1588,7 @@ function ThreadDetailBody(
                     workspaceRoot={props.threadCwd}
                     feed={props.selectedThreadFeed}
                     htmlRenderAnswers={props.htmlRenderAnswers}
+                    canOperateThread={props.canOperateThread}
                     pendingHandoff={props.pendingHandoff}
                     statusLines={statusLines}
                     footer={

@@ -22851,5 +22851,8 @@
   "a4225916e0fa848d": "Envoyez d’un clic dans la page.",
   "8f46d266b48f6ce9": "Impossible d’envoyer la réponse de la page.",
   "6b1f740c0c4e1244": ["Envoyer votre réponse depuis ", ["title"], " ?"],
-  "66d798472680bf85": "Non envoyé."
+  "66d798472680bf85": "Non envoyé.",
+  "031113458ba157f7": "Cette page appartient à un autre fil.",
+  "93b0a28f2abb3a1d": ["Réponse envoyée depuis ", ["title"]],
+  "0b1937a417b95e1c": ["Réponse envoyée depuis ", ["title"], " : ", ["summary"]]
 }
