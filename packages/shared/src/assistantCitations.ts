@@ -177,7 +177,7 @@ export function expandAssistantCitationsForProvider(prompt: string): string {
 const CITATIONS_BLOCK_OPEN = "<assistant_citations>\n";
 const CITATIONS_BLOCK_CLOSE = "\n</assistant_citations>";
 // JSON strings hold no raw newline, so only a real comment key can start a line this way.
-const CITATION_COMMENT_LINE = /^ {6}"comment": .*$/gm;
+const CITATION_COMMENT_LINE = /^ {6}"comment": [^\n]*/gm;
 
 /** Ranges of an expanded prompt that quote assistant text: each citations block except user comments. */
 export function assistantCitationQuoteRanges(prompt: string): { start: number; end: number }[] {

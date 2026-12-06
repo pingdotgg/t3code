@@ -97,4 +97,11 @@ describe("planClaudeSkillDispatch with assistant citations", () => {
     );
     expect(planClaudeSkillDispatch(prompt, SKILLS)?.commandText).toMatch(/^\/implement the fix/);
   });
+
+  it("dispatches a comment's $skill after a Unicode line separator", () => {
+    const prompt = expandAssistantCitationsForProvider(
+      citation("The empty $review threads.", "see above\u2028then $implement the fix"),
+    );
+    expect(planClaudeSkillDispatch(prompt, SKILLS)?.commandText).toMatch(/^\/implement the fix/);
+  });
 });
