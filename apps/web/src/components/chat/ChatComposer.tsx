@@ -78,6 +78,7 @@ import { splitTransferredFiles } from "./workspaceFileDrop";
 import { createModelSelection, normalizeModelSlug } from "@t3tools/shared/model";
 import { USAGE_LIMITS_COMMAND } from "@t3tools/shared/usageLimits";
 import {
+  memo,
   use,
   useEffect,
   useEffectEvent,
@@ -3089,7 +3090,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const promptLengthItem = composerPromptLengthBannerItem(
     {
       message:
-        providerInputSubmissionError ??
+        providerInputSubmissionError?.message ??
         composerSubmissionError ??
         (promptLengthDismissed ? null : promptLengthMessage),
       prompt,

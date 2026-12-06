@@ -124,7 +124,7 @@ function QuestionCard({
       }}
       onToggleOption={(questionId, optionValue) => {
         const entry = question.questions.find((candidate) => candidate.id === questionId);
-        if (!entry) return;
+        if (!entry) return false;
         onAnswersChange({
           ...answers,
           [questionId]: togglePendingUserInputOptionSelection(
@@ -133,6 +133,7 @@ function QuestionCard({
             optionValue,
           ),
         });
+        return true;
       }}
       onAdvance={advance}
       onSubmit={advance}
