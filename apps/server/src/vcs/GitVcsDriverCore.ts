@@ -3811,65 +3811,74 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     Effect.orElseSucceed(() => null),
   );
 
-  // Without optional locks Git never saves the stat refresh it computes, so a stat-stale index
-  // (a touch, restore or sync) re-hashes every file on each read. Status saves it into a hard link
-  // of the index instead (Git writes indexes by rename, never in place), and index.lock is held
-  // only to swap the result in, unless Git holds it or the index changed since the link.
-  let statusIndexLinks = 0;
-  const withSavedIndexRefresh = <A, E, R>(
-    indexPath: string,
-    read: (env?: NodeJS.ProcessEnv) => Effect.Effect<A, E, R>,
-  ) => {
+  // Without optional locks Git never saves its stat refresh, so a stat-stale index re-hashes every
+  // file on each read. Refresh a hard link (Git writes indexes by rename) and hold index.lock only to
+  // swap it in. A stat refresh never changes the size; a size change means Git dropped an extension.
+  let indexRefreshLinks = 0;
+  const saveIndexRefresh = (cwd: string, indexPath: string) => {
     const stamp = (file: string) => {
       const info = NodeFS.statSync(file);
-      return `${info.size}:${info.ino}:${info.mtimeMs}`;
+      return { size: info.size, key: `${info.size}:${info.ino}:${info.mtimeMs}` };
     };
+    const saveFailed = (cause: unknown) =>
+      new GitCommandError({
+        operation: "GitVcsDriver.statusDetails.saveIndexRefresh",
+        command: "swap refreshed index",
+        cwd,
+        detail: "Failed to save the refreshed index.",
+        cause,
+      });
     return Effect.acquireUseRelease(
-      Effect.sync(() => {
-        const linkPath = `${indexPath}.t3-status-${process.pid}-${++statusIndexLinks}`;
-        try {
+      Effect.try({
+        try: () => {
+          const linkPath = `${indexPath}.t3-refresh-${process.pid}-${++indexRefreshLinks}`;
           NodeFS.linkSync(indexPath, linkPath);
           return { linkPath, linked: stamp(linkPath) };
-        } catch {
-          NodeFS.rmSync(linkPath, { force: true });
-          return null;
-        }
+        },
+        catch: saveFailed,
       }),
       (link) =>
-        link === null
-          ? read()
-          : read({ GIT_INDEX_FILE: link.linkPath, GIT_OPTIONAL_LOCKS: "1" }).pipe(
-              Effect.tap(() =>
-                Effect.try({
-                  try: () => {
-                    if (stamp(link.linkPath) === link.linked) return;
-                    const lockPath = `${indexPath}.lock`;
-                    // Synchronous, and link fails when the lock exists; once it is ours, release it on any failure.
-                    NodeFS.linkSync(link.linkPath, lockPath);
-                    try {
-                      if (stamp(indexPath) === link.linked) NodeFS.renameSync(lockPath, indexPath);
-                      else NodeFS.rmSync(lockPath);
-                    } catch (cause) {
-                      NodeFS.rmSync(lockPath, { force: true });
-                      throw cause;
-                    }
-                  },
-                  catch: (cause) =>
-                    new GitCommandError({
-                      operation: "GitVcsDriver.statusDetails.saveIndexRefresh",
-                      command: "swap refreshed index",
-                      cwd: path.dirname(indexPath),
-                      detail: "Failed to swap the refreshed index.",
-                      cause,
-                    }),
-                }).pipe(Effect.ignore({ log: "Debug" })),
-              ),
-            ),
+        executeGit(
+          "GitVcsDriver.statusDetails.refreshIndex",
+          cwd,
+          [
+            // fsmonitor stays off as in every workspace read; keep leaves the untracked cache alone.
+            "-c",
+            "core.fsmonitor=false",
+            "-c",
+            "core.untrackedCache=keep",
+            "update-index",
+            "-q",
+            "--ignore-submodules",
+            "--refresh",
+          ],
+          { allowNonZeroExit: true, env: { GIT_INDEX_FILE: link.linkPath } },
+        ).pipe(
+          Effect.flatMap(() =>
+            Effect.try({
+              try: () => {
+                const refreshed = stamp(link.linkPath);
+                if (refreshed.key === link.linked.key || refreshed.size !== link.linked.size)
+                  return;
+                const lockPath = `${indexPath}.lock`;
+                // Synchronous, and link fails when the lock exists; once it is ours, release it on any failure.
+                NodeFS.linkSync(link.linkPath, lockPath);
+                try {
+                  if (stamp(indexPath).key === link.linked.key)
+                    NodeFS.renameSync(lockPath, indexPath);
+                  else NodeFS.rmSync(lockPath);
+                } catch (cause) {
+                  NodeFS.rmSync(lockPath, { force: true });
+                  throw cause;
+                }
+              },
+              catch: saveFailed,
+            }),
+          ),
+        ),
       (link) =>
-        link === null
-          ? Effect.void
-          : Effect.sync(() => NodeFS.rmSync(link.linkPath, { force: true })).pipe(Effect.ignore),
-    );
+        Effect.sync(() => NodeFS.rmSync(link.linkPath, { force: true })).pipe(Effect.ignore),
+    ).pipe(Effect.ignore({ log: "Debug" }));
   };
 
   const readStatusDetailsLocal = Effect.fn("readStatusDetailsLocal")(function* (
@@ -3960,14 +3969,14 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const statusCacheKey = repositoryPaths?.gitCommonDir;
     const refsGeneration =
       statusCacheKey === undefined ? undefined : currentListRefsGeneration(statusCacheKey);
-    const runStatus = (env?: NodeJS.ProcessEnv) =>
-      executeGitWithStableDiagnostics("GitVcsDriver.statusDetails.status", cwd, statusArgs, {
+    const readStatus = executeGitWithStableDiagnostics(
+      "GitVcsDriver.statusDetails.status",
+      cwd,
+      statusArgs,
+      {
         allowNonZeroExit: true,
         maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES,
-        env,
-      });
-    const readStatus = (
-      indexPath ? withSavedIndexRefresh(path.resolve(cwd, indexPath), runStatus) : runStatus()
+      },
     ).pipe(
       Effect.catchTags({
         GitCommandError: (error) =>
@@ -4026,6 +4035,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             ),
           ),
         ),
+        indexPath ? saveIndexRefresh(cwd, path.resolve(cwd, indexPath)) : Effect.void,
       ],
       { concurrency: "unbounded" },
     );
