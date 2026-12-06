@@ -222,6 +222,23 @@ const fetchEngineModels = (
     }),
   );
 
+/** `GET /api/version`: the app's release, as its build named it. */
+const decodeEngineVersion = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ release: Schema.String })),
+);
+
+/** The app's release, or null when it does not answer one (an app older than the endpoint). */
+const fetchEngineVersion = (
+  httpClient: HttpClient.HttpClient,
+  appUrl: string,
+): Effect.Effect<string | null> =>
+  fetchText(httpClient, `${normalizeAppUrl(appUrl)}/api/version`).pipe(
+    Effect.map((text) =>
+      Option.getOrNull(Option.map(decodeEngineVersion(text), (answer) => answer.release)),
+    ),
+    Effect.catchCause(() => Effect.succeed(null)),
+  );
+
 /** The app's sign-in state, or none when it is unreachable or answered unusable JSON. */
 const fetchEngineAuth = (
   httpClient: HttpClient.HttpClient,
@@ -579,13 +596,14 @@ export const checkContextAgentProviderStatus = Effect.fn("checkContextAgentProvi
       yield* Ref.get(engineCatalog),
       checkedAt,
     );
+    const version = yield* fetchEngineVersion(httpClient, appUrl);
 
     return snapshot(
       settings,
       checkedAt,
       {
         installed: true,
-        version: null,
+        version,
         status: "ready",
         ...contextAgentAuth(authState),
         ...(usageLimits === undefined ? {} : { usageLimits }),
