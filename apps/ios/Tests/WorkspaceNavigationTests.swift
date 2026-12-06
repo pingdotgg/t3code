@@ -277,7 +277,7 @@ final class WorkspaceNavigationTests: XCTestCase, UINavigationControllerDelegate
     }
 
     @MainActor
-    func testReplyInsertionCannotReplaceANewSelectionOrWriteToAHiddenFile() async throws {
+    func testReplyInsertionReopensTheEditorButRejectsAChangedSelectionOrClosedFile() async throws {
         guard #available(iOS 26, *) else { throw XCTSkip("Inspector columns require iOS 26.") }
         try await withDraft(permissions: ["orchestration:operate", "filesystem:read", "filesystem:write"]) { workspace, _, chat in
             let environment = workspace.environment
@@ -304,8 +304,22 @@ final class WorkspaceNavigationTests: XCTestCase, UINavigationControllerDelegate
             XCTAssertEqual(text.text, "one\r\nkeep\r\nnext")
             text.undoManager?.undo()
             XCTAssertEqual(text.text, original)
+            await resize(workspace, .compact)
+            text.selectedRange = NSRange(location: 0, length: 4)
+            workspace.parkTool()
+            await layout(workspace)
+            XCTAssertNil(text.window)
+            let replace = try XCTUnwrap(SourceFileViewController.insertionAction(from: reply) { "two" })
+            UIButton(primaryAction: replace).sendActions(for: .primaryActionTriggered)
+            await layout(workspace)
+            XCTAssertNotNil(text.window)
+            XCTAssertEqual(text.text, "two\r\nnext")
+            text.undoManager?.undo()
+            XCTAssertEqual(text.text, original)
+            await resize(workspace, .regular)
             workspace.closeTool(from: chat)
             await layout(workspace)
+            text.selectedRange = NSRange(location: 0, length: 0)
             button.sendActions(for: .primaryActionTriggered)
             XCTAssertEqual(text.text, original)
             await file.writing?.value

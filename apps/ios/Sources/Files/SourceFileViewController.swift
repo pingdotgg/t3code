@@ -692,37 +692,45 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         notifyEditorChanged()
     }
 
-    // A reply can stay on screen while the other pane changes machines or files.
-    private static func editor(beside reply: UIView) -> SourceFileViewController? {
+    // On a single screen, only the tool reachable from the chat header can receive code.
+    private static func insertionTarget(from reply: UIView) -> (file: SourceFileViewController, workspace: WorkspaceController)? {
         guard let window = reply.window else { return nil }
         var responder: UIResponder? = reply
         while let current = responder {
             if let timeline = current as? TimelineViewController {
                 guard let chat = timeline.parent as? ChatController, chat.timeline === timeline,
-                      let tools = chat.threadTools, tools.source === chat, tools.isVisible,
+                      let workspace = chat.workspace, workspace.chat === chat,
+                      let tools = chat.threadTools, tools.source === chat,
                       let file = tools.visibleViewController as? SourceFileViewController,
-                      file.files.environment.id == chat.environment.id, file.text.window === window,
-                      file.text.isEditable
+                      file.files.environment.id == chat.environment.id, file.text.isEditable,
+                      (tools.isVisible && file.text.window === window) || workspace.hiddenTool != nil
                 else { return nil }
-                return file
+                return (file, workspace)
             }
             responder = current.next
         }
         return nil
     }
 
-    static func canInsert(from reply: UIView) -> Bool { editor(beside: reply) != nil }
+    static func canInsert(from reply: UIView) -> Bool { insertionTarget(from: reply) != nil }
 
     private var hasInsertionPoint: Bool { text.markedTextRange == nil && text.selectedTextRange != nil }
 
     static func insertionAction(from reply: UIView, code: @escaping () -> String?) -> UIAction? {
-        guard let file = editor(beside: reply), file.hasInsertionPoint else { return nil }
+        guard let file = insertionTarget(from: reply)?.file, file.hasInsertionPoint else { return nil }
         let selection = file.text.selectedRange
         let title = selection.length == 0 ? String(localized: "Insert at cursor") : String(localized: "Replace selection")
         let action = UIAction(title: title, image: UIImage(systemName: "text.cursor")) { [weak reply, weak file] _ in
-            guard let reply, let file, editor(beside: reply) === file, file.hasInsertionPoint,
+            guard let reply, let window = reply.window, let file, let target = insertionTarget(from: reply),
+                  target.file === file, file.hasInsertionPoint,
                   file.text.selectedRange == selection, let source = code(), !source.isEmpty else { return }
-            guard file.text.becomeFirstResponder(), file.text.selectedRange == selection else { return }
+            if target.workspace.hiddenTool != nil {
+                target.workspace.resumeTool()
+                // UIKit attaches the compact navigation stack during layout.
+                target.workspace.view.layoutIfNeeded()
+            }
+            guard file.text.window === window, file.text.becomeFirstResponder(),
+                  file.text.selectedRange == selection else { return }
             file.text.insertBlock(source)
             file.text.scrollRangeToVisible(file.text.selectedRange)
         }
