@@ -11672,6 +11672,11 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         ];
         const manyRunItems = yield* store.getProviderSwitchHistory(threadId, manyRunIds);
         assert.deepEqual(manyRunItems, run1Items);
+        assert.deepEqual(yield* store.getTurnStartHistory(threadId, []), []);
+        assert.deepEqual(
+          (yield* store.getTurnStartHistory(threadId, manyRunIds)).map((item) => item.id),
+          [msgId],
+        );
       }),
   );
 
@@ -12107,25 +12112,119 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         const pendingProviderThreadId = ProviderThreadId.make(
           "provider-thread:send-result:pending",
         );
-        for (const [id, pendingBackgroundTasks] of [
-          [idleProviderThreadId, []],
+        const ownerNodeId = NodeId.make("node:send-result:owner");
+        const subagentNodeId = NodeId.make("node:send-result:subagent");
+        const childThreadId = ThreadId.make("thread:send-result:child");
+        const ownerIdleProviderThreadId = ProviderThreadId.make(
+          "provider-thread:send-result:owner-idle",
+        );
+        const ownerPendingProviderThreadId = ProviderThreadId.make(
+          "provider-thread:send-result:owner-pending",
+        );
+        const subagentIdleProviderThreadId = ProviderThreadId.make(
+          "provider-thread:send-result:subagent-idle",
+        );
+        const subagentPendingProviderThreadId = ProviderThreadId.make(
+          "provider-thread:send-result:subagent-pending",
+        );
+        yield* store.apply({
+          id: EventId.make("event:send-result-filter:owner-node"),
+          type: "node.updated",
+          threadId,
+          runId: run2,
+          nodeId: ownerNodeId,
+          driver,
+          occurredAt: at,
+          payload: {
+            id: ownerNodeId,
+            threadId,
+            runId: run2,
+            rootNodeId: ownerNodeId,
+            parentNodeId: null,
+            kind: "subagent",
+            status: "completed",
+            countsForRun: false,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            runtimeRequestId: null,
+            checkpointScopeId: null,
+            startedAt: at,
+            completedAt: at,
+          },
+        });
+        for (const [subagentId, providerThreadId] of [
+          [NodeId.make("node:send-result:subagent-idle"), subagentIdleProviderThreadId],
+          [subagentNodeId, subagentPendingProviderThreadId],
+        ] as const) {
+          yield* store.apply({
+            id: EventId.make(`event:send-result-filter:subagent:${subagentId}`),
+            type: "subagent.updated",
+            threadId,
+            runId: run2,
+            nodeId: subagentId,
+            driver,
+            providerInstanceId,
+            occurredAt: at,
+            payload: {
+              id: subagentId,
+              threadId,
+              runId: run2,
+              parentNodeId: ownerNodeId,
+              origin: "provider_native",
+              createdBy: "agent",
+              driver,
+              providerInstanceId,
+              providerThreadId,
+              childThreadId,
+              nativeTaskRef: null,
+              prompt: "Check child",
+              title: "Child",
+              model: null,
+              status: "completed",
+              completionDelivery: { state: "delivered", observedByRunId: run2 },
+              result: null,
+              startedAt: at,
+              completedAt: at,
+              updatedAt: at,
+            },
+          });
+        }
+        for (const [id, appThreadId, ptOwnerNodeId, pendingBackgroundTasks] of [
+          [idleProviderThreadId, threadId, null, []],
           [
             pendingProviderThreadId,
+            threadId,
+            null,
             [{ kind: "command" as const, taskId: "bg-1", runId: run2, awaited: true }],
+          ],
+          [ownerIdleProviderThreadId, childThreadId, ownerNodeId, []],
+          [
+            ownerPendingProviderThreadId,
+            childThreadId,
+            ownerNodeId,
+            [{ kind: "command" as const, taskId: "bg-2", runId: run2, awaited: true }],
+          ],
+          [subagentIdleProviderThreadId, childThreadId, null, []],
+          [
+            subagentPendingProviderThreadId,
+            childThreadId,
+            null,
+            [{ kind: "command" as const, taskId: "bg-3", runId: run2, awaited: true }],
           ],
         ] as const) {
           yield* store.apply({
             id: EventId.make(`event:send-result-filter:pt:${id}`),
             type: "provider-thread.updated",
-            threadId,
+            threadId: appThreadId,
             occurredAt: at,
             payload: {
               id,
-              appThreadId: threadId,
+              appThreadId,
               driver,
               providerInstanceId,
               providerSessionId: null,
-              ownerNodeId: null,
+              ownerNodeId: ptOwnerNodeId,
               nativeThreadRef: null,
               nativeConversationHeadRef: null,
               lastRunOrdinal: null,
@@ -12139,6 +12238,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
             },
           });
         }
+        yield* sql`ANALYZE`;
 
         const recordStatements: Array<readonly [string, ReadonlyArray<unknown>]> = [];
         const records = yield* store
@@ -12168,7 +12268,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         );
         assert.deepEqual(
           records.providerThreads.map((providerThread) => providerThread.id),
-          [pendingProviderThreadId],
+          [ownerPendingProviderThreadId, pendingProviderThreadId, subagentPendingProviderThreadId],
         );
         assert.deepEqual(
           (yield* store.getThreadRecords(threadId, ["turnItems"], {
@@ -12228,6 +12328,24 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
             ),
           ),
           `Expected pending-tasks partial index seek on thread_id, got: ${providerThreadPlan.join(" | ")}`,
+        );
+        assert.isTrue(
+          providerThreadPlan.some((detail) =>
+            /USING INDEX orchestration_v2_projection_provider_threads_owner_idx/.test(detail),
+          ),
+          `Expected owner index seek for owner-linked provider threads, got: ${providerThreadPlan.join(" | ")}`,
+        );
+        assert.isTrue(
+          providerThreadPlan.some((detail) =>
+            /SEARCH pt USING INTEGER PRIMARY KEY \(rowid=\?\)/.test(detail),
+          ),
+          `Expected outer provider-thread rowid lookup, got: ${providerThreadPlan.join(" | ")}`,
+        );
+        assert.isFalse(
+          providerThreadPlan.some((detail) =>
+            /\bSCAN (?:orchestration_v2_projection_provider_threads|pt)\b/.test(detail),
+          ),
+          `Unexpected full scan on provider threads: ${providerThreadPlan.join(" | ")}`,
         );
       }),
   );

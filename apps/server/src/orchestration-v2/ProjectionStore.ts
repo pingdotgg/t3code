@@ -447,7 +447,7 @@ const PROMPT_NARROWING_BLOCKING_FILTERS = [
 
 export interface ProjectionRecordFilter {
   readonly providerThreadIds?: ReadonlyArray<ProviderThreadId>;
-  /** Only provider threads on this thread with pending background tasks, through their partial index. */
+  /** Only provider threads visible to this thread with pending background tasks. */
   readonly providerThreadsWithPendingBackgroundTasksOnly?: true;
   readonly providerTurnIds?: ReadonlyArray<ProviderTurnId>;
   /** A null attempt selects runless provider turns. */
@@ -2598,6 +2598,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         WHERE todo_run.run_id = ${row}.run_id
           AND todo_run.status IN ('queued','preparing','starting','running','waiting')
       ))`;
+
+    const providerThreadHasPendingBackgroundTasks = sql`CASE WHEN json_valid(payload_json)
+      THEN json_array_length(payload_json, '$.pendingBackgroundTasks') > 0
+      ELSE 0 END`;
 
     // Start from the few owned provider threads; a thread can have a large settled node history.
     const nodesOwningProviderThreads = (threadId: ThreadId) => sql`
@@ -4846,29 +4850,71 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           (window === undefined && matchesNothing(filter?.providerThreadIds))
             ? Effect.succeed([])
             : window === undefined
-              ? sql<PayloadRow>`
-            SELECT payload_json
-            FROM orchestration_v2_projection_provider_threads
+              ? filter?.providerThreadsWithPendingBackgroundTasksOnly === true
+                ? // Matches migration 98's partial index on direct rows while preserving
+                  // owner-node and subagent-linked provider threads; CROSS JOIN forces
+                  // rowid lookups instead of letting SQLite scan the outer table.
+                  sql<PayloadRow>`
+            SELECT pt.payload_json
+            FROM (
+              SELECT rowid FROM orchestration_v2_projection_provider_threads
+                INDEXED BY orchestration_v2_projection_provider_threads_pending_tasks_idx
+              WHERE thread_id = ${threadId}
+                AND ${providerThreadHasPendingBackgroundTasks}
+              UNION
+              SELECT rowid FROM orchestration_v2_projection_provider_threads
+                INDEXED BY orchestration_v2_projection_provider_threads_owner_idx
+              WHERE owner_node_id IN (${nodesOwningProviderThreads(threadId)})
+                AND ${providerThreadHasPendingBackgroundTasks}
+              UNION
+              SELECT rowid FROM orchestration_v2_projection_provider_threads
+              WHERE provider_thread_id IN (
+                SELECT provider_thread_id
+                FROM orchestration_v2_projection_subagents
+                WHERE ${
+                  filter.omitSettledSubagentRecords === true
+                    ? sql`rowid IN (${unsettledSubagentRowids(threadId)})`
+                    : sql`thread_id = ${threadId}`
+                }
+                  AND provider_thread_id IS NOT NULL
+              )
+                AND ${providerThreadHasPendingBackgroundTasks}
               ${
-                filter?.providerThreadsWithPendingBackgroundTasksOnly === true
-                  ? // Without the hint, SQLite can pick thread_idx and walk every historical provider thread.
-                    sql`INDEXED BY orchestration_v2_projection_provider_threads_pending_tasks_idx`
+                filter.omitSettledSubagentRecords === true
+                  ? sql`UNION
+              SELECT rowid FROM orchestration_v2_projection_provider_threads AS shared
+                INDEXED BY orchestration_v2_projection_provider_threads_session_idx
+              WHERE provider_session_id IN (
+                  SELECT provider_session_id
+                  FROM orchestration_v2_projection_provider_session_bindings
+                  WHERE thread_id = ${threadId}
+                )
+                AND EXISTS (
+                  SELECT 1 FROM orchestration_v2_projection_subagents AS owner
+                  WHERE owner.provider_thread_id = shared.provider_thread_id
+                    AND owner.thread_id = ${threadId}
+                )
+                AND CASE WHEN json_valid(shared.payload_json)
+                  THEN json_array_length(shared.payload_json, '$.pendingBackgroundTasks') > 0
+                  ELSE 0 END`
                   : sql``
               }
+            ) AS matched
+            CROSS JOIN orchestration_v2_projection_provider_threads AS pt
+              ON pt.rowid = matched.rowid
+            ${filter.providerThreadIds === undefined ? sql`` : sql`WHERE pt.provider_thread_id IN (SELECT value FROM json_each(${encodeIdList(filter.providerThreadIds)}))`}
+            ORDER BY COALESCE(pt.first_run_ordinal, 0), pt.provider_thread_id ASC
+          `
+                : sql<PayloadRow>`
+            SELECT payload_json
+            FROM orchestration_v2_projection_provider_threads
             WHERE ${
-              filter?.providerThreadsWithPendingBackgroundTasksOnly === true
-                ? // Matches migration 98's partial index: fresh-session checks need only
-                  // this thread's provider threads with pending background work.
-                  sql`thread_id = ${threadId}
-                  AND CASE WHEN json_valid(payload_json)
-                    THEN json_array_length(payload_json, '$.pendingBackgroundTasks') > 0
-                    ELSE 0 END`
-                : filter?.omitSettledSubagentRecords === true
-                  ? // A dispatcher's settled tasks' provider threads belong to the child threads;
-                    // only a session this thread also uses is probed when it detaches. Most rows
-                    // lack an owner or session, so ANALYZE rates those indexes as matching every
-                    // row and SQLite scans for an OR of them; each union branch seeks instead.
-                    sql`rowid IN (
+              filter?.omitSettledSubagentRecords === true
+                ? // A dispatcher's settled tasks' provider threads belong to the child threads;
+                  // only a session this thread also uses is probed when it detaches. Most rows
+                  // lack an owner or session, so ANALYZE rates those indexes as matching every
+                  // row and SQLite scans for an OR of them; each union branch seeks instead.
+                  sql`rowid IN (
               SELECT rowid FROM orchestration_v2_projection_provider_threads
               WHERE thread_id = ${threadId}
               UNION
@@ -4897,7 +4943,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     AND owner.thread_id = ${threadId}
                 )
             )`
-                  : sql`(thread_id = ${threadId}
+                : sql`(thread_id = ${threadId}
                OR owner_node_id IN (${nodesOwningProviderThreads(threadId)})
                OR provider_thread_id IN (
                  SELECT provider_thread_id
@@ -6114,11 +6160,18 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       "ProjectionStore.getTurnStartHistory",
     )(
       function* (threadId, runIds) {
+        if (runIds !== undefined && runIds.length === 0) {
+          return [];
+        }
         const rows = yield* sql<PayloadRow>`
           SELECT payload_json FROM orchestration_v2_projection_turn_items
           WHERE thread_id = ${threadId}
             AND type IN ${sql.literal(HANDOFF_HISTORY_ITEM_TYPES_LIST)}
-            AND ${runIds === undefined ? sql`1` : sql`run_id IN ${sql.in(runIds)}`}
+            AND ${
+              runIds === undefined
+                ? sql`1`
+                : sql`run_id IN (SELECT value FROM json_each(${encodeIdList(runIds)}))`
+            }
           ORDER BY ordinal ASC, turn_item_id ASC
         `;
         return yield* decodeRows(decodeTurnItemPayload, threadId)(rows);
