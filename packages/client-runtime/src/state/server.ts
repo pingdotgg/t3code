@@ -85,6 +85,7 @@ import type { M } from "gt-i18n";
 export type { ServerConfigProjection } from "./serverConfigProjection.ts";
 
 export type ServerUpdateStage = "downloading" | "installing" | "resuming";
+export const SERVER_UPDATE_STATUS_STALE_MS = 10 * 60_000;
 
 export type ServerUpdateState =
   | { readonly status: "idle" }
@@ -102,6 +103,7 @@ export type ServerUpdateState =
       readonly fromVersion: string;
       readonly targetVersion: string;
       readonly message: string;
+      readonly offerChanged?: true;
       /** `message` as marked text, so it follows the UI language; absent for plain error text. */
       readonly i18nMessage?: MarkedText;
     };
@@ -454,6 +456,18 @@ function desktopTrackMismatchText(mismatch: {
 }
 
 const isServerSelfUpdateError = Schema.is(ServerSelfUpdateError);
+
+function serverUpdateOfferChanged(error: unknown, version: string): boolean {
+  if (!isServerSelfUpdateError(error)) return false;
+  const { reason } = error;
+  // The update RPC reports release mismatches as text on existing hosts.
+  const prepared = /^The desktop app prepared L3 Code (\S+), /.exec(reason)?.[1];
+  return (
+    reason.startsWith(`l3@${version} is not the current L3 Code release (`) ||
+    reason === `l3@${version} is not a published L3 Code release.` ||
+    (prepared !== undefined && reason === desktopUpdateVersionChangedReason(version, prepared))
+  );
+}
 
 /** Gives a host's track mismatch marked text; older hosts send only the English `reason`. */
 function localizeServerSelfUpdateError<E>(error: E): E {
@@ -1135,7 +1149,7 @@ export function createServerEnvironmentAtoms<R, E>(
   const queryUpdateStatus = createEnvironmentRpcQueryAtomFamily(runtime, {
     label: "environment-data:server:update-status",
     tag: WS_METHODS.serverGetUpdateStatus,
-    staleTimeMs: 10 * 60_000,
+    staleTimeMs: SERVER_UPDATE_STATUS_STALE_MS,
   });
   const updateStatusFamily = Atom.family((environmentId: EnvironmentId) => {
     const query = queryUpdateStatus({ environmentId, input: {} });
@@ -1441,12 +1455,14 @@ export function createServerEnvironmentAtoms<R, E>(
               atomRegistry.set(stateAtom, IDLE_SERVER_UPDATE_STATE);
               return;
             }
+            const error = Cause.squash(exit.cause);
             atomRegistry.set(stateAtom, {
               status: "failed",
               stage: currentStage,
               fromVersion,
               targetVersion,
-              ...serverUpdateFailure(Cause.squash(exit.cause)),
+              ...serverUpdateFailure(error),
+              ...(serverUpdateOfferChanged(error, targetVersion) ? { offerChanged: true } : {}),
             });
           }),
         ),

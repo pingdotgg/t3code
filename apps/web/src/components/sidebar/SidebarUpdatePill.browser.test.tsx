@@ -1,19 +1,24 @@
 import { BearerConnectionTarget } from "@l3tools/client-runtime/connection";
+import { serverUpdateStateAtom } from "@l3tools/client-runtime/state/server";
 import {
   EnvironmentId,
   ProviderDriverKind,
   ProviderInstanceId,
+  ServerConfig,
   type DesktopUpdateState,
 } from "@l3tools/contracts";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 import type { useProviderUpdates } from "../ProviderUpdatesAction";
 import type { useServerUpdateCandidates } from "../ServerUpdatesDialog";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { serverEnvironment } from "~/state/server";
 
 import "~/index.css";
-import { act, render } from "../../../test/render";
+import { act, fakeTimers, render } from "../../../test/render";
 import { SidebarUpdatePill } from "./SidebarUpdatePill";
 
 const mocks = vi.hoisted(() => {
@@ -23,6 +28,7 @@ const mocks = vi.hoisted(() => {
     update: null as DesktopUpdateState | null,
     candidates: [] as ReturnType<typeof useServerUpdateCandidates>,
     offline: false,
+    online: false,
     providerMachines: [] as ReturnType<typeof useProviderUpdates>["machines"],
     updateProvider: vi.fn(),
     updateServer: vi.fn(),
@@ -69,29 +75,69 @@ vi.mock(import("../ProviderUpdatesAction"), async (original) => {
     }),
   };
 });
+const onlineId = EnvironmentId.make("online");
+const config = Schema.decodeSync(ServerConfig)({
+  environment: {
+    environmentId: onlineId,
+    label: "Online server",
+    platform: { os: "linux", arch: "x64" },
+    serverVersion: "0.0.49",
+    capabilities: { repositoryIdentity: true, serverUpdateStatus: true },
+  },
+  auth: {
+    policy: "loopback-browser",
+    bootstrapMethods: ["one-time-token"],
+    sessionMethods: ["browser-session-cookie"],
+    sessionCookieName: "l3_session",
+  },
+  cwd: "/workspace",
+  keybindingsConfigPath: "/workspace/keybindings.json",
+  keybindings: [],
+  issues: [],
+  providers: [],
+  availableEditors: [],
+  observability: {
+    logsDirectoryPath: "/workspace/logs",
+    localTracingEnabled: false,
+    otlpTracesEnabled: false,
+    otlpMetricsEnabled: false,
+  },
+  settings: {},
+});
+
 vi.mock(import("~/state/environments"), async (original) => {
-  const environmentId = EnvironmentId.make("offline");
-  const label = "Offline server";
-  const target = new BearerConnectionTarget({ environmentId, label, connectionId: "offline" });
+  function environment(
+    environmentId: EnvironmentId,
+    label: string,
+    phase: "connected" | "offline",
+  ) {
+    const target = new BearerConnectionTarget({
+      environmentId,
+      label,
+      connectionId: environmentId,
+    });
+    return {
+      environmentId,
+      label,
+      displayUrl: null,
+      entry: { target, profile: Option.none(), enabled: true },
+      connection: { phase, error: null, traceId: null },
+      serverConfig: phase === "connected" ? config : null,
+      refusedRouteIds: [],
+    };
+  }
   return {
     ...(await original()),
     useEnvironments: () => ({
       isReady: true,
       networkStatus: "online",
       presentationById: new Map(),
-      environments: mocks.offline
-        ? [
-            {
-              environmentId,
-              label,
-              displayUrl: null,
-              entry: { target, profile: Option.none(), enabled: true },
-              connection: { phase: "offline", error: null, traceId: null },
-              serverConfig: null,
-              refusedRouteIds: [],
-            },
-          ]
-        : [],
+      environments: [
+        ...(mocks.online ? [environment(onlineId, "Online server", "connected")] : []),
+        ...(mocks.offline
+          ? [environment(EnvironmentId.make("offline"), "Offline server", "offline")]
+          : []),
+      ],
     }),
   };
 });
@@ -121,9 +167,11 @@ const RELEASE_NOTES: DesktopUpdateState["releaseNotes"] = [
 ];
 
 function setup(update: DesktopUpdateState | null) {
+  mocks.isElectron = true;
   mocks.update = update;
   mocks.candidates = [];
   mocks.offline = false;
+  mocks.online = false;
   mocks.updateServer.mockReset();
   mocks.providerMachines = [];
   mocks.updateProvider.mockReset();
@@ -190,9 +238,104 @@ describe("SidebarUpdatePill update everything", () => {
     setup(state);
     mocks.offline = true;
     const environment = { environmentId: EnvironmentId.make("remote"), label: "Remote server" };
-    mocks.candidates = [{ environment, offer: { kind: "available", version: "0.0.50" } }];
+    mocks.candidates = [
+      { environment, offer: { kind: "available", version: "0.0.50" }, desktopOwned: false },
+    ];
     return environment;
   }
+
+  it("waits for the remote server before updating the desktop-owned server", async () => {
+    const remote = setupFleet({ ...availableUpdate([]), status: "idle", availableVersion: null });
+    const local = { environmentId: EnvironmentId.make("local"), label: "Local server" };
+    const localCandidate = {
+      environment: local,
+      offer: { kind: "available", version: "0.0.50" } as const,
+      desktopOwned: true,
+    };
+    const started = Promise.withResolvers<void>();
+    const remoteResult = Promise.withResolvers<boolean>();
+    mocks.updateServer.mockImplementation((environment) => {
+      if (environment !== remote) return true;
+      started.resolve();
+      return remoteResult.promise;
+    });
+    await using screen = await render(<SidebarUpdatePill />);
+    await userEvent.click(screen.getByRole("button", { name: "Update everything" }));
+    const dialog = page.getByRole("dialog");
+    mocks.candidates = [localCandidate, ...mocks.candidates];
+    await screen.rerender(<SidebarUpdatePill />);
+    await expect.element(dialog.getByText(local.label)).toBeVisible();
+    await userEvent.click(dialog.getByRole("button", { name: "Update all" }));
+    await started.promise;
+    try {
+      expect(mocks.updateServer.mock.calls).toEqual([[remote, "0.0.50"]]);
+    } finally {
+      await act(() => remoteResult.resolve(true));
+    }
+    await expect
+      .element(
+        dialog
+          .getByRole("listitem")
+          .filter({ hasText: local.label })
+          .getByText("Updated to 0.0.50."),
+      )
+      .toBeVisible();
+    expect(mocks.updateServer.mock.calls).toEqual([
+      [remote, "0.0.50"],
+      [local, "0.0.50"],
+    ]);
+  });
+
+  it("refreshes a rejected version and waits for confirmation of the new offer", async () => {
+    const environment = setupFleet({
+      ...availableUpdate([]),
+      status: "idle",
+      availableVersion: null,
+    });
+    const state = serverUpdateStateAtom(environment.environmentId);
+    using _resetState = {
+      [Symbol.dispose]: () => appAtomRegistry.set(state, { status: "idle" }),
+    };
+    using refresh = vi.spyOn(serverEnvironment, "refreshUpdateStatus").mockImplementation(() => {});
+    mocks.updateServer
+      .mockImplementationOnce(() => {
+        appAtomRegistry.set(state, {
+          status: "failed",
+          stage: "downloading",
+          fromVersion: "0.0.49",
+          targetVersion: "0.0.50",
+          message:
+            "l3@0.0.50 is not the current L3 Code release (0.0.51). Check for updates and confirm again.",
+          offerChanged: true,
+        });
+        return false;
+      })
+      .mockResolvedValueOnce(true);
+    await using screen = await render(<SidebarUpdatePill />);
+    await userEvent.click(screen.getByRole("button", { name: "Update everything" }));
+    const dialog = page.getByRole("dialog");
+    const updateAll = dialog.getByRole("button", { name: "Update all" });
+    await userEvent.click(updateAll);
+    const retry = dialog.getByRole("button", { name: "Retry" });
+    await expect.element(retry).toBeVisible();
+    expect(refresh).toHaveBeenCalledExactlyOnceWith(appAtomRegistry, environment.environmentId);
+    await expect.element(updateAll).toBeDisabled();
+    await expect.element(retry).toBeDisabled();
+
+    mocks.candidates = [
+      { environment, offer: { kind: "available", version: "0.0.51" }, desktopOwned: false },
+    ];
+    await screen.rerender(<SidebarUpdatePill />);
+    await expect.element(dialog.getByText("Ready to update to 0.0.51")).toBeVisible();
+    expect(mocks.updateServer.mock.calls).toEqual([[environment, "0.0.50"]]);
+
+    await userEvent.click(retry);
+    await expect.element(dialog.getByText("Updated to 0.0.51.")).toBeVisible();
+    expect(mocks.updateServer.mock.calls).toEqual([
+      [environment, "0.0.50"],
+      [environment, "0.0.51"],
+    ]);
+  });
 
   it("lists offline servers and retries a failed server before restarting the app", async () => {
     const state = availableUpdate([]);
@@ -285,4 +428,21 @@ describe("SidebarUpdatePill update everything", () => {
       .element(page.getByRole("dialog").getByRole("link", { name: "Update manually" }))
       .toHaveAttribute("href", "https://github.com/luinbytes/l3code/releases");
   });
+});
+
+it("refreshes server offers while the sidebar is mounted and stops on unmount", async () => {
+  setup(null);
+  mocks.isElectron = false;
+  mocks.online = true;
+  using refresh = vi.spyOn(serverEnvironment, "refreshUpdateStatus").mockImplementation(() => {});
+  // The first mount registers the interval.
+  using _timers = fakeTimers();
+  await using screen = await render(<SidebarUpdatePill />);
+  expect(refresh).not.toHaveBeenCalled();
+  await act(() => vi.advanceTimersByTime(10 * 60_000));
+  expect(refresh).toHaveBeenCalledExactlyOnceWith(appAtomRegistry, EnvironmentId.make("online"));
+
+  await screen.unmount();
+  await act(() => vi.advanceTimersByTime(10 * 60_000));
+  expect(refresh).toHaveBeenCalledOnce();
 });

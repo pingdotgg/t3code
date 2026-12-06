@@ -1844,6 +1844,7 @@ describe("launcher update resume", () => {
       expect(update.state()).toMatchObject({
         status: "failed",
         targetVersion: "0.0.31",
+        offerChanged: true,
         message: expect.stringContaining(
           "The desktop app prepared L3 Code 0.0.32, not the 0.0.31 you confirmed.",
         ),

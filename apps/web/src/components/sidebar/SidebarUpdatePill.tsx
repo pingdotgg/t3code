@@ -1,9 +1,11 @@
 import { thrownErrorMessage } from "@l3tools/client-runtime/errors";
 import { managedUpdatesDenial } from "@l3tools/client-runtime/contract-labels";
+import { SERVER_UPDATE_STATUS_STALE_MS } from "@l3tools/client-runtime/state/server";
 import {
   PROVIDER_DISPLAY_NAMES,
   type DesktopBridge,
   type DesktopUpdateState,
+  type EnvironmentId,
 } from "@l3tools/contracts";
 import { isDesktopLocalConnectionTarget } from "~/connection/desktopLocal";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
@@ -11,7 +13,7 @@ import { useEnvironments } from "~/state/environments";
 import { serverEnvironment } from "~/state/server";
 import { TriangleAlertIcon } from "lucide-react";
 import { msg, T, useGT, useMessages } from "gt-react";
-import { type ComponentProps, useId, useRef, useState } from "react";
+import { type ComponentProps, useEffect, useId, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { isElectron } from "../../env";
 import { m } from "../../i18n/messages";
@@ -186,6 +188,19 @@ async function installLocalUpdate(bridge: DesktopBridge): Promise<boolean> {
   }
 }
 
+function ServerUpdateStatusRefresh({ environmentId }: { readonly environmentId: EnvironmentId }) {
+  // oxlint-disable-next-line l3code/no-unreasoned-state-sync -- the sidebar owns the background release checks
+  useEffect(() => {
+    const timer = setInterval(() => {
+      if (!appAtomRegistry.get(serverEnvironment.updateStatusAtom(environmentId)).waiting) {
+        serverEnvironment.refreshUpdateStatus(appAtomRegistry, environmentId);
+      }
+    }, SERVER_UPDATE_STATUS_STALE_MS);
+    return () => clearInterval(timer);
+  }, [environmentId]);
+  return null;
+}
+
 export function SidebarUpdatePill() {
   const state = useDesktopUpdateState();
   const gt = useGT();
@@ -227,6 +242,9 @@ export function SidebarUpdatePill() {
   const { machines: providerMachines, updateOne: updateProvider } = useProviderUpdates();
   const connected = environments.filter(
     (environment) => environment.connection.phase === "connected",
+  );
+  const refreshableServers = connected.filter(
+    ({ serverConfig }) => serverConfig?.environment.capabilities.serverUpdateStatus === true,
   );
   const candidates = useServerUpdateCandidates(connected.map(({ environmentId }) => environmentId));
   const desktopVersion =
@@ -311,9 +329,7 @@ export function SidebarUpdatePill() {
     providerRows.length > 0 ||
     (desktopVersion !== null && offlineRows.length > 0);
   const rows = [...(desktopRow ? [desktopRow] : []), ...servers, ...providerRows, ...offlineRows];
-  const canCheckServers = connected.some(
-    (environment) => environment.serverConfig?.environment.capabilities.serverUpdateStatus === true,
-  );
+  const canCheckServers = refreshableServers.length > 0;
 
   const showCheckIcon = shouldShowDesktopUpdateCheckIcon({
     isAnimationLatched: isCheckAnimationLatched,
@@ -446,10 +462,8 @@ export function SidebarUpdatePill() {
   };
 
   function refreshServers() {
-    for (const environment of connected) {
-      if (environment.serverConfig?.environment.capabilities.serverUpdateStatus === true) {
-        serverEnvironment.refreshUpdateStatus(appAtomRegistry, environment.environmentId);
-      }
+    for (const { environmentId } of refreshableServers) {
+      serverEnvironment.refreshUpdateStatus(appAtomRegistry, environmentId);
     }
   }
 
@@ -527,6 +541,11 @@ export function SidebarUpdatePill() {
 
   return (
     <SidebarMenuItem className="ml-auto shrink-0">
+      {refreshableServers.map(({ environmentId, serverConfig }) =>
+        managedUpdatesDenial(serverConfig?.managedPolicy) === undefined ? (
+          <ServerUpdateStatusRefresh key={environmentId} environmentId={environmentId} />
+        ) : null,
+      )}
       <UpdateEverythingDialog
         rows={rows}
         open={updateDialogOpen}
