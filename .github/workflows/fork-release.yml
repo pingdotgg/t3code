@@ -1,0 +1,104 @@
+# Builds the fork's Linux CLI archive from main and publishes it as a GitHub
+# release that the hosts pin by URL and hash. Runs on GitHub-hosted runners:
+# upstream's own workflows need Blacksmith runners and upstream secrets and
+# are disabled on the fork. See fork/README.md.
+name: Fork release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: fork-release
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Check, build and publish linux-x64
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          sparse-checkout: |
+            /*
+            !/.repos/
+          sparse-checkout-cone-mode: false
+
+      # The base is the upstream release tag (stable or nightly) main is rebased
+      # onto; the version stays upstream's so clients see the same version as stock.
+      - name: Resolve base and version
+        id: meta
+        run: |
+          set -euo pipefail
+          base="$(git describe --tags --abbrev=0 --match 'v[0-9]*.[0-9]*.[0-9]*' --exclude '*-preview*' HEAD)"
+          echo "base=$base" >> "$GITHUB_OUTPUT"
+          echo "version=${base#v}" >> "$GITHUB_OUTPUT"
+          echo "tag=fork-$base-$(git rev-parse --short=7 HEAD)" >> "$GITHUB_OUTPUT"
+          brand=production
+          if [[ "$base" == *-nightly.* ]]; then brand=nightly; fi
+          echo "brand=$brand" >> "$GITHUB_OUTPUT"
+
+      - name: Setup dependencies
+        uses: ./.github/actions/setup-ci-deps
+
+      # Same public T3 Connect identifiers the stock release is built with.
+      - name: Load public build config
+        run: grep -E '^T3CODE_[A-Z_]+=' .env.example >> "$GITHUB_ENV"
+
+      - name: Check our changes against the base
+        run: vp run check:changed "${{ steps.meta.outputs.base }}"
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-gnu
+
+      - name: Build resource monitor
+        run: |
+          set -euo pipefail
+          cargo build --locked --release --manifest-path native/resource-monitor/Cargo.toml --target x86_64-unknown-linux-gnu
+          mkdir -p "$RUNNER_TEMP/cli-resource-monitor/linux-x64"
+          cp native/resource-monitor/target/x86_64-unknown-linux-gnu/release/t3-resource-monitor "$RUNNER_TEMP/cli-resource-monitor/linux-x64/"
+
+      - name: Align package versions
+        run: node scripts/update-release-package-versions.ts "${{ steps.meta.outputs.version }}"
+
+      - name: Build server and web client
+        run: vp run --filter t3 build
+
+      - name: Apply web client branding
+        run: node scripts/apply-web-brand-assets.ts "${{ steps.meta.outputs.brand }}" apps/server/dist/client
+
+      - name: Build CLI single-executable
+        env:
+          T3CODE_TELEMETRY_CHANNEL: dev
+        run: node apps/server/scripts/cli.ts build-exe --verbose
+
+      - name: Install patchelf
+        run: command -v patchelf || { sudo apt-get update && sudo apt-get install -y patchelf; }
+
+      - name: Build CLI archive
+        run: |
+          node scripts/build-cli-archive.ts \
+            --platform linux --arch x64 \
+            --version "${{ steps.meta.outputs.version }}" \
+            --resource-monitor-dir "$RUNNER_TEMP/cli-resource-monitor" \
+            --output-dir release-cli
+
+      - name: Smoke-test CLI archive
+        run: node scripts/smoke-cli-archive.ts --archive release-cli/* --expect-version "${{ steps.meta.outputs.version }}"
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          (cd release-cli && sha256sum * > SHA256SUMS)
+          gh release create "${{ steps.meta.outputs.tag }}" release-cli/* \
+            --target "$GITHUB_SHA" --title "${{ steps.meta.outputs.tag }}" --notes "" --latest
