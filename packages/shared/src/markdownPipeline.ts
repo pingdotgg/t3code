@@ -377,6 +377,25 @@ function stripAstPositions(node: Root | RootContent | PhrasingContent) {
   if ("children" in node) node.children.forEach(stripAstPositions);
 }
 
+function collectDocumentDefinitionSeeds(tree: Root): string[] {
+  const seen = new Set<string>();
+  const seeds: string[] = [];
+  const visit = (node: Root | RootContent) => {
+    if (node.type === "definition") {
+      if (!seen.has(node.identifier)) {
+        seen.add(node.identifier);
+        const rawLabel = node.label ?? node.identifier.replace(/([\\[\]])/g, "\\$1");
+        const label = rawLabel.replace(/[\r\n]+/g, " ");
+        seeds.push(`[${label}]: <#>`);
+      }
+      return;
+    }
+    if ("children" in node) node.children.forEach(visit);
+  };
+  visit(tree);
+  return seeds;
+}
+
 /**
  * Antigravity emits desktop-only `carousel` fenced code blocks separated by `<!-- slide -->`.
  * Unwrap them into standard Markdown so embedded local images and nested code blocks render.
@@ -384,6 +403,7 @@ function stripAstPositions(node: Root | RootContent | PhrasingContent) {
 function remarkUnwrapCarouselBlocks(this: Processor) {
   return (tree: Root) => {
     if (keepsLeadingWhitespace(this)) return;
+    let definitionSeeds: readonly string[] | undefined;
     const visit = (node: Root | RootContent, inCarousel: boolean) => {
       if (!("children" in node)) return;
       const children = node.children as RootContent[];
@@ -396,10 +416,17 @@ function remarkUnwrapCarouselBlocks(this: Processor) {
         ) {
           const body = unwrapCarouselSlideBody(child.value);
           if (body !== null) {
-            const parsed = this.parse(body) as Root;
-            parsed.children.forEach(stripAstPositions);
-            children.splice(index, 1, ...parsed.children);
-            index += parsed.children.length - 1;
+            definitionSeeds ??= collectDocumentDefinitionSeeds(tree);
+            const seed = definitionSeeds.length > 0 ? `${definitionSeeds.join("\n")}\n\n` : "";
+            const parsed = this.parse(`${seed}${body}`) as Root;
+            let drop = 0;
+            while (drop < definitionSeeds.length && parsed.children[drop]?.type === "definition") {
+              drop += 1;
+            }
+            const unwrappedChildren = parsed.children.slice(drop);
+            unwrappedChildren.forEach(stripAstPositions);
+            children.splice(index, 1, ...unwrappedChildren);
+            index += unwrappedChildren.length - 1;
             continue;
           }
         }

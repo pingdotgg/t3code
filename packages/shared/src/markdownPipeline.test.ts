@@ -731,6 +731,16 @@ it("unwraps Antigravity carousel code blocks into Markdown images and slides", (
     "![Live](/abs/live.png)\n",
   );
 
+  // Leading BOM still unwraps a carousel starting on line 1.
+  expect(unwrapMarkdownCarouselBlocks("\uFEFF````carousel\n![Bom](/abs/bom.png)\n````")).toBe(
+    "\uFEFF![Bom](/abs/bom.png)\n",
+  );
+
+  // Reference-style images inside a carousel resolve definitions declared outside the fence.
+  expect(
+    chatMarkdownImageSources("````carousel\n![shot][]\n````\n\n[shot]: /abs/shot.png"),
+  ).toEqual(["/abs/shot.png"]);
+
   // Carousel syntax inside an outer code block (e.g. docs) stays literal.
   const documented = "`````markdown\n````carousel\n![Doc](/abs/doc.png)\n````\n`````";
   expect(unwrapMarkdownCarouselBlocks(documented)).toBe(documented);

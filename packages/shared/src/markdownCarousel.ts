@@ -114,9 +114,9 @@ export function unwrapCarouselSlideBody(body: string): string | null {
  * preserving any `carousel` fences nested inside outer code blocks (e.g. documentation examples).
  */
 export function unwrapMarkdownCarouselBlocks(markdown: string): string {
-  if (!CAROUSEL_FENCE_HINT.test(markdown)) return markdown;
   const bom = markdown.startsWith("\uFEFF") ? "\uFEFF" : "";
   const source = bom.length > 0 ? markdown.slice(1) : markdown;
+  if (!CAROUSEL_FENCE_HINT.test(source)) return markdown;
   const lines = source.split(LINE_SPLIT);
 
   let outerFence: { readonly char: string; readonly length: number } | null = null;
