@@ -414,6 +414,37 @@ describe("source file focus", () => {
       .element(screen.getByRole("textbox", { name: "Comment on lines L1" }))
       .toBeInTheDocument();
   });
+
+  it("keeps a comment draft through a reload when the file breaks lines with a lone CR", async () => {
+    using _settings = setup();
+    await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
+    const file = (contents: string) => {
+      state.file = {
+        relativePath: "server.ts",
+        contents,
+        byteLength: contents.length,
+        truncated: false,
+      };
+      return filePreview("server.ts");
+    };
+    const lineNumber = (line: number) =>
+      [...document.querySelectorAll("*")]
+        .map((element) =>
+          element.shadowRoot?.querySelector<HTMLElement>(`[data-column-number="${line}"]`),
+        )
+        .find((cell) => cell != null);
+
+    await using screen = await render(file("const a = 1;\rconst b = 2;\rconst c = 3;\r"));
+    await vi.waitFor(() => expect(lineNumber(3)).toBeDefined());
+    await userEvent.click(lineNumber(3)!);
+    await screen.getByRole("textbox", { name: "Comment on lines L3" }).fill("Unsent note");
+
+    await screen.rerender(file("const a = 1;\rconst b = 2;\rconst c = 4;\r"));
+    await vi.waitFor(() => expect(lineNumber(3)).toBeDefined());
+    await expect
+      .element(screen.getByRole("textbox", { name: "Comment on lines L3" }))
+      .toHaveValue("Unsent note");
+  });
 });
 
 describe("source file scroll", () => {
