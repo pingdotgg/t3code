@@ -324,7 +324,6 @@ export function ConnectionEnvironmentRow(props: {
   const label = entry.target.label;
   const displayUrl = connectionCatalogDisplayUrl(entry) ?? "";
   const relay = hasRelayRoute(entry);
-  const [labelInput, setLabelInput] = useState(label);
   const [urlInput, setUrlInput] = useState(displayUrl);
   const status = useConnectionStatus(presentation);
   const connection = presentation.connection;
@@ -342,7 +341,6 @@ export function ConnectionEnvironmentRow(props: {
   const save = async () => {
     const result = await runAtomCommand(appAtomRegistry, updateBearerConnection, {
       environmentId,
-      label: labelInput.trim(),
       httpBaseUrl: urlInput.trim(),
     });
     if (result._tag === "Success") {
@@ -459,20 +457,12 @@ export function ConnectionEnvironmentRow(props: {
               )}
             </Text>
           ) : (
-            <>
-              <FormField
-                label={m(msg({ context: "noun, environment name field" })`Label`)}
-                placeholder={m(msg("My MacBook"))}
-                defaultValue={label}
-                onChange={setLabelInput}
-              />
-              <FormField
-                label="URL"
-                placeholder="192.168.1.100:8080"
-                defaultValue={displayUrl}
-                onChange={setUrlInput}
-              />
-            </>
+            <FormField
+              label="URL"
+              placeholder="192.168.1.100:8080"
+              defaultValue={displayUrl}
+              onChange={setUrlInput}
+            />
           )}
           <View layout={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
             {relay ? null : (

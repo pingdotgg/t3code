@@ -18,6 +18,7 @@ import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
 
 import { m } from "../../i18n/messages.ts";
+import { readPreferences } from "../../state/preferences.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentSession, readEnvironmentScope } from "../../state/server.ts";
@@ -673,6 +674,19 @@ export async function moveThread(input: Thread, direction: ThreadMoveDestination
     const settled = await settleThread(thread);
     appAtomRegistry.set(threadDropBusyAtom, false);
     return settled;
+  }
+  const prefs = readPreferences();
+  if (section === "active" && (prefs.boringSidebarEnabled || prefs.workingShelfEnabled)) {
+    if (!configLoaded(thread)) return false;
+    const lifecycle = threadDropLifecycle(thread, "active", new Date().toISOString());
+    if (!lifecycle.unpin && !lifecycle.unsettle && !lifecycle.unsnooze) return false;
+    appAtomRegistry.set(threadDropBusyAtom, true);
+    const moved =
+      (!lifecycle.unpin || (await unpinThread(thread))) &&
+      (!lifecycle.unsettle || (await unsettleThread(thread))) &&
+      (!lifecycle.unsnooze || (await unsnoozeThread(thread)));
+    appAtomRegistry.set(threadDropBusyAtom, false);
+    return moved;
   }
   const configs = appAtomRegistry.get(environmentServerConfigsAtom);
   const connected = new Set(appAtomRegistry.get(connectedEnvironmentIdsAtom));
