@@ -222,11 +222,12 @@ export function deriveThreadQueueWorkflowState(
     ((activeRun?.status === "preparing" || activeRun?.status === "starting") &&
       (capabilities === undefined || canSteer)) ||
     (hasSteerableProviderTurn && canSteer);
+  // The server interrupts any live run for a queued command, even before its provider turn starts.
   const hasPromotableActiveRun =
     promoteSkipsCompaction ||
     activeRun?.status === "preparing" ||
     activeRun?.status === "starting" ||
-    hasSteerableProviderTurn;
+    activeRun?.status === "running";
   const stopRequested = runStopRequested(projection, activeRun?.id) && !promoteSkipsCompaction;
   const activeIsMaintenance =
     activeMessage !== undefined &&
