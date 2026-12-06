@@ -1973,6 +1973,8 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
 
           // Turn 3 makes its own edit after another between-turn edit: only Turn 3's file appears.
           yield* thread.write(`${root}/other-between-2-and-3.ts`, "chat B again\n");
+          // A terminal edit in a tracked repository, which no other capture reports.
+          yield* thread.write(`${api}/terminal.ts`, "terminal edit\n");
           const ownTurn = yield* thread.turn(3, thread.write(`${root}/own.ts`, "turn 3 edit\n"));
           assert.deepEqual(
             ownTurn.flatMap((entry) => (entry.run === true ? entry.files : [])),
@@ -1987,6 +1989,7 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
           assert.notInclude(ownDiff.diff, "other-between-2-and-3.ts");
           assert.notInclude(ownDiff.diff, "other-dirty.ts");
           assert.notInclude(ownDiff.diff, "other-commit.ts");
+          assert.deepEqual(ownDiff.repositories, []);
         }),
       ),
   );

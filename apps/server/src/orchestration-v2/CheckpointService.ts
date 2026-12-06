@@ -677,8 +677,14 @@ export const layer: Layer.Layer<
         input.scope.cwd,
         Effect.gen(function* () {
           const { cwd, id } = input.scope;
-          // Usually the state its last run ended with, so most turns start without asking Git.
-          if (repositoryStates.get(id)?.ordinal === input.ordinalWithinScope) return;
+          // The state the last run ended with says nothing of edits made since, so a turn start
+          // always asks Git.
+          if (
+            input.startOrdinalWithinScope === undefined &&
+            repositoryStates.get(id)?.ordinal === input.ordinalWithinScope
+          ) {
+            return;
+          }
           const cleanHead = yield* checkpointStore.resolveCleanHead(cwd);
           if (cleanHead === null) {
             const checkpointRef = yield* checkpointRefFor({
