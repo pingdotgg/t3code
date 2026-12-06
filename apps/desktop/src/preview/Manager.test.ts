@@ -812,6 +812,32 @@ describe("PreviewManager", () => {
         expect(focus).toHaveBeenCalledOnce();
         expect(send).toHaveBeenCalledTimes(2);
         send.mockClear();
+        focus.mockClear();
+        yield* manager.setForwardedShortcuts([
+          { command: "rightPanel.next", shortcut: parseKeybindingShortcut("ctrl+tab")! },
+          { command: "rightPanel.jump.2", shortcut: parseKeybindingShortcut("mod+2")! },
+        ]);
+        beforeInput(
+          { preventDefault } as never,
+          {
+            type: "keyDown",
+            key: "Tab",
+            code: "Tab",
+            meta: false,
+            control: true,
+            shift: false,
+            alt: false,
+          } as never,
+        );
+        expect(focus).toHaveBeenCalledTimes(1);
+        expect(send).toHaveBeenLastCalledWith("desktop:menu-action", "rightPanel.next");
+        beforeInput(
+          { preventDefault } as never,
+          { ...key, key: "2", code: "Digit2", shift: false } as never,
+        );
+        expect(focus).toHaveBeenCalledTimes(2);
+        expect(send).toHaveBeenLastCalledWith("desktop:menu-action", "rightPanel.jump.2");
+        send.mockClear();
         yield* manager.setForwardedShortcuts([{ command: "view.reopenClosed", shortcut }]);
 
         Object.assign(newer.webContents, { focusedFrame: null });

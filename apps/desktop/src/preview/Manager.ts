@@ -6,6 +6,7 @@ import {
   DesktopPreviewRecordingInputSchema,
   DESKTOP_PREVIEW_RECORDING_CAPTURE_TRIGGER,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+  RIGHT_PANEL_JUMP_KEYBINDING_COMMANDS,
 } from "@t3tools/contracts";
 import type {
   DesktopPreviewAnnotationTheme,
@@ -469,6 +470,15 @@ const PAGE_FIRST_FORWARDED_COMMANDS: ReadonlySet<PreviewForwardedShortcut["comma
   "preview.zoomIn",
   "preview.zoomOut",
   "preview.resetZoom",
+]);
+
+const HOST_FOCUS_FORWARDED_COMMANDS: ReadonlySet<PreviewForwardedShortcut["command"]> = new Set([
+  "workspace.focusNext",
+  "workspace.focusPrevious",
+  "preview.focusUrl",
+  "rightPanel.previous",
+  "rightPanel.next",
+  ...RIGHT_PANEL_JUMP_KEYBINDING_COMMANDS,
 ]);
 
 const decodePageShortcutKeys = Schema.decodeUnknownOption(
@@ -1662,11 +1672,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
         if (PAGE_FIRST_FORWARDED_COMMANDS.has(forwarded.command)) return;
         event.preventDefault();
         if (!input.isAutoRepeat) {
-          if (
-            forwarded.command === "workspace.focusNext" ||
-            forwarded.command === "workspace.focusPrevious" ||
-            forwarded.command === "preview.focusUrl"
-          ) {
+          if (HOST_FOCUS_FORWARDED_COMMANDS.has(forwarded.command)) {
             // DOM focus in the renderer cannot by itself release the guest's native keyboard focus.
             host.focus();
           }

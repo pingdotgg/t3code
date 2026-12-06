@@ -7,7 +7,12 @@ import type { ThreadPreviewState } from "../../previewStateStore";
 import { formatFilePathForClipboard } from "@t3tools/client-runtime/media-actions";
 import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
 import { useStableCallback } from "../../hooks/useStableCallback";
-import { type ScopedThreadRef, type PreviewSessionSnapshot } from "@t3tools/contracts";
+import {
+  type KeybindingCommand,
+  type PreviewSessionSnapshot,
+  type RightPanelJumpKeybindingCommand,
+  type ScopedThreadRef,
+} from "@t3tools/contracts";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { sideThreadComposer, sideThreadKindOf } from "@t3tools/client-runtime/side-thread";
 import { readThreadShell } from "../../state/entities";
@@ -26,10 +31,16 @@ import {
   withPullRequestUrlHost,
 } from "../../rightPanelStore";
 import { requestWorkspaceContentFocus, requestWorkspaceFocus } from "../../lib/workspaceFocus";
-import { setActivePreviewTab } from "../../previewStateStore";
+import { previewNavStatus, setActivePreviewTab } from "../../previewStateStore";
+import { previewRuntimeTabId } from "../../browser/previewRuntimeTabId";
 import { isBrowserSettingsReadError } from "../../browser/openFileInPreview";
 import { addBrowserSurface } from "../preview/addBrowserSurface";
+import { previewBridge } from "../preview/previewBridge";
 import { focusActivePanelTerminal, focusTerminal } from "../../lib/terminalFocus";
+import {
+  focusRightPanelShell,
+  resolveRightPanelTabTarget,
+} from "../../shortcuts/rightPanelShortcuts";
 import { subscribePreviewAction } from "../preview/previewActionBus";
 import {
   dockFloatingPreviewInPanel,
@@ -47,6 +58,7 @@ import type { ChatShortcutCommands } from "./useChatShortcuts";
 interface RightPanelActionsInput {
   readonly activeThreadRef: ScopedThreadRef | null;
   readonly activeProject: EnvironmentProject | null;
+  readonly renderedRightPanelSurfaces: readonly RightPanelSurface[];
   readonly activeRightPanelSurface: RightPanelSurface | null;
   readonly activePreviewState: ThreadPreviewState;
   readonly deviceState: ReturnType<typeof useDeviceState>["state"];
@@ -80,6 +92,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
   const {
     activeThreadRef,
     activeProject,
+    renderedRightPanelSurfaces,
     activeRightPanelSurface,
     activePreviewState,
     deviceState,
@@ -207,12 +220,36 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     }
   };
   const togglePreviewPanelStable = useStableCallback(togglePreviewPanel);
-  const activateRightPanelSurface = (surface: RightPanelSurface) => {
+  const activateRightPanelSurface = (
+    surface: RightPanelSurface,
+    options?: { readonly fromShortcut?: boolean },
+  ) => {
     if (!activeThreadRef) return;
+    if (options?.fromShortcut) {
+      focusRightPanelShell();
+    }
     useRightPanelStore.getState().activateSurface(activeThreadRef, surface.id);
     dockFloatingPreviewInPanel(activeThreadRef);
     if (surface.kind === "preview" && surface.resourceId) {
       setActivePreviewTab(activeThreadRef, surface.resourceId);
+      if (options?.fromShortcut && previewBridge) {
+        const snapshot = activePreviewState.sessions[surface.resourceId] ?? null;
+        const desktopOverlay = activePreviewState.desktopByTabId[surface.resourceId] ?? null;
+        if (
+          desktopOverlay?.hasWebContents &&
+          previewNavStatus(snapshot, desktopOverlay)._tag !== "Idle"
+        ) {
+          const runtimeTabId = previewRuntimeTabId(
+            activeThreadRef,
+            activePreviewState.serverEpoch,
+            surface.resourceId,
+          );
+          requestWorkspaceFocus({
+            area: "panel",
+            documentSelector: `[data-preview-viewport="${CSS.escape(runtimeTabId)}"] webview`,
+          });
+        }
+      }
     }
     if (surface.kind === "terminal") {
       focusTerminal(activeThreadRef, surface.activeTerminalId);
@@ -235,7 +272,22 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
       onDiffPanelOpen?.();
     }
   };
-  const activateRightPanelSurfaceStable = useStableCallback(activateRightPanelSurface);
+  const activateRightPanelSurfaceStable = useStableCallback((surface: RightPanelSurface) =>
+    activateRightPanelSurface(surface),
+  );
+  const switchRightPanelTab = (command: KeybindingCommand) => {
+    if (!activeThreadRef || !rightPanelOpen || renderedRightPanelSurfaces.length === 0) {
+      return false;
+    }
+    const target = resolveRightPanelTabTarget(
+      renderedRightPanelSurfaces,
+      activeRightPanelSurface?.id ?? null,
+      command,
+    );
+    if (target) activateRightPanelSurface(target, { fromShortcut: true });
+    return true;
+  };
+  const switchRightPanelTabStable = useStableCallback(switchRightPanelTab);
   const toggleRightPanel = () => {
     if (!activeThreadRef) return;
     if (rightPanelOpen) {
@@ -334,11 +386,31 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     [embedded, togglePreviewPanelStable],
   );
 
+  const jumpRightPanelTab =
+    (command: RightPanelJumpKeybindingCommand) =>
+    ({ event }: { readonly event: KeyboardEvent }) => {
+      if (!activeThreadRef || !rightPanelOpen || renderedRightPanelSurfaces.length === 0) {
+        return false;
+      }
+      if (!event.repeat) switchRightPanelTab(command);
+    };
+
   const shortcuts = {
     "rightPanel.toggle": () => toggleRightPanel(),
     "rightPanel.toggleMaximized": ({ event }) => {
       if (!event.repeat) toggleRightPanelMaximized();
     },
+    "rightPanel.previous": () => switchRightPanelTab("rightPanel.previous"),
+    "rightPanel.next": () => switchRightPanelTab("rightPanel.next"),
+    "rightPanel.jump.1": jumpRightPanelTab("rightPanel.jump.1"),
+    "rightPanel.jump.2": jumpRightPanelTab("rightPanel.jump.2"),
+    "rightPanel.jump.3": jumpRightPanelTab("rightPanel.jump.3"),
+    "rightPanel.jump.4": jumpRightPanelTab("rightPanel.jump.4"),
+    "rightPanel.jump.5": jumpRightPanelTab("rightPanel.jump.5"),
+    "rightPanel.jump.6": jumpRightPanelTab("rightPanel.jump.6"),
+    "rightPanel.jump.7": jumpRightPanelTab("rightPanel.jump.7"),
+    "rightPanel.jump.8": jumpRightPanelTab("rightPanel.jump.8"),
+    "rightPanel.jump.9": jumpRightPanelTab("rightPanel.jump.9"),
     "threadPanel.toggle": () => toggleThreadPanel(),
     "diff.toggle": () => onToggleDiff(),
   } satisfies ChatShortcutCommands;
@@ -361,6 +433,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     onToggleDiffStable,
     openChangesFromThreadPanelStable,
     openFileSurfaceStable,
+    switchRightPanelTabStable,
     toggleRightPanelMaximizedStable,
     toggleRightPanelStable,
     toggleThreadPanelStable,

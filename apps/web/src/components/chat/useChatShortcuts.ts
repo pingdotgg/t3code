@@ -1,7 +1,15 @@
-import type { KeybindingCommand, ResolvedKeybindingsConfig } from "@t3tools/contracts";
+import {
+  RIGHT_PANEL_JUMP_KEYBINDING_COMMANDS,
+  type KeybindingCommand,
+  type ResolvedKeybindingsConfig,
+} from "@t3tools/contracts";
 import { useEffect, useEffectEvent } from "react";
 import { isCommandPaletteOpen } from "../../commandPaletteBus";
-import { resolveChatShortcutCommand, type ShortcutMatchContext } from "../../keybindings";
+import {
+  isRightPanelTabSwitchCommand,
+  resolveChatShortcutCommand,
+  type ShortcutMatchContext,
+} from "../../keybindings";
 import { isTerminalCloseConfirmPending } from "../../lib/terminalCloseConfirm";
 import {
   preventRepeatedTerminalCloseShortcut,
@@ -31,6 +39,9 @@ const SIDE_CHAT_PANE_COMMANDS: ReadonlySet<KeybindingCommand> = new Set([
   "rightPanel.toggle",
   "rightPanel.close",
   "rightPanel.toggleMaximized",
+  "rightPanel.previous",
+  "rightPanel.next",
+  ...RIGHT_PANEL_JUMP_KEYBINDING_COMMANDS,
 ]);
 /** A side chat's own commands, run from anywhere in its pane: its find and its queue. */
 const SIDE_CHAT_OWN_COMMANDS: ReadonlySet<KeybindingCommand> = new Set([
@@ -162,6 +173,7 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
       command === "rightPanel.close" ||
       command === "rightPanel.toggle" ||
       command === "rightPanel.toggleMaximized" ||
+      isRightPanelTabSwitchCommand(command) ||
       command === "terminal.toggle";
     if (isBlockedByOpenLayer && document.querySelector(OPEN_LAYER) !== null) return;
     // Escape dismisses any open layer, the narrow right panel sheet included, before it stops.

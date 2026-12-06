@@ -510,6 +510,8 @@ const COMMAND_LABELS: Partial<Record<KeybindingCommand, string>> = {
   "threadPanel.toggle": msg("Thread Panel: Toggle"),
   "rightPanel.toggleMaximized": msg("Right Panel: Toggle Maximized"),
   "rightPanel.close": msg("Right Panel: Close"),
+  "rightPanel.previous": msg("Right Panel: Previous Tab"),
+  "rightPanel.next": msg("Right Panel: Next Tab"),
   "pullRequest.copyNumber": msg("Pull Request: Copy Number"),
   "diff.toggle": msg("Diff: Toggle"),
   "preview.toggle": msg("Preview: Toggle"),
@@ -584,6 +586,12 @@ export function commandLabel(command: KeybindingCommand, resolve: MessageResolve
   }
   if (raw.startsWith("modelPicker.jump.")) {
     return resolve(msg`Model Picker: Jump: ${{ n: raw.slice("modelPicker.jump.".length) }}`);
+  }
+  if (raw === "rightPanel.jump.9") {
+    return resolve(msg("Right Panel: Jump to Last Tab"));
+  }
+  if (raw.startsWith("rightPanel.jump.")) {
+    return resolve(msg`Right Panel: Jump to Tab ${{ n: raw.slice("rightPanel.jump.".length) }}`);
   }
   if (raw.startsWith("script.") && raw.endsWith(".run")) {
     return resolve(

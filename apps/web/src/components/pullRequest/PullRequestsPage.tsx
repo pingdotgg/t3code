@@ -99,9 +99,18 @@ import { PullRequestsUnavailableState } from "./PullRequestsUnavailableState";
 import { RightPanelTabs, type RightPanelTabsHandle } from "../RightPanelTabs";
 import { isCommandPaletteOpen } from "~/commandPaletteBus";
 import { isElectron } from "~/env";
-import { resolveShortcutCommand, shortcutLabelForCommand } from "~/keybindings";
+import {
+  isRightPanelTabSwitchCommand,
+  resolveShortcutCommand,
+  shortcutLabelForCommand,
+} from "~/keybindings";
 import { registerCommands } from "~/shortcuts/dispatcher";
-import { isRightPanelShortcutBlockedByContextMenu } from "~/shortcuts/rightPanelShortcuts";
+import {
+  focusRightPanelShell,
+  isRightPanelShortcutBlockedByContextMenu,
+  resolveRightPanelTabTarget,
+} from "~/shortcuts/rightPanelShortcuts";
+import { isPreviewFocused } from "~/lib/previewFocus";
 import { isTerminalFocused } from "~/lib/terminalFocus";
 import { PanelLayoutControls, RightPanelMaximizeControl } from "../chat/PanelLayoutControls";
 import { Button } from "../ui/button";
@@ -148,7 +157,7 @@ function getShortcutContext() {
   return {
     terminalFocus: isTerminalFocused(),
     terminalOpen: false,
-    previewFocus: false,
+    previewFocus: isPreviewFocused(),
     previewOpen: false,
     modelPickerOpen: false,
     isWeb: !isElectron,
@@ -1625,25 +1634,48 @@ export function PullRequestsPage() {
     event.stopPropagation();
     if (!event.repeat) toggleRightPanelMaximized();
   });
+  const switchRightPanelTabFromShortcut = useEffectEvent(
+    (event: KeyboardEvent, command: Parameters<typeof resolveRightPanelTabTarget>[2]) => {
+      if (!rightPanelState.isOpen || renderedRightPanelSurfaces.length === 0) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.repeat && command !== "rightPanel.previous" && command !== "rightPanel.next") {
+        return;
+      }
+      const target = resolveRightPanelTabTarget(
+        renderedRightPanelSurfaces,
+        renderedPullRequestSurface?.id ?? null,
+        command,
+      );
+      if (target?.kind === "pull-request") {
+        focusRightPanelShell();
+        activateSurface(target);
+      }
+    },
+  );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- document keydown listener for the right panel and copy-reference shortcuts
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || isCommandPaletteOpen()) return;
       const command = resolveShortcutCommand(event, keybindings, {
-        context: getShortcutContext(),
+        context: { ...getShortcutContext(), rightPanelOpen: rightPanelState.isOpen },
       });
       if (isRightPanelShortcutBlockedByContextMenu(command)) return;
-      const isCloseOrToggle = command === "rightPanel.close" || command === "rightPanel.toggle";
-      if (isCloseOrToggle && document.querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR) !== null)
+      const isPanelAction =
+        command === "rightPanel.close" ||
+        command === "rightPanel.toggle" ||
+        isRightPanelTabSwitchCommand(command);
+      if (isPanelAction && document.querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR) !== null)
         return;
       if (command === "rightPanel.close") closeActiveSurfaceFromShortcut(event);
       if (command === "rightPanel.toggle") toggleRightPanelFromShortcut(event);
       if (command === "rightPanel.toggleMaximized") toggleRightPanelMaximizedFromShortcut(event);
+      if (isRightPanelTabSwitchCommand(command)) switchRightPanelTabFromShortcut(event, command);
       if (command === "thread.copyReference") copyPullRequestFromShortcut(event);
     };
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
-  }, [keybindings]);
+  }, [keybindings, rightPanelState.isOpen]);
 
   return (
     <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">

@@ -24369,5 +24369,9 @@
       }
     ]
   ],
-  "4ffc7bec32e0b867": ["Elementy nawigacji: włączone ", ["enabled"], " z ", ["total"]]
+  "4ffc7bec32e0b867": ["Elementy nawigacji: włączone ", ["enabled"], " z ", ["total"]],
+  "8c117b4e86e97e74": "Prawy panel: Poprzednia karta",
+  "f18fde431c3ec93c": "Prawy panel: Następna karta",
+  "e58f8a1923ae96e3": "Prawy panel: Przejdź do ostatniej karty",
+  "be5d33cb5c9b7c49": ["Prawy panel: Przejdź do karty ", ["n"]]
 }

@@ -22750,5 +22750,9 @@
       }
     ]
   ],
-  "4ffc7bec32e0b867": ["Itens de navegação: ", ["enabled"], " de ", ["total"], " ativados"]
+  "4ffc7bec32e0b867": ["Itens de navegação: ", ["enabled"], " de ", ["total"], " ativados"],
+  "8c117b4e86e97e74": "Painel direito: aba anterior",
+  "f18fde431c3ec93c": "Painel direito: próxima aba",
+  "e58f8a1923ae96e3": "Painel direito: ir para a última aba",
+  "be5d33cb5c9b7c49": ["Painel direito: ir para a aba ", ["n"]]
 }

@@ -3,6 +3,7 @@ import {
   type KeybindingCommand,
   type KeybindingShortcut,
   MODEL_PICKER_JUMP_KEYBINDING_COMMANDS,
+  RIGHT_PANEL_JUMP_KEYBINDING_COMMANDS,
   type ScopedThreadRef,
   THREAD_JUMP_KEYBINDING_COMMANDS,
 } from "@t3tools/contracts";
@@ -65,6 +66,9 @@ const HTML_RENDER_SHORTCUT_COMMANDS: ReadonlySet<KeybindingCommand> = new Set([
   "sidebar.toggle",
   "rightPanel.toggle",
   "rightPanel.toggleMaximized",
+  "rightPanel.previous",
+  "rightPanel.next",
+  ...RIGHT_PANEL_JUMP_KEYBINDING_COMMANDS,
   "threadPanel.toggle",
   "terminal.toggle",
   "preview.toggle",

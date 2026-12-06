@@ -7,6 +7,7 @@ T3 Code includes a built-in preview browser beside your conversation so you and 
 - Open the right panel in a thread and choose **Browser** (or click a running dev server in the thread's **Servers** list).
 - **Local vs. remote**: On the desktop app, tabs for your local environment run natively. On web, mobile, or remote environments, tabs stream from the host's headless Chromium (~120 MB one-time download; see [Browser host setup](./remote-access.md#browser-host-setup)). On desktop, tabs you open for a remote environment can also load locally over the [preview tunnel](./remote-access.md#browser-on-a-remote-environment).
 - **Find on page**: Press `mod+f` inside a desktop browser tab (or use its **⋮** menu if the page intercepts `mod+f`).
+- **Switch tabs**: While a browser or right-panel tab is focused, use `Ctrl+Tab` / `Ctrl+Shift+Tab`, `Ctrl+PageDown` / `Ctrl+PageUp`, or (on macOS) `Cmd+Shift+]` / `Cmd+Shift+[` and `Cmd+Option+Right` / `Cmd+Option+Left` to step through tabs. On desktop, `mod+1`–`mod+8` jump to that tab and `mod+9` jumps to the last tab. Rebind these in **Settings → Keybindings**.
 - **Default browser (macOS)**: You can set the desktop app as your [default web browser](./default-browser.md).
 
 ## Profiles, viewports, and settings

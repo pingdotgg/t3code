@@ -8,6 +8,7 @@ import {
 } from "@t3tools/client-runtime/environment";
 import {
   EnvironmentId,
+  RIGHT_PANEL_JUMP_KEYBINDING_COMMANDS,
   type OrchestrationV2ThreadFamily,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
@@ -75,6 +76,9 @@ const PREVIEW_FORWARDED_COMMANDS = [
   "rightPanel.toggleMaximized",
   "rightPanel.new",
   "rightPanel.close",
+  "rightPanel.previous",
+  "rightPanel.next",
+  ...RIGHT_PANEL_JUMP_KEYBINDING_COMMANDS,
   "preview.focusUrl",
   "preview.zoomIn",
   "preview.zoomOut",

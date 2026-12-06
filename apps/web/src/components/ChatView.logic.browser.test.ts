@@ -30,3 +30,17 @@ it("keeps keyboard focus on a sidebar row on window return, but not a clicked ro
     false,
   );
 });
+
+it("keeps focus inside the right panel on window return", () => {
+  const panel = document.createElement("div");
+  panel.setAttribute("data-preview-panel-mode", "inline");
+  panel.tabIndex = -1;
+  document.body.append(panel);
+  using _panel = { [Symbol.dispose]: () => panel.remove() };
+
+  panel.focus();
+  expect(document.activeElement).toBe(panel);
+  expect(shouldRefocusComposerOnWindowFocus(document.activeElement, document.getSelection())).toBe(
+    false,
+  );
+});

@@ -22734,5 +22734,9 @@
       }
     ]
   ],
-  "4ffc7bec32e0b867": ["Elementos de navegación: ", ["enabled"], " de ", ["total"], " activados"]
+  "4ffc7bec32e0b867": ["Elementos de navegación: ", ["enabled"], " de ", ["total"], " activados"],
+  "8c117b4e86e97e74": "Panel derecho: pestaña anterior",
+  "f18fde431c3ec93c": "Panel derecho: pestaña siguiente",
+  "e58f8a1923ae96e3": "Panel derecho: ir a la última pestaña",
+  "be5d33cb5c9b7c49": ["Panel derecho: ir a la pestaña ", ["n"]]
 }

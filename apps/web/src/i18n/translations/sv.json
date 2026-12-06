@@ -22587,5 +22587,9 @@
       }
     ]
   ],
-  "4ffc7bec32e0b867": ["Navigeringsposter: ", ["enabled"], " av ", ["total"], " på"]
+  "4ffc7bec32e0b867": ["Navigeringsposter: ", ["enabled"], " av ", ["total"], " på"],
+  "8c117b4e86e97e74": "Högerpanel: föregående flik",
+  "f18fde431c3ec93c": "Högerpanel: nästa flik",
+  "e58f8a1923ae96e3": "Högerpanel: hoppa till sista fliken",
+  "be5d33cb5c9b7c49": ["Högerpanel: hoppa till flik ", ["n"]]
 }

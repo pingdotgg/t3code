@@ -284,4 +284,17 @@ describe("root reopen shortcut", () => {
       selectedEnvironmentId: "remote",
     });
   });
+
+  it("forwards right-panel tab switching and jump shortcuts from focused desktop browser pages", async () => {
+    setup();
+    using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+    await using _shortcut = await renderShortcut();
+    expect(state.setShortcuts).toHaveBeenLastCalledWith(
+      expect.arrayContaining(
+        ["rightPanel.previous", "rightPanel.next", "rightPanel.jump.1", "rightPanel.jump.9"].map(
+          (command) => expect.objectContaining({ command }),
+        ),
+      ),
+    );
+  });
 });

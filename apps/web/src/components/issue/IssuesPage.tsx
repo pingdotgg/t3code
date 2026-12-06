@@ -97,8 +97,17 @@ import { SidebarInset } from "~/components/ui/sidebar";
 import { isCommandPaletteOpen } from "~/commandPaletteBus";
 import { isElectron } from "~/env";
 import { useLiveRefresh } from "~/hooks/useLiveRefresh";
-import { resolveShortcutCommand, shortcutLabelForCommand } from "~/keybindings";
-import { isRightPanelShortcutBlockedByContextMenu } from "~/shortcuts/rightPanelShortcuts";
+import {
+  isRightPanelTabSwitchCommand,
+  resolveShortcutCommand,
+  shortcutLabelForCommand,
+} from "~/keybindings";
+import { isPreviewFocused } from "~/lib/previewFocus";
+import {
+  focusRightPanelShell,
+  isRightPanelShortcutBlockedByContextMenu,
+  resolveRightPanelTabTarget,
+} from "~/shortcuts/rightPanelShortcuts";
 import { isTerminalFocused } from "~/lib/terminalFocus";
 import { workspaceAreaProps } from "~/lib/workspaceFocus";
 import { usePanelAnimationSettings, usePanelPresence } from "~/panelAnimations";
@@ -161,7 +170,7 @@ function getShortcutContext() {
   return {
     terminalFocus: isTerminalFocused(),
     terminalOpen: false,
-    previewFocus: false,
+    previewFocus: isPreviewFocused(),
     previewOpen: false,
     modelPickerOpen: false,
     isWeb: !isElectron,
@@ -539,12 +548,25 @@ export function IssuesPage() {
     const command = resolveShortcutCommand(event, keybindings, {
       context: { ...getShortcutContext(), rightPanelOpen: rightPanelState.isOpen },
     });
-    if (command === "rightPanel.close" && !rightPanelState.isOpen) return;
-    if (command !== "rightPanel.toggle" && command !== "rightPanel.close") return;
+    const isTabSwitch = isRightPanelTabSwitchCommand(command);
+    if ((command === "rightPanel.close" || isTabSwitch) && !rightPanelState.isOpen) return;
+    if (command !== "rightPanel.toggle" && command !== "rightPanel.close" && !isTabSwitch) return;
     if (isRightPanelShortcutBlockedByContextMenu(command)) return;
     if (document.querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR) !== null) return;
     event.preventDefault();
     event.stopPropagation();
+    if (isTabSwitch) {
+      if (event.repeat && command !== "rightPanel.previous" && command !== "rightPanel.next") {
+        return;
+      }
+      const target = resolveRightPanelTabTarget(rightPanelState.surfaces, panelSurface.id, command);
+      if (target && rightPanelRef !== null) {
+        focusRightPanelShell();
+        useRightPanelStore.getState().activateSurface(rightPanelRef, target.id);
+        selectSurfaceInUrl(target);
+      }
+      return;
+    }
     if (event.repeat) return;
     if (command === "rightPanel.close") {
       if (!rightPanelTabsRef.current?.closeSelectedTabs()) closeSurfaces([panelSurface]);

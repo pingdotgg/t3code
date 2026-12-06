@@ -4,9 +4,11 @@ import {
   type KeybindingWhenNode,
   type ResolvedKeybindingRule,
   MODEL_PICKER_JUMP_KEYBINDING_COMMANDS,
+  RIGHT_PANEL_JUMP_KEYBINDING_COMMANDS,
   type ResolvedKeybindingsConfig,
   THREAD_JUMP_KEYBINDING_COMMANDS,
   type ModelPickerJumpKeybindingCommand,
+  type RightPanelJumpKeybindingCommand,
   type ThreadJumpKeybindingCommand,
 } from "@t3tools/contracts";
 import {
@@ -371,6 +373,28 @@ export function modelPickerJumpIndexFromCommand(command: string): number | null 
     command as ModelPickerJumpKeybindingCommand,
   );
   return index === -1 ? null : index;
+}
+
+export function rightPanelJumpIndexFromCommand(command: string): number | null {
+  const index = RIGHT_PANEL_JUMP_KEYBINDING_COMMANDS.indexOf(
+    command as RightPanelJumpKeybindingCommand,
+  );
+  return index === -1 ? null : index;
+}
+
+export type RightPanelTabSwitchCommand =
+  | "rightPanel.previous"
+  | "rightPanel.next"
+  | RightPanelJumpKeybindingCommand;
+
+export function isRightPanelTabSwitchCommand(
+  command: KeybindingCommand | string | null,
+): command is RightPanelTabSwitchCommand {
+  return (
+    command === "rightPanel.previous" ||
+    command === "rightPanel.next" ||
+    (command !== null && rightPanelJumpIndexFromCommand(command) !== null)
+  );
 }
 
 export function isTerminalToggleShortcut(

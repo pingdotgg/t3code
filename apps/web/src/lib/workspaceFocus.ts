@@ -24,6 +24,8 @@ export function workspaceAreaProps(name: string, order: number, label?: string) 
 export interface WorkspaceFocusTarget {
   area: string;
   selector?: string;
+  /** Element outside `area`'s DOM subtree (such as a fixed-layer desktop `<webview>`). */
+  documentSelector?: string;
   restore?: boolean;
 }
 
@@ -215,7 +217,13 @@ export function createWorkspaceFocusController(doc: Document) {
     }
     return false;
   };
-  const focus = (name: string, restore = true, selector?: string, keepScroll = false) => {
+  const focus = (
+    name: string,
+    restore = true,
+    selector?: string,
+    keepScroll = false,
+    documentSelector?: string,
+  ) => {
     const areas = Array.from(doc.querySelectorAll<HTMLElement>(AREA_SELECTOR)).filter(
       isWorkspaceElementVisible,
     );
@@ -234,7 +242,27 @@ export function createWorkspaceFocusController(doc: Document) {
     // A lazy surface's Suspense fallback is empty. Wait for its content instead
     // of claiming focus on the tab strip before the useful controls mount.
     if (surface && !surface.hasChildNodes()) return false;
-    if (!selector && surface?.contains(doc.activeElement)) return true;
+    if (documentSelector) {
+      const target = doc.querySelector<HTMLElement>(documentSelector);
+      if (!target || !isWorkspaceElementVisible(target)) return false;
+      target.focus({ preventScroll: true });
+      return doc.activeElement === target;
+    }
+    const activeWebviewTabId =
+      doc.activeElement instanceof HTMLElement &&
+      doc.activeElement.tagName.toLowerCase() === "webview"
+        ? doc.activeElement.getAttribute("data-preview-tab")
+        : null;
+    if (
+      !selector &&
+      (surface?.contains(doc.activeElement) ||
+        (activeWebviewTabId !== null &&
+          surface?.querySelector(
+            `[data-browser-surface-slot="${CSS.escape(activeWebviewTabId)}"]`,
+          ) !== null))
+    ) {
+      return true;
+    }
     if (selector) {
       const target = area.querySelector<HTMLElement>(selector);
       if (!target || !isWorkspaceElementVisible(target)) return false;
@@ -366,7 +394,11 @@ export function createWorkspaceFocusController(doc: Document) {
   const schedule = () => {
     cancelAnimationFrame(frame);
     frame = requestAnimationFrame(() => {
-      if (pending && focus(pending.area, pending.restore, pending.selector)) cancelRequest();
+      if (
+        pending &&
+        focus(pending.area, pending.restore, pending.selector, false, pending.documentSelector)
+      )
+        cancelRequest();
     });
   };
   const request = (target: WorkspaceFocusTarget) => {

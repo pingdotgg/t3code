@@ -22802,5 +22802,9 @@
       }
     ]
   ],
-  "4ffc7bec32e0b867": ["Navigationseinträge: ", ["enabled"], " von ", ["total"], " an"]
+  "4ffc7bec32e0b867": ["Navigationseinträge: ", ["enabled"], " von ", ["total"], " an"],
+  "8c117b4e86e97e74": "Rechter Bereich: Vorheriger Tab",
+  "f18fde431c3ec93c": "Rechter Bereich: Nächster Tab",
+  "e58f8a1923ae96e3": "Rechter Bereich: Zum letzten Tab springen",
+  "be5d33cb5c9b7c49": ["Rechter Bereich: Zu Tab ", ["n"], " springen"]
 }
