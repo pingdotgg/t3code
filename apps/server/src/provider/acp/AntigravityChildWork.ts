@@ -1486,17 +1486,19 @@ const decodeInboxPriorityMessage = Schema.decodeUnknownOption(
   ),
 );
 
-async function hasUnreadWakingInboxMessage(
+/** `undefined` when the inbox cannot be read in full, so the absence of a wake is unproven. */
+async function unreadWakingInboxMessage(
   profileRoot: string,
   sessionId: string,
-): Promise<boolean> {
+): Promise<boolean | undefined> {
   const directory = ["antigravity-acp", "brain", sessionId, ".system_generated", "messages"];
   const inbox = await antigravityManagedPath(profileRoot, directory, "directory");
-  if (inbox === undefined) return false;
+  if (inbox === undefined) return undefined;
   const entries = await NodeFSP.readdir(inbox.path).catch(() => undefined);
-  if (entries === undefined) return false;
+  if (entries === undefined) return undefined;
   const messageNames = entries.filter((name) => name.endsWith(".json") && name !== "read.json");
-  if (messageNames.length === 0 || messageNames.length > MAX_MESSAGE_FILES) return false;
+  if (messageNames.length === 0) return false;
+  if (messageNames.length > MAX_MESSAGE_FILES) return undefined;
   let readReceipts: Readonly<Record<string, boolean>> = {};
   if (entries.includes("read.json")) {
     const receiptFile = await antigravityManagedPath(
@@ -1504,26 +1506,39 @@ async function hasUnreadWakingInboxMessage(
       [...directory, "read.json"],
       "file",
     );
-    if (receiptFile === undefined || receiptFile.info.size > MAX_STEP_BYTES) return false;
+    if (receiptFile === undefined || receiptFile.info.size > MAX_STEP_BYTES) return undefined;
     const rawReceipts = await NodeFSP.readFile(receiptFile.path, "utf8").catch(() => undefined);
-    if (rawReceipts === undefined) return false;
+    if (rawReceipts === undefined) return undefined;
     const decodedReceipts = decodeReadReceipts(rawReceipts);
-    if (Option.isNone(decodedReceipts)) return false;
+    if (Option.isNone(decodedReceipts)) return undefined;
     readReceipts = decodedReceipts.value;
   }
+  let unreadable = false;
   for (const name of messageNames) {
     const fileId = name.slice(0, -5);
     if (readReceipts[fileId] === true) continue;
     const file = await antigravityManagedPath(profileRoot, [...directory, name], "file");
-    if (file === undefined || file.info.size > MAX_STEP_BYTES) continue;
+    if (file === undefined || file.info.size > MAX_STEP_BYTES) {
+      unreadable = true;
+      continue;
+    }
     const raw = await NodeFSP.readFile(file.path, "utf8").catch(() => undefined);
-    if (raw === undefined) continue;
-    const decoded = decodeInboxPriorityMessage(raw);
-    if (Option.isNone(decoded)) continue;
+    const decoded = raw === undefined ? undefined : decodeInboxPriorityMessage(raw);
+    if (decoded === undefined || Option.isNone(decoded)) {
+      unreadable = true;
+      continue;
+    }
     if (decoded.value.id !== undefined && readReceipts[decoded.value.id] === true) continue;
     if (decoded.value.priority === HIGH_PRIORITY_MESSAGE) return true;
   }
-  return false;
+  return unreadable ? undefined : false;
+}
+
+async function hasUnreadWakingInboxMessage(
+  profileRoot: string,
+  sessionId: string,
+): Promise<boolean> {
+  return (await unreadWakingInboxMessage(profileRoot, sessionId)) === true;
 }
 
 async function readLastTranscriptLine(
@@ -1570,11 +1585,12 @@ async function readLastTranscriptLine(
 /**
  * agy marks a response a server stop cut off `CANCELED` and never resumes it, so no report ever
  * comes. A queued wake or a later step (the parent messaged the child) means it is alive again.
+ * An inbox that cannot be read in full proves nothing, so that child stays at work.
  */
 async function isCutOffAndIdle(profileRoot: string, childId: string): Promise<boolean> {
   const lastStep = await readLastTranscriptLine(profileRoot, childId).catch(() => undefined);
   if (lastStep?.type !== "PLANNER_RESPONSE" || lastStep.status !== "CANCELED") return false;
-  return !(await hasUnreadWakingInboxMessage(profileRoot, childId));
+  return (await unreadWakingInboxMessage(profileRoot, childId)) === false;
 }
 
 /**

@@ -515,7 +515,23 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
           "\n",
       );
 
-      const atWork = ["call_tool", "call_woken", "call_dequeued"];
+      // An inbox that cannot be read in full proves no absence of a wake, so these stay at work.
+      yield* child("many", "call_many", step("PLANNER_RESPONSE", "CANCELED"));
+      yield* Effect.forEach(
+        Array.from({ length: 300 }, (_, index) => index),
+        (index) =>
+          write(["many", ".system_generated", "messages", `m${index}.json`], {
+            id: `m${index}`,
+            sender: ROOT,
+            priority: "MESSAGE_PRIORITY_LOW",
+            content: "x",
+          }),
+        { concurrency: 16 },
+      );
+      yield* child("garbled", "call_garbled", step("PLANNER_RESPONSE", "CANCELED"));
+      yield* write(["garbled", ".system_generated", "messages", "read.json"], "{not json");
+
+      const atWork = ["call_tool", "call_woken", "call_dequeued", "call_many", "call_garbled"];
       expect(
         (yield* readAntigravityDetachedChildrenAtWork({
           profileDirectory: profile,
@@ -523,12 +539,14 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
         }))
           .map((entry) => entry.nativeTaskId)
           .toSorted(),
-      ).toEqual(atWork.toSorted());
+        // `readInbox` already refuses an inbox over 256 files, so that reader never lists it.
+      ).toEqual(atWork.filter((id) => id !== "call_many").toSorted());
       expect(
         (yield* readAntigravityChildrenAtWork({
           profileDirectory: profile,
           rootSessionId: ROOT,
           toolCallIds: ["call_cut", ...atWork],
+          childSessionIds: new Map([["call_many", "many"]]),
         })).toSorted(),
       ).toEqual(atWork.toSorted());
     }),
