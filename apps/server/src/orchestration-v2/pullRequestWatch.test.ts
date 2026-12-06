@@ -503,6 +503,25 @@ describe("evaluatePullRequestWatch", () => {
     },
   );
 
+  // regression: #49474 a passed watch saved without check names took a pending new check as told
+  it("reports a new required check passing on a passed watch saved without check names", () => {
+    const required = (name: string, status: PullRequestCheck["status"]) => ({
+      ...check(name, status),
+      required: true,
+    });
+    const legacy = watch({ headSha: "aaaaaaaaaa", passed: true, passedChecks: [] });
+    const pending = evaluatePullRequestWatch(
+      legacy,
+      detail({ checks: [required("lint", "success"), required("test", "pending")] }),
+      noRemarks,
+    );
+    assert.deepEqual(pending.changes, []);
+    const green = detail({ checks: [required("lint", "success"), required("test", "success")] });
+    assert.deepEqual(evaluatePullRequestWatch(pending.next, green, noRemarks).changes, [
+      { kind: "checks-passed", count: 2, required: true },
+    ]);
+  });
+
   // regression: #23712 required checks woke the agent early and the rest finishing never did
   it("wakes again when the other checks finish after the required ones passed", () => {
     const required = (name: string, status: PullRequestCheck["status"]) => ({
