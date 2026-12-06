@@ -94,6 +94,7 @@ const decodeJobs = Schema.decodeUnknownEffect(
 const JobStatus = Schema.Struct({
   kind: Schema.String,
   status: Schema.String,
+  sessionID: Schema.optionalKey(Schema.String),
   childSessionID: Schema.optionalKey(Schema.String),
 });
 const JobStatuses = Schema.Struct({ data: Schema.Array(JobStatus) });
