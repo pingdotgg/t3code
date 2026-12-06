@@ -101,6 +101,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { useGT, useMessages, plural, part } from "gt-react-native";
+import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { m } from "../../i18n/messages";
 import {
   AppState,
@@ -453,6 +454,7 @@ function ThreadDetailBody(
 ) {
   const gt = useGT();
   const messages = useMessages();
+  const formattingLocale = useFormattingLocale();
   const usesNativeWorkspaceColumns = useNativeWorkspaceColumnsSupported();
   const deviceType = useDeviceType();
   const workspace = useWorkspaceTabs();
@@ -924,7 +926,12 @@ function ThreadDetailBody(
       };
     }
     if (props.selectedThread.goal !== null && contentPresentationKind === "ready") {
-      const goal = presentProviderGoal(props.selectedThread.goal, false, messages);
+      const goal = presentProviderGoal(
+        props.selectedThread.goal,
+        false,
+        messages,
+        formattingLocale,
+      );
       const goalControls = providerGoalControls({
         goal: props.selectedThread.goal,
         driver: props.serverConfig?.providers.find(
