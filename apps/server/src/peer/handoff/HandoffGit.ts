@@ -1460,7 +1460,9 @@ const make = Effect.gen(function* () {
           "--no-tags",
           "--no-recurse-submodules",
           input.bundlePath,
-          `${handoffRef(input.handoffId, "snapshot")}:${fetched}`,
+          // Forced: a try cut off mid-apply (a quit or crash) leaves this ref behind, and a
+          // retry's new snapshot is not a fast-forward of it.
+          `+${handoffRef(input.handoffId, "snapshot")}:${fetched}`,
         ],
         { env: noHooksEnv },
       );
