@@ -1995,21 +1995,17 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
               : {
                   watchPromptOutcome: (sessionId, turnStart) =>
                     baseFlavor.watchPromptOutcome!(sessionId, turnStart).pipe(
-                      Effect.map((check) =>
-                        check.hasUserInputSinceBaseline === undefined
+                      Effect.map((check) => {
+                        const originalHasUserInput = check.hasUserInputSinceBaseline;
+                        return originalHasUserInput === undefined
                           ? check
-                          : Object.assign(
-                              (...args: Parameters<typeof check>): ReturnType<typeof check> =>
-                                check(...args),
-                              check,
-                              {
-                                hasUserInputSinceBaseline: () =>
-                                  check.hasUserInputSinceBaseline!().pipe(
-                                    Effect.tap((found) => options.onUserInputProbe!(found)),
-                                  ),
-                              },
-                            ),
-                      ),
+                          : Object.assign(check, {
+                              hasUserInputSinceBaseline: () =>
+                                originalHasUserInput().pipe(
+                                  Effect.tap((found) => options.onUserInputProbe!(found)),
+                                ),
+                            });
+                      }),
                     ),
                 }),
             ...(trailingTranscriptGate === undefined
@@ -4224,17 +4220,22 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
     "after intervening user turn",
     "after intervening user turn before SQLite USER_INPUT",
     "after intervening user turn with post-end_turn SQLite USER_INPUT",
+    "after intervening user turn with post-USER_INPUT error",
     "after soft interrupt",
   ] as const)(
     "fails a continuation run when a post-finalize daemon wake ends in an upstream error (%s)",
     (mode) =>
       Effect.gen(function* () {
+        const isPostUserInputError =
+          mode === "after intervening user turn with post-USER_INPUT error";
         const isInterveningUserTurn =
           mode === "after intervening user turn" ||
           mode === "after intervening user turn before SQLite USER_INPUT" ||
-          mode === "after intervening user turn with post-end_turn SQLite USER_INPUT";
+          mode === "after intervening user turn with post-end_turn SQLite USER_INPUT" ||
+          isPostUserInputError;
         const isPostEndTurnSqliteCommit =
-          mode === "after intervening user turn with post-end_turn SQLite USER_INPUT";
+          mode === "after intervening user turn with post-end_turn SQLite USER_INPUT" ||
+          isPostUserInputError;
         let postEndTurnSettled = false;
         const postEndTurnNegativeProbe = yield* Deferred.make<void>();
         const { profileDirectory, appendSteps } = yield* makeSessionStepAppender(
@@ -4242,6 +4243,9 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
         );
         const badGatewayError = Buffer.from(
           "Agent execution terminated due to error.\u0012agent executor error: Error 502, Message: Bad Gateway, Status: 502 Bad Gateway, Details: []",
+        );
+        const serviceUnavailableError = Buffer.from(
+          "Agent execution terminated due to error.\u0012agent executor error: Error 503, Message: Service Unavailable, Status: 503 Service Unavailable, Details: []",
         );
 
         const {
@@ -4358,7 +4362,11 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
         });
         assert.lengthOf(offers, 1);
         // Error recorded before continuation run attaches (e.g. fast wake failure).
-        appendSteps([[17, badGatewayError]]);
+        // In post-USER_INPUT error mode, write it after Turn 2 captures its baseline so Turn 2's
+        // watcher sees BOTH the wake's 502 before USER_INPUT and Turn 2's distinct 503 after it.
+        if (!isPostUserInputError) {
+          appendSteps([[17, badGatewayError]]);
+        }
         yield* send({
           sessionUpdate: "agent_message_chunk",
           content: { type: "text", text: "502 Bad Gateway" },
@@ -4369,14 +4377,34 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
           if (isPostEndTurnSqliteCommit) {
             // Wait until followPrompt's real post-end_turn SQLite probe completes with false.
             yield* Deferred.await(postEndTurnNegativeProbe);
-            appendSteps([
-              [14, Buffer.from("user follow-up")],
-              [15, Buffer.from("User reply ok.")],
-            ]);
+            appendSteps(
+              isPostUserInputError
+                ? [
+                    [17, badGatewayError],
+                    [14, Buffer.from("user follow-up")],
+                    [17, serviceUnavailableError],
+                  ]
+                : [
+                    [14, Buffer.from("user follow-up")],
+                    [15, Buffer.from("User reply ok.")],
+                  ],
+            );
             yield* TestClock.adjust("25 millis");
           }
           const userEvents = yield* throughTerminal;
           const userTerminal = userEvents.at(-1);
+          if (isPostUserInputError) {
+            if (userTerminal?.type !== "turn.terminal") {
+              return assert.fail("expected turn.terminal for user turn");
+            }
+            assert.equal(
+              userTerminal.status,
+              "failed",
+              "a distinct error after USER_INPUT must remain on the user turn instead of being filtered as a wake error",
+            );
+            assert.equal(userTerminal.failure?.message, "Service Unavailable");
+            return;
+          }
           assert.equal(userTerminal?.type === "turn.terminal" && userTerminal.status, "completed");
           const userAssistant = userEvents
             .filter(
