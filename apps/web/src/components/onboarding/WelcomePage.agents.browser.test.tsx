@@ -12,6 +12,7 @@ import {
   type ProviderInstallState,
   type ServerProvider,
 } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { userEvent } from "vite-plus/test/browser";
 import { expect, it, vi } from "vite-plus/test";
@@ -550,6 +551,46 @@ it("stops an install that was still starting when setup is cancelled", async () 
       input: { instanceId: "claudeAgent", operationId: "claudeAgent-install" },
     }),
   );
+});
+
+it("shows why an install could not start, and never treats or stops another instance's install as its own", async () => {
+  setup([agent("codex", "Codex", notInstalled), agent("claudeAgent", "Claude Code")]);
+  const busy = "Another Codex install is running on this computer. Try again when it finishes.";
+  state.startProviderInstall.mockResolvedValueOnce(
+    AsyncResult.failure(Cause.fail(new Error(busy))),
+  );
+  await using _screen = await mountWelcome();
+
+  // The driver's install stream shows an install another Codex instance started.
+  await act(async () => setInstall("codex", install({ operationId: "codex-work-install" })));
+  expect(pageText()).not.toContain("Installing");
+  await click("Set up Codex");
+  await vi.waitFor(() => expect(pageText()).toContain(busy));
+  expect(pageText()).not.toContain("Installing");
+  button("Retry");
+  await click("Cancel setup: Codex");
+  await act(async () => {});
+  expect(state.cancelProviderInstall).not.toHaveBeenCalled();
+});
+
+it("keeps a sign-in handed to a terminal from starting again by itself", async () => {
+  setup([agent("claudeAgent", "Claude Code", signedOut), agent("codex", "Codex")]);
+  // Welcome reopens while a sign-in it started earlier still runs.
+  setAuth("claudeAgent", signIn("claudeAgent", claudeBrowser(true)));
+  await using _screen = await mountWelcome();
+
+  await click("Set up Claude Code");
+  await vi.waitFor(() => expect(pageText()).toContain("Sign in at claude.ai"));
+  await click("Other ways to sign in");
+  await click("Use a terminal");
+  expect(state.cancelProviderAuth).toHaveBeenCalledWith({
+    environmentId: primaryId,
+    input: { instanceId: "claudeAgent", flowId: "claudeAgent-flow" },
+  });
+  await act(async () => setAuth("claudeAgent", signIn("claudeAgent", { phase: "cancelled" })));
+  await vi.waitFor(() => expect(pageText()).toContain("Sign-in stopped."));
+  expect(state.startProviderAuth).not.toHaveBeenCalled();
+  button("Start again");
 });
 
 it("offers Set up again for a finished agent whose status changes, keeping the open one", async () => {
