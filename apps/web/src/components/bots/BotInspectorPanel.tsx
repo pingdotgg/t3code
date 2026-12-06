@@ -1,14 +1,29 @@
+import { useAtomValue } from "@effect/atom-react";
 import {
   filterBotMemoryFacts,
   selectLiveBotSignInCards,
 } from "@t3tools/client-runtime/state/bot-platform";
-import type { BotProfile, EnvironmentId, ScopedThreadRef, ThreadId } from "@t3tools/contracts";
+import type {
+  BotAutonomyPolicySetInput,
+  BotDecisionId,
+  BotDecisionResolveInput,
+  BotProfile,
+  EnvironmentId,
+  ScopedThreadRef,
+  ThreadId,
+} from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
-import type { ReactNode } from "react";
+import { LayoutDashboardIcon } from "lucide-react";
+import { useState, type ReactNode } from "react";
 
+import { useRightPanelStore } from "~/rightPanelStore";
 import { botPlatformEnvironment } from "~/state/botPlatform";
 import { useEnvironmentQuery } from "~/state/query";
+import { useAtomCommand } from "~/state/use-atom-command";
+import { Button } from "../ui/button";
+import { BotAutonomyControls } from "./BotAutonomyControls";
+import { BotDecisionQueue } from "./BotDecisionQueue";
 import { BotInspectorAppAccess } from "./BotInspectorAppAccess";
 import { BotInspectorIdentity } from "./BotInspectorIdentity";
 import { BotInspectorSessions } from "./BotInspectorSessions";
@@ -18,6 +33,7 @@ import { BotServiceRow } from "./BotServiceRow";
 import { useBotSessionForThread } from "./useBotPlatform";
 
 const INSPECTOR_MEMORY_LIMIT = 100;
+const INSPECTOR_DECISIONS_LIMIT = 50;
 
 function InspectorSection({
   title,
@@ -119,6 +135,100 @@ function BotInspectorServices({
   );
 }
 
+function BotInspectorDecisions({
+  environmentId,
+  bot,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly bot: BotProfile;
+}) {
+  const [busyDecisionId, setBusyDecisionId] = useState<BotDecisionId | null>(null);
+  const decisionsQuery = useEnvironmentQuery(
+    botPlatformEnvironment.decisionsList({
+      environmentId,
+      input: { botId: bot.id, limit: INSPECTOR_DECISIONS_LIMIT },
+    }),
+  );
+  const policyQuery = useEnvironmentQuery(
+    botPlatformEnvironment.autonomyGetPolicy({ environmentId, input: { botId: bot.id } }),
+  );
+  const canResolve = useAtomValue(
+    botPlatformEnvironment.decisionsResolve.permissionAtom(environmentId),
+  );
+  const resolveDecision = useAtomCommand(botPlatformEnvironment.decisionsResolve);
+
+  const handleResolve = async (input: BotDecisionResolveInput) => {
+    if (!canResolve || busyDecisionId !== null) return;
+    setBusyDecisionId(input.decisionId);
+    await resolveDecision({ environmentId, input });
+    setBusyDecisionId(null);
+  };
+
+  return (
+    <BotDecisionQueue
+      decisions={decisionsQuery.data?.decisions ?? []}
+      onResolve={(input) => void handleResolve(input)}
+      busyDecisionId={busyDecisionId}
+      showEmptyState
+      {...(policyQuery.data !== null
+        ? { protectedDomains: policyQuery.data.policy.protectedDomains }
+        : {})}
+    />
+  );
+}
+
+function BotInspectorAutonomy({
+  environmentId,
+  bot,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly bot: BotProfile;
+}) {
+  const gt = useGT();
+  const [saving, setSaving] = useState(false);
+  const policyQuery = useEnvironmentQuery(
+    botPlatformEnvironment.autonomyGetPolicy({ environmentId, input: { botId: bot.id } }),
+  );
+  const triggersQuery = useEnvironmentQuery(
+    botPlatformEnvironment.triggersList({ environmentId, input: { botId: bot.id } }),
+  );
+  const workersQuery = useEnvironmentQuery(
+    botPlatformEnvironment.workersList({ environmentId, input: { botId: bot.id } }),
+  );
+  const canSetPolicy = useAtomValue(
+    botPlatformEnvironment.autonomySetPolicy.permissionAtom(environmentId),
+  );
+  const setPolicy = useAtomCommand(botPlatformEnvironment.autonomySetPolicy);
+
+  const handleUpdatePolicy = async (input: BotAutonomyPolicySetInput) => {
+    if (!canSetPolicy || saving) return;
+    setSaving(true);
+    await setPolicy({ environmentId, input });
+    setSaving(false);
+  };
+
+  if (policyQuery.data === null) {
+    return (
+      <p className="text-xs text-muted-foreground">
+        {policyQuery.isPending
+          ? gt("Loading autonomy policy…")
+          : gt("Autonomy policy unavailable.")}
+      </p>
+    );
+  }
+
+  return (
+    <BotAutonomyControls
+      policy={policyQuery.data.policy}
+      triggers={triggersQuery.data?.triggers ?? []}
+      workers={workersQuery.data?.workers ?? []}
+      disabled={!canSetPolicy || saving}
+      defaultExpanded={false}
+      onUpdatePolicy={(input) => void handleUpdatePolicy(input)}
+    />
+  );
+}
+
 export function BotInspectorPanel({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
   const gt = useGT();
   const { environmentId, threadId } = threadRef;
@@ -134,8 +244,26 @@ export function BotInspectorPanel({ threadRef }: { readonly threadRef: ScopedThr
   const settingsSearch = { machine: environmentId };
   return (
     <div className="flex h-full min-h-0 flex-col overflow-y-auto" data-slot="bot-inspector">
-      <InspectorSection title={gt("Bot")}>
+      <InspectorSection
+        title={gt("Bot")}
+        settingsLink={
+          <Button
+            size="micro"
+            variant="ghost-muted"
+            onClick={() => useRightPanelStore.getState().open(threadRef, "bot-cockpit")}
+          >
+            <LayoutDashboardIcon />
+            <T>Cockpit</T>
+          </Button>
+        }
+      >
         <BotInspectorIdentity environmentId={environmentId} bot={bot} />
+      </InspectorSection>
+      <InspectorSection title={gt("Decisions")}>
+        <BotInspectorDecisions environmentId={environmentId} bot={bot} />
+      </InspectorSection>
+      <InspectorSection title={gt("Autonomy & loops")}>
+        <BotInspectorAutonomy environmentId={environmentId} bot={bot} />
       </InspectorSection>
       <InspectorSection
         title={gt("Memory")}

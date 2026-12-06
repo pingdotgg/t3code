@@ -1,0 +1,175 @@
+import { useAtomValue } from "@effect/atom-react";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
+import {
+  BotTriggerId,
+  type BotDecisionId,
+  type BotDecisionResolveInput,
+  type BotProfile,
+  type EnvironmentId,
+  type ScopedThreadRef,
+  type ThreadId,
+} from "@t3tools/contracts";
+import { T, useGT, useMessages } from "gt-react";
+import { useState } from "react";
+
+import { newMessageId } from "~/lib/utils";
+import { botPlatformEnvironment } from "~/state/botPlatform";
+import { useQuietThreadShell } from "~/state/entities";
+import { useEnvironmentQuery } from "~/state/query";
+import { threadEnvironment } from "~/state/threads";
+import { useAtomCommand } from "~/state/use-atom-command";
+import { useOrchestrationCommand } from "~/state/use-orchestration-command";
+import { DEFAULT_INTERACTION_MODE, DEFAULT_RUNTIME_MODE } from "~/types";
+import { toastManager } from "../ui/toast";
+import { BotCockpitPanel } from "./BotCockpitPanel";
+import { useBotSessionForThread, useMarkBotReadWhenUnread } from "./useBotPlatform";
+
+const COCKPIT_DECISIONS_LIMIT = 100;
+
+function ConnectedBotCockpit({
+  environmentId,
+  targetThreadId,
+  bot,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly targetThreadId: ThreadId;
+  readonly bot: BotProfile;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const [busyDecisionId, setBusyDecisionId] = useState<BotDecisionId | null>(null);
+
+  useMarkBotReadWhenUnread(environmentId, bot);
+
+  const threadShell = useQuietThreadShell(scopeThreadRef(environmentId, targetThreadId));
+  const cockpitQuery = useEnvironmentQuery(
+    botPlatformEnvironment.cockpitRead({ environmentId, input: { botId: bot.id } }),
+  );
+  const decisionsQuery = useEnvironmentQuery(
+    botPlatformEnvironment.decisionsList({
+      environmentId,
+      input: { botId: bot.id, limit: COCKPIT_DECISIONS_LIMIT },
+    }),
+  );
+  const policyQuery = useEnvironmentQuery(
+    botPlatformEnvironment.autonomyGetPolicy({ environmentId, input: { botId: bot.id } }),
+  );
+
+  const canResolveDecision = useAtomValue(
+    botPlatformEnvironment.decisionsResolve.permissionAtom(environmentId),
+  );
+  const canRunTrigger = useAtomValue(
+    botPlatformEnvironment.triggersRunNow.permissionAtom(environmentId),
+  );
+
+  const resolveDecision = useAtomCommand(botPlatformEnvironment.decisionsResolve);
+  const runTrigger = useAtomCommand(botPlatformEnvironment.triggersRunNow);
+  const startThreadTurn = useOrchestrationCommand(threadEnvironment.startTurn, {
+    reportFailure: false,
+  });
+
+  const handleRefresh = () => {
+    cockpitQuery.refresh();
+    decisionsQuery.refresh();
+    policyQuery.refresh();
+  };
+
+  const handleSendPrompt = async (prompt: string) => {
+    const text = prompt.trim();
+    if (text.length === 0) return;
+    const result = await startThreadTurn({
+      environmentId,
+      input: {
+        threadId: targetThreadId,
+        message: { messageId: newMessageId(), role: "user", text, attachments: [] },
+        runtimeMode: threadShell?.runtimeMode ?? DEFAULT_RUNTIME_MODE,
+        interactionMode: threadShell?.interactionMode ?? DEFAULT_INTERACTION_MODE,
+        dispatchMode: "queue",
+      },
+    });
+    if (result._tag !== "Success" && !isAtomCommandInterrupted(result)) {
+      const detail = errorDisplayMessage(squashAtomCommandFailure(result), m);
+      toastManager.add({
+        type: "error",
+        title: gt("Couldn't send message to {name}", { name: bot.name }),
+        ...(detail !== null ? { description: detail } : {}),
+      });
+    }
+  };
+
+  const handleResolveDecision = async (input: BotDecisionResolveInput) => {
+    if (!canResolveDecision || busyDecisionId !== null) return;
+    setBusyDecisionId(input.decisionId);
+    await resolveDecision({ environmentId, input });
+    setBusyDecisionId(null);
+  };
+
+  const handleTriggerRun = async (triggerId?: string) => {
+    if (!canRunTrigger) return;
+    const trimmedTriggerId = triggerId?.trim() ?? "";
+    const result = await runTrigger({
+      environmentId,
+      input:
+        trimmedTriggerId.length > 0
+          ? { botId: bot.id, triggerId: BotTriggerId.make(trimmedTriggerId) }
+          : { botId: bot.id },
+    });
+    if (result._tag !== "Success") return;
+    if (result.value.run.status === "skipped_cooldown") {
+      toastManager.add({
+        type: "info",
+        title: gt("Trigger is cooling down"),
+        description: gt("Wait for the cooldown window before running this loop again."),
+      });
+    } else if (result.value.run.status === "skipped_budget") {
+      toastManager.add({
+        type: "warning",
+        title: gt("Daily run cap reached"),
+        description: gt("Raise the max runs per day in Bot details to run more loops today."),
+      });
+    }
+  };
+
+  return (
+    <BotCockpitPanel
+      bot={bot}
+      snapshot={cockpitQuery.data}
+      decisions={decisionsQuery.data?.decisions ?? []}
+      loading={cockpitQuery.isPending}
+      onRefresh={handleRefresh}
+      onSendPrompt={(prompt) => void handleSendPrompt(prompt)}
+      onResolveDecision={(input) => void handleResolveDecision(input)}
+      {...(canRunTrigger ? { onTriggerRun: (triggerId) => void handleTriggerRun(triggerId) } : {})}
+      busyDecisionId={busyDecisionId}
+      {...(policyQuery.data !== null
+        ? { protectedDomains: policyQuery.data.policy.protectedDomains }
+        : {})}
+    />
+  );
+}
+
+export function BotCockpitSurface({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
+  const { environmentId, threadId } = threadRef;
+  const match = useBotSessionForThread(environmentId, threadId);
+  if (match === null) {
+    return (
+      <p className="p-4 text-sm text-muted-foreground">
+        <T>This thread does not belong to a bot.</T>
+      </p>
+    );
+  }
+  const activeThreadId =
+    match.mainSessions.find((candidate) => candidate.endedAt === null)?.threadId ?? threadId;
+  return (
+    <ConnectedBotCockpit
+      environmentId={environmentId}
+      targetThreadId={activeThreadId}
+      bot={match.bot}
+    />
+  );
+}

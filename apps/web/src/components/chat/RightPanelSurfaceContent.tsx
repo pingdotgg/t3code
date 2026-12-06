@@ -31,6 +31,9 @@ import { ThreadPullRequestsPanel } from "../pullRequest/ThreadPullRequestsPanel"
 // BEGIN LILBOT-HOOK: bot-inspector
 import { BotInspectorPanel } from "../bots/BotInspectorPanel";
 // END LILBOT-HOOK
+// BEGIN LILBOT-HOOK: bot-cockpit
+import { BotCockpitSurface } from "../bots/BotCockpitSurface";
+// END LILBOT-HOOK
 
 const PreviewPanel = lazy(() =>
   import("../preview/PreviewPanel").then((module) => ({ default: module.PreviewPanel })),
@@ -238,6 +241,10 @@ export function RightPanelSurfaceContent(props: {
     // BEGIN LILBOT-HOOK: bot-inspector
     case "bot":
       return <BotInspectorPanel threadRef={threadRef} />;
+    // END LILBOT-HOOK
+    // BEGIN LILBOT-HOOK: bot-cockpit
+    case "bot-cockpit":
+      return <BotCockpitSurface threadRef={threadRef} />;
     // END LILBOT-HOOK
     case "thread":
       // Not lazy: revealing a suspended tiptap editor tears down its view and crashes the composer.

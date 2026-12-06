@@ -35,6 +35,9 @@ const RIGHT_PANEL_KINDS = [
   // BEGIN LILBOT-HOOK: bot-inspector
   "bot",
   // END LILBOT-HOOK
+  // BEGIN LILBOT-HOOK: bot-cockpit
+  "bot-cockpit",
+  // END LILBOT-HOOK
 ] as const;
 export type RightPanelKind = (typeof RIGHT_PANEL_KINDS)[number];
 
@@ -93,6 +96,9 @@ export type RightPanelSurface =
   | { id: "pull-requests"; kind: "pull-requests" }
   // BEGIN LILBOT-HOOK: bot-inspector
   | { id: "bot"; kind: "bot" }
+  // END LILBOT-HOOK
+  // BEGIN LILBOT-HOOK: bot-cockpit
+  | { id: "bot-cockpit"; kind: "bot-cockpit" }
   // END LILBOT-HOOK
   /**
    * An issue opened in the issues list's shared panel, or beside a thread. Like `pull-request`,
@@ -310,6 +316,10 @@ const singletonSurface = (
     // BEGIN LILBOT-HOOK: bot-inspector
     case "bot":
       return { id: "bot", kind };
+    // END LILBOT-HOOK
+    // BEGIN LILBOT-HOOK: bot-cockpit
+    case "bot-cockpit":
+      return { id: "bot-cockpit", kind };
     // END LILBOT-HOOK
   }
 };

@@ -55,6 +55,9 @@ import {
   FileDiff,
   Files,
   Globe2,
+  // BEGIN LILBOT-HOOK: bot-cockpit
+  LayoutDashboardIcon,
+  // END LILBOT-HOOK
   MessagesSquare,
   Plus,
   TerminalSquare,
@@ -639,6 +642,10 @@ function surfaceTitle(
     case "bot":
       return resolve(msg("Bot"));
     // END LILBOT-HOOK
+    // BEGIN LILBOT-HOOK: bot-cockpit
+    case "bot-cockpit":
+      return resolve(msg("Cockpit"));
+    // END LILBOT-HOOK
     case "thread":
       // Until the thread's own title loads.
       return resolve(msg("Thread"));
@@ -744,6 +751,10 @@ function SurfaceIcon({
     // BEGIN LILBOT-HOOK: bot-inspector
     case "bot":
       return <Bot className="size-3 shrink-0" />;
+    // END LILBOT-HOOK
+    // BEGIN LILBOT-HOOK: bot-cockpit
+    case "bot-cockpit":
+      return <LayoutDashboardIcon className="size-3 shrink-0" />;
     // END LILBOT-HOOK
     case "device":
       return surface.target?.platform === "ios" ? (

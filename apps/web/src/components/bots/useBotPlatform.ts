@@ -1,4 +1,4 @@
-import { useAtomValue } from "@effect/atom-react";
+import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { botPlatformSupport } from "@t3tools/client-runtime/state/bot-platform";
@@ -6,10 +6,13 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import type { BotId, EnvironmentId, ThreadId } from "@t3tools/contracts";
+import type { BotId, BotProfile, EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { useRouter } from "@tanstack/react-router";
+import { AsyncResult } from "effect/reactivity";
 import { useGT, useMessages } from "gt-react";
+import { useContext, useEffect } from "react";
 
+import { useStableCallback } from "~/hooks/useStableCallback";
 import { buildThreadRouteParams } from "~/threadRoutes";
 import { botPlatformEnvironment } from "~/state/botPlatform";
 import { useEnvironmentQuery } from "~/state/query";
@@ -20,6 +23,23 @@ import { toastManager } from "../ui/toast";
 
 // One page of sessions maps threads to bots; older sessions past it show as plain threads.
 const BOT_SESSION_LOOKUP_LIMIT = 200;
+
+const inFlightMarkReadKeys = new Set<string>();
+
+async function markBotReadOnce(
+  environmentId: EnvironmentId,
+  botId: BotId,
+  run: (target: {
+    readonly environmentId: EnvironmentId;
+    readonly input: { readonly botId: BotId };
+  }) => Promise<unknown>,
+) {
+  const key = `${environmentId}:${botId}`;
+  if (inFlightMarkReadKeys.has(key)) return;
+  inFlightMarkReadKeys.add(key);
+  await run({ environmentId, input: { botId } });
+  inFlightMarkReadKeys.delete(key);
+}
 
 /** Whether the server runs bots: null until its config loads, false on older servers. */
 function useBotPlatformSupport(environmentId: EnvironmentId | null) {
@@ -77,11 +97,36 @@ export function useBotSessionForThread(environmentId: EnvironmentId, threadId: T
   return { bot, session, mainSessions, previousSession };
 }
 
+/** Clears a bot's unread indicator once the user views its chat or Living Cockpit. */
+export function useMarkBotReadWhenUnread(
+  environmentId: EnvironmentId,
+  bot: Pick<BotProfile, "id" | "unread"> | null,
+) {
+  const canMarkRead = useAtomValue(
+    botPlatformEnvironment.botsMarkRead.permissionAtom(environmentId),
+  );
+  const markRead = useAtomCommand(botPlatformEnvironment.botsMarkRead, {
+    reportFailure: false,
+  });
+  const botId = bot?.id ?? null;
+  const unread = bot?.unread === true;
+  const markReadStable = useStableCallback((id: BotId) => {
+    void markBotReadOnce(environmentId, id, markRead);
+  });
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears server-side unread state when viewing an unread bot's chat or cockpit
+  useEffect(() => {
+    if (botId === null || !unread || !canMarkRead) return;
+    markReadStable(botId);
+  }, [botId, unread, canMarkRead, markReadStable]);
+}
+
 /** Opens a bot's current main session, starting one when it has none yet. */
 export function useOpenBotConversation() {
   const gt = useGT();
   const m = useMessages();
   const router = useRouter();
+  const registry = useContext(RegistryContext);
   const getMainConversation = useAtomQueryRunner(
     botPlatformEnvironment.sessionsGetMainConversation,
     { refresh: true },
@@ -89,6 +134,21 @@ export function useOpenBotConversation() {
   const startNewSession = useAtomCommand(botPlatformEnvironment.sessionsStartNewSession, {
     reportFailure: false,
   });
+  const markRead = useAtomCommand(botPlatformEnvironment.botsMarkRead, {
+    reportFailure: false,
+  });
+
+  const clearUnreadIfNeeded = (environmentId: EnvironmentId, botId: BotId) => {
+    if (!registry.get(botPlatformEnvironment.botsMarkRead.permissionAtom(environmentId))) return;
+    const listed = AsyncResult.getOrElse(
+      registry.get(botPlatformEnvironment.botsList({ environmentId, input: {} })),
+      () => null,
+    );
+    const bot = listed?.bots.find((candidate) => candidate.id === botId);
+    if (bot?.unread === true) {
+      void markBotReadOnce(environmentId, botId, markRead);
+    }
+  };
 
   const openThread = (environmentId: EnvironmentId, threadId: ThreadId) =>
     router.navigate({
@@ -117,6 +177,7 @@ export function useOpenBotConversation() {
       }
       return false;
     }
+    clearUnreadIfNeeded(environmentId, botId);
     if (started.value.session.threadId !== options?.currentThreadId) {
       await openThread(environmentId, started.value.session.threadId);
     }
@@ -141,6 +202,7 @@ export function useOpenBotConversation() {
       (session) => session.id === conversation.value.activeSessionId,
     );
     if (active === undefined) return startSession(environmentId, botId, { silent: true });
+    clearUnreadIfNeeded(environmentId, botId);
     await openThread(environmentId, active.threadId);
     return true;
   };

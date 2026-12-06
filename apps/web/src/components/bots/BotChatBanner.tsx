@@ -2,18 +2,22 @@ import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { T, useGT, Var } from "gt-react";
-import { PlusIcon } from "lucide-react";
+import { LayoutDashboardIcon, PlusIcon } from "lucide-react";
 import { useState } from "react";
 
 import { useNowMinute } from "~/hooks/useNowMinute";
-import { useRightPanelStore } from "~/rightPanelStore";
+import { selectActiveRightPanel, useRightPanelStore } from "~/rightPanelStore";
 import { botPlatformEnvironment } from "~/state/botPlatform";
 import { formatRelativeTimeLabel } from "~/timestampFormat";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { BotAvatar } from "./BotAvatar";
-import { useBotSessionForThread, useOpenBotConversation } from "./useBotPlatform";
+import {
+  useBotSessionForThread,
+  useMarkBotReadWhenUnread,
+  useOpenBotConversation,
+} from "./useBotPlatform";
 
 /**
  * The bot a thread talks to, in the chat header. Each bot session is its own thread, so this is
@@ -29,11 +33,16 @@ export function BotChatBanner({
   const gt = useGT();
   const nowMs = Date.parse(`${useNowMinute()}:00.000Z`);
   const [busy, setBusy] = useState(false);
+  const threadRef = scopeThreadRef(environmentId, threadId);
   const match = useBotSessionForThread(environmentId, threadId);
+  const cockpitOpen = useRightPanelStore(
+    (state) => selectActiveRightPanel(state.byThreadKey, threadRef) === "bot-cockpit",
+  );
   const canStart = useAtomValue(
     botPlatformEnvironment.sessionsStartNewSession.permissionAtom(environmentId),
   );
   const { openConversation, startSession } = useOpenBotConversation();
+  useMarkBotReadWhenUnread(environmentId, match?.bot ?? null);
   if (match === null) return null;
   const { bot, session } = match;
   const ended = session.endedAt !== null;
@@ -51,9 +60,7 @@ export function BotChatBanner({
           <button
             type="button"
             aria-label={gt("Open {name} details", { name: bot.name })}
-            onClick={() =>
-              useRightPanelStore.getState().open(scopeThreadRef(environmentId, threadId), "bot")
-            }
+            onClick={() => useRightPanelStore.getState().open(threadRef, "bot")}
             className="inline-flex cursor-pointer items-center gap-1.5 rounded-full py-0.5 ps-0.5 pe-2 text-xs font-medium text-foreground outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
           />
         }
@@ -73,6 +80,15 @@ export function BotChatBanner({
         <BotAvatar avatar={bot.avatar} size="sm" primary={bot.isPrimary} />
         <span className="max-w-32 truncate">{bot.name}</span>
       </SharedTooltipTrigger>
+      <Button
+        size="xs"
+        variant={cockpitOpen ? "secondary" : "ghost"}
+        aria-pressed={cockpitOpen}
+        onClick={() => useRightPanelStore.getState().toggle(threadRef, "bot-cockpit")}
+      >
+        <LayoutDashboardIcon />
+        <T>Cockpit</T>
+      </Button>
       {ended ? (
         <>
           <Badge variant="secondary" size="sm">
