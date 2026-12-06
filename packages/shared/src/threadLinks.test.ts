@@ -13,6 +13,7 @@ import {
   parseThreadLinkHref,
   replaceThreadLinks,
   threadLinkCandidates,
+  threadLinkLabelText,
   threadLinkRefs,
 } from "./threadLinks.ts";
 import { relabelThreadLinks } from "./threadLinksCopy.ts";
@@ -195,8 +196,10 @@ describe("thread links", () => {
 
   it("keeps a title's backslashes and markup characters as written", () => {
     const title = String.raw`C:\*draft [x] snake\_case *em*`;
-    const link = String.raw`[C:\\\*draft \[x\] snake\\\_case \*em\*](t3-thread://v2/there/t1)`;
+    // Renderers keep a drive path's escapes literally, so `C:\*draft` stays as written.
+    const link = String.raw`[C:\*draft \[x\] snake\\\_case \*em\*](t3-thread://v2/there/t1)`;
     expect(formatThreadLink(ref("there", "t1"), title)).toBe(link);
+    expect(threadLinkLabelText(link.slice(1, link.indexOf("](")))).toBe(title);
     expect(threadLinkRefs(link, local)).toEqual([ref("there", "t1")]);
     expect(relabelThreadLinks("<t3-thread://v2/there/t1>", local, () => title)).toBe(link);
     expect(relabelThreadLinks(link, local, () => title)).toBe(link);
