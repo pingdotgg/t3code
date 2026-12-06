@@ -1,0 +1,321 @@
+import { assert, describe, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Ref from "effect/Ref";
+import * as Schema from "effect/Schema";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
+
+import { ContextAgentSettings } from "../settings.ts";
+import {
+  checkContextAgentProviderStatus,
+  type ContextAgentEngineCatalog,
+  type ContextAgentEngineModel,
+  type ContextAgentSubscriptionQuota,
+  contextAgentSubscriptions,
+  contextAgentUsageLimits,
+} from "./status.ts";
+
+const checkedAt = "2026-12-06T10:43:02.745Z";
+const decodeSettings = Schema.decodeSync(ContextAgentSettings);
+
+const window = (name: string, usedPercent: number, windowSeconds: number | null) => ({
+  name,
+  usedPercent,
+  windowSeconds,
+  resetsAt: null,
+});
+
+const report = (
+  ...accounts: ReadonlyArray<{ readonly selected: boolean; readonly quota: object }>
+) =>
+  Option.some(
+    JSON.stringify({
+      provider: "anthropic",
+      checkedAt,
+      accounts: accounts.map((account, index) => ({
+        accountId: `profile-${index}`,
+        label: `Profile ${index}`,
+        ...account,
+      })),
+    }),
+  );
+
+const engineModel = (provider: string): ContextAgentEngineModel => ({
+  provider,
+  model: "model",
+  supportedReasoningEfforts: [],
+});
+
+describe("context-agent usage limits", () => {
+  it("offers the quota of subscriptions the catalog lists models of, never of an endpoint", () => {
+    const catalog: ContextAgentEngineCatalog = new Map([
+      ["claude-opus-5-5", engineModel("anthropic")],
+      ["local:glm", engineModel("openai-compatible")],
+      ["claude-haiku-5-5", engineModel("anthropic")],
+    ]);
+    assert.deepEqual(contextAgentSubscriptions(catalog), [
+      { provider: "anthropic", modelIds: ["claude-opus-5-5", "claude-haiku-5-5"] },
+    ]);
+    assert.strictEqual(contextAgentUsageLimits({ checkedAt, subscriptions: [] }), undefined);
+  });
+
+  it("shows the selected profile's windows of each subscription, scoped to its models", () => {
+    const limits = contextAgentUsageLimits({
+      checkedAt,
+      subscriptions: [
+        {
+          provider: "openai",
+          modelIds: ["gpt-6-luna"],
+          answer: report({
+            selected: true,
+            quota: {
+              _tag: "observed",
+              windows: [
+                {
+                  name: "primary",
+                  usedPercent: 9,
+                  windowSeconds: 2_592_000,
+                  resetsAt: "2026-12-18T07:05:10.000Z",
+                },
+              ],
+              observedAt: checkedAt,
+            },
+          }),
+        },
+        {
+          provider: "anthropic",
+          modelIds: ["claude-opus-5-5"],
+          answer: report(
+            { selected: false, quota: { _tag: "observed", windows: [window("five_hour", 99, 1)] } },
+            {
+              selected: true,
+              quota: {
+                _tag: "observed",
+                windows: [
+                  {
+                    name: "five_hour",
+                    usedPercent: 14,
+                    windowSeconds: 18_000,
+                    resetsAt: "2026-12-06T13:19:59.548887+00:00",
+                  },
+                  window("seven_day", 54, 604_800),
+                ],
+                observedAt: checkedAt,
+              },
+            },
+          ),
+        },
+      ],
+    });
+    assert.deepEqual(limits, {
+      checkedAt,
+      windows: [
+        {
+          id: "anthropic.five_hour",
+          kind: "session",
+          label: "Session · Claude",
+          modelIds: ["claude-opus-5-5"],
+          usedPercent: 14,
+          windowDurationMins: 300,
+          resetsAt: "2026-12-06T13:19:59.548Z",
+        },
+        {
+          id: "anthropic.seven_day",
+          kind: "weekly",
+          label: "Weekly · Claude",
+          modelIds: ["claude-opus-5-5"],
+          usedPercent: 54,
+          windowDurationMins: 10_080,
+        },
+        {
+          id: "openai.primary",
+          kind: "monthly",
+          label: "Monthly · ChatGPT",
+          modelIds: ["gpt-6-luna"],
+          usedPercent: 9,
+          windowDurationMins: 43_200,
+          resetsAt: "2026-12-18T07:05:10.000Z",
+        },
+      ],
+    });
+  });
+
+  it("keeps a stale quota's last windows, and names a window of unknown length by itself", () => {
+    const limits = contextAgentUsageLimits({
+      checkedAt,
+      subscriptions: [
+        {
+          provider: "openai",
+          modelIds: ["gpt-6-luna"],
+          answer: report({
+            selected: true,
+            quota: {
+              _tag: "stale",
+              windows: [window("primary", 120, null)],
+              observedAt: "2026-12-06T10:00:00.000Z",
+              failedAt: checkedAt,
+            },
+          }),
+        },
+      ],
+    });
+    assert.deepEqual(limits?.windows, [
+      {
+        id: "openai.primary",
+        kind: "other",
+        label: "primary · ChatGPT",
+        modelIds: ["gpt-6-luna"],
+        usedPercent: 100,
+      },
+    ]);
+  });
+
+  it("reads limits it cannot know as unread, keeping the windows of the other subscription", () => {
+    const expired: ContextAgentSubscriptionQuota = {
+      provider: "anthropic",
+      modelIds: ["claude-opus-5-5"],
+      answer: report({
+        selected: true,
+        quota: { _tag: "unavailable", reason: "credential_expired" },
+      }),
+    };
+    const unanswered: ContextAgentSubscriptionQuota = {
+      provider: "openai",
+      modelIds: ["gpt-6-luna"],
+      answer: Option.none(),
+    };
+    assert.deepEqual(contextAgentUsageLimits({ checkedAt, subscriptions: [expired, unanswered] }), {
+      checkedAt,
+      windows: [],
+      unavailable: {
+        reason: "probeFailed",
+        message:
+          "Sign in to Claude again in the context-agent app to see its usage limits. The context-agent app could not read the ChatGPT usage limits.",
+      },
+    });
+
+    const known: ContextAgentSubscriptionQuota = {
+      ...unanswered,
+      answer: report({
+        selected: true,
+        quota: { _tag: "observed", windows: [window("primary", 9, 18_000)] },
+      }),
+    };
+    const limits = contextAgentUsageLimits({ checkedAt, subscriptions: [expired, known] });
+    assert.strictEqual(limits?.unavailable, undefined);
+    assert.deepEqual(
+      limits?.windows.map((usage) => usage.id),
+      ["openai.primary"],
+    );
+  });
+
+  it("shows nothing for a subscription without a selected profile", () => {
+    assert.strictEqual(
+      contextAgentUsageLimits({
+        checkedAt,
+        subscriptions: [{ provider: "anthropic", modelIds: ["claude-opus-5-5"], answer: report() }],
+      }),
+      undefined,
+    );
+  });
+});
+
+describe("context-agent status", () => {
+  /** An app on a compatible endpoint, with Claude signed in and ChatGPT signed out. */
+  const app = (quota: { readonly status: number; readonly body: object }) => {
+    const asked: Array<string> = [];
+    const client = HttpClient.make((request) => {
+      const url = new URL(request.url);
+      asked.push(`${url.pathname}${url.search}`);
+      const json = (body: object, status = 200) =>
+        Effect.succeed(HttpClientResponse.fromWeb(request, Response.json(body, { status })));
+      const provider = url.searchParams.get("provider");
+      switch (url.pathname) {
+        case "/api/auth":
+          return json({ _tag: "signed-in", provider: "openai-compatible" });
+        case "/api/accounts":
+          return json({ _tag: "compatible-endpoint", accounts: [{ id: "local", label: "Local" }] });
+        case "/api/accounts/quota":
+          return json(quota.body, quota.status);
+        case "/api/models":
+          return provider === "anthropic"
+            ? json({
+                models: [
+                  { id: "claude-opus-5-5", displayName: "Claude Opus 5.5", provider: "anthropic" },
+                ],
+                selected: null,
+              })
+            : provider === "openai-compatible"
+              ? json({
+                  models: [{ id: "glm", displayName: "GLM", provider: "openai-compatible" }],
+                  selected: {
+                    provider: "openai-compatible",
+                    account: "local",
+                    model: "glm",
+                    reasoningEffort: "default",
+                  },
+                })
+              : json({ error: "login_required" }, 401);
+        default:
+          return json({}, 404);
+      }
+    });
+    return { client, asked };
+  };
+
+  const settings = decodeSettings({ enabled: true });
+  const check = (client: HttpClient.HttpClient) =>
+    Effect.gen(function* () {
+      const catalog = yield* Ref.make<ContextAgentEngineCatalog>(new Map());
+      return yield* checkContextAgentProviderStatus(settings, client, catalog);
+    });
+
+  it.effect("shows the quota of a signed-in subscription the app is not running on", () =>
+    Effect.gen(function* () {
+      const { client, asked } = app({
+        status: 200,
+        body: {
+          provider: "anthropic",
+          checkedAt,
+          accounts: [
+            {
+              accountId: "profile",
+              label: "Profile",
+              selected: true,
+              quota: {
+                _tag: "observed",
+                windows: [window("five_hour", 14, 18_000)],
+                observedAt: checkedAt,
+              },
+            },
+          ],
+        },
+      });
+      const provider = yield* check(client);
+      assert.strictEqual(provider.status, "ready");
+      assert.deepEqual(
+        provider.usageLimits?.windows.map((usage) => [usage.id, usage.modelIds]),
+        [["anthropic.five_hour", ["claude-opus-5-5"]]],
+      );
+      assert.deepEqual(
+        asked.filter((path) => path.startsWith("/api/accounts/quota")),
+        ["/api/accounts/quota?provider=anthropic"],
+      );
+    }),
+  );
+
+  it.effect("stays ready when the app cannot answer the quota", () =>
+    Effect.gen(function* () {
+      const { client } = app({ status: 503, body: { error: "quota_status_unavailable" } });
+      const provider = yield* check(client);
+      assert.strictEqual(provider.status, "ready");
+      assert.strictEqual(provider.auth.status, "authenticated");
+      assert.strictEqual(provider.message, undefined);
+      assert.deepEqual(provider.usageLimits?.unavailable, {
+        reason: "probeFailed",
+        message: "The context-agent app could not read the Claude usage limits.",
+      });
+    }),
+  );
+});
