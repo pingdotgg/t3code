@@ -191,8 +191,9 @@ export default defineConfig({
     "*": ["vp fmt --no-error-on-unmatched-pattern", "vp lint --no-error-on-unmatched-pattern"],
     // knip checks the whole repo, so it takes no file list. Any code or manifest change can leave
     // a file, export, or dependency unused.
-    "{*.{js,jsx,ts,tsx,mjs,cjs,mts,cts},package.json,knip.jsonc}": () => {
-      if (knipQueued) return [];
+    "{*.{js,jsx,ts,tsx,mjs,cjs,mts,cts},package.json,knip.jsonc}": (files) => {
+      // The same runners also call this for a batch with no matching file, then drop the command.
+      if (knipQueued || files.length === 0) return [];
       knipQueued = true;
       return "vp run knip:check";
     },
