@@ -570,4 +570,114 @@ describe("DirectEndpoints Tailscale Serve", () => {
       expect(yield* service.getTailscaleServeFailure).toBeUndefined();
     }),
   );
+
+  effectIt.effect(
+    "recovers Serve discovery after failed revalidation, withdraws on takeover, and keeps a diagnostic until verified",
+    () =>
+      Effect.gen(function* () {
+        let probeStatus = 502;
+        const staleProbeStarted = yield* Deferred.make<void>();
+        const releaseStaleProbe = yield* Deferred.make<void>();
+        let holdNextProbe = false;
+
+        const service = yield* DirectEndpoints.make.pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              layerServeConfig("127.0.0.1"),
+              NodeFileSystem.layer,
+              layerTailscaleUp,
+              Layer.succeed(
+                HttpClient.HttpClient,
+                HttpClient.make((request) =>
+                  Effect.gen(function* () {
+                    if (holdNextProbe) {
+                      holdNextProbe = false;
+                      yield* Deferred.succeed(staleProbeStarted, undefined);
+                      yield* Deferred.await(releaseStaleProbe);
+                      return serveProbeResponse(request, 200);
+                    }
+                    return serveProbeResponse(request, probeStatus);
+                  }),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        const streamedEndpoints = yield* Queue.unbounded<ReadonlyArray<ServerDirectEndpoint>>();
+        yield* service.streamDirectEndpoints.pipe(
+          Stream.runForEach((endpoints) => Queue.offer(streamedEndpoints, endpoints)),
+          Effect.forkScoped,
+        );
+        expect(yield* Queue.take(streamedEndpoints)).toEqual([]);
+
+        // Finding 3: Serve succeeds while HTTPS probe still fails (502) -> replaces stale permission-denied
+        // with an unverified diagnostic instead of clearing failure state before verification succeeds.
+        yield* service.reportTailscaleServe({ reason: "permission-denied", servePort: 443 });
+        yield* service.reportTailscaleServe(undefined);
+        expect(yield* service.resolveAvailable()).toEqual([]);
+        expect(yield* service.getTailscaleServeFailure).toEqual({
+          reason: "unknown",
+          servePort: 443,
+        });
+
+        // Repeated healthy reports while still failing keep the diagnostic.
+        yield* service.reportTailscaleServe(undefined);
+        expect(yield* service.getTailscaleServeFailure).toEqual({
+          reason: "unknown",
+          servePort: 443,
+        });
+
+        // Once HTTPS returns 200, healthy report verifies, clears failure, and publishes the URL.
+        probeStatus = 200;
+        yield* service.reportTailscaleServe(undefined);
+        expect(yield* Queue.take(streamedEndpoints)).toEqual([
+          { kind: "tailnet", httpBaseUrl: "https://bb-1.tail1234.ts.net/" },
+        ]);
+        expect(yield* service.getTailscaleServeFailure).toBeUndefined();
+
+        // Finding 1: a later resolve() failing transiently removes the URL, and the next healthy report re-publishes it.
+        probeStatus = 502;
+        expect(yield* service.resolve()).toEqual([]);
+        expect(yield* Queue.take(streamedEndpoints)).toEqual([]);
+
+        probeStatus = 200;
+        yield* service.reportTailscaleServe(undefined);
+        expect(yield* Queue.take(streamedEndpoints)).toEqual([
+          { kind: "tailnet", httpBaseUrl: "https://bb-1.tail1234.ts.net/" },
+        ]);
+        expect(yield* service.resolveAvailable()).toEqual([
+          { kind: "tailnet", httpBaseUrl: "https://bb-1.tail1234.ts.net/" },
+        ]);
+
+        // Finding 2 + stale-probe guard: an in-flight probe started before port-occupied cannot clear the
+        // takeover or restore the withdrawn URL; only a verified post-takeover recovery restores it.
+        holdNextProbe = true;
+        const staleResolve = yield* Effect.forkScoped(service.resolve());
+        yield* Deferred.await(staleProbeStarted);
+
+        yield* service.reportTailscaleServe({ reason: "port-occupied", servePort: 443 });
+        expect(yield* Queue.take(streamedEndpoints)).toEqual([]);
+        expect(yield* service.resolveAvailable()).toEqual([]);
+        expect(yield* service.getTailscaleServeFailure).toEqual({
+          reason: "port-occupied",
+          servePort: 443,
+        });
+
+        yield* Deferred.succeed(releaseStaleProbe, undefined);
+        expect(yield* Fiber.join(staleResolve)).toEqual([]);
+        expect(yield* service.resolveAvailable()).toEqual([]);
+        expect(yield* service.getTailscaleServeFailure).toEqual({
+          reason: "port-occupied",
+          servePort: 443,
+        });
+
+        // After takeover clears and identity verification succeeds, the URL is restored and failure cleared.
+        yield* service.reportTailscaleServe(undefined);
+        expect(yield* Queue.take(streamedEndpoints)).toEqual([
+          { kind: "tailnet", httpBaseUrl: "https://bb-1.tail1234.ts.net/" },
+        ]);
+        expect(yield* service.getTailscaleServeFailure).toBeUndefined();
+      }),
+  );
 });

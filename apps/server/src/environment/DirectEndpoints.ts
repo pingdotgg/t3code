@@ -205,16 +205,20 @@ export const make = Effect.gen(function* () {
   const tailscaleServeFailure = yield* SubscriptionRef.make<TailscaleServeFailure | undefined>(
     undefined,
   );
+  let serveProbeSeq = 0;
+  let latestServeProbeSeq = 0;
   const recordTailscaleServeFailure = Effect.fn("DirectEndpoints.recordTailscaleServeFailure")(
     function* (failure: TailscaleServeFailure | undefined) {
+      if (failure !== undefined) {
+        // A probe started before this failure must not clear it or re-advertise the endpoint.
+        latestServeProbeSeq = ++serveProbeSeq;
+      }
       const current = yield* SubscriptionRef.get(tailscaleServeFailure);
       if (sameTailscaleServeFailure(current, failure)) return;
       yield* SubscriptionRef.set(tailscaleServeFailure, failure);
     },
   );
   let boundCaptureSeq = 0;
-  let serveProbeSeq = 0;
-  let latestServeProbeSeq = 0;
   let latestBoundCapture: {
     readonly seq: number;
     readonly endpoints: ReadonlyArray<ServerDirectEndpoint>;
@@ -248,58 +252,79 @@ export const make = Effect.gen(function* () {
       : endpoints;
   });
 
+  // Shares the caller's span; verifies the Serve route as this server before advertising.
+  const probeServedEndpoint = Effect.fnUntraced(function* () {
+    const probeSeq = ++serveProbeSeq;
+    const servedUrl = yield* readTailscaleStatus.pipe(
+      Effect.map((status) => status.magicDnsName),
+      Effect.flatMap((magicDnsName) => {
+        if (magicDnsName === null) return Effect.succeed(null);
+        const httpBaseUrl = buildTailscaleHttpsBaseUrl({
+          magicDnsName,
+          servePort: config.tailscaleServePort,
+        });
+        return probeTailscaleHttpsEndpoint({ baseUrl: httpBaseUrl, environmentId }).pipe(
+          Effect.map((reachable) => (reachable ? httpBaseUrl : null)),
+        );
+      }),
+      Effect.timeoutOption(TAILSCALE_ENDPOINT_TIMEOUT),
+      Effect.map(Option.flatMap(Option.fromNullishOr)),
+      Effect.orElseSucceed(() => Option.none<string>()),
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      Effect.provideService(HttpClient.HttpClient, httpClient),
+    );
+    // Order by probe start time so a slower pre-recovery probe cannot clear a newer result.
+    if (probeSeq >= latestServeProbeSeq) {
+      latestServeProbeSeq = probeSeq;
+      const currentServed = yield* SubscriptionRef.get(servedEndpoint);
+      if (!sameServedEndpoint(currentServed, servedUrl)) {
+        yield* SubscriptionRef.set(servedEndpoint, servedUrl);
+      }
+      if (Option.isSome(servedUrl)) {
+        yield* recordTailscaleServeFailure(undefined);
+      }
+      return { applied: true, verified: Option.isSome(servedUrl) } as const;
+    }
+    return { applied: false, verified: false } as const;
+  });
+
   const resolve = Effect.gen(function* () {
     // Serve setup can fail without stopping startup; advertise only after it answers as this server.
     if (config.tailscaleServeEnabled) {
-      const probeSeq = ++serveProbeSeq;
-      const servedUrl = yield* readTailscaleStatus.pipe(
-        Effect.map((status) => status.magicDnsName),
-        Effect.flatMap((magicDnsName) => {
-          if (magicDnsName === null) return Effect.succeed(null);
-          const httpBaseUrl = buildTailscaleHttpsBaseUrl({
-            magicDnsName,
-            servePort: config.tailscaleServePort,
-          });
-          return probeTailscaleHttpsEndpoint({ baseUrl: httpBaseUrl, environmentId }).pipe(
-            Effect.map((reachable) => (reachable ? httpBaseUrl : null)),
-          );
-        }),
-        Effect.timeoutOption(TAILSCALE_ENDPOINT_TIMEOUT),
-        Effect.map(Option.flatMap(Option.fromNullishOr)),
-        Effect.orElseSucceed(() => Option.none<string>()),
-        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-        Effect.provideService(HttpClient.HttpClient, httpClient),
-      );
-      // Order by probe start time so a slower pre-recovery probe cannot clear a newer result.
-      if (probeSeq >= latestServeProbeSeq) {
-        latestServeProbeSeq = probeSeq;
-        const currentServed = yield* SubscriptionRef.get(servedEndpoint);
-        if (!sameServedEndpoint(currentServed, servedUrl)) {
-          yield* SubscriptionRef.set(servedEndpoint, servedUrl);
-        }
-        if (Option.isSome(servedUrl)) {
-          yield* recordTailscaleServeFailure(undefined);
-        }
-      }
+      yield* probeServedEndpoint();
     }
     return yield* resolveAvailable();
   });
 
-  let servedEndpointPublished = false;
   const reportTailscaleServe = Effect.fn("DirectEndpoints.reportTailscaleServe")(function* (
     failure: TailscaleServeFailure | undefined,
   ) {
-    yield* recordTailscaleServeFailure(failure);
     if (failure !== undefined) {
-      servedEndpointPublished = false;
+      yield* recordTailscaleServeFailure(failure);
+      if (failure.reason === "port-occupied") {
+        const currentServed = yield* SubscriptionRef.get(servedEndpoint);
+        if (Option.isSome(currentServed)) {
+          yield* SubscriptionRef.set(servedEndpoint, Option.none());
+        }
+      }
       return;
     }
-    if (servedEndpointPublished) return;
-    // Probe as this server before advertising; config subscribers follow `streamDirectEndpoints`.
-    const endpoints = yield* resolve;
-    servedEndpointPublished = endpoints.some(
-      (endpoint) => endpoint.kind === "tailnet" && endpoint.httpBaseUrl.startsWith("https://"),
-    );
+    if (!config.tailscaleServeEnabled) {
+      yield* recordTailscaleServeFailure(undefined);
+      return;
+    }
+    if (Option.isSome(yield* SubscriptionRef.get(servedEndpoint))) {
+      yield* recordTailscaleServeFailure(undefined);
+      return;
+    }
+    // Verify the HTTPS route as this server before clearing failure state or advertising.
+    const probe = yield* probeServedEndpoint();
+    if (probe.applied && !probe.verified) {
+      yield* recordTailscaleServeFailure({
+        reason: "unknown",
+        servePort: config.tailscaleServePort,
+      });
+    }
   });
 
   return DirectEndpoints.of({
