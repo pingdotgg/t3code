@@ -784,7 +784,7 @@ describe("orchestration v2 provider switching", () => {
         const release = yield* Deferred.make<void>();
         const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
         let denied = false;
-        const registry = ProviderAdapterRegistry.layerFromAdapters([
+        const adapters: Array<ProviderAdapter.ProviderAdapterV2["Service"]> = [
           {
             ...makeTestAdapter({
               instanceId: CLAUDE_MODEL_SELECTION.instanceId,
@@ -798,7 +798,8 @@ describe("orchestration v2 provider switching", () => {
             }),
             canSendToSession: (id) => id !== "original" || !denied,
           },
-        ]);
+        ];
+        const registry = ProviderAdapterRegistry.layerFromAdapters(adapters);
         yield* Effect.gen(function* () {
           const orchestrator = yield* Orchestrator.OrchestratorV2;
           const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
@@ -842,13 +843,15 @@ describe("orchestration v2 provider switching", () => {
           const delayed = yield* commands.withLock(
             threadId,
             Effect.gen(function* () {
+              const issuingAdapter = adapters[0]!;
               const read = yield* record(
                 CLAUDE_MODEL_SELECTION.instanceId,
                 "original",
-                Effect.sync(() => denied),
+                Effect.sync(() => (adapters[0] === issuingAdapter ? denied : undefined)),
                 true,
               ).pipe(Effect.forkScoped({ startImmediately: true }));
               denied = false;
+              if (fresh) adapters[0] = { ...issuingAdapter };
               return read;
             }),
           );

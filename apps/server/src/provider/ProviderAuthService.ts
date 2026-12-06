@@ -108,8 +108,8 @@ export const makeRecordSessionRead = Effect.gen(function* () {
           const shell = yield* projections.getThreadShell(threadId);
           if (!shell) return;
           const isDenied = yield* currentDenial;
-          if (isDenied === undefined) return;
           const statusChanged =
+            isDenied !== undefined &&
             isDenied !== (shell.lastErrorCode === PROVIDER_SESSION_ACCESS_DENIED_CODE);
           if (!statusChanged && !observedDenial) return;
           const { deniedNativeHistoryBinding: _denial, ...metadata } = thread;
