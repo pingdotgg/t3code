@@ -752,3 +752,69 @@ it("keeps a signed-in ChatGPT account ready, and moves a signed-out one to the C
   await vi.waitFor(() => expect(state.mutateProviderInstance).toHaveBeenCalledTimes(2));
   expect(saved()).toMatchObject({ enabled: true, config: { setupMode: "managed" } });
 });
+
+it("follows the Codex CLI install after Set up moves a signed-out ChatGPT account to the CLI", async () => {
+  type Instances = Record<string, { readonly config?: { readonly setupMode?: string } }>;
+  type Config = { readonly settings: { readonly providerInstances: Instances } };
+  type Mutation = { readonly instanceId: string; readonly instance: Instances[string] };
+  setup([agent("codex", "Codex", notInstalled), agent("claudeAgent", "Claude Code")], {
+    [ProviderInstanceId.make("codex")]: {
+      driver: ProviderDriverKind.make("codex"),
+      config: { setupMode: "managed" },
+    },
+  });
+  const config = state.config as Atom.Writable<Config>;
+  state.mutateProviderInstance.mockImplementation(
+    async ({ input }: { input: { providerInstanceMutation: Mutation } }) => {
+      const { instanceId, instance } = input.providerInstanceMutation;
+      const current = appAtomRegistry.get(config);
+      appAtomRegistry.set(config, {
+        ...current,
+        settings: {
+          ...current.settings,
+          providerInstances: { ...current.settings.providerInstances, [instanceId]: instance },
+        },
+      });
+      return AsyncResult.success(undefined);
+    },
+  );
+  // The server streams the installer of the mode the instance had when the page subscribed.
+  const empty = () =>
+    Atom.make(AsyncResult.success<ProviderInstallState | null>(null)).pipe(Atom.keepAlive);
+  const managedStream = empty();
+  const cliStream = empty();
+  state.installs.set(
+    "codex",
+    Atom.make((get) =>
+      get(
+        appAtomRegistry.get(config).settings.providerInstances.codex?.config?.setupMode ===
+          "managed"
+          ? managedStream
+          : cliStream,
+      ),
+    ).pipe(Atom.keepAlive),
+  );
+  state.startProviderInstall.mockImplementation(async () => {
+    const started = install({ operationId: "codex-install" });
+    appAtomRegistry.set(cliStream, AsyncResult.success(started));
+    return AsyncResult.success(started);
+  });
+  await using _screen = await mountWelcome();
+
+  await click("Set up Codex");
+  await vi.waitFor(() => expect(state.startProviderInstall).toHaveBeenCalledOnce());
+  state.refreshProviders.mockClear();
+  await act(async () =>
+    appAtomRegistry.set(
+      cliStream,
+      AsyncResult.success(install({ operationId: "codex-install", phase: "succeeded" })),
+    ),
+  );
+  await vi.waitFor(() =>
+    expect(state.refreshProviders).toHaveBeenCalledWith({
+      environmentId: primaryId,
+      input: { instanceId: "codex" },
+    }),
+  );
+  expect(pageText()).not.toContain("Installing");
+});

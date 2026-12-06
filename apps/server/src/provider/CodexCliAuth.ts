@@ -106,11 +106,11 @@ export const makeCodexCliAuth = Effect.fn("makeCodexCliAuth")(function* (options
     yield* client.handleServerNotification("account/login/completed", (notification) =>
       Queue.offer(completions, notification).pipe(Effect.asVoid),
     );
-    // A browser on another machine cannot reach the CLI's localhost callback, so use a device code.
+    // Only a client on this machine (server mode) can reach the CLI's localhost callback.
     const started = yield* client
       .request(
         "account/login/start",
-        context.callbackMode === "client" ? { type: "chatgptDeviceCode" } : { type: "chatgpt" },
+        context.callbackMode === "server" ? { type: "chatgpt" } : { type: "chatgptDeviceCode" },
       )
       .pipe(
         Effect.mapError((cause) =>

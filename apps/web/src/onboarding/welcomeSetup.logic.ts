@@ -131,13 +131,8 @@ export type AgentSetupStep =
       readonly status: "idle" | "starting" | "verifying" | "failed" | "stopped";
       readonly message: string | null;
     }
-  // A vendor page the user opens; `awaitsCode` when the next step pastes a code from it.
-  | {
-      readonly kind: "openPage";
-      readonly url: string;
-      readonly host: string | null;
-      readonly awaitsCode: boolean;
-    }
+  // A vendor page the user opens.
+  | { readonly kind: "openPage"; readonly url: string; readonly host: string | null }
   | {
       readonly kind: "pasteCode";
       readonly host: string | null;
@@ -213,7 +208,7 @@ function signInSteps(auth: ProviderAuthState | null): ReadonlyArray<AgentSetupSt
     case "browser": {
       const host = signInHost(interaction.url);
       const awaitsCode = interaction.acceptsCallback === true;
-      const open = { kind: "openPage", url: interaction.url, host, awaitsCode } as const;
+      const open = { kind: "openPage", url: interaction.url, host } as const;
       return awaitsCode ? [open, { kind: "pasteCode", host, via: { type: "complete" } }] : [open];
     }
     case "deviceCode":
@@ -227,7 +222,7 @@ function signInSteps(auth: ProviderAuthState | null): ReadonlyArray<AgentSetupSt
       }
       const host = signInHost(auth.authorizationUrl);
       return [
-        { kind: "openPage", url: auth.authorizationUrl, host, awaitsCode: true },
+        { kind: "openPage", url: auth.authorizationUrl, host },
         {
           kind: "pasteCode",
           host,
