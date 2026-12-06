@@ -623,11 +623,11 @@ const makeEventStore = Effect.gen(function* () {
     }>`
       SELECT
         COUNT(*) AS "eventCount",
-        COALESCE(SUM(octet_length(payload_json)), 0) AS "rawPayloadBytes",
+        COALESCE(SUM(payload_bytes), 0) AS "rawPayloadBytes",
         COALESCE(MAX(event_type = 'thread.created'), 0) AS "hasCreateEvent"
       FROM (
-        SELECT ${restoredPayloadJson} AS payload_json, event_type
-        FROM orchestration_events
+        SELECT octet_length(${restoredPayloadJson}) AS payload_bytes, event_type
+        FROM orchestration_events INDEXED BY idx_orchestration_events_agent_stream_sequence
         WHERE aggregate_kind = 'thread'
           AND stream_id = ${input.threadId}
           AND application_event_version = 2
