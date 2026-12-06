@@ -13,13 +13,14 @@ function strippedPayloadJson(payloadJson: string): string | undefined {
 }
 
 // Ingest strips these bytes now; slim rows stored earlier, events too so a projection rebuild cannot restore them.
+// Pages hold keys only: old payloads can carry many MB of image data each, so they load one at a time.
 export default Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
 
   let afterItemId = "";
   while (true) {
-    const rows = yield* sql<{ readonly turn_item_id: string; readonly payload_json: string }>`
-      SELECT turn_item_id, payload_json
+    const rows = yield* sql<{ readonly turn_item_id: string }>`
+      SELECT turn_item_id
       FROM orchestration_v2_projection_turn_items
       WHERE turn_item_id > ${afterItemId}
         AND type = 'dynamic_tool'
@@ -29,7 +30,11 @@ export default Effect.gen(function* () {
       LIMIT ${pageSize}
     `;
     for (const row of rows) {
-      const payloadJson = strippedPayloadJson(row.payload_json);
+      const [item] = yield* sql<{ readonly payload_json: string }>`
+        SELECT payload_json FROM orchestration_v2_projection_turn_items
+        WHERE turn_item_id = ${row.turn_item_id}
+      `;
+      const payloadJson = strippedPayloadJson(item!.payload_json);
       if (payloadJson === undefined) continue;
       yield* sql`
         UPDATE orchestration_v2_projection_turn_items
@@ -43,8 +48,8 @@ export default Effect.gen(function* () {
 
   let afterSequence = 0;
   while (true) {
-    const rows = yield* sql<{ readonly sequence: number; readonly payload_json: string }>`
-      SELECT sequence, payload_json
+    const rows = yield* sql<{ readonly sequence: number }>`
+      SELECT sequence
       FROM orchestration_events
       WHERE sequence > ${afterSequence}
         AND application_event_version = 2 AND aggregate_kind = 'thread'
@@ -56,7 +61,10 @@ export default Effect.gen(function* () {
       LIMIT ${pageSize}
     `;
     for (const row of rows) {
-      const payloadJson = strippedPayloadJson(row.payload_json);
+      const [event] = yield* sql<{ readonly payload_json: string }>`
+        SELECT payload_json FROM orchestration_events WHERE sequence = ${row.sequence}
+      `;
+      const payloadJson = strippedPayloadJson(event!.payload_json);
       if (payloadJson === undefined) continue;
       yield* sql`
         UPDATE orchestration_events
