@@ -176,6 +176,7 @@ it.effect.each([
         ChildProcessSpawner.makeHandle({
           pid: ChildProcessSpawner.ProcessId(999_999_999),
           exitCode: Effect.never,
+          exitStatus: Effect.never,
           isRunning: Effect.succeed(true),
           kill: () => Effect.void,
           unref: Effect.succeed(Effect.void),

@@ -458,13 +458,13 @@ it.live("reports V2 thread HTTP and WebSocket transfer budgets", () =>
               const workAnchor = rows.find((row) => row.item.deferredWork !== undefined);
               return { http, rows: rows.length, cursor: snapshot.historyCursor, workAnchor };
             });
-          const readHistoryPage = (cursor: string, query: string) =>
+          const readHistoryPage = (cursor: string, query: string, expectMore: boolean) =>
             Effect.gen(function* () {
               const http = yield* get(
                 `${longTurnPath}/history?cursor=${encodeURIComponent(cursor)}&${query}`,
               );
               const page = yield* decodeHistoryPage(decoded(http));
-              assert.isTrue(page.hasMoreHistory);
+              assert.equal(page.hasMoreHistory, expectMore);
               return { http, rows: page.items.length };
             });
           const readShell = (query: string) =>
@@ -510,8 +510,12 @@ it.live("reports V2 thread HTTP and WebSocket transfer budgets", () =>
           const longTurnRunningColdOpen = yield* readColdOpen(CLIENT_BOUNDED_QUERY);
           const { cursor } = longTurnRunningColdOpen;
           if (cursor === null) return yield* Effect.die("Expected older long-turn history");
-          const longTurnRunningHistoryPageLegacy = yield* readHistoryPage(cursor, "");
-          const longTurnRunningHistoryPage = yield* readHistoryPage(cursor, CLIENT_HISTORY_QUERY);
+          const longTurnRunningHistoryPageLegacy = yield* readHistoryPage(cursor, "", false);
+          const longTurnRunningHistoryPage = yield* readHistoryPage(
+            cursor,
+            CLIENT_HISTORY_QUERY,
+            false,
+          );
 
           // Once it finishes, its work stays on the server until a group is expanded.
           yield* sink.write({ events: finishLongTurn! });
@@ -522,6 +526,7 @@ it.live("reports V2 thread HTTP and WebSocket transfer budgets", () =>
           const longTurnWorkPage = yield* readHistoryPage(
             workAnchor.item.deferredWork.cursor,
             `view=work&throughEntryId=${encodeURIComponent(workAnchor.sourceItemId)}&compactIds=1`,
+            true,
           );
           // Mobile opens a thread over the socket alone.
           const socketOpen = yield* open({ thread: LONG_TURN_THREAD_ID });
