@@ -442,7 +442,10 @@ export function createReadAloudController(
     readonly settings: ReadAloudSettings;
     readonly words: ReadAloudWords;
   } | null = null;
+  // Counts requests and stops, so a start still waiting for its words knows a newer one took over.
+  let requests = 0;
   const stop = () => {
+    requests++;
     reading = null;
     stopFollowing();
     active?.abort();
@@ -467,6 +470,7 @@ export function createReadAloudController(
     from?: number,
     fromWord = false,
   ) => {
+    const request = ++requests;
     // Only replies with formulas or emoji wait for their words, so others start in the same turn.
     const pendingMath = prepareMath(markdown);
     const pendingEmoji = prepareReadAloudEmoji(markdown);
@@ -474,6 +478,7 @@ export function createReadAloudController(
       math: pendingMath instanceof Promise ? await pendingMath.catch(() => undefined) : pendingMath,
       emoji: pendingEmoji && (await pendingEmoji.catch(() => undefined)),
     };
+    if (request !== requests) return;
     const speech = readAloudSpeech(markdown, settings.skipCodeBlocks, words);
     const offset =
       from === undefined
