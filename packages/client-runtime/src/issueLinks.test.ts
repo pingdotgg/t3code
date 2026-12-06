@@ -110,7 +110,8 @@ describe("resolveIssueLinkTarget", () => {
       both("https://linear.app/acme/issue/WEB-17"),
     ]).toEqual(["p2", "p1"]);
 
-    // When both a narrowed and a team-wide binding cover a team, prefer the team-wide binding.
+    // When both a narrowed and a team-wide binding cover a team, prefer the team-wide binding
+    // on the same account, without switching away from a preferred project's own account.
     expect(
       resolveIssueLinkTarget({
         url: "https://linear.app/acme/issue/WEB-17",
@@ -124,6 +125,23 @@ describe("resolveIssueLinkTarget", () => {
         },
       })?.ref.projectId,
     ).toBe("p2");
+    expect(
+      resolveIssueLinkTarget({
+        url: "https://linear.app/acme/issue/WEB-17",
+        projects,
+        preferredProjectId: p1,
+        trackers: {
+          ...trackers,
+          accounts: [{ ...trackers.trackers[0]!, accountId, workspace: "acme" }],
+          bindings: {
+            [p1]: { tracker: IssueTrackerKind.make("linear"), scope: "WEB", subScopes: ["proj_a"] },
+          },
+          accountBindings: {
+            [p2]: { tracker: IssueTrackerKind.make("linear"), accountId, scope: "WEB" },
+          },
+        },
+      })?.ref.projectId,
+    ).toBe("p1");
   });
 
   it.each([
