@@ -23,8 +23,10 @@ import {
   ProviderInstanceId,
   ProviderThreadId,
   ProviderTurnId,
+  RunAttemptId,
   RunId,
   ThreadId,
+  TurnItemId,
   type OrchestrationV2ServerCommand,
   type OrchestrationV2StoredEvent,
   type OrchestrationV2ThreadProjection,
@@ -76,6 +78,7 @@ import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts
 import * as ServerSettings from "../serverSettings.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
+import * as UsageService from "../usage/UsageService.ts";
 import type { McpInvocationScope } from "./McpInvocationContext.ts";
 import { idleThreadProjection, liveThreadShell } from "./McpToolAccess.testkit.ts";
 import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
@@ -1678,6 +1681,301 @@ describe("OrchestratorMcpService provider resolution", () => {
   } as unknown as OrchestrationV2ThreadProjection;
 
   it.effect.each([
+    { scenario: "priced", costUsd: 0.75, costSource: "modelPriced" },
+    { scenario: "with a completion wake", costUsd: 1, costSource: "modelPriced" },
+    { scenario: "unpriced continuation", costUsd: null, costSource: "unpriced" },
+    { scenario: "without a pricing service", costUsd: null, costSource: "unpriced" },
+  ] as const)(
+    "task_status sums completed child usage: $scenario",
+    ({ scenario, costUsd, costSource }) =>
+      Effect.gen(function* () {
+        const firstRun = RunId.make("run:usage-initial");
+        const continuedRun = RunId.make("run:usage-continuation");
+        const unrelatedRun = RunId.make("run:unrelated");
+        const wakeRun = RunId.make("run:completion-wake");
+        const firstAttempt = RunAttemptId.make("attempt:usage-initial");
+        const continuedAttempt = RunAttemptId.make("attempt:usage-continuation");
+        const unrelatedAttempt = RunAttemptId.make("attempt:unrelated");
+        const wakeAttempt = RunAttemptId.make("attempt:completion-wake");
+        const withWake = scenario === "with a completion wake";
+        const originalTask = scenario === "without a pricing service";
+        const now = DateTime.makeUnsafe("2026-10-03T10:00:00Z");
+        const run = (id: RunId, ordinal: number, model: string) => ({
+          id,
+          ordinal,
+          status: "completed",
+          startedAt: now,
+          completedAt: now,
+          modelSelection: { instanceId: codexInstanceId, model },
+        });
+        const usageTurn = (
+          id: RunAttemptId,
+          inputTokens: number,
+          cachedInputTokens: number,
+          cacheCreationTokens: number,
+          outputTokens: number,
+          reasoningTokens: number,
+        ) => ({
+          id: ProviderTurnId.make(id),
+          runAttemptId: id,
+          tokenUsage: { usedTokens: 55_000, inputTokens: 50_000, outputTokens: 5_000 },
+          turnTokenUsage: {
+            usageScope: "main_agent",
+            usageStatus: "complete",
+            hasSubagents: false,
+            inputTokens,
+            cachedInputTokens,
+            cacheCreationTokens,
+            outputTokens,
+            reasoningTokens,
+          },
+        });
+        const child = {
+          ...childProjection,
+          runs: [
+            originalTask
+              ? run(firstRun, 1, "first-model")
+              : { ...run(firstRun, 1, "first-model"), delegatedTaskId: taskId },
+            ...(originalTask
+              ? []
+              : [
+                  {
+                    ...run(continuedRun, 2, "continuation-model"),
+                    delegatedTaskId: taskId,
+                    usageLimitContinuationOfRunId: firstRun,
+                  },
+                ]),
+            { ...run(unrelatedRun, 3, "other-model"), delegatedTaskId: NodeId.make("other-task") },
+            ...(withWake ? [run(wakeRun, 4, "continuation-model")] : []),
+          ],
+          messages: withWake
+            ? [{ runId: wakeRun, delegatedCompletion: { parentRunId: continuedRun } }]
+            : [],
+          attempts: [
+            { id: firstAttempt, runId: firstRun },
+            ...(originalTask ? [] : [{ id: continuedAttempt, runId: continuedRun }]),
+            { id: unrelatedAttempt, runId: unrelatedRun },
+            ...(withWake ? [{ id: wakeAttempt, runId: wakeRun }] : []),
+          ],
+          providerTurns: [
+            usageTurn(firstAttempt, 120, 40, 10, 30, 7),
+            {
+              ...usageTurn(continuedAttempt, 80, 20, 5, 10, 3),
+              runAttemptId: originalTask ? firstAttempt : continuedAttempt,
+              model: "continuation-model",
+            },
+            usageTurn(unrelatedAttempt, 900, 90, 90, 90, 9),
+            ...(withWake ? [usageTurn(wakeAttempt, 30, 5, 2, 4, 1)] : []),
+          ],
+        } as unknown as OrchestrationV2ThreadProjection;
+        const parent = parentProjection([
+          {
+            id: taskId,
+            threadId: parentThreadId,
+            origin: "app_owned",
+            childThreadId,
+            status: "completed",
+            result: "Done.",
+            completionDelivery: { state: "acknowledged" },
+          },
+        ]);
+        const pricing =
+          scenario === "without a pricing service"
+            ? Layer.empty
+            : Layer.mock(UsageService.UsageService)({
+                priceTokens: ({ model }) =>
+                  Effect.succeed({
+                    costUsd:
+                      model === "first-model"
+                        ? 0.5
+                        : scenario === "unpriced continuation"
+                          ? 0
+                          : 0.25,
+                    costSource:
+                      model === "first-model" || scenario !== "unpriced continuation"
+                        ? "modelPriced"
+                        : "unpriced",
+                    categoryCostUsd: null,
+                    speedPremiumUsd: 0,
+                  }),
+              });
+        const dependencies = Layer.mergeAll(
+          NodeCrypto.layer,
+          Layer.mock(ThreadManagementService.ThreadManagementService)({
+            getThreadRecords: (threadId, fields) =>
+              Effect.succeed(
+                threadId === parentThreadId
+                  ? parent
+                  : {
+                      ...child,
+                      attempts: fields.some((field) => field === "attempts") ? child.attempts : [],
+                    },
+              ),
+          }),
+          ServerSettings.layerTest(),
+          providerRegistryLayer([]),
+          adapterRegistryLayer([]),
+          Layer.mock(ProjectService.ProjectService)({}),
+          Layer.mock(SecretRequests.SecretRequests)({}),
+          Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+          Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+          pricing,
+        );
+        yield* Effect.gen(function* () {
+          const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+          const expected = {
+            status: "complete",
+            inputTokens: withWake ? 230 : 200,
+            cachedInputTokens: withWake ? 65 : 60,
+            cacheCreationTokens: withWake ? 17 : 15,
+            outputTokens: withWake ? 44 : 40,
+            reasoningTokens: withWake ? 11 : 10,
+            costUsd,
+            costSource,
+            models: ["first-model", "continuation-model"],
+            turns: withWake ? 3 : 2,
+          };
+          const first = yield* service.taskStatus(scope, taskId);
+          assert.equal(first.status, "completed");
+          assert.deepEqual(first.usage, expected);
+          const second = yield* service.taskStatus(scope, taskId);
+          assert.deepEqual(second.usage, expected);
+        }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(dependencies))));
+      }),
+  );
+
+  it.effect.each([
+    {
+      scenario: "usage limit with reset",
+      providerFailure: {
+        class: "usage_limit",
+        message: "Usage limit reached.",
+        resetAt: "2026-10-03T12:00:00Z",
+      },
+      expected: {
+        class: "usage_limit",
+        message: "Usage limit reached.",
+        resetAt: "2026-10-03T12:00:00Z",
+      },
+    },
+    {
+      scenario: "usage limit with a null reset",
+      providerFailure: { class: "usage_limit", message: "Usage limit reached.", resetAt: null },
+      expected: { class: "usage_limit", message: "Usage limit reached." },
+    },
+    {
+      scenario: "usage limit with an omitted reset",
+      providerFailure: { class: "usage_limit", message: "Usage limit reached." },
+      expected: { class: "usage_limit", message: "Usage limit reached." },
+    },
+    {
+      scenario: "other provider failure",
+      providerFailure: {
+        class: "provider_error",
+        message: "Provider stopped.",
+        resetAt: "2026-10-03T12:00:00Z",
+      },
+      expected: { class: "provider_error", message: "Provider stopped." },
+    },
+    { scenario: "successful continuation", providerFailure: undefined, expected: null },
+  ] as const)(
+    "task_status reports usage failures owned by the latest task run: $scenario",
+    ({ providerFailure, expected }) =>
+      Effect.gen(function* () {
+        const initialRunId = RunId.make("run:usage-limit-initial");
+        const latestRunId = RunId.make("run:usage-limit-latest");
+        const unrelatedRunId = RunId.make("run:usage-limit-unrelated");
+        const root = NodeId.make("node:usage-limit-root");
+        const now = DateTime.makeUnsafe("2026-10-03T10:00:00Z");
+        const run = (id: RunId, ordinal: number, status: "failed" | "completed") => ({
+          id,
+          ordinal,
+          status,
+          delegatedTaskId: taskId,
+          rootNodeId: root,
+          startedAt: now,
+          completedAt: now,
+          modelSelection: { instanceId: codexInstanceId, model: "gpt-5.4" },
+        });
+        const error = (runId: RunId, ordinal: number, failure: unknown, nodeId = root) => ({
+          id: TurnItemId.make(`item:usage-limit:${ordinal}`),
+          type: "error",
+          runId,
+          nodeId,
+          status: "failed",
+          ordinal,
+          updatedAt: now,
+          failure,
+        });
+        const olderFailure = { class: "usage_limit", message: "An earlier usage limit." };
+        const status = providerFailure === undefined ? "completed" : "failed";
+        const child = {
+          ...childProjection,
+          runs: [
+            run(initialRunId, 1, "failed"),
+            { ...run(latestRunId, 2, status), usageLimitContinuationOfRunId: initialRunId },
+            { ...run(unrelatedRunId, 3, "failed"), delegatedTaskId: NodeId.make("other-task") },
+          ],
+          attempts: [],
+          turnItems: [
+            error(initialRunId, 1, olderFailure),
+            error(unrelatedRunId, 5, olderFailure),
+            ...(providerFailure === undefined
+              ? []
+              : [
+                  error(latestRunId, 2, olderFailure),
+                  error(latestRunId, 4, olderFailure, NodeId.make("node:nested")),
+                  error(latestRunId, 3, { ...providerFailure, code: null, retryable: null }),
+                ]),
+          ],
+        } as unknown as OrchestrationV2ThreadProjection;
+        const parent = parentProjection([
+          {
+            id: taskId,
+            threadId: parentThreadId,
+            origin: "app_owned",
+            childThreadId,
+            status,
+            result: "Settled.",
+            completionDelivery: { state: "acknowledged" },
+          },
+        ]);
+        const dependencies = Layer.mergeAll(
+          NodeCrypto.layer,
+          Layer.mock(ThreadManagementService.ThreadManagementService)({
+            getThreadRecords: (threadId, fields, filter) =>
+              Effect.succeed(
+                threadId === parentThreadId
+                  ? parent
+                  : {
+                      ...child,
+                      turnItems: fields.some((field) => field === "turnItems")
+                        ? child.turnItems.filter(
+                            (item) =>
+                              item.runId !== null && filter?.turnItemRunIds?.includes(item.runId),
+                          )
+                        : [],
+                    },
+              ),
+          }),
+          ServerSettings.layerTest(),
+          providerRegistryLayer([]),
+          adapterRegistryLayer([]),
+          Layer.mock(ProjectService.ProjectService)({}),
+          Layer.mock(SecretRequests.SecretRequests)({}),
+          Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+          Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+        );
+        yield* Effect.gen(function* () {
+          const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+          const result = yield* service.taskStatus(scope, taskId);
+          assert.equal(result.status, status);
+          assert.deepEqual(result.failure, expected);
+        }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(dependencies))));
+      }),
+  );
+
+  it.effect.each([
     "parent completion",
     "nested child completion",
     "child run completion",
@@ -2650,7 +2948,7 @@ describe("OrchestratorMcpService provider resolution", () => {
       }),
   );
 
-  it.effect("delegates to a model only the parent project's folder config advertises", () =>
+  it.effect("delegates to a folder-scoped model and returns usage before any work starts", () =>
     Effect.gen(function* () {
       const opencodeInstanceId = ProviderInstanceId.make("opencode");
       const workspaceRoot = "/work/uni";
@@ -2738,6 +3036,18 @@ describe("OrchestratorMcpService provider resolution", () => {
           clientRequestId: "folder-scoped-model",
         });
         assert.equal(result.model, model);
+        assert.deepEqual(result.usage, {
+          status: "unavailable",
+          inputTokens: 0,
+          cachedInputTokens: 0,
+          cacheCreationTokens: 0,
+          outputTokens: 0,
+          reasoningTokens: 0,
+          costUsd: null,
+          costSource: "unpriced",
+          models: [],
+          turns: 0,
+        });
         assert.deepEqual((commands[0] as { modelSelection: unknown }).modelSelection, {
           instanceId: opencodeInstanceId,
           model,

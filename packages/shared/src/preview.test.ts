@@ -1,12 +1,62 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  isLoopbackHost,
+  iter8PageAddress,
   normalizePreviewUrl,
   PreviewUrlNormalizationError,
   resolveAddressBarInput,
   previewPdfAssetUrl,
   resolveSearchUrlTemplate,
 } from "./preview.ts";
+
+describe("iter8PageAddress", () => {
+  it.each([
+    ["http://design.localhost:3991/docs?x=1#top", "design", 3991, "http://design.localhost:3991"],
+    ["HTTP://Design-2.LOCALHOST:1", "design-2", 1, "http://design-2.localhost:1"],
+    ["http://design.localhost:80/", "design", 80, "http://design.localhost"],
+    ["http://design.localhost:65535/", "design", 65535, "http://design.localhost:65535"],
+  ])("recognises %s with its explicit port and origin", (url, pageId, port, origin) => {
+    expect(iter8PageAddress(url)).toEqual({ pageId, port, origin });
+  });
+
+  it.each([
+    "",
+    " ",
+    "design.localhost:3991",
+    "http:/design.localhost:3991",
+    "http://localhost:3991",
+    "http://.localhost:3991",
+    "http://one.design.localhost:3991",
+    "http://design.localhost.:3991",
+    "http://design.localhost.example.com:3991",
+    "http://design.localhost:3991@example.com",
+    "http://example.com:3991",
+    "http://127.0.0.1:3991",
+    "https://design.localhost:3991",
+    "ws://design.localhost:3991",
+    "http://design.localhost/docs:3991",
+    "http://design.localhost:",
+    "http://design.localhost:0",
+    "http://design.localhost:-1",
+    "http://design.localhost:3991x",
+    "http://design.localhost:65536",
+  ])("rejects %j as an iter8 page address", (url) => {
+    expect(iter8PageAddress(url)).toBeNull();
+  });
+});
+
+describe("isLoopbackHost", () => {
+  it.each(["design.localhost", "one.design.localhost", "*.localhost"])(
+    "keeps %s outside the exact loopback host set",
+    (host) => expect(isLoopbackHost(host)).toBe(false),
+  );
+
+  it.each(["localhost", "127.0.0.1", "0.0.0.0", "::1", "[::1]"])(
+    "continues to recognise %s",
+    (host) => expect(isLoopbackHost(host)).toBe(true),
+  );
+});
 
 describe("previewPdfAssetUrl", () => {
   it.each([

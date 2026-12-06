@@ -3334,6 +3334,69 @@ describe("UsageService", () => {
     }),
   );
 
+  it.effect("prices supplied tokens with list prices and current overrides", () =>
+    Effect.gen(function* () {
+      const { home, settings } = yield* setup;
+      const totals = {
+        uncachedInputTokens: 1_000,
+        cachedInputTokens: 200,
+        cacheCreationTokens: 100,
+        outputTokens: 300,
+        reasoningTokens: 50,
+      };
+      const model = "claude-fable-5";
+      yield* Effect.gen(function* () {
+        const service = yield* UsageService.UsageService;
+        const settingsService = yield* ServerSettings.ServerSettingsService;
+        const listed = yield* service.priceTokens({ model, totals });
+        assert.equal(listed.costSource, "modelPriced");
+        assert.closeTo(listed.costUsd, 0.02645, 1e-12);
+        assert.deepEqual(yield* service.priceTokens({ model: "unlisted-model", totals }), {
+          costSource: "unpriced",
+          costUsd: 0,
+          categoryCostUsd: null,
+          speedPremiumUsd: 0,
+        });
+        const reported = yield* service.priceTokens({ model, totals, reportedCostUsd: 0 });
+        assert.equal(reported.costSource, "providerReported");
+        assert.equal(reported.costUsd, 0);
+        const fast = yield* service.priceTokens({ model, totals, speed: "fast" });
+        assert.equal(fast.costSource, "modelPriced");
+        assert.closeTo(fast.costUsd, 0.0529, 1e-12);
+        assert.closeTo(fast.speedPremiumUsd, 0.02645, 1e-12);
+
+        yield* settingsService.updateSettings({
+          usagePriceOverrides: {
+            [model]: {
+              inputCostPerMillionTokens: 2,
+              outputCostPerMillionTokens: 8,
+              cacheReadCostPerMillionTokens: 3,
+              cacheWriteCostPerMillionTokens: 4,
+            },
+          },
+        });
+        const overridden = yield* service.priceTokens({ model, totals, reportedCostUsd: 0.7 });
+        assert.equal(overridden.costSource, "modelPriced");
+        assert.closeTo(overridden.costUsd, 0.0054, 1e-12);
+      }).pipe(
+        Effect.provide(
+          UsageService.layer.pipe(
+            Layer.provideMerge(
+              layerService({
+                prefix: "usage-service-price-tokens-test",
+                home,
+                settings,
+                ratesDocument: {
+                  [model]: { ...COPY_RATES[model], provider_specific_entry: { fast: 2 } },
+                },
+              }),
+            ),
+          ),
+        ),
+      );
+    }),
+  );
+
   it.effect("reprices unchanged transcripts when custom prices are added, edited, or removed", () =>
     Effect.gen(function* () {
       const { transcript, settings, home } = yield* setup;

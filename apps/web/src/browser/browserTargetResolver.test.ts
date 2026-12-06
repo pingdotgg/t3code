@@ -1,12 +1,155 @@
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId, type DesktopPortForward } from "@t3tools/contracts";
 import { isPrivateNetworkHost, isPublicFaviconHost } from "@t3tools/shared/hostClassification";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 const readPreparedConnection = vi.fn();
+const readEnvironment = vi.fn();
+const readPortForwards = vi.fn<() => ReadonlyArray<DesktopPortForward>>();
 const env = vi.hoisted(() => ({ isElectron: false }));
 
 vi.mock("~/state/session", () => ({ readPreparedConnection }));
+vi.mock("~/state/environments", () => ({ readEnvironment }));
+vi.mock(import("~/state/portForwards"), async (original) => ({
+  ...(await original()),
+  readPortForwards,
+}));
 vi.mock("~/env", () => env);
+
+describe("iter8 external page routes", () => {
+  const environmentId = EnvironmentId.make("environment-1");
+  const differentEnvironmentId = EnvironmentId.make("environment-2");
+  const url = "http://design.localhost:3991/docs?x=1#top";
+  const target = { _tag: "BearerConnectionTarget", connectionId: "saved:remote" };
+  const forward = { environmentId, remotePort: 3991, localPort: 45000 };
+
+  beforeEach(() => {
+    readPreparedConnection.mockReset().mockReturnValue({
+      httpBaseUrl: "https://relay.example.com",
+      target,
+    });
+    readEnvironment.mockReset().mockReturnValue(null);
+    readPortForwards.mockReset().mockReturnValue([]);
+  });
+
+  it("uses the current forward for this environment and exact port", async () => {
+    const { resolveIter8PageExternalUrl } = await import("./browserTargetResolver");
+    readPortForwards.mockReturnValue([
+      { ...forward, environmentId: differentEnvironmentId, localPort: 45001 },
+      { ...forward, remotePort: 3990, localPort: 45002 },
+      { ...forward, remotePort: 3992, localPort: 45003 },
+      forward,
+    ]);
+    const forwarded = { kind: "open", url: "http://design.localhost:45000/docs?x=1#top" };
+    expect(resolveIter8PageExternalUrl(environmentId, url)).toEqual(forwarded);
+    expect(resolveIter8PageExternalUrl(environmentId, url)).toEqual(forwarded);
+
+    readPortForwards.mockReturnValue([{ ...forward, localPort: 45004 }]);
+    expect(resolveIter8PageExternalUrl(environmentId, url)).toEqual({
+      kind: "open",
+      url: "http://design.localhost:45004/docs?x=1#top",
+    });
+    readPortForwards.mockReturnValue([]);
+    expect(resolveIter8PageExternalUrl(environmentId, url)).toEqual({
+      kind: "unavailable",
+      reason: "no-forward",
+    });
+  });
+
+  it.each([
+    [1, 65535, "http://design.localhost:1/", "http://design.localhost:65535/"],
+    [65535, 1, "http://design.localhost:65535/", "http://design.localhost:1/"],
+    [3991, 3991, "http://design.localhost:3991/", "http://design.localhost:3991/"],
+  ])(
+    "opens a matching forward from port %i to %i",
+    async (remotePort, localPort, url, expected) => {
+      const { resolveIter8PageExternalUrl } = await import("./browserTargetResolver");
+      readPortForwards.mockReturnValue([{ environmentId, remotePort, localPort }]);
+      expect(resolveIter8PageExternalUrl(environmentId, url)).toEqual({
+        kind: "open",
+        url: expected,
+      });
+    },
+  );
+
+  it.each([
+    ["no forwards", []],
+    ["a forward for another environment", [{ ...forward, environmentId: differentEnvironmentId }]],
+    ["a forward for the preceding port", [{ ...forward, remotePort: 3990 }]],
+    ["a forward for the following port", [{ ...forward, remotePort: 3992 }]],
+  ])("returns no-forward with %s", async (_name, forwards) => {
+    const { resolveIter8PageExternalUrl } = await import("./browserTargetResolver");
+    readPortForwards.mockReturnValue(forwards);
+    expect(resolveIter8PageExternalUrl(environmentId, url)).toEqual({
+      kind: "unavailable",
+      reason: "no-forward",
+    });
+  });
+
+  it("does not replace the hostname with an environment's private address", async () => {
+    const { resolveIter8PageExternalUrl } = await import("./browserTargetResolver");
+    readPreparedConnection.mockReturnValue({ httpBaseUrl: "http://192.168.1.25:3773", target });
+    expect(resolveIter8PageExternalUrl(environmentId, url)).toEqual({
+      kind: "unavailable",
+      reason: "no-forward",
+    });
+  });
+
+  it("returns unreachable without an environment route even if a forward remains listed", async () => {
+    const { resolveIter8PageExternalUrl } = await import("./browserTargetResolver");
+    readPreparedConnection.mockReturnValue(null);
+    readPortForwards.mockReturnValue([forward]);
+    expect(resolveIter8PageExternalUrl(environmentId, url)).toEqual({
+      kind: "unavailable",
+      reason: "unreachable",
+    });
+  });
+
+  it("opens the primary environment's address unchanged without a forward", async () => {
+    const { resolveIter8PageExternalUrl } = await import("./browserTargetResolver");
+    readPreparedConnection.mockReturnValue({
+      httpBaseUrl: "http://localhost:3773",
+      target: { _tag: "PrimaryConnectionTarget" },
+    });
+    const primaryUrl = "http://design.localhost:3991";
+    expect(resolveIter8PageExternalUrl(environmentId, primaryUrl)).toEqual({
+      kind: "open",
+      url: primaryUrl,
+    });
+    expect(resolveIter8PageExternalUrl(environmentId, "http://localhost:3991")).toEqual({
+      kind: "unavailable",
+      reason: "unreachable",
+    });
+  });
+
+  it.each([
+    { desktop: true, enabled: true, policyDenies: false, opens: true },
+    { desktop: true, enabled: false, policyDenies: false, opens: false },
+    { desktop: true, enabled: true, policyDenies: true, opens: false },
+    { desktop: false, enabled: true, policyDenies: false, opens: false },
+  ])(
+    "routes desktop=$desktop tunnel enabled=$enabled policy denies=$policyDenies",
+    async ({ desktop, enabled, policyDenies, opens }) => {
+      const { resolveIter8PageExternalUrl } = await import("./browserTargetResolver");
+      readEnvironment.mockReturnValue({
+        entry: { target },
+        serverConfig: {
+          settings: { enablePreviewTunnel: enabled },
+          managedPolicy: { limits: { previewTunnel: !policyDenies } },
+        },
+      });
+      env.isElectron = desktop;
+      vi.stubGlobal("window", { desktopBridge: { preview: {} } });
+      try {
+        expect(resolveIter8PageExternalUrl(environmentId, url)).toEqual(
+          opens ? { kind: "open", url } : { kind: "unavailable", reason: "no-forward" },
+        );
+      } finally {
+        vi.unstubAllGlobals();
+        env.isElectron = false;
+      }
+    },
+  );
+});
 
 describe("browser target resolver", () => {
   beforeEach(() => readPreparedConnection.mockReset());

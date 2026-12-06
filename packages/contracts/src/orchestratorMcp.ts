@@ -215,6 +215,51 @@ const OrchestratorMcpExecutedModel = Schema.NullOr(Schema.String).annotate({
     "Model the provider reported running, or null when unavailable. Can differ from the requested `model`.",
 });
 
+export const OrchestratorMcpDelegatedTaskUsage = Schema.Struct({
+  status: Schema.Literals(["complete", "partial", "unavailable"]).annotate({
+    description:
+      "Complete when every turn reported complete usage, unavailable when none reported usage, and partial otherwise.",
+  }),
+  inputTokens: Schema.Number.annotate({
+    description: "Total input tokens, including cache reads and writes.",
+  }),
+  cachedInputTokens: Schema.Number.annotate({
+    description: "Cache read tokens, included in inputTokens.",
+  }),
+  cacheCreationTokens: Schema.Number.annotate({
+    description: "Cache write tokens, included in inputTokens.",
+  }),
+  outputTokens: Schema.Number.annotate({
+    description: "Total output tokens, including reasoningTokens.",
+  }),
+  reasoningTokens: Schema.Number.annotate({
+    description: "Reasoning tokens, included in outputTokens.",
+  }),
+  costUsd: Schema.NullOr(Schema.Number).annotate({
+    description:
+      "Cost in US dollars, or null when usage is unavailable or any counted turn could not be priced.",
+  }),
+  costSource: Schema.Literals(["providerReported", "modelPriced", "mixed", "unpriced"]),
+  models: Schema.Array(Schema.String),
+  turns: Schema.Number.annotate({ description: "Number of provider turns counted." }),
+});
+export type OrchestratorMcpDelegatedTaskUsage = typeof OrchestratorMcpDelegatedTaskUsage.Type;
+
+export const OrchestratorMcpDelegatedTaskFailure = Schema.Struct({
+  class: Schema.Literals([
+    "usage_limit",
+    "provider_error",
+    "transport_error",
+    "permission_error",
+    "validation_error",
+    "unknown",
+  ]),
+  message: Schema.String,
+  resetAt: Schema.optional(Schema.String).annotate({
+    description: "ISO 8601 reset time for a usage limit when reported by the provider.",
+  }),
+});
+
 export const OrchestratorMcpDelegateTaskResult = Schema.Struct({
   taskId: NodeId,
   /** Null for a task that runs in a linked environment; see `remoteChild`. */
@@ -254,6 +299,8 @@ export const OrchestratorMcpDelegateTaskResult = Schema.Struct({
   waitTimedOut: Schema.Boolean.annotate({
     description: "True only on the timed-out wait call. The child keeps running.",
   }),
+  usage: Schema.optional(OrchestratorMcpDelegatedTaskUsage),
+  failure: Schema.optional(Schema.NullOr(OrchestratorMcpDelegatedTaskFailure)),
   next: Schema.optional(OrchestratorMcpRunningTaskNext),
 });
 export type OrchestratorMcpDelegateTaskResult = typeof OrchestratorMcpDelegateTaskResult.Type;

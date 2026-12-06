@@ -9,7 +9,16 @@ import * as FileSystem from "effect/FileSystem";
 import * as Logger from "effect/Logger";
 import * as Path from "effect/Path";
 
-import { readPageAccess, readReviewSnapshot, resolveIter8DbPath } from "./iter8Store.ts";
+import { probeIter8Service } from "../../iter8/iter8Instances.ts";
+import {
+  readInstancePageAccess,
+  readInstanceSnapshot,
+  readPageAccess,
+  readPageCard,
+  readReviewSnapshot,
+  readRoundForNote,
+  resolveIter8DbPath,
+} from "./iter8Store.ts";
 
 const DDL = {
   owners: `CREATE TABLE owners (
@@ -138,7 +147,12 @@ const NOTES: ReadonlyArray<NoteRow> = [
     author: user,
     intent: "fix",
     body: "Link goes to the wrong tier",
-    target: element({ selector: ["main", "a.plans"], name: "Plans link", text: "See plans" }),
+    target: element({
+      selector: ["main", "a.plans"],
+      role: "link",
+      name: "Plans link",
+      text: "See plans",
+    }),
     capture: capture("http://pg1.localhost:4173/plans?tier=pro#top"),
     resolution: open,
   },
@@ -543,7 +557,13 @@ const tempStore = Effect.fnUntraced(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-iter8-store-" });
-  return { fs, path, dbPath: path.join(root, "iter8.db") };
+  const dbPath = path.join(root, "iter8.db");
+  return {
+    fs,
+    path,
+    dbPath,
+    instance: { id: "instance-a", label: ".iter8-dev", home: root, dbPath },
+  };
 });
 
 it.layer(NodeServices.layer)("iter8 store", (it) => {
@@ -614,13 +634,157 @@ it.layer(NodeServices.layer)("iter8 store", (it) => {
 
   it.effect("leaves the store byte for byte unchanged", () =>
     Effect.gen(function* () {
-      const { fs, dbPath } = yield* tempStore();
+      const { fs, dbPath, instance } = yield* tempStore();
       writeStore(dbPath);
       const before = yield* fs.readFile(dbPath);
       yield* readReviewSnapshot(dbPath);
       yield* readPageAccess(dbPath, "pg1");
+      yield* readInstanceSnapshot(instance);
+      yield* readInstancePageAccess(instance, "pg1");
+      yield* readRoundForNote(dbPath, "N1");
+      yield* readPageCard(dbPath, "pg1", 4173);
       expect(yield* fs.readFile(dbPath)).toEqual(before);
     }),
+  );
+
+  it.effect("reads a store even when its instance has no writable service", () =>
+    Effect.gen(function* () {
+      const { fs, path, dbPath, instance } = yield* tempStore();
+      writeStore(dbPath);
+      for (const socket of ["missing", "refused"]) {
+        if (socket === "refused")
+          yield* fs.writeFileString(path.join(instance.home, "control.sock"), "");
+        expect(yield* probeIter8Service(instance), socket).toBeNull();
+        const snapshot = yield* readInstanceSnapshot(instance);
+        expect(snapshot.available).toBe(true);
+        expect(snapshot.sessions).toEqual(EXPECTED.sessions);
+        expect(
+          snapshot.pages.map(({ id, instanceId, generation, served }) => [
+            id,
+            instanceId,
+            generation,
+            served,
+          ]),
+        ).toEqual([
+          ["pg2", "instance-a", 2, undefined],
+          ["pg3", "instance-a", 2, undefined],
+          ["pg1", "instance-a", 2, undefined],
+        ]);
+        expect(yield* readInstancePageAccess(instance, "pg3")).toEqual({
+          pageId: "pg3",
+          port: 4175,
+          token: "token-pg3",
+          generation: 2,
+          ownerId: null,
+        });
+        expect(yield* readInstancePageAccess(instance, "pg9")).toBeNull();
+      }
+    }),
+  );
+
+  it.effect("exposes the first stored element identity and the stored target kind", () =>
+    Effect.gen(function* () {
+      const { dbPath, instance } = yield* tempStore();
+      writeStore(dbPath);
+      using db = new NodeSqlite.DatabaseSync(dbPath);
+      db.exec("UPDATE pages SET generation = 0 WHERE id = 'pg1'");
+      db.prepare("UPDATE notes SET target_json = ? WHERE id = 'N6'").run("not JSON");
+      db.prepare("UPDATE notes SET target_json = ? WHERE id = 'N9'").run(
+        element({ selector: ["footer"], box: "invalid", name: "Footer" }),
+      );
+      const { pages } = yield* readInstanceSnapshot(instance);
+      const page = pages.find(({ id }) => id === "pg1");
+      expect(page?.generation).toBe(0);
+      expect(page?.notes.map(({ id, targetKind, anchor }) => [id, targetKind, anchor])).toEqual([
+        ["N5", "element", { role: "link", name: "Plans link", text: "See plans", box }],
+        ["N1", "element", { box }],
+        ["N2", "region", undefined],
+        ["N3", "elements", { name: "First card", box }],
+        ["N4", "iter8", undefined],
+        ["N6", undefined, undefined],
+        ["N7", "region", undefined],
+      ]);
+      expect(pages.find(({ id }) => id === "pg2")?.notes[0]).toMatchObject({
+        id: "N9",
+        targetKind: "element",
+        selector: ["footer"],
+        anchor: { name: "Footer" },
+      });
+    }),
+  );
+
+  it.effect.each([
+    ["N1", "R1", ["N1", "N2", "N3"]],
+    ["N3", "R1", ["N1", "N2", "N3"]],
+    ["N4", "R2", ["N4"]],
+  ] as const)("looks up the round for sent note %s", ([noteId, roundId, noteIds]) =>
+    Effect.gen(function* () {
+      const { dbPath } = yield* tempStore();
+      writeStore(dbPath);
+      const round = yield* readRoundForNote(dbPath, noteId);
+      expect(round).toEqual({
+        id: roundId,
+        pageId: "pg1",
+        port: 4173,
+        notes: noteIds.map((id) => expect.objectContaining({ id })),
+      });
+    }),
+  );
+
+  it.effect.each(["N5", "N6", "N99", ""])("returns null for a note without a round %j", (noteId) =>
+    Effect.gen(function* () {
+      const { dbPath } = yield* tempStore();
+      writeStore(dbPath);
+      expect(yield* readRoundForNote(dbPath, noteId)).toBeNull();
+    }),
+  );
+
+  it.effect("reads a page card for its exact address with only its drafts and next round", () =>
+    Effect.gen(function* () {
+      const { dbPath } = yield* tempStore();
+      writeStore(dbPath);
+      const card = yield* readPageCard(dbPath, "pg1", 4173);
+      expect(card).toEqual({
+        nextRound: 3,
+        drafts: [
+          {
+            id: "N5",
+            pageId: "pg1",
+            roundId: null,
+            author: { kind: "user" },
+            intent: "fix",
+            body: "Link goes to the wrong tier",
+            selector: ["main", "a.plans"],
+            anchorLabel: "Plans link",
+            path: "/plans?tier=pro",
+            status: "draft",
+            reply: null,
+            createdAt: "2026-11-20T10:01:00.000Z",
+            targetKind: "element",
+            anchor: { role: "link", name: "Plans link", text: "See plans", box },
+          },
+        ],
+      });
+      expect(yield* readPageCard(dbPath, "pg3", 4175)).toEqual({ nextRound: 3, drafts: [] });
+      expect(yield* readPageCard(dbPath, "pg1", 4174)).toBeNull();
+      expect(yield* readPageCard(dbPath, "pg9", 4173)).toBeNull();
+      using db = new NodeSqlite.DatabaseSync(dbPath);
+      db.exec("DELETE FROM notes WHERE round_id IS NOT NULL; DELETE FROM rounds");
+      expect(yield* readPageCard(dbPath, "pg3", 4175)).toEqual({ nextRound: 1, drafts: [] });
+    }),
+  );
+
+  it.effect(
+    "reports missing stores through each instance and note reader without creating a file",
+    () =>
+      Effect.gen(function* () {
+        const { fs, dbPath, instance } = yield* tempStore();
+        expect(yield* readInstanceSnapshot(instance)).toEqual(UNAVAILABLE);
+        expect(yield* readInstancePageAccess(instance, "pg1")).toBeNull();
+        expect(yield* readRoundForNote(dbPath, "N1")).toBeNull();
+        expect(yield* readPageCard(dbPath, "pg1", 4173)).toBeNull();
+        expect(yield* fs.exists(dbPath)).toBe(false);
+      }),
   );
 
   it.effect("reads one page's port, token, generation and owner", () =>

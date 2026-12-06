@@ -4,6 +4,7 @@ import {
   type DesktopPortForward,
   type EnvironmentId,
 } from "@t3tools/contracts";
+import { iter8PageAddress } from "@t3tools/shared/preview";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -17,8 +18,10 @@ import { msg } from "gt-react";
 
 import type { ConnectionTarget } from "@t3tools/client-runtime/connection";
 
-import { tunnelsEnvironmentLoopback } from "../browser/browserTargetResolver";
+import { isDesktopLocalConnectionTarget } from "../connection/desktopLocal";
+import { isElectron } from "../env";
 import { m } from "../i18n/messages";
+import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentAtomList } from "./environmentAtomList";
 import { environmentSession } from "./session";
 
@@ -54,6 +57,16 @@ const portForwardsAtom = Atom.make(
 export function usePortForwards(): ReadonlyArray<DesktopPortForward> {
   return AsyncResult.getOrElse(useAtomValue(portForwardsAtom), () => EMPTY_FORWARDS);
 }
+
+export function readPortForwards(): ReadonlyArray<DesktopPortForward> {
+  return AsyncResult.getOrElse(appAtomRegistry.get(portForwardsAtom), () => EMPTY_FORWARDS);
+}
+
+// The primary and WSL backends already answer on the desktop's loopback.
+export const tunnelsEnvironmentLoopback = (target: ConnectionTarget | undefined): boolean =>
+  isElectron &&
+  target?._tag !== "PrimaryConnectionTarget" &&
+  !(target && isDesktopLocalConnectionTarget(target));
 
 /** Only the desktop app forwards, and only from environments whose tunnel it may use. */
 export const canForwardPorts = (environment: {
@@ -131,14 +144,16 @@ export const forwardLocalitiesAtom = environmentAtomList(
   localityAtom,
 );
 
-export const findPortForward = (
+export function findPortForward(
   forwards: ReadonlyArray<DesktopPortForward>,
   environmentId: EnvironmentId,
-  remotePort: number,
-) =>
-  forwards.find(
+  portOrUrl: number | string,
+) {
+  const remotePort = typeof portOrUrl === "number" ? portOrUrl : iter8PageAddress(portOrUrl)?.port;
+  return forwards.find(
     (forward) => forward.environmentId === environmentId && forward.remotePort === remotePort,
   );
+}
 
 export function forwardPort(environmentId: EnvironmentId, remotePort: number) {
   const bridge = previewBridge();
@@ -165,9 +180,11 @@ export function stopPortForward(environmentId: EnvironmentId, remotePort: number
   return previewBridge()?.stopPortForward(environmentId, remotePort) ?? Promise.resolve();
 }
 
-/** `url` with its host and port moved to the forward's end on this machine. */
 export function forwardedUrl(forward: DesktopPortForward, url?: string): string {
   const local = new URL(url ?? "http://localhost/");
+  if (url && iter8PageAddress(url)) {
+    return `http://${local.hostname}:${forward.localPort}${local.href.slice(local.origin.length)}`;
+  }
   local.hostname = "localhost";
   local.port = String(forward.localPort);
   return local.toString();

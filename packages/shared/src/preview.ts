@@ -57,6 +57,22 @@ export function isLoopbackHost(host: string): boolean {
   return false;
 }
 
+export function iter8PageAddress(
+  url: string,
+): { readonly pageId: string; readonly port: number; readonly origin: string } | null {
+  // URL.port drops an explicit :80, which still identifies a page address.
+  const authority = /^http:\/\/[^\s:/?#@\\]+:(\d+)(?=[/?#]|$)/i.exec(url.trim());
+  if (!authority) return null;
+  try {
+    const parsed = new URL(authority[0]);
+    const pageId = /^([^.]+)\.localhost$/.exec(parsed.hostname)?.[1];
+    const port = Number(authority[1]);
+    return pageId && port > 0 ? { pageId, port, origin: parsed.origin } : null;
+  } catch {
+    return null;
+  }
+}
+
 export class PreviewUrlNormalizationError extends Schema.TaggedError<PreviewUrlNormalizationError>()(
   "PreviewUrlNormalizationError",
   {

@@ -10,6 +10,7 @@ import {
   type UsagePricing,
   type UsageSummary,
   type UsageSummaryInput,
+  type UsageTokenTotals,
   UsageReadError,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -40,6 +41,7 @@ import type {
   ProviderUsageInstance,
   TranscriptUsageFormat,
   UsageRecord,
+  UsageSpeed,
 } from "@t3tools/provider-core/server/usage";
 import {
   canonicalModelFilter,
@@ -51,6 +53,8 @@ import {
   createOverrideRateTable,
   isUnlistedModel,
   parseRateTable,
+  priceUsage,
+  type PricedUsage,
   type RateTable,
 } from "./usagePricing.ts";
 import {
@@ -163,10 +167,18 @@ const decodeCachedSources = Schema.decodeUnknownOption(
   }),
 );
 
+interface TokenPricingInput {
+  readonly model: string;
+  readonly totals: UsageTokenTotals;
+  readonly speed?: UsageSpeed;
+  readonly reportedCostUsd?: number | null;
+}
+
 export class UsageService extends Context.Service<
   UsageService,
   {
     readonly readSummary: (input: UsageSummaryInput) => Effect.Effect<UsageSummary, UsageReadError>;
+    readonly priceTokens: (input: TokenPricingInput) => Effect.Effect<PricedUsage, UsageReadError>;
     readonly refreshRates: Effect.Effect<UsagePricing>;
   }
 >()("t3/usage/UsageService") {}
@@ -1309,7 +1321,21 @@ export const make = Effect.gen(function* () {
     return yield* Deferred.await(deferred);
   });
 
-  return { readSummary, refreshRates, awaitPersisted } as const;
+  const priceTokens = Effect.fn("UsageService.priceTokens")(function* (input: TokenPricingInput) {
+    const settings = yield* readSettings;
+    yield* ensureRates(false);
+    return priceUsage(
+      rates,
+      {
+        ...input,
+        speed: input.speed ?? "standard",
+        reportedCostUsd: input.reportedCostUsd ?? null,
+      },
+      createOverrideRateTable(settings.usagePriceOverrides),
+    );
+  });
+
+  return { readSummary, priceTokens, refreshRates, awaitPersisted } as const;
 });
 
 export const layer = Layer.effect(UsageService, make);

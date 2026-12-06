@@ -1088,12 +1088,20 @@ export interface DesktopPreviewReviewPin {
   label: string;
   selector: ReadonlyArray<string>;
   resolved: boolean;
+  anchor?: { role?: string; name?: string; text?: string };
 }
 
 const DesktopPreviewReviewPinSchema: Schema.Codec<DesktopPreviewReviewPin> = Schema.Struct({
   label: Schema.String,
   selector: Schema.Array(Schema.String),
   resolved: Schema.Boolean,
+  anchor: Schema.optionalKey(
+    Schema.Struct({
+      role: Schema.optionalKey(Schema.String),
+      name: Schema.optionalKey(Schema.String),
+      text: Schema.optionalKey(Schema.String),
+    }),
+  ),
 });
 
 export const DesktopPreviewReviewPinsInputSchema = Schema.Struct({

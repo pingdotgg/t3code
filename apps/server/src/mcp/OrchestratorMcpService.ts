@@ -69,7 +69,7 @@ import {
 } from "@t3tools/contracts";
 import { getProviderOptionCurrentValue, withLegacyUltracodeEffort } from "@t3tools/shared/model";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
-import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
+import { latestRootProviderFailure, runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import { threadPullRequestUpdatedAtMs } from "@t3tools/shared/threadPullRequests";
@@ -145,6 +145,8 @@ import { WITHHELD, withoutWebhookUrlToken } from "../scheduledTasks/webhookUrlTo
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
+import * as UsageService from "../usage/UsageService.ts";
+import { taskUsage } from "./toolkits/orchestrator/taskUsage.ts";
 
 // Return recoverable handles before common MCP client timeouts expire.
 const DEFAULT_WAIT_TIMEOUT_MS = 30_000;
@@ -1411,6 +1413,15 @@ const make = Effect.gen(function* () {
   const gitDriver = yield* GitVcsDriver.GitVcsDriver;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const remoteDelegation = yield* RemoteDelegation.RemoteDelegation;
+  const usageService = yield* Effect.serviceOption(UsageService.UsageService);
+  const priceTaskTurn = Option.map(
+    usageService,
+    ({ priceTokens }) =>
+      (input: Parameters<typeof priceTokens>[0]) =>
+        priceTokens(input).pipe(
+          Effect.catch(() => Effect.succeed({ costUsd: 0, costSource: "unpriced" as const })),
+        ),
+  );
 
   const requireProject = (projectId: ProjectId) =>
     projects.getById(projectId).pipe(
@@ -1954,6 +1965,7 @@ const make = Effect.gen(function* () {
           "subagents",
           "providerThreads",
           "providerTurns",
+          "attempts",
           "runtimeRequests",
           "nodes",
         ],
@@ -1967,8 +1979,15 @@ const make = Effect.gen(function* () {
     });
     const followupRuns =
       childRun?.delegatedTaskId === task.id ? delegatedTaskRuns(childControls, task.id) : undefined;
+    const ownedRuns = followupRuns ?? delegatedTaskRuns(childControls, task.id);
+    const usageRuns =
+      childRun === undefined || ownedRuns.some((run) => run.id === childRun.id)
+        ? ownedRuns
+        : [childRun, ...ownedRuns];
     const taskResultRun =
       followupRuns === undefined ? progress.resultRun : delegatedTaskResultRun(followupRuns);
+    const latestUsageRun =
+      followupRuns === undefined ? delegatedTaskResultRun(usageRuns) : taskResultRun;
     const taskWorkState =
       followupRuns === undefined
         ? progress.state
@@ -1995,9 +2014,12 @@ const make = Effect.gen(function* () {
         : [];
     const resultRunIds = [
       ...new Set(
-        [taskResultRun?.id, terminalRun?.id, ...reportRuns.map((run) => run.id)].filter(
-          (id): id is RunId => id !== undefined,
-        ),
+        [
+          taskResultRun?.id,
+          terminalRun?.id,
+          latestUsageRun?.id,
+          ...reportRuns.map((run) => run.id),
+        ].filter((id): id is RunId => id !== undefined),
       ),
     ];
     const resultRecords = yield* threadManagement
@@ -2078,6 +2100,18 @@ const make = Effect.gen(function* () {
         instanceId: task.providerInstanceId,
         model: task.model,
       };
+    const providerFailure = latestRootProviderFailure(
+      latestUsageRun ?? null,
+      resultRecords.turnItems,
+    );
+    const usage = yield* taskUsage(
+      {
+        runs: usageRuns,
+        attempts: childControls.attempts ?? [],
+        providerTurns: childControls.providerTurns,
+      },
+      Option.getOrUndefined(priceTaskTurn),
+    );
     const result = {
       taskId: task.id,
       childThreadId: task.childThreadId,
@@ -2117,6 +2151,17 @@ const make = Effect.gen(function* () {
           ? null
           : pendingTaskApproval(childControls, task.id, childRun),
       waitTimedOut,
+      usage,
+      failure:
+        providerFailure === null
+          ? null
+          : {
+              class: providerFailure.class,
+              message: providerFailure.message,
+              ...(providerFailure.class === "usage_limit" && providerFailure.resetAt != null
+                ? { resetAt: providerFailure.resetAt }
+                : {}),
+            },
     } satisfies OrchestratorMcpDelegateTaskResult;
     const response: OrchestratorMcpDelegateTaskResult =
       endsTaskWait(result) || task.completionDelivery?.state === "disposed"
