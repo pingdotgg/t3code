@@ -26,6 +26,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          HALO_BASE_BRANCH: ${{ github.event.repository.default_branch }}
           HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
           HEAD_REF: ${{ github.event.workflow_run.head_branch }}
           HEAD_REPO: ${{ github.event.workflow_run.head_repository.full_name }}
@@ -69,10 +70,10 @@ jobs:
             [[ -n "$number" ]] || continue
             pr="$(gh api "repos/$GH_REPO/pulls/$number")"
             if ! jq -e --arg sha "$HEAD_SHA" --arg ref "$HEAD_REF" \
-              --arg headRepo "$HEAD_REPO" --arg baseRepo "$GH_REPO" '
+              --arg headRepo "$HEAD_REPO" --arg baseRepo "$GH_REPO" --arg baseRef "$HALO_BASE_BRANCH" '
               .state == "open" and .draft == false and .head.sha == $sha
               and .head.ref == $ref and .head.repo.full_name == $headRepo
-              and .base.ref == "columbus/main" and .base.repo.full_name == $baseRepo
+              and .base.ref == $baseRef and .base.repo.full_name == $baseRepo
             ' <<< "$pr" > /dev/null; then
               continue
             fi

@@ -1,10 +1,9 @@
 name: Halo
 on:
   pull_request:
-    branches: [columbus/main]
     types: [opened, reopened, synchronize, ready_for_review, edited]
   push:
-    branches: [columbus/main]
+    branches: ["**"]
 
 permissions:
   contents: read
@@ -20,7 +19,10 @@ env:
 jobs:
   changes:
     name: Detect iOS changes
-    if: github.repository == 'ColumbusLabs/halo' && toJSON(github.event.repository.private) == 'false'
+    if: >-
+      github.repository == 'ColumbusLabs/halo' &&
+      toJSON(github.event.repository.private) == 'false' &&
+      (github.base_ref || github.ref_name) == github.event.repository.default_branch
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:
@@ -53,7 +55,10 @@ jobs:
 
   linux:
     name: App identity and affected checks
-    if: github.repository == 'ColumbusLabs/halo' && toJSON(github.event.repository.private) == 'false'
+    if: >-
+      github.repository == 'ColumbusLabs/halo' &&
+      toJSON(github.event.repository.private) == 'false' &&
+      (github.base_ref || github.ref_name) == github.event.repository.default_branch
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
@@ -129,7 +134,8 @@ jobs:
     if: >-
       always() &&
       github.repository == 'ColumbusLabs/halo' &&
-      toJSON(github.event.repository.private) == 'false'
+      toJSON(github.event.repository.private) == 'false' &&
+      (github.base_ref || github.ref_name) == github.event.repository.default_branch
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

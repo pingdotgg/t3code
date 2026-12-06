@@ -77,7 +77,7 @@ See [00_development.md](docs/operations/00_development.md) for setup, ports, see
 
 ## Verifying
 
-- GitHub Actions automatically merges ready pull requests from repository admins and maintainers into `columbus/main` once their branch is up to date and `Halo CI` passes. Maintainers can open a draft to hold a pull request while work is in progress.
+- GitHub Actions automatically merges ready pull requests from repository admins and maintainers into Halo's default branch once their branch is up to date and `Halo CI` passes. Maintainers can open a draft to hold a pull request while work is in progress.
 - The Halo upstream sync checks T3 Code daily and opens a PR through the Halo sync GitHub App. It merges translation catalogs by key, keeps Halo's side of conflicting hunks in Halo's docs, and moves new upstream workflows into `.github/upstream-workflows`. When other files conflict, it lands the newest upstream commit that still merges and names the first blocking commit. Use the Halo upstream sync state on the base commit (`conflict <upstream> at <blocking>`) to find unresolved work. The workflow's default dry run previews this without writing that state or opening a PR.
 - Keep Halo's changes out of upstream's way so the sync stays automatic: put Halo behavior in Halo-owned modules with thin hook-ups in upstream files, test it in Halo-owned test files instead of editing upstream tests, and add Halo strings rather than rewording upstream ones.
 - Halo diverges from upstream on purpose in a few places; keep these unless Zach changes them:
@@ -126,7 +126,7 @@ Most code changes do not need an internal documentation change. Agents can read 
 - `packages/contracts` - Effect/Schema wire contracts plus small derived helpers. No heavy runtime logic.
 - `packages/shared` - shared runtime utils, subpath exports, no barrel.
 - `packages/client-runtime` - client connection and domain state shared by web and mobile.
-- `.repos/` - vendored read-only references. Never edit or import from them (`vpr sync:repos` updates them; if sparse-checked-out, read via `git show origin/main:.repos/<path>`).
+- `.repos/` - vendored read-only references. Never edit or import from them (`vpr sync:repos` updates them; if sparse-checked-out, read via `git show origin/HEAD:.repos/<path>`).
 
 ### Internal docs by area
 

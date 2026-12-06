@@ -15,9 +15,8 @@ and server code in this repository is upstream's and is not distributed as part 
 
 ## Staying in sync with upstream
 
-- `columbus/main` tracks upstream **stable release tags** (`v0.1.x`), matching the stable desktop app.
-- Halo changes live on top of that branch, mostly inside `apps/mobile`.
-- To update: `git fetch upstream --tags`, merge the new release tag into `columbus/main`, rebuild.
+- Halo's default branch carries the mobile app changes, mostly inside `apps/mobile`.
+- The daily upstream sync merges T3 Code changes into Halo's default branch after Halo CI passes.
 
 ## Building
 
