@@ -609,6 +609,7 @@ describe("IndexedDB connection recovery", () => {
         const putIssued = yield* Deferred.make<void>();
         let releaseStaleComplete: (() => void) | undefined;
         let putCount = 0;
+        const events: Array<string> = [];
 
         const db = Object.assign(new EventTarget(), {
           close: vi.fn(),
@@ -632,7 +633,10 @@ describe("IndexedDB connection recovery", () => {
                   request.dispatchEvent(new Event("success"));
                   if (mode === "readwrite") {
                     if (stagedPut !== undefined && putCount === 2) {
-                      releaseStaleComplete = commitTx;
+                      releaseStaleComplete = () => {
+                        events.push("stale-committed");
+                        commitTx();
+                      };
                       Deferred.doneUnsafe(putIssued, Exit.void);
                     } else {
                       queueMicrotask(commitTx);
@@ -674,27 +678,22 @@ describe("IndexedDB connection recovery", () => {
 
           // The next update must wait for the interrupted transaction's commit before reading disk.
           let observedSeqDuringReset: number | undefined;
-          const resetStarted = yield* Deferred.make<void>();
-          const resetFiber = yield* Deferred.succeed(resetStarted, undefined).pipe(
-            Effect.andThen(
-              cache.updateThread!(environmentId, threadId, (disk) => {
-                observedSeqDuringReset = Option.getOrUndefined(disk)?.snapshotSequence;
-                return Option.some(makeSnapshot(6, "Restored"));
-              }),
-            ),
-            Effect.forkChild({ startImmediately: true }),
-          );
+          const resetFiber = yield* cache.updateThread!(environmentId, threadId, (disk) => {
+            events.push("reset-read");
+            observedSeqDuringReset = Option.getOrUndefined(disk)?.snapshotSequence;
+            return Option.some(makeSnapshot(6, "Restored"));
+          }).pipe(Effect.forkChild({ startImmediately: true }));
 
-          yield* Deferred.await(resetStarted);
-          for (let i = 0; i < 4; i += 1) {
-            yield* Effect.promise(() => new Promise<void>((resolve) => queueMicrotask(resolve)));
-            yield* Effect.yieldNow;
-          }
+          // Unrelated key reads run through the same IndexedDB queue; resetFiber stays blocked on the pending mutation.
+          const barrierThreadId = ThreadId.make("thread-interrupt-barrier");
+          expect(Option.isNone(yield* cache.loadThread(environmentId, barrierThreadId))).toBe(true);
+          expect(Option.isNone(yield* cache.loadThread(environmentId, barrierThreadId))).toBe(true);
           expect(observedSeqDuringReset).toBeUndefined();
 
           releaseStaleComplete?.();
           yield* Fiber.join(resetFiber);
 
+          expect(events).toEqual(["stale-committed", "reset-read"]);
           expect(observedSeqDuringReset).toBe(8);
           const final = Option.getOrThrow(yield* cache.loadThread(environmentId, threadId));
           expect(final.snapshotSequence).toBe(6);

@@ -190,6 +190,28 @@ function canSettleTurnItem(
   return true;
 }
 
+function isStrictlyOlderTurnItemExecution(
+  local: OrchestrationV2TurnItem,
+  settled: OrchestrationV2TurnItem,
+): boolean {
+  return (
+    local.startedAt !== null &&
+    settled.startedAt !== null &&
+    DateTime.isLessThan(local.startedAt, settled.startedAt)
+  );
+}
+
+function isStrictlyNewerTurnItemExecution(
+  local: OrchestrationV2TurnItem,
+  settled: OrchestrationV2TurnItem,
+): boolean {
+  return (
+    local.startedAt !== null &&
+    settled.startedAt !== null &&
+    DateTime.isGreaterThan(local.startedAt, settled.startedAt)
+  );
+}
+
 // Only still-active local copies from the same execution take the server's item: events
 // applied meanwhile and reopened executions win, and inherited rows belong to another thread.
 function settleTurnItems(
@@ -553,6 +575,27 @@ function mergeThreadSnapshotForDisk(
   candidateOwned: boolean,
   ownedDiskBaselines: ReadonlyArray<OrchestrationV2ThreadDetailSnapshot>,
 ): Option.Option<ThreadSnapshotMergePlan> {
+  if (!candidateOwned) {
+    if (Option.isNone(disk)) return Option.none();
+    const existing = disk.value;
+    if (
+      !DateTime.Equivalence(
+        existing.projection.thread.createdAt,
+        candidate.projection.thread.createdAt,
+      ) ||
+      existing.snapshotSequence < candidate.snapshotSequence ||
+      settledItems.size === 0
+    ) {
+      return Option.none();
+    }
+    const mergedProjection = settleTurnItems(threadId, existing.projection, settledItems);
+    return mergedProjection === existing.projection
+      ? Option.none()
+      : Option.some({
+          snapshot: { ...existing, projection: mergedProjection },
+          ownedByCandidate: false,
+        });
+  }
   if (Option.isNone(disk)) {
     const projection =
       settledItems.size === 0
@@ -560,7 +603,7 @@ function mergeThreadSnapshotForDisk(
         : settleTurnItems(threadId, candidate.projection, settledItems);
     return Option.some({
       snapshot: projection === candidate.projection ? candidate : { ...candidate, projection },
-      ownedByCandidate: candidateOwned,
+      ownedByCandidate: true,
     });
   }
   const existing = disk.value;
@@ -574,7 +617,7 @@ function mergeThreadSnapshotForDisk(
       !supersedesDifferentIncarnation(
         existing,
         candidate,
-        authoritativeReplacement && candidateOwned,
+        authoritativeReplacement,
         invalidatedDisks,
       )
     ) {
@@ -586,12 +629,11 @@ function mergeThreadSnapshotForDisk(
         : settleTurnItems(threadId, candidate.projection, settledItems);
     return Option.some({
       snapshot: projection === candidate.projection ? candidate : { ...candidate, projection },
-      ownedByCandidate: candidateOwned,
+      ownedByCandidate: true,
     });
   }
   if (
     authoritativeReplacement &&
-    candidateOwned &&
     matchesAnyInvalidatedDisk(existing, candidate, invalidatedDisks)
   ) {
     const projection =
@@ -620,14 +662,10 @@ function mergeThreadSnapshotForDisk(
         : settleTurnItems(threadId, candidateWithSubagents, combined);
     return Option.some({
       snapshot: projection === candidate.projection ? candidate : { ...candidate, projection },
-      ownedByCandidate: candidateOwned,
+      ownedByCandidate: true,
     });
   }
-  if (
-    existing.snapshotSequence === candidate.snapshotSequence &&
-    authoritativeReplacement &&
-    candidateOwned
-  ) {
+  if (existing.snapshotSequence === candidate.snapshotSequence && authoritativeReplacement) {
     const sameSeqBaseline = invalidatedDisks.find(
       (inv) =>
         inv.snapshotSequence === existing.snapshotSequence &&
@@ -659,12 +697,10 @@ function mergeThreadSnapshotForDisk(
       ? existingWithSubagents
       : settleTurnItems(threadId, existingWithSubagents, combined);
   if (mergedProjection === existing.projection) return Option.none();
-  const ownedByCandidate =
-    candidateOwned &&
-    ownedDiskBaselines.some(
-      (owned) =>
-        existing.snapshotSequence === owned.snapshotSequence && sameFullSnapshot(existing, owned),
-    );
+  const ownedByCandidate = ownedDiskBaselines.some(
+    (owned) =>
+      existing.snapshotSequence === owned.snapshotSequence && sameFullSnapshot(existing, owned),
+  );
   return Option.some({
     snapshot: { ...existing, projection: mergedProjection },
     ownedByCandidate,
@@ -2288,8 +2324,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     const applyEvent = (
       current: EnvironmentThreadState,
       item: EventItem,
-      activeSettlements: Map<string, OrchestrationV2TurnItem>,
-      reopenedIds: Array<string>,
+      touchedTurnItemIds: Set<string>,
     ): readonly [EventApplyResult, EnvironmentThreadState] => {
       if (current.status === "deleted") {
         return [{ _tag: "noop" }, current];
@@ -2314,27 +2349,13 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
               latestLocalTurnOrdinal: current.history.latestLocalTurnOrdinal,
             }
           : undefined;
-      const rawNext = applyOrchestrationV2ProjectionEvent(current.data.value, item.event, partial);
-      if (rawNext === null || rawNext === current.data.value) {
+      const next = applyOrchestrationV2ProjectionEvent(current.data.value, item.event, partial);
+      if (next === null || next === current.data.value) {
         return [{ _tag: "noop" }, current];
       }
       if (item.event.type === "turn-item.updated") {
-        const settled = activeSettlements.get(item.event.payload.id);
-        if (settled !== undefined) {
-          if (isOrchestrationV2WorkActive(item.event.payload.status)) {
-            if (!canSettleTurnItem(item.event.payload, settled)) {
-              activeSettlements.delete(item.event.payload.id);
-              reopenedIds.push(item.event.payload.id);
-            }
-          } else {
-            activeSettlements.set(item.event.payload.id, item.event.payload);
-          }
-        }
+        touchedTurnItemIds.add(item.event.payload.id);
       }
-      const next =
-        activeSettlements.size === 0
-          ? rawNext
-          : settleTurnItems(threadId, rawNext, activeSettlements);
 
       let history = current.history;
       if (partial !== undefined && item.event.type === "turn-item.updated") {
@@ -2359,20 +2380,75 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     const result = yield* SubscriptionRef.modify(
       state,
       (current): readonly [EventApplyResult, EnvironmentThreadState] => {
-        const activeSettlements = new Map<string, OrchestrationV2TurnItem>();
-        if (!live && Option.isSome(current.data)) {
-          for (const [id, item] of collectTerminalItems(threadId, current.data.value)) {
-            activeSettlements.set(id, item);
-          }
-        }
-        for (const [id, item] of reconciledSettledItems) activeSettlements.set(id, item);
-        for (const [id, item] of unpersistedSettledItems) activeSettlements.set(id, item);
+        const initialData = current.data;
+        const touchedTurnItemIds = new Set<string>();
         let result: EventApplyResult = { _tag: "noop" };
         for (const item of fresh) {
-          const [applied, next] = applyEvent(current, item, activeSettlements, reopenedIds);
+          const [applied, next] = applyEvent(current, item, touchedTurnItemIds);
           current = next;
           if (applied._tag !== "noop") result = applied;
           if (applied._tag === "delete") break;
+        }
+        if (
+          result._tag === "applied" &&
+          touchedTurnItemIds.size > 0 &&
+          Option.isSome(current.data)
+        ) {
+          const relevantSettlements = new Map<string, OrchestrationV2TurnItem>();
+          let preBatchTerminal: Map<string, OrchestrationV2TurnItem> | undefined;
+          for (const id of touchedTurnItemIds) {
+            let settled = unpersistedSettledItems.get(id) ?? reconciledSettledItems.get(id);
+            if (settled === undefined && !live && Option.isSome(initialData)) {
+              preBatchTerminal ??= collectTerminalItems(threadId, initialData.value);
+              settled = preBatchTerminal.get(id);
+            }
+            if (settled !== undefined) relevantSettlements.set(id, settled);
+          }
+          if (relevantSettlements.size > 0) {
+            const projection = current.data.value;
+            let changed = false;
+            const reconcileItem = (
+              item: OrchestrationV2TurnItem,
+              id: string,
+            ): OrchestrationV2TurnItem => {
+              const settled = relevantSettlements.get(id);
+              if (settled === undefined) return item;
+              if (isOrchestrationV2WorkActive(item.status)) {
+                if (
+                  canSettleTurnItem(item, settled) ||
+                  isStrictlyOlderTurnItemExecution(item, settled)
+                ) {
+                  return settled;
+                }
+                reopenedIds.push(id);
+                return item;
+              }
+              if (!live && isStrictlyOlderTurnItemExecution(item, settled)) {
+                return settled;
+              }
+              if (isStrictlyNewerTurnItemExecution(item, settled)) {
+                reopenedIds.push(id);
+              }
+              return item;
+            };
+            const turnItems = projection.turnItems.map((item) => {
+              const reconciled = reconcileItem(item, item.id);
+              if (reconciled !== item) changed = true;
+              return reconciled;
+            });
+            const visibleTurnItems = projection.visibleTurnItems.map((row) => {
+              if (row.sourceThreadId !== threadId) return row;
+              const reconciled = reconcileItem(row.item, row.sourceItemId);
+              if (reconciled === row.item) return row;
+              changed = true;
+              return { ...row, item: reconciled };
+            });
+            if (changed) {
+              const reconciledProjection = { ...projection, turnItems, visibleTurnItems };
+              current = { ...current, data: Option.some(reconciledProjection) };
+              result = { ...result, projection: reconciledProjection };
+            }
+          }
         }
         // A batch that changed nothing keeps its state object, so readers do not re-render.
         return [result, result._tag === "noop" ? current : { ...current, sequence }];

@@ -181,12 +181,14 @@ describe("NitroCache thread writes", () => {
         const staleWriteGate = new Promise<void>((res) => {
           releaseStaleWrite = res;
         });
+        const events: Array<string> = [];
         let pausedOnce = false;
-        writeHook = async () => {
-          if (!pausedOnce) {
+        writeHook = async (path) => {
+          if (!pausedOnce && path.includes(encodeURIComponent(threadId))) {
             pausedOnce = true;
             writeStartedResolve();
             await staleWriteGate;
+            events.push("stale-settled");
           }
         };
 
@@ -200,20 +202,28 @@ describe("NitroCache thread writes", () => {
         );
         let observedBeforeReset: number | undefined;
         const resetFiber = yield* store.updateThread!(environmentId, threadId, (disk) => {
+          events.push("reset-entered");
           observedBeforeReset = Option.getOrUndefined(disk)?.snapshotSequence;
           return Option.some(makeSnapshot(6, "Restored"));
         }).pipe(Effect.forkChild({ startImmediately: true }));
 
-        for (let i = 0; i < 4; i += 1) {
-          yield* Effect.promise(() => new Promise<void>((resolve) => queueMicrotask(resolve)));
-          yield* Effect.yieldNow;
-        }
+        // An unrelated thread save completes through the same pipeline while resetFiber stays blocked on the thread lock.
+        const barrierThreadId = ThreadId.make("thread-nitro-lock-barrier");
+        const barrierSnapshot = makeSnapshot(1, "Barrier");
+        yield* store.saveThread(environmentId, {
+          ...barrierSnapshot,
+          projection: {
+            ...barrierSnapshot.projection,
+            thread: { ...barrierSnapshot.projection.thread, id: barrierThreadId },
+          },
+        });
         expect(observedBeforeReset).toBeUndefined();
 
         releaseStaleWrite();
         yield* Fiber.join(interrupting);
         yield* Fiber.join(resetFiber);
 
+        expect(events).toEqual(["stale-settled", "reset-entered"]);
         expect(observedBeforeReset).toBe(8);
         const final = Option.getOrThrow(yield* store.loadThread(environmentId, threadId));
         expect(final.snapshotSequence).toBe(6);
@@ -300,13 +310,18 @@ describe("NitroCache thread writes", () => {
         const removeGate = new Promise<void>((res) => {
           releaseRemove = res;
         });
+        const events: Array<string> = [];
         let writeStarted = false;
         removeHook = async () => {
           removeStartedResolve();
           await removeGate;
+          events.push("remove-settled");
         };
-        writeHook = async () => {
-          writeStarted = true;
+        writeHook = async (path) => {
+          if (path === threadPath) {
+            writeStarted = true;
+            events.push("save-started");
+          }
         };
 
         const loadFiber = yield* store.loadThread(environmentId, threadId).pipe(Effect.forkChild);
@@ -319,16 +334,22 @@ describe("NitroCache thread writes", () => {
           .saveThread(environmentId, snapshot)
           .pipe(Effect.forkChild({ startImmediately: true }));
 
-        for (let i = 0; i < 4; i += 1) {
-          yield* Effect.promise(() => new Promise<void>((resolve) => queueMicrotask(resolve)));
-          yield* Effect.yieldNow;
-        }
+        // An unrelated thread save completes through the same pipeline while saveFiber stays blocked on the thread lock.
+        const barrierThreadId = ThreadId.make("thread-nitro-corrupt-barrier");
+        yield* store.saveThread(environmentId, {
+          ...snapshot,
+          projection: {
+            ...snapshot.projection,
+            thread: { ...snapshot.projection.thread, id: barrierThreadId },
+          },
+        });
         expect(writeStarted).toBe(false);
 
         releaseRemove();
         yield* Fiber.join(interrupting);
         yield* Fiber.join(saveFiber);
 
+        expect(events).toEqual(["remove-settled", "save-started"]);
         expect(writeStarted).toBe(true);
         const loaded = Option.getOrThrow(yield* store.loadThread(environmentId, threadId));
         expect(loaded.snapshotSequence).toBe(6);

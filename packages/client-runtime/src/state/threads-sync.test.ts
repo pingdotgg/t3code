@@ -6897,4 +6897,173 @@ describe("EnvironmentThreads", () => {
         }
       }),
   );
+
+  it.effect(
+    "does not let a delayed foreign Stop repair reverse another tab's authoritative rollback or cache deletion",
+    () =>
+      Effect.gen(function* () {
+        const at = DateTime.makeUnsafe("2026-06-20T00:00:00.000Z");
+        const cmdId = TurnItemId.make("foreign-repair-rollback-cmd");
+        const runningCmd = makeStopCommand(cmdId, 1, "running", at);
+        const completedCmd = makeStopCommand(cmdId, 1, "completed", at);
+
+        for (const tabBOutcome of ["rollback", "deleted"] as const) {
+          let disk: Option.Option<OrchestrationV2ThreadDetailSnapshot> = Option.some({
+            snapshotSequence: CACHED_SNAPSHOT_SEQUENCE,
+            projection: makeStopCommandProjection([runningCmd]),
+            historyCursor: "cursor-7",
+            hasMoreHistory: true,
+          });
+          const scopeA = yield* Scope.make();
+          const harnessA = yield* makeHarness({
+            loadCached: Effect.sync(() => disk),
+            historyHttpClient: emptyHistoryClient(CACHED_SNAPSHOT_SEQUENCE),
+            getTurnItem: () => Effect.succeed({ item: completedCmd }),
+            updateThread: (_env, _threadId, update) =>
+              Effect.sync(() => {
+                const next = update(disk);
+                if (Option.isSome(next)) disk = next;
+                return next;
+              }),
+          }).pipe(Effect.provideService(Scope.Scope, scopeA));
+
+          yield* awaitThreadState(harnessA.observed, (value) => value.status === "live");
+          expect(yield* harnessA.loadEarlier()).toEqual({ _tag: "loaded" });
+
+          // Tab B advances shared disk to sequence 10 (running).
+          disk = Option.some({
+            snapshotSequence: 10,
+            projection: {
+              ...makeStopCommandProjection([runningCmd]),
+              thread: { ...BASE_PROJECTION.thread, title: "Tab B at 10" },
+            },
+          });
+
+          // Tab A clicks Stop while expanded, queuing a foreign repair against Tab B's sequence 10 (not flushed yet).
+          yield* harnessA.reconcilePendingWork;
+
+          // Before Tab A flushes, Tab B authoritatively resets disk to sequence 6 (running) or clears disk.
+          disk =
+            tabBOutcome === "rollback"
+              ? Option.some({
+                  snapshotSequence: 6,
+                  projection: {
+                    ...makeStopCommandProjection([runningCmd]),
+                    thread: { ...BASE_PROJECTION.thread, title: "Tab B reset 6" },
+                  },
+                })
+              : Option.none();
+
+          // Closing Tab A flushes its delayed foreign repair; it must skip Tab B's rollback / deletion.
+          yield* Scope.close(scopeA, Exit.void);
+
+          if (tabBOutcome === "rollback") {
+            const final = Option.getOrThrow(disk);
+            expect(final.snapshotSequence).toBe(6);
+            expect(final.projection.thread.title).toBe("Tab B reset 6");
+            expect(final.projection.turnItems[0]?.status).toBe("running");
+          } else {
+            expect(Option.isNone(disk)).toBe(true);
+          }
+        }
+      }),
+  );
+
+  it.effect(
+    "preserves a newer execution's Stop settlement when buffered replay flushes an older execution's terminal event before the newer execution's running event",
+    () =>
+      Effect.gen(function* () {
+        const t1 = DateTime.makeUnsafe("2026-06-20T00:00:00.000Z");
+        const t2 = DateTime.makeUnsafe("2026-06-20T00:01:00.000Z");
+        const cmdId = TurnItemId.make("reopened-buffered-replay-cmd");
+        const run1Id = RunId.make("run-exec-1");
+        const run2Id = RunId.make("run-exec-2");
+        const olderCompleted: Extract<OrchestrationV2TurnItem, { type: "command_execution" }> = {
+          ...makeStopCommand(cmdId, 1, "completed", t1),
+          runId: run1Id,
+          providerTurnId: null,
+        };
+        const newerRunning: Extract<OrchestrationV2TurnItem, { type: "command_execution" }> = {
+          ...makeStopCommand(cmdId, 1, "running", t2),
+          runId: run2Id,
+          providerTurnId: null,
+        };
+        const newerCompleted: Extract<OrchestrationV2TurnItem, { type: "command_execution" }> = {
+          ...makeStopCommand(cmdId, 1, "completed", t2),
+          runId: run2Id,
+          providerTurnId: null,
+        };
+
+        for (const flushBeforeSync of [false, true] as const) {
+          let disk: OrchestrationV2ThreadDetailSnapshot = {
+            snapshotSequence: CACHED_SNAPSHOT_SEQUENCE,
+            projection: makeStopCommandProjection([newerRunning]),
+          };
+          const scope = yield* Scope.make();
+          const harness = yield* makeHarness({
+            loadCached: Effect.sync(() => Option.some(disk)),
+            completionMarker: true,
+            getTurnItem: () => Effect.succeed({ item: newerCompleted }),
+            updateThread: (_env, _threadId, update) =>
+              Effect.sync(() => {
+                const next = update(Option.some(disk));
+                if (Option.isSome(next)) disk = next.value;
+                return next;
+              }),
+          }).pipe(Effect.provideService(Scope.Scope, scope));
+
+          // Buffer an older execution's terminal event followed by the newer execution's running event.
+          yield* Queue.offer(harness.inputs, {
+            kind: "event",
+            sequence: CACHED_SNAPSHOT_SEQUENCE + 1,
+            event: {
+              id: EventId.make(`older-exec-completed-${String(flushBeforeSync)}`),
+              type: "turn-item.updated",
+              threadId: THREAD_ID,
+              occurredAt: t1,
+              payload: olderCompleted,
+            },
+          });
+          yield* Queue.offer(harness.inputs, {
+            kind: "event",
+            sequence: CACHED_SNAPSHOT_SEQUENCE + 2,
+            event: {
+              id: EventId.make(`newer-exec-running-${String(flushBeforeSync)}`),
+              type: "turn-item.updated",
+              threadId: THREAD_ID,
+              occurredAt: t2,
+              payload: newerRunning,
+            },
+          });
+          yield* awaitThreadState(harness.observed, (value) => value.status === "synchronizing");
+
+          // Stop settles the newer execution before synchronized flushes the buffered replay.
+          yield* harness.reconcilePendingWork;
+          if (flushBeforeSync) {
+            yield* TestClock.adjust("1 second");
+            expect(disk.projection.turnItems[0]?.status).toBe("completed");
+          }
+
+          yield* Queue.offer(harness.inputs, synchronized());
+          yield* awaitThreadState(
+            harness.observed,
+            (value) => value.status === "live" && value.sequence === CACHED_SNAPSHOT_SEQUENCE + 2,
+          );
+
+          const live = Option.getOrThrow((yield* SubscriptionRef.get(harness.threadState)).data);
+          expect(live.turnItems[0]?.runId).toBe(run2Id);
+          expect(live.turnItems[0]?.status).toBe("completed");
+          expect(live.visibleTurnItems[0]?.item.runId).toBe(run2Id);
+          expect(live.visibleTurnItems[0]?.item.status).toBe("completed");
+
+          yield* Scope.close(scope, Exit.void);
+
+          expect(disk.snapshotSequence).toBe(CACHED_SNAPSHOT_SEQUENCE + 2);
+          expect(disk.projection.turnItems[0]?.runId).toBe(run2Id);
+          expect(disk.projection.turnItems[0]?.status).toBe("completed");
+          expect(disk.projection.visibleTurnItems[0]?.item.runId).toBe(run2Id);
+          expect(disk.projection.visibleTurnItems[0]?.item.status).toBe("completed");
+        }
+      }),
+  );
 });

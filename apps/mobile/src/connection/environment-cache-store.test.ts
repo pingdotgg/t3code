@@ -606,6 +606,7 @@ describe("mobile SQLite environment cache store", () => {
         releaseFirstWrite = res;
       });
       let saveCalls = 0;
+      const events: Array<string> = [];
       const originalSaveCache = memory.database.saveCache;
       const delayedDatabase = {
         ...memory.database,
@@ -616,16 +617,19 @@ describe("mobile SQLite environment cache store", () => {
           schemaVersion: number,
           payload: string,
         ) => {
-          saveCalls += 1;
-          if (kind === "thread" && saveCalls === 2) {
-            return Effect.promise(async () => {
-              writeStartedResolve();
-              await firstWriteGate;
-            }).pipe(
-              Effect.andThen(
-                originalSaveCache(environmentId, kind, cacheKey, schemaVersion, payload),
-              ),
-            );
+          if (kind === "thread" && cacheKey === THREAD_ID) {
+            saveCalls += 1;
+            if (saveCalls === 2) {
+              return Effect.promise(async () => {
+                writeStartedResolve();
+                await firstWriteGate;
+                events.push("stale-settled");
+              }).pipe(
+                Effect.andThen(
+                  originalSaveCache(environmentId, kind, cacheKey, schemaVersion, payload),
+                ),
+              );
+            }
           }
           return originalSaveCache(environmentId, kind, cacheKey, schemaVersion, payload);
         },
@@ -646,20 +650,28 @@ describe("mobile SQLite environment cache store", () => {
       );
       let observedBeforeReset: number | undefined;
       const resetFiber = yield* store.updateThread!(ENVIRONMENT_ID, THREAD_ID, (disk) => {
+        events.push("reset-entered");
         observedBeforeReset = Option.getOrUndefined(disk)?.snapshotSequence;
         return Option.some({ ...THREAD_SNAPSHOT, snapshotSequence: 6 });
       }).pipe(Effect.forkChild({ startImmediately: true }));
 
-      for (let i = 0; i < 4; i += 1) {
-        yield* Effect.promise(() => new Promise<void>((resolve) => queueMicrotask(resolve)));
-        yield* Effect.yieldNow;
-      }
+      // An unrelated thread save completes through the same pipeline while resetFiber stays blocked on the thread lock.
+      const barrierThreadId = ThreadId.make("thread-mobile-lock-barrier");
+      yield* store.saveThread(ENVIRONMENT_ID, {
+        ...THREAD_SNAPSHOT,
+        snapshotSequence: 1,
+        projection: {
+          ...THREAD_SNAPSHOT.projection,
+          thread: { ...THREAD_SNAPSHOT.projection.thread, id: barrierThreadId },
+        },
+      });
       expect(observedBeforeReset).toBeUndefined();
 
       releaseFirstWrite();
       yield* Fiber.join(interrupting);
       yield* Fiber.join(resetFiber);
 
+      expect(events).toEqual(["stale-settled", "reset-entered"]);
       expect(observedBeforeReset).toBe(8);
       const final = Option.getOrThrow(yield* store.loadThread(ENVIRONMENT_ID, THREAD_ID));
       expect(final.snapshotSequence).toBe(6);
@@ -680,6 +692,7 @@ describe("mobile SQLite environment cache store", () => {
       const removeGate = new Promise<void>((res) => {
         releaseRemove = res;
       });
+      const events: Array<string> = [];
       let saveStarted = false;
       const originalRemoveCache = memory.database.removeCache;
       const originalSaveCache = memory.database.saveCache;
@@ -693,6 +706,7 @@ describe("mobile SQLite environment cache store", () => {
           Effect.promise(async () => {
             removeStartedResolve();
             await removeGate;
+            events.push("remove-settled");
           }).pipe(Effect.andThen(originalRemoveCache(environmentId, kind, cacheKey))),
         saveCache: (
           environmentId: EnvironmentId,
@@ -701,7 +715,10 @@ describe("mobile SQLite environment cache store", () => {
           schemaVersion: number,
           payload: string,
         ) => {
-          saveStarted = true;
+          if (kind === "thread" && cacheKey === THREAD_ID) {
+            saveStarted = true;
+            events.push("save-started");
+          }
           return originalSaveCache(environmentId, kind, cacheKey, schemaVersion, payload);
         },
       };
@@ -719,16 +736,23 @@ describe("mobile SQLite environment cache store", () => {
         .saveThread(ENVIRONMENT_ID, { ...THREAD_SNAPSHOT, snapshotSequence: 6 })
         .pipe(Effect.forkChild({ startImmediately: true }));
 
-      for (let i = 0; i < 4; i += 1) {
-        yield* Effect.promise(() => new Promise<void>((resolve) => queueMicrotask(resolve)));
-        yield* Effect.yieldNow;
-      }
+      // An unrelated thread save completes through the same pipeline while saveFiber stays blocked on the thread lock.
+      const barrierThreadId = ThreadId.make("thread-mobile-corrupt-barrier");
+      yield* store.saveThread(ENVIRONMENT_ID, {
+        ...THREAD_SNAPSHOT,
+        snapshotSequence: 1,
+        projection: {
+          ...THREAD_SNAPSHOT.projection,
+          thread: { ...THREAD_SNAPSHOT.projection.thread, id: barrierThreadId },
+        },
+      });
       expect(saveStarted).toBe(false);
 
       releaseRemove();
       yield* Fiber.join(interrupting);
       yield* Fiber.join(saveFiber);
 
+      expect(events).toEqual(["remove-settled", "save-started"]);
       expect(saveStarted).toBe(true);
       const final = Option.getOrThrow(yield* store.loadThread(ENVIRONMENT_ID, THREAD_ID));
       expect(final.snapshotSequence).toBe(6);
