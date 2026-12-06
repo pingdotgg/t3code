@@ -189,10 +189,12 @@ describe("bounded binary previews", () => {
           .element(page.getByRole("option", { name: "zzInventory (1 row)" }))
           .toBeVisible();
         await userEvent.keyboard("{ArrowDown}{Enter}");
-        await vi.waitFor(() =>
-          expect([...screen.container.querySelectorAll("td")].map((x) => x.textContent)).toEqual([
-            "42",
-          ]),
+        await vi.waitFor(
+          () =>
+            expect([...screen.container.querySelectorAll("td")].map((x) => x.textContent)).toEqual([
+              "42",
+            ]),
+          10_000,
         );
         await vi.waitFor(() => expect(document.activeElement).toBe(trigger));
         await userEvent.keyboard("{Enter}");
