@@ -23,6 +23,7 @@ import { OpenInPicker } from "./OpenInPicker";
 import { ThreadDetailsMachineLoad } from "./ThreadDetailsMachineLoad";
 import { ThreadAutomationsPanel } from "./ThreadAutomationsPanel";
 import { ThreadRelationshipsPanel } from "./ThreadRelationshipsControl";
+import { ThreadCardAgentsPanel } from "../contextAgent/ThreadCardAgentsPanel";
 import { ThreadRepositorySections } from "./ThreadRepositorySections";
 import { ThreadServersPanel } from "./ThreadServersPanel";
 import {
@@ -305,6 +306,13 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
                 threadId={props.threadId}
                 showLineage={visible.lineage}
                 showSideChats={visible.sideChats}
+              />
+            ) : null,
+          cardAgents:
+            density === "full" && !props.draftId && visible.cardAgents ? (
+              <ThreadCardAgentsPanel
+                environmentId={props.environmentId}
+                threadId={props.threadId}
               />
             ) : null,
           tasks:

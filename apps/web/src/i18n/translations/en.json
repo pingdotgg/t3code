@@ -13302,5 +13302,13 @@
   "5fa1bf9356566f49": "Open the chat this capture came from and try again.",
   "fe58cbefbe807434": "Retry or remove failed file uploads before stashing this prompt",
   "987dc6b9898eff50": "Workflow run",
-  "cc33fdbe7deb587e": "Select a run first"
+  "cc33fdbe7deb587e": "Select a run first",
+  "f41b6d034909630c": "Card agents",
+  "c812ed8d8426ff70": "Card agents",
+  "49ca86295275ab26": "Card agents · {runningCount} running",
+  "1716e57f2f1acef5": "Finished card agents",
+  "5705809840fe56fb": "Check {card}",
+  "ba6c5f6e830d21de": "Outcome check",
+  "5788744a49abebcd": "Goal check",
+  "720de3a691b38948": "Branch conflicts"
 }

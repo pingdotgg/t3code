@@ -13294,5 +13294,13 @@
   "5fa1bf9356566f49": "Ouvrez le chat d’où provient cette capture, puis réessayez.",
   "fe58cbefbe807434": "Réessayez ou supprimez les téléversements de fichiers échoués avant de mettre ce prompt de côté",
   "987dc6b9898eff50": "Exécution du workflow",
-  "cc33fdbe7deb587e": "Sélectionnez d’abord une exécution"
+  "cc33fdbe7deb587e": "Sélectionnez d’abord une exécution",
+  "f41b6d034909630c": "Agents de carte",
+  "c812ed8d8426ff70": "Agents de carte",
+  "49ca86295275ab26": "Agents de carte · {runningCount} en cours",
+  "1716e57f2f1acef5": "Agents de carte terminés",
+  "5705809840fe56fb": "Vérifier {card}",
+  "ba6c5f6e830d21de": "Vérification du résultat",
+  "5788744a49abebcd": "Vérification de l’objectif",
+  "720de3a691b38948": "Conflits de branche"
 }

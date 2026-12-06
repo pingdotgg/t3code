@@ -13289,5 +13289,13 @@
   "5fa1bf9356566f49": "Abre el chat del que procede esta captura e inténtalo de nuevo.",
   "fe58cbefbe807434": "Reintenta o elimina las cargas de archivos fallidas antes de guardar este prompt",
   "987dc6b9898eff50": "Ejecución del flujo de trabajo",
-  "cc33fdbe7deb587e": "Selecciona primero una ejecución"
+  "cc33fdbe7deb587e": "Selecciona primero una ejecución",
+  "f41b6d034909630c": "Agentes de tarjeta",
+  "c812ed8d8426ff70": "Agentes de tarjeta",
+  "49ca86295275ab26": "Agentes de tarjeta · {runningCount} en ejecución",
+  "1716e57f2f1acef5": "Agentes de tarjeta terminados",
+  "5705809840fe56fb": "Revisar {card}",
+  "ba6c5f6e830d21de": "Revisión de resultado",
+  "5788744a49abebcd": "Revisión del objetivo",
+  "720de3a691b38948": "Conflictos de rama"
 }

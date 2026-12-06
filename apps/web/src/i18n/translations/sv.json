@@ -13301,5 +13301,13 @@
   "5fa1bf9356566f49": "Öppna chatten som den här skärmbilden eller inspelningen kommer från och försök igen.",
   "fe58cbefbe807434": "Försök igen eller ta bort misslyckade filuppladdningar innan du sparar denna prompt",
   "987dc6b9898eff50": "Arbetsflödeskörning",
-  "cc33fdbe7deb587e": "Välj en körning först"
+  "cc33fdbe7deb587e": "Välj en körning först",
+  "f41b6d034909630c": "Kortagenter",
+  "c812ed8d8426ff70": "Kortagenter",
+  "49ca86295275ab26": "Kortagenter · {runningCount} körs",
+  "1716e57f2f1acef5": "Avslutade kortagenter",
+  "5705809840fe56fb": "Kontrollera {card}",
+  "ba6c5f6e830d21de": "Resultatkontroll",
+  "5788744a49abebcd": "Målkontroll",
+  "720de3a691b38948": "Grenkonflikter"
 }

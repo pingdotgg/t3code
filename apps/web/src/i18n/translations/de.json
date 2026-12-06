@@ -13294,5 +13294,13 @@
   "5fa1bf9356566f49": "Öffne den Chat, aus dem diese Aufnahme stammt, und versuche es erneut.",
   "fe58cbefbe807434": "Versuche fehlgeschlagene Datei-Uploads erneut oder entferne sie, bevor du diesen Prompt ablegst",
   "987dc6b9898eff50": "Workflow-Lauf",
-  "cc33fdbe7deb587e": "Wähle zuerst einen Lauf aus"
+  "cc33fdbe7deb587e": "Wähle zuerst einen Lauf aus",
+  "f41b6d034909630c": "Kartenagenten",
+  "c812ed8d8426ff70": "Kartenagenten",
+  "49ca86295275ab26": "Kartenagenten · {runningCount} laufen",
+  "1716e57f2f1acef5": "Beendete Kartenagenten",
+  "5705809840fe56fb": "{card} prüfen",
+  "ba6c5f6e830d21de": "Ergebnisprüfung",
+  "5788744a49abebcd": "Zielprüfung",
+  "720de3a691b38948": "Branch-Konflikte"
 }
