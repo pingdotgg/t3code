@@ -731,8 +731,24 @@ export const layer: Layer.Layer<
             source.status === "rolled_back" &&
             source.ordinal >= contextBoundary,
         );
-      // Rollback cleared the delivery of the first destination prompt. Its source runs are
-      // exactly the history the empty session needs; creating a recovery summary would repeat it.
+      const deliveredAttemptIds = new Set(
+        projection.providerTurns.filter(isDeliveredProviderTurn).map((turn) => turn.runAttemptId),
+      );
+      const hasKeptAcceptedRunAfter = (ordinal: number) => {
+        const deliveredRunIds = new Set(
+          projection.attempts
+            .filter((attempt) => deliveredAttemptIds.has(attempt.id))
+            .map((attempt) => attempt.runId),
+        );
+        return projection.runs.some(
+          (source) =>
+            source.ordinal > ordinal &&
+            source.ordinal < run.ordinal &&
+            source.status !== "rolled_back" &&
+            (source.status === "completed" || deliveredRunIds.has(source.id)),
+        );
+      };
+      // A retry delta carries later refused prompts. An accepted prompt and its reply need the full recovery history.
       const firstDestination = providerThread?.firstRunOrdinal;
       const firstHandoff =
         run.freshContext !== true &&
@@ -751,7 +767,8 @@ export const layer: Layer.Layer<
         (firstHandoff.delivery === undefined || firstHandoff.delivery.status === "pending") &&
         projection.runs.some(
           (source) => source.id === firstHandoff.targetRunId && source.status === "rolled_back",
-        )
+        ) &&
+        !hasKeptAcceptedRunAfter(firstHandoff.coveredRunOrdinals.to)
           ? firstHandoff
           : undefined;
       const isPendingForRun = (handoff: OrchestrationV2ContextHandoff, anyProviderThread = false) =>
@@ -1533,9 +1550,6 @@ export const layer: Layer.Layer<
           ...deliveredItemIds,
           ...settledHandoffs.flatMap((handoff) => handoff.delivery?.omittedItemIds ?? []),
         ]);
-        const deliveredAttemptIds = new Set(
-          projection.providerTurns.filter(isDeliveredProviderTurn).map((turn) => turn.runAttemptId),
-        );
         const droppedAttemptIds = new Set(
           projection.providerTurns
             .filter((turn) => !isDeliveredProviderTurn(turn))

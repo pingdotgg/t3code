@@ -625,12 +625,30 @@ class ClaudeMcpRegistrationTimeoutError extends Schema.TaggedError<ClaudeMcpRegi
   {},
 ) {}
 
+function failInlineDeliveryWrite(eventSink: EventSink.EventSinkV2Shape) {
+  const write = eventSink.write;
+  return vi.spyOn(eventSink, "write").mockImplementation((input) =>
+    input.events.some(
+      (event) =>
+        event.type === "context-handoff.updated" && event.payload.delivery?.status === "inline",
+    )
+      ? Effect.fail(
+          new EventSink.EventSinkWriteError({
+            eventCount: input.events.length,
+            cause: "bookkeeping unavailable",
+          }),
+        )
+      : write(input),
+  );
+}
+
 describe("orchestration v2 provider switching", () => {
   it.live.each([
     { failOpenSession: true, rollback: "replaces_native_thread", native: false },
     { failOpenSession: false, rollback: "replaces_native_thread", native: false },
     { failOpenSession: false, rollback: "truncates", native: true },
     { failOpenSession: true, rollback: "replaces_provider_thread", native: true },
+    { failOpenSession: true, rollback: "truncates", native: true, pendingEditDelivery: true },
     {
       failOpenSession: false,
       rollback: "replaces_native_thread",
@@ -638,15 +656,18 @@ describe("orchestration v2 provider switching", () => {
       refuseEdit: true,
     },
   ] as const)(
-    "edits the first handoff prompt after a failure (open=$failOpenSession, rollback=$rollback, refuseEdit=$refuseEdit)",
+    "edits the first handoff prompt after a failure (open=$failOpenSession, rollback=$rollback, refuseEdit=$refuseEdit, pendingEditDelivery=$pendingEditDelivery)",
     (scenario) =>
       Effect.gen(function* () {
         const refuseEdit = "refuseEdit" in scenario;
+        const pendingEditDelivery = "pendingEditDelivery" in scenario;
+        const editReply = "The lavender notebook was saved.";
         const name = `failed-predecessor-${scenario.failOpenSession}-${scenario.rollback}-${refuseEdit}`;
         const cwd = yield* checkpointWorkspace(name);
         const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
         const refuseStarts = yield* Ref.make(0);
         const failResumeOnce = yield* Ref.make(false);
+        const generation = yield* Ref.make(0);
         const rollbackTargets: Array<ProviderAdapter.ProviderAdapterV2RollbackTarget> = [];
         const source = scenario.native
           ? CODEX_MODEL_SELECTION
@@ -673,7 +694,8 @@ describe("orchestration v2 provider switching", () => {
               ? ClaudeProviderCapabilitiesV2
               : AcpProviderCapabilitiesV2,
             modelSelection: target,
-            responseByRunOrdinal: {},
+            responseByRunOrdinal: { 4: editReply },
+            ...(pendingEditDelivery ? { nativeThreadGeneration: generation } : {}),
             capturedTurns,
             rollback: scenario.rollback,
             rollbackTargets,
@@ -786,6 +808,12 @@ describe("orchestration v2 provider switching", () => {
             yield* Ref.set(refuseStarts, 1);
             yield* send("edited destination", target);
             const refused = yield* orchestrator.getThreadProjection(threadId);
+            assert.equal(refused.runs.at(-1)?.status, "failed");
+            assert.isFalse(
+              (yield* Ref.get(capturedTurns)).some((turn) =>
+                turn.text.includes("edited destination"),
+              ),
+            );
             const providerSessionId = refused.providerThreads.find(
               (pt) => pt.id === refused.thread.activeProviderThreadId,
             )?.providerSessionId;
@@ -806,10 +834,46 @@ describe("orchestration v2 provider switching", () => {
             assert.notInclude(delivered, "discard later prompt");
             return;
           }
+          if (pendingEditDelivery) {
+            const failure = failInlineDeliveryWrite(yield* EventSink.EventSinkV2);
+            yield* send("edited destination", target).pipe(
+              Effect.ensuring(Effect.sync(() => failure.mockRestore())),
+            );
+            const completed = yield* orchestrator.getThreadProjection(threadId);
+            const edit = completed.runs.at(-1)!;
+            const delivery = completed.contextHandoffs.find(
+              (record) => record.id === handoff!.id,
+            )?.delivery;
+            assert.equal(edit.status, "completed");
+            assert.equal(delivery?.status, "pending");
+
+            yield* send("recover the conversation", target);
+            yield* send("continue normally", target);
+            const turns = yield* Ref.get(capturedTurns);
+            const recovered = turns.at(-2)!;
+            assert.notEqual(recovered.nativeThreadId, delivery!.nativeThreadId);
+            for (const kept of [original, "edited destination", editReply]) {
+              assert.lengthOf(recovered.text.split(kept), 2, kept);
+            }
+            assert.include(recovered.text, "recover the conversation");
+            assert.notInclude(recovered.text, "original destination");
+            assert.notInclude(recovered.text, "discard later prompt");
+            assert.equal(turns.at(-1)!.text, "continue normally");
+            assert.equal(turns.at(-1)!.nativeThreadId, recovered.nativeThreadId);
+            const final = yield* orchestrator.getThreadProjection(threadId);
+            assert.equal(
+              final.turnItems.find(
+                (item) => item.type === "handoff" && item.contextHandoffId === handoff!.id,
+              )?.runId,
+              edit.id,
+            );
+            return;
+          }
           yield* send("edited destination", target);
           yield* send("continue normally", target);
           const turns = yield* Ref.get(capturedTurns);
           const edited = turns.at(-2)!.text;
+          assert.include(edited, "edited destination");
           assert.lengthOf(edited.split(original), 2);
           assert.notInclude(edited, "discard later prompt");
           assert.notInclude(edited, "original destination");
@@ -1052,24 +1116,8 @@ describe("orchestration v2 provider switching", () => {
         });
         yield* dispatch(1, "Original request with constraints", CODEX_MODEL_SELECTION);
         yield* wait(1);
-        const write = eventSink.write;
         const spy =
-          scenario === "delivery-write-failure"
-            ? vi.spyOn(eventSink, "write").mockImplementation((input) =>
-                input.events.some(
-                  (event) =>
-                    event.type === "context-handoff.updated" &&
-                    event.payload.delivery?.status === "inline",
-                )
-                  ? Effect.fail(
-                      new EventSink.EventSinkWriteError({
-                        eventCount: input.events.length,
-                        cause: "bookkeeping unavailable",
-                      }),
-                    )
-                  : write(input),
-              )
-            : undefined;
+          scenario === "delivery-write-failure" ? failInlineDeliveryWrite(eventSink) : undefined;
         yield* Effect.addFinalizer(() => Effect.sync(() => spy?.mockRestore()));
         const current = scenario.startsWith("compact")
           ? "/compact"
