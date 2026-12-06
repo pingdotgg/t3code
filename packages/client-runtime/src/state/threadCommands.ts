@@ -358,7 +358,7 @@ export function createThreadEnvironmentAtoms<R, E>(
       label: "environment-data:commands:thread:set-workflow-listed",
       execute: (input: Parameters<typeof setThreadWorkflowListed>[0], registry, environmentId) => {
         const key = scopedThreadKey({ environmentId, threadId: input.threadId });
-        ThreadUndo.cancelRunning(key);
+        ThreadUndo.cancelRunning(key, input.listed ? ["snooze"] : undefined);
         for (const kind of input.listed ? ["settle", "snooze"] : ["pin", "settle", "snooze"]) {
           ThreadUndo.invalidate(kind, key);
         }

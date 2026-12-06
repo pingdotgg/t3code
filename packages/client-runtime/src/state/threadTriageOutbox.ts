@@ -307,16 +307,14 @@ export function createThreadTriageOutbox<R, E, SendError, RE>(input: {
         const { threadId } = target.input;
         const actionTypes = typeof cancels === "string" ? [cancels] : cancels;
         const live = registry.get(input.shellStatusAtom(environmentId)) === "live";
-        let removed = false;
+        let removed: PendingThreadTriage | undefined;
         const remove = update(registry, (stored) => {
-          const kept = stored.filter(
-            (entry) =>
-              entry.environmentId !== environmentId ||
-              entry.threadId !== threadId ||
-              !actionTypes.includes(entry.action.type),
-          );
-          removed = kept.length !== stored.length;
-          return removed ? kept : stored;
+          const matches = (entry: PendingThreadTriage) =>
+            entry.environmentId === environmentId &&
+            entry.threadId === threadId &&
+            actionTypes.includes(entry.action.type);
+          removed = stored.find(matches);
+          return removed ? stored.filter((entry) => !matches(entry)) : stored;
         }).pipe(provideAtomRuntime(registry, input.runtime));
         const sent = command.run(registry, target).pipe(
           Effect.tap(() =>
@@ -326,6 +324,19 @@ export function createThreadTriageOutbox<R, E, SendError, RE>(input: {
           Effect.catchIf(isUnavailable, (unavailable) =>
             removed && !options?.alwaysSend ? Effect.succeed(cancelled) : Effect.fail(unavailable),
           ),
+          Effect.onExit((exit) => {
+            const entry = removed;
+            if (Exit.isSuccess(exit) || !options?.alwaysSend || entry === undefined)
+              return Effect.void;
+            return update(registry, (stored) =>
+              stored.some(
+                (current) =>
+                  current.environmentId === environmentId && current.threadId === threadId,
+              )
+                ? stored
+                : [...stored, entry],
+            ).pipe(provideAtomRuntime(registry, input.runtime), Effect.orDie);
+          }),
         );
         return yield* remove.pipe(
           Effect.flatMap(() =>

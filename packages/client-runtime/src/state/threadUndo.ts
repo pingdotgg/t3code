@@ -1,10 +1,13 @@
 // Shared across hook instances so sidebar, header and menu actions invalidate each other.
 const currentActions = new Map<string, symbol>();
 const listeners = new Set<() => void>();
-const runningUndos = new Map<string, Set<AbortController>>();
+const runningUndos = new Map<string, Set<Set<ThreadUndoStep["action"]>>>();
 
-export function cancelRunning(threadKey: string) {
-  for (const controller of runningUndos.get(threadKey) ?? []) controller.abort();
+export function cancelRunning(threadKey: string, actions?: readonly ThreadUndoStep["action"][]) {
+  for (const remaining of runningUndos.get(threadKey) ?? []) {
+    if (actions === undefined) remaining.clear();
+    else for (const action of actions) remaining.delete(action);
+  }
 }
 
 export function subscribe(listener: () => void) {
@@ -111,14 +114,15 @@ export async function executeThreadUndo<Result>(
   succeeded: (result: Result) => boolean,
   threadKey: string,
 ): Promise<Result> {
-  const controller = new AbortController();
-  const running = runningUndos.get(threadKey) ?? new Set<AbortController>();
-  running.add(controller);
+  const remaining = new Set(plan.map((step) => step.action));
+  const running = runningUndos.get(threadKey) ?? new Set<Set<ThreadUndoStep["action"]>>();
+  running.add(remaining);
   runningUndos.set(threadKey, running);
   try {
     let result = await execute(plan[0]);
     for (const step of plan.slice(1)) {
-      if (controller.signal.aborted || !succeeded(result)) return result;
+      if (!succeeded(result)) return result;
+      if (!remaining.has(step.action)) continue;
       // A snooze can expire before Undo runs, and the server rejects an expired restore.
       // @effect-diagnostics-next-line globalDate:off
       if (step.action === "snooze" && Date.parse(step.snoozedUntil) <= Date.now()) continue;
@@ -126,7 +130,7 @@ export async function executeThreadUndo<Result>(
     }
     return result;
   } finally {
-    running.delete(controller);
+    running.delete(remaining);
     if (running.size === 0) runningUndos.delete(threadKey);
   }
 }

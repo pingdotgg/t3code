@@ -634,6 +634,64 @@ describe("settle and snooze while the environment is offline", () => {
     }),
   );
 
+  it.effect.each(["settle", "snooze"] as const)(
+    "replays a queued %s after an offline promotion fails",
+    (action) =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness({ connected: false });
+        yield* h.commands[action].run(h.registry, snooze);
+        const entries = yield* queued(h);
+        expect(
+          Exit.isFailure(
+            yield* Effect.exit(
+              h.commands.setWorkflowListed.run(h.registry, {
+                ...target,
+                input: { ...target.input, listed: true },
+              }),
+            ),
+          ),
+        ).toBe(true);
+        expect(yield* queued(h)).toEqual(entries);
+        yield* h.reconnect();
+        const request = yield* Queue.take(h.requests);
+        expect(request.command).toMatchObject({
+          type: `thread.${action}`,
+          commandId: entries[0]!.commandId,
+        });
+        yield* Deferred.succeed(request.reply, { sequence: 2 });
+        yield* nothingPending(h);
+      }),
+  );
+
+  it.effect.each([false, true])(
+    "preserves queued triage after a rejected promotion (newer entry: %s)",
+    (replace) =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness({ connected: false });
+        yield* h.commands.settle.run(h.registry, target);
+        const entries = yield* queued(h);
+        yield* h.reconnect("synchronizing");
+        const promote = yield* Effect.forkChild(
+          Effect.exit(
+            h.commands.setWorkflowListed.run(h.registry, {
+              ...target,
+              input: { ...target.input, listed: true },
+            }),
+          ),
+          { startImmediately: true },
+        );
+        const request = yield* Queue.take(h.requests);
+        expect(request.command.type).toBe("thread.workflow-listed.set");
+        const expected = replace
+          ? [{ ...entries[0]!, commandId: CommandId.make("newer-triage") }]
+          : entries;
+        if (replace) yield* h.store.update(() => expected);
+        yield* Deferred.fail(request.reply, new Error("Promotion rejected"));
+        expect((yield* Fiber.join(promote))._tag).toBe("Failure");
+        expect(yield* queued(h)).toEqual(expected);
+      }),
+  );
+
   it.effect(
     "optimistically toggles workflow thread sidebar visibility and reconciles on reply",
     () =>
@@ -658,7 +716,11 @@ describe("settle and snooze while the environment is offline", () => {
         const promoteSteps: string[] = [];
         let finishPromoteUnsettle!: () => void;
         const promoteUndo = ThreadUndo.executeThreadUndo(
-          [{ action: "unsettle" }, { action: "snooze", snoozedUntil: "2099-01-01T00:00:00.000Z" }],
+          [
+            { action: "unsettle" },
+            { action: "pin", orderKey: "saved-pin" },
+            { action: "snooze", snoozedUntil: "2099-01-01T00:00:00.000Z" },
+          ],
           async (step) => {
             promoteSteps.push(step.action);
             if (step.action === "unsettle") {
@@ -699,7 +761,7 @@ describe("settle and snooze while the environment is offline", () => {
         expect(h.registry.get(h.visibleAtom)?.threads[0]?.lineage.workflowStep).toBeUndefined();
         finishPromoteUnsettle();
         yield* Effect.promise(() => promoteUndo);
-        expect(promoteSteps).toEqual(["unsettle"]);
+        expect(promoteSteps).toEqual(["unsettle", "pin"]);
 
         const steps: string[] = [];
         let finishUnsettle!: () => void;
