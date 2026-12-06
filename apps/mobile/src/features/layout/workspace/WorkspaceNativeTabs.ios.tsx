@@ -38,8 +38,16 @@ import { WorkspaceTabDock } from "./WorkspaceTabDock";
 import { useAdaptiveWorkspaceLayout, useWorkspacePaneState } from "../AdaptiveWorkspaceLayout";
 import { useSelectWorkspaceTab } from "./useSelectWorkspaceTab";
 
-const PULL_REQUEST_ICON = require("../../../../assets/icons/pull-request.png");
-const ISSUE_ICON = require("../../../../assets/icons/issue.png");
+const PULL_REQUEST_ICON = require("../../../../assets/icons/pull-request-fill.png");
+const ISSUE_ICON = require("../../../../assets/icons/issue-fill.png");
+
+// HIG: iOS tab bars take the fill variant; selection shows through tint, not a glyph swap.
+const TAB_BAR_SYMBOLS = {
+  threads: "text.bubble.fill",
+  workflows: "point.3.filled.connected.trianglepath.dotted",
+  usage: NAVIGATION_TAB_ICONS.usage,
+  settings: "gearshape.fill",
+} as const;
 
 /** Retain each native controller tree; removing its root can leave RNS's stack empty. */
 function RetainedWorkspaceTab(props: {
@@ -252,7 +260,7 @@ export function WorkspaceNativeTabs(props: {
                   prewarmRequest: prewarmRequests.get(slot) ?? 0,
                   contentReady: mountedSlots.has(slot),
                   icon: settings
-                    ? { type: "sfSymbol", name: "gearshape" }
+                    ? { type: "sfSymbol", name: TAB_BAR_SYMBOLS.settings }
                     : tab === "pullRequests"
                       ? {
                           type: "imageSource",
@@ -265,11 +273,7 @@ export function WorkspaceNativeTabs(props: {
                             imageSource: ISSUE_ICON,
                             renderingMode: "template",
                           }
-                        : { type: "sfSymbol", name: NAVIGATION_TAB_ICONS[tab] },
-                  selectedIcon:
-                    !settings && tab === "threads"
-                      ? { type: "sfSymbol", name: "text.bubble.fill" }
-                      : undefined,
+                        : { type: "sfSymbol", name: TAB_BAR_SYMBOLS[tab] },
                   overrideScrollViewContentInsetAdjustmentBehavior: false,
                 }}
               >
