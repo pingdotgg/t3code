@@ -53,6 +53,7 @@ export function getThreadListV2RowAppearance(
     tertiaryForegroundClassName: sidebarPane
       ? "text-drawer-foreground-muted"
       : "text-foreground-tertiary",
+    iconTintClassName: sidebarPane ? "accent-drawer-foreground" : "accent-foreground",
     mutedIconTintClassName: sidebarPane
       ? "accent-drawer-foreground-muted"
       : "accent-foreground-muted",

@@ -698,6 +698,45 @@ describe("buildThreadListV2ListItems", () => {
       ),
     ).toEqual([true, true, true, false, null, false]);
   });
+
+  it("marks only the last pinned row before an active card row with showPinnedSectionDivider", () => {
+    const pinnedFirst = makeThread({
+      id: ThreadId.make("pin-1"),
+      title: "Pinned 1",
+      pinnedAt: "2026-06-01T10:00:00.000Z",
+      pinOrderKey: "a",
+    });
+    const pinnedLast = makeThread({
+      id: ThreadId.make("pin-2"),
+      title: "Pinned 2",
+      pinnedAt: "2026-06-01T09:00:00.000Z",
+      pinOrderKey: "b",
+    });
+    const active = makeThread({ id: ThreadId.make("active"), title: "Active", createdAt: NOW });
+    const settled = makeThread({
+      id: ThreadId.make("settled"),
+      title: "Settled",
+      settledOverride: "settled",
+      settledAt: NOW,
+    });
+    const layout = buildThreadListV2Items({
+      threads: [pinnedFirst, pinnedLast, active, settled],
+      environmentId: null,
+      searchQuery: "",
+      now: NOW,
+    });
+    const items = buildThreadListV2ListItems({
+      items: layout.items,
+      pendingTasks: [],
+      snoozeLabelNow: NOW,
+      settledCount: layout.settledCount,
+      settledShelfHeaderIndex: layout.settledShelfHeaderIndex,
+    });
+
+    expect(
+      items.map((item) => (item.type === "v2-thread" ? item.showPinnedSectionDivider : null)),
+    ).toEqual([false, true, false, null, false]);
+  });
 });
 
 describe("pending mobile thread moves", () => {

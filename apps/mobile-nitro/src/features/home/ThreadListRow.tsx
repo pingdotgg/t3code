@@ -149,6 +149,7 @@ const SEARCH_FLUSH_LAYOUT = { marginTop: 4, paddingLeft: 0 } as const;
 const HISTORY_ICON_LAYOUT = { marginRight: -4 } as const;
 const PROVIDER_NAME_LAYOUT = { marginLeft: 6, maxWidth: 140 } as const;
 const DIVIDER_LAYOUT = { height: 1, marginLeft: 20 } as const;
+const PINNED_DIVIDER_LAYOUT = { height: 1 } as const;
 const OPACITY_FULL_STYLE = { opacity: 1 } as const;
 const OPACITY_DIM_STYLE = { opacity: 0.55 } as const;
 const RECEDE_OPACITY = 0.55;
@@ -160,6 +161,7 @@ const themeRowStylesCache = new WeakMap<
     readonly screenBg: { readonly background: string };
     readonly selectedBg: { readonly background: string };
     readonly dividerBg: { readonly background: string };
+    readonly pinnedDividerBg: { readonly background: string };
   }
 >();
 
@@ -170,6 +172,7 @@ function themeRowStyles(theme: Theme) {
       screenBg: { background: theme.screen },
       selectedBg: { background: theme.splitSelection },
       dividerBg: { background: theme.borderSubtle },
+      pinnedDividerBg: { background: theme.border },
     };
     themeRowStylesCache.set(theme, styles);
   }
@@ -277,7 +280,7 @@ const STATUS_BY_STATUS: Partial<Record<ThreadListV2Status, StatusEntry>> = {
     color: (theme) => theme.request,
   },
   working: { label: null, icon: "circle.dashed", color: (theme) => theme.working },
-  waiting: { label: null, icon: "circle.dashed.inset.filled", color: (theme) => theme.muted },
+  waiting: { label: null, icon: "hourglass", color: (theme) => theme.muted },
   failed: {
     label: msg({ context: "thread status" })`Failed`,
     icon: "exclamationmark.circle",
@@ -787,7 +790,7 @@ function ThreadListRowView(props: ThreadRowData) {
                   />
                 ) : null}
                 {item.item.pinned ? (
-                  <Icon name="pin" size={11} color={theme.muted} opacity={recedeOpacity} />
+                  <Icon name="pin.fill" size={12} color={theme.secondary} opacity={recedeOpacity} />
                 ) : null}
               </>
             ) : undefined
@@ -851,7 +854,7 @@ function ThreadListRowView(props: ThreadRowData) {
               />
             ) : null}
             {item.item.pinned ? (
-              <Icon name="pin" size={11} color={theme.muted} opacity={recedeOpacity} />
+              <Icon name="pin.fill" size={12} color={theme.secondary} opacity={recedeOpacity} />
             ) : null}
             {hostPressure === null ? null : (
               <ThreadHostPressureIcon note={hostPressure} opacity={recedeOpacity} />
@@ -1090,7 +1093,9 @@ function ThreadListRowView(props: ThreadRowData) {
       style={context.selected ? rowStyles.selectedBg : rowStyles.screenBg}
     >
       {body}
-      {variant === "card" && item.showTrailingDivider ? (
+      {variant === "card" && item.showPinnedSectionDivider ? (
+        <View layout={PINNED_DIVIDER_LAYOUT} style={rowStyles.pinnedDividerBg} />
+      ) : variant === "card" && item.showTrailingDivider ? (
         <View layout={DIVIDER_LAYOUT} style={rowStyles.dividerBg} />
       ) : null}
     </Pressable>

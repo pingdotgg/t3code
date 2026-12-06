@@ -71,6 +71,7 @@ import sym_settings from "./android/settings.svg";
 import sym_world from "./android/world.svg";
 import sym_hammer from "./android/hammer.svg";
 import sym_headphones from "./android/headphones.svg";
+import sym_hourglass from "./android/hourglass.svg";
 import sym_home from "./android/home.svg";
 import sym_info_circle from "./android/info-circle.svg";
 import sym_database from "./android/database.svg";
@@ -103,6 +104,7 @@ import sym_user_check from "./android/user-check.svg";
 import sym_user_x from "./android/user-x.svg";
 import sym_photo from "./android/photo.svg";
 import sym_pin from "./android/pin.svg";
+import sym_pin_filled from "./android/pin-filled.svg";
 import sym_pinned_off from "./android/pinned-off.svg";
 import sym_player_play from "./android/player-play.svg";
 import sym_player_play_filled from "./android/player-play-filled.svg";
@@ -231,6 +233,7 @@ export const androidSymbolIcons: Record<string, ImageLoader> = {
   globe: sym_world,
   hammer: sym_hammer,
   headphones: sym_headphones,
+  hourglass: sym_hourglass,
   house: sym_home,
   "info.circle": sym_info_circle,
   internaldrive: sym_database,
@@ -266,6 +269,7 @@ export const androidSymbolIcons: Record<string, ImageLoader> = {
   "person.fill.xmark": sym_user_x,
   photo: sym_photo,
   pin: sym_pin,
+  "pin.fill": sym_pin_filled,
   "pin.slash": sym_pinned_off,
   play: sym_player_play,
   "play.fill": sym_player_play_filled,

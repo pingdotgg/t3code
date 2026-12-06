@@ -171,7 +171,7 @@ const STATUS_LABEL_BY_STATUS: Partial<Record<ThreadListV2Status, StatusLabel>> =
   },
   waiting: {
     label: msg({ context: "thread status" })`Waiting`,
-    icon: "circle.dashed.inset.filled",
+    icon: "hourglass",
     className: "text-foreground-muted",
     iconTintClassName: "accent-foreground-muted",
   },
@@ -891,6 +891,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   readonly rowLayout: SidebarRowLayout;
   readonly pane?: "screen" | "sidebar";
   readonly showTrailingDivider?: boolean;
+  readonly showPinnedSectionDivider?: boolean;
   readonly selected?: boolean;
   readonly fullSwipeWidth?: number;
   readonly onSelectThread: (thread: EnvironmentThreadShell) => void;
@@ -1668,12 +1669,12 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
             {props.hasQueuedMessages ? <QueuedMessageIcon selected={selected} /> : null}
             {pinnedRow ? (
               <SymbolView
-                name="pin"
-                size={11}
+                name="pin.fill"
+                size={12}
                 tintColorClassName={
                   selected
-                    ? selectedThreadRowColors.mutedIconTintClassName
-                    : rowAppearance.mutedIconTintClassName
+                    ? selectedThreadRowColors.iconTintClassName
+                    : rowAppearance.iconTintClassName
                 }
                 type="monochrome"
               />
@@ -1773,11 +1774,18 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         style={rowAppearance.cardStyle}
       >
         {sidebarPane ? (
-          fadedCardContent
+          <>
+            {fadedCardContent}
+            {props.showPinnedSectionDivider ? (
+              <View className="mx-3 mt-2 h-px bg-drawer-border" />
+            ) : null}
+          </>
         ) : (
           <View>
             <View className={THREAD_LIST_V2_ROW_CONTENT_CLASS_NAME}>{fadedCardContent}</View>
-            {THREAD_LIST_V2_ROW_DIVIDERS && props.showTrailingDivider !== false ? (
+            {props.showPinnedSectionDivider ? (
+              <View className="h-px bg-border" />
+            ) : THREAD_LIST_V2_ROW_DIVIDERS && props.showTrailingDivider !== false ? (
               <View className="ml-5 h-px bg-border-subtle" />
             ) : null}
           </View>
@@ -1864,12 +1872,12 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
           </View>
           {pinnedRow ? (
             <SymbolView
-              name="pin"
-              size={11}
+              name="pin.fill"
+              size={12}
               tintColorClassName={
                 selected
-                  ? selectedThreadRowColors.mutedIconTintClassName
-                  : rowAppearance.mutedIconTintClassName
+                  ? selectedThreadRowColors.iconTintClassName
+                  : rowAppearance.iconTintClassName
               }
               type="monochrome"
             />
