@@ -1,3 +1,4 @@
+import { PROVIDER_SESSION_ACCESS_DENIED_CODE } from "@t3tools/contracts";
 import type {
   OrchestrationV2ConversationMessage,
   OrchestrationV2ThreadProjection,
@@ -17,6 +18,7 @@ import {
 import { deriveThreadTurnSubagents, type ThreadTurnSubagents } from "./threadSubagents.ts";
 import {
   deriveUsageLimitNoticeRows,
+  deriveThreadStructureRuntime,
   presentRunStop,
   withoutUsageLimitNoticeRows,
   type RunStopPresentation,
@@ -38,6 +40,7 @@ import { EMPTY_ENVIRONMENT_THREAD_STATE, type EnvironmentThreadState } from "./t
 import {
   createQuestionHistoryProjector,
   derivePendingThreadRequests,
+  disconnectedLiveApprovals,
   type PendingThreadRequests,
 } from "./threadRequests.ts";
 import { arrayElementsEqual, parseThreadKey, threadKey } from "./entities.ts";
@@ -570,11 +573,11 @@ export function createEnvironmentThreadDetailAtoms<E>(
     ).pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-thread-worktree:${key}`)),
   );
   const pendingRequestsAtomFamily = Atom.family((key: string) => {
-    let previous: Pick<OrchestrationV2ThreadProjection, "runtimeRequests" | "turnItems"> | null =
-      null;
+    let previous: Pick<ThreadStructure, "runtimeRequests" | "turnItems"> | null = null;
     let value: PendingThreadRequests | null = null;
+    let previousDisconnected: ReadonlyArray<string> = [];
     return Atom.make((get) => {
-      const projection = Option.getOrNull(get(threadStateValueAtomFamily(key)).data);
+      const projection = get(quietThreadAtomFamily(key))?.projection ?? null;
       if (projection === null) {
         previous = null;
         value = null;
@@ -584,6 +587,16 @@ export function createEnvironmentThreadDetailAtoms<E>(
         (request) => request.status === "pending",
       );
       const ids = new Set(runtimeRequests.map((request) => request.id));
+      const hasLiveApproval = runtimeRequests.some(
+        (request) => request.kind !== "user_input" && request.responseCapability.type === "live",
+      );
+      const disconnectedApprovals = hasLiveApproval
+        ? disconnectedLiveApprovals(
+            projection,
+            deriveThreadStructureRuntime(projection)?.lastErrorCode ===
+              PROVIDER_SESSION_ACCESS_DENIED_CODE,
+          )
+        : [];
       const turnItems =
         ids.size === 0
           ? []
@@ -594,11 +607,13 @@ export function createEnvironmentThreadDetailAtoms<E>(
             );
       if (
         previous === null ||
+        !arrayElementsEqual(previousDisconnected, disconnectedApprovals) ||
         !arrayElementsEqual(previous.runtimeRequests, runtimeRequests) ||
         !arrayElementsEqual(previous.turnItems, turnItems)
       ) {
         previous = { runtimeRequests, turnItems };
-        value = derivePendingThreadRequests(previous);
+        previousDisconnected = disconnectedApprovals;
+        value = derivePendingThreadRequests(previous, disconnectedApprovals);
       }
       return value;
     }).pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-thread-pending-requests:${key}`));

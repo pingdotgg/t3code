@@ -36,7 +36,7 @@ import {
   type PendingThreadRequests,
   type ThreadUserInputQuestion,
   onThreadRequestsResolved,
-  liveAnswerTargetsDisconnectedBinding,
+  liveRequestTargetsDisconnectedBinding,
   pruneResolvedUserInputDrafts,
   resolvedQuestionDraftKeys,
   seedUserInputDraftAnswers,
@@ -228,7 +228,7 @@ export function useSelectedThreadRequests() {
   const structure = useQuietThreadStructure(
     disconnected && activePendingUserInput ? selectedThreadDetailRef : null,
   );
-  const answerDisconnected = liveAnswerTargetsDisconnectedBinding(
+  const answerDisconnected = liveRequestTargetsDisconnectedBinding(
     structure?.projection ?? null,
     activePendingUserInput?.requestId,
     disconnected,

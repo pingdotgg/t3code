@@ -13,7 +13,8 @@ import {
 } from "@t3tools/contracts";
 import {
   derivePendingThreadRequests,
-  liveAnswerTargetsDisconnectedBinding,
+  liveRequestTargetsDisconnectedBinding,
+  disconnectedLiveApprovals,
   seedUserInputDraftAnswers,
   userInputDraftKey,
 } from "@t3tools/client-runtime/state/thread-requests";
@@ -332,7 +333,10 @@ export function usePendingThreadRequests(input: {
   const setPendingUserInputQuestionIndexByRequestId = usePendingUserInputQuestionIndex.setState;
   const pendingRequests =
     serverProjection !== null && serverProjection.thread.id === activeThreadId
-      ? derivePendingThreadRequests(serverProjection)
+      ? derivePendingThreadRequests(
+          serverProjection,
+          disconnectedLiveApprovals(serverProjection, input.disconnected),
+        )
       : NO_PENDING_REQUESTS;
   // The projection changes on every streamed event, so shared empties keep the
   // composer and approval panel from re-rendering while nothing is pending.
@@ -345,7 +349,7 @@ export function usePendingThreadRequests(input: {
       ? NO_PENDING_USER_INPUTS
       : derivePendingUserInputs(pendingRequests.userInputs);
   const activePendingUserInput = pendingUserInputs[0] ?? null;
-  const answerDisconnected = liveAnswerTargetsDisconnectedBinding(
+  const answerDisconnected = liveRequestTargetsDisconnectedBinding(
     serverProjection,
     activePendingUserInput?.requestId,
     input.disconnected,

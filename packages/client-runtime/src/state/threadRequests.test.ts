@@ -8,6 +8,7 @@ import {
   type ScopedThreadRef,
   NodeId,
   ProviderSessionId,
+  ProviderThreadId,
   RuntimeRequestId,
   TurnItemId,
   type OrchestrationV2ThreadProjection,
@@ -22,6 +23,7 @@ import {
   createChildThreadApprovalsAtom,
   type PendingThreadRequests,
   derivePendingThreadRequests,
+  disconnectedLiveApprovals,
   approvalTextParts,
   declinePendingApprovals,
   sendApprovalFeedback,
@@ -88,6 +90,36 @@ describe("declining approvals before sending", () => {
       ),
     ).toBe(true);
     expect(respond).not.toHaveBeenCalled();
+  });
+
+  it("holds the approval on the denied binding while another remains live", () => {
+    const binding = ProviderThreadId.make("import");
+    const other = ProviderThreadId.make("other");
+    const base = projection.runtimeRequests[0]!;
+    const request = {
+      ...base,
+      kind: "command" as const,
+      responseCapability: {
+        type: "live" as const,
+        providerSessionId: ProviderSessionId.make("live"),
+      },
+    };
+    const unrelated = { ...request, id: second.requestId, nodeId: NodeId.make("other") };
+    const thread = {
+      ...projection,
+      thread: {
+        ...projection.thread,
+        activeProviderThreadId: binding,
+        deniedNativeHistoryBinding: binding,
+      },
+      runtimeRequests: [request, unrelated],
+      nodes: [{ ...projection.nodes[0]!, id: unrelated.nodeId, providerThreadId: other }],
+    };
+    expect(
+      derivePendingThreadRequests(thread, disconnectedLiveApprovals(thread, true)).approvals.map(
+        (approval) => approval.responseCapability,
+      ),
+    ).toEqual(["not_resumable", "live"]);
   });
 
   it("sends feedback only to the displayed request, leaving other approvals pending", async () => {

@@ -346,27 +346,43 @@ export interface ThreadPendingUserInput {
   readonly dismissible: boolean;
 }
 
-export function liveAnswerTargetsDisconnectedBinding(
+export function liveRequestTargetsDisconnectedBinding(
   projection: ThreadStructure | null,
   requestId: RuntimeRequestId | undefined,
   disconnected: boolean,
 ) {
-  if (!disconnected || !projection || !requestId || !projection.thread.activeProviderThreadId)
-    return false;
+  const deniedBinding =
+    projection?.thread.deniedNativeHistoryBinding ??
+    (disconnected ? projection?.thread.activeProviderThreadId : null);
+  if (!deniedBinding || !projection || !requestId) return false;
   const request = projection.runtimeRequests.find((candidate) => candidate.id === requestId);
   if (request?.responseCapability.type !== "live") return false;
   const bindingId =
     projection.nodes.find((node) => node.id === request.nodeId)?.providerThreadId ??
     projection.turnItems.findLast(
-      (item) => item.type === "user_input_request" && item.requestId === requestId,
+      (item) =>
+        (item.type === "user_input_request" || item.type === "approval_request") &&
+        item.requestId === requestId,
     )?.providerThreadId ??
     projection.thread.activeProviderThreadId;
-  return bindingId === projection.thread.activeProviderThreadId;
+  return bindingId === deniedBinding;
 }
 
 export interface PendingThreadRequests {
   readonly approvals: ReadonlyArray<ThreadPendingApproval>;
   readonly userInputs: ReadonlyArray<ThreadPendingUserInput>;
+}
+
+export function disconnectedLiveApprovals(projection: ThreadStructure, disconnected: boolean) {
+  if (!disconnected && !projection.thread.deniedNativeHistoryBinding) return [];
+  return projection.runtimeRequests
+    .filter(
+      (request) =>
+        request.status === "pending" &&
+        request.kind !== "user_input" &&
+        liveRequestTargetsDisconnectedBinding(projection, request.id, disconnected),
+    )
+    .map((request) => request.id);
 }
 
 export function seedUserInputDraftAnswers<Draft extends { readonly customAnswer?: string }>(
@@ -511,6 +527,7 @@ export function makeThreadRequestsResolvedAnnouncer(
 
 export function derivePendingThreadRequests(
   projection: Pick<ThreadStructure, "runtimeRequests" | "turnItems">,
+  disconnectedApprovals: ReadonlyArray<RuntimeRequestId> = [],
 ): PendingThreadRequests {
   const approvals: ThreadPendingApproval[] = [];
   const userInputs: ThreadPendingUserInput[] = [];
@@ -558,7 +575,10 @@ export function derivePendingThreadRequests(
       ...(item?.type === "approval_request" && item.options !== undefined
         ? { options: item.options }
         : {}),
-      responseCapability: responseCapability === "live" ? "live" : "not_resumable",
+      responseCapability:
+        responseCapability === "live" && !disconnectedApprovals.includes(request.id)
+          ? "live"
+          : "not_resumable",
       ...(request.responseCapability.type === "live" && request.responseCapability.supportsFeedback
         ? { supportsFeedback: true }
         : {}),

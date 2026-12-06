@@ -27,7 +27,7 @@ import { formatInlineContextReference } from "../../lib/composerContextReference
 import { questionAttachmentDraftId } from "../../questionAttachments";
 import { makeThreadProjectionFixture } from "../../test-fixtures";
 import { usePendingThreadRequests, usePendingUserInputDraft } from "./usePendingThreadRequests";
-import { liveAnswerTargetsDisconnectedBinding } from "@t3tools/client-runtime/state/thread-requests";
+import { liveRequestTargetsDisconnectedBinding } from "@t3tools/client-runtime/state/thread-requests";
 
 const threadRef = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("thread") };
 
@@ -132,10 +132,10 @@ it("blocks a live answer only for the disconnected question binding", () => {
     })),
   };
   const id = live.runtimeRequests[0]!.id;
-  expect(liveAnswerTargetsDisconnectedBinding(live, id, true)).toBe(true);
-  expect(liveAnswerTargetsDisconnectedBinding(live, id, false)).toBe(false);
+  expect(liveRequestTargetsDisconnectedBinding(live, id, true)).toBe(true);
+  expect(liveRequestTargetsDisconnectedBinding(live, id, false)).toBe(false);
   expect(
-    liveAnswerTargetsDisconnectedBinding(
+    liveRequestTargetsDisconnectedBinding(
       {
         ...live,
         turnItems: live.turnItems.map((item) => ({
