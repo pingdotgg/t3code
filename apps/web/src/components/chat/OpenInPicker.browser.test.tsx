@@ -65,7 +65,7 @@ vi.mock(import("../../remoteOpen"), async (importOriginal) => ({
 }));
 
 import { OpenInPicker } from "./OpenInPicker";
-import type { FileManagerAction } from "./OpenInPicker.logic";
+import { shouldShowOpenInPicker, type FileManagerAction } from "./OpenInPicker.logic";
 import {
   registerOpenFavoriteEditorCommand,
   useOpenFavoriteEditorShortcut,
@@ -74,6 +74,36 @@ import {
 const primary = EnvironmentId.make("primary");
 const selected = EnvironmentId.make("selected");
 const editors: readonly EditorId[] = ["vscode"];
+
+describe("desktop WSL picker visibility", () => {
+  it("requires an editor available in the WSL environment", () => {
+    const input = {
+      activeProjectName: "Project",
+      activeThreadEnvironmentId: selected,
+      primaryEnvironmentId: primary,
+      hostEnvironmentId: null,
+      remoteOpenMode: "local-exec" as const,
+      isDesktopWslBackend: true,
+    };
+
+    expect(shouldShowOpenInPicker({ ...input, availableEditors: [] })).toBe(false);
+    expect(shouldShowOpenInPicker({ ...input, availableEditors: editors })).toBe(true);
+  });
+
+  it("requires an editor when the WSL environment is primary", () => {
+    expect(
+      shouldShowOpenInPicker({
+        activeProjectName: "Project",
+        activeThreadEnvironmentId: primary,
+        primaryEnvironmentId: primary,
+        hostEnvironmentId: null,
+        remoteOpenMode: "local-exec",
+        availableEditors: [],
+        isDesktopWslBackend: true,
+      }),
+    ).toBe(false);
+  });
+});
 
 async function setup() {
   state.allowed.clear();
