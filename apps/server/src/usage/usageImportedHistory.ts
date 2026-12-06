@@ -13,6 +13,8 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
+import { hashCacheDiscriminator } from "./usageTranscriptReader.ts";
+
 const IMPORTED_HISTORY_DIR_NAME = "usage-imports" as const;
 const IMPORTED_HISTORY_FORMAT_VERSION = 1 as const;
 
@@ -89,7 +91,7 @@ function toUsageRecord(record: typeof ImportedUsageRecord.Type): UsageRecord {
     record.dedupeKey != null
       ? record.dedupeKey
       : record.importId !== undefined
-        ? `import:${record.importId}`
+        ? `import:${record.provider}:${record.importId}`
         : null;
   return {
     provider: record.provider,
@@ -124,8 +126,12 @@ function documentToSources(
     bucket.push(toUsageRecord(raw));
   }
   const sourceId = document.source.id;
-  const dir = `imported:${sourceId}`;
-  const volumeId = document.source.volumeId ?? dir;
+  const hostId = document.source.hostId ?? `imported:${sourceId}`;
+  const volumeId = document.source.volumeId ?? `imported:${sourceId}`;
+  const identityHash = hashCacheDiscriminator(
+    JSON.stringify([sourceId, hostId, volumeId, document.source.physicalSourceId ?? null]),
+  ).slice(0, 12);
+  const dir = `imported:${sourceId}#${identityHash}`;
   const sources: ParsedImportedSource[] = [];
   for (const [provider, records] of byProvider) {
     sources.push({
@@ -133,7 +139,7 @@ function documentToSources(
       provider,
       dir,
       volumeId,
-      ...(document.source.hostId === undefined ? {} : { hostId: document.source.hostId }),
+      hostId,
       ...(document.source.physicalSourceId === undefined
         ? {}
         : { physicalSourceId: document.source.physicalSourceId }),
@@ -157,8 +163,7 @@ function failedImportSource(filePath: string, fileName: string): ParsedImportedS
   };
 }
 
-// Merge files that share one imported source identity so session counts stay unified, and
-// disambiguate `dir` when distinct host/volume/physical identities reuse the same source.id.
+// Merge files that share one imported source identity so session counts stay unified.
 function mergeImportedSources(
   entries: readonly ParsedImportedSource[],
 ): readonly ImportedUsageSource[] {
@@ -167,23 +172,10 @@ function mergeImportedSources(
     string,
     { source: ParsedImportedSource; files: ImportedSourceFile[] }
   >();
-  const usedDirs = new Set<string>();
-
-  const claimDir = (provider: UsageProviderKind, baseDir: string): string => {
-    let candidate = baseDir;
-    let suffix = 1;
-    while (usedDirs.has(`${provider}\u0000${candidate}`)) {
-      suffix += 1;
-      candidate = `${baseDir}#${suffix}`;
-    }
-    usedDirs.add(`${provider}\u0000${candidate}`);
-    return candidate;
-  };
 
   for (const entry of entries) {
     if (entry.files === null) {
-      const dir = claimDir(entry.provider, entry.dir);
-      merged.push(dir === entry.dir ? entry : { ...entry, dir });
+      merged.push(entry);
       continue;
     }
     const identityKey = JSON.stringify([
@@ -198,9 +190,8 @@ function mergeImportedSources(
       existing.files.push(...entry.files);
       continue;
     }
-    const dir = claimDir(entry.provider, entry.dir);
     const files = [...entry.files];
-    const combined: ParsedImportedSource = { ...entry, dir, files };
+    const combined: ParsedImportedSource = { ...entry, files };
     byIdentity.set(identityKey, { source: combined, files });
     merged.push(combined);
   }
@@ -256,8 +247,16 @@ export function makeImportedHistoryReader(stateDir: string) {
         continue;
       }
       changed = true;
-      const parsed = yield* fileSystem.readFileString(filePath).pipe(
-        Effect.flatMap((raw) => decodeImportedDocument(raw)),
+      const raw = yield* fileSystem
+        .readFileString(filePath)
+        .pipe(Effect.catchCause(() => Effect.succeed<string | null>(null)));
+      if (raw === null) {
+        // Do not cache transient I/O read failures so subsequent scans retry.
+        cache.delete(filePath);
+        rawResults.push(failedImportSource(filePath, fileName));
+        continue;
+      }
+      const parsed = yield* decodeImportedDocument(raw).pipe(
         Effect.map((document) => documentToSources(filePath, document)),
         Effect.catchCause(() => Effect.succeed<readonly ParsedImportedSource[] | null>(null)),
       );

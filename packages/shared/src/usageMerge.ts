@@ -181,19 +181,27 @@ function claimSources(
       a.environmentId.localeCompare(b.environmentId),
   );
 
-  for (const imported of [false, true] as const) {
-    for (const status of ["ok", "partial", "failed"] as const) {
-      for (const environment of ordered) {
-        for (const source of environment.summary.sources) {
-          if ((source.imported === true) !== imported || source.status !== status) continue;
-          const key = sourceKey(source.fingerprint);
-          if (ownerScanByFingerprint.has(key)) {
-            duplicates.push(`${environment.label}: ${source.fingerprint.resolvedHomePath}`);
-            continue;
-          }
-          ownerScanByFingerprint.set(key, { environment, source });
-          sessionsByFingerprint.set(key, source.distinctSessions);
+  // Prefer usable native scans over imported copies, but do not let a failed native scan hide usable imported history.
+  const precedence: readonly (readonly [boolean, UsageSource["status"]])[] = [
+    [false, "ok"],
+    [false, "partial"],
+    [true, "ok"],
+    [true, "partial"],
+    [false, "failed"],
+    [true, "failed"],
+  ];
+
+  for (const [imported, status] of precedence) {
+    for (const environment of ordered) {
+      for (const source of environment.summary.sources) {
+        if ((source.imported === true) !== imported || source.status !== status) continue;
+        const key = sourceKey(source.fingerprint);
+        if (ownerScanByFingerprint.has(key)) {
+          duplicates.push(`${environment.label}: ${source.fingerprint.resolvedHomePath}`);
+          continue;
         }
+        ownerScanByFingerprint.set(key, { environment, source });
+        sessionsByFingerprint.set(key, source.distinctSessions);
       }
     }
   }

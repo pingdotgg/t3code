@@ -456,5 +456,24 @@ describe("mergeUsage", () => {
       ["2026-08-10", 12],
     ]);
     expect(whenOnline.duplicateSources).toEqual([`g14: ${msiMirrorSource.homePath}`]);
+
+    const failedNative: UsageSummary = {
+      ...summary([], [msiLiveSource]),
+      readAt: "2026-08-12T01:00:00.000Z",
+      sources: [
+        {
+          ...summary([], [msiLiveSource]).sources[0]!,
+          status: "failed",
+          distinctSessions: 0,
+        },
+      ],
+    };
+    const whenNativeFailed = mergeUsage(
+      [environment("g14", importedMirrorAndGap), environment("msi", failedNative)],
+      USAGE_CONTRACT_VERSION,
+    );
+    expect(whenNativeFailed.costUsd).toBe(103);
+    expect(whenNativeFailed.records).toBe(11);
+    expect(whenNativeFailed.sessions).toBe(7);
   });
 });

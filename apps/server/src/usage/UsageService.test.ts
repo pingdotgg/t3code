@@ -3099,6 +3099,7 @@ describe("UsageService", () => {
           const msiFile = NodePath.join(importsDir, "01-msi.json");
           const msiPart2File = NodePath.join(importsDir, "02-msi-part2.json");
           const corruptFile = NodePath.join(importsDir, "03-corrupt.json");
+          const hostlessFile = NodePath.join(importsDir, "04-hostless.json");
 
           yield* Effect.promise(async () => {
             await NodeFSP.mkdir(importsDir, { recursive: true });
@@ -3143,10 +3144,10 @@ describe("UsageService", () => {
                     model: "gpt-5.6-sol",
                     sessionId: "codex-native-session",
                     totals: {
-                      uncachedInputTokens: 100,
+                      uncachedInputTokens: 700,
                       cachedInputTokens: 0,
                       cacheCreationTokens: 0,
-                      outputTokens: 20,
+                      outputTokens: 777,
                       reasoningTokens: 5,
                     },
                     importId: "aiusage:native-codex-dup",
@@ -3220,28 +3221,73 @@ describe("UsageService", () => {
               }),
             );
             await NodeFSP.writeFile(corruptFile, "{invalid-json");
+            await NodeFSP.writeFile(
+              hostlessFile,
+              JSON.stringify({
+                version: 1,
+                source: { id: "hostless-export" },
+                records: [
+                  {
+                    provider: "claude",
+                    timestampMs: olderTs,
+                    model: "claude-fable-5",
+                    totals: {
+                      uncachedInputTokens: 10,
+                      cachedInputTokens: 0,
+                      cacheCreationTokens: 0,
+                      outputTokens: 3,
+                      reasoningTokens: 0,
+                    },
+                    importId: "shared-req-1",
+                  },
+                  {
+                    provider: "codex",
+                    timestampMs: olderTs,
+                    model: "gpt-5.6-sol",
+                    totals: {
+                      uncachedInputTokens: 10,
+                      cachedInputTokens: 0,
+                      cacheCreationTokens: 0,
+                      outputTokens: 4,
+                      reasoningTokens: 0,
+                    },
+                    importId: "shared-req-1",
+                  },
+                ],
+              }),
+            );
           });
 
           const service = yield* UsageService.make;
           const first = yield* service.readSummary(longWindow);
-          // 5 native Claude + 20 native Codex + 37 imported July Claude (30 + 7) + 10 imported July Codex.
-          // Overlapping native copies and repeated importIds (even with differing Codex totals) drop.
-          assert.strictEqual(totalOutputTokens(first), 72);
-          const julyClaudeBucket = first.buckets.find(
-            (bucket) => bucket.day === "2026-07-10" && bucket.provider === "claude",
-          );
-          assert.strictEqual(julyClaudeBucket?.totals.outputTokens, 37);
-          assert.strictEqual(julyClaudeBucket?.sourcePath, "imported:aiusage-msi-windows");
+          // 5 native Claude + 20 native Codex + 37 imported MSI Claude (30 + 7) + 10 imported MSI Codex
+          // + 7 hostless (3 Claude + 4 Codex sharing importId "shared-req-1" across providers).
+          // Overlapping native copies (including Codex with differing totals) and repeated importIds drop.
+          assert.strictEqual(totalOutputTokens(first), 79);
           const msiClaudeSources = first.sources.filter(
             (source) =>
               source.fingerprint.provider === "claude" &&
-              source.fingerprint.resolvedHomePath === "imported:aiusage-msi-windows",
+              source.fingerprint.resolvedHomePath.startsWith("imported:aiusage-msi-windows#"),
           );
           assert.strictEqual(msiClaudeSources.length, 1);
+          const msiClaudePath = msiClaudeSources[0]?.fingerprint.resolvedHomePath;
+          const julyClaudeBucket = first.buckets.find(
+            (bucket) =>
+              bucket.day === "2026-07-10" &&
+              bucket.provider === "claude" &&
+              bucket.sourcePath === msiClaudePath,
+          );
+          assert.strictEqual(julyClaudeBucket?.totals.outputTokens, 37);
           assert.strictEqual(msiClaudeSources[0]?.fingerprint.hostId, "aaronmsi-windows");
           assert.strictEqual(msiClaudeSources[0]?.distinctSessions, 2);
           assert.strictEqual(msiClaudeSources[0]?.imported, true);
           assert.strictEqual(msiClaudeSources[0]?.status, "ok");
+          const hostlessClaudeSource = first.sources.find(
+            (source) =>
+              source.fingerprint.provider === "claude" &&
+              source.fingerprint.resolvedHomePath.startsWith("imported:hostless-export#"),
+          );
+          assert.strictEqual(hostlessClaudeSource?.fingerprint.hostId, "imported:hostless-export");
           const corruptSource = first.sources.find(
             (source) => source.fingerprint.resolvedHomePath === "imported:failed:03-corrupt.json",
           );
@@ -3254,7 +3300,7 @@ describe("UsageService", () => {
             await NodeFSP.mkdir(msiPart2File);
           });
           const afterDirReplacement = yield* service.readSummary(longWindow);
-          assert.strictEqual(totalOutputTokens(afterDirReplacement), 65);
+          assert.strictEqual(totalOutputTokens(afterDirReplacement), 72);
 
           // Deleting the scan cache and restarting under default 92-day retention still preserves July imported history.
           yield* service.awaitPersisted;
@@ -3264,7 +3310,7 @@ describe("UsageService", () => {
           });
           const restarted = yield* UsageService.make;
           const afterRestart = yield* restarted.readSummary(longWindow);
-          assert.strictEqual(totalOutputTokens(afterRestart), 65);
+          assert.strictEqual(totalOutputTokens(afterRestart), 72);
           assert.isFalse(
             afterRestart.sources.some(
               (source) => source.fingerprint.resolvedHomePath === "imported:failed:03-corrupt.json",

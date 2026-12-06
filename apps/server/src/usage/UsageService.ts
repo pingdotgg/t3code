@@ -2107,6 +2107,7 @@ export const make = Effect.gen(function* () {
     };
 
     const seenImportedKeys = new Set<string>();
+    const nativeSharedEventCounts = new Map<string, number>();
 
     for (const [
       index,
@@ -2190,6 +2191,7 @@ export const make = Effect.gen(function* () {
         }
         scannedFiles += 1;
         const eventOccurrences = new Map<string, number>();
+        const importedNativeOverlap = new Map<string, number>();
         for (const rawRecord of records) {
           const record = correctedRecord(rawRecord);
           // Enforce explicit imported provenance keys before shared-session synthesis can replace them.
@@ -2198,11 +2200,26 @@ export const make = Effect.gen(function* () {
             if (seenImportedKeys.has(importKey)) continue;
             seenImportedKeys.add(importKey);
           }
+          const isSharedSessionRecord =
+            sharedSessionProviders.has(record.provider) && crossFileSessions.has(record.sessionId);
+          const sharedEventIdentity = isSharedSessionRecord
+            ? encodeUsageRecordKey([
+                record.provider,
+                record.sessionId,
+                record.timestampMs,
+                record.model,
+              ])
+            : null;
+          if (imported && sharedEventIdentity !== null) {
+            const nativeCount = nativeSharedEventCounts.get(sharedEventIdentity) ?? 0;
+            if (nativeCount > 0) {
+              const overlapIndex = (importedNativeOverlap.get(sharedEventIdentity) ?? 0) + 1;
+              importedNativeOverlap.set(sharedEventIdentity, overlapIndex);
+              if (overlapIndex <= nativeCount) continue;
+            }
+          }
           let usageRecord = record;
-          if (
-            sharedSessionProviders.has(record.provider) &&
-            crossFileSessions.has(record.sessionId)
-          ) {
+          if (isSharedSessionRecord) {
             // Dedupe moved copies but retain repeated equal events within a file, including second-precision timestamps.
             const key = encodeUsageRecordKey([
               record.provider,
@@ -2218,6 +2235,12 @@ export const make = Effect.gen(function* () {
           if (aggregator.add(usageRecord, dir, imported ? { fallback: true } : undefined)) {
             counted = true;
             if (record.sessionId.length > 0) sessionIds.add(record.sessionId);
+            if (!imported && sharedEventIdentity !== null) {
+              nativeSharedEventCounts.set(
+                sharedEventIdentity,
+                (nativeSharedEventCounts.get(sharedEventIdentity) ?? 0) + 1,
+              );
+            }
           }
         }
       }
