@@ -30,6 +30,13 @@ export function createContextAgentBoardEnvironmentAtoms<R, E>(
       tag: CONTEXT_AGENT_WS_METHODS.readCard,
       staleTimeMs: 0,
     }),
+    // Each context-agent Goal of the environment that starts waiting for the user, while the app
+    // listens; nothing told before is replayed.
+    attention: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:context-agent:attention",
+      tag: CONTEXT_AGENT_WS_METHODS.subscribeAttention,
+      idleTtlMs: 0,
+    }),
     // What a client asks of a thread's board, such as a message to one of its agents.
     command: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:context-agent:command",
