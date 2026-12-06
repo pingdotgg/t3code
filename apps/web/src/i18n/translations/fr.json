@@ -22539,5 +22539,54 @@
         "other": [["count"], " autres attendent hors de ce filtre."]
       }
     ]
-  ]
+  ],
+  "27a7a3673418f3a2": ["Mettez à jour mTalk sur ", ["machine"]],
+  "fd3efa53e1612a1a": [
+    "Pas de ",
+    ["provider"],
+    " sur ",
+    ["machine"],
+    ". Changez d’abord de modèle."
+  ],
+  "f922ff76358c424b": "Cet appareil ne peut pas relier ces machines.",
+  "bb7a0958be9b43a3": [["source"], " n’a pas d’adresse pour ", ["machine"], "."],
+  "4bf9a0873b2618c8": ["Vérification de ", ["machine"], "…"],
+  "5a2706142f66dcab": [["machine"], " ne peut plus accueillir ce fil."],
+  "8dfead3c3cd6c294": ["Choisissez un projet sur ", ["machine"], "."],
+  "72e9442d66796a9a": "Relié à l’envoi",
+  "dbf30432626b9014": ["Passe sur ", ["machine"], " au prochain envoi"],
+  "bcf1025a64468ca6": "Passe sur une autre machine au prochain envoi",
+  "8e4f4a8e430c7ff1": "Impossible de retirer le message en file d’attente",
+  "d7e7855f6e0e9506": "Joignez à nouveau les fichiers",
+  "6d67eab33f77bd0e": ["Message en file d’attente qui déplace ce fil sur ", ["machine"]],
+  "9d8661ea115638b2": ["S’exécute sur ", ["machine"]],
+  "1200991b25505a2a": "Impossible d’envoyer le message en file d’attente",
+  "5fbd933792864a50": "Retirer de la file et garder le fil ici",
+  "a13639131a8975e6": "Renvoyer",
+  "ed512fa2d9b5afd8": ["Passera sur ", ["machine"], " après ce tour"],
+  "a81c59f6e1864009": "Votre message s’exécutera là-bas une fois tout ce qui est en file ici terminé.",
+  "5585bb00ac93ceac": "Le fil n’a pas été déplacé : votre message est revenu dans la zone de saisie sans ses pièces jointes.",
+  "903dd0af9be69c75": ["Aucune adresse n’atteint ", ["machine"], "."],
+  "380320b1296dc6f1": "La liaison a été interrompue.",
+  "e9f37ac3272f33db": ["Passer sur ", ["machine"], " au prochain envoi"],
+  "9033baaf8b679754": ["Aucun projet sur ", ["machine"], " n’a ce dépôt."],
+  "3bb403727623f546": ["Utiliser ", ["machine"]],
+  "dc0b07e3e259d614": "Choisissez le projet dans lequel le fil continue là-bas.",
+  "b0f38030dd99aa29": [
+    ["count", "plural", { "one": "1 fichier joint", "other": [["count"], " fichiers joints"] }]
+  ],
+  "c61b2a37cfab50ee": "Répondez d’abord à la demande de l’agent de déplacer ce fil.",
+  "78349fbf7367875f": "Ignorez d’abord l’avis du déplacement qui a échoué.",
+  "fef001af6be403b4": ["Cette app n’est pas autorisée à déplacer des fils sur ", ["machine"], "."],
+  "72c26bdca02da5c8": "Arrêté. Reprenez pour le déplacer.",
+  "9e6a8bbcdda1e063": ["Un déplacement vers ", ["machine"], " est déjà en attente."],
+  "d319d23e67468719": "Impossible de lier ces machines. Réessayez.",
+  "26da66da93d4efce": [["machine"], " est lié à ", ["source"], " avec un accès limité. Accordez-lui un accès complet dans Réglages → Connexions sur ", ["machine"], "."],
+  "65b6f949099a9c6e": "Il répondait à un message ; le compositeur garde la réponse qu'il avait déjà.",
+  "cd1eb92d29c07d63": "Votre message est de retour dans le compositeur",
+  "1ba1efcf8735fb92": ["Un lien de ", ["source"], " vers ", ["machine"], " est resté. Supprimez-le dans Réglages → Connexions sur ", ["source"], "."],
+  "a585da1d1169a9cc": "Votre message est de retour dans l'éditeur. Le déplacement est peut-être encore en file d'attente ; si c'est le cas, retirez-le de la file.",
+  "0b96bf612968d405": "relie les deux machines avec un accès complet",
+  "18daec31dd02f689": ["Cette app ne peut pas vérifier si ", ["machine"], " peut lire « ", ["title"], " ». Retirez-le pour envoyer."],
+  "b3266b70fd76bdac": [["machine"], " n’a pas de nom https ou Tailscale auquel ", ["source"], " puisse se lier."]
 }

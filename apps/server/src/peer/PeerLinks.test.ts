@@ -37,6 +37,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import {
   descriptorOf,
   layerLinkingEnvironment,
+  linkTo,
   servePeer,
   type ServedPeer,
 } from "./PeerLinks.testkit.ts";
@@ -323,6 +324,131 @@ it.effect("two links racing to one peer leave the stored access matching the tok
       expect(modes).toBe(
         stored!.access === "read-only" ? "approval-required/default" : "full-access/default",
       );
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect(
+  "of two links racing to a peer unless linked, one links it and the other keeps that one",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const b = yield* serveB(box);
+        const a = yield* makeA(laptop);
+        const codes = yield* Effect.all(
+          [b.auth.issuePairingCredential(), b.auth.issuePairingCredential()],
+          { concurrency: 2 },
+        );
+        const results = yield* Effect.all(
+          codes.map((pairing) =>
+            a.links.linkUnlessLinked({
+              url: b.url,
+              pairingCode: pairing.credential,
+              access: "full-access",
+            }),
+          ),
+          { concurrency: 2 },
+        );
+        expect(results.map((result) => result.alreadyLinked).toSorted()).toEqual([false, true]);
+        const made = results.find((result) => !result.alreadyLinked)!;
+        const kept = results.find((result) => result.alreadyLinked)!;
+        expect(DateTime.formatIso(kept.link.linkedAt)).toBe(DateTime.formatIso(made.link.linkedAt));
+        expect(yield* a.sql`SELECT environment_id FROM peer_environment_links`).toHaveLength(1);
+        expect(yield* linkedSessions(b)).toHaveLength(1);
+        // The code of the one that kept the link was never used.
+        const unused = (yield* b.auth.listPairingLinks()).map((pairing) => pairing.id);
+        expect(unused).toHaveLength(1);
+        expect(codes.map((pairing) => pairing.id)).toContain(unused[0]);
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect(
+  "linking unless linked keeps a restricted link as it is, and replaces an expired one",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const b = yield* serveB(box);
+        const a = yield* makeA(laptop);
+        yield* linkTo(a.links, b, "read-only");
+        const pairing = yield* b.auth.issuePairingCredential();
+        const kept = yield* a.links.linkUnlessLinked({
+          url: b.url,
+          pairingCode: pairing.credential,
+          access: "full-access",
+        });
+        expect(kept).toMatchObject({ alreadyLinked: true, link: { access: "read-only" } });
+        expect(Option.map(yield* a.links.get(box.environmentId), (link) => link.access)).toEqual(
+          Option.some("read-only"),
+        );
+        expect((yield* probe(a)).modes).toBe("approval-required/default");
+        expect((yield* b.auth.listPairingLinks()).map((unused) => unused.id)).toEqual([pairing.id]);
+
+        yield* a.sql`UPDATE peer_environment_links SET expires_at = ${"1970-01-01T00:00:00.000Z"}`;
+        const replaced = yield* a.links.linkUnlessLinked({
+          url: b.url,
+          pairingCode: pairing.credential,
+          access: "full-access",
+        });
+        expect(replaced).toMatchObject({ alreadyLinked: false, link: { access: "full-access" } });
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("a peer that stalls signing in fails the link after a while and frees the next one", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const b = yield* serveB(box);
+      const a = yield* makeA(laptop);
+      const [first, second] = yield* Effect.all([
+        b.auth.issuePairingCredential(),
+        b.auth.issuePairingCredential(),
+      ]);
+      yield* Ref.set(b.signInStalls, true);
+      const stalled = yield* a.links
+        .link({ url: b.url, pairingCode: first.credential, access: "full-access" })
+        .pipe(Effect.flip, Effect.forkScoped);
+      yield* Queue.take(b.stalledSignIns);
+      yield* TestClock.adjust(Duration.seconds(30));
+      expect(yield* Fiber.join(stalled)).toMatchObject({
+        reason: "unreachable",
+        message: `${b.url} did not finish linking within 30 seconds.`,
+      });
+
+      yield* Ref.set(b.signInStalls, false);
+      const linked = yield* a.links.link({
+        url: b.url,
+        pairingCode: second.credential,
+        access: "full-access",
+      });
+      expect(linked.environmentId).toBe(box.environmentId);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("unlinking a link made then leaves a link made since alone", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const b = yield* serveB(box);
+      const a = yield* makeA(laptop);
+      const made = yield* linkTo(a.links, b, "full-access");
+      yield* TestClock.adjust(Duration.seconds(1));
+      const since = yield* linkTo(a.links, b, "read-only");
+
+      expect(yield* a.links.unlink(box.environmentId, { linkedAt: made.linkedAt })).toEqual({
+        removed: false,
+        endedThere: false,
+      });
+      expect(Option.map(yield* a.links.get(box.environmentId), (link) => link.access)).toEqual(
+        Option.some("read-only"),
+      );
+      expect((yield* probe(a)).modes).toBe("approval-required/default");
+
+      expect(yield* a.links.unlink(box.environmentId, { linkedAt: since.linkedAt })).toEqual({
+        removed: true,
+        endedThere: true,
+      });
+      expect(yield* a.links.get(box.environmentId)).toEqual(Option.none());
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

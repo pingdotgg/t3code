@@ -1,6 +1,7 @@
 // An in-process environment for app render scenarios: a fetch stub for its HTTP API and a
 // session that answers the shell, thread and config subscriptions from fixtures. Other RPCs
 // stay pending so nothing retries on timers. Everything above the wire is the app's own.
+import { vi } from "vite-plus/test";
 import {
   type AssetCreateUrlResult,
   AuthStandardClientScopes,
@@ -18,6 +19,7 @@ import {
   RuntimeRequestId,
   ServerConfig,
   ThreadId,
+  toThreadShellHandoff,
   TurnItemId,
   WS_METHODS,
   WsRpcGroup,
@@ -29,6 +31,7 @@ import {
   type OrchestrationV2ProviderThread,
   type OrchestrationV2Run,
   type OrchestrationV2ShellStreamItem,
+  type OrchestrationV2ThreadHandoff,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadShell,
   type OrchestrationV2ThreadStreamItem,
@@ -114,11 +117,12 @@ const makeServerConfig = (
   providers: ReadonlyArray<unknown>,
   supportsIssues = false,
   settings: Record<string, unknown> = {},
+  capabilities: Record<string, unknown> = {},
 ): ServerConfig => ({
   ...decodeServerConfig({
     environment: {
       ...descriptor,
-      capabilities: { ...descriptor.capabilities, issues: supportsIssues },
+      capabilities: { ...descriptor.capabilities, issues: supportsIssues, ...capabilities },
     },
     auth,
     cwd: "/workspace/render",
@@ -367,6 +371,7 @@ function shellOf(thread: FakeThread): OrchestrationV2ThreadShell {
     lastVisitedAt: AT,
     deletedAt: null,
     ...(thread.woke ? { snoozedAt: AT, snoozedUntil: WOKE_AT } : {}),
+    ...(handoffs.has(thread.id) ? { handoff: toThreadShellHandoff(handoffs.get(thread.id)!) } : {}),
   };
 }
 
@@ -404,6 +409,7 @@ function projectionOf(thread: FakeThread): OrchestrationV2ThreadProjection {
       settledAt: shell.settledAt,
       lastVisitedAt: AT,
       deletedAt: null,
+      ...(handoffs.has(thread.id) ? { handoff: handoffs.get(thread.id)! } : {}),
     },
     runs: [...thread.runs],
     attempts: [],
@@ -433,6 +439,8 @@ const threadSubscribers = new Map<string, Queue.Queue<OrchestrationV2ThreadStrea
 let terminalMetadataSubscriber: Queue.Queue<TerminalMetadataStreamEvent> | null = null;
 let shellSubscriber: Queue.Queue<OrchestrationV2ShellStreamItem> | null = null;
 let threads: ReadonlyArray<FakeThread> = [];
+// Each thread's move as the server holds it, message and all.
+const handoffs = new Map<ThreadId, OrchestrationV2ThreadHandoff>();
 let dispatched: OrchestrationV2Command[] = [];
 let acceptCommands = false;
 let projects: ReadonlyArray<OrchestrationProjectShell> = [project];
@@ -644,18 +652,25 @@ export function installFakeEnvironment(
     readonly holdCommand?: (command: OrchestrationV2Command) => boolean;
     readonly providers?: ReadonlyArray<unknown>;
     readonly settings?: Record<string, unknown>;
+    /** More of what the server says it can do, such as linking machines. */
+    readonly capabilities?: Record<string, unknown>;
+    /** Addresses other machines could reach this one by. */
+    readonly directEndpoints?: ServerConfig["directEndpoints"];
     readonly holdConfig?: boolean;
   },
 ): Disposable {
   threads = fixtures;
+  handoffs.clear();
   configGate = options?.holdConfig === true ? Deferred.makeUnsafe<void>() : null;
   baseServerConfig = {
     ...makeServerConfig(
       options?.providers ?? [CODEX_PROVIDER],
       fixtures.some((thread) => (thread.issues?.length ?? 0) > 0),
       options?.settings,
+      options?.capabilities,
     ),
     keybindings: options?.keybindings ?? DEFAULT_RESOLVED_KEYBINDINGS,
+    ...(options?.directEndpoints === undefined ? {} : { directEndpoints: options.directEndpoints }),
   };
   dispatched = [];
   acceptCommands = options?.acceptCommands === true;
@@ -759,6 +774,70 @@ export function answerRpc(method: string, handler: (input: never) => unknown): D
   };
 }
 
+/** Delivers a change to a thread's shell, such as its move, to the shell subscription. */
+export async function updateShellThread(
+  threadId: ThreadId,
+  patch: Partial<OrchestrationV2ThreadShell>,
+): Promise<void> {
+  const thread = threads.find((candidate) => candidate.id === threadId);
+  if (!thread || !shellSubscriber) throw new Error(`No live shell for ${threadId}`);
+  sequence += 1;
+  await Effect.runPromise(
+    Queue.offer(shellSubscriber, {
+      kind: "thread.updated",
+      sequence,
+      location: "active",
+      thread: { ...shellOf(thread), ...patch },
+    }),
+  );
+}
+
+/**
+ * Sets the thread's move on the server, the way the server sends it: its shell says only that
+ * the move carries a message; the thread's own subscription gets the whole move. With
+ * `deliver: false` only later reads see it, as when an answer beats the shell's update.
+ */
+export async function setThreadHandoff(
+  threadId: ThreadId,
+  handoff: OrchestrationV2ThreadHandoff | undefined,
+  options?: { readonly deliver?: boolean },
+): Promise<void> {
+  const thread = threads.find((candidate) => candidate.id === threadId);
+  if (!thread) throw new Error(`No thread ${threadId}`);
+  if (handoff === undefined) handoffs.delete(threadId);
+  else handoffs.set(threadId, handoff);
+  if (options?.deliver === false) return;
+  await updateShellThread(threadId, {});
+  if (threadSubscribers.has(threadId)) {
+    await emitThreadEvent(threadId, {
+      type: "thread.metadata-updated",
+      payload: projectionOf(thread).thread,
+    } as Pick<ThreadEvent, "type" | "payload">);
+  }
+}
+
+/**
+ * What the server does when a client says it took a failed move's message back: the move drops
+ * the message and keeps a mark that it carried one.
+ */
+export async function takeBackMoveMessage(input: {
+  readonly threadId: ThreadId;
+  readonly handoffId?: string | undefined;
+  readonly messageId?: string | undefined;
+}): Promise<void> {
+  const handoff = handoffs.get(input.threadId);
+  if (
+    handoff?.state !== "failed" ||
+    handoff.handoffId !== input.handoffId ||
+    handoff.message === undefined ||
+    handoff.message.messageId !== input.messageId
+  ) {
+    return;
+  }
+  const { message: _message, projectId: _projectId, ...kept } = handoff;
+  await setThreadHandoff(input.threadId, { ...kept, messageReturned: true });
+}
+
 /** Delivers one domain event, such as a run or turn-item update, to the thread's subscription. */
 export async function emitThreadEvent(
   threadId: ThreadId,
@@ -774,4 +853,29 @@ export async function emitThreadEvent(
       event: { ...event, id: EventId.make(`event-${sequence}`), threadId, occurredAt: AT },
     } as OrchestrationV2ThreadStreamItem),
   );
+}
+
+/** Accepts every attachment upload without sending its bytes, until disposed. */
+export function acceptAttachmentUploads(): Disposable {
+  const mint = answerRpc(WS_METHODS.attachmentsCreateUploadUrl, () =>
+    Effect.succeed({ attachmentId: "upload-1", relativeUrl: "/upload", expiresAt: 0 }),
+  );
+  // Sending verifies each ready upload still exists on the server.
+  const verify = answerRpc(WS_METHODS.assetsCreateUrl, () =>
+    Effect.succeed({ relativeUrl: "/upload-1", expiresAt: 0 }),
+  );
+  const status = vi.spyOn(XMLHttpRequest.prototype, "status", "get").mockReturnValue(200);
+  const send = vi.spyOn(XMLHttpRequest.prototype, "send").mockImplementation(function (
+    this: XMLHttpRequest,
+  ) {
+    queueMicrotask(() => this.dispatchEvent(new ProgressEvent("load")));
+  });
+  return {
+    [Symbol.dispose]: () => {
+      send.mockRestore();
+      status.mockRestore();
+      mint[Symbol.dispose]();
+      verify[Symbol.dispose]();
+    },
+  };
 }

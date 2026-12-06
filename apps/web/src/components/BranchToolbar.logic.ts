@@ -93,6 +93,8 @@ export function offersWorkspaceModes(input: {
 
 export function shouldShowComposerContextStrip(input: {
   isDraftHeroState: boolean;
+  /** Another machine could take the started thread, so its machine chip is the way to pick it. */
+  offersOtherMachines?: boolean;
   persistInActiveThreads: boolean;
   hasActiveProject: boolean;
   isGitRepo: boolean;
@@ -102,6 +104,7 @@ export function shouldShowComposerContextStrip(input: {
   return (
     input.hasActiveProject &&
     (input.isDraftHeroState ||
+      input.offersOtherMachines === true ||
       (input.persistInActiveThreads && (input.isGitRepo || input.showEnvironmentIndicator)))
   );
 }

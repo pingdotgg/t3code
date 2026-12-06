@@ -57,10 +57,29 @@ export const PeerLinkCreateInput = Schema.Struct({
   expectedEnvironmentId: Schema.optionalKey(EnvironmentId),
   /** What the user calls that environment, to name it when it cannot be reached. */
   expectedLabel: Schema.optionalKey(TrimmedNonEmptyString),
+  /**
+   * Keeps an unexpired link to that environment as it is, with its access, and leaves the
+   * pairing code unused. Only for servers that advertise `peerLinkUnlessLinked`.
+   */
+  unlessLinked: Schema.optionalKey(Schema.Boolean),
 });
 export type PeerLinkCreateInput = typeof PeerLinkCreateInput.Type;
 
-export const PeerLinkRemoveInput = Schema.Struct({ environmentId: EnvironmentId });
+export const PeerLinkCreateResult = Schema.Struct({
+  ...PeerLink.fields,
+  /** Set with `unlessLinked`: the link was already there, and this one is it as stored. */
+  alreadyLinked: Schema.optionalKey(Schema.Boolean),
+});
+export type PeerLinkCreateResult = typeof PeerLinkCreateResult.Type;
+
+export const PeerLinkRemoveInput = Schema.Struct({
+  environmentId: EnvironmentId,
+  /**
+   * Removes the link only while it is still the one made then, so a caller undoes only its own.
+   * Only for servers that advertise `peerLinkUnlessLinked`.
+   */
+  linkedAt: Schema.optionalKey(Schema.DateTimeUtc),
+});
 export type PeerLinkRemoveInput = typeof PeerLinkRemoveInput.Type;
 
 export const PeerLinkRemoveResult = Schema.Struct({

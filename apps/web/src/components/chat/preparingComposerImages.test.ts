@@ -56,6 +56,19 @@ it("holds a message send until its images join the draft, and cancels on edit, c
     await expect(cancelled).resolves.toEqual({ status: "cancelled" });
     cancelPreparingComposerImages(target);
   }
+
+  // A machine picked, then cleared, while the send waits: it would go to the old machine.
+  using _pick = { [Symbol.dispose]: () => drafts.setMachinePick(draftTarget, null) };
+  for (const pick of [
+    { environmentId: EnvironmentId.make("environment-box"), label: "Box" },
+    null,
+  ]) {
+    addPreparingComposerImages(target, [preparingImage("picked")]);
+    const cancelled = holdComposerSend(draftTarget);
+    drafts.setMachinePick(draftTarget, pick);
+    await expect(cancelled).resolves.toEqual({ status: "cancelled" });
+    cancelPreparingComposerImages(target);
+  }
 });
 
 it("distinguishes draft edits from attachment progress while routing a send", () => {

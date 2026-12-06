@@ -13,6 +13,7 @@ import {
 } from "./index.ts";
 import {
   latestProviderTurnForAttempt,
+  OrchestrationV2ThreadHandoffMessage,
   OrchestrationV2CheckpointFileSummary,
   OrchestrationV2FileSearchResult,
   repositoryRewindCheckpoint,
@@ -752,5 +753,27 @@ describe("withMessageSenderNote", () => {
     [{ createdBy: "agent", creationSource: "server" }, "Hi", "Hi"],
   ] as const)("labels %j's message %j for the provider", (message, text, expected) => {
     expect(withMessageSenderNote(message, text)).toBe(expected);
+  });
+});
+
+describe("OrchestrationV2ThreadHandoffMessage", () => {
+  // It is stored with the thread and returned to the composer, so it holds no more than a sent
+  // turn does.
+  it("refuses a message larger than a turn can send", () => {
+    const decode = Schema.decodeUnknownExit(OrchestrationV2ThreadHandoffMessage);
+    const message = { messageId: "message:moving", text: "Run it there.", attachments: [] };
+    expect(decode(message)._tag).toBe("Success");
+    expect(decode({ ...message, text: "x".repeat(120_001) })._tag).toBe("Failure");
+    const file = (index: number) => ({
+      type: "file",
+      id: `pending-${index}`,
+      name: `${index}.txt`,
+      mimeType: "text/plain",
+      sizeBytes: 1,
+    });
+    expect(
+      decode({ ...message, attachments: Array.from({ length: 101 }, (_, index) => file(index)) })
+        ._tag,
+    ).toBe("Failure");
   });
 });

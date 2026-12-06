@@ -389,22 +389,38 @@ const USER_FACING_FAILURE_TAGS = new Set([
 ]);
 
 /**
+ * A refused link quotes the other machine's sign-in error, which a hostile one could fill
+ * with the pairing code it was sent; every other reason's message is written by this server.
+ */
+const isUserFacingFailure = (failure: { readonly _tag: string }) =>
+  USER_FACING_FAILURE_TAGS.has(failure._tag) ||
+  (failure._tag === "PeerLinkError" &&
+    "reason" in failure &&
+    typeof failure.reason === "string" &&
+    failure.reason !== "pairing_rejected");
+
+/**
  * Inline error copy for a failed answer. Only known errors pass their message
  * through: anything else (transport or encoding failures) gets the generic
  * copy, so the pairing code can never surface in the UI.
  */
-export function linkRequestFailureMessage(failure: unknown, resolve: M = mFallback): string {
+export function linkRequestFailureMessage(
+  failure: unknown,
+  resolve: M = mFallback,
+  /** What to say for a failure whose own message is not shown. */
+  fallback?: string,
+): string {
   if (
     typeof failure === "object" &&
     failure !== null &&
     "_tag" in failure &&
     typeof failure._tag === "string" &&
-    USER_FACING_FAILURE_TAGS.has(failure._tag) &&
+    isUserFacingFailure({ ...failure, _tag: failure._tag }) &&
     "message" in failure &&
     typeof failure.message === "string" &&
     failure.message.trim().length > 0
   ) {
     return errorDisplayMessage(failure, resolve) ?? failure.message;
   }
-  return resolve(msg("Could not answer the request. Try again."));
+  return fallback ?? resolve(msg("Could not answer the request. Try again."));
 }

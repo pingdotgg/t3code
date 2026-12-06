@@ -22495,5 +22495,52 @@
         "other": [["count"], " weitere warten außerhalb dieses Filters."]
       }
     ]
-  ]
+  ],
+  "27a7a3673418f3a2": ["mTalk auf ", ["machine"], " aktualisieren"],
+  "fd3efa53e1612a1a": ["Kein ", ["provider"], " auf ", ["machine"], ". Wechsle zuerst das Modell."],
+  "f922ff76358c424b": "Dieses Gerät kann diese Maschinen nicht verknüpfen.",
+  "bb7a0958be9b43a3": [["source"], " hat keine Adresse für ", ["machine"], "."],
+  "4bf9a0873b2618c8": [["machine"], " wird geprüft…"],
+  "5a2706142f66dcab": [["machine"], " kann diesen Thread nicht mehr übernehmen."],
+  "8dfead3c3cd6c294": ["Wähle ein Projekt auf ", ["machine"], "."],
+  "72e9442d66796a9a": "Wird beim Senden verknüpft",
+  "dbf30432626b9014": ["Wechselt beim nächsten Senden zu ", ["machine"]],
+  "bcf1025a64468ca6": "Wechselt beim nächsten Senden auf eine andere Maschine",
+  "8e4f4a8e430c7ff1": "Die Nachricht in der Warteschlange konnte nicht entfernt werden",
+  "d7e7855f6e0e9506": "Hänge die Dateien erneut an",
+  "6d67eab33f77bd0e": [
+    "Nachricht in der Warteschlange, die diesen Thread auf ",
+    ["machine"],
+    " verschiebt"
+  ],
+  "9d8661ea115638b2": ["Läuft auf ", ["machine"]],
+  "1200991b25505a2a": "Die Nachricht in der Warteschlange konnte nicht gesendet werden",
+  "5fbd933792864a50": "Aus der Warteschlange entfernen und den Thread hier behalten",
+  "a13639131a8975e6": "Erneut senden",
+  "ed512fa2d9b5afd8": ["Wechselt nach diesem Durchlauf zu ", ["machine"]],
+  "a81c59f6e1864009": "Deine Nachricht läuft dort, sobald alles hier in der Warteschlange erledigt ist.",
+  "5585bb00ac93ceac": "Der Thread wurde nicht verschoben, deshalb ist deine Nachricht ohne Anhänge wieder im Eingabefeld.",
+  "903dd0af9be69c75": ["Keine Adresse erreicht ", ["machine"], "."],
+  "380320b1296dc6f1": "Die Verknüpfung wurde unterbrochen.",
+  "e9f37ac3272f33db": ["Beim nächsten Senden zu ", ["machine"], " wechseln"],
+  "9033baaf8b679754": ["Kein Projekt auf ", ["machine"], " hat dieses Repository."],
+  "3bb403727623f546": [["machine"], " verwenden"],
+  "dc0b07e3e259d614": "Wähle das Projekt, in dem der Thread dort weiterläuft.",
+  "b0f38030dd99aa29": [
+    ["count", "plural", { "one": "1 Datei angehängt", "other": [["count"], " Dateien angehängt"] }]
+  ],
+  "c61b2a37cfab50ee": "Beantworte zuerst die Anfrage des Agenten, diesen Thread zu verschieben.",
+  "78349fbf7367875f": "Verwirf zuerst den Hinweis zur fehlgeschlagenen Verschiebung.",
+  "fef001af6be403b4": ["Diese App darf auf ", ["machine"], " keine Threads verschieben."],
+  "72c26bdca02da5c8": "Angehalten. Fortsetzen, um ihn zu verschieben.",
+  "9e6a8bbcdda1e063": ["Ein Umzug nach ", ["machine"], " wartet bereits."],
+  "d319d23e67468719": "Diese Maschinen konnten nicht verknüpft werden. Versuche es erneut.",
+  "26da66da93d4efce": [["machine"], " ist mit ", ["source"], " nur mit eingeschränktem Zugriff verknüpft. Gib unter Einstellungen → Verbindungen auf ", ["machine"], " vollen Zugriff."],
+  "65b6f949099a9c6e": "Sie war eine Antwort auf eine Nachricht; der Editor behält die Antwort, die er schon hatte.",
+  "cd1eb92d29c07d63": "Deine Nachricht ist wieder im Editor",
+  "1ba1efcf8735fb92": ["Eine Verknüpfung von ", ["source"], " zu ", ["machine"], " ist geblieben. Entferne sie unter Einstellungen → Verbindungen auf ", ["source"], "."],
+  "a585da1d1169a9cc": "Deine Nachricht ist wieder im Editor. Der Umzug ist vielleicht noch in der Warteschlange; falls ja, entferne ihn dort.",
+  "0b96bf612968d405": "verknüpft beide Rechner mit vollem Zugriff",
+  "18daec31dd02f689": ["Diese App kann nicht prüfen, ob ", ["machine"], " „", ["title"], "“ lesen kann. Entferne es, um zu senden."],
+  "b3266b70fd76bdac": [["machine"], " hat keinen HTTPS- oder Tailscale-Namen, mit dem sich ", ["source"], " verknüpfen kann."]
 }

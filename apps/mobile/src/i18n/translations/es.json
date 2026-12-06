@@ -12822,5 +12822,26 @@
   "0ee67c40e79362f8": "Falta la carpeta de trabajo",
   "2df76011417604dd": "Este hilo continuará en una carpeta vacía. La conversación se queda aquí.",
   "9ed416604a3e6a5f": "La conversación sigue en el hilo. Los archivos se quedan en su carpeta actual.",
-  "6837963e9a802a65": "Carpeta actual"
+  "6837963e9a802a65": "Carpeta actual",
+  "27a7a3673418f3a2": ["Actualiza mTalk en ", ["machine"]],
+  "fd3efa53e1612a1a": ["No hay ", ["provider"], " en ", ["machine"], ". Cambia de modelo primero."],
+  "f922ff76358c424b": "Este dispositivo no puede vincular estas máquinas.",
+  "bb7a0958be9b43a3": [["source"], " no tiene una dirección para ", ["machine"], "."],
+  "4bf9a0873b2618c8": ["Comprobando ", ["machine"], "…"],
+  "5a2706142f66dcab": [["machine"], " ya no puede recibir este hilo."],
+  "8dfead3c3cd6c294": ["Elige un proyecto en ", ["machine"], "."],
+  "ed512fa2d9b5afd8": ["Se moverá a ", ["machine"], " después de este turno"],
+  "a81c59f6e1864009": "Tu mensaje se ejecutará allí cuando termine todo lo que está en cola aquí.",
+  "5fbd933792864a50": "Quitar de la cola y mantener el hilo aquí",
+  "72c26bdca02da5c8": "Detenido. Reanuda para moverlo.",
+  "26da66da93d4efce": [
+    ["machine"],
+    " está vinculado a ",
+    ["source"],
+    " con acceso limitado. Dale acceso completo en Ajustes → Conexiones en ",
+    ["machine"],
+    "."
+  ],
+  "409edf4c41cb0f96": "Tu mensaje no se envió. Vuelve al compositor en el escritorio o en la web.",
+  "b3266b70fd76bdac": [["machine"], " no tiene un nombre https o de Tailscale al que ", ["source"], " pueda vincularse."]
 }

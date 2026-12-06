@@ -62,14 +62,14 @@ export const descriptorOf = (
 });
 
 /** An environment's own sessions and pairing links, on a database and secret store of its own. */
-export const layerEnvironmentAuth = (prefix: string) =>
+export const layerEnvironmentAuth = (prefix: string, stateDir?: string) =>
   EnvironmentAuth.layer.pipe(
     Layer.provide(ManagedPolicy.layerTest()),
     Layer.provideMerge(ServerSettings.layerTest({ linkedEnvironmentsEnabled: true })),
     Layer.provide(Sqlite.layerMemory),
     Layer.provideMerge(ServerSecretStore.layer),
     Layer.provideMerge(ServerEnvironment.layerIdentity),
-    Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix })),
+    Layer.provideMerge(ServerConfig.layerTest(process.cwd(), stateDir ?? { prefix })),
     Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
     Layer.fresh,
   );
@@ -85,6 +85,8 @@ export const servePeer = <E, R, E2 = never, R2 = never>(
   tools: Layer.Layer<never, E, R>,
   /** More of its HTTP routes, whose handlers get the same auth and settings. */
   routes: Layer.Layer<never, E2, R2> = Layer.empty,
+  /** Its state directory, when its routes must share files with services built outside. */
+  stateDir?: string,
 ) =>
   Effect.gen(function* () {
     const descriptor = yield* Ref.make(initial);
@@ -92,12 +94,14 @@ export const servePeer = <E, R, E2 = never, R2 = never>(
     const probes = yield* Ref.make(0);
     const asleep = yield* Ref.make(false);
     const unanswered = yield* Queue.unbounded<void>();
+    const signInStalls = yield* Ref.make(false);
+    const stalledSignIns = yield* Queue.unbounded<void>();
     const wake = yield* Deferred.make<void>();
     const layerEnvironment = Layer.succeed(ServerEnvironment.ServerEnvironment, {
       getEnvironmentId: Ref.get(descriptor).pipe(Effect.map((current) => current.environmentId)),
       getDescriptor: Ref.get(descriptor),
     });
-    const authContext = yield* Layer.build(layerEnvironmentAuth("t3-peer-link-peer-"));
+    const authContext = yield* Layer.build(layerEnvironmentAuth("t3-peer-link-peer-", stateDir));
     const layerRecordBearers = HttpRouter.middleware(
       (httpEffect) =>
         Effect.gen(function* () {
@@ -109,6 +113,11 @@ export const servePeer = <E, R, E2 = never, R2 = never>(
               yield* Deferred.await(wake);
               return yield* Effect.die("the peer was closed while asleep");
             }
+          }
+          if (request.url.startsWith("/oauth/mcp/register") && (yield* Ref.get(signInStalls))) {
+            yield* Queue.offer(stalledSignIns, undefined);
+            yield* Deferred.await(wake);
+            return yield* Effect.die("the peer was closed while signing in");
           }
           const authorization = request.headers.authorization;
           if (authorization !== undefined) {
@@ -181,6 +190,10 @@ export const servePeer = <E, R, E2 = never, R2 = never>(
       asleep,
       /** One entry per descriptor request it left unanswered while asleep. */
       unanswered,
+      /** While set, it answers its descriptor but never registers the machine signing in. */
+      signInStalls,
+      /** One entry per sign-in it left unanswered. */
+      stalledSignIns,
       /** The sessions linking created there, which its Connections lists. */
       linkedSessions: auth
         .listSessions()

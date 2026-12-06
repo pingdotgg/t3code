@@ -3,6 +3,7 @@ import {
   isCompactionCommandMessage,
   type OrchestrationV2ProjectedTurnItem,
   type OrchestrationV2ProviderCapabilities,
+  type OrchestrationV2ThreadShellHandoff,
 } from "@t3tools/contracts";
 import { copySorted } from "@t3tools/shared/Array";
 import { isSlashCommand } from "@t3tools/shared/composerTrigger";
@@ -45,6 +46,17 @@ export interface ThreadQueueWorkflowState {
   /** The active run is a compaction, so promoting a queued message stops it instead of steering. */
   readonly promoteSkipsCompaction: boolean;
   readonly canSendNow: boolean;
+}
+
+/** Stop holds the queue: its queued runs, and a move waiting with a message behind them. */
+export function threadQueueHeld(input: {
+  readonly runs: ReadonlyArray<Pick<Run, "status" | "queueHeld">>;
+  readonly handoff: OrchestrationV2ThreadShellHandoff | null | undefined;
+}): boolean {
+  return (
+    input.runs.some((run) => run.status === "queued" && run.queueHeld === true) ||
+    (input.handoff?.state === "pending" && input.handoff.held === true)
+  );
 }
 
 export function resolveActiveThreadRun(projection: Pick<Projection, "runs">): Run | null {
@@ -226,7 +238,7 @@ export function deriveThreadQueueWorkflowState(
   return {
     activeRun,
     queuedRuns,
-    isHeld: projection.runs.some((run) => run.status === "queued" && run.queueHeld === true),
+    isHeld: threadQueueHeld({ runs: projection.runs, handoff: projection.thread.handoff }),
     canSendNow:
       activeRun === null &&
       projection.thread.archivedAt == null &&

@@ -12687,5 +12687,26 @@
   "0ee67c40e79362f8": "Arbetsmappen saknas",
   "2df76011417604dd": "Tråden fortsätter i en tom mapp. Konversationen finns kvar här.",
   "9ed416604a3e6a5f": "Konversationen följer med tråden. Filerna ligger kvar i den nuvarande mappen.",
-  "6837963e9a802a65": "Nuvarande mapp"
+  "6837963e9a802a65": "Nuvarande mapp",
+  "27a7a3673418f3a2": ["Uppdatera mTalk på ", ["machine"]],
+  "fd3efa53e1612a1a": ["Ingen ", ["provider"], " på ", ["machine"], ". Byt modell först."],
+  "f922ff76358c424b": "Den här enheten kan inte länka de här maskinerna.",
+  "bb7a0958be9b43a3": [["source"], " har ingen adress till ", ["machine"], "."],
+  "4bf9a0873b2618c8": ["Kontrollerar ", ["machine"], "…"],
+  "5a2706142f66dcab": [["machine"], " kan inte längre ta emot den här tråden."],
+  "8dfead3c3cd6c294": ["Välj ett projekt på ", ["machine"], "."],
+  "ed512fa2d9b5afd8": ["Flyttas till ", ["machine"], " efter den här omgången"],
+  "a81c59f6e1864009": "Ditt meddelande körs där när allt i kön här är klart.",
+  "5fbd933792864a50": "Ta bort från kön och behåll tråden här",
+  "72c26bdca02da5c8": "Stoppad. Återuppta för att flytta den.",
+  "26da66da93d4efce": [
+    ["machine"],
+    " är länkad till ",
+    ["source"],
+    " med begränsad åtkomst. Ge full åtkomst under Inställningar → Anslutningar på ",
+    ["machine"],
+    "."
+  ],
+  "409edf4c41cb0f96": "Ditt meddelande skickades inte. Det kommer tillbaka i skrivfältet på datorn eller webben.",
+  "b3266b70fd76bdac": [["machine"], " har inget https- eller Tailscale-namn som ", ["source"], " kan länka till."]
 }

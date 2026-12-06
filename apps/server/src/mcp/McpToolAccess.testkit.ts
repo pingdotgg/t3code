@@ -77,6 +77,7 @@ export const idleThreadProjection = (
     itemCount: _itemCount,
     visibleItemCount: _visibleItemCount,
     lastVisitedAt,
+    handoff: _handoff,
     ...thread
   } = shell;
   return {

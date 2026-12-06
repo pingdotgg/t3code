@@ -13858,5 +13858,26 @@
   "0ee67c40e79362f8": "Brak folderu roboczego",
   "2df76011417604dd": "Ten wątek będzie kontynuowany w pustym folderze. Historia rozmowy zostanie tutaj.",
   "9ed416604a3e6a5f": "Historia rozmowy zostanie w wątku. Pliki pozostaną w bieżącym folderze.",
-  "6837963e9a802a65": "Bieżący folder"
+  "6837963e9a802a65": "Bieżący folder",
+  "27a7a3673418f3a2": ["Zaktualizuj mTalk na ", ["machine"]],
+  "fd3efa53e1612a1a": ["Brak ", ["provider"], " na ", ["machine"], ". Najpierw zmień model."],
+  "f922ff76358c424b": "To urządzenie nie może połączyć tych maszyn.",
+  "bb7a0958be9b43a3": [["source"], " nie ma adresu dla ", ["machine"], "."],
+  "4bf9a0873b2618c8": ["Sprawdzanie ", ["machine"], "…"],
+  "5a2706142f66dcab": [["machine"], " nie może już przejąć tego wątku."],
+  "8dfead3c3cd6c294": ["Wybierz projekt na ", ["machine"], "."],
+  "ed512fa2d9b5afd8": ["Przeniesie się na ", ["machine"], " po tej turze"],
+  "a81c59f6e1864009": "Twoja wiadomość uruchomi się tam, gdy skończy się wszystko z kolejki tutaj.",
+  "5fbd933792864a50": "Usuń z kolejki i zostaw wątek tutaj",
+  "72c26bdca02da5c8": "Zatrzymano. Wznów, aby go przenieść.",
+  "26da66da93d4efce": [
+    ["machine"],
+    " jest połączony z ",
+    ["source"],
+    " z ograniczonym dostępem. Nadaj pełny dostęp w Ustawienia → Połączenia na ",
+    ["machine"],
+    "."
+  ],
+  "409edf4c41cb0f96": "Twoja wiadomość nie została wysłana. Wraca do edytora na komputerze lub w przeglądarce.",
+  "b3266b70fd76bdac": [["machine"], " nie ma nazwy https ani Tailscale, z którą ", ["source"], " może się połączyć."]
 }

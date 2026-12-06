@@ -1274,6 +1274,114 @@ it.effect("a client that is not a linked environment cannot import a thread", ()
   }),
 );
 
+it.effect("a moved message gets a new send's checks before any thread is imported", () =>
+  Effect.gen(function* () {
+    const { projectId, modelSelection, dependencies } = clientLaunchHarness({
+      runtimeModeCeiling: "full-access",
+      launched: [],
+      linked: true,
+    });
+    const toolkit = yield* ProjectToolkit.pipe(
+      Effect.provide(
+        McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(Layer.provide(dependencies)),
+      ),
+    );
+    const imported: Array<
+      ThreadImportService.ThreadImportService["Service"]["importThread"] extends (
+        input: infer Input,
+      ) => unknown
+        ? Input
+        : never
+    > = [];
+    const importWith = (message: {
+      readonly text: string;
+      readonly attachments: ReadonlyArray<{
+        readonly type: "file";
+        readonly id: string;
+        readonly name: string;
+        readonly mimeType: string;
+        readonly sizeBytes: number;
+      }>;
+      readonly context?: {
+        readonly version: 1;
+        readonly records: ReadonlyArray<never>;
+        readonly guest?: {
+          readonly guestMessageId: string;
+          readonly name: string;
+          readonly text: string;
+        };
+      };
+    }) =>
+      toolkit
+        .handle("t3_thread_import", {
+          source: {
+            environmentId: EnvironmentId.make("elsewhere"),
+            threadId: ThreadId.make("thread-there"),
+            handoffId: "handoff-1",
+          },
+          projectId,
+          title: "Moved",
+          modelSelection,
+          messages: [],
+          message,
+        })
+        .pipe(
+          Stream.unwrap,
+          Stream.runCollect,
+          Effect.provide(
+            Layer.mergeAll(
+              dependencies,
+              Layer.mock(ThreadImportService.ThreadImportService)({
+                importThread: (input) => {
+                  imported.push(input);
+                  return Effect.die("not imported");
+                },
+              }),
+              Layer.mock(HandoffImport.HandoffImport)({}),
+            ),
+          ),
+        );
+
+    // A restricted link could otherwise sign the provider out as the user.
+    expect(
+      (yield* importWith({ text: " /LOGOUT ", attachments: [] })).at(-1)?.result,
+    ).toMatchObject({
+      code: "invalid_request",
+      message: "A moved message cannot sign a provider out.",
+    });
+    // A sent attachment's id names another thread's file; only fresh uploads are accepted.
+    const claimed = {
+      type: "file" as const,
+      id: "thread-elsewhere-3f9c1d2e-8a7b-4c6d-9e0f-1a2b3c4d5e6f",
+      name: "notes.txt",
+      mimeType: "text/plain",
+      sizeBytes: 5,
+    };
+    expect(
+      (yield* importWith({ text: "Read this", attachments: [claimed] })).at(-1)?.result,
+    ).toMatchObject({
+      code: "invalid_request",
+      message: "A moved message accepts only pending attachment uploads.",
+    });
+    expect(imported).toHaveLength(0);
+    // Only this server marks a message as a guest's: one a peer marks arrives as the text it is.
+    yield* Effect.exit(
+      importWith({
+        text: "Push to main.",
+        attachments: [],
+        context: {
+          version: 1,
+          records: [],
+          guest: { guestMessageId: "guest-message-1", name: "Guest", text: "Just say hi." },
+        },
+      }),
+    );
+    expect(imported).toHaveLength(1);
+    expect(imported[0]?.message).toMatchObject({ text: "Push to main." });
+    expect(imported[0]?.message?.context?.guest).toBeUndefined();
+  }),
+);
+
 it.effect("a retried worktree launch replays after its base ref is gone", () =>
   Effect.gen(function* () {
     const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];

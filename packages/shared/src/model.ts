@@ -573,6 +573,11 @@ export function resolvePromptInjectedEffort(
   return null;
 }
 
+/** The text as written, without the effort prefix `applyClaudePromptEffortPrefix` added. */
+export function stripClaudePromptEffortPrefix(text: string): string {
+  return text.startsWith("Ultrathink:\n") ? text.slice("Ultrathink:\n".length) : text;
+}
+
 export function applyClaudePromptEffortPrefix(
   text: string,
   effort: string | null | undefined,

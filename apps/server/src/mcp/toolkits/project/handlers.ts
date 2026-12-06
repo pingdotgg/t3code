@@ -17,6 +17,7 @@ import * as Hex from "effect/encoding/Hex";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import { isProviderSignOutPrompt } from "../../../orchestration-v2/CommandPolicy.ts";
 import { OrchestratorRuntimeModeAboveCeilingError } from "../../../orchestration-v2/Orchestrator.ts";
 import { outputRequestProblem } from "../../../orchestration-v2/runOutput.ts";
 import * as ThreadImportService from "../../../orchestration-v2/ThreadImportService.ts";
@@ -24,6 +25,7 @@ import * as ThreadLaunch from "../../../orchestration-v2/ThreadLaunchService.ts"
 import * as HandoffImport from "../../../peer/handoff/HandoffImport.ts";
 import * as ThreadMessageIntake from "../../../orchestration-v2/ThreadMessageIntake.ts";
 import * as Claims from "../../../orchestration-v2/AttachmentClaims.ts";
+import { withoutGuestAttribution } from "../../../orchestration-v2/GuestShareDecider.ts";
 import * as Project from "../../../project/ProjectService.ts";
 import * as ProjectCloneTracker from "../../../project/ProjectCloneTracker.ts";
 import { mutateProjectWithClone } from "../../../project/ProjectMutation.ts";
@@ -570,6 +572,21 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             code: "invalid_request",
             message: "Every message needs a createdAt that is a date.",
           });
+        // The carried message arrives as the user's own, so it gets a new send's checks here.
+        if (input.message !== undefined && isProviderSignOutPrompt(input.message))
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: "A moved message cannot sign a provider out.",
+          });
+        if (
+          input.message?.attachments.some(
+            (attachment) => !Claims.attachmentIsPendingUpload(attachment),
+          )
+        )
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: "A moved message accepts only pending attachment uploads.",
+          });
         const projects = yield* access;
         const project = yield* projects
           .getById(input.projectId)
@@ -627,6 +644,10 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
         return yield* imports
           .importThread({
             ...input,
+            // Only this server marks a message as a guest's; a peer cannot.
+            ...(input.message === undefined
+              ? {}
+              : { message: withoutGuestAttribution(input.message) }),
             ...(worktreePath === undefined ? {} : { worktreePath }),
             runtimeMode: offeredMode,
             interactionMode,
@@ -640,7 +661,9 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
                 : new OrchestratorMcpFailure({
                     code:
                       error._tag === "ThreadImportProjectMismatchError" ||
-                      error._tag === "ThreadImportOtherLinkError"
+                      error._tag === "ThreadImportOtherLinkError" ||
+                      // Refused before the thread existed, so the move fails cleanly.
+                      error._tag === "ThreadImportAttachmentError"
                         ? "invalid_request"
                         : "orchestration_error",
                     message: error.message,

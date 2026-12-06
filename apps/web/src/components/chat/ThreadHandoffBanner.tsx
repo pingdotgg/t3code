@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { failedMoveRetriedBySending } from "@t3tools/client-runtime/machine-pick";
 import {
   threadAwaitsAdoption,
   threadHandoffClosesComposer,
@@ -14,6 +15,8 @@ import { msg, useGT } from "gt-react";
 import { ArrowUpRightIcon, MonitorUpIcon, TriangleAlertIcon } from "lucide-react";
 import { useState } from "react";
 
+import type { OrchestrationV2ThreadHandoff } from "@t3tools/contracts";
+import { useComposerDraftStore } from "~/composerDraftStore";
 import { m, type MessageResolver } from "~/i18n/messages";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { useConnectedEnvironmentIds } from "~/state/environments";
@@ -29,6 +32,8 @@ import { buildThreadRouteParams } from "../../threadRoutes";
 import { Button } from "../ui/button";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import type { ComposerBannerStackItem } from "./ComposerBannerStack";
+import { useCancelQueuedMove } from "./QueuedMoveMessage";
+import { restoreMoveMessageToDraft, warnReturnedMessage } from "./restoreMoveMessage";
 
 type HandoffShell = Pick<EnvironmentThreadShell, "environmentId" | "id" | "handoff"> & {
   readonly linkOrigin?: EnvironmentThreadShell["linkOrigin"];
@@ -78,10 +83,12 @@ export function ThreadHandoffFollower({
  */
 export function useThreadHandoffBannerItem(
   shell: HandoffShell | null | undefined,
+  /** The move as the open thread's projection has it, with the message it carries. */
+  detailHandoff: OrchestrationV2ThreadHandoff | null | undefined,
 ): ComposerBannerStackItem | null {
   const gt = useGT();
   const navigate = useNavigate();
-  const cancel = useAtomCommand(threadHandoffEnvironment.cancel, { reportFailure: false });
+  const cancelQueued = useCancelQueuedMove();
   const adopt = useAtomCommand(threadHandoffEnvironment.adopt, { reportFailure: false });
   const [adopting, setAdopting] = useState(false);
   const [cancelling, setCancelling] = useState(false);
@@ -141,32 +148,63 @@ export function useThreadHandoffBannerItem(
   const icon = <MonitorUpIcon />;
   const machine = handoff.label;
   switch (handoff.state) {
-    case "pending":
+    case "pending": {
+      // The message comes back from the thread's own read of this same move; a read that shows
+      // another move cannot give it back, so the button waits for one that matches.
+      const carried =
+        detailHandoff?.state === "pending" && detailHandoff.handoffId === handoff.handoffId
+          ? detailHandoff.message
+          : undefined;
       return {
         id,
         variant: "info",
         icon,
-        title: gt`Moving to ${{ machine }} when this turn ends`,
-        description: gt`Sending a message keeps it here instead.`,
+        title:
+          handoff.message === undefined
+            ? gt`Moving to ${{ machine }} when this turn ends`
+            : gt`Moving to ${{ machine }} after this turn`,
+        // A move carrying a message takes no other; removing the message keeps the thread here.
+        description:
+          handoff.message === undefined
+            ? gt`Sending a message keeps it here instead.`
+            : handoff.held === true
+              ? gt`Stopped. Resume to move it.`
+              : gt`Your message runs there once everything queued here is done.`,
         actions: (
           <Button
             size="xs"
             variant="ghost"
-            disabled={cancelling || !canMove}
+            disabled={
+              cancelling || !canMove || (handoff.message !== undefined && carried === undefined)
+            }
             onClick={() => {
               setCancelling(true);
-              void cancel({
-                environmentId: shell.environmentId,
-                input: { threadId: shell.id },
-              }).then((result) => {
+              const threadRef = scopeThreadRef(shell.environmentId, shell.id);
+              void cancelQueued(threadRef, handoff.handoffId).then((outcome) => {
                 setCancelling(false);
-                if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
-                const error = squashAtomCommandFailure(result);
+                // The message comes back to the composer beside anything typed meanwhile, and
+                // the thread stays here. When no one can say whether the cancel went through,
+                // it comes back too: once per message, and a second send while the move still
+                // waits is refused.
+                const restore = outcome.status !== "kept" && carried !== undefined;
+                if (restore) {
+                  useComposerDraftStore.getState().setMachinePick(threadRef, null);
+                  warnReturnedMessage(restoreMoveMessageToDraft(threadRef, carried));
+                }
+                if (outcome.status === "cancelled" || isAtomCommandInterrupted(outcome.failure)) {
+                  return;
+                }
+                const error = squashAtomCommandFailure(outcome.failure);
+                const description = restore
+                  ? gt`Your message is back in the composer. The move may still be queued; if it is, remove it from the queue.`
+                  : error instanceof Error
+                    ? error.message
+                    : undefined;
                 toastManager.add(
                   stackedThreadToast({
                     type: "error",
                     title: gt`Could not cancel the move`,
-                    ...(error instanceof Error ? { description: error.message } : {}),
+                    ...(description === undefined ? {} : { description }),
                   }),
                 );
               });
@@ -176,6 +214,7 @@ export function useThreadHandoffBannerItem(
           </Button>
         ),
       };
+    }
     case "departing":
       return { id, variant: "info", icon, title: gt`Moving to ${{ machine }}…` };
     case "departed": {
@@ -220,7 +259,8 @@ export function useThreadHandoffBannerItem(
         icon: <TriangleAlertIcon />,
         title: gt`Could not move to ${{ machine }}`,
         description: handoff.lastError,
-        ...(canMove
+        // A move that carried a message is retried by sending it again from the composer.
+        ...(canMove && !failedMoveRetriedBySending(handoff)
           ? {
               actions: (
                 <Button

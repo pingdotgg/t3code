@@ -24045,5 +24045,57 @@
         "other": [["count"], " kolejnych czeka poza tym filtrem."]
       }
     ]
-  ]
+  ],
+  "27a7a3673418f3a2": ["Zaktualizuj mTalk na ", ["machine"]],
+  "fd3efa53e1612a1a": ["Brak ", ["provider"], " na ", ["machine"], ". Najpierw zmień model."],
+  "f922ff76358c424b": "To urządzenie nie może połączyć tych maszyn.",
+  "bb7a0958be9b43a3": [["source"], " nie ma adresu dla ", ["machine"], "."],
+  "4bf9a0873b2618c8": ["Sprawdzanie ", ["machine"], "…"],
+  "5a2706142f66dcab": [["machine"], " nie może już przejąć tego wątku."],
+  "8dfead3c3cd6c294": ["Wybierz projekt na ", ["machine"], "."],
+  "72e9442d66796a9a": "Łączy przy wysłaniu",
+  "dbf30432626b9014": ["Przeniesie się na ", ["machine"], " przy następnym wysłaniu"],
+  "bcf1025a64468ca6": "Przeniesie się na inną maszynę przy następnym wysłaniu",
+  "8e4f4a8e430c7ff1": "Nie udało się usunąć wiadomości z kolejki",
+  "d7e7855f6e0e9506": "Załącz pliki ponownie",
+  "6d67eab33f77bd0e": ["Wiadomość w kolejce, która przeniesie ten wątek na ", ["machine"]],
+  "9d8661ea115638b2": ["Uruchomi się na ", ["machine"]],
+  "1200991b25505a2a": "Nie udało się wysłać wiadomości z kolejki",
+  "5fbd933792864a50": "Usuń z kolejki i zostaw wątek tutaj",
+  "a13639131a8975e6": "Wyślij ponownie",
+  "ed512fa2d9b5afd8": ["Przeniesie się na ", ["machine"], " po tej turze"],
+  "a81c59f6e1864009": "Twoja wiadomość uruchomi się tam, gdy skończy się wszystko z kolejki tutaj.",
+  "5585bb00ac93ceac": "Wątek nie został przeniesiony, więc wiadomość wróciła do edytora bez załączników.",
+  "903dd0af9be69c75": ["Żaden adres nie prowadzi do ", ["machine"], "."],
+  "380320b1296dc6f1": "Łączenie zostało przerwane.",
+  "e9f37ac3272f33db": ["Przenieś na ", ["machine"], " przy następnym wysłaniu"],
+  "9033baaf8b679754": ["Żaden projekt na ", ["machine"], " nie ma tego repozytorium."],
+  "3bb403727623f546": ["Użyj ", ["machine"]],
+  "dc0b07e3e259d614": "Wybierz projekt, w którym wątek będzie tam kontynuowany.",
+  "b0f38030dd99aa29": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " załączone pliki"],
+        "many": [["count"], " załączonych plików"],
+        "one": "1 załączony plik",
+        "other": [["count"], " załączonego pliku"]
+      }
+    ]
+  ],
+  "c61b2a37cfab50ee": "Najpierw odpowiedz na prośbę agenta o przeniesienie tego wątku.",
+  "78349fbf7367875f": "Najpierw odrzuć powiadomienie o nieudanym przeniesieniu.",
+  "fef001af6be403b4": ["Ta aplikacja nie może przenosić wątków na ", ["machine"], "."],
+  "72c26bdca02da5c8": "Zatrzymano. Wznów, aby go przenieść.",
+  "9e6a8bbcdda1e063": ["Przeniesienie na ", ["machine"], " już czeka."],
+  "d319d23e67468719": "Nie udało się połączyć tych maszyn. Spróbuj ponownie.",
+  "26da66da93d4efce": [["machine"], " jest połączony z ", ["source"], " z ograniczonym dostępem. Nadaj pełny dostęp w Ustawienia → Połączenia na ", ["machine"], "."],
+  "65b6f949099a9c6e": "Była odpowiedzią na wiadomość; edytor zachowuje odpowiedź, którą już miał.",
+  "cd1eb92d29c07d63": "Twoja wiadomość wróciła do edytora",
+  "1ba1efcf8735fb92": ["Pozostało połączenie z ", ["source"], " do ", ["machine"], ". Usuń je w Ustawienia → Połączenia na ", ["source"], "."],
+  "a585da1d1169a9cc": "Twoja wiadomość wróciła do edytora. Przeniesienie może nadal czekać w kolejce; jeśli tak, usuń je z kolejki.",
+  "0b96bf612968d405": "łączy oba komputery z pełnym dostępem",
+  "18daec31dd02f689": ["Ta aplikacja nie może sprawdzić, czy ", ["machine"], " może odczytać „", ["title"], "”. Usuń go, aby wysłać."],
+  "b3266b70fd76bdac": [["machine"], " nie ma nazwy https ani Tailscale, z którą ", ["source"], " może się połączyć."]
 }

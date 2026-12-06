@@ -12867,5 +12867,32 @@
   "0ee67c40e79362f8": "Dossier de travail introuvable",
   "2df76011417604dd": "Cette conversation continuera dans un dossier vide. Son historique reste ici.",
   "9ed416604a3e6a5f": "L’historique de la conversation est conservé. Les fichiers restent dans leur dossier actuel.",
-  "6837963e9a802a65": "Dossier actuel"
+  "6837963e9a802a65": "Dossier actuel",
+  "27a7a3673418f3a2": ["Mettez à jour mTalk sur ", ["machine"]],
+  "fd3efa53e1612a1a": [
+    "Pas de ",
+    ["provider"],
+    " sur ",
+    ["machine"],
+    ". Changez d’abord de modèle."
+  ],
+  "f922ff76358c424b": "Cet appareil ne peut pas relier ces machines.",
+  "bb7a0958be9b43a3": [["source"], " n’a pas d’adresse pour ", ["machine"], "."],
+  "4bf9a0873b2618c8": ["Vérification de ", ["machine"], "…"],
+  "5a2706142f66dcab": [["machine"], " ne peut plus accueillir ce fil."],
+  "8dfead3c3cd6c294": ["Choisissez un projet sur ", ["machine"], "."],
+  "ed512fa2d9b5afd8": ["Passera sur ", ["machine"], " après ce tour"],
+  "a81c59f6e1864009": "Votre message s’exécutera là-bas une fois tout ce qui est en file ici terminé.",
+  "5fbd933792864a50": "Retirer de la file et garder le fil ici",
+  "72c26bdca02da5c8": "Arrêté. Reprenez pour le déplacer.",
+  "26da66da93d4efce": [
+    ["machine"],
+    " est lié à ",
+    ["source"],
+    " avec un accès limité. Accordez-lui un accès complet dans Réglages → Connexions sur ",
+    ["machine"],
+    "."
+  ],
+  "409edf4c41cb0f96": "Votre message n'a pas été envoyé. Il revient dans le compositeur sur ordinateur ou sur le web.",
+  "b3266b70fd76bdac": [["machine"], " n’a pas de nom https ou Tailscale auquel ", ["source"], " puisse se lier."]
 }

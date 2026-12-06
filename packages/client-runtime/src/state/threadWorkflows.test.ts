@@ -308,6 +308,30 @@ describe("thread workflows", () => {
         status === "queued" ? ["Saved message"] : [],
       );
     }
+    // A move held with the queue is released by Resume too, though no run is queued.
+    for (const held of [true, false]) {
+      const state = deriveThreadQueueWorkflowState({
+        thread: {
+          id: "thread",
+          activeProviderThreadId: null,
+          handoff: {
+            state: "pending",
+            handoffId: "move",
+            environmentId: "box",
+            label: "Box",
+            message: { messageId: "moving" },
+            ...(held ? { held: true } : {}),
+          },
+        },
+        turnItems: [],
+        runs: [],
+        messages: [],
+        providerThreads: [],
+        providerTurns: [],
+        providerSessions: [],
+      } as never);
+      expect(state.isHeld).toBe(held);
+    }
   });
 
   it("hides automatic completion delivery from the visible queue", () => {

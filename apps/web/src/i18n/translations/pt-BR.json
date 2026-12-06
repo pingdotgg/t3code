@@ -22440,5 +22440,54 @@
         "other": [["count"], " outras aguardam fora deste filtro."]
       }
     ]
-  ]
+  ],
+  "27a7a3673418f3a2": ["Atualize o mTalk em ", ["machine"]],
+  "fd3efa53e1612a1a": [
+    "Não há ",
+    ["provider"],
+    " em ",
+    ["machine"],
+    ". Troque de modelo primeiro."
+  ],
+  "f922ff76358c424b": "Este dispositivo não pode vincular estas máquinas.",
+  "bb7a0958be9b43a3": [["source"], " não tem um endereço para ", ["machine"], "."],
+  "4bf9a0873b2618c8": ["Verificando ", ["machine"], "…"],
+  "5a2706142f66dcab": [["machine"], " não pode mais receber esta conversa."],
+  "8dfead3c3cd6c294": ["Escolha um projeto em ", ["machine"], "."],
+  "72e9442d66796a9a": "Vincula ao enviar",
+  "dbf30432626b9014": ["Vai para ", ["machine"], " no próximo envio"],
+  "bcf1025a64468ca6": "Vai para outra máquina no próximo envio",
+  "8e4f4a8e430c7ff1": "Não foi possível remover a mensagem da fila",
+  "d7e7855f6e0e9506": "Anexe os arquivos novamente",
+  "6d67eab33f77bd0e": ["Mensagem na fila que move esta conversa para ", ["machine"]],
+  "9d8661ea115638b2": ["Roda em ", ["machine"]],
+  "1200991b25505a2a": "Não foi possível enviar a mensagem da fila",
+  "5fbd933792864a50": "Remover da fila e manter a conversa aqui",
+  "a13639131a8975e6": "Enviar novamente",
+  "ed512fa2d9b5afd8": ["Vai para ", ["machine"], " depois deste turno"],
+  "a81c59f6e1864009": "Sua mensagem roda lá quando tudo o que está na fila aqui terminar.",
+  "5585bb00ac93ceac": "A conversa não foi movida, então sua mensagem voltou ao editor sem os anexos.",
+  "903dd0af9be69c75": ["Nenhum endereço alcança ", ["machine"], "."],
+  "380320b1296dc6f1": "A vinculação foi interrompida.",
+  "e9f37ac3272f33db": ["Ir para ", ["machine"], " no próximo envio"],
+  "9033baaf8b679754": ["Nenhum projeto em ", ["machine"], " tem este repositório."],
+  "3bb403727623f546": ["Usar ", ["machine"]],
+  "dc0b07e3e259d614": "Escolha o projeto em que a conversa continua lá.",
+  "b0f38030dd99aa29": [
+    ["count", "plural", { "one": "1 arquivo anexado", "other": [["count"], " arquivos anexados"] }]
+  ],
+  "c61b2a37cfab50ee": "Primeiro responda ao pedido do agente para mover esta conversa.",
+  "78349fbf7367875f": "Primeiro dispense o aviso da mudança que falhou.",
+  "fef001af6be403b4": ["Este app não tem permissão para mover conversas em ", ["machine"], "."],
+  "72c26bdca02da5c8": "Parado. Retome para movê-lo.",
+  "9e6a8bbcdda1e063": ["Uma mudança para ", ["machine"], " já está aguardando."],
+  "d319d23e67468719": "Não foi possível vincular estas máquinas. Tente novamente.",
+  "26da66da93d4efce": [["machine"], " está vinculado a ", ["source"], " com acesso limitado. Dê acesso total em Configurações → Conexões em ", ["machine"], "."],
+  "65b6f949099a9c6e": "Ela respondia a uma mensagem; o editor mantém a resposta que já tinha.",
+  "cd1eb92d29c07d63": "Sua mensagem voltou ao editor",
+  "1ba1efcf8735fb92": ["Ficou um vínculo de ", ["source"], " para ", ["machine"], ". Remova-o em Configurações → Conexões em ", ["source"], "."],
+  "a585da1d1169a9cc": "Sua mensagem voltou para o editor. A transferência ainda pode estar na fila; se estiver, remova-a da fila.",
+  "0b96bf612968d405": "vincula as duas máquinas com acesso total",
+  "18daec31dd02f689": ["Este app não consegue verificar se ", ["machine"], " pode ler \"", ["title"], "\". Remova-o para enviar."],
+  "b3266b70fd76bdac": [["machine"], " não tem um nome https ou Tailscale ao qual ", ["source"], " possa se vincular."]
 }

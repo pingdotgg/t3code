@@ -12814,5 +12814,32 @@
   "0ee67c40e79362f8": "Pasta de trabalho ausente",
   "2df76011417604dd": "Esta conversa continuará em uma pasta vazia. O histórico permanece aqui.",
   "9ed416604a3e6a5f": "O histórico da conversa é mantido. Os arquivos ficam na pasta atual.",
-  "6837963e9a802a65": "Pasta atual"
+  "6837963e9a802a65": "Pasta atual",
+  "27a7a3673418f3a2": ["Atualize o mTalk em ", ["machine"]],
+  "fd3efa53e1612a1a": [
+    "Não há ",
+    ["provider"],
+    " em ",
+    ["machine"],
+    ". Troque de modelo primeiro."
+  ],
+  "f922ff76358c424b": "Este dispositivo não pode vincular estas máquinas.",
+  "bb7a0958be9b43a3": [["source"], " não tem um endereço para ", ["machine"], "."],
+  "4bf9a0873b2618c8": ["Verificando ", ["machine"], "…"],
+  "5a2706142f66dcab": [["machine"], " não pode mais receber esta conversa."],
+  "8dfead3c3cd6c294": ["Escolha um projeto em ", ["machine"], "."],
+  "ed512fa2d9b5afd8": ["Vai para ", ["machine"], " depois deste turno"],
+  "a81c59f6e1864009": "Sua mensagem roda lá quando tudo o que está na fila aqui terminar.",
+  "5fbd933792864a50": "Remover da fila e manter a conversa aqui",
+  "72c26bdca02da5c8": "Parado. Retome para movê-lo.",
+  "26da66da93d4efce": [
+    ["machine"],
+    " está vinculado a ",
+    ["source"],
+    " com acesso limitado. Dê acesso total em Configurações → Conexões em ",
+    ["machine"],
+    "."
+  ],
+  "409edf4c41cb0f96": "Sua mensagem não foi enviada. Ela volta ao editor no computador ou na web.",
+  "b3266b70fd76bdac": [["machine"], " não tem um nome https ou Tailscale ao qual ", ["source"], " possa se vincular."]
 }

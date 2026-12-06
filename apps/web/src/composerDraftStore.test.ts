@@ -809,11 +809,76 @@ describe("composerDraftStore context persistence", () => {
       const saved = JSON.parse(sharedStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY) as string);
       expect(saved.state.draftsByThreadKey[scopedThreadKey(betaRef)]?.prompt).toBe("beta draft");
       expect(saved.state.draftsByThreadKey[scopedThreadKey(alphaRef)]?.prompt).toBe("alpha draft");
+
+      // A move's message the other tab took back stays taken back when this tab, which has not
+      // heard of it, writes the same thread's draft.
+      const movedRef = scopeThreadRef(TEST_ENVIRONMENT_ID, ThreadId.make("moved-thread"));
+      otherTab.useComposerDraftStore.getState().claimReturnedMoveMessage(movedRef, "message-a");
+      await vi.advanceTimersByTimeAsync(300);
+      thisTab.useComposerDraftStore.getState().setPrompt(movedRef, "typed here");
+      await vi.advanceTimersByTimeAsync(300);
+      const afterMove = JSON.parse(sharedStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY) as string);
+      expect(afterMove.state.draftsByThreadKey[scopedThreadKey(movedRef)]).toMatchObject({
+        prompt: "typed here",
+        returnedMoveMessageIds: ["message-a"],
+      });
     } finally {
       vi.useRealTimers();
       vi.unstubAllGlobals();
       vi.resetModules();
     }
+  });
+});
+
+describe("composerDraftStore machine pick", () => {
+  const threadRef = scopeThreadRef(TEST_ENVIRONMENT_ID, ThreadId.make("machine-pick"));
+  const pick = {
+    environmentId: EnvironmentId.make("environment-box"),
+    label: "Box",
+    linksOnSend: true as const,
+  };
+
+  beforeEach(resetComposerDraftStore);
+
+  // The pick waits with the thread's draft for its next message, as a model pick does.
+  it("outlives a sent message's content and a reload, and goes when cleared", () => {
+    const store = useComposerDraftStore.getState();
+    store.setMachinePick(threadRef, pick);
+    expect(store.claimReturnedMoveMessage(threadRef, "message-1")).toBe(true);
+    store.setPrompt(threadRef, "Run it on the box");
+    store.clearComposerContent(threadRef);
+    const merge = useComposerDraftStore.persist.getOptions().merge!;
+    const reloaded = merge(
+      JSON.parse(
+        JSON.stringify(partializeComposerDraftStoreState(useComposerDraftStore.getState())),
+      ),
+      useComposerDraftStore.getInitialState(),
+    );
+    expect(reloaded.draftsByThreadKey[scopedThreadKey(threadRef)]).toMatchObject({
+      prompt: "",
+      machinePick: pick,
+      returnedMoveMessageIds: ["message-1"],
+    });
+
+    store.setMachinePick(threadRef, null);
+    expect(useComposerDraftStore.getState().getComposerDraft(threadRef)?.machinePick).toBe(
+      undefined,
+    );
+  });
+
+  // Whoever gives a move's message back checks and records it in one step.
+  it("gives each move's message back once, until the thread moves away", () => {
+    const store = useComposerDraftStore.getState();
+    expect(store.claimReturnedMoveMessage(threadRef, "message-1")).toBe(true);
+    expect(store.claimReturnedMoveMessage(threadRef, "message-2")).toBe(true);
+    // A newer move, or a cleared pick, takes no earlier record away.
+    store.setMachinePick(threadRef, pick);
+    store.setMachinePick(threadRef, null);
+    expect(store.claimReturnedMoveMessage(threadRef, "message-1")).toBe(false);
+    expect(store.claimReturnedMoveMessage(threadRef, "message-2")).toBe(false);
+    store.setMachinePick(threadRef, pick);
+    store.forgetThreadMove(threadRef);
+    expect(useComposerDraftStore.getState().getComposerDraft(threadRef)).toBeNull();
   });
 });
 

@@ -3,6 +3,7 @@ import { ProviderInstanceId, type ModelCapabilities } from "@t3tools/contracts";
 
 import {
   applyClaudePromptEffortPrefix,
+  stripClaudePromptEffortPrefix,
   buildExplicitProviderOptionSelectionsFromDescriptors,
   buildProviderOptionSelectionsFromDescriptors,
   createModelCapabilities,
@@ -168,6 +169,15 @@ describe("descriptor helpers", () => {
       instanceId: "codex",
       model: "gpt-5.4",
     });
+  });
+});
+
+describe("stripClaudePromptEffortPrefix", () => {
+  // A sent message returned to the composer shows what its user wrote, not the prefix.
+  it("undoes the prefix and nothing else", () => {
+    const sent = applyClaudePromptEffortPrefix("Fix the flaky test", "ultrathink");
+    expect(stripClaudePromptEffortPrefix(sent)).toBe("Fix the flaky test");
+    expect(stripClaudePromptEffortPrefix("Ultrathink: about this")).toBe("Ultrathink: about this");
   });
 });
 

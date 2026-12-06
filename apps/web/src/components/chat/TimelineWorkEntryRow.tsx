@@ -1,4 +1,6 @@
 import { TimelinePendingApprovalRow } from "./TimelinePendingApprovalRow";
+import { THREAD_MOVE_MESSAGE_NOT_SENT_CODE } from "@t3tools/contracts";
+import { ResendMovedMessage } from "./ResendMovedMessage";
 import { WorkLogDetails, WorkLogRow } from "./WorkLog";
 import {
   getQuestionAnswerPreview,
@@ -475,6 +477,12 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
               <ExternalLinkIcon aria-hidden />
             </Button>
           </div>
+        ) : null}
+        {item.runId === null && item.failure.code === THREAD_MOVE_MESSAGE_NOT_SENT_CODE ? (
+          <ResendMovedMessage
+            environmentId={ctx.activeThreadEnvironmentId}
+            threadId={item.threadId}
+          />
         ) : null}
         {retryRunId !== null && onRetryWorkspacePreparation ? (
           <div className="ms-7 pb-1">

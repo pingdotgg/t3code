@@ -46,6 +46,13 @@ import {
   type BranchToolbarBranchSelectorHandle,
 } from "./BranchToolbarBranchSelector";
 import { BranchToolbarEnvironmentSelector } from "./BranchToolbarEnvironmentSelector";
+import type { MachinePickControl } from "./chat/useComposerMachinePick";
+import {
+  machinePickCanRetry,
+  MachinePickCurrentBody,
+  MachinePickRowBody,
+  MachinePickStatus,
+} from "./chat/MachinePickRows";
 import { openAddProjectToMachine } from "./AddProjectToMachineDialog";
 import { type AddProjectTarget, useAddProjectTargets } from "../hooks/useAddProjectTargets";
 import { BranchToolbarEnvModeSelector } from "./BranchToolbarEnvModeSelector";
@@ -119,6 +126,8 @@ interface BranchToolbarProps {
   trailing?: ReactNode;
   availableEnvironments?: readonly EnvironmentOption[];
   onEnvironmentChange?: (environmentId: EnvironmentId) => void;
+  /** On a started thread: the machine its next message moves it to. */
+  machinePick?: MachinePickControl | null;
 }
 
 function showWorkspaceContextMenu(event: ReactMouseEvent, workspacePath: string) {
@@ -179,6 +188,7 @@ interface RunContextSelectorProps {
   onUsePreviousWorktree: () => void;
   addTargets: readonly AddProjectTarget[];
   onAddToMachine: (environmentId: EnvironmentId) => void;
+  machinePick: MachinePickControl | null;
 }
 
 const RunContextSelector = memo(function RunContextSelector({
@@ -203,12 +213,24 @@ const RunContextSelector = memo(function RunContextSelector({
   onUsePreviousWorktree,
   addTargets,
   onAddToMachine,
+  machinePick,
 }: RunContextSelectorProps) {
   const gt = useGT();
   const m = useMessages();
   const composerFloatingLayerProps = useComposerMenuProps();
-  const activeEnvironment =
+  const currentEnvironment =
     availableEnvironments?.find((env) => env.environmentId === environmentId) ?? null;
+  const pickedRow = machinePick?.rows?.find((row) => row.environmentId === machinePick.picked);
+  // A picked machine shows in place of the current one until the next message moves the thread.
+  const activeEnvironment =
+    machinePick?.pickedLabel != null && currentEnvironment !== null
+      ? {
+          ...currentEnvironment,
+          label: machinePick.pickedLabel,
+          machine: pickedRow?.machine ?? currentEnvironment.machine,
+        }
+      : currentEnvironment;
+  const machineMenu = envLocked && machinePick != null;
   // A folder no worktree can come from runs threads in place, whatever mode was requested.
   const forceNewWorktree = offersWorkspaceModes && requestedForceNewWorktree;
   const effectiveEnvMode = offersWorkspaceModes ? requestedEnvMode : "local";
@@ -227,7 +249,9 @@ const RunContextSelector = memo(function RunContextSelector({
         : resolveCurrentWorkspaceLabel(activeWorktreePath, m);
   const isPanel = displayMode === "panel";
   const workspaceModesLocked = envModeLocked || !offersWorkspaceModes;
-  const isLocked = envLocked || (workspaceModesLocked && (!isPanel || !showEnvironmentPicker));
+  const isLocked = machineMenu
+    ? false
+    : envLocked || (workspaceModesLocked && (!isPanel || !showEnvironmentPicker));
   const workspacePath =
     forceNewWorktree || (effectiveEnvMode === "worktree" && !activeWorktreePath)
       ? null
@@ -311,7 +335,7 @@ const RunContextSelector = memo(function RunContextSelector({
   }
 
   return (
-    <Menu>
+    <Menu {...(machineMenu ? { onOpenChange: machinePick.onOpenChange } : {})}>
       <MenuTrigger
         render={isPanel ? <ThreadDetailsControl part="select" /> : <ComposerControl size="xs" />}
         className={isPanel ? undefined : "min-w-0 max-w-[48%] flex-initial justify-start"}
@@ -334,7 +358,7 @@ const RunContextSelector = memo(function RunContextSelector({
         }
         data-composer-context-control
         data-composer-shortcut={[
-          showEnvironmentPicker && !envLocked ? "composer.host" : "",
+          (showEnvironmentPicker && !envLocked) || machineMenu ? "composer.host" : "",
           !workspaceModesLocked ? "composer.workspace" : "",
         ].join(" ")}
       >
@@ -352,8 +376,13 @@ const RunContextSelector = memo(function RunContextSelector({
         }
         {...(!isPanel ? composerFloatingLayerProps : {})}
       >
-        {availableEnvironments &&
-        ((showEnvironmentPicker && onEnvironmentChange) || addTargets.length > 0) ? (
+        {machineMenu ? (
+          <>
+            <MachinePickMenuGroup control={machinePick} current={currentEnvironment} />
+            {offersWorkspaceModes ? <MenuSeparator /> : null}
+          </>
+        ) : availableEnvironments &&
+          ((showEnvironmentPicker && onEnvironmentChange) || addTargets.length > 0) ? (
           <>
             <MenuGroup>
               <MenuGroupLabel>
@@ -665,6 +694,7 @@ export const BranchToolbar = memo(function BranchToolbar({
   availableEnvironments,
   onEnvironmentChange,
   trailing,
+  machinePick = null,
 }: BranchToolbarProps) {
   const m = useMessages();
   const branchSelectorRef = useRef<BranchToolbarBranchSelectorHandle>(null);
@@ -728,10 +758,12 @@ export const BranchToolbar = memo(function BranchToolbar({
     availableEnvironments?.find((env) => env.environmentId === environmentId) ?? null;
   // Started threads get no handler but still show which machine they run on,
   // matching the strip visibility ChatView computes from the same inputs.
-  const showEnvironmentIndicator = shouldShowEnvironmentIndicator({
-    activeEnvironment: activeEnvironmentOption,
-    canPickEnvironment: hasMultipleEnvironments,
-  });
+  const showEnvironmentIndicator =
+    (envLocked && machinePick !== null) ||
+    shouldShowEnvironmentIndicator({
+      activeEnvironment: activeEnvironmentOption,
+      canPickEnvironment: hasMultipleEnvironments,
+    });
   const [attachStrip, labelsOverflow] = useLabelsOverflow();
   const plainProjectBaseBranch = useWorktreeBaseBranch(activeProject ?? null);
 
@@ -771,6 +803,7 @@ export const BranchToolbar = memo(function BranchToolbar({
             onUsePreviousWorktree={onUsePreviousWorktree}
             addTargets={addTargets}
             onAddToMachine={onAddToMachine}
+            machinePick={machinePick}
           />
         ) : null}
         {panelSection !== "workspace" ? (
@@ -823,6 +856,7 @@ export const BranchToolbar = memo(function BranchToolbar({
             onUsePreviousWorktree={onUsePreviousWorktree}
             addTargets={addTargets}
             onAddToMachine={onAddToMachine}
+            machinePick={machinePick}
           />
         </div>
       ) : null}
@@ -844,6 +878,7 @@ export const BranchToolbar = memo(function BranchToolbar({
                 availableEnvironments={availableEnvironments}
                 {...(showEnvironmentPicker ? { onEnvironmentChange } : {})}
                 {...(addTargets.length > 0 ? { onAddToMachine: () => onAddToMachine(null) } : {})}
+                machinePick={machinePick}
               />
               {showGitControls ? (
                 <Separator
@@ -911,3 +946,48 @@ export const BranchToolbar = memo(function BranchToolbar({
     </ComposerSurface.ContextStrip>
   );
 });
+
+/** The run-context menu's machines on a started thread: the pick moves it with the next message. */
+export function MachinePickMenuGroup(props: {
+  readonly control: MachinePickControl;
+  readonly current: EnvironmentOption | null;
+}) {
+  const { control, current } = props;
+  const currentValue = "machine:current";
+  return (
+    <MenuGroup className="max-w-80">
+      <MenuGroupLabel>
+        <T>Run on</T>
+      </MenuGroupLabel>
+      <MenuRadioGroup
+        value={control.picked ?? currentValue}
+        onValueChange={(value) =>
+          value === currentValue ? control.onKeepHere() : control.onPick(value as EnvironmentId)
+        }
+      >
+        <MenuRadioItem value={currentValue} closeOnClick>
+          <MachinePickCurrentBody control={control} current={current} />
+        </MenuRadioItem>
+        <MachinePickStatus control={control} />
+        {(control.rows ?? [])
+          .filter((row) => !row.current)
+          .map((row) => (
+            <MenuRadioItem
+              key={row.environmentId}
+              value={row.environmentId}
+              disabled={row.reason !== null}
+              closeOnClick
+            >
+              <MachinePickRowBody row={row} />
+            </MenuRadioItem>
+          ))}
+      </MenuRadioGroup>
+      {/* Outside the radio group, so it is an action the keyboard reaches, not a choice. */}
+      {machinePickCanRetry(control) ? (
+        <MenuItem closeOnClick={false} onClick={control.retry}>
+          <T>Retry</T>
+        </MenuItem>
+      ) : null}
+    </MenuGroup>
+  );
+}
