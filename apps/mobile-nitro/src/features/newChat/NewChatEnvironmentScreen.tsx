@@ -43,7 +43,10 @@ function EnvironmentRow(props: {
   const presentation = useAtomValue(environmentPresentations.presentationAtom(props.environmentId));
   const state = connectionState(useAtomValue(environmentCatalog.stateAtom(props.environmentId)));
   const updateState = useAtomValue(serverEnvironment.updateStateAtom(props.environmentId));
-  const updatingServer = presentation?.entry.enabled === true && updateState.status === "running";
+  const updatingServer =
+    presentation?.entry.enabled === true &&
+    updateState.status === "running" &&
+    presentation.connection.phase !== "connected";
   const diagnosis = updatingServer ? null : connectionDiagnosis(presentation, state, m);
   const connection = presentation?.connection;
   const status = updatingServer

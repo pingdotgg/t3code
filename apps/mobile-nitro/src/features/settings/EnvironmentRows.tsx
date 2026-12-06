@@ -300,7 +300,9 @@ function useConnectionStatus(presentation: EnvironmentPresentation) {
   const phase = presentation.connection.phase;
   const unsupported = phase === "unsupported";
   const enabled = presentation.entry.enabled && !unsupported;
-  const updatingServer = presentation.entry.enabled && updateState.status === "running";
+  // Restarts reset the supervisor's failure on every retry, so its diagnosis would flicker.
+  const updatingServer =
+    presentation.entry.enabled && updateState.status === "running" && phase !== "connected";
   return {
     state,
     unsupported,
