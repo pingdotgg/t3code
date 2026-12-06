@@ -305,8 +305,6 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
           : context.startFromOrigin
             ? m(msg`From ${{ branchName: shownBranch }} (remote)`)
             : m(msg`From ${{ branchName: shownBranch }}`);
-  // Unread refs count as a repository, like apps/mobile, so the controls do not flash disabled.
-  const gitRepo = branchList === null ? !isScratchDraft : isGitRepo;
 
   const environmentControl = (
     <Pressable
@@ -370,7 +368,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
           chevron
         />
       ) : null}
-      {worktree && !gitRepo ? (
+      {worktree && !isGitRepo ? (
         <View layout={{ height: 44, justifyContent: "center", paddingLeft: 8, paddingRight: 8 }}>
           <Text fontSize={14} color={theme.muted} numberOfLines={1} ellipsizeMode="tail">
             {m(msg("Each repository starts from its own default branch"))}
@@ -380,7 +378,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
         <InlineControl
           icon="arrow.triangle.branch"
           label={branchLabel}
-          {...(gitRepo ? { onPress: () => openPicker("NewChatBranch") } : {})}
+          {...(isGitRepo ? { onPress: () => openPicker("NewChatBranch") } : {})}
           chevron
         />
       )}

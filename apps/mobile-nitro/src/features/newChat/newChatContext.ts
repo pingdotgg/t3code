@@ -166,7 +166,8 @@ export function useNewChatContext(draft: NewChatDraft) {
       : NO_RESULT,
   );
   const branchList = AsyncResult.getOrElse(branchesResult, () => null);
-  const isGitRepo = !isScratchDraft && (branchList?.isRepo ?? false);
+  // Unread refs count as a repository, like apps/mobile, so controls stay enabled and offline drafts keep worktree mode.
+  const isGitRepo = !isScratchDraft && (branchList?.isRepo ?? true);
   const currentBranch =
     branchList?.refs.find((branch) => !branch.isRemote && branch.current)?.name ?? null;
   // The default may only exist as origin/<default>, so remote refs count too.
