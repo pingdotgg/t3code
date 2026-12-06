@@ -229,8 +229,36 @@ describe("queued message file edits", () => {
       expect(await store.syncPersistedAttachments(editTarget, [savedPhoto])).toBe("ok");
       await vi.advanceTimersByTimeAsync(1000);
 
-      // 1. Another tab fills threadTarget in durable storage to 100 attachments.
+      // 1a. Another tab puts a prompt (with 0 attachments, below capacity) into threadTarget in
+      // durable storage. Recovery must report "occupied" and preserve both drafts untouched.
       const threadKey = scopedThreadKey(threadTarget);
+      const rawPromptOnly = JSON.parse(sharedStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY) as string);
+      rawPromptOnly.state.draftsByThreadKey[threadKey] = {
+        prompt: "Tab B concurrent destination prompt",
+        attachments: [],
+      };
+      sharedStorage.setItem(COMPOSER_DRAFT_STORAGE_KEY, JSON.stringify(rawPromptOnly));
+
+      const occupiedPromptResult = queuedMod.recoverQueuedMessageEdit({
+        editTarget,
+        threadTarget,
+        originalText: "Original message",
+        originalReplyTo: null,
+      });
+      expect(occupiedPromptResult).toBe("occupied");
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(store.getComposerDraft(editTarget)?.persistedAttachments).toEqual([savedPhoto]);
+      const storedAfterPromptOccupied = JSON.parse(
+        sharedStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY) as string,
+      );
+      expect(storedAfterPromptOccupied.state.draftsByThreadKey[threadKey]?.prompt).toBe(
+        "Tab B concurrent destination prompt",
+      );
+      expect(storedAfterPromptOccupied.state.draftsByThreadKey[editTarget]?.attachments).toEqual([
+        savedPhoto,
+      ]);
+
+      // 1b. Another tab fills threadTarget in durable storage to 100 attachments.
       const raw = JSON.parse(sharedStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY) as string);
       raw.state.draftsByThreadKey[threadKey] = {
         prompt: "Tab B full destination",
@@ -250,7 +278,7 @@ describe("queued message file edits", () => {
         originalText: "Original message",
         originalReplyTo: null,
       });
-      expect(overflowResult).toBe("limit");
+      expect(overflowResult).toBe("occupied");
       await vi.advanceTimersByTimeAsync(1000);
 
       // Source queued edit and its saved photo remain intact in both memory and durable storage.

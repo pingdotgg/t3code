@@ -154,6 +154,7 @@ import {
   resolveMultipleModelTargets,
   prepareTurnAttachments,
   restoreComposerDraft,
+  syncRestoredComposerDraftRefs,
 } from "./chatViewSend";
 import type {
   EnvironmentProject,
@@ -748,10 +749,13 @@ export function useComposerSend(input: ComposerSendInput) {
           if (image.previewUrl.startsWith("blob:")) URL.revokeObjectURL(image.previewUrl);
         }
         if (!startedOk && currentRouteThreadKeyRef.current === routeThreadKey) {
-          const prompt =
-            useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)?.prompt ??
-            promptAtSend;
-          promptRef.current = prompt;
+          const prompt = syncRestoredComposerDraftRefs({
+            draftTarget: composerDraftTarget,
+            promptRef,
+            composerImagesRef,
+            composerFilesRef,
+            composerTerminalContextsRef,
+          });
           composerRef.current?.resetCursorState({ prompt });
         }
         return;
@@ -1877,17 +1881,15 @@ export function useComposerSend(input: ComposerSendInput) {
           }),
         );
       } else {
-        const retryComposerImages = restoreComposerDraft(composerDraftTarget, sendSnapshot);
+        restoreComposerDraft(composerDraftTarget, sendSnapshot);
         if (currentRouteThreadKeyRef.current === routeThreadKey) {
-          const restoredDraft = useComposerDraftStore
-            .getState()
-            .getComposerDraft(composerDraftTarget);
-          const restoredPrompt = restoredDraft?.prompt ?? sendSnapshot.draftText;
-          promptRef.current = restoredPrompt;
-          composerImagesRef.current = restoredDraft?.images ?? retryComposerImages;
-          composerFilesRef.current = restoredDraft?.files ?? composerFilesSnapshot;
-          composerTerminalContextsRef.current =
-            restoredDraft?.terminalContexts ?? composerTerminalContextsSnapshot;
+          const restoredPrompt = syncRestoredComposerDraftRefs({
+            draftTarget: composerDraftTarget,
+            promptRef,
+            composerImagesRef,
+            composerFilesRef,
+            composerTerminalContextsRef,
+          });
           composerRef.current?.resetCursorState({
             cursor: collapseExpandedComposerCursor(restoredPrompt, restoredPrompt.length),
             prompt: restoredPrompt,

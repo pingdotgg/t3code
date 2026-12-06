@@ -5,6 +5,7 @@ import { act, render } from "../../../test/render";
 import {
   COMPOSER_DRAFT_STORAGE_KEY,
   DraftId,
+  flushComposerDraftPersistence,
   hydrateImagesFromPersisted,
   useComposerDraftStore,
 } from "../../composerDraftStore";
@@ -519,4 +520,336 @@ it("keeps the stash entry and saved uploads intact when draft storage reads or w
   expect(restored?.images.map((image) => image.id)).toEqual([stashedImage!.id]);
   expect(promptRef.current).toContain(fileRef);
   expect(uploadMocks.releasePersistedAttachmentUpload).not.toHaveBeenCalled();
+});
+
+it("preserves text-only stash on quota failure, rejects conflicting stored photo bytes, and preserves concurrent tab prompts across restores and rollbacks", async () => {
+  uploadMocks.releasePersistedAttachmentUpload.mockReset();
+  const targetTextOnly = DraftId.make("stash-text-only-quota");
+  const targetConflict = DraftId.make("stash-photo-conflict");
+  const targetMerge = DraftId.make("stash-concurrent-merge");
+  const environmentId = EnvironmentId.make("stash-env");
+
+  const cleanupDraft = (target: ReturnType<typeof DraftId.make>) => {
+    useComposerDraftStore.getState().clearComposerContent(target);
+    flushComposerDraftPersistence();
+    const raw = window.localStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      delete parsed.state.draftsByThreadKey[target];
+      window.localStorage.setItem(COMPOSER_DRAFT_STORAGE_KEY, JSON.stringify(parsed));
+    }
+  };
+  using _cleanup = {
+    [Symbol.dispose]: () => {
+      cleanupDraft(targetTextOnly);
+      cleanupDraft(targetConflict);
+      cleanupDraft(targetMerge);
+      useAttachmentUploadStore.setState({ uploadsByImageId: {} });
+      writePromptStashStorageForTest("");
+      removeLocalStorageItem(PROMPT_STASH_STORAGE_KEY);
+    },
+  };
+
+  // 1. Text-only stash restore must survive a quota failure without being taken from the stash.
+  const textPromptRef = { current: "Important text-only prompt" };
+  await using textScreen = await render(
+    <ToastProvider timeout={0}>
+      <RestoreHarness input={queuedEditInput(targetTextOnly, textPromptRef)} />
+    </ToastProvider>,
+  );
+  await act(pressStashShortcut);
+  await vi.waitFor(() => {
+    expect(usePromptStashStore.getState().entries.map((entry) => entry.prompt)).toEqual([
+      "Important text-only prompt",
+    ]);
+  });
+  expect(textPromptRef.current).toBe("");
+  flushComposerDraftPersistence();
+
+  const originalSetItem = Storage.prototype.setItem;
+  let quotaMode: "off" | "all" | "large-only" = "all";
+  using _setItemSpy = vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (
+    this: Storage,
+    key: string,
+    value: string,
+  ) {
+    if (key === COMPOSER_DRAFT_STORAGE_KEY) {
+      if (quotaMode === "all") {
+        throw new DOMException("Quota exceeded", "QuotaExceededError");
+      }
+      if (quotaMode === "large-only" && value.includes("data:image/png;base64,")) {
+        throw new DOMException("Quota exceeded", "QuotaExceededError");
+      }
+    }
+    return originalSetItem.call(this, key, value);
+  });
+
+  await act(() => {
+    textScreen.container.querySelector("button")!.click();
+  });
+  await vi.waitFor(() => {
+    expect(document.body.textContent).toContain("Local storage is unavailable or full.");
+  });
+  expect(usePromptStashStore.getState().entries.map((entry) => entry.prompt)).toEqual([
+    "Important text-only prompt",
+  ]);
+  expect(textPromptRef.current).toBe("");
+  expect(useComposerDraftStore.getState().getComposerDraft(targetTextOnly)).toBeNull();
+
+  // 2. Once quota clears AND Tab B saves a concurrent prompt to storage, text-only restore merges
+  // instead of overwriting Tab B's prompt.
+  quotaMode = "off";
+  const seedRaw = JSON.parse(
+    window.localStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY) ??
+      JSON.stringify({
+        version: 9,
+        state: {
+          draftsByThreadKey: {},
+          draftThreadsByThreadKey: {},
+          logicalProjectDraftThreadKeyByLogicalProjectKey: {},
+        },
+      }),
+  );
+  seedRaw.state.draftsByThreadKey[targetTextOnly] = {
+    prompt: "Tab B concurrent text",
+    attachments: [],
+  };
+  originalSetItem.call(window.localStorage, COMPOSER_DRAFT_STORAGE_KEY, JSON.stringify(seedRaw));
+
+  await act(() => {
+    textScreen.container.querySelector("button")!.click();
+  });
+  await vi.waitFor(() => {
+    expect(usePromptStashStore.getState().entries).toEqual([]);
+  });
+  expect(textPromptRef.current).toBe("Tab B concurrent text\n\nImportant text-only prompt");
+  const persistedTextMerge = JSON.parse(
+    window.localStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY) as string,
+  );
+  expect(persistedTextMerge.state.draftsByThreadKey[targetTextOnly]?.prompt).toBe(
+    "Tab B concurrent text\n\nImportant text-only prompt",
+  );
+
+  // 3. Conflicting stored photo bytes under the same ID keep the stash entry intact and preserve
+  // Tab B's stored photo bytes and prompt.
+  const conflictRecord = {
+    id: "conflict-photo-id",
+    name: "diagram.png",
+    mimeType: "image/png",
+    sizeBytes: 68,
+    dataUrl:
+      "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=",
+  };
+  writePromptStashStorageForTest("");
+  expect(
+    usePromptStashStore.getState().stashEntry({
+      id: "stash-conflict-entry",
+      createdAt: "2026-04-01T00:00:00.000Z",
+      prompt: "Stashed conflict prompt",
+      attachments: [conflictRecord],
+      droppedImageNames: [],
+      unreadableImageNames: [],
+    }).written,
+  ).toBe(true);
+  const conflictRaw = JSON.parse(window.localStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY) as string);
+  const tabBPhotoRecord = {
+    ...conflictRecord,
+    dataUrl: "data:image/png;base64,VEFCQl9CWVRFUw==",
+  };
+  conflictRaw.state.draftsByThreadKey[targetConflict] = {
+    prompt: "Tab B conflict prompt",
+    attachments: [tabBPhotoRecord],
+  };
+  originalSetItem.call(
+    window.localStorage,
+    COMPOSER_DRAFT_STORAGE_KEY,
+    JSON.stringify(conflictRaw),
+  );
+
+  const conflictPromptRef = { current: "" };
+  await using conflictScreen = await render(
+    <ToastProvider timeout={0}>
+      <RestoreHarness input={queuedEditInput(targetConflict, conflictPromptRef)} />
+    </ToastProvider>,
+  );
+  await act(() => {
+    conflictScreen.container.querySelector("button")!.click();
+  });
+  await vi.waitFor(() => {
+    expect(document.body.textContent).toContain(
+      "Browser storage is unavailable, so the change was not kept.",
+    );
+  });
+  expect(usePromptStashStore.getState().entries.map((entry) => entry.id)).toEqual([
+    "stash-conflict-entry",
+  ]);
+  expect(conflictPromptRef.current).toBe("");
+  expect(useComposerDraftStore.getState().getComposerDraft(targetConflict)).toBeNull();
+  const persistedAfterConflict = JSON.parse(
+    window.localStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY) as string,
+  );
+  expect(persistedAfterConflict.state.draftsByThreadKey[targetConflict]).toEqual({
+    prompt: "Tab B conflict prompt",
+    attachments: [tabBPhotoRecord],
+  });
+
+  // 4. File + photo restore hitting quota on the photo preserves Tab B's stored draft untouched,
+  // and a photo-only restore on recovery merges with Tab B's concurrent prompt instead of overwriting.
+  const mergeFile = {
+    id: "merge-stash-file",
+    name: "spec.txt",
+    mimeType: "text/plain",
+    sizeBytes: 4,
+    attachmentId: "upload-merge-stash-file",
+    environmentId,
+  };
+  const mergePhoto = {
+    id: "merge-stash-photo",
+    name: "snap.png",
+    mimeType: "image/png",
+    sizeBytes: 68,
+    dataUrl:
+      "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=",
+  };
+  writePromptStashStorageForTest("");
+  expect(
+    usePromptStashStore.getState().stashEntry({
+      id: "stash-file-and-photo",
+      createdAt: "2026-04-01T00:00:00.000Z",
+      prompt: "File and photo note",
+      files: [mergeFile],
+      attachments: [mergePhoto],
+      droppedImageNames: [],
+      unreadableImageNames: [],
+    }).written,
+  ).toBe(true);
+  const mergeRaw = JSON.parse(window.localStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY) as string);
+  mergeRaw.state.draftsByThreadKey[targetMerge] = {
+    prompt: "Tab B important draft",
+    attachments: [],
+  };
+  originalSetItem.call(window.localStorage, COMPOSER_DRAFT_STORAGE_KEY, JSON.stringify(mergeRaw));
+
+  quotaMode = "large-only";
+  const mergePromptRef = { current: "" };
+  await using mergeScreen = await render(
+    <ToastProvider timeout={0}>
+      <RestoreHarness input={queuedEditInput(targetMerge, mergePromptRef)} />
+    </ToastProvider>,
+  );
+  await act(() => {
+    mergeScreen.container.querySelector("button")!.click();
+  });
+  await vi.waitFor(() => {
+    expect(document.body.textContent).toContain("Local storage is unavailable or full.");
+  });
+  expect(usePromptStashStore.getState().entries.map((entry) => entry.id)).toEqual([
+    "stash-file-and-photo",
+  ]);
+  const persistedAfterFilePhotoQuota = JSON.parse(
+    window.localStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY) as string,
+  );
+  expect(persistedAfterFilePhotoQuota.state.draftsByThreadKey[targetMerge]).toEqual({
+    prompt: "Tab B important draft",
+    attachments: [],
+  });
+  expect(uploadMocks.releasePersistedAttachmentUpload).not.toHaveBeenCalled();
+
+  // Photo-only restore merges with Tab B's concurrent prompt instead of overwriting it.
+  quotaMode = "off";
+  await act(() => {
+    writePromptStashStorageForTest("");
+    expect(
+      usePromptStashStore.getState().stashEntry({
+        id: "stash-photo-only",
+        createdAt: "2026-04-01T00:00:00.000Z",
+        prompt: "",
+        attachments: [mergePhoto],
+        droppedImageNames: [],
+        unreadableImageNames: [],
+      }).written,
+    ).toBe(true);
+  });
+  await act(() => {
+    mergeScreen.container.querySelector("button")!.click();
+  });
+  await vi.waitFor(() => {
+    expect(usePromptStashStore.getState().entries).toEqual([]);
+  });
+  expect(mergePromptRef.current).toBe("Tab B important draft");
+  const persistedAfterPhotoOnly = JSON.parse(
+    window.localStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY) as string,
+  );
+  expect(persistedAfterPhotoOnly.state.draftsByThreadKey[targetMerge]?.prompt).toBe(
+    "Tab B important draft",
+  );
+  expect(
+    persistedAfterPhotoOnly.state.draftsByThreadKey[targetMerge]?.attachments.map(
+      (image: { id: string }) => image.id,
+    ),
+  ).toEqual([mergePhoto.id]);
+});
+
+function DoubleRestoreHarness({ input }: { input: StashInput }) {
+  const { restoreStashEntryStable, stashQueue } = useComposerStash(input);
+  return (
+    <button
+      type="button"
+      onClick={() => {
+        const entry = stashQueue[0]!;
+        void Promise.all([restoreStashEntryStable(entry), restoreStashEntryStable(entry)]);
+      }}
+    >
+      Restore twice
+    </button>
+  );
+}
+
+it("guards overlapping restores of the same photo stash entry so the prompt is not duplicated", async () => {
+  const target = DraftId.make("stash-overlapping-restore");
+  using _cleanup = {
+    [Symbol.dispose]: () => {
+      useComposerDraftStore.getState().clearComposerContent(target);
+      flushComposerDraftPersistence();
+      writePromptStashStorageForTest("");
+      removeLocalStorageItem(PROMPT_STASH_STORAGE_KEY);
+    },
+  };
+  writePromptStashStorageForTest("");
+  expect(
+    usePromptStashStore.getState().stashEntry({
+      id: "stash-overlap-photo-entry",
+      createdAt: "2026-04-01T00:00:00.000Z",
+      prompt: "Restore me only once",
+      attachments: [
+        {
+          id: "overlap-photo",
+          name: "overlap.png",
+          mimeType: "image/png",
+          sizeBytes: 68,
+          dataUrl:
+            "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=",
+        },
+      ],
+      droppedImageNames: [],
+      unreadableImageNames: [],
+    }).written,
+  ).toBe(true);
+  const promptRef = { current: "" };
+  await using screen = await render(
+    <ToastProvider timeout={0}>
+      <DoubleRestoreHarness input={queuedEditInput(target, promptRef)} />
+    </ToastProvider>,
+  );
+
+  await act(() => {
+    screen.container.querySelector("button")!.click();
+  });
+  await vi.waitFor(() => {
+    expect(usePromptStashStore.getState().entries).toEqual([]);
+  });
+  expect(promptRef.current).toBe("Restore me only once");
+  expect(useComposerDraftStore.getState().getComposerDraft(target)?.prompt).toBe(
+    "Restore me only once",
+  );
 });

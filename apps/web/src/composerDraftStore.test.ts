@@ -86,10 +86,14 @@ import {
 import {
   buildMessageContext,
   environmentContextRecord,
+  environmentContextReference,
   fileContextReference,
+  previewAnnotationContextReference,
+  reviewCommentContextReference,
   terminalContextReference,
   threadContextReference,
 } from "./lib/composerContextRecords";
+import { questionAttachmentDraftId } from "./questionAttachments";
 import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
 import { formatTerminalContextReference, type TerminalContextDraft } from "./lib/terminalContext";
 import { createDeferredStorage } from "./lib/storage";
@@ -5278,15 +5282,17 @@ describe("createDeferredStorage", () => {
     const storage = createDeferredStorage(base, throwingSerialize);
     storage.setItem("key", "v1");
     expect(() => storage.flush()).not.toThrow();
+    expect(throwingSerialize).toHaveBeenCalledTimes(1);
 
     const targetWindow = new EventTarget();
+    const failingGetItem = vi.fn(() => {
+      throw new DOMException("Access denied", "SecurityError");
+    });
     const restrictedStorage = {
-      getItem: () => {
+      getItem: failingGetItem,
+      setItem: vi.fn(() => {
         throw new DOMException("Access denied", "SecurityError");
-      },
-      setItem: () => {
-        throw new DOMException("Access denied", "SecurityError");
-      },
+      }),
       removeItem: () => undefined,
     };
     vi.stubGlobal("localStorage", restrictedStorage);
@@ -5297,7 +5303,36 @@ describe("createDeferredStorage", () => {
       draftModule.useComposerDraftStore
         .getState()
         .setPrompt(scopeThreadRef(TEST_ENVIRONMENT_ID, ThreadId.make("restricted")), "hello");
+      const getCallsBeforeUnload = failingGetItem.mock.calls.length;
       expect(() => targetWindow.dispatchEvent(new Event("beforeunload"))).not.toThrow();
+      expect(failingGetItem.mock.calls.length).toBeGreaterThan(getCallsBeforeUnload);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    }
+
+    // Verify beforeunload actually attempts the failing write and swallows QuotaExceededError.
+    const quotaWindow = new EventTarget();
+    const backing = createMemoryStorage();
+    const failingSetItem = vi.fn((_key: string, _value: string) => {
+      throw new DOMException("Quota exceeded", "QuotaExceededError");
+    });
+    const quotaStorage = {
+      getItem: (key: string) => backing.getItem(key),
+      setItem: failingSetItem,
+      removeItem: (key: string) => backing.removeItem(key),
+    };
+    vi.stubGlobal("localStorage", quotaStorage);
+    vi.stubGlobal("window", quotaWindow);
+    vi.resetModules();
+    try {
+      const draftModule = await import("./composerDraftStore");
+      draftModule.useComposerDraftStore
+        .getState()
+        .setPrompt(scopeThreadRef(TEST_ENVIRONMENT_ID, ThreadId.make("quota-unload")), "unsaved");
+      expect(failingSetItem).not.toHaveBeenCalled();
+      expect(() => quotaWindow.dispatchEvent(new Event("beforeunload"))).not.toThrow();
+      expect(failingSetItem).toHaveBeenCalledTimes(1);
     } finally {
       vi.unstubAllGlobals();
       vi.resetModules();
@@ -5780,6 +5815,255 @@ describe("composerDraftStore merged limits, quota rollbacks, and concurrent prom
       expect(reloaded?.prompt.includes(ctx.contextId)).toBe(
         reloaded?.threadContexts.some((c) => c.contextId === ctx.contextId),
       );
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    }
+  });
+
+  it("returns storage failure from syncPersistedAttachments and appendPersistedAttachments when stored photo bytes conflict", async () => {
+    const sharedStorage = createMemoryStorage();
+    vi.stubGlobal("localStorage", sharedStorage);
+    vi.stubGlobal("window", new EventTarget());
+    vi.useFakeTimers();
+    vi.resetModules();
+    try {
+      const load = async () => {
+        vi.resetModules();
+        return await import("./composerDraftStore");
+      };
+      const threadRef = scopeThreadRef(TEST_ENVIRONMENT_ID, ThreadId.make("photo-conflict-status"));
+      const tabAMod = await load();
+      const tabBMod = await load();
+      const tabAStore = tabAMod.useComposerDraftStore.getState();
+      const tabBStore = tabBMod.useComposerDraftStore.getState();
+      const tabBRecord = {
+        id: "shared-photo-id",
+        name: "photo.png",
+        mimeType: "image/png",
+        sizeBytes: 4,
+        dataUrl: "data:image/png;base64,VEFCQg==",
+      };
+      const [tabBPhoto] = tabBMod.hydrateImagesFromPersisted([tabBRecord]);
+      tabBStore.addImages(threadRef, [tabBPhoto!]);
+      expect(await tabBStore.syncPersistedAttachments(threadRef, [tabBRecord])).toBe("ok");
+
+      const tabARecord = {
+        id: "shared-photo-id",
+        name: "photo.png",
+        mimeType: "image/png",
+        sizeBytes: 4,
+        dataUrl: "data:image/png;base64,VEFCQQ==",
+      };
+      const [tabAPhoto] = tabAMod.hydrateImagesFromPersisted([tabARecord]);
+      tabAStore.addImages(threadRef, [tabAPhoto!]);
+      expect(
+        await tabAStore.appendPersistedAttachments(threadRef, [tabAPhoto!], [tabARecord]),
+      ).toBe("storage");
+      expect(tabAStore.getComposerDraft(threadRef)?.nonPersistedImageIds).toContain(
+        "shared-photo-id",
+      );
+
+      // Tab B's stored bytes remain untouched in durable storage.
+      const reloaded = (await load()).useComposerDraftStore.getState().getComposerDraft(threadRef);
+      expect(reloaded?.persistedAttachments).toEqual([tabBRecord]);
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    }
+  });
+
+  it("enforces the request-wide 100-attachment limit across sibling questions during deferred persistence", async () => {
+    const sharedStorage = createMemoryStorage();
+    let failWrites = false;
+    const flakyStorage = {
+      getItem: (key: string) => sharedStorage.getItem(key),
+      setItem: (key: string, value: string) => {
+        if (failWrites && key === COMPOSER_DRAFT_STORAGE_KEY) {
+          throw new DOMException("Quota exceeded", "QuotaExceededError");
+        }
+        sharedStorage.setItem(key, value);
+      },
+      removeItem: (key: string) => sharedStorage.removeItem(key),
+    };
+    vi.stubGlobal("localStorage", flakyStorage);
+    vi.stubGlobal("window", new EventTarget());
+    vi.useFakeTimers();
+    vi.resetModules();
+    try {
+      const load = async () => {
+        vi.resetModules();
+        return (await import("./composerDraftStore")).useComposerDraftStore.getState();
+      };
+      const threadId = ThreadId.make("question-deferred-cap");
+      const requestId = "req-deferred-cap";
+      const q1 = questionAttachmentDraftId(TEST_ENVIRONMENT_ID, threadId, requestId, "q1");
+      const q2 = questionAttachmentDraftId(TEST_ENVIRONMENT_ID, threadId, requestId, "q2");
+      const q3 = questionAttachmentDraftId(TEST_ENVIRONMENT_ID, threadId, requestId, "q3");
+
+      // Seed 99 attachments in q1.
+      const seed = await load();
+      const seedFiles: ComposerFileAttachment[] = Array.from(
+        { length: PROVIDER_SEND_TURN_MAX_ATTACHMENTS - 1 },
+        (_, index) => ({
+          type: "file",
+          id: `seed-q1-file-${index}`,
+          name: `seed-${index}.txt`,
+          mimeType: "text/plain",
+          sizeBytes: 4,
+          file: new File(["seed"], `seed-${index}.txt`, { type: "text/plain" }),
+        }),
+      );
+      seed.addFiles(q1, seedFiles, { capacityScopeTargets: [q1, q2, q3] });
+      await vi.advanceTimersByTimeAsync(400);
+
+      const tabA = await load();
+      const tabB = await load();
+
+      // Context-import file write in Tab A hits quota and falls back to memory (non-fail-closed).
+      failWrites = true;
+      const importedFile: ComposerFileAttachment = {
+        type: "file",
+        id: "tab-a-q2-import",
+        name: "imported.txt",
+        mimeType: "text/plain",
+        sizeBytes: 8,
+        file: new File(["imported"], "imported.txt", { type: "text/plain" }),
+      };
+      const addResult = tabA.addFiles(q2, [importedFile], {
+        capacityScopeTargets: [q1, q2, q3],
+      });
+      expect(addResult.addedIds).toEqual([importedFile.id]);
+      expect(tabA.getComposerDraft(q2)?.files.map((f) => f.id)).toEqual([importedFile.id]);
+
+      // Storage recovers and Tab B fills slot 100 in sibling question q3.
+      failWrites = false;
+      const tabBFile: ComposerFileAttachment = {
+        type: "file",
+        id: "tab-b-q3-slot-100",
+        name: "slot100.txt",
+        mimeType: "text/plain",
+        sizeBytes: 7,
+        file: new File(["slot100"], "slot100.txt", { type: "text/plain" }),
+      };
+      expect(
+        tabB.addFiles(q3, [tabBFile], { capacityScopeTargets: [q1, q2, q3] }).addedIds,
+      ).toEqual([tabBFile.id]);
+
+      // Tab A's deferred persistence flushes; total across q1+q2+q3 must never exceed 100.
+      await vi.advanceTimersByTimeAsync(1000);
+      const persisted = JSON.parse(sharedStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY) as string);
+      const q1Draft = persisted.state.draftsByThreadKey[q1];
+      const q2Draft = persisted.state.draftsByThreadKey[q2];
+      const q3Draft = persisted.state.draftsByThreadKey[q3];
+      const totalPersisted =
+        (q1Draft?.attachments?.length ?? 0) +
+        (q1Draft?.files?.length ?? 0) +
+        (q2Draft?.attachments?.length ?? 0) +
+        (q2Draft?.files?.length ?? 0) +
+        (q3Draft?.attachments?.length ?? 0) +
+        (q3Draft?.files?.length ?? 0);
+      expect(totalPersisted).toBe(PROVIDER_SEND_TURN_MAX_ATTACHMENTS);
+      expect(q1Draft?.files).toHaveLength(PROVIDER_SEND_TURN_MAX_ATTACHMENTS - 1);
+      expect(q3Draft?.files?.map((file: { id: string }) => file.id)).toEqual([tabBFile.id]);
+      expect(q2Draft).toBeUndefined();
+    } finally {
+      failWrites = false;
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    }
+  });
+
+  it("merges environmentContexts and all inline context collections into live state in carryDisplacedAnswers", async () => {
+    const sharedStorage = createMemoryStorage();
+    vi.stubGlobal("localStorage", sharedStorage);
+    vi.stubGlobal("window", new EventTarget());
+    vi.useFakeTimers();
+    vi.resetModules();
+    try {
+      const load = async () => {
+        vi.resetModules();
+        return (await import("./composerDraftStore")).useComposerDraftStore.getState();
+      };
+      const targetRef = scopeThreadRef(
+        TEST_ENVIRONMENT_ID,
+        ThreadId.make("carry-displaced-all-contexts"),
+      );
+      const tabA = await load();
+      const tabB = await load();
+
+      const envCtx = environmentContextRecord(EnvironmentId.make("env-remote-vps"), "prod-vps");
+      const threadCtx = threadContextRecord(
+        scopeThreadRef(TEST_ENVIRONMENT_ID, ThreadId.make("thread-ctx-ref")),
+        "Referenced thread",
+      );
+      const reviewComment = {
+        id: "rc-concurrent",
+        sectionId: "file:src/app.ts",
+        sectionTitle: "src/app.ts",
+        filePath: "src/app.ts",
+        startIndex: 1,
+        endIndex: 2,
+        rangeLabel: "L2",
+        text: "Check edge case",
+        diff: "+const ok = true;",
+      };
+      const previewAnnotation: PreviewAnnotationPayload = {
+        id: "ann-concurrent",
+        createdAt: "2026-04-01T00:00:00.000Z",
+        pageUrl: "https://example.test",
+        pageTitle: "Preview",
+        comment: "Alignment off",
+        elements: [],
+        regions: [],
+        strokes: [],
+        styleChanges: [],
+        screenshot: null,
+      };
+      const terminalContext: TerminalContextDraft = {
+        id: "term-concurrent",
+        threadId: targetRef.threadId,
+        createdAt: "2026-04-01T00:00:00.000Z",
+        terminalId: "default",
+        terminalLabel: "Terminal 1",
+        lineStart: 1,
+        lineEnd: 3,
+        text: "error: build failed",
+      };
+
+      const envChip = formatInlineContextReference(environmentContextReference(envCtx));
+      const threadChip = formatInlineContextReference(threadContextReference(threadCtx));
+      const reviewChip = formatInlineContextReference(reviewCommentContextReference(reviewComment));
+      const previewChip = formatInlineContextReference(
+        previewAnnotationContextReference(previewAnnotation),
+      );
+      const termChip = formatInlineContextReference(terminalContextReference(terminalContext));
+
+      tabB.setPrompt(
+        targetRef,
+        `Tab B check ${envChip} ${threadChip} ${reviewChip} ${previewChip} ${termChip}`,
+      );
+      tabB.addEnvironmentContexts(targetRef, [envCtx], { appendReference: false });
+      tabB.addThreadContexts(targetRef, [threadCtx], { appendReference: false });
+      tabB.addReviewComment(targetRef, reviewComment, { appendReference: false });
+      tabB.addPreviewAnnotation(targetRef, previewAnnotation, { appendReference: false });
+      tabB.addTerminalContexts(targetRef, [terminalContext], { appendReference: false });
+      await vi.advanceTimersByTimeAsync(400);
+
+      // Tab A immediately carries displaced answers without reloading first.
+      const carried = tabA.carryDisplacedAnswers(targetRef, ["Displaced answer"]);
+      expect(carried.changed).toBe(true);
+      const liveDraft = tabA.getComposerDraft(targetRef);
+      expect(liveDraft?.prompt).toContain("Tab B check");
+      expect(liveDraft?.prompt).toContain("Displaced answer");
+      expect(liveDraft?.environmentContexts).toEqual([envCtx]);
+      expect(liveDraft?.threadContexts).toEqual([threadCtx]);
+      expect(liveDraft?.reviewComments).toEqual([reviewComment]);
+      expect(liveDraft?.previewAnnotations).toEqual([previewAnnotation]);
+      expect(liveDraft?.terminalContexts).toEqual([terminalContext]);
     } finally {
       vi.useRealTimers();
       vi.unstubAllGlobals();

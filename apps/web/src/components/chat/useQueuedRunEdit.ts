@@ -32,10 +32,13 @@ import {
 } from "@t3tools/shared/composerContextReferences";
 import { restoreTrailingTokenSpace } from "@t3tools/shared/composerInlineTokens";
 import { Atom } from "effect/reactivity";
-import type { RefObject } from "react";
+import { useEffect, type RefObject } from "react";
 import { useAssetUrls } from "../../assets/assetUrls";
 import {
+  composerDraftHasUserContent,
+  DraftId,
   queuedRunEditDraftId,
+  queuedRunEditDraftPrefix,
   useComposerDraftStore,
   type ComposerFileAttachment,
   type ComposerImageAttachment,
@@ -98,6 +101,60 @@ const queuedRunEdits = makeQueuedRunEditStore<EditingQueuedRun>({
   registry: appAtomRegistry,
   label: "web-queued-run-edits",
 });
+
+interface PendingQueuedEditRecovery {
+  readonly runId: RunId;
+  readonly editTarget: ComposerThreadTarget;
+  readonly threadTarget: ComposerThreadTarget;
+  readonly originalText: string;
+  readonly originalModelSelection?: ModelSelection;
+  readonly originalReplyTo: ResponseContextRecord | null;
+  readonly removedExistingAttachment: boolean;
+  readonly existingAttachmentContextIds: ReadonlyArray<string>;
+  readonly reason: "storage" | "limit" | "occupied";
+}
+
+// Tracks edits whose run left the queue but whose move into the thread draft failed (quota,
+// capacity, or another tab's draft) so returning or retrying recovers them instead of stranding.
+const pendingQueuedEditRecoveriesAtom = Atom.make<
+  Readonly<Record<string, PendingQueuedEditRecovery>>
+>({}).pipe(Atom.keepAlive, Atom.withLabel("web-queued-run-edit-recoveries"));
+
+function writePendingQueuedEditRecovery(
+  threadKey: string,
+  recovery: PendingQueuedEditRecovery | null,
+) {
+  const current = appAtomRegistry.get(pendingQueuedEditRecoveriesAtom);
+  if (recovery === null) {
+    if (!(threadKey in current)) return;
+    const next = { ...current };
+    delete next[threadKey];
+    appAtomRegistry.set(pendingQueuedEditRecoveriesAtom, next);
+    return;
+  }
+  appAtomRegistry.set(pendingQueuedEditRecoveriesAtom, { ...current, [threadKey]: recovery });
+}
+
+function retryStoredPendingRecovery(
+  threadKey: string,
+): "kept" | "discarded" | "clean" | "occupied" | "limit" | "storage" | null {
+  const pending = appAtomRegistry.get(pendingQueuedEditRecoveriesAtom)[threadKey];
+  if (!pending) return null;
+  const store = useComposerDraftStore.getState();
+  if (!composerDraftHasUserContent(store.getComposerDraft(pending.editTarget))) {
+    writePendingQueuedEditRecovery(threadKey, null);
+    return "clean";
+  }
+  const result = recoverQueuedMessageEdit(pending);
+  if (result === "kept" || result === "clean" || result === "discarded") {
+    writePendingQueuedEditRecovery(threadKey, null);
+    return result;
+  }
+  if (pending.reason !== result) {
+    writePendingQueuedEditRecovery(threadKey, { ...pending, reason: result });
+  }
+  return result;
+}
 
 interface QueuedRunEditContent {
   readonly modelSelection: ModelSelection;
@@ -241,8 +298,105 @@ export function useQueuedRunEdit(input: {
   const storedEdit = useAtomValue(queuedRunEdits.atom)[editKey] ?? null;
   const editing = activeThreadId === null ? null : storedEdit;
   const isSaving = useAtomValue(queuedRunEdits.savingAtom)[editKey] === true;
+  const storedPendingRecovery = useAtomValue(pendingQueuedEditRecoveriesAtom)[editKey] ?? null;
+  const pendingRecoveryDraft = useComposerDraftStore((state) =>
+    storedPendingRecovery ? state.getComposerDraft(storedPendingRecovery.editTarget) : null,
+  );
+  const pendingRecoveryHasContent = composerDraftHasUserContent(pendingRecoveryDraft);
+  const pendingRecovery =
+    activeThreadId !== null && storedPendingRecovery !== null && pendingRecoveryHasContent
+      ? storedPendingRecovery
+      : null;
   const draftTarget =
-    editing === null ? threadDraftTarget : queuedRunEditDraftId(routeThreadRef, editing.runId);
+    editing !== null
+      ? queuedRunEditDraftId(routeThreadRef, editing.runId)
+      : pendingRecovery !== null
+        ? pendingRecovery.editTarget
+        : threadDraftTarget;
+
+  const syncRecoveredDraftPrompt = useStableCallback(
+    (targetThreadKey: string, target: ComposerThreadTarget) => {
+      if (currentRouteThreadKeyRef.current !== targetThreadKey) return;
+      const prompt = useComposerDraftStore.getState().getComposerDraft(target)?.prompt ?? "";
+      promptRef.current = prompt;
+      composerRef.current?.resetCursorState({ prompt });
+    },
+  );
+
+  const attemptPendingRecovery = useStableCallback(
+    (targetEditKey: string, hasServerProjection: boolean) => {
+      if (activeThreadId === null || editing !== null) return;
+      const result = retryStoredPendingRecovery(targetEditKey);
+      if (result === "kept") {
+        syncRecoveredDraftPrompt(targetEditKey, threadDraftTarget);
+        return;
+      }
+      if (result !== null) return;
+      if (!hasServerProjection || serverProjection === null) return;
+      const store = useComposerDraftStore.getState();
+      const prefix = queuedRunEditDraftPrefix(routeThreadRef);
+      const queuedRunIds = new Set(
+        serverProjection.runs.filter((run) => run.status === "queued").map((run) => run.id),
+      );
+      for (const [draftKey, draft] of Object.entries(store.draftsByThreadKey)) {
+        if (!draftKey.startsWith(prefix) || !composerDraftHasUserContent(draft)) continue;
+        let runId: string;
+        try {
+          runId = decodeURIComponent(draftKey.slice(prefix.length));
+        } catch {
+          continue;
+        }
+        if (queuedRunIds.has(runId as RunId)) continue;
+        const orphanedEditTarget = DraftId.make(draftKey);
+        const moveResult = store.moveComposerContent(orphanedEditTarget, threadDraftTarget);
+        if (moveResult === "ok") {
+          store.clearComposerContent(orphanedEditTarget);
+          store.clearDraftThread(orphanedEditTarget);
+          syncRecoveredDraftPrompt(targetEditKey, threadDraftTarget);
+          return;
+        }
+        writePendingQueuedEditRecovery(targetEditKey, {
+          runId: runId as RunId,
+          editTarget: orphanedEditTarget,
+          threadTarget: threadDraftTarget,
+          originalText: "",
+          originalReplyTo: null,
+          removedExistingAttachment: false,
+          existingAttachmentContextIds: [],
+          reason: moveResult,
+        });
+        return;
+      }
+    },
+  );
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears pending recovery record once the user clears or sends its draft
+  useEffect(() => {
+    if (storedPendingRecovery !== null && !pendingRecoveryHasContent) {
+      writePendingQueuedEditRecovery(editKey, null);
+    }
+  }, [editKey, pendingRecoveryHasContent, storedPendingRecovery]);
+
+  const hasServerProjection = serverProjection !== null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- retries preserved queued-edit recovery when returning to a thread or when storage/focus changes
+  useEffect(() => {
+    if (activeThreadId === null || editing !== null) return;
+    attemptPendingRecovery(editKey, hasServerProjection);
+  }, [activeThreadId, editKey, editing, hasServerProjection, attemptPendingRecovery]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- retries pending queued-edit recovery when browser storage or window focus changes
+  useEffect(() => {
+    if (pendingRecovery === null || editing !== null) return;
+    const onRetry = () => {
+      attemptPendingRecovery(editKey, hasServerProjection);
+    };
+    window.addEventListener("focus", onRetry);
+    window.addEventListener("storage", onRetry);
+    return () => {
+      window.removeEventListener("focus", onRetry);
+      window.removeEventListener("storage", onRetry);
+    };
+  }, [pendingRecovery, editing, editKey, hasServerProjection, attemptPendingRecovery]);
 
   const imageResources = (editing?.existingAttachments ?? [])
     .filter((attachment) => attachment.type === "image")
@@ -309,6 +463,9 @@ export function useQueuedRunEdit(input: {
   const beginEdit = useStableCallback((request: EditQueuedRunRequest) => {
     if (activeThreadId === null) return;
     if (editing !== null && editing.runId !== request.runId) clearEditDraft(editing.runId);
+    if (appAtomRegistry.get(pendingQueuedEditRecoveriesAtom)[editKey]?.runId === request.runId) {
+      writePendingQueuedEditRecovery(editKey, null);
+    }
     const target = queuedRunEditDraftId(routeThreadRef, request.runId);
     const sentText = stripAttachmentOnlyBootstrapPrompt(request.text);
     const message = serverProjection?.messages.find((message) => message.id === request.messageId);
@@ -372,7 +529,7 @@ export function useQueuedRunEdit(input: {
         // otherwise it is dropped. Edits outlive navigation, so the toast is
         // unscoped and names the thread: the user may be anywhere by now.
         onRunLeftQueue: (_, edit) => {
-          const recovery = recoverQueuedMessageEdit({
+          const recoveryInput = {
             editTarget: queuedRunEditDraftId(routeThreadRef, edit.runId),
             threadTarget: threadDraftTarget,
             originalText: edit.originalText,
@@ -387,14 +544,37 @@ export function useQueuedRunEdit(input: {
                 ? [record.contextId]
                 : [],
             ),
-          });
-          if (recovery === "clean") return;
+          };
+          const recovery = recoverQueuedMessageEdit(recoveryInput);
+          if (recovery === "clean") {
+            writePendingQueuedEditRecovery(editKey, null);
+            return;
+          }
+          const retryable =
+            recovery === "storage" || recovery === "limit" || recovery === "occupied";
+          if (retryable) {
+            writePendingQueuedEditRecovery(editKey, {
+              runId: edit.runId,
+              ...recoveryInput,
+              reason: recovery,
+            });
+          } else {
+            writePendingQueuedEditRecovery(editKey, null);
+            if (recovery === "kept") {
+              syncRecoveredDraftPrompt(editKey, threadDraftTarget);
+            }
+          }
           const title = appAtomRegistry.get(
             environmentThreadShells.threadShellAtom(threadRef),
           )?.title;
-          toastManager.add(
+          const toastId = toastManager.add(
             stackedThreadToast({
-              type: recovery === "kept" ? "info" : recovery === "discarded" ? "warning" : "error",
+              type:
+                recovery === "kept"
+                  ? "info"
+                  : recovery === "discarded" || recovery === "occupied"
+                    ? "warning"
+                    : "error",
               title: m(msg("Queued message is no longer queued")),
               description:
                 recovery === "limit"
@@ -405,13 +585,39 @@ export function useQueuedRunEdit(input: {
                           "Local storage is unavailable or full. Try again after freeing space or allowing storage.",
                         ),
                       )
-                    : title === undefined
-                      ? recovery === "kept"
-                        ? m(msg("Your unsaved edit was kept in the composer."))
-                        : m(msg("Your unsaved edit was discarded."))
-                      : recovery === "kept"
-                        ? m(msg`Your unsaved edit in “${{ title }}” was kept in the composer.`)
-                        : m(msg`Your unsaved edit in “${{ title }}” was discarded.`),
+                    : recovery === "occupied"
+                      ? m(
+                          msg(
+                            "Another tab already has a draft for this thread. Your unsaved edit is still here.",
+                          ),
+                        )
+                      : title === undefined
+                        ? recovery === "kept"
+                          ? m(msg("Your unsaved edit was kept in the composer."))
+                          : m(msg("Your unsaved edit was discarded."))
+                        : recovery === "kept"
+                          ? m(msg`Your unsaved edit in “${{ title }}” was kept in the composer.`)
+                          : m(msg`Your unsaved edit in “${{ title }}” was discarded.`),
+              ...(retryable
+                ? {
+                    actionProps: {
+                      children: m(msg("Retry")),
+                      onClick: () => {
+                        const retried = retryStoredPendingRecovery(editKey);
+                        if (retried === "kept") {
+                          syncRecoveredDraftPrompt(editKey, threadDraftTarget);
+                          toastManager.close(toastId);
+                        } else if (
+                          retried === "clean" ||
+                          retried === "discarded" ||
+                          retried === null
+                        ) {
+                          toastManager.close(toastId);
+                        }
+                      },
+                    },
+                  }
+                : {}),
             }),
           );
         },

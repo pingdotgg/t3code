@@ -11045,6 +11045,13 @@
       }
     ]
   ],
+  "742ce4cd7cd769fd": "Some attachments were not restored",
+  "0fcedfe017ea763a": [
+    ["names"],
+    " could not be restored: the composer is at its ",
+    ["limit"],
+    "-attachment limit."
+  ],
   "9148aa99d92e4736": "Failed to revert thread state.",
   "c1432981b7df3abf": ["Provider for ", ["model"], " is unavailable."],
   "bce2fc5cb332bb18": ["Attachment '", ["name"], "' failed to upload."],
@@ -11190,12 +11197,6 @@
   "c6ccb0295c76cfbb": ["Large paste attached as ", ["name"]],
   "e21de5544877528d": [["size"], " · Use ", ["shortcut"], " to keep a large paste inline."],
   "019717b4c58809c6": ["'", ["name"], "' is too large to attach, even after compression."],
-  "0fcedfe017ea763a": [
-    ["names"],
-    " could not be restored: the composer is at its ",
-    ["limit"],
-    "-attachment limit."
-  ],
   "d9f5bf8eeef91a04": [
     "Remove ",
     ["name"],
@@ -11279,6 +11280,7 @@
   "ef4cb923bcc27e45": "Stashed files belong to another environment",
   "accf62d0df299c53": "Restore this prompt in the environment that received its files.",
   "0fd73b26bb7d56d5": "Restore this prompt once its images are saved.",
+  "5f81bd52fafe64f3": "Browser storage is unavailable, so the change was not kept.",
   "ba7c2c6a906261d5": "Restored prompt may reappear in the stash",
   "8cab6f88570418eb": "Browser storage rejected the update, so this entry could still be there after a reload.",
   "441e8d3f2548ab3f": [["names"], " exceeded the stash size limit when this prompt was saved."],
@@ -11287,7 +11289,6 @@
     ["names"],
     ": stashed files are kept for 24 hours and this upload expired. Attach the file again."
   ],
-  "742ce4cd7cd769fd": "Some attachments were not restored",
   "6ca648b265e746d8": "Stash entry may come back",
   "989a6088ad746efc": "Browser storage rejected the delete, so this prompt could reappear after a reload.",
   "b345a9b725d6628f": "Stash again once its chip resolves.",
@@ -11362,6 +11363,7 @@
   "a2a54b44fa627376": "Your newer draft is unchanged. Restore the failed prompt when this composer is empty.",
   "027e2932ddfe5c89": "Restore prompt",
   "9dfc8e8321893f3b": "Return to the original draft and send or clear its current prompt before restoring.",
+  "b68e9a4abf5fb73a": "Attachments changed in another tab. Reload and try again.",
   "5fe5dba1cc9d4f85": "Answer changed while preparing attachments. Review it and send again.",
   "04cc8c241c47c990": "Wait for attachments to finish uploading, or remove failed uploads.",
   "cf08e690c050c0af": "Failed to submit user input.",
@@ -11384,6 +11386,7 @@
   "cdb30c93e57d9abc": "Draft changed while preparing this message. Review it and save again.",
   "dd96264098d16c6e": "Could not save the edited queued message.",
   "f26f56b87cc55f5d": "Queued message is no longer queued",
+  "39acbec1166a7c83": "Another tab already has a draft for this thread. Your unsaved edit is still here.",
   "fe30b5b63681a5f9": "Your unsaved edit was kept in the composer.",
   "42a8ae2c60084d5f": "Your unsaved edit was discarded.",
   "46adb030ee4e50d2": ["Your unsaved edit in “", ["title"], "” was kept in the composer."],
@@ -20018,7 +20021,6 @@
   ],
   "5f5669d347691db4": "Clear CSS",
   "d8fe3e9ff7db436b": "Could not save your theme",
-  "5f81bd52fafe64f3": "Browser storage is unavailable, so the change was not kept.",
   "5810d4c001447b2f": "Foundation",
   "7f5185486aa8e9e7": "Surface",
   "eedb7bc9a1420a6e": "Raised surface",
@@ -22457,6 +22459,5 @@
   "8a7fde7c3ead39fc": "Review guide ready",
   "6d7f7e9d1c304fbf": "Review guide failed",
   "3c0251c48f1b09b1": "Open guide",
-  "f105ebba00bd4f07": "Could not start a review guide",
-  "b68e9a4abf5fb73a": "Attachments changed in another tab. Reload and try again."
+  "f105ebba00bd4f07": "Could not start a review guide"
 }

@@ -42,6 +42,7 @@ import {
   type prepareTurnAttachments,
   restoreComposerDraft,
   startFanoutThread,
+  syncRestoredComposerDraftRefs,
 } from "./chatViewSend";
 import type { useLocalDispatchState } from "./useLocalDispatchState";
 
@@ -257,10 +258,10 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
       if (clearedDraft) {
         restoreComposerDraft(composerDraftTarget, sendSnapshot);
         if (composerRef.current && currentRouteThreadKeyRef.current === routeThreadKey) {
-          const restoredPrompt =
-            useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)?.prompt ??
-            sendSnapshot.draftText;
-          promptRef.current = restoredPrompt;
+          const restoredPrompt = syncRestoredComposerDraftRefs({
+            draftTarget: composerDraftTarget,
+            promptRef,
+          });
           composerRef.current.resetCursorState({
             cursor: collapseExpandedComposerCursor(restoredPrompt, restoredPrompt.length),
             prompt: restoredPrompt,

@@ -3,6 +3,8 @@ import * as session from "../state/session";
 import {
   environmentContextRecord,
   environmentContextReference,
+  fileContextReference,
+  imageContextReference,
   threadContextReference,
 } from "../lib/composerContextRecords";
 import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
@@ -14,7 +16,11 @@ import {
 import { resolveThreadErrorBanner } from "./ChatView.logic";
 import { ProviderDriverKind, type ServerProvider } from "@t3tools/contracts";
 import { deriveProviderInstanceEntries } from "../providerInstances";
-import { ensureInlineContextReferences } from "../lib/composerContextReferences";
+import {
+  collectInlineContextIds,
+  ensureInlineContextReferences,
+  formatInlineContextReference,
+} from "../lib/composerContextReferences";
 import {
   CommandId,
   EnvironmentId,
@@ -650,6 +656,125 @@ describe("waitForRevertedMessage", () => {
       expect(rejectedRestore).toEqual([]);
       expect(store.getComposerDraft(fullRef)?.images ?? []).toEqual([]);
       expect(store.getComposerDraft(fullRef)?.files ?? []).toEqual([]);
+
+      // Two identical images with distinct IDs restore with matching images and chips (no dangling chip),
+      // and when capacity only fits one, the dropped image's chip is stripped.
+      const dupImgRef = {
+        environmentId,
+        threadId: ThreadId.make("failed-send-duplicate-images"),
+      };
+      const identicalBytes = new Uint8Array([9, 8, 7, 6]);
+      const firstCopy = {
+        type: "image" as const,
+        id: "dup-img-1",
+        name: "same.png",
+        mimeType: "image/png",
+        sizeBytes: identicalBytes.byteLength,
+        previewUrl: "blob:dup-1",
+        file: new File([identicalBytes], "same.png", {
+          type: "image/png",
+          lastModified: 1_700_000,
+        }),
+      };
+      const secondCopy = {
+        type: "image" as const,
+        id: "dup-img-2",
+        name: "same.png",
+        mimeType: "image/png",
+        sizeBytes: identicalBytes.byteLength,
+        previewUrl: "blob:dup-2",
+        file: new File([identicalBytes], "same.png", {
+          type: "image/png",
+          lastModified: 1_700_000,
+        }),
+      };
+      const firstChip = formatInlineContextReference(imageContextReference(firstCopy));
+      const secondChip = formatInlineContextReference(imageContextReference(secondCopy));
+      const restoredCopies = chatViewSend.restoreComposerDraft(dupImgRef, {
+        draftText: `Compare ${firstChip} and ${secondChip} `,
+        messageText: `Compare ${firstChip} and ${secondChip} `,
+        replyTo: null,
+        images: [firstCopy, secondCopy],
+        files: [],
+        attachments: [firstCopy, secondCopy],
+        terminalContexts: [],
+        previewAnnotations: [],
+        reviewComments: [],
+        threadContexts: [],
+        environmentContexts: [],
+      });
+      const dupDraft = store.getComposerDraft(dupImgRef);
+      expect(restoredCopies.map((img) => img.id)).toEqual(["dup-img-1", "dup-img-2"]);
+      expect(dupDraft?.images.map((img) => img.id)).toEqual(["dup-img-1", "dup-img-2"]);
+      expect(collectInlineContextIds(dupDraft?.prompt ?? "")).toEqual([
+        "image_dup-img-1",
+        "image_dup-img-2",
+      ]);
+
+      // File-only failed send where all attachments are rejected leaves draft null and clears send refs.
+      const fileOnlyFullRef = {
+        environmentId,
+        threadId: ThreadId.make("failed-send-file-only-rejected"),
+      };
+      const fileOnlyFullKey = scopedThreadKey(fileOnlyFullRef);
+      const rawBeforeFileOnly = JSON.parse(
+        sharedStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY) as string,
+      );
+      rawBeforeFileOnly.state.draftsByThreadKey[fileOnlyFullKey] = {
+        prompt: "Full",
+        attachments: [],
+        files: Array.from({ length: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }, (_, index) => ({
+          id: `file-only-full-${index}`,
+          name: `full-${index}.txt`,
+          mimeType: "text/plain",
+          sizeBytes: 1,
+        })),
+      };
+      sharedStorage.setItem(COMPOSER_DRAFT_STORAGE_KEY, JSON.stringify(rawBeforeFileOnly));
+      const rejectedFileChip = formatInlineContextReference(fileContextReference(retryFile));
+      chatViewSend.restoreComposerDraft(fileOnlyFullRef, {
+        draftText: `${rejectedFileChip} `,
+        messageText: `${rejectedFileChip} `,
+        replyTo: null,
+        images: [],
+        files: [retryFile],
+        attachments: [retryFile],
+        terminalContexts: [],
+        previewAnnotations: [],
+        reviewComments: [],
+        threadContexts: [],
+        environmentContexts: [],
+      });
+      expect(store.getComposerDraft(fileOnlyFullRef)).toBeNull();
+      const promptRef = { current: `${rejectedFileChip} ` };
+      const composerImagesRef = { current: [retryImage] };
+      const composerFilesRef = { current: [retryFile] };
+      const composerTerminalContextsRef = {
+        current: [
+          {
+            id: "stale-term",
+            threadId: fileOnlyFullRef.threadId,
+            createdAt: now,
+            terminalId: "default",
+            terminalLabel: "Terminal 1",
+            lineStart: 1,
+            lineEnd: 1,
+            text: "stale",
+          },
+        ],
+      };
+      const syncedPrompt = chatViewSend.syncRestoredComposerDraftRefs({
+        draftTarget: fileOnlyFullRef,
+        promptRef,
+        composerImagesRef,
+        composerFilesRef,
+        composerTerminalContextsRef,
+      });
+      expect(syncedPrompt).toBe("");
+      expect(promptRef.current).toBe("");
+      expect(composerImagesRef.current).toEqual([]);
+      expect(composerFilesRef.current).toEqual([]);
+      expect(composerTerminalContextsRef.current).toEqual([]);
 
       // 2. Rewind with storage reads denied keeps the rewound turn's image and file in memory.
       vi.useRealTimers();

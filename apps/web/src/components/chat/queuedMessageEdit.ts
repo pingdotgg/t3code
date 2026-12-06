@@ -106,7 +106,7 @@ export function recoverQueuedMessageEdit(input: {
   readonly originalReplyTo: ResponseContextRecord | null;
   readonly removedExistingAttachment?: boolean;
   readonly existingAttachmentContextIds?: ReadonlyArray<string>;
-}): "kept" | "discarded" | "clean" | "limit" | "storage" {
+}): "kept" | "discarded" | "clean" | "occupied" | "limit" | "storage" {
   const store = useComposerDraftStore.getState();
   const draft = store.getComposerDraft(input.editTarget);
   const strippedPrompt =
@@ -144,7 +144,7 @@ export function recoverQueuedMessageEdit(input: {
         : undefined;
     const moveResult = store.moveComposerContent(input.editTarget, input.threadTarget, moveOptions);
     if (moveResult !== "ok") {
-      return moveResult === "limit" ? "limit" : "storage";
+      return moveResult;
     }
     if (modelChanged)
       store.setModelSelection(input.threadTarget, modelSelection, {

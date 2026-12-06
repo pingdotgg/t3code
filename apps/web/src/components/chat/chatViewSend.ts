@@ -58,6 +58,7 @@ import {
   formatInlineContextReference,
   removeInlineContextReference,
 } from "../../lib/composerContextReferences";
+import type { TerminalContextDraft } from "../../lib/terminalContext";
 
 // Kept per route so a send in flight, and the multiple-model selections, survive
 // ChatView remounting while the user navigates.
@@ -390,33 +391,46 @@ export function restoreComposerDraft(
   store.setReplyTo(draftTarget, current?.replyTo ?? snapshot.replyTo);
   const rejectedImages: ComposerImageAttachment[] = [];
   const rejectedFiles: ComposerFileAttachment[] = [];
-  const acceptedImageIds = new Set(
-    store.addImages(draftTarget, images, {
-      failClosedOnStorageError: false,
-      onCapacityExceeded: (image) => rejectedImages.push(image),
-    }),
-  );
+  store.addImages(draftTarget, images, {
+    allowDuplicates: true,
+    failClosedOnStorageError: false,
+    onCapacityExceeded: (image) => rejectedImages.push(image),
+  });
   store.addFiles(draftTarget, snapshot.files, {
+    allowDuplicates: true,
     failClosedOnStorageError: false,
     onCapacityExceeded: (file) => rejectedFiles.push(file),
   });
-  if (rejectedImages.length > 0 || rejectedFiles.length > 0) {
-    let chipFreePrompt = store.getComposerDraft(draftTarget)?.prompt ?? initialPrompt;
-    for (const image of rejectedImages) {
+  const draftAfterAttachments = store.getComposerDraft(draftTarget);
+  const presentImageIds = new Set((draftAfterAttachments?.images ?? []).map((image) => image.id));
+  const presentFileIds = new Set((draftAfterAttachments?.files ?? []).map((file) => file.id));
+  const missingImageIds = images.map((image) => image.id).filter((id) => !presentImageIds.has(id));
+  const missingFileIds = snapshot.files
+    .map((file) => file.id)
+    .filter((id) => !presentFileIds.has(id));
+  if (missingImageIds.length > 0 || missingFileIds.length > 0) {
+    const currentPrompt = draftAfterAttachments?.prompt ?? initialPrompt;
+    let chipFreePrompt = currentPrompt;
+    for (const id of missingImageIds) {
       chipFreePrompt = removeInlineContextReference(
         chipFreePrompt,
-        toKindScopedComposerContextId("image", image.id),
+        toKindScopedComposerContextId("image", id),
       ).prompt;
     }
-    for (const file of rejectedFiles) {
+    for (const id of missingFileIds) {
       chipFreePrompt = removeInlineContextReference(
         chipFreePrompt,
-        toKindScopedComposerContextId("file", file.id),
+        toKindScopedComposerContextId("file", id),
       ).prompt;
     }
-    if (chipFreePrompt !== initialPrompt) {
+    if (chipFreePrompt.trim().length === 0 && (current?.prompt.length ?? 0) === 0) {
+      chipFreePrompt = "";
+    }
+    if (chipFreePrompt !== currentPrompt) {
       store.setPrompt(draftTarget, chipFreePrompt);
     }
+  }
+  if (rejectedImages.length > 0 || rejectedFiles.length > 0) {
     const rejectedNames = [...rejectedImages, ...rejectedFiles].map((item) => item.name);
     toastManager.add({
       type: "warning",
@@ -450,7 +464,25 @@ export function restoreComposerDraft(
       (record) => record.contextId,
     ),
   );
-  return images.filter((image) => acceptedImageIds.has(image.id));
+  return images.filter((image) => presentImageIds.has(image.id));
+}
+
+export function syncRestoredComposerDraftRefs(input: {
+  readonly draftTarget: ScopedThreadRef | DraftId;
+  readonly promptRef: { current: string };
+  readonly composerImagesRef?: { current: ComposerImageAttachment[] };
+  readonly composerFilesRef?: { current: ComposerFileAttachment[] };
+  readonly composerTerminalContextsRef?: { current: TerminalContextDraft[] };
+}): string {
+  const restoredDraft = useComposerDraftStore.getState().getComposerDraft(input.draftTarget);
+  const restoredPrompt = restoredDraft?.prompt ?? "";
+  input.promptRef.current = restoredPrompt;
+  if (input.composerImagesRef) input.composerImagesRef.current = restoredDraft?.images ?? [];
+  if (input.composerFilesRef) input.composerFilesRef.current = restoredDraft?.files ?? [];
+  if (input.composerTerminalContextsRef) {
+    input.composerTerminalContextsRef.current = restoredDraft?.terminalContexts ?? [];
+  }
+  return restoredPrompt;
 }
 
 export interface MultipleModelTarget {

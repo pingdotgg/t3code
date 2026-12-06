@@ -19,7 +19,12 @@ import {
 import { toastManager } from "../ui/toast";
 
 import { act, render } from "../../../test/render";
-import { useComposerDraftStore, useComposerThreadDraft } from "../../composerDraftStore";
+import {
+  COMPOSER_DRAFT_STORAGE_KEY,
+  flushComposerDraftPersistence,
+  useComposerDraftStore,
+  useComposerThreadDraft,
+} from "../../composerDraftStore";
 import { formatInlineContextReference } from "../../lib/composerContextReferences";
 import { threadContextReference } from "../../lib/composerContextRecords";
 import { deriveComposerSendState } from "../ChatView.logic";
@@ -627,6 +632,56 @@ describe("useQueuedRunEdit", () => {
 
     expect(requireHook(hook).isEditing).toBe(false);
     expect(promptOf(THREAD_A)).toBe("");
+  });
+
+  it("keeps a quota-failed queued edit recoverable after freeing storage and navigating back", async () => {
+    const { hook } = setup();
+    const composer: ComposerRefs = {
+      promptRef: { current: "" },
+      composerRef: { current: null },
+    };
+    using _cleanup = {
+      [Symbol.dispose]: () => {
+        useComposerDraftStore.getState().clearComposerContent(THREAD_A);
+        flushComposerDraftPersistence();
+      },
+    };
+    await using screen = await render(view(THREAD_A, "queued", hook, [], composer));
+    await beginChangedEdit(hook);
+    const editTarget = requireHook(hook).draftTarget;
+
+    // Storage hits quota when the queued run leaves the queue.
+    const originalSetItem = Storage.prototype.setItem;
+    let failWrites = true;
+    using _setItemSpy = vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (
+      this: Storage,
+      key: string,
+      value: string,
+    ) {
+      if (failWrites && key === COMPOSER_DRAFT_STORAGE_KEY) {
+        throw new DOMException("Quota exceeded", "QuotaExceededError");
+      }
+      return originalSetItem.call(this, key, value);
+    });
+
+    await act(() => setRuns(THREAD_A, "running"));
+    expect(requireHook(hook).isEditing).toBe(false);
+    // The preserved edit remains accessible in the composer while storage is still full.
+    expect(requireHook(hook).draftTarget).toBe(editTarget);
+    expect(useComposerDraftStore.getState().getComposerDraft(editTarget)?.prompt).toBe("changed");
+    expect(promptOf(THREAD_A)).toBe("");
+
+    // Navigate away, free storage, and navigate back: recovery completes into THREAD_A's draft.
+    await screen.rerender(view(THREAD_B, "queued", hook, [], composer));
+    failWrites = false;
+    await screen.rerender(view(THREAD_A, "running", hook, [], composer));
+
+    await vi.waitFor(() => {
+      expect(promptOf(THREAD_A)).toBe("changed");
+    });
+    expect(requireHook(hook).draftTarget).toEqual(THREAD_A);
+    expect(composer.promptRef.current).toBe("changed");
+    expect(useComposerDraftStore.getState().getComposerDraft(editTarget)).toBeNull();
   });
 });
 

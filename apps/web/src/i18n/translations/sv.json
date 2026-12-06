@@ -11171,6 +11171,13 @@
       }
     ]
   ],
+  "742ce4cd7cd769fd": "Vissa bilagor återställdes inte",
+  "0fcedfe017ea763a": [
+    ["names"],
+    " kunde inte återställas: inmatningsfältet har nått gränsen på ",
+    ["limit"],
+    " bilagor."
+  ],
   "9148aa99d92e4736": "Det gick inte att återställa trådens tillstånd.",
   "c1432981b7df3abf": ["Leverantören för ", ["model"], " är inte tillgänglig."],
   "bce2fc5cb332bb18": ["Bilagan '", ["name"], "' kunde inte laddas upp."],
@@ -11321,12 +11328,6 @@
     " för att behålla en stor inklistring i texten."
   ],
   "019717b4c58809c6": ["”", ["name"], "” är för stor att bifoga, även efter komprimering."],
-  "0fcedfe017ea763a": [
-    ["names"],
-    " kunde inte återställas: inmatningsfältet har nått gränsen på ",
-    ["limit"],
-    " bilagor."
-  ],
   "d9f5bf8eeef91a04": [
     "Ta bort ",
     ["name"],
@@ -11410,6 +11411,7 @@
   "ef4cb923bcc27e45": "Undanlagda filer tillhör en annan miljö",
   "accf62d0df299c53": "Återställ den här prompten i miljön som tog emot dess filer.",
   "0fd73b26bb7d56d5": "Återställ den här prompten när dess bilder har sparats.",
+  "5f81bd52fafe64f3": "Webbläsarlagringen är inte tillgänglig, så ändringen behölls inte.",
   "ba7c2c6a906261d5": "Den återställda prompten kan dyka upp bland de undanlagda igen",
   "8cab6f88570418eb": "Webbläsarens lagring avvisade uppdateringen, så posten kan finnas kvar efter en omladdning.",
   "441e8d3f2548ab3f": [
@@ -11421,7 +11423,6 @@
     ["names"],
     ": undanlagda filer behålls i 24 timmar och den här uppladdningen har gått ut. Bifoga filen igen."
   ],
-  "742ce4cd7cd769fd": "Vissa bilagor återställdes inte",
   "6ca648b265e746d8": "Den undanlagda prompten kan komma tillbaka",
   "989a6088ad746efc": "Webbläsarens lagring avvisade raderingen, så prompten kan dyka upp igen efter en omladdning.",
   "b345a9b725d6628f": "Lägg undan igen när dess etikett har lästs in.",
@@ -11500,6 +11501,7 @@
   "a2a54b44fa627376": "Ditt nyare utkast är oförändrat. Återställ den misslyckade prompten när inmatningsfältet är tomt.",
   "027e2932ddfe5c89": "Återställ prompt",
   "9dfc8e8321893f3b": "Gå tillbaka till det ursprungliga utkastet och skicka eller rensa dess aktuella prompt innan du återställer.",
+  "b68e9a4abf5fb73a": "Bilagor har ändrats i en annan flik. Ladda om och försök igen.",
   "5fe5dba1cc9d4f85": "Svaret ändrades medan bilagorna förbereddes. Granska det och skicka igen.",
   "04cc8c241c47c990": "Vänta tills bilagorna har laddats upp eller ta bort misslyckade uppladdningar.",
   "cf08e690c050c0af": "Det gick inte att skicka användarinmatningen.",
@@ -11522,6 +11524,7 @@
   "cdb30c93e57d9abc": "Utkastet ändrades medan meddelandet förbereddes. Granska det och spara igen.",
   "dd96264098d16c6e": "Kunde inte spara det redigerade köade meddelandet.",
   "f26f56b87cc55f5d": "Meddelandet ligger inte längre i kön",
+  "39acbec1166a7c83": "En annan flik har redan ett utkast för den här tråden. Din osparade ändring finns kvar här.",
   "fe30b5b63681a5f9": "Din osparade ändring behölls i inmatningsfältet.",
   "42a8ae2c60084d5f": "Din osparade ändring kastades.",
   "46adb030ee4e50d2": ["Din osparade ändring i ”", ["title"], "” behölls i inmatningsfältet."],
@@ -20147,7 +20150,6 @@
   ],
   "5f5669d347691db4": "Rensa CSS",
   "d8fe3e9ff7db436b": "Kunde inte spara ditt tema",
-  "5f81bd52fafe64f3": "Webbläsarlagringen är inte tillgänglig, så ändringen behölls inte.",
   "5810d4c001447b2f": "Grund",
   "7f5185486aa8e9e7": "Yta",
   "eedb7bc9a1420a6e": "Upphöjd yta",
@@ -22602,6 +22604,5 @@
   "8a7fde7c3ead39fc": "Granskningsguiden är klar",
   "6d7f7e9d1c304fbf": "Granskningsguiden misslyckades",
   "3c0251c48f1b09b1": "Öppna guiden",
-  "f105ebba00bd4f07": "Kunde inte starta en granskningsguide",
-  "b68e9a4abf5fb73a": "Bilagor har ändrats i en annan flik. Ladda om och försök igen."
+  "f105ebba00bd4f07": "Kunde inte starta en granskningsguide"
 }

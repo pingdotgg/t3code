@@ -11341,6 +11341,13 @@
       }
     ]
   ],
+  "742ce4cd7cd769fd": "Einige Anhänge wurden nicht wiederhergestellt",
+  "0fcedfe017ea763a": [
+    ["names"],
+    " konnte nicht wiederhergestellt werden: Das Eingabefeld hat sein Limit von ",
+    ["limit"],
+    " Anhängen erreicht."
+  ],
   "9148aa99d92e4736": "Thread-Zustand konnte nicht zurückgesetzt werden.",
   "c1432981b7df3abf": ["Der Anbieter für ", ["model"], " ist nicht verfügbar."],
   "bce2fc5cb332bb18": ["Anhang '", ["name"], "' konnte nicht hochgeladen werden."],
@@ -11491,12 +11498,6 @@
     " bleibt großer eingefügter Text im Text."
   ],
   "019717b4c58809c6": ["„", ["name"], "“ ist zu groß zum Anhängen, selbst nach der Komprimierung."],
-  "0fcedfe017ea763a": [
-    ["names"],
-    " konnte nicht wiederhergestellt werden: Das Eingabefeld hat sein Limit von ",
-    ["limit"],
-    " Anhängen erreicht."
-  ],
   "d9f5bf8eeef91a04": [
     ["name"],
     " aus der Nachricht entfernen?\nEs wird in deinem Text referenziert; beim Entfernen werden auch alle Referenzen entfernt."
@@ -11579,6 +11580,7 @@
   "ef4cb923bcc27e45": "Abgelegte Dateien gehören zu einer anderen Umgebung",
   "accf62d0df299c53": "Stelle diesen Prompt in der Umgebung wieder her, die seine Dateien erhalten hat.",
   "0fd73b26bb7d56d5": "Stelle diesen Prompt wieder her, sobald seine Bilder gespeichert sind.",
+  "5f81bd52fafe64f3": "Der Browserspeicher ist nicht verfügbar, daher wurde die Änderung nicht übernommen.",
   "ba7c2c6a906261d5": "Wiederhergestellter Prompt erscheint möglicherweise wieder in der Ablage",
   "8cab6f88570418eb": "Der Browserspeicher hat die Aktualisierung abgelehnt, daher könnte dieser Eintrag nach dem Neuladen noch da sein.",
   "441e8d3f2548ab3f": [
@@ -11590,7 +11592,6 @@
     ["names"],
     ": Abgelegte Dateien werden 24 Stunden lang aufbewahrt, und dieser Upload ist abgelaufen. Hänge die Datei erneut an."
   ],
-  "742ce4cd7cd769fd": "Einige Anhänge wurden nicht wiederhergestellt",
   "6ca648b265e746d8": "Ablage-Eintrag kommt möglicherweise zurück",
   "989a6088ad746efc": "Der Browserspeicher hat das Löschen abgelehnt, daher könnte dieser Prompt nach dem Neuladen wieder erscheinen.",
   "b345a9b725d6628f": "Lege erneut ab, sobald der Chip aufgelöst ist.",
@@ -11673,6 +11674,7 @@
   "a2a54b44fa627376": "Dein neuerer Entwurf ist unverändert. Stelle den fehlgeschlagenen Prompt wieder her, wenn dieses Eingabefeld leer ist.",
   "027e2932ddfe5c89": "Prompt wiederherstellen",
   "9dfc8e8321893f3b": "Kehre zum ursprünglichen Entwurf zurück und sende oder leere seinen aktuellen Prompt, bevor du wiederherstellst.",
+  "b68e9a4abf5fb73a": "Anhänge wurden in einem anderen Tab geändert. Lade neu und versuche es erneut.",
   "5fe5dba1cc9d4f85": "Die Antwort hat sich während der Vorbereitung der Anhänge geändert. Prüfe sie und sende erneut.",
   "04cc8c241c47c990": "Warte, bis die Anhänge hochgeladen sind, oder entferne fehlgeschlagene Uploads.",
   "cf08e690c050c0af": "Benutzereingabe konnte nicht übermittelt werden.",
@@ -11695,6 +11697,7 @@
   "cdb30c93e57d9abc": "Der Entwurf hat sich während der Vorbereitung dieser Nachricht geändert. Prüfe ihn und speichere erneut.",
   "dd96264098d16c6e": "Die bearbeitete Nachricht in der Warteschlange konnte nicht gespeichert werden.",
   "f26f56b87cc55f5d": "Die Nachricht ist nicht mehr in der Warteschlange",
+  "39acbec1166a7c83": "Ein anderer Tab hat bereits einen Entwurf für diesen Thread. Deine nicht gespeicherte Änderung ist noch hier.",
   "fe30b5b63681a5f9": "Deine nicht gespeicherte Änderung wurde im Eingabefeld behalten.",
   "42a8ae2c60084d5f": "Deine nicht gespeicherte Änderung wurde verworfen.",
   "46adb030ee4e50d2": [
@@ -20313,7 +20316,6 @@
   ],
   "5f5669d347691db4": "CSS leeren",
   "d8fe3e9ff7db436b": "Dein Design konnte nicht gespeichert werden",
-  "5f81bd52fafe64f3": "Der Browserspeicher ist nicht verfügbar, daher wurde die Änderung nicht übernommen.",
   "5810d4c001447b2f": "Grundlage",
   "7f5185486aa8e9e7": "Oberfläche",
   "eedb7bc9a1420a6e": "Erhöhte Oberfläche",
@@ -22817,6 +22819,5 @@
   "8a7fde7c3ead39fc": "Review-Leitfaden bereit",
   "6d7f7e9d1c304fbf": "Review-Leitfaden fehlgeschlagen",
   "3c0251c48f1b09b1": "Leitfaden öffnen",
-  "f105ebba00bd4f07": "Review-Leitfaden konnte nicht gestartet werden",
-  "b68e9a4abf5fb73a": "Anhänge wurden in einem anderen Tab geändert. Lade neu und versuche es erneut."
+  "f105ebba00bd4f07": "Review-Leitfaden konnte nicht gestartet werden"
 }

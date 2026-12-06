@@ -11283,6 +11283,13 @@
       }
     ]
   ],
+  "742ce4cd7cd769fd": "Certaines pièces jointes n’ont pas été restaurées",
+  "0fcedfe017ea763a": [
+    ["names"],
+    " n’a pas pu être restauré : la zone de saisie a atteint sa limite de ",
+    ["limit"],
+    " pièces jointes."
+  ],
   "9148aa99d92e4736": "Échec de la restauration de l’état du fil.",
   "c1432981b7df3abf": ["Le fournisseur de ", ["model"], " est indisponible."],
   "bce2fc5cb332bb18": ["Échec de l’envoi de la pièce jointe '", ["name"], "'."],
@@ -11437,12 +11444,6 @@
     ["name"],
     " » est trop volumineux pour être joint, même après compression."
   ],
-  "0fcedfe017ea763a": [
-    ["names"],
-    " n’a pas pu être restauré : la zone de saisie a atteint sa limite de ",
-    ["limit"],
-    " pièces jointes."
-  ],
   "d9f5bf8eeef91a04": [
     "Retirer ",
     ["name"],
@@ -11526,6 +11527,7 @@
   "ef4cb923bcc27e45": "Les fichiers mis de côté appartiennent à un autre environnement",
   "accf62d0df299c53": "Restaurez ce prompt dans l’environnement qui a reçu ses fichiers.",
   "0fd73b26bb7d56d5": "Restaurez ce prompt une fois ses images enregistrées.",
+  "5f81bd52fafe64f3": "Le stockage du navigateur n’est pas disponible, la modification n’a donc pas été conservée.",
   "ba7c2c6a906261d5": "Le prompt restauré peut réapparaître dans la réserve",
   "8cab6f88570418eb": "Le stockage du navigateur a refusé la mise à jour ; cette entrée pourrait donc encore être là après un rechargement.",
   "441e8d3f2548ab3f": [
@@ -11537,7 +11539,6 @@
     ["names"],
     " : les fichiers mis de côté sont conservés 24 heures et cet envoi a expiré. Joignez à nouveau le fichier."
   ],
-  "742ce4cd7cd769fd": "Certaines pièces jointes n’ont pas été restaurées",
   "6ca648b265e746d8": "L’entrée de la réserve peut revenir",
   "989a6088ad746efc": "Le stockage du navigateur a refusé la suppression ; ce prompt pourrait donc réapparaître après un rechargement.",
   "b345a9b725d6628f": "Mettez de côté à nouveau quand sa puce est résolue.",
@@ -11616,6 +11617,7 @@
   "a2a54b44fa627376": "Votre brouillon plus récent n’a pas changé. Restaurez le prompt en échec quand cette zone de saisie sera vide.",
   "027e2932ddfe5c89": "Restaurer le prompt",
   "9dfc8e8321893f3b": "Revenez au brouillon d’origine et envoyez ou effacez son prompt actuel avant de restaurer.",
+  "b68e9a4abf5fb73a": "Les pièces jointes ont été modifiées dans un autre onglet. Rechargez et réessayez.",
   "5fe5dba1cc9d4f85": "La réponse a changé pendant la préparation des pièces jointes. Relisez-la et renvoyez-la.",
   "04cc8c241c47c990": "Attendez la fin de l’envoi des pièces jointes, ou retirez les envois en échec.",
   "cf08e690c050c0af": "Échec de l’envoi de la réponse.",
@@ -11638,6 +11640,7 @@
   "cdb30c93e57d9abc": "Le brouillon a changé pendant la préparation de ce message. Relisez-le et enregistrez-le à nouveau.",
   "dd96264098d16c6e": "Impossible d’enregistrer le message en file d’attente modifié.",
   "f26f56b87cc55f5d": "Le message n’est plus en file d’attente",
+  "39acbec1166a7c83": "Un autre onglet contient déjà un brouillon pour ce fil. Votre modification non enregistrée est toujours là.",
   "fe30b5b63681a5f9": "Votre modification non enregistrée a été conservée dans la zone de saisie.",
   "42a8ae2c60084d5f": "Votre modification non enregistrée a été abandonnée.",
   "46adb030ee4e50d2": [
@@ -20351,7 +20354,6 @@
   ],
   "5f5669d347691db4": "Effacer le CSS",
   "d8fe3e9ff7db436b": "Impossible d’enregistrer votre thème",
-  "5f81bd52fafe64f3": "Le stockage du navigateur n’est pas disponible, la modification n’a donc pas été conservée.",
   "5810d4c001447b2f": "Fondation",
   "7f5185486aa8e9e7": "Surface",
   "eedb7bc9a1420a6e": "Surface surélevée",
@@ -22860,6 +22862,5 @@
   "8a7fde7c3ead39fc": "Guide de revue prêt",
   "6d7f7e9d1c304fbf": "Échec du guide de revue",
   "3c0251c48f1b09b1": "Ouvrir le guide",
-  "f105ebba00bd4f07": "Impossible de démarrer un guide de revue",
-  "b68e9a4abf5fb73a": "Les pièces jointes ont été modifiées dans un autre onglet. Rechargez et réessayez."
+  "f105ebba00bd4f07": "Impossible de démarrer un guide de revue"
 }

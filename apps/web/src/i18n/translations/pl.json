@@ -12215,6 +12215,14 @@
       }
     ]
   ],
+  "742ce4cd7cd769fd": "Część załączników nie została przywrócona",
+  "0fcedfe017ea763a": [
+    "Nie udało się przywrócić ",
+    ["names"],
+    ": kompozytor jest na limicie ",
+    ["limit"],
+    " załączników."
+  ],
   "9148aa99d92e4736": "Nie udało się przywrócić stanu wątku.",
   "c1432981b7df3abf": ["Dostawca dla ", ["model"], " jest niedostępny."],
   "bce2fc5cb332bb18": ["Nie udało się przesłać załącznika '", ["name"], "'."],
@@ -12389,13 +12397,6 @@
     ", aby zostawić duże wklejenie w treści."
   ],
   "019717b4c58809c6": ["'", ["name"], "' jest za duży do załączenia, nawet po kompresji."],
-  "0fcedfe017ea763a": [
-    "Nie udało się przywrócić ",
-    ["names"],
-    ": kompozytor jest na limicie ",
-    ["limit"],
-    " załączników."
-  ],
   "d9f5bf8eeef91a04": [
     "Usunąć ",
     ["name"],
@@ -12479,6 +12480,7 @@
   "ef4cb923bcc27e45": "Odłożone pliki należą do innego środowiska",
   "accf62d0df299c53": "Przywróć ten prompt w środowisku, które otrzymało jego pliki.",
   "0fd73b26bb7d56d5": "Przywróć ten prompt, gdy jego obrazy zostaną zapisane.",
+  "5f81bd52fafe64f3": "Pamięć przeglądarki jest niedostępna, więc zmiana nie została zachowana.",
   "ba7c2c6a906261d5": "Przywrócony prompt może ponownie pojawić się w schowku",
   "8cab6f88570418eb": "Pamięć przeglądarki odrzuciła aktualizację, więc ten wpis może nadal tam być po odświeżeniu.",
   "441e8d3f2548ab3f": [
@@ -12490,7 +12492,6 @@
     ["names"],
     ": odłożone pliki są przechowywane 24 godziny i to przesłanie wygasło. Załącz plik ponownie."
   ],
-  "742ce4cd7cd769fd": "Część załączników nie została przywrócona",
   "6ca648b265e746d8": "Wpis w schowku może wrócić",
   "989a6088ad746efc": "Pamięć przeglądarki odrzuciła usunięcie, więc ten prompt może ponownie się pojawić po odświeżeniu.",
   "b345a9b725d6628f": "Odłóż ponownie, gdy jego kafelek się rozwiąże.",
@@ -12595,6 +12596,7 @@
   "a2a54b44fa627376": "Twoja nowsza wersja robocza jest bez zmian. Przywróć nieudany prompt, gdy ten kompozytor będzie pusty.",
   "027e2932ddfe5c89": "Przywróć prompt",
   "9dfc8e8321893f3b": "Wróć do oryginalnej wersji roboczej i wyślij albo wyczyść jej bieżący prompt przed przywróceniem.",
+  "b68e9a4abf5fb73a": "Załączniki zostały zmienione w innej karcie. Odśwież i spróbuj ponownie.",
   "5fe5dba1cc9d4f85": "Odpowiedź zmieniła się podczas przygotowywania załączników. Przejrzyj ją i wyślij ponownie.",
   "04cc8c241c47c990": "Poczekaj, aż załączniki się prześlą, albo usuń nieudane przesyłania.",
   "cf08e690c050c0af": "Nie udało się przesłać odpowiedzi użytkownika.",
@@ -12617,6 +12619,7 @@
   "cdb30c93e57d9abc": "Wersja robocza zmieniła się podczas przygotowywania tej wiadomości. Przejrzyj ją i zapisz ponownie.",
   "dd96264098d16c6e": "Nie udało się zapisać zredagowanej wiadomości w kolejce.",
   "f26f56b87cc55f5d": "Wiadomość w kolejce nie jest już w kolejce",
+  "39acbec1166a7c83": "Inna karta ma już szkic dla tego wątku. Twoja niezapisana edycja nadal tu jest.",
   "fe30b5b63681a5f9": "Twoja niezapisana edycja została zachowana w kompozytorze.",
   "42a8ae2c60084d5f": "Twoja niezapisana edycja została odrzucona.",
   "46adb030ee4e50d2": [
@@ -21741,7 +21744,6 @@
   ],
   "5f5669d347691db4": "Wyczyść CSS",
   "d8fe3e9ff7db436b": "Nie udało się zapisać Twojego motywu",
-  "5f81bd52fafe64f3": "Pamięć przeglądarki jest niedostępna, więc zmiana nie została zachowana.",
   "5810d4c001447b2f": "Podstawa",
   "7f5185486aa8e9e7": "Powierzchnia",
   "eedb7bc9a1420a6e": "Podniesiona powierzchnia",
@@ -24386,6 +24388,5 @@
   "8a7fde7c3ead39fc": "Przewodnik przeglądu gotowy",
   "6d7f7e9d1c304fbf": "Przewodnik przeglądu nie powiódł się",
   "3c0251c48f1b09b1": "Otwórz przewodnik",
-  "f105ebba00bd4f07": "Nie udało się rozpocząć przewodnika przeglądu",
-  "b68e9a4abf5fb73a": "Załączniki zostały zmienione w innej karcie. Odśwież i spróbuj ponownie."
+  "f105ebba00bd4f07": "Nie udało się rozpocząć przewodnika przeglądu"
 }

@@ -11206,6 +11206,14 @@
       }
     ]
   ],
+  "742ce4cd7cd769fd": "Algunos adjuntos no se restauraron",
+  "0fcedfe017ea763a": [
+    "No se pudo restaurar ",
+    ["names"],
+    ": el cuadro de mensaje está en su límite de ",
+    ["limit"],
+    " adjuntos."
+  ],
   "9148aa99d92e4736": "No se pudo revertir el estado del hilo.",
   "c1432981b7df3abf": ["El proveedor de ", ["model"], " no está disponible."],
   "bce2fc5cb332bb18": ["No se pudo subir el adjunto '", ["name"], "'."],
@@ -11360,13 +11368,6 @@
     ["name"],
     "' es demasiado grande para adjuntarlo, incluso después de comprimirlo."
   ],
-  "0fcedfe017ea763a": [
-    "No se pudo restaurar ",
-    ["names"],
-    ": el cuadro de mensaje está en su límite de ",
-    ["limit"],
-    " adjuntos."
-  ],
   "d9f5bf8eeef91a04": [
     "¿Quitar ",
     ["name"],
@@ -11450,6 +11451,7 @@
   "ef4cb923bcc27e45": "Los archivos del stash pertenecen a otro entorno",
   "accf62d0df299c53": "Restaura este prompt en el entorno que recibió sus archivos.",
   "0fd73b26bb7d56d5": "Restaura este prompt cuando se hayan guardado sus imágenes.",
+  "5f81bd52fafe64f3": "El almacenamiento del navegador no está disponible, así que no se conservó el cambio.",
   "ba7c2c6a906261d5": "Puede que el prompt restaurado vuelva a aparecer en el stash",
   "8cab6f88570418eb": "El almacenamiento del navegador rechazó la actualización, así que esta entrada podría seguir ahí tras recargar.",
   "441e8d3f2548ab3f": [
@@ -11461,7 +11463,6 @@
     ["names"],
     ": los archivos del stash se conservan 24 horas y esta subida caducó. Vuelve a adjuntar el archivo."
   ],
-  "742ce4cd7cd769fd": "Algunos adjuntos no se restauraron",
   "6ca648b265e746d8": "Puede que la entrada del stash vuelva",
   "989a6088ad746efc": "El almacenamiento del navegador rechazó la eliminación, así que este prompt podría volver a aparecer tras recargar.",
   "b345a9b725d6628f": "Vuelve a guardarlo en el stash cuando se resuelva su chip.",
@@ -11536,6 +11537,7 @@
   "a2a54b44fa627376": "Tu borrador más reciente no cambia. Restaura el prompt fallido cuando este cuadro de mensaje esté vacío.",
   "027e2932ddfe5c89": "Restaurar prompt",
   "9dfc8e8321893f3b": "Vuelve al borrador original y envía o borra su prompt actual antes de restaurar.",
+  "b68e9a4abf5fb73a": "Los adjuntos cambiaron en otra pestaña. Recarga y vuelve a intentarlo.",
   "5fe5dba1cc9d4f85": "La respuesta cambió mientras se preparaban los adjuntos. Revísala y vuelve a enviarla.",
   "04cc8c241c47c990": "Espera a que terminen de subirse los adjuntos o quita las subidas fallidas.",
   "cf08e690c050c0af": "No se pudo enviar la respuesta del usuario.",
@@ -11558,6 +11560,7 @@
   "cdb30c93e57d9abc": "El borrador cambió mientras se preparaba este mensaje. Revísalo y vuelve a guardarlo.",
   "dd96264098d16c6e": "No se pudo guardar el mensaje en cola editado.",
   "f26f56b87cc55f5d": "El mensaje ya no está en cola",
+  "39acbec1166a7c83": "Otra pestaña ya tiene un borrador para este hilo. Tu edición sin guardar sigue aquí.",
   "fe30b5b63681a5f9": "Tu edición sin guardar se conservó en el cuadro de mensaje.",
   "42a8ae2c60084d5f": "Tu edición sin guardar se descartó.",
   "46adb030ee4e50d2": [
@@ -20248,7 +20251,6 @@
   ],
   "5f5669d347691db4": "Borrar CSS",
   "d8fe3e9ff7db436b": "No se pudo guardar tu tema",
-  "5f81bd52fafe64f3": "El almacenamiento del navegador no está disponible, así que no se conservó el cambio.",
   "5810d4c001447b2f": "Base",
   "7f5185486aa8e9e7": "Superficie",
   "eedb7bc9a1420a6e": "Superficie elevada",
@@ -22749,6 +22751,5 @@
   "8a7fde7c3ead39fc": "Guía de revisión lista",
   "6d7f7e9d1c304fbf": "Falló la guía de revisión",
   "3c0251c48f1b09b1": "Abrir guía",
-  "f105ebba00bd4f07": "No se pudo iniciar una guía de revisión",
-  "b68e9a4abf5fb73a": "Los adjuntos cambiaron en otra pestaña. Recarga y vuelve a intentarlo."
+  "f105ebba00bd4f07": "No se pudo iniciar una guía de revisión"
 }

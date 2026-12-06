@@ -11246,6 +11246,14 @@
       }
     ]
   ],
+  "742ce4cd7cd769fd": "Alguns anexos não foram restaurados",
+  "0fcedfe017ea763a": [
+    "Não foi possível restaurar ",
+    ["names"],
+    ": o editor de mensagens atingiu o limite de ",
+    ["limit"],
+    " anexos."
+  ],
   "9148aa99d92e4736": "Falha ao reverter o estado da thread.",
   "c1432981b7df3abf": ["O provedor de ", ["model"], " não está disponível."],
   "bce2fc5cb332bb18": ["Falha ao enviar o anexo '", ["name"], "'."],
@@ -11396,13 +11404,6 @@
     " para manter uma colagem grande no texto."
   ],
   "019717b4c58809c6": ["'", ["name"], "' é grande demais para anexar, mesmo após a compressão."],
-  "0fcedfe017ea763a": [
-    "Não foi possível restaurar ",
-    ["names"],
-    ": o editor de mensagens atingiu o limite de ",
-    ["limit"],
-    " anexos."
-  ],
   "d9f5bf8eeef91a04": [
     "Remover ",
     ["name"],
@@ -11486,6 +11487,7 @@
   "ef4cb923bcc27e45": "Os arquivos guardados pertencem a outro ambiente",
   "accf62d0df299c53": "Restaure este prompt no ambiente que recebeu os arquivos dele.",
   "0fd73b26bb7d56d5": "Restaure este prompt quando as imagens dele forem salvas.",
+  "5f81bd52fafe64f3": "O armazenamento do navegador não está disponível, então a alteração não foi mantida.",
   "ba7c2c6a906261d5": "O prompt restaurado pode reaparecer nos guardados",
   "8cab6f88570418eb": "O armazenamento do navegador rejeitou a atualização, então este item ainda pode estar lá após recarregar.",
   "441e8d3f2548ab3f": [
@@ -11497,7 +11499,6 @@
     ["names"],
     ": os arquivos guardados são mantidos por 24 horas e este upload expirou. Anexe o arquivo novamente."
   ],
-  "742ce4cd7cd769fd": "Alguns anexos não foram restaurados",
   "6ca648b265e746d8": "O item guardado pode voltar",
   "989a6088ad746efc": "O armazenamento do navegador rejeitou a exclusão, então este prompt pode reaparecer após recarregar.",
   "b345a9b725d6628f": "Guarde novamente quando o chip carregar.",
@@ -11580,6 +11581,7 @@
   "a2a54b44fa627376": "Seu rascunho mais recente não mudou. Restaure o prompt que falhou quando este editor de mensagens estiver vazio.",
   "027e2932ddfe5c89": "Restaurar prompt",
   "9dfc8e8321893f3b": "Volte ao rascunho original e envie ou limpe o prompt atual antes de restaurar.",
+  "b68e9a4abf5fb73a": "Os anexos foram alterados em outra aba. Recarregue e tente novamente.",
   "5fe5dba1cc9d4f85": "A resposta mudou enquanto os anexos eram preparados. Revise e envie novamente.",
   "04cc8c241c47c990": "Aguarde o término do upload dos anexos ou remova os uploads com falha.",
   "cf08e690c050c0af": "Falha ao enviar a resposta.",
@@ -11602,6 +11604,7 @@
   "cdb30c93e57d9abc": "O rascunho mudou enquanto esta mensagem era preparada. Revise e salve novamente.",
   "dd96264098d16c6e": "Não foi possível salvar a mensagem editada na fila.",
   "f26f56b87cc55f5d": "A mensagem não está mais na fila",
+  "39acbec1166a7c83": "Outra aba já tem um rascunho para este tópico. Sua edição não salva continua aqui.",
   "fe30b5b63681a5f9": "Sua edição não salva foi mantida no editor de mensagens.",
   "42a8ae2c60084d5f": "Sua edição não salva foi descartada.",
   "46adb030ee4e50d2": [
@@ -20281,7 +20284,6 @@
   ],
   "5f5669d347691db4": "Limpar CSS",
   "d8fe3e9ff7db436b": "Não foi possível salvar seu tema",
-  "5f81bd52fafe64f3": "O armazenamento do navegador não está disponível, então a alteração não foi mantida.",
   "5810d4c001447b2f": "Base",
   "7f5185486aa8e9e7": "Superfície",
   "eedb7bc9a1420a6e": "Superfície elevada",
@@ -22765,6 +22767,5 @@
   "8a7fde7c3ead39fc": "Guia de revisão pronto",
   "6d7f7e9d1c304fbf": "O guia de revisão falhou",
   "3c0251c48f1b09b1": "Abrir guia",
-  "f105ebba00bd4f07": "Não foi possível iniciar um guia de revisão",
-  "b68e9a4abf5fb73a": "Os anexos foram alterados em outra aba. Recarregue e tente novamente."
+  "f105ebba00bd4f07": "Não foi possível iniciar um guia de revisão"
 }
