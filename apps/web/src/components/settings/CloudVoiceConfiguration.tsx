@@ -65,15 +65,18 @@ import { SecretSourceSelect } from "./SecretSourceInput";
 export function useCloudRead<A, E>(
   prepared: PreparedConnection | null,
   read: (prepared: PreparedConnection) => Effect.Effect<A, E, HttpClient.HttpClient>,
+  /** Bumped by another dialog that wrote what this reads. */
+  revision = 0,
 ) {
   const make = (connection: PreparedConnection | null) => ({
     prepared: connection,
+    revision,
     atom: Atom.make(
       connection ? inEnvironmentSpeechRuntime(read(connection)) : Effect.succeed(null),
     ),
   });
   const [current, setCurrent] = useState(() => make(prepared));
-  if (current.prepared !== prepared) setCurrent(make(prepared));
+  if (current.prepared !== prepared || current.revision !== revision) setCurrent(make(prepared));
   return [useAtomValue(current.atom), useAtomRefresh(current.atom)] as const;
 }
 const isApiKey = Schema.is(CloudSpeechApiKey);

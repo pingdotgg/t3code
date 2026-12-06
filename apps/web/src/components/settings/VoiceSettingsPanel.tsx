@@ -1278,6 +1278,8 @@ export function VoiceSettingsPanel() {
     provider: CloudSpeechProvider;
     environmentId: EnvironmentId;
   } | null>(null);
+  // Dictation and read aloud share each environment's cloud keys.
+  const [cloudKeysRevision, setCloudKeysRevision] = useState(0);
   const { environments } = useEnvironments();
   const [microphones, setMicrophones] = useState<BrowserMicrophone[]>([]);
   const prepared = destination.cloudProvider ? null : destination.prepared;
@@ -1613,7 +1615,10 @@ export function VoiceSettingsPanel() {
               destination.environmentId === pendingCloud.environmentId &&
               destination.cloudProvider === pendingCloud.provider
             }
-            close={() => setPendingCloud(null)}
+            close={() => {
+              setPendingCloud(null);
+              setCloudKeysRevision((revision) => revision + 1);
+            }}
           />
         )}
         {destination.cloudProvider === "openrouter" && destination.environmentId && (
@@ -1855,7 +1860,7 @@ export function VoiceSettingsPanel() {
           />
         ) : null}
       </SettingsSection>
-      <ReadAloudSettingsSection />
+      <ReadAloudSettingsSection keysRevision={cloudKeysRevision} />
     </SettingsPageContainer>
   );
 }

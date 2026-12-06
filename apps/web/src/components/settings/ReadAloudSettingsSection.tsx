@@ -531,7 +531,7 @@ function LocalSpeechModelBrowser({
   );
 }
 
-export function ReadAloudSettingsSection() {
+export function ReadAloudSettingsSection({ keysRevision = 0 }: { keysRevision?: number }) {
   const gt = useGT();
   const speedFormat = new Intl.NumberFormat(useFormattingLocale());
   const settings = useClientSettings((value) => value.readAloud);
@@ -630,7 +630,11 @@ export function ReadAloudSettingsSection() {
     remote && settings.provider !== "local"
       ? (settings.provider as CloudSpeechSynthesisProvider)
       : null;
-  const [keys, refreshKeys] = useCloudRead(cloudProvider ? prepared : null, getCloudSpeechKeys);
+  const [keys, refreshKeys] = useCloudRead(
+    cloudProvider ? prepared : null,
+    getCloudSpeechKeys,
+    keysRevision,
+  );
   const keyMissing =
     cloudProvider !== null &&
     AsyncResult.isSuccess(keys) &&
