@@ -9,6 +9,7 @@ import * as NodePath from "node:path";
 import { expect, it } from "@effect/vitest";
 import { EnvironmentId, ProviderInstanceId, ProviderSessionId, ThreadId } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Deferred from "effect/Deferred";
@@ -466,6 +467,89 @@ it.layer(layerTest)("CodexDriver", (it) => {
         "model_auto_compact_token_limit=250000",
       ]);
     }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn), Effect.scoped),
+  );
+  // regression: #24486 end to end on Windows: a legacy shadow's sessions open the shared
+  // databases, never the links beside its private auth, and Codex gets the pin last.
+  it.effect.skipIf(!symlinksSupported)(
+    "opens a legacy Windows shadow's sessions on the shared SQLite home",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const tempDir = yield* fs.realPath(
+          yield* fs.makeTempDirectoryScoped({ prefix: "t3-codex-driver-" }),
+        );
+        const sharedHome = NodePath.join(tempDir, "codex home");
+        const shadowHome = NodePath.join(tempDir, "codex shadow");
+        yield* fs.makeDirectory(sharedHome, { recursive: true });
+        yield* fs.makeDirectory(shadowHome, { recursive: true });
+        yield* fs.writeFileString(NodePath.join(sharedHome, "state_5.sqlite"), "db");
+        yield* fs.symlink(
+          NodePath.join(sharedHome, "state_5.sqlite"),
+          NodePath.join(shadowHome, "state_5.sqlite"),
+        );
+        // What Windows SQLite left beside the link: an empty WAL and an index.
+        yield* fs.writeFileString(NodePath.join(shadowHome, "state_5.sqlite-wal"), "");
+        yield* fs.writeFileString(NodePath.join(shadowHome, "state_5.sqlite-shm"), "index");
+        const launches: Array<
+          Parameters<CodexAdapterV2.CodexAppServerClientFactoryShape["open"]>[0]
+        > = [];
+        const create = CodexDriver.create({
+          instanceId: ProviderInstanceId.make("codex-legacy-shadow"),
+          displayName: "Codex test",
+          enabled: false,
+          environment: [],
+          config: {
+            ...CodexDriver.defaultConfig(),
+            homePath: sharedHome,
+            shadowHomePath: shadowHome,
+          },
+        }).pipe(
+          Effect.provideService(
+            CodexAdapterV2.CodexAppServerClientFactory,
+            CodexAdapterV2.CodexAppServerClientFactory.of({
+              open: (launch) =>
+                Effect.sync(() => launches.push(launch)).pipe(
+                  Effect.andThen(Effect.die("The fixture stops after recording the launch")),
+                ),
+            }),
+          ),
+        );
+
+        const instance = yield* create;
+        yield* instance.orchestrationAdapter
+          .openSession({
+            threadId: ThreadId.make("legacy-shadow-thread"),
+            providerSessionId: ProviderSessionId.make("legacy-shadow-session"),
+            modelSelection: { instanceId: instance.instanceId, model: "gpt-5.4" },
+            runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+              runtimeMode: "full-access",
+              interactionMode: "default",
+              cwd: tempDir,
+            }),
+          })
+          .pipe(Effect.scoped, Effect.exit);
+
+        expect(launches).toHaveLength(1);
+        const launch = launches[0]!;
+        expect(launch.settings.homePath).toBe(shadowHome);
+        expect(launch.environment.CODEX_SQLITE_HOME).toBe(sharedHome);
+        expect(
+          codexAppServerArgs(launch.settings.launchArgs, undefined, launch.environment).slice(-2),
+        ).toEqual(["-c", `sqlite_home='${sharedHome}'`]);
+        expect(yield* fs.readFileString(NodePath.join(shadowHome, "state_5.sqlite-wal"))).toBe("");
+
+        // Data in that WAL may be missing from the shared database, so the instance is refused.
+        yield* fs.writeFileString(NodePath.join(shadowHome, "state_5.sqlite-wal"), "frames");
+        const refused = yield* create.pipe(Effect.flip);
+        expect(refused.message).toContain("state_5.sqlite-wal");
+        expect(yield* fs.readFileString(NodePath.join(shadowHome, "state_5.sqlite-wal"))).toBe(
+          "frames",
+        );
+      }).pipe(
+        Effect.provideService(HostProcess.Platform, "win32"),
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn),
+        Effect.scoped,
+      ),
   );
 
   it.effect("uses each instance's environment CODEX_HOME for continuation", () =>

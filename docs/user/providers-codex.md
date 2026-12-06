@@ -34,6 +34,7 @@ CODEX_HOME=~/.codex_personal codex login
 ![Settings → Providers with a Codex instance selected; its CODEX_HOME path and Shadow home path fields are highlighted](./images/provider-instance-card.webp)
 
 - Both instances must share the same **CODEX_HOME path**. Keep the shadow directory fresh—don't copy your full Codex home into it.
+- T3 doesn't link Codex's SQLite databases into a new shadow. Codex opens them in the shared **CODEX_HOME path** through `CODEX_SQLITE_HOME`, so every instance uses the same database files. An older shadow may still hold database files that could have unsaved data. In that case T3 won't start the instance, and the error names the file to move. Stop every Codex process and back up both folders before you move anything.
 - The shadow account needs file-based credential storage (`auth.json`); see [OpenAI's credential storage guide](https://learn.chatgpt.com/docs/auth#credential-storage).
 - Use a separate **CODEX_HOME path** (no shadow home) if you want completely isolated sessions.
 
