@@ -17,12 +17,17 @@ import { createModelCapabilities } from "@t3tools/shared/model";
 import {
   buildSelectOptionDescriptor,
   buildServerProvider,
+  isCommandMissingCause,
   providerModelsFromSettings,
   resolveProviderProbeTimeoutMs,
   type ServerProviderDraft,
 } from "@t3tools/provider-core/server/snapshotProbe";
 import type { AccountView, ConfigView, VibeAppServerClient } from "@t3tools/vibe-app-server/client";
-import { DEFAULT_VIBE_MODEL, withVibeAppServerClient } from "./appServerSupport.ts";
+import {
+  DEFAULT_VIBE_MODEL,
+  VIBE_DEFAULT_BINARY,
+  withVibeAppServerClient,
+} from "./appServerSupport.ts";
 import { accountViewToUsageLimits } from "./usageLimits.ts";
 
 const VIBE_PRESENTATION = {
@@ -268,14 +273,21 @@ const probeVibeAppServer = Effect.fn("VibeStatus.probeVibeAppServer")(function* 
     Effect.map((option) =>
       Option.getOrElse(option, () => fallback("Vibe app server timed out while probing.")),
     ),
-    Effect.catchCause((cause) =>
-      Effect.logWarning("Vibe app server probe failed").pipe(
-        Effect.annotateLogs({
-          failure: Option.getOrUndefined(Cause.findErrorOption(cause))?._tag ?? "unexpected",
-        }),
-        Effect.map(() => fallback("Vibe app server probe failed.")),
-      ),
-    ),
+    Effect.catchCause((cause) => {
+      const failure = Option.getOrUndefined(Cause.findErrorOption(cause));
+      const unconnected = version === null ? failure : undefined;
+      const message =
+        unconnected?._tag === "VibeAppServerProtocolError" &&
+        isCommandMissingCause(unconnected.cause)
+          ? `Mistral Vibe (\`${settings.binaryPath || VIBE_DEFAULT_BINARY}\`) is not installed or not on PATH.`
+          : unconnected?._tag === "VibeAppServerRequestError" && unconnected.code === "terminated"
+            ? "The Vibe app server exited while starting. Reinstalling Mistral Vibe may fix it."
+            : "Vibe app server probe failed.";
+      return Effect.logWarning("Vibe app server probe failed").pipe(
+        Effect.annotateLogs({ failure: failure?._tag ?? "unexpected" }),
+        Effect.map(() => fallback(message)),
+      );
+    }),
   );
 });
 

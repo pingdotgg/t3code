@@ -31,7 +31,7 @@ import * as VibeAppServer from "@t3tools/vibe-app-server/client";
 import * as VibeError from "@t3tools/vibe-app-server/errors";
 
 export const VIBE_PROVIDER = ProviderDriverKind.make("vibe");
-const VIBE_DEFAULT_BINARY = "vibe-app-server";
+export const VIBE_DEFAULT_BINARY = "vibe-app-server";
 const MAX_FILE_READ_BYTES = 32 * 1024 * 1024;
 const MAX_FILE_RESPONSE_BYTES = 1024 * 1024;
 

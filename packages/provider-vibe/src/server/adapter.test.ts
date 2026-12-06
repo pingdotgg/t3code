@@ -507,6 +507,32 @@ describeVibe("Vibe adapter against an in-memory app-server", (it) => {
     }),
   );
 
+  it.effect("says why Vibe is unavailable when it is missing or exits while starting", () =>
+    Effect.gen(function* () {
+      const missing = yield* checkVibeProviderStatus(
+        decodeSettings({ enabled: true, binaryPath: "/nonexistent/vibe-app-server" }),
+        {},
+        process.cwd(),
+      );
+      expect(missing).toMatchObject({
+        installed: false,
+        status: "error",
+        message: "Mistral Vibe (`/nonexistent/vibe-app-server`) is not installed or not on PATH.",
+      });
+      const { withSpawner } = yield* fakeVibeProcess(() => ({ disconnect: true }));
+      const broken = yield* checkVibeProviderStatus(
+        decodeSettings({ enabled: true }),
+        {},
+        process.cwd(),
+      ).pipe(withSpawner);
+      expect(broken).toMatchObject({
+        installed: false,
+        status: "error",
+        message: "The Vibe app server exited while starting. Reinstalling Mistral Vibe may fix it.",
+      });
+    }),
+  );
+
   it.effect("refreshes the allowance on the attached session and keeps the last good sample", () =>
     Effect.gen(function* () {
       let usage: number | undefined = 25;
@@ -763,9 +789,15 @@ describeVibe("Vibe adapter against an in-memory app-server", (it) => {
         return undefined;
       }, resumed);
       const firstTurn = checkpointTurn(resumed, "t1", 1);
-      yield* restarted.runtime.rollbackThread(
-        rollbackToFirstTurn(resumed, [firstTurn, checkpointTurn(resumed, "t2", 2)]),
-      );
+      const toFirstTurn = rollbackToFirstTurn(resumed, [
+        firstTurn,
+        checkpointTurn(resumed, "t2", 2),
+      ]);
+      yield* restarted.runtime.rollbackThread(toFirstTurn);
+      expect(nativeMutations).toEqual(["session/resume", "session/rewind"]);
+      // A retried rollback finds the conversation already rewound and leaves it alone.
+      const retried = yield* restarted.runtime.rollbackThread(toFirstTurn);
+      expect(retried.messages.map((message) => message.text)).toEqual(["one"]);
       expect(nativeMutations).toEqual(["session/resume", "session/rewind"]);
       const restoredNative = yield* restarted.runtime.readThreadSnapshot({
         providerThread: resumed,
