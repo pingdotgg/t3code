@@ -1660,6 +1660,8 @@ export const OrchestrationV2UserInputQuestion = Schema.Struct({
     }),
   ),
   multiSelect: Schema.optional(Schema.Boolean),
+  /** The fewest options a non-empty multi-select answer may check. */
+  minSelections: Schema.optional(PositiveInt),
   allowCustomAnswer: Schema.optional(Schema.Boolean),
   initialAnswer: Schema.optional(Schema.String),
   required: Schema.optional(Schema.Boolean),
@@ -1849,7 +1851,11 @@ export type OrchestrationV2UserMessageInputIntent =
 const OrchestrationV2SystemNoticeLevel = Schema.Literals(["info", "warning", "error"]);
 
 /** A notice about an MCP server that a sign-in from the thread would fix. */
-const OrchestrationV2McpSignIn = Schema.Struct({ server: Schema.String });
+const OrchestrationV2McpSignIn = Schema.Struct({
+  server: Schema.String,
+  /** An agent just added the server at the user's request, so this finishes that setup. */
+  requested: Schema.optionalKey(Schema.Literal(true)),
+});
 
 /** A same-harness model or effort change that took effect with this message. */
 export const OrchestrationV2ModelSwitch = Schema.Struct({
@@ -2573,6 +2579,8 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   pendingBackgroundTasks: Schema.optional(Schema.Array(OrchestrationV2PendingBackgroundTask)).pipe(
     Schema.withDecodingDefault(Effect.succeed([])),
   ),
+  /** Active subagents currently running on this thread, including during an active run. Absent when 0 with no pending subagent tasks, or from older servers. */
+  runningSubagentCount: Schema.optional(NonNegativeInt),
   providerInstanceHistory: Schema.optional(Schema.Array(ProviderInstanceId)).pipe(
     Schema.withDecodingDefault(Effect.succeed([])),
   ),
@@ -2711,6 +2719,8 @@ export type OrchestrationV2ShellResumable = typeof OrchestrationV2ShellResumable
 export const OrchestrationV2ShellStreamItem = Schema.Union([
   Schema.Struct({
     kind: Schema.Literal("synchronized"),
+    /** Verified replay high-water sequence caught up through before live events. */
+    throughSequence: Schema.optionalKey(NonNegativeInt),
   }),
   /**
    * The only item of a resume the server cannot replay when the client asked for
@@ -3651,6 +3661,8 @@ export const OrchestrationV2Command = Schema.Union([
     commandId: CommandId,
     threadId: ThreadId,
     ...ThreadPullRequestKey.fields,
+    /** The host's own address for the pull request, when it differs from the link's. */
+    url: Schema.optional(TrimmedNonEmptyString),
     snapshot: ThreadPullRequestSnapshot,
     stack: Schema.NullOr(ThreadPullRequestStack),
   }),
@@ -3681,6 +3693,11 @@ export const OrchestrationV2Command = Schema.Union([
     until: Schema.optional(PullRequestWatchUntil),
     /** Whether CI was pending with no failure yet when the watch started, so any failure is news. */
     checksPending: Schema.optional(Schema.Boolean),
+    /**
+     * With `watching`, the start time of the link's last ended watch (null: none) when the caller
+     * looked. A stopped link whose last ended watch differs was stopped since, and stays stopped.
+     */
+    expectedEndedWatch: Schema.optional(Schema.NullOr(IsoDateTime)),
     link: Schema.optional(
       Schema.Struct({
         url: TrimmedNonEmptyString,
@@ -4511,7 +4528,7 @@ export const OrchestrationV2OlderSettledThreadsPage = Schema.Struct({
 export type OrchestrationV2OlderSettledThreadsPage =
   typeof OrchestrationV2OlderSettledThreadsPage.Type;
 
-/** Active threads on a worktree path, including subagent children a shell may leave out. */
+/** Active and archived threads on a worktree path, including subagent children a shell may leave out. */
 export const OrchestrationV2WorktreeThreadIds = Schema.Struct({
   threadIds: Schema.Array(ThreadId),
 });
@@ -4582,6 +4599,8 @@ export const OrchestrationV2ThreadHistoryPage = withRecordIdTable(
     subagents: Schema.optionalKey(Schema.Array(OrchestrationV2Subagent)),
     /** The page ends before the request's cursor: rows between them are not in it. */
     detached: Schema.optionalKey(Schema.Literal(true)),
+    /** True when the page lacks a human user turn and an earlier human user message (or human user turn, if the page already includes a human steer) exists before `nextCursor`. */
+    hasEarlierUserMessage: Schema.optionalKey(Schema.Literal(true)),
     idTable: IdTableMarker,
   }),
   () => null,
@@ -4693,6 +4712,8 @@ export class OrchestrationV2ThreadLaunchError extends Schema.TaggedError<Orchest
     projectId: ProjectId,
     message: Schema.String,
     cause: Schema.optional(Schema.Defect()),
+    // Nothing was created: the requested thread id belongs to another thread, so retry with a new one.
+    threadIdTaken: Schema.optional(Schema.Literal(true)),
   },
 ) {}
 

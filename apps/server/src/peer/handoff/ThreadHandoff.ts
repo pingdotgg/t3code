@@ -397,10 +397,7 @@ const make = Effect.gen(function* () {
         cwd === undefined
           ? undefined
           : yield* git.pack({ cwd, handoffId: handoff.handoffId, outDir: tempDir }).pipe(
-              Effect.catchTags({
-                // A thread outside git moves with its conversation only.
-                HandoffNotARepositoryError: () => Effect.undefined,
-              }),
+              // A folder outside git is refused too: moving only the conversation leaves its files behind.
               Effect.mapError(
                 (error) => new ThreadHandoffError({ reason: "refused", message: error.message }),
               ),

@@ -95,8 +95,8 @@ type ContextCheckpoint = ProjectionCheckpointContext["checkpoints"][number];
 
 /**
  * A repository's checkpoints for a turn range. Only turns that changed it are recorded, each with
- * the baseline before it, so the range runs from its first record to its last one inside the
- * range. None when no turn in the range changed it.
+ * the baseline before it, so the range runs from its first record to its last turn checkpoint
+ * inside the range. None when no turn in the range changed it.
  */
 function repositoryDiffRange(
   checkpoints: ReadonlyArray<ContextCheckpoint>,
@@ -111,7 +111,7 @@ function repositoryDiffRange(
     )
     .toSorted((left, right) => left.ordinalWithinScope - right.ordinalWithinScope);
   const from = ready[0];
-  const to = ready.at(-1);
+  const to = ready.findLast((checkpoint) => checkpoint.runId !== null);
   return from === undefined || to === undefined || from === to ? undefined : { from, to };
 }
 
@@ -283,8 +283,16 @@ export const make = Effect.gen(function* () {
         ),
         Effect.withSpan("checkpoint.turnDiff.lookupContext"),
       );
-      const completedRunIds = new Set(
-        projection.runs.filter((run) => run.status === "completed").map((run) => run.id),
+      // Stopped runs capture a checkpoint too (RunExecutionService), so they are turns with a diff.
+      const turnRunIds = new Set(
+        projection.runs
+          .filter(
+            (run) =>
+              run.status === "completed" ||
+              run.status === "interrupted" ||
+              run.status === "cancelled",
+          )
+          .map((run) => run.id),
       );
       const hasRepositories = projection.checkpointScopes.some(
         (scope) => typeof scope.repositoryPath === "string",
@@ -296,7 +304,7 @@ export const make = Effect.gen(function* () {
           (checkpoint.status === "ready" || checkpoint.status === "missing") &&
           checkpoint.appRunOrdinal !== null &&
           checkpoint.runId !== null &&
-          completedRunIds.has(checkpoint.runId),
+          turnRunIds.has(checkpoint.runId),
       );
       const readyCheckpoints = turnCheckpoints.filter(
         (checkpoint) => checkpoint.status === "ready",
@@ -346,6 +354,7 @@ export const make = Effect.gen(function* () {
                 projection.checkpoints.some(
                   (checkpoint) =>
                     checkpoint.scopeId === scope.id &&
+                    checkpoint.runId !== null &&
                     checkpoint.ordinalWithinScope <= input.toTurnCount,
                 ),
             ),
