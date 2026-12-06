@@ -1,5 +1,6 @@
 import {
   deriveWorkflowGroups,
+  isTerminalSubagentStatus,
   projectedSubagentsToRuntime,
   type RuntimeSubagent,
   type SubagentWorkflowGroup,
@@ -381,8 +382,21 @@ export function buildThreadSubagentsPanelModel(input: {
       ([childThreadId, subagent]) => [childThreadId, toProjectedRecord(subagent)],
     ),
   );
+  const isVisibleWorkflowMember = (member: RuntimeSubagent) =>
+    member.childThreadId === null || !isHidden(member.childThreadId as ThreadId);
   const workflowGroupsById = new Map<string, SubagentWorkflowGroup>(
-    deriveWorkflowGroups(runtimeSubagents, resolve).map((group) => [group.workflow.id, group]),
+    deriveWorkflowGroups(runtimeSubagents, resolve).map((group) => {
+      const phases = group.phases.map((phase) => {
+        const members = phase.members.filter(isVisibleWorkflowMember);
+        if (members.length === phase.members.length) return phase;
+        const settledCount = members.filter((member) =>
+          isTerminalSubagentStatus(member.status),
+        ).length;
+        return { ...phase, members, settledCount };
+      });
+      const unphasedMembers = group.unphasedMembers.filter(isVisibleWorkflowMember);
+      return [group.workflow.id, { ...group, phases, unphasedMembers }];
+    }),
   );
 
   // Workflow member child threads are shown inside their workflow's phases, not duplicated outside.

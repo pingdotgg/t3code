@@ -77,7 +77,7 @@ const EMPTY_DESCENDANT_SUBAGENTS_ATOM = Atom.make<ReadonlyArray<OrchestrationV2T
 const EMPTY_THREAD_SHELL_ATOM = Atom.make<EnvironmentThreadShell | null>(null);
 
 function selectHasRunningSubagents(shell: EnvironmentThreadShell | null): boolean {
-  return (shell?.source.runningSubagentCount ?? 0) > 0;
+  return (shell?.runningSubagentCount ?? 0) > 0;
 }
 
 function useMountThreadFamily(threadRef: ScopedThreadRef | null): void {

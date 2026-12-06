@@ -114,6 +114,7 @@ const ACTION_ICONS: Readonly<Record<string, string>> = {
   usage: "chart.bar.xaxis",
   archive: "archivebox",
   triage: "stethoscope",
+  agents: "person.2",
   files: "doc.text",
   terminal: "terminal",
   review: "doc.plaintext",
