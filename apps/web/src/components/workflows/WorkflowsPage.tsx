@@ -1,7 +1,7 @@
 import { EnvironmentId } from "@t3tools/contracts";
 import { Link, useLocation, useNavigate, useSearch } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
-import { ArrowLeftIcon } from "lucide-react";
+import { ArrowLeftIcon, CopyIcon, FileCode2Icon } from "lucide-react";
 import { lazy, Suspense, useEffect, useState, type MouseEvent } from "react";
 
 import { isElectron } from "~/env";
@@ -21,8 +21,10 @@ import {
   useWorkflowsMode,
   useWorkflowsStarting,
 } from "./useWorkflowEnvironmentIds";
+import { cn } from "../../lib/utils";
+import { ScrollArea } from "../ui/scroll-area";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
-import { SidebarInset } from "../ui/sidebar";
+import { SidebarInset, useSidebarOpen } from "../ui/sidebar";
 import {
   WorkspaceBreadcrumb,
   WorkspaceBreadcrumbItem,
@@ -110,9 +112,10 @@ export function WorkflowsPage() {
   // An open file stays open while its environment is away, so a draft in it is not lost.
   const fileEnvironmentId =
     definitionsEnvironmentId ?? (search.file === undefined || turnedOff ? null : asked);
+  const sidebarOpen = useSidebarOpen();
   const [fileActions, setFileActions] = useState<HTMLElement | null>(null);
   const definitions = useEnvironmentQuery(
-    fileEnvironmentId === null || search.file === undefined
+    fileEnvironmentId === null || !editing
       ? null
       : serverEnvironment.workflowDefinition({ environmentId: fileEnvironmentId, input: {} }),
   );
@@ -317,6 +320,8 @@ export function WorkflowsPage() {
     );
 
   if (editing || !workflowsMode) {
+    const definitionFiles = definitions.data?.files ?? [];
+    const definitionDir = definitions.data?.directory ?? null;
     return (
       <SidebarInset
         {...workspaceAreaProps("workflows", 1)}
@@ -324,9 +329,14 @@ export function WorkflowsPage() {
       >
         <div className="flex min-h-0 min-w-0 flex-1 bg-background">
           {workflowsMode ? (
-            <aside className="hidden min-h-0 w-(--sidebar-width) shrink-0 flex-col border-r border-sidebar-border bg-sidebar surface-grain text-sidebar-foreground md:flex">
+            <aside
+              className={cn(
+                "hidden min-h-0 w-(--sidebar-width) shrink-0 flex-col border-r border-sidebar-border bg-sidebar surface-grain text-sidebar-foreground md:flex",
+                !sidebarOpen && "md:hidden",
+              )}
+            >
               {columnHeader}
-              <div className="min-h-0 flex-1 px-(--sidebar-content-inset) py-1">
+              <div className="shrink-0 p-(--sidebar-content-inset)">
                 <button
                   type="button"
                   onClick={backToRuns}
@@ -338,11 +348,71 @@ export function WorkflowsPage() {
                   </span>
                 </button>
               </div>
+              <ScrollArea
+                hideScrollbars
+                scrollFade
+                scrollFadePadding={false}
+                viewportTabIndex={-1}
+                focusRing={false}
+                className="h-auto min-h-0 flex-1 [&>[data-slot=scroll-area-viewport]]:[--fade-size:0.75rem]"
+              >
+                {definitionFiles.length > 0 ? (
+                  <ul
+                    aria-label={gt`Workflow files`}
+                    className="flex flex-col gap-0.5 px-(--sidebar-content-inset) pt-0 pb-2"
+                  >
+                    {definitionFiles.map((candidate) => {
+                      const active = search.file === candidate.name;
+                      return (
+                        <li key={candidate.name}>
+                          <button
+                            type="button"
+                            aria-current={active ? "page" : undefined}
+                            onClick={() =>
+                              openDefinitions(candidate.name, fileEnvironmentId ?? undefined)
+                            }
+                            className={cn(
+                              "flex w-full cursor-pointer items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                              active
+                                ? "bg-sidebar-row-active text-sidebar-foreground"
+                                : "text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
+                            )}
+                          >
+                            <FileCode2Icon aria-hidden className="size-3.5 shrink-0 opacity-70" />
+                            <span className="min-w-0 flex-1 truncate font-mono text-xs">
+                              {candidate.name}
+                            </span>
+                            {candidate.problems.length > 0 ? (
+                              <span
+                                aria-label={gt`Does not load`}
+                                className="size-1.5 shrink-0 rounded-full bg-destructive"
+                              />
+                            ) : null}
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                ) : null}
+              </ScrollArea>
+              {definitionDir === null ? null : (
+                <div className="flex shrink-0 items-center gap-1 px-3 py-1.5 text-2xs text-sidebar-muted-foreground/75">
+                  <span className="min-w-0 flex-1 truncate font-mono">{definitionDir}</span>
+                  <button
+                    type="button"
+                    aria-label={gt`Copy folder path`}
+                    onClick={() => void navigator.clipboard.writeText(definitionDir)}
+                    className="grid size-5 shrink-0 cursor-pointer place-items-center rounded hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
+                  >
+                    <CopyIcon aria-hidden className="size-3" />
+                  </button>
+                </div>
+              )}
               {columnFooter}
             </aside>
           ) : null}
           <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-            <WorkspacePageHeader electron={isElectron} className="border-b">
+            <WorkspacePageHeader electron={isElectron}>
               {breadcrumb}
               {environmentPicker}
               {fileActionsSlot}

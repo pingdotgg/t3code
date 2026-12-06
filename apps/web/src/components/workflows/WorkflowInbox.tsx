@@ -82,9 +82,16 @@ import {
   MenuTrigger,
 } from "../ui/menu";
 import { ScrollArea } from "../ui/scroll-area";
-import { SidebarInput } from "../ui/sidebar";
+import { SidebarInput, useSidebarOpen } from "../ui/sidebar";
 import { Spinner } from "../ui/spinner";
 import { SidebarHeaderIconButton } from "../sidebar/SidebarThreadHeader";
+import {
+  WorkspaceBreadcrumb,
+  WorkspaceBreadcrumbItem,
+  WorkspaceBreadcrumbSeparator,
+  WorkspaceBreadcrumbText,
+} from "../WorkspaceBreadcrumb";
+import { WorkspacePageHeader } from "../WorkspacePageHeader";
 import { useWorkflowSnapshots } from "./useWorkflowEnvironmentIds";
 import {
   activeWorkflowPaneTab,
@@ -107,6 +114,8 @@ import {
 } from "./WorkflowRunFeed";
 import { WorkflowsEmpty } from "./WorkflowsEmpty";
 import {
+  cleanRunTitle,
+  lastStepSegment,
   workflowInboxAllRuns,
   workflowInboxHeldRun,
   workflowInboxLinks,
@@ -1020,8 +1029,10 @@ export function WorkflowInbox({
   };
 
   // The right panel's run tab: one, reused as the pick moves, never one per run.
-  const panelTitle =
+  const rawPanelTitle =
     selected?.run?.title ?? selected?.ask?.view.title ?? selected?.runId ?? gt`Workflow run`;
+  const panelTitle = cleanRunTitle(rawPanelTitle, selected?.run?.workflow);
+  const sidebarOpen = useSidebarOpen();
   const panelRunId =
     selected?.runId ??
     (named !== null && snapshot !== undefined && namedMissing ? named.runId : null);
@@ -1545,13 +1556,16 @@ export function WorkflowInbox({
         className={cn(
           "flex min-h-0 min-w-0 flex-col bg-sidebar surface-grain text-sidebar-foreground",
           panelShown
-            ? "w-full md:w-(--sidebar-width) md:shrink-0 md:border-r md:border-sidebar-border"
+            ? cn(
+                "w-full md:w-(--sidebar-width) md:shrink-0 md:border-r md:border-sidebar-border",
+                !sidebarOpen && "md:hidden",
+              )
             : "flex-1",
         )}
       >
         {header}
         {/* Single control row matching SidebarThreadHeader: borderless search + filter + definitions. */}
-        <div className="flex shrink-0 items-center gap-1 px-(--sidebar-content-inset) py-1">
+        <div className="flex shrink-0 items-center gap-1 p-(--sidebar-content-inset)">
           <div className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-sm font-medium text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-within:bg-sidebar-row-hover focus-within:text-sidebar-foreground focus-within:ring-1 focus-within:ring-inset focus-within:ring-ring/70">
             <SearchIcon aria-hidden className="size-4 shrink-0 text-(--sidebar-icon-color)" />
             <SidebarInput
@@ -1866,7 +1880,14 @@ export function WorkflowInbox({
         {problemAlerts}
         {/* A pane scrolled by the keys of what is in it: its own focus ring would only outline
             the whole pane, clipped at its edges. */}
-        <ScrollArea className="min-h-0 flex-1" focusRing={false}>
+        <ScrollArea
+          hideScrollbars
+          scrollFade
+          scrollFadePadding={false}
+          viewportTabIndex={-1}
+          focusRing={false}
+          className="h-auto min-h-0 flex-1 [&>[data-slot=scroll-area-viewport]]:[--fade-size:0.75rem]"
+        >
           {snapshot === undefined ? (
             <div
               role="status"
@@ -1901,7 +1922,7 @@ export function WorkflowInbox({
               aria-activedescendant={
                 current === null || !shown(current) ? undefined : rowId(current.key)
               }
-              className="group/list flex flex-col gap-0.5 px-(--sidebar-content-inset) py-1 outline-none"
+              className="group/list flex flex-col gap-0.5 px-(--sidebar-content-inset) pt-0 pb-2 outline-none"
             >
               {allRuns
                 ? WORKFLOW_INBOX_TIERS.map((tier) => {
@@ -1966,11 +1987,40 @@ export function WorkflowInbox({
         {footer}
       </section>
       {panelSurface === null || previewHidden || !panelOpen ? null : (
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <div
+          data-workflows-detail-pane=""
+          className="flex min-h-0 min-w-0 flex-1 flex-col bg-background"
+        >
           <RightPanelTabs
             ref={rightPanelTabs}
             mode="embedded"
             open={panelOpen}
+            header={
+              siblings.length === 0 ? (
+                <WorkspacePageHeader electron={isElectron}>
+                  <WorkspaceBreadcrumb ariaLabel={gt`Workflows breadcrumb`} className="flex-1">
+                    <WorkspaceBreadcrumbItem current={selected?.run?.workflow === undefined}>
+                      <WorkspaceBreadcrumbText>
+                        <T>Workflows</T>
+                      </WorkspaceBreadcrumbText>
+                    </WorkspaceBreadcrumbItem>
+                    {selected?.run?.workflow === undefined ? null : (
+                      <>
+                        <WorkspaceBreadcrumbSeparator>
+                          <WorkspaceBreadcrumbText>/</WorkspaceBreadcrumbText>
+                        </WorkspaceBreadcrumbSeparator>
+                        <WorkspaceBreadcrumbItem current>
+                          <WorkspaceBreadcrumbText>{selected.run.workflow}</WorkspaceBreadcrumbText>
+                        </WorkspaceBreadcrumbItem>
+                      </>
+                    )}
+                  </WorkspaceBreadcrumb>
+                  {wide && panelOpen ? (
+                    <div className="mr-px flex shrink-0 items-center gap-1">{layoutControls}</div>
+                  ) : null}
+                </WorkspacePageHeader>
+              ) : undefined
+            }
             keybindings={keybindings}
             getShortcutContext={getWorkflowsShortcutContext}
             // While collapsed the toggle sits beside the search, so only one is ever in reach.
@@ -2069,9 +2119,10 @@ export function WorkflowsColumns({
   readonly footer?: ReactNode;
   readonly children: ReactNode;
 }) {
+  const sidebarOpen = useSidebarOpen();
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col md:flex-row">
-      <div className={WORKFLOWS_COLUMN_CLASS}>
+      <div className={cn(WORKFLOWS_COLUMN_CLASS, !sidebarOpen && "md:hidden")}>
         {header}
         <div className="min-h-0 flex-1" />
         {footer}
@@ -2093,13 +2144,15 @@ function TierHeader({
   readonly onToggle: () => void;
 }) {
   return (
-    <CollapsibleSectionHeader
-      expanded={expanded}
-      onClick={onToggle}
-      accessory={<span className="font-normal tabular-nums">{count}</span>}
-    >
-      {label}
-    </CollapsibleSectionHeader>
+    <div className="mx-0.5 h-8">
+      <CollapsibleSectionHeader
+        expanded={expanded}
+        onClick={onToggle}
+        accessory={<span className="font-normal tabular-nums">{count}</span>}
+      >
+        {label}
+      </CollapsibleSectionHeader>
+    </div>
   );
 }
 
@@ -2128,14 +2181,6 @@ const retryingNode = (node: WorkflowRunNode): WorkflowRunNode | undefined =>
   node.run.status === "paused" && node.run.resumesAt !== null
     ? node
     : node.children.map(retryingNode).find((found) => found !== undefined);
-
-/** The steps a run has been seen to take: those that ended, and the one it is on. */
-const observedSteps = (node: WorkflowRunNode) => {
-  const progress = node.run.progress;
-  if (progress === undefined) return null;
-  const onStep = progress.step !== null && progress.step.status === "running" ? 1 : 0;
-  return progress.done + progress.failed + onStep;
-};
 
 function useRowState({
   node,
@@ -2206,12 +2251,10 @@ function useRowState({
     Date.parse(run.updatedAt),
     step === null ? 0 : Date.parse(step.startedAt),
   );
-  const count = observedSteps(node);
-  const what = step !== null && step.status === "running" ? step.name : state.word;
   const text =
-    count === null || count === 0
-      ? what
-      : `${what} · ${gt`${plural({ count }, { one: part`${{ count }} step`, other: part`${{ count }} steps` })}`}`;
+    step !== null && step.status === "running"
+      ? lastStepSegment(step.name, (pool) => gt`Waiting for ${{ pool }}`)
+      : state.word;
   if (working && nowMs - changedMs > QUIET_MS) {
     return {
       indicator: dot("input"),
@@ -2255,19 +2298,6 @@ const rowSince = (row: WorkflowInboxRow) => {
   return row.tier === "finished" ? (row.run.endedAt ?? row.run.updatedAt) : row.run.startedAt;
 };
 
-/** Strips redundant leading status prefixes and compacts raw GitHub PR URLs in run titles. */
-function cleanRunTitle(raw: string): string {
-  const withoutStatus = raw.replace(
-    /^(?:Waiting|Finished|Handoff|Filed|Paused|Running|Completed)\s*[·:—-]\s*/i,
-    "",
-  );
-  const compacted = withoutStatus.replace(
-    /https?:\/\/(?:github\.com|gitlab\.com)\/[^/\s]+\/[^/\s]+\/(?:pull|pulls|merge_requests)\/(\d+)(?:[^\s]*)?/gi,
-    "PR #$1",
-  );
-  return compacted.trim() || raw;
-}
-
 /** Display-cases lowercase choice labels ("file it" -> "File it") without mutating submitted values. */
 function displayChoiceLabel(value: string): string {
   if (value.length === 0) return value;
@@ -2305,7 +2335,7 @@ function InboxRowItem({
   const nowMs = Date.parse(`${useNowMinute()}:00.000Z`);
   const state = useRowState({ node, kindLabel, asks, answered, pending, failed, nowMs });
   const rawTitle = row.run?.title ?? row.ask?.view.title ?? row.runId;
-  const title = cleanRunTitle(rawTitle);
+  const title = cleanRunTitle(rawTitle, row.run?.workflow);
   const subject = row.run?.subject;
   const subjectText = subject === undefined ? null : subjectNumberLabel(subject, row.item);
   const subjectLabel =
@@ -2398,15 +2428,6 @@ function InboxRowItem({
             </span>
           ))}
           {environmentLabel !== null ? <span className="truncate">{environmentLabel}</span> : null}
-          {lineOneHasStatus ? (
-            <span className="ms-auto shrink-0">
-              <RowAge value={since} nowMs={nowMs} />
-            </span>
-          ) : null}
-        </span>
-      ) : lineOneHasStatus && since !== null ? (
-        <span className="flex items-center justify-end text-xs text-sidebar-muted-foreground/80">
-          <RowAge value={since} nowMs={nowMs} />
         </span>
       ) : null}
     </li>
@@ -2521,13 +2542,13 @@ function siblingSurface(
 const enterKey = () => (isMacPlatform(navigator.platform) ? "⌘ Enter" : "Ctrl Enter");
 
 /** The keys that move on from the action bar, quiet beside what it decides. */
-function TriageHint({ confirm }: { readonly confirm: boolean }) {
+function TriageHint({ choiceCount }: { readonly choiceCount?: number | undefined }) {
   return (
     <span className="ms-auto flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
-      {confirm ? (
+      {choiceCount !== undefined && choiceCount > 0 ? (
         <>
-          <Kbd>Enter</Kbd>
-          <T context="a key confirms the picked answer">confirm</T>
+          <Kbd>{choiceCount === 1 ? "1" : `1–${choiceCount}`}</Kbd>
+          <T context="keys that choose an option in a workflow question">choose</T>
         </>
       ) : null}
       <Kbd>J K</Kbd>
@@ -2596,8 +2617,8 @@ function DecisionBar({
   const needsReason = armedChoice?.requireReason === true && reason.trim() === "";
   const locked = pending !== null || !canAnswer;
   return (
-    <div className="max-w-[640px]">
-      <div className="flex flex-col gap-0.5">
+    <div>
+      <div className="-mx-2.5 flex flex-col gap-0.5">
         {view.choices.map((choice, index) => {
           const isArmed = choice.value === armed;
           return (
@@ -2612,7 +2633,7 @@ function DecisionBar({
                 isArmed ? "bg-accent ring-1 ring-ring/50" : "hover:bg-accent/50",
               )}
             >
-              <Kbd variant="outline" className="mt-0.5 shrink-0">
+              <Kbd variant="outline" className="mt-0.5 w-5 shrink-0 justify-center">
                 {index + 1}
               </Kbd>
               <span className="flex min-w-0 flex-1 flex-col gap-0.5">
@@ -2697,7 +2718,11 @@ function DecisionBar({
             <T>You can read this question but not answer it here.</T>
           </span>
         ) : null}
-        {hint ? <TriageHint confirm /> : null}
+        {hint ? (
+          <TriageHint
+            choiceCount={armedChoice === null && canAnswer ? view.choices.length : undefined}
+          />
+        ) : null}
       </div>
     </div>
   );
@@ -2751,7 +2776,7 @@ function HeldBar({
           </T>
         )}
       </span>
-      {hint ? <TriageHint confirm={false} /> : null}
+      {hint ? <TriageHint /> : null}
     </div>
   );
 }

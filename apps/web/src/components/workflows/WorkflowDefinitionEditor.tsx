@@ -505,23 +505,23 @@ export default function WorkflowDefinitionEditor({
     );
   }
 
+  const formatWorkflowList = (tags: ReadonlyArray<string>) => {
+    if (tags.length === 0) return gt`Defines no workflows`;
+    const names = tags.map((tag) => tag.replace(/@\d+$/, ""));
+    const shown = names.slice(0, 3);
+    const extra = names.length - shown.length;
+    return extra > 0 ? `${shown.join(", ")} +${extra}` : shown.join(", ");
+  };
+
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       {between}
       <div className="scrollbar-gutter-both min-h-0 flex-1 overflow-auto">
-        <div className="mx-auto w-full max-w-2xl space-y-4 p-4 sm:p-6">
-          <div className="flex items-center gap-2">
-            <p className="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground">
-              {directory}
-            </p>
-            <Button
-              size="icon-xs"
-              variant="ghost-muted"
-              aria-label={gt`Copy path`}
-              onClick={() => void navigator.clipboard.writeText(directory)}
-            >
-              <CopyIcon />
-            </Button>
+        <div className="mx-auto w-full max-w-[780px] space-y-5 px-5 pt-7 pb-10">
+          <div className="flex items-center justify-between gap-3">
+            <h2 className="text-xl leading-7 font-semibold">
+              <T context="workflow definition files">Definitions</T>
+            </h2>
             {single || !canChange ? null : naming === null ? (
               <Button size="compact" variant="ghost" onClick={() => setNaming("")}>
                 <PlusIcon />
@@ -560,7 +560,7 @@ export default function WorkflowDefinitionEditor({
               </T>
             </p>
           ) : (
-            <ul className="divide-y divide-border/60">
+            <ul className="-mx-2 divide-y divide-border/60">
               {files.map((candidate) => (
                 <li key={candidate.name}>
                   <button
@@ -571,9 +571,7 @@ export default function WorkflowDefinitionEditor({
                     <span className="min-w-0 flex-1">
                       <span className="block truncate font-mono text-sm">{candidate.name}</span>
                       <span className="block truncate text-xs text-muted-foreground">
-                        {candidate.workflows.length === 0
-                          ? gt`Defines no workflows`
-                          : candidate.workflows.map((tag) => tag.replace(/@\d+$/, "")).join(", ")}
+                        {formatWorkflowList(candidate.workflows)}
                       </span>
                     </span>
                     {candidate.problems.length > 0 ? (
@@ -586,6 +584,17 @@ export default function WorkflowDefinitionEditor({
               ))}
             </ul>
           )}
+          <div className="flex items-center gap-1.5 pt-2 text-xs text-muted-foreground/75">
+            <span className="min-w-0 truncate font-mono">{directory}</span>
+            <Button
+              size="icon-xs"
+              variant="ghost-muted"
+              aria-label={gt`Copy path`}
+              onClick={() => void navigator.clipboard.writeText(directory)}
+            >
+              <CopyIcon />
+            </Button>
+          </div>
         </div>
       </div>
     </div>

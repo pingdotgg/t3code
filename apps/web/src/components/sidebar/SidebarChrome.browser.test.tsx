@@ -1,6 +1,6 @@
 import { EnvironmentId, type WorkflowCounts } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { useThreadUndoNotice } from "../../hooks/showThreadUndoNotice";
@@ -57,57 +57,63 @@ const modeSwitch = (
   </SharedTooltipProvider>
 );
 
-describe("the Threads | Workflows switch", () => {
+describe("the Threads | Workflows workspace menu", () => {
   it("is absent while no connected server has workflows on", async () => {
     setup(0, { needsYou: 4 });
     await using screen = await render(footer);
     await expect.element(screen.getByRole("button", { name: "Pull requests" })).toBeVisible();
     await using alone = await render(modeSwitch);
     expect(alone.container.textContent).toBe("");
-    expect(document.querySelector('[aria-label^="Workflows"]')).toBeNull();
+    expect(document.querySelector("[data-sidebar-mode-switch]")).toBeNull();
   });
 
   it("stays quiet while runs only go on by themselves", async () => {
     setup(1, { needsYou: 0, active: 5, total: 9 });
     await using screen = await render(modeSwitch);
-    await expect.element(screen.getByRole("button", { name: "Workflows" })).toBeVisible();
-    await expect
-      .element(screen.getByRole("button", { name: "Threads" }))
-      .toHaveAttribute("aria-pressed", "true");
-    expect(screen.container.textContent).toBe("ThreadsWorkflows");
+    const trigger = screen.getByRole("button", { name: "Workspace: Threads" });
+    await expect.element(trigger).toBeVisible();
+    expect(trigger.element().querySelector("[data-workspace-attention-dot]")).toBeNull();
+    await userEvent.click(trigger);
+    await expect.element(page.getByRole("menuitem", { name: "Threads" })).toBeVisible();
+    await expect.element(page.getByRole("menuitem", { name: "Workflows" })).toBeVisible();
   });
 
-  it("badges what waits on a person in amber", async () => {
+  it("shows an attention dot and amber menu count for runs waiting on a person", async () => {
     setup(2, { needsYou: 3, active: 4, total: 7 });
     await using screen = await render(modeSwitch);
-    const workflows = screen.getByRole("button", { name: "Workflows, 3 waiting on you" });
-    await expect.element(workflows).toBeVisible();
-    const badge = workflows.element().querySelector("[aria-hidden]")!;
-    expect(badge.textContent).toBe("3");
-    const amber = document.createElement("span");
-    amber.className = "text-warning-foreground";
-    screen.container.append(amber);
-    expect(getComputedStyle(badge).color).toBe(getComputedStyle(amber).color);
+    const trigger = screen.getByRole("button", {
+      name: "Workspace: Threads. Workflows has 3 waiting on you",
+    });
+    await expect.element(trigger).toBeVisible();
+    expect(trigger.element().querySelector("[data-workspace-attention-dot]")).not.toBeNull();
+    await userEvent.click(trigger);
+    const item = page.getByRole("menuitem", { name: /Workflows/ });
+    await expect.element(item).toBeVisible();
+    expect(item.element().textContent).toContain("3");
   });
 
-  it("caps the badge at 99+ and opens workflows", async () => {
+  it("caps the menu count at 99+ and opens workflows", async () => {
     setup(2, { needsYou: 150, active: 150, total: 150 });
     await using screen = await render(modeSwitch);
-    const workflows = screen.getByRole("button", { name: "Workflows, 150 waiting on you" });
-    await expect.element(workflows).toBeVisible();
-    expect(screen.container.textContent).toBe("ThreadsWorkflows99+");
+    const trigger = screen.getByRole("button", {
+      name: "Workspace: Threads. Workflows has 150 waiting on you",
+    });
+    await expect.element(trigger).toBeVisible();
+    await userEvent.click(trigger);
+    const workflowsItem = page.getByRole("menuitem", { name: /Workflows/ });
+    await expect.element(workflowsItem).toBeVisible();
+    expect(workflowsItem.element().textContent).toContain("99+");
 
-    await userEvent.click(workflows);
+    await userEvent.click(workflowsItem);
     await expect.poll(() => screen.router!.state.location.pathname).toBe("/workflows");
   });
 });
 
 describe("the sidebar footer", () => {
-  it("hosts the workspace switch below the utility icons without adding a Workflows utility button", async () => {
+  it("keeps the single utility icon row without adding a Workflows utility button", async () => {
     setup(1, { needsYou: 3 });
     await using screen = await render(footer);
     await expect.element(screen.getByRole("button", { name: "Usage" })).toBeVisible();
-    await expect.element(screen.getByRole("group", { name: "Workspace" })).toBeVisible();
     expect(
       screen.container.querySelector('[data-sidebar="menu"] [aria-label^="Workflows"]'),
     ).toBeNull();

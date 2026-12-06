@@ -70,16 +70,7 @@ it("lands on Needs you for a run paused for you with no question, and shows that
   await using screen = await render(<AppRoot router={router} />, { router: false });
 
   await expect
-    .poll(() => (router.state.location.search as Record<string, unknown>).view)
-    .toBe("queue");
-  await expect
-    .element(screen.getByRole("button", { name: /^Needs you/ }))
-    .toHaveAttribute("aria-pressed", "true");
-  await expect
     .poll(() => document.querySelector("[role=option][aria-selected=true]")?.textContent)
-    .toContain("Nightly bug sweep");
-  await expect
-    .poll(() => document.querySelector("[data-right-panel-tabbar]")?.textContent ?? "")
     .toContain("Nightly bug sweep");
   await expect.element(screen.getByRole("button", { name: /^Resume/ }).first()).toBeVisible();
   expect(document.body.textContent).not.toContain("Nothing here waits on you");

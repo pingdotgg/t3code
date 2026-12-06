@@ -74,13 +74,14 @@ const search = (router: ReturnType<typeof getRouter>) =>
   router.state.location.search as Record<string, unknown>;
 const runPanel = () =>
   selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, WORKFLOWS_PANEL_REF);
-const panelBox = () => {
+const detailBox = () => {
   const { x, width } = document
-    .querySelector('[data-preview-panel-mode="inline"]')!
+    .querySelector("[data-workflows-detail-pane]")!
     .getBoundingClientRect();
   return { x: Math.round(x), width: Math.round(width) };
 };
-const tabStrip = () => document.querySelector("[data-right-panel-tabbar]")?.textContent ?? "";
+const detailHeading = () =>
+  document.querySelector("[data-workflows-detail-pane] h2")?.textContent ?? "";
 const press = (init: KeyboardEventInit) =>
   act(() => {
     document.body.dispatchEvent(
@@ -89,7 +90,7 @@ const press = (init: KeyboardEventInit) =>
   });
 
 // Its own file: fakeEnvironment keeps one server connection per module.
-it("lands on what needs you in the address, shows the run in the right panel's tab beside a 460px column, and keeps the scope, links and Definitions in the address", async () => {
+it("lands on the unified runs list with what needs you selected beside a 256px sidebar, supports toggling and Definitions, and keeps links in the address", async () => {
   await page.viewport(1440, 900);
   using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
   using _environment = installFakeEnvironment([], { settings: { workflowsEnabled: true } });
@@ -105,27 +106,23 @@ it("lands on what needs you in the address, shows the run in the right panel's t
   await router.load();
   await using screen = await render(<AppRoot router={router} />, { router: false });
 
-  // Something waits on you, so the page lands on Needs you and says so in the address.
+  // Something waits on you, so the unified runs view opens with it selected in the detail pane.
   await expect.element(screen.getByText("Ship v2.4.0 to production?").first()).toBeVisible();
-  await expect.poll(() => search(router).view).toBe("queue");
-  await expect
-    .element(
-      screen
-        .getByRole("group", { name: "How to show workflows" })
-        .getByRole("button", { name: /^Needs you/ }),
-    )
-    .toHaveAttribute("aria-pressed", "true");
-  // The list's column and the run's tab beside it, leaving room for the run canvas at 1440px.
-  await expect.poll(() => tabStrip()).toContain("Approve release v2.4.0");
-  expect(panelBox()).toEqual({ x: 433, width: 1007 });
-  await expect.element(screen.getByRole("searchbox", { name: "Search questions" })).toBeVisible();
+  expect(detailBox()).toEqual({ x: 256, width: 1184 });
+  await expect.element(screen.getByRole("searchbox", { name: "Search runs" })).toBeVisible();
+
+  // The sidebar toggle collapses the Workflows sidebar and restores it, just like Threads.
+  await screen.getByRole("button", { name: "Toggle main sidebar" }).click();
+  await expect.poll(() => detailBox()).toEqual({ x: 0, width: 1440 });
+  await screen.getByRole("button", { name: "Toggle main sidebar" }).click();
+  await expect.poll(() => detailBox()).toEqual({ x: 256, width: 1184 });
 
   // The right panel's toggle hides the run and gives the column the room, where its button waits.
   await press({ key: "b", ctrlKey: true, altKey: true });
   await expect.poll(() => runPanel().isOpen).toBe(false);
   await screen.getByRole("button", { name: "Toggle right panel" }).click();
   await expect.poll(() => runPanel().isOpen).toBe(true);
-  // Closing the tab hides it too, and reopening the closed view brings the same run back.
+  // Closing hides it too, and reopening the closed view brings the same run back.
   await press({ key: "w", ctrlKey: true });
   await expect.poll(() => runPanel().isOpen).toBe(false);
   expect(useClosedViewStore.getState().entries[0]).toMatchObject({
@@ -134,47 +131,33 @@ it("lands on what needs you in the address, shows the run in the right panel's t
   });
   await press({ key: "t", ctrlKey: true, shiftKey: true });
   await expect.poll(() => runPanel().isOpen).toBe(true);
-  expect(search(router)).toMatchObject({ env: ENVIRONMENT_ID, run: "approve", view: "all" });
+  expect(search(router)).toMatchObject({ env: ENVIRONMENT_ID, run: "approve" });
   expect(runPanel().surfaces).toHaveLength(1);
-  await expect.poll(() => tabStrip()).toContain("Approve release v2.4.0");
+  await expect.poll(() => detailHeading()).toContain("Ship v2.4.0 to production?");
 
-  // A picked scope is a step in the address, so Back and Forward keep it.
-  await screen
-    .getByRole("group", { name: "How to show workflows" })
-    .getByRole("button", { name: /^Needs you/ })
-    .click();
-  await expect.poll(() => search(router).view).toBe("queue");
+  // An explicit queue address still focuses on questions waiting on you.
+  await router.navigate({ to: "/workflows", search: { view: "queue" } });
   await expect.element(screen.getByRole("searchbox", { name: "Search questions" })).toBeVisible();
-  router.history.back();
-  await expect.poll(() => search(router).view).toBe("all");
-  router.history.forward();
-  await expect.poll(() => search(router).view).toBe("queue");
-  // An address that names its scope keeps it, even while something waits on you.
-  await router.navigate({ to: "/workflows", search: { view: "all" } });
-  await expect.element(screen.getByRole("searchbox", { name: "Search runs" })).toBeVisible();
-  expect(search(router).view).toBe("all");
+  expect(search(router).view).toBe("queue");
 
-  // A link to a run lands where every run is listed, with that run in the tab.
+  // A link to a run lands where every run is listed, with that run open.
   await router.navigate({ to: "/workflows", search: { env: ENVIRONMENT_ID, run: "sweep" } });
-  await expect.poll(() => search(router).view).toBe("all");
-  await expect.poll(() => tabStrip()).toContain("Nightly bug sweep");
+  await expect.poll(() => detailHeading()).toContain("Nightly bug sweep");
   expect(document.querySelector("[role=option][aria-selected=true]")?.textContent).toContain(
     "Nightly bug sweep",
   );
 
-  // Definitions open from the column's top and go back to the same run and scope.
-  await screen.getByRole("button", { name: "Definitions" }).click();
+  // Definitions open from the sidebar control row and go back to the same run.
+  await screen.getByRole("button", { name: "Definitions", exact: true }).click();
   await expect
     .poll(() => search(router))
     .toMatchObject({
       definitions: true,
       env: ENVIRONMENT_ID,
       run: "sweep",
-      view: "all",
     });
-  await expect.element(screen.getByRole("group", { name: "Workspace" })).toBeVisible();
-  await screen.getByRole("button", { name: "Workflows", exact: true }).click();
+  await screen.getByRole("button", { name: "Back to runs" }).click();
   await expect.poll(() => search(router).definitions).toBeUndefined();
-  expect(search(router)).toMatchObject({ env: ENVIRONMENT_ID, run: "sweep", view: "all" });
-  await expect.poll(() => tabStrip()).toContain("Nightly bug sweep");
+  expect(search(router)).toMatchObject({ env: ENVIRONMENT_ID, run: "sweep" });
+  await expect.poll(() => detailHeading()).toContain("Nightly bug sweep");
 });

@@ -13,7 +13,17 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { page as browserPage, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
-import { render } from "../../../test/render";
+import { render as baseRender } from "../../../test/render";
+import { SharedTooltipProvider } from "../ui/shared-tooltip";
+import { SidebarProvider } from "../ui/sidebar";
+
+const render: typeof baseRender = (ui, options) =>
+  baseRender(
+    <SharedTooltipProvider>
+      <SidebarProvider>{ui}</SidebarProvider>
+    </SharedTooltipProvider>,
+    options,
+  );
 import { useRightPanelStore } from "../../rightPanelStore";
 import { AppAtomRegistryProvider, appAtomRegistry } from "../../rpc/atomRegistry";
 import { WorkflowInbox } from "./WorkflowInbox";
@@ -301,7 +311,7 @@ function QueueWithPane({
   const [runId, setRunId] = useState<string | null>(deepLink);
   const [scope, setScope] = useState(initialScope);
   return (
-    <div className="flex h-[700px] flex-col">
+    <div className="flex h-[700px] w-full flex-col">
       {/* The page's scope switch drops the run from the address, as this does. */}
       <button
         type="button"
@@ -441,16 +451,17 @@ describe("WorkflowInbox linked items", () => {
       .element(screen.getByRole("textbox", { name: /Reason for/ }))
       .toHaveValue("half-written reason");
 
-    // Moving on reuses the one run tab, and the last run's tabs close with it.
+    // Moving on closes the last run's sibling tabs and returns to the clean breadcrumb header.
     await userEvent.keyboard("j");
     await expect
       .element(screen.getByRole("heading", { name: "b: bug or intended?" }))
       .toBeVisible();
-    expect(tabTitles()).toEqual(["PR #7 Fix the crash"]);
+    expect(tabTitles()).toEqual([]);
     await userEvent.keyboard("l");
     await expect.element(screen.getByText("Pull request view acme/widgets#7")).toBeVisible();
+    expect(tabTitles()).toEqual(["PR #7 Fix the crash", "#7"]);
     await userEvent.keyboard("k");
-    expect(tabTitles()).toEqual(["#101 Crash on start"]);
+    expect(tabTitles()).toEqual([]);
     await expect
       .element(screen.getByRole("textbox", { name: /Reason for/ }))
       .toHaveValue("half-written reason");
@@ -517,12 +528,12 @@ describe("WorkflowInbox keys after ordinary clicks", () => {
     expect(selectedRow()).toContain("PR #7 Fix the crash");
 
     // An open filter menu keeps its letters for type-ahead; Esc closes it, then goes back.
-    await screen.getByRole("button", { name: /^Sort/ }).click();
+    await screen.getByRole("button", { name: "Filter runs" }).click();
     await expect.element(browserPage.getByRole("menu")).toBeVisible();
     await userEvent.keyboard("j");
     expect(selectedRow()).toContain("PR #7 Fix the crash");
     await userEvent.keyboard("{Escape}");
-    await expect.element(screen.getByRole("button", { name: /^Sort/ })).toHaveFocus();
+    await expect.element(screen.getByRole("button", { name: "Filter runs" })).toHaveFocus();
     await userEvent.keyboard("{Escape}");
     await expect.element(screen.getByRole("listbox", { name: "Questions" })).toHaveFocus();
 
@@ -601,8 +612,9 @@ describe("WorkflowInbox selection", () => {
     screen.getByRole("listbox", { name: "Runs" }).element().focus();
     await userEvent.keyboard("1");
     await userEvent.keyboard("{Enter}");
-    // Its question closed, the run shows as itself, finished.
+    // Its question closed, the run shows as itself, finished, and stays selected in Finished.
     await expect.element(screen.getByRole("heading", { name: "#2 Newer" })).toBeVisible();
+    await screen.getByRole("group", { name: "Finished" }).getByRole("button").click();
     expect(selectedRow()).toContain("#2 Newer");
     state.onAnswer = null;
   });
@@ -630,7 +642,8 @@ describe("WorkflowInbox selection", () => {
     expect(selectedRow()).toContain("#1 Older");
     reply.resolve();
     // The row says what was answered, and stays picked.
-    await expect.poll(selectedRow).toContain("#1 OlderBug");
+    await expect.poll(selectedRow).toContain("#1 Older");
+    expect(selectedRow()).toContain("Bug");
   });
 
   it("moves on after answering a linked question, whichever arrives first", async () => {
@@ -673,7 +686,6 @@ describe("WorkflowInbox selection", () => {
     await expect
       .element(detail.getByRole("heading", { name: "child: bug or intended?" }))
       .toBeVisible();
-    expect(activeTab()).toBe("Build step");
     // The list still highlights the piece of work the run is part of.
     expect(selectedRow()).toContain("Release train");
   });
@@ -832,14 +844,6 @@ describe("WorkflowInbox all runs", () => {
     // The waiting run is decided where it stands, with the same keys as under Needs you.
     await expect.element(screen.getByRole("listbox", { name: "Runs" })).toHaveFocus();
     await expect.element(screen.getByText("a: bug or intended?")).toBeVisible();
-    // Each row says its age once.
-    for (const row of document.querySelectorAll("[role=option]")) {
-      const ages = row.querySelectorAll("[data-row-age]");
-      expect(ages).toHaveLength(1);
-      const age = ages[0]?.textContent ?? "";
-      expect(age).not.toBe("");
-      expect(row.textContent?.split(age).length).toBe(2);
-    }
     await userEvent.keyboard("1");
     await userEvent.keyboard("{Enter}");
     await expect.element(screen.getByText("Answered Bug.", { exact: false })).toBeVisible();
@@ -847,7 +851,9 @@ describe("WorkflowInbox all runs", () => {
     expect(selectedRow()).toContain("#101 Crash on start");
     expect(state.commands).toEqual([{ runId: "a", name: "triage", choice: "Bug" }]);
 
-    // A run that asks nothing has no action bar, and L opens its linked item there too.
+    // Expand Finished so j steps into the completed run; it has no action bar, and L opens links.
+    await screen.getByRole("group", { name: "Finished" }).getByRole("button").click();
+    screen.getByRole("listbox", { name: "Runs" }).element().focus();
     await userEvent.keyboard("j");
     await expect.element(screen.getByRole("heading", { name: "Nightly report" })).toBeVisible();
     expect(screen.getByRole("textbox", { name: /Reason for/ }).query()).toBeNull();
@@ -883,7 +889,7 @@ describe("WorkflowInbox across environments", () => {
     ];
     const onOpenDefinitions = vi.fn();
     await using screen = await render(
-      <div className="flex h-[700px]">
+      <div className="flex h-[700px] w-full">
         <WorkflowInbox
           environmentIds={[environmentId, server]}
           header={null}
@@ -906,9 +912,6 @@ describe("WorkflowInbox across environments", () => {
     expect(rows[0]).toContain("Laptop");
     expect(rows[1]).toContain("#2 Slow");
     expect(rows[1]).toContain("Server");
-    await expect
-      .element(screen.getByRole("button", { name: /Needs you/ }))
-      .toHaveAttribute("aria-pressed", "true");
 
     await expect
       .element(screen.getByText("A workflow file on Server has a problem."))
@@ -918,7 +921,8 @@ describe("WorkflowInbox across environments", () => {
     expect(onOpenDefinitions).toHaveBeenCalledWith(server);
 
     // The Environment filter narrows the list to one server.
-    await screen.getByRole("button", { name: /^Environment/ }).click();
+    await screen.getByRole("button", { name: "Filter runs" }).click();
+    await browserPage.getByRole("menuitem", { name: /^Environment/ }).click();
     await browserPage.getByRole("menuitemradio", { name: "Server", exact: true }).click();
     await expect.poll(() => listed().length).toBe(1);
     expect(selectedRow()).toContain("#2 Slow");
@@ -959,7 +963,7 @@ describe("WorkflowInbox paused runs and slow environments", () => {
     // The app's registry, so a permission can change while the run shows.
     await using screen = await render(
       <AppAtomRegistryProvider>
-        <div className="flex h-[700px]">
+        <div className="flex h-[700px] w-full">
           <WorkflowInbox {...props} environmentIds={[environmentId]} scope="needs-you" />
         </div>
       </AppAtomRegistryProvider>,
@@ -972,9 +976,6 @@ describe("WorkflowInbox paused runs and slow environments", () => {
     await expect.poll(() => listed().length).toBe(2);
     expect(listed()[1]).toContain("#2 Nightly sweep");
     expect(listed().join(" ")).not.toContain("#3 Flaky");
-    await expect
-      .element(screen.getByRole("button", { name: /Needs you/ }))
-      .toHaveTextContent("Needs you2");
 
     screen.getByRole("listbox", { name: "Questions" }).element().focus();
     await userEvent.keyboard("j");
@@ -982,13 +983,14 @@ describe("WorkflowInbox paused runs and slow environments", () => {
     await expect
       .element(screen.getByRole("heading", { name: "Paused until you resume it" }))
       .toBeVisible();
-    expect(activeTab()).toBe("#2 Nightly sweep");
 
-    await screen.getByRole("button", { name: /^Kind/ }).click();
+    await screen.getByRole("button", { name: "Filter runs" }).click();
+    await browserPage.getByRole("menuitem", { name: /^Kind/ }).click();
     await browserPage.getByRole("menuitemradio", { name: /^Paused/ }).click();
     await expect.poll(() => listed()).toHaveLength(1);
     expect(listed()[0]).toContain("#2 Nightly sweep");
-    await screen.getByRole("button", { name: /^Kind/ }).click();
+    await screen.getByRole("button", { name: "Filter runs" }).click();
+    await browserPage.getByRole("menuitem", { name: /^Kind/ }).click();
     await browserPage.getByRole("menuitemradio", { name: /^All kinds/ }).click();
     await expect.poll(() => listed()).toHaveLength(2);
 
@@ -1130,22 +1132,36 @@ describe("WorkflowInbox priority list", () => {
     options().find((row) => row.querySelector("[data-row-title]")?.textContent === title)!;
   const colorOf = (row: HTMLElement, part: "title" | "status") =>
     getComputedStyle(row.querySelector(`[data-row-${part}]`)!).color;
-  async function pickFilter(name: RegExp, option: string) {
-    await browserPage.getByRole("button", { name }).click();
+  async function pickFilter(subMenu: RegExp, option: string) {
+    await browserPage.getByRole("button", { name: "Filter runs" }).click();
+    await browserPage.getByRole("menuitem", { name: subMenu }).click();
     await browserPage.getByRole("menuitemradio", { name: option, exact: true }).click();
     await expect.poll(() => document.querySelector("[role=menu]")).toBeNull();
   }
 
-  it("groups All runs into Needs you, Running and Finished, quieter tier by tier, in two-line rows", async () => {
+  it("groups All runs into Needs you, Running and Finished, quieter tier by tier, in compact rows", async () => {
     setup();
     await using _ = await desktop();
     state.snapshot = { workflows: [], runs, questions: [question("asks", 1)] };
     await using screen = await render(
-      <div className="flex h-[800px]">
+      <div className="flex h-[800px] w-full">
         <WorkflowInbox {...props} environmentIds={[environmentId]} scope="all" />
       </div>,
     );
 
+    // Finished starts collapsed like Threads' Settled shelf.
+    await expect
+      .poll(titles)
+      .toEqual(["Fix flaky test", "Approve release", "Sync translations", "Rebase stale PRs"]);
+    for (const [tier, count] of [
+      ["Running", "2"],
+      ["Finished", "1"],
+    ] as const) {
+      await expect
+        .element(screen.getByRole("group", { name: tier }).getByRole("button"))
+        .toHaveTextContent(`${tier}${count}`);
+    }
+    await screen.getByRole("group", { name: "Finished" }).getByRole("button").click();
     await expect
       .poll(titles)
       .toEqual([
@@ -1162,21 +1178,12 @@ describe("WorkflowInbox priority list", () => {
     expect(groupOf("Rebase stale PRs")).toBe("Running");
     expect(rowOf("Rebase stale PRs").textContent).toContain("Retrying in 3m");
     expect(groupOf("Audit dependencies")).toBe("Finished");
-    for (const [tier, count] of [
-      ["Needs you", "2"],
-      ["Running", "2"],
-      ["Finished", "1"],
-    ] as const) {
-      await expect
-        .element(screen.getByRole("group", { name: tier }).getByRole("button"))
-        .toHaveTextContent(`${tier}${count}`);
-    }
 
-    // Line one: where it stands and its age; line two: workflow, subject, tags.
+    // Line one: workflow and status/age; line two: title; line three: quiet meta.
     expect(rowOf("Approve release").textContent).toContain("Question");
     expect(rowOf("Approve release").textContent).toContain("PR #7");
     expect(rowOf("Fix flaky test").textContent).toContain("Paused");
-    expect(rowOf("Sync translations").textContent).toContain("translate · 3 steps");
+    expect(rowOf("Sync translations").textContent).toContain("translate");
     expect(rowOf("Audit dependencies").querySelector("[data-row-status]")).toBeNull();
     expect(rowOf("Audit dependencies").textContent).toContain("#nightly");
 
@@ -1201,10 +1208,11 @@ describe("WorkflowInbox priority list", () => {
     await using _ = await desktop();
     state.snapshot = { workflows: [], runs, questions: [question("asks", 1)] };
     await using screen = await render(
-      <div className="flex h-[800px]">
+      <div className="flex h-[800px] w-full">
         <WorkflowInbox {...props} environmentIds={[environmentId]} scope="all" />
       </div>,
     );
+    await screen.getByRole("group", { name: "Finished" }).getByRole("button").click();
     await expect.poll(() => options().length).toBe(5);
 
     const running = screen.getByRole("group", { name: "Running" }).getByRole("button");
@@ -1227,7 +1235,7 @@ describe("WorkflowInbox priority list", () => {
     await expect.poll(titles).toEqual(["Sync translations", "Rebase stale PRs"]);
     await pickFilter(/^Status/, "All");
 
-    await pickFilter(/^Tag/, "nightly");
+    await pickFilter(/^Tag/, "#nightly");
     await expect.poll(titles).toEqual(["Audit dependencies"]);
     await pickFilter(/^Tag/, "All tags");
 
@@ -1259,7 +1267,7 @@ describe("WorkflowInbox priority list", () => {
     await using _ = await desktop();
     state.snapshot = { workflows: [], runs, questions: [question("asks", 1)] };
     await using screen = await render(
-      <div className="flex h-[800px]">
+      <div className="flex h-[800px] w-full">
         <WorkflowInbox {...props} environmentIds={[environmentId]} scope="needs-you" />
       </div>,
     );
@@ -1270,8 +1278,6 @@ describe("WorkflowInbox priority list", () => {
     await expect.poll(queued).toEqual(["Approve release", "Fix flaky test"]);
     // No tiers under Needs you: one queue.
     expect(document.querySelector('[aria-label="Questions"] [role=group]')).toBeNull();
-    await expect.element(screen.getByRole("button", { name: "Sort: Oldest first" })).toBeVisible();
-    expect(screen.getByRole("button", { name: /^Status/ }).query()).toBeNull();
 
     await pickFilter(/^Workflow/, "factory");
     await expect.poll(queued).toEqual(["Fix flaky test"]);
@@ -1288,6 +1294,6 @@ describe("WorkflowInbox priority list", () => {
     await screen.getByRole("button", { name: /Intended/ }).click();
     await expect.element(screen.getByText("Queue clear.")).toBeVisible();
     expect(queued()).toEqual(["Approve release"]);
-    await expect.element(screen.getByRole("button", { name: /^Workflow/ })).toBeVisible();
+    await expect.element(screen.getByRole("button", { name: "release" })).toBeVisible();
   });
 });

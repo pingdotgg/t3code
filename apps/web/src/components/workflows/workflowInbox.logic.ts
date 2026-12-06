@@ -424,3 +424,85 @@ export function workflowInboxHeldRun(node: WorkflowRunNode): WorkflowRunNode | n
   }
   return null;
 }
+
+const normalizeToken = (value: string) => value.toLowerCase().replace(/[^a-z0-9]+/g, "");
+
+/**
+ * Strips leading status prefixes, redundant workflow-name prefixes, and compacts raw PR URLs
+ * so titles read cleanly in both sidebar rows and detail headings.
+ */
+export function cleanRunTitle(raw: string, workflowName?: string): string {
+  let title = raw.replace(
+    /https?:\/\/(?:github\.com|gitlab\.com)\/[^/\s]+\/[^/\s]+\/(?:pull|pulls|merge_requests)\/(\d+)(?:[^\s]*)?/gi,
+    "PR #$1",
+  );
+  // Strip repeated leading status labels (e.g. "Waiting · ", "Notes · ", "Handoff · ").
+  for (let i = 0; i < 2; i++) {
+    const next = title.replace(
+      /^(?:Waiting|Finished|Handoff|Filed|Paused|Running|Completed|Notes)\s*[·:—-]\s*/i,
+      "",
+    );
+    if (next === title) break;
+    title = next;
+  }
+  if (workflowName) {
+    const normalizedWorkflow = normalizeToken(workflowName);
+    const match = title.match(/^([^·:—-]+?)\s*[·:—-]\s*(.+)$/);
+    if (match?.[1] && match[2]) {
+      const prefixToken = normalizeToken(match[1]);
+      if (prefixToken.length >= 3 && normalizedWorkflow.includes(prefixToken)) {
+        title = match[2];
+      }
+    }
+  }
+  return title.trim() || raw;
+}
+
+/** Formats internal pool step ids and deduplicates repeated path segments in a step name. */
+export function cleanStepName(raw: string, formatPool?: (pool: string) => string): string {
+  const poolMatch = raw.match(/^@pool:([^#]+?)(?:#\d+)?$/);
+  if (poolMatch?.[1]) return formatPool ? formatPool(poolMatch[1]) : poolMatch[1];
+  const parts = raw
+    .split(/\s*·\s*/)
+    .map((part) => part.trim())
+    .filter((part) => part.length > 0);
+  if (parts.length <= 1) return raw;
+  const deduped: string[] = [];
+  const seen = new Set<string>();
+  for (const part of parts) {
+    const key = part.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    deduped.push(part);
+  }
+  return deduped.join(" · ");
+}
+
+/** Strips leading `·`-delimited path segments already shown on the previous timeline row. */
+export function relativeStepName(
+  name: string,
+  previousName: string | null,
+  formatPool?: (pool: string) => string,
+): string {
+  const cleaned = cleanStepName(name, formatPool);
+  if (previousName === null) return cleaned;
+  const currentParts = cleaned.split(" · ");
+  const previousParts = cleanStepName(previousName, formatPool).split(" · ");
+  if (currentParts.length <= 1) return cleaned;
+  let shared = 0;
+  while (
+    shared < currentParts.length - 1 &&
+    shared < previousParts.length &&
+    currentParts[shared]?.toLowerCase() === previousParts[shared]?.toLowerCase()
+  ) {
+    shared += 1;
+  }
+  return shared > 0 ? currentParts.slice(shared).join(" · ") : cleaned;
+}
+
+/** The concise trailing segment of a step name for compact sidebar status lines. */
+export function lastStepSegment(raw: string, formatPool?: (pool: string) => string): string {
+  const cleaned = cleanStepName(raw, formatPool);
+  const parts = cleaned.split(" · ");
+  return parts.at(-1) ?? cleaned;
+}

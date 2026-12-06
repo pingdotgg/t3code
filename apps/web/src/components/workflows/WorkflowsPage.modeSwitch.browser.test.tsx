@@ -46,7 +46,7 @@ const box = (element: Element | null) => {
 };
 
 // Its own file: fakeEnvironment keeps one server connection per module.
-it("switches to Workflows in place of the threads, and its hidden undo notice, without moving the brand or switch, restores the thread, and opens from the command palette", async () => {
+it("switches to Workflows in place of the threads, and its hidden undo notice, without moving the brand switcher, restores the thread, and opens from the command palette", async () => {
   await page.viewport(1440, 900);
   const thread = threadWithHistory("thread-mode", 1);
   using _environment = installFakeEnvironment([thread], { settings: { workflowsEnabled: true } });
@@ -66,30 +66,34 @@ it("switches to Workflows in place of the threads, and its hidden undo notice, w
   using _tracking = { [Symbol.dispose]: startMainAppLocationTracking(router) };
   await using screen = await render(<AppRoot router={router} />, { router: false });
 
-  const workflows = screen.getByRole("button", { name: "Workflows, 3 waiting on you" });
-  await expect.element(workflows).toBeVisible();
-  expect(workflows.element().textContent).toBe("Workflows3");
-  const modeSwitch = () => screen.getByRole("group", { name: "Workspace" }).element();
-  const brand = () => screen.getByRole("link", { name: "T3 Code home" }).element();
-  const threadsBrand = box(brand());
-  const threadsSwitch = box(modeSwitch());
-  expect(threadsSwitch.y).toBeGreaterThan(window.innerHeight - 80);
+  const visibleSwitcher = () =>
+    [...document.querySelectorAll<HTMLElement>("[data-sidebar-mode-switch]")].find(
+      (element) => element.getBoundingClientRect().width > 0,
+    ) ?? null;
+
+  await expect
+    .poll(() => visibleSwitcher()?.getAttribute("aria-label"))
+    .toBe("Workspace: Threads. Workflows has 3 waiting on you");
+  const threadsSwitcherBox = box(visibleSwitcher());
   expect(threadSidebar()!.getBoundingClientRect().width).toBeGreaterThan(0);
 
-  await workflows.click();
+  await userEvent.click(visibleSwitcher()!);
+  const workflowsItem = page.getByRole("menuitem", { name: /Workflows/ });
+  await expect.element(workflowsItem).toBeVisible();
+  expect(workflowsItem.element().textContent).toContain("3");
+  await workflowsItem.click();
+
   await expect.element(screen.getByText("No workflow runs yet")).toBeVisible();
   expect(router.state.location.pathname).toBe("/workflows");
   expect(threadSidebar()!.getClientRects()).toHaveLength(0);
   expect(box(workspacePage())).toMatchObject({ x: 0, width: window.innerWidth });
-  expect(box(brand())).toEqual(threadsBrand);
-  expect(box(modeSwitch())).toMatchObject({
-    x: threadsSwitch.x,
-    y: threadsSwitch.y,
-    width: threadsSwitch.width,
-  });
   await expect
-    .element(screen.getByRole("button", { name: "Threads" }))
-    .toHaveAttribute("aria-pressed", "false");
+    .poll(() => visibleSwitcher()?.getAttribute("aria-label"))
+    .toBe("Workspace: Workflows");
+  expect(box(visibleSwitcher())).toMatchObject({
+    x: threadsSwitcherBox.x,
+    y: threadsSwitcherBox.y,
+  });
 
   const undo = vi.fn(async () => AsyncResult.success(undefined));
   showThreadUndoNotice({
@@ -104,15 +108,14 @@ it("switches to Workflows in place of the threads, and its hidden undo notice, w
   await userEvent.keyboard("{ControlOrMeta>}z{/ControlOrMeta}");
   expect(undo).not.toHaveBeenCalled();
 
-  await screen.getByRole("button", { name: "Threads" }).click();
+  await userEvent.click(visibleSwitcher()!);
+  await page.getByRole("menuitem", { name: "Threads" }).click();
   await expect.poll(() => router.state.location.pathname).toBe(threadPath);
   await expect.element(screen.getByText("Answer 0 for thread-mode.")).toBeVisible();
   expect(threadSidebar()!.getBoundingClientRect().width).toBeGreaterThan(0);
-  expect(box(brand())).toEqual(threadsBrand);
-  expect(box(modeSwitch())).toMatchObject({
-    x: threadsSwitch.x,
-    y: threadsSwitch.y,
-    width: threadsSwitch.width,
+  expect(box(visibleSwitcher())).toMatchObject({
+    x: threadsSwitcherBox.x,
+    y: threadsSwitcherBox.y,
   });
 
   openCommandPalette({ query: "Open workflows" });
@@ -121,6 +124,6 @@ it("switches to Workflows in place of the threads, and its hidden undo notice, w
   expect(router.state.location.pathname).toBe("/workflows");
   expect(threadSidebar()!.getClientRects()).toHaveLength(0);
   await expect
-    .element(screen.getByRole("button", { name: "Workflows, 3 waiting on you" }))
-    .toHaveAttribute("aria-pressed", "true");
+    .poll(() => visibleSwitcher()?.getAttribute("aria-label"))
+    .toBe("Workspace: Workflows");
 });

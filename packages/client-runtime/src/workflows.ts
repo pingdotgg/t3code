@@ -19,7 +19,6 @@ import {
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { markdownLinkDestinationScanner } from "@t3tools/shared/markdownLinks";
-import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { parseUrl } from "@t3tools/shared/url";
 
 export interface WorkflowQuestionChoice {
@@ -601,17 +600,83 @@ export function workflowRunNow(
   }
 }
 
+function parseJsonResult(value: unknown): unknown {
+  if (typeof value !== "string") return value;
+  const trimmed = value.trim();
+  if (
+    (trimmed.startsWith("{") && trimmed.endsWith("}")) ||
+    (trimmed.startsWith("[") && trimmed.endsWith("]"))
+  ) {
+    try {
+      return JSON.parse(trimmed);
+    } catch {
+      return value;
+    }
+  }
+  return value;
+}
+
+const isQuietOutcome = (value: unknown) => value === "done" || value === "ok";
+
+function unwrapResultEnvelope(value: unknown): unknown {
+  let current = parseJsonResult(value);
+  for (let depth = 0; depth < 3; depth++) {
+    if (current === null || typeof current !== "object" || Array.isArray(current)) break;
+    const record = current as Record<string, unknown>;
+    const keys = Object.keys(record);
+    if (keys.length === 1 && keys[0] === "outcome" && isQuietOutcome(record.outcome)) {
+      return null;
+    }
+    if (
+      "value" in record &&
+      record.value !== undefined &&
+      keys.every((key) => key === "outcome" || key === "value") &&
+      (record.outcome === undefined || isQuietOutcome(record.outcome))
+    ) {
+      current = parseJsonResult(record.value);
+      continue;
+    }
+    break;
+  }
+  return current;
+}
+
 /** A run's result as lines a person can read: a sentence, or the fields of an object. */
 export function workflowResultLines(
   result: WorkflowRun["result"],
 ): ReadonlyArray<{ readonly label: string | null; readonly value: string }> {
-  if (result === null) return [];
-  if (typeof result !== "object") return [{ label: null, value: String(result) }];
-  if (Array.isArray(result)) return [{ label: null, value: JSON.stringify(result) }];
-  return Object.entries(result).map(([label, value]) => ({
-    label,
-    value: typeof value === "string" ? value : JSON.stringify(value),
-  }));
+  const unwrapped = unwrapResultEnvelope(result);
+  if (unwrapped === null || unwrapped === undefined) return [];
+  if (typeof unwrapped !== "object") {
+    const textValue = String(unwrapped).trim();
+    return textValue === "" ? [] : [{ label: null, value: textValue }];
+  }
+  if (Array.isArray(unwrapped)) {
+    return unwrapped.length === 0 ? [] : [{ label: null, value: JSON.stringify(unwrapped) }];
+  }
+  const lines: Array<{ readonly label: string | null; readonly value: string }> = [];
+  for (const [label, raw] of Object.entries(unwrapped)) {
+    if (raw === null || raw === undefined) continue;
+    if (label === "outcome" && isQuietOutcome(raw)) continue;
+    const value = parseJsonResult(raw);
+    if (typeof value === "string") {
+      if (value.trim() !== "") lines.push({ label, value });
+    } else if (typeof value === "number" || typeof value === "boolean") {
+      lines.push({ label, value: String(value) });
+    } else if (value !== null && typeof value === "object" && !Array.isArray(value)) {
+      for (const [nestedKey, nestedVal] of Object.entries(value)) {
+        if (nestedVal === null || nestedVal === undefined) continue;
+        if (nestedKey === "outcome" && isQuietOutcome(nestedVal)) continue;
+        lines.push({
+          label: `${label}.${nestedKey}`,
+          value: typeof nestedVal === "string" ? nestedVal : JSON.stringify(nestedVal),
+        });
+      }
+    } else {
+      lines.push({ label, value: JSON.stringify(value) });
+    }
+  }
+  return lines;
 }
 
 // A step this short is bookkeeping between the parts of a run that take time.
@@ -1047,7 +1112,15 @@ export function workflowStepTime(
   }
   const seconds = Math.round(ms / 1000);
   if (seconds < 60) return resolve(msg`${{ seconds }}s`);
-  return formatDuration(ms, resolve);
+  const hours = Math.floor(seconds / 3_600);
+  const minutes = Math.floor((seconds % 3_600) / 60);
+  const remSeconds = seconds % 60;
+  if (hours > 0) {
+    return minutes > 0 ? resolve(msg`${{ hours }}h ${{ minutes }}m`) : resolve(msg`${{ hours }}h`);
+  }
+  return remSeconds > 0
+    ? resolve(msg`${{ minutes }}m ${{ seconds: remSeconds }}s`)
+    : resolve(msg`${{ minutes }}m`);
 }
 
 function stripMarkdownLinks(text: string): string {

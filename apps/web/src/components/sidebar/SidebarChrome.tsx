@@ -145,11 +145,12 @@ export function SidebarBrandWidthProbe({
       className="pointer-events-none invisible fixed top-0 left-0 flex w-max border-r border-transparent pr-3"
       ref={observeWidth}
     >
-      <div className="ml-[var(--workspace-titlebar-content-left)] flex gap-1">
+      <div className="ml-[var(--workspace-titlebar-content-left)] flex items-center gap-1">
         <SidebarBrandMark
           onBackdrop={false}
           {...(workflowsEnabled ? { label: gt`Workflows` } : {})}
         />
+        {workflowsEnabled ? <span className="w-4 shrink-0" /> : null}
         {isElectron ? <div className="w-[calc(2*var(--workspace-titlebar-control-size))]" /> : null}
       </div>
     </div>
@@ -298,7 +299,7 @@ export function SidebarModeSwitch({ onBackdrop = false }: { readonly onBackdrop?
               "group/brand relative z-10 flex h-7 w-fit min-w-0 shrink-0 cursor-pointer items-center gap-1 rounded-md px-1 outline-hidden ring-ring transition-colors [-webkit-app-region:no-drag] focus-visible:ring-2 focus-visible:ring-inset",
               onWorkflows
                 ? "ml-2 md:ml-[calc(var(--workspace-titlebar-content-left)-4px)]"
-                : "ml-[calc(var(--workspace-titlebar-content-left)-4px)] hidden md:flex",
+                : "ml-1 md:ml-[calc(var(--workspace-titlebar-content-left)-4px)]",
               onBackdrop
                 ? "text-white hover:bg-white/10 data-popup-open:bg-white/10"
                 : "text-foreground hover:bg-sidebar-row-hover data-popup-open:bg-sidebar-row-hover",
@@ -307,6 +308,13 @@ export function SidebarModeSwitch({ onBackdrop = false }: { readonly onBackdrop?
         }
       >
         <SidebarBrandMark onBackdrop={onBackdrop} label={currentLabel} />
+        <ChevronDownIcon
+          aria-hidden
+          className={cn(
+            "size-3 shrink-0 opacity-50 transition-opacity group-hover/brand:opacity-80 group-focus-visible/brand:opacity-80 group-data-popup-open/brand:opacity-90",
+            onBackdrop ? "text-white/80" : "text-muted-foreground",
+          )}
+        />
         {otherNeedsAttention ? (
           <span
             aria-hidden
@@ -314,13 +322,6 @@ export function SidebarModeSwitch({ onBackdrop = false }: { readonly onBackdrop?
             className="size-1.5 shrink-0 rounded-full bg-warning"
           />
         ) : null}
-        <ChevronDownIcon
-          aria-hidden
-          className={cn(
-            "size-3 shrink-0 opacity-0 transition-opacity group-hover/brand:opacity-60 group-focus-visible/brand:opacity-60 group-data-popup-open/brand:opacity-80",
-            onBackdrop ? "text-white/70" : "text-muted-foreground",
-          )}
-        />
       </MenuTrigger>
       <MenuPopup align="start" side="bottom" sideOffset={4}>
         <MenuItem onClick={() => choose("threads")}>

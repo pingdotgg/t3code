@@ -3340,6 +3340,10 @@
   "96e261ec462ae465": "Zakończone",
   "8ba17ef39c0af4ea": "Zakończono wcześniej",
   "714fc58594f960e9": [["seconds"], "s"],
+  "87bf9917a9349f91": [["hours"], "h ", ["minutes"], "m"],
+  "410d2dafa1c24692": [["hours"], "h"],
+  "e52d745db2bfc09c": [["minutes"], "m ", ["seconds"], "s"],
+  "8d962e28492f3fd6": [["minutes"], "m"],
   "b153ba11b13829e6": [
     "Zatwierdź to urządzenie na ",
     ["host"],
@@ -4027,7 +4031,6 @@
   ],
   "a338ec1b5745c745": [["count"], "s"],
   "416268289fa2ef0f": [["count"], "m"],
-  "87bf9917a9349f91": [["hours"], "h ", ["minutes"], "m"],
   "16fdda75ed209332": "Środowisko nie ma sesji.",
   "73697a9ce78c8797": "Środowisko źródłowe nie jest połączone.",
   "a4737907fab5726a": "Folder wątków bez projektu nie dotarł jeszcze na to urządzenie. Spróbuj ponownie.",
@@ -4397,8 +4400,6 @@
   "504971142f6036b6": "W przyszłym tygodniu",
   "cba52a6b34d8905d": "Bezterminowo",
   "2f6c81d757321d23": "teraz",
-  "8d962e28492f3fd6": [["minutes"], "m"],
-  "410d2dafa1c24692": [["hours"], "h"],
   "82e06f1c9780e8ed": [["days"], "d"],
   "758efd84eae21704": [
     [
@@ -6421,7 +6422,6 @@
   "26916b8f5cd2d44b": "Szablon e-maila",
   "06b52c7c27f85367": "Szablon Slack",
   "a9fc75232c0c5868": [["ms"], "ms"],
-  "e52d745db2bfc09c": [["minutes"], "m ", ["seconds"], "s"],
   "69643c4709fff61e": [["hours"], "h ", ["minutes"], "m ", ["seconds"], "s"],
   "49be54dbb30869ff": [["hours"], "h ", ["seconds"], "s"],
   "a0617ef433010e57": "PR",
@@ -23785,8 +23785,8 @@
   "b84ceb271c31d4d2": "Usunięto, ale to, co działa, jeszcze nie nadrobiło zaległości.",
   "26fbf055c91139cc": "Nie usunięto. Na serwerze nic się nie zmieniło.",
   "975bae8637348e11": "Te pliki nie pasują do siebie. To, co działało wcześniej, nadal działa.",
-  "f1b07f6969cbae2f": "Nazwa pliku",
   "3a7cb50c01031bdc": "Nie definiuje workflowów",
+  "f1b07f6969cbae2f": "Nazwa pliku",
   "40fb3e84f3a54aca": [
     "Wiersz ",
     {
@@ -23800,6 +23800,7 @@
   "5912d817be03247a": "Plik zmienił się na dysku podczas edycji. Zapisanie nadpisze tę zmianę.",
   "0b1e6f5608826387": "Wczytaj plik i porzuć moje zmiany",
   "f47b4c06aeb77c1c": "Wczytywanie plików workflowów…",
+  "16f7df687349b399": "Definicje",
   "0c165251a06f10f1": "Nowy plik",
   "8e97cf734b4463e7": "Utwórz",
   "2ec0d5108fd6cebe": "Nie ma jeszcze workflowów. Utwórz tu pierwszy plik albo poproś agenta, żeby napisał jeden w tym folderze.",
@@ -23838,18 +23839,10 @@
   "3c5913885f50099a": "Żadne uruchomienie nie pasuje do filtra.",
   "9df234c85ea4dd13": "Uruchomienia",
   "cf89c8609f7d9be1": "Pytania",
+  "11dd359b78813cb2": "Okruszek workflowów",
   "db71c0643c33a4eb": "Wybrane uruchomienie",
   "1a0156884c000be7": "Wybrane pytanie",
-  "4101f92b3ad7578c": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " step"],
-        "other": [["count"], " steps"]
-      }
-    ]
-  ],
+  "7acef5517195fa26": ["Oczekiwanie na ", ["pool"]],
   "5b89593fcd070edf": "możliwe zawieszenie",
   "3e52bc2b3ba49404": ["PR ", ["number"]],
   "65daaec61d462640": ["Issue ", ["number"]],
@@ -23958,7 +23951,7 @@
   "bd9c77916174cbae": "Sortuj",
   "9d67576540538403": "Resetuj filtry",
   "6bc7d41e095831d3": "Pokaż wszystkie",
-  "dd4fa82281e70834": "confirm",
+  "3a585a9a100f3cab": "wybierz",
   "f34929a0fbfcc536": "next run",
   "92b3fd4692be3196": "To pytanie zostało zamknięte gdzie indziej, więc nie można na nie tu odpowiedzieć. Naciśnij J, aby przejść do następnego.",
   "4533c2667c3e567d": [
@@ -24081,6 +24074,7 @@
   "fdd6b5535655cd05": ["Dowody · ", ["count"]],
   "47618e124a8c9437": ["spróbuje ponownie sam za ", ["duration"]],
   "394a8e237a31f40e": "zaraz spróbuje ponownie sam",
+  "533233cee32190c0": ["Oczekiwano na ", ["pool"]],
   "7ac83c5d3de4625e": [["names"], " i jeszcze ", ["count"]],
   "2b2b26d531b9208f": [["count"], " równolegle"],
   "fcec2af28d2309e2": [["count"], " działa"],
@@ -24223,12 +24217,13 @@
   ],
   "16f1a3f1b6ae2035": "Ten wątek już tam nie ma.",
   "4963c6955bddfb92": "Wczytywanie wątku…",
-  "11dd359b78813cb2": "Okruszek workflowów",
   "6dee991a67aeabcf": "Środowisko",
   "97c2f81dfd3f97c7": "Workflowy są wyłączone",
   "6b3d4937bd201f1a": "Brak połączonego środowiska",
   "1f4cbbe2dbf718ea": "Połącz środowisko, aby zobaczyć jego uruchomienia workflowów.",
-  "16f7df687349b399": "Definicje",
+  "fa04db605a873228": "Pliki przepływów pracy",
+  "bc11029e29f2b1db": "Nie ładuje się",
+  "bffc0568e5a8a02f": "Kopiuj ścieżkę folderu",
   "20f194e003885e95": [
     "Włącz je dla tego serwera w",
     " ",
