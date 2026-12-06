@@ -13,6 +13,7 @@ import {
   type OrchestratorMcpThreadTimelineItem,
   type OrchestrationV2RemoteTaskChild,
   type OrchestrationV2Subagent,
+  type OrchestrationV2ThreadProjection,
   type ProjectId,
   type ProviderInstanceId,
   ProviderDriverKind,
@@ -82,6 +83,10 @@ const RemoteCapabilitiesTool = Tool.make("orchestrator_capabilities", {
   failureMode: "return",
 });
 
+type RemoteTarget = NonNullable<OrchestratorMcpDelegateTaskInput["target"]> & {
+  readonly environmentId: EnvironmentId;
+};
+
 /**
  * `delegate_task` to a linked environment. The task's child is an ordinary
  * thread there, launched through the link; the parent here records the task
@@ -93,11 +98,7 @@ export class RemoteDelegation extends Context.Service<
   {
     readonly delegate: (
       scope: ThreadScope,
-      input: OrchestratorMcpDelegateTaskInput & {
-        readonly target: NonNullable<OrchestratorMcpDelegateTaskInput["target"]> & {
-          readonly environmentId: EnvironmentId;
-        };
-      },
+      input: OrchestratorMcpDelegateTaskInput & { readonly target: RemoteTarget },
     ) => Effect.Effect<{ readonly taskId: NodeId }, OrchestratorMcpFailure>;
     /**
      * A `t3_thread_send` there that started or queued a run on the thread of
@@ -266,6 +267,57 @@ const make = Effect.gen(function* () {
     return chosen.providerInstanceId;
   });
 
+  /** The model a task there runs without a profile: the target's, else this thread's. */
+  const remoteModelSelection = Effect.fn("RemoteDelegation.remoteModelSelection")(function* (
+    scope: ThreadScope,
+    thread: Pick<OrchestrationV2ThreadProjection["thread"], "modelSelection" | "runtimeMode">,
+    target: RemoteTarget,
+  ) {
+    // The provider and model inherit as they do for a task here. Another
+    // provider there has no model to inherit, so the caller names one.
+    const inherited = thread.modelSelection;
+    const instanceId =
+      target.driverKind === undefined
+        ? (target.providerInstanceId ?? inherited.instanceId)
+        : yield* resolveRemoteInstance(scope, target.environmentId, {
+            driverKind: target.driverKind,
+            providerInstanceId: target.providerInstanceId,
+            inheritedInstanceId: inherited.instanceId,
+          });
+    const model =
+      target.model ?? (instanceId === inherited.instanceId ? inherited.model : undefined);
+    if (model === undefined) {
+      return yield* new OrchestratorMcpFailure({
+        code: "target_required",
+        message: "Pass target.model from orchestrator_capabilities with this environmentId.",
+      });
+    }
+    const inheritedOptions =
+      instanceId === inherited.instanceId && model === inherited.model
+        ? inherited.options
+        : undefined;
+    // Only full access may pick an agent's own mode there, and the other side cannot see
+    // that this thread already runs in one. Below that the task starts in the agent's default.
+    const options =
+      target.options ??
+      (inheritedOptions === undefined ||
+      (thread.runtimeMode === "full-access" &&
+        (yield* links.get(target.environmentId).pipe(
+          Effect.map((link) => Option.getOrUndefined(link)?.access === "full-access"),
+          Effect.orElseSucceed(() => false),
+        )))
+        ? inheritedOptions
+        : withoutAgentModePicks(
+            inheritedOptions,
+            providerOptionDescriptors(
+              (yield* providerRegistry.getProviders).find(
+                (provider) => provider.instanceId === instanceId,
+              ),
+            ),
+          ));
+    return { instanceId, model, ...(options === undefined ? {} : { options }) };
+  });
+
   const delegate: RemoteDelegation["Service"]["delegate"] = Effect.fn("RemoteDelegation.delegate")(
     function* (scope, input) {
       const parent = yield* threads.getThreadRecords(scope.thread.threadId, ["runs"]).pipe(
@@ -301,48 +353,28 @@ const make = Effect.gen(function* () {
             'A task in a linked environment runs in that project\'s checkout; isolation "worktree" is not supported there. Omit isolation, or use t3_thread_launch with environmentId and a worktree workspaceStrategy.',
         });
       }
-      // The provider and model inherit as they do for a task here. Another
-      // provider there has no model to inherit, so the caller names one.
-      const inherited = parent.thread.modelSelection;
-      const instanceId =
-        target.driverKind === undefined
-          ? (target.providerInstanceId ?? inherited.instanceId)
-          : yield* resolveRemoteInstance(scope, target.environmentId, {
-              driverKind: target.driverKind,
-              providerInstanceId: target.providerInstanceId,
-              inheritedInstanceId: inherited.instanceId,
-            });
-      const model =
-        target.model ?? (instanceId === inherited.instanceId ? inherited.model : undefined);
-      if (model === undefined) {
+      // A profile is resolved there, by the scheduler that places and later moves the
+      // thread: its accounts and their state are that environment's, not this one's.
+      const placementProfile =
+        input.placementProfile === undefined || input.placementProfile === ""
+          ? undefined
+          : input.placementProfile;
+      if (
+        placementProfile !== undefined &&
+        (target.driverKind !== undefined ||
+          target.providerInstanceId !== undefined ||
+          target.model !== undefined)
+      ) {
         return yield* new OrchestratorMcpFailure({
-          code: "target_required",
-          message: "Pass target.model from orchestrator_capabilities with this environmentId.",
+          code: "invalid_request",
+          message:
+            "Pass `placementProfile` or `target.model`, not both: a profile picks the model, a target pins one.",
         });
       }
-      const inheritedOptions =
-        instanceId === inherited.instanceId && model === inherited.model
-          ? inherited.options
+      const modelSelection =
+        placementProfile === undefined
+          ? yield* remoteModelSelection(scope, parent.thread, target)
           : undefined;
-      // Only full access may pick an agent's own mode there, and the other side cannot see
-      // that this thread already runs in one. Below that the task starts in the agent's default.
-      const options =
-        target.options ??
-        (inheritedOptions === undefined ||
-        (parent.thread.runtimeMode === "full-access" &&
-          (yield* links.get(target.environmentId).pipe(
-            Effect.map((link) => Option.getOrUndefined(link)?.access === "full-access"),
-            Effect.orElseSucceed(() => false),
-          )))
-          ? inheritedOptions
-          : withoutAgentModePicks(
-              inheritedOptions,
-              providerOptionDescriptors(
-                (yield* providerRegistry.getProviders).find(
-                  (provider) => provider.instanceId === instanceId,
-                ),
-              ),
-            ));
       // Modes asked for are checked against this thread. Omitted ones are left
       // to the other side, which inherits this thread's modes capped by the
       // link's access, so a narrower link still takes the task.
@@ -373,7 +405,7 @@ const make = Effect.gen(function* () {
         {
           projectId,
           title,
-          modelSelection: { instanceId, model, ...(options === undefined ? {} : { options }) },
+          ...(modelSelection === undefined ? { placementProfile } : { modelSelection }),
           ...(runtimeMode === undefined ? {} : { runtimeMode }),
           ...(interactionMode === undefined ? {} : { interactionMode }),
           message: task,

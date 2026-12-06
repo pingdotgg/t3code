@@ -35,6 +35,16 @@ const credit = (id: string, expires_at = "2099-01-01T00:00:00Z") => ({
   status: "available",
   reset_type: "codex_rate_limits",
 });
+const claudeOrganizationId = "a916cec8-25e5-4eea-bd1f-708b4fcaee16";
+const decodeClaudeClaim = Schema.decodeUnknownSync(
+  Schema.fromJsonString(
+    Schema.Struct({
+      program: Schema.Literal("cedar_ember"),
+      grant_id: Schema.Literal("weekly_grant"),
+      request_id: Schema.String,
+    }),
+  ),
+);
 const RequestBody = Schema.Struct({
   auth_index: Schema.String,
   method: Schema.optional(Schema.String),
@@ -254,29 +264,46 @@ describe("CLIProxyAPI built-in management API", () => {
     }),
   );
 
-  it.effect("maps Claude scoped windows without a scheduler plugin", () =>
+  it.effect("reads Claude reset choices alongside scoped windows without a hub plugin", () =>
     Effect.gen(function* () {
       const test = fixture({
         accounts: [{ ...accounts[0]!, provider: "claude" }],
-        // The usage endpoint answers 429 to requests without a Claude Code user agent.
-        upstream: (request) => ({
-          status: request.header?.["User-Agent"]?.startsWith("claude-code/") ? 200 : 429,
-          body: {
-            five_hour: { utilization: 10, resets_at: null },
-            seven_day: { utilization: 50, resets_at: "2099-01-01T00:00:00Z" },
-            limits: [
-              {
-                kind: "weekly_scoped",
-                percent: 80,
-                resets_at: null,
-                scope: { model: { display_name: "Fable" } },
+        upstream: (request) => {
+          if (request.url === "https://api.anthropic.com/api/oauth/profile") {
+            return { status: 200, body: { organization: { uuid: claudeOrganizationId } } };
+          }
+          expect(request.url).toBe("https://api.anthropic.com/api/oauth/usage?cedar_ember=1");
+          expect(request.header?.["User-Agent"]).toMatch(
+            /^claude-cli\/\d+\.\d+\.\d+ \(external, cli\)$/,
+          );
+          return {
+            status: 200,
+            body: {
+              five_hour: { utilization: 10, resets_at: null },
+              seven_day: { utilization: 50, resets_at: "2099-01-01T00:00:00Z" },
+              limits: [
+                {
+                  kind: "weekly_scoped",
+                  percent: 80,
+                  resets_at: null,
+                  scope: { model: { display_name: "Fable" } },
+                },
+              ],
+              cedar_ember: {
+                eligible: true,
+                next_grant_id: "week",
+                grants: [
+                  { id: "week", type: "weekly", resets_left: 2, usable_now: true },
+                  { id: "fable", gives_back_weekly: true, resets_left: 1, usable_now: true },
+                ],
               },
-            ],
-          },
-        }),
+            },
+          };
+        },
       });
       const api = yield* test.api;
       const { accounts: result } = yield* api.readAccounts(config);
+      expect(result[0]?.workspaceId).toBe(claudeOrganizationId);
       expect(
         result[0]?.usageLimits.windows.map((window) => [window.id, window.usedPercent]),
       ).toEqual([
@@ -284,6 +311,29 @@ describe("CLIProxyAPI built-in management API", () => {
         ["seven_day", 50],
         ["seven_day_fable", 80],
       ]);
+      expect(result[0]?.usageLimits.resetCredits).toMatchObject({
+        availableCount: 3,
+        nextCreditId: "week",
+        options: [
+          { creditId: "week", label: "Weekly reset", availableCount: 2 },
+          { creditId: "fable", label: "Fable reset", availableCount: 1 },
+        ],
+      });
+    }),
+  );
+
+  it.effect("keeps Claude usage when the hub only supports the plain usage request", () =>
+    Effect.gen(function* () {
+      const test = fixture({
+        accounts: [{ ...accounts[0]!, provider: "claude" }],
+        upstream: (request) =>
+          request.url?.endsWith("/usage")
+            ? { status: 200, body: { five_hour: { utilization: 42, resets_at: null } } }
+            : { status: 404, body: {} },
+      });
+      const { accounts: result } = yield* (yield* test.api).readAccounts(config);
+      expect(result[0]?.usageLimits.windows[0]?.usedPercent).toBe(42);
+      expect(result[0]?.usageLimits.resetCredits).toBeUndefined();
     }),
   );
 
@@ -319,6 +369,40 @@ describe("CLIProxyAPI built-in management API", () => {
     }),
   );
 
+  it.effect.each([
+    { name: "a refused xAI call", provider: "xai", status: 403, body: { error: "denied" } },
+    { name: "a malformed xAI answer", provider: "xai", status: 200, body: { config: "x" } },
+  ])("reports $name as unreadable", ({ provider, status, body }) =>
+    Effect.gen(function* () {
+      const test = fixture({
+        accounts: [{ id: `${provider}.json`, auth_index: "a", provider }],
+        upstream: () => ({ status, body }),
+      });
+      const {
+        accounts: [account],
+      } = yield* (yield* test.api).readAccounts(config);
+      expect(account?.usageLimits.unavailable?.reason).toBe("probeFailed");
+    }),
+  );
+
+  it.effect("skips accounts of providers the hub table does not know", () =>
+    Effect.gen(function* () {
+      const test = fixture({
+        accounts: [
+          { id: "kiro.json", auth_index: "k", provider: "kiro", email: "k@example.com" },
+          // Antigravity only allows ACP clients, so its internal quota API is never called.
+          { id: "gemini-cli.json", auth_index: "g", provider: "gemini-cli" },
+          { ...accounts[0]!, provider: "claude" },
+        ],
+        upstream: () => ({ status: 200, body: { five_hour: { utilization: 1, resets_at: null } } }),
+      });
+      const { accounts: result } = yield* (yield* test.api).readAccounts(config);
+      expect(result.map((account) => account.driver)).toEqual(["claudeAgent"]);
+      expect(test.requests.map((request) => request.body?.auth_index)).not.toContain("k");
+      expect(test.requests.map((request) => request.body?.auth_index)).not.toContain("g");
+    }),
+  );
+
   it.effect("pins redemption to the displayed credit and clears only that account's cooldown", () =>
     Effect.gen(function* () {
       const test = fixture();
@@ -344,6 +428,49 @@ describe("CLIProxyAPI built-in management API", () => {
     }),
   );
 
+  it.effect(
+    "retries the same Claude grant claim after an unconfirmed result, then starts a new one",
+    () =>
+      Effect.gen(function* () {
+        const requestIds: string[] = [];
+        const test = fixture({
+          accounts: [accounts[0]!, { ...accounts[1]!, provider: "claude" }],
+          upstream: (request) => {
+            expect(request.auth_index).toBe("b");
+            if (request.method === "GET") {
+              expect(request.url).toBe("https://api.anthropic.com/api/oauth/profile");
+              return { status: 200, body: { organization: { uuid: claudeOrganizationId } } };
+            }
+            expect(request.url).toBe(
+              `https://api.anthropic.com/api/organizations/${claudeOrganizationId}/reset_rate_limits`,
+            );
+            // Claude answers a claim from another agent as ineligible.
+            expect(request.header?.["User-Agent"]).toMatch(
+              /^claude-cli\/[\d.]+ \(external, cli\)$/,
+            );
+            requestIds.push(decodeClaudeClaim(request.data).request_id);
+            return {
+              status: 200,
+              body: {
+                result: ["unavailable", "already_used", "not_limited"][requestIds.length - 1],
+              },
+            };
+          },
+        });
+        const api = yield* test.api;
+        const consume = () => api.consume(config, "second.json", "weekly_grant");
+        expect((yield* consume().pipe(Effect.result))._tag).toBe("Failure");
+        expect(yield* consume()).toEqual({ outcome: "alreadyRedeemed" });
+        expect(yield* consume()).toEqual({ outcome: "nothingToReset" });
+        expect(requestIds[1]).toBe(requestIds[0]);
+        expect(requestIds[2]).not.toBe(requestIds[0]);
+        expect(
+          test.requests
+            .filter(({ path }) => path.endsWith("/reset-quota"))
+            .map(({ body }) => body?.auth_index),
+        ).toEqual(["b"]);
+      }),
+  );
   it.effect("skips disabled accounts and rejects redemption on them", () =>
     Effect.gen(function* () {
       const test = fixture({ accounts: [{ ...accounts[0]!, disabled: true }] });
@@ -361,7 +488,7 @@ describe("CLIProxyAPI built-in management API", () => {
       const test = fixture({
         accounts: [
           { id: "kimi.json", auth_index: "k", provider: "kimi-ai" },
-          { id: "gemini.json", auth_index: "g", provider: "antigravity" },
+          { id: "gemini.json", auth_index: "g", provider: "gemini-cli" },
           { id: "other.json", auth_index: "o", provider: "kimi-ai" },
           { id: "off.json", auth_index: "x", provider: "qwen", disabled: true },
         ],
@@ -369,9 +496,107 @@ describe("CLIProxyAPI built-in management API", () => {
       const api = yield* test.api;
       expect(yield* api.readAccounts(config)).toEqual({
         accounts: [],
-        unreadProviders: ["antigravity", "kimi-ai"],
+        unreadProviders: ["gemini-cli", "kimi-ai"],
       });
       expect(test.requests.every((request) => request.path.endsWith("/auth-files"))).toBe(true);
+    }),
+  );
+});
+
+// Fork patch (antigravity-hub-limits).
+describe("CLIProxyAPI hub Antigravity limits", () => {
+  const summaryUrl =
+    "https://daily-cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary";
+
+  it.effect("reads a pooled card's grouped summary through the hub", () =>
+    Effect.gen(function* () {
+      const test = fixture({
+        accounts: [{ id: "agy-pro", auth_index: "usage:agy-pro", provider: "antigravity" }],
+        upstream: () => ({
+          status: 200,
+          body: {
+            groups: [
+              {
+                displayName: "Claude and GPT models",
+                buckets: [
+                  {
+                    bucketId: "3p-weekly",
+                    window: "weekly",
+                    remainingFraction: 0,
+                    resetTime: "2099-12-03T14:46:55Z",
+                  },
+                  { bucketId: "3p-5h", window: "5h", remainingFraction: 0.5 },
+                ],
+              },
+              {
+                displayName: "Gemini models",
+                buckets: [{ bucketId: "gemini-weekly", window: "weekly", remainingFraction: 0.75 }],
+              },
+            ],
+          },
+        }),
+      });
+      const { accounts, unreadProviders } = yield* (yield* test.api).readAccounts(config);
+      expect(unreadProviders).toEqual([]);
+      expect(accounts).toHaveLength(1);
+      const [account] = accounts;
+      expect(account?.driver).toBe("antigravity");
+      expect(account?.usageLimits.unavailable).toBeUndefined();
+      expect(account?.usageLimits.windows).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            id: "3p-weekly",
+            kind: "weekly",
+            usedPercent: 100,
+            resetsAt: "2099-12-03T14:46:55.000Z",
+            label: "Claude & GPT (shared) · Weekly",
+          }),
+          expect.objectContaining({ id: "3p-5h", kind: "session", usedPercent: 50 }),
+          expect.objectContaining({ id: "gemini-weekly", kind: "weekly", usedPercent: 25 }),
+        ]),
+      );
+      const summary = test.requests.find((request) => request.body?.method === "POST")?.body;
+      expect(summary).toMatchObject({
+        auth_index: "usage:agy-pro",
+        url: summaryUrl,
+        header: { Authorization: "Bearer $TOKEN$" },
+      });
+      // No project: the hub asks for each pool member's own.
+      expect(summary?.data).toBe(encodeJson({}));
+    }),
+  );
+
+  it.effect("sends an account's own project", () =>
+    Effect.gen(function* () {
+      const test = fixture({
+        accounts: [
+          { id: "agy.json", auth_index: "g", provider: "antigravity", project_id: " project-7 " },
+        ],
+        upstream: () => ({
+          status: 200,
+          body: {
+            buckets: [{ bucketId: "gemini-weekly", window: "weekly", remainingFraction: 1 }],
+          },
+        }),
+      });
+      yield* (yield* test.api).readAccounts(config);
+      const summary = test.requests.find((request) => request.body?.method === "POST")?.body;
+      expect(summary?.data).toBe(encodeJson({ project: "project-7" }));
+    }),
+  );
+
+  it.effect.each([
+    { name: "a refused call", status: 502, body: { error: "unavailable" } },
+    { name: "a malformed answer", status: 200, body: [] },
+    { name: "an empty summary", status: 200, body: {} },
+  ])("reports $name as unavailable", ({ status, body }) =>
+    Effect.gen(function* () {
+      const test = fixture({
+        accounts: [{ id: "gcp", auth_index: "usage:gcp", provider: "antigravity" }],
+        upstream: () => ({ status, body }),
+      });
+      const { accounts } = yield* (yield* test.api).readAccounts(config);
+      expect(accounts[0]?.usageLimits.unavailable?.reason).toBe("probeFailed");
     }),
   );
 });
