@@ -25,8 +25,10 @@ struct TimelineMetrics: Equatable {
         actionHeight = max(44, ceil(actions.font(.subheadline, for: category).lineHeight) + 14)
     }
 
+    static let bubbleInset: CGFloat = 14
+
     func textWidth(user: Bool) -> CGFloat {
-        user ? max(1, width - min(44, floor(width * 0.12)) - 26) : width
+        user ? max(1, floor(width * 0.85) - 2 * Self.bubbleInset) : width
     }
 
     var foldedHeight: CGFloat { max(176, line * 6) }

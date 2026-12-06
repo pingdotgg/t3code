@@ -77,7 +77,6 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
                 let saved = try await EnvironmentAuth.shared.saved()
                 guard !Task.isCancelled else { return }
                 sessions.restore(saved)
-                if incomingURL != nil || pendingRoute != nil { sessions.cancelPairRestore() }
                 activate(sessions.preferred)
             } catch {
                 activate(nil)
@@ -143,7 +142,6 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
     private func handle(_ url: URL) {
         if url.scheme == "t3code-native", url.host == "pair" {
-            sessions.cancelPairRestore()
             presentPairing(url)
             return
         }
@@ -197,7 +195,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
                   rootWorkspace.openWorkspaces.contains(where: { self.sessions.machine($0.environment.id) !== $0 }) else { return }
             activate(sessions.preferred)
         }
-        workspace.pairedRoot.frontController.present(nav, animated: true) {
+        workspace.frontController.present(nav, animated: true) {
             if let reconnect { accounts.openConnection(cloud: reconnect) }
         }
     }
@@ -207,7 +205,6 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         for controller in previous { controller.saveReadingPosition() }
         let show = { [weak self] in
             guard let self else { return }
-            for controller in previous.reversed() where controller.besideMachine != nil { controller.closeInspector() }
             for controller in previous.dropFirst() { controller.finishVisit() }
             sessions.display(target)
             if let target {

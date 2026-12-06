@@ -43,18 +43,12 @@ final class AccountsViewController: UITableViewController {
                 self?.dismiss(animated: true)
             })
         } else {
-            let logo = UIImageView(image: UIImage(named: "t3-black-web-icon-512x512"))
-            logo.contentMode = .scaleAspectFit
-            logo.heightAnchor.constraint(equalToConstant: 96).isActive = true
             let heading = UILabel()
-            heading.font = .preferredFont(forTextStyle: .largeTitle)
-            heading.adjustsFontForContentSizeCategory = true
+            heading.attributedText = WorkspaceBrand.title(size: 38)
             heading.textAlignment = .center
-            heading.text = "T3 Code"
-            let header = UIStackView(arrangedSubviews: [logo, heading])
-            header.axis = .vertical
+            let header = UIStackView(arrangedSubviews: [heading])
             header.isAccessibilityElement = true
-            header.accessibilityLabel = heading.text
+            header.accessibilityLabel = "T3 Code"
             header.accessibilityTraits = .header
             header.isLayoutMarginsRelativeArrangement = true
             header.directionalLayoutMargins = .init(top: 44, leading: 0, bottom: 22, trailing: 0)
@@ -206,6 +200,8 @@ final class AccountsViewController: UITableViewController {
             content.text = options[path.row].0
             content.image = UIImage(systemName: options[path.row].1)
         }
+        content.imageProperties.tintColor = .label
+        content.imageProperties.preferredSymbolConfiguration = .init(pointSize: 18)
         cell.contentConfiguration = content
         return cell
     }

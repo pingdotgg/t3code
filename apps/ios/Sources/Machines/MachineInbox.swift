@@ -6,11 +6,14 @@ struct MachineInbox: Sendable {
         let thread: String
     }
 
-    enum Section: CaseIterable, Sendable {
+    enum Section: Hashable, Sendable {
         case attention, pinned, working, recent, saved, machines
+
+        case project(machine: String, id: String, title: String)
 
         var title: String {
             switch self {
+            case .project(_, _, let title): title
             case .attention: String(localized: "Needs attention")
             case .pinned: String(localized: "Pinned")
             case .working: String(localized: "Working")
@@ -65,6 +68,7 @@ struct MachineInbox: Sendable {
         filter.query = query
         let list = await SidebarList.build(shell: shell, filter: filter, matches: shell.isCached ? [] : matches,
                                            now: now, tags: tags)
+        let projects = Dictionary(shell.projects.map { ($0.id, $0.title) }, uniquingKeysWith: { first, _ in first })
         var result = Self(nextWake: list.nextWake)
         for (id, label) in list.labels {
             if Task.isCancelled { return Self() }
@@ -79,10 +83,18 @@ struct MachineInbox: Sendable {
                 case .settled where query.isEmpty, .snoozed where query.isEmpty: continue
                 case _ where thread.isPinned: section = .pinned
                 case .working: section = .working
-                default: section = .recent
+                default:
+                    if query.isEmpty, let project = projects[thread.projectId] {
+                        section = .project(machine: machine.id, id: thread.projectId, title: project)
+                    } else { section = .recent }
                 }
             }
-            let detail = [name, label.detail].filter { !$0.isEmpty }.joined(separator: " · ")
+            let detail: String
+            if case .project = section {
+                detail = filter.detail(thread, project: nil, snippet: nil)
+            } else {
+                detail = [name, label.detail].filter { !$0.isEmpty }.joined(separator: " · ")
+            }
             let scoped = SidebarList.Label(title: label.title, detail: detail, date: label.date,
                                            state: label.state, unread: label.unread, wrapTitle: true)
             let messageQuery = list.messageQueries[id]
@@ -111,6 +123,7 @@ struct MachineInbox: Sendable {
 
     struct Display: Sendable {
         var sections: [Section: [ID]] = [:]
+        var order: [Section] = []
         var entries: [ID: Entry] = [:]
 
         @concurrent func replacing(with inboxes: [MachineInbox]) async -> (next: Self, moved: Bool, changed: [ID]) {
@@ -124,7 +137,16 @@ struct MachineInbox: Sendable {
                     next.entries[row.id] = row
                 }
             }
-            return (next, next.sections != sections, changed)
+            let projects = groups.compactMap { section, rows -> Entry? in
+                guard case .project = section else { return nil }
+                return rows.first
+            }.sorted {
+                if $0.updated != $1.updated { return $0.updated > $1.updated }
+                if $0.id.machine != $1.id.machine { return $0.id.machine < $1.id.machine }
+                return $0.id.thread < $1.id.thread
+            }
+            next.order = [.attention, .pinned, .working] + projects.map(\.section) + [.recent, .saved]
+            return (next, next.sections != sections || next.order != order, changed)
         }
     }
 }

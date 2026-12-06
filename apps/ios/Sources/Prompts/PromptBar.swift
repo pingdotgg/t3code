@@ -247,8 +247,8 @@ final class PromptBar: UIView {
             presentation.selectedDetentIdentifier = .large
             presentation.prefersGrabberVisible = true
         }
-        if let workspace = host.workspace?.pairedRoot {
-            workspace.placeSheet(navigation, leading: workspace.chat === host)
+        if let workspace = host.workspace {
+            workspace.placeSheet(navigation, leading: workspace.hasInspector)
         }
         sheet = content
         host.present(navigation, animated: true)

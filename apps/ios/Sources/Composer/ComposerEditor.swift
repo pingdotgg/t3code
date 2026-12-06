@@ -32,7 +32,7 @@ final class ComposerEditor: UITextView, UITextDropDelegate {
         scrollsToTop = false
         contentInsetAdjustmentBehavior = .never
         textContainer.lineFragmentPadding = 0
-        textContainerInset = UIEdgeInsets(top: 12, left: 14, bottom: 7, right: 14)
+        textContainerInset = UIEdgeInsets(top: 11, left: 4, bottom: 11, right: 4)
         placeholder.translatesAutoresizingMaskIntoConstraints = false
         placeholder.textColor = .secondaryLabel
         placeholder.isAccessibilityElement = false
@@ -43,7 +43,7 @@ final class ComposerEditor: UITextView, UITextDropDelegate {
             placeholder.topAnchor.constraint(equalTo: frameLayoutGuide.topAnchor, constant: textContainerInset.top)
         ])
         setContentCompressionResistancePriority(.required, for: .vertical)
-        setContentHuggingPriority(.required, for: .vertical)
+        setContentHuggingPriority(.defaultHigh, for: .vertical)
     }
 
     @available(*, unavailable)

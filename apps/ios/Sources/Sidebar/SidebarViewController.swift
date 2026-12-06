@@ -37,18 +37,27 @@ final class SidebarViewController: UITableViewController, UISearchBarDelegate {
     var statusMessage: String? { didSet { if oldValue != statusMessage { refresh() } } }
     var canWrite = true {
         didSet {
-            guard isViewLoaded else { return }
+            guard oldValue != canWrite, isViewLoaded else { return }
             source.canWrite = canWrite
             if !canWrite {
                 endSelection()
                 undo.clear()
+            }
+            var snapshot = source.snapshot()
+            let projects = snapshot.itemIdentifiers.filter {
+                if case .group(.project) = $0 { return true }
+                return false
+            }
+            if !projects.isEmpty {
+                snapshot.reconfigureItems(projects)
+                source.apply(snapshot, animatingDifferences: false)
             }
             updateButtons()
             refresh()
         }
     }
     var onArchiveChange: ((Set<String>) -> Void)?
-    weak var owner: WorkspaceController?
+    var destinations: (() -> UIMenu?)?
     var onSelectThread: ((ThreadSummary) -> Void)?
     var onSelectMessage: ((ThreadSummary, String) -> Void)?
     var onTagVisibilityChange: (() -> Void)?
@@ -68,8 +77,6 @@ final class SidebarViewController: UITableViewController, UISearchBarDelegate {
     }
     var onNewProject: (() -> Void)?
     var onProjectSettings: ((Project) -> Void)?
-    var onSettings: (() -> Void)?
-    var onPalette: (() -> Void)?
     var onRename: ((ThreadSummary, String) -> Void)?
     var onTriage: (@MainActor (ThreadSummary, SidebarTriage) async throws -> Void)?
     var onReorder: (@MainActor (_ threadID: String, _ pinned: Bool, _ orderKey: String) async throws -> Void)?
@@ -107,11 +114,26 @@ final class SidebarViewController: UITableViewController, UISearchBarDelegate {
         let cell = table.dequeueReusableCell(withIdentifier: "row", for: path) as! SidebarCell
         switch row {
         case .thread(let id):
-            showThread(id, in: cell)
+            if let label = list.labels[id] { cell.show(label) }
         case .group(let group):
             let count = list.counts[group] ?? 0
             let name = list.name(for: group)
-            cell.heading(name, count: count, collapsed: list.collapsed.contains(group))
+            let project: Bool
+            var create: (() -> Void)?
+            switch group {
+            case .project(let id):
+                project = true
+                if canWrite, activeProjects.contains(where: { $0.id == id }) {
+                    create = { [weak self] in
+                        guard let self, canWrite, !selecting, let current = activeProjects.first(where: { $0.id == id }) else { return }
+                        search.resignFirstResponder()
+                        onNewThread?(current)
+                    }
+                }
+            case .repository: project = true
+            default: project = false
+            }
+            cell.heading(name, count: count, collapsed: list.collapsed.contains(group), project: project, create: create)
         case .connection(let message):
             cell.action(message, symbol: "wifi.exclamationmark", color: .systemOrange)
             cell.accessibilityHint = String(localized: "Retry connection")
@@ -158,7 +180,6 @@ final class SidebarViewController: UITableViewController, UISearchBarDelegate {
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         visible = true
-        updateBesideButtons()
         updateToolbar(animated: animated)
         refresh()
     }
@@ -231,24 +252,30 @@ final class SidebarViewController: UITableViewController, UISearchBarDelegate {
         }
     }
 
+    private var displayedScope: String?
+
     private func updateTitle() {
-        title = filter.archived ? String(localized: "Archived") :
+        guard !selecting else { return }
+        let scope = filter.archived ? String(localized: "Archived") :
             shell?.projects.first(where: { $0.id == filter.projectID })?.sidebarGroup(filter.projectMatch).name ??
             (filter.scope == .all ? environmentName : filter.scope.title)
+        if displayedScope == scope, navigationItem.leftBarButtonItems?.first(where: { $0.customView == nil }) === returnButton { return }
+        displayedScope = scope
+        let brand = WorkspaceBrand.menu(scope: scope) { [weak self] in
+            guard let self else { return [] }
+            var items = destinations?()?.children ?? []
+            if let allMachines { items.insert(allMachines, at: 0) }
+            return items
+        }
+        navigationItem.leftBarButtonItems = [returnButton, brand].compactMap { $0 }
     }
 
     private func updateButtons() {
         updateTitle()
         if selecting { updateSelectionButtons(); return }
-        let settings = UIBarButtonItem(
-            image: UIImage(systemName: "gearshape"), primaryAction: UIAction { [weak self] _ in self?.onSettings?() }
-        )
-        settings.accessibilityLabel = String(localized: "Settings and environments")
-        let back = returnButton ?? allMachines.map { UIBarButtonItem(primaryAction: $0) }
-        navigationItem.leftBarButtonItems = [back, settings].compactMap { $0 }
         let filtered = filter.archived || filter.projectID != nil || filter.scope != .all || tagVisibility.isFiltering
         let options = UIBarButtonItem(
-            image: UIImage(systemName: filtered ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle"),
+            image: filtered ? UIImage(systemName: "line.3.horizontal.decrease.circle.fill") : UIImage(named: "t3-list-filter"),
             menu: UIMenu(children: [UIDeferredMenuElement.uncached { [weak self] complete in
                 complete(self?.filterMenu() ?? [])
             }])
@@ -258,10 +285,8 @@ final class SidebarViewController: UITableViewController, UISearchBarDelegate {
             navigationItem.rightBarButtonItems = [options]
             return
         }
-        let compose = UIBarButtonItem(systemItem: .compose, primaryAction: UIAction { [weak self] _ in self?.newThread() })
+        let compose = WorkspaceBrand.compose { [weak self] in self?.newThread() }
         compose.isEnabled = !waitingForCatalog
-        compose.accessibilityLabel = String(localized: "New thread")
-        compose.accessibilityIdentifier = "sidebar.compose"
         navigationItem.rightBarButtonItems = [compose, options]
     }
 
@@ -295,10 +320,6 @@ final class SidebarViewController: UITableViewController, UISearchBarDelegate {
             }
             open(thread, in: list)
         }
-    }
-
-    func searchTarget(for thread: ThreadSummary) -> (query: String, messageID: String?)? {
-        list.messageQueries[thread.id].map { ($0, thread.searchMessageID) }
     }
 
     private func open(_ thread: ThreadSummary, in results: SidebarList) {
@@ -403,7 +424,7 @@ final class SidebarViewController: UITableViewController, UISearchBarDelegate {
         if pageTask != nil && next.rows.last == .older(loading: false) {
             next.rows[next.rows.count - 1] = .older(loading: true)
         }
-        if let message = pageError ?? searchStatus { next.rows.insert(.searchStatus(message), at: 0) }
+        if let message = pageError ?? searchStatus { next.rows.append(.searchStatus(message)) }
         if tagVisibility.revealed { next.rows.insert(.hideAgain, at: 0) }
         if let statusMessage { next.rows.insert(.connection(statusMessage), at: 0) }
         let old = list
@@ -529,11 +550,6 @@ final class SidebarViewController: UITableViewController, UISearchBarDelegate {
         if canWrite, onReorder != nil, !list.arrangeable.isEmpty {
             items.append(UIAction(title: String(localized: "Arrange threads"), image: UIImage(systemName: "arrow.up.arrow.down")) { [weak self] _ in
                 self?.arrangeThreads()
-            })
-        }
-        if onPalette != nil {
-            items.append(UIAction(title: String(localized: "Command palette"), image: UIImage(systemName: "command")) { [weak self] _ in
-                self?.onPalette?()
             })
         }
         let project = shell?.projects.first { $0.id == filter.projectID }
@@ -689,38 +705,6 @@ private final class SidebarSource: UITableViewDiffableDataSource<Int, SidebarLis
 }
 
 extension SidebarViewController {
-    private func showThread(_ id: String, in cell: SidebarCell, onlyIfChanged: Bool = false) {
-        let enabled = !selecting && owner.map { $0.canOpenBeside(id, on: $0) } == true
-        guard !onlyIfChanged || cell.showsOpenBeside != enabled, let label = list.labels[id] else { return }
-        if enabled {
-            cell.setOpenBeside { [weak self] in
-                guard let self, !selecting, let owner, owner.canOpenBeside(id, on: owner),
-                      let thread = list.threads[id] else { return false }
-                search.resignFirstResponder()
-                owner.openBeside(.init(id: id, search: searchTarget(for: thread)), on: owner)
-                return true
-            }
-        } else {
-            cell.setOpenBeside(nil)
-        }
-        cell.show(label, inlineTime: enabled)
-    }
-
-    func updateBesideButtons() {
-        guard isViewLoaded else { return }
-        for case let cell as SidebarCell in tableView.visibleCells {
-            if let path = tableView.indexPath(for: cell), case .thread(let id) = source.itemIdentifier(for: path) {
-                showThread(id, in: cell, onlyIfChanged: true)
-            }
-        }
-    }
-
-    override func tableView(_ tableView: UITableView, willDisplay cell: UITableViewCell, forRowAt path: IndexPath) {
-        if let cell = cell as? SidebarCell, case .thread(let id) = source.itemIdentifier(for: path) {
-            showThread(id, in: cell, onlyIfChanged: true)
-        }
-    }
-
     private func thread(at path: IndexPath) -> ThreadSummary? {
         guard case .thread(let id) = source.itemIdentifier(for: path) else { return nil }
         return list.threads[id]
@@ -736,9 +720,6 @@ extension SidebarViewController {
 
     private func menu(for thread: ThreadSummary) -> UIMenu {
         var items: [UIMenuElement] = []
-        if let owner, let beside = owner.besideAction(for: owner, thread: thread, search: searchTarget(for: thread)) {
-            items.append(beside)
-        }
         let project = shell?.projects.first { $0.id == thread.projectId }
         if canWrite, let project, project.raw["archivedAt"] == .null {
             items.append(UIAction(title: String(localized: "New thread in project"), image: UIImage(systemName: "square.and.pencil")) { [weak self] _ in
@@ -864,7 +845,7 @@ extension SidebarViewController {
     private func beginSelection(initial: IndexPath? = nil) {
         guard canWrite, !selecting else { return }
         selecting = true
-        updateBesideButtons()
+        displayedScope = nil
         updateToolbar()
         search.resignFirstResponder()
         search.isUserInteractionEnabled = false
@@ -889,7 +870,6 @@ extension SidebarViewController {
     private func endSelection() {
         guard selecting else { return }
         selecting = false
-        updateBesideButtons()
         search.isUserInteractionEnabled = true
         for path in tableView.indexPathsForSelectedRows ?? [] { tableView.deselectRow(at: path, animated: false) }
         tableView.setEditing(false, animated: true)

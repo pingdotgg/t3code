@@ -7,9 +7,9 @@ final class ThreadTools: WorkspaceColumn, UINavigationControllerDelegate {
     private weak var workspace: WorkspaceController?
     weak var source: ChatController?
     private var saved: [WorkspaceAction: [UIViewController]] = [:]
+    var showingFiles: Bool { selected == .files && parent is ToolPane }
     private var selected: WorkspaceAction?
     private var context: Context?
-    private var buttons: [UIBarButtonItem] = []
     private(set) var isVisible = false
 
     struct Context: Equatable {
@@ -30,14 +30,6 @@ final class ThreadTools: WorkspaceColumn, UINavigationControllerDelegate {
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (tools: ThreadTools, _) in
             if let page = tools.topViewController { tools.updateMachineSubtitle(page) }
         }
-        for name in [UITextView.textDidBeginEditingNotification, UITextField.textDidBeginEditingNotification] {
-            NotificationCenter.default.addObserver(self, selector: #selector(beganTyping(_:)), name: name, object: nil)
-        }
-    }
-
-    @objc private func beganTyping(_ notification: Notification) {
-        guard let input = notification.object as? UIView, input.isDescendant(of: view) else { return }
-        workspace?.editingTool(self, input: input)
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -73,21 +65,15 @@ final class ThreadTools: WorkspaceColumn, UINavigationControllerDelegate {
             next = (root as? FilesViewController)?.initialStack() ?? [root]
         }
         selected = action
+        source?.viewIfLoaded?.setNeedsLayout()
         if let root = next.first { configureNavigation(root) }
         updateButtons()
         setViewControllers(next, animated: false)
-        updateToolbar(next.last)
     }
 
     override func didMove(toParent parent: UIViewController?) {
         super.didMove(toParent: parent)
-        if parent != nil, selected != nil { placeButtons() }
-    }
-
-    override func viewWillAppear(_ animated: Bool) {
-        super.viewWillAppear(animated)
-        if selected != nil { updateToolbar(topViewController) }
-        updateReturnButton()
+        updateButtons()
     }
 
     override func viewDidLayoutSubviews() {
@@ -96,42 +82,16 @@ final class ThreadTools: WorkspaceColumn, UINavigationControllerDelegate {
               let window = view.window, let close = file.navigationItem.leftBarButtonItem,
               close.accessibilityIdentifier == "tools.close" else { return }
         // Keep Close in the filename menu when Back already takes a slot.
-        // In a pair the other pane also has a named return button.
-        let narrow = view.bounds.width < 560 || window.traitCollection.horizontalSizeClass == .compact || parent is PairedToolPage
+        let narrow = view.bounds.width < 560 || window.traitCollection.horizontalSizeClass == .compact
         let compact = narrow && viewControllers.count > 1 && file.navigationItem.titleMenuProvider != nil
         if close.isHidden != compact { close.isHidden = compact }
     }
 
     func updateButtons() {
-        let available = workspace?.availableActions(for: source ?? workspace?.commandChat) ?? []
-        buttons = []
-        for action in Self.tools where available.contains(action) || action == selected {
-            let label = action.label
-            let button = UIBarButtonItem(primaryAction: UIAction(title: label.title, image: UIImage(systemName: label.symbol)) { [weak self] _ in
-                self?.run(action)
-            })
-            button.accessibilityLabel = label.title
-            button.accessibilityIdentifier = "tools." + action.rawValue
-            button.tintColor = action == selected ? .systemBlue : .label
-            button.isSelected = action == selected
-            if !buttons.isEmpty { buttons.append(.flexibleSpace()) }
-            buttons.append(button)
-        }
-        placeButtons()
-    }
-
-    private func placeButtons() {
-        (parent as? ToolPane)?.showSwitcher(buttons)
-        updateToolbar(topViewController)
-    }
-
-    private func updateToolbar(_ page: UIViewController?) {
-        let items = parent is ToolPane || presentingViewController == nil ? [] : buttons
-        page?.toolbarItems = items
-        setToolbarHidden(items.count < 2, animated: false)
-        if !isToolbarHidden, let table = page as? UITableViewController {
-            table.tableView.prepareForFloatingToolbar()
-        }
+        guard let pane = parent as? ToolPane else { return }
+        let available = workspace?.availableActions(for: source) ?? []
+        let actions = Self.tools.filter { available.contains($0) || $0 == selected }
+        pane.showSwitcher(actions, selected: selected) { [weak self] action in self?.run(action) }
     }
 
     func machineName(for environment: SavedEnvironment) -> String {
@@ -139,8 +99,7 @@ final class ThreadTools: WorkspaceColumn, UINavigationControllerDelegate {
     }
 
     func placeSheet(_ page: UIViewController) {
-        guard let workspace else { return }
-        workspace.placeSheet(page, leading: source.map(workspace.toolsUseLeadingColumn) ?? false)
+        workspace?.placeSheet(page, leading: false)
     }
 
     private func updateMachineSubtitle(_ page: UIViewController) {
@@ -163,7 +122,7 @@ final class ThreadTools: WorkspaceColumn, UINavigationControllerDelegate {
         #endif
         item.backButtonDisplayMode = .minimal
         guard item.leftBarButtonItem?.accessibilityIdentifier != "tools.close" else { return }
-        let action = UIAction(title: String(localized: "Close"), image: UIImage(systemName: "bubble.left.and.bubble.right")) {
+        let action = UIAction(title: String(localized: "Close"), image: UIImage(systemName: "xmark")) {
             [weak self] _ in self?.close()
         }
         let close = UIBarButtonItem(primaryAction: action)
@@ -175,30 +134,9 @@ final class ThreadTools: WorkspaceColumn, UINavigationControllerDelegate {
 
     func navigationController(_ navigationController: UINavigationController, willShow viewController: UIViewController, animated: Bool) {
         configureNavigation(viewController)
-        updateReturnButton(viewController)
-        // Reviews, Usage and other standalone inspectors own their toolbar.
-        if selected != nil { updateToolbar(viewController) }
-    }
-
-    func updateReturnButton(_ page: UIViewController? = nil) {
-        guard let close = (page ?? topViewController)?.navigationItem.leftBarButtonItem,
-              close.accessibilityIdentifier == "tools.close" else { return }
-        let destination = source.flatMap { workspace?.toolDestination(for: $0) }
-        let label = destination.map { String(localized: "Return to \($0.detail)") } ?? String(localized: "Close")
-        guard close.accessibilityLabel != label else { return }
-        close.accessibilityLabel = label
-        if #available(iOS 26, *) {
-            close.badge = destination?.badge.map {
-                var badge = UIBarButtonItem.Badge.string($0)
-                badge.backgroundColor = destination?.color
-                badge.foregroundColor = .black
-                return badge
-            }
-        }
     }
 
     func navigationController(_ navigationController: UINavigationController, didShow viewController: UIViewController, animated: Bool) {
-        workspace?.updatePairIndicators()
         NotificationCenter.default.post(name: FileRecoveryButton.editorChanged, object: self)
     }
 
@@ -210,7 +148,7 @@ final class ThreadTools: WorkspaceColumn, UINavigationControllerDelegate {
     override var keyCommands: [UIKeyCommand]? {
         guard presentedViewController == nil else { return nil }
         var keys = [UIKeyCommand(title: String(localized: "Close"), action: #selector(close), input: "w", modifierFlags: .command)]
-        let available = workspace?.availableActions(for: source ?? workspace?.commandChat) ?? []
+        let available = workspace?.availableActions(for: source ?? workspace?.chat) ?? []
         for action in Self.tools where available.contains(action) {
             guard let (input, modifiers) = action.shortcut else { continue }
             keys.append(UIKeyCommand(title: action.label.title, action: #selector(switchTool(_:)),

@@ -134,6 +134,7 @@
 "Assigned to you" = "Przypisane do Ciebie";
 "Assignee" = "Osoba przypisana";
 "Assignees" = "Przydzieleni";
+"Ask anything" = "Zapytaj o cokolwiek";
 "Attach" = "Dołącz";
 "Attach up to 100 files per message." = "Do wiadomości możesz dołączyć do 100 plików.";
 "Attachment" = "Załącznik";
@@ -242,7 +243,6 @@
 "Clones" = "Klony";
 "Cloning…" = "Klonowanie…";
 "Close" = "Zamknij";
-"Close second chat" = "Zamknij drugi czat";
 "Close tab on host" = "Zamknij kartę na hoście";
 "Close Terminal" = "Zamknij terminal";
 "Close terminal?" = "Zamknąć terminal?";
@@ -715,13 +715,9 @@
 "Message kept as a draft." = "Wiadomość zachowano jako wersję roboczą.";
 "Message search failed. Tap to retry." = "Nie udało się wyszukać wiadomości. Stuknij, aby spróbować ponownie.";
 "Messages can contain up to 120,000 characters." = "Wiadomość może mieć do 120 000 znaków.";
-"Message…" = "Wiadomość…";
 "Minutes between runs" = "Minuty między uruchomieniami";
 "Missing folder" = "Brak folderu";
-"Mode and permissions" = "Tryb i uprawnienia";
 "Model" = "Model";
-"Model options" = "Opcje modelu";
-"Model options, %@" = "Opcje modelu, %@";
 "Model, %@" = "Model, %@";
 "Models" = "Modele";
 "Monitor" = "Monitor";
@@ -843,7 +839,6 @@
 "Only the first results are shown. Refine your search to see more." = "Więcej wyników wyszukiwania jest dostępnych. Doprecyzuj wyszukiwanie, aby je zobaczyć.";
 "Open" = "Otwórz";
 "Open a writable draft first." = "Najpierw otwórz edytowalną wersję roboczą.";
-"Open beside" = "Otwórz obok";
 "Open file" = "Otwórz plik";
 "Open in another environment" = "Otwórz w innym środowisku";
 "   Open in browser" = "   Otwórz w przeglądarce";
@@ -851,7 +846,6 @@
 "Open in browser for the full discussion" = "Otwórz całą dyskusję w przeglądarce";
 "Open in browser to see changes" = "Zobacz zmiany w przeglądarce";
 "Open in File Viewer" = "Otwórz w przeglądarce plików";
-"Open in main column" = "Otwórz w głównej kolumnie";
 "Open items" = "Otwarte";
 "Open link" = "Otwórz link";
 "Open moved thread" = "Otwórz przeniesiony wątek";
@@ -1167,7 +1161,6 @@
 "Server time" = "Czas serwera";
 "Sessions" = "Sesje";
 "Settings" = "Ustawienia";
-"Settings and environments" = "Ustawienia i środowiska";
 "Settle" = "Dokończ";
 "Settle after merge" = "Automatycznie dokańczaj scalone wątki";
 "Settle inactive threads" = "Automatycznie dokańczaj nieaktywne wątki";
@@ -1469,7 +1462,6 @@
 "Top level" = "Najwyższy poziom";
 "Totals" = "Podsumowanie";
 "Touch and hold for other delivery options." = "Dotknij i przytrzymaj, aby wyświetlić inne opcje wysyłania.";
-"Touch and hold for workspace tools." = "Dotknij i przytrzymaj, aby zobaczyć narzędzia obszaru roboczego.";
 "Touch and hold Send to choose how to deliver one message." = "Dotknij przycisku Wyślij i przytrzymaj go, aby wybrać sposób wysłania jednej wiadomości.";
 "Touch and hold the page to mark a point." = "Przytrzymaj palec na stronie, aby zaznaczyć punkt.";
 "Touch and hold to mark a point. Use Browser tabs to attach a screenshot." = "Przytrzymaj, aby zaznaczyć punkt. Dodaj zrzut w sekcji „Karty przeglądarki”.";

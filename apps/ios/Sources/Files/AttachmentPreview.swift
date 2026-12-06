@@ -245,9 +245,7 @@ final class LocalAsset: Sendable {
     }
 }
 
-final class AssetViewer: UIViewController, QLPreviewControllerDataSource, ChatOutput {
-    var onRead: (() -> Void)?
-    private weak var reader: OutputReaderController?
+final class AssetViewer: UIViewController, QLPreviewControllerDataSource {
     private let download: @Sendable () async throws -> LocalAsset
     private var asset: LocalAsset?
     private var machine: String?
@@ -267,7 +265,6 @@ final class AssetViewer: UIViewController, QLPreviewControllerDataSource, ChatOu
     func open(from source: UIViewController, machine: String?) {
         self.machine = machine
         if let machine, let title { navigationItem.setTitle(title, machine: machine) }
-        if let chat = source as? ChatController, chat.showInPane(self) { return }
         navigationItem.leftBarButtonItem = UIBarButtonItem(
             systemItem: .close,
             primaryAction: UIAction { [weak self] _ in
@@ -277,8 +274,6 @@ final class AssetViewer: UIViewController, QLPreviewControllerDataSource, ChatOu
         navigation.modalPresentationStyle = .fullScreen
         (source.presentedViewController ?? source).present(navigation, animated: true)
     }
-
-    func findInOutput() { reader?.findInOutput() }
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -314,8 +309,6 @@ final class AssetViewer: UIViewController, QLPreviewControllerDataSource, ChatOu
                     embed(preview)
                 } else if let contents = await file.readText() {
                     let reader = OutputReaderController()
-                    self.reader = reader
-                    reader.onRead = { [weak self] in self?.onRead?() }
                     embed(reader)
                     reader.display(contents)
                     let search = reader.searchButton

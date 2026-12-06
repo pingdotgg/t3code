@@ -3,7 +3,7 @@ import UIKit
 final class MarkdownTextView: AccessibleTextView, UIDragInteractionDelegate {
     private struct Controls {
         let button: UIButton
-        var handle: UIImageView?
+        var handle: UIView?
         var insert: UIButton?
         var task: Task<Void, Never>?
     }
@@ -81,7 +81,8 @@ final class MarkdownTextView: AccessibleTextView, UIDragInteractionDelegate {
                 controls[accessory] = Controls(button: button, task: task)
             } else {
                 guard accessory.image == nil else { continue }
-                button.tintColor = UIColor(white: 0.72, alpha: 1)
+                button.tintColor = .secondaryLabel
+                button.setPreferredSymbolConfiguration(.init(pointSize: 15, weight: .regular), forImageIn: .normal)
                 button.accessibilityLabel = String(localized: "Copy code")
                 button.setImage(UIImage(systemName: "doc.on.doc"), for: .normal)
                 let copy = UIAction(title: String(localized: "Copy code"), image: UIImage(systemName: "doc.on.doc")) {
@@ -103,11 +104,8 @@ final class MarkdownTextView: AccessibleTextView, UIDragInteractionDelegate {
                 }
                 button.addAction(copy, for: .touchUpInside)
                 button.menu = UIMenu(children: [insertion(for: button), copy, markdown])
-                // Holding Copy opens its menu before UIKit can lift the drag.
-                let handle = UIImageView(image: UIImage(systemName: "line.3.horizontal"))
-                handle.contentMode = .center
-                handle.tintColor = button.tintColor
-                handle.isUserInteractionEnabled = true
+                // Drag the language label. A long press on Copy belongs to its menu.
+                let handle = UIView()
                 handle.isAccessibilityElement = true
                 let label = String(localized: "Drag code")
                 handle.accessibilityLabel = label
@@ -137,7 +135,7 @@ final class MarkdownTextView: AccessibleTextView, UIDragInteractionDelegate {
         let width = MarkdownAccessory.insertWidth
         for (accessory, control) in controls {
             guard let handle = control.handle, !handle.isHidden, let cell = handle.superview,
-                  handle.frame.minX - frame.minX >= width, canInsert else {
+                  control.button.frame.minX - handle.frame.maxX >= width, canInsert else {
                 control.insert?.isHidden = true
                 continue
             }
@@ -147,6 +145,8 @@ final class MarkdownTextView: AccessibleTextView, UIDragInteractionDelegate {
             } else {
                 insert = UIButton(type: .system)
                 insert.setTitle(String(localized: "Insert"), for: .normal)
+                insert.titleLabel?.font = .preferredFont(forTextStyle: .subheadline)
+                insert.titleLabel?.adjustsFontForContentSizeCategory = true
                 insert.titleLabel?.adjustsFontSizeToFitWidth = true
                 insert.accessibilityIdentifier = "code.insert"
                 insert.menu = UIMenu(children: [insertion(for: control.button)])
@@ -154,7 +154,8 @@ final class MarkdownTextView: AccessibleTextView, UIDragInteractionDelegate {
                 controls[accessory]?.insert = insert
             }
             if insert.superview !== cell { cell.addSubview(insert) }
-            insert.frame = CGRect(x: handle.frame.minX - width, y: handle.frame.minY, width: width, height: handle.frame.height)
+            let copy = control.button.frame
+            insert.frame = CGRect(x: copy.minX - width, y: copy.minY, width: width, height: copy.height)
             insert.isHidden = false
         }
     }
@@ -245,7 +246,10 @@ final class MarkdownTextView: AccessibleTextView, UIDragInteractionDelegate {
             if let handle = control.handle {
                 if handle.superview !== cell { cell.addSubview(handle) }
                 handle.isHidden = control.button.isHidden || visible.minX < 44
-                if !handle.isHidden { handle.frame = control.button.frame.offsetBy(dx: -44, dy: 0) }
+                if !handle.isHidden {
+                    let width = max(44, min(128, visible.minX - MarkdownAccessory.insertWidth))
+                    handle.frame = CGRect(x: frame.minX, y: control.button.frame.minY, width: width, height: visible.height)
+                }
             }
         }
         updateInsertButtons()
@@ -272,8 +276,8 @@ private final class MarkdownLayoutManager: NSLayoutManager {
                 let start = block.location == 0 ? top : top - 4
                 let end = NSMaxRange(block) == storage.length ? bottom : bottom + 4
                 let rect = CGRect(x: origin.x, y: origin.y + start, width: container.size.width, height: end - start)
-                UIColor(white: 0.105, alpha: 1).setFill()
-                UIBezierPath(roundedRect: rect, cornerRadius: 7).fill()
+                UIColor(white: 0.085, alpha: 1).setFill()
+                UIBezierPath(roundedRect: rect, cornerRadius: 12).fill()
             }
         }
         super.drawBackground(forGlyphRange: glyphsToShow, at: origin)

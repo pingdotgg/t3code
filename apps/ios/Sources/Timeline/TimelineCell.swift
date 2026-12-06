@@ -56,8 +56,8 @@ final class TimelineCell: UICollectionViewCell, UITextViewDelegate {
     override init(frame: CGRect) {
         super.init(frame: frame)
         contentView.clipsToBounds = true
-        bubble.backgroundColor = UIColor(white: 0.14, alpha: 1)
-        bubble.layer.cornerRadius = 19
+        bubble.backgroundColor = UIColor(white: 0.11, alpha: 1)
+        bubble.layer.cornerRadius = 20
         bubble.layer.cornerCurve = .continuous
         bubble.isUserInteractionEnabled = false
         contentView.addSubview(bubble)
@@ -65,7 +65,7 @@ final class TimelineCell: UICollectionViewCell, UITextViewDelegate {
         headerButton.addAction(UIAction { [weak self] _ in (self?.openSender ?? self?.activate)?() }, for: .touchUpInside)
         contentView.addSubview(headerButton)
         chevron.contentMode = .scaleAspectFit
-        chevron.tintColor = .tertiaryLabel
+        chevron.tintColor = .secondaryLabel
         contentView.addSubview(chevron)
         body.delegate = self
         body.backgroundColor = .clear
@@ -128,9 +128,10 @@ final class TimelineCell: UICollectionViewCell, UITextViewDelegate {
             if let header {
                 var config = UIButton.Configuration.plain()
                 config.contentInsets = .init(top: 0, leading: 0, bottom: 0, trailing: header.disclosure == nil ? 0 : 22)
-                config.image = UIImage(systemName: header.failed ? "exclamationmark.circle" : header.icon)
+                config.image = UIImage.workspaceIcon(header.failed ? "exclamationmark.circle" : header.icon)
                 config.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(textStyle: .footnote)
-                config.imagePadding = 9
+                config.imageReservation = 22
+                config.imagePadding = 6
                 config.titleLineBreakMode = header.disclosure != nil || header.title.contains("/") ? .byTruncatingMiddle : .byTruncatingTail
                 config.attributedTitle = AttributedString(header.title, attributes: AttributeContainer().font(metrics.headerFont))
                 config.baseForegroundColor = header.failed ? .systemRed : header.action ? .systemBlue : header.active ? .label : .secondaryLabel
@@ -141,8 +142,12 @@ final class TimelineCell: UICollectionViewCell, UITextViewDelegate {
                 headerButton.isUserInteractionEnabled = !labelOnly
                 headerButton.accessibilityTraits = labelOnly ? .staticText : .button
                 headerButton.accessibilityLabel = header.title
-                headerButton.accessibilityValue = header.disclosure.map { $0 ? String(localized: "Expanded") : String(localized: "Collapsed") }
-                chevron.image = header.disclosure.map { UIImage(systemName: $0 ? "chevron.down" : "chevron.forward") } ?? nil
+                headerButton.accessibilityValue = switch header.disclosure {
+                case .expanded: String(localized: "Expanded")
+                case .collapsed: String(localized: "Collapsed")
+                case .details, nil: nil
+                }
+                chevron.image = header.disclosure.flatMap { UIImage(systemName: $0.rawValue) }
             }
         }
         headerButton.isHidden = header == nil
@@ -311,12 +316,14 @@ final class TimelineCell: UICollectionViewCell, UITextViewDelegate {
         let maxWidth = metrics.textWidth(user: user)
         let singleLine = (text?.size.height ?? .infinity) <= metrics.line * 1.5
         let width = user && files.isEmpty && singleLine ? min(maxWidth, text?.size.width ?? maxWidth) : maxWidth
-        let x = user ? right - width - 13 : left
+        let inset = TimelineMetrics.bubbleInset
+        let x = user ? right - width - inset : left
         let y = headerHeight + (user ? 19 : 10)
         let attachments = item.attachments.reduce(CGFloat.zero) { $0 + metrics.attachmentHeight($1) }
         let footer = more == nil ? 0 : metrics.actionHeight
         let height = max(0, contentView.bounds.height - y - (user ? 19 : 10) - attachments - footer)
-        bubble.frame = CGRect(x: x - 13, y: headerHeight + 9, width: width + 26, height: max(0, contentView.bounds.height - headerHeight - 18))
+        bubble.frame = CGRect(x: x - inset, y: headerHeight + 9, width: width + 2 * inset,
+                              height: max(0, contentView.bounds.height - headerHeight - 18))
         let start = min(previewTop ?? 0, height)
         let frame = CGRect(x: x, y: y + start, width: width, height: height - start)
         if body.textContainer.size.width != width {

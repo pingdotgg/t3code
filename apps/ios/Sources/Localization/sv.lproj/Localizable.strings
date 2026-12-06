@@ -134,6 +134,7 @@
 "Assigned to you" = "Tilldelade till dig";
 "Assignee" = "Tilldelad";
 "Assignees" = "Tilldelade";
+"Ask anything" = "Fråga vad som helst";
 "Attach" = "Bifoga";
 "Attach up to 100 files per message." = "Bifoga upp till 100 filer per meddelande.";
 "Attachment" = "Bilaga";
@@ -242,7 +243,6 @@
 "Clones" = "Kloner";
 "Cloning…" = "Klonar…";
 "Close" = "Stäng";
-"Close second chat" = "Stäng den andra chatten";
 "Close tab on host" = "Stäng fliken på värddatorn";
 "Close Terminal" = "Stäng terminal";
 "Close terminal?" = "Stänga terminalen?";
@@ -715,13 +715,9 @@
 "Message kept as a draft." = "Meddelandet sparades som utkast.";
 "Message search failed. Tap to retry." = "Det gick inte att söka efter meddelanden. Tryck för att försöka igen.";
 "Messages can contain up to 120,000 characters." = "Meddelanden får innehålla högst 120 000 tecken.";
-"Message…" = "Meddelande…";
 "Minutes between runs" = "Minuter mellan körningar";
 "Missing folder" = "Mappen saknas";
-"Mode and permissions" = "Läge och behörigheter";
 "Model" = "Modell";
-"Model options" = "Modellalternativ";
-"Model options, %@" = "Modellalternativ, %@";
 "Model, %@" = "Modell, %@";
 "Models" = "Modeller";
 "Monitor" = "Övervakare";
@@ -843,7 +839,6 @@
 "Only the first results are shown. Refine your search to see more." = "Fler sökresultat finns. Förfina sökningen för att se dem.";
 "Open" = "Öppna";
 "Open a writable draft first." = "Öppna först ett redigerbart utkast.";
-"Open beside" = "Öppna bredvid";
 "Open file" = "Öppna fil";
 "Open in another environment" = "Öppna i en annan miljö";
 "   Open in browser" = "   Öppna i webbläsaren";
@@ -851,7 +846,6 @@
 "Open in browser for the full discussion" = "Öppna hela diskussionen i webbläsaren";
 "Open in browser to see changes" = "Öppna i webbläsaren för att se ändringar";
 "Open in File Viewer" = "Öppna i filvisaren";
-"Open in main column" = "Öppna i huvudkolumnen";
 "Open items" = "Öppna";
 "Open link" = "Öppna länk";
 "Open moved thread" = "Öppna den flyttade tråden";
@@ -1167,7 +1161,6 @@
 "Server time" = "Servertid";
 "Sessions" = "Sessioner";
 "Settings" = "Inställningar";
-"Settings and environments" = "Inställningar och miljöer";
 "Settle" = "Markera som klar";
 "Settle after merge" = "Markera mergade trådar som klara automatiskt";
 "Settle inactive threads" = "Markera inaktiva trådar som klara automatiskt";
@@ -1469,7 +1462,6 @@
 "Top level" = "Översta nivån";
 "Totals" = "Totalt";
 "Touch and hold for other delivery options." = "Tryck och håll för fler sätt att skicka.";
-"Touch and hold for workspace tools." = "Tryck och håll för att visa arbetsytans verktyg.";
 "Touch and hold Send to choose how to deliver one message." = "Håll ned Skicka för att välja hur ett enskilt meddelande ska skickas.";
 "Touch and hold the page to mark a point." = "Tryck och håll på sidan för att markera en punkt.";
 "Touch and hold to mark a point. Use Browser tabs to attach a screenshot." = "Tryck och håll för att markera en punkt. Bifoga en skärmbild via Webbläsarflikar.";

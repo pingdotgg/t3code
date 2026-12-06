@@ -134,6 +134,7 @@
 "Assigned to you" = "Atribuídas a você";
 "Assignee" = "Responsável";
 "Assignees" = "Responsáveis";
+"Ask anything" = "Pergunte qualquer coisa";
 "Attach" = "Anexar";
 "Attach up to 100 files per message." = "Anexe até 100 arquivos por mensagem.";
 "Attachment" = "Anexo";
@@ -242,7 +243,6 @@
 "Clones" = "Clones";
 "Cloning…" = "Clonando…";
 "Close" = "Fechar";
-"Close second chat" = "Fechar o segundo chat";
 "Close tab on host" = "Fechar aba no host";
 "Close Terminal" = "Fechar terminal";
 "Close terminal?" = "Fechar o terminal?";
@@ -715,13 +715,9 @@
 "Message kept as a draft." = "Mensagem mantida como rascunho.";
 "Message search failed. Tap to retry." = "Não foi possível buscar mensagens. Toque para tentar novamente.";
 "Messages can contain up to 120,000 characters." = "As mensagens podem ter até 120.000 caracteres.";
-"Message…" = "Mensagem…";
 "Minutes between runs" = "Minutos entre execuções";
 "Missing folder" = "Pasta não encontrada";
-"Mode and permissions" = "Modo e permissões";
 "Model" = "Modelo";
-"Model options" = "Opções do modelo";
-"Model options, %@" = "Opções do modelo, %@";
 "Model, %@" = "Modelo, %@";
 "Models" = "Modelos";
 "Monitor" = "Monitor";
@@ -843,7 +839,6 @@
 "Only the first results are shown. Refine your search to see more." = "Há mais resultados de pesquisa. Refine sua pesquisa para vê-los.";
 "Open" = "Abrir";
 "Open a writable draft first." = "Primeiro, abra um rascunho editável.";
-"Open beside" = "Abrir ao lado";
 "Open file" = "Abrir arquivo";
 "Open in another environment" = "Abrir em outro ambiente";
 "   Open in browser" = "   Abrir no navegador";
@@ -851,7 +846,6 @@
 "Open in browser for the full discussion" = "Abrir discussão completa no navegador";
 "Open in browser to see changes" = "Abrir no navegador para ver as alterações";
 "Open in File Viewer" = "Abrir no visualizador de arquivos";
-"Open in main column" = "Abrir na coluna principal";
 "Open items" = "Abertas";
 "Open link" = "Abrir link";
 "Open moved thread" = "Abrir thread transferida";
@@ -1167,7 +1161,6 @@
 "Server time" = "Hora do servidor";
 "Sessions" = "Sessões";
 "Settings" = "Configurações";
-"Settings and environments" = "Configurações e ambientes";
 "Settle" = "Concluir";
 "Settle after merge" = "Concluir automaticamente threads mescladas";
 "Settle inactive threads" = "Concluir automaticamente threads inativas";
@@ -1469,7 +1462,6 @@
 "Top level" = "Nível superior";
 "Totals" = "Totais";
 "Touch and hold for other delivery options." = "Toque e segure para ver outras opções de envio.";
-"Touch and hold for workspace tools." = "Toque e segure para ver as ferramentas do workspace.";
 "Touch and hold Send to choose how to deliver one message." = "Toque e segure Enviar para escolher como enviar uma única mensagem.";
 "Touch and hold the page to mark a point." = "Toque e segure na página para marcar um ponto.";
 "Touch and hold to mark a point. Use Browser tabs to attach a screenshot." = "Toque e segure para marcar um ponto. Anexe uma captura em “Abas do navegador”.";

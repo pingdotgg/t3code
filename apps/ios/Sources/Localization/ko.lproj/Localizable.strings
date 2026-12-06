@@ -134,6 +134,7 @@
 "Assigned to you" = "나에게 할당됨";
 "Assignee" = "담당자";
 "Assignees" = "담당자";
+"Ask anything" = "무엇이든 물어보세요";
 "Attach" = "첨부";
 "Attach up to 100 files per message." = "메시지당 파일을 최대 100개까지 첨부할 수 있습니다.";
 "Attachment" = "첨부 파일";
@@ -242,7 +243,6 @@
 "Clones" = "복제";
 "Cloning…" = "복제하는 중…";
 "Close" = "닫기";
-"Close second chat" = "두 번째 채팅 닫기";
 "Close tab on host" = "호스트에서 탭 닫기";
 "Close Terminal" = "터미널 닫기";
 "Close terminal?" = "터미널을 닫을까요?";
@@ -715,13 +715,9 @@
 "Message kept as a draft." = "메시지를 초안으로 보관했습니다.";
 "Message search failed. Tap to retry." = "메시지를 검색하지 못했습니다. 탭하여 다시 시도하세요.";
 "Messages can contain up to 120,000 characters." = "메시지는 최대 120,000자까지 입력할 수 있습니다.";
-"Message…" = "메시지…";
 "Minutes between runs" = "실행 간격(분)";
 "Missing folder" = "폴더를 찾을 수 없음";
-"Mode and permissions" = "모드 및 권한";
 "Model" = "모델";
-"Model options" = "모델 옵션";
-"Model options, %@" = "모델 옵션, %@";
 "Model, %@" = "모델, %@";
 "Models" = "모델";
 "Monitor" = "모니터";
@@ -843,7 +839,6 @@
 "Only the first results are shown. Refine your search to see more." = "검색 결과가 더 있습니다. 보려면 검색어를 구체화하세요.";
 "Open" = "열기";
 "Open a writable draft first." = "먼저 편집 가능한 초안을 여세요.";
-"Open beside" = "옆에 열기";
 "Open file" = "파일 열기";
 "Open in another environment" = "다른 환경에서 열기";
 "   Open in browser" = "   브라우저에서 열기";
@@ -851,7 +846,6 @@
 "Open in browser for the full discussion" = "브라우저에서 전체 토론 열기";
 "Open in browser to see changes" = "브라우저에서 변경 사항 보기";
 "Open in File Viewer" = "파일 뷰어에서 열기";
-"Open in main column" = "주 열에서 열기";
 "Open items" = "열림";
 "Open link" = "링크 열기";
 "Open moved thread" = "이동한 스레드 열기";
@@ -1167,7 +1161,6 @@
 "Server time" = "서버 시간";
 "Sessions" = "세션";
 "Settings" = "설정";
-"Settings and environments" = "설정 및 환경";
 "Settle" = "정리";
 "Settle after merge" = "병합된 스레드 자동 정리";
 "Settle inactive threads" = "비활성 스레드 자동 정리";
@@ -1469,7 +1462,6 @@
 "Top level" = "최상위";
 "Totals" = "합계";
 "Touch and hold for other delivery options." = "길게 눌러 다른 전송 옵션을 확인하세요.";
-"Touch and hold for workspace tools." = "길게 눌러 작업 영역 도구를 확인하세요.";
 "Touch and hold Send to choose how to deliver one message." = "보내기를 길게 누르면 해당 메시지의 전송 방식을 선택할 수 있습니다.";
 "Touch and hold the page to mark a point." = "페이지를 길게 눌러 지점을 표시하세요.";
 "Touch and hold to mark a point. Use Browser tabs to attach a screenshot." = "길게 눌러 지점을 표시하세요. 브라우저 탭에서 스크린샷을 첨부할 수 있습니다.";

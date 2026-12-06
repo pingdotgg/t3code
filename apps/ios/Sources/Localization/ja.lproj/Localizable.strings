@@ -134,6 +134,7 @@
 "Assigned to you" = "自分が担当";
 "Assignee" = "担当者";
 "Assignees" = "担当者";
+"Ask anything" = "何でも質問";
 "Attach" = "添付";
 "Attach up to 100 files per message." = "添付ファイルは1通につき100個までです。";
 "Attachment" = "添付ファイル";
@@ -242,7 +243,6 @@
 "Clones" = "クローン";
 "Cloning…" = "クローン中…";
 "Close" = "閉じる";
-"Close second chat" = "2つ目のチャットを閉じる";
 "Close tab on host" = "ホスト側のタブを閉じる";
 "Close Terminal" = "ターミナルを閉じる";
 "Close terminal?" = "ターミナルを閉じますか？";
@@ -715,13 +715,9 @@
 "Message kept as a draft." = "メッセージを下書きに残しました。";
 "Message search failed. Tap to retry." = "メッセージを検索できませんでした。タップして再試行してください。";
 "Messages can contain up to 120,000 characters." = "メッセージは 120,000 文字以内で入力してください。";
-"Message…" = "メッセージ…";
 "Minutes between runs" = "実行間隔 (分)";
 "Missing folder" = "フォルダが見つかりません";
-"Mode and permissions" = "モードと権限";
 "Model" = "モデル";
-"Model options" = "モデルのオプション";
-"Model options, %@" = "モデルのオプション、%@";
 "Model, %@" = "モデル、%@";
 "Models" = "モデル";
 "Monitor" = "モニター";
@@ -843,7 +839,6 @@
 "Only the first results are shown. Refine your search to see more." = "他にも検索結果があります。表示するには検索を絞り込んでください。";
 "Open" = "開く";
 "Open a writable draft first." = "先に編集可能な下書きを開いてください。";
-"Open beside" = "横に並べて開く";
 "Open file" = "ファイルを開く";
 "Open in another environment" = "別の環境で開く";
 "   Open in browser" = "   ブラウザーで開く";
@@ -851,7 +846,6 @@
 "Open in browser for the full discussion" = "ブラウザで議論全体を開く";
 "Open in browser to see changes" = "ブラウザで変更を確認";
 "Open in File Viewer" = "ファイルビューアーで開く";
-"Open in main column" = "メインの列で開く";
 "Open items" = "オープン";
 "Open link" = "リンクを開く";
 "Open moved thread" = "移動先のスレッドを開く";
@@ -1167,7 +1161,6 @@
 "Server time" = "サーバー時刻";
 "Sessions" = "セッション";
 "Settings" = "設定";
-"Settings and environments" = "設定と環境";
 "Settle" = "対応済みにする";
 "Settle after merge" = "マージされたスレッドを自動的に対応済みにする";
 "Settle inactive threads" = "非アクティブなスレッドを自動的に対応済みにする";
@@ -1469,7 +1462,6 @@
 "Top level" = "最上位";
 "Totals" = "合計";
 "Touch and hold for other delivery options." = "長押しすると他の送信方法が表示されます。";
-"Touch and hold for workspace tools." = "長押しするとワークスペースのツールが表示されます。";
 "Touch and hold Send to choose how to deliver one message." = "「送信」を長押しすると、そのメッセージの送信方法を選べます。";
 "Touch and hold the page to mark a point." = "ページを長押しして点をマークします。";
 "Touch and hold to mark a point. Use Browser tabs to attach a screenshot." = "長押しで点をマークします。「ブラウザのタブ」からスクリーンショットを添付できます。";

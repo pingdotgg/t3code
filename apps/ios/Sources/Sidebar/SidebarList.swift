@@ -39,7 +39,7 @@ struct SidebarFilter: Codable, Equatable, Sendable {
 
     static func load(for environmentID: String, defaults: UserDefaults = .standard) -> Self {
         guard let data = defaults.data(forKey: "sidebar/\(environmentID)"),
-              let saved = try? JSONDecoder().decode(Self.self, from: data) else { return Self() }
+              let saved = try? JSONDecoder().decode(Self.self, from: data) else { return Self(grouping: .project) }
         return saved
     }
 
@@ -67,9 +67,9 @@ struct SidebarFilter: Codable, Equatable, Sendable {
         }
     }
 
-    func detail(_ thread: ThreadSummary, project: String, snippet: String?) -> String {
+    func detail(_ thread: ThreadSummary, project: String?, snippet: String?) -> String {
         var parts: [String] = []
-        if fields.contains(.project), grouping != .project || !query.isEmpty { parts.append(project) }
+        if fields.contains(.project), let project { parts.append(project) }
         if fields.contains(.tags) { parts.append(thread.sidebarTags.map { "#\($0)" }.joined(separator: " ")) }
         if let snippet, !snippet.isEmpty {
             parts.append(String(snippet.prefix(200)))
@@ -277,18 +277,20 @@ struct SidebarList: Sendable {
             case .archived: date = thread.archivedAt
             default: date = filter.order == .created ? created ?? activity : activity
             }
-            list.labels[thread.id] = Label(
-                title: thread.title.isEmpty ? String(localized: "Untitled thread") : thread.title,
-                detail: filter.detail(thread, project: project, snippet: hit?.searchSnippet ?? hit?.preview),
-                date: filter.fields.contains(.time) ? date.map { Date(timeIntervalSince1970: floor($0.timeIntervalSince1970 / 60) * 60) } : nil,
-                state: state, unread: thread.isUnread, wrapTitle: filter.wrapTitle
-            )
-            list.threads[thread.id] = thread
             let section: Group = switch words.isEmpty ? filter.grouping : .none {
+            case .project where group != .active: group
             case .project, .repository, .repositoryPath: projectGroups[thread.projectId] ?? .project(thread.projectId)
             case .status: group
             case .none: .active
             }
+            list.labels[thread.id] = Label(
+                title: thread.title.isEmpty ? String(localized: "Untitled thread") : thread.title,
+                detail: filter.detail(thread, project: section == .project(thread.projectId) ? nil : project,
+                                      snippet: hit?.searchSnippet ?? hit?.preview),
+                date: filter.fields.contains(.time) ? date.map { Date(timeIntervalSince1970: floor($0.timeIntervalSince1970 / 60) * 60) } : nil,
+                state: state, unread: thread.isUnread, wrapTitle: filter.wrapTitle
+            )
+            list.threads[thread.id] = thread
             let key: String?
             if manual && section == .active { key = thread.activeKey }
             else if manual && section == .pinned { key = thread.raw["pinOrderKey"].string }
@@ -323,8 +325,13 @@ struct SidebarList: Sendable {
         }
         var order: [Group] = [.attention, .pinned, .active, .working, .snoozed, .settled]
         if filter.grouping.groupsProjects && words.isEmpty {
-            let projects = groups.compactMap { group, entries in entries.first.map { (group, $0) } }
-            order = projects.sorted { lhs, rhs in
+            let projects = groups.compactMap { group, entries -> (Group, Entry)? in
+                switch group {
+                case .project, .repository: return entries.first.map { (group, $0) }
+                default: return nil
+                }
+            }
+            let sorted = projects.sorted { lhs, rhs in
                 let pinned = pinnedGroups.contains(lhs.0)
                 if pinned != pinnedGroups.contains(rhs.0) { return pinned }
                 if filter.order == .title {
@@ -333,10 +340,11 @@ struct SidebarList: Sendable {
                 }
                 return Entry.newer(lhs.1, rhs.1)
             }.map(\.0)
+            order = [.attention, .pinned, .working] + sorted + [.snoozed, .settled]
         }
         for group in order {
             let ids = groups[group] ?? []
-            guard !ids.isEmpty || (more && group == .settled) else { continue }
+            guard !ids.isEmpty || (more && group == .settled && filter.grouping == .status) else { continue }
             let singleInbox = group == .active && groups.count == 1 && !more && !filter.collapsed.contains(group)
             if words.isEmpty && (filter.grouping.groupsProjects || (filter.grouping == .status && !filter.archived && !singleInbox)) {
                 list.rows.append(.group(group))

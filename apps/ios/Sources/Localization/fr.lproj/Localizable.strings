@@ -134,6 +134,7 @@
 "Assigned to you" = "Qui vous sont assignés";
 "Assignee" = "Personne assignée";
 "Assignees" = "Assignés";
+"Ask anything" = "Demandez ce que vous voulez";
 "Attach" = "Joindre";
 "Attach up to 100 files per message." = "Joignez jusqu’à 100 fichiers par message.";
 "Attachment" = "Pièce jointe";
@@ -242,7 +243,6 @@
 "Clones" = "Clones";
 "Cloning…" = "Clonage…";
 "Close" = "Fermer";
-"Close second chat" = "Fermer la seconde discussion";
 "Close tab on host" = "Fermer l’onglet sur l’hôte";
 "Close Terminal" = "Fermer le terminal";
 "Close terminal?" = "Fermer le terminal ?";
@@ -715,13 +715,9 @@
 "Message kept as a draft." = "Message conservé comme brouillon.";
 "Message search failed. Tap to retry." = "La recherche de messages a échoué. Touchez pour réessayer.";
 "Messages can contain up to 120,000 characters." = "Les messages peuvent contenir jusqu’à 120 000 caractères.";
-"Message…" = "Message…";
 "Minutes between runs" = "Minutes entre les exécutions";
 "Missing folder" = "Dossier introuvable";
-"Mode and permissions" = "Mode et autorisations";
 "Model" = "Modèle";
-"Model options" = "Options du modèle";
-"Model options, %@" = "Options du modèle, %@";
 "Model, %@" = "Modèle, %@";
 "Models" = "Modèles";
 "Monitor" = "Surveillance";
@@ -843,7 +839,6 @@
 "Only the first results are shown. Refine your search to see more." = "D’autres résultats sont disponibles. Affinez votre recherche pour les voir.";
 "Open" = "Ouvrir";
 "Open a writable draft first." = "Ouvrez d’abord un brouillon modifiable.";
-"Open beside" = "Ouvrir à côté";
 "Open file" = "Ouvrir le fichier";
 "Open in another environment" = "Ouvrir dans un autre environnement";
 "   Open in browser" = "   Ouvrir dans le navigateur";
@@ -851,7 +846,6 @@
 "Open in browser for the full discussion" = "Ouvrir toute la discussion dans le navigateur";
 "Open in browser to see changes" = "Ouvrir dans le navigateur pour voir les modifications";
 "Open in File Viewer" = "Ouvrir dans la visionneuse de fichiers";
-"Open in main column" = "Ouvrir dans la colonne principale";
 "Open items" = "Ouverts";
 "Open link" = "Ouvrir le lien";
 "Open moved thread" = "Ouvrir le fil déplacé";
@@ -1167,7 +1161,6 @@
 "Server time" = "Heure du serveur";
 "Sessions" = "Sessions";
 "Settings" = "Paramètres";
-"Settings and environments" = "Paramètres et environnements";
 "Settle" = "Clore";
 "Settle after merge" = "Clore automatiquement les fils fusionnés";
 "Settle inactive threads" = "Clore automatiquement les fils inactifs";
@@ -1469,7 +1462,6 @@
 "Top level" = "Premier niveau";
 "Totals" = "Totaux";
 "Touch and hold for other delivery options." = "Maintenez le doigt pour afficher les autres options d’envoi.";
-"Touch and hold for workspace tools." = "Maintenez le doigt pour afficher les outils de l’espace de travail.";
 "Touch and hold Send to choose how to deliver one message." = "Maintenez le doigt sur Envoyer pour choisir le mode d’envoi d’un seul message.";
 "Touch and hold the page to mark a point." = "Appuyez longuement sur la page pour marquer un point.";
 "Touch and hold to mark a point. Use Browser tabs to attach a screenshot." = "Appuyez longuement pour marquer un point. Joignez une capture depuis « Onglets du navigateur ».";

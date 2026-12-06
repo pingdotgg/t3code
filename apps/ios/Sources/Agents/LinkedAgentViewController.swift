@@ -126,7 +126,13 @@ final class LinkedAgentViewController: UIViewController {
                 navigationController?.pushViewController(next, animated: true)
             }
         }
-        navigationItem.rightBarButtonItem = UIBarButtonItem(systemItem: .refresh, primaryAction: UIAction { [weak self] _ in self?.load() })
+        let messages = UIAction(title: String(localized: "Your messages"), image: UIImage(systemName: "list.bullet")) { [weak self] _ in
+            self?.timeline.showMessageIndex()
+        }
+        navigationItem.rightBarButtonItems = [
+            UIBarButtonItem(systemItem: .refresh, primaryAction: UIAction { [weak self] _ in self?.load() }),
+            UIBarButtonItem(primaryAction: messages)
+        ]
         load()
     }
 

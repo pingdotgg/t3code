@@ -75,7 +75,6 @@ final class ToolFindBar: FindBar {
     }
 
     func open(replacing: Bool = false) {
-        onRead?()
         if replacing, text.isEditable, replacement == nil {
             let row = SourceReplacement(replace: { [weak self] in self?.replace(all: false) },
                                         replaceAll: { [weak self] in self?.confirmReplacement() })
@@ -143,7 +142,6 @@ final class ToolFindBar: FindBar {
 
     override func highlightNextResult(in direction: UITextStorageDirection) {
         guard let matches, matches.count > 0 else { return }
-        onRead?()
         current = (current + (direction == .forward ? 1 : -1) + matches.count) % matches.count
         revealResult = true
         updateResults()

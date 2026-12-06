@@ -21,6 +21,26 @@ private extension TimelineItem {
         }
     }
 
+    var stepIcon: String {
+        if kind == .reasoning { return "brain" }
+        switch raw["type"].string {
+        case "command_execution": return "t3-terminal"
+        case "file_change": return "t3-square-pen"
+        case "file_search": return "magnifyingglass"
+        case "web_search": return "t3-globe"
+        case "subagent": return "person.2"
+        case "checkpoint": return "bookmark"
+        default:
+            let input = raw["input"]
+            if input["command"].string != nil { return "t3-terminal" }
+            if input["query"].string != nil { return "magnifyingglass" }
+            if input["path"].string != nil || input["filePath"].string != nil || input["file_path"].string != nil {
+                return "doc"
+            }
+            return "wrench"
+        }
+    }
+
     func stepTitle(relativeTo cwd: String?) -> String {
         let title = stepTitle
         guard let cwd, kind == .tool, raw["type"] == "file_change" || raw["type"] == "dynamic_tool" else { return title }
@@ -179,9 +199,15 @@ struct TimelineRow {
     }
 
     struct Header: Equatable {
+        enum Disclosure: String {
+            case details = "chevron.forward"
+            case collapsed = "chevron.down"
+            case expanded = "chevron.up"
+        }
+
         let title: String
         let icon: String
-        var disclosure: Bool? = nil
+        var disclosure: Disclosure?
         var failed = false
         var active = false
         var enabled = true
@@ -202,17 +228,22 @@ struct TimelineRow {
         case .group:
             let last = items[range.upperBound - 1]
             let title = last.isStreaming ? last.stepTitle(relativeTo: cwd) : String(localized: "\(range.count) steps")
-            return Header(title: title, icon: "list.bullet", disclosure: expanded, failed: last.failed, active: last.isStreaming)
+            return Header(title: title, icon: last.isStreaming ? last.stepIcon : "list.bullet",
+                          disclosure: expanded ? .expanded : .collapsed, failed: last.failed, active: last.isStreaming)
         case .item:
             let item = items[range.lowerBound]
             switch item.kind {
             case .user: return item.sender?.header()
             case .tool, .reasoning:
-                if item.raw["type"] == "subagent" {
-                    return Header(title: item.stepTitle, icon: "person.2", failed: item.failed, active: item.isStreaming)
+                let disclosure: Header.Disclosure
+                switch item.raw["type"].string {
+                case "subagent": disclosure = .details
+                case "command_execution", "dynamic_tool", "file_change", "web_search", "file_search":
+                    disclosure = expanded ? .expanded : .details
+                default: disclosure = expanded ? .expanded : .collapsed
                 }
-                return Header(title: item.stepTitle(relativeTo: cwd), icon: item.kind == .tool ? "terminal" : "brain",
-                              disclosure: expanded, failed: item.failed, active: item.isStreaming)
+                return Header(title: item.stepTitle(relativeTo: cwd), icon: item.stepIcon,
+                              disclosure: disclosure, failed: item.failed, active: item.isStreaming)
             case .plan:
                 return Header(title: item.stepTitle, icon: "checklist")
             case .system:

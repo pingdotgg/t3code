@@ -36,7 +36,7 @@ final class CodeDragTests: XCTestCase {
         let button = try XCTUnwrap(cell.subviews.compactMap { $0 as? UIButton }.first)
         XCTAssertNotNil(button.menu)
         let handle = try XCTUnwrap(cell.subviews.first { $0.accessibilityLabel == String(localized: "Drag code") })
-        XCTAssertTrue(cell.hitTest(CGPoint(x: 254, y: 22), with: nil) === handle)
+        XCTAssertTrue(cell.hitTest(CGPoint(x: 22, y: 22), with: nil) === handle)
         let drag = try XCTUnwrap(handle.interactions.compactMap { $0 as? UIDragInteraction }.first)
         let delegate = try XCTUnwrap(drag.delegate)
         XCTAssertTrue(drag.isEnabled)

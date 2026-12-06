@@ -1171,7 +1171,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
 
     private enum ConfirmationIntent { case write, discard, deleteCopies }
 
-    // A system alert can appear over the other chat on Duo. Keep this choice
+    // A system alert can appear over the chat on Duo. Keep this choice
     // on the file stack so each Files export returns to the same list.
     private func confirm(_ draft: FileEdits.Draft, from source: UIViewController, question: String, warning: String?,
                          action: String, damage: DamagedFile? = nil, intent: ConfirmationIntent = .write,

@@ -3,8 +3,20 @@ import UIKit
 
 extension ChatController {
     func tools() -> [UIMenuElement] {
-        guard let workspace else { return [] }
-        return workspace.menuActions([.beside, .files, .changes, .terminal, .browser, .devices, .agents, .pulls, .issues], from: self) + reviewActions()
+        guard let workspace, !showingCache else { return [] }
+        var main: [UIMenuElement] = workspace.menuActions(showsFilesButton ? [.terminal] : [.files, .terminal], from: self)
+        if canReviewChanges {
+            main.append(UIAction(title: String(localized: "Uncommitted changes"), image: UIImage(named: "t3-git-compare-arrows")) { [weak self] _ in
+                self?.changes(workingTree: true)
+            })
+        }
+        let more = workspace.menuActions([.changes, .browser, .devices, .agents, .pulls, .issues], from: self)
+        var items: [UIMenuElement] = main.isEmpty ? [] : [UIMenu(options: .displayInline, children: main)]
+        if !more.isEmpty {
+            let menu = UIMenu(title: String(localized: "Workspace tools"), image: UIImage(systemName: "wrench.and.screwdriver"), children: more)
+            items.append(menu)
+        }
+        return items + reviewActions()
     }
 
     func terminal() {
@@ -16,26 +28,15 @@ extension ChatController {
     }
 
     func actions() -> [UIMenuElement] {
-        let settings = UIAction(title: String(localized: "Settings"), image: UIImage(systemName: "gear")) { [weak self] _ in self?.workspace?.onSettings?() }
-        let find = UIAction(title: String(localized: "Find in thread"), image: UIImage(systemName: "magnifyingglass")) { [weak self] _ in
-            self?.timeline.findInThread()
-        }
         guard let workspace else { return [] }
-        var common: [UIMenuElement] = [workspace.paletteAction(from: self), settings]
-        if workspace.parent is MachinePane {
-            common.insert(UIAction(title: String(localized: "Open in main column"), image: UIImage(systemName: "arrow.up.left.and.arrow.down.right")) { [weak workspace] _ in
-                guard let workspace else { return }
-                workspace.sessions?.select(workspace.environment.id)
-            }, at: 0)
-        } else if workspace.sideChat === self {
-            common.insert(UIAction(title: String(localized: "Open in main column"), image: UIImage(systemName: "arrow.up.left.and.arrow.down.right")) { [weak self] _ in
-                if let self { workspace.moveToMain(self) }
-            }, at: 0)
-        }
-        if showingCache { return [find] + common }
+        var items = tools()
+        let reading = workspace.menuActions([.find, .messages], from: self)
+        if !reading.isEmpty { items.append(UIMenu(options: .displayInline, children: reading)) }
+        let common = UIMenu(options: .displayInline, children: [workspace.paletteAction(from: self)])
+        if showingCache { return items + [common] }
         var threads: [UIMenuElement] = []
         if canWrite {
-            threads.append(UIAction(title: String(localized: "New thread"), image: UIImage(systemName: "square.and.pencil")) { [weak self] _ in
+            items.append(UIAction(title: String(localized: "New thread"), image: UIImage(named: "t3-square-pen")) { [weak self] _ in
                 if let self { self.workspace?.startFreshDraft(project) }
             })
             if let thread, workspace.canStartOnSameCheckout(thread) {
@@ -46,7 +47,6 @@ extension ChatController {
             }
         }
         if let thread {
-            threads.append(find)
             threads.append(UIAction(title: String(localized: "Thread settings"), image: UIImage(systemName: "slider.horizontal.3")) { [weak self] _ in
                 guard let self, let current = self.thread else { return }
                 let settings = ThreadSettingsViewController(rpc: self.rpc, environment: self.environment, thread: current,
@@ -84,7 +84,10 @@ extension ChatController {
                 }
             }
         }
-        return [UIMenu(options: .displayInline, children: threads)] + common
+        if !threads.isEmpty {
+            items.append(UIMenu(title: String(localized: "Thread actions"), image: UIImage(systemName: "bubble.left"), children: threads))
+        }
+        return items + [common]
     }
 
     func shareThread() {
@@ -189,8 +192,7 @@ extension ChatController {
                 sheet.addAction(action)
             }
             sheet.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
-            if let switchControl { sheet.popoverPresentationController?.sourceView = switchControl }
-            else if let item = navigationItem.rightBarButtonItem { sheet.popoverPresentationController?.sourceItem = item }
+            if let item = navigationItem.rightBarButtonItem { sheet.popoverPresentationController?.sourceItem = item }
             else { sheet.popoverPresentationController?.sourceView = navigationController?.navigationBar ?? view }
             present(sheet, animated: true)
         }

@@ -82,7 +82,7 @@ extension SidebarFilter {
                             children: Grouping.allCases.map { item in
             UIAction(title: item.title, state: grouping == item ? .on : .off) { _ in change { $0.grouping = item } }
         }))
-        if grouping == .status && !archived {
+        if (grouping == .status || grouping == .project) && !archived {
             appearance.append(UIAction(title: String(localized: "Working section"), image: UIImage(systemName: "waveform"),
                                        state: showsWorkingSection ? .on : .off) { _ in
                 change { $0.workingSection = !$0.showsWorkingSection }

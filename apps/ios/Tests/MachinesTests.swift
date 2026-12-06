@@ -4,26 +4,6 @@ import XCTest
 
 final class MachinesTests: XCTestCase {
     @MainActor
-    func testReusedBesideButtonAndVoiceOverActionFollowTheCurrentRow() throws {
-        let cell = SidebarCell(style: .default, reuseIdentifier: "thread")
-        var opened: [String] = []
-        cell.setOpenBeside { opened.append("Studio"); return true }
-        let button = try XCTUnwrap(cell.accessoryView as? UIButton)
-        let action = try XCTUnwrap(cell.accessibilityCustomActions?.first)
-        cell.setOpenBeside { opened.append("Laptop"); return true }
-        button.sendActions(for: .touchUpInside)
-        XCTAssertTrue(action.actionHandler?(action) == true)
-        XCTAssertEqual(opened, ["Laptop", "Laptop"])
-
-        cell.setOpenBeside(nil)
-        XCTAssertNil(cell.accessoryView)
-        XCTAssertNil(cell.accessibilityCustomActions)
-        XCTAssertFalse(action.actionHandler?(action) == true)
-        button.sendActions(for: .touchUpInside)
-        XCTAssertEqual(opened, ["Laptop", "Laptop"])
-    }
-
-    @MainActor
     func testSearchFitsTheHeaderWhenTheColumnGetsItsWidthAfterLoading() throws {
         let list = MachinesViewController()
         let header = try XCTUnwrap(list.tableView.tableHeaderView)
@@ -66,6 +46,23 @@ final class MachinesTests: XCTestCase {
         XCTAssertTrue(remaining.moved)
         XCTAssertEqual(remaining.next.entries, [working.id: working])
         XCTAssertNil(remaining.next.sections[.attention])
+    }
+
+    func testMatchingProjectsOnTwoMachinesKeepSeparateThreadLists() async {
+        let project = Project(id: "p", title: "App")
+        let thread = ThreadSummary(id: "t", projectId: project.id, title: "Build")
+        let shell = ShellSnapshot(projects: [project], threads: [thread])
+        let machines = [machine("a"), machine("b", port: 4200)]
+        var inboxes: [MachineInbox] = []
+        for host in machines {
+            inboxes.append(await MachineInbox.build(machine: host, shell: shell,
+                tags: SidebarTags(environmentID: host.id, hidden: []), query: "", matches: []))
+        }
+        let display = await MachineInbox.Display().replacing(with: inboxes).next
+        for host in machines {
+            let group = MachineInbox.Section.project(machine: host.id, id: project.id, title: project.title)
+            XCTAssertEqual(display.sections[group], [.init(machine: host.id, thread: thread.id)])
+        }
     }
 
     func testMovingConnectHostsKeepDistinctNamesAndDirectHostsKeepTheirAddress() {

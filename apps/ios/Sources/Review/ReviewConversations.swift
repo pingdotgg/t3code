@@ -62,9 +62,9 @@ extension ChatController {
         return [UIMenu(options: .displayInline, children: items.map { item in
             let symbol = item.kind == .issue ? "circle.inset.filled" : "arrow.triangle.pull"
             return UIAction(title: "\(item.key) · \(item.title)", image: UIImage(systemName: symbol)) { [weak self, weak workspace] _ in
-                guard let self, let workspace else { return }
+                guard let self, let workspace, workspace.chat === self else { return }
                 let page = ReviewDetailViewController(rpc: workspace.rpc, environment: workspace.environment, item: item)
-                workspace.showInspector(page, from: self)
+                workspace.showInspector(page)
             }
         })]
     }

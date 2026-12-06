@@ -251,14 +251,7 @@ final class ToolOutputTextView: AccessibleTextView, FindText {
     }
 }
 
-// Both kinds of reader belong to the chat below them when two chats share a window.
-protocol ChatOutput: UIViewController {
-    var onRead: (() -> Void)? { get set }
-    func findInOutput()
-}
-
-class OutputReaderController: UIViewController, UITextViewDelegate, ChatOutput {
-    var onRead: (() -> Void)?
+class OutputReaderController: UIViewController, UITextViewDelegate {
     let text = ToolOutputTextView(frame: .zero, textContainer: nil)
     private(set) lazy var find = ToolFindBar(text: text)
     private lazy var outputTop = text.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor)
@@ -279,7 +272,6 @@ class OutputReaderController: UIViewController, UITextViewDelegate, ChatOutput {
         view.addSubview(text)
         view.addSubview(find)
         text.searchBar = find
-        find.onRead = { [weak self] in self?.onRead?() }
         text.translatesAutoresizingMaskIntoConstraints = false
         // Before the view joins a window, the keyboard guide has no position.
         let fill = text.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor)
@@ -338,7 +330,6 @@ class OutputReaderController: UIViewController, UITextViewDelegate, ChatOutput {
 
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
         text.stopFollowingMatch()
-        onRead?()
     }
 
     func textViewDidChangeSelection(_ textView: UITextView) {

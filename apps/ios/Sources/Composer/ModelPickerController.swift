@@ -1,5 +1,15 @@
 import UIKit
 
+extension ChatProvider {
+    // Use the same marks as the mobile app's context chips. Unknown drivers keep their name.
+    var mark: UIImage? {
+        let key = driver ?? id
+        guard ["codex", "claudeAgent", "antigravity", "cursor", "fx", "kiro", "muse", "opencode", "pi"].contains(key),
+              let image = UIImage(named: "provider-\(key)")?.cgImage else { return nil }
+        return UIImage(cgImage: image, scale: CGFloat(image.width) / 18, orientation: .up).withRenderingMode(.alwaysOriginal)
+    }
+}
+
 struct ComposerModelKey: Hashable, Codable {
     let provider: String
     let model: String
@@ -63,7 +73,7 @@ final class ModelPickerController: UITableViewController, UISearchResultsUpdatin
         recent = ComposerModelKey.recent(in: environment)
         self.selection = selection
         self.rpc = rpc
-        super.init(style: .insetGrouped)
+        super.init(style: .plain)
     }
 
     init(providers: [ChatProvider], selection: ChatSelection?) {
@@ -72,7 +82,7 @@ final class ModelPickerController: UITableViewController, UISearchResultsUpdatin
         favorites = []
         recent = []
         rpc = nil
-        super.init(style: .insetGrouped)
+        super.init(style: .plain)
     }
 
     @available(*, unavailable)
@@ -91,6 +101,7 @@ final class ModelPickerController: UITableViewController, UISearchResultsUpdatin
         navigationItem.hidesSearchBarWhenScrolling = false
         definesPresentationContext = true
         tableView.backgroundColor = .black
+        tableView.separatorStyle = .none
         tableView.keyboardDismissMode = .onDrag
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: "model")
         updateSearchResults(for: search)
@@ -160,10 +171,17 @@ final class ModelPickerController: UITableViewController, UISearchResultsUpdatin
         let group = sections[indexPath.section]
         let row = group.rows[indexPath.row]
         let selected = row.provider.id == selection?.instanceId && row.model.id == selection?.model
+        cell.backgroundColor = .black
+        if selected { cell.accessibilityTraits.insert(.selected) }
+        else { cell.accessibilityTraits.remove(.selected) }
         var content = cell.defaultContentConfiguration()
         content.text = row.model.name
         content.secondaryText = group.showProvider ? row.provider.name : nil
-        content.image = selected ? UIImage(systemName: "checkmark") : nil
+        content.image = selected ? UIImage(systemName: "checkmark") : row.provider.mark
+        content.imageProperties.tintColor = .label
+        content.imageProperties.reservedLayoutSize = CGSize(width: 20, height: 20)
+        content.directionalLayoutMargins.top = 12
+        content.directionalLayoutMargins.bottom = 12
         cell.contentConfiguration = content
 
         guard rpc != nil else { return cell }

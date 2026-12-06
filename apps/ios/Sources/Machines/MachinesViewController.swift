@@ -4,16 +4,11 @@ final class MachinesViewController: UITableViewController, UITextFieldDelegate {
     var onMachine: ((String) -> Void)?
     var onThread: ((String, ThreadDestination) -> Void)?
     var onCompose: (() -> Void)?
-    var onSettings: (() -> Void)?
 
     private enum Row: Hashable {
         case thread(MachineInbox.ID)
         case notice(String)
-    }
-
-    private struct BesideSource: Equatable {
-        let machine: String
-        let thread: String?
+        case project(MachineInbox.Section)
     }
 
     private final class Source: UITableViewDiffableDataSource<MachineInbox.Section, Row> {
@@ -25,7 +20,9 @@ final class MachinesViewController: UITableViewController, UITextFieldDelegate {
         }
 
         override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
-            sectionIdentifier(for: section)?.title
+            guard let group = sectionIdentifier(for: section) else { return nil }
+            if case .project = group { return nil }
+            return group.title
         }
     }
 
@@ -38,7 +35,7 @@ final class MachinesViewController: UITableViewController, UITextFieldDelegate {
     private var searchOnAppear = false
     private var restoreTop = true
     private var pendingJump: Int?
-    private var besideSource: BesideSource?
+    private var collapsed = Set<MachineInbox.Section>()
     private var toolbarActions: [WorkspaceAction]?
     private var shortcuts: [UIBarButtonItem] = []
     private lazy var undo = SidebarUndo(presenter: self) { [weak self] in self?.updateToolbar() }
@@ -50,9 +47,25 @@ final class MachinesViewController: UITableViewController, UITextFieldDelegate {
     private lazy var source = Source(tableView: tableView) { [weak self] table, path, row in
         guard let self else { return nil }
         switch row {
+        case .project(let section):
+            guard case .project(let machine, let id, let title) = section else { return nil }
+            let cell = table.dequeueReusableCell(withIdentifier: "thread", for: path) as! SidebarCell
+            var create: (() -> Void)?
+            if let workspace = feeds[machine]?.workspace, MachineFeed.canEdit(workspace), workspace.project(id)?.raw["archivedAt"] == .null {
+                create = { [weak self] in
+                    self?.search.resignFirstResponder()
+                    self?.active?.sessions?.select(machine) { target in
+                        guard MachineFeed.canEdit(target), let project = target.project(id), project.raw["archivedAt"] == .null else { return }
+                        target.startFreshDraft(project)
+                    }
+                }
+            }
+            cell.heading(title, machine: feeds[machine]?.name, count: display.sections[section]?.count ?? 0, collapsed: collapsed.contains(section),
+                         project: true, create: create)
+            return cell
         case .thread(let id):
             let cell = table.dequeueReusableCell(withIdentifier: "thread", for: path) as! SidebarCell
-            if let entry = display.entries[id] { cell.show(entry.label, inlineTime: true) }
+            if let entry = display.entries[id] { cell.show(entry.label) }
             return cell
         case .notice(let id):
             let cell = table.dequeueReusableCell(withIdentifier: "machine", for: path)
@@ -61,7 +74,7 @@ final class MachinesViewController: UITableViewController, UITextFieldDelegate {
             content.secondaryText = notices[id]
             content.secondaryTextProperties.numberOfLines = 2
             content.secondaryTextProperties.color = .secondaryLabel
-            content.image = UIImage(systemName: "network")
+            content.image = UIImage(named: "t3-monitor")
             content.imageProperties.tintColor = .secondaryLabel
             cell.contentConfiguration = content
             let retry = feeds[id]?.canRetry == true
@@ -105,13 +118,14 @@ final class MachinesViewController: UITableViewController, UITextFieldDelegate {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        title = String(localized: "All machines")
         navigationItem.largeTitleDisplayMode = .never
         navigationItem.backButtonDisplayMode = .minimal
-        navigationItem.titleMenuProvider = { [weak self] _ in
-            guard let self, let active else { return nil }
-            let machines = UIMenu(title: String(localized: "Filter by machine"), options: .displayInline, children: machineActions())
-            return UIMenu(children: [machines] + active.destinations().children)
+        navigationItem.leftBarButtonItem = WorkspaceBrand.menu(scope: String(localized: "All machines")) { [weak self] in
+            guard let self, let active else { return [] }
+            let choices = machineActions()
+            let machines = UIMenu(title: String(localized: "Filter by machine"), image: UIImage(named: "t3-monitor"),
+                                  options: choices.count <= 2 ? .displayInline : [], children: choices)
+            return [machines] + active.destinations().children
         }
         clearsSelectionOnViewWillAppear = false
         tableView.accessibilityIdentifier = "machines.threads"
@@ -143,16 +157,14 @@ final class MachinesViewController: UITableViewController, UITextFieldDelegate {
             search.heightAnchor.constraint(equalToConstant: 44)
         ])
         tableView.tableHeaderView = header
-        let compose = UIBarButtonItem(systemItem: .compose, primaryAction: UIAction { [weak self] _ in self?.onCompose?() })
-        compose.accessibilityIdentifier = "sidebar.compose"
-        compose.accessibilityLabel = String(localized: "New thread")
-        navigationItem.pinnedTrailingGroup = UIBarButtonItemGroup(barButtonItems: [compose], representativeItem: nil)
+        navigationItem.rightBarButtonItem = WorkspaceBrand.compose { [weak self] in self?.onCompose?() }
     }
 
     private func machineActions() -> [UIAction] {
         machines.compactMap { id in
             guard let feed = feeds[id], let workspace = feed.workspace else { return nil }
-            let action = UIAction(title: feed.name, image: UIImage(systemName: workspace.environment.isCloud ? "cloud" : "desktopcomputer")) { [weak self] _ in
+            let icon = workspace.environment.isCloud ? UIImage(systemName: "cloud") : UIImage(named: "t3-monitor")
+            let action = UIAction(title: feed.name, image: icon) { [weak self] _ in
                 self?.onMachine?(id)
             }
             action.subtitle = workspace.sidebar.statusMessage
@@ -162,37 +174,30 @@ final class MachinesViewController: UITableViewController, UITextFieldDelegate {
 
     func updateButtons() {
         guard isViewLoaded, let active else { return }
-        navigationItem.pinnedTrailingGroup?.barButtonItems.first?.isEnabled = feeds.values.contains { $0.workspace?.canWrite == true }
+        navigationItem.rightBarButtonItem?.isEnabled = feeds.values.contains { $0.workspace?.canWrite == true }
         let available = active.availableActions
         let actions = WorkspaceToolbar().visible.filter { $0 != .machines && available.contains($0) }
         guard toolbarActions != actions else { return }
         toolbarActions = actions
-        let settings = UIAction(title: String(localized: "Settings and environments"), image: UIImage(systemName: "gearshape")) { [weak self] _ in
-            self?.onSettings?()
-        }
-        shortcuts = SidebarToolbar.items(leading: [settings], trailing: active.menuActions(actions))
+        shortcuts = actions.isEmpty ? [] : SidebarToolbar.items(leading: active.menuActions(actions), trailing: [])
         updateToolbar()
     }
 
     private func updateToolbar() {
         toolbarItems = undo.items ?? shortcuts
+        if visible { navigationController?.setToolbarHidden(toolbarItems?.isEmpty != false, animated: false) }
     }
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         visible = true
-        navigationController?.setToolbarHidden(false, animated: animated)
+        updateToolbar()
         updateAll()
     }
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         if searchOnAppear { focusSearch() }
-    }
-
-    override func viewDidLayoutSubviews() {
-        super.viewDidLayoutSubviews()
-        updateBesideButtons()
     }
 
     override func viewWillDisappear(_ animated: Bool) {
@@ -295,17 +300,18 @@ final class MachinesViewController: UITableViewController, UITextFieldDelegate {
         }
         var next = NSDiffableDataSourceSnapshot<MachineInbox.Section, Row>()
         var updates = changed.map(Row.thread)
-        for section in MachineInbox.Section.allCases {
+        for section in fresh.order {
             guard let ids = fresh.sections[section] else { continue }
             next.appendSections([section])
+            if case .project = section {
+                next.appendItems([.project(section)], toSection: section)
+                if source.indexPath(for: .project(section)) != nil { updates.append(.project(section)) }
+                if collapsed.contains(section) { continue }
+            }
             next.appendItems(ids.map(Row.thread), toSection: section)
         }
         if !status.isEmpty {
-            if query.isEmpty, let first = next.sectionIdentifiers.first {
-                next.insertSections([.machines], beforeSection: first)
-            } else {
-                next.appendSections([.machines])
-            }
+            next.appendSections([.machines])
             for id in machines where status[id] != nil {
                 next.appendItems([.notice(id)], toSection: .machines)
                 if notices[id] != nil, notices[id] != status[id] { updates.append(.notice(id)) }
@@ -323,7 +329,7 @@ final class MachinesViewController: UITableViewController, UITextFieldDelegate {
         } ?? []
         notices = status
         display = fresh
-        next.reconfigureItems(updates)
+        next.reconfigureItems(updates.filter { next.indexOfItem($0) != nil && source.indexPath(for: $0) != nil })
         source.apply(next, animatingDifferences: false)
         selectCurrent()
         if next.numberOfItems == 0 {
@@ -357,39 +363,6 @@ final class MachinesViewController: UITableViewController, UITextFieldDelegate {
         if tableView.indexPathForSelectedRow != path {
             tableView.selectRow(at: path, animated: false, scrollPosition: .none)
         }
-        updateBesideButtons()
-    }
-
-    private func updateBesideButtons() {
-        let next = active.flatMap { workspace -> BesideSource? in
-            guard workspace.canShowBesideChat, let chat = workspace.chat else { return nil }
-            return BesideSource(machine: workspace.environment.id, thread: chat.threadID)
-        }
-        guard next != besideSource else { return }
-        besideSource = next
-        for case let cell as SidebarCell in tableView.visibleCells {
-            if let path = tableView.indexPath(for: cell) { updateBesideButton(cell, at: path) }
-        }
-    }
-
-    override func tableView(_ tableView: UITableView, willDisplay cell: UITableViewCell, forRowAt path: IndexPath) {
-        if let cell = cell as? SidebarCell { updateBesideButton(cell, at: path) }
-    }
-
-    private func updateBesideButton(_ cell: SidebarCell, at path: IndexPath) {
-        guard case .thread(let id) = source.itemIdentifier(for: path), let machine = feeds[id.machine]?.workspace,
-              active?.canOpenBeside(id.thread, on: machine) == true else {
-            cell.setOpenBeside(nil)
-            return
-        }
-        cell.setOpenBeside { [weak self] in
-            guard let self, let active, let feed = feeds[id.machine], let machine = feed.workspace,
-                  active.sessions?.machine(id.machine) === machine, active.canOpenBeside(id.thread, on: machine),
-                  feed.thread(id.thread) != nil, let entry = display.entries[id] else { return false }
-            search.resignFirstResponder()
-            active.openBeside(.init(id: id.thread, search: entry.search), on: machine)
-            return true
-        }
     }
 
     override func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
@@ -402,6 +375,9 @@ final class MachinesViewController: UITableViewController, UITextFieldDelegate {
 
     override func tableView(_ tableView: UITableView, didSelectRowAt path: IndexPath) {
         switch source.itemIdentifier(for: path) {
+        case .project(let section):
+            if !collapsed.insert(section).inserted { collapsed.remove(section) }
+            apply(display, moved: true, changed: [])
         case .thread(let id): open(id)
         case .notice(let id):
             selectCurrent()
@@ -426,15 +402,12 @@ final class MachinesViewController: UITableViewController, UITextFieldDelegate {
     }
 
     private func threadMenu(_ id: MachineInbox.ID, feed: MachineFeed) -> UIMenu? {
-        guard let entry = display.entries[id], let workspace = feed.workspace else { return nil }
+        guard let entry = display.entries[id], feed.workspace != nil else { return nil }
         let machine = UIAction(title: feed.name, image: UIImage(systemName: "desktopcomputer")) { [weak self] _ in
             self?.onMachine?(id.machine)
         }
         var items: [UIMenuElement] = [machine]
         let thread = feed.thread(id.thread)
-        if let thread, let beside = active?.besideAction(for: workspace, thread: thread, search: entry.search) {
-            items.insert(beside, at: 0)
-        }
         items.append(UIAction(title: String(localized: "Copy title"), image: UIImage(systemName: "doc.on.doc")) { _ in
             UIPasteboard.general.string = entry.label.title
         })

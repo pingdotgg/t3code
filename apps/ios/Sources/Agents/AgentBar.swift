@@ -107,7 +107,7 @@ final class AgentBar: UIStackView {
         switch destination {
         case .local(let id):
             guard let openThread else { return }
-            if let sheet, let workspace = (host as? ChatController)?.workspace, workspace.ownsInspector(sheet) || sheet is ThreadTools {
+            if let sheet, let workspace = (host as? ChatController)?.workspace, workspace.ownsInspector(sheet) {
                 workspace.leaveTool(sheet) { openThread(id) }
             } else if let sheet { sheet.dismiss(animated: true) { openThread(id) } }
             else { openThread(id) }
@@ -131,8 +131,8 @@ final class AgentBar: UIStackView {
             return
         }
         if let chat = host as? ChatController, let workspace = chat.workspace,
-           workspace.isPaired || (workspace.chat === chat && workspace.canShowBesideChat) {
-            workspace.showInspector(controller, from: chat)
+           workspace.chat === chat && workspace.canShowInspector {
+            workspace.showInspector(controller)
             sheet = controller.navigationController
             return
         }

@@ -32,64 +32,30 @@ final class TimelineTests: TimelineTestCase {
     }
 
     @MainActor
-    func testStandaloneJumpLeavesEveryVisibleLineUncovered() async throws {
+    func testJumpReturnsToLatestWithoutResizingTheTimeline() async throws {
         let timeline = makeTimeline()
         timeline.display((0..<60).map { TimelineItem(id: String($0), kind: .assistant, text: "Reply") })
         while let task = timeline.rendering { await task.value }
-        timeline.jumpToMessage("10")
-        timeline.view.layoutIfNeeded()
-        let button = try XCTUnwrap(timeline.view.subviews.compactMap { $0 as? UIButton }.first { $0.menu != nil })
-        XCTAssertFalse(button.isHidden)
-        XCTAssertGreaterThanOrEqual(button.frame.minY, timeline.scrollView.frame.maxY)
-        let viewport = timeline.scrollView.frame
-        timeline.scrollToBottom(animated: false)
-        timeline.view.layoutIfNeeded()
         let list = timeline.scrollView
-        XCTAssertTrue(button.isHidden)
-        XCTAssertEqual(list.frame, viewport)
-        let messages = try XCTUnwrap(timeline.view.subviews.compactMap { $0 as? UIButton }.first {
-            $0.currentTitle == String(localized: "Your messages")
-        })
-        XCTAssertFalse(messages.isHidden)
-        XCTAssertGreaterThanOrEqual(messages.frame.minY, list.frame.maxY)
-        XCTAssertEqual(list.contentOffset.y + list.bounds.height, list.contentSize.height + list.contentInset.bottom, accuracy: 1)
-    }
-
-    @MainActor
-    func testJumpMovesBetweenComposerAndReadOnlyWithoutLosingPositionOrMenu() async throws {
-        let timeline = makeTimeline()
-        let tools = UIStackView(arrangedSubviews: [UIButton()])
-        timeline.hostJump(in: tools)
-        let jump = try XCTUnwrap(tools.arrangedSubviews.first as? UIButton)
+        let viewport = list.frame
+        let jump = try XCTUnwrap(timeline.view.subviews.first { $0.accessibilityIdentifier == "timeline.jump" } as? UIButton)
         XCTAssertTrue(jump.isHidden)
-        timeline.display((0..<60).map { TimelineItem(id: String($0), kind: .assistant, text: "Reply") })
-        while let task = timeline.rendering { await task.value }
         timeline.jumpToMessage("10")
-        let list = timeline.scrollView
-        let offset = list.contentOffset.y
+        timeline.view.layoutIfNeeded()
         XCTAssertFalse(jump.isHidden)
-        timeline.hostJump(in: nil)
-        timeline.view.layoutIfNeeded()
-        XCTAssertTrue(jump.superview === timeline.view)
-        XCTAssertEqual(tools.arrangedSubviews.count, 1)
-        XCTAssertEqual(list.contentOffset.y, offset, accuracy: 1)
-        timeline.hostJump(in: tools)
-        timeline.view.layoutIfNeeded()
-        XCTAssertTrue(tools.arrangedSubviews.first === jump)
-        XCTAssertEqual(list.frame.maxY, timeline.view.bounds.maxY, accuracy: 1)
-        XCTAssertEqual(list.contentOffset.y, offset, accuracy: 1)
-        XCTAssertEqual(jump.menu?.children.first?.title, String(localized: "Your messages"))
+        XCTAssertEqual(list.frame, viewport)
         jump.sendActions(for: .touchUpInside)
         timeline.scrollViewDidEndScrollingAnimation(list)
         XCTAssertTrue(jump.isHidden)
         XCTAssertNil(timeline.bookmark)
+        XCTAssertEqual(list.contentOffset.y + list.bounds.height, list.contentSize.height + list.contentInset.bottom, accuracy: 1)
     }
 
     @MainActor
     func testCollapsedToolKeepsBothEndsOfPathAndFullSpokenLabel() throws {
         let title = "Read /workspace/ios/Sources/Timeline/TimelineViewController.swift"
         let cell = TimelineCell(frame: CGRect(x: 0, y: 0, width: 320, height: 44))
-        cell.configure(header: .init(title: title, icon: "terminal", disclosure: false), item: nil, text: nil,
+        cell.configure(header: .init(title: title, icon: "terminal", disclosure: .details), item: nil, text: nil,
                        metrics: TimelineMetrics(width: 320, category: .large), waitForFormatting: false, userExpansion: nil)
         let button = try XCTUnwrap(cell.contentView.subviews.compactMap { $0 as? UIButton }.first)
         XCTAssertEqual(button.configuration?.titleLineBreakMode, .byTruncatingMiddle)

@@ -22,7 +22,7 @@ enum WorkspaceRoute {
 }
 
 extension WorkspaceController {
-    var availableActions: [WorkspaceAction] { availableActions(for: commandChat) }
+    var availableActions: [WorkspaceAction] { availableActions(for: chat) }
 
     func availableActions(for chat: ChatController?) -> [WorkspaceAction] {
         let scopes = environment.permissions
@@ -44,7 +44,6 @@ extension WorkspaceController {
             case .usage: return live && scopes.contains("diagnostics:read")
             case .sharedItems: return SharedItemsController.available
             case .sidebar: return !isCollapsed || chat != nil
-            case .beside: return canShowBesideChat && chat != nil && chat === self.chat
             case .settings, .machines, .nextMachine, .search, .openLink: return true
             }
         }
@@ -52,12 +51,12 @@ extension WorkspaceController {
 
     func menuActions(_ options: [WorkspaceAction], from source: ChatController? = nil) -> [UIAction] {
         let fromChat = source != nil
-        let available = availableActions(for: source ?? commandChat)
+        let available = availableActions(for: source ?? chat)
         return options.filter { available.contains($0) }.map { action in
             let label = action.label
-            return UIAction(title: label.title, image: UIImage(systemName: label.symbol)) { [weak self, weak source] _ in
+            return UIAction(title: label.title, image: UIImage.workspaceIcon(label.symbol)) { [weak self, weak source] _ in
                 guard let self, !fromChat || source != nil else { return }
-                run(action, from: source ?? commandChat)
+                run(action, from: source ?? chat)
             }
         }
     }
@@ -72,14 +71,14 @@ extension WorkspaceController {
         let fromChat = source != nil
         return UIAction(title: String(localized: "Command palette"), image: UIImage(systemName: "command")) { [weak self, weak source] _ in
             guard let self, !fromChat || source != nil else { return }
-            presentPalette(beside: false, from: source ?? commandChat)
+            presentPalette(from: source ?? chat)
         }
     }
 
     func updateWorkspaceButtons() {
         inbox?.updateButtons()
-        sidebar.workspaceButtons = SidebarToolbar.items(leading: menuActions(WorkspaceToolbar().visible),
-                                                       trailing: [paletteAction()])
+        let actions = menuActions(WorkspaceToolbar().visible)
+        sidebar.workspaceButtons = actions.isEmpty ? [] : SidebarToolbar.items(leading: actions, trailing: [])
     }
 
     func destinations() -> UIMenu {
@@ -88,31 +87,26 @@ extension WorkspaceController {
             editor.onChange = { [weak self] in self?.updateWorkspaceButtons() }
             self?.present(UINavigationController(rootViewController: editor), animated: true)
         }
-        return UIMenu(children: [paletteAction()] + menuActions((inbox == nil ? [.machines] : []) + [.openLink, .sharedItems, .pulls, .issues, .triage, .workflows, .schedules, .usage]) +
-            [UIMenu(options: .displayInline, children: [customize])])
+        let review = menuActions([.pulls, .issues, .triage, .workflows, .schedules, .usage])
+        var groups: [UIMenuElement] = [
+            UIMenu(options: .displayInline, children: [paletteAction()] + menuActions([.settings])),
+            UIMenu(options: .displayInline, children: menuActions([.openLink, .sharedItems]))
+        ]
+        if !review.isEmpty {
+            groups.append(UIMenu(title: String(localized: "Workspace tools"), image: UIImage(named: "t3-workflow"), children: review))
+        }
+        groups.append(customize)
+        return UIMenu(children: groups)
     }
 
     func showPalette() {
-        presentPalette(beside: false, from: commandChat)
+        presentPalette(from: chat)
     }
 
-    private func presentPalette(beside: Bool, from source: ChatController?) {
-        guard pairedRoot.presentedViewController == nil else { return }
-        let palette = CommandPalette(active: self, machines: sessions?.machines ?? [self], chat: source, beside: beside) { [weak self] id, target in
+    private func presentPalette(from source: ChatController?) {
+        guard presentedViewController == nil else { return }
+        let palette = CommandPalette(active: self, machines: sessions?.machines ?? [self], chat: source) { [weak self] id, target in
             guard let self else { return }
-            if beside {
-                guard let machine = id == environment.id ? self : sessions?.machine(id) else {
-                    reportFailure(WorkspaceError.missingMachine)
-                    return
-                }
-                switch target {
-                case .thread(let id): openBeside(.init(id: id), on: machine)
-                case .message(let thread, let query):
-                    openBeside(.init(id: thread.id, search: (query, thread.searchMessageID)), on: machine)
-                default: break
-                }
-                return
-            }
             if case .action(let action) = target { run(action, from: source); return }
             if case .machine(let id) = target {
                 sessions?.select(id, combined: false) { $0.show(.primary) }
@@ -137,12 +131,12 @@ extension WorkspaceController {
         let nav = UINavigationController(rootViewController: palette)
         nav.modalPresentationStyle = .formSheet
         nav.preferredContentSize = CGSize(width: 640, height: 600)
-        placeSheet(nav, leading: source == nil || source === pairedRoot.chat)
-        pairedRoot.present(nav, animated: true)
+        placeSheet(nav, leading: source == nil || hasInspector)
+        present(nav, animated: true)
     }
 
     func runTool(_ action: WorkspaceAction, from source: ChatController) {
-        guard source === chat || source === sideChat, availableActions(for: source).contains(action) else { return }
+        guard source === chat, availableActions(for: source).contains(action) else { return }
         switch action {
         case .files: source.files()
         case .changes: source.changes()
@@ -162,11 +156,11 @@ extension WorkspaceController {
     }
 
     func run(_ action: WorkspaceAction) {
-        run(action, from: commandChat)
+        run(action, from: chat)
     }
 
     private func run(_ action: WorkspaceAction, from chat: ChatController?) {
-        guard chat == nil || chat === self.chat || chat === sideChat,
+        guard chat == nil || chat === self.chat,
               availableActions(for: chat).contains(action) else { return }
         switch action {
         case .newThread:
@@ -174,26 +168,25 @@ extension WorkspaceController {
             else if let project = chat?.project { startFreshDraft(project) } else { sidebar.newThread() }
         case .newProject: newProject()
         case .search:
-            pairedRoot.showPairList()
-            if let inbox = pairedRoot.inbox { inbox.focusSearch() } else { pairedRoot.sidebar.focusSearch() }
+            showThreadList()
+            if let inbox { inbox.focusSearch() } else { sidebar.focusSearch() }
         case .find, .messages:
             guard let chat else { return }
-            if chat.viewIfLoaded?.window == nil { revealConversation(chat) }
+            if chat.viewIfLoaded?.window == nil { revealConversation() }
             if action == .find { chat.timeline.findInThread() }
             else { chat.timeline.showMessageIndex() }
-        case .beside: presentPalette(beside: true, from: chat)
         case .files, .changes, .terminal, .browser, .devices:
             if let chat { runTool(action, from: chat) }
         case .agents:
-            if let chat, chat.viewIfLoaded?.window == nil { revealConversation(chat) }
+            if let chat, chat.viewIfLoaded?.window == nil { revealConversation() }
             chat?.agents.present()
         case .copyLink: copyLink(chat)
         case .pulls, .issues:
-            if let chat { showReview(project: chat.project, issues: action == .issues, from: chat) }
+            if let chat { showReview(project: chat.project, issues: action == .issues) }
             else { chooseReviewProject(issues: action == .issues) }
         case .triage: startTriage()
-        case .workflows: showInspector(workflows(), from: chat)
-        case .schedules: showInspector(schedules(), from: chat)
+        case .workflows: showInspector(workflows())
+        case .schedules: showInspector(schedules())
         case .usage:
             let usage = TokenUsageViewController(rpc: rpc)
             if environment.permissions.contains("orchestration:read") {
@@ -204,14 +197,13 @@ extension WorkspaceController {
                     usage?.navigationController?.pushViewController(provider, animated: true)
                 }
             }
-            showInspector(usage, from: chat)
+            showInspector(usage)
         case .openLink: enterLink()
         case .sharedItems: showSharedItems()
         case .settings: onSettings?()
         case .sidebar:
-            let root = pairedRoot
-            if !root.isCollapsed, root.displayMode != .secondaryOnly { root.hide(.primary) }
-            else { root.showPairList() }
+            if !isCollapsed, displayMode != .secondaryOnly { hide(.primary) }
+            else { showThreadList() }
         case .machines: sessions?.showAll()
         case .nextMachine:
             guard let machines = sessions?.machines, machines.count > 1, let index = machines.firstIndex(of: self) else {
@@ -242,7 +234,7 @@ extension WorkspaceController {
             if let coordinator = alert?.transitionCoordinator, coordinator.animate(alongsideTransition: nil, completion: { _ in open() }) { return }
             DispatchQueue.main.async(execute: open)
         })
-        pairedRoot.present(alert, animated: true)
+        present(alert, animated: true)
     }
 
     func workflows() -> WorkflowsViewController {
@@ -260,7 +252,7 @@ extension WorkspaceController {
         return list
     }
 
-    // The same page can be beside a chat, in the inspector or under Settings.
+    // The same page can be in the inspector or under Settings.
     func leaveTool(_ navigation: UINavigationController?, completion: @escaping () -> Void) {
         if let source = (navigation as? ThreadTools)?.source { closeTool(from: source, completion: completion) }
         else if let presentedViewController { presentedViewController.dismiss(animated: true, completion: completion) }
@@ -277,9 +269,9 @@ extension WorkspaceController {
         present(UINavigationController(rootViewController: picker), animated: true)
     }
 
-    func showReview(project: Project, issues: Bool = false, from source: ChatController? = nil) {
+    func showReview(project: Project, issues: Bool = false) {
         let review = ReviewViewController(rpc: rpc, environment: environment, projectID: project.id, showIssues: issues)
-        showInspector(review, from: source)
+        showInspector(review)
     }
 
     func cancelOpening() {
@@ -341,7 +333,7 @@ extension WorkspaceController {
             skipRestoration()
             if !receivedShell || snapshot.isCached || (catalog == nil && !sidebar.tagSettingsUnavailable) { pendingCompose = true }
             else if canWrite {
-                if let project = commandChat?.project { startFreshDraft(project) }
+                if let project = chat?.project { startFreshDraft(project) }
                 else { sidebar.newThread() }
             }
             else { reportFailure(WorkspaceError.readOnly) }
@@ -362,13 +354,13 @@ extension WorkspaceController {
                     prefill(text, selection: selection)
                 }, onSwitch: { [weak self] machine in self?.onSwitch?(machine, .link(link)) })
             linkReview = review
-            pairedRoot.frontController.present(UINavigationController(rootViewController: review), animated: true)
+            frontController.present(UINavigationController(rootViewController: review), animated: true)
         }
     }
 
     private func prefill(_ text: String, in target: ChatController? = nil, selection: ChatSelection? = nil) {
         guard let chat = target ?? chat, chat.canCompose else { reportFailure(WorkspaceError.readOnly); return }
-        if chat.viewIfLoaded?.window == nil { revealConversation(chat) }
+        if chat.viewIfLoaded?.window == nil { revealConversation() }
         chat.loadViewIfNeeded()
         do {
             try chat.composer.prefill(text, selection: selection)

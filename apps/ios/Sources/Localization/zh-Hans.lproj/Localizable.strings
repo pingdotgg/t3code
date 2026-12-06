@@ -134,6 +134,7 @@
 "Assigned to you" = "分配给你";
 "Assignee" = "受理人";
 "Assignees" = "受理人";
+"Ask anything" = "问点什么";
 "Attach" = "添加附件";
 "Attach up to 100 files per message." = "每条消息最多可附加 100 个文件。";
 "Attachment" = "附件";
@@ -242,7 +243,6 @@
 "Clones" = "克隆";
 "Cloning…" = "正在克隆…";
 "Close" = "关闭";
-"Close second chat" = "关闭第二个会话";
 "Close tab on host" = "关闭主机上的标签页";
 "Close Terminal" = "关闭终端";
 "Close terminal?" = "关闭终端？";
@@ -715,13 +715,9 @@
 "Message kept as a draft." = "消息已保留为草稿。";
 "Message search failed. Tap to retry." = "消息搜索失败。轻点重试。";
 "Messages can contain up to 120,000 characters." = "消息最多可包含 120,000 个字符。";
-"Message…" = "消息…";
 "Minutes between runs" = "运行间隔分钟数";
 "Missing folder" = "找不到文件夹";
-"Mode and permissions" = "模式与权限";
 "Model" = "模型";
-"Model options" = "模型选项";
-"Model options, %@" = "模型选项，%@";
 "Model, %@" = "模型，%@";
 "Models" = "模型";
 "Monitor" = "监控";
@@ -843,7 +839,6 @@
 "Only the first results are shown. Refine your search to see more." = "还有更多搜索结果。请细化搜索以查看。";
 "Open" = "打开";
 "Open a writable draft first." = "请先打开可编辑的草稿。";
-"Open beside" = "在旁边打开";
 "Open file" = "打开文件";
 "Open in another environment" = "在其他环境中打开";
 "   Open in browser" = "   在浏览器中打开";
@@ -851,7 +846,6 @@
 "Open in browser for the full discussion" = "在浏览器中打开完整讨论";
 "Open in browser to see changes" = "在浏览器中查看更改";
 "Open in File Viewer" = "在文件查看器中打开";
-"Open in main column" = "在主栏中打开";
 "Open items" = "未关闭";
 "Open link" = "打开链接";
 "Open moved thread" = "打开迁移后的会话";
@@ -1167,7 +1161,6 @@
 "Server time" = "服务器时间";
 "Sessions" = "会话";
 "Settings" = "设置";
-"Settings and environments" = "设置与环境";
 "Settle" = "搞定";
 "Settle after merge" = "合并后自动将会话标为已搞定";
 "Settle inactive threads" = "自动将不活跃的会话标为已搞定";
@@ -1469,7 +1462,6 @@
 "Top level" = "顶层";
 "Totals" = "总计";
 "Touch and hold for other delivery options." = "长按查看其他发送选项。";
-"Touch and hold for workspace tools." = "长按查看工作区工具。";
 "Touch and hold Send to choose how to deliver one message." = "长按“发送”可为单条消息选择发送方式。";
 "Touch and hold the page to mark a point." = "长按页面标记位置。";
 "Touch and hold to mark a point. Use Browser tabs to attach a screenshot." = "长按可标记位置。在“浏览器标签页”中附加截图。";

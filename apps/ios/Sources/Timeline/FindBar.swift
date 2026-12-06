@@ -19,7 +19,6 @@ class FindBar: UIView, UITextFieldDelegate {
         replacing ? String(localized: "Show search and replacement") : String(localized: "Show search text")
     }
     var showsPart: Bool { false }
-    var onRead: (() -> Void)?
     var onVisibilityChange: ((Bool) -> Void)?
 
     override init(frame: CGRect) {
@@ -51,13 +50,13 @@ class FindBar: UIView, UITextFieldDelegate {
         controls.addArrangedSubview(count)
         addSubview(controls)
         func add(_ button: UIButton, _ icon: String, _ label: String, _ action: Selector? = nil) {
-            button.setImage(UIImage(systemName: icon), for: .normal)
+            button.setImage(UIImage.workspaceIcon(icon), for: .normal)
             button.accessibilityLabel = label
             if let action { button.addTarget(self, action: action, for: .touchUpInside) }
             controls.addArrangedSubview(button)
             button.widthAnchor.constraint(equalToConstant: 44).isActive = true
         }
-        add(settings, "line.3.horizontal.decrease", String(localized: "Search options"))
+        add(settings, "t3-list-filter", String(localized: "Search options"))
         settings.showsMenuAsPrimaryAction = true
         updateMenu()
         add(previous, "chevron.up", String(localized: "Previous Result"), #selector(back))
@@ -178,7 +177,7 @@ class FindBar: UIView, UITextFieldDelegate {
         let layout = layout(for: bounds.width)
         let available = bounds.width - 44
         let y = layout.stack ? rowHeight : 0
-        expand.isHidden = !layout.stack || (!replacing && !field.hasText)
+        expand.isHidden = !layout.stack || (!replacing && queryWidth <= layout.query)
         expand.frame = CGRect(x: 0, y: y, width: 44, height: rowHeight)
         let start = layout.stack ? (expand.isHidden ? 0 : expand.frame.maxX) : layout.query
         field.frame = CGRect(x: 0, y: 0, width: layout.query, height: rowHeight)
@@ -216,8 +215,6 @@ class FindBar: UIView, UITextFieldDelegate {
         onVisibilityChange?(false)
         superview?.setNeedsLayout()
     }
-
-    func textFieldDidBeginEditing(_ textField: UITextField) { onRead?() }
 
     func textFieldShouldReturn(_ textField: UITextField) -> Bool {
         if textField.markedTextRange == nil { textField.resignFirstResponder() }

@@ -10,6 +10,20 @@ final class WorkspaceNavigationTests: XCTestCase, UINavigationControllerDelegate
         didShow?(viewController)
     }
 
+    // UIKit can update the stack before attaching the previous view, even without animation.
+    @MainActor
+    private func goBack(in nav: UINavigationController, from current: ChatController, to previous: ChatController) async {
+        let shown = expectation(description: "Back finished displaying the previous thread")
+        didShow = { if $0 === previous { shown.fulfill() } }
+        nav.delegate = self
+        defer {
+            nav.delegate = nil
+            didShow = nil
+        }
+        XCTAssertTrue(nav.popViewController(animated: false) === current)
+        await fulfillment(of: [shown], timeout: 3)
+    }
+
     func testToolbarKeepsChosenOrderAndIgnoresUnknownOrDuplicateActions() {
         let toolbar = WorkspaceToolbar(saved: ["machines", "find", "deleted", "issues", "machines", "usage", "pulls", "schedules"])
         XCTAssertEqual(toolbar.visible, [.machines, .issues, .usage, .pulls])
@@ -257,9 +271,9 @@ final class WorkspaceNavigationTests: XCTestCase, UINavigationControllerDelegate
 
     @MainActor
     private func fold(_ workspace: WorkspaceController) async {
-        // Duo keeps the split regular on the cover. Only one chat fits.
+        // Duo keeps the split regular on the cover, where the tool fills the window.
         await resize(workspace, .regular, viewport: CGSize(width: 466, height: 678))
-        XCTAssertFalse(workspace.canShowBesideChat)
+        XCTAssertFalse(workspace.canShowInspector)
     }
 
     @MainActor
@@ -296,216 +310,6 @@ final class WorkspaceNavigationTests: XCTestCase, UINavigationControllerDelegate
             XCTAssertEqual(text.text, original)
             await file.writing?.value
             try await FileEdits.shared.remove(environment: environment.id)
-        }
-    }
-
-    @MainActor
-    func testToolsFromEitherMachineKeepTheirSourceVisibleAndReturnToThePair() async throws {
-        guard #available(iOS 26, *) else { throw XCTSkip("Inspector columns require iOS 26.") }
-        try await withDraft { root, _, original in
-            let remote = SavedEnvironment(id: UUID().uuidString, name: "Laptop",
-                baseURL: URL(string: "https://example.invalid")!, isCloud: false,
-                permissions: ["orchestration:read", "orchestration:operate"])
-            let other = WorkspaceController(environment: remote)
-            defer {
-                root.closeInspector()
-                other.stop()
-                ComposerViewController.removeDrafts(environmentID: remote.id)
-            }
-            other.newThread(original.project, text: "Laptop draft")
-            let second = try XCTUnwrap(other.chat)
-            root.visit(remote, route: .thread(.init(id: "pending", linked: true))) { _ in other }
-            await layout(root)
-            for (owner, source, covered) in [(root, original, second), (other, second, original)] {
-                let file = UIViewController()
-                owner.showTool(.files, from: source) { file }
-                await layout(root)
-                XCTAssertNotNil(file.viewIfLoaded?.window)
-                XCTAssertTrue(root.shortcutWorkspace === owner)
-                XCTAssertTrue(other.shortcutWorkspace === owner)
-                XCTAssertNotNil(source.viewIfLoaded?.window)
-                XCTAssertNil(covered.viewIfLoaded?.window)
-                let menu = try XCTUnwrap(source.navigationItem.titleMenuProvider?([]))
-                XCTAssertTrue(menu.children.contains { $0.title == String(localized: "Thread actions") })
-                let input = UITextField()
-                file.view.addSubview(input)
-                XCTAssertTrue(input.becomeFirstResponder())
-                await layout(root)
-                XCTAssertTrue(source.view.constraints.contains { $0.identifier == "chat.followKeyboard" && $0.isActive })
-                input.resignFirstResponder()
-                XCTAssertTrue(root.chat === original)
-                XCTAssertTrue(root.besideMachine?.chat === second)
-                XCTAssertTrue(file.navigationItem.subtitle?.contains(owner.environment.name) == true)
-                let close = try XCTUnwrap(file.navigationItem.leftBarButtonItem)
-                XCTAssertTrue(close.accessibilityLabel?.contains(covered.environment.name) == true)
-                let partner = try XCTUnwrap(source.navigationItem.rightBarButtonItem)
-                XCTAssertTrue(partner.accessibilityLabel?.contains(covered.environment.name) == true)
-                owner.closeTool(from: source)
-                await layout(root)
-                XCTAssertNotNil(covered.viewIfLoaded?.window)
-                XCTAssertNil(source.navigationItem.rightBarButtonItem)
-                XCTAssertNil(file.viewIfLoaded?.window)
-            }
-            for (owner, source, covered) in [(root, original, second), (other, second, original)] {
-                let usage = UIViewController()
-                owner.showInspector(usage, from: source)
-                await layout(root)
-                XCTAssertTrue(root.besideMachine === other)
-                XCTAssertNotNil(usage.viewIfLoaded?.window)
-                XCTAssertNotNil(source.viewIfLoaded?.window)
-                XCTAssertNil(covered.viewIfLoaded?.window)
-                XCTAssertEqual(usage.navigationItem.subtitle, owner.environment.name)
-                owner.leaveTool(usage.navigationController) {}
-                await layout(root)
-                XCTAssertNotNil(covered.viewIfLoaded?.window)
-                XCTAssertTrue(root.besideMachine === other)
-            }
-            original.composer.focus()
-            await fold(root)
-            root.showFoldedChat()
-            await layout(root)
-            other.closeVisit()
-            await layout(root)
-            XCTAssertTrue(root.besideMachine === other)
-            XCTAssertNotNil(root.foldedChatButton)
-            let terminal = UIViewController()
-            root.showTool(.terminal, from: original) { terminal }
-            await layout(root)
-            XCTAssertNotNil(terminal.viewIfLoaded?.window)
-            XCTAssertTrue(root.visibleWorkspace === root, "A tool keeps its source machine on the cover")
-            let close = try XCTUnwrap(terminal.navigationItem.leftBarButtonItem)
-            XCTAssertTrue(close.accessibilityLabel?.contains(original.environment.name) == true)
-            let input = UITextView()
-            input.inputView = UIView(frame: .zero)
-            terminal.view.addSubview(input)
-            XCTAssertTrue(input.becomeFirstResponder())
-            let toolColumn = terminal.navigationController?.parent?.navigationController
-            await resize(root, .regular)
-            XCTAssertTrue(toolColumn === second.navigationController)
-            XCTAssertTrue(terminal.navigationController?.parent?.navigationController === toolColumn)
-            XCTAssertTrue(root.besideMachine?.chat === second)
-            XCTAssertNotNil(original.viewIfLoaded?.window)
-            XCTAssertNotNil(terminal.viewIfLoaded?.window)
-            XCTAssertEqual(terminal.view.bounds.width, try XCTUnwrap(toolColumn).view.bounds.width, accuracy: 1)
-            XCTAssertTrue(input.isFirstResponder, "Keep typing when a cover tool moves beside its chat")
-            XCTAssertNil(second.viewIfLoaded?.window)
-            XCTAssertTrue(close.accessibilityLabel?.contains(second.environment.name) == true)
-            input.insertText("Continue here")
-            XCTAssertEqual(input.text, "Continue here")
-            root.closeTool(from: original)
-            await layout(root)
-            XCTAssertNotNil(second.viewIfLoaded?.window)
-            XCTAssertEqual(ComposerDrafts.read(second.draftID).text, "Laptop draft")
-        }
-    }
-
-    @MainActor
-    func testTwoMachinesShareTheDisplayAndKeepTheirDraftsAcrossAFold() async throws {
-        guard #available(iOS 26, *) else { throw XCTSkip("Inspector columns require iOS 26.") }
-        try await withDraft { root, _, original in
-            let remote = SavedEnvironment(id: UUID().uuidString, name: "Laptop",
-                baseURL: URL(string: "https://example.invalid")!, isCloud: false,
-                permissions: ["orchestration:read", "orchestration:operate"])
-            let other = WorkspaceController(environment: remote)
-            defer {
-                other.stop()
-                ComposerViewController.removeDrafts(environmentID: remote.id)
-            }
-            other.newThread(original.project, text: "Laptop draft")
-            let second = try XCTUnwrap(other.chat)
-            // The new draft takes focus in viewDidAppear. Finish opening it before
-            // simulating a tap back into the original composer.
-            let observer = AppearanceObserver()
-            observer.attach(to: second)
-            let opened = expectation(description: "The second draft appears")
-            observer.onAppear = { opened.fulfill() }
-            root.visit(remote, route: .thread(ThreadDestination(id: "pending", linked: true))) { _ in other }
-            await fulfillment(of: [opened], timeout: 3)
-            observer.onAppear = nil
-            await layout(root)
-            XCTAssertTrue(root.canShowBesideChat)
-            XCTAssertNotNil(original.viewIfLoaded?.window)
-            XCTAssertNotNil(second.viewIfLoaded?.window)
-            XCTAssertTrue(other.parentMachine === root)
-            XCTAssertTrue(root.visibleWorkspace === root)
-            original.composer.focus()
-            await layout(root)
-            XCTAssertTrue(original.composer.hasFocus)
-            XCTAssertTrue(second.view.constraints.contains { $0.identifier == "chat.followKeyboard" && $0.isActive })
-            await fold(root)
-            XCTAssertNotNil(root.foldedChatButton)
-            XCTAssertTrue(original.composer.hasFocus)
-            XCTAssertNotNil(original.viewIfLoaded?.window)
-            XCTAssertNil(root.presentedViewController)
-            await resize(root, .regular)
-            XCTAssertNil(root.foldedChatButton)
-            XCTAssertTrue(root.canShowBesideChat)
-            second.composer.focus()
-            XCTAssertTrue(second.composer.hasFocus)
-            root.reading(original)
-            let stack = second.navigationController
-            observer.onDisappear = { XCTFail("The active chat must stay attached during the fold") }
-            await fold(root)
-            XCTAssertTrue(root.visibleWorkspace === other)
-            XCTAssertNil(original.viewIfLoaded?.window)
-            XCTAssertTrue(second.composer.hasFocus, "Continue typing in the second chat on the cover")
-            await resize(root, .regular)
-            XCTAssertTrue(second.navigationController === stack)
-            XCTAssertTrue(second.composer.hasFocus, "Continue typing after reopening")
-            observer.onDisappear = nil
-            original.composer.focus()
-            await fold(root)
-            root.showFoldedChat()
-            await layout(root)
-            XCTAssertFalse(original.composer.hasFocus, "The covered chat must release the keyboard")
-            XCTAssertNotNil(second.viewIfLoaded?.window)
-            XCTAssertTrue(other.chat === second)
-            XCTAssertTrue(root.visibleWorkspace === other)
-            await resize(root, .regular)
-            XCTAssertNotNil(original.viewIfLoaded?.window)
-            XCTAssertNotNil(second.viewIfLoaded?.window)
-            other.closeVisit()
-            await layout(root)
-            XCTAssertNil(other.parent)
-            XCTAssertNil(other.parentMachine)
-            XCTAssertNil(other.pendingThread)
-            XCTAssertEqual(other.preferredDisplayMode, .oneBesideSecondary)
-            XCTAssertTrue(root.chat === original)
-            XCTAssertEqual(ComposerDrafts.read(original.draftID).text, "Keep this draft")
-            XCTAssertEqual(ComposerDrafts.read(second.draftID).text, "Laptop draft")
-            try await focusSidebarSearch(root)
-        }
-    }
-
-    @MainActor
-    func testCompactSplitCanSwitchChatsAndReopenTheSidebarAfterExpansion() async throws {
-        guard #available(iOS 26, *) else { throw XCTSkip("Inspector columns require iOS 26.") }
-        try await withDraft { workspace, _, first in
-            let second = ChatController(workspace: workspace, project: first.project,
-                                        thread: ThreadSummary(id: "second", projectId: first.project.id, title: "Second"))
-            let observer = AppearanceObserver()
-            observer.attach(to: second)
-            await observer.waitForAppearance(in: self) { workspace.showChat(second, linked: true) }
-            first.composer.focus()
-            await resize(workspace, .compact)
-            XCTAssertNotNil(first.viewIfLoaded?.window)
-            XCTAssertNil(second.viewIfLoaded?.window)
-            let button = try XCTUnwrap(first.switchControl)
-            XCTAssertNotNil(button.window)
-            await observer.waitForAppearance(in: self) { button.sendActions(for: .touchUpInside) }
-            XCTAssertNil(first.viewIfLoaded?.window)
-            XCTAssertNotNil(second.viewIfLoaded?.window)
-
-            await resize(workspace, .regular)
-            XCTAssertNotNil(first.viewIfLoaded?.window)
-            XCTAssertNotNil(second.viewIfLoaded?.window)
-            XCTAssertNil(second.switchControl)
-            workspace.closeInspector()
-            try await focusSidebarSearch(workspace)
-            let primary = try XCTUnwrap(workspace.sidebar.navigationController)
-            XCTAssertFalse(primary.isNavigationBarHidden)
-            XCTAssertFalse(primary.navigationBar.isHidden)
-            XCTAssertNotNil(primary.navigationBar.window)
         }
     }
 
@@ -561,8 +365,7 @@ final class WorkspaceNavigationTests: XCTestCase, UINavigationControllerDelegate
     }
 
     @MainActor
-    func testWideLinkedChatsKeepTheirOwnDraftAndMoveTogetherForTools() async throws {
-        guard #available(iOS 26, *) else { throw XCTSkip("Inspector columns require iOS 26.") }
+    func testWideLinkedThreadsShareOneStackAndKeepSeparateDrafts() async throws {
         try await withDraft { workspace, nav, draft in
             @MainActor func page(_ id: String) -> ChatController {
                 ChatController(workspace: workspace, project: draft.project,
@@ -576,37 +379,23 @@ final class WorkspaceNavigationTests: XCTestCase, UINavigationControllerDelegate
             parent.insert("Parent text")
             workspace.showChat(child, linked: true)
             await layout(workspace)
-            XCTAssertTrue(workspace.chat === parent)
-            XCTAssertTrue(workspace.sideChat === child)
-            XCTAssertNotNil(parent.viewIfLoaded?.window)
+            XCTAssertTrue(workspace.chat === child)
+            XCTAssertNil(parent.viewIfLoaded?.window)
             XCTAssertNotNil(child.viewIfLoaded?.window)
             child.insert("Child text")
             let prefix = workspace.environment.id + "/thread/"
             XCTAssertEqual(ComposerDrafts.read(prefix + "parent").text, "Parent text")
             XCTAssertEqual(ComposerDrafts.read(prefix + "child").text, "Child text")
-            XCTAssertEqual(UserDefaults.standard.string(forKey: "openThread/" + workspace.environment.id), "parent")
+            XCTAssertEqual(UserDefaults.standard.string(forKey: "openThread/" + workspace.environment.id), "child")
             workspace.showChat(nested, linked: true)
             await layout(workspace)
-            XCTAssertTrue(workspace.sideChat === nested)
+            XCTAssertEqual(nav.viewControllers, [parent, child, nested])
             XCTAssertTrue(workspace.hasReplacement(for: page("child")))
             XCTAssertFalse(workspace.hasReplacement(for: child))
             child.setConnectionMessage("Stale connection")
-            let side = try XCTUnwrap(nested.navigationController)
-            side.popViewController(animated: false)
-            await layout(workspace)
+            await goBack(in: nav, from: nested, to: child)
             XCTAssertEqual(child.connectionMessage, workspace.connectionMessage)
-            XCTAssertTrue(workspace.sideChat === child)
-            XCTAssertTrue(workspace.chat === parent)
-            workspace.showChat(nested, linked: true)
-            await layout(workspace)
-            var openedFor: ChatController?
-            workspace.moveToMain(nested) { openedFor = workspace.chat }
-            await layout(workspace)
-            XCTAssertTrue(openedFor === nested)
-            XCTAssertNil(workspace.sideChat)
-            XCTAssertNil(child.sideClose)
-            XCTAssertEqual(nav.viewControllers, [parent, child, nested])
-            XCTAssertEqual(UserDefaults.standard.string(forKey: "openThread/" + workspace.environment.id), "nested")
+            XCTAssertTrue(workspace.chat === child)
         }
     }
 
@@ -634,7 +423,7 @@ final class WorkspaceNavigationTests: XCTestCase, UINavigationControllerDelegate
             let portrait = CGSize(width: 669, height: 951)
             let landscape = CGSize(width: 951, height: 669)
             await resize(workspace, .regular, viewport: portrait)
-            XCTAssertFalse(workspace.canShowBesideChat)
+            XCTAssertFalse(workspace.canShowInspector)
             let files = UIViewController()
             workspace.showTool(.files) { files }
             await layout(workspace)
@@ -645,7 +434,7 @@ final class WorkspaceNavigationTests: XCTestCase, UINavigationControllerDelegate
             await layout(workspace)
             file.onDisappear = { XCTFail("A resize must keep the file attached") }
             await resize(workspace, .regular, viewport: landscape)
-            XCTAssertTrue(workspace.canShowBesideChat)
+            XCTAssertTrue(workspace.canShowInspector)
             XCTAssertNotNil(chat.viewIfLoaded?.window)
             XCTAssertEqual(nav.viewControllers, [files, file])
             XCTAssertFalse(workspace.isShowing(.primary))
@@ -694,7 +483,7 @@ final class WorkspaceNavigationTests: XCTestCase, UINavigationControllerDelegate
             await resize(workspace, .regular)
             await fulfillment(of: [restored], timeout: 3)
             observer.onAppear = nil
-            XCTAssertTrue(workspace.sideChat === second)
+            XCTAssertTrue(workspace.chat === second)
             XCTAssertNotNil(editor.viewIfLoaded?.window)
             XCTAssertNotNil(second.viewIfLoaded?.window)
             await withCheckedContinuation { done in
@@ -704,7 +493,7 @@ final class WorkspaceNavigationTests: XCTestCase, UINavigationControllerDelegate
             XCTAssertNotNil(file.viewIfLoaded?.window)
             workspace.closeTool(from: second)
             await layout(workspace)
-            XCTAssertNotNil(first.viewIfLoaded?.window)
+            XCTAssertNil(first.viewIfLoaded?.window)
             XCTAssertNotNil(second.viewIfLoaded?.window)
         }
     }
@@ -738,43 +527,6 @@ final class WorkspaceNavigationTests: XCTestCase, UINavigationControllerDelegate
     }
 
     @MainActor
-    func testClosingAPairRestoresTheListAndAllowsAnotherVisibleLink() async throws {
-        guard #available(iOS 26, *) else { throw XCTSkip("Inspector columns require iOS 26.") }
-        try await withDraft { workspace, _, draft in
-            @MainActor func show(_ id: String, linked: Bool) async {
-                let thread = ThreadSummary(id: id, projectId: draft.project.id, title: id)
-                workspace.showChat(ChatController(workspace: workspace, project: draft.project, thread: thread), linked: linked)
-                await layout(workspace)
-            }
-            await show("parent", linked: false)
-            await show("first", linked: true)
-            XCTAssertNotNil(workspace.sideChat?.viewIfLoaded?.window)
-            workspace.closeInspector()
-            await layout(workspace)
-            await layout(workspace)
-            XCTAssertNil(workspace.sideChat)
-            XCTAssertTrue(workspace.isShowing(.primary))
-            workspace.hide(.primary)
-            await layout(workspace)
-            await show("second", linked: true)
-            XCTAssertEqual(workspace.sideChat?.threadID, "second")
-            XCTAssertNotNil(workspace.sideChat?.viewIfLoaded?.window)
-            XCTAssertEqual(workspace.chat?.threadID, "parent")
-            workspace.closeInspector()
-            await layout(workspace)
-            // A bent display reserves the other half for the list. Flat displays
-            // restore the choice made before opening the second link.
-            var divided = false
-            #if canImport(UIKit, _version: 9127.0.85)
-            if #available(iOS 27.1, *) {
-                divided = workspace.view.reservedRegions(kind: .division).contains { $0.frame.height > $0.frame.width }
-            }
-            #endif
-            XCTAssertEqual(workspace.isShowing(.primary), divided)
-        }
-    }
-
-    @MainActor
     func testBackAfterUnfoldingRestoresTheParentAndSelection() async throws {
         try await withDraft { workspace, nav, chat in
             let id = workspace.environment.id
@@ -793,30 +545,7 @@ final class WorkspaceNavigationTests: XCTestCase, UINavigationControllerDelegate
             XCTAssertEqual(appearances, 1)
             XCTAssertTrue(workspace.chat === linked)
             XCTAssertNotNil(linked.viewIfLoaded?.window)
-            if #available(iOS 26, *) {
-                let item = linked.navigationItem
-                XCTAssertNil(item.titleView)
-                XCTAssertEqual(item.title, "Side chat")
-                XCTAssertEqual(item.subtitle, chat.project.title)
-                let menu = try XCTUnwrap(item.titleMenuProvider?([]))
-                XCTAssertEqual(menu.children.map(\.title), [
-                    String(localized: "Your messages"), String(localized: "Find in thread"),
-                    String(localized: "Workspace tools"), String(localized: "Thread actions")
-                ])
-                let draftMenu = try XCTUnwrap(chat.navigationItem.titleMenuProvider?([]))
-                XCTAssertTrue(draftMenu.children.contains { $0.title == String(localized: "Thread actions") })
-            }
-
-            // UIKit can update the stack before attaching the previous view, even without animation.
-            let shown = expectation(description: "Back finished displaying the original draft")
-            didShow = { if $0 === chat { shown.fulfill() } }
-            nav.delegate = self
-            defer {
-                nav.delegate = nil
-                didShow = nil
-            }
-            XCTAssertTrue(nav.popViewController(animated: false) === linked)
-            await fulfillment(of: [shown], timeout: 3)
+            await goBack(in: nav, from: linked, to: chat)
             XCTAssertTrue(workspace.chat === chat)
             XCTAssertNotNil(chat.viewIfLoaded?.window)
             XCTAssertNil(UserDefaults.standard.string(forKey: "openThread/" + id))

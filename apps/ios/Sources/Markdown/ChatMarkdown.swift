@@ -171,15 +171,15 @@ private final class MarkdownRenderer {
 
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineSpacing = 3
-        paragraph.paragraphSpacing = 8
+        paragraph.paragraphSpacing = 10
         let quoted = components.contains { $0.kind == .blockQuote }
         var color: UIColor = quoted ? .secondaryLabel : .label
         var font = body
         switch kind {
         case .header(let level):
             let scale: CGFloat = level == 1 ? 1.35 : level == 2 ? 1.2 : 1.05
-            font = .systemFont(ofSize: body.pointSize * scale, weight: .bold)
-            paragraph.paragraphSpacingBefore = 6
+            font = .systemFont(ofSize: body.pointSize * scale, weight: .semibold)
+            paragraph.paragraphSpacingBefore = 8
         case .thematicBreak:
             color = .separator
         default: break
@@ -261,9 +261,9 @@ private final class MarkdownRenderer {
         paragraph.paragraphSpacing = 2
         paragraph.defaultTabInterval = mono.pointSize * 2.4
         paragraph.tabStops = []
-        paragraph.firstLineHeadIndent = indent + 10
-        paragraph.headIndent = indent + 10 + mono.pointSize
-        paragraph.tailIndent = -10
+        paragraph.firstLineHeadIndent = indent + 12
+        paragraph.headIndent = indent + 12 + mono.pointSize
+        paragraph.tailIndent = -12
         let content = ChatCode.highlight(
             code, language: language, font: mono,
             streamingID: indent == 0 && marker.isEmpty ? streamingID : nil, paragraph: paragraph
@@ -277,8 +277,8 @@ private final class MarkdownRenderer {
         if interactive {
             let header = NSMutableParagraphStyle()
             let font = UIFont.monospacedSystemFont(ofSize: body.pointSize * 0.78, weight: .medium)
-            header.firstLineHeadIndent = indent + 10
-            header.tailIndent = -96 - MarkdownAccessory.insertWidth
+            header.firstLineHeadIndent = indent + 12
+            header.tailIndent = -52 - MarkdownAccessory.insertWidth
             header.lineBreakMode = .byTruncatingTail
             header.minimumLineHeight = max(44, font.lineHeight + 12)
             let name = String((language ?? "").prefix(32))

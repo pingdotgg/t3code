@@ -1,3 +1,4 @@
+import Combine
 import UIKit
 import XCTest
 @testable import T3Code
@@ -193,10 +194,18 @@ final class WorkspaceIntegrationTests: XCTestCase {
         let shell = try await workspace.data.shell().first { !$0.isCached }
         XCTAssertNotNil(shell)
         await resize(960, .regular)
+        // Another subscriber can receive the reply before the chat renders it.
+        func waitForReply(in chat: ChatController) async {
+            let shown = expectation(description: "The conversation displays its reply")
+            let observation = chat.timeline.scrollView.publisher(for: \.contentSize)
+                .first { size in size.height > 0 && chat.detail?.items.contains { $0.kind == .assistant } == true }
+                .sink { _ in shown.fulfill() }
+            defer { observation.cancel() }
+            await fulfillment(of: [shown], timeout: 10)
+        }
         workspace.open(thread)
-        let detail = try await workspace.data.thread(thread.id).first { !$0.isCached }
-        XCTAssertNotNil(detail)
         let chat = try XCTUnwrap(workspace.chat)
+        await waitForReply(in: chat)
         for (width, size) in [(390.0, UIUserInterfaceSizeClass.compact), (960.0, .regular)] {
             await resize(width, size)
             while let rendering = chat.timeline.rendering { await rendering.value }
@@ -212,7 +221,6 @@ final class WorkspaceIntegrationTests: XCTestCase {
             capture.lifetime = .keepAlways
             add(capture)
         }
-        guard #available(iOS 26, *) else { return }
         let childID = try await workspace.commands.fork(threadID: thread.id, sideChat: true)
         try await workspace.commands.rename(threadID: childID, title: "Side chat")
         let child = try await workspace.data.lookupThread(childID)
@@ -225,13 +233,13 @@ final class WorkspaceIntegrationTests: XCTestCase {
                 (detail.thread.status == "completed" && detail.items.contains { $0.kind == .assistant }))
         }
         XCTAssertEqual(result?.thread.status, "completed")
+        await waitForReply(in: opened)
         await resize(960, .regular)
         while let rendering = opened.timeline.rendering { await rendering.value }
-        XCTAssertTrue(workspace.chat === chat)
-        XCTAssertTrue(workspace.sideChat === opened)
+        XCTAssertTrue(workspace.chat === opened)
         XCTAssertTrue(opened.detail?.items.contains { $0.kind == .assistant } == true)
         XCTAssertFalse(chat.detail?.items.contains { $0.text == "Check this separately." } == true)
-        XCTAssertNotNil(chat.viewIfLoaded?.window)
+        XCTAssertNil(chat.viewIfLoaded?.window)
         XCTAssertNotNil(opened.viewIfLoaded?.window)
         let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -256,18 +264,20 @@ final class WorkspaceIntegrationTests: XCTestCase {
         let nav = try XCTUnwrap(opened.navigationController)
         await resize(669, .regular)
         XCTAssertFalse(workspace.isCollapsed)
-        XCTAssertTrue(workspace.showingSecond)
         XCTAssertNotNil(opened.viewIfLoaded?.window)
         XCTAssertNil(chat.viewIfLoaded?.window)
         await resize(390, .compact)
-        XCTAssertTrue(workspace.sideChat === opened)
+        XCTAssertTrue(workspace.chat === opened)
         XCTAssertNotNil(opened.viewIfLoaded?.window)
         await resize(960, .regular)
-        XCTAssertTrue(workspace.sideChat === opened)
+        XCTAssertTrue(workspace.chat === opened)
         XCTAssertTrue(opened.navigationController === nav)
         XCTAssertNotNil(opened.viewIfLoaded?.window)
-        XCTAssertNotNil(chat.viewIfLoaded?.window)
+        XCTAssertNil(chat.viewIfLoaded?.window)
+        XCTAssertTrue(nav.popViewController(animated: false) === opened)
+        await resize(960, .regular)
         XCTAssertTrue(workspace.chat === chat)
+        XCTAssertNotNil(chat.viewIfLoaded?.window)
         XCTAssertEqual(ComposerDrafts.read(environment.id + "/thread/" + childID).text, "What would you change here?")
     }
 }

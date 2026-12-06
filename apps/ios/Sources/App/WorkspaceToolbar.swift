@@ -10,10 +10,7 @@ struct WorkspaceToolbar {
 
     init(saved: [String]? = UserDefaults.standard.stringArray(forKey: Self.key)) {
         visible = []
-        guard let saved else {
-            visible = Array(Self.choices.prefix(Self.limit))
-            return
-        }
+        guard let saved else { return }
         for name in saved {
             guard let action = WorkspaceAction(rawValue: name), Self.choices.contains(action), !visible.contains(action) else { continue }
             visible.append(action)
@@ -64,7 +61,7 @@ final class WorkspaceToolbarController: UITableViewController {
         let label = (path.section == 0 ? toolbar.visible : toolbar.remaining)[path.row].label
         var content = UIListContentConfiguration.cell()
         content.text = label.title
-        content.image = UIImage(systemName: label.symbol)
+        content.image = UIImage.workspaceIcon(label.symbol)
         content.imageProperties.tintColor = .label
         cell.contentConfiguration = content
         cell.showsReorderControl = path.section == 0

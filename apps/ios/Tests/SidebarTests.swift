@@ -139,7 +139,7 @@ final class SidebarTests: XCTestCase {
         settings.query = ""
         settings.archived = false
         XCTAssertEqual(SidebarFilter.load(for: "one", defaults: defaults), settings)
-        XCTAssertEqual(SidebarFilter.load(for: "two", defaults: defaults), SidebarFilter())
+        XCTAssertEqual(SidebarFilter.load(for: "two", defaults: defaults), SidebarFilter(grouping: .project))
         settings.projectID = nil
         XCTAssertNil(settings.projectMatch)
     }

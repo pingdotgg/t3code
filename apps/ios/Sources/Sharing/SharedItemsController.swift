@@ -2,12 +2,12 @@ import UIKit
 
 extension WorkspaceController {
     func checkSharedItems() {
-        guard SharedItemsController.available, pairedRoot.viewIfLoaded?.window != nil,
+        guard SharedItemsController.available, viewIfLoaded?.window != nil,
               ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
         if let sharedItems { sharedItems.reload(); return }
         guard presentedViewController == nil else { return }
         Task { [weak self] in
-            guard let ids = try? await SharedItemsController.pending(), let self, pairedRoot.viewIfLoaded?.window != nil,
+            guard let ids = try? await SharedItemsController.pending(), let self, viewIfLoaded?.window != nil,
                   let id = ids.first(where: { !self.seenShares.contains($0) }), sharedItems == nil,
                   presentedViewController == nil else { return }
             showSharedItems(start: id)
@@ -23,7 +23,7 @@ extension WorkspaceController {
         sharedItems = page
         let nav = UINavigationController(rootViewController: page)
         nav.sheetPresentationController?.prefersGrabberVisible = true
-        pairedRoot.frontController.present(nav, animated: true)
+        frontController.present(nav, animated: true)
     }
 
     func revealImport(_ page: ChatController) {
@@ -35,7 +35,7 @@ extension WorkspaceController {
         } else {
             owner.showChat(page, linked: false)
         }
-        owner.revealConversation(page)
+        owner.revealConversation()
         page.composer.focus()
     }
 }
@@ -82,7 +82,7 @@ final class SharedItemsController: SettingsList {
         let title: String
         let project: String
     }
-    private var displayedChats: [Destination] = []
+    private var displayedChat: Destination?
     var onCountChange: ((Int) -> Void)?
     private var entry: SharedInbox.Entry?
     private var excluded = Set<URL>()
@@ -170,12 +170,14 @@ final class SharedItemsController: SettingsList {
 
     func workspaceChanged(force: Bool = false) {
         guard !busy, isViewLoaded else { return }
-        let open = [workspace?.chat, workspace?.sideChat].compactMap { $0 }.filter { $0.canCompose && $0.thread?.archivedAt == nil }
-        let chats = open.map { Destination(page: $0, draftID: $0.draftID, title: $0.thread?.title ?? $0.project.title, project: $0.project.title) }
+        let chat = workspace?.chat.flatMap { page -> Destination? in
+            guard page.canCompose, page.thread?.archivedAt == nil else { return nil }
+            return Destination(page: page, draftID: page.draftID, title: page.thread?.title ?? page.project.title, project: page.project.title)
+        }
         let projects = Array((workspace?.projects ?? []).lazy.filter { $0.raw["archivedAt"] == .null }.prefix(5))
-        guard force || displayedProjects != projects || displayedChats != chats else { return }
+        guard force || displayedProjects != projects || displayedChat != chat else { return }
         displayedProjects = projects
-        displayedChats = chats
+        displayedChat = chat
         guard let entry else {
             let message = selected == nil ? String(localized: "Share text, links or files to T3 Native from another app.")
                 : String(localized: "This shared item could not be read.")
@@ -214,18 +216,18 @@ final class SharedItemsController: SettingsList {
         if !workspace.canWrite {
             result.append(Section(nil, [Row(String(localized: "This connection is read-only."))]))
         } else if !entry.text.isEmpty || entry.files.contains(where: { !excluded.contains($0.url) }) {
-            let rows = chats.map { chat in
-                Row(chat.title, detail: chat.page.thread == nil ? String(localized: "New thread") : chat.project,
+            if let chat {
+                let row = Row(chat.title, detail: chat.page.thread == nil ? String(localized: "New thread") : chat.project,
                     symbol: "bubble.left", color: .systemBlue) { [weak self] in
                     self?.add { workspace in
-                        guard chat.page.draftID == chat.draftID, workspace.chat === chat.page || workspace.sideChat === chat.page else {
+                        guard chat.page.draftID == chat.draftID, workspace.chat === chat.page else {
                             throw WorkspaceError.unavailable
                         }
                         return chat.page
                     }
                 }
+                result.append(Section(String(localized: "Add to draft"), [row]))
             }
-            if !rows.isEmpty { result.append(Section(String(localized: "Add to draft"), rows)) }
             var newRows = projects.map(projectRow)
             newRows.append(Row(String(localized: "Choose a project or thread"), symbol: "magnifyingglass", accessory: .disclosure) { [weak self] in
                 self?.chooseDestination()
@@ -327,7 +329,7 @@ final class SharedItemsController: SettingsList {
             }
             do {
                 let page = try await Self.importEntry(entry, files: files) {
-                    guard workspace.pairedRoot.viewIfLoaded?.window != nil || workspace.pairedRoot.presentedViewController != nil,
+                    guard workspace.viewIfLoaded?.window != nil || workspace.presentedViewController != nil,
                           self.viewIfLoaded?.window != nil || nav?.viewIfLoaded?.window != nil else { throw WorkspaceError.unavailable }
                     return try destination(workspace)
                 }

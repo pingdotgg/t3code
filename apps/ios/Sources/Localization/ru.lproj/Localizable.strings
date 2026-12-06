@@ -134,6 +134,7 @@
 "Assigned to you" = "Назначены вам";
 "Assignee" = "Исполнитель";
 "Assignees" = "Исполнители";
+"Ask anything" = "Спросите что угодно";
 "Attach" = "Прикрепить";
 "Attach up to 100 files per message." = "К сообщению можно прикрепить до 100 файлов.";
 "Attachment" = "Вложение";
@@ -242,7 +243,6 @@
 "Clones" = "Клоны";
 "Cloning…" = "Клонирование…";
 "Close" = "Закрыть";
-"Close second chat" = "Закрыть второй чат";
 "Close tab on host" = "Закрыть вкладку на хосте";
 "Close Terminal" = "Закрыть терминал";
 "Close terminal?" = "Закрыть терминал?";
@@ -715,13 +715,9 @@
 "Message kept as a draft." = "Сообщение сохранено как черновик.";
 "Message search failed. Tap to retry." = "Не удалось найти сообщения. Нажмите, чтобы повторить.";
 "Messages can contain up to 120,000 characters." = "Сообщение может содержать до 120 000 символов.";
-"Message…" = "Сообщение…";
 "Minutes between runs" = "Минут между запусками";
 "Missing folder" = "Папка не найдена";
-"Mode and permissions" = "Режим и разрешения";
 "Model" = "Модель";
-"Model options" = "Параметры модели";
-"Model options, %@" = "Параметры модели, %@";
 "Model, %@" = "Модель, %@";
 "Models" = "Модели";
 "Monitor" = "Монитор";
@@ -843,7 +839,6 @@
 "Only the first results are shown. Refine your search to see more." = "Есть ещё результаты поиска. Уточните запрос, чтобы увидеть их.";
 "Open" = "Открыть";
 "Open a writable draft first." = "Сначала откройте доступный для записи черновик.";
-"Open beside" = "Открыть рядом";
 "Open file" = "Открыть файл";
 "Open in another environment" = "Открыть в другом окружении";
 "   Open in browser" = "   Открыть в браузере";
@@ -851,7 +846,6 @@
 "Open in browser for the full discussion" = "Открыть всё обсуждение в браузере";
 "Open in browser to see changes" = "Посмотреть изменения в браузере";
 "Open in File Viewer" = "Открыть в просмотрщике файлов";
-"Open in main column" = "Открыть в основной колонке";
 "Open items" = "Открытые";
 "Open link" = "Открыть ссылку";
 "Open moved thread" = "Открыть перенесённый тред";
@@ -1167,7 +1161,6 @@
 "Server time" = "Время сервера";
 "Sessions" = "Сеансы";
 "Settings" = "Настройки";
-"Settings and environments" = "Настройки и окружения";
 "Settle" = "Разобрать";
 "Settle after merge" = "Авторазбор слитых тредов";
 "Settle inactive threads" = "Авторазбор неактивных тредов";
@@ -1469,7 +1462,6 @@
 "Top level" = "Верхний уровень";
 "Totals" = "Итоги";
 "Touch and hold for other delivery options." = "Нажмите и удерживайте, чтобы выбрать способ отправки.";
-"Touch and hold for workspace tools." = "Нажмите и удерживайте, чтобы открыть инструменты рабочей области.";
 "Touch and hold Send to choose how to deliver one message." = "Нажмите и удерживайте «Отправить», чтобы выбрать способ отправки одного сообщения.";
 "Touch and hold the page to mark a point." = "Нажмите и удерживайте страницу, чтобы отметить точку.";
 "Touch and hold to mark a point. Use Browser tabs to attach a screenshot." = "Нажмите и удерживайте, чтобы отметить точку. Приложите снимок в разделе «Вкладки браузера».";

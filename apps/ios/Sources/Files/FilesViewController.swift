@@ -344,8 +344,9 @@ final class FilesViewController: UITableViewController, UISearchBarDelegate {
             row.secondaryText = path.deletingLastPathComponent
         }
         row.secondaryTextProperties.numberOfLines = 1
-        row.image = UIImage(systemName: entry.folder ? "folder.fill" : "doc")
-        row.imageProperties.tintColor = entry.folder ? .systemBlue : .secondaryLabel
+        row.image = entry.folder ? UIImage(named: "t3-folder") : UIImage(systemName: "doc")
+        row.imageProperties.tintColor = .secondaryLabel
+        row.imageProperties.reservedLayoutSize = CGSize(width: 22, height: 0)
         cell.contentConfiguration = row
         cell.accessoryType = entry.folder ? .disclosureIndicator : .none
         return cell

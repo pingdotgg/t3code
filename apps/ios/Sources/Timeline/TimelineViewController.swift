@@ -15,7 +15,6 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
     var canRewind: ((TimelineItem) -> Bool)?
     var onRewind: ((TimelineItem) -> Void)?
     var onOpenAttachment: ((JSON, [JSON]) -> Void)?
-    var showInPane: ((TimelineToolController) -> Bool)?
     var loadItem: ((String) async throws -> JSON)?
     var thumbnail: ((JSON) async -> UIImage?)? {
         didSet { viewIfLoaded?.setNeedsLayout() }
@@ -31,9 +30,7 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
     private let layout = TimelineLayout()
     private lazy var list = UICollectionView(frame: .zero, collectionViewLayout: layout)
     private lazy var listTop = list.topAnchor.constraint(equalTo: view.topAnchor)
-    private lazy var listBottom = list.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor)
     private let jump = UIButton(type: .system)
-    private let messages = UIButton(type: .system)
     private weak var messageIndex: MessageIndexController?
     private var findSession: TimelineFindSession?
     private var lastQuery: String?
@@ -162,8 +159,19 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
         list.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(list)
 
-        jump.setImage(UIImage(systemName: "arrow.down"), for: .normal)
-        jump.tintColor = .label
+        var config: UIButton.Configuration
+        if #available(iOS 26, *) {
+            config = .glass()
+        } else {
+            config = .filled()
+            config.baseBackgroundColor = .secondarySystemBackground
+        }
+        config.image = UIImage(systemName: "chevron.down")
+        config.preferredSymbolConfigurationForImage = .init(pointSize: 15, weight: .semibold)
+        config.baseForegroundColor = .label
+        config.cornerStyle = .capsule
+        config.contentInsets = .zero
+        jump.configuration = config
         jump.isHidden = true
         jump.accessibilityIdentifier = "timeline.jump"
         jump.accessibilityLabel = String(localized: "Jump to latest message")
@@ -172,48 +180,20 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
             self?.showMessageIndex()
         }])
         jump.translatesAutoresizingMaskIntoConstraints = false
-        let width = jump.widthAnchor.constraint(equalToConstant: 44)
-        let height = jump.heightAnchor.constraint(equalToConstant: 44)
-        width.priority = .init(999)
-        height.priority = .init(999)
-        messages.setTitle(String(localized: "Your messages"), for: .normal)
-        messages.titleLabel?.lineBreakMode = .byTruncatingTail
-        messages.addAction(UIAction { [weak self] _ in self?.showMessageIndex() }, for: .touchUpInside)
-        messages.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(messages)
+        view.addSubview(jump)
         let safe = view.safeAreaLayoutGuide
         NSLayoutConstraint.activate([
             list.leadingAnchor.constraint(equalTo: safe.leadingAnchor),
             list.trailingAnchor.constraint(equalTo: safe.trailingAnchor),
-            listTop, listBottom, width, height,
-            messages.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 16),
-            messages.trailingAnchor.constraint(lessThanOrEqualTo: safe.trailingAnchor, constant: -56),
-            messages.bottomAnchor.constraint(equalTo: safe.bottomAnchor),
-            messages.heightAnchor.constraint(equalToConstant: 44)
+            listTop, list.bottomAnchor.constraint(equalTo: safe.bottomAnchor),
+            jump.centerXAnchor.constraint(equalTo: safe.centerXAnchor),
+            jump.bottomAnchor.constraint(equalTo: safe.bottomAnchor, constant: -6),
+            jump.widthAnchor.constraint(equalToConstant: 44),
+            jump.heightAnchor.constraint(equalToConstant: 44)
         ])
-        hostJump(in: nil)
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (self: Self, _) in
             self.view.setNeedsLayout()
         }
-    }
-
-    func hostJump(in stack: UIStackView?, at index: Int = 0) {
-        loadViewIfNeeded()
-        guard jump.superview !== (stack ?? view) else { return }
-        jump.removeFromSuperview()
-        if let stack {
-            stack.insertArrangedSubview(jump, at: index)
-        } else {
-            view.addSubview(jump)
-            let safe = view.safeAreaLayoutGuide
-            NSLayoutConstraint.activate([
-                jump.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -6),
-                jump.bottomAnchor.constraint(equalTo: safe.bottomAnchor)
-            ])
-        }
-        // Showing Jump during a pan must not resize the list between scroll events.
-        messages.isHidden = stack != nil
-        listBottom.constant = stack == nil ? -44 : 0
     }
 
     private func updateJump() {
@@ -858,17 +838,13 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
         }
         let row = rows[index]
         let item = items[row.range.lowerBound]
-        if case .item = id {
-            if item.raw["type"] == "subagent" {
-                onSelectItem?(item)
-                return
-            }
-            if !row.expanded, ["command_execution", "dynamic_tool", "file_change", "web_search", "file_search"].contains(item.raw["type"].string) {
-                showDetails(item)
-                return
-            }
+        let disclosure = row.header(in: items, loading: false)?.disclosure
+        if disclosure == .details {
+            if item.raw["type"] == "subagent" { onSelectItem?(item) }
+            else { showDetails(item) }
+            return
         }
-        guard item.kind == .user || row.header(in: items, loading: false)?.disclosure != nil else {
+        guard item.kind == .user || disclosure != nil else {
             onSelectItem?(item)
             return
         }
@@ -880,7 +856,6 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
     private func showDetails(_ item: TimelineItem) {
         let detail = TimelineToolController(item: item, load: loadItem)
         detail.openAttachment = onOpenAttachment
-        if showInPane?(detail) == true { return }
         detail.navigationItem.leftBarButtonItem = UIBarButtonItem(systemItem: .close, primaryAction: UIAction { [weak detail] _ in
             detail?.dismiss(animated: true)
         })
