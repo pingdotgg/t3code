@@ -46,7 +46,8 @@ let readingRange: Range | null = null;
 let away: "above" | "below" | null = null;
 let tinted: HTMLElement[] = [];
 const awayListeners = new Set<() => void>();
-let reveal: ((id: string) => boolean) | null = null;
+// One per mounted timeline; each reveals only replies in its own thread.
+const revealers = new Set<(id: string) => boolean>();
 
 function setAway(next: typeof away) {
   if (next === away) return;
@@ -75,9 +76,9 @@ export function subscribeReadAloudAway(listener: () => void) {
 
 /** The timeline lends this a way to scroll a reply back in after virtualization dropped it. */
 export function setReadAloudRevealer(next: (id: string) => boolean) {
-  reveal = next;
+  revealers.add(next);
   return () => {
-    if (reveal === next) reveal = null;
+    revealers.delete(next);
   };
 }
 
@@ -85,8 +86,10 @@ export function setReadAloudRevealer(next: (id: string) => boolean) {
 export function returnToReadAloud() {
   if (!readingId) return;
   userScrolledAt = null;
-  if (readingRange?.startContainer.isConnected) follow(readingRange, true);
-  else reveal?.(readingId);
+  if (readingRange?.startContainer.isConnected) return follow(readingRange, true);
+  for (const reveal of revealers) {
+    if (reveal(readingId)) return;
+  }
 }
 
 const supported = () =>
