@@ -588,11 +588,14 @@ describe("scoped settings writes", () => {
       const [first, second] = await responses();
       copy = first!;
       await edit({ removeAgentCreditsOnMerge: true });
+      // The same copy is still current for the next edit.
+      await edit({ enableAgentBrowserAccess: true });
       copy = second!;
       await edit({ defaultThreadEnvMode: "worktree" });
       expect(host.stored().projectSettingsOverrides[projectId]).toEqual({
         defaultAutoPull: true,
         removeAgentCreditsOnMerge: true,
+        enableAgentBrowserAccess: true,
         defaultThreadEnvMode: "worktree",
       });
     });

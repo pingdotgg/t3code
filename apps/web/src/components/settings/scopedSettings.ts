@@ -630,7 +630,10 @@ export function createScopedSettingsWriter(
             const index = saved.findIndex((entry) => Equal.equals(entry, settings));
             return index === -1 ? null : saved.slice(index + 1);
           };
-          const echoed = copy === null || !response ? null : sinceEcho(response.saved, copy);
+          const echoed =
+            copy === null || !response || response.copy === copy
+              ? null
+              : sinceEcho(response.saved, copy);
           const continues =
             copy !== null && response !== undefined && (response.copy === copy || echoed !== null);
           const settings = continues ? response.settings : copy;
