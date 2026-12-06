@@ -574,20 +574,6 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
   const relationshipShells = useThreadRelationshipShells(ref);
   const threadHasSubagents = useThreadHasSubagents(ref);
   const childShellsComplete = useSubagentChildShellsComplete(ref);
-  const family = useEnvironmentQuery(
-    props.showLineage &&
-      projection?.subagents.some(
-        (task) =>
-          task.origin === "app_owned" &&
-          task.childThreadId !== null &&
-          !relationshipShells.some((thread) => thread.id === task.childThreadId),
-      )
-      ? orchestrationEnvironment.threadFamily({
-          environmentId: props.environmentId,
-          input: { threadId: props.threadId },
-        })
-      : null,
-  );
   const hiddenKeys = useHiddenThreadKeys();
   const hidingAnywhere = useAnyEnvironmentHiding();
   const allProjects = useProjects();
@@ -696,7 +682,6 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
   );
   const shells: ReadonlyArray<OrchestrationV2ThreadShell> = [
     ...relationshipShells,
-    ...(family.data?.threads ?? []),
     ...(archivedShells ?? []),
   ];
   const graph = deriveThreadRelationshipGraph({ threads: shells, projection });
@@ -1040,9 +1025,9 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
       agent.startedAt &&
       ["pending", "running", "waiting"].includes(agent.status);
     const popOutAvailability =
-      agent?.origin === "app_owned" && node?.thread != null
+      agent?.origin === "app_owned" && childThread !== null
         ? threadPopOutAvailability(
-            node.thread,
+            childThread,
             projected.filter(
               (task) => task.origin === "app_owned" && task.childThreadId === threadId,
             ),
