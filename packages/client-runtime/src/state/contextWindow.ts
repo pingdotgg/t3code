@@ -364,3 +364,35 @@ export function compactBeforeSendTokens(input: {
     ? contextWindow.usedTokens
     : null;
 }
+
+const tokenFractionFormats = new Map<string, Intl.NumberFormat>();
+
+function formatTokenFraction(value: number, locale: string | undefined): string {
+  const key = locale ?? "";
+  let format = tokenFractionFormats.get(key);
+  if (!format) {
+    format = new Intl.NumberFormat(locale, { maximumFractionDigits: 1, useGrouping: false });
+    tokenFractionFormats.set(key, format);
+  }
+  return format.format(value);
+}
+
+// Callers pass `useFormattingLocale()` so the React Compiler re-formats on a language switch.
+export function formatContextWindowTokens(
+  value: number | null,
+  locale?: string | undefined,
+): string {
+  if (value === null || !Number.isFinite(value)) {
+    return "0";
+  }
+  if (value < 1_000) {
+    return `${Math.round(value)}`;
+  }
+  if (value < 10_000) {
+    return `${formatTokenFraction(Math.round(value / 100) / 10, locale)}k`;
+  }
+  if (value < 999_500) {
+    return `${Math.round(value / 1_000)}k`;
+  }
+  return `${formatTokenFraction(Math.round(value / 100_000) / 10, locale)}m`;
+}

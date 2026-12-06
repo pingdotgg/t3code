@@ -13,6 +13,7 @@ import {
   paceOf,
   paceRemainingPercent,
   remainingPercent,
+  resolveThreadHttpQuotas,
 } from "@t3tools/shared/usageLimits";
 import { formatDuration, limitsNotice } from "@t3tools/shared/usageLimitsCopy";
 import { Link } from "@tanstack/react-router";
@@ -32,12 +33,7 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { UsageAccessDialog } from "../usage/UsageAccessDialog";
 import { formatContextWindowCompactionMessage } from "./compaction.logic";
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
-import {
-  nextPoolReset,
-  poolSources,
-  resolveThreadDetailsLimits,
-  resolveThreadHttpQuotas,
-} from "./ThreadDetailsUsage.logic";
+import { nextPoolReset, poolSources, resolveThreadDetailsLimits } from "./ThreadDetailsUsage.logic";
 
 const PACE_LABEL: Record<LimitPace, string> = {
   ahead: msg("Ahead of pace"),

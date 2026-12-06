@@ -102,6 +102,7 @@ const ACTION_ICONS: Record<string, AppSymbolName> = {
   environments: "desktopcomputer",
   usage: "chart.bar.xaxis",
   archive: "archivebox",
+  threadDetails: "info.circle",
   files: "doc.text",
   terminal: "terminal",
   review: PullRequestGlyph.pullRequest,
@@ -246,6 +247,7 @@ export function CommandPalette(props: {
   const sidebarOrderedProjects = useProjectsInSidebarOrder(projects);
   const threads = useVisibleThreadShells();
   const activeThreadRef = parseActiveThreadPath(props.pathname);
+  const isOnThreadDetails = /\/details(?:\/|$)/.test(props.pathname);
   const activeThread = useThreadShell(activeThreadRef);
   const visitThread = useAtomCommand(threadEnvironment.visit, { reportFailure: false });
   const environments = useWorkspaceEnvironments();
@@ -451,7 +453,11 @@ export function CommandPalette(props: {
             "context",
             "machine load",
           ],
-          run: () => navigation.navigate("ThreadDetails", activeThreadRef),
+          run: () => {
+            if (isOnThreadDetails) return;
+            if (navigation.getState()?.routes.at(-1)?.name === "ThreadDetails") return;
+            navigation.navigate("ThreadDetails", activeThreadRef);
+          },
         },
         ...threadActions.map(([command, title, searchTerms]) => ({
           key: command,
@@ -563,6 +569,7 @@ export function CommandPalette(props: {
     selectTab,
     activeThread,
     activeThreadRef,
+    isOnThreadDetails,
     environments.length,
     canTriage,
     canShareWithGuest,

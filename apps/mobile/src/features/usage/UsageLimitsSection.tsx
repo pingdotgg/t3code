@@ -50,9 +50,9 @@ const PACE_LABEL = {
 
 type Driver = ServerProvider["driver"];
 
-function useBarColor(driver: Driver): string | null {
+function useBarColor(driver: Driver | undefined): string | null {
   const colors = useProviderColors();
-  const kind = usageProviderKind(driver);
+  const kind = driver ? usageProviderKind(driver) : null;
   return kind ? colors[kind] : null;
 }
 
@@ -234,6 +234,32 @@ export function AccountLimits(props: {
         </Pressable>
       ) : null}
       {props.footer}
+    </View>
+  );
+}
+
+export function QuotaWindowLimits(props: {
+  readonly driver?: Driver | undefined;
+  readonly accentColor?: string | undefined;
+  readonly accountLabel: string;
+  readonly window: ServerProviderUsageWindow;
+  readonly now: number;
+  readonly first: boolean;
+  readonly dense?: boolean;
+}) {
+  const providerColor = useBarColor(props.driver);
+  const color = normalizeProviderAccentColor(props.accentColor) ?? providerColor;
+  const padding = props.dense ? "px-4 py-3" : "p-4";
+  return (
+    <View
+      className={
+        props.first ? `gap-1.5 ${padding}` : `gap-1.5 border-t border-border-subtle ${padding}`
+      }
+    >
+      <Text className="text-xs font-t3-medium text-foreground-muted" numberOfLines={1}>
+        {props.accountLabel}
+      </Text>
+      <WindowRow window={props.window} color={color} now={props.now} />
     </View>
   );
 }

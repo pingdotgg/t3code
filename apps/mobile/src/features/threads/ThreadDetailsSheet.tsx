@@ -4,8 +4,10 @@ import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import {
   deriveLatestContextWindowSnapshot,
+  formatContextWindowTokens,
   latestProviderTurnTokenUsage,
 } from "@t3tools/client-runtime/state/context-window";
+import { findLatestTaskList, type TaskListPlan } from "@t3tools/client-runtime/state/models";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import {
   isAtomCommandInterrupted,
@@ -35,6 +37,7 @@ import {
   type ScheduledTask,
   type ThreadIssueLink,
 } from "@t3tools/contracts";
+import { formatBytes } from "@t3tools/shared/formatBytes";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import {
   projectScriptCwd,
@@ -43,6 +46,8 @@ import {
   resolveProjectScripts,
 } from "@t3tools/shared/projectScripts";
 import { projectScriptMenuLabel } from "@t3tools/shared/projectScriptsCopy";
+import { resolveThreadHttpQuotas } from "@t3tools/shared/usageLimits";
+import { limitsNotice } from "@t3tools/shared/usageLimitsCopy";
 import {
   CommonActions,
   StackActions,
@@ -68,6 +73,7 @@ import { ListToggleRow } from "../../components/ui/ListToggleRow";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { SheetPane } from "../../components/ui/SheetPane";
 import { groupedListInsets } from "../../components/ui/listMetrics";
+import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { changeRequestTermKind } from "../../lib/changeRequestTerm";
 import { useNowMinuteMs } from "../../lib/clock";
 import { cn } from "../../lib/cn";
@@ -105,7 +111,7 @@ import {
   resolvePreferredThreadWorktreePath,
   stagePendingTerminalLaunch,
 } from "../terminal/terminalLaunchContext";
-import { AccountLimits } from "../usage/UsageLimitsSection";
+import { AccountLimits, QuotaWindowLimits } from "../usage/UsageLimitsSection";
 import {
   LinkedPullRequestRow,
   linkedPullRequestKey,
@@ -115,15 +121,12 @@ import { statusSummary } from "./git/gitSheetComponents";
 import {
   filterThreadDiscoveredServers,
   filterThreadScheduledTasks,
-  findLatestTaskList,
-  formatBytesCompact,
-  formatContextWindowTokens,
   hostResourcePercent,
   isAwaitingRequestedWorktree,
   resolveThreadDetailsEditorOptions,
   resolveThreadDetailsUsageAccounts,
-  type TaskListPlan,
 } from "./thread-details-logic";
+import { useOpenThreadInspector } from "./thread-inspector-navigation";
 import { useLinkedPullRequestActions } from "./useLinkedPullRequestActions";
 import { useOpenLinkedThread } from "./useOpenLinkedThread";
 
@@ -247,14 +250,14 @@ function ThreadDetailsServersSection(props: {
   if (servers.length === 0) return null;
 
   const handleStop = async (server: DiscoveredLocalServer) => {
-    if (server.pid === null || !canStop || !supportsStop) return;
+    if (server.pid === null || !canStop || !supportsStop || stoppingKey !== null) return;
     const key = `${server.pid}:${server.port}`;
     setStoppingKey(key);
     const result = await stopServer({
       environmentId: props.environmentId,
       input: { pid: server.pid, port: server.port },
     });
-    setStoppingKey((current) => (current === key ? null : current));
+    setStoppingKey(null);
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       Dialog.alert(
         gt`Could not stop server`,
@@ -294,10 +297,13 @@ function ThreadDetailsServersSection(props: {
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel={gt`Stop ${{ label }}`}
-                disabled={stopping}
+                disabled={stoppingKey !== null}
                 onPress={() => void handleStop(server)}
                 hitSlop={8}
-                className="me-3 size-9 items-center justify-center rounded-full bg-subtle active:opacity-70"
+                className={cn(
+                  "me-3 size-9 items-center justify-center rounded-full bg-subtle active:opacity-70",
+                  stoppingKey !== null && !stopping && "opacity-40",
+                )}
               >
                 {stopping ? (
                   <AppActivityIndicator size={14} colorClassName="accent-foreground-muted" />
@@ -418,15 +424,18 @@ function ThreadDetailsTasksSection(props: { readonly plan: TaskListPlan }) {
 function ThreadDetailsAutomationsSection(props: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
+  readonly active: boolean;
   readonly onManageAll: () => void;
 }) {
   const gt = useGT();
   const m = useMessages();
-  const canOperate = useAtomValue(
-    serverEnvironment.runScheduledTaskNow.permissionAtom(props.environmentId),
+  const canToggle = useAtomValue(
+    serverEnvironment.setScheduledTaskEnabled.permissionAtom(props.environmentId),
   );
   const tasksQuery = useEnvironmentQuery(
-    serverEnvironment.scheduledTasksLive({ environmentId: props.environmentId, input: {} }),
+    props.active
+      ? serverEnvironment.scheduledTasksLive({ environmentId: props.environmentId, input: {} })
+      : null,
   );
   const setTaskEnabled = useAtomCommand(serverEnvironment.setScheduledTaskEnabled, {
     reportFailure: false,
@@ -436,7 +445,7 @@ function ThreadDetailsAutomationsSection(props: {
   if (tasks.length === 0) return null;
 
   const toggleTask = async (task: ScheduledTask, enabled: boolean) => {
-    if (!canOperate || busyId !== null) return;
+    if (!canToggle || busyId !== null) return;
     setBusyId(task.id);
     const result = await setTaskEnabled({
       environmentId: props.environmentId,
@@ -471,7 +480,7 @@ function ThreadDetailsAutomationsSection(props: {
               label={task.title}
               description={statusLabel}
               value={task.enabled}
-              disabled={!canOperate || busyId !== null}
+              disabled={!canToggle || busyId !== null}
               onValueChange={(value) => void toggleTask(task, value)}
             />
           </View>
@@ -504,11 +513,7 @@ function ThreadDetailsMachineLoadSection(props: {
       : null,
   );
   const sample = resourcesQuery.data;
-  const [staleSample, setStaleSample] = useState<typeof sample>(null);
-  if (!connected && sample !== null && sample !== staleSample) {
-    setStaleSample(sample);
-  }
-  if (!props.active || !connected || sample === null || sample === staleSample) return null;
+  if (!props.active || !connected || sample === null) return null;
 
   const pressure = serverConfig?.hostPressure;
   const usedMemory = Math.max(0, sample.totalMemoryBytes - sample.availableMemoryBytes);
@@ -547,15 +552,15 @@ function ThreadDetailsMachineLoadSection(props: {
       />
       <MeterBarRow
         label={gt({ context: "machine load row label" })`Memory`}
-        value={`${formatBytesCompact(usedMemory)} / ${formatBytesCompact(sample.totalMemoryBytes)}`}
+        value={`${formatBytes(usedMemory)} / ${formatBytes(sample.totalMemoryBytes)}`}
         percent={memoryPercent}
         tone={pressureTone(pressure?.memory)}
-        detail={gt`${{ available: formatBytesCompact(sample.availableMemoryBytes) }} available`}
+        detail={gt`${{ available: formatBytes(sample.availableMemoryBytes) }} available`}
       />
       {diskFree !== null && diskTotal !== null && diskTotal > 0 ? (
         <MeterBarRow
           label={gt({ context: "machine load row label" })`Disk`}
-          value={gt`${{ free: formatBytesCompact(diskFree) }} free`}
+          value={gt`${{ free: formatBytes(diskFree) }} free`}
           percent={diskPercent}
           tone={pressureTone(pressure?.disk)}
         />
@@ -579,6 +584,7 @@ export function ThreadDetailsSheet(props: ThreadDetailsSheetProps) {
 function ThreadDetailsSheetContent(props: ThreadDetailsSheetProps) {
   const gt = useGT();
   const m = useMessages();
+  const formattingLocale = useFormattingLocale();
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
   const now = useNowMinuteMs();
@@ -639,6 +645,7 @@ function ThreadDetailsSheetContent(props: ThreadDetailsSheetProps) {
   const openInEditor = useAtomCommand(shellEnvironment.openInEditor, { reportFailure: false });
   const openLocalPreview = useOpenLocalPreview();
   const openLinkedThread = useOpenLinkedThread();
+  const openInspector = useOpenThreadInspector();
   const openPullRequest = useOpenPullRequest({
     replace: presentation === "sheet",
     context: threadShell ?? undefined,
@@ -681,9 +688,31 @@ function ThreadDetailsSheetContent(props: ThreadDetailsSheetProps) {
     project !== null &&
     !isScratchProject(project, serverConfig.scratchWorkspaceRoot);
   const isRepo = gitStatus.data?.isRepo ?? false;
-  const canReviewChanges = isRepo || (project?.trackedFolders?.length ?? 0) > 0;
-  const currentBranchLabel = gitStatus.data?.refName ?? threadShell?.branch ?? gt`Detached HEAD`;
-  const gitStatusText = statusSummary(gitStatus.data, m);
+  const trackedRepositoryCount = isRepo ? 0 : (project?.trackedFolders?.length ?? 0);
+  const canReviewChanges = isRepo || trackedRepositoryCount > 0;
+  const currentBranchLabel =
+    gitStatus.data === null
+      ? (threadShell?.branch ??
+        (trackedRepositoryCount > 0
+          ? (project?.title ?? gt`Repositories`)
+          : (project?.title ?? gt`Source control`)))
+      : !gitStatus.data.isRepo
+        ? trackedRepositoryCount > 0
+          ? ((threadWorktreePath !== null ? threadShell?.branch : null) ??
+            project?.title ??
+            gt`Repositories`)
+          : (project?.title ?? gt`Source control`)
+        : (gitStatus.data.refName ?? threadShell?.branch ?? gt`Detached HEAD`);
+  const gitStatusText =
+    !isRepo && trackedRepositoryCount > 0 && gitStatus.data !== null
+      ? gt`${plural(
+          { count: trackedRepositoryCount },
+          {
+            one: part`${{ count: trackedRepositoryCount }} repository`,
+            other: part`${{ count: trackedRepositoryCount }} repositories`,
+          },
+        )}`
+      : statusSummary(gitStatus.data, m);
   const linkedIssues: ReadonlyArray<ThreadIssueLink> = threadShell?.issues ?? [];
   const projectScripts = project
     ? resolveProjectScripts(serverConfig?.settings ?? DEFAULT_SERVER_SETTINGS, project)
@@ -711,6 +740,9 @@ function ThreadDetailsSheetContent(props: ThreadDetailsSheetProps) {
   const activeProviderInstanceId =
     reportedModelSelection?.instanceId ?? threadShell?.modelSelection.instanceId ?? null;
   const activeModelId = reportedModelSelection?.model ?? threadShell?.modelSelection.model ?? null;
+  const selectedProvider =
+    serverConfig?.providers.find((provider) => provider.instanceId === activeProviderInstanceId) ??
+    null;
   const usageAccounts = serverConfig
     ? resolveThreadDetailsUsageAccounts(
         activeProviderInstanceId,
@@ -720,6 +752,13 @@ function ThreadDetailsSheetContent(props: ThreadDetailsSheetProps) {
         now,
       )
     : [];
+  const httpQuotas = serverConfig
+    ? resolveThreadHttpQuotas(activeProviderInstanceId, serverConfig.usageLimitSources ?? [])
+    : [];
+  const visibleUsageAccounts =
+    httpQuotas.length > 0
+      ? usageAccounts.filter((account) => limitsNotice(account.limits) === null)
+      : usageAccounts;
 
   const relationshipGraph = deriveThreadRelationshipGraph({
     threads: environmentThreads,
@@ -803,29 +842,37 @@ function ThreadDetailsSheetContent(props: ThreadDetailsSheetProps) {
         stopOnSettle: script.stopOnSettle ?? false,
       },
     });
-    presentRoute(() =>
-      navigation.navigate("ThreadTerminal", {
-        environmentId: String(environmentId),
-        threadId: String(threadId),
-        terminalId: targetTerminalId,
-      }),
-    );
+    handleOpenTerminal(targetTerminalId);
+  };
+
+  const handleOpenTerminal = (terminalId?: string) => {
+    const params = {
+      environmentId: String(environmentId),
+      threadId: String(threadId),
+      ...(terminalId === undefined ? {} : { terminalId }),
+    };
+    if (presentation === "sheet") {
+      navigation.dispatch(StackActions.replace("ThreadTerminal", params));
+    } else {
+      presentRoute(() => navigation.navigate("ThreadTerminal", params));
+    }
   };
 
   const handleOpenIssue = (link: ThreadIssueLink) => {
     if (serverConfig?.environment.capabilities.issues === true) {
-      presentRoute(() =>
-        navigation.dispatch(
-          StackActions.push("Issue", {
-            environmentId: String(environmentId),
-            projectId: String(link.projectId),
-            tracker: String(link.tracker),
-            host: link.host,
-            scope: link.scope,
-            issueKey: link.key,
-          }),
-        ),
-      );
+      const params = {
+        environmentId: String(environmentId),
+        projectId: String(link.projectId),
+        tracker: String(link.tracker),
+        host: link.host,
+        scope: link.scope,
+        issueKey: link.key,
+      };
+      if (presentation === "sheet") {
+        navigation.dispatch(StackActions.replace("Issue", params));
+      } else {
+        presentRoute(() => navigation.dispatch(StackActions.push("Issue", params)));
+      }
       return;
     }
     void tryOpenExternalUrl(link.url);
@@ -836,12 +883,15 @@ function ThreadDetailsSheetContent(props: ThreadDetailsSheetProps) {
       props.onOpenGit();
       return;
     }
-    presentRoute(() =>
-      navigation.navigate("GitOverview", {
-        environmentId: String(environmentId),
-        threadId: String(threadId),
-      }),
-    );
+    const params = {
+      environmentId: String(environmentId),
+      threadId: String(threadId),
+    };
+    if (presentation === "sheet") {
+      navigation.dispatch(StackActions.replace("GitOverview", params));
+    } else {
+      presentRoute(() => navigation.navigate("GitOverview", params));
+    }
   };
 
   const handleOpenFiles = () => {
@@ -849,12 +899,15 @@ function ThreadDetailsSheetContent(props: ThreadDetailsSheetProps) {
       props.onOpenFiles();
       return;
     }
-    presentRoute(() =>
-      navigation.navigate("ThreadFiles", {
-        environmentId: String(environmentId),
-        threadId: String(threadId),
-      }),
-    );
+    const params = {
+      environmentId: String(environmentId),
+      threadId: String(threadId),
+    };
+    if (presentation === "sheet") {
+      navigation.dispatch(StackActions.replace("ThreadFiles", params));
+    } else {
+      presentRoute(() => navigation.navigate("ThreadFiles", params));
+    }
   };
 
   const handleOpenReview = () => {
@@ -866,16 +919,50 @@ function ThreadDetailsSheetContent(props: ThreadDetailsSheetProps) {
     }
   };
 
+  const handleOpenLocalPreview = (url: string) => {
+    const source = {
+      environmentId: String(environmentId),
+      threadId: String(threadId),
+    };
+    if (presentation === "sheet") {
+      if (openInspector(source, { type: "localPreview", ...source, url })) return;
+      navigation.dispatch(
+        StackActions.replace("ThreadLocalPreview", {
+          environmentId: source.environmentId,
+          url,
+        }),
+      );
+      return;
+    }
+    presentRoute(() => openLocalPreview(source, url));
+  };
+
   const handleOpenThreadTarget = (target: {
     readonly environmentId: EnvironmentId;
     readonly threadId: ThreadId;
   }) => {
     if (presentation === "sheet") {
-      navigation.goBack();
-      openLinkedThread(target);
-    } else {
-      presentRoute(() => openLinkedThread(target));
+      if (
+        openInspector(
+          { environmentId: String(environmentId), threadId: String(threadId) },
+          {
+            type: "thread",
+            environmentId: String(target.environmentId),
+            threadId: String(target.threadId),
+          },
+        )
+      ) {
+        return;
+      }
+      navigation.dispatch(
+        StackActions.replace("Thread", {
+          environmentId: String(target.environmentId),
+          threadId: String(target.threadId),
+        }),
+      );
+      return;
     }
+    presentRoute(() => openLinkedThread(target));
   };
 
   const environmentLabel =
@@ -939,14 +1026,7 @@ function ThreadDetailsSheetContent(props: ThreadDetailsSheetProps) {
                     )}`
                   : gt`Open a shell for this thread`
               }
-              onPress={() =>
-                presentRoute(() =>
-                  navigation.navigate("ThreadTerminal", {
-                    environmentId: String(environmentId),
-                    threadId: String(threadId),
-                  }),
-                )
-              }
+              onPress={() => handleOpenTerminal()}
             />
           </View>
         ) : null}
@@ -1066,14 +1146,7 @@ function ThreadDetailsSheetContent(props: ThreadDetailsSheetProps) {
         environmentId={environmentId}
         threadId={threadId}
         active={active}
-        onOpenUrl={(url) =>
-          presentRoute(() =>
-            openLocalPreview(
-              { environmentId: String(environmentId), threadId: String(threadId) },
-              url,
-            ),
-          )
-        }
+        onOpenUrl={handleOpenLocalPreview}
       />
 
       {taskList !== null ? <ThreadDetailsTasksSection plan={taskList} /> : null}
@@ -1157,6 +1230,7 @@ function ThreadDetailsSheetContent(props: ThreadDetailsSheetProps) {
       <ThreadDetailsAutomationsSection
         environmentId={environmentId}
         threadId={threadId}
+        active={active}
         onManageAll={() => presentRoute(() => openSettings(navigation, "SettingsScheduledTasks"))}
       />
 
@@ -1167,8 +1241,8 @@ function ThreadDetailsSheetContent(props: ThreadDetailsSheetProps) {
             label={gt`Used`}
             value={
               contextWindow.maxTokens != null
-                ? `${formatContextWindowTokens(contextWindow.usedTokens)} / ${formatContextWindowTokens(contextWindow.maxTokens)}`
-                : formatContextWindowTokens(contextWindow.usedTokens)
+                ? `${formatContextWindowTokens(contextWindow.usedTokens, formattingLocale)} / ${formatContextWindowTokens(contextWindow.maxTokens, formattingLocale)}`
+                : formatContextWindowTokens(contextWindow.usedTokens, formattingLocale)
             }
             percent={
               contextWindow.usedPercentage !== null
@@ -1193,9 +1267,9 @@ function ThreadDetailsSheetContent(props: ThreadDetailsSheetProps) {
         </ListSection>
       ) : null}
 
-      {usageAccounts.length > 0 ? (
+      {visibleUsageAccounts.length > 0 || httpQuotas.length > 0 ? (
         <ListSection title={gt`Usage limits`}>
-          {usageAccounts.map((account, index) => (
+          {visibleUsageAccounts.map((account, index) => (
             <AccountLimits
               key={account.id}
               dense
@@ -1213,6 +1287,18 @@ function ThreadDetailsSheetContent(props: ThreadDetailsSheetProps) {
               }
               detail={account.plan}
               limits={account.limits}
+              now={now}
+            />
+          ))}
+          {httpQuotas.map((quota, index) => (
+            <QuotaWindowLimits
+              key={quota.key}
+              dense
+              first={visibleUsageAccounts.length === 0 && index === 0}
+              driver={selectedProvider?.driver}
+              accentColor={selectedProvider?.accentColor}
+              accountLabel={quota.accountLabel}
+              window={quota.window}
               now={now}
             />
           ))}
