@@ -106,6 +106,8 @@ export function goalNowItem(
     readonly onSendCommand: (text: string, failureMessage: string) => Promise<void>;
     /** Opens the Goal's board; only a context-agent Goal has one. */
     readonly onOpenBoard?: (() => void) | undefined;
+    /** How many things the board waits for a person on. */
+    readonly boardWaiting?: number;
   },
   resolve: MessageResolver = m,
 ): ThreadNowItem {
@@ -143,6 +145,16 @@ export function goalNowItem(
             <InlineButton onClick={input.onOpenBoard}>
               <T context="opens a context-agent Goal's board">Board</T>
             </InlineButton>
+            {(input.boardWaiting ?? 0) === 0 ? null : (
+              <span data-board-waiting-count className="text-warning-foreground tabular-nums">
+                {resolve(
+                  msg("{count} waiting", {
+                    count: input.boardWaiting,
+                    $context: "how many things a context-agent Goal asks a person about",
+                  }),
+                )}
+              </span>
+            )}
             <span aria-hidden>·</span>
           </>
         )}

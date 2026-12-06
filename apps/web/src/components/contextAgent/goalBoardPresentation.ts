@@ -1,9 +1,12 @@
 import type {
   ContextAgentBoardAgent,
   ContextAgentBoardCard,
+  ContextAgentBoardSnapshot,
   ContextAgentCardFailure,
   ContextAgentCardStatus,
   ContextAgentCardStopReason,
+  ContextAgentDecisionChoice,
+  ContextAgentDecisionKind,
   ContextAgentGoalBoard,
   ContextAgentGoalMergeState,
   ContextAgentOutcomeState,
@@ -133,4 +136,67 @@ export function cardCurrentAgent(
     .filter((agent) => agent.cardId === card.id)
     .toSorted((left, right) => Date.parse(right.startedAt) - Date.parse(left.startedAt));
   return own.find((agent) => agent.status === "running") ?? own[0] ?? null;
+}
+
+/**
+ * How many things wait for a person on the board: open decisions, cards waiting for approval, and
+ * the agents' tool calls. Zero before the board was read.
+ */
+export function boardWaitingCount(snapshot: ContextAgentBoardSnapshot | null | undefined): number {
+  if (snapshot == null) return 0;
+  const approvalCards = snapshot.board?.cards.filter((card) => card.approval !== null).length ?? 0;
+  return (snapshot.decisions?.length ?? 0) + approvalCards + (snapshot.approvals?.length ?? 0);
+}
+
+export const DECISION_TITLES = {
+  IntegrationConflict: msg("The card conflicts with the Goal branch"),
+  ImpactUnclear: msg("The Goal changed; does the card still fit?"),
+  RetryExhausted: msg("Every attempt of the card failed"),
+  ProtectedBranchMerge: msg("The Goal would merge into a protected branch"),
+  MergeConflict: msg("Merging your branch into the Goal branch conflicted"),
+  FileOverlap: msg("Another Goal changed the same files"),
+} satisfies Record<ContextAgentDecisionKind, string>;
+
+/** What each answer does, as the engine's own page words it. */
+const DECISION_CHOICE_LABELS = {
+  resolved: msg("I resolved it", { $context: "answer: the person resolved a conflict" }),
+  rework: msg("Redo the card", { $context: "answer to a context-agent card's decision" }),
+  stop: msg("Stop the card", { $context: "answer to a context-agent card's decision" }),
+  continue: msg("Keep the card", { $context: "answer: the card still fits the changed Goal" }),
+  replace: msg("Replace it with a new card", {
+    $context: "answer to a context-agent card's decision",
+  }),
+  requeue: msg("Try again", { $context: "answer: put a failed context-agent card back in line" }),
+  create_pr: msg("Open a pull request", { $context: "answer to a context-agent merge decision" }),
+  manual_merge: msg("I'll merge it myself", {
+    $context: "answer to a context-agent merge decision",
+  }),
+  wait: msg("Wait for the other Goal", {
+    $context: "answer: run the card after the other Goal merges",
+  }),
+  proceed: msg("Go ahead now", { $context: "answer: run the card despite the overlap" }),
+} satisfies Record<ContextAgentDecisionChoice, string>;
+
+/** Where an answer does something else for one kind of decision. */
+const KIND_CHOICE_LABELS: Partial<
+  Record<ContextAgentDecisionKind, Partial<Record<ContextAgentDecisionChoice, string>>>
+> = {
+  IntegrationConflict: {
+    resolved: msg("I resolved it; check again", {
+      $context: "answer: the person resolved the card's conflict",
+    }),
+  },
+  MergeConflict: {
+    resolved: msg("I resolved it; merge again", {
+      $context: "answer: the person resolved the merge conflict",
+    }),
+    stop: msg("Stop merging by itself", { $context: "answer to a context-agent merge decision" }),
+  },
+};
+
+export function decisionChoiceLabel(
+  kind: ContextAgentDecisionKind,
+  choice: ContextAgentDecisionChoice,
+): string {
+  return KIND_CHOICE_LABELS[kind]?.[choice] ?? DECISION_CHOICE_LABELS[choice];
 }
