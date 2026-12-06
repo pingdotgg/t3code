@@ -50,24 +50,18 @@ const AUTH_BRAND_LOGO = (
   </View>
 );
 
-const OAUTH_PROVIDER_ROWS: ReadonlyArray<
-  ReadonlyArray<{
-    readonly id: AuthOAuthProvider;
-    readonly label: string;
-    readonly strategy: SupportedOAuthStrategy;
-  }>
-> = [
-  [
-    // oxlint-disable-next-line t3code/no-untranslated-copy -- identity provider brand name
-    { id: "apple", label: "Apple", strategy: "oauth_apple" },
-    { id: "github", label: "GitHub", strategy: "oauth_github" },
-  ],
-  [
-    // oxlint-disable-next-line t3code/no-untranslated-copy -- identity provider brand name
-    { id: "google", label: "Google", strategy: "oauth_google" },
-    // oxlint-disable-next-line t3code/no-untranslated-copy -- identity provider brand name
-    { id: "microsoft", label: "Microsoft", strategy: "oauth_microsoft" },
-  ],
+const OAUTH_PROVIDERS: ReadonlyArray<{
+  readonly id: AuthOAuthProvider;
+  readonly label: string;
+  readonly strategy: SupportedOAuthStrategy;
+}> = [
+  // oxlint-disable-next-line t3code/no-untranslated-copy -- identity provider brand name
+  { id: "apple", label: "Apple", strategy: "oauth_apple" },
+  { id: "github", label: "GitHub", strategy: "oauth_github" },
+  // oxlint-disable-next-line t3code/no-untranslated-copy -- identity provider brand name
+  { id: "google", label: "Google", strategy: "oauth_google" },
+  // oxlint-disable-next-line t3code/no-untranslated-copy -- identity provider brand name
+  { id: "microsoft", label: "Microsoft", strategy: "oauth_microsoft" },
 ];
 
 function userInitials(name: string | null | undefined, email: string | null | undefined): string {
@@ -408,50 +402,42 @@ function SignInAccountScreen(props: {
 
           {step.kind === "start" ? (
             <>
-              <View collapsable={false} className="gap-2.5">
+              <View collapsable={false} className="gap-2">
                 <Text textRole="footnote" className="font-t3-medium text-foreground-muted">
                   {gt`Continue with`}
                 </Text>
-                <View collapsable={false} className="gap-2.5">
-                  {OAUTH_PROVIDER_ROWS.map((row) => (
-                    <View
-                      key={row.map((provider) => provider.id).join("-")}
-                      collapsable={false}
-                      className="flex-row gap-2.5"
-                    >
-                      {row.map((provider) => {
-                        const isLoading = activeOAuth === provider.id;
-                        return (
-                          <Pressable
-                            key={provider.id}
-                            accessibilityRole="button"
-                            accessibilityLabel={gt`Continue with ${{ provider: provider.label }}`}
-                            accessibilityState={{ disabled: busy, busy: isLoading }}
-                            disabled={busy || !isSignInLoaded}
-                            onPress={() =>
-                              void handleOAuthPress(provider.id, provider.label, provider.strategy)
-                            }
-                            className="min-h-11.5 flex-1 flex-row items-center justify-center gap-2.5 rounded-[10px] border border-border bg-card px-3 active:bg-subtle-strong disabled:opacity-50"
-                          >
-                            {isLoading ? (
-                              <AppActivityIndicator
-                                colorClassName="accent-foreground-muted"
-                                size="small"
-                              />
-                            ) : (
-                              <AuthProviderIcon provider={provider.id} size={18} />
-                            )}
-                            <Text
-                              className="font-t3-medium text-[15px] text-foreground"
-                              numberOfLines={1}
-                            >
-                              {provider.label}
-                            </Text>
-                          </Pressable>
-                        );
-                      })}
-                    </View>
-                  ))}
+                <View collapsable={false} className="gap-2">
+                  {OAUTH_PROVIDERS.map((provider) => {
+                    const isLoading = activeOAuth === provider.id;
+                    return (
+                      <Pressable
+                        key={provider.id}
+                        accessibilityRole="button"
+                        accessibilityLabel={gt`Continue with ${{ provider: provider.label }}`}
+                        accessibilityState={{ disabled: busy, busy: isLoading }}
+                        disabled={busy || !isSignInLoaded}
+                        onPress={() =>
+                          void handleOAuthPress(provider.id, provider.label, provider.strategy)
+                        }
+                        className="min-h-11.5 w-full flex-row items-center gap-3 rounded-[10px] border border-border bg-card px-3.5 active:bg-subtle-strong disabled:opacity-50"
+                      >
+                        {isLoading ? (
+                          <AppActivityIndicator
+                            colorClassName="accent-foreground-muted"
+                            size="small"
+                          />
+                        ) : (
+                          <AuthProviderIcon provider={provider.id} size={18} />
+                        )}
+                        <Text
+                          className="min-w-0 flex-1 font-t3-medium text-[15px] text-foreground"
+                          numberOfLines={1}
+                        >
+                          {provider.label}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
                 </View>
               </View>
 
