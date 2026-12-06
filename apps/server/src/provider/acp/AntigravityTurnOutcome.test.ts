@@ -550,6 +550,64 @@ describe("watchAntigravityPromptOutcome", () => {
       }
       const unlockedCheck = yield* watchAntigravityPromptOutcome(profileDirectory, sessionId);
       assert.isUndefined(unlockedCheck.baselineUnavailable);
+      // Historical wake planner responses excluded via ignoreTurnEvidenceAtOrBefore / minTurnStartIndex
+      // must not make a new user turn's first 404 (or a subsequent steer's 404) look resumable.
+      const wakeBoundedCheck = yield* watchAntigravityPromptOutcome(profileDirectory, sessionId);
+      appendSteps([
+        [PLANNER_RESPONSE, reply],
+        [ERROR_MESSAGE, BAD_GATEWAY_ERROR],
+      ]);
+      const wakeError = yield* wakeBoundedCheck({ stopReason: "end_turn" });
+      const wakeErrorIdx =
+        wakeError !== undefined && wakeError !== "completed" ? wakeError.evidenceId : undefined;
+      assert.isDefined(wakeErrorIdx);
+      appendSteps([
+        [USER_INPUT, input],
+        [ERROR_MESSAGE, NOT_FOUND_ERROR],
+      ]);
+      const newTurn404 = yield* wakeBoundedCheck(
+        { stopReason: "end_turn" },
+        { ignoreErrorAtOrBefore: wakeErrorIdx, ignoreTurnEvidenceAtOrBefore: wakeErrorIdx },
+      );
+      assert.isDefined(newTurn404);
+      assert.notEqual(newTurn404, "completed");
+      if (newTurn404 !== undefined && newTurn404 !== "completed") {
+        assert.equal(newTurn404.failure.code, "NOT_FOUND");
+        assert.isUndefined(newTurn404.resumeWith);
+      }
+      const steeredWithoutTurnProgress = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        sessionId,
+        { baseCheck: wakeBoundedCheck, minTurnStartIndex: wakeErrorIdx },
+      );
+      appendSteps([
+        [USER_INPUT, input],
+        [ERROR_MESSAGE, NOT_FOUND_ERROR],
+      ]);
+      const steerBeforeAnswer404 = yield* steeredWithoutTurnProgress({ stopReason: "end_turn" });
+      assert.isDefined(steerBeforeAnswer404);
+      assert.notEqual(steerBeforeAnswer404, "completed");
+      if (steerBeforeAnswer404 !== undefined && steerBeforeAnswer404 !== "completed") {
+        assert.equal(steerBeforeAnswer404.failure.code, "NOT_FOUND");
+        assert.isUndefined(steerBeforeAnswer404.resumeWith);
+      }
+      appendSteps([[PLANNER_RESPONSE, reply]]);
+      const steeredAfterTurnProgress = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        sessionId,
+        { baseCheck: wakeBoundedCheck, minTurnStartIndex: wakeErrorIdx },
+      );
+      appendSteps([
+        [USER_INPUT, input],
+        [ERROR_MESSAGE, NOT_FOUND_ERROR],
+      ]);
+      const steerAfterAnswer404 = yield* steeredAfterTurnProgress({ stopReason: "end_turn" });
+      assert.isDefined(steerAfterAnswer404);
+      assert.notEqual(steerAfterAnswer404, "completed");
+      if (steerAfterAnswer404 !== undefined && steerAfterAnswer404 !== "completed") {
+        assert.equal(steerAfterAnswer404.failure.code, "NOT_FOUND");
+        assert.equal(steerAfterAnswer404.resumeWith, "continue");
+      }
       // A later planner response after a 404 must not retroactively mark that 404 as resumable.
       const earlyNotFound = yield* turn([
         [USER_INPUT, input],

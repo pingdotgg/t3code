@@ -142,7 +142,12 @@ const parseStep = (
 
 // The final step is the current prompt's own; whether the model answered spans the whole turn.
 const inspectStepsAfter =
-  (startIndex: number, turnStartIndex: number, ignoreErrorAtOrBefore?: number) =>
+  (
+    startIndex: number,
+    turnStartIndex: number,
+    ignoreErrorAtOrBefore?: number,
+    ignoreTurnEvidenceAtOrBefore?: number,
+  ) =>
   (database: NodeSqlite.DatabaseSync): StepInspection | undefined => {
     const hasStatus =
       database.prepare("SELECT 1 FROM pragma_table_info('steps') WHERE name = 'status'").get() !==
@@ -159,6 +164,10 @@ const inspectStepsAfter =
       ignoreErrorAtOrBefore === undefined
         ? startIndex
         : Math.max(startIndex, ignoreErrorAtOrBefore);
+    const effectiveTurnStartIndex =
+      ignoreTurnEvidenceAtOrBefore === undefined
+        ? turnStartIndex
+        : Math.max(turnStartIndex, ignoreTurnEvidenceAtOrBefore);
     const errorRow =
       newestRow.type === ERROR_STEP_TYPE && newestRow.idx > errorLowerBound
         ? newestRow
@@ -170,7 +179,7 @@ const inspectStepsAfter =
     const reachedModelBefore = (stepIndex: number) =>
       database
         .prepare("SELECT 1 FROM steps WHERE idx > ? AND idx < ? AND step_type = ? LIMIT 1")
-        .get(turnStartIndex, stepIndex, PLANNER_RESPONSE_STEP_TYPE) !== undefined;
+        .get(effectiveTurnStartIndex, stepIndex, PLANNER_RESPONSE_STEP_TYPE) !== undefined;
     const newest = parseStep(
       newestRow,
       newestRow.type === ERROR_STEP_TYPE ? reachedModelBefore(newestRow.idx) : false,
@@ -348,6 +357,7 @@ type PromptOutcomeCheck = ((
     readonly retired?: boolean;
     readonly reportProgress?: boolean;
     readonly ignoreErrorAtOrBefore?: number;
+    readonly ignoreTurnEvidenceAtOrBefore?: number;
   },
 ) => Effect.Effect<ReturnType<typeof turnFailure> | "completed">) & {
   readonly baselineUnavailable?: boolean;
@@ -361,7 +371,7 @@ interface PromptBaseline {
 }
 
 // Where each check's prompt started, so a prompt-steer can read the whole turn.
-const promptBaselines = new WeakMap<PromptOutcomeCheck, PromptBaseline>();
+const promptBaselines = new WeakMap<object, PromptBaseline>();
 
 /**
  * Antigravity reports an upstream API failure as a chat message and `end_turn`. Its
@@ -372,7 +382,12 @@ const promptBaselines = new WeakMap<PromptOutcomeCheck, PromptBaseline>();
 export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.watch")(function* (
   profileDirectory: string,
   sessionId: string,
-  turnStart?: PromptOutcomeCheck,
+  turnStart?:
+    | PromptOutcomeCheck
+    | {
+        readonly baseCheck?: unknown;
+        readonly minTurnStartIndex?: number;
+      },
 ) {
   const typedOnly: PromptOutcomeCheck = Object.assign(
     (result: EffectAcpSchema.PromptResponse) =>
@@ -416,8 +431,12 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
     return typedOnly;
   }
   // A turn baseline from an earlier copy of this session's log has no bearing on this one.
-  const turnBaseline = turnStart === undefined ? undefined : promptBaselines.get(turnStart);
-  const turnStartIndex =
+  const rawTurnStart =
+    turnStart !== undefined && "baseCheck" in turnStart && typeof turnStart.baseCheck === "function"
+      ? turnStart.baseCheck
+      : turnStart;
+  const turnBaseline = rawTurnStart === undefined ? undefined : promptBaselines.get(rawTurnStart);
+  const matchedTurnBaseline =
     turnBaseline !== undefined &&
     turnBaseline.root === before.root &&
     turnBaseline.sessionId === sessionId &&
@@ -425,15 +444,22 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
     (turnBaseline.identity === undefined ||
       (before.identity !== undefined &&
         turnBaseline.identity.dev === before.identity.dev &&
-        turnBaseline.identity.ino === before.identity.ino))
-      ? turnBaseline.startIndex
-      : startIndex;
+        turnBaseline.identity.ino === before.identity.ino));
+  const baseTurnStartIndex = matchedTurnBaseline ? turnBaseline.startIndex : startIndex;
+  const turnStartIndex =
+    matchedTurnBaseline &&
+    turnStart !== undefined &&
+    "minTurnStartIndex" in turnStart &&
+    typeof turnStart.minTurnStartIndex === "number"
+      ? Math.min(startIndex, Math.max(baseTurnStartIndex, turnStart.minTurnStartIndex))
+      : baseTurnStartIndex;
   const check: PromptOutcomeCheck = Effect.fn("AntigravityTurnOutcome.check")(function* (
     result: EffectAcpSchema.PromptResponse,
     options?: {
       readonly retired?: boolean;
       readonly reportProgress?: boolean;
       readonly ignoreErrorAtOrBefore?: number;
+      readonly ignoreTurnEvidenceAtOrBefore?: number;
     },
   ) {
     // The same file as before the prompt, or one this prompt created, still unlinked.
@@ -448,7 +474,12 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
     const inspection = sameFile
       ? yield* readSteps(
           after.path,
-          inspectStepsAfter(startIndex, turnStartIndex, options?.ignoreErrorAtOrBefore),
+          inspectStepsAfter(
+            startIndex,
+            turnStartIndex,
+            options?.ignoreErrorAtOrBefore,
+            options?.ignoreTurnEvidenceAtOrBefore,
+          ),
         ).pipe(
           Effect.tapError(() =>
             Effect.logWarning("Could not read the Antigravity session log after the prompt."),

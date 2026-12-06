@@ -9669,9 +9669,13 @@ describe("AcpAdapterV2", () => {
     "immediate",
     "immediate pending retry",
     "retry baseline read",
+    "competing user steer",
+    "cancelled competing user steer resumes retry",
     "deferred",
   ] as const)("Stop during %s outcome retry settles immediately and allows the next turn", (mode) =>
     Effect.gen(function* () {
+      const isCompetingSteerMode =
+        mode === "competing user steer" || mode === "cancelled competing user steer resumes retry";
       const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
       const idAllocator = yield* IdAllocator.IdAllocatorV2;
       const selfInvocation = yield* resolveSelfInvocation();
@@ -9715,7 +9719,7 @@ describe("AcpAdapterV2", () => {
             : {}),
           watchPromptOutcome: () => {
             const watchIndex = ++watchCalls;
-            if (mode === "retry baseline read" && watchIndex === 2) {
+            if ((mode === "retry baseline read" || isCompetingSteerMode) && watchIndex === 2) {
               return Deferred.succeed(retryWatchEntered, undefined).pipe(
                 Effect.andThen(Deferred.await(retryWatchRelease)),
                 Effect.as(() => Effect.succeed("completed" as const)),
@@ -9837,6 +9841,54 @@ describe("AcpAdapterV2", () => {
           requestRuntimeRestart: true,
         });
         yield* Deferred.succeed(retryWatchRelease, undefined);
+      } else if (isCompetingSteerMode) {
+        // User steer starts preparing while Prompt 1's 404 outcome read runs.
+        yield* Deferred.await(outcomeCheckEntered);
+        const steerFiber = yield* runtime
+          .steerTurn({
+            threadId,
+            runId: RunId.make(`run:${threadId}:1`),
+            providerThread,
+            providerTurnId: turn1Id,
+            message: {
+              createdBy: "user",
+              creationSource: "web",
+              messageId: MessageId.make("msg-competing-user-steer"),
+              text: "Competing user steer",
+              attachments: [],
+            },
+          })
+          .pipe(Effect.forkScoped);
+        // Let steerFiber enter acquireUseRelease (incrementing pendingUserSteers) before releasing
+        // Prompt 1's 404 check, so automatic retry yields and steerFiber enters watchPromptOutcome.
+        yield* Effect.yieldNow;
+        yield* Deferred.succeed(outcomeCheckRelease, undefined);
+        yield* Deferred.await(retryWatchEntered);
+        if (mode === "competing user steer") {
+          yield* runtime.interruptTurn({
+            providerThread,
+            providerTurnId: turn1Id,
+            requestRuntimeRestart: true,
+          });
+          yield* Deferred.succeed(retryWatchRelease, undefined);
+          assert.isTrue(Exit.isFailure(yield* Fiber.await(steerFiber)));
+        } else {
+          // Cancelling the competing user steer before commit must resume the automatic 404 retry.
+          yield* Fiber.interrupt(steerFiber);
+          yield* Deferred.succeed(retryWatchRelease, undefined);
+          while (true) {
+            const event = yield* Queue.take(events);
+            if (event.type === "turn.terminal" && event.providerTurnId === turn1Id) {
+              assert.equal(event.status, "completed");
+              break;
+            }
+          }
+          assert.isTrue(
+            promptTexts.includes("continue"),
+            "automatic 404 retry must resume when a competing user steer aborts before commit",
+          );
+          return;
+        }
       } else {
         if (mode === "deferred") {
           yield* Deferred.await(deferredArmed);
@@ -9902,14 +9954,20 @@ describe("AcpAdapterV2", () => {
     "wake failure written between snapshot and baseline",
     "continuous wake traffic bounds admission",
     "pending wake usage check finishing after admission timeout",
+    "steered continuation retires unsettled preserved wake check",
     "handoff budget is shared across pending wake check and outcome read",
+    "async wake 502 published after pre-watch budget bounds user turn",
     "unavailable refresh retains working watcher and preserves turn baseline",
   ] as const)("preserves a wake failure for the queued continuation (%s)", (mode) =>
     Effect.gen(function* () {
       const isPendingUsageAfterTimeoutMode =
         mode === "pending wake usage check finishing after admission timeout";
+      const isSteeredPreservedContinuationMode =
+        mode === "steered continuation retires unsettled preserved wake check";
       const isSharedBudgetMode =
         mode === "handoff budget is shared across pending wake check and outcome read";
+      const isAsyncPublishedWake502Mode =
+        mode === "async wake 502 published after pre-watch budget bounds user turn";
       const isUnavailableRefreshRealSqliteMode =
         mode === "unavailable refresh retains working watcher and preserves turn baseline";
       const isContinuousWakeTrafficMode = mode === "continuous wake traffic bounds admission";
@@ -9987,8 +10045,13 @@ describe("AcpAdapterV2", () => {
           capabilities: AcpProviderCapabilitiesV2,
           enablePostSettleContinuation: true,
           deferFinalizeForBackgroundWork: true,
-          replyEndsWithUsageUpdate: isPendingUsageAfterTimeoutMode || isSharedBudgetMode,
-          steersWithPrompt: () => isUnavailableRefreshRealSqliteMode,
+          replyEndsWithUsageUpdate:
+            isPendingUsageAfterTimeoutMode ||
+            isSteeredPreservedContinuationMode ||
+            isSharedBudgetMode ||
+            isAsyncPublishedWake502Mode,
+          steersWithPrompt: () =>
+            isUnavailableRefreshRealSqliteMode || isSteeredPreservedContinuationMode,
           rewriteUserText: (text, turnInput) =>
             mode === "prompt preparation" && turnInput.providerTurnOrdinal === 2
               ? Deferred.succeed(pauseEntered, undefined).pipe(
@@ -10044,8 +10107,17 @@ describe("AcpAdapterV2", () => {
               }
               return watchAntigravityPromptOutcome(realProfileDir!, realSessionId, turnStart);
             }
-            if (isPendingUsageAfterTimeoutMode && id === 2) {
+            if (
+              (isPendingUsageAfterTimeoutMode || isSteeredPreservedContinuationMode) &&
+              id === 2
+            ) {
               return Deferred.succeed(pauseEntered, undefined).pipe(Effect.andThen(Effect.never));
+            }
+            if (isAsyncPublishedWake502Mode && id === 3) {
+              // Refresh after async wake 502 is unavailable -> adapter must retain id===2 bounded by evidenceId 5.
+              return Effect.succeed(
+                Object.assign(() => Effect.undefined, { baselineUnavailable: true as const }),
+              );
             }
             if (mode === "outcome baseline capture" && id === 2) {
               return Deferred.succeed(pauseEntered, undefined).pipe(
@@ -10078,8 +10150,11 @@ describe("AcpAdapterV2", () => {
             if (id === 2) {
               turn2BaselineSawWakeFailure = baselineSawWakeFailure;
             }
-            return Effect.succeed(() => {
-              if (id === 1 && isPendingUsageAfterTimeoutMode) {
+            return Effect.succeed((_result, checkOptions) => {
+              if (
+                id === 1 &&
+                (isPendingUsageAfterTimeoutMode || isSteeredPreservedContinuationMode)
+              ) {
                 firstWatchChecks += 1;
                 if (firstWatchChecks === 1) {
                   return Effect.succeed("completed" as const);
@@ -10092,6 +10167,48 @@ describe("AcpAdapterV2", () => {
                     evidenceId: 3,
                   }),
                 );
+              }
+              if (isAsyncPublishedWake502Mode) {
+                if (id === 1) {
+                  firstWatchChecks += 1;
+                  if (firstWatchChecks === 1) {
+                    return Effect.succeed("completed" as const);
+                  }
+                  if (firstWatchChecks === 2) {
+                    // Pending wake check exceeds the 3.5s pre-watch reserve and publishes 502 at 4.0s
+                    // via its async callback before reconcileWakeFailureAfterBaseline resumes.
+                    return Deferred.succeed(pendingUsageEntered, undefined).pipe(
+                      Effect.andThen(Effect.sleep("4 seconds")),
+                      Effect.tap(() =>
+                        Effect.sync(() => {
+                          wakeFailed = true;
+                        }),
+                      ),
+                      Effect.as({
+                        failure: badGateway,
+                        threadDisposition: "reusable" as const,
+                        evidenceId: 5,
+                      }),
+                    );
+                  }
+                  return Effect.succeed({
+                    failure: badGateway,
+                    threadDisposition: "reusable" as const,
+                    evidenceId: 5,
+                  });
+                }
+                if (id === 2) {
+                  const ignoreAtOrBefore = checkOptions?.ignoreErrorAtOrBefore;
+                  return Effect.succeed(
+                    wakeFailed && (ignoreAtOrBefore === undefined || ignoreAtOrBefore < 5)
+                      ? ({
+                          failure: badGateway,
+                          threadDisposition: "reusable" as const,
+                          evidenceId: 5,
+                        } as const)
+                      : ("completed" as const),
+                  );
+                }
               }
               if (id === 1 && isSharedBudgetMode) {
                 firstWatchChecks += 1;
@@ -10229,6 +10346,17 @@ describe("AcpAdapterV2", () => {
                     yield* Deferred.succeed(turn2RetryPromptStarted, undefined);
                     return { stopReason: "end_turn" as const };
                   }
+                  if (isContinuousWakeTrafficMode && promptCalls === 2) {
+                    yield* sessionUpdateHandler!({
+                      sessionId: "mock-session-1",
+                      update: {
+                        sessionUpdate: "agent_message_chunk",
+                        content: { type: "text", text: "Answer 2" },
+                      },
+                    });
+                    yield* Deferred.succeed(turn2PromptStarted, undefined);
+                    return yield* Deferred.await(turn2PromptGate);
+                  }
                   if (promptCalls === 2) {
                     yield* sessionUpdateHandler!({
                       sessionId: "mock-session-1",
@@ -10237,6 +10365,20 @@ describe("AcpAdapterV2", () => {
                         content: { type: "text", text: "Answer 2" },
                       },
                     });
+                  }
+                  if (isSteeredPreservedContinuationMode && promptCalls === 3) {
+                    yield* sessionUpdateHandler!({
+                      sessionId: "mock-session-1",
+                      update: {
+                        sessionUpdate: "agent_message_chunk",
+                        content: { type: "text", text: "Clean steered continuation reply" },
+                      },
+                    });
+                    yield* sessionUpdateHandler!({
+                      sessionId: "mock-session-1",
+                      update: { sessionUpdate: "usage_update", size: 100, used: 20 },
+                    });
+                    return { stopReason: "end_turn" as const };
                   }
                   return { stopReason: "end_turn" as const };
                 }),
@@ -10303,9 +10445,9 @@ describe("AcpAdapterV2", () => {
       );
       assert.equal((yield* awaitTurnEvents(1)).terminal.status, "completed");
 
-      if (isPendingUsageAfterTimeoutMode) {
+      if (isPendingUsageAfterTimeoutMode || isSteeredPreservedContinuationMode) {
         // Turn 2 stalls in watchPromptOutcome; at 4.5s a wake usage_update starts an async check,
-        // at 5.0s Turn 2's admission budget expires, and at 5.1s the check finishes with 502.
+        // at 5.0s Turn 2's admission budget expires, and the check stays alive for continuation.
         const userTurnFiber = yield* runtime
           .startTurn(
             makeTurnInput({
@@ -10335,9 +10477,41 @@ describe("AcpAdapterV2", () => {
         assert.lengthOf(continuationOffers, 1);
         yield* TestClock.adjust("500 millis");
         yield* Fiber.join(userTurnFiber);
-        yield* TestClock.adjust("100 millis");
-        yield* Deferred.succeed(pendingUsageRelease, undefined);
-        yield* TestClock.adjust("50 millis");
+        if (isPendingUsageAfterTimeoutMode) {
+          yield* TestClock.adjust("100 millis");
+          yield* Deferred.succeed(pendingUsageRelease, undefined);
+          yield* TestClock.adjust("50 millis");
+        }
+      } else if (isAsyncPublishedWake502Mode) {
+        // Pending wake check takes 4.0s (> 3.5s pre-watch reserve) and publishes 502 at evidenceId 5
+        // via its async callback; Turn 2 must still capture its baseline and bound it past 5.
+        yield* sessionUpdateHandler!({
+          sessionId: "mock-session-1",
+          update: {
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: "502 Bad Gateway" },
+          },
+        });
+        yield* sessionUpdateHandler!({
+          sessionId: "mock-session-1",
+          update: { sessionUpdate: "usage_update", size: 100, used: 10 },
+        });
+        yield* Deferred.await(pendingUsageEntered);
+        assert.lengthOf(continuationOffers, 1);
+        const userTurnFiber = yield* runtime
+          .startTurn(
+            makeTurnInput({
+              threadId,
+              providerThread,
+              instanceId,
+              runtimePolicy,
+              now: yield* DateTime.now,
+              ordinal: 2,
+            }),
+          )
+          .pipe(Effect.forkScoped);
+        yield* TestClock.adjust("5 seconds");
+        yield* Fiber.join(userTurnFiber);
       } else if (isSharedBudgetMode) {
         // Pending usage check takes 4.9s and follow-up snapshot hangs; admission must finish within 5s.
         yield* sessionUpdateHandler!({
@@ -10418,17 +10592,27 @@ describe("AcpAdapterV2", () => {
           );
         }
         if (isContinuousWakeTrafficMode) {
+          assert.isAtLeast(
+            watchCalls,
+            4,
+            "continuous wake traffic must exhaust optimistic attempts and reach serialized fallback",
+          );
           assert.isAtMost(
             watchCalls,
             5,
             "continuous wake traffic must bound optimistic retries and finish serialized attach",
           );
-          // Verify Stop (acquiring runtimeTransitionPermit) succeeds immediately after bounded admission.
+          yield* Deferred.await(turn2PromptStarted);
+          // Verify Stop interrupts the still-live Turn 2 immediately after bounded admission.
           const turn2Id = idAllocator.derive.providerTurn({
             driver: ACP_TEST_DRIVER,
             nativeTurnId: acpScopedNativeId(instanceId, "mock-session-1:turn:2"),
           });
-          yield* runtime.interruptTurn({ providerThread, providerTurnId: turn2Id });
+          const stopFiber = yield* runtime
+            .interruptTurn({ providerThread, providerTurnId: turn2Id })
+            .pipe(Effect.forkScoped);
+          yield* Deferred.succeed(turn2PromptGate, { stopReason: "cancelled" });
+          yield* Fiber.join(stopFiber);
         }
         if (isUnavailableRefreshRealSqliteMode) {
           yield* Deferred.await(turn2PromptStarted);
@@ -10488,7 +10672,15 @@ describe("AcpAdapterV2", () => {
 
       const turn2 = yield* awaitTurnEvents(2);
       if (isContinuousWakeTrafficMode) {
-        assert.oneOf(turn2.terminal.status, ["completed", "interrupted"]);
+        assert.equal(turn2.terminal.status, "interrupted");
+        const turn2Assistant = turn2.events.findLast(
+          (event) => event.type === "message.updated" && event.message.role === "assistant",
+        );
+        assert.equal(
+          turn2Assistant?.type === "message.updated" ? turn2Assistant.message.text : null,
+          "Answer 2",
+          "pre-attach wakes queued behind serialized fallback must not leak into Turn 2's answer",
+        );
         return;
       }
       assert.equal(turn2.terminal.status, "completed");
@@ -10517,6 +10709,48 @@ describe("AcpAdapterV2", () => {
           messageText: "Background task completed.",
         }),
       );
+      if (isSteeredPreservedContinuationMode) {
+        // Keep Continuation Turn 3 open (replyOpen = true -> 2-minute quiet limit) and steer it
+        // while the preserved historical wake check is STILL pending. Once the steer commits,
+        // releasing the preserved check with 502 must not fail the clean steered reply.
+        yield* sessionUpdateHandler!({
+          sessionId: "mock-session-1",
+          update: {
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: "Continuation still open" },
+          },
+        });
+        const turn3Id = idAllocator.derive.providerTurn({
+          driver: ACP_TEST_DRIVER,
+          nativeTurnId: acpScopedNativeId(instanceId, "mock-session-1:turn:3"),
+        });
+        const steerFiber = yield* runtime
+          .steerTurn({
+            threadId,
+            runId: RunId.make(`run:${threadId}:3`),
+            providerThread,
+            providerTurnId: turn3Id,
+            message: {
+              createdBy: "user",
+              creationSource: "web",
+              messageId: MessageId.make("msg-steer-preserved-continuation"),
+              text: "Steer continuation before old wake check resolves",
+              attachments: [],
+            },
+          })
+          .pipe(Effect.forkScoped);
+        yield* TestClock.adjust("5 seconds");
+        yield* Fiber.join(steerFiber);
+        yield* Deferred.succeed(pendingUsageRelease, undefined);
+        yield* TestClock.adjust("3 seconds");
+        const steeredContinued = yield* awaitTurnEvents(3);
+        assert.equal(
+          steeredContinued.terminal.status,
+          "completed",
+          "retired preserved wake check resolving late must not fail a clean steered continuation",
+        );
+        return;
+      }
       yield* TestClock.adjust("3 seconds");
       if (mode === "live check timeout") {
         yield* TestClock.adjust("10 seconds");
@@ -11260,10 +11494,14 @@ describe("AcpAdapterV2", () => {
     "chunks spanning steer with usage_update",
     "wire settled chunks spanning steer with usage_update",
     "404 arriving during steer baseline capture with usage_update",
+    "404 arriving during steer baseline consuming deadline with usage_update",
   ] as const)("separates failed 404 text when a user steer races settlement (%s)", (mode) =>
     Effect.gen(function* () {
+      const is404DuringSteerBaselineDeadlineMode =
+        mode === "404 arriving during steer baseline consuming deadline with usage_update";
       const is404DuringSteerBaselineMode =
-        mode === "404 arriving during steer baseline capture with usage_update";
+        mode === "404 arriving during steer baseline capture with usage_update" ||
+        is404DuringSteerBaselineDeadlineMode;
       const isUnresolvedPreExistingUsageMode =
         mode === "deferred with unresolved pre-existing usage_update check" ||
         mode === "deferred with unresolved usage_update check despite known prior failure";
@@ -11576,7 +11814,13 @@ describe("AcpAdapterV2", () => {
           sessionId: "mock-session-1",
           update: { sessionUpdate: "usage_update", size: 100, used: 10 },
         });
-        yield* Deferred.succeed(steerBaselineRelease, undefined);
+        if (is404DuringSteerBaselineDeadlineMode) {
+          // Consume the entire 5s steer preparation deadline so post-baseline reconcile is skipped;
+          // commit must still conservatively avoid promoting the unverified 404 reply to final_answer.
+          yield* TestClock.adjust("5 seconds");
+        } else {
+          yield* Deferred.succeed(steerBaselineRelease, undefined);
+        }
         yield* Fiber.join(steerFiber);
       } else if (isUnresolvedPreExistingUsageMode) {
         const steerFiber = yield* steerEffect.pipe(Effect.forkScoped);
@@ -11970,9 +12214,12 @@ describe("AcpAdapterV2", () => {
     "prior failure stays isolated",
     "prior failure stays isolated on mid-precheck completion",
     "prior 502 with clean wake output during precheck",
+    "confirmed usage progress clears tentative 502 when finalize check is unavailable",
     "permission request wake",
   ] as const)("handles a wake arriving during a soft interrupt's baseline read (%s)", (mode) =>
     Effect.gen(function* () {
+      const isConfirmedUsageClearsTentative502Mode =
+        mode === "confirmed usage progress clears tentative 502 when finalize check is unavailable";
       const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
       const idAllocator = yield* IdAllocator.IdAllocatorV2;
       const selfInvocation = yield* resolveSelfInvocation();
@@ -11999,6 +12246,7 @@ describe("AcpAdapterV2", () => {
         mode === "prior failure stays isolated" ||
         mode === "prior failure stays isolated on mid-precheck completion" ||
         mode === "prior 502 with clean wake output during precheck" ||
+        isConfirmedUsageClearsTentative502Mode ||
         mode === "same-shape wake failure with new evidenceId";
       let wakeFailed = false;
       const isRealAntigravityBusyMode =
@@ -12044,6 +12292,7 @@ describe("AcpAdapterV2", () => {
       const pausesDuringPrecheck =
         mode === "prior failure stays isolated on mid-precheck completion" ||
         mode === "prior 502 with clean wake output during precheck" ||
+        isConfirmedUsageClearsTentative502Mode ||
         mode === "wake 502 during precheck before error chunk" ||
         mode === "wake 502 during precheck steered before deferred settlement" ||
         mode === "wake 502 during precheck steered before late error chunk and usage_update" ||
@@ -12121,7 +12370,7 @@ describe("AcpAdapterV2", () => {
           capabilities: AcpProviderCapabilitiesV2,
           enablePostSettleContinuation: true,
           deferFinalizeForBackgroundWork: true,
-          replyEndsWithUsageUpdate: isSteeredPrecheck502,
+          replyEndsWithUsageUpdate: isSteeredPrecheck502 || isConfirmedUsageClearsTentative502Mode,
           steersWithPrompt: () => isSteeredPrecheck502 || isResumable404Wake,
           ...(isSteeredPrecheck502
             ? {
@@ -12206,11 +12455,13 @@ describe("AcpAdapterV2", () => {
               ) {
                 return Effect.never;
               }
+              let postBaselineChecks = 0;
               const checkAfterBaseline = (
                 _result: EffectAcpSchema.PromptResponse,
                 checkOptions?: { readonly retired?: boolean; readonly reportProgress?: boolean },
               ) =>
                 Effect.sync(() => {
+                  postBaselineChecks += 1;
                   if (mode === "wake failure during executedModel" && wakeFailed) {
                     return { failure: badGateway, threadDisposition: "reusable" } as const;
                   }
@@ -12222,6 +12473,12 @@ describe("AcpAdapterV2", () => {
                   ) {
                     // Matches SQLite: wake error landed before baseline S_2, so no newer step exists after S_2.
                     return undefined;
+                  }
+                  if (isConfirmedUsageClearsTentative502Mode) {
+                    // Usage check confirms newer planner progress, then SQLite is unavailable at finalize.
+                    return postBaselineChecks === 1 && checkOptions?.reportProgress === true
+                      ? ("completed" as const)
+                      : undefined;
                   }
                   if (mode === "prior 502 with clean wake output during precheck") {
                     return checkOptions?.reportProgress === true && postBaselineCleanStepAppended
@@ -12283,7 +12540,8 @@ describe("AcpAdapterV2", () => {
                             mode ===
                               "wake 502 recorded before baseline read with notifications after soft interrupt"
                           ? { evidenceId: 4 }
-                          : mode === "prior 502 with clean wake output during precheck"
+                          : mode === "prior 502 with clean wake output during precheck" ||
+                              isConfirmedUsageClearsTentative502Mode
                             ? { evidenceId: 3 }
                             : {}),
                     } as const)
@@ -12740,7 +12998,24 @@ describe("AcpAdapterV2", () => {
       const isIsolatedPriorFailure =
         mode === "prior failure stays isolated" ||
         mode === "prior failure stays isolated on mid-precheck completion" ||
-        mode === "prior 502 with clean wake output during precheck";
+        mode === "prior 502 with clean wake output during precheck" ||
+        isConfirmedUsageClearsTentative502Mode;
+      if (isConfirmedUsageClearsTentative502Mode) {
+        // Emit clean wake reply + usage_update so the usage check confirms progress and clears
+        // the tentative 502 even though finalize's subsequent SQLite check returns undefined.
+        yield* sessionUpdateHandler!({
+          sessionId: "mock-session-1",
+          update: {
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: "Clean wake reply" },
+          },
+        });
+        yield* sessionUpdateHandler!({
+          sessionId: "mock-session-1",
+          update: { sessionUpdate: "usage_update", size: 100, used: 10 },
+        });
+        yield* Effect.yieldNow;
+      }
       if (
         mode === "prior failure stays isolated" ||
         mode === "prior failure stays isolated on mid-precheck completion"
@@ -13189,6 +13464,9 @@ describe("AcpAdapterV2", () => {
   it.effect.each([
     "outliving schedule",
     "elicitation form question",
+    "child-session elicitation does not confirm root retry recovery",
+    "automatic retry catches 502 via prior watcher when replacement baseline is busy",
+    "unavailable initial watcher replaced by first usable steer watcher",
     "existing background command with pending retry reply",
     "existing background command after deferred retry 502",
     "existing background command when reasoning arrives during deferred retry 502 check",
@@ -13204,6 +13482,12 @@ describe("AcpAdapterV2", () => {
     "automatic retry with user steer after late error chunk",
   ] as const)("handles automatic outcome retry recovery accurately (%s)", (mode) =>
     Effect.gen(function* () {
+      const isChildSessionElicitationMode =
+        mode === "child-session elicitation does not confirm root retry recovery";
+      const isBusyRetryBaselineCatches502Mode =
+        mode === "automatic retry catches 502 via prior watcher when replacement baseline is busy";
+      const isUnavailableInitialWatcherMode =
+        mode === "unavailable initial watcher replaced by first usable steer watcher";
       const isExistingBgRetryMode = mode.startsWith("existing background command");
       const isInconclusivePromptCheck =
         mode === "existing background command when retry prompt check is inconclusive";
@@ -13247,7 +13531,45 @@ describe("AcpAdapterV2", () => {
       const promptSettledWithBg = yield* Deferred.make<void>();
       const usageCheckEntered = yield* Deferred.make<void>();
       const usageCheckRelease = yield* Deferred.make<void>();
+      const fs = yield* FileSystem.FileSystem;
+      const pathService = yield* Path.Path;
+      const realProfileDir = isUnavailableInitialWatcherMode
+        ? yield* fs.makeTempDirectoryScoped()
+        : undefined;
+      const realSessionId = "e6aba774-5472-4277-b6ee-27b2e05570a9";
+      const realDbPath =
+        realProfileDir === undefined
+          ? undefined
+          : pathService.join(
+              realProfileDir,
+              "antigravity-acp",
+              "conversations",
+              `${realSessionId}.db`,
+            );
+      let realNextStepIndex = 0;
+      const appendRealSteps = (steps: ReadonlyArray<readonly [number, Uint8Array]>) => {
+        const database = new NodeSqlite.DatabaseSync(realDbPath!);
+        try {
+          database.exec(
+            "CREATE TABLE IF NOT EXISTS steps (idx INTEGER PRIMARY KEY, step_type INTEGER, step_payload BLOB)",
+          );
+          const insert = database.prepare("INSERT INTO steps VALUES (?, ?, ?)");
+          for (const [type, payload] of steps) {
+            insert.run(realNextStepIndex++, type, payload);
+          }
+        } finally {
+          database.close();
+        }
+      };
+      if (realProfileDir !== undefined) {
+        yield* fs.makeDirectory(
+          pathService.join(realProfileDir, "antigravity-acp", "conversations"),
+          { recursive: true },
+        );
+        appendRealSteps([[14, Buffer.from("Initial prompt")]]);
+      }
       let watchCalls = 0;
+      let retry502Recorded = false;
       let retryChecks = 0;
       let promptCalls = 0;
       let bgStepAppended = false;
@@ -13287,13 +13609,39 @@ describe("AcpAdapterV2", () => {
                 yield* Deferred.succeed(promptOptions.dispatched, undefined);
               }
               if (promptCalls === 1) {
-                return isExistingBgRetryMode || isLateErrorChunkRetry
+                return isExistingBgRetryMode ||
+                  isLateErrorChunkRetry ||
+                  isUnavailableInitialWatcherMode
                   ? yield* Deferred.await(firstPromptGate)
                   : { stopReason: "end_turn" as const };
               }
               if (promptCalls === 2) {
+                if (isUnavailableInitialWatcherMode) {
+                  appendRealSteps([[15, Buffer.from("First steer planner response")]]);
+                }
                 yield* Deferred.succeed(retryPromptStarted, undefined);
                 return yield* Deferred.await(retryPromptGate);
+              }
+              if (isUnavailableInitialWatcherMode && promptCalls === 3) {
+                // Second steer hits 404 before its own planner response; must still be resumable
+                // because Steer 1 replaced the initial baselineUnavailable watcher as turnStart.
+                appendRealSteps([
+                  [14, Buffer.from("Second steer")],
+                  [
+                    17,
+                    Buffer.concat([
+                      Buffer.from([0x0a, 0x24]),
+                      Buffer.from(
+                        "Agent execution terminated due to error.\u0012agent executor error: Error 404, Message: Requested entity was not found., Status: NOT_FOUND, Details: []",
+                      ),
+                    ]),
+                  ],
+                ]);
+                return { stopReason: "end_turn" as const };
+              }
+              if (isUnavailableInitialWatcherMode && promptCalls === 4) {
+                appendRealSteps([[15, Buffer.from("Auto-retry recovered")]]);
+                return { stopReason: "end_turn" as const };
               }
               return yield* Deferred.await(userSteerPromptGate);
             }),
@@ -13318,19 +13666,74 @@ describe("AcpAdapterV2", () => {
               return current;
             }),
           steersWithPrompt: () => true,
-          watchPromptOutcome: () => {
+          watchPromptOutcome: (_sessionId, turnStart) => {
             const id = ++watchCalls;
+            if (isUnavailableInitialWatcherMode) {
+              if (id === 1) {
+                // Lock SQLite during Turn 1 initial baseline so turnOutcomeCheck starts unavailable.
+                return Effect.acquireUseRelease(
+                  Effect.sync(() => {
+                    const conn = new NodeSqlite.DatabaseSync(realDbPath!);
+                    conn.exec("BEGIN EXCLUSIVE");
+                    return conn;
+                  }),
+                  () => watchAntigravityPromptOutcome(realProfileDir!, realSessionId, turnStart),
+                  (conn) =>
+                    Effect.sync(() => {
+                      try {
+                        conn.exec("ROLLBACK");
+                      } finally {
+                        conn.close();
+                      }
+                    }),
+                );
+              }
+              return watchAntigravityPromptOutcome(realProfileDir!, realSessionId, turnStart);
+            }
+            if (id === 2 && isBusyRetryBaselineCatches502Mode) {
+              return Effect.succeed(
+                Object.assign(() => Effect.undefined, { baselineUnavailable: true as const }),
+              );
+            }
             if (id === 2 && (isTimedOutBgRetryBaseline || isTimedOutImmediateRetryBaseline)) {
               return Deferred.succeed(retryWatchEntered, undefined).pipe(
                 Effect.andThen(Effect.never),
               );
             }
-            return Effect.succeed(() => {
+            return Effect.succeed((_result, checkOptions) => {
               if (id === 1) {
+                if (isBusyRetryBaselineCatches502Mode) {
+                  if (retry502Recorded) {
+                    const ignoreAtOrBefore = checkOptions?.ignoreErrorAtOrBefore;
+                    assert.equal(
+                      ignoreAtOrBefore,
+                      4,
+                      "retry fallback must bound prior watcher past the original 404 evidenceId",
+                    );
+                    return Effect.succeed({
+                      failure: badGateway,
+                      threadDisposition: "reusable" as const,
+                      evidenceId: 6,
+                    } as const);
+                  }
+                  return Effect.succeed({
+                    failure: notFound,
+                    threadDisposition: "reusable" as const,
+                    resumeWith: "continue",
+                    evidenceId: 4,
+                  } as const);
+                }
                 return Effect.succeed({
                   failure: notFound,
                   threadDisposition: "reusable" as const,
                   resumeWith: "continue",
+                } as const);
+              }
+              if (isChildSessionElicitationMode) {
+                return Effect.succeed({
+                  failure: badGateway,
+                  threadDisposition: "reusable" as const,
+                  evidenceId: 6,
                 } as const);
               }
               if (mode === "existing background command with pending retry reply") {
@@ -13469,6 +13872,56 @@ describe("AcpAdapterV2", () => {
           now: yield* DateTime.now,
         }),
       );
+      const turn1Id = idAllocator.derive.providerTurn({
+        driver: ACP_TEST_DRIVER,
+        nativeTurnId: acpScopedNativeId(instanceId, "mock-session-1:turn:1"),
+      });
+      if (isUnavailableInitialWatcherMode) {
+        // Steer 1 captures the first usable SQLite watcher (replacing initial baselineUnavailable)
+        // and records a planner response; Steer 2 hits 404 before answering and must auto-retry.
+        yield* runtime.steerTurn({
+          threadId,
+          runId: RunId.make(`run:${threadId}:1`),
+          providerThread,
+          providerTurnId: turn1Id,
+          message: {
+            createdBy: "user",
+            creationSource: "web",
+            messageId: MessageId.make("msg-steer-replace-unavailable-1"),
+            text: "Steer 1",
+            attachments: [],
+          },
+        });
+        yield* Deferred.succeed(firstPromptGate, { stopReason: "end_turn" });
+        yield* Deferred.await(retryPromptStarted);
+        yield* runtime.steerTurn({
+          threadId,
+          runId: RunId.make(`run:${threadId}:1`),
+          providerThread,
+          providerTurnId: turn1Id,
+          message: {
+            createdBy: "user",
+            creationSource: "web",
+            messageId: MessageId.make("msg-steer-replace-unavailable-2"),
+            text: "Steer 2",
+            attachments: [],
+          },
+        });
+        yield* Deferred.succeed(retryPromptGate, { stopReason: "end_turn" });
+        while (true) {
+          const event = yield* Queue.take(events);
+          if (event.type === "turn.terminal" && event.providerTurnId === turn1Id) {
+            assert.equal(event.status, "completed");
+            break;
+          }
+        }
+        assert.equal(
+          promptCalls,
+          4,
+          "Steer 2's 404 must auto-retry using Steer 1's replaced turn-start baseline",
+        );
+        return;
+      }
       if (isExistingBgRetryMode) {
         yield* sessionUpdateHandler!({
           sessionId: "mock-session-1",
@@ -13499,11 +13952,106 @@ describe("AcpAdapterV2", () => {
       }
       yield* Deferred.await(retryPromptStarted);
 
-      const turn1Id = idAllocator.derive.providerTurn({
-        driver: ACP_TEST_DRIVER,
-        nativeTurnId: acpScopedNativeId(instanceId, "mock-session-1:turn:1"),
-      });
-
+      if (isBusyRetryBaselineCatches502Mode) {
+        yield* Deferred.await(retryPromptStarted);
+        retry502Recorded = true;
+        yield* Deferred.succeed(retryPromptGate, { stopReason: "end_turn" });
+        while (true) {
+          const event = yield* Queue.take(events);
+          if (event.type === "turn.terminal" && event.providerTurnId === turn1Id) {
+            assert.equal(event.status, "failed");
+            assert.equal(event.failure?.code, "502");
+            break;
+          }
+        }
+        return;
+      }
+      if (isChildSessionElicitationMode) {
+        yield* Deferred.await(retryPromptStarted);
+        // A child-session form elicitation must not confirm root retry recovery.
+        const questionFiber = yield* elicitationHandler!(
+          {
+            sessionId: "child-session-1",
+            mode: "form",
+            message: "Child question",
+            requestedSchema: {
+              type: "object",
+              properties: {
+                target: { type: "string", title: "Target", enum: ["a", "b"] },
+              },
+              required: ["target"],
+            },
+          },
+          { requestId: "req-child-elicit", method: "elicitation/create" },
+        ).pipe(Effect.forkScoped);
+        let pendingQuestion:
+          | Extract<
+              ProviderAdapter.ProviderAdapterV2Event,
+              { type: "runtime_request.updated" }
+            >["runtimeRequest"]
+          | null = null;
+        const retryItems: Array<readonly [string | null, string]> = [];
+        while (pendingQuestion === null) {
+          const event = yield* Queue.take(events);
+          if (
+            event.type === "turn_item.updated" &&
+            event.turnItem.type === "error" &&
+            event.turnItem.retry !== undefined
+          ) {
+            retryItems.push([event.turnItem.title, event.turnItem.status]);
+          }
+          if (
+            event.type === "runtime_request.updated" &&
+            event.runtimeRequest.kind === "user_input" &&
+            event.runtimeRequest.status === "pending"
+          ) {
+            pendingQuestion = event.runtimeRequest;
+          }
+        }
+        assert.isFalse(
+          retryItems.some(([title]) => title === "Provider recovered"),
+          "child-session elicitation must not emit Provider recovered for root retry",
+        );
+        const answerFiber = yield* runtime
+          .respondToRuntimeRequest({
+            requestId: pendingQuestion.id,
+            answers: { target: "a" },
+          })
+          .pipe(Effect.forkScoped);
+        yield* Fiber.join(questionFiber);
+        yield* capturedRuntimeInput!.onOutgoingResponse!("req-child-elicit");
+        yield* Fiber.join(answerFiber);
+        yield* Deferred.succeed(retryPromptGate, { stopReason: "end_turn" });
+        let failedTerminal: Extract<
+          ProviderAdapter.ProviderAdapterV2Event,
+          { type: "turn.terminal" }
+        > | null = null;
+        while (true) {
+          const event = yield* Queue.take(events);
+          if (
+            event.type === "turn_item.updated" &&
+            event.turnItem.type === "error" &&
+            event.turnItem.retry !== undefined
+          ) {
+            retryItems.push([event.turnItem.title, event.turnItem.status]);
+          }
+          if (event.type === "turn.terminal" && event.providerTurnId === turn1Id) {
+            failedTerminal = event;
+            assert.equal(event.status, "failed");
+            assert.equal(event.failure?.code, "502");
+            break;
+          }
+        }
+        assert.isFalse(
+          retryItems.some(([title]) => title === "Provider recovered"),
+          "failed root retry must keep retry metadata instead of falsely reporting recovery",
+        );
+        assert.isDefined(
+          failedTerminal?.status === "failed" ? failedTerminal.retry : undefined,
+          "failed root retry terminal event must retain retry metadata after child elicitation",
+        );
+        return;
+      }
       if (isExistingBgRetryMode) {
         // Retry ends its prompt with a pending reply while cmd-bg-retry is still running.
         yield* Deferred.succeed(retryPromptGate, { stopReason: "end_turn" });
@@ -14365,6 +14913,8 @@ describe("AcpAdapterV2", () => {
     "continuous usage_update checks bound steer admission and never block Stop",
     "stalled prior steer outcome check reserves budget for replacement watcher",
     "timed-out steer watcher retains failure-only prior watcher fallback",
+    "timed-out steer fallback preserves watchdog retired semantics",
+    "stalled settlement reads share 5s deadline before soft interrupt",
   ] as const)("bounds stalled soft-interrupt outcome checks (%s)", (mode) =>
     Effect.gen(function* () {
       const isStalledExecutedModelMode =
@@ -14377,6 +14927,10 @@ describe("AcpAdapterV2", () => {
         mode === "stalled prior steer outcome check reserves budget for replacement watcher";
       const isTimedOutSteerWatcherFallbackMode =
         mode === "timed-out steer watcher retains failure-only prior watcher fallback";
+      const isTimedOutSteerWatchdogMode =
+        mode === "timed-out steer fallback preserves watchdog retired semantics";
+      const isStalledSettlementSharedBudgetMode =
+        mode === "stalled settlement reads share 5s deadline before soft interrupt";
       const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
       const idAllocator = yield* IdAllocator.IdAllocatorV2;
       const selfInvocation = yield* resolveSelfInvocation();
@@ -14388,13 +14942,15 @@ describe("AcpAdapterV2", () => {
       const precheckEntered = yield* Deferred.make<void>();
       const watchEntered = yield* Deferred.make<void>();
       const retryPromptDispatched = yield* Deferred.make<void>();
+      const steerPromptGate = yield* Deferred.make<EffectAcpSchema.PromptResponse>();
       let promptCalls = 0;
       const promptTexts: Array<string> = [];
       let check1Calls = 0;
       let steerWatchCalls = 0;
       let inSoftInterruptFinalize = false;
       let steerPromptStarted = false;
-      let sawRetiredOrProgressOnSteer = false;
+      let sawProgressOnSteer = false;
+      let sawRetiredOnWatchdog = false;
       const instanceId = ProviderInstanceId.make("acp-test");
       const adapter = yield* makeAcpAdapterV2({
         instanceId,
@@ -14405,11 +14961,19 @@ describe("AcpAdapterV2", () => {
           deferFinalizeForBackgroundWork: true,
           replyEndsWithUsageUpdate: isContinuousSteerUsageStormMode,
           preserveRuntimeOnSettledInterrupt: true,
+          ...(isTimedOutSteerWatchdogMode ? { promptInactivityTimeout: "1 minute" } : {}),
+          ...(isStalledSettlementSharedBudgetMode
+            ? {
+                hasPendingReply: () => Effect.sleep("2 seconds").pipe(Effect.as(false)),
+                executedModel: () => Effect.never,
+              }
+            : {}),
           steersWithPrompt: () =>
             isStalledSteerWatcherMode ||
             isContinuousSteerUsageStormMode ||
             isStalledPriorSteerCheckMode ||
-            isTimedOutSteerWatcherFallbackMode,
+            isTimedOutSteerWatcherFallbackMode ||
+            isTimedOutSteerWatchdogMode,
           toolOutlivesPrompt: (tool) => tool.toolCallId === "cmd-stall",
           ...(isStalledExecutedModelMode
             ? {
@@ -14469,9 +15033,30 @@ describe("AcpAdapterV2", () => {
               return Deferred.succeed(watchEntered, undefined).pipe(Effect.andThen(Effect.never));
             }
             return Effect.succeed((_result, checkOptions) => {
+              if (isStalledSettlementSharedBudgetMode && inSoftInterruptFinalize) {
+                check1Calls += 1;
+                if (check1Calls === 1) {
+                  return Deferred.succeed(precheckEntered, undefined).pipe(
+                    Effect.andThen(Effect.sleep("1500 millis")),
+                    Effect.as("completed" as const),
+                  );
+                }
+                return Effect.never;
+              }
+              if (isTimedOutSteerWatchdogMode && steerPromptStarted) {
+                if (checkOptions?.reportProgress === true) {
+                  sawProgressOnSteer = true;
+                }
+                if (checkOptions?.retired === true) {
+                  sawRetiredOnWatchdog = true;
+                }
+                // Return "completed" (as if prior prompt left a DONE planner step) — failureOnly
+                // wrapper must still forward retired:true and convert "completed" to undefined.
+                return Effect.succeed("completed" as const);
+              }
               if (isTimedOutSteerWatcherFallbackMode && steerPromptStarted) {
-                if (checkOptions?.retired === true || checkOptions?.reportProgress === true) {
-                  sawRetiredOrProgressOnSteer = true;
+                if (checkOptions?.reportProgress === true) {
+                  sawProgressOnSteer = true;
                 }
                 return Effect.succeed({
                   failure: {
@@ -14491,7 +15076,8 @@ describe("AcpAdapterV2", () => {
                 inSoftInterruptFinalize &&
                 !isStalledExecutedModelMode &&
                 !isStalledSteerWatcherMode &&
-                !isTimedOutSteerWatcherFallbackMode
+                !isTimedOutSteerWatcherFallbackMode &&
+                !isTimedOutSteerWatchdogMode
               ) {
                 check1Calls += 1;
                 if (mode === "stalled reads bounded by shared 3s budget") {
@@ -14533,6 +15119,9 @@ describe("AcpAdapterV2", () => {
                   }
                   if (promptCalls === 1) {
                     return yield* Deferred.await(prompt1Gate);
+                  }
+                  if (isTimedOutSteerWatchdogMode && promptCalls === 2) {
+                    return yield* Deferred.await(steerPromptGate);
                   }
                   if (isStalledPriorSteerCheckMode && promptCalls === 3) {
                     yield* Deferred.succeed(retryPromptDispatched, undefined);
@@ -14582,18 +15171,20 @@ describe("AcpAdapterV2", () => {
           ordinal: 1,
         }),
       );
-      yield* sessionUpdateHandler!({
-        sessionId: "mock-session-1",
-        update: {
-          sessionUpdate: "tool_call",
-          toolCallId: "cmd-stall",
-          title: "Stalled command",
-          kind: "execute",
-          status: "in_progress",
-        },
-      });
-      yield* Deferred.succeed(prompt1Gate, { stopReason: "end_turn" });
-      yield* Deferred.await(promptSettledWithBg);
+      if (!isStalledSettlementSharedBudgetMode) {
+        yield* sessionUpdateHandler!({
+          sessionId: "mock-session-1",
+          update: {
+            sessionUpdate: "tool_call",
+            toolCallId: "cmd-stall",
+            title: "Stalled command",
+            kind: "execute",
+            status: "in_progress",
+          },
+        });
+        yield* Deferred.succeed(prompt1Gate, { stopReason: "end_turn" });
+        yield* Deferred.await(promptSettledWithBg);
+      }
 
       const turn1Id = idAllocator.derive.providerTurn({
         driver: ACP_TEST_DRIVER,
@@ -14698,6 +15289,57 @@ describe("AcpAdapterV2", () => {
           },
         });
         yield* TestClock.adjust("3 seconds");
+      } else if (isTimedOutSteerWatchdogMode) {
+        const steerFiber = yield* runtime
+          .steerTurn({
+            threadId,
+            runId: RunId.make(`run:${threadId}:1`),
+            providerThread,
+            providerTurnId: turn1Id,
+            message: {
+              createdBy: "user",
+              creationSource: "web",
+              messageId: MessageId.make("msg-timed-out-steer-watchdog"),
+              text: "Steer that stalls until inactivity watchdog",
+              attachments: [],
+            },
+          })
+          .pipe(Effect.forkScoped);
+        yield* Deferred.await(watchEntered);
+        yield* TestClock.adjust("5 seconds");
+        yield* Fiber.join(steerFiber);
+        // Complete the background tool after steer commits so inactivity watchdog is not paused.
+        yield* sessionUpdateHandler!({
+          sessionId: "mock-session-1",
+          update: {
+            sessionUpdate: "tool_call_update",
+            toolCallId: "cmd-stall",
+            status: "completed",
+          },
+        });
+        // Advance past the 1-minute promptInactivityTimeout so watchdog retires the silent steer.
+        yield* TestClock.adjust("2 minutes");
+      } else if (isStalledSettlementSharedBudgetMode) {
+        // Trigger normal prompt settlement with stalled outcome read (1.5s), hasPendingReply (2s),
+        // post-probe outcome read (never), and executedModel (never), while Stop arrives at t=0.
+        const startMs = yield* Clock.currentTimeMillis;
+        yield* Deferred.succeed(prompt1Gate, { stopReason: "end_turn" });
+        yield* Deferred.await(precheckEntered);
+        const interruptFiber = yield* runtime
+          .interruptTurn({
+            providerThread,
+            providerTurnId: turn1Id,
+          })
+          .pipe(Effect.forkScoped);
+        yield* TestClock.adjust("8 seconds");
+        yield* Fiber.join(interruptFiber);
+        const elapsedMs = (yield* Clock.currentTimeMillis) - startMs;
+        assert.isAtMost(
+          elapsedMs,
+          8_000,
+          "sequential settlement reads must share a single 5s deadline before soft interrupt",
+        );
+        return;
       } else if (isTimedOutSteerWatcherFallbackMode) {
         // When replacement baseline capture itself times out on a user steer, retain a
         // failure-only view of the prior watcher rather than clearing outcome checks.
@@ -14753,7 +15395,11 @@ describe("AcpAdapterV2", () => {
           } else if (isTimedOutSteerWatcherFallbackMode) {
             assert.equal(event.status, "failed");
             assert.equal(event.failure?.code, "502");
-            assert.isFalse(sawRetiredOrProgressOnSteer);
+            assert.isFalse(sawProgressOnSteer);
+          } else if (isTimedOutSteerWatchdogMode) {
+            assert.equal(event.status, "failed");
+            assert.isTrue(sawRetiredOnWatchdog, "failureOnly wrapper must forward retired: true");
+            assert.isFalse(sawProgressOnSteer);
           } else {
             assert.equal(event.status, "interrupted");
           }
