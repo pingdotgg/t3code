@@ -324,6 +324,7 @@ export function SettingsRow({
   devicePreference = false,
   settingKeys = EMPTY_SETTING_KEYS,
   managedPaths = EMPTY_MANAGED_PATHS,
+  childPaths,
   mixed: mixedOverride,
   managed,
   children,
@@ -342,6 +343,8 @@ export function SettingsRow({
   settingKeys?: readonly (keyof ServerSettings)[];
   /** Dot paths inside a setting, such as `storageCleanup.logsAfterDays`, an administrator can lock. */
   managedPaths?: readonly string[];
+  /** Paths the row's children edit, when narrower than the whole row, so a lock elsewhere leaves them editable. */
+  childPaths?: readonly string[];
   mixed?: boolean;
   /** Why an administrator's policy turns this row's control off, from the contract's denial helpers. */
   managed?: string | undefined;
@@ -365,19 +368,17 @@ export function SettingsRow({
   const serverConfigs = useServerConfigs();
   // An administrator's lock on any target wins over every other reason a control is inert.
   const lockablePaths = [...settingKeys, ...managedPaths];
-  const managedBy =
-    lockablePaths.length === 0
-      ? undefined
-      : (context
-          ? context.connectedEnvironments.map((environment) => environment.serverConfig)
-          : [primaryEnvironmentId === null ? undefined : serverConfigs.get(primaryEnvironmentId)]
-        )
-          .map((config) => config?.managedPolicy)
-          .find(
-            (policy) =>
-              policy !== undefined &&
-              lockablePaths.some((path) => isManagedSettingPath(policy, path)),
-          )?.organization;
+  const policies = (
+    context
+      ? context.connectedEnvironments.map((environment) => environment.serverConfig)
+      : [primaryEnvironmentId === null ? undefined : serverConfigs.get(primaryEnvironmentId)]
+  ).map((config) => config?.managedPolicy);
+  const lockedBy = (paths: readonly string[]) =>
+    policies.find(
+      (policy) => policy !== undefined && paths.some((path) => isManagedSettingPath(policy, path)),
+    )?.organization;
+  const managedBy = lockedBy(lockablePaths);
+  const childrenManagedBy = childPaths === undefined ? managedBy : lockedBy(childPaths);
   const clearOverrides = useClearScopedSettings();
   const clearProjectOverrides = useClearProjectOverrides();
   const isProjectScope =
@@ -572,7 +573,7 @@ export function SettingsRow({
           </div>
         ) : null}
       </div>
-      {(unavailable || managedBy !== undefined) && children ? (
+      {(unavailable || childrenManagedBy !== undefined) && children ? (
         <div inert className="opacity-50">
           {children}
         </div>
