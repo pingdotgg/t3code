@@ -8763,14 +8763,16 @@
   "3f6d72fd4277b411": "Dodaj do grupy",
   "565ac00557312a36": "Nie znaleziono pasujących wątków.",
   "7a9756464e988024": "Wybierz wątki do pogrupowania. Nowa grupa musi zawierać co najmniej dwa wątki.",
-  "c8872352b4c33207": "Nie ma wątków bez grupy.",
-  "1f3c7654195527d1": [
-    "Wyślij do 100 tytułów wątków bez grupy oraz nazw grup do modelu generowania tekstu na urządzeniu ",
+  "7089b7b946e60cd7": "Brak wątków bez grupy do uporządkowania.",
+  "3c92817d4631a922": [
+    "Model na urządzeniu ",
     ["machine"],
-    ". Sprawdź propozycje przed zastosowaniem."
+    " zaproponuje grupy dla maksymalnie 100 wątków bez grupy. Wysyłane są tylko tytuły i nazwy istniejących grup, bez wiadomości. Nic się nie zmieni, dopóki nie sprawdzisz i nie zastosujesz."
   ],
+  "d634e0b3e7f8e8db": "Model zaproponuje grupy dla maksymalnie 100 wątków bez grupy. Wysyłane są tylko tytuły i nazwy istniejących grup, bez wiadomości. Nic się nie zmieni, dopóki nie sprawdzisz i nie zastosujesz.",
+  "a61dc07afc3a3014": "Model (tym razem)",
   "1d712cbfb1c36bc6": "Nazwa grupy",
-  "bc1c31b18ef7ece6": "Wyszukiwanie powiązań…",
+  "b68706ca63264fd4": "Proponowanie grup…",
   "fd1d35cc4dfd0203": "Zastosuj grupy",
   "acc5aaf8f0110e9e": "Zaproponuj grupy",
   "91dd9851247de1ac": "to środowisko",

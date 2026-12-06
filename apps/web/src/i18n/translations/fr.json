@@ -8037,14 +8037,16 @@
   "3f6d72fd4277b411": "Ajouter à un groupe",
   "565ac00557312a36": "Aucune correspondance pertinente.",
   "7a9756464e988024": "Choisissez les fils à regrouper. Chaque nouveau groupe doit contenir au moins deux fils.",
-  "c8872352b4c33207": "Il ne reste aucun fil à regrouper.",
-  "1f3c7654195527d1": [
-    "Envoyez jusqu’à 100 titres de fils non groupés et noms de groupes au modèle de génération de texte sur ",
+  "7089b7b946e60cd7": "Aucun fil non groupé à organiser.",
+  "3c92817d4631a922": [
+    "Un modèle sur ",
     ["machine"],
-    ". Vérifiez les suggestions avant de les appliquer."
+    " suggère des groupes pour jusqu’à 100 fils non groupés. Seuls les titres et les noms de groupes existants sont envoyés, pas les messages. Rien ne change avant vérification et application."
   ],
+  "d634e0b3e7f8e8db": "Un modèle suggère des groupes pour jusqu’à 100 fils non groupés. Seuls les titres et les noms de groupes existants sont envoyés, pas les messages. Rien ne change avant vérification et application.",
+  "a61dc07afc3a3014": "Modèle (cette fois)",
   "1d712cbfb1c36bc6": "Nom du groupe",
-  "bc1c31b18ef7ece6": "Recherche de correspondances…",
+  "b68706ca63264fd4": "Suggestion de groupes…",
   "fd1d35cc4dfd0203": "Appliquer les groupes",
   "acc5aaf8f0110e9e": "Suggérer des groupes",
   "91dd9851247de1ac": "cet environnement",

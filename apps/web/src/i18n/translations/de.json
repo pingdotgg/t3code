@@ -8053,14 +8053,16 @@
   "3f6d72fd4277b411": "Zur Gruppe hinzufügen",
   "565ac00557312a36": "Keine passenden Threads gefunden.",
   "7a9756464e988024": "Wähle die zu gruppierenden Threads aus. Neue Gruppen brauchen mindestens zwei Threads.",
-  "c8872352b4c33207": "Es gibt keine ungruppierten Threads.",
-  "1f3c7654195527d1": [
-    "Sende bis zu 100 Titel ungruppierter Threads und Gruppennamen an das Textgenerierungsmodell auf ",
+  "7089b7b946e60cd7": "Keine ungruppierten Threads zum Organisieren.",
+  "3c92817d4631a922": [
+    "Ein Modell auf ",
     ["machine"],
-    ". Prüfe die Vorschläge vor dem Übernehmen."
+    " schlägt Gruppen für bis zu 100 ungruppierte Threads vor. Es werden nur Titel und vorhandene Gruppennamen gesendet, keine Nachrichten. Nichts ändert sich, bis du prüfst und übernimmst."
   ],
+  "d634e0b3e7f8e8db": "Ein Modell schlägt Gruppen für bis zu 100 ungruppierte Threads vor. Es werden nur Titel und vorhandene Gruppennamen gesendet, keine Nachrichten. Nichts ändert sich, bis du prüfst und übernimmst.",
+  "a61dc07afc3a3014": "Modell (dieser Lauf)",
   "1d712cbfb1c36bc6": "Gruppenname",
-  "bc1c31b18ef7ece6": "Übereinstimmungen werden gesucht…",
+  "b68706ca63264fd4": "Gruppen werden vorgeschlagen…",
   "fd1d35cc4dfd0203": "Gruppen übernehmen",
   "acc5aaf8f0110e9e": "Gruppen vorschlagen",
   "91dd9851247de1ac": "diese Umgebung",

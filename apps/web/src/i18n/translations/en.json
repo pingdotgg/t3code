@@ -7851,14 +7851,16 @@
   "3f6d72fd4277b411": "Add to group",
   "565ac00557312a36": "No close matches found.",
   "7a9756464e988024": "Choose which threads to group. New groups need at least two threads.",
-  "c8872352b4c33207": "There are no ungrouped threads to organize.",
-  "1f3c7654195527d1": [
-    "Send up to 100 ungrouped thread titles and group names to the text generation model on ",
+  "7089b7b946e60cd7": "No ungrouped threads to organize.",
+  "3c92817d4631a922": [
+    "A model on ",
     ["machine"],
-    ". Review matches before applying them."
+    " suggests groups for up to 100 ungrouped threads. Only titles and existing group names are sent, not messages. Nothing changes until you review and apply."
   ],
+  "d634e0b3e7f8e8db": "A model suggests groups for up to 100 ungrouped threads. Only titles and existing group names are sent, not messages. Nothing changes until you review and apply.",
+  "a61dc07afc3a3014": "Model (this run)",
   "1d712cbfb1c36bc6": "Group name",
-  "bc1c31b18ef7ece6": "Finding matches…",
+  "b68706ca63264fd4": "Suggesting groups…",
   "fd1d35cc4dfd0203": "Apply groups",
   "acc5aaf8f0110e9e": "Suggest groups",
   "91dd9851247de1ac": "this environment",

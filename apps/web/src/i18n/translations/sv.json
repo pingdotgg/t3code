@@ -7928,14 +7928,16 @@
   "3f6d72fd4277b411": "Lägg till i grupp",
   "565ac00557312a36": "Inga tydliga matchningar hittades.",
   "7a9756464e988024": "Välj vilka trådar som ska grupperas. Nya grupper behöver minst två trådar.",
-  "c8872352b4c33207": "Alla trådar ingår redan i en grupp.",
-  "1f3c7654195527d1": [
-    "Skicka upp till 100 titlar på ogrupperade trådar och gruppnamn till textgenereringsmodellen på ",
+  "7089b7b946e60cd7": "Inga ogrupperade trådar att ordna.",
+  "3c92817d4631a922": [
+    "En modell på ",
     ["machine"],
-    ". Granska förslagen innan du använder dem."
+    " föreslår grupper för upp till 100 ogrupperade trådar. Bara titlar och befintliga gruppnamn skickas, inga meddelanden. Inget ändras förrän du granskar och använder förslagen."
   ],
+  "d634e0b3e7f8e8db": "En modell föreslår grupper för upp till 100 ogrupperade trådar. Bara titlar och befintliga gruppnamn skickas, inga meddelanden. Inget ändras förrän du granskar och använder förslagen.",
+  "a61dc07afc3a3014": "Modell (denna gång)",
   "1d712cbfb1c36bc6": "Gruppnamn",
-  "bc1c31b18ef7ece6": "Söker efter matchningar…",
+  "b68706ca63264fd4": "Föreslår grupper…",
   "fd1d35cc4dfd0203": "Använd grupper",
   "acc5aaf8f0110e9e": "Föreslå grupper",
   "91dd9851247de1ac": "den här miljön",

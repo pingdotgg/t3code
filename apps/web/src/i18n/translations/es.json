@@ -7990,14 +7990,16 @@
   "3f6d72fd4277b411": "Añadir a un grupo",
   "565ac00557312a36": "No se encontraron coincidencias claras.",
   "7a9756464e988024": "Elige los hilos que quieres agrupar. Cada grupo nuevo debe tener al menos dos hilos.",
-  "c8872352b4c33207": "No hay hilos sin agrupar.",
-  "1f3c7654195527d1": [
-    "Envía hasta 100 títulos de hilos sin agrupar y nombres de grupos al modelo de generación de texto de ",
+  "7089b7b946e60cd7": "No hay hilos sin agrupar para organizar.",
+  "3c92817d4631a922": [
+    "Un modelo en ",
     ["machine"],
-    ". Revisa las sugerencias antes de aplicarlas."
+    " sugiere grupos para hasta 100 hilos sin agrupar. Solo se envían títulos y nombres de grupos existentes, no mensajes. Nada cambia hasta que revises y apliques."
   ],
+  "d634e0b3e7f8e8db": "Un modelo sugiere grupos para hasta 100 hilos sin agrupar. Solo se envían títulos y nombres de grupos existentes, no mensajes. Nada cambia hasta que revises y apliques.",
+  "a61dc07afc3a3014": "Modelo (esta vez)",
   "1d712cbfb1c36bc6": "Nombre del grupo",
-  "bc1c31b18ef7ece6": "Buscando coincidencias…",
+  "b68706ca63264fd4": "Sugiriendo grupos…",
   "fd1d35cc4dfd0203": "Aplicar grupos",
   "acc5aaf8f0110e9e": "Sugerir grupos",
   "91dd9851247de1ac": "este entorno",
