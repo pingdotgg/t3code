@@ -40,11 +40,9 @@
 "Changes in preview (%lld)" = "미리보기의 변경 사항(%lld개)";
 "The server file contains unreadable bytes. Your draft is still here." = "서버 파일에 읽을 수 없는 바이트가 있습니다. 초안은 여기에 남아 있습니다.";
 "[Image]" = "[이미지]";
-"A confirmed save deletes the recovery copies on this device. Export any copies you want to keep first." = "저장이 확인되면 이 기기에 저장된 해당 파일의 복구용 사본이 삭제됩니다. 보관할 사본은 먼저 내보내세요.";
 "A guest sees the full thread, including command output and reasoning. You review each message before it goes to the agent." = "게스트는 명령 출력과 추론을 포함한 전체 스레드를 볼 수 있습니다. 각 메시지를 검토한 후 에이전트에게 보냅니다.";
 "A new draft includes this URL. Check the branch before sending." = "새 초안에 이 URL이 포함됩니다. 보내기 전에 브랜치를 확인하세요.";
 "A rule in the agent’s settings requires approval even with full access." = "에이전트 설정의 규칙에 따라 전체 액세스 권한이 있어도 승인이 필요합니다.";
-"A successful repair deletes the recovery copies on this device. Export any copies you want to keep first." = "복구에 성공하면 이 기기에 저장된 해당 파일의 복구용 사본이 삭제됩니다. 보관할 사본은 먼저 내보내세요.";
 "A view with this name already exists." = "같은 이름의 보기가 이미 있습니다.";
 "About" = "앱 정보";
 "Access" = "액세스";
@@ -295,6 +293,7 @@
 "Control" = "Control";
 "Convert to draft" = "초안으로 변환";
 "Copied" = "복사됨";
+"Copies" = "사본";
 "Copy" = "복사";
 "Copy address" = "주소 복사";
 "Copy All" = "모두 복사";
@@ -454,6 +453,7 @@
 "Draft" = "초안";
 "Draft saved" = "초안 저장됨";
 "Drafts" = "초안";
+"Drafts and recovery copies" = "초안 및 복구용 사본";
 "Drafts only" = "초안만";
 "Duplicate keys run once in seven days. Grouping runs the latest matching request when the window closes." = "같은 키는 7일에 한 번만 실행됩니다. 그룹화하면 기간이 끝날 때 마지막으로 일치한 요청을 실행합니다.";
 "Duplicate request key" = "중복 요청 키";
@@ -862,6 +862,7 @@
 "Open this link outside T3 Code?" = "이 링크를 T3 Code 외부에서 열까요?";
 "Open thread" = "스레드 열기";
 "Opened by you" = "내가 작성";
+"Opened local draft and recovery copies." = "이 기기의 초안과 복구용 사본을 열었습니다.";
 "Opening T3 Connect…" = "T3 Connect 여는 중…";
 "Optional" = "선택 사항";
 "Or write your own answer" = "또는 직접 답변 입력";
@@ -949,6 +950,7 @@
 "Reconnect %@" = "%@에 다시 연결";
 "Reconnecting…" = "다시 연결하는 중…";
 "Recovered unsaved edits" = "저장하지 않은 수정 내용을 복구했습니다";
+"Recovery copies stay on this device after repair." = "복구 후에도 이 기기에 복구용 사본이 남습니다.";
 "Recursive" = "재귀";
 "References" = "참조";
 "Refresh" = "새로 고침";
@@ -988,6 +990,7 @@
 "Replace guest link" = "게스트 링크 교체";
 "Replace guest link?" = "게스트 링크를 교체할까요?";
 "Replace selection" = "선택한 텍스트 바꾸기";
+"Replace the latest text backup?" = "최신 텍스트 백업을 교체할까요?";
 "Replace the server file with your draft?" = "서버 파일을 초안으로 바꿀까요?";
 "Replace the webhook?" = "웹훅을 교체할까요?";
 "Replace with server version" = "서버 버전으로 교체";
@@ -1049,6 +1052,7 @@
 "Review" = "검토 필요";
 "Review approval" = "승인 요청 검토";
 "Review comment" = "검토 댓글";
+"Review copies" = "사본 확인";
 "Review feedback" = "의견 검토";
 "Review guest access and messages." = "게스트 접근 권한과 메시지를 검토하세요.";
 "Review guest messages (%lld)" = "게스트 메시지 검토 (%lld)";
@@ -1090,7 +1094,6 @@
 "Same repository path" = "저장소 경로가 같은 프로젝트";
 "Save" = "저장";
 "Save Anyway" = "그래도 저장";
-"Save and delete recovery copies?" = "저장하고 복구용 사본을 삭제할까요?";
 "Save current view" = "현재 보기 저장";
 "Save current view…" = "현재 보기 저장…";
 "Save damaged file to Files" = "손상된 파일을 파일 앱에 저장";
@@ -1108,6 +1111,7 @@
 "Save to workspace…" = "작업 영역에 저장…";
 "Saved %@" = "%@ 저장됨";
 "Saved address" = "저장된 주소";
+"Saved on the server. Recovery copies are on this device." = "서버에 저장했습니다. 복구용 사본은 이 기기에 있습니다.";
 "Saved previews" = "저장된 미리 보기";
 "Saving…" = "저장하는 중…";
 "Schedule" = "일정";
@@ -1207,7 +1211,7 @@
 "Signature verification is on." = "서명 확인이 켜져 있습니다.";
 "Signed in" = "로그인됨";
 "Signing in…" = "로그인하는 중…";
-"Signing out removes T3 Connect connections from this device. For machines without a direct connection, this permanently deletes drafts and unsaved file edits." = "로그아웃하면 이 기기에서 T3 Connect 연결이 삭제됩니다. 직접 연결이 없는 기기의 초안과 저장하지 않은 파일 변경 사항은 영구적으로 삭제됩니다.";
+"Signing out removes T3 Connect connections from this device. For machines without a direct connection, this permanently deletes drafts, unsaved file edits and recovery copies." = "로그아웃하면 이 기기에서 T3 Connect 연결이 삭제됩니다. 직접 연결이 없는 기기의 초안, 저장하지 않은 파일 변경 사항, 복구용 사본은 영구적으로 삭제됩니다.";
 "Signing out…" = "로그아웃 중…";
 "Site data" = "사이트 데이터";
 "Skills" = "스킬";
@@ -1277,7 +1281,7 @@
 "Switch to %@?" = "%@(으)로 전환할까요?";
 "Switched to %@" = "%@로 전환했습니다";
 "Switched to %@. The thread could not update. %@" = "%@로 전환했지만 스레드를 업데이트하지 못했습니다. %@";
-"Switching removes the previous account’s T3 Connect connections from this device. For machines without a direct connection, this permanently deletes drafts and unsaved file edits. Cancel to sign in again and keep your work." = "계정을 전환하면 이 기기에서 이전 계정의 T3 Connect 연결이 삭제됩니다. 직접 연결이 없는 기기의 초안과 저장하지 않은 파일 변경 사항은 영구적으로 삭제됩니다. 작업 내용을 유지하려면 ‘취소’를 탭하고 이전 계정으로 다시 로그인하세요.";
+"Switching removes the previous account’s T3 Connect connections from this device. For machines without a direct connection, this permanently deletes drafts, unsaved file edits and recovery copies. Cancel to sign in again and keep your work." = "계정을 전환하면 이 기기에서 이전 계정의 T3 Connect 연결이 삭제됩니다. 직접 연결이 없는 기기의 초안, 저장하지 않은 파일 변경 사항, 복구용 사본은 영구적으로 삭제됩니다. 작업 내용을 유지하려면 ‘취소’를 탭하고 이전 계정으로 다시 로그인하세요.";
 "System" = "시스템";
 "T3 Code (source only)" = "T3 Code(소스 코드만 해당)";
 "T3 Code can read this provider’s session history and account usage across the server. Some providers also require the server to use their saved sign-in." = "T3 Code가 서버 전체에서 이 제공업체의 세션 기록과 계정 사용량을 읽을 수 있습니다. 일부 제공업체는 서버가 저장된 로그인 정보도 사용하도록 요구합니다.";
@@ -1334,6 +1338,7 @@
 "The requests changed. Review them before sending." = "요청이 변경되었습니다. 보내기 전에 확인하세요.";
 "The response has no request ID." = "응답에 요청 ID가 없습니다.";
 "The server already has your draft." = "초안이 이미 서버에 저장되어 있습니다.";
+"The server has your draft. Couldn’t update the local copy." = "초안이 서버에 저장되어 있습니다. 이 기기의 사본을 업데이트하지 못했습니다.";
 "The server and this app use different versions of the T3 Code protocol." = "서버와 앱의 T3 Code 프로토콜 버전이 다릅니다.";
 "The server at this address is a different environment." = "이 주소의 서버는 다른 환경입니다.";
 "The server could not prepare the upload." = "서버가 업로드를 준비하지 못했습니다.";
@@ -1381,6 +1386,7 @@
 "This connection is read-only." = "이 환경 연결은 읽기 전용입니다.";
 "This copy is read-only." = "이 사본은 읽기 전용입니다.";
 "This credit was already used." = "이미 사용한 크레딧입니다.";
+"This deletes the connection, drafts and recovery copies on this device. Your threads stay on the server." = "이 기기에서 연결, 초안, 복구용 사본을 삭제합니다. 스레드는 서버에 남습니다.";
 "This device" = "이 기기";
 "This draft already has changes. Send or clear it before opening the prompt." = "초안에 변경 사항이 있습니다. 보내거나 지운 후 프롬프트를 여세요.";
 "This draft contains a NUL byte." = "이 초안에 NUL 바이트가 포함되어 있습니다.";
@@ -1404,10 +1410,11 @@
 "This provider is unavailable." = "이 제공업체는 사용할 수 없습니다.";
 "This queued message cannot be edited." = "이 대기 메시지는 편집할 수 없습니다.";
 "This quote would make the message too long. Shorten the draft or select less text." = "이 내용을 인용하면 메시지가 너무 길어집니다. 초안을 줄이거나 텍스트를 더 짧게 선택하세요.";
-"This removes its connection and drafts on this device. Your threads stay on the server." = "이 기기에서 연결과 초안을 삭제합니다. 스레드는 서버에 남습니다.";
 "This removes offline previews from this device. Your connections, drafts, unsent messages and server threads stay intact." = "이 기기에서 오프라인 미리 보기를 삭제합니다. 연결, 초안, 보내지 않은 메시지, 서버의 스레드는 그대로 유지됩니다.";
 "This removes the account from the model picker on %@. The folder and its sign-in stay on the server." = "%@의 모델 선택 목록에서 계정을 제거합니다. 서버의 폴더와 로그인 상태는 유지됩니다.";
 "This removes the unfinished checkout on the host." = "호스트에서 완료되지 않은 체크아웃을 삭제합니다.";
+"This replaces the latest repair backup before trying the write. Export that backup first if you need it." = "파일 쓰기를 시도하기 전에 복구 전 최신 백업을 교체합니다. 이 백업이 필요하면 먼저 내보내세요.";
+"This replaces the latest text backup before trying the write. Export that backup first if you need it." = "파일 쓰기를 시도하기 전에 최신 텍스트 백업을 교체합니다. 이 백업이 필요하면 먼저 내보내세요.";
 "This save could overwrite changes made after the file check." = "지금 저장하면 파일을 확인한 후에 변경된 내용을 덮어쓸 수 있습니다.";
 "This server can’t open the file as text. Use Save to Files to keep a copy of your draft." = "이 서버에서는 파일을 텍스트로 열 수 없습니다. 초안의 사본을 보관하려면 ‘파일 앱에 저장’을 선택하세요.";
 "This server is no longer available to your account. Refresh the list and try again." = "이 계정에서 더 이상 이 서버를 사용할 수 없습니다. 목록을 새로 고친 후 다시 시도하세요.";
@@ -1492,7 +1499,6 @@
 "Unpin" = "고정 해제";
 "Unpriced" = "가격 미확인";
 "Unread" = "읽지 않음";
-"Unsaved files" = "저장하지 않은 파일";
 "Unsettle" = "정리 취소";
 "Unsnooze" = "다시 알림 취소";
 "Unsupported app request." = "지원하지 않는 앱 요청입니다.";

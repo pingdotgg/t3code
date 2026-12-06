@@ -57,6 +57,11 @@ actor FileEdits {
             text = merged
         }
 
+        func replacesBackup(with bytes: Data, repairing: Bool) -> Bool {
+            guard let previous = repairing ? repairBackup : textBackup else { return false }
+            return bytes != backup && bytes != previous
+        }
+
         mutating func keepBackup(_ bytes: Data, repairing: Bool) -> Bool {
             // Keep the first copy. A failed repair must also leave the last text
             // version intact, since it can contain host edits made after that copy.

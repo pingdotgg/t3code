@@ -40,11 +40,9 @@
 "Changes in preview (%lld)" = "Ändringar i förhandsvisningen (%lld)";
 "The server file contains unreadable bytes. Your draft is still here." = "Filen på servern innehåller oläsbara byte. Ditt utkast finns kvar här.";
 "[Image]" = "[Bild]";
-"A confirmed save deletes the recovery copies on this device. Export any copies you want to keep first." = "När du får bekräftelse på att filen har sparats raderas filens säkerhetskopior på den här enheten. Exportera först de kopior du vill behålla.";
 "A guest sees the full thread, including command output and reasoning. You review each message before it goes to the agent." = "Gästen ser hela tråden, inklusive kommandoutdata och resonemang. Du granskar varje meddelande innan det går till agenten.";
 "A new draft includes this URL. Check the branch before sending." = "Ett nytt utkast innehåller adressen. Kontrollera grenen innan du skickar.";
 "A rule in the agent’s settings requires approval even with full access." = "En regel i agentens inställningar kräver godkännande även med full åtkomst.";
-"A successful repair deletes the recovery copies on this device. Export any copies you want to keep first." = "Om reparationen lyckas raderas filens säkerhetskopior på den här enheten. Exportera först de kopior du vill behålla.";
 "A view with this name already exists." = "Det finns redan en vy med det här namnet.";
 "About" = "Om appen";
 "Access" = "Åtkomst";
@@ -295,6 +293,7 @@
 "Control" = "Control";
 "Convert to draft" = "Konvertera till utkast";
 "Copied" = "Kopierat";
+"Copies" = "Kopior";
 "Copy" = "Kopiera";
 "Copy address" = "Kopiera adress";
 "Copy All" = "Kopiera allt";
@@ -454,6 +453,7 @@
 "Draft" = "Utkast";
 "Draft saved" = "Utkast sparat";
 "Drafts" = "Utkast";
+"Drafts and recovery copies" = "Utkast och säkerhetskopior";
 "Drafts only" = "Bara utkast";
 "Duplicate keys run once in seven days. Grouping runs the latest matching request when the window closes." = "Samma nyckel körs bara en gång på sju dagar. Gruppering kör den senaste matchande begäran när tidsfönstret stängs.";
 "Duplicate request key" = "Nyckel för dubblettbegäran";
@@ -862,6 +862,7 @@
 "Open this link outside T3 Code?" = "Öppna länken utanför T3 Code?";
 "Open thread" = "Öppna tråd";
 "Opened by you" = "Öppnade av dig";
+"Opened local draft and recovery copies." = "Lokalt utkast och säkerhetskopior har öppnats.";
 "Opening T3 Connect…" = "Öppnar T3 Connect…";
 "Optional" = "Valfritt";
 "Or write your own answer" = "Eller skriv ett eget svar";
@@ -949,6 +950,7 @@
 "Reconnect %@" = "Anslut till %@ igen";
 "Reconnecting…" = "Återansluter…";
 "Recovered unsaved edits" = "Osparade ändringar har återställts";
+"Recovery copies stay on this device after repair." = "Säkerhetskopiorna finns kvar på den här enheten efter reparationen.";
 "Recursive" = "Rekursivt";
 "References" = "Referenser";
 "Refresh" = "Uppdatera";
@@ -988,6 +990,7 @@
 "Replace guest link" = "Ersätt gästlänk";
 "Replace guest link?" = "Ersätta gästlänken?";
 "Replace selection" = "Ersätt markering";
+"Replace the latest text backup?" = "Ersätta den senaste textkopian?";
 "Replace the server file with your draft?" = "Ersätta filen på servern med ditt utkast?";
 "Replace the webhook?" = "Ersätta webhooken?";
 "Replace with server version" = "Ersätt med serverversionen";
@@ -1049,6 +1052,7 @@
 "Review" = "Granskning";
 "Review approval" = "Granska begäran";
 "Review comment" = "Granskningskommentar";
+"Review copies" = "Granska kopior";
 "Review feedback" = "Granska synpunkter";
 "Review guest access and messages." = "Granska gäståtkomst och meddelanden.";
 "Review guest messages (%lld)" = "Granska gästmeddelanden (%lld)";
@@ -1090,7 +1094,6 @@
 "Same repository path" = "Samma sökväg till repo";
 "Save" = "Spara";
 "Save Anyway" = "Spara ändå";
-"Save and delete recovery copies?" = "Spara och radera säkerhetskopiorna?";
 "Save current view" = "Spara aktuell vy";
 "Save current view…" = "Spara aktuell vy…";
 "Save damaged file to Files" = "Spara skadad fil i Filer";
@@ -1108,6 +1111,7 @@
 "Save to workspace…" = "Spara i arbetsytan…";
 "Saved %@" = "Sparade %@";
 "Saved address" = "Sparad adress";
+"Saved on the server. Recovery copies are on this device." = "Sparat på servern. Säkerhetskopiorna finns på den här enheten.";
 "Saved previews" = "Sparade förhandsvisningar";
 "Saving…" = "Sparar…";
 "Schedule" = "Schema";
@@ -1207,7 +1211,7 @@
 "Signature verification is on." = "Signaturverifiering är på.";
 "Signed in" = "Inloggad";
 "Signing in…" = "Loggar in…";
-"Signing out removes T3 Connect connections from this device. For machines without a direct connection, this permanently deletes drafts and unsaved file edits." = "Om du loggar ut tas T3 Connect-anslutningarna bort från den här enheten. För datorer utan direktanslutning raderas utkast och osparade filändringar permanent.";
+"Signing out removes T3 Connect connections from this device. For machines without a direct connection, this permanently deletes drafts, unsaved file edits and recovery copies." = "Om du loggar ut tas T3 Connect-anslutningarna bort från den här enheten. För datorer utan direktanslutning raderas utkast, osparade filändringar och säkerhetskopior permanent.";
 "Signing out…" = "Loggar ut…";
 "Site data" = "Webbplatsdata";
 "Skills" = "Färdigheter";
@@ -1277,7 +1281,7 @@
 "Switch to %@?" = "Byta till %@?";
 "Switched to %@" = "Växlade till %@";
 "Switched to %@. The thread could not update. %@" = "Växlade till %@. Tråden kunde inte uppdateras. %@";
-"Switching removes the previous account’s T3 Connect connections from this device. For machines without a direct connection, this permanently deletes drafts and unsaved file edits. Cancel to sign in again and keep your work." = "Om du byter konto tas det tidigare kontots T3 Connect-anslutningar bort från den här enheten. För datorer utan direktanslutning raderas utkast och osparade filändringar permanent. Om du vill behålla ditt arbete trycker du på ”Avbryt” och loggar in på det tidigare kontot igen.";
+"Switching removes the previous account’s T3 Connect connections from this device. For machines without a direct connection, this permanently deletes drafts, unsaved file edits and recovery copies. Cancel to sign in again and keep your work." = "Om du byter konto tas det tidigare kontots T3 Connect-anslutningar bort från den här enheten. För datorer utan direktanslutning raderas utkast, osparade filändringar och säkerhetskopior permanent. Om du vill behålla ditt arbete trycker du på ”Avbryt” och loggar in på det tidigare kontot igen.";
 "System" = "System";
 "T3 Code (source only)" = "T3 Code (endast källkod)";
 "T3 Code can read this provider’s session history and account usage across the server. Some providers also require the server to use their saved sign-in." = "T3 Code kan läsa leverantörens sessionshistorik och kontoanvändning på hela servern. Vissa leverantörer kräver också att servern använder deras sparade inloggning.";
@@ -1334,6 +1338,7 @@
 "The requests changed. Review them before sending." = "Förfrågningarna har ändrats. Granska dem innan du skickar.";
 "The response has no request ID." = "Svaret saknar ID för begäran.";
 "The server already has your draft." = "Ditt utkast finns redan på servern.";
+"The server has your draft. Couldn’t update the local copy." = "Ditt utkast finns på servern. Det gick inte att uppdatera den lokala kopian.";
 "The server and this app use different versions of the T3 Code protocol." = "Servern och appen använder olika versioner av T3 Code-protokollet.";
 "The server at this address is a different environment." = "Servern på den här adressen tillhör en annan miljö.";
 "The server could not prepare the upload." = "Servern kunde inte förbereda uppladdningen.";
@@ -1381,6 +1386,7 @@
 "This connection is read-only." = "Miljöanslutningen är skrivskyddad.";
 "This copy is read-only." = "Den här kopian är skrivskyddad.";
 "This credit was already used." = "Krediten har redan lösts in.";
+"This deletes the connection, drafts and recovery copies on this device. Your threads stay on the server." = "Anslutningen, utkasten och säkerhetskopiorna raderas från den här enheten. Dina trådar finns kvar på servern.";
 "This device" = "Den här enheten";
 "This draft already has changes. Send or clear it before opening the prompt." = "Utkastet har ändringar. Skicka eller rensa det innan du öppnar instruktionen.";
 "This draft contains a NUL byte." = "Utkastet innehåller en nollbyte (NUL).";
@@ -1404,10 +1410,11 @@
 "This provider is unavailable." = "Leverantören är inte tillgänglig.";
 "This queued message cannot be edited." = "Det köade meddelandet kan inte redigeras.";
 "This quote would make the message too long. Shorten the draft or select less text." = "Meddelandet blir för långt med det här citatet. Korta ned utkastet eller markera mindre text.";
-"This removes its connection and drafts on this device. Your threads stay on the server." = "Anslutningen och utkasten tas bort från den här enheten. Dina trådar finns kvar på servern.";
 "This removes offline previews from this device. Your connections, drafts, unsent messages and server threads stay intact." = "Detta tar bort förhandsvisningar offline från enheten. Dina anslutningar, utkast, oskickade meddelanden och trådar på servern finns kvar.";
 "This removes the account from the model picker on %@. The folder and its sign-in stay on the server." = "Kontot tas bort från modellväljaren på %@. Mappen och inloggningen finns kvar på servern.";
 "This removes the unfinished checkout on the host." = "Den ofullständiga arbetskopian på värddatorn tas bort.";
+"This replaces the latest repair backup before trying the write. Export that backup first if you need it." = "Den senaste kopian från före reparationen ersätts redan innan appen försöker skriva till filen. Exportera kopian först om du behöver den.";
+"This replaces the latest text backup before trying the write. Export that backup first if you need it." = "Den senaste textkopian ersätts redan innan appen försöker skriva till filen. Exportera kopian först om du behöver den.";
 "This save could overwrite changes made after the file check." = "Om du sparar nu kan ändringar som gjorts sedan filen senast kontrollerades skrivas över.";
 "This server can’t open the file as text. Use Save to Files to keep a copy of your draft." = "Den här servern kan inte öppna filen som text. Välj ”Spara i Filer” för att behålla en kopia av ditt utkast.";
 "This server is no longer available to your account. Refresh the list and try again." = "Ditt konto har inte längre åtkomst till servern. Uppdatera listan och försök igen.";
@@ -1492,7 +1499,6 @@
 "Unpin" = "Lossa";
 "Unpriced" = "Utan pris";
 "Unread" = "Oläst";
-"Unsaved files" = "Osparade filer";
 "Unsettle" = "Markera som ej klar";
 "Unsnooze" = "Avsluta snooze";
 "Unsupported app request." = "Den här begäran från appen stöds inte.";

@@ -304,7 +304,7 @@ final class FilesViewController: UITableViewController, UISearchBarDelegate {
 
     override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
         guard !unsaved.isEmpty else { return nil }
-        return showsEdits(section) ? String(localized: "Unsaved files") : String(localized: "Files")
+        return showsEdits(section) ? String(localized: "Drafts and recovery copies") : String(localized: "Files")
     }
 
     override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {

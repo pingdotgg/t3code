@@ -40,11 +40,9 @@
 "Changes in preview (%lld)" = "Изменения в области просмотра (%lld)";
 "The server file contains unreadable bytes. Your draft is still here." = "Файл на сервере содержит нечитаемые байты. Ваш черновик по-прежнему доступен.";
 "[Image]" = "[Изображение]";
-"A confirmed save deletes the recovery copies on this device. Export any copies you want to keep first." = "После подтверждения сохранения резервные копии этого файла будут удалены с устройства. Сначала экспортируйте копии, которые хотите сохранить.";
 "A guest sees the full thread, including command output and reasoning. You review each message before it goes to the agent." = "Гость видит весь тред, включая вывод команд и рассуждения. Вы проверяете каждое сообщение перед отправкой агенту.";
 "A new draft includes this URL. Check the branch before sending." = "Этот URL добавлен в новый черновик. Перед отправкой проверьте ветку.";
 "A rule in the agent’s settings requires approval even with full access." = "Правило в настройках агента требует подтверждения даже при полном доступе.";
-"A successful repair deletes the recovery copies on this device. Export any copies you want to keep first." = "После успешного исправления резервные копии этого файла на устройстве будут удалены. Сначала экспортируйте копии, которые хотите сохранить.";
 "A view with this name already exists." = "Представление с таким названием уже существует.";
 "About" = "О приложении";
 "Access" = "Доступ";
@@ -295,6 +293,7 @@
 "Control" = "Control";
 "Convert to draft" = "Перевести в черновик";
 "Copied" = "Скопировано";
+"Copies" = "Копии";
 "Copy" = "Копировать";
 "Copy address" = "Копировать адрес";
 "Copy All" = "Копировать всё";
@@ -454,6 +453,7 @@
 "Draft" = "Черновик";
 "Draft saved" = "Черновик сохранён";
 "Drafts" = "Черновики";
+"Drafts and recovery copies" = "Черновики и резервные копии";
 "Drafts only" = "Только черновики";
 "Duplicate keys run once in seven days. Grouping runs the latest matching request when the window closes." = "Одинаковые ключи запускаются раз в семь дней. При группировке в конце интервала выполняется последний подходящий запрос.";
 "Duplicate request key" = "Ключ дублирующегося запроса";
@@ -862,6 +862,7 @@
 "Open this link outside T3 Code?" = "Открыть эту ссылку вне T3 Code?";
 "Open thread" = "Открыть тред";
 "Opened by you" = "Созданы вами";
+"Opened local draft and recovery copies." = "Открыты локальный черновик и резервные копии.";
 "Opening T3 Connect…" = "Открытие T3 Connect…";
 "Optional" = "Необязательно";
 "Or write your own answer" = "Или напишите свой ответ";
@@ -949,6 +950,7 @@
 "Reconnect %@" = "Снова подключиться к %@";
 "Reconnecting…" = "Переподключение…";
 "Recovered unsaved edits" = "Несохранённые правки восстановлены";
+"Recovery copies stay on this device after repair." = "После исправления резервные копии останутся на этом устройстве.";
 "Recursive" = "Рекурсивно";
 "References" = "Ссылки";
 "Refresh" = "Обновить";
@@ -988,6 +990,7 @@
 "Replace guest link" = "Заменить гостевую ссылку";
 "Replace guest link?" = "Заменить гостевую ссылку?";
 "Replace selection" = "Заменить выделенное";
+"Replace the latest text backup?" = "Заменить последнюю копию текста?";
 "Replace the server file with your draft?" = "Заменить файл на сервере вашим черновиком?";
 "Replace the webhook?" = "Заменить вебхук?";
 "Replace with server version" = "Заменить версией с сервера";
@@ -1049,6 +1052,7 @@
 "Review" = "Нужно ревью";
 "Review approval" = "Проверить запрос";
 "Review comment" = "Комментарий ревью";
+"Review copies" = "Просмотреть копии";
 "Review feedback" = "Проверить отзыв";
 "Review guest access and messages." = "Проверьте доступ и сообщения гостя.";
 "Review guest messages (%lld)" = "Проверить сообщения гостя (%lld)";
@@ -1090,7 +1094,6 @@
 "Same repository path" = "Тот же путь к репозиторию";
 "Save" = "Сохранить";
 "Save Anyway" = "Всё равно сохранить";
-"Save and delete recovery copies?" = "Сохранить файл и удалить резервные копии?";
 "Save current view" = "Сохранить текущее представление";
 "Save current view…" = "Сохранить текущее представление…";
 "Save damaged file to Files" = "Сохранить повреждённый файл в «Файлы»";
@@ -1108,6 +1111,7 @@
 "Save to workspace…" = "Сохранить в рабочую область…";
 "Saved %@" = "Сохранено %@";
 "Saved address" = "Сохранённый адрес";
+"Saved on the server. Recovery copies are on this device." = "Файл сохранён на сервере. Резервные копии находятся на этом устройстве.";
 "Saved previews" = "Сохранённые превью";
 "Saving…" = "Сохранение…";
 "Schedule" = "Расписание";
@@ -1207,7 +1211,7 @@
 "Signature verification is on." = "Проверка подписи включена.";
 "Signed in" = "Вход выполнен";
 "Signing in…" = "Вход…";
-"Signing out removes T3 Connect connections from this device. For machines without a direct connection, this permanently deletes drafts and unsaved file edits." = "При выходе с этого устройства будут удалены подключения T3 Connect. Для компьютеров без прямого подключения черновики и несохранённые изменения в файлах будут удалены безвозвратно.";
+"Signing out removes T3 Connect connections from this device. For machines without a direct connection, this permanently deletes drafts, unsaved file edits and recovery copies." = "При выходе с этого устройства будут удалены подключения T3 Connect. Для компьютеров без прямого подключения черновики, несохранённые изменения в файлах и резервные копии будут удалены безвозвратно.";
 "Signing out…" = "Выход…";
 "Site data" = "Данные сайтов";
 "Skills" = "Навыки";
@@ -1277,7 +1281,7 @@
 "Switch to %@?" = "Переключиться на %@?";
 "Switched to %@" = "Переключено на %@";
 "Switched to %@. The thread could not update. %@" = "Переключено на %@. Не удалось обновить тред. %@";
-"Switching removes the previous account’s T3 Connect connections from this device. For machines without a direct connection, this permanently deletes drafts and unsaved file edits. Cancel to sign in again and keep your work." = "При смене аккаунта с этого устройства будут удалены подключения T3 Connect предыдущего аккаунта. Для компьютеров без прямого подключения черновики и несохранённые изменения в файлах будут удалены безвозвратно. Чтобы сохранить свою работу, нажмите «Отмена» и снова войдите в предыдущий аккаунт.";
+"Switching removes the previous account’s T3 Connect connections from this device. For machines without a direct connection, this permanently deletes drafts, unsaved file edits and recovery copies. Cancel to sign in again and keep your work." = "При смене аккаунта с этого устройства будут удалены подключения T3 Connect предыдущего аккаунта. Для компьютеров без прямого подключения черновики, несохранённые изменения в файлах и резервные копии будут удалены безвозвратно. Чтобы сохранить свою работу, нажмите «Отмена» и снова войдите в предыдущий аккаунт.";
 "System" = "Как в системе";
 "T3 Code (source only)" = "T3 Code (только исходный код)";
 "T3 Code can read this provider’s session history and account usage across the server. Some providers also require the server to use their saved sign-in." = "T3 Code сможет читать историю сеансов и данные об использовании аккаунта этого провайдера на всём сервере. Некоторые провайдеры также требуют, чтобы сервер использовал сохранённые данные входа.";
@@ -1334,6 +1338,7 @@
 "The requests changed. Review them before sending." = "Запросы изменились. Проверьте их перед отправкой.";
 "The response has no request ID." = "В ответе нет идентификатора запроса.";
 "The server already has your draft." = "Ваш черновик уже сохранён на сервере.";
+"The server has your draft. Couldn’t update the local copy." = "Ваш черновик сохранён на сервере. Не удалось обновить локальную копию.";
 "The server and this app use different versions of the T3 Code protocol." = "Сервер и приложение используют разные версии протокола T3 Code.";
 "The server at this address is a different environment." = "Сервер по этому адресу относится к другому окружению.";
 "The server could not prepare the upload." = "Сервер не смог подготовить загрузку.";
@@ -1381,6 +1386,7 @@
 "This connection is read-only." = "Это подключение к окружению только для чтения.";
 "This copy is read-only." = "Эта копия доступна только для чтения.";
 "This credit was already used." = "Этот кредит уже использован.";
+"This deletes the connection, drafts and recovery copies on this device. Your threads stay on the server." = "Подключение, черновики и резервные копии будут удалены с этого устройства. Треды останутся на сервере.";
 "This device" = "Это устройство";
 "This draft already has changes. Send or clear it before opening the prompt." = "В черновике есть изменения. Отправьте или очистите его, прежде чем открывать запрос.";
 "This draft contains a NUL byte." = "В этом черновике есть нулевой байт (NUL).";
@@ -1404,10 +1410,11 @@
 "This provider is unavailable." = "Этот провайдер недоступен.";
 "This queued message cannot be edited." = "Это сообщение в очереди нельзя изменить.";
 "This quote would make the message too long. Shorten the draft or select less text." = "С этой цитатой сообщение будет слишком длинным. Сократите черновик или выделите меньше текста.";
-"This removes its connection and drafts on this device. Your threads stay on the server." = "Подключение и черновики будут удалены с этого устройства. Треды останутся на сервере.";
 "This removes offline previews from this device. Your connections, drafts, unsent messages and server threads stay intact." = "Офлайн-превью будут удалены с этого устройства. Подключения, черновики, неотправленные сообщения и треды на сервере сохранятся.";
 "This removes the account from the model picker on %@. The folder and its sign-in stay on the server." = "Аккаунт исчезнет из списка выбора модели на %@. Папка останется на сервере, а сеанс входа сохранится.";
 "This removes the unfinished checkout on the host." = "При отмене неполная рабочая копия на хосте будет удалена.";
+"This replaces the latest repair backup before trying the write. Export that backup first if you need it." = "Ещё до попытки записи приложение заменит последнюю копию, сделанную перед исправлением. Если она вам нужна, сначала экспортируйте её.";
+"This replaces the latest text backup before trying the write. Export that backup first if you need it." = "Ещё до попытки записи приложение заменит последнюю копию текста. Если она вам нужна, сначала экспортируйте её.";
 "This save could overwrite changes made after the file check." = "При сохранении можно перезаписать изменения, внесённые после последней проверки файла.";
 "This server can’t open the file as text. Use Save to Files to keep a copy of your draft." = "Этот сервер не может открыть файл как текст. Чтобы сохранить копию черновика, выберите „Сохранить в «Файлы»“.";
 "This server is no longer available to your account. Refresh the list and try again." = "Этот сервер больше не доступен для вашей учётной записи. Обновите список и попробуйте ещё раз.";
@@ -1492,7 +1499,6 @@
 "Unpin" = "Открепить";
 "Unpriced" = "Цена неизвестна";
 "Unread" = "Непрочитанное";
-"Unsaved files" = "Несохранённые файлы";
 "Unsettle" = "Вернуть из разобранных";
 "Unsnooze" = "Вернуть из отложенных";
 "Unsupported app request." = "Запрос приложения не поддерживается.";

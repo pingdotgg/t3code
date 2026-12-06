@@ -40,11 +40,9 @@
 "Changes in preview (%lld)" = "プレビューの変更箇所（%lld 件）";
 "The server file contains unreadable bytes. Your draft is still here." = "サーバー上のファイルに読み取れないバイトが含まれています。下書きはここに残っています。";
 "[Image]" = "[画像]";
-"A confirmed save deletes the recovery copies on this device. Export any copies you want to keep first." = "保存が確認されると、このファイルのバックアップがデバイスから削除されます。残しておきたいバックアップは先に書き出してください。";
 "A guest sees the full thread, including command output and reasoning. You review each message before it goes to the agent." = "ゲストはコマンド出力や推論を含むスレッド全体を閲覧できます。エージェントに送る前に各メッセージを確認できます。";
 "A new draft includes this URL. Check the branch before sending." = "この URL を含む下書きを作成します。送信前にブランチを確認してください。";
 "A rule in the agent’s settings requires approval even with full access." = "エージェントの設定により、フルアクセスでも承認が必要です。";
-"A successful repair deletes the recovery copies on this device. Export any copies you want to keep first." = "修復に成功すると、このファイルのバックアップがデバイスから削除されます。残しておきたいバックアップは先に書き出してください。";
 "A view with this name already exists." = "この名前のビューはすでに存在します。";
 "About" = "このアプリについて";
 "Access" = "アクセス";
@@ -295,6 +293,7 @@
 "Control" = "Control";
 "Convert to draft" = "下書きに変換";
 "Copied" = "コピーしました";
+"Copies" = "バックアップ";
 "Copy" = "コピー";
 "Copy address" = "アドレスをコピー";
 "Copy All" = "すべてコピー";
@@ -454,6 +453,7 @@
 "Draft" = "下書き";
 "Draft saved" = "下書きを保存しました";
 "Drafts" = "下書き";
+"Drafts and recovery copies" = "下書きとバックアップ";
 "Drafts only" = "下書きのみ";
 "Duplicate keys run once in seven days. Grouping runs the latest matching request when the window closes." = "同じキーは7日間に1回だけ実行されます。グループ化すると、期間終了時に最後に一致したリクエストを実行します。";
 "Duplicate request key" = "重複リクエストのキー";
@@ -862,6 +862,7 @@
 "Open this link outside T3 Code?" = "このリンクを T3 Code の外で開きますか？";
 "Open thread" = "スレッドを開く";
 "Opened by you" = "自分が作成";
+"Opened local draft and recovery copies." = "このデバイスの下書きとバックアップを開きました。";
 "Opening T3 Connect…" = "T3 Connect を開いています…";
 "Optional" = "省略可能";
 "Or write your own answer" = "または自分で回答を入力";
@@ -949,6 +950,7 @@
 "Reconnect %@" = "%@ に再接続";
 "Reconnecting…" = "再接続しています…";
 "Recovered unsaved edits" = "未保存の変更を復元しました";
+"Recovery copies stay on this device after repair." = "修復後もバックアップはこのデバイスに残ります。";
 "Recursive" = "再帰的";
 "References" = "参照";
 "Refresh" = "更新";
@@ -988,6 +990,7 @@
 "Replace guest link" = "ゲストリンクを置換";
 "Replace guest link?" = "ゲストリンクを置き換えますか？";
 "Replace selection" = "選択範囲を置き換え";
+"Replace the latest text backup?" = "テキストの最新バックアップを置き換えますか？";
 "Replace the server file with your draft?" = "サーバー上のファイルを下書きで置き換えますか？";
 "Replace the webhook?" = "Webhook を置き換えますか？";
 "Replace with server version" = "サーバーの内容に置き換える";
@@ -1049,6 +1052,7 @@
 "Review" = "要レビュー";
 "Review approval" = "承認リクエストを確認";
 "Review comment" = "レビューコメント";
+"Review copies" = "バックアップを確認";
 "Review feedback" = "フィードバックを確認";
 "Review guest access and messages." = "ゲストのアクセスとメッセージを確認します。";
 "Review guest messages (%lld)" = "ゲストのメッセージを確認（%lld）";
@@ -1090,7 +1094,6 @@
 "Same repository path" = "同じリポジトリパス";
 "Save" = "保存";
 "Save Anyway" = "そのまま保存";
-"Save and delete recovery copies?" = "保存してバックアップを削除しますか？";
 "Save current view" = "現在のビューを保存";
 "Save current view…" = "現在のビューを保存…";
 "Save damaged file to Files" = "破損したファイルを「ファイル」に保存";
@@ -1108,6 +1111,7 @@
 "Save to workspace…" = "ワークスペースに保存…";
 "Saved %@" = "%@ を保存しました";
 "Saved address" = "保存済みのアドレス";
+"Saved on the server. Recovery copies are on this device." = "サーバーに保存しました。バックアップはこのデバイスにあります。";
 "Saved previews" = "保存済みプレビュー";
 "Saving…" = "保存しています…";
 "Schedule" = "スケジュール";
@@ -1207,7 +1211,7 @@
 "Signature verification is on." = "署名検証はオンです。";
 "Signed in" = "サインイン済み";
 "Signing in…" = "サインインしています…";
-"Signing out removes T3 Connect connections from this device. For machines without a direct connection, this permanently deletes drafts and unsaved file edits." = "サインアウトすると、このデバイスから T3 Connect 接続が削除されます。直接接続がないマシンの下書きとファイルの未保存の変更は完全に削除されます。";
+"Signing out removes T3 Connect connections from this device. For machines without a direct connection, this permanently deletes drafts, unsaved file edits and recovery copies." = "サインアウトすると、このデバイスから T3 Connect 接続が削除されます。直接接続がないマシンの下書き、ファイルの未保存の変更、バックアップは完全に削除されます。";
 "Signing out…" = "サインアウトしています…";
 "Site data" = "サイトデータ";
 "Skills" = "スキル";
@@ -1277,7 +1281,7 @@
 "Switch to %@?" = "%@ に切り替えますか？";
 "Switched to %@" = "%@ に切り替えました";
 "Switched to %@. The thread could not update. %@" = "%@ に切り替えましたが、スレッドを更新できませんでした。%@";
-"Switching removes the previous account’s T3 Connect connections from this device. For machines without a direct connection, this permanently deletes drafts and unsaved file edits. Cancel to sign in again and keep your work." = "切り替えると、以前のアカウントの T3 Connect 接続がこのデバイスから削除されます。直接接続がないマシンの下書きとファイルの未保存の変更は完全に削除されます。作業内容を残すには、「キャンセル」をタップして以前のアカウントでサインインし直してください。";
+"Switching removes the previous account’s T3 Connect connections from this device. For machines without a direct connection, this permanently deletes drafts, unsaved file edits and recovery copies. Cancel to sign in again and keep your work." = "切り替えると、以前のアカウントの T3 Connect 接続がこのデバイスから削除されます。直接接続がないマシンの下書き、ファイルの未保存の変更、バックアップは完全に削除されます。作業内容を残すには、「キャンセル」をタップして以前のアカウントでサインインし直してください。";
 "System" = "システム";
 "T3 Code (source only)" = "T3 Code（ソースコードのみ）";
 "T3 Code can read this provider’s session history and account usage across the server. Some providers also require the server to use their saved sign-in." = "T3 Code はサーバー全体でこのプロバイダーのセッション履歴とアカウント使用状況を読み取れます。一部のプロバイダーでは、サーバーが保存済みのログイン情報も使用します。";
@@ -1334,6 +1338,7 @@
 "The requests changed. Review them before sending." = "リクエストが変更されました。送信前に確認してください。";
 "The response has no request ID." = "応答にリクエスト ID がありません。";
 "The server already has your draft." = "下書きはすでにサーバーに保存されています。";
+"The server has your draft. Couldn’t update the local copy." = "下書きはサーバーに保存されています。このデバイスのコピーを更新できませんでした。";
 "The server and this app use different versions of the T3 Code protocol." = "サーバーとこのアプリで T3 Code プロトコルのバージョンが異なります。";
 "The server at this address is a different environment." = "このアドレスのサーバーは別の環境です。";
 "The server could not prepare the upload." = "サーバーでアップロードを準備できませんでした。";
@@ -1381,6 +1386,7 @@
 "This connection is read-only." = "この環境の接続は読み取り専用です。";
 "This copy is read-only." = "このコピーは読み取り専用です。";
 "This credit was already used." = "そのクレジットはすでに使用済みです。";
+"This deletes the connection, drafts and recovery copies on this device. Your threads stay on the server." = "このデバイスから接続、下書き、バックアップを削除します。スレッドはサーバーに残ります。";
 "This device" = "このデバイス";
 "This draft already has changes. Send or clear it before opening the prompt." = "下書きに変更があります。送信または消去してからプロンプトを開いてください。";
 "This draft contains a NUL byte." = "この下書きには NUL バイトが含まれています。";
@@ -1404,10 +1410,11 @@
 "This provider is unavailable." = "このプロバイダーは利用できません。";
 "This queued message cannot be edited." = "この送信待ちのメッセージは編集できません。";
 "This quote would make the message too long. Shorten the draft or select less text." = "この引用を追加するとメッセージが長くなりすぎます。下書きを短くするか、選択範囲を小さくしてください。";
-"This removes its connection and drafts on this device. Your threads stay on the server." = "このデバイスから接続と下書きを削除します。スレッドはサーバーに残ります。";
 "This removes offline previews from this device. Your connections, drafts, unsent messages and server threads stay intact." = "このデバイスからオフラインプレビューを削除します。接続、下書き、未送信のメッセージ、サーバー上のスレッドは残ります。";
 "This removes the account from the model picker on %@. The folder and its sign-in stay on the server." = "%@ のモデル選択画面からアカウントを削除します。サーバー上のフォルダーとサインイン状態は維持されます。";
 "This removes the unfinished checkout on the host." = "ホスト上の未完了のチェックアウトを削除します。";
+"This replaces the latest repair backup before trying the write. Export that backup first if you need it." = "書き込みを試みる前に、直近の修復前に作成したバックアップを置き換えます。必要な場合は先に書き出してください。";
+"This replaces the latest text backup before trying the write. Export that backup first if you need it." = "書き込みを試みる前に、テキストの最新バックアップを置き換えます。必要な場合は先に書き出してください。";
 "This save could overwrite changes made after the file check." = "保存すると、ファイルの確認後に加えられた変更を上書きする可能性があります。";
 "This server can’t open the file as text. Use Save to Files to keep a copy of your draft." = "このサーバーではファイルをテキストとして開けません。下書きのコピーを残すには、『「ファイル」に保存』を選んでください。";
 "This server is no longer available to your account. Refresh the list and try again." = "このアカウントではこのサーバーを利用できません。リストを更新して再試行してください。";
@@ -1492,7 +1499,6 @@
 "Unpin" = "ピン留めを解除";
 "Unpriced" = "価格不明";
 "Unread" = "未読";
-"Unsaved files" = "未保存のファイル";
 "Unsettle" = "対応済みを解除";
 "Unsnooze" = "スヌーズを解除";
 "Unsupported app request." = "アプリからのこのリクエストには対応していません。";

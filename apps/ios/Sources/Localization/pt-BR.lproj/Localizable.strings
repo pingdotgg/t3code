@@ -40,11 +40,9 @@
 "Changes in preview (%lld)" = "Alterações na prévia (%lld)";
 "The server file contains unreadable bytes. Your draft is still here." = "O arquivo no servidor contém bytes ilegíveis. Seu rascunho continua aqui.";
 "[Image]" = "[Imagem]";
-"A confirmed save deletes the recovery copies on this device. Export any copies you want to keep first." = "Após a confirmação do salvamento, as cópias de recuperação desse arquivo serão apagadas deste dispositivo. Exporte antes as cópias que quiser manter.";
 "A guest sees the full thread, including command output and reasoning. You review each message before it goes to the agent." = "O convidado vê toda a thread, inclusive a saída dos comandos e o raciocínio. Você revisa cada mensagem antes de enviá-la ao agente.";
 "A new draft includes this URL. Check the branch before sending." = "Um novo rascunho inclui esta URL. Confira a branch antes de enviar.";
 "A rule in the agent’s settings requires approval even with full access." = "Uma regra nas configurações do agente exige aprovação mesmo com acesso total.";
-"A successful repair deletes the recovery copies on this device. Export any copies you want to keep first." = "Se o reparo for bem-sucedido, as cópias de recuperação desse arquivo salvas neste dispositivo serão apagadas. Exporte antes as cópias que quiser manter.";
 "A view with this name already exists." = "Já existe uma visualização com este nome.";
 "About" = "Sobre";
 "Access" = "Acesso";
@@ -295,6 +293,7 @@
 "Control" = "Control";
 "Convert to draft" = "Converter em rascunho";
 "Copied" = "Copiado";
+"Copies" = "Cópias";
 "Copy" = "Copiar";
 "Copy address" = "Copiar endereço";
 "Copy All" = "Copiar tudo";
@@ -454,6 +453,7 @@
 "Draft" = "Rascunho";
 "Draft saved" = "Rascunho salvo";
 "Drafts" = "Rascunhos";
+"Drafts and recovery copies" = "Rascunhos e cópias de recuperação";
 "Drafts only" = "Só rascunhos";
 "Duplicate keys run once in seven days. Grouping runs the latest matching request when the window closes." = "Chaves repetidas executam uma vez a cada sete dias. O agrupamento executa a última solicitação correspondente ao fim do intervalo.";
 "Duplicate request key" = "Chave de requisição duplicada";
@@ -862,6 +862,7 @@
 "Open this link outside T3 Code?" = "Abrir este link fora do T3 Code?";
 "Open thread" = "Abrir thread";
 "Opened by you" = "Abertas por você";
+"Opened local draft and recovery copies." = "O rascunho local e as cópias de recuperação foram abertos.";
 "Opening T3 Connect…" = "Abrindo o T3 Connect…";
 "Optional" = "Opcional";
 "Or write your own answer" = "Ou escreva sua resposta";
@@ -949,6 +950,7 @@
 "Reconnect %@" = "Reconectar a %@";
 "Reconnecting…" = "Reconectando…";
 "Recovered unsaved edits" = "Alterações não salvas recuperadas";
+"Recovery copies stay on this device after repair." = "As cópias de recuperação ficam neste dispositivo após o reparo.";
 "Recursive" = "Recursivo";
 "References" = "Referências";
 "Refresh" = "Atualizar";
@@ -988,6 +990,7 @@
 "Replace guest link" = "Substituir link de convidado";
 "Replace guest link?" = "Substituir link de convidado?";
 "Replace selection" = "Substituir seleção";
+"Replace the latest text backup?" = "Substituir a última cópia do texto?";
 "Replace the server file with your draft?" = "Substituir o arquivo do servidor pelo seu rascunho?";
 "Replace the webhook?" = "Substituir o webhook?";
 "Replace with server version" = "Substituir pela versão do servidor";
@@ -1049,6 +1052,7 @@
 "Review" = "Revisão";
 "Review approval" = "Revisar aprovação";
 "Review comment" = "Comentário de revisão";
+"Review copies" = "Revisar cópias";
 "Review feedback" = "Revisar comentário";
 "Review guest access and messages." = "Revise o acesso e as mensagens do convidado.";
 "Review guest messages (%lld)" = "Revisar mensagens do convidado (%lld)";
@@ -1090,7 +1094,6 @@
 "Same repository path" = "Mesmo caminho do repositório";
 "Save" = "Salvar";
 "Save Anyway" = "Salvar mesmo assim";
-"Save and delete recovery copies?" = "Salvar e apagar as cópias de recuperação?";
 "Save current view" = "Salvar visualização atual";
 "Save current view…" = "Salvar visualização atual…";
 "Save damaged file to Files" = "Salvar arquivo danificado em Arquivos";
@@ -1108,6 +1111,7 @@
 "Save to workspace…" = "Salvar no workspace…";
 "Saved %@" = "%@ salvo";
 "Saved address" = "Endereço salvo";
+"Saved on the server. Recovery copies are on this device." = "Salvo no servidor. As cópias de recuperação estão neste dispositivo.";
 "Saved previews" = "Prévias salvas";
 "Saving…" = "Salvando…";
 "Schedule" = "Agendamento";
@@ -1207,7 +1211,7 @@
 "Signature verification is on." = "A verificação de assinatura está ativada.";
 "Signed in" = "Sessão iniciada";
 "Signing in…" = "Entrando…";
-"Signing out removes T3 Connect connections from this device. For machines without a direct connection, this permanently deletes drafts and unsaved file edits." = "Sair da conta removerá deste dispositivo as conexões do T3 Connect. Para máquinas sem conexão direta, os rascunhos e as alterações não salvas nos arquivos serão excluídos permanentemente.";
+"Signing out removes T3 Connect connections from this device. For machines without a direct connection, this permanently deletes drafts, unsaved file edits and recovery copies." = "Sair da conta removerá deste dispositivo as conexões do T3 Connect. Para máquinas sem conexão direta, os rascunhos, as alterações não salvas nos arquivos e as cópias de recuperação serão excluídos permanentemente.";
 "Signing out…" = "Saindo…";
 "Site data" = "Dados dos sites";
 "Skills" = "Skills";
@@ -1277,7 +1281,7 @@
 "Switch to %@?" = "Mudar para %@?";
 "Switched to %@" = "Mudou para %@";
 "Switched to %@. The thread could not update. %@" = "Mudou para %@. Não foi possível atualizar a thread. %@";
-"Switching removes the previous account’s T3 Connect connections from this device. For machines without a direct connection, this permanently deletes drafts and unsaved file edits. Cancel to sign in again and keep your work." = "A troca de conta removerá deste dispositivo as conexões do T3 Connect da conta anterior. Para máquinas sem conexão direta, os rascunhos e as alterações não salvas nos arquivos serão excluídos permanentemente. Para manter seu trabalho, toque em “Cancelar” e entre novamente na conta anterior.";
+"Switching removes the previous account’s T3 Connect connections from this device. For machines without a direct connection, this permanently deletes drafts, unsaved file edits and recovery copies. Cancel to sign in again and keep your work." = "A troca de conta removerá deste dispositivo as conexões do T3 Connect da conta anterior. Para máquinas sem conexão direta, os rascunhos, as alterações não salvas nos arquivos e as cópias de recuperação serão excluídos permanentemente. Para manter seu trabalho, toque em “Cancelar” e entre novamente na conta anterior.";
 "System" = "Sistema";
 "T3 Code (source only)" = "T3 Code (apenas código-fonte)";
 "T3 Code can read this provider’s session history and account usage across the server. Some providers also require the server to use their saved sign-in." = "O T3 Code pode ler o histórico de sessões e o uso da conta deste provedor em todo o servidor. Alguns provedores também exigem que o servidor use o login salvo.";
@@ -1334,6 +1338,7 @@
 "The requests changed. Review them before sending." = "As solicitações mudaram. Confira antes de enviar.";
 "The response has no request ID." = "A resposta não inclui o ID da solicitação.";
 "The server already has your draft." = "Seu rascunho já está salvo no servidor.";
+"The server has your draft. Couldn’t update the local copy." = "Seu rascunho está salvo no servidor. Não foi possível atualizar a cópia local.";
 "The server and this app use different versions of the T3 Code protocol." = "O servidor e o app usam versões diferentes do protocolo do T3 Code.";
 "The server at this address is a different environment." = "O servidor neste endereço pertence a outro ambiente.";
 "The server could not prepare the upload." = "O servidor não conseguiu preparar o envio.";
@@ -1381,6 +1386,7 @@
 "This connection is read-only." = "Esta conexão com o ambiente é somente leitura.";
 "This copy is read-only." = "Esta cópia é somente leitura.";
 "This credit was already used." = "Esse crédito já foi resgatado.";
+"This deletes the connection, drafts and recovery copies on this device. Your threads stay on the server." = "A conexão, os rascunhos e as cópias de recuperação serão apagados deste dispositivo. Suas threads continuarão no servidor.";
 "This device" = "Este dispositivo";
 "This draft already has changes. Send or clear it before opening the prompt." = "O rascunho tem alterações. Envie ou limpe antes de abrir o prompt.";
 "This draft contains a NUL byte." = "Este rascunho contém um byte NUL.";
@@ -1404,10 +1410,11 @@
 "This provider is unavailable." = "Este provedor não está disponível.";
 "This queued message cannot be edited." = "Não é possível editar esta mensagem da fila.";
 "This quote would make the message too long. Shorten the draft or select less text." = "Com esta citação, a mensagem ficaria longa demais. Encurte o rascunho ou selecione menos texto.";
-"This removes its connection and drafts on this device. Your threads stay on the server." = "A conexão e os rascunhos serão removidos deste dispositivo. Suas threads continuarão no servidor.";
 "This removes offline previews from this device. Your connections, drafts, unsent messages and server threads stay intact." = "Isso remove as pré-visualizações offline deste dispositivo. Suas conexões, rascunhos, mensagens não enviadas e threads no servidor serão mantidos.";
 "This removes the account from the model picker on %@. The folder and its sign-in stay on the server." = "A conta será removida do seletor de modelos em %@. A pasta e a sessão serão mantidas no servidor.";
 "This removes the unfinished checkout on the host." = "O checkout incompleto será excluído do host.";
+"This replaces the latest repair backup before trying the write. Export that backup first if you need it." = "A última cópia anterior ao reparo será substituída antes da tentativa de gravação. Se precisar dela, exporte-a primeiro.";
+"This replaces the latest text backup before trying the write. Export that backup first if you need it." = "A última cópia do texto será substituída antes da tentativa de gravação. Se precisar dela, exporte-a primeiro.";
 "This save could overwrite changes made after the file check." = "Se você salvar agora, poderá sobrescrever as alterações feitas após a última verificação do arquivo.";
 "This server can’t open the file as text. Use Save to Files to keep a copy of your draft." = "Este servidor não consegue abrir o arquivo como texto. Use “Salvar em Arquivos” para manter uma cópia do seu rascunho.";
 "This server is no longer available to your account. Refresh the list and try again." = "Sua conta não tem mais acesso a este servidor. Atualize a lista e tente novamente.";
@@ -1492,7 +1499,6 @@
 "Unpin" = "Desafixar";
 "Unpriced" = "Sem preço";
 "Unread" = "Não lida";
-"Unsaved files" = "Arquivos não salvos";
 "Unsettle" = "Reabrir";
 "Unsnooze" = "Cancelar adiamento";
 "Unsupported app request." = "Este tipo de solicitação do app não é aceito.";

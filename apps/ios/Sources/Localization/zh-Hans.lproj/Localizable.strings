@@ -40,11 +40,9 @@
 "Changes in preview (%lld)" = "预览中的更改（%lld 处）";
 "The server file contains unreadable bytes. Your draft is still here." = "服务器文件包含无法读取的字节。草稿仍保留在此设备上。";
 "[Image]" = "[图片]";
-"A confirmed save deletes the recovery copies on this device. Export any copies you want to keep first." = "确认保存成功后，此设备上用于恢复该文件的副本将被删除。请先导出要保留的副本。";
 "A guest sees the full thread, including command output and reasoning. You review each message before it goes to the agent." = "访客可以查看完整会话，包括命令输出和推理过程。每条消息都需你审核后才会发送给智能体。";
 "A new draft includes this URL. Check the branch before sending." = "新草稿包含此网址。请先检查分支，再发送。";
 "A rule in the agent’s settings requires approval even with full access." = "根据智能体设置中的规则，即使拥有完全访问权限也需批准。";
-"A successful repair deletes the recovery copies on this device. Export any copies you want to keep first." = "修复成功后，此设备上用于恢复该文件的副本将被删除。请先导出要保留的副本。";
 "A view with this name already exists." = "已存在同名视图。";
 "About" = "关于";
 "Access" = "访问权限";
@@ -295,6 +293,7 @@
 "Control" = "Control";
 "Convert to draft" = "转为草稿";
 "Copied" = "已复制";
+"Copies" = "副本";
 "Copy" = "复制";
 "Copy address" = "复制地址";
 "Copy All" = "全部复制";
@@ -454,6 +453,7 @@
 "Draft" = "草稿";
 "Draft saved" = "草稿已保存";
 "Drafts" = "草稿";
+"Drafts and recovery copies" = "草稿和恢复副本";
 "Drafts only" = "仅草稿";
 "Duplicate keys run once in seven days. Grouping runs the latest matching request when the window closes." = "相同的键在七天内只执行一次。启用分组后，将在时间窗口结束时执行最后一个匹配的请求。";
 "Duplicate request key" = "重复请求键";
@@ -862,6 +862,7 @@
 "Open this link outside T3 Code?" = "在 T3 Code 外打开此链接？";
 "Open thread" = "打开会话";
 "Opened by you" = "由你创建";
+"Opened local draft and recovery copies." = "已打开本地草稿和恢复副本。";
 "Opening T3 Connect…" = "正在打开 T3 Connect…";
 "Optional" = "可选";
 "Or write your own answer" = "或自行输入回答";
@@ -949,6 +950,7 @@
 "Reconnect %@" = "重新连接到 %@";
 "Reconnecting…" = "正在重新连接…";
 "Recovered unsaved edits" = "已恢复未保存的更改";
+"Recovery copies stay on this device after repair." = "修复后，恢复副本会保留在此设备上。";
 "Recursive" = "递归";
 "References" = "引用";
 "Refresh" = "刷新";
@@ -988,6 +990,7 @@
 "Replace guest link" = "替换访客链接";
 "Replace guest link?" = "替换访客链接？";
 "Replace selection" = "替换所选内容";
+"Replace the latest text backup?" = "替换最新的文本备份？";
 "Replace the server file with your draft?" = "用你的草稿替换服务器上的文件？";
 "Replace the webhook?" = "替换 Webhook？";
 "Replace with server version" = "替换为服务器版本";
@@ -1049,6 +1052,7 @@
 "Review" = "待审查";
 "Review approval" = "审核批准请求";
 "Review comment" = "审查评论";
+"Review copies" = "查看副本";
 "Review feedback" = "检查反馈";
 "Review guest access and messages." = "检查访客权限和消息。";
 "Review guest messages (%lld)" = "审核访客消息（%lld）";
@@ -1090,7 +1094,6 @@
 "Same repository path" = "相同的仓库路径";
 "Save" = "保存";
 "Save Anyway" = "仍然保存";
-"Save and delete recovery copies?" = "保存并删除恢复副本？";
 "Save current view" = "保存当前视图";
 "Save current view…" = "保存当前视图…";
 "Save damaged file to Files" = "将损坏的文件保存到“文件”";
@@ -1108,6 +1111,7 @@
 "Save to workspace…" = "保存到工作区…";
 "Saved %@" = "已保存 %@";
 "Saved address" = "已保存的地址";
+"Saved on the server. Recovery copies are on this device." = "已保存到服务器。恢复副本保存在此设备上。";
 "Saved previews" = "已保存的预览";
 "Saving…" = "正在保存…";
 "Schedule" = "定时规则";
@@ -1207,7 +1211,7 @@
 "Signature verification is on." = "签名验证已开启。";
 "Signed in" = "已登录";
 "Signing in…" = "正在登录…";
-"Signing out removes T3 Connect connections from this device. For machines without a direct connection, this permanently deletes drafts and unsaved file edits." = "退出登录后，此设备将移除 T3 Connect 连接。没有直连的机器所对应的草稿和未保存的文件更改将被永久删除。";
+"Signing out removes T3 Connect connections from this device. For machines without a direct connection, this permanently deletes drafts, unsaved file edits and recovery copies." = "退出登录后，此设备将移除 T3 Connect 连接。没有直连的机器所对应的草稿、未保存的文件更改和恢复副本将被永久删除。";
 "Signing out…" = "正在退出…";
 "Site data" = "网站数据";
 "Skills" = "技能";
@@ -1277,7 +1281,7 @@
 "Switch to %@?" = "切换到 %@？";
 "Switched to %@" = "已切换到 %@";
 "Switched to %@. The thread could not update. %@" = "已切换到 %@，但无法更新会话。%@";
-"Switching removes the previous account’s T3 Connect connections from this device. For machines without a direct connection, this permanently deletes drafts and unsaved file edits. Cancel to sign in again and keep your work." = "切换后，此设备将移除上一个账户的 T3 Connect 连接。没有直连的机器所对应的草稿和未保存的文件更改将被永久删除。如需保留工作内容，请轻点“取消”，然后重新登录上一个账户。";
+"Switching removes the previous account’s T3 Connect connections from this device. For machines without a direct connection, this permanently deletes drafts, unsaved file edits and recovery copies. Cancel to sign in again and keep your work." = "切换后，此设备将移除上一个账户的 T3 Connect 连接。没有直连的机器所对应的草稿、未保存的文件更改和恢复副本将被永久删除。如需保留工作内容，请轻点“取消”，然后重新登录上一个账户。";
 "System" = "跟随系统";
 "T3 Code (source only)" = "T3 Code（仅源代码）";
 "T3 Code can read this provider’s session history and account usage across the server. Some providers also require the server to use their saved sign-in." = "T3 Code 可以读取整个服务器上此提供商的会话历史和账户用量。部分提供商还要求服务器使用已保存的登录信息。";
@@ -1334,6 +1338,7 @@
 "The requests changed. Review them before sending." = "请求已更改。请先检查再发送。";
 "The response has no request ID." = "响应中缺少请求 ID。";
 "The server already has your draft." = "你的草稿已保存在服务器上。";
+"The server has your draft. Couldn’t update the local copy." = "你的草稿已保存在服务器上。无法更新本地副本。";
 "The server and this app use different versions of the T3 Code protocol." = "服务器与此 App 使用的 T3 Code 协议版本不同。";
 "The server at this address is a different environment." = "此地址的服务器属于另一个环境。";
 "The server could not prepare the upload." = "服务器无法准备上传。";
@@ -1381,6 +1386,7 @@
 "This connection is read-only." = "此环境连接为只读。";
 "This copy is read-only." = "此副本为只读。";
 "This credit was already used." = "该重置额度已被使用。";
+"This deletes the connection, drafts and recovery copies on this device. Your threads stay on the server." = "这会删除此设备上的连接、草稿和恢复副本。会话将保留在服务器上。";
 "This device" = "本设备";
 "This draft already has changes. Send or clear it before opening the prompt." = "草稿已有更改。请先发送或清空草稿，再打开提示词。";
 "This draft contains a NUL byte." = "此草稿包含空字节（NUL）。";
@@ -1404,10 +1410,11 @@
 "This provider is unavailable." = "此提供商不可用。";
 "This queued message cannot be edited." = "无法编辑这条排队消息。";
 "This quote would make the message too long. Shorten the draft or select less text." = "添加此引用会使消息过长。请缩短草稿或少选一些文字。";
-"This removes its connection and drafts on this device. Your threads stay on the server." = "这会移除此设备上的连接和草稿。会话将保留在服务器上。";
 "This removes offline previews from this device. Your connections, drafts, unsent messages and server threads stay intact." = "这会移除本设备上的离线预览。你的连接、草稿、未发送的消息和服务器上的会话都会保留。";
 "This removes the account from the model picker on %@. The folder and its sign-in stay on the server." = "此操作会从 %@ 的模型选择器中移除该账户。服务器上会保留该文件夹及其登录状态。";
 "This removes the unfinished checkout on the host." = "这会删除主机上未完成的工作副本。";
+"This replaces the latest repair backup before trying the write. Export that backup first if you need it." = "在尝试写入之前，应用会替换最近一次修复前的备份。如需保留该备份，请先将其导出。";
+"This replaces the latest text backup before trying the write. Export that backup first if you need it." = "在尝试写入之前，应用会替换最新的文本备份。如需保留该备份，请先将其导出。";
 "This save could overwrite changes made after the file check." = "现在保存可能会覆盖上次检查文件后所做的更改。";
 "This server can’t open the file as text. Use Save to Files to keep a copy of your draft." = "此服务器无法以文本形式打开该文件。请选择「保存到“文件”」以保留草稿副本。";
 "This server is no longer available to your account. Refresh the list and try again." = "你的账号已无法访问此服务器。请刷新列表后重试。";
@@ -1492,7 +1499,6 @@
 "Unpin" = "取消置顶";
 "Unpriced" = "未定价";
 "Unread" = "未读";
-"Unsaved files" = "未保存的文件";
 "Unsettle" = "恢复会话";
 "Unsnooze" = "现在处理";
 "Unsupported app request." = "不支持应用发出的此类请求。";

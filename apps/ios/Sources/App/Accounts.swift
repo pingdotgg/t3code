@@ -277,7 +277,7 @@ final class AccountsViewController: UITableViewController {
 
     private func confirmRemoval(_ env: SavedEnvironment) {
         let alert = UIAlertController(title: String(localized: "Remove \(machineName(env))?"),
-            message: String(localized: "This removes its connection and drafts on this device. Your threads stay on the server."),
+            message: String(localized: "This deletes the connection, drafts and recovery copies on this device. Your threads stay on the server."),
             preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
         alert.addAction(UIAlertAction(title: String(localized: "Remove"), style: .destructive) { [weak self] _ in
