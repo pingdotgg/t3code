@@ -59,14 +59,19 @@ function firstValidTimestampMs(...candidates: ReadonlyArray<string | null | unde
   return 0;
 }
 
-function sortSnoozedThreads<T extends { readonly snoozedUntil?: string | null | undefined }>(
-  threads: readonly T[],
-): T[] {
-  // Hermes lacks Array.prototype.toSorted.
+function sortSnoozedThreads<
+  T extends Pick<EnvironmentThreadShell, "id" | "environmentId"> & {
+    readonly snoozedUntil?: string | null | undefined;
+  },
+>(threads: readonly T[]): T[] {
+  // Hermes lacks Array.prototype.toSorted. Threads that wake together keep one order, whatever
+  // order the shell lists them in (by update time after a reload, by arrival before).
   return [...threads].sort(
     (left, right) =>
       firstValidTimestampMs(left.snoozedUntil ?? null) -
-      firstValidTimestampMs(right.snoozedUntil ?? null),
+        firstValidTimestampMs(right.snoozedUntil ?? null) ||
+      left.id.localeCompare(right.id) ||
+      left.environmentId.localeCompare(right.environmentId),
   );
 }
 
