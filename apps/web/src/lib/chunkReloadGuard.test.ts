@@ -63,49 +63,79 @@ describe("preloadChunk and trackRequiredChunkLoad", () => {
     return { page, reload };
   }
 
-  it("suppresses vite:preloadError reload during a speculative hover preload", async () => {
+  function dispatchPreloadError(page: EventTarget, payload: Error) {
+    const event = Object.assign(new Event("vite:preloadError", { cancelable: true }), { payload });
+    page.dispatchEvent(event);
+    return event;
+  }
+
+  it("suppresses vite:preloadError reload only for a failing speculative hover preload", async () => {
+    vi.useFakeTimers();
     const { page, reload } = stubWindowWithGuard();
     try {
       const deferred = Promise.withResolvers<void>();
       preloadChunk(() => deferred.promise);
 
-      const preloadEvent = new Event("vite:preloadError", { cancelable: true });
-      page.dispatchEvent(preloadEvent);
+      const error = new TypeError("Failed to fetch dynamically imported module: hover.js");
+      const preloadEvent = dispatchPreloadError(page, error);
+      deferred.reject(error);
+      await vi.runAllTimersAsync();
+
       expect(reload).not.toHaveBeenCalled();
       expect(preloadEvent.defaultPrevented).toBe(false);
 
-      deferred.reject(new TypeError("Failed to fetch dynamically imported module"));
-      await Promise.resolve();
-      await Promise.resolve();
-
       // Once the speculative preload finishes, a real chunk failure still reloads once.
-      const realEvent = new Event("vite:preloadError", { cancelable: true });
-      page.dispatchEvent(realEvent);
+      const realEvent = dispatchPreloadError(
+        page,
+        new TypeError("Failed to fetch dynamically imported module: real.js"),
+      );
       expect(reload).toHaveBeenCalledTimes(1);
       expect(realEvent.defaultPrevented).toBe(true);
     } finally {
+      vi.useRealTimers();
       chunkLoadState.reloadScheduled = false;
       vi.unstubAllGlobals();
     }
   });
 
-  it("still reloads on vite:preloadError when a required load overlaps a speculative preload", async () => {
+  it("still reloads for an unrelated untracked import failing while a speculative preload is pending", async () => {
+    vi.useFakeTimers();
     const { page, reload } = stubWindowWithGuard();
     try {
       const speculative = Promise.withResolvers<void>();
-      const required = Promise.withResolvers<void>();
       preloadChunk(() => speculative.promise);
-      const requiredPromise = trackRequiredChunkLoad(() => required.promise);
 
-      const event = new Event("vite:preloadError", { cancelable: true });
-      page.dispatchEvent(event);
+      const unrelatedError = new TypeError("Failed to fetch dynamically imported module: diff.js");
+      dispatchPreloadError(page, unrelatedError);
+      await vi.runAllTimersAsync();
+
       expect(reload).toHaveBeenCalledTimes(1);
-      expect(event.defaultPrevented).toBe(true);
-
       speculative.resolve();
-      required.resolve();
-      await requiredPromise;
+      await vi.runAllTimersAsync();
     } finally {
+      vi.useRealTimers();
+      chunkLoadState.reloadScheduled = false;
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("still reloads when a required load rejects with the same error as a speculative preload", async () => {
+    vi.useFakeTimers();
+    const { page, reload } = stubWindowWithGuard();
+    try {
+      const shared = Promise.withResolvers<void>();
+      preloadChunk(() => shared.promise);
+      const requiredPromise = trackRequiredChunkLoad(() => shared.promise).catch(() => {});
+
+      const sharedError = new TypeError("Failed to fetch dynamically imported module: shared.js");
+      dispatchPreloadError(page, sharedError);
+      shared.reject(sharedError);
+      await requiredPromise;
+      await vi.runAllTimersAsync();
+
+      expect(reload).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
       chunkLoadState.reloadScheduled = false;
       vi.unstubAllGlobals();
     }
