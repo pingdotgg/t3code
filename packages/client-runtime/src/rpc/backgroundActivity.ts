@@ -7,6 +7,7 @@ import {
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Schedule from "effect/Schedule";
@@ -20,11 +21,33 @@ import {
   request,
 } from "./client.ts";
 
-const REPORT_INTERVAL_MS = 25_000;
+const REPORT_INTERVAL_MS = 75_000;
 // Shorter than the interval, so a report that never settles cannot hold up the next one.
 const REPORT_TIMEOUT_MS = 15_000;
-const LEASE_TTL_MS = 45_000;
+// Matches server MAX_LEASE_TTL_MS (120s), leaving 45s headroom over REPORT_INTERVAL_MS.
+const LEASE_TTL_MS = 120_000;
+// Unchanged re-sends within 25s skip while keeping worst-case renewal (25s + 75s) under 120s.
+const UNCHANGED_SKIP_WINDOW_MS = 25_000;
 const BASELINE_SCOPES: ReadonlyArray<BackgroundScope> = [{ type: "provider-status" }];
+
+interface LastSentReport {
+  readonly entry: unknown;
+  readonly generation: number | undefined;
+  readonly fingerprint: string;
+  readonly sentAtMs: number;
+}
+
+function reportFingerprint(report: ClientActivityReportInput): string {
+  return JSON.stringify([
+    report.clientId,
+    report.clientKind,
+    report.visible,
+    report.focused,
+    report.recentlyInteracted,
+    report.appState,
+    report.scopes,
+  ]);
+}
 
 /** The app's lifecycle state as the platform reports it (`active`, `inactive`, `background`). */
 export interface AppStateSource {
@@ -96,10 +119,23 @@ export function makeBackgroundActivity<R>(options: {
     }
   };
 
-  const retainedScopes = (environmentId: EnvironmentId): ReadonlyArray<BackgroundScope> =>
-    Array.from(retained.values(), (entry) =>
-      entry.environmentId === environmentId ? entry.scope : null,
-    ).filter((scope): scope is BackgroundScope => scope !== null);
+  const retainedScopes = (environmentId: EnvironmentId): ReadonlyArray<BackgroundScope> => {
+    const matchedKeys: string[] = [];
+    for (const [key, entry] of retained) {
+      if (entry.environmentId === environmentId) {
+        matchedKeys.push(key);
+      }
+    }
+    matchedKeys.sort();
+    const scopes: BackgroundScope[] = [];
+    for (const key of matchedKeys) {
+      const entry = retained.get(key);
+      if (entry !== undefined) {
+        scopes.push(entry.scope);
+      }
+    }
+    return scopes;
+  };
 
   const onRetainedScopesChange = (listener: () => void): (() => void) => {
     listeners.add(listener);
@@ -143,43 +179,128 @@ export function makeBackgroundActivity<R>(options: {
   const layerReporter = Layer.effectDiscard(
     Effect.gen(function* () {
       const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+      const layerScope = yield* Effect.scope;
       const getClientId = yield* Effect.cached(options.clientId);
       const reportRequests = yield* Queue.sliding<void>(1);
       const requestReport = () => Queue.offerUnsafe(reportRequests, undefined);
       // Android pauses JS timers in the background, so a debounced report would wait for the
       // next foreground, and hosts would keep treating this device as visible until its lease ends.
       const backgroundReports = yield* Queue.sliding<void>(1);
+      const lastSentByEnvironment = new Map<EnvironmentId, LastSentReport>();
+      const stateWatchers = new Map<EnvironmentId, Fiber.Fiber<void, never>>();
       let appState = options.appState.current();
+
+      const readGeneration = (environmentId: EnvironmentId): Effect.Effect<number | undefined> =>
+        typeof registry.state === "function"
+          ? registry.state(environmentId).pipe(
+              Effect.map((state) => (state.phase === "connected" ? state.generation : undefined)),
+              Effect.orElseSucceed(() => undefined),
+            )
+          : Effect.undefined;
+
+      const syncStateWatchers = Effect.fn("BackgroundActivity.syncStateWatchers")(function* (
+        entries: ReadonlyMap<EnvironmentId, { readonly enabled: boolean }>,
+      ) {
+        const enabledIds = new Set(
+          [...entries.entries()]
+            .filter(([, entry]) => entry.enabled)
+            .map(([environmentId]) => environmentId),
+        );
+        for (const [environmentId, fiber] of stateWatchers) {
+          if (!enabledIds.has(environmentId)) {
+            stateWatchers.delete(environmentId);
+            lastSentByEnvironment.delete(environmentId);
+            yield* Fiber.interrupt(fiber);
+          }
+        }
+        if (typeof registry.stateChanges !== "function") return;
+        for (const environmentId of enabledIds) {
+          if (stateWatchers.has(environmentId)) continue;
+          const fiber = yield* registry.stateChanges(environmentId).pipe(
+            Stream.runForEach((state) =>
+              Effect.sync(() => {
+                if (state.phase === "connected") {
+                  if (lastSentByEnvironment.get(environmentId)?.generation !== state.generation) {
+                    lastSentByEnvironment.delete(environmentId);
+                    requestReport();
+                  }
+                } else {
+                  lastSentByEnvironment.delete(environmentId);
+                }
+              }),
+            ),
+            Effect.ignoreCause,
+            Effect.forkIn(layerScope),
+          );
+          stateWatchers.set(environmentId, fiber);
+        }
+      });
 
       const report = Effect.gen(function* () {
         const entries = yield* SubscriptionRef.get(registry.entries);
-        if (entries.size === 0) return;
+        const enabledEntries = [...entries.entries()].filter(([, entry]) => entry.enabled);
+        const enabledIds = new Set(enabledEntries.map(([environmentId]) => environmentId));
+        for (const environmentId of lastSentByEnvironment.keys()) {
+          if (!enabledIds.has(environmentId)) {
+            lastSentByEnvironment.delete(environmentId);
+          }
+        }
+        if (enabledEntries.length === 0) return;
         const clientId = yield* getClientId;
         const observedAtMs = yield* Clock.currentTimeMillis;
         const foreground = isForeground(appState);
         yield* Effect.forEach(
-          entries.keys(),
-          (environmentId) =>
-            registry
-              .run(
+          enabledEntries,
+          ([environmentId, entry]) =>
+            Effect.gen(function* () {
+              const generation = yield* readGeneration(environmentId);
+              const payload: ClientActivityReportInput = {
                 environmentId,
-                request(WS_METHODS.serverReportClientActivity, {
-                  environmentId: environmentId as EnvironmentId,
-                  clientId,
-                  clientKind: options.clientKind,
-                  visible: foreground,
-                  focused: foreground,
-                  recentlyInteracted: foreground,
-                  appState: normalizeAppState(appState),
-                  scopes: [...BASELINE_SCOPES, ...retainedScopes(environmentId as EnvironmentId)],
-                  ttlMs: LEASE_TTL_MS,
-                  observedAt: DateTime.makeUnsafe(observedAtMs),
-                }),
-              )
-              // Not `ignore`: tearing down an environment mid-request interrupts its report,
-              // and an interrupt leaking out here would end the reporting loop for good.
-              // The timeout covers a live connection that never answers, which would stall it.
-              .pipe(Effect.timeout(`${REPORT_TIMEOUT_MS} millis`), Effect.ignoreCause),
+                clientId,
+                clientKind: options.clientKind,
+                visible: foreground,
+                focused: foreground,
+                recentlyInteracted: foreground,
+                appState: normalizeAppState(appState),
+                scopes: [...BASELINE_SCOPES, ...retainedScopes(environmentId)],
+                ttlMs: LEASE_TTL_MS,
+                observedAt: DateTime.makeUnsafe(observedAtMs),
+              };
+              const fingerprint = reportFingerprint(payload);
+              const previous = lastSentByEnvironment.get(environmentId);
+              const unchanged =
+                previous !== undefined &&
+                previous.entry === entry &&
+                previous.generation === generation &&
+                previous.fingerprint === fingerprint;
+              if (
+                unchanged &&
+                (!foreground || observedAtMs - previous.sentAtMs < UNCHANGED_SKIP_WINDOW_MS)
+              ) {
+                return;
+              }
+              yield* (
+                registry
+                  .run(environmentId, request(WS_METHODS.serverReportClientActivity, payload))
+                  // Not `ignore`: tearing down an environment mid-request interrupts its report,
+                  // and an interrupt leaking out here would end the reporting loop for good.
+                  // The timeout covers a live connection that never answers, which would stall it.
+                  .pipe(
+                    Effect.timeout(`${REPORT_TIMEOUT_MS} millis`),
+                    Effect.tap(() =>
+                      Effect.sync(() => {
+                        lastSentByEnvironment.set(environmentId, {
+                          entry,
+                          generation,
+                          fingerprint,
+                          sentAtMs: observedAtMs,
+                        });
+                      }),
+                    ),
+                    Effect.ignoreCause,
+                  )
+              );
+            }),
           { concurrency: "unbounded", discard: true },
         );
       }).pipe(Effect.withSpan("client.backgroundActivity.report"));
@@ -204,8 +325,11 @@ export function makeBackgroundActivity<R>(options: {
         }),
         (remove) => Effect.sync(remove),
       );
+      yield* syncStateWatchers(yield* SubscriptionRef.get(registry.entries));
       yield* SubscriptionRef.changes(registry.entries).pipe(
-        Stream.runForEach(() => Effect.sync(requestReport)),
+        Stream.runForEach((entries) =>
+          syncStateWatchers(entries).pipe(Effect.andThen(Effect.sync(requestReport))),
+        ),
         Effect.forkScoped,
       );
       yield* Stream.fromQueue(reportRequests).pipe(
