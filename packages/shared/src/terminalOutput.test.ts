@@ -44,6 +44,7 @@ describe("appendTerminalOutput", () => {
       "\u001b[2A\u001b[2Klayer a: done\n\u001b[2Klayer b: done\n",
     ];
     expect(feed(frames).text).toBe("layer a: done\nlayer b: done\n");
+    expect(feed(["build\tFAILED", "\r\u001b[9GOK\u001b[K"]).text).toBe("build   OK");
   });
 
   it("treats CRLF as one newline even when the pair is split across chunks", () => {
