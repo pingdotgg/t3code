@@ -9878,7 +9878,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             ? undefined
             : yield* Ref.get(runtimeCallbackGeneration);
         const initialStart = yield* Effect.result(
-          startAcpRuntime(input.threadId, initialNativeThreadId),
+          pendingInitialRollback === undefined
+            ? startAcpRuntime(input.threadId, initialNativeThreadId)
+            : Effect.gen(function* () {
+                yield* Ref.set(runtimeRestartRequired, false);
+                prepareClaimableTerminalEnvironment(yield* readMcpContext(input.threadId));
+                return yield* startAcpRuntime(input.threadId);
+              }).pipe(Effect.retry({ times: 1 })),
         );
         const started = Result.isSuccess(initialStart)
           ? initialStart.success

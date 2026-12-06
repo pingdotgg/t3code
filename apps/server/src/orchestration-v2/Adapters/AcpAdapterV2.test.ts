@@ -6946,6 +6946,88 @@ describe("AcpAdapterV2", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.live("retries a transient cold rollback startup failure once without a third startup", () =>
+    Effect.gen(function* () {
+      const instanceId = ProviderInstanceId.make("antigravity");
+      const threadId = ThreadId.make("thread-antigravity-cold-rollback-retry");
+      const providerSessionId = ProviderSessionId.make(
+        "provider-session-antigravity-cold-rollback-retry",
+      );
+      const modelSelection = { instanceId, model: "default" } as const;
+      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        cwd: process.cwd(),
+      });
+      let failNextColdStart = false;
+      let coldStartAttempts = 0;
+      const baseMakeRuntime = makeMockRuntime({
+        childProcessSpawner: yield* ChildProcessSpawner.ChildProcessSpawner,
+        mockAgentPath: yield* bundledMockAgentPath,
+        authenticateEagerly: true,
+      });
+      const adapter = yield* makeAcpAdapterV2({
+        instanceId,
+        flavor: {
+          driver: ProviderDriverKind.make("antigravity"),
+          capabilities: AcpProviderCapabilitiesV2,
+          makeRuntime: (runtimeInput) =>
+            baseMakeRuntime(runtimeInput).pipe(
+              Effect.map((base) => ({
+                ...base,
+                start: () => {
+                  if (failNextColdStart) {
+                    coldStartAttempts += 1;
+                    if (coldStartAttempts === 1) {
+                      return Effect.fail(
+                        new EffectAcpErrors.AcpRequestError({
+                          code: -32603,
+                          errorMessage: "transient session/new failure",
+                          method: "session/new",
+                        }),
+                      );
+                    }
+                  }
+                  return base.start();
+                },
+              })),
+            ),
+        },
+        selfInvocation: yield* resolveSelfInvocation(),
+      });
+      const open = { threadId, providerSessionId, modelSelection, runtimePolicy };
+      const previousSessionId = "prior-antigravity-session-retry";
+      const providerThread = yield* Effect.scoped(
+        Effect.gen(function* () {
+          const runtime = yield* adapter.openSession({
+            ...open,
+            initialNativeThreadId: previousSessionId,
+          });
+          return yield* runtime.ensureThread({ threadId, modelSelection, runtimePolicy });
+        }),
+      );
+
+      failNextColdStart = true;
+      const rollback: ProviderAdapter.ProviderAdapterV2RollbackThreadInput = {
+        providerThread,
+        providerThreadTurns: [],
+        target: {
+          type: "thread_start",
+          checkpointId: CheckpointId.make("checkpoint-antigravity-cold-rollback-retry"),
+          appRunOrdinal: 0,
+        },
+      };
+      const runtime = yield* adapter.openSession({
+        ...open,
+        initialNativeThreadId: previousSessionId,
+        initialRollbackCheckpointId: rollback.target.checkpointId,
+      });
+      const rolledBack = yield* runtime.rollbackThread(rollback);
+      assert.equal(coldStartAttempts, 2);
+      assert.notEqual(rolledBack.providerThread.nativeThreadRef?.nativeId, previousSessionId);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("closes the ACP runtime when the agent never answers session/close", () =>
     Effect.gen(function* () {
       const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
