@@ -22,6 +22,7 @@ const decodeState = Schema.decodeUnknownEffect(
       authenticated: Schema.Boolean,
       deniedSessions: Schema.optionalKey(Schema.Array(Schema.String)),
       recoveringSessions: Schema.optionalKey(Schema.Array(Schema.String)),
+      missingRecoverySessions: Schema.optionalKey(Schema.Array(Schema.String)),
       sessionDirectories: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
       recoveredSessionId: Schema.optionalKey(Schema.String),
       removedDiscoverySession: Schema.optionalKey(Schema.Boolean),
@@ -117,6 +118,7 @@ export const makeAcpRegistryAuthenticationState = Effect.fn("makeAcpRegistryAuth
     ]);
     const confirmed = yield* Ref.make(saved?.binding === binding && saved.authenticated);
     const denied = new Set(saved?.binding === binding ? saved.deniedSessions : []);
+    const missing = new Set(saved?.agent === agent ? saved.missingRecoverySessions : []);
     const revisions = new Map<
       string,
       { active: number; next: number; revision: number; readable: boolean }
@@ -147,6 +149,7 @@ export const makeAcpRegistryAuthenticationState = Effect.fn("makeAcpRegistryAuth
           authenticated,
           deniedSessions: [...denied],
           recoveringSessions: [...recovering],
+          missingRecoverySessions: [...missing],
           sessionDirectories: Object.fromEntries(directories),
           recoveredSessionId,
           removedDiscoverySession,
@@ -173,7 +176,7 @@ export const makeAcpRegistryAuthenticationState = Effect.fn("makeAcpRegistryAuth
             }),
         );
         const revision = ++state.next;
-        return (readable: boolean | "missing") =>
+        return (readable: boolean | "missing" | "deleted") =>
           lock.withPermit(
             Effect.gen(function* () {
               if (state.revision > revision) return state.readable;
@@ -182,13 +185,16 @@ export const makeAcpRegistryAuthenticationState = Effect.fn("makeAcpRegistryAuth
               if (
                 readable === true &&
                 !recovering.has(id) &&
+                !missing.has(id) &&
                 (!track ||
                   (recoveredSessionId === id && (cwd === undefined || cwd === directories.get(id))))
               )
                 return true;
               if (cwd !== undefined) directories.set(id, cwd);
-              if (readable === "missing") {
+              if (readable === "missing" || readable === "deleted") {
                 const wasRecovering = recovering.delete(id);
+                if (readable === "deleted") missing.delete(id);
+                else if (wasRecovering) missing.add(id);
                 if (recoveredSessionId === id) {
                   recoveredSessionId = undefined;
                   removedDiscoverySession = true;
@@ -197,6 +203,7 @@ export const makeAcpRegistryAuthenticationState = Effect.fn("makeAcpRegistryAuth
                 denied.delete(id);
                 directories.delete(id);
               } else if (readable) {
+                missing.delete(id);
                 denied.delete(id);
                 recovering.delete(id);
                 if (
@@ -224,7 +231,7 @@ export const makeAcpRegistryAuthenticationState = Effect.fn("makeAcpRegistryAuth
       recoveredSession: Effect.sync(() => recoveredSessionId),
       forgetSession: (id: string) =>
         beginVerification(id).pipe(
-          Effect.flatMap((record) => record("missing")),
+          Effect.flatMap((record) => record("deleted")),
           Effect.scoped,
         ),
       beginVerification,
@@ -237,7 +244,7 @@ export const makeAcpRegistryAuthenticationState = Effect.fn("makeAcpRegistryAuth
       canSendToSession: <E>(id: string, verify: Effect.Effect<boolean, E>) =>
         Effect.suspend(() => {
           if (denied.has(id)) return Effect.succeed(false);
-          return recovering.has(id) ? verify : Effect.succeed(true);
+          return recovering.has(id) || missing.has(id) ? verify : Effect.succeed(true);
         }),
       guardSessionAccess: guardSessionAccess(denied, (id, cwd, track) =>
         beginVerification(id, cwd, track === true),

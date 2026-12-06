@@ -190,6 +190,10 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ACP sign-in conf
       assert.isTrue(yield* other.usePassiveStatusCheck);
       assert.isFalse(yield* other.usePassiveStatusCheck);
       const staleDenial = yield* signedIn.beginVerification("restricted");
+      yield* (yield* signedIn.beginVerification("restricted"))("missing");
+      const afterMissing = yield* restart("replacement", "after");
+      assert.deepEqual(yield* afterMissing.recoverySessionIds, []);
+      assert.isFalse(yield* afterMissing.canSendToSession("restricted", Effect.succeed(false)));
       yield* signedIn.forgetSession("restricted");
       assert.isFalse(yield* staleDenial(true));
       const afterDeletion = yield* restart("replacement", "after");

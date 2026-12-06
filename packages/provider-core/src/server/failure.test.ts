@@ -157,6 +157,16 @@ it("tells the user to sign in only when an ACP agent answers auth_required", () 
     });
   assert.notEqual(promptFailure(401).code, PROVIDER_SESSION_ACCESS_DENIED_CODE);
   assert.notEqual(promptFailure(403).code, PROVIDER_SESSION_ACCESS_DENIED_CODE);
+  for (const driver of ["kiro", "fx", "acpRegistry"]) {
+    const failure = makeProviderFailure({
+      cause: new ProviderAdapter.ProviderAdapterOpenSessionError({
+        driver: ProviderDriverKind.make(driver),
+        providerSessionId,
+        cause: { _tag: "AcpRequestError", method: "session/load", code: -32000 },
+      }),
+    });
+    assert.equal(failure.code === PROVIDER_SESSION_ACCESS_DENIED_CODE, driver === "acpRegistry");
+  }
 });
 
 it("surfaces Codex managed requirements rejections for simple and compound policy variants", () => {

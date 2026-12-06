@@ -11,6 +11,7 @@ import {
 } from "./devinAcp.ts";
 import { extractDroidElicitationForm } from "./droidAcp.ts";
 import { makeKimiPromptOutcomeWatch } from "./kimiAcp.ts";
+import { disconnectedSessionMessage } from "@t3tools/shared/orchestrationV2ThreadError";
 import { extractOmpElicitationForm } from "./ompAcp.ts";
 import { extractOpenCodeElicitationForm } from "./opencodeAcp.ts";
 import {
@@ -24,6 +25,7 @@ import {
   defaultInstanceIdForDriver,
   ProviderDriverKind,
   PROVIDER_PROMPT_ACCESS_DENIED_CODE,
+  PROVIDER_SESSION_ACCESS_DENIED_CODE,
 } from "@t3tools/contracts";
 import { readCustomModelEntries } from "@t3tools/shared/model";
 import { AcpRegistrySettings } from "../settings.ts";
@@ -132,7 +134,11 @@ export function registerMistralVibeAcpExtensions(context: AcpAdapterV2ExtensionC
 
 export function acpRegistryPromptFailure(agentId: string, cause: unknown) {
   if (isAcpSessionAccessDenied(cause))
-    return makeProviderFailure({ cause, class: "provider_error" });
+    return makeProviderFailure({
+      code: PROVIDER_SESSION_ACCESS_DENIED_CODE,
+      message: disconnectedSessionMessage,
+      class: "provider_error",
+    });
   return makeProviderFailure({
     cause,
     ...(isAcpRequestError(cause)
