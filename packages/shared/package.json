@@ -710,6 +710,14 @@
     "./assistantInsights": {
       "types": "./src/assistantInsights.ts",
       "import": "./src/assistantInsights.ts"
+    },
+    "./mtalk/usage/host": {
+      "types": "./src/mtalk/usage/host.ts",
+      "import": "./src/mtalk/usage/host.ts"
+    },
+    "./mtalk/usage/sources": {
+      "types": "./src/mtalk/usage/sources.ts",
+      "import": "./src/mtalk/usage/sources.ts"
     }
   },
   "scripts": {

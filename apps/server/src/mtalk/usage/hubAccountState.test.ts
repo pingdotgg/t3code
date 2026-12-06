@@ -1,0 +1,171 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import { expect, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import { HttpClient, HttpClientResponse } from "effect/http";
+import { UsageLimitSourceSnapshot, UsageLimitSourceId } from "@t3tools/contracts";
+import { makeCliproxyApi } from "../../usage/cliproxyApi.ts";
+import recorded from "./fixtures/auth-files.json" with { type: "json" };
+import recordedError from "./fixtures/quota-error.json" with { type: "json" };
+import { hubAccountState, providerErrorText } from "./hubAccountState.ts";
+
+const decodeSnapshot = Schema.decodeUnknownSync(UsageLimitSourceSnapshot);
+
+// Recorded auth-files responses from CLIProxyAPI; identities scrubbed, credentials and paths omitted.
+it.effect(
+  "keeps full hub state beside readings, including off accounts and the separate quota-call error",
+  () =>
+    Effect.gen(function* () {
+      const http = HttpClient.make((request) =>
+        Effect.sync(() => {
+          const body = request.url.endsWith("auth-files")
+            ? recorded
+            : request.url.includes("/models")
+              ? { models: [] }
+              : recordedError;
+          return HttpClientResponse.fromWeb(request, Response.json(body));
+        }),
+      );
+      const api = yield* makeCliproxyApi.pipe(Effect.provideService(HttpClient.HttpClient, http));
+      const result = yield* api.readAccounts({
+        url: "http://127.0.0.1:8318",
+        managementKey: "test-only",
+      });
+      expect(result.accounts).toHaveLength(recorded.files.filter((row) => !row.disabled).length);
+      expect(result.hubAccountStates).toHaveLength(recorded.files.length);
+      expect(
+        result.accounts.every(
+          (account) => !recorded.files.find((row) => row.id === account.id)?.disabled,
+        ),
+      ).toBe(true);
+      const error = result.hubAccountStates.find((row) => row.status === "error");
+      expect(error).toMatchObject({ statusMessage: "invalid grant (retrying)", unavailable: true });
+      expect(error?.errorText).toContain(
+        "OAuth access token has expired. Re-authenticate to continue.",
+      );
+      expect(error?.errorText).toContain("HTTP 401");
+      expect(result.hubAccountStates.some((row) => row.disabled)).toBe(true);
+      expect(
+        result.hubAccountStates.some(
+          (row) => row.creditBalance && row.plan === "ChatGPT Pro 200 Subscription",
+        ),
+      ).toBe(true);
+      expect(
+        result.hubAccountStates.some((row) =>
+          row.windows.some((window) => window.label.includes("Weekly")),
+        ),
+      ).toBe(true);
+      const snapshot = decodeSnapshot({
+        id: UsageLimitSourceId.make("test"),
+        kind: "cliproxy",
+        label: "Test",
+        checkedAt: "2026-12-04T00:00:00.000Z",
+        ...result,
+      });
+      expect(snapshot.hubAccountStates).toEqual(result.hubAccountStates);
+      expect(JSON.stringify(snapshot)).not.toContain("test-only");
+    }).pipe(Effect.provide(NodeCrypto.layer)),
+);
+
+it("ignores unfamiliar cooldown shapes and does not expose management or credential fields", () => {
+  const state = hubAccountState({
+    id: "test",
+    provider: "claude",
+    cooldowns: { unknown: "future" },
+  });
+  expect(state?.cooldownUntil).toBeUndefined();
+  // Synthetic compatibility case; the recorded hub responses contain only empty cooldown arrays.
+  expect(
+    hubAccountState({
+      id: "test",
+      provider: "claude",
+      cooldowns: [{ until: "2026-12-05T00:00:00Z" }],
+    })?.cooldownUntil,
+  ).toBe("2026-12-05T00:00:00.000Z");
+  expect(
+    providerErrorText(
+      JSON.stringify({
+        error: { type: "failure", message: "Full message", access_token: "secret" },
+        token: "secret",
+      }),
+    ),
+  ).not.toContain("secret");
+  expect(
+    providerErrorText(
+      JSON.stringify({
+        error: { type: "rate_limit_error", message: "Rate limited. Please try again later." },
+      }),
+    ),
+  ).toContain("Rate limited. Please try again later.");
+  expect(providerErrorText(JSON.stringify({ files: [{ token: "secret" }] }))).toBeUndefined();
+});
+
+it("carries only non-expired account header windows from the recorded responses", () => {
+  const now = Date.parse("2026-12-04T21:00:00.000Z");
+  for (const account of recorded.files) {
+    const state = hubAccountState(account, now)!;
+    expect(
+      state.windows.every(
+        (window) =>
+          window.id.startsWith("quota:") && (!window.resetsAt || Date.parse(window.resetsAt) > now),
+      ),
+    ).toBe(true);
+  }
+  expect(hubAccountState(recorded.files[0]!, now)?.windows.map((window) => window.id)).toEqual([
+    "quota:7d",
+  ]);
+  expect(hubAccountState(recorded.files[1]!, now)?.windows.map((window) => window.id)).toEqual([
+    "quota:weekly",
+  ]);
+});
+
+it.effect("malformed optional hub details never fail the existing readings", () =>
+  Effect.gen(function* () {
+    const http = HttpClient.make((request) =>
+      Effect.succeed(
+        HttpClientResponse.fromWeb(
+          request,
+          Response.json(
+            request.url.endsWith("auth-files")
+              ? {
+                  files: [
+                    {
+                      ...recorded.files[0],
+                      priority: "10",
+                      status_message: null,
+                      success: {},
+                      failed: null,
+                      status: false,
+                      unavailable: "yes",
+                    },
+                  ],
+                }
+              : request.url.includes("/models")
+                ? { models: [] }
+                : recordedError,
+          ),
+        ),
+      ),
+    );
+    const api = yield* makeCliproxyApi.pipe(Effect.provideService(HttpClient.HttpClient, http));
+    const result = yield* api.readAccounts({
+      url: "http://127.0.0.1:8318",
+      managementKey: "test-only",
+    });
+    expect(result.accounts).toHaveLength(1);
+    expect(result.hubAccountStates[0]).toMatchObject({ priority: 10, unavailable: false });
+    expect(result.hubAccountStates[0]?.statusMessage).toBeUndefined();
+  }).pipe(Effect.provide(NodeCrypto.layer)),
+);
+
+it("carries the Codex workspace and never emits undated or invalidly dated header windows", () => {
+  const raw = recorded.files[1]!;
+  const workspace = hubAccountState({ ...raw, id_token: { chatgpt_account_id: " ws-team " } }, 0)!;
+  expect(workspace.workspaceId).toBe("ws-team");
+  expect(workspace.windows.length).toBeGreaterThan(0);
+  for (const observed_at of [undefined, "", "not-a-date"]) {
+    const state = hubAccountState({ ...raw, quota: { ...raw.quota, observed_at } }, 0)!;
+    expect(state.observedAt).toBeUndefined();
+    expect(state.windows).toEqual([]);
+  }
+});

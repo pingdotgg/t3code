@@ -22428,5 +22428,62 @@
         "other": [["count"], " más esperan fuera de este filtro."]
       }
     ]
-  ]
+  ],
+  "0e36da0aa64af528": [["balance"], " créditos"],
+  "d33ab425ff18035f": ["En espera hasta ", ["time"]],
+  "6fe98493d2697fb2": "Error completo",
+  "376623eb0aa062f3": "Detectado en este Mac",
+  "3bccd13defab6f9a": "No se encontraron hubs en este Mac",
+  "bd9a1823751150c8": "Buscar en otro puerto",
+  "73be143d5107a033": "No se encontró un hub con una clave de gestión en una ubicación estándar en ese puerto.",
+  "2c85087e081fedbe": "Puerto de loopback",
+  "4495541457033308": "Usar el inicio de sesión de agy propio de este Mac",
+  "494386ba4a7a1ff4": "agy no está instalado en este Mac.",
+  "f985e24dcc1875f3": "Buscar",
+  "4f034ece7efed4f8": ["Comprobado ", ["age"]],
+  "a5a194329ff11ad4": [["requests"], " solicitudes"],
+  "c3620fb6a54d6321": [["failures"], " fallidas"],
+  "a860c4345ebe7222": "Ese hub ya está añadido",
+  "1b81b5020415a27d": [
+    "No se pudo verificar a quién pertenece el proceso que escucha en el puerto ",
+    ["port"],
+    "."
+  ],
+  "216236e12f4a23e6": "Buscando hubs…",
+  "4f72af171206c3f1": "Macs de tu flota",
+  "cdc7a3a82a76aa69": "Conectado desde este dispositivo",
+  "d9804a767d3ca658": "No conectado desde este dispositivo",
+  "01fc9b053ea83a67": "Host de uso",
+  "bba2028df2049381": "No hay fuentes de uso configuradas",
+  "52157f25f5f28f68": "Usar como host de uso",
+  "9bd5e4d1f397b4c6": "Sin host de uso",
+  "6b89e29009af4218": [
+    "Leído por ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "cf9990d66f9f32b4": [
+    "El host de uso ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " no está conectado desde este dispositivo."
+  ],
+  "4e685a40d8f77f0b": [
+    "El host de uso ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " no tiene cuentas de hub legibles."
+  ],
+  "3511278d5dd9baa7": "por encima del ritmo",
+  "0917c826a5fdee5a": "al ritmo",
+  "6cd96f5df77bdddd": "por debajo del ritmo",
+  "ed3d33ec5b19a162": ["+", ["percent"], "% en ", ["duration"]],
+  "5e11ff0d5ef8c6e4": "Las barras muestran lo que queda.",
+  "07fae7a02a793ba4": [["summary"], ", ", ["paceLabel"]]
 }

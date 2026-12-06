@@ -12687,5 +12687,88 @@
   "0ee67c40e79362f8": "Arbetsmappen saknas",
   "2df76011417604dd": "Tråden fortsätter i en tom mapp. Konversationen finns kvar här.",
   "9ed416604a3e6a5f": "Konversationen följer med tråden. Filerna ligger kvar i den nuvarande mappen.",
-  "6837963e9a802a65": "Nuvarande mapp"
+  "6837963e9a802a65": "Nuvarande mapp",
+  "0e36da0aa64af528": [["balance"], " krediter"],
+  "cdbc2b213394df54": [["requests"], " förfrågningar · ", ["failures"], " misslyckade"],
+  "d33ab425ff18035f": ["Väntar till ", ["time"]],
+  "78c569fedb7aa961": "Ta bort användningskälla?",
+  "e2f9d96f5fc65723": "Den sparade anslutningen och dess inloggningsuppgifter tas bort från denna miljö.",
+  "2c85087e081fedbe": "Loopback-port",
+  "4495541457033308": "Använd denna Macs egen agy-inloggning",
+  "92e1506dea6be915": "Lägg till hubb",
+  "b341379b23d2eddd": "Lägg till HTTP-källa",
+  "fb529f4955f8ca8e": "Hanteringsnyckel eller token",
+  "b4c59b031d777d27": "Användningskällor",
+  "1ef3233c9876d899": "Upptäckt på denna Mac",
+  "2569feb949ad019a": "Inga hubbar hittades på denna Mac",
+  "3fc084d8390c09f1": "Använd denna Macs egen agy-inloggning",
+  "3df4102ec32d3e85": "agy är inte installerat på denna Mac.",
+  "85003b82bafd73a6": ["Kontrollerat för ", ["age"], " sedan"],
+  "921e608e5fef7ef6": "Fel",
+  "15166c1be00d83be": "Inte tillgänglig",
+  "969c6dfdfacd5f51": "Behöver uppmärksamhet",
+  "45fbb45a285eaaf5": "Att ändra användningskällor kräver behörighet att hantera leverantörer och skriva inställningar.",
+  "5defb8d12d593043": "Fullständigt fel",
+  "a860c4345ebe7222": "Den hubben har redan lagts till",
+  "73be143d5107a033": "Ingen hubb med en hanteringsnyckel på en standardplats hittades på den porten.",
+  "db30cb90467b0d08": [["label"], ": ", ["remaining"], " % kvar, ", ["resetsIn"]],
+  "2e9a6585b67178ab": [["label"], ": ", ["remaining"], " % kvar"],
+  "c87fc6747c147890": [
+    ["label"],
+    ": ",
+    ["remaining"],
+    " % kvar, ",
+    ["timeLeft"],
+    " % av fönstret kvar, ",
+    ["resetsIn"]
+  ],
+  "d5f8adfb2413e4cc": [
+    ["label"],
+    ": ",
+    ["remaining"],
+    " % kvar, ",
+    ["timeLeft"],
+    " % av fönstret kvar"
+  ],
+  "418b319790539d66": "Sök",
+  "c52f1198c089d034": "Sök på en annan port",
+  "1b81b5020415a27d": [
+    "Det gick inte att verifiera vem som äger lyssnaren på port ",
+    ["port"],
+    "."
+  ],
+  "07fae7a02a793ba4": [["summary"], ", ", ["paceLabel"]],
+  "216236e12f4a23e6": "Söker efter hubbar…",
+  "1642687e3e11a1b4": "Söker efter hubbar…",
+  "bdbedf287b518e53": "Ange som användningsvärd",
+  "86e4610e4992f0fb": "Ingen användningsvärd",
+  "cdc7a3a82a76aa69": "Ansluten från den här enheten",
+  "d9804a767d3ca658": "Inte ansluten från den här enheten",
+  "01fc9b053ea83a67": "Användningsvärd",
+  "bba2028df2049381": "Inga användningskällor konfigurerade",
+  "6b89e29009af4218": [
+    "Läst av ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "cf9990d66f9f32b4": [
+    "Användningsvärden ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " är inte ansluten från den här enheten."
+  ],
+  "4e685a40d8f77f0b": [
+    "Användningsvärden ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " har inga läsbara hubbkonton."
+  ],
+  "ed3d33ec5b19a162": ["+", ["percent"], "% om ", ["duration"]],
+  "5e11ff0d5ef8c6e4": "Staplarna visar hur mycket som är kvar."
 }

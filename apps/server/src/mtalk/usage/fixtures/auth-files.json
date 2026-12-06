@@ -1,0 +1,207 @@
+{
+  "files": [
+    {
+      "provider": "claude",
+      "disabled": false,
+      "priority": 100,
+      "status": "error",
+      "status_message": "invalid grant (retrying)",
+      "unavailable": true,
+      "success": 5373,
+      "failed": 0,
+      "quota": {
+        "observed_at": "2026-12-03T01:23:18.418585-08:00",
+        "signals": {
+          "Anthropic-Ratelimit-Unified-5h-Reset": "1796297400",
+          "Anthropic-Ratelimit-Unified-5h-Status": "allowed",
+          "Anthropic-Ratelimit-Unified-5h-Utilization": "0.66",
+          "Anthropic-Ratelimit-Unified-7d-Reset": "1796551200",
+          "Anthropic-Ratelimit-Unified-7d-Status": "allowed",
+          "Anthropic-Ratelimit-Unified-7d-Utilization": "0.18",
+          "Anthropic-Ratelimit-Unified-Fallback": "available",
+          "Anthropic-Ratelimit-Unified-Fallback-Percentage": "0.5",
+          "Anthropic-Ratelimit-Unified-Overage-Disabled-Reason": "org_level_disabled",
+          "Anthropic-Ratelimit-Unified-Overage-Status": "rejected",
+          "Anthropic-Ratelimit-Unified-Representative-Claim": "five_hour",
+          "Anthropic-Ratelimit-Unified-Reset": "1796297400",
+          "Anthropic-Ratelimit-Unified-Status": "allowed"
+        }
+      },
+      "model_quotas": {
+        "claude-fable-5-2": {
+          "observed_at": "2026-11-28T10:49:37.225083-08:00",
+          "signals": {
+            "Anthropic-Ratelimit-Unified-5h-Reset": "1795891800",
+            "Anthropic-Ratelimit-Unified-5h-Status": "allowed",
+            "Anthropic-Ratelimit-Unified-5h-Utilization": "0.5",
+            "Anthropic-Ratelimit-Unified-7d-Reset": "1795946400",
+            "Anthropic-Ratelimit-Unified-7d-Status": "allowed_warning",
+            "Anthropic-Ratelimit-Unified-7d-Surpassed-Threshold": "0.75",
+            "Anthropic-Ratelimit-Unified-7d-Utilization": "0.99",
+            "Anthropic-Ratelimit-Unified-7d_oi-Reset": "1795946400",
+            "Anthropic-Ratelimit-Unified-7d_oi-Status": "allowed",
+            "Anthropic-Ratelimit-Unified-7d_oi-Utilization": "0.49",
+            "Anthropic-Ratelimit-Unified-Fallback-Percentage": "0.5",
+            "Anthropic-Ratelimit-Unified-Overage-Disabled-Reason": "org_level_disabled",
+            "Anthropic-Ratelimit-Unified-Overage-Status": "rejected",
+            "Anthropic-Ratelimit-Unified-Representative-Claim": "seven_day",
+            "Anthropic-Ratelimit-Unified-Reset": "1795946400",
+            "Anthropic-Ratelimit-Unified-Status": "allowed_warning",
+            "Anthropic-Ratelimit-Unified-Upgrade-Paths": "overage"
+          }
+        },
+        "claude-opus-5-5": {
+          "observed_at": "2026-12-03T01:23:18.418585-08:00",
+          "signals": {
+            "Anthropic-Ratelimit-Unified-5h-Reset": "1796297400",
+            "Anthropic-Ratelimit-Unified-5h-Status": "allowed",
+            "Anthropic-Ratelimit-Unified-5h-Utilization": "0.66",
+            "Anthropic-Ratelimit-Unified-7d-Reset": "1796551200",
+            "Anthropic-Ratelimit-Unified-7d-Status": "allowed",
+            "Anthropic-Ratelimit-Unified-7d-Utilization": "0.18",
+            "Anthropic-Ratelimit-Unified-Fallback": "available",
+            "Anthropic-Ratelimit-Unified-Fallback-Percentage": "0.5",
+            "Anthropic-Ratelimit-Unified-Overage-Disabled-Reason": "org_level_disabled",
+            "Anthropic-Ratelimit-Unified-Overage-Status": "rejected",
+            "Anthropic-Ratelimit-Unified-Representative-Claim": "five_hour",
+            "Anthropic-Ratelimit-Unified-Reset": "1796297400",
+            "Anthropic-Ratelimit-Unified-Status": "allowed"
+          }
+        },
+        "claude-sonnet-5-5": {
+          "observed_at": "2026-12-03T00:49:42.458268-08:00",
+          "signals": {
+            "Anthropic-Ratelimit-Unified-5h-Reset": "1796297400",
+            "Anthropic-Ratelimit-Unified-5h-Status": "allowed",
+            "Anthropic-Ratelimit-Unified-5h-Utilization": "0.59",
+            "Anthropic-Ratelimit-Unified-7d-Reset": "1796551200",
+            "Anthropic-Ratelimit-Unified-7d-Status": "allowed",
+            "Anthropic-Ratelimit-Unified-7d-Utilization": "0.16",
+            "Anthropic-Ratelimit-Unified-Fallback": "available",
+            "Anthropic-Ratelimit-Unified-Fallback-Percentage": "0.5",
+            "Anthropic-Ratelimit-Unified-Overage-Disabled-Reason": "org_level_disabled",
+            "Anthropic-Ratelimit-Unified-Overage-Status": "rejected",
+            "Anthropic-Ratelimit-Unified-Representative-Claim": "five_hour",
+            "Anthropic-Ratelimit-Unified-Reset": "1796297400",
+            "Anthropic-Ratelimit-Unified-Status": "allowed"
+          }
+        }
+      },
+      "cooldowns": [],
+      "id": "claude-1.json",
+      "auth_index": "claude-1",
+      "email": "claude-1@example.com"
+    },
+    {
+      "provider": "codex",
+      "disabled": false,
+      "priority": 100,
+      "status": "active",
+      "status_message": "",
+      "unavailable": false,
+      "success": 7191,
+      "failed": 342,
+      "quota": {
+        "observed_at": "2026-12-04T14:01:11.360035-08:00",
+        "signals": {
+          "X-Codex-Active-Limit": "premium",
+          "X-Codex-Credits-Balance": "62500.0000000000",
+          "X-Codex-Credits-Has-Credits": "True",
+          "X-Codex-Credits-Unlimited": "False",
+          "X-Codex-Plan-Type": "pro",
+          "X-Codex-Primary-Over-Secondary-Limit-Percent": "0",
+          "X-Codex-Primary-Reset-After-Seconds": "465983",
+          "X-Codex-Primary-Reset-At": "1796887642",
+          "X-Codex-Primary-Used-Percent": "32",
+          "X-Codex-Primary-Window-Minutes": "10080",
+          "X-Codex-Secondary-Reset-After-Seconds": "0",
+          "X-Codex-Secondary-Used-Percent": "0",
+          "X-Codex-Secondary-Window-Minutes": "0"
+        }
+      },
+      "model_quotas": {
+        "gpt-6-astra": {
+          "observed_at": "2026-12-04T14:01:02.234734-08:00",
+          "signals": {
+            "X-Codex-Active-Limit": "premium",
+            "X-Codex-Credits-Balance": "62500.0000000000",
+            "X-Codex-Credits-Has-Credits": "True",
+            "X-Codex-Credits-Unlimited": "False",
+            "X-Codex-Plan-Type": "pro",
+            "X-Codex-Primary-Over-Secondary-Limit-Percent": "0",
+            "X-Codex-Primary-Reset-After-Seconds": "465985",
+            "X-Codex-Primary-Reset-At": "1796887642",
+            "X-Codex-Primary-Used-Percent": "32",
+            "X-Codex-Primary-Window-Minutes": "10080",
+            "X-Codex-Secondary-Reset-After-Seconds": "0",
+            "X-Codex-Secondary-Used-Percent": "0",
+            "X-Codex-Secondary-Window-Minutes": "0"
+          }
+        },
+        "gpt-6-luna": {
+          "observed_at": "2026-12-04T14:00:13.209685-08:00",
+          "signals": {
+            "X-Codex-Active-Limit": "premium",
+            "X-Codex-Credits-Balance": "62500.0000000000",
+            "X-Codex-Credits-Has-Credits": "True",
+            "X-Codex-Credits-Unlimited": "False",
+            "X-Codex-Plan-Type": "pro",
+            "X-Codex-Primary-Over-Secondary-Limit-Percent": "0",
+            "X-Codex-Primary-Reset-After-Seconds": "466032",
+            "X-Codex-Primary-Reset-At": "1796887642",
+            "X-Codex-Primary-Used-Percent": "32",
+            "X-Codex-Primary-Window-Minutes": "10080",
+            "X-Codex-Secondary-Reset-After-Seconds": "0",
+            "X-Codex-Secondary-Used-Percent": "0",
+            "X-Codex-Secondary-Window-Minutes": "0"
+          }
+        },
+        "gpt-6.1-sol": {
+          "observed_at": "2026-12-04T14:01:11.360035-08:00",
+          "signals": {
+            "X-Codex-Active-Limit": "premium",
+            "X-Codex-Credits-Balance": "62500.0000000000",
+            "X-Codex-Credits-Has-Credits": "True",
+            "X-Codex-Credits-Unlimited": "False",
+            "X-Codex-Plan-Type": "pro",
+            "X-Codex-Primary-Over-Secondary-Limit-Percent": "0",
+            "X-Codex-Primary-Reset-After-Seconds": "465983",
+            "X-Codex-Primary-Reset-At": "1796887642",
+            "X-Codex-Primary-Used-Percent": "32",
+            "X-Codex-Primary-Window-Minutes": "10080",
+            "X-Codex-Secondary-Reset-After-Seconds": "0",
+            "X-Codex-Secondary-Used-Percent": "0",
+            "X-Codex-Secondary-Window-Minutes": "0"
+          }
+        }
+      },
+      "cooldowns": [],
+      "id": "codex-2.json",
+      "auth_index": "codex-2",
+      "email": "codex-2@example.com",
+      "id_token": {
+        "plan_type": "pro"
+      }
+    },
+    {
+      "provider": "codex",
+      "disabled": true,
+      "priority": 80,
+      "status": "disabled",
+      "status_message": "",
+      "unavailable": false,
+      "success": 0,
+      "failed": 0,
+      "quota": {
+        "signals": {}
+      },
+      "cooldowns": [],
+      "id": "codex-1.json",
+      "auth_index": "codex-1",
+      "email": "codex-1@example.com",
+      "id_token": {
+        "plan_type": "free"
+      }
+    }
+  ]
+}

@@ -24045,5 +24045,62 @@
         "other": [["count"], " kolejnych czeka poza tym filtrem."]
       }
     ]
-  ]
+  ],
+  "0e36da0aa64af528": [["balance"], " kredytów"],
+  "d33ab425ff18035f": ["Przerwa do ", ["time"]],
+  "6fe98493d2697fb2": "Pełny błąd",
+  "376623eb0aa062f3": "Wykryto na tym Macu",
+  "3bccd13defab6f9a": "Nie znaleziono hubów na tym Macu",
+  "bd9a1823751150c8": "Sprawdź inny port",
+  "73be143d5107a033": "Na tym porcie nie znaleziono huba z kluczem zarządzania w standardowej lokalizacji.",
+  "2c85087e081fedbe": "Port pętli zwrotnej",
+  "4495541457033308": "Użyj własnego logowania agy tego Maca",
+  "494386ba4a7a1ff4": "agy nie jest zainstalowane na tym Macu.",
+  "f985e24dcc1875f3": "Szukaj",
+  "4f034ece7efed4f8": ["Sprawdzono ", ["age"]],
+  "a5a194329ff11ad4": [["requests"], " żądań"],
+  "c3620fb6a54d6321": [["failures"], " nieudanych"],
+  "a860c4345ebe7222": "Ten hub jest już dodany",
+  "1b81b5020415a27d": [
+    "Nie udało się zweryfikować właściciela procesu nasłuchującego na porcie ",
+    ["port"],
+    "."
+  ],
+  "216236e12f4a23e6": "Wyszukiwanie hubów…",
+  "4f72af171206c3f1": "Maki w Twojej flocie",
+  "cdc7a3a82a76aa69": "Połączono z tego urządzenia",
+  "d9804a767d3ca658": "Nie połączono z tego urządzenia",
+  "01fc9b053ea83a67": "Host użycia",
+  "bba2028df2049381": "Brak skonfigurowanych źródeł użycia",
+  "52157f25f5f28f68": "Ustaw jako host użycia",
+  "9bd5e4d1f397b4c6": "Bez hosta użycia",
+  "6b89e29009af4218": [
+    "Odczyt z ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "cf9990d66f9f32b4": [
+    "Host użycia ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " nie jest połączony z tego urządzenia."
+  ],
+  "4e685a40d8f77f0b": [
+    "Host użycia ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " nie ma kont huba możliwych do odczytu."
+  ],
+  "3511278d5dd9baa7": "powyżej tempa",
+  "0917c826a5fdee5a": "w tempie",
+  "6cd96f5df77bdddd": "poniżej tempa",
+  "ed3d33ec5b19a162": ["+", ["percent"], "% za ", ["duration"]],
+  "5e11ff0d5ef8c6e4": "Paski pokazują pozostały limit.",
+  "07fae7a02a793ba4": [["summary"], ", ", ["paceLabel"]]
 }

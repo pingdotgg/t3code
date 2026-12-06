@@ -166,3 +166,138 @@ Last synced with upstream: `a542d25f85` (2026-12-04).
 - `vp run migrate:t3`: read-only import of live threads from `~/.t3`.
 - `vp run check:mtalk`, `vp run sync:upstream`: invariant guard and merge runner.
 - `.github/workflows/mtalk-ci.yml`: the fork's own CI, kept when upstream workflows are stripped.
+
+### Full usage rows and local source discovery
+
+- **What it does:** Usage → Limits shows Claude and Codex hub status, request counts, priority order,
+  credits and complete provider error messages. Row limits reuse main readings; unreadable accounts
+  fall back only to unexpired account-level hub headers and their observed time. Reading age advances on the
+  shared minute clock; the existing hidden-provider filter also applies to own-agy sources. Web, desktop and mobile can add
+  detected loopback hubs without exposing their keys. Mobile adds manual sources and removal.
+  Each Mac can opt into reading the owner's existing agy sign-in for Gemini limits, including
+  keychain-backed sign-ins. Discovery requires both management scopes and fingerprints a listener
+  and verifies same-user listener ownership before sending a fleet-convention key; accepted keys
+  are tried last on subsequent ports so hubs can share one key. Ownership probes allow 10 seconds
+  inside a 12-second wrapper and distinguish unverifiable or other-user ownership from an absent hub;
+  HTTP probes allow 3 seconds, and macOS checks each listener address. Mobile waits for settings before scanning;
+  mutations lock only their own controls. Default fingerprint and ownership checks run concurrently;
+  key attempts run in scan order within each call, so accepted keys are tried last. Calls do not
+  block one another behind a server-wide lock.
+  The fleet panel includes this Mac, shows connection and sources from this device, and lets access
+  managers choose or clear one usage host. Mobile also exposes the fleet under Connections, with
+  connected Macs available without GitHub sign-in on the phone. Host choices live separately in
+  `usage-host.json`, sync every five minutes, and travel on the existing config stream. Conflicting
+  writes retry once. Limits and the widget use the newest host choice, fall back with a reason if it
+  is disconnected or has no readable hub account, and preserve direct-sign-in precedence. A manual
+  Usage environment selection behaves as if no host were set, including retained offline readings.
+  Retained host choices survive disconnects; badges, Limits and the widget use the same enabled Macs.
+  With no Mac connected, retained host readings stay selected when readable, otherwise fallback uses
+  retained readings from other Macs. As soon as any Mac connects, fallback requires live connections.
+  Filtered own-agy sources remain as empty markers so private Antigravity readings stay suppressed;
+  `packages/shared/src/usageLimitsCopy.ts` omits empty-source notices for those markers.
+  Empty or absent source snapshots trigger unreadable fallback. Fallback notices give only the reason.
+  Mobile's clear action is fleet-wide and names the current host. Both clients share a saved-device
+  skip rule for Connect and Connect all, deriving saved IDs from the complete environment list and
+  preserving disabled Macs. Mobile's `features/connection/ConnectionsRouteScreen.tsx` and
+  `ConnectionsNewRouteScreen.tsx` pass that list without filtering it. A separate optional writable flag prevents routing saves through
+  signed-out or failed-sync Macs, and web prefers its primary Mac. Config pushes suppress replayed
+  initial reports and reuse equal host objects. Server sync/restart/concurrency tests cover the
+  production profile service with a fake GitHub contents transport. Thread usage and polling remain local.
+  Add probes once. Both clients show scan progress; scan and write failures are separate.
+  Account rows are compact, with a disclosure only for the full error. Hub per-model header readings
+  are not carried or displayed, and undated headers emit no windows. Ownership notices remain keyed
+  by port across scans and Look actions. Codex workspace ids stay attached to account states and rows,
+  using the same identity resolver as the pooled view. Only rows sharing a driver and email get a
+  short workspace id. Only when that is absent, the fallback auth-file label strips the provider
+  prefix, email and .json suffix; other rows get no extra label. Row names reuse the pooled file-name
+  helper. Android scan progress uses a polite live region; iOS queues an explicit VoiceOver
+  announcement on scan start. Web keeps its status region mounted and updates only its text.
+- **Upstream files touched:**
+  - Contracts: `packages/contracts/src/providerUsageLimits.ts` (optional sibling account states),
+    `settings.ts` (default-off agy setting and scopes), `server.ts` (detection capability),
+    `rpc.ts`, `clientRpcPermissions.ts`, `index.ts` (RPC registration and authorization).
+  - Reader and registration: `apps/server/src/usage/cliproxyApi.ts`, `cliproxyApi.test.ts`,
+    `UsageLimitSources.ts`, `apps/server/src/ws.ts`,
+    `apps/server/src/observability/RpcInstrumentation.ts` (method classification).
+  - Antigravity: `apps/server/src/provider/antigravityUsageLimits.ts` (optional own-HOME input).
+    The fork-only source reader polls independently of whether the agent provider is enabled.
+  - Shared merge: `packages/shared/src/usageLimits.ts`, `usageLimitsCopy.ts` (one own-agy reading
+    per Mac, suppressing its private provider reading while the switch is on; account-state rows
+    suppress empty-source and unread-provider notices even when all readings are disabled or filtered).
+    `usageLimits.ts` also exposes its existing identity resolver and preserves workspace metadata on
+    derived accounts for the detailed rows; merge keys and limit windows are unchanged. Its existing
+    `hubAccountName` helper is also exported for consistent file-name display in detailed rows.
+  - Package exports: `packages/client-runtime/package.json`, `packages/shared/package.json`
+    (shared URL normalization and hub reading keys).
+  - Development state: `.gitignore` keeps `.mtalk/` beside the existing `.t3` exclusion.
+  - Web: `apps/web/src/components/settings/UsageProviderSettings.tsx`,
+    `AddUsageLimitSourceDialog.logic.ts`, `components/usage/UsageLimits.tsx`,
+    `UsageLimitsPooled.tsx`, `apps/web/src/i18n/translations/*.json`.
+  - Mobile: `apps/mobile/src/features/settings/SettingsProviderAccountsRouteScreen.tsx`,
+    `features/usage/UsageLimitsPooled.tsx`, `UsageLimitsSection.tsx`,
+    `apps/mobile/src/i18n/translations/*.json`. `UsageLimitsSection.tsx` also groups window
+    accessibility text with reset information and the explicit pace verdict, and wraps narrow-screen
+    captions. `apps/mobile/src/components/ui/Button.tsx` forwards caller accessibility state so
+    content-labelled disclosures expose their expanded state.
+  - Usage host hooks: `packages/contracts/src/server.ts` (optional config and settings-event field),
+    `rpc.ts`, `clientRpcPermissions.ts`, `index.ts` (host set/clear RPCs and access scope);
+    `apps/server/src/ws.ts` and `observability/RpcInstrumentation.ts` (thin handlers and config stream);
+    `packages/client-runtime/src/state/serverConfigProjection.ts` (apply optional host updates);
+    `packages/shared/src/usageLimits.ts` and `package.json` (host selection in the shared merge and
+    its fork-only export); `apps/web/src/components/usage/UsageLimits.tsx` and
+    `apps/mobile/src/features/usage/UsageLimitsPooled.tsx` (manual override and host notice);
+    `apps/mobile/src/features/connection/ConnectionsRouteScreen.tsx` (fleet panel mount);
+    `apps/mobile/src/widgets/subscriptionUsageSnapshot.test.ts` (widget host and fallback proof).
+    Both apps' `src/i18n/translations/*.json` carry the fleet controls and host/fallback copy.
+  - Fork-only implementations and tests: `*/src/mtalk/usage/`, the existing fleet panels,
+    `FleetProfileService.ts`, and `packages/shared/src/mtalk/githubApp.ts` (reuse file transport).
+- **On conflict:** keep upstream's readings, merge and thread usage behavior. On Limits, keep the
+  account cards and text totals for Claude/Codex/Gemini; keep pooled segment cards for other providers.
+  Reapply only the optional account-state field and display mounts, detection RPC and default-off agy
+  hooks. Detection takes a port only and reads fixed server-side key locations; never add a
+  client-supplied key-file path or expose a discovered key in responses. Keep the host file separate
+  from owner metadata; keep host filtering out of polling and thread-local consumers. Older servers
+  and clients omit or ignore the optional host field.
+- **Still works when:** the fork's usage tests pass, off/error states leave shared readings and
+  pooling calculations unchanged while off cards show no bars or reset controls,
+  adding/removing a detected hub works on both clients, and switching agy off
+  restores the instance's private sign-in. Host merge, file-conflict, access-scope and widget tests pass.
+
+### Limits account cards and build identity (Outcome D)
+
+- **What it does:** Limits groups Claude, Codex and Gemini into text totals and full-email account
+  cards with remaining-quota bars, pace, reset times and reset-credit confirmation. Off accounts
+  never expose bars or credits. JSON hub errors show the inner human message and keep raw text in
+  Full error. About identifies mobile and Mac builds; the Mac’s authorized-client list records a
+  phone’s last connected version/commit without resetting the session’s connection start time.
+- **Upstream files touched:**
+  - `apps/web/src/components/usage/UsageLimitsPooled.tsx` and
+    `apps/mobile/src/features/usage/UsageLimitsPooled.tsx`: filter only the three redesigned
+    providers out of segment-card rendering and mount the card view with its remaining-quota note.
+    `apps/web/src/components/usage/UsageLimitsPooled.browser.test.tsx` covers off-account guards,
+    reset confirmation, remaining-quota copy, pace accessibility and other providers’ popovers.
+  - `apps/server/src/auth/SessionStore.ts`, `persistence/AuthSessions.ts`, `ws.ts` and their
+    `SessionStore.test.ts`/`ws.test.ts` tests: persist authenticated clientAppVersion in the existing
+    session column, update the version on every connect, and update last_connected_at only when
+    the session was disconnected. SessionStore owns the shared version-length limit.
+  - `packages/contracts/src/auth.ts` and `server.ts`: optional client appVersion and local About
+    build stamp. Older clients/servers must continue to omit or ignore these fields.
+  - `apps/web/src/components/settings/AboutVersionTitle.tsx` and its browser test: show the Mac’s
+    commit/date from config; `AuthorizedClientsSettings.tsx`: show the last recorded device version.
+  - `apps/mobile/app.config.ts`, `src/lib/authClientMetadata.ts`, `src/connection/platform.ts`,
+    `src/features/triage/usePrepareTriage.ts`, `src/features/settings/SettingsAboutRouteScreen.tsx`,
+    and `scripts/update-mtalk-ios.sh`: embed commit/date, show it in About, send commit in the
+    existing version metadata, and verify the stamp on incremental iOS updates too.
+  - Both apps’ `src/i18n/translations/*.json`: account-card totals, pace and remaining-quota note.
+    Fork-only logic/UI lives in the apps’ and client-runtime’s `src/mtalk/` directories; build
+    stamping is in `scripts/mtalk/mobile-build-info.ts`.
+- **On conflict:** retain the three-provider filters while preserving upstream pooled views for
+  all other providers. Keep raw shared readings and thread/widget usage semantics. Reuse the pool’s
+  blocked-session adjustment for card windows. Keep full emails confined to Limits, disabled-state
+  guards, reset confirmation and raw-error disclosure. Keep version persistence and wire fields
+  optional. Read the About stamp once per server process from its running bundle only; source runs
+  show dev. Preserve the updater’s pre-existing installed-app fallback independently of About.
+- **Still works when:** shared row/message tests, off/error and reset browser tests, SessionStore
+  version/connection-time tests and the real WebSocket version-forwarding fixture pass; About and
+  incremental Expo config tests pass; other providers still open segment popovers; check:mtalk
+  reports no violations.

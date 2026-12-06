@@ -12859,5 +12859,88 @@
   "0ee67c40e79362f8": "Arbeitsordner fehlt",
   "2df76011417604dd": "Dieser Thread wird in einem leeren Ordner fortgesetzt. Der Gesprächsverlauf bleibt erhalten.",
   "9ed416604a3e6a5f": "Der Gesprächsverlauf bleibt im Thread. Die Dateien bleiben in ihrem aktuellen Ordner.",
-  "6837963e9a802a65": "Aktueller Ordner"
+  "6837963e9a802a65": "Aktueller Ordner",
+  "0e36da0aa64af528": [["balance"], " Credits"],
+  "cdbc2b213394df54": [["requests"], " Anfragen · ", ["failures"], " fehlgeschlagen"],
+  "d33ab425ff18035f": ["Abkühlphase bis ", ["time"]],
+  "78c569fedb7aa961": "Nutzungsquelle entfernen?",
+  "e2f9d96f5fc65723": "Die gespeicherte Verbindung und ihre Zugangsdaten werden aus dieser Umgebung entfernt.",
+  "2c85087e081fedbe": "Loopback-Port",
+  "4495541457033308": "Eigene agy-Anmeldung dieses Macs verwenden",
+  "92e1506dea6be915": "Hub hinzufügen",
+  "b341379b23d2eddd": "HTTP-Quelle hinzufügen",
+  "fb529f4955f8ca8e": "Verwaltungsschlüssel oder Token",
+  "b4c59b031d777d27": "Nutzungsquellen",
+  "1ef3233c9876d899": "Auf diesem Mac erkannt",
+  "2569feb949ad019a": "Keine Hubs auf diesem Mac gefunden",
+  "3fc084d8390c09f1": "Eigene agy-Anmeldung dieses Macs verwenden",
+  "3df4102ec32d3e85": "agy ist auf diesem Mac nicht installiert.",
+  "85003b82bafd73a6": ["Vor ", ["age"], " geprüft"],
+  "921e608e5fef7ef6": "Fehler",
+  "15166c1be00d83be": "Nicht verfügbar",
+  "969c6dfdfacd5f51": "Erfordert Aufmerksamkeit",
+  "45fbb45a285eaaf5": "Zum Ändern von Nutzungsquellen sind Berechtigungen zum Verwalten von Anbietern und Schreiben von Einstellungen erforderlich.",
+  "5defb8d12d593043": "Vollständiger Fehler",
+  "a860c4345ebe7222": "Dieser Hub ist bereits hinzugefügt",
+  "73be143d5107a033": "Auf diesem Port wurde kein Hub mit einem standardmäßig gespeicherten Verwaltungsschlüssel gefunden.",
+  "db30cb90467b0d08": [["label"], ": ", ["remaining"], " % übrig, ", ["resetsIn"]],
+  "2e9a6585b67178ab": [["label"], ": ", ["remaining"], " % übrig"],
+  "c87fc6747c147890": [
+    ["label"],
+    ": ",
+    ["remaining"],
+    " % übrig, ",
+    ["timeLeft"],
+    " % des Zeitfensters übrig, ",
+    ["resetsIn"]
+  ],
+  "d5f8adfb2413e4cc": [
+    ["label"],
+    ": ",
+    ["remaining"],
+    " % übrig, ",
+    ["timeLeft"],
+    " % des Zeitfensters übrig"
+  ],
+  "418b319790539d66": "Suchen",
+  "c52f1198c089d034": "Anderen Port prüfen",
+  "1b81b5020415a27d": [
+    "Es konnte nicht überprüft werden, wem der Listener an Port ",
+    ["port"],
+    " gehört."
+  ],
+  "07fae7a02a793ba4": [["summary"], ", ", ["paceLabel"]],
+  "216236e12f4a23e6": "Suche nach Hubs…",
+  "1642687e3e11a1b4": "Suche nach Hubs…",
+  "bdbedf287b518e53": "Als Nutzungshost festlegen",
+  "86e4610e4992f0fb": "Kein Nutzungshost",
+  "cdc7a3a82a76aa69": "Von diesem Gerät verbunden",
+  "d9804a767d3ca658": "Von diesem Gerät nicht verbunden",
+  "01fc9b053ea83a67": "Nutzungshost",
+  "bba2028df2049381": "Keine Nutzungsquellen eingerichtet",
+  "6b89e29009af4218": [
+    "Gelesen von ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "cf9990d66f9f32b4": [
+    "Nutzungshost ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ist von diesem Gerät nicht verbunden."
+  ],
+  "4e685a40d8f77f0b": [
+    "Nutzungshost ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " hat keine lesbaren Hub-Konten."
+  ],
+  "ed3d33ec5b19a162": ["+", ["percent"], "% in ", ["duration"]],
+  "5e11ff0d5ef8c6e4": "Balken zeigen das verbleibende Kontingent."
 }

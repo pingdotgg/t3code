@@ -1,5 +1,6 @@
 // @effect-diagnostics globalDate:off -- Pure fetch client shared across Node, Web, and React Native.
 // @effect-diagnostics globalTimers:off -- Pure fetch client owns its AbortController timeout across runtimes.
+import * as Schema from "effect/Schema";
 import {
   MTALK_FLEET_AUTH_EXCHANGE_ROUTE,
   type MtalkConfigRepoRef,
@@ -333,7 +334,7 @@ export async function discoverInstalledConfigRepos(
   });
 }
 
-async function readGitHubRepoFile(
+export async function readGitHubRepoFile(
   input: {
     readonly accessToken: string;
     readonly owner: string;
@@ -369,7 +370,12 @@ async function readGitHubRepoFile(
   };
 }
 
-async function writeGitHubRepoFile(
+export class GitHubRepoWriteError extends Schema.TaggedError<
+  GitHubRepoWriteError,
+  { readonly brand: unique symbol }
+>()("GitHubRepoWriteError", { status: Schema.Number, message: Schema.String }) {}
+
+export async function writeGitHubRepoFile(
   input: {
     readonly accessToken: string;
     readonly owner: string;
@@ -402,9 +408,10 @@ async function writeGitHubRepoFile(
   );
   if (!response.ok) {
     const body = await response.text().catch(() => "");
-    throw new Error(
-      `Failed to write ${input.filePath} (${response.status}): ${body.slice(0, 200)}`,
-    );
+    throw new GitHubRepoWriteError({
+      status: response.status,
+      message: `Failed to write ${input.filePath} (${response.status}): ${body.slice(0, 200)}`,
+    });
   }
   const data = (await response.json()) as { content?: { sha?: string } };
   return data.content?.sha ?? "";

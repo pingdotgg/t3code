@@ -57,6 +57,30 @@ function canSelfUpdateMacApp(platform: string): boolean {
   }
 }
 
+export function readAboutBuildInfo() {
+  const resourcesPath = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath;
+  const packagedResources = import.meta.url.match(
+    /^(file:\/\/.*\.app\/Contents\/Resources)\//,
+  )?.[1];
+  const path = resourcesPath?.trim()
+    ? NodePath.join(resourcesPath, MTALK_BUILD_INFO_FILENAME)
+    : packagedResources
+      ? decodeURIComponent(new URL(`${packagedResources}/${MTALK_BUILD_INFO_FILENAME}`).pathname)
+      : null;
+  let raw: RawBuildInfoFile | null = null;
+  if (path) {
+    try {
+      raw = JSON.parse(NodeFS.readFileSync(path, "utf8")) as RawBuildInfoFile;
+    } catch {
+      // About identifies only this running bundle, never an installed fallback.
+    }
+  }
+  return {
+    commit: typeof raw?.commit === "string" && raw.commit.trim() ? raw.commit.trim() : null,
+    builtAt: typeof raw?.builtAt === "string" && raw.builtAt.trim() ? raw.builtAt.trim() : null,
+  };
+}
+
 export function readBundledBuildInfo(): BundledMtalkBuildInfo {
   const platform = HostProcess.Platform.defaultValue();
   const arch = normalizeArch(HostProcess.Architecture.defaultValue());

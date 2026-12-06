@@ -1123,14 +1123,30 @@ const layerConfigSources = Layer.mergeAll(
 );
 
 it.live.each([
-  { subject: "desktop-bootstrap", extensions: "", framed: false },
-  { subject: "desktop-bootstrap", extensions: "", framed: true },
-  { subject: "one-time-token", extensions: "permessage-deflate", framed: false },
-  { subject: "cloud-connect", extensions: "permessage-deflate", framed: false },
+  {
+    subject: "desktop-bootstrap",
+    extensions: "",
+    framed: false,
+    appVersion: "0.0.1 (abcdef123456)",
+  },
+  { subject: "desktop-bootstrap", extensions: "", framed: true, appVersion: undefined },
+  {
+    subject: "one-time-token",
+    extensions: "permessage-deflate",
+    framed: false,
+    appVersion: undefined,
+  },
+  {
+    subject: "cloud-connect",
+    extensions: "permessage-deflate",
+    framed: false,
+    appVersion: undefined,
+  },
 ])(
   "negotiates compression for $subject sessions (framed=$framed)",
-  ({ subject, extensions, framed }) =>
+  ({ subject, extensions, framed, appVersion }) =>
     Effect.gen(function* () {
+      const connected = yield* Deferred.make<readonly [AuthSessionId, string | undefined]>();
       const services = Layer.mergeAll(
         layerUnusedConfigRpcServices,
         Layer.mock(ServerBrowser.ServerBrowser)({
@@ -1148,7 +1164,8 @@ it.live.each([
         Layer.mock(SessionStore.SessionStore)({
           cookieName: "compression-test",
           legacyCookieName: undefined,
-          markConnected: () => Effect.void,
+          markConnected: (sessionId, version) =>
+            Deferred.succeed(connected, [sessionId, version]).pipe(Effect.asVoid),
           markDisconnected: () => Effect.void,
           awaitInvalidation: () => Effect.never,
         }),
@@ -1196,7 +1213,7 @@ it.live.each([
         Effect.sync(
           () =>
             new WebSocket(
-              `${origin}/ws?${ORCHESTRATION_PROTOCOL_QUERY_PARAM}=${ORCHESTRATION_PROTOCOL_VERSION}${framed ? `&${SOCKET_FRAME_PARTS_QUERY_PARAM}=1` : ""}`,
+              `${origin}/ws?${ORCHESTRATION_PROTOCOL_QUERY_PARAM}=${ORCHESTRATION_PROTOCOL_VERSION}${framed ? `&${SOCKET_FRAME_PARTS_QUERY_PARAM}=1` : ""}${appVersion ? `&clientAppVersion=${encodeURIComponent(appVersion)}` : ""}`,
               {
                 origin: "t3code://app",
               },
@@ -1212,6 +1229,10 @@ it.live.each([
           }),
       );
       assert.equal(socket.extensions, extensions);
+      assert.deepEqual(yield* Deferred.await(connected), [
+        AuthSessionId.make("compression-test"),
+        appVersion,
+      ]);
     }).pipe(Effect.scoped),
 );
 

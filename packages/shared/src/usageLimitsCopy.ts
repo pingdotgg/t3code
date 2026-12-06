@@ -91,6 +91,11 @@ export function collectLimitNotices(
   for (const presentation of presentations.values()) {
     const environmentLabel = presentation.entry.target.label;
     for (const provider of providersWithLimits(presentation.serverConfig?.providers ?? [])) {
+      if (
+        provider.driver === "antigravity" &&
+        presentation.serverConfig?.usageLimitSources?.some((source) => source.kind === "agy")
+      )
+        continue;
       const limits = provider.usageLimits;
       // A bare unsupported means the account has no limits; an external usage link shows its message.
       if (
@@ -106,15 +111,22 @@ export function collectLimitNotices(
     for (const source of presentation.serverConfig?.usageLimitSources ?? []) {
       if (source.error) {
         notices.add(`${label(environmentLabel, source.label)}: ${source.error}`);
-      } else if (source.accounts.length === 0 && source.unreadProviders?.length) {
+      } else if (
+        source.accounts.length === 0 &&
+        !source.hubAccountStates?.length &&
+        source.unreadProviders?.length
+      ) {
         notices.add(
           resolve(
             msg`${{ source: label(environmentLabel, source.label) }}: No Codex, Claude, or Grok accounts. Skipped ${{ providers: source.unreadProviders.join(", ") }}.`,
           ),
         );
       } else if (
+        source.kind !== "agy" &&
+        source.ownAgyUsage === undefined &&
+        !source.hubAccountStates?.length &&
         (source.kind === "http" ? (source.quotaAccounts?.length ?? 0) : source.accounts.length) ===
-        0
+          0
       ) {
         notices.add(
           resolve(msg`${{ source: label(environmentLabel, source.label) }}: No accounts reported.`),

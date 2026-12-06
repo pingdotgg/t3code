@@ -1,3 +1,6 @@
+import { readAboutBuildInfo } from "./mtalk/remote/MtalkUpdateService.ts";
+import { usageHostConfigUpdates } from "./mtalk/usage/hostConfigStream.ts";
+import { makeUsageDetection } from "./mtalk/usage/usageDetection.ts";
 import {
   AgentToolsListError,
   FleetError,
@@ -318,6 +321,8 @@ import * as AgentSessionScanner from "./project/AgentSessionScanner.ts";
 import * as AgentSessionImporter from "./project/AgentSessionImporter.ts";
 import * as UsageLimitSources from "./usage/UsageLimitSources.ts";
 import { requestUrl } from "./requestUrl.ts";
+
+const mtalkBuild = readAboutBuildInfo();
 
 const CONFIG_DISCOVERY_TIMEOUT = Duration.seconds(5);
 const isProviderUploadFeedbackError = Schema.is(ProviderUploadFeedbackError);
@@ -847,7 +852,6 @@ const isClientConnectionMethod = Schema.is(ClientConnectionMethod);
 const isClientDeviceType = Schema.is(ClientDeviceType);
 const isClientOs = Schema.is(ClientOs);
 const isClientWebDeployment = Schema.is(ClientWebDeployment);
-const MAX_CLIENT_APP_VERSION_LENGTH = 64;
 const MAX_CLIENT_BROWSER_LENGTH = 64;
 const MAX_CLIENT_DEVICE_MODEL_LENGTH = 80;
 
@@ -898,7 +902,7 @@ function readClientAnalyticsProps(request: HttpServerRequest.HttpServerRequest) 
 
   return {
     ...(isClientSurface(surface) ? { surface } : {}),
-    ...(appVersion !== "" && appVersion.length <= MAX_CLIENT_APP_VERSION_LENGTH
+    ...(appVersion !== "" && appVersion.length <= SessionStore.MAX_CLIENT_APP_VERSION_LENGTH
       ? { appVersion, clientAppVersion: appVersion }
       : {}),
     ...(isClientOs(os)
@@ -1595,6 +1599,7 @@ export const layerWsRpc = (
             );
       const usage = yield* UsageService.UsageService;
       const usageLimitSources = yield* UsageLimitSources.UsageLimitSources;
+      const usageDetection = yield* makeUsageDetection;
       const worktreeSetupTracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
       const projectCloneTracker = yield* ProjectCloneTracker.ProjectCloneTracker;
       const repositoryIdentityResolver =
@@ -2087,6 +2092,11 @@ export const layerWsRpc = (
           secretProviderSettings: true,
           secretReferences: true,
           secretRequestReferences: true,
+          mtalkBuild,
+          mtalkUsageDetection: true,
+          ...(yield* withProfile((profile) => profile.usageHostState).pipe(
+            Effect.orElseSucceed(() => ({ mtalkUsageHost: null, mtalkUsageHostWritable: false })),
+          )),
           featureFlags: {
             secretProviders: featureFlags.secretProviders,
             tanstackSource: featureFlags.tanstackSource,
@@ -2997,6 +3007,8 @@ export const layerWsRpc = (
           Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
             Effect.andThen(peerLinkRequests.answer(input)),
           ),
+        [WS_METHODS.mtalkUsageDetect]: (input) => usageDetection.detect(input),
+        [WS_METHODS.mtalkUsageAddDetected]: (input) => usageDetection.addDetected(input),
         [WS_METHODS.mtalkFleetSearch]: (input) => withFleet((fleet) => fleet.search(input)),
         [WS_METHODS.mtalkFleetStatus]: () => withFleet((fleet) => fleet.status()),
         [WS_METHODS.mtalkFleetUpdateConfig]: (input) =>
@@ -3024,6 +3036,10 @@ export const layerWsRpc = (
                 : Effect.void,
             ),
           ),
+        [WS_METHODS.mtalkUsageHostSet]: (input) =>
+          withProfile((profile) => profile.setUsageHost(input.environmentId)),
+        [WS_METHODS.mtalkUsageHostClear]: () =>
+          withProfile((profile) => profile.setUsageHost(null)),
         [WS_METHODS.mtalkProfileStatus]: () => withProfile((profile) => profile.status()),
         [WS_METHODS.mtalkProfileStartDeviceAuth]: (input) =>
           withProfile((profile) => profile.startDeviceAuth(input)),
@@ -3964,8 +3980,21 @@ export const layerWsRpc = (
                 })),
               );
 
+              const hostUpdates = Option.match(profileServiceOption, {
+                onNone: () => Stream.empty,
+                onSome: (profile) =>
+                  usageHostConfigUpdates(
+                    profile.usageHostChanges,
+                    config,
+                    serverSettings.getSettings.pipe(
+                      Effect.map((settings) =>
+                        ServerSettings.redactServerSettingsForClient(settings, settingsClient),
+                      ),
+                    ),
+                  ),
+              });
               const liveUpdates = Stream.merge(
-                keybindingsUpdates,
+                Stream.merge(keybindingsUpdates, hostUpdates),
                 Stream.merge(
                   providerStatuses,
                   Stream.merge(
@@ -4293,7 +4322,10 @@ export const layer = Layer.unwrap(
           ),
         );
         return yield* Effect.acquireUseRelease(
-          sessions.markConnected(session.sessionId),
+          sessions.markConnected(
+            session.sessionId,
+            url.value.searchParams.get("clientAppVersion") ?? undefined,
+          ),
           () =>
             Effect.raceFirst(
               framedRpcWebSocketHttpEffect,

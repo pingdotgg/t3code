@@ -1,4 +1,5 @@
 import {
+  ProviderDriverKind,
   type EnvironmentId,
   type ModelSelection,
   type ServerSettings,
@@ -19,6 +20,7 @@ import {
 } from "@t3tools/contracts";
 
 import * as DateTime from "effect/DateTime";
+import { selectUsageHost } from "./mtalk/usage/host.ts";
 
 import { isLocalLoopbackHost, isWildcardHost } from "./hostClassification.ts";
 
@@ -174,8 +176,10 @@ export function providersWithLimits(
 export type LimitPresentations = ReadonlyMap<
   EnvironmentId,
   {
+    readonly connection?: { readonly phase: string };
     readonly entry: { readonly target: { readonly label: string } };
     readonly serverConfig: {
+      readonly mtalkUsageHost?: unknown;
       readonly providers: readonly ServerProvider[];
       readonly usageLimitSources?: UsageLimitSourceSnapshots | undefined;
     } | null;
@@ -259,9 +263,10 @@ function accountKeyResolver(reports: Iterable<AccountReport>) {
   };
 }
 
-const hubAccountName = (account: { readonly id: string }) => account.id.replace(/\.json$/i, "");
+export const hubAccountName = (account: { readonly id: string }) =>
+  account.id.replace(/\.json$/i, "");
 
-function limitAccountKeyResolver(presentations: LimitPresentations) {
+export function limitAccountKeyResolver(presentations: LimitPresentations) {
   return accountKeyResolver(
     [...presentations.values()].flatMap((presentation) => [
       ...(presentation.serverConfig?.providers ?? [])
@@ -301,11 +306,24 @@ function hubIdentity(environmentId: EnvironmentId, source: UsageLimitSourceSnaps
   return endpoint && !local ? endpoint : `${environmentId}:${source.id}`;
 }
 
+export function hubAccountReadingKey(
+  environmentId: EnvironmentId,
+  source: UsageLimitSourceSnapshot,
+  account: { readonly id: string; readonly workspaceId?: string | undefined },
+  identityResolved = false,
+): string {
+  const hub = identityResolved
+    ? `${environmentId}:${source.id}`
+    : hubIdentity(environmentId, source);
+  return `${hub}:${account.id}${account.workspaceId ? `:${account.workspaceId}` : ""}`;
+}
+
 export interface LimitAccount {
   readonly key: string;
   readonly driver: ServerProvider["driver"];
   readonly displayName: string | null;
   readonly email: string | undefined;
+  readonly workspaceId?: string | undefined;
   readonly plan: string | undefined;
   readonly accentColor: string | undefined;
   readonly environments: ReadonlyArray<{
@@ -339,7 +357,8 @@ export function collectHttpQuotaSources(presentations: Parameters<typeof collect
   );
 }
 
-export function collectLimitAccounts(presentations: LimitPresentations): readonly LimitAccount[] {
+export function collectLimitAccounts(input: LimitPresentations): readonly LimitAccount[] {
+  const presentations = selectUsageHost(input).presentations;
   const accounts = new Map<string, LimitAccount>();
   const creditSources = new Map<string, LimitAccount>();
   const hubRedeems = new Map<string, LimitAccount>();
@@ -416,12 +435,18 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
   for (const [environmentId, presentation] of presentations) {
     const label = presentation.entry.target.label;
     for (const provider of providersWithLimits(presentation.serverConfig?.providers ?? [])) {
+      if (
+        provider.driver === "antigravity" &&
+        presentation.serverConfig?.usageLimitSources?.some((source) => source.kind === "agy")
+      )
+        continue;
       if (!provider.usageLimits || limitsNotice(provider.usageLimits) !== null) continue;
       merge(nativeRowKey(resolveKey, environmentId, provider), {
         key: `${environmentId}:${provider.instanceId}`,
         driver: provider.driver,
         displayName: provider.displayName?.trim() || null,
         email: provider.auth.email,
+        ...(provider.auth.workspaceId ? { workspaceId: provider.auth.workspaceId } : {}),
         plan: provider.auth.label,
         accentColor: provider.accentColor,
         environments: [{ environmentId, label }],
@@ -437,17 +462,35 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
       const sourceLabel = labelEnvironment
         ? `${presentation.entry.target.label} · ${source.label}`
         : source.label;
+      if (
+        source.kind === "agy" &&
+        source.ownAgyUsage &&
+        limitsNotice(source.ownAgyUsage) === null
+      ) {
+        merge(`${environmentId}:mtalk-own-agy`, {
+          key: `${environmentId}:mtalk-own-agy`,
+          driver: ProviderDriverKind.make("antigravity"),
+          displayName: presentation.entry.target.label,
+          email: undefined,
+          plan: undefined,
+          accentColor: undefined,
+          environments: [{ environmentId, label: presentation.entry.target.label }],
+          sourceLabel,
+          redeem: null,
+          limits: source.ownAgyUsage,
+        });
+      }
       for (const account of source.accounts) {
         if (limitsNotice(account.usageLimits) !== null) continue;
         const resolved = resolveKey(account);
         // A resolved account already has an identity; its public key must stay distinct from others'.
-        const hub = resolved ? `${environmentId}:${source.id}` : hubIdentity(environmentId, source);
-        const key = `${hub}:${account.id}${account.workspaceId ? `:${account.workspaceId}` : ""}`;
+        const key = hubAccountReadingKey(environmentId, source, account, resolved !== null);
         merge(hubRowKey(resolveKey, environmentId, source, account), {
           key,
           driver: account.driver,
           displayName: account.email ? null : hubAccountName(account),
           email: account.email,
+          ...(account.workspaceId ? { workspaceId: account.workspaceId } : {}),
           plan: account.plan,
           accentColor: undefined,
           environments: [],

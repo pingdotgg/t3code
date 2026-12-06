@@ -1,3 +1,5 @@
+import { needsFleetConnection } from "@t3tools/client-runtime/mtalk/usage/fleet";
+import { FleetUsage } from "./usage/FleetUsage";
 import type {
   EnvironmentId,
   MtalkProfileStartDeviceAuthResult,
@@ -273,12 +275,16 @@ export function RemoteFleetPanel() {
 
   if (!primaryEnvironmentId) return null;
 
-  const connectedIdSet = new Set(connectedEnvironments.map((e) => e.environmentId));
-  const remoteDiscovered = (profile?.environments ?? []).filter(
-    (env) => env.environmentId !== profile?.localEnvironmentId,
-  );
+  const remoteDiscovered = profile?.environments ?? [];
   const connectedRemoteIds = remoteDiscovered
-    .filter((env) => connectedIdSet.has(env.environmentId))
+    .filter(
+      (env) =>
+        env.environmentId !== primaryEnvironmentId &&
+        connectedEnvironments.some(
+          (entry) =>
+            entry.environmentId === env.environmentId && entry.connection.phase === "connected",
+        ),
+    )
     .map((env) => env.environmentId);
 
   const step1Done = Boolean(profile?.signedIn && profile?.configRepo);
@@ -471,6 +477,8 @@ export function RemoteFleetPanel() {
   const connectSingleDiscovered = async (
     env: MtalkPublishedEnvironment,
   ): Promise<{ readonly ok: boolean; readonly error: string | null }> => {
+    if (!needsFleetConnection(env.environmentId, connectedEnvironments))
+      return { ok: true, error: null };
     const ordered = sortPublishedEndpoints(env.endpoints);
     let lastError: string | null = null;
     for (const ep of ordered) {
@@ -548,7 +556,9 @@ export function RemoteFleetPanel() {
   };
 
   const handleConnectAllDiscovered = async () => {
-    const pending = remoteDiscovered.filter((env) => !connectedIdSet.has(env.environmentId));
+    const pending = remoteDiscovered.filter((env) =>
+      needsFleetConnection(env.environmentId, connectedEnvironments),
+    );
     if (pending.length === 0) return;
     setConnectingAll(true);
     let connectedCount = 0;
@@ -583,7 +593,9 @@ export function RemoteFleetPanel() {
           ? gt`Error`
           : gt`Not enabled`;
 
-  const unlinkedCount = remoteDiscovered.filter((e) => !connectedIdSet.has(e.environmentId)).length;
+  const unlinkedCount = remoteDiscovered.filter((e) =>
+    needsFleetConnection(e.environmentId, connectedEnvironments),
+  ).length;
 
   return (
     <div className="space-y-4">
@@ -1101,7 +1113,7 @@ export function RemoteFleetPanel() {
                 ) : null}
                 <div>
                   <p className="text-xs font-semibold text-foreground">
-                    <T>Other Macs in Your Fleet</T>
+                    <T>Macs in Your Fleet</T>
                   </p>
                   <p className="text-2xs text-muted-foreground">
                     <T>
@@ -1158,7 +1170,10 @@ export function RemoteFleetPanel() {
             ) : (
               <div className="space-y-1.5">
                 {remoteDiscovered.map((env) => {
-                  const alreadyConnected = connectedIdSet.has(env.environmentId);
+                  const alreadySaved = !needsFleetConnection(
+                    env.environmentId,
+                    connectedEnvironments,
+                  );
                   const bestEndpoint = sortPublishedEndpoints(env.endpoints)[0];
                   const remoteUpdate = updateChecks[env.environmentId] ?? null;
                   return (
@@ -1181,10 +1196,14 @@ export function RemoteFleetPanel() {
                             ? ` · ${remoteUpdate.current.releaseTag}`
                             : ""}
                         </p>
+                        <FleetUsage
+                          environmentId={env.environmentId}
+                          writerId={primaryEnvironmentId}
+                        />
                       </div>
 
                       <div className="flex items-center gap-1.5">
-                        {alreadyConnected &&
+                        {alreadySaved &&
                         remoteUpdate?.updateAvailable &&
                         remoteUpdate.current.canSelfUpdate &&
                         remoteUpdate.latestTag ? (
@@ -1205,11 +1224,7 @@ export function RemoteFleetPanel() {
                           </Button>
                         ) : null}
 
-                        {alreadyConnected ? (
-                          <span className="rounded-full bg-success/15 px-2 py-0.5 text-2xs font-medium text-success">
-                            <T>Connected</T>
-                          </span>
-                        ) : (
+                        {alreadySaved ? null : (
                           <Button
                             size="xs"
                             disabled={

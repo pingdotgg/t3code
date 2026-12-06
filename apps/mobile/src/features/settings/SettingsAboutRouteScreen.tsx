@@ -1,3 +1,4 @@
+import { appBuild } from "../../mtalk/buildInfo";
 import { T, useGT } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
@@ -120,6 +121,14 @@ function AppSettingsSection() {
       </Text>
       <View className="items-end">
         <Text className="text-lg text-foreground-muted">{versionLabel}</Text>
+        <Text selectable className="text-xs text-foreground-muted">
+          {appBuild.commit}
+        </Text>
+        {appBuild.builtAt ? (
+          <Text className="text-xs text-foreground-muted">
+            {new Date(appBuild.builtAt).toLocaleString()}
+          </Text>
+        ) : null}
         {statusLabel ? (
           <Text className="text-xs text-foreground-muted/70">{statusLabel}</Text>
         ) : null}

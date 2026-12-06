@@ -1,3 +1,5 @@
+import { useAtomValue } from "@effect/atom-react";
+import { primaryServerConfigAtom } from "../../state/server";
 import { msg, T, useGT } from "gt-react";
 
 import { APP_VERSION } from "../../branding";
@@ -8,6 +10,7 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 export function AboutVersionTitle() {
   const gt = useGT();
+  const build = useAtomValue(primaryServerConfigAtom)?.mtalkBuild;
   const { copyToClipboard } = useCopyToClipboard<void>({
     target: {
       target: "version",
@@ -26,7 +29,7 @@ export function AboutVersionTitle() {
   });
 
   return (
-    <span className="inline-flex items-baseline gap-2">
+    <span className="inline-flex flex-wrap items-baseline gap-x-2 gap-y-1">
       <span>
         <T>Version</T>
       </span>
@@ -48,6 +51,12 @@ export function AboutVersionTitle() {
           }
         />
       </code>
+      {build ? (
+        <span className="text-xs text-muted-foreground">
+          <code>{build.commit?.slice(0, 12) ?? "dev"}</code>
+          {build.builtAt ? ` · ${new Date(build.builtAt).toLocaleString()}` : ""}
+        </span>
+      ) : null}
     </span>
   );
 }

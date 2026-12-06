@@ -1,3 +1,4 @@
+import { GitHubFleetSection } from "../../mtalk/GitHubFleetSection";
 import { useGT } from "gt-react-native";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 
@@ -18,6 +19,7 @@ export function ConnectionsRouteScreen() {
   const gt = useGT();
   const {
     connectedEnvironments,
+    onConnectPress,
     onReconnectEnvironment,
     onRemoveEnvironmentPress,
     onSetEnvironmentEnabled,
@@ -77,6 +79,10 @@ export function ConnectionsRouteScreen() {
               />
             </Fragment>
           ))}
+        <GitHubFleetSection
+          savedEnvironments={connectedEnvironments}
+          onConnectPairingUrl={(url, id) => onConnectPress(url, id)}
+        />
         <PullRequestRoutingSettings />
       </ScrollView>
     </View>

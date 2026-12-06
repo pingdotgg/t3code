@@ -350,6 +350,7 @@ export function connectDeviceVerificationCode(proofKeyThumbprint: string): strin
 }
 
 export const AuthClientMetadata = Schema.Struct({
+  appVersion: Schema.optionalKey(TrimmedNonEmptyString),
   label: Schema.optionalKey(TrimmedNonEmptyString),
   ipAddress: Schema.optionalKey(TrimmedNonEmptyString),
   userAgent: Schema.optionalKey(TrimmedNonEmptyString),

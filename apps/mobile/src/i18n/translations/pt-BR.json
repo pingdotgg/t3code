@@ -12814,5 +12814,88 @@
   "0ee67c40e79362f8": "Pasta de trabalho ausente",
   "2df76011417604dd": "Esta conversa continuará em uma pasta vazia. O histórico permanece aqui.",
   "9ed416604a3e6a5f": "O histórico da conversa é mantido. Os arquivos ficam na pasta atual.",
-  "6837963e9a802a65": "Pasta atual"
+  "6837963e9a802a65": "Pasta atual",
+  "0e36da0aa64af528": [["balance"], " créditos"],
+  "cdbc2b213394df54": [["requests"], " solicitações · ", ["failures"], " falhas"],
+  "d33ab425ff18035f": ["Em espera até ", ["time"]],
+  "78c569fedb7aa961": "Remover fonte de uso?",
+  "e2f9d96f5fc65723": "A conexão salva e suas credenciais serão removidas deste ambiente.",
+  "2c85087e081fedbe": "Porta de loopback",
+  "4495541457033308": "Usar o login do agy deste Mac",
+  "92e1506dea6be915": "Adicionar hub",
+  "b341379b23d2eddd": "Adicionar fonte HTTP",
+  "fb529f4955f8ca8e": "Chave de gerenciamento ou token",
+  "b4c59b031d777d27": "Fontes de uso",
+  "1ef3233c9876d899": "Detectado neste Mac",
+  "2569feb949ad019a": "Nenhum hub encontrado neste Mac",
+  "3fc084d8390c09f1": "Usar o login do agy deste Mac",
+  "3df4102ec32d3e85": "O agy não está instalado neste Mac.",
+  "85003b82bafd73a6": ["Verificado há ", ["age"]],
+  "921e608e5fef7ef6": "Erro",
+  "15166c1be00d83be": "Indisponível",
+  "969c6dfdfacd5f51": "Requer atenção",
+  "45fbb45a285eaaf5": "Alterar fontes de uso exige permissão para gerenciar provedores e gravar configurações.",
+  "5defb8d12d593043": "Erro completo",
+  "a860c4345ebe7222": "Esse hub já foi adicionado",
+  "73be143d5107a033": "Nenhum hub com uma chave de gerenciamento em um local padrão foi encontrado nessa porta.",
+  "db30cb90467b0d08": [["label"], ": ", ["remaining"], "% restante, ", ["resetsIn"]],
+  "2e9a6585b67178ab": [["label"], ": ", ["remaining"], "% restante"],
+  "c87fc6747c147890": [
+    ["label"],
+    ": ",
+    ["remaining"],
+    "% restante, ",
+    ["timeLeft"],
+    "% da janela restante, ",
+    ["resetsIn"]
+  ],
+  "d5f8adfb2413e4cc": [
+    ["label"],
+    ": ",
+    ["remaining"],
+    "% restante, ",
+    ["timeLeft"],
+    "% da janela restante"
+  ],
+  "418b319790539d66": "Buscar",
+  "c52f1198c089d034": "Procurar em outra porta",
+  "1b81b5020415a27d": [
+    "Não foi possível verificar a quem pertence o processo que escuta na porta ",
+    ["port"],
+    "."
+  ],
+  "07fae7a02a793ba4": [["summary"], ", ", ["paceLabel"]],
+  "216236e12f4a23e6": "Procurando hubs…",
+  "1642687e3e11a1b4": "Procurando hubs…",
+  "bdbedf287b518e53": "Definir como host de uso",
+  "86e4610e4992f0fb": "Sem host de uso",
+  "cdc7a3a82a76aa69": "Conectado deste dispositivo",
+  "d9804a767d3ca658": "Não conectado deste dispositivo",
+  "01fc9b053ea83a67": "Host de uso",
+  "bba2028df2049381": "Nenhuma fonte de uso configurada",
+  "6b89e29009af4218": [
+    "Lido por ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "cf9990d66f9f32b4": [
+    "O host de uso ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " não está conectado deste dispositivo."
+  ],
+  "4e685a40d8f77f0b": [
+    "O host de uso ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " não tem contas de hub legíveis."
+  ],
+  "ed3d33ec5b19a162": ["+", ["percent"], "% em ", ["duration"]],
+  "5e11ff0d5ef8c6e4": "As barras mostram o que resta."
 }

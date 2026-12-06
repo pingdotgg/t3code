@@ -1,3 +1,7 @@
+import { needsFleetConnection } from "@t3tools/client-runtime/mtalk/usage/fleet";
+import { useAtomValue } from "@effect/atom-react";
+import { environmentPresentations } from "../state/presentation";
+import { FleetUsage, FleetUsageHost } from "./usage/FleetUsage";
 import type { MtalkConfigRepoRef, MtalkPublishedEnvironment } from "@t3tools/contracts";
 import { sortPublishedEndpoints } from "@t3tools/client-runtime/mtalk/remote";
 import {
@@ -37,7 +41,7 @@ interface CachedMobileProfile {
 }
 
 export function GitHubFleetSection(props: {
-  readonly connectedEnvironmentIds?: ReadonlySet<string>;
+  readonly savedEnvironments?: readonly { readonly environmentId: string }[];
   readonly onConnectPairingUrl: (
     pairingUrl: string,
     expectedEnvironmentId?: MtalkPublishedEnvironment["environmentId"],
@@ -45,6 +49,11 @@ export function GitHubFleetSection(props: {
   readonly onConnectedAny?: () => void;
 }) {
   const gt = useGT();
+  const presentations = useAtomValue(environmentPresentations.presentationsAtom);
+  const connected = [...presentations].filter(
+    ([, presentation]) => presentation.connection.phase === "connected",
+  );
+  const writerId = connected[0]?.[0];
   const isLight = useAppearancePreferences().themeAppearance === "light";
   const primaryBtnBg = isLight ? "#111827" : "#f4f4f5";
   const primaryBtnText = isLight ? "#ffffff" : "#111827";
@@ -54,6 +63,7 @@ export function GitHubFleetSection(props: {
     DEFAULT_GITHUB_CLIENT_ID.length === 0,
   );
   const [profile, setProfile] = useState<CachedMobileProfile | null>(null);
+  const [credentialsLoaded, setCredentialsLoaded] = useState(false);
   const [tokens, setTokens] = useState<GitHubAuthTokens | null>(null);
   const [deviceAuth, setDeviceAuth] = useState<GitHubDeviceCodeResponse | null>(null);
   const [busy, setBusy] = useState(false);
@@ -127,7 +137,10 @@ export function GitHubFleetSection(props: {
           setTokens(JSON.parse(rawTokens) as GitHubAuthTokens);
         }
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setCredentialsLoaded(true);
+      });
     return () => {
       cancelled = true;
     };
@@ -278,7 +291,8 @@ export function GitHubFleetSection(props: {
     env: MtalkPublishedEnvironment,
     options?: { readonly notifyOnSuccess?: boolean },
   ): Promise<boolean> => {
-    if (!profile || !tokens) return false;
+    if (!profile || !tokens || !needsFleetConnection(env.environmentId, props.savedEnvironments))
+      return false;
     const ordered = sortPublishedEndpoints(env.endpoints);
     if (ordered.length === 0) {
       setStatusError(gt`No endpoints published for ${{ label: env.label }}.`);
@@ -327,7 +341,7 @@ export function GitHubFleetSection(props: {
     let anyConnected = false;
     try {
       for (const env of profile.environments) {
-        if (props.connectedEnvironmentIds?.has(env.environmentId)) continue;
+        if (!needsFleetConnection(env.environmentId, props.savedEnvironments)) continue;
         const ok = await handleConnectEnvironment(env, { notifyOnSuccess: false });
         if (ok) anyConnected = true;
       }
@@ -338,6 +352,8 @@ export function GitHubFleetSection(props: {
       props.onConnectedAny?.();
     }
   };
+
+  if (!credentialsLoaded) return null;
 
   return (
     <View collapsable={false} className="gap-3">
@@ -489,8 +505,8 @@ export function GitHubFleetSection(props: {
               </View>
             </View>
 
-            {profile.environments.filter(
-              (env) => !props.connectedEnvironmentIds?.has(env.environmentId),
+            {profile.environments.filter((env) =>
+              needsFleetConnection(env.environmentId, props.savedEnvironments),
             ).length > 1 ? (
               <Pressable
                 disabled={connectingAll || connectingEnvId !== null}
@@ -517,8 +533,7 @@ export function GitHubFleetSection(props: {
             ) : (
               <View className="gap-2">
                 {profile.environments.map((env) => {
-                  const isConnected =
-                    props.connectedEnvironmentIds?.has(env.environmentId) === true;
+                  const isSaved = !needsFleetConnection(env.environmentId, props.savedEnvironments);
                   return (
                     <View
                       key={env.environmentId}
@@ -529,14 +544,9 @@ export function GitHubFleetSection(props: {
                         <Text numberOfLines={1} className="text-xs text-foreground-muted">
                           {env.endpoints.map((ep) => ep.kind).join(" · ") || gt`No endpoints`}
                         </Text>
+                        <FleetUsage environmentId={env.environmentId} writerId={writerId} />
                       </View>
-                      {isConnected ? (
-                        <View className="rounded-full border border-border-subtle px-3 py-1.5">
-                          <Text className="text-xs font-t3-medium text-foreground-muted">
-                            <T>Connected</T>
-                          </Text>
-                        </View>
-                      ) : (
+                      {isSaved ? null : (
                         <Pressable
                           disabled={connectingAll || connectingEnvId === env.environmentId}
                           onPress={() => void handleConnectEnvironment(env)}
@@ -563,6 +573,19 @@ export function GitHubFleetSection(props: {
           </>
         )}
 
+        {!tokens && writerId ? (
+          <View className="gap-3">
+            {connected.map(([id, presentation]) => (
+              <View key={id} className="gap-2 rounded-2xl bg-subtle p-3">
+                <Text className="text-sm font-t3-medium text-foreground">
+                  {presentation.entry.target.label}
+                </Text>
+                <FleetUsage environmentId={id} writerId={writerId} />
+              </View>
+            ))}
+          </View>
+        ) : null}
+        <FleetUsageHost />
         {statusError ? <Text className="text-xs text-danger-foreground">{statusError}</Text> : null}
       </View>
     </View>

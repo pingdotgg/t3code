@@ -1,3 +1,11 @@
+import { UsageHostChoice, UsageHostSetInput } from "./mtalk/usage/host.ts";
+import {
+  MTALK_USAGE_WS_METHODS,
+  UsageHubDetectInput,
+  UsageHubAddInput,
+  UsageHubDetection,
+  UsageHubDetectionError,
+} from "./mtalk/usage/contracts.ts";
 import {
   OrchestrationV2SearchThreadError,
   OrchestrationV2SearchThreadInput,
@@ -803,6 +811,7 @@ export const WS_METHODS = {
   subscribeResourceTelemetry: "subscribeResourceTelemetry",
 
   ...MTALK_FLEET_WS_METHODS,
+  ...MTALK_USAGE_WS_METHODS,
   ...MTALK_REMOTE_WS_METHODS,
 } as const;
 
@@ -2635,6 +2644,27 @@ const WsSubscribeResourceTelemetryRpc = Rpc.make(WS_METHODS.subscribeResourceTel
   stream: true,
 });
 
+const WsMtalkUsageHostSetRpc = Rpc.make(WS_METHODS.mtalkUsageHostSet, {
+  payload: UsageHostSetInput,
+  success: UsageHostChoice,
+  error: Schema.Union([MtalkRemoteError, EnvironmentAuthorizationError]),
+});
+const WsMtalkUsageHostClearRpc = Rpc.make(WS_METHODS.mtalkUsageHostClear, {
+  payload: Schema.Void,
+  success: UsageHostChoice,
+  error: Schema.Union([MtalkRemoteError, EnvironmentAuthorizationError]),
+});
+const WsMtalkUsageDetectRpc = Rpc.make(WS_METHODS.mtalkUsageDetect, {
+  payload: UsageHubDetectInput,
+  success: UsageHubDetection,
+  error: Schema.Union([UsageHubDetectionError, EnvironmentAuthorizationError]),
+});
+const WsMtalkUsageAddDetectedRpc = Rpc.make(WS_METHODS.mtalkUsageAddDetected, {
+  payload: UsageHubAddInput,
+  success: UsageHubDetection,
+  error: Schema.Union([UsageHubDetectionError, EnvironmentAuthorizationError]),
+});
+
 const WsMtalkFleetSearchRpc = Rpc.make(WS_METHODS.mtalkFleetSearch, {
   payload: FleetSearchInput,
   success: FleetSearchResult,
@@ -3029,6 +3059,10 @@ export const WsRpcGroup = RpcGroup.make(
   WsOrchestrationV2SubscribeThreadRpc,
   WsOrchestrationV2SubscribeCommandOutputRpc,
   WsOrchestrationV2SubscribePromptSuggestionRpc,
+  WsMtalkUsageHostSetRpc,
+  WsMtalkUsageHostClearRpc,
+  WsMtalkUsageDetectRpc,
+  WsMtalkUsageAddDetectedRpc,
   WsMtalkFleetSearchRpc,
   WsMtalkFleetStatusRpc,
   WsMtalkFleetUpdateConfigRpc,

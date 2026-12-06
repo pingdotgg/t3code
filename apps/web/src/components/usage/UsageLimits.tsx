@@ -1,3 +1,6 @@
+import { selectUsageHost } from "@t3tools/shared/mtalk/usage/host";
+import { UsageHostNotice } from "../../mtalk/usage/UsageHostNotice";
+import { filterUsageSource } from "../../mtalk/usage/filterLimits";
 import {
   AuthProvidersManageScope,
   type EnvironmentId,
@@ -385,12 +388,13 @@ export function UsageLimitsSection({
   readonly now: number;
 }) {
   const presentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
-  const hiddenDrivers = new Set<ServerProvider["driver"]>(
+  const hiddenDrivers = new Set<string>(
     [...hiddenProviders].map((provider) => PROVIDER_PRESENTATION[provider].driverKind),
   );
-  const isVisible = (driver: ServerProvider["driver"]) => !hiddenDrivers.has(driver);
+  const isVisible = (driver: string) => !hiddenDrivers.has(driver);
+  const hostView = selectUsageHost(presentations, selectedEnvironmentIds !== null);
   const selected = new Map(
-    [...presentations].flatMap(([id, presentation]) => {
+    [...hostView.presentations].flatMap(([id, presentation]) => {
       if (selectedEnvironmentIds !== null && !selectedEnvironmentIds.has(id)) return [];
       const config = presentation.serverConfig;
       if (hiddenDrivers.size === 0 || config === null) return [[id, presentation] as const];
@@ -403,10 +407,8 @@ export function UsageLimitsSection({
               ...config,
               providers: config.providers.filter((provider) => isVisible(provider.driver)),
               usageLimitSources: config.usageLimitSources?.flatMap((source) => {
-                const accounts = source.accounts.filter((account) => isVisible(account.driver));
-                return accounts.length === 0 && source.accounts.length > 0
-                  ? []
-                  : [{ ...source, accounts }];
+                const visible = filterUsageSource(source, hiddenDrivers);
+                return visible ? [visible] : [];
               }),
             },
           },
@@ -414,5 +416,10 @@ export function UsageLimitsSection({
       ];
     }),
   );
-  return <UsageLimitsPooled presentations={selected} now={now} />;
+  return (
+    <>
+      <UsageHostNotice choice={hostView.choice} reason={hostView.reason} />
+      <UsageLimitsPooled presentations={selected} now={now} />
+    </>
+  );
 }

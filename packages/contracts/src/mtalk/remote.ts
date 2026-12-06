@@ -9,6 +9,8 @@ export const MTALK_REMOTE_WS_METHODS = {
   mtalkTunnelStatus: "mtalk.tunnel.status",
   mtalkTunnelConfigure: "mtalk.tunnel.configure",
   mtalkTunnelDisconnect: "mtalk.tunnel.disconnect",
+  mtalkUsageHostSet: "mtalk.usage.host.set",
+  mtalkUsageHostClear: "mtalk.usage.host.clear",
   mtalkProfileStatus: "mtalk.profile.status",
   mtalkProfileStartDeviceAuth: "mtalk.profile.startDeviceAuth",
   mtalkProfilePollDeviceAuth: "mtalk.profile.pollDeviceAuth",

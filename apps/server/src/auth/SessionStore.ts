@@ -43,6 +43,8 @@ import {
   resolveSessionCookieName,
 } from "./utils.ts";
 
+export const MAX_CLIENT_APP_VERSION_LENGTH = 64;
+
 export interface IssuedSession {
   readonly sessionId: AuthSessionId;
   readonly token: string;
@@ -483,7 +485,10 @@ export class SessionStore extends Context.Service<
     readonly revokeByProofKey: (
       proofKeyThumbprint: string,
     ) => Effect.Effect<number, SessionCredentialInternalError>;
-    readonly markConnected: (sessionId: AuthSessionId) => Effect.Effect<void, never>;
+    readonly markConnected: (
+      sessionId: AuthSessionId,
+      appVersion?: string,
+    ) => Effect.Effect<void, never>;
     readonly markDisconnected: (sessionId: AuthSessionId) => Effect.Effect<void, never>;
   }
 >()("t3/auth/SessionStore") {}
@@ -537,6 +542,7 @@ function toClientMetadata(record: {
   readonly deviceType: AuthClientMetadata["deviceType"];
   readonly os: string | null;
   readonly browser: string | null;
+  readonly appVersion?: string;
 }): AuthClientMetadata {
   return {
     ...(record.label ? { label: record.label } : {}),
@@ -545,6 +551,7 @@ function toClientMetadata(record: {
     deviceType: record.deviceType,
     ...(record.os ? { os: record.os } : {}),
     ...(record.browser ? { browser: record.browser } : {}),
+    ...(record.appVersion ? { appVersion: record.appVersion } : {}),
   };
 }
 
@@ -646,20 +653,24 @@ const make = Effect.gen(function* () {
     );
   });
 
-  const markConnected: SessionStore["Service"]["markConnected"] = (sessionId) =>
-    Ref.modify(connectedSessionsRef, (current) => {
+  const markConnected: SessionStore["Service"]["markConnected"] = (sessionId, appVersion) => {
+    const version = appVersion?.trim();
+    const validVersion =
+      version && version.length <= MAX_CLIENT_APP_VERSION_LENGTH ? version : undefined;
+    return Ref.modify(connectedSessionsRef, (current) => {
       const next = new Map(current);
       const wasDisconnected = !next.has(sessionId);
       next.set(sessionId, (next.get(sessionId) ?? 0) + 1);
       return [wasDisconnected, next] as const;
     }).pipe(
       Effect.flatMap((wasDisconnected) =>
-        wasDisconnected
+        wasDisconnected || validVersion !== undefined
           ? DateTime.now.pipe(
               Effect.flatMap((lastConnectedAt) =>
                 authSessions.setLastConnectedAt({
                   sessionId,
-                  lastConnectedAt,
+                  ...(wasDisconnected ? { lastConnectedAt } : {}),
+                  ...(validVersion ? { appVersion: validVersion } : {}),
                 }),
               ),
             )
@@ -679,6 +690,7 @@ const make = Effect.gen(function* () {
       ),
       Effect.withSpan("SessionStore.markConnected"),
     );
+  };
 
   const markDisconnected: SessionStore["Service"]["markDisconnected"] = (sessionId) =>
     Ref.update(connectedSessionsRef, (current) => {

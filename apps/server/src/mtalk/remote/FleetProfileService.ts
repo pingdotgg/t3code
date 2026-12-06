@@ -38,8 +38,16 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
+import * as SubscriptionRef from "effect/SubscriptionRef";
+import * as Stream from "effect/Stream";
+import {
+  type EnvironmentId,
+  type UsageHostChoice,
+  decodeUsageHostChoice,
+} from "@t3tools/contracts";
+import type { UsageHostReport } from "../usage/hostConfigStream.ts";
+import { readUsageHost, saveUsageHost, usageHostRecord } from "../usage/hostFile.ts";
 
 import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../../config.ts";
@@ -54,6 +62,7 @@ const PROFILE_SYNC_INTERVAL = Duration.minutes(5);
 const TOKEN_REFRESH_MARGIN_MS = 5 * 60 * 1000;
 
 interface PersistedMtalkProfileState {
+  readonly usageHost: UsageHostChoice | null;
   readonly githubClientId: string | null;
   readonly githubAppSlug: string | null;
   readonly ownerGithubId: number | null;
@@ -67,6 +76,7 @@ interface PersistedMtalkProfileState {
 }
 
 const DEFAULT_PROFILE_STATE = (): PersistedMtalkProfileState => ({
+  usageHost: null,
   githubClientId:
     process.env.MTALK_GITHUB_CLIENT_ID?.trim() || readBundledBuildInfo().githubClientId || null,
   githubAppSlug: process.env.MTALK_GITHUB_APP_SLUG?.trim() || null,
@@ -88,6 +98,7 @@ function readProfileStateSync(profilePath: string): PersistedMtalkProfileState {
       NodeFS.readFileSync(profilePath, "utf8"),
     ) as Partial<PersistedMtalkProfileState>;
     return {
+      usageHost: Option.getOrNull(decodeUsageHostChoice(raw.usageHost)),
       githubClientId:
         typeof raw.githubClientId === "string" && raw.githubClientId.trim()
           ? raw.githubClientId.trim()
@@ -162,6 +173,11 @@ export type OwnerTokenVerificationResult =
     };
 
 export interface FleetProfileServiceShape {
+  readonly usageHostState: Effect.Effect<UsageHostReport>;
+  readonly usageHostChanges: Stream.Stream<UsageHostReport>;
+  readonly setUsageHost: (
+    environmentId: EnvironmentId | null,
+  ) => Effect.Effect<UsageHostChoice, MtalkRemoteError>;
   readonly status: () => Effect.Effect<MtalkProfileStatus, MtalkRemoteError>;
   readonly startDeviceAuth: (
     input: MtalkProfileStartDeviceAuthInput,
@@ -196,12 +212,14 @@ const make = Effect.fn("FleetProfileService.make")(function* () {
 
   const localEnvironmentId = yield* serverEnvironment.getEnvironmentId;
   const profilePath = NodePath.join(serverConfig.stateDir, MTALK_PROFILE_FILENAME);
-  const stateRef = yield* Ref.make<PersistedMtalkProfileState>(readProfileStateSync(profilePath));
+  const stateRef = yield* SubscriptionRef.make<PersistedMtalkProfileState>(
+    readProfileStateSync(profilePath),
+  );
 
   const persistState = (
     updater: (prev: PersistedMtalkProfileState) => PersistedMtalkProfileState,
   ) =>
-    Ref.updateAndGet(stateRef, updater).pipe(
+    SubscriptionRef.updateAndGet(stateRef, updater).pipe(
       Effect.tap((next) => Effect.sync(() => writeProfileStateSync(profilePath, next))),
     );
 
@@ -229,7 +247,7 @@ const make = Effect.fn("FleetProfileService.make")(function* () {
     if (!needsRefresh) return tokens.accessToken;
     if (!tokens.refreshToken) return tokens.accessToken;
 
-    const state = yield* Ref.get(stateRef);
+    const state = yield* SubscriptionRef.get(stateRef);
     if (!state.githubClientId) return tokens.accessToken;
     const refreshed = yield* Effect.tryPromise({
       try: () =>
@@ -261,6 +279,18 @@ const make = Effect.fn("FleetProfileService.make")(function* () {
     environments: state.environments,
   });
 
+  const usageHostReport = (
+    state: PersistedMtalkProfileState,
+    hasToken: boolean,
+  ): UsageHostReport => {
+    const writable =
+      hasToken &&
+      state.ownerGithubId !== null &&
+      state.configRepo !== null &&
+      state.lastSyncError === null;
+    return { mtalkUsageHost: writable ? state.usageHost : null, mtalkUsageHostWritable: writable };
+  };
+
   const collectLocalEndpoints = Effect.fn("FleetProfileService.collectLocalEndpoints")(
     function* (): Effect.fn.Return<ReadonlyArray<MtalkPublishedEndpoint>> {
       const endpoints: MtalkPublishedEndpoint[] = [];
@@ -287,7 +317,7 @@ const make = Effect.fn("FleetProfileService.make")(function* () {
   const syncNow: FleetProfileServiceShape["syncNow"] = Effect.fn("FleetProfileService.syncNow")(
     function* () {
       const accessToken = yield* getValidAccessToken();
-      const state = yield* Ref.get(stateRef);
+      const state = yield* SubscriptionRef.get(stateRef);
       if (!accessToken || state.ownerGithubId === null || state.ownerLogin === null) {
         return toStatus(state, false);
       }
@@ -338,7 +368,12 @@ const make = Effect.fn("FleetProfileService.make")(function* () {
             owner: selectedRepo.owner,
             repo: selectedRepo.repo,
           });
-          return { repos, selectedRepo, environments, error: null };
+          const usageHost = await readUsageHost({
+            accessToken,
+            owner: selectedRepo.owner,
+            repo: selectedRepo.repo,
+          });
+          return { repos, selectedRepo, environments, usageHost, error: null };
         },
         catch: (cause) =>
           new MtalkRemoteError({
@@ -358,6 +393,13 @@ const make = Effect.fn("FleetProfileService.make")(function* () {
         availableRepos: synced.repos,
         configRepo: synced.selectedRepo,
         environments: synced.environments,
+        usageHost:
+          prev.configRepo?.fullName === synced.selectedRepo?.fullName &&
+          prev.usageHost &&
+          (!synced.usageHost ||
+            Date.parse(prev.usageHost.savedAt) > Date.parse(synced.usageHost.savedAt))
+            ? prev.usageHost
+            : (synced.usageHost ?? null),
         lastSyncedAt: synced.error ? prev.lastSyncedAt : nowIso,
         lastSyncError: synced.error,
       }));
@@ -376,7 +418,7 @@ const make = Effect.fn("FleetProfileService.make")(function* () {
 
   const status: FleetProfileServiceShape["status"] = Effect.fn("FleetProfileService.status")(
     function* () {
-      const state = yield* Ref.get(stateRef);
+      const state = yield* SubscriptionRef.get(stateRef);
       const tokens = yield* readStoredTokens();
       return toStatus(state, tokens !== null);
     },
@@ -385,7 +427,7 @@ const make = Effect.fn("FleetProfileService.make")(function* () {
   const startDeviceAuth: FleetProfileServiceShape["startDeviceAuth"] = Effect.fn(
     "FleetProfileService.startDeviceAuth",
   )(function* (input) {
-    const state = yield* Ref.get(stateRef);
+    const state = yield* SubscriptionRef.get(stateRef);
     const clientId = input.githubClientId?.trim() || state.githubClientId;
     const appSlug = input.githubAppSlug?.trim() || state.githubAppSlug;
     if (!clientId) {
@@ -413,7 +455,7 @@ const make = Effect.fn("FleetProfileService.make")(function* () {
   const pollDeviceAuth: FleetProfileServiceShape["pollDeviceAuth"] = Effect.fn(
     "FleetProfileService.pollDeviceAuth",
   )(function* (input) {
-    const state = yield* Ref.get(stateRef);
+    const state = yield* SubscriptionRef.get(stateRef);
     const clientId = input.githubClientId?.trim() || state.githubClientId;
     if (!clientId) {
       return yield* new MtalkRemoteError({
@@ -467,6 +509,7 @@ const make = Effect.fn("FleetProfileService.make")(function* () {
               prev.configRepo);
       return {
         ...prev,
+        usageHost: nextRepo?.fullName === prev.configRepo?.fullName ? prev.usageHost : null,
         githubClientId:
           input.githubClientId === undefined
             ? prev.githubClientId
@@ -486,11 +529,56 @@ const make = Effect.fn("FleetProfileService.make")(function* () {
     return toStatus(next, tokens !== null);
   });
 
+  const setUsageHost: FleetProfileServiceShape["setUsageHost"] = Effect.fn(
+    "FleetProfileService.setUsageHost",
+  )(function* (environmentId) {
+    const accessToken = yield* getValidAccessToken();
+    let state = yield* SubscriptionRef.get(stateRef);
+    if (!accessToken || !state.configRepo)
+      return yield* new MtalkRemoteError({
+        message: "Sign in to GitHub and select a config repository first.",
+      });
+    if (
+      environmentId !== null &&
+      !state.environments.some((entry) => entry.environmentId === environmentId)
+    ) {
+      yield* syncNow();
+      state = yield* SubscriptionRef.get(stateRef);
+    }
+    const environment = state.environments.find((entry) => entry.environmentId === environmentId);
+    if (environmentId !== null && !environment)
+      return yield* new MtalkRemoteError({ message: "Sync the fleet before choosing this Mac." });
+    const choice = usageHostRecord(
+      environmentId,
+      environment?.label ?? null,
+      DateTime.formatIso(yield* DateTime.now),
+    );
+    const saved = yield* Effect.tryPromise({
+      try: () =>
+        saveUsageHost(
+          { accessToken, owner: state.configRepo!.owner, repo: state.configRepo!.repo },
+          choice,
+        ),
+      catch: (cause) =>
+        new MtalkRemoteError({ message: cause instanceof Error ? cause.message : String(cause) }),
+    });
+    yield* persistState((prev) => ({
+      ...prev,
+      usageHost:
+        prev.usageHost && Date.parse(prev.usageHost.savedAt) > Date.parse(saved.savedAt)
+          ? prev.usageHost
+          : saved,
+      lastSyncError: null,
+    }));
+    return saved;
+  });
+
   const signOut: FleetProfileServiceShape["signOut"] = Effect.fn("FleetProfileService.signOut")(
     function* () {
       yield* secretStore.remove(MTALK_GITHUB_AUTH_SECRET_NAME).pipe(Effect.ignore);
       const next = yield* persistState((prev) => ({
         ...prev,
+        usageHost: null,
         ownerGithubId: null,
         ownerLogin: null,
         configRepo: null,
@@ -539,7 +627,7 @@ const make = Effect.fn("FleetProfileService.make")(function* () {
   const verifyOwnerToken: FleetProfileServiceShape["verifyOwnerToken"] = Effect.fn(
     "FleetProfileService.verifyOwnerToken",
   )(function* (githubAccessToken) {
-    const state = yield* Ref.get(stateRef);
+    const state = yield* SubscriptionRef.get(stateRef);
     if (state.ownerGithubId === null) {
       return {
         ok: false as const,
@@ -585,6 +673,18 @@ const make = Effect.fn("FleetProfileService.make")(function* () {
     signOut,
     mintRemotePairing,
     verifyOwnerToken,
+    setUsageHost,
+    usageHostState: SubscriptionRef.get(stateRef).pipe(
+      Effect.flatMap((state) =>
+        readStoredTokens().pipe(Effect.map((tokens) => usageHostReport(state, tokens !== null))),
+      ),
+    ),
+    usageHostChanges: SubscriptionRef.changes(stateRef).pipe(
+      Stream.mapEffect((state) =>
+        readStoredTokens().pipe(Effect.map((tokens) => usageHostReport(state, tokens !== null))),
+      ),
+      Stream.changesWith((a, b) => JSON.stringify(a) === JSON.stringify(b)),
+    ),
   });
 });
 

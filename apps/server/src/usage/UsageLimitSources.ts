@@ -1,3 +1,4 @@
+import { readOwnAgyUsage } from "../mtalk/usage/ownAgyUsage.ts";
 import {
   DEFAULT_PROVIDER_HEALTH_REFRESH_INTERVAL,
   HttpQuotaResponse,
@@ -213,6 +214,7 @@ export const make = Effect.gen(function* () {
     return {
       ...base,
       accounts: accounts.success.accounts,
+      hubAccountStates: accounts.success.hubAccountStates,
       ...(unreadProviders.length > 0 ? { unreadProviders } : {}),
     };
   });
@@ -235,9 +237,11 @@ export const make = Effect.gen(function* () {
     const entries = Object.entries(settings?.usageLimitSources ?? {}).filter(
       ([, config]) => config.enabled,
     );
-    const snapshots = yield* Effect.forEach(
-      entries,
-      ([id, config]) => readSource(id as UsageLimitSourceId, config),
+    const snapshots = yield* Effect.all(
+      [
+        ...entries.map(([id, config]) => readSource(id as UsageLimitSourceId, config)),
+        ...(settings?.mtalkUsageOwnAgySignIn ? [readOwnAgyUsage()] : []),
+      ],
       { concurrency: "unbounded" },
     );
     yield* publish(keepLastGoodReadings(yield* Ref.get(stateRef), snapshots));
@@ -311,8 +315,13 @@ export const make = Effect.gen(function* () {
   );
 
   yield* settingsService.streamChanges.pipe(
-    Stream.map((settings) => settings.usageLimitSources),
-    Stream.changes,
+    Stream.map(
+      (settings) => [settings.usageLimitSources, settings.mtalkUsageOwnAgySignIn] as const,
+    ),
+    Stream.changesWith(
+      ([beforeSources, beforeOwn], [afterSources, afterOwn]) =>
+        Equal.equals(beforeSources, afterSources) && beforeOwn === afterOwn,
+    ),
     Stream.runForEach(() => refresh),
     Effect.forkScoped,
   );

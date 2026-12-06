@@ -12867,5 +12867,88 @@
   "0ee67c40e79362f8": "Dossier de travail introuvable",
   "2df76011417604dd": "Cette conversation continuera dans un dossier vide. Son historique reste ici.",
   "9ed416604a3e6a5f": "L’historique de la conversation est conservé. Les fichiers restent dans leur dossier actuel.",
-  "6837963e9a802a65": "Dossier actuel"
+  "6837963e9a802a65": "Dossier actuel",
+  "0e36da0aa64af528": [["balance"], " crédits"],
+  "cdbc2b213394df54": [["requests"], " requêtes · ", ["failures"], " échecs"],
+  "d33ab425ff18035f": ["En attente jusqu’à ", ["time"]],
+  "78c569fedb7aa961": "Supprimer la source d’utilisation ?",
+  "e2f9d96f5fc65723": "La connexion enregistrée et ses identifiants sont supprimés de cet environnement.",
+  "2c85087e081fedbe": "Port de boucle locale",
+  "4495541457033308": "Utiliser la connexion agy propre à ce Mac",
+  "92e1506dea6be915": "Ajouter un hub",
+  "b341379b23d2eddd": "Ajouter une source HTTP",
+  "fb529f4955f8ca8e": "Clé de gestion ou jeton",
+  "b4c59b031d777d27": "Sources d’utilisation",
+  "1ef3233c9876d899": "Détecté sur ce Mac",
+  "2569feb949ad019a": "Aucun hub trouvé sur ce Mac",
+  "3fc084d8390c09f1": "Utiliser la connexion agy propre à ce Mac",
+  "3df4102ec32d3e85": "agy n’est pas installé sur ce Mac.",
+  "85003b82bafd73a6": ["Vérifié il y a ", ["age"]],
+  "921e608e5fef7ef6": "Erreur",
+  "15166c1be00d83be": "Indisponible",
+  "969c6dfdfacd5f51": "Nécessite une attention",
+  "45fbb45a285eaaf5": "Modifier les sources d’utilisation nécessite les autorisations de gestion des fournisseurs et de modification des paramètres.",
+  "5defb8d12d593043": "Erreur complète",
+  "a860c4345ebe7222": "Ce hub est déjà ajouté",
+  "73be143d5107a033": "Aucun hub avec une clé de gestion dans un emplacement standard n’a été trouvé sur ce port.",
+  "db30cb90467b0d08": [["label"], " : ", ["remaining"], " % restant, ", ["resetsIn"]],
+  "2e9a6585b67178ab": [["label"], " : ", ["remaining"], " % restant"],
+  "c87fc6747c147890": [
+    ["label"],
+    " : ",
+    ["remaining"],
+    " % restant, ",
+    ["timeLeft"],
+    " % de la fenêtre restant, ",
+    ["resetsIn"]
+  ],
+  "d5f8adfb2413e4cc": [
+    ["label"],
+    " : ",
+    ["remaining"],
+    " % restant, ",
+    ["timeLeft"],
+    " % de la fenêtre restant"
+  ],
+  "418b319790539d66": "Rechercher",
+  "c52f1198c089d034": "Chercher sur un autre port",
+  "1b81b5020415a27d": [
+    "Impossible de vérifier à qui appartient le processus en écoute sur le port ",
+    ["port"],
+    "."
+  ],
+  "07fae7a02a793ba4": [["summary"], ", ", ["paceLabel"]],
+  "216236e12f4a23e6": "Recherche de hubs…",
+  "1642687e3e11a1b4": "Recherche de hubs…",
+  "bdbedf287b518e53": "Définir comme hôte d’utilisation",
+  "86e4610e4992f0fb": "Aucun hôte d’utilisation",
+  "cdc7a3a82a76aa69": "Connecté depuis cet appareil",
+  "d9804a767d3ca658": "Non connecté depuis cet appareil",
+  "01fc9b053ea83a67": "Hôte d’utilisation",
+  "bba2028df2049381": "Aucune source d’utilisation configurée",
+  "6b89e29009af4218": [
+    "Lu par ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "cf9990d66f9f32b4": [
+    "L’hôte d’utilisation ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " n’est pas connecté depuis cet appareil."
+  ],
+  "4e685a40d8f77f0b": [
+    "L’hôte d’utilisation ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " n’a aucun compte de hub lisible."
+  ],
+  "ed3d33ec5b19a162": ["+", ["percent"], "% dans ", ["duration"]],
+  "5e11ff0d5ef8c6e4": "Les barres indiquent ce qu’il reste."
 }

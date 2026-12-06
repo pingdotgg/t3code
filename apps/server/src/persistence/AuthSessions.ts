@@ -22,6 +22,7 @@ import {
 } from "./Errors.ts";
 
 export const AuthSessionClientMetadataRecord = Schema.Struct({
+  appVersion: Schema.optionalKey(Schema.String),
   label: Schema.NullOr(Schema.String),
   ipAddress: Schema.NullOr(Schema.String),
   userAgent: Schema.NullOr(Schema.String),
@@ -104,7 +105,8 @@ export type RevokeAuthSessionsByProofKeyInput = typeof RevokeAuthSessionsByProof
 
 export const SetAuthSessionLastConnectedAtInput = Schema.Struct({
   sessionId: AuthSessionId,
-  lastConnectedAt: Schema.DateTimeUtcFromString,
+  lastConnectedAt: Schema.optionalKey(Schema.DateTimeUtcFromString),
+  appVersion: Schema.optionalKey(Schema.String),
 });
 export type SetAuthSessionLastConnectedAtInput = typeof SetAuthSessionLastConnectedAtInput.Type;
 
@@ -159,6 +161,7 @@ const AuthSessionDbRow = Schema.Struct({
   clientDeviceType: Schema.Literals(["desktop", "mobile", "tablet", "bot", "unknown"]),
   clientOs: Schema.NullOr(Schema.String),
   clientBrowser: Schema.NullOr(Schema.String),
+  clientAppVersion: Schema.NullOr(Schema.String),
   issuedAt: Schema.DateTimeUtcFromString,
   expiresAt: Schema.DateTimeUtcFromString,
   lastConnectedAt: Schema.NullOr(Schema.DateTimeUtcFromString),
@@ -176,6 +179,7 @@ const AuthSessionRawDbRow = Schema.Struct({
   clientDeviceType: Schema.Unknown,
   clientOs: Schema.Unknown,
   clientBrowser: Schema.Unknown,
+  clientAppVersion: Schema.Unknown,
   issuedAt: Schema.Unknown,
   expiresAt: Schema.Unknown,
   lastConnectedAt: Schema.Unknown,
@@ -197,6 +201,7 @@ function toAuthSessionRecord(row: typeof AuthSessionDbRow.Type): AuthSessionReco
       deviceType: row.clientDeviceType,
       os: row.clientOs,
       browser: row.clientBrowser,
+      ...(row.clientAppVersion ? { appVersion: row.clientAppVersion } : {}),
     },
     issuedAt: row.issuedAt,
     expiresAt: row.expiresAt,
@@ -283,6 +288,7 @@ export const make = Effect.gen(function* () {
           client_device_type AS "clientDeviceType",
           client_os AS "clientOs",
           client_browser AS "clientBrowser",
+          client_app_version AS "clientAppVersion",
           issued_at AS "issuedAt",
           expires_at AS "expiresAt",
           last_connected_at AS "lastConnectedAt",
@@ -327,6 +333,7 @@ export const make = Effect.gen(function* () {
           client_device_type AS "clientDeviceType",
           client_os AS "clientOs",
           client_browser AS "clientBrowser",
+          client_app_version AS "clientAppVersion",
           issued_at AS "issuedAt",
           expires_at AS "expiresAt",
           last_connected_at AS "lastConnectedAt",
@@ -340,10 +347,11 @@ export const make = Effect.gen(function* () {
 
   const setLastConnectedAtRow = SqlSchema.void({
     Request: SetAuthSessionLastConnectedAtInput,
-    execute: ({ sessionId, lastConnectedAt }) =>
+    execute: ({ sessionId, lastConnectedAt, appVersion }) =>
       sql`
         UPDATE auth_sessions
-        SET last_connected_at = ${lastConnectedAt}
+        SET last_connected_at = COALESCE(${lastConnectedAt ?? null}, last_connected_at),
+            client_app_version = COALESCE(${appVersion ?? null}, client_app_version)
         WHERE session_id = ${sessionId}
           AND revoked_at IS NULL
       `,

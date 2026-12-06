@@ -1,3 +1,5 @@
+import { isUsageCardDriver } from "@t3tools/client-runtime/mtalk/usage/rows";
+import { UsageAccountRows } from "../../mtalk/usage/AccountRows";
 import {
   CHATGPT_USAGE_URL,
   collectHttpQuotaSources,
@@ -698,20 +700,29 @@ export function UsageLimitsPooled({
   const externalLinks = collectExternalUsageLinks(presentations, m);
   return (
     <div className="flex flex-col gap-8">
+      <p className="text-xs text-muted-foreground">
+        <T>Bars show what is left.</T>
+      </p>
+      <UsageAccountRows presentations={presentations} now={now} />
       {pools.length === 0 &&
       notices.length === 0 &&
       externalLinks.length === 0 &&
-      quotaSources.length === 0 ? (
+      quotaSources.length === 0 &&
+      ![...presentations.values()].some((entry) =>
+        entry.serverConfig?.usageLimitSources?.some((source) => source.hubAccountStates?.length),
+      ) ? (
         <p className="text-sm text-muted-foreground">
           <T>No provider on the selected environments reports subscription limits.</T>
         </p>
       ) : null}
       <SegmentPopoverContext value={segmentPopover}>
-        {pools.map((pool) => (
-          <Fragment key={pool.driver}>
-            <PoolSection pool={pool} now={now} />
-          </Fragment>
-        ))}
+        {pools
+          .filter((pool) => !isUsageCardDriver(pool.driver))
+          .map((pool) => (
+            <Fragment key={pool.driver}>
+              <PoolSection pool={pool} now={now} />
+            </Fragment>
+          ))}
       </SegmentPopoverContext>
       <Popover handle={segmentPopover} actionsRef={segmentPopoverActions}>
         {({ payload }) =>

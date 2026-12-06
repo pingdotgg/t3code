@@ -1,3 +1,7 @@
+import { isUsageCardDriver } from "@t3tools/client-runtime/mtalk/usage/rows";
+import { selectUsageHost } from "@t3tools/shared/mtalk/usage/host";
+import { UsageHostNotice } from "../../mtalk/usage/UsageHostNotice";
+import { UsageAccountRows } from "../../mtalk/usage/AccountRows";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { EnvironmentId } from "@t3tools/contracts";
@@ -457,10 +461,11 @@ export function UsageLimitsSection({
     environmentPresentations.presentationsWithProvidersAtom,
     use(NativeWorkspaceTabActivityContext)?.active ?? true,
   );
+  const hostView = selectUsageHost(presentations, selectedEnvironmentIds !== null);
   const selected =
     selectedEnvironmentIds === null
-      ? presentations
-      : new Map([...presentations].filter(([id]) => selectedEnvironmentIds.has(id)));
+      ? hostView.presentations
+      : new Map([...hostView.presentations].filter(([id]) => selectedEnvironmentIds.has(id)));
   const pools = collectLimitPools(collectLimitAccounts(selected), now);
   const quotaSources = collectHttpQuotaSources(selected);
   const m = useMessages();
@@ -470,11 +475,19 @@ export function UsageLimitsSection({
   const gt = useGT();
   return (
     <View className="gap-6">
+      <UsageHostNotice choice={hostView.choice} reason={hostView.reason} />
+      <Text className="text-xs text-foreground-muted">
+        <T>Bars show what is left.</T>
+      </Text>
+      <UsageAccountRows presentations={selected} now={now} wide={wide} />
       {pools.length === 0 &&
       notices.length === 0 &&
       failedLabels.length === 0 &&
       externalLinks.length === 0 &&
-      quotaSources.length === 0 ? (
+      quotaSources.length === 0 &&
+      ![...selected.values()].some((entry) =>
+        entry.serverConfig?.usageLimitSources?.some((source) => source.hubAccountStates?.length),
+      ) ? (
         <Text className="py-12 text-center text-base text-foreground-muted">
           {selected.size === 0
             ? gt`Select an environment to see limits.`
@@ -503,41 +516,43 @@ export function UsageLimitsSection({
           ))}
         </View>
       ))}
-      {pools.map((pool) => {
-        const windows = displayLimitWindows(pool);
-        return (
-          <Fragment key={pool.driver}>
-            <View className="gap-3">
-              <View className="flex-row items-center gap-2 px-1">
-                <ProviderIcon provider={pool.driver} size={18} />
-                <Text className="text-base font-t3-medium text-foreground">
-                  {providerClients.get(pool.driver)?.label ?? pool.driver}
-                </Text>
+      {pools
+        .filter((pool) => !isUsageCardDriver(pool.driver))
+        .map((pool) => {
+          const windows = displayLimitWindows(pool);
+          return (
+            <Fragment key={pool.driver}>
+              <View className="gap-3">
+                <View className="flex-row items-center gap-2 px-1">
+                  <ProviderIcon provider={pool.driver} size={18} />
+                  <Text className="text-base font-t3-medium text-foreground">
+                    {providerClients.get(pool.driver)?.label ?? pool.driver}
+                  </Text>
+                </View>
+                {windows.map((window) => {
+                  const details =
+                    pool.driver === "cursor"
+                      ? cursorUsageWindowDetails(window.id, pool, m)
+                      : undefined;
+                  return (
+                    <PoolWindowCard
+                      key={`${window.kind}:${window.id}`}
+                      pool={window}
+                      color={colors[usageProviderKind(pool.driver) ?? "codex"]}
+                      now={now}
+                      environmentIds={
+                        selectedEnvironmentIds === null ? null : [...selectedEnvironmentIds]
+                      }
+                      label={details?.label}
+                      description={details?.description}
+                      wide={wide}
+                    />
+                  );
+                })}
               </View>
-              {windows.map((window) => {
-                const details =
-                  pool.driver === "cursor"
-                    ? cursorUsageWindowDetails(window.id, pool, m)
-                    : undefined;
-                return (
-                  <PoolWindowCard
-                    key={`${window.kind}:${window.id}`}
-                    pool={window}
-                    color={colors[usageProviderKind(pool.driver) ?? "codex"]}
-                    now={now}
-                    environmentIds={
-                      selectedEnvironmentIds === null ? null : [...selectedEnvironmentIds]
-                    }
-                    label={details?.label}
-                    description={details?.description}
-                    wide={wide}
-                  />
-                );
-              })}
-            </View>
-          </Fragment>
-        );
-      })}
+            </Fragment>
+          );
+        })}
       {externalLinks.map((link) => (
         <View key={link.url} className="gap-3 rounded-xl border border-border-subtle p-4">
           <Text className="text-base font-t3-medium text-foreground">{link.label}</Text>
@@ -603,10 +618,11 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
   const now = useNowMinuteMs();
   const selectedIds =
     environmentIds === null ? null : new Set(environmentIds.map((id) => EnvironmentId.make(id)));
+  const hostView = selectUsageHost(presentations, selectedIds !== null);
   const selected =
     selectedIds === null
-      ? presentations
-      : new Map([...presentations].filter(([id]) => selectedIds.has(id)));
+      ? hostView.presentations
+      : new Map([...hostView.presentations].filter(([id]) => selectedIds.has(id)));
   const accounts = collectLimitAccounts(selected);
   const account = accounts.find((candidate) => candidate.key === accountKey);
   const pool = collectLimitPools(accounts, now)

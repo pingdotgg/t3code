@@ -22132,5 +22132,58 @@
         "other": [["count"], " more wait outside this filter."]
       }
     ]
-  ]
+  ],
+  "0e36da0aa64af528": [["balance"], " credits"],
+  "d33ab425ff18035f": ["Cooling down until ", ["time"]],
+  "6fe98493d2697fb2": "Full error",
+  "376623eb0aa062f3": "Detected on this Mac",
+  "3bccd13defab6f9a": "No hubs found on this Mac",
+  "bd9a1823751150c8": "Look on another port",
+  "73be143d5107a033": "No hub with a standard management key was found on that port.",
+  "2c85087e081fedbe": "Loopback port",
+  "4495541457033308": "Use this Mac's own agy sign-in",
+  "494386ba4a7a1ff4": "agy is not installed on this Mac.",
+  "f985e24dcc1875f3": "Look",
+  "4f034ece7efed4f8": ["Checked ", ["age"]],
+  "a5a194329ff11ad4": [["requests"], " requests"],
+  "c3620fb6a54d6321": [["failures"], " failed"],
+  "a860c4345ebe7222": "That hub is already added",
+  "1b81b5020415a27d": ["Could not verify who owns the listener on port ", ["port"], "."],
+  "216236e12f4a23e6": "Looking for hubs…",
+  "4f72af171206c3f1": "Macs in Your Fleet",
+  "cdc7a3a82a76aa69": "Connected from this device",
+  "d9804a767d3ca658": "Not connected from this device",
+  "01fc9b053ea83a67": "Usage host",
+  "bba2028df2049381": "No usage sources configured",
+  "52157f25f5f28f68": "Make usage host",
+  "9bd5e4d1f397b4c6": "No usage host",
+  "6b89e29009af4218": [
+    "Read by ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "cf9990d66f9f32b4": [
+    "Usage host ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " is not connected from this device."
+  ],
+  "4e685a40d8f77f0b": [
+    "Usage host ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " has no readable hub accounts."
+  ],
+  "3511278d5dd9baa7": "ahead of pace",
+  "0917c826a5fdee5a": "on pace",
+  "6cd96f5df77bdddd": "under pace",
+  "ed3d33ec5b19a162": ["+", ["percent"], "% in ", ["duration"]],
+  "5e11ff0d5ef8c6e4": "Bars show what is left.",
+  "07fae7a02a793ba4": [["summary"], ", ", ["paceLabel"]]
 }

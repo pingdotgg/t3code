@@ -1,3 +1,4 @@
+import { selectUsageHost } from "@t3tools/shared/mtalk/usage/host";
 import {
   EnvironmentId,
   ProviderDriverKind,
@@ -8,6 +9,7 @@ import {
 import { describe, expect, it, vi } from "vite-plus/test";
 import {
   buildSubscriptionUsageSnapshot,
+  subscriptionUsageTimeline,
   createWidgetRefresher,
   WIDGET_REFRESH_INTERVAL,
 } from "./subscriptionUsageSnapshot";
@@ -288,4 +290,78 @@ describe("widget refresh probes", () => {
     finish();
     await first;
   });
+});
+
+it("widget retains host readings until expiry when offline, falls back to retained readings if the host has none, and resumes connected fallback", () => {
+  const cedar = EnvironmentId.make("cedar");
+  const birch = EnvironmentId.make("birch");
+  const choice = {
+    version: 1 as const,
+    environmentId: cedar,
+    label: "Cedar Mac",
+    savedAt: checkedAt,
+  };
+  const mac = (email: string, usedPercent: number) => ({
+    entry: { target: { label: email.split("@")[0]! } },
+    connection: { phase: "connected" },
+    serverConfig: {
+      providers: [],
+      mtalkUsageHost: choice,
+      usageLimitSources: [
+        {
+          id: UsageLimitSourceId.make("hub"),
+          kind: "cliproxy" as const,
+          label: "Hub",
+          checkedAt,
+          accounts: [
+            {
+              id: email,
+              email,
+              driver: ProviderDriverKind.make("codex"),
+              usageLimits: {
+                checkedAt,
+                windows: [{ ...window, usedPercent, resetsAt: "2026-09-05T13:00:00.000Z" }],
+              },
+            },
+          ],
+        },
+      ],
+    },
+  });
+  const fleet = new Map([
+    [cedar, mac("cedar@example.com", 20)],
+    [birch, mac("birch@example.com", 70)],
+  ]);
+  const hostSnapshot = buildSubscriptionUsageSnapshot(fleet, deepLink);
+  expect(hostSnapshot.providers[0]?.windows[0]?.remaining).toBe(80);
+  expect(hostSnapshot.providers[0]?.windows[0]?.accounts).toHaveLength(1);
+  expect(JSON.stringify(hostSnapshot)).not.toContain("Read by");
+  fleet.delete(cedar);
+  expect(buildSubscriptionUsageSnapshot(fleet, deepLink).providers[0]?.windows[0]?.remaining).toBe(
+    30,
+  );
+  fleet.set(cedar, mac("cedar@example.com", 20));
+  for (const [id, presentation] of fleet)
+    fleet.set(id, { ...presentation, connection: { phase: "disconnected" } });
+  const retained = buildSubscriptionUsageSnapshot(fleet, deepLink);
+  expect(retained.providers[0]?.windows[0]?.remaining).toBe(80);
+  expect(retained.providers[0]?.windows[0]?.accounts).toHaveLength(1);
+  expect(retained.providers[0]?.expiresAt).toBe(now + 15 * 60_000);
+  expect(selectUsageHost(fleet).reason).toBeNull();
+  const timeline = subscriptionUsageTimeline(retained, now + 14 * 60_000);
+  expect(timeline[0]?.props.providers[0]?.windows[0]?.remaining).toBe(80);
+  expect(timeline.at(-1)?.props.providers[0]?.windows).toEqual([]);
+  fleet.set(cedar, {
+    ...fleet.get(cedar)!,
+    serverConfig: { ...fleet.get(cedar)!.serverConfig, usageLimitSources: [] },
+  });
+  expect(selectUsageHost(fleet).reason).toBe("unreadable");
+  expect(buildSubscriptionUsageSnapshot(fleet, deepLink).providers[0]?.windows[0]?.remaining).toBe(
+    30,
+  );
+  fleet.set(birch, { ...fleet.get(birch)!, connection: { phase: "connected" } });
+  expect(selectUsageHost(fleet).reason).toBe("unreachable");
+  expect(buildSubscriptionUsageSnapshot(fleet, deepLink).providers[0]?.windows[0]?.remaining).toBe(
+    30,
+  );
 });
