@@ -31,6 +31,64 @@ already made, and so anyone reading the fork understands how it diverges.
 
 ---
 
+## 2026-12-06 — True merge of upstream through `dc6505f09` (2026-12-06)
+
+1,028 upstream commits since `8e1ae4e45`. Reviewed for the web client only; mobile and the
+Windows desktop app came in as-is and were not reviewed (per the user, 2026-12-06: only web
+matters). Web-facing highlights: optional read-aloud (speech playback, providers, word timing);
+storage and per-disk breakdown in thread details; installing and signing in to Claude Code, Codex
+and Antigravity from the Welcome page; pinned and renamable environments; T3 Connect connects to
+every machine on the account and approves headless hosts from a signed-in device; Cmd+Enter sends
+and goes to the next thread, Ctrl+Enter is Send now; MCP servers managed in Settings → Tools; a
+single Workflows workspace; earlier thread history prefetched on scroll; OpenRouter sign-in.
+Upstream also deleted ~21k low-value tests (#49319).
+
+98 files conflicted (14 modify/delete, all upstream test deletions; taken).
+
+### Migration numbering (offset +4 continues)
+
+Upstream's 126 `ScheduledTaskPendingOutcome` … 133 `StripStoredToolOutputImageBytes` (8 new) run
+at fork ids **130–137**. The ledger tests (`reconcileMigrationLedger.test.ts`,
+`034_035_ForkMigrationOffset.test.ts`) list through 137; upstream's new 133 test runs at fork ids.
+
+### Resolutions worth knowing
+
+- **Keep-alive unread rule:** upstream moved `hasUnseenCompletion` into client-runtime
+  `state/threadStatus.ts`; the fork's "a keep-alive ping after a read is not unread" rule now lives
+  there (`quietCacheKeepAliveRunId`).
+- **Shell wire:** upstream's new shell patch schema and wire policy must list every shell field; the
+  fork's `idleContextTokens`, `restartRequest`, `cacheKeepAlive`, `cacheKeepAliveContext` are in both
+  as `"keep"` (they are optional, so `"null"` breaks the round-trip tests).
+- **Lifecycle notice:** upstream reads all lifecycle events through one shared subscription in
+  client-runtime `state/server.ts`; the fork's `notice` atom rides it (`case "notice"`).
+- **Keybindings:** fork two-key chords sit on upstream's per-key shortcut lookup (an armed chord
+  checks only chord bindings; otherwise chord bindings are skipped).
+- **Token usage:** upstream's `formatContextWindowTokens(value, locale)`; fork readouts (tile wall,
+  usage badge/details, header usage stats) pass the app's formatting locale.
+- **Sidebar filtering:** upstream removed `filterSidebarV2VisibleThreads`; the fork's project picker
+  and tile wall use client-runtime's `filterVisibleThreadListThreads`.
+- **Composer:** fork idle-built editor and keyboard-on-demand kept with upstream's
+  `literalText` / `echoedSelection` / `workspaceUnavailable`; the composer footer stays the fork's
+  (touch footer, voice input, keep-alive toggle) without upstream's speech button.
+- **Agent context budget:** measured 6348 / 7936 / 63888; the MCP tool list stays above upstream's
+  63244 because of the fork's tools.
+- **Translations:** catalogs merged key-by-key (upstream keys plus the fork's); `i18n:generate`
+  reports them current.
+- **Telemetry policy re-checked:** `enabledByDefault = false` and `telemetry.value === true` hold;
+  upstream's only nearby change stops sending `T3CODE_OTLP_HEADERS` to a settings-saved endpoint.
+
+### Tests dropped with upstream's deletion
+
+The fork-adapted `binCli.test.ts` and 14 migration tests; `serverRuntimeStartup`'s "starts without
+scanning or rebuilding projection history"; fork-adapted upstream cases in
+`FileBrowserPanel.browser`, `ThreadDetailsPanel.browser` and `KeybindingsSettings.logic`. Every
+test of a fork-only feature was kept.
+
+### Known baseline failures (unchanged)
+
+`ProjectionStore.test.ts` "reads a fixed SQL turn-item window" and `FilePreviewPanel.browser.test.tsx`
+"hands panel focus to the file's editor".
+
 ## 2026-12-02 — True merge of upstream through `8e1ae4e45` (2026-12-02)
 
 5,075 upstream commits since `43ce39595`. Web-facing highlights: durable **workflows** (runs,

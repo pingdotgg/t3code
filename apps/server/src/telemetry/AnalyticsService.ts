@@ -102,7 +102,7 @@ const WSL_DISTRO_FAMILIES = [
   ["docker-desktop", "docker-desktop"],
 ] as const;
 
-export const wslDistroFamily = (distroName: string): string | undefined => {
+const wslDistroFamily = (distroName: string): string | undefined => {
   const name = distroName.trim().toLowerCase();
   if (name === "") return undefined;
   return WSL_DISTRO_FAMILIES.find(([prefix]) => name.startsWith(prefix))?.[1] ?? "other";

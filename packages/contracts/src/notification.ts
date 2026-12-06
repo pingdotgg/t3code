@@ -149,13 +149,9 @@ export const NotificationMutationResult = Schema.Struct({
 export type NotificationMutationResult = typeof NotificationMutationResult.Type;
 
 /**
- * - `invalid_request`: an HTTP upsert/resolve failed validation (never seen by clients).
- * - `not_found`: no such notification (or it was pruned).
- * - `unknown_action`: the notification has no action with that id.
- * - `in_flight`: another click on this notification is still being delivered.
- * - `not_configured`: the server has no callback secret, or the callback origin is no longer allowed.
- * - `delivery_failed`: the source did not accept the action; the notification stays open.
- * - `storage`: the server could not read or write notifications.
+ * `invalid_request` fails HTTP upsert/resolve validation (never sent to clients); `in_flight`: an
+ * earlier click is still delivering; `not_configured`: no callback secret or the origin is no longer
+ * allowed; `delivery_failed`: the source refused and the notification stays open.
  */
 export const NotificationErrorReason = Schema.Literals([
   "invalid_request",

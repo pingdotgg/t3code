@@ -70,16 +70,7 @@ vi.mock("../threads/thread-settings-options", () => ({
   withManagedRuntimeModeLimits: (choices: readonly unknown[]) => choices,
 }));
 vi.mock("../../components/ui/ScreenScrollView", () => ({ ScreenScrollView: Children }));
-vi.mock("../../components/ui/AppText", () => ({
-  AppText: Children,
-  AppTextInput: ({
-    accessibilityLabel,
-    editable,
-  }: {
-    accessibilityLabel: string;
-    editable: boolean;
-  }) => <input aria-label={accessibilityLabel} disabled={!editable} />,
-}));
+vi.mock("../../components/ui/AppText", () => ({ AppText: Children }));
 vi.mock("../../components/ui/Button", () => ({
   Button: ({
     label,
@@ -168,11 +159,7 @@ function environment(environmentId: string, label: string) {
         sidebarAutoSettleOnMerge: false,
       },
       environment: {
-        capabilities: {
-          projectSettingsOverrides: true,
-          threadAutoSettlement: true,
-          threadCacheKeepAliveMaxPings: true,
-        },
+        capabilities: { projectSettingsOverrides: true, threadAutoSettlement: true },
       },
     },
   };
@@ -218,25 +205,7 @@ describe("SettingsServerControlsRouteScreen", () => {
     });
   });
 
-  it("holds auto-settle changes until a pending project override write settles", async () => {
-    mocks.projectSelected = true;
-    const pending = Promise.withResolvers<AsyncResult.Success<void>>();
-    mocks.updateSettings.mockReturnValueOnce(pending.promise);
-    act(() => root.render(<SettingsThreadsRouteScreen />));
-    const toggle = (label: string) =>
-      [...container.querySelectorAll<HTMLButtonElement>('[role="switch"]')].find(
-        (button) => button.textContent === label,
-      )!;
-
-    act(() => toggle("Agent browser access").click());
-    act(() => toggle("Auto-settle merged threads").click());
-
-    // Both rewrite the whole project override, so a second write planned now would drop the first.
-    expect(mocks.updateSettings).toHaveBeenCalledOnce();
-    await act(async () => pending.resolve(AsyncResult.success(undefined)));
-  });
-
-  it("disables server controls when a selected environment cannot save settings", () => {
+  it("disables auto-settle when a selected environment cannot save settings", () => {
     const remote = environment("remote", "Remote");
     // Auto-settle rows skip a server without auto-settlement, but the page still saves to it.
     remote.serverConfig.environment.capabilities.threadAutoSettlement = false;
@@ -244,29 +213,9 @@ describe("SettingsServerControlsRouteScreen", () => {
     mocks.readOnly = new Set(["remote"]);
     act(() => root.render(<SettingsThreadsRouteScreen />));
 
-    expect(
-      container.querySelector<HTMLInputElement>('input[aria-label="Cache keep-alive pings"]')
-        ?.disabled,
-    ).toBe(true);
     const autoSettle = [...container.querySelectorAll<HTMLButtonElement>('[role="switch"]')].find(
       (button) => button.textContent === "Auto-settle merged threads",
     )!;
     expect(autoSettle.disabled).toBe(true);
-  });
-
-  it("disables the ping budget when a selected server cannot store it", () => {
-    const local = environment("local", "Local");
-    const remote = environment("remote", "Remote");
-    remote.serverConfig.environment.capabilities.threadCacheKeepAliveMaxPings = false;
-    mocks.targets = [local, remote];
-    const field = () =>
-      container.querySelector<HTMLInputElement>('input[aria-label="Cache keep-alive pings"]');
-
-    act(() => root.render(<SettingsThreadsRouteScreen />));
-    expect(field()?.disabled).toBe(true);
-
-    mocks.targets = [local];
-    act(() => root.render(<SettingsThreadsRouteScreen key="local-only" />));
-    expect(field()?.disabled).toBe(false);
   });
 });
