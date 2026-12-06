@@ -25,6 +25,11 @@ import { msg } from "gt-react";
 import { useRouter } from "@tanstack/react-router";
 
 import { getFallbackThreadIdAfterDelete, pinOrderKeyBetween } from "../components/Sidebar.logic";
+import {
+  askBeforeStoppingGoal,
+  goalStopDeleteNotice,
+  stopsGoal,
+} from "../components/contextAgent/goalStopNotice";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { environmentSession, readEnvironmentScope } from "../state/session";
 import { appAtomRegistry } from "../rpc/atomRegistry";
@@ -428,6 +433,12 @@ export function useThreadActions() {
       );
     }
 
+    // Only a thread whose Goal stops waits for an answer; any other goes ahead at once.
+    if (stopsGoal(thread)) {
+      const declined = await askBeforeStoppingGoal(thread, "archive");
+      if (declined !== null) return declined;
+    }
+
     const currentRouteThreadRef = getCurrentRouteThreadRef();
     const shouldNavigateToDraft =
       currentRouteThreadRef?.threadId === threadRef.threadId &&
@@ -522,6 +533,11 @@ export function useThreadActions() {
       return result;
     }
     const { thread, threadRef } = resolved;
+    // A delete confirmation names the Goal it stops; without one, the Goal is asked about alone.
+    if (!confirmThreadDelete && stopsGoal(thread)) {
+      const declined = await askBeforeStoppingGoal(thread, "delete");
+      if (declined !== null) return declined;
+    }
     const threads = readEnvironmentThreadRefs(threadRef.environmentId).flatMap((ref) => {
       const shell = readThreadShell(ref);
       return shell === null ? [] : [shell];
@@ -888,6 +904,10 @@ export function useThreadActions() {
       );
     }
     const resolved = resolveThreadTarget(target);
+    if (resolved && stopsGoal(resolved.thread)) {
+      const declined = await askBeforeStoppingGoal(resolved.thread, "settle");
+      if (declined !== null) return declined;
+    }
     const nowIso = new Date().toISOString();
     const wokeAt = resolved ? threadWokeAt(resolved.thread, { now: nowIso }) : null;
     const undoPlan = ThreadUndo.planThreadUndo("settle", resolved?.thread);
@@ -1102,6 +1122,7 @@ export function useThreadActions() {
               ? m(msg('Delete thread "this thread"?'))
               : m(msg`Delete thread "${{ title }}"?`),
             m(msg("This permanently clears conversation history for this thread.")),
+            ...(resolved ? goalStopDeleteNotice([resolved.thread]) : []),
           ].join("\n"),
           { variant: "destructive" },
         ),
