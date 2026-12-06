@@ -46,6 +46,13 @@ describe("appendTerminalOutput", () => {
     expect(feed(frames).text).toBe("layer a: done\nlayer b: done\n");
   });
 
+  it("moves a tab to the next stop so a redraw by column replaces what was there", () => {
+    expect(feed(["build\tFAILED", "\r\u001b[9GOK\u001b[K"]).text).toBe("build   OK");
+    expect(feed(["a\tb\tc", "\rA\tB"]).text).toBe("A       B       c");
+    // A row cut to the budget keeps its stops: X stays 8 columns after the y it followed.
+    expect(feed(["abcdefghijklmnopqrstuvwxy\tX"], 16).text).toBe("y       X");
+  });
+
   it("treats CRLF as one newline even when the pair is split across chunks", () => {
     const state = feed(["one\r", "\ntwo\r\n"]);
     expect(state.text).toBe("one\ntwo\n");
