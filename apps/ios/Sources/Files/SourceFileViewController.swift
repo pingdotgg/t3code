@@ -517,7 +517,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
             catch {
                 guard let self, !Task.isCancelled else { return }
                 request = nil
-                if error is DamagedFile, !saving { showConflict() }
+                if error is DamagedFile, !saving { showConflict(damaged: true) }
                 return
             }
             guard let self, !Task.isCancelled else { return }
@@ -959,7 +959,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
 
     private func reviewDamage(_ damage: DamagedFile, draft: FileEdits.Draft) {
         document = nil
-        showConflict()
+        showConflict(damaged: true)
         configureEditorButtons()
         guard canEditDraft, navigationController?.topViewController === self, viewIfLoaded?.window != nil else { return }
         let page = FileComparisonViewController(path: path, server: damage.preview, draft: draft.text,
@@ -977,10 +977,12 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
                 action: String(localized: "Discard"), discarding: true) { $0.finish(nil) }
     }
 
-    private func confirmRepair(_ damage: DamagedFile, draft: FileEdits.Draft, from page: UIViewController) {
+    private func confirmRepair(_ damage: DamagedFile, draft: FileEdits.Draft, from page: FileComparisonViewController) {
+        let question = [String(localized: "Replace the server file with your draft?"), page.previewChanges]
+            .compactMap { $0 }.joined(separator: "\n")
         let warning = draft.backup == nil ? nil
             : String(localized: "A successful repair deletes the recovery copies on this device. Export any copies you want to keep first.")
-        confirm(draft, from: page, question: String(localized: "Replace the server file with your draft?"),
+        confirm(draft, from: page, question: question,
                 warning: warning, action: String(localized: "Replace"), damage: damage) { $0.saveDraft(repair: damage) }
     }
 
@@ -1216,9 +1218,11 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         notice.isHidden = false
     }
 
-    private func showConflict() {
-        showNotice(String(localized: "The file changed on the server. Your edits are still here."),
-                   action: UIAction(title: String(localized: "Compare with server"), image: UIImage(systemName: "plusminus")) {
+    private func showConflict(damaged: Bool = false) {
+        let message = damaged
+            ? String(localized: "The server file contains unreadable bytes. Your draft is still here.")
+            : String(localized: "The file changed on the server. Your edits are still here.")
+        showNotice(message, action: UIAction(title: String(localized: "Compare with server"), image: UIImage(systemName: "plusminus")) {
             [weak self] _ in self?.compare()
         })
     }

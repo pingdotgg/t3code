@@ -37,6 +37,8 @@
 " (old)" = "（更改前）";
 "1 day" = "1 天";
 "1 token" = "1 token";
+"Changes in preview (%lld)" = "预览中的更改（%lld 处）";
+"The server file contains unreadable bytes. Your draft is still here." = "服务器文件包含无法读取的字节。草稿仍保留在此设备上。";
 "[Image]" = "[图片]";
 "A confirmed save deletes the recovery copies on this device. Export any copies you want to keep first." = "确认保存成功后，此设备上用于恢复该文件的副本将被删除。请先导出要保留的副本。";
 "A guest sees the full thread, including command output and reasoning. You review each message before it goes to the agent." = "访客可以查看完整会话，包括命令输出和推理过程。每条消息都需你审核后才会发送给智能体。";

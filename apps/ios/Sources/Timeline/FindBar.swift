@@ -121,7 +121,8 @@ class FindBar: UIView, UITextFieldDelegate {
         let inline = inlineReplacement(bounds.width)
         let available = bounds.width - 44
         let buttons = 132 + max(72, count.intrinsicContentSize.width + 12)
-        let width = stack ? available : (inline ? 180 : min(available - 140, buttons))
+        // Keep the two text fields still as the result count changes.
+        let width = stack ? available : (inline ? 212 : min(available - 140, buttons))
         let space = available - width
         let query = stack ? bounds.width : (inline ? floor(space / 3) : space)
         field.frame = CGRect(x: 0, y: 0, width: query, height: rowHeight)
@@ -130,6 +131,11 @@ class FindBar: UIView, UITextFieldDelegate {
         replacement?.frame = inline
             ? CGRect(x: controls.frame.maxX, y: 0, width: available - controls.frame.maxX, height: rowHeight)
             : CGRect(x: 0, y: controls.frame.maxY, width: bounds.width, height: rowHeight)
+        if effectiveUserInterfaceLayoutDirection == .rightToLeft {
+            for view in [field, controls, closeButton, replacement].compactMap({ $0 }) {
+                view.frame.origin.x = bounds.width - view.frame.maxX
+            }
+        }
     }
 
     func show() {

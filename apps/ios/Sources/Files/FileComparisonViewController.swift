@@ -61,6 +61,11 @@ final class FileComparisonViewController: UITableViewController {
     private var canResolve: Bool { if case .merge = mode { return true }; return false }
     private var firstChangeSection: Int { if case .repair = mode { return 1 }; return 0 }
     private var comparison = FileComparison(server: "", draft: "")
+    var previewChanges: String? {
+        // Invalid bytes can render as the same replacement character already in the draft.
+        guard !comparison.changes.isEmpty else { return nil }
+        return String(localized: "Changes in preview (\(comparison.changes.count))")
+    }
     private var sections: [[Row]] = []
     private var choices: [Choice?] = []
     private var resultOffsets: [Int] = []
@@ -175,6 +180,14 @@ final class FileComparisonViewController: UITableViewController {
         if case .repair = mode {
             action.title = String(localized: "Repair")
             navigationItem.pinnedTrailingGroup = UIBarButtonItemGroup(barButtonItems: [action], representativeItem: nil)
+            if let previewChanges {
+                let menu = UIMenu(title: previewChanges, children: [
+                    UIDeferredMenuElement.uncached { [weak self] finish in finish(self?.changeActions() ?? []) }
+                ])
+                let jump = UIBarButtonItem(title: String(localized: "Jump to change"),
+                                           image: UIImage(systemName: "list.number"), menu: menu)
+                navigationItem.trailingItemGroups = [UIBarButtonItemGroup(barButtonItems: [jump], representativeItem: nil)]
+            }
         } else if comparison.changes.isEmpty {
             var empty = UIContentUnavailableConfiguration.empty()
             empty.text = String(localized: "No changes")
@@ -184,6 +197,23 @@ final class FileComparisonViewController: UITableViewController {
             updateChoices()
         }
         tableView.reloadData()
+    }
+
+    private func changeActions() -> [UIAction] {
+        comparison.changes.indices.compactMap { index in
+            let section = index + firstChangeSection
+            let rows = sections[section]
+            // Skip unchanged context and the empty draft side of a deletion.
+            let side: Choice = comparison.changes[index].draft.isEmpty ? .server : .draft
+            guard let row = rows.firstIndex(of: .choice(side)),
+                  case let .line(number, _, _, text)? = rows.dropFirst(row + 1).first else { return nil }
+            let label = side == .server ? String(localized: "Server file") : String(localized: "Draft")
+            let title = "\(index + 1) / \(comparison.changes.count)   \(label) \(number + 1)"
+            return UIAction(title: title, subtitle: String(text.prefix(100))) { [weak self] _ in
+                let target = IndexPath(row: row, section: section)
+                self?.tableView.scrollToRow(at: target, at: .top, animated: !UIAccessibility.isReduceMotionEnabled)
+            }
+        }
     }
 
     private func updateChoices() {
@@ -257,10 +287,14 @@ final class FileComparisonViewController: UITableViewController {
         if case let .line(number, side, _, text) = row {
             let cell = cell as! GitLineCell
             let offset = selected == .both ? resultOffsets[section] : 0
-            cell.display(.init(kind: .context, number: number + offset + 1, text: text[...]),
+            var kind = GitPatch.Line.Kind.context
+            if case .repair = mode {
+                if side == .draft { kind = .addition }
+                if side == .server { kind = .deletion }
+            }
+            cell.display(.init(kind: kind, number: number + offset + 1, text: text[...]),
                          fonts: (codeFont, codeFont.withSize(codeFont.pointSize * 11 / 13)))
-            let kept = side != nil && selected == side
-            cell.backgroundColor = kept ? UIColor.systemBlue.withAlphaComponent(0.16) : .black
+            if side != nil && selected == side { cell.backgroundColor = UIColor.systemBlue.withAlphaComponent(0.16) }
             cell.selectionStyle = .none
             if cell.needsHighlight {
                 let language = (path as NSString).pathExtension
@@ -298,6 +332,7 @@ final class FileComparisonViewController: UITableViewController {
             content.image = UIImage(systemName: "exclamationmark.triangle")
             content.imageProperties.tintColor = .systemOrange
             content.text = String(localized: "The server file contains invalid UTF-8. This preview shows unreadable bytes as �. Repair replaces the entire file with your draft.")
+            content.secondaryText = previewChanges
         } else if case .export(let copy) = row {
             content.image = UIImage(systemName: "square.and.arrow.down")
             content.text = copy.title

@@ -37,6 +37,8 @@
 " (old)" = " (gammal)";
 "1 day" = "1 dag";
 "1 token" = "1 token";
+"Changes in preview (%lld)" = "Ändringar i förhandsvisningen (%lld)";
+"The server file contains unreadable bytes. Your draft is still here." = "Filen på servern innehåller oläsbara byte. Ditt utkast finns kvar här.";
 "[Image]" = "[Bild]";
 "A confirmed save deletes the recovery copies on this device. Export any copies you want to keep first." = "När du får bekräftelse på att filen har sparats raderas filens säkerhetskopior på den här enheten. Exportera först de kopior du vill behålla.";
 "A guest sees the full thread, including command output and reasoning. You review each message before it goes to the agent." = "Gästen ser hela tråden, inklusive kommandoutdata och resonemang. Du granskar varje meddelande innan det går till agenten.";

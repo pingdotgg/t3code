@@ -163,7 +163,7 @@ final class ToolFindBar: FindBar {
 
     private func confirmReplacement() {
         guard let replacementOwner, let replacement, let matches, matches.count > 0 else { return }
-        replacement.confirm(in: replacementOwner, query: matches.query.text, count: matches.count) { [weak self] value in
+        replacement.confirm(in: replacementOwner, query: matches.query, count: matches.count) { [weak self] value in
             guard let self, self.matches?.query == matches.query, canApply(to: matches.source),
                   field.text?.utf8.elementsEqual(matches.query.text.utf8) == true,
                   (self.replacement?.field.text ?? "").utf8.elementsEqual(value.utf8) else { return }

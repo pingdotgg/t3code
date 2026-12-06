@@ -37,6 +37,8 @@
 " (old)" = "（変更前）";
 "1 day" = "1日";
 "1 token" = "1 トークン";
+"Changes in preview (%lld)" = "プレビューの変更箇所（%lld 件）";
+"The server file contains unreadable bytes. Your draft is still here." = "サーバー上のファイルに読み取れないバイトが含まれています。下書きはここに残っています。";
 "[Image]" = "[画像]";
 "A confirmed save deletes the recovery copies on this device. Export any copies you want to keep first." = "保存が確認されると、このファイルのバックアップがデバイスから削除されます。残しておきたいバックアップは先に書き出してください。";
 "A guest sees the full thread, including command output and reasoning. You review each message before it goes to the agent." = "ゲストはコマンド出力や推論を含むスレッド全体を閲覧できます。エージェントに送る前に各メッセージを確認できます。";

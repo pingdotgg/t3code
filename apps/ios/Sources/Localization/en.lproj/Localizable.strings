@@ -48,6 +48,7 @@
 "Background work · %lld" = "Background work · %lld";
 "Change what %@ shares with the agent?" = "Change what %@ shares with the agent?";
 "Changed files (%lld)" = "Changed files (%lld)";
+"Changes in preview (%lld)" = "Changes in preview (%lld)";
 "Changes since %@" = "Changes since %@";
 "Checks %@" = "Checks %@";
 "Clear previews for %@" = "Clear previews for %@";

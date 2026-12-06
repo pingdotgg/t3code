@@ -37,6 +37,8 @@
 " (old)" = " (ancienne version)";
 "1 day" = "1 jour";
 "1 token" = "1 token";
+"Changes in preview (%lld)" = "Modifications dans l’aperçu (%lld)";
+"The server file contains unreadable bytes. Your draft is still here." = "Le fichier sur le serveur contient des octets illisibles. Votre brouillon est toujours disponible.";
 "[Image]" = "[Image]";
 "A confirmed save deletes the recovery copies on this device. Export any copies you want to keep first." = "Dès que l’enregistrement est confirmé, les sauvegardes de ce fichier sur cet appareil sont supprimées. Exportez d’abord celles que vous souhaitez conserver.";
 "A guest sees the full thread, including command output and reasoning. You review each message before it goes to the agent." = "L’invité voit tout le fil, y compris les sorties de commandes et le raisonnement. Vous vérifiez chaque message avant son envoi à l’agent.";

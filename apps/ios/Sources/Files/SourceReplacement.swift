@@ -68,20 +68,26 @@ final class SourceReplacement: UIStackView {
     }
 
     // Menu titles can truncate the change. Keep the full, quoted values in the file pane.
-    func confirm(in owner: UIViewController, query: String, count: Int, apply: @escaping (String) -> Void) {
+    func confirm(in owner: UIViewController, query: TimelineQuery, count: Int, apply: @escaping (String) -> Void) {
         guard let navigation = owner.navigationController, navigation.topViewController === owner else { return }
         let value = field.text ?? ""
         let action = value.isEmpty ? String(localized: "Delete") : String(localized: "Replace All")
         let page = SettingsList(style: .plain)
         page.title = owner.title
+        let method = query.matchEnd ? String(localized: "Whole Words")
+            : query.matchStart ? String(localized: "Starts With") : String(localized: "Contains")
+        let matchCase = query.options.contains(.caseInsensitive) ? String(localized: "Off") : String(localized: "On")
+        let options = method + " · " + String(localized: "Match Case") + " (\(matchCase))"
         page.sections = [.init(nil, [
-            .init(String(localized: "Find"), detail: query.debugDescription),
+            .init(String(localized: "Find"), detail: query.text.debugDescription),
             .init(String(localized: "Replacement"), detail: value.debugDescription),
+            .init(String(localized: "Search options"), detail: options),
             .init(String(localized: "Cancel"), color: .systemBlue) { [weak page] in
                 guard let page, page.navigationController?.topViewController === page else { return }
                 page.navigationController?.popViewController(animated: true)
             },
-            .init("\(action) (\(count.formatted()))", color: value.isEmpty ? .systemRed : .systemBlue) {
+            .init("\(action) (\(count.formatted()))", symbol: value.isEmpty ? "trash" : "arrow.triangle.2.circlepath",
+                  color: value.isEmpty ? .systemRed : .systemBlue) {
                 [weak page, weak owner] in
                 guard let page, let owner, let navigation = page.navigationController,
                       navigation.topViewController === page, page.viewIfLoaded?.window != nil else { return }

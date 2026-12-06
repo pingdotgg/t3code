@@ -37,6 +37,8 @@
 " (old)" = " (предыдущая версия)";
 "1 day" = "1 день";
 "1 token" = "1 токен";
+"Changes in preview (%lld)" = "Изменения в области просмотра (%lld)";
+"The server file contains unreadable bytes. Your draft is still here." = "Файл на сервере содержит нечитаемые байты. Ваш черновик по-прежнему доступен.";
 "[Image]" = "[Изображение]";
 "A confirmed save deletes the recovery copies on this device. Export any copies you want to keep first." = "После подтверждения сохранения резервные копии этого файла будут удалены с устройства. Сначала экспортируйте копии, которые хотите сохранить.";
 "A guest sees the full thread, including command output and reasoning. You review each message before it goes to the agent." = "Гость видит весь тред, включая вывод команд и рассуждения. Вы проверяете каждое сообщение перед отправкой агенту.";
