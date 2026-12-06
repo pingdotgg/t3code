@@ -156,31 +156,30 @@ export const makeAcpRegistryAuthenticationState = Effect.fn("makeAcpRegistryAuth
       if (id !== recoveredSessionId && !recovering.has(id)) directories.delete(id);
     }
     const lock = yield* Semaphore.make(1);
-    const persist = (authenticated: boolean) =>
-      writer.lock.withPermit(
-        Effect.gen(function* () {
-          if (!writer.isCurrent()) return;
-          yield* writeFileStringAtomically({
-            filePath,
-            contents: yield* encodeJson({
-              binding,
-              agent,
-              authenticated,
-              deniedSessions: [...denied],
-              recoveringSessions: [...recovering],
-              missingRecoverySessions: [...missing],
-              sessionDirectories: Object.fromEntries(directories),
-              recoveredSessionId,
-              removedDiscoverySession,
-            }).pipe(Effect.orDie),
-          }).pipe(
-            Effect.provideService(FileSystem.FileSystem, fs),
-            Effect.provideService(Path.Path, path),
-            Effect.tapError(() => Effect.logWarning("Could not save ACP sign-in confirmation.")),
-            Effect.ignore,
-          );
-        }),
+    const persist = Effect.fn("AcpRegistryAuthenticationState.persist")(function* (
+      authenticated: boolean,
+    ) {
+      if (!writer.isCurrent()) return;
+      yield* writeFileStringAtomically({
+        filePath,
+        contents: yield* encodeJson({
+          binding,
+          agent,
+          authenticated,
+          deniedSessions: [...denied],
+          recoveringSessions: [...recovering],
+          missingRecoverySessions: [...missing],
+          sessionDirectories: Object.fromEntries(directories),
+          recoveredSessionId,
+          removedDiscoverySession,
+        }).pipe(Effect.orDie),
+      }).pipe(
+        Effect.provideService(FileSystem.FileSystem, fs),
+        Effect.provideService(Path.Path, path),
+        Effect.tapError(() => Effect.logWarning("Could not save ACP sign-in confirmation.")),
+        Effect.ignore,
       );
+    }, writer.lock.withPermit);
     if (saved && saved.binding !== binding) yield* persist(false);
     const beginVerification = Effect.fn("AcpRegistryAuthenticationState.beginVerification")(
       function* (id: string, cwd?: string, track = true) {
