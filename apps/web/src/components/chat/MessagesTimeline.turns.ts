@@ -31,7 +31,6 @@ export interface TimelineTurns {
 
 export interface DeriveTurnsOptions {
   readonly turnWorkFold: boolean;
-  readonly failedRunIds?: ReadonlySet<RunId>;
 }
 
 export function timelineEntryIsSteer(entry: TimelineEntry): boolean {
@@ -60,8 +59,14 @@ export function runlessTurnFoldRunId(promptEntryId: string): RunId {
   return RunId.make(`runless:${promptEntryId}`);
 }
 
+export function isActionableSystemNotice(entry: TimelineEntry): boolean {
+  if (entry.kind !== "work" || entry.entry.itemType !== "system_notice") return false;
+  const item = entry.entry.projectedItem?.item ?? entry.entry.structuredPayload;
+  return item?.type === "system_notice" && item.mcpSignIn !== undefined;
+}
+
 export function timelineEntryTurnId(entry: TimelineEntry, runlessKey: RunId | null): RunId | null {
-  if (entry.kind === "work" && entry.entry.itemType === "system_notice") return null;
+  if (isActionableSystemNotice(entry)) return null;
   if (entry.kind === "message" && entry.message.role === "assistant") {
     return entry.message.runId ?? runlessKey;
   }
@@ -200,15 +205,7 @@ export function deriveTurns(
       lastReplyId = entry.id;
     }
 
-    const ownTurnId =
-      timelineEntryTurnId(entry, runlessKey) ??
-      (turnWorkFold &&
-      entry.kind === "work" &&
-      entry.entry.itemType === "system_notice" &&
-      entry.entry.runId &&
-      options.failedRunIds?.has(entry.entry.runId)
-        ? entry.entry.runId
-        : null);
+    const ownTurnId = timelineEntryTurnId(entry, runlessKey);
     if (ownTurnId === null) continue;
     // Resumed subagents keep their position and fold with their original turn.
     const turnId =

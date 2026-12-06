@@ -68,17 +68,25 @@ function setup(machines: Record<string, Partial<HostPressure>>, disconnected: st
 }
 
 describe("SidebarHostPressureWarning", () => {
-  it("names the machine when only one of several is strained", async () => {
+  it("names the machine concisely when only one of several is strained and shows full title in popover", async () => {
     setup({ cups: { memory: "severe" }, nucbox: {} });
     await using screen = await render(<SidebarHostPressureWarning />);
     expect(screen.container.querySelectorAll("[data-host-pressure]")).toHaveLength(1);
-    expect(screen.container.textContent).toBe("Memory is slowing agents on cups");
+    expect(screen.container.textContent).toBe("High memorycups");
+
+    await act(() =>
+      screen.container.querySelector<HTMLButtonElement>("[data-host-pressure]")!.click(),
+    );
+    await vi.waitFor(() => {
+      expect(document.body.textContent).toContain("Memory is slowing agents on cups");
+    });
   });
 
   it("stays hidden until the problem clears, then shows its return", async () => {
     using _dismissals = { [Symbol.dispose]: () => localStorage.clear() };
     setup({ cups: { cpu: "severe", severeSince: { cpu: 1_000 } } });
     await using screen = await render(<SidebarHostPressureWarning />);
+    expect(screen.container.textContent).toBe("High load");
     await act(() =>
       screen.container.querySelector<HTMLButtonElement>("[data-host-pressure]")!.click(),
     );
@@ -89,12 +97,13 @@ describe("SidebarHostPressureWarning", () => {
       expect(button).toBeDefined();
       return button!;
     });
+    expect(document.body.textContent).toContain("cups is overloaded");
     await act(() => untilClear.click());
     expect(screen.container.textContent).toBe("");
 
     setup({ cups: { cpu: "severe", severeSince: { cpu: 90_000 } } });
     // The mocked configs are not reactive, so remount to read the new episode.
     await screen.rerender(<SidebarHostPressureWarning key="returned" />);
-    expect(screen.container.textContent).toBe("cups is overloaded");
+    expect(screen.container.textContent).toBe("High load");
   });
 });

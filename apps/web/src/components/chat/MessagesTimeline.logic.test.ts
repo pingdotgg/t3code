@@ -4,6 +4,7 @@ import {
   NodeId,
   ProviderDriverKind,
   ProviderInstanceId,
+  ProviderThreadId,
   ProviderTurnId,
   RunAttemptId,
   TurnItemId,
@@ -200,7 +201,7 @@ describe("deriveMessagesTimelineRows", () => {
   );
 
   it.each(["running", "completed", "superseded"] as const)(
-    "keeps system notices visible as non-failing warnings through %s work",
+    "shows system notices during running work and folds non-actionable ones on %s work",
     (state) => {
       const fixture = makeStreamingTimelineFixture();
       const message =
@@ -236,7 +237,7 @@ describe("deriveMessagesTimelineRows", () => {
       expect(notice.entry.sourceActivityKind).toBe("runtime.warning");
       expect(workEntryDisplayLabel(notice.entry, undefined)).toBe(message);
       expect(workEntryDisplayIndicatesToolFailure(notice.entry)).toBe(false);
-      const rows = deriveMessagesTimelineRows({
+      const baseInput = {
         timelineEntries: [
           {
             ...notice,
@@ -256,25 +257,25 @@ describe("deriveMessagesTimelineRows", () => {
           },
           {
             id: "nearby-tool",
-            kind: "work",
+            kind: "work" as const,
             createdAt: notice.createdAt,
             entry: {
               id: "nearby-tool",
               runId: fixture.runId,
               createdAt: notice.createdAt,
               label: "Ran command",
-              tone: "tool",
-              toolLifecycleStatus: "completed",
+              tone: "tool" as const,
+              toolLifecycleStatus: "completed" as const,
             },
           },
           {
             id: "terminal-message",
-            kind: "message",
+            kind: "message" as const,
             createdAt: notice.createdAt,
             message: {
               id: MessageId.make("terminal-message"),
               runId: fixture.runId,
-              role: "assistant",
+              role: "assistant" as const,
               text: "Continuing with the selected settings.",
               createdAt: notice.createdAt,
               updatedAt: notice.createdAt,
@@ -286,19 +287,195 @@ describe("deriveMessagesTimelineRows", () => {
         activeTurnStartedAt: notice.createdAt,
         latestRun: {
           runId: fixture.runId,
-          status: state === "running" ? "running" : "completed",
+          status: state === "running" ? ("running" as const) : ("completed" as const),
           startedAt: notice.createdAt,
           completedAt: state === "running" ? null : notice.createdAt,
         },
         turnDiffSummaries: [],
         supportsConversationRollback: false,
-      });
+      };
+      const rows = deriveMessagesTimelineRows(baseInput);
       const row = rows.find(
-        (row) => row.kind === "work" && row.groupedEntries.includes(notice.entry),
+        (candidate) => candidate.kind === "work" && candidate.groupedEntries.includes(notice.entry),
       );
-      expect(row).toMatchObject({ kind: "work", groupedEntries: [notice.entry] });
+      if (state === "running") {
+        expect(row).toMatchObject({ kind: "work", groupedEntries: [notice.entry] });
+      } else if (state === "completed") {
+        expect(row).toBeUndefined();
+        expect(rows.some((candidate) => candidate.kind === "turn-fold")).toBe(true);
+        const expandedRows = deriveMessagesTimelineRows({
+          ...baseInput,
+          expandedRunIds: new Set([fixture.runId]),
+        });
+        expect(
+          expandedRows.find(
+            (candidate) =>
+              candidate.kind === "work" && candidate.groupedEntries.includes(notice.entry),
+          ),
+        ).toMatchObject({ kind: "work", groupedEntries: [notice.entry] });
+      } else {
+        expect(row).toBeUndefined();
+        const expandedRunRows = deriveMessagesTimelineRows({
+          ...baseInput,
+          expandedRunIds: new Set([fixture.runId]),
+        });
+        expect(expandedRunRows.some((candidate) => candidate.kind === "attempt-fold")).toBe(true);
+        expect(
+          expandedRunRows.find(
+            (candidate) =>
+              candidate.kind === "work" && candidate.groupedEntries.includes(notice.entry),
+          ),
+        ).toBeUndefined();
+      }
     },
   );
+
+  it("deduplicates repeated system notices, folds them in stopped turns, and keeps MCP sign-in visible", () => {
+    const fixture = makeStreamingTimelineFixture();
+    const run2 = RunId.make("run-2");
+    const makeNotice = (
+      id: string,
+      sec: number,
+      message: string,
+      mcpSignIn?: { readonly server: string },
+    ): OrchestrationV2ProjectedTurnItem => ({
+      ...fixture.visibleTurnItems[0]!,
+      sourceItemId: TurnItemId.make(id),
+      item: {
+        id: TurnItemId.make(id),
+        threadId: fixture.threadId,
+        runId: fixture.runId,
+        nodeId: null,
+        providerThreadId: mcpSignIn ? ProviderThreadId.make("provider-thread-1") : null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: sec,
+        startedAt: DateTime.makeUnsafe(fixture.time(sec)),
+        completedAt: DateTime.makeUnsafe(fixture.time(sec)),
+        updatedAt: DateTime.makeUnsafe(fixture.time(sec)),
+        type: "system_notice",
+        message,
+        title: message,
+        status: "completed",
+        ...(mcpSignIn ? { mcpSignIn } : {}),
+      },
+    });
+    const repeatedMessage = "MCP server disconnected unexpectedly.";
+    const signInMessage = 'MCP server "plugin:figma:figma" requires authentication.';
+    const entries = deriveTimelineEntriesFromVisibleTurnItems({
+      visibleTurnItems: [
+        makeNotice("warn-1", 1, repeatedMessage),
+        makeNotice("warn-2", 2, repeatedMessage),
+        makeNotice("warn-3", 3, repeatedMessage),
+        makeNotice("signin-1", 4, signInMessage, { server: "plugin:figma:figma" }),
+        {
+          ...fixture.visibleTurnItems[0]!,
+          sourceItemId: TurnItemId.make("interrupt-1"),
+          item: {
+            id: TurnItemId.make("interrupt-1"),
+            threadId: fixture.threadId,
+            runId: fixture.runId,
+            nodeId: null,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 5,
+            startedAt: DateTime.makeUnsafe(fixture.time(5)),
+            completedAt: DateTime.makeUnsafe(fixture.time(5)),
+            updatedAt: DateTime.makeUnsafe(fixture.time(5)),
+            type: "run_interrupt_result",
+            message: "Interrupted by user",
+            title: null,
+            status: "completed",
+          },
+        },
+      ],
+      optimisticMessages: [],
+    });
+    const signInEntry = entries.find(
+      (entry) => entry.kind === "work" && entry.entry.id.includes("signin-1"),
+    );
+    if (signInEntry?.kind !== "work") throw new Error("Expected sign-in work entry");
+    expect(workEntryDisplayLabel(signInEntry.entry, undefined)).toBe(
+      'MCP server "figma" requires authentication.',
+    );
+
+    const collapsed = deriveMessagesTimelineRows({
+      timelineEntries: entries,
+      isWorking: false,
+      activeTurnStartedAt: null,
+      latestRun: {
+        runId: run2,
+        status: "completed",
+        startedAt: fixture.time(6),
+        completedAt: fixture.time(7),
+      },
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+    });
+    expect(
+      collapsed.some((row) => row.kind === "turn-fold" && row.label.startsWith("You stopped")),
+    ).toBe(true);
+    const visibleNotices = collapsed.filter(
+      (row) => row.kind === "work" && row.groupedEntries[0]?.itemType === "system_notice",
+    );
+    expect(visibleNotices).toHaveLength(1);
+    expect(
+      visibleNotices[0]?.kind === "work" ? visibleNotices[0].groupedEntries[0]?.id : null,
+    ).toBe(signInEntry.entry.id);
+
+    const collapsedRedesign = deriveMessagesTimelineRows({
+      timelineEntries: entries,
+      isWorking: false,
+      activeTurnStartedAt: null,
+      latestRun: {
+        runId: run2,
+        status: "completed",
+        startedAt: fixture.time(6),
+        completedAt: fixture.time(7),
+      },
+      turnWorkFold: true,
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+    });
+    expect(
+      collapsedRedesign.some((row) => row.kind === "turn-fold" && row.ending === "stopped"),
+    ).toBe(true);
+    expect(
+      collapsedRedesign.filter(
+        (row) => row.kind === "work" && row.groupedEntries[0]?.itemType === "system_notice",
+      ),
+    ).toHaveLength(1);
+
+    const expanded = deriveMessagesTimelineRows({
+      timelineEntries: entries,
+      isWorking: false,
+      activeTurnStartedAt: null,
+      latestRun: {
+        runId: run2,
+        status: "completed",
+        startedAt: fixture.time(6),
+        completedAt: fixture.time(7),
+      },
+      expandedRunIds: new Set([fixture.runId]),
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+    });
+    const expandedWarnings = expanded.filter(
+      (row) =>
+        row.kind === "work" &&
+        row.groupedEntries[0]?.itemType === "system_notice" &&
+        row.groupedEntries[0]?.label === repeatedMessage,
+    );
+    expect(expandedWarnings).toHaveLength(1);
+    expect(
+      expandedWarnings[0]?.kind === "work"
+        ? expandedWarnings[0].groupedEntries[0]?.repeatCount
+        : null,
+    ).toBe(3);
+  });
 
   it.each([false])(
     "gives live compaction the activity slot and restores Thinking (runless: %s)",
@@ -5553,6 +5730,25 @@ it("moves a reply footer below trailing notices, notifications, and interrupt ro
       label: `Notice ${id}`,
       tone: "info" as const,
       itemType: "system_notice" as const,
+      structuredPayload: {
+        id: TurnItemId.make(id),
+        threadId: ThreadId.make("thread-1"),
+        runId,
+        nodeId: null,
+        providerThreadId: ProviderThreadId.make("provider-thread-1"),
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: sec,
+        status: "completed" as const,
+        title: null,
+        startedAt: DateTime.makeUnsafe(at(sec)),
+        completedAt: DateTime.makeUnsafe(at(sec)),
+        updatedAt: DateTime.makeUnsafe(at(sec)),
+        type: "system_notice" as const,
+        message: `Notice ${id}`,
+        mcpSignIn: { server: `server-${id}` },
+      },
     },
   });
   const notification = (id: string, runId: RunId, sec: number) => ({

@@ -15,7 +15,7 @@ import {
 import { isLoopbackHost } from "@t3tools/shared/preview";
 import { T, useGT, Var } from "gt-react";
 import { m } from "~/i18n/messages";
-import { CableIcon, GlobeIcon, SquareIcon, ChevronDownIcon, ChevronUpIcon } from "lucide-react";
+import { CableIcon, GlobeIcon, SquareIcon } from "lucide-react";
 import { type MouseEvent, useState } from "react";
 
 import {
@@ -44,7 +44,7 @@ import { StatusDot } from "../ui/status-dot";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipProvider, TooltipTrigger } from "../ui/tooltip";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import { ThreadDetailsControl } from "./ThreadDetailsControl";
+import { ThreadDetailsControl, ThreadDetailsMoreButton } from "./ThreadDetailsControl";
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
 import { THREAD_DETAILS_PANEL_ICON_CLASS } from "./threadDetailsPanelStyles";
 
@@ -181,7 +181,6 @@ function ThreadServersList(props: ThreadServersPanelProps) {
     <ThreadDetailsSection
       title={gt({ context: "thread details section: running dev servers" })`Servers`}
       summary={gt({ context: "running dev servers" })`${{ count: servers.length }} running`}
-      squeeze={{ id: "servers", active: true }}
     >
       <ul className="m-0 list-none p-0">
         {servers.slice(0, visibleCount).map((server, index) => {
@@ -320,29 +319,13 @@ function ThreadServersList(props: ThreadServersPanelProps) {
         })}
       </ul>
       {servers.length > SERVER_PAGE_COUNT ? (
-        <ThreadDetailsControl
-          variant="ghost"
-          size="sm"
-          onClick={() =>
+        <ThreadDetailsMoreButton
+          expanded={hiddenCount === 0}
+          remaining={Math.min(hiddenCount, SERVER_PAGE_COUNT)}
+          onToggle={() =>
             setVisibleCount(hiddenCount > 0 ? visibleCount + SERVER_PAGE_COUNT : SERVER_PAGE_COUNT)
           }
-          part="row"
-          tone="muted"
-          className="w-full"
-        >
-          {hiddenCount > 0 ? (
-            <ChevronDownIcon aria-hidden className="size-4 shrink-0" />
-          ) : (
-            <ChevronUpIcon aria-hidden className="size-4 shrink-0" />
-          )}
-          {hiddenCount > 0 ? (
-            <T>
-              Show <Var>{Math.min(hiddenCount, SERVER_PAGE_COUNT)}</Var> more
-            </T>
-          ) : (
-            <T>Show less</T>
-          )}
-        </ThreadDetailsControl>
+        />
       ) : null}
     </ThreadDetailsSection>
   );

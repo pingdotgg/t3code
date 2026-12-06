@@ -1189,6 +1189,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
   const displayText =
     readTitle ?? row.groupStandIn?.label ?? workEntryRowLabel(row.workEntry, expanded, messages);
   const isSystemNotice = row.projectedItem.item.type === "system_notice";
+  const isSystemWarning = isSystemNotice && row.icon === "warning";
   const isUsageLimit =
     row.projectedItem.item.type === "error" &&
     row.projectedItem.item.failure.class === "usage_limit" &&
@@ -1197,7 +1198,11 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
     !isSystemNotice && !isUsageLimit && (row.icon === "alert" || row.icon === "warning");
   const failed = row.status === "failure";
   const toolIcon = row.workEntry.toolIcon ?? row.workEntry.toolSource?.icon ?? serverIcon;
-  const icon = reasoning ? "brain" : (toolPresentation?.icon ?? workRowSymbolName(row.icon));
+  const icon = reasoning
+    ? "brain"
+    : isSystemWarning
+      ? "exclamationmark.circle"
+      : (toolPresentation?.icon ?? workRowSymbolName(row.icon));
 
   return (
     <Animated.View
@@ -1301,11 +1306,13 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
                   colorClassName={
                     isUsageLimit
                       ? "accent-warning-foreground"
-                      : iconIsDestructive
-                        ? "accent-adaptive-rose-600-400"
-                        : failed
-                          ? "accent-danger-foreground/40"
-                          : undefined
+                      : isSystemWarning
+                        ? "accent-warning-foreground/80"
+                        : iconIsDestructive
+                          ? "accent-adaptive-rose-600-400"
+                          : failed
+                            ? "accent-danger-foreground/40"
+                            : undefined
                   }
                 />
               )}
@@ -1330,6 +1337,14 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
         )}
 
         <View className="shrink-0 flex-row items-center gap-px">
+          {row.repeatCount !== undefined && row.repeatCount > 1 ? (
+            <Text
+              accessibilityLabel={gt`Repeated ${{ count: row.repeatCount }} times`}
+              className="pr-1.5 text-2xs tabular-nums text-foreground-muted"
+            >
+              ×{row.repeatCount}
+            </Text>
+          ) : null}
           {props.copied ? (
             <Text className="pr-1 font-t3-medium text-3xs text-adaptive-emerald-600-400">
               <T>Copied</T>

@@ -96,7 +96,7 @@ export function ThreadContextDivider(props: {
           fontSize={12}
           fontWeight="medium"
           color={color}
-          numberOfLines={2}
+          numberOfLines={props.failed ? 0 : 2}
           layout={{ flexShrink: 1 }}
         >
           {props.label}

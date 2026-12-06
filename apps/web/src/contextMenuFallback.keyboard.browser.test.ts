@@ -4,6 +4,7 @@ import {
   isContextMenuOpen,
   showContextMenuFallback,
 } from "./contextMenuFallback";
+import { enrichContextMenuItemsWithNativeIcons } from "./contextMenuIcons";
 import { page, userEvent } from "vite-plus/test/browser";
 
 const items = [
@@ -77,4 +78,31 @@ it("activates the focused action with Space or Enter", async () => {
   await expect(pointer).resolves.toBe("rename");
   expect(document.activeElement).toBe(fixture.origin);
   expect(fixture.origin.matches(":focus-visible")).toBe(false);
+});
+
+it("rasterizes native menu template icons while preserving brand and checked items", async () => {
+  const brandPng = "data:image/png;base64,brand";
+  const enriched = await enrichContextMenuItemsWithNativeIcons([
+    { id: "heading", label: "Actions", header: true, icon: "copy" },
+    { id: "checked", label: "Follow settings", checked: true, icon: "check" },
+    { id: "brand", label: "Cursor", iconImage: brandPng },
+    { id: "unknown", label: "Unknown", icon: "does-not-exist" },
+    {
+      id: "copy",
+      label: "Copy",
+      icon: "copy",
+      children: [{ id: "copy-path", label: "Path", icon: "folder" }],
+    },
+    { id: "copy-again", label: "Copy again", icon: "copy" },
+  ]);
+
+  expect(enriched[0]?.iconImage).toBeUndefined();
+  expect(enriched[1]?.iconImage).toBeUndefined();
+  expect(enriched[2]?.iconImage).toBe(brandPng);
+  expect(enriched[3]?.iconImage).toBeUndefined();
+  expect(enriched[4]?.icon).toBe("copy");
+  expect(enriched[4]?.iconImage).toMatch(/^data:image\/png;base64,/);
+  expect(enriched[4]?.children?.[0]?.icon).toBe("folder");
+  expect(enriched[4]?.children?.[0]?.iconImage).toMatch(/^data:image\/png;base64,/);
+  expect(enriched[5]?.iconImage).toBe(enriched[4]?.iconImage);
 });
