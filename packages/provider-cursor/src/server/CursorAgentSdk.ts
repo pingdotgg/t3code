@@ -580,8 +580,8 @@ const LOCAL_MODEL_CATALOG_ENV = "CURSOR_SDK_LOCAL_MODEL_CATALOG_JSON";
 /**
  * Feeds T3's model catalog to `@cursor/sdk` through its process-wide catalog env so
  * `Agent.create()` skips the blocking `GET /v1/models` check. One worker serves every Cursor
- * instance, so the shortcut turns off for good once a second API key opens an agent here, and a
- * catalog the user set themselves is never touched.
+ * instance, so every request that creates an agent here reports its API key: the shortcut turns
+ * off for good once a second key shows up, and a catalog the user set themselves is never touched.
  */
 export function makeLocalModelCatalogEnvSync() {
   let managed = false;
@@ -616,9 +616,9 @@ export function makeLocalModelCatalogEnvSync() {
 
 export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(function* (
   protocolLoggerFor: (input: CursorAgentSdkOpenInput) => CursorAgentSdkProtocolLogger | undefined,
+  syncLocalModelCatalogEnv = makeLocalModelCatalogEnvSync(),
 ) {
   const sdk = yield* CursorSdk.CursorSdk;
-  const syncLocalModelCatalogEnv = makeLocalModelCatalogEnvSync();
 
   // Prime with cursorsandbox before any Full access run; the SDK caches sandbox support per process.
   const sandboxSupportPrimeStarted = yield* Ref.make(false);

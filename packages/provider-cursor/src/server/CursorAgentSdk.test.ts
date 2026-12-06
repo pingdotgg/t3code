@@ -2,17 +2,25 @@ import type { ListRunsOptions, SDKAgent } from "@cursor/sdk";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import { ProviderSessionId, ThreadId } from "@t3tools/contracts";
+import type * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Exit from "effect/Exit";
+import * as Queue from "effect/Queue";
 import * as Scope from "effect/Scope";
+import * as Sink from "effect/Sink";
+import * as Stdio from "effect/Stdio";
+import * as Stream from "effect/Stream";
 import { vi } from "vite-plus/test";
 
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import * as CursorAgentSdk from "./CursorAgentSdk.ts";
 import * as CursorSdk from "./CursorSdk.ts";
+import { runCursorSdkWorkerWithStdio } from "./CursorAgentSdkWorker.ts";
+import { encodeWorkerFrame } from "./CursorAgentSdkWorkerProtocol.ts";
 
 const cursorSdkMock = vi.hoisted(() => {
   const closeExecutionOrder: Array<string> = [];
@@ -161,6 +169,29 @@ const layerTest = CursorAgentSdk.layer.pipe(
   Layer.provide(CursorSdk.layer),
   Layer.provide(NodeServices.layer),
 );
+
+// The SDK reads its catalog env when Agent.create validates the model, so record it there.
+function recordCatalogEnvAtCreate() {
+  const envKey = "CURSOR_SDK_LOCAL_MODEL_CATALOG_JSON";
+  const prev = process.env[envKey];
+  delete process.env[envKey];
+  const createImpl = cursorSdkMock.create.getMockImplementation()!;
+  const seen: Array<string | undefined> = [];
+  cursorSdkMock.create.mockImplementation(async (options) => {
+    seen.push(process.env[envKey]);
+    return createImpl(options);
+  });
+  cursorSdkMock.sqliteOpen.mockImplementation(async () => ({ dispose: async () => {} }));
+  return {
+    seen,
+    restore: () => {
+      cursorSdkMock.create.mockImplementation(createImpl);
+      cursorSdkMock.sqliteOpen.mockImplementation(async () => undefined);
+      if (prev === undefined) delete process.env[envKey];
+      else process.env[envKey] = prev;
+    },
+  };
+}
 
 describe("CursorAgentSdkRunner", () => {
   it.effect("resumes from the original store after the working directory changes", () =>
@@ -593,5 +624,86 @@ describe("CursorAgentSdkRunner", () => {
         yield* Scope.close(scope, Exit.void);
         assert.equal(cursorSdkMock.prewarmRelease.mock.calls.length, 2);
       }).pipe(Effect.provide(layerTest)),
+  );
+  it.effect(
+    "text generation for a second account never validates against the first's catalog",
+    () =>
+      Effect.gen(function* () {
+        const catalogSeenByCreate = yield* Effect.acquireRelease(
+          Effect.sync(recordCatalogEnvAtCreate),
+          (recording) => Effect.sync(recording.restore),
+        ).pipe(Effect.map((recording) => recording.seen));
+
+        const stdin = yield* Queue.unbounded<string, Cause.Done>();
+        const responses = new Map<number, Deferred.Deferred<void>>();
+        const responded = (id: number) => {
+          const deferred = Deferred.makeUnsafe<void>();
+          responses.set(id, deferred);
+          return deferred;
+        };
+        const stdout = Sink.forEach((chunk: string | Uint8Array) =>
+          Effect.sync(() => {
+            for (const line of String(chunk).split("\n")) {
+              if (line.trim() === "") continue;
+              const message = JSON.parse(line);
+              if (message.type !== "response") continue;
+              const deferred = responses.get(message.id);
+              if (deferred !== undefined) Deferred.doneUnsafe(deferred, Exit.void);
+            }
+          }),
+        );
+        const worker = yield* runCursorSdkWorkerWithStdio().pipe(
+          Effect.scoped,
+          Effect.provideService(
+            Stdio.Stdio,
+            Stdio.make({
+              args: Effect.succeed([]),
+              stdin: Stream.fromQueue(stdin).pipe(Stream.encodeText),
+              stdout: () => stdout,
+              stderr: () => Sink.drain,
+            }),
+          ),
+          Effect.forkScoped,
+        );
+
+        const opened = responded(1);
+        yield* Queue.offer(
+          stdin,
+          encodeWorkerFrame({
+            id: 1,
+            type: "open",
+            operation: "create",
+            options: { apiKey: "key-a", model: { id: "model-a" }, local: { cwd: "/workspace/a" } },
+            localModelCatalog: [{ id: "model-a", displayName: "Model A" }],
+            threadId: ThreadId.make("catalog-account-a"),
+            providerSessionId: ProviderSessionId.make("catalog-account-a"),
+          }),
+        );
+        yield* Deferred.await(opened);
+        const generated = responded(2);
+        yield* Queue.offer(
+          stdin,
+          encodeWorkerFrame({
+            id: 2,
+            type: "textGenerate",
+            prompt: "Title this thread",
+            apiKey: "key-b",
+            model: { id: "model-b" },
+            cwd: "/workspace/b",
+            stateRoot: "/workspace/b/.state",
+          }),
+        );
+        yield* Deferred.await(generated);
+        yield* Queue.end(stdin);
+        yield* Fiber.await(worker);
+
+        assert.deepStrictEqual(catalogSeenByCreate, [
+          JSON.stringify([{ id: "model-a", displayName: "Model A" }]),
+          undefined,
+        ]);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(CursorSdk.layer.pipe(Layer.provideMerge(NodeServices.layer))),
+      ),
   );
 });
