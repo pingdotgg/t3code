@@ -1,5 +1,5 @@
 const ANNOUNCE = [
-  /\b(I'?ll|I will|I'?m going to|I'?m starting|I start|I begin|I'?m moving on|I move on|next,? I'?ll)\b(?!\s+(leave|keep|wait|hold|let|stay|need))[^.?!\n]{0,140}\b(now|next|right away|straight away|first)\b/i,
+  /\b(I'?ll|I will|I'?m going to|I'?m starting|I start|I begin|I'?m moving on|I move on|next,? I'?ll)\b(?!\s+(leave|keep|wait|hold|let|stay|need))[^.?!\n]{0,140}\b(now|next|right away|straight away|first|today|soon|shortly)\b/i,
   /\bunless you'?d (rather|prefer)\b/i,
   /\bif you (want|like)\b[^.?!\n]{0,80},? I(?:'ll| will)? (start|do|build|add|write|fix|make|run|take)\b/i,
   /\b(shall|should) I (start|begin|go ahead|proceed|build|do|continue|add|implement|fix|write|run|make|set up|take)\b/i,
@@ -9,7 +9,7 @@ const ANNOUNCE = [
 const NEEDS_YES =
   /\b(send|sends|sending|reply|post|publish|merge|buy|order|pay|purchase|checkout|delete|deleting|wipe|format|drop|rm\b|force[- ]push|balance|reboot|refund|cancel (the|his|your) |sign[- ]?ups?|email|mail|bid|auction|card|paid|server|port|expose|phone)/i;
 const WAITS =
-  /\b(when|once|after|as soon as|until)\b[^.?!\n]{0,80}\b(back|done|finish|finishes|is free|idle|finished|lands|landed|green|completes|completed|returns|arrives|is live|deployed|ready|answers|replies|reports|confirms|comes|says|is there|exists)\b|\b(the )?next (deploy|run|message|time|turn|alert)\b|\b(this evening|tonight|tomorrow|in the morning|later today)\b/i;
+  /\b(when|once|after|as soon as|until)\b[^.?!\n]{0,80}\b(back|done|finish|finishes|is free|idle|finished|lands|landed|green|completes|completed|returns|arrives|is live|deployed|ready|answers|replies|reports|confirms|comes|says|is there|exists)\b|\b(the )?next (deploy|run|message|time|turn|alert)\b|\b(this evening|tonight|tomorrow|in the morning|later today|as soon as)\b/i;
 const ON_REPLY = /\b(tell me|let me know|if you (say|pick|choose))\b/i;
 const CHOICE_BETWEEN = /\b(or|which|recommended)\b/i;
 

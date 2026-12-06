@@ -11,6 +11,7 @@ const STALLS = [
   "Still open: should I start fresh agents for the two unfinished forum reader sets?",
   "That's a small engine change, and I'll build it next.",
   "Shall I go ahead with the test?",
+  "My own remaining part is about a day. I'll ask dotfiles today to schedule the rules path switch (step 1), because steps 2 and 3 wait on it.",
 ];
 
 const LEGITIMATE_ENDINGS = [
@@ -20,6 +21,7 @@ const LEGITIMATE_ENDINGS = [
   "Should I build option 1 (vision model) or option 2 (local shape measuring)?",
   "My scan is running; I'll pass the cause to its owner when it's back.",
   "Anything you want changed in the one you pick, tell me and I'll change the mock first.",
+  "I'll tell you as soon as it's live.",
   "I'll leave the deploy waiting, without `--now`.",
   "The build is green and the release is out. Ctrl+K lists threads first.",
   "I'll start on the parser now.\n\n" + "The parser is done and its tests pass. ".repeat(40),
