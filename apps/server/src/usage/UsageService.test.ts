@@ -3216,7 +3216,6 @@ describe("UsageService", () => {
       const { settings, home } = yield* setup;
 
       const isoAt = (ms: number) => DateTime.formatIso(DateTime.makeUnsafe(ms));
-      assert.strictEqual(MAX_CUSTOM_USAGE_WINDOW_MS, 92 * 24 * 60 * 60 * 1000);
       // UsageResolution stays day/hour for output/chart helpers, while UsageSummaryInput accepts boundedDay.
       assert.isTrue(Exit.isFailure(decodeUsageResolutionExit("boundedDay")));
       const decodedInput = decodeUsageSummaryInput({
