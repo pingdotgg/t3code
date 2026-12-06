@@ -24505,18 +24505,36 @@
   "466fedece1f482ae": "Модель",
   "b04d07a7e53f477b": "Модель OpenRouter, которая расшифровывает ваш диктант.",
   "e7099a2abf7a2773": "tts синтез речи озвучка чтение вслух голос воспроизведение Grok OpenRouter ElevenLabs",
-  "e02c08b3f7ee2d96": "Ошибка Tailscale Serve: доступ запрещён. Выполните один раз `sudo tailscale set --operator=$USER` на этой машине.",
+  "7f193e5b17db3760": [
+    "Ошибка Tailscale Serve: доступ запрещён. Выполните один раз ",
+    ["command"],
+    " на этой машине."
+  ],
   "b05e6d0bc568c501": "Ошибка Tailscale Serve: доступ запрещён. Проверьте права доступа Tailscale на этой машине.",
-  "9a9f9f40b394ac01": "Ошибка Tailscale Serve: сертификаты HTTPS отключены в вашей tailnet. Включите сертификаты HTTPS на https://login.tailscale.com/admin/dns.",
+  "59c42e20cb792ce6": [
+    "Ошибка Tailscale Serve: сертификаты HTTPS отключены в вашей tailnet. Включите сертификаты HTTPS на ",
+    ["url"],
+    "."
+  ],
   "9daf34a49fe9bff1": [
     "Ошибка Tailscale Serve: порт HTTPS ",
     ["port"],
     " уже используется другим сервером или приложением."
   ],
   "7be174c8de37d05f": "Ошибка Tailscale Serve: его порт HTTPS уже используется другим сервером или приложением.",
-  "d248b843419cb3d8": "Ошибка Tailscale Serve: эта установка Tailscale может проксировать только на localhost. Укажите --host 127.0.0.1 или 0.0.0.0.",
+  "b59b121daff8935b": [
+    "Ошибка Tailscale Serve: эта установка Tailscale может проксировать только на localhost. Укажите ",
+    ["loopbackFlag"],
+    " или ",
+    ["wildcardHost"],
+    "."
+  ],
   "1a8744c7eb675632": "Ошибка Tailscale Serve: Tailscale не запущен на этой машине. Запустите Tailscale и дождитесь подключения.",
-  "e3f6e442c1817acc": "Ошибка Tailscale Serve: не выполнен вход в Tailscale. Выполните `tailscale up` на этой машине.",
+  "a5894141b7154806": [
+    "Ошибка Tailscale Serve: не выполнен вход в Tailscale. Выполните ",
+    ["command"],
+    " на этой машине."
+  ],
   "c8720fc478f9ff61": "Ошибка Tailscale Serve. Проверьте, что Tailscale запущен, а MagicDNS и сертификаты HTTPS включены.",
   "2c09867c37cd5402": "Измените настройки Tailscale Serve там, где запускается процесс сервера."
 }

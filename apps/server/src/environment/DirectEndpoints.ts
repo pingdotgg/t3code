@@ -12,7 +12,6 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { HttpClient } from "effect/http";
@@ -41,14 +40,22 @@ type NetworkInterfacesMap = ReturnType<typeof NodeOS.networkInterfaces>;
 // Stay below the config discovery timeout so slow Tailscale drops only the tailnet name.
 const TAILSCALE_ENDPOINT_TIMEOUT = Duration.seconds(3);
 
+const sameServedEndpoint = (left: Option.Option<string>, right: Option.Option<string>): boolean =>
+  Option.getOrUndefined(left) === Option.getOrUndefined(right);
+
 export class DirectEndpoints extends Context.Service<
   DirectEndpoints,
   {
     readonly resolveAvailable: () => Effect.Effect<ReadonlyArray<ServerDirectEndpoint>>;
     readonly resolve: () => Effect.Effect<ReadonlyArray<ServerDirectEndpoint>>;
+    readonly streamDirectEndpoints: Stream.Stream<ReadonlyArray<ServerDirectEndpoint>>;
     readonly getTailscaleServeFailure: Effect.Effect<TailscaleServeFailure | undefined>;
     readonly streamTailscaleServeFailure: Stream.Stream<TailscaleServeFailure | undefined>;
     readonly recordTailscaleServeFailure: (
+      failure: TailscaleServeFailure | undefined,
+    ) => Effect.Effect<void>;
+    /** `manageTailscaleServe`'s `onFailure`: records the outcome and advertises a recovered URL. */
+    readonly reportTailscaleServe: (
       failure: TailscaleServeFailure | undefined,
     ) => Effect.Effect<void>;
   }
@@ -194,7 +201,7 @@ export const make = Effect.gen(function* () {
     : Effect.succeed(false);
   yield* Effect.forkDetach(onCloudVm);
 
-  const servedEndpoint = yield* Ref.make<Option.Option<string>>(Option.none());
+  const servedEndpoint = yield* SubscriptionRef.make<Option.Option<string>>(Option.none());
   const tailscaleServeFailure = yield* SubscriptionRef.make<TailscaleServeFailure | undefined>(
     undefined,
   );
@@ -206,6 +213,8 @@ export const make = Effect.gen(function* () {
     },
   );
   let boundCaptureSeq = 0;
+  let serveProbeSeq = 0;
+  let latestServeProbeSeq = 0;
   let latestBoundCapture: {
     readonly seq: number;
     readonly endpoints: ReadonlyArray<ServerDirectEndpoint>;
@@ -228,7 +237,7 @@ export const make = Effect.gen(function* () {
       onCloudVm: isCloudVm,
       ...(isolatedBridges === undefined ? {} : { isolatedBridges }),
     });
-    const servedUrl = yield* Ref.get(servedEndpoint);
+    const servedUrl = yield* SubscriptionRef.get(servedEndpoint);
     // Order by interface capture time so a slower bridge check cannot regress a newer sample.
     const endpoints =
       latestBoundCapture !== null && captureSeq < latestBoundCapture.seq
@@ -242,6 +251,7 @@ export const make = Effect.gen(function* () {
   const resolve = Effect.gen(function* () {
     // Serve setup can fail without stopping startup; advertise only after it answers as this server.
     if (config.tailscaleServeEnabled) {
+      const probeSeq = ++serveProbeSeq;
       const servedUrl = yield* readTailscaleStatus.pipe(
         Effect.map((status) => status.magicDnsName),
         Effect.flatMap((magicDnsName) => {
@@ -260,12 +270,36 @@ export const make = Effect.gen(function* () {
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
         Effect.provideService(HttpClient.HttpClient, httpClient),
       );
-      yield* Ref.set(servedEndpoint, servedUrl);
-      if (Option.isSome(servedUrl)) {
-        yield* recordTailscaleServeFailure(undefined);
+      // Order by probe start time so a slower pre-recovery probe cannot clear a newer result.
+      if (probeSeq >= latestServeProbeSeq) {
+        latestServeProbeSeq = probeSeq;
+        const currentServed = yield* SubscriptionRef.get(servedEndpoint);
+        if (!sameServedEndpoint(currentServed, servedUrl)) {
+          yield* SubscriptionRef.set(servedEndpoint, servedUrl);
+        }
+        if (Option.isSome(servedUrl)) {
+          yield* recordTailscaleServeFailure(undefined);
+        }
       }
     }
     return yield* resolveAvailable();
+  });
+
+  let servedEndpointPublished = false;
+  const reportTailscaleServe = Effect.fn("DirectEndpoints.reportTailscaleServe")(function* (
+    failure: TailscaleServeFailure | undefined,
+  ) {
+    yield* recordTailscaleServeFailure(failure);
+    if (failure !== undefined) {
+      servedEndpointPublished = false;
+      return;
+    }
+    if (servedEndpointPublished) return;
+    // Probe as this server before advertising; config subscribers follow `streamDirectEndpoints`.
+    const endpoints = yield* resolve;
+    servedEndpointPublished = endpoints.some(
+      (endpoint) => endpoint.kind === "tailnet" && endpoint.httpBaseUrl.startsWith("https://"),
+    );
   });
 
   return DirectEndpoints.of({
@@ -273,11 +307,16 @@ export const make = Effect.gen(function* () {
     resolve: Effect.fn("DirectEndpoints.resolve")(function () {
       return resolve;
     }),
+    streamDirectEndpoints: SubscriptionRef.changes(servedEndpoint).pipe(
+      Stream.changesWith(sameServedEndpoint),
+      Stream.mapEffect(() => resolveAvailable()),
+    ),
     getTailscaleServeFailure: SubscriptionRef.get(tailscaleServeFailure),
     streamTailscaleServeFailure: SubscriptionRef.changes(tailscaleServeFailure).pipe(
       Stream.changesWith(sameTailscaleServeFailure),
     ),
     recordTailscaleServeFailure,
+    reportTailscaleServe,
   });
 });
 

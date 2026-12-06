@@ -23137,18 +23137,36 @@
   "466fedece1f482ae": "Modèle",
   "b04d07a7e53f477b": "Le modèle OpenRouter qui transcrit votre dictée.",
   "e7099a2abf7a2773": "tts synthèse vocale parler lecture à voix haute voix lecture Grok OpenRouter ElevenLabs",
-  "e02c08b3f7ee2d96": "Échec de Tailscale Serve : autorisation refusée. Exécutez `sudo tailscale set --operator=$USER` une fois sur cette machine.",
+  "7f193e5b17db3760": [
+    "Échec de Tailscale Serve : autorisation refusée. Exécutez ",
+    ["command"],
+    " une fois sur cette machine."
+  ],
   "b05e6d0bc568c501": "Échec de Tailscale Serve : autorisation refusée. Vérifiez les autorisations de Tailscale sur cette machine.",
-  "9a9f9f40b394ac01": "Échec de Tailscale Serve : les certificats HTTPS sont désactivés sur votre tailnet. Activez les certificats HTTPS sur https://login.tailscale.com/admin/dns.",
+  "59c42e20cb792ce6": [
+    "Échec de Tailscale Serve : les certificats HTTPS sont désactivés sur votre tailnet. Activez les certificats HTTPS sur ",
+    ["url"],
+    "."
+  ],
   "9daf34a49fe9bff1": [
     "Échec de Tailscale Serve : le port HTTPS ",
     ["port"],
     " sert déjà un autre serveur ou une autre application."
   ],
   "7be174c8de37d05f": "Échec de Tailscale Serve : son port HTTPS sert déjà un autre serveur ou une autre application.",
-  "d248b843419cb3d8": "Échec de Tailscale Serve : cette installation de Tailscale ne peut relayer que vers localhost. Utilisez --host 127.0.0.1 ou 0.0.0.0 à la place.",
+  "b59b121daff8935b": [
+    "Échec de Tailscale Serve : cette installation de Tailscale ne peut relayer que vers localhost. Utilisez ",
+    ["loopbackFlag"],
+    " ou ",
+    ["wildcardHost"],
+    " à la place."
+  ],
   "1a8744c7eb675632": "Échec de Tailscale Serve : Tailscale ne tourne pas sur cette machine. Démarrez Tailscale et attendez qu’il se connecte.",
-  "e3f6e442c1817acc": "Échec de Tailscale Serve : Tailscale n’est pas connecté. Exécutez `tailscale up` sur cette machine.",
+  "a5894141b7154806": [
+    "Échec de Tailscale Serve : Tailscale n’est pas connecté. Exécutez ",
+    ["command"],
+    " sur cette machine."
+  ],
   "c8720fc478f9ff61": "Échec de Tailscale Serve. Vérifiez que Tailscale fonctionne avec MagicDNS et les certificats HTTPS activés.",
   "2c09867c37cd5402": "Modifiez Tailscale Serve là où le processus serveur est lancé."
 }

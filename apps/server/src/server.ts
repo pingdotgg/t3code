@@ -1100,21 +1100,42 @@ const layerMakeServer = Layer.unwrap(
                 : { ...baseState, tailscaleServeFailure },
             )
             .pipe(
+              Effect.as(true),
               Effect.catchCause((cause) =>
-                Effect.logWarning("Failed to persist server runtime state", { cause }),
+                Effect.logWarning("Failed to persist server runtime state", { cause }).pipe(
+                  Effect.as(false),
+                ),
               ),
             );
-        let lastPublishedFailure = yield* directEndpoints.getTailscaleServeFailure;
-        yield* publishState(lastPublishedFailure);
+        let hasPublished = false;
+        let lastPublishedFailure: typeof baseState.tailscaleServeFailure = undefined;
+        const publishCurrent = Effect.fnUntraced(function* () {
+          const failure = yield* directEndpoints.getTailscaleServeFailure;
+          if (hasPublished && sameTailscaleServeFailure(lastPublishedFailure, failure)) {
+            return true;
+          }
+          const published = yield* publishState(failure);
+          if (published) {
+            hasPublished = true;
+            lastPublishedFailure = failure;
+          }
+          return published;
+        });
+        const publishUntilStored = Effect.fnUntraced(function* () {
+          while (!(yield* publishCurrent())) {
+            yield* Effect.sleep(Duration.seconds(5));
+          }
+        });
+        const initialPublished = yield* publishCurrent();
         if (config.tailscaleServeEnabled) {
           yield* directEndpoints.streamTailscaleServeFailure.pipe(
-            Stream.runForEach((failure) => {
-              if (sameTailscaleServeFailure(lastPublishedFailure, failure)) {
-                return Effect.void;
-              }
-              lastPublishedFailure = failure;
-              return publishState(failure);
-            }),
+            Stream.mapEffect(() => publishUntilStored()),
+            Stream.runDrain,
+            Effect.forkScoped,
+          );
+        } else if (!initialPublished) {
+          yield* Effect.sleep(Duration.seconds(5)).pipe(
+            Effect.andThen(publishUntilStored()),
             Effect.forkScoped,
           );
         }
@@ -1130,12 +1151,13 @@ const layerMakeServer = Layer.unwrap(
             if (typeof address === "string" || !("port" in address)) {
               return;
             }
+
             const directEndpoints = yield* DirectEndpoints.DirectEndpoints;
             yield* manageTailscaleServe({
               localPort: address.port,
               servePort: config.tailscaleServePort,
               localHost: loopbackUrlHostForAddress(address),
-              onFailure: directEndpoints.recordTailscaleServeFailure,
+              onFailure: directEndpoints.reportTailscaleServe,
             });
           }),
         ).pipe(Layer.provide(NetService.layer))

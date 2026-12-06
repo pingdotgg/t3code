@@ -1,17 +1,23 @@
 import * as FileSystem from "effect/FileSystem";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as NetService from "@t3tools/shared/Net";
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId, type ServerDirectEndpoint } from "@t3tools/contracts";
 import { it as effectIt } from "@effect/vitest";
 import type * as NodeOS from "node:os";
 import * as Effect from "effect/Effect";
 import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
+import * as Exit from "effect/Exit";
+import * as Queue from "effect/Queue";
+import * as Scope from "effect/Scope";
+import { manageTailscaleServe } from "@t3tools/tailscale";
 import * as Ref from "effect/Ref";
 import * as Layer from "effect/Layer";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 import * as HttpClient from "effect/http/HttpClient";
 import type * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
@@ -390,6 +396,149 @@ describe("DirectEndpoints Tailscale Serve", () => {
 
         yield* Deferred.succeed(finishOlderResolveBridge, undefined);
         expect(yield* Fiber.join(olderResolve)).toEqual(expectedThird);
+      }),
+  );
+
+  effectIt.effect(
+    "records Serve failures, retries after transient startup/permission failures, and clears on recovery",
+    () =>
+      Effect.gen(function* () {
+        const encoder = new TextEncoder();
+        const makeHandle = (input: {
+          readonly exitCode?: number;
+          readonly stdout?: string;
+          readonly stderr?: string;
+        }) =>
+          ChildProcessSpawner.makeHandle({
+            pid: ChildProcessSpawner.ProcessId(1),
+            exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(input.exitCode ?? 0)),
+            exitStatus: Effect.succeed({
+              _tag: "Exited",
+              code: ChildProcessSpawner.ExitCode(input.exitCode ?? 0),
+            }),
+            isRunning: Effect.succeed(false),
+            kill: () => Effect.void,
+            unref: Effect.succeed(Effect.void),
+            stdin: Sink.drain,
+            stdout: input.stdout ? Stream.make(encoder.encode(input.stdout)) : Stream.empty,
+            stderr: input.stderr ? Stream.make(encoder.encode(input.stderr)) : Stream.empty,
+            all: Stream.empty,
+            getInputFd: () => Sink.drain,
+            getOutputFd: () => Stream.empty,
+          });
+
+        let attempt = 0;
+        let serveActive = false;
+        const firstDone = yield* Deferred.make<void>();
+        const secondDone = yield* Deferred.make<void>();
+
+        const spawnerLayer = Layer.succeed(
+          ChildProcessSpawner.ChildProcessSpawner,
+          ChildProcessSpawner.make((command) =>
+            Effect.gen(function* () {
+              const args = command._tag === "StandardCommand" ? command.args : [];
+              if (args[0] === "serve" && args[1] === "status") {
+                attempt += 1;
+                // Attempt 1: Tailscale daemon not up yet (reboot/login race).
+                if (attempt === 1) {
+                  yield* Deferred.succeed(firstDone, undefined);
+                  return makeHandle({
+                    exitCode: 1,
+                    stderr: "failed to connect to local tailscaled: connection refused",
+                  });
+                }
+                return makeHandle({ stdout: "{}" });
+              }
+              if (args[0] === "status") {
+                return makeHandle({
+                  stdout: JSON.stringify({
+                    BackendState: "Running",
+                    Self: {
+                      DNSName: "bb-1.tail1234.ts.net.",
+                      TailscaleIPs: ["100.64.1.2"],
+                      CapMap: { https: [] },
+                    },
+                  }),
+                });
+              }
+              if (args[0] === "serve" && args[1] === "--bg") {
+                // Attempt 2: permission denied (user not operator yet).
+                if (attempt === 2) {
+                  yield* Deferred.succeed(secondDone, undefined);
+                  return makeHandle({
+                    exitCode: 1,
+                    stderr: "sending serve config: Access denied: serve config denied",
+                  });
+                }
+                // Attempt 3: succeeds after operator set.
+                serveActive = true;
+                return makeHandle({});
+              }
+              return makeHandle({});
+            }),
+          ),
+        );
+
+        const baseLayer = Layer.mergeAll(
+          layerServeConfig("127.0.0.1"),
+          Layer.succeed(HostProcess.Platform, "linux"),
+          NodeFileSystem.layer,
+          spawnerLayer,
+          Layer.succeed(
+            HttpClient.HttpClient,
+            HttpClient.make((request) =>
+              Effect.succeed(serveProbeResponse(request, serveActive ? 200 : 502)),
+            ),
+          ),
+          Layer.mock(NetService.NetService)({
+            hasListenerOnHost: () => Effect.succeed(false),
+          }),
+        );
+
+        const service = yield* DirectEndpoints.make.pipe(Effect.provide(baseLayer));
+        const streamedEndpoints = yield* Queue.unbounded<ReadonlyArray<ServerDirectEndpoint>>();
+        yield* service.streamDirectEndpoints.pipe(
+          Stream.runForEach((endpoints) => Queue.offer(streamedEndpoints, endpoints)),
+          Effect.forkScoped,
+        );
+        // Drain the initial empty emission before recovery.
+        expect(yield* Queue.take(streamedEndpoints)).toEqual([]);
+
+        const scope = yield* Scope.make("sequential");
+        yield* manageTailscaleServe({
+          localPort: 3773,
+          servePort: 443,
+          onFailure: service.reportTailscaleServe,
+        }).pipe(Scope.provide(scope), Effect.provide(baseLayer));
+
+        yield* Deferred.await(firstDone);
+        yield* TestClock.adjust("0 millis");
+        expect(yield* service.getTailscaleServeFailure).toEqual({
+          reason: "not-running",
+          servePort: 443,
+        });
+
+        // First retry after 5s hits permission-denied and updates the failure reason.
+        yield* TestClock.adjust("5 seconds");
+        yield* Deferred.await(secondDone);
+        yield* TestClock.adjust("0 millis");
+        expect(yield* service.getTailscaleServeFailure).toEqual({
+          reason: "permission-denied",
+          servePort: 443,
+        });
+
+        // Second retry after 10s succeeds, clears the failure, and publishes the endpoint.
+        yield* TestClock.adjust("10 seconds");
+        const publishedEndpoints = yield* Queue.take(streamedEndpoints);
+        expect(publishedEndpoints).toEqual([
+          { kind: "tailnet", httpBaseUrl: "https://bb-1.tail1234.ts.net/" },
+        ]);
+        expect(yield* service.resolveAvailable()).toEqual([
+          { kind: "tailnet", httpBaseUrl: "https://bb-1.tail1234.ts.net/" },
+        ]);
+        expect(yield* service.getTailscaleServeFailure).toBeUndefined();
+
+        yield* Scope.close(scope, Exit.void);
       }),
   );
 
