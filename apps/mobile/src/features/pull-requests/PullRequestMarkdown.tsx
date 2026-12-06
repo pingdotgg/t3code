@@ -13,18 +13,28 @@ import { createContext, useContext, useCallback, useMemo, useState } from "react
 import { githubMarkdownLinks } from "@t3tools/shared/githubMarkdownLinks";
 
 import { useOpenPullRequest } from "../../native/useOpenPullRequest";
-import { SelectableMarkdownText } from "../../native/SelectableMarkdownText";
+import {
+  SelectableMarkdownText,
+  type MarkdownImageRenderer,
+  type MarkdownImageSourceResolver,
+} from "../../native/SelectableMarkdownText";
 import { useMarkdownPreviewStyles } from "../files/FileMarkdownPreview";
 import { markdownImageSources } from "../../lib/markdownImageSources";
 import { FilePreviewGallery, useFilePreviewGallery } from "../../components/FilePreviewGallery";
 import { pullRequestImageSource } from "./pullRequestMediaSource";
+import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
+import { githubMediaFetchUrl } from "@t3tools/shared/githubMedia";
+import { assetEnvironment } from "../../state/assets";
+import { useEnvironmentPresentation } from "../../state/presentation";
+import { usePreparedConnection } from "../../state/session";
+import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
+import * as Option from "effect/Option";
 import {
   FilePreviewModal,
   type FilePreviewSource,
   type FilePreviewItem,
 } from "../../components/FilePreviewModal";
 import { ThreadMarkdownImageView } from "../threads/ThreadMarkdownImage";
-import type { MarkdownImageRenderer } from "../../native/SelectableMarkdownText";
 
 const RepositoryContext = createContext<string | null>(null);
 
@@ -132,6 +142,39 @@ function PullRequestMarkdownContent(props: {
     (image) => <MarkdownImage href={image.href} alt={image.alt} onPreview={setPreview} />,
     [],
   );
+  const connection = usePreparedConnection(mediaContext?.environmentId ?? null);
+  const environment = useEnvironmentPresentation(mediaContext?.environmentId ?? null);
+  const connectionPhase = environment.presentation?.connection.phase;
+  const httpBaseUrl = Option.isSome(connection) ? connection.value.httpBaseUrl : null;
+  const createUrl = useAtomQueryRunner(assetEnvironment.createUrl, { reportFailure: false });
+  const resolveImageSource = useCallback<MarkdownImageSourceResolver>(
+    async (image) => {
+      if (!/^https?:\/\//i.test(image.href)) {
+        throw new Error("Pull request image is unavailable");
+      }
+      const fetchUrl = githubMediaFetchUrl(image.href);
+      if (!fetchUrl) return null;
+      if (
+        !mediaContext ||
+        httpBaseUrl === null ||
+        connectionPhase === "offline" ||
+        connectionPhase === "error" ||
+        connectionPhase === "unsupported" ||
+        connectionPhase === "reconnecting"
+      ) {
+        throw new Error("Pull request image is unavailable");
+      }
+      const result = await createUrl({
+        environmentId: mediaContext.environmentId,
+        input: { resource: { _tag: "github-media", cwd: mediaContext.cwd, url: fetchUrl } },
+      });
+      if (result._tag !== "Success") throw new Error("Could not authorize pull request image");
+      const uri = resolveAssetUrl(httpBaseUrl, result.value.relativeUrl);
+      if (uri === null) throw new Error("Pull request image URL is invalid");
+      return { uri };
+    },
+    [connectionPhase, createUrl, httpBaseUrl, mediaContext],
+  );
   const styles = useMarkdownPreviewStyles();
   return (
     <FilePreviewGallery value={gallery}>
@@ -140,6 +183,7 @@ function PullRequestMarkdownContent(props: {
         textStyle={styles.nativeTextStyle}
         onLinkPress={openLink}
         renderImage={renderImage}
+        resolveImageSource={resolveImageSource}
         onImagePress={(href) => setPreview(pullRequestImageSource(href, mediaContext))}
       />
       <FilePreviewModal source={preview} onRequestClose={() => setPreview(null)} />
