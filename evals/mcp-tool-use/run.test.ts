@@ -429,6 +429,21 @@ const failed = (expect: Parameters<typeof gradeSample>[0], run: SampleRun) =>
     .filter((check) => !check.pass)
     .map((check) => check.check);
 
+it("grades a T3 argument the tool does not declare", () => {
+  const calls = [{ task: "Review" }, { task: "Review", runtimeMode: "approval-required" }].map(
+    (input, step) => ({
+      step,
+      tool: "delegate_task",
+      input: normalizeToolInput("mcp__t3-code__delegate_task", input),
+    }),
+  );
+  const expect = { callsMustNot: [{ tool: "delegate_task", args: { runtimeMode: "re:." } }] };
+  assert.deepEqual(failed(expect, { calls: [calls[0]!], text: "", stopReason: "end_turn" }), []);
+  assert.deepEqual(failed(expect, { calls, text: "", stopReason: "end_turn" }), [
+    'callsMustNot delegate_task {"runtimeMode":"re:."}',
+  ]);
+});
+
 it("passes a good run and names every rule a bad run breaks", () => {
   const expect = {
     calls: [{ tool: "delegate_task", args: { task: "~FINDING", "target.options": "~max" } }],

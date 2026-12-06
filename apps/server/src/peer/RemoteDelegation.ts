@@ -41,7 +41,6 @@ import { ProjectToolkit } from "../mcp/toolkits/project/tools.ts";
 import {
   providerOptionDescriptors,
   resolveInteractionMode,
-  resolveRuntimeMode,
   taskPrompt,
   withoutAgentModePicks,
 } from "../mcp/delegatedTaskModes.ts";
@@ -371,13 +370,9 @@ const make = Effect.gen(function* () {
                 ),
               ),
             ));
-      // Modes asked for are checked against this thread. Omitted ones are left
-      // to the other side, which inherits this thread's modes capped by the
-      // link's access, so a narrower link still takes the task.
-      const runtimeMode =
-        input.runtimeMode === undefined || input.runtimeMode === "inherit"
-          ? undefined
-          : yield* resolveRuntimeMode(parent.thread.runtimeMode, input.runtimeMode);
+      // The runtime mode is left to the other side, which inherits this thread's mode capped by
+      // the link's access, so a narrower link still takes the task. An interaction mode
+      // asked for is checked against this thread.
       const interactionMode =
         input.interactionMode === undefined || input.interactionMode === "inherit"
           ? undefined
@@ -404,7 +399,6 @@ const make = Effect.gen(function* () {
           projectId,
           title,
           modelSelection: { instanceId, model, ...(options === undefined ? {} : { options }) },
-          ...(runtimeMode === undefined ? {} : { runtimeMode }),
           ...(interactionMode === undefined ? {} : { interactionMode }),
           ...(placed === undefined ? {} : { workspaceStrategy: placed.workspaceStrategy }),
           message: task,

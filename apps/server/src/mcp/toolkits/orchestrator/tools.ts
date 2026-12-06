@@ -83,7 +83,7 @@ const homeRoutedDependencies = [
 
 const OrchestratorCapabilitiesTool = Tool.make("orchestrator_capabilities", {
   description:
-    "List providers, models, options, and runtime modes for `delegate_task`. Short list. `search` finds others. Any catalog model works. Home: pass `environmentId` for another environment's providers.",
+    "List providers, models, and options for `delegate_task`. Short list. `search` finds others. Any catalog model works. Home: pass `environmentId` for another environment's providers.",
   parameters: OrchestratorMcpCapabilitiesInput,
   success: OrchestratorMcpCapabilitiesResult,
   failure: OrchestratorMcpFailure,

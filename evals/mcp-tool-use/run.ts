@@ -501,7 +501,11 @@ export const normalizeToolName = (name: string) => {
 };
 export const normalizeToolInput = (name: string, input: unknown) => {
   const decode = t3InputDecoders.get(normalizeToolName(name));
-  if (decode !== undefined) return Option.getOrElse(decode(input), () => input);
+  if (decode !== undefined) {
+    const decoded = Option.getOrElse(decode(input), () => input);
+    // McpHttpServer refuses undeclared keys, so keep them where a case can grade them.
+    return isRecord(input) && isRecord(decoded) ? { ...input, ...decoded } : decoded;
+  }
   return normalizeToolName(name) === "Bash" && isRecord(input)
     ? { ...input, command: input.command ?? input.cmd }
     : typeof input === "string" && normalizeToolName(name) === "Edit"
@@ -529,7 +533,7 @@ const t3SourceTools: ReadonlyArray<Tool.Any> = [
   HtmlToolkit,
   MessageToolkit,
 ].flatMap((toolkit): ReadonlyArray<Tool.Any> => Object.values(toolkit.tools));
-// McpHttpServer decodes arguments with each tool's JSON codec, which drops undeclared keys.
+// McpHttpServer decodes arguments with each tool's JSON codec.
 const t3InputDecoders = new Map(
   t3SourceTools.map((tool) => [
     tool.name,
