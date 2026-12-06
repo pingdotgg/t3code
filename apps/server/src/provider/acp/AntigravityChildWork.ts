@@ -1568,6 +1568,16 @@ async function readLastTranscriptLine(
 }
 
 /**
+ * agy marks a response a server stop cut off `CANCELED` and never resumes it, so no report ever
+ * comes. A queued wake or a later step (the parent messaged the child) means it is alive again.
+ */
+async function isCutOffAndIdle(profileRoot: string, childId: string): Promise<boolean> {
+  const lastStep = await readLastTranscriptLine(profileRoot, childId).catch(() => undefined);
+  if (lastStep?.type !== "PLANNER_RESPONSE" || lastStep.status !== "CANCELED") return false;
+  return !(await hasUnreadWakingInboxMessage(profileRoot, childId));
+}
+
+/**
  * The model named on the latest `PLANNER_RESPONSE` since the last user prompt in the session's
  * `transcript.jsonl` tail. agy reports the model it ran only there, not over ACP.
  */
@@ -1730,6 +1740,7 @@ export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenA
         // `manage_subagents` kill only marks the record; a killed child never reports.
         const subagent = await readDetachedSubagent(profileRoot, input.rootSessionId, childId);
         if (subagent?.state === "SUBAGENT_STATE_KILLED") continue;
+        if (swarmMember === undefined && (await isCutOffAndIdle(profileRoot, childId))) continue;
         let matchedDirectly = false;
         const directTaskId = `swarm:${childId}`;
         if (input.toolCallIds.includes(directTaskId)) {
@@ -1767,7 +1778,8 @@ export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenA
 /**
  * `invoke_subagent` children of the session still at work, keyed by their launching tool call id.
  * Children outlive T3's process and the run that launched them; agy resumes them after a restart
- * and wakes them on `send_message`, so a later run adopts them from these records.
+ * and wakes them on `send_message`, so a later run adopts them from these records. A child whose
+ * latest response a restart cut off is skipped until something wakes it: agy does not resume it.
  */
 export const readAntigravityDetachedChildrenAtWork = Effect.fn(
   "readAntigravityDetachedChildrenAtWork",
@@ -1788,6 +1800,7 @@ export const readAntigravityDetachedChildrenAtWork = Effect.fn(
     for (const childId of childIds) {
       const record = await readDetachedSubagent(profileRoot, input.rootSessionId, childId);
       if (record === undefined || record.state === "SUBAGENT_STATE_KILLED") continue;
+      if (await isCutOffAndIdle(profileRoot, childId)) continue;
       const childInbox = await readInbox(profileRoot, childId).catch(() => undefined);
       if (childInbox === undefined) continue;
       if (!instructedSinceReport(reported, childId, childInbox, input.rootSessionId)) continue;

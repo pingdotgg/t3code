@@ -11,6 +11,7 @@ import {
   antigravitySubagentLaunches,
   describeAntigravitySubagentLaunches,
   readAntigravityChildrenAtWork,
+  readAntigravityDetachedChildrenAtWork,
   readAntigravityChildWork,
   readAntigravityPendingReply,
   readAntigravitySubagentTranscript,
@@ -447,6 +448,89 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
           toolCallIds: ["call_idle"],
         }),
       ).toEqual([]);
+    }),
+  );
+
+  it.effect("counts a detached child whose response was cut off as no longer at work", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const profile = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-cutoff-" });
+      const brain = (...segments: ReadonlyArray<string>) =>
+        path.join(profile, "antigravity-acp", "brain", ...segments);
+      const write = (segments: ReadonlyArray<string>, value: unknown) =>
+        fs
+          .makeDirectory(path.dirname(brain(...segments)), { recursive: true })
+          .pipe(
+            Effect.andThen(
+              fs.writeFileString(
+                brain(...segments),
+                typeof value === "string" ? value : JSON.stringify(value),
+              ),
+            ),
+          );
+      const step = (type: string, status: string) =>
+        JSON.stringify({ step_index: 1, source: "MODEL", type, status }) + "\n";
+      const child = (id: string, callId: string, lastStep: string) =>
+        Effect.all([
+          write([ROOT, ".system_generated", "subagents", `${id}.json`], {
+            conversationId: id,
+            subagentDescriptor: { typeName: "self", role: "self" },
+            state: "SUBAGENT_STATE_ALIVE",
+          }),
+          write([id, ".system_generated", "messages", "launch.json"], {
+            sender: ROOT,
+            content: "do the task",
+            sourceMetadata: {
+              tool: { conversationId: ROOT, toolCall: { id: callId, name: "invoke_subagent" } },
+            },
+          }),
+          write([id, ".system_generated", "messages", "read.json"], { launch: true }),
+          write([id, ".system_generated", "logs", "transcript.jsonl"], lastStep),
+        ]);
+
+      // agy marks the response a server stop cut off `CANCELED` and never resumes it on its own.
+      yield* child("cut", "call_cut", step("PLANNER_RESPONSE", "CANCELED"));
+      // A tool call cut off the same way is one agy resumes after the restart.
+      yield* child("tool", "call_tool", step("GENERIC", "CANCELED"));
+      // The parent woke the cut-off child: its message is queued, then dequeued as a step.
+      yield* child("woken", "call_woken", step("PLANNER_RESPONSE", "CANCELED"));
+      yield* write(["woken", ".system_generated", "messages", "wake.json"], {
+        id: "wake",
+        sender: ROOT,
+        priority: "MESSAGE_PRIORITY_HIGH",
+        content: "finish the task",
+      });
+      yield* child(
+        "dequeued",
+        "call_dequeued",
+        step("PLANNER_RESPONSE", "CANCELED") +
+          JSON.stringify({
+            step_index: 2,
+            source: "SYSTEM",
+            type: "SYSTEM_MESSAGE",
+            status: "DONE",
+            content: "<SYSTEM_MESSAGE> priority=MESSAGE_PRIORITY_HIGH content=finish",
+          }) +
+          "\n",
+      );
+
+      const atWork = ["call_tool", "call_woken", "call_dequeued"];
+      expect(
+        (yield* readAntigravityDetachedChildrenAtWork({
+          profileDirectory: profile,
+          rootSessionId: ROOT,
+        }))
+          .map((entry) => entry.nativeTaskId)
+          .toSorted(),
+      ).toEqual(atWork.toSorted());
+      expect(
+        (yield* readAntigravityChildrenAtWork({
+          profileDirectory: profile,
+          rootSessionId: ROOT,
+          toolCallIds: ["call_cut", ...atWork],
+        })).toSorted(),
+      ).toEqual(atWork.toSorted());
     }),
   );
 
