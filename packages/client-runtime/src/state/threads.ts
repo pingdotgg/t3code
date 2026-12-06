@@ -1695,6 +1695,8 @@ export function createEnvironmentThreadStateAtoms<R, E>(
     E
   >,
 ) {
+  // Each removal rebuilds the environment's resume caches, so a re-added
+  // environment never resumes from a snapshot or cursor of the removed one.
   const removalGeneration = Atom.family((environmentId: EnvironmentIdType) =>
     runtime
       .atom(environmentRemovals(environmentId).pipe(Stream.zipWithIndex))

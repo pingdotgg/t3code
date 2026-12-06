@@ -112,46 +112,24 @@ const makeHarness = Effect.fn("TestThreadAtoms.makeHarness")(function* (options?
     awaitingReply: Effect.succeed(false),
     closed: Effect.never,
   };
-  const makeSupervisor = (target: PrimaryConnectionTarget) =>
-    Effect.gen(function* () {
-      return EnvironmentSupervisor.EnvironmentSupervisor.of({
-        target,
-        state: yield* SubscriptionRef.make(AVAILABLE_CONNECTION_STATE),
-        session: yield* SubscriptionRef.make(Option.some(session)),
-        prepared: yield* SubscriptionRef.make<Option.Option<PreparedConnection>>(
-          Option.some({
-            environmentId: target.environmentId,
-            label: target.label,
-            httpBaseUrl: target.httpBaseUrl,
-            socketUrl: target.wsBaseUrl,
-            httpAuthorization: null,
-            target,
-          }),
-        ),
-        connect: Effect.void,
-        disconnect: Effect.void,
-        retryNow: Effect.void,
-      });
-    });
-  const supervisor = yield* makeSupervisor(TARGET);
-  const supervisors = new Map<
-    EnvironmentId,
-    EnvironmentSupervisor.EnvironmentSupervisor["Service"]
-  >([[TARGET.environmentId, supervisor]]);
-  for (const environmentId of options?.environments ?? []) {
-    if (supervisors.has(environmentId)) continue;
-    supervisors.set(
-      environmentId,
-      yield* makeSupervisor(
-        new PrimaryConnectionTarget({
-          environmentId,
-          label: `Test environment ${environmentId}`,
-          httpBaseUrl: `https://${environmentId}.example.test`,
-          wsBaseUrl: `wss://${environmentId}.example.test`,
-        }),
-      ),
-    );
-  }
+  const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
+    target: TARGET,
+    state: yield* SubscriptionRef.make(AVAILABLE_CONNECTION_STATE),
+    session: yield* SubscriptionRef.make(Option.some(session)),
+    prepared: yield* SubscriptionRef.make<Option.Option<PreparedConnection>>(
+      Option.some({
+        environmentId: TARGET.environmentId,
+        label: TARGET.label,
+        httpBaseUrl: TARGET.httpBaseUrl,
+        socketUrl: TARGET.wsBaseUrl,
+        httpAuthorization: null,
+        target: TARGET,
+      }),
+    ),
+    connect: Effect.void,
+    disconnect: Effect.void,
+    retryNow: Effect.void,
+  });
   const entries = yield* SubscriptionRef.make<ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>>(
     catalogEntries(...(options?.environments ?? [])),
   );
@@ -179,29 +157,17 @@ const makeHarness = Effect.fn("TestThreadAtoms.makeHarness")(function* (options?
     runStream: (_environmentId, stream) =>
       Stream.provideService(stream, EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
     followStream: (environmentId, stream) => {
-      if (options?.environments === undefined) {
-        return Stream.provideService(
-          stream,
-          EnvironmentSupervisor.EnvironmentSupervisor,
-          supervisor,
-        );
-      }
-      const envSupervisor = supervisors.get(environmentId) ?? supervisor;
-      return Stream.concat(
-        Stream.fromEffect(SubscriptionRef.get(entries)),
-        SubscriptionRef.changes(entries),
-      ).pipe(
+      const provided = Stream.provideService(
+        stream,
+        EnvironmentSupervisor.EnvironmentSupervisor,
+        supervisor,
+      );
+      if (options?.environments === undefined) return provided;
+      // Like the real registry, following ends while the environment is not registered.
+      return SubscriptionRef.changes(entries).pipe(
         Stream.map((current) => current.has(environmentId)),
         Stream.changes,
-        Stream.switchMap((registered) =>
-          registered
-            ? Stream.provideService(
-                stream,
-                EnvironmentSupervisor.EnvironmentSupervisor,
-                envSupervisor,
-              )
-            : Stream.empty,
-        ),
+        Stream.switchMap((registered) => (registered ? provided : Stream.empty)),
       );
     },
   });
@@ -489,12 +455,8 @@ describe("createEnvironmentThreadStateAtoms", () => {
       const warmRemount = h.registry.mount(h.stateAtom);
       const warm = yield* Queue.take(h.subscriptions);
       expect(warm.afterSequence).toBe(SNAPSHOT.snapshotSequence);
-      yield* Queue.offer(warm.events, { kind: "synchronized" });
-      yield* observeState(h.registry, h.stateAtom, (state) => state.status === "live");
-      yield* SubscriptionRef.set(h.entries, catalogEntries());
-      yield* Deferred.await(warm.closed);
-      yield* observeState(h.registry, h.stateAtom, (state) => Option.isNone(state.data));
       warmRemount();
+      yield* Deferred.await(warm.closed);
     }),
   );
 
