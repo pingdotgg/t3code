@@ -13408,26 +13408,10 @@
   "e26f668651d90a25": "Could not load speech models. Check the environment connection and speech server setup.",
   "d36051f565e7adbe": "Could not download the model. Check the environment’s connection and disk space.",
   "0a75e07822f0a9dc": "Could not change the model. Try again.",
-  "60558c23fb38674e": [
-    ["environment"],
-    " has no ",
-    ["company"],
-    " API key. Add one under Speech API key."
-  ],
-  "8bdac2b9db9ce1c8": [
-    ["environment"],
-    " has no ",
-    ["company"],
-    " API key. Ask an administrator there to add one."
-  ],
+  "60558c23fb38674e": [["environment"], " has no ", ["company"], " API key. Add one under Speech API key."],
+  "8bdac2b9db9ce1c8": [["environment"], " has no ", ["company"], " API key. Ask an administrator there to add one."],
   "06b1ecea7b15828d": ["Read replies aloud with ", ["name"], "?"],
-  "df21c22cb39ef294": [
-    "Replies you play are sent to ",
-    ["company"],
-    " through ",
-    ["environment"],
-    ", which bills its API key. The key is shared with dictation."
-  ],
+  "df21c22cb39ef294": ["Replies you play are sent to ", ["company"], " through ", ["environment"], ", which bills its API key. The key is shared with dictation."],
   "2c4482a559531ded": "Could not remove the API key.",
   "086ef2384b10a2f5": "Hosted providers receive response text through your selected environment, use API billing, and share keys with dictation. A local model runs on that environment. Playback stops when you leave the thread.",
   "261386581f512a13": "Speech provider",
@@ -13461,29 +13445,17 @@
   "c15ce71d3ff93003": "Could not save the API key.",
   "0f1e41a02b11074e": "Remove shared API key",
   "822380c2ff0a8309": ["Remove the ", ["company"], " key?"],
-  "2f23198e53411826": [
-    "Everyone using ",
-    ["company"],
-    " for dictation or read aloud on ",
-    ["environment"],
-    " will lose access."
-  ],
+  "2f23198e53411826": ["Everyone using ", ["company"], " for dictation or read aloud on ", ["environment"], " will lose access."],
   "3676d2dcea905d5c": "On an environment",
   "b41f90384de12038": ["Cloud via ", ["environment"]],
   "5022f68899d7f68b": "Search speech models",
   "191adbb054026bc0": "Read-aloud voice",
   "95392c8b9041ca83": "Default voice",
   "97f5396b2104de65": "Search voices",
-  "419f24b0e03a8fc0": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Show all ", ["count"], " voices"],
-        "other": ["Show all ", ["count"], " voices"]
-      }
-    ]
-  ],
+  "419f24b0e03a8fc0": [["count", "plural", {"one": ["Show all ", ["count"], " voices"], "other": ["Show all ", ["count"], " voices"]}]],
   "172bd168010e1783": "No speech model matches.",
-  "15cf1e5f6faf65ee": "No voice matches."
-}
+  "15cf1e5f6faf65ee": "No voice matches.",
+  "988aa201320f5ea1": "Telemetry is off on this machine, so this report cannot be sent to the T3 team.",
+  "3c14af8e2e9dce12": "Feedback report cannot be sent",
+  "3631d6849c96db97": "Telemetry is off on this machine, so reports stay local and cannot be sent to the T3 team.",
+  "474b6ab11e0dc623": ["Managed by ", ["organization"], ". Telemetry is off on this machine, so reports stay local and cannot be sent to the T3 team."]}

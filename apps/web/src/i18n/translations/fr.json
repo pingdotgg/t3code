@@ -23021,48 +23021,9 @@
   "394673f8222519ae": "ou collez une clé d’API",
   "06b1ecea7b15828d": ["Lire les réponses à voix haute avec ", ["name"], " ?"],
   "bee4ec4cd3cfddf7": "La mise à jour de la clé garde la lecture à voix haute activée.",
-  "d714166664a03cf0": [
-    "Toutes les personnes qui utilisent ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " pour la dictée ou la lecture à voix haute sur ",
-    {
-      "c": {
-        "i": 3,
-        "v": "v"
-      },
-      "i": 2,
-      "t": "strong"
-    },
-    " perdront l’accès."
-  ],
-  "6a2aa7285096e11d": [
-    "Les réponses que vous lisez sont envoyées à ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " via ",
-    {
-      "c": {
-        "i": 3,
-        "v": "v"
-      },
-      "i": 2,
-      "t": "strong"
-    },
-    ", qui facture sa clé d’API. La clé est partagée avec la dictée."
-  ],
-  "82c3fa468dc6423c": [
-    "Connectez-vous à ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " pour continuer."
-  ],
+  "d714166664a03cf0": ["Toutes les personnes qui utilisent ", {"i": 1, "v": "v"}, " pour la dictée ou la lecture à voix haute sur ", {"c": {"i": 3, "v": "v"}, "i": 2, "t": "strong"}, " perdront l’accès."],
+  "6a2aa7285096e11d": ["Les réponses que vous lisez sont envoyées à ", {"i": 1, "v": "v"}, " via ", {"c": {"i": 3, "v": "v"}, "i": 2, "t": "strong"}, ", qui facture sa clé d’API. La clé est partagée avec la dictée."],
+  "82c3fa468dc6423c": ["Connectez-vous à ", {"i": 1, "v": "v"}, " pour continuer."],
   "b0900f4938210634": "Clé API",
   "d36051f565e7adbe": "Impossible de télécharger le modèle. Vérifiez la connexion et l’espace disque de l’environnement.",
   "0a75e07822f0a9dc": "Impossible de modifier le modèle. Réessayez.",
@@ -23077,17 +23038,8 @@
   "a895ce2cca36dcc5": "Modèles de lecture à voix haute",
   "885e0aee8c35a656": "Impossible de charger les modèles vocaux. Vérifiez l’environnement sélectionné et la configuration du fournisseur.",
   "261386581f512a13": "Fournisseur vocal",
-  "9ed2e7d282523c0e": [
-    ["environment"],
-    " n’a pas de clé d’API ",
-    ["company"],
-    ". Ajoutez-en une avec le bouton de clé."
-  ],
-  "effc8d20d853fff8": [
-    "Cet environnement n’a pas de clé d’API ",
-    ["company"],
-    ". Ajoutez-en une avec le bouton de clé."
-  ],
+  "9ed2e7d282523c0e": [["environment"], " n’a pas de clé d’API ", ["company"], ". Ajoutez-en une avec le bouton de clé."],
+  "effc8d20d853fff8": ["Cet environnement n’a pas de clé d’API ", ["company"], ". Ajoutez-en une avec le bouton de clé."],
   "281d3070965b1ad3": "Lisez les réponses terminées avec le bouton de lecture à côté de Copier. Les fournisseurs hébergés reçoivent le texte via l’environnement sélectionné ; un modèle local s’y exécute.",
   "6245b7bc0bbe2c25": "Fournisseur de lecture à voix haute",
   "16686b85fec51704": "Voix du système",
@@ -23112,29 +23064,16 @@
   "184c28e16922152d": "Voici T3 Code. La réponse de votre agent est prête à être lue à voix haute.",
   "95be9183d2878d55": "Arrêter l’aperçu",
   "92d17671e6a4dff8": "Lire l’aperçu",
-  "3b7e02db063aee0c": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " ",
-    {
-      "c": [
-        "via ",
-        {
-          "i": 3,
-          "v": "v"
-        }
-      ],
-      "i": 2,
-      "t": "span"
-    }
-  ],
+  "3b7e02db063aee0c": [{"i": 1, "v": "v"}, " ", {"c": ["via ", {"i": 3, "v": "v"}], "i": 2, "t": "span"}],
   "26aafec418058787": "Sur cet appareil",
   "6793112a0a873441": "Gérer la clé",
   "172bd168010e1783": "Aucun modèle vocal ne correspond.",
   "15cf1e5f6faf65ee": "Aucune voix ne correspond.",
   "466fedece1f482ae": "Modèle",
   "b04d07a7e53f477b": "Le modèle OpenRouter qui transcrit votre dictée.",
-  "e7099a2abf7a2773": "tts synthèse vocale parler lecture à voix haute voix lecture Grok OpenRouter ElevenLabs"
-}
+  "e7099a2abf7a2773": "tts synthèse vocale parler lecture à voix haute voix lecture Grok OpenRouter ElevenLabs",
+  "988aa201320f5ea1": "La télémétrie est désactivée sur cette machine, ce rapport ne peut donc pas être envoyé à l'équipe T3.",
+  "3c14af8e2e9dce12": "Impossible d'envoyer le rapport de retour",
+  "3631d6849c96db97": "La télémétrie est désactivée sur cette machine, les rapports restent donc locaux et ne peuvent pas être envoyés à l'équipe T3.",
+  "2e51c61ff0ad25f7": "La télémétrie est désactivée sur les machines sélectionnées, les rapports restent donc locaux et ne peuvent pas être envoyés à l'équipe T3.",
+  "d86a7969c09d2503": "La télémétrie est désactivée sur certaines machines sélectionnées, les rapports de ces machines restent donc locaux et ne peuvent pas être envoyés à l'équipe T3."}

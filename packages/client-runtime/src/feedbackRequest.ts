@@ -1,6 +1,10 @@
 import { mFallback, msg, plural, part as gtPart, select } from "gt-i18n";
 import type { M } from "gt-i18n";
-import type { AgentFeedbackPreview, OrchestrationV2TurnItem } from "@t3tools/contracts";
+import type {
+  AgentFeedbackPreview,
+  OrchestrationV2TurnItem,
+  ServerConfig,
+} from "@t3tools/contracts";
 
 export type FeedbackRequestItem = Extract<
   OrchestrationV2TurnItem,
@@ -148,6 +152,20 @@ export function feedbackConversationHint(trace: Trace, resolve: M = mFallback): 
       { textTurns },
       { one: "turn", other: gtPart`${{ textTurns }} turns` },
     )}.`,
+  );
+}
+
+/** True only when the server explicitly reports that telemetry is disabled. */
+export function isServerTelemetryDisabled(
+  config: Pick<ServerConfig, "observability"> | null | undefined,
+): boolean {
+  return config?.observability.telemetryEnabled === false;
+}
+
+/** Notice shown on a pending feedback card when telemetry is off on the machine. */
+export function feedbackTelemetryDisabledNotice(resolve: M = mFallback): string {
+  return resolve(
+    msg("Telemetry is off on this machine, so this report cannot be sent to the T3 team."),
   );
 }
 

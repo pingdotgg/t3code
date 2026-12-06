@@ -296,6 +296,7 @@ import { RpcInstrumentation, rpcInstrumentationLayer } from "./observability/Rpc
 import * as ProcessDiagnostics from "./diagnostics/ProcessDiagnostics.ts";
 import * as ProcessResourceMonitor from "./diagnostics/ProcessResourceMonitor.ts";
 import * as ResourceTelemetry from "./resourceTelemetry/ResourceTelemetry.ts";
+import * as DesktopTelemetryReceiver from "./resourceTelemetry/DesktopTelemetryReceiver.ts";
 import * as HostResources from "./resourceTelemetry/HostResources.ts";
 import * as AnalyticsService from "./telemetry/AnalyticsService.ts";
 import { commandFeatureUsage, featureUsage } from "./telemetry/FeatureUsage.ts";
@@ -390,7 +391,7 @@ const resolveEditorConfig = Effect.fn("ws.resolveEditorConfig")(function* <E, R>
   };
 });
 
-const withLateConfigDiscovery = <E, R>(
+export const withLateConfigDiscovery = <E, R>(
   config: ClientServerConfig,
   liveUpdates: Stream.Stream<ServerConfigStreamEvent, E, R>,
   launcher: EditorDiscovery,
@@ -398,6 +399,7 @@ const withLateConfigDiscovery = <E, R>(
   directEndpoints: Pick<DirectEndpoints.DirectEndpoints["Service"], "resolve">,
   environmentLabel: Effect.Effect<string>,
   options?: { readonly discoveryDeltas?: boolean },
+  telemetryEnabledChanges: Stream.Stream<boolean> = Stream.empty,
 ) => {
   const discoveryDeltas = options?.discoveryDeltas === true;
   // A settings change can rename the environment; its label rides along to the accumulator.
@@ -453,9 +455,19 @@ const withLateConfigDiscovery = <E, R>(
     Stream.map((endpoints) => ({ type: "directEndpointsResolved" as const, endpoints })),
   );
 
+  const lateTelemetryEnabled = telemetryEnabledChanges.pipe(
+    Stream.map((telemetryEnabled) => ({
+      type: "telemetryEnabledChanged" as const,
+      telemetryEnabled,
+    })),
+  );
+
   return Stream.merge(
     labelledUpdates,
-    Stream.merge(lateEditorConfig, Stream.merge(lateRemoteOpenTargets, lateDirectEndpoints)),
+    Stream.merge(
+      lateEditorConfig,
+      Stream.merge(lateRemoteOpenTargets, Stream.merge(lateDirectEndpoints, lateTelemetryEnabled)),
+    ),
   ).pipe(
     Stream.mapAccum(
       (): ClientServerConfig => config,
@@ -510,6 +522,16 @@ const withLateConfigDiscovery = <E, R>(
                   : { version: 1, type: "snapshot", config: next },
               ],
             ];
+          }
+          case "telemetryEnabledChanged": {
+            if (current.observability.telemetryEnabled === event.telemetryEnabled) {
+              return [current, []];
+            }
+            const next = {
+              ...current,
+              observability: { ...current.observability, telemetryEnabled: event.telemetryEnabled },
+            };
+            return [next, [{ version: 1, type: "snapshot", config: next }]];
           }
           case "keybindingsUpdated":
             return [{ ...current, ...event.payload }, [event]];
@@ -2019,6 +2041,9 @@ export const layerWsRpc = (
       const mcpSignIn = yield* McpSignIn.McpSignIn;
       const agentMcpServers = yield* AgentMcpServers.AgentMcpServers;
       const analytics = yield* AnalyticsService.AnalyticsService;
+      const desktopTelemetryReceiver = yield* Effect.serviceOption(
+        DesktopTelemetryReceiver.DesktopTelemetryReceiver,
+      );
       const originProps = clientAnalyticsProps;
       const recordClientCommandAnalytics = (command: OrchestrationV2Command) => {
         const usage = commandFeatureUsage(command);
@@ -2452,6 +2477,7 @@ export const layerWsRpc = (
           currentSettings,
           settingsClient,
         );
+        const telemetryEnabled = yield* analytics.isEnabled;
         const discovery = yield* resolveOpenDiscoveryForConfig({
           editors: options.deferOpenDiscovery
             ? Effect.succeed([])
@@ -2508,6 +2534,7 @@ export const layerWsRpc = (
               hostEnvironment,
               serverSettings.managedPolicy,
             ),
+            telemetryEnabled,
           },
           settings,
           ...(serverSettings.managedPolicy === undefined
@@ -4552,6 +4579,13 @@ export const layerWsRpc = (
                   ? { remoteOpenTargets: remoteResult.value }
                   : {}),
               };
+              const telemetryEnabledChanges = Option.match(desktopTelemetryReceiver, {
+                onNone: () => Stream.empty,
+                onSome: (receiver) =>
+                  receiver.shellEnvironmentChanges.pipe(
+                    Stream.mapEffect(() => analytics.isEnabled),
+                  ),
+              });
               const updates = withLateConfigDiscovery(
                 initialConfig,
                 liveUpdates,
@@ -4565,6 +4599,7 @@ export const layerWsRpc = (
                 { resolve: () => directDiscovery.settled },
                 serverEnvironment.getDescriptor.pipe(Effect.map((descriptor) => descriptor.label)),
                 { discoveryDeltas: input.discoveryDeltas === true },
+                telemetryEnabledChanges,
               );
               const events = Stream.concat(
                 rpcInitialItems([

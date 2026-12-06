@@ -13661,26 +13661,10 @@
   "e26f668651d90a25": "Sprachmodelle konnten nicht geladen werden. Prüfen Sie die Verbindung zur Umgebung und die Einrichtung des Sprachservers.",
   "d36051f565e7adbe": "Das Modell konnte nicht heruntergeladen werden. Prüfen Sie die Verbindung und den Speicherplatz der Umgebung.",
   "0a75e07822f0a9dc": "Das Modell konnte nicht geändert werden. Versuchen Sie es erneut.",
-  "60558c23fb38674e": [
-    ["environment"],
-    " hat keinen ",
-    ["company"],
-    "-API-Schlüssel. Fügen Sie unter „Sprach-API-Schlüssel“ einen hinzu."
-  ],
-  "8bdac2b9db9ce1c8": [
-    ["environment"],
-    " hat keinen ",
-    ["company"],
-    "-API-Schlüssel. Bitten Sie dort eine Administratorin oder einen Administrator, einen hinzuzufügen."
-  ],
+  "60558c23fb38674e": [["environment"], " hat keinen ", ["company"], "-API-Schlüssel. Fügen Sie unter „Sprach-API-Schlüssel“ einen hinzu."],
+  "8bdac2b9db9ce1c8": [["environment"], " hat keinen ", ["company"], "-API-Schlüssel. Bitten Sie dort eine Administratorin oder einen Administrator, einen hinzuzufügen."],
   "06b1ecea7b15828d": ["Antworten mit ", ["name"], " vorlesen?"],
-  "df21c22cb39ef294": [
-    "Antworten, die Sie abspielen, werden über ",
-    ["environment"],
-    " an ",
-    ["company"],
-    " gesendet, abgerechnet über dessen API-Schlüssel. Der Schlüssel wird mit dem Diktat geteilt."
-  ],
+  "df21c22cb39ef294": ["Antworten, die Sie abspielen, werden über ", ["environment"], " an ", ["company"], " gesendet, abgerechnet über dessen API-Schlüssel. Der Schlüssel wird mit dem Diktat geteilt."],
   "2c4482a559531ded": "Der API-Schlüssel konnte nicht entfernt werden.",
   "086ef2384b10a2f5": "Gehostete Anbieter erhalten den Antworttext über Ihre ausgewählte Umgebung, rechnen über die API ab und teilen Schlüssel mit dem Diktat. Ein lokales Modell läuft in dieser Umgebung. Die Wiedergabe endet, wenn Sie den Thread verlassen.",
   "261386581f512a13": "Sprachanbieter",
@@ -13714,29 +13698,17 @@
   "c15ce71d3ff93003": "Der API-Schlüssel konnte nicht gespeichert werden.",
   "0f1e41a02b11074e": "Geteilten API-Schlüssel entfernen",
   "822380c2ff0a8309": [["company"], "-Schlüssel entfernen?"],
-  "2f23198e53411826": [
-    "Alle, die ",
-    ["company"],
-    " auf ",
-    ["environment"],
-    " für Diktat oder Vorlesen nutzen, verlieren den Zugriff."
-  ],
+  "2f23198e53411826": ["Alle, die ", ["company"], " auf ", ["environment"], " für Diktat oder Vorlesen nutzen, verlieren den Zugriff."],
   "3676d2dcea905d5c": "In einer Umgebung",
   "b41f90384de12038": ["Cloud über ", ["environment"]],
   "5022f68899d7f68b": "Sprachmodelle suchen",
   "191adbb054026bc0": "Vorlese-Stimme",
   "95392c8b9041ca83": "Standardstimme",
   "97f5396b2104de65": "Stimmen suchen",
-  "419f24b0e03a8fc0": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Alle ", ["count"], " Stimmen anzeigen"],
-        "other": ["Alle ", ["count"], " Stimmen anzeigen"]
-      }
-    ]
-  ],
+  "419f24b0e03a8fc0": [["count", "plural", {"one": ["Alle ", ["count"], " Stimmen anzeigen"], "other": ["Alle ", ["count"], " Stimmen anzeigen"]}]],
   "172bd168010e1783": "Kein Sprachmodell passt.",
-  "15cf1e5f6faf65ee": "Keine Stimme passt."
-}
+  "15cf1e5f6faf65ee": "Keine Stimme passt.",
+  "988aa201320f5ea1": "Telemetrie ist auf diesem Gerät deaktiviert, daher kann dieser Bericht nicht an das T3-Team gesendet werden.",
+  "3c14af8e2e9dce12": "Feedbackbericht kann nicht gesendet werden",
+  "3631d6849c96db97": "Telemetrie ist auf diesem Gerät deaktiviert, daher bleiben Berichte lokal und können nicht an das T3-Team gesendet werden.",
+  "474b6ab11e0dc623": ["Verwaltet von ", ["organization"], ". Telemetrie ist auf diesem Gerät deaktiviert, daher bleiben Berichte lokal und können nicht an das T3-Team gesendet werden."]}

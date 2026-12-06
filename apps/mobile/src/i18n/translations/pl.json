@@ -14676,26 +14676,10 @@
   "e26f668651d90a25": "Nie udało się wczytać modeli mowy. Sprawdź połączenie ze środowiskiem i konfigurację serwera mowy.",
   "d36051f565e7adbe": "Nie udało się pobrać modelu. Sprawdź połączenie środowiska i wolne miejsce na dysku.",
   "0a75e07822f0a9dc": "Nie udało się zmienić modelu. Spróbuj ponownie.",
-  "60558c23fb38674e": [
-    ["environment"],
-    " nie ma klucza API ",
-    ["company"],
-    ". Dodaj go w sekcji Klucz API mowy."
-  ],
-  "8bdac2b9db9ce1c8": [
-    ["environment"],
-    " nie ma klucza API ",
-    ["company"],
-    ". Poproś administratora tego środowiska o jego dodanie."
-  ],
+  "60558c23fb38674e": [["environment"], " nie ma klucza API ", ["company"], ". Dodaj go w sekcji Klucz API mowy."],
+  "8bdac2b9db9ce1c8": [["environment"], " nie ma klucza API ", ["company"], ". Poproś administratora tego środowiska o jego dodanie."],
   "06b1ecea7b15828d": ["Czytać odpowiedzi na głos za pomocą ", ["name"], "?"],
-  "df21c22cb39ef294": [
-    "Odtwarzane odpowiedzi są wysyłane do ",
-    ["company"],
-    " przez ",
-    ["environment"],
-    ", które płaci za nie swoim kluczem API. Klucz jest współdzielony z dyktowaniem."
-  ],
+  "df21c22cb39ef294": ["Odtwarzane odpowiedzi są wysyłane do ", ["company"], " przez ", ["environment"], ", które płaci za nie swoim kluczem API. Klucz jest współdzielony z dyktowaniem."],
   "2c4482a559531ded": "Nie udało się usunąć klucza API.",
   "086ef2384b10a2f5": "Dostawcy hostowani otrzymują tekst odpowiedzi przez wybrane środowisko, korzystają z rozliczeń API i współdzielą klucze z dyktowaniem. Model lokalny działa w tym środowisku. Odtwarzanie zatrzymuje się po opuszczeniu wątku.",
   "261386581f512a13": "Dostawca mowy",
@@ -14729,31 +14713,17 @@
   "c15ce71d3ff93003": "Nie udało się zapisać klucza API.",
   "0f1e41a02b11074e": "Usuń współdzielony klucz API",
   "822380c2ff0a8309": ["Usunąć klucz ", ["company"], "?"],
-  "2f23198e53411826": [
-    "Wszyscy, którzy używają ",
-    ["company"],
-    " do dyktowania lub czytania na głos w ",
-    ["environment"],
-    ", stracą dostęp."
-  ],
+  "2f23198e53411826": ["Wszyscy, którzy używają ", ["company"], " do dyktowania lub czytania na głos w ", ["environment"], ", stracą dostęp."],
   "3676d2dcea905d5c": "W środowisku",
   "b41f90384de12038": ["Chmura przez ", ["environment"]],
   "5022f68899d7f68b": "Szukaj modeli mowy",
   "191adbb054026bc0": "Głos do czytania na głos",
   "95392c8b9041ca83": "Domyślny głos",
   "97f5396b2104de65": "Szukaj głosów",
-  "419f24b0e03a8fc0": [
-    [
-      "count",
-      "plural",
-      {
-        "few": ["Pokaż wszystkie ", ["count"], " głosy"],
-        "many": ["Pokaż wszystkie ", ["count"], " głosów"],
-        "one": ["Pokaż ", ["count"], " głos"],
-        "other": ["Pokaż wszystkie ", ["count"], " głosu"]
-      }
-    ]
-  ],
+  "419f24b0e03a8fc0": [["count", "plural", {"few": ["Pokaż wszystkie ", ["count"], " głosy"], "many": ["Pokaż wszystkie ", ["count"], " głosów"], "one": ["Pokaż ", ["count"], " głos"], "other": ["Pokaż wszystkie ", ["count"], " głosu"]}]],
   "172bd168010e1783": "Żaden model mowy nie pasuje.",
-  "15cf1e5f6faf65ee": "Żaden głos nie pasuje."
-}
+  "15cf1e5f6faf65ee": "Żaden głos nie pasuje.",
+  "988aa201320f5ea1": "Telemetria jest wyłączona na tym komputerze, więc nie można wysłać tego raportu zespołowi T3.",
+  "3c14af8e2e9dce12": "Nie można wysłać raportu z opinią",
+  "3631d6849c96db97": "Telemetria jest wyłączona na tym komputerze, więc raporty pozostają lokalne i nie mogą zostać wysłane zespołowi T3.",
+  "474b6ab11e0dc623": ["Zarządzane przez ", ["organization"], ". Telemetria jest wyłączona na tym komputerze, więc raporty pozostają lokalne i nie mogą zostać wysłane zespołowi T3."]}

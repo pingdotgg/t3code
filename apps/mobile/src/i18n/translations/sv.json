@@ -13481,26 +13481,10 @@
   "e26f668651d90a25": "Det gick inte att läsa in talmodeller. Kontrollera miljöns anslutning och talserverns konfiguration.",
   "d36051f565e7adbe": "Det gick inte att ladda ned modellen. Kontrollera miljöns anslutning och diskutrymme.",
   "0a75e07822f0a9dc": "Det gick inte att ändra modellen. Försök igen.",
-  "60558c23fb38674e": [
-    ["environment"],
-    " har ingen API-nyckel för ",
-    ["company"],
-    ". Lägg till en under API-nyckel för tal."
-  ],
-  "8bdac2b9db9ce1c8": [
-    ["environment"],
-    " har ingen API-nyckel för ",
-    ["company"],
-    ". Be en administratör där att lägga till en."
-  ],
+  "60558c23fb38674e": [["environment"], " har ingen API-nyckel för ", ["company"], ". Lägg till en under API-nyckel för tal."],
+  "8bdac2b9db9ce1c8": [["environment"], " har ingen API-nyckel för ", ["company"], ". Be en administratör där att lägga till en."],
   "06b1ecea7b15828d": ["Läsa upp svar med ", ["name"], "?"],
-  "df21c22cb39ef294": [
-    "Svar som du spelar upp skickas till ",
-    ["company"],
-    " via ",
-    ["environment"],
-    ", som debiterar dess API-nyckel. Nyckeln delas med diktering."
-  ],
+  "df21c22cb39ef294": ["Svar som du spelar upp skickas till ", ["company"], " via ", ["environment"], ", som debiterar dess API-nyckel. Nyckeln delas med diktering."],
   "2c4482a559531ded": "Det gick inte att ta bort API-nyckeln.",
   "086ef2384b10a2f5": "Värdbaserade leverantörer tar emot svarstexten via den valda miljön, debiteras via API och delar nycklar med dikteringen. En lokal modell körs på den miljön. Uppspelningen stoppas när du lämnar tråden.",
   "261386581f512a13": "Talleverantör",
@@ -13534,29 +13518,17 @@
   "c15ce71d3ff93003": "Det gick inte att spara API-nyckeln.",
   "0f1e41a02b11074e": "Ta bort delad API-nyckel",
   "822380c2ff0a8309": ["Ta bort nyckeln för ", ["company"], "?"],
-  "2f23198e53411826": [
-    "Alla som använder ",
-    ["company"],
-    " för diktering eller uppläsning på ",
-    ["environment"],
-    " förlorar åtkomsten."
-  ],
+  "2f23198e53411826": ["Alla som använder ", ["company"], " för diktering eller uppläsning på ", ["environment"], " förlorar åtkomsten."],
   "3676d2dcea905d5c": "På en miljö",
   "b41f90384de12038": ["Moln via ", ["environment"]],
   "5022f68899d7f68b": "Sök talmodeller",
   "191adbb054026bc0": "Uppläsningsröst",
   "95392c8b9041ca83": "Standardröst",
   "97f5396b2104de65": "Sök röster",
-  "419f24b0e03a8fc0": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Visa alla ", ["count"], " röster"],
-        "other": ["Visa alla ", ["count"], " röster"]
-      }
-    ]
-  ],
+  "419f24b0e03a8fc0": [["count", "plural", {"one": ["Visa alla ", ["count"], " röster"], "other": ["Visa alla ", ["count"], " röster"]}]],
   "172bd168010e1783": "Ingen talmodell matchar.",
-  "15cf1e5f6faf65ee": "Ingen röst matchar."
-}
+  "15cf1e5f6faf65ee": "Ingen röst matchar.",
+  "988aa201320f5ea1": "Telemetri är avstängt på den här datorn, så den här rapporten kan inte skickas till T3-teamet.",
+  "3c14af8e2e9dce12": "Återkopplingsrapporten kan inte skickas",
+  "3631d6849c96db97": "Telemetri är avstängt på den här datorn, så rapporter stannar lokalt och kan inte skickas till T3-teamet.",
+  "474b6ab11e0dc623": ["Hanteras av ", ["organization"], ". Telemetri är avstängt på den här datorn, så rapporter stannar lokalt och kan inte skickas till T3-teamet."]}
