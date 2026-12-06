@@ -144,6 +144,15 @@ export function TextAppearanceSection() {
         selected={appearance.chatParagraphSpacing}
         onSelect={setChatParagraphSpacing}
       />
+      <SettingsRow
+        disabled={!isReady}
+        icon="arrow.counterclockwise"
+        label={gt`Reset reply spacing`}
+        onPress={() => {
+          setChatLineSpacing("default");
+          setChatParagraphSpacing("default");
+        }}
+      />
       <ChoiceMenuRow
         disabled={!isReady}
         icon="textformat"

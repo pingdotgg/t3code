@@ -261,6 +261,7 @@ const openClaudeReplaySession = Effect.fn("openClaudeReplaySession")(function* (
       ? replayRuntime
       : yield* makeReplay(replacementEntries, "replacement");
   let started = false;
+  let retiredRuntimes = 0;
   const adapterOptions = {
     selfInvocation: yield* resolveSelfInvocation(),
     instanceId,
@@ -283,7 +284,15 @@ const openClaudeReplaySession = Effect.fn("openClaudeReplaySession")(function* (
               ? Queue.offer(outgoing, JSON.parse(event.payload)).pipe(Effect.asVoid)
               : Effect.void,
         },
-      });
+      }).pipe(
+        Effect.tap(() =>
+          Effect.addFinalizer(() =>
+            Effect.sync(() => {
+              retiredRuntimes += 1;
+            }),
+          ),
+        ),
+      );
     },
   };
   const adapter = yield* makeAcpRegistryAdapterV2(adapterOptions).pipe(
@@ -393,6 +402,7 @@ const openClaudeReplaySession = Effect.fn("openClaudeReplaySession")(function* (
     offers,
     offered,
     outgoing,
+    retiredRuntimes: () => retiredRuntimes,
     terminate: () =>
       onTermination(
         new EffectAcpErrors.AcpTransportError({
@@ -2110,6 +2120,130 @@ describe("AcpRegistryAdapterV2", () => {
       assert.include(JSON.stringify(continuation), "Agent 1 finished");
       assert.include(JSON.stringify(continuation.at(-1)), '"status":"completed"');
     }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect.each([
+    { trigger: "process exit" as const, expectedStatus: "failed" as const },
+    { trigger: "settled-turn Stop" as const, expectedStatus: "interrupted" as const },
+  ])(
+    "clears Copilot background work and allows session replacement after $trigger",
+    ({ trigger, expectedStatus }) =>
+      Effect.gen(function* () {
+        const sessionId = "copilot-session";
+        const replacementSessionId = "copilot-session-2";
+        const sessionEvent = (type: string) => ({
+          type: "emit_inbound",
+          frame: {
+            kind: "notification",
+            method: "github.com/copilot/sessionEvent",
+            params: { sessionId, type, data: {} },
+          },
+        });
+        const update = (sessionUpdate: Record<string, unknown>) =>
+          claudeFrames.update(sessionId, sessionUpdate);
+        const copilotOpen = (id: string) => [
+          {
+            type: "expect_outbound",
+            frame: { kind: "request", method: "initialize", params: "<any>" },
+          },
+          {
+            type: "emit_inbound",
+            frame: {
+              kind: "response",
+              method: "initialize",
+              result: {
+                protocolVersion: 1,
+                agentInfo: { name: "Copilot", version: "1.0.114" },
+                agentCapabilities: { loadSession: true },
+                authMethods: [],
+              },
+            },
+          },
+          {
+            type: "expect_outbound",
+            frame: { kind: "request", method: "session/new", params: "<any>" },
+          },
+          {
+            type: "emit_inbound",
+            frame: { kind: "response", method: "session/new", result: { sessionId: id } },
+          },
+        ];
+        const session = yield* openClaudeReplaySession(
+          [
+            ...copilotOpen(sessionId),
+            {
+              type: "expect_outbound",
+              frame: { kind: "request", method: "session/prompt", params: "<any>" },
+            },
+            sessionEvent("assistant.turn_start"),
+            update({
+              sessionUpdate: "tool_call",
+              toolCallId: "task-1",
+              title: "Review changes",
+              kind: "other",
+              status: "completed",
+              rawInput: {
+                agent_type: "general-purpose",
+                prompt: "Review the diff",
+                description: "Review changes",
+                mode: "background",
+              },
+            }),
+            update({
+              sessionUpdate: "agent_message_chunk",
+              content: { type: "text", text: "Running review in background." },
+            }),
+            sessionEvent("assistant.idle"),
+            update({ sessionUpdate: "session_info_update", title: "after foreground idle" }),
+          ],
+          undefined,
+          true,
+          "github-copilot-cli",
+          copilotOpen(replacementSessionId),
+        );
+        const firstTurn = session.turnInput(1);
+        yield* session.runtime.startTurn(firstTurn);
+        const foreground = yield* session.throughMarker("after foreground idle");
+        const terminal = foreground.find((event) => event.type === "turn.terminal");
+        if (terminal?.type !== "turn.terminal") throw new Error("Missing foreground terminal");
+        assert.equal(terminal.status, "completed");
+        assert.isTrue(yield* session.runtime.hasPendingBackgroundWork!);
+
+        if (trigger === "process exit") {
+          yield* session.terminate();
+        } else {
+          yield* session.runtime.interruptTurn({
+            providerThread: session.providerThread,
+            providerTurnId: terminal.providerTurnId,
+            requestRuntimeRestart: true,
+          });
+          assert.equal(session.retiredRuntimes(), 1, "Stop must end the agent's background work");
+        }
+
+        assert.isFalse(
+          yield* session.runtime.hasPendingBackgroundWork!,
+          "background work must clear after termination or settled-turn Stop",
+        );
+        const settled = yield* session.until(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.type === "subagent" &&
+            event.turnItem.status === expectedStatus,
+        );
+        assert.isTrue(
+          settled.some(
+            (event) =>
+              event.type === "subagent.updated" && event.subagent.status === expectedStatus,
+          ),
+        );
+        const replacement = yield* session.runtime.ensureThread({
+          threadId: firstTurn.threadId,
+          modelSelection: firstTurn.modelSelection,
+          runtimePolicy: firstTurn.runtimePolicy,
+          forceNewNativeThread: true,
+        });
+        assert.equal(replacement.nativeThreadRef?.nativeId, replacementSessionId);
+      }).pipe(Effect.provide(layerTest)),
   );
 
   // regression: #38599 Hermes replies on its own when a background process it started exits
