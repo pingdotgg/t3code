@@ -235,9 +235,7 @@ export function deriveThreadQueueWorkflowState(
   const activeSupportsInterrupt =
     capabilities === undefined || capabilities.supportsInterrupt !== false;
   const activePreparingWorktree =
-    activeRun?.status === "preparing" &&
-    projection.thread.worktreePath === null &&
-    activeRun.workspacePreparation?.type === "worktree";
+    activeRun?.status === "preparing" && activeRun.workspacePreparation?.type === "worktree";
   const canInterruptForCommand =
     !stopRequested && !activeIsMaintenance && activeSupportsInterrupt && !activePreparingWorktree;
   const activeGoalStatus =

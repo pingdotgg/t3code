@@ -265,6 +265,17 @@ describe("thread workflows", () => {
         workspacePreparation: { type: "worktree" as const, baseRef: "main" },
       },
     ],
+    [
+      "worktree setup script after the path is bound",
+      {
+        worktreePath: "/repo/.worktrees/thread",
+        activeStatus: "preparing" as const,
+        activeText: "First",
+        interrupt: true,
+        stopped: false,
+        workspacePreparation: { type: "worktree" as const, baseRef: "main" },
+      },
+    ],
   ])("blocks position-1 command promotion and offers move_first at position 2 for %s", (_, cfg) => {
     const state = deriveThreadQueueWorkflowState({
       thread: {
