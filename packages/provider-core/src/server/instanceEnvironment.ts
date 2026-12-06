@@ -36,8 +36,7 @@ export const withVendorCliInstallPath = Effect.fnUntraced(function* (
     env: installEnv,
   }).filter((directory) => !present.has(normalize(directory)));
   if (missing.length === 0) return env;
-  const joined = [...(current === "" ? [] : [current]), ...missing].join(delimiter);
-  return { ...env, [key]: joined };
+  return { ...env, [key]: [current, ...missing].join(delimiter) };
 });
 
 export const mergeProviderInstanceEnvironment = Effect.fn(function* (

@@ -160,6 +160,8 @@ export const makeClaudeAuth = Effect.fn("ClaudeAuth.make")(function* (options: {
     const capturedPath = path.join(directory, "url");
     const env: NodeJS.ProcessEnv = { ...options.environment };
     const openedUrl = yield* Deferred.make<string>();
+    // Cleared when the folder watch fails, so the flow uses the link the CLI prints.
+    let capturing = capturesBrowser;
     if (capturesBrowser) {
       const helper = path.join(directory, "browser");
       const partial = path.join(directory, "url.partial");
@@ -186,7 +188,11 @@ export const makeClaudeAuth = Effect.fn("ClaudeAuth.make")(function* (options: {
       const markWatching = () => Deferred.doneUnsafe(watching, Exit.void);
       yield* fileSystem.watch(directory, { onReady: markWatching }).pipe(
         Stream.runForEach(() => readCaptured),
-        Effect.ignore,
+        Effect.catch(() =>
+          Effect.sync(() => {
+            capturing = false;
+          }),
+        ),
         Effect.ensuring(Effect.sync(markWatching)),
         Effect.forkScoped,
       );
@@ -233,7 +239,7 @@ export const makeClaudeAuth = Effect.fn("ClaudeAuth.make")(function* (options: {
         Effect.fail(failure("start", "Claude Code stopped before it showed a sign-in link.")),
       ),
     );
-    const useOpenedUrl = sameMachine && capturesBrowser;
+    const useOpenedUrl = sameMachine && capturing;
     const url = yield* Effect.raceFirst(
       Deferred.await(useOpenedUrl ? openedUrl : printedUrl),
       stoppedEarly,
@@ -274,6 +280,8 @@ export const makeClaudeAuth = Effect.fn("ClaudeAuth.make")(function* (options: {
 
     const exitCode = yield* Fiber.join(exited);
     yield* context.verifying;
+    // The CLI may have changed the sign-in even when a check below fails.
+    yield* options.onChanged;
     if (exitCode !== 0) {
       return yield* failure("start", "Claude Code could not finish sign-in. Start sign-in again.");
     }
@@ -283,7 +291,6 @@ export const makeClaudeAuth = Effect.fn("ClaudeAuth.make")(function* (options: {
         "Claude Code did not report a signed-in account. Start sign-in again.",
       );
     }
-    yield* options.onChanged;
   });
 
   const logout = Effect.gen(function* () {

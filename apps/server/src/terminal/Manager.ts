@@ -1929,10 +1929,10 @@ export const resolveProviderInstanceTerminalEnvironment = Effect.fn(
     const hostEnvironment = yield* HostProcess.Environment;
     const hostPath = Object.entries(hostEnvironment).filter(([name]) => isPath(name));
     const hasPath = Object.keys(resolved).some(isPath);
-    // Install folders follow the host's own HOME or USERPROFILE and LOCALAPPDATA, kept out of the overlay.
+    // Install folders follow the env Set up installed with (host plus instance), not the request's.
     resolved = yield* withVendorCliInstallPath(
       hasPath ? resolved : { ...Object.fromEntries(hostPath), ...resolved },
-      { ...hostEnvironment, ...resolved },
+      yield* mergeProviderInstanceEnvironment(instance.environment, hostEnvironment),
     );
   }
 

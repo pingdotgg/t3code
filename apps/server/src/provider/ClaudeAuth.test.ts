@@ -131,7 +131,8 @@ describe("Claude Code sign-in", () => {
       const done = yield* finished;
       assert.strictEqual(done.phase, "failed");
       assert.notInclude(JSON.stringify(done), "secret-code-123");
-      assert.strictEqual(changes(), 0);
+      // The CLI ran to the end, so the provider re-probes even though sign-in failed.
+      assert.strictEqual(changes(), 1);
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 

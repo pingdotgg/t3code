@@ -58,9 +58,6 @@ function vendorCliInstallDirectory(
       ? Object.entries(input.env).findLast(([key]) => key.toUpperCase() === name)?.[1]
       : input.env[name]
     )?.trim() || undefined;
-  // OpenAI's scripts install into CODEX_INSTALL_DIR when it is set.
-  const codexDirectory = driver === "codex" ? read("CODEX_INSTALL_DIR") : undefined;
-  if (codexDirectory !== undefined) return codexDirectory;
   if (!windows) return `${read("HOME") ?? input.home}/.local/bin`;
   const profile = read("USERPROFILE") ?? input.home;
   const localAppData = read("LOCALAPPDATA") ?? `${profile}\\AppData\\Local`;

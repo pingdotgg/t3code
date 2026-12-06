@@ -155,7 +155,8 @@ describe("withVendorCliInstallPath", () => {
       path: "/home/ada/.local/bin/:/usr/bin",
       expected: "/home/ada/.local/bin/:/usr/bin",
     },
-    { label: "fills an empty PATH", path: "", expected: "/home/ada/.local/bin" },
+    // An empty POSIX PATH entry means the working directory, so it stays.
+    { label: "keeps an empty PATH entry", path: "", expected: ":/home/ada/.local/bin" },
     {
       label: "follows the instance's HOME, where its installer writes",
       path: "/usr/bin",
