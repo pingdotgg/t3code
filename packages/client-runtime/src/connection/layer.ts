@@ -95,7 +95,8 @@ export const adoptDiscoveredEnvironments = Effect.fn("connection.adoptDiscovered
             // nothing else asks before a settings page opens, so ask once this subscription is live.
             asked = true;
             yield* discovery.refresh.pipe(Effect.forkIn(scope));
-          } else if (!current.listed) {
+          } else if (!current.listed && current.refreshing) {
+            // Only a refresh that starts. A reset or an offline update is not a new listing.
             listingGeneration = yield* registry.relayGeneration;
           }
           return { current, generation: listingGeneration };
