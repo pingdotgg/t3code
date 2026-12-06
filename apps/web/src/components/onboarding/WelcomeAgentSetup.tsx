@@ -1158,6 +1158,7 @@ function StepBody({
           current={current}
           onCopied={() => onMark("copied")}
           otherWays={otherWays}
+          error={errorLine}
         />
       );
     case "enterCode": {
@@ -1234,12 +1235,14 @@ function CopyCodeStep({
   current,
   onCopied,
   otherWays,
+  error,
 }: {
   readonly code: string;
   readonly done: boolean;
   readonly current: boolean;
   readonly onCopied: () => void;
   readonly otherWays: ReactNode;
+  readonly error: ReactNode;
 }) {
   const gt = useGT();
   const { copyToClipboard, isCopied } = useCopyToClipboard({
@@ -1265,6 +1268,7 @@ function CopyCodeStep({
       <code className="mt-1 block font-mono text-2xl tracking-widest text-foreground select-all">
         {code}
       </code>
+      {error}
       <StepActions>
         <Button
           size="xs"
