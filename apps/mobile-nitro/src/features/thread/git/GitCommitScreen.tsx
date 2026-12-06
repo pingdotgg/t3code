@@ -1,5 +1,6 @@
+import { useAtomValue } from "@effect/atom-react";
 import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
-import { AsyncResult } from "effect/reactivity";
+import { AsyncResult, Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
@@ -20,16 +21,18 @@ import { useTheme } from "../../../ui/theme.ts";
 import { dismissKeyboard } from "../../../ui/uikit.ts";
 import { CardGroup } from "../../pull-requests/PullRequestUI.tsx";
 import { SelectionRow } from "../../pull-requests/PullRequestLabelsScreen.tsx";
+import {
+  pendingCreatedBranchForDraft,
+  reconcileCommitSelectionBranch,
+  type RetainedCommitDraft,
+  settleRetainedCommitDraft,
+} from "./commitDraft.ts";
 import { returnToThread, runThreadGitAction, useThreadGit } from "./threadGit.ts";
 
-type Draft = {
-  readonly refName: string | null;
-  readonly commitMessage: string;
-  readonly excluded: ReadonlySet<string>;
-};
-
-// The screen closes on submit; a failed commit hands its draft back when the screen reopens.
-const retainedDrafts = new Map<string, Draft>();
+// The screen closes on submit, but a reopened screen needs to observe the action settling.
+const retainedDraftsAtom = Atom.make<ReadonlyMap<string, RetainedCommitDraft>>(new Map()).pipe(
+  Atom.keepAlive,
+);
 
 /** apps/mobile's GitCommitSheet: a message, the files to include, and commit or a new branch. */
 export function GitCommitScreen() {
@@ -76,17 +79,51 @@ export function GitCommitScreen() {
   const hasCurrentFiles = hasFullFiles && rawFilesError === null;
 
   const key = target === null ? null : `${target.environmentId}\u0000${target.cwd}`;
-  const [retained] = useState(() => (key === null ? undefined : retainedDrafts.get(key)));
+  const retained = useAtomValue(retainedDraftsAtom, (entries) =>
+    key === null ? undefined : entries.get(key),
+  );
   const [message, setMessage] = useState(retained?.commitMessage ?? "");
+  const [messageResetKey, setMessageResetKey] = useState(0);
   const [excluded, setExcluded] = useState<ReadonlySet<string>>(retained?.excluded ?? new Set());
+  const [previousRetained, setPreviousRetained] = useState(retained);
+  if (previousRetained !== retained) {
+    setPreviousRetained(retained);
+    if (retained === undefined) {
+      if (previousRetained?.excluded === excluded) {
+        setExcluded(new Set());
+      }
+      if (previousRetained?.commitMessage === message) {
+        setMessage("");
+        setMessageResetKey((current) => current + 1);
+      }
+    }
+  }
   const [selectionBranch, setSelectionBranch] = useState(
     retained !== undefined ? retained.refName : (status?.refName ?? null),
   );
-  if (!isAwaitingBranchFiles && status !== null && selectionBranch !== status.refName) {
-    setSelectionBranch(status.refName);
-    setExcluded(new Set());
+  const [consumedTransfer, setConsumedTransfer] = useState<RetainedCommitDraft | undefined>();
+  const createdBranch = pendingCreatedBranchForDraft({
+    retained,
+    consumedTransfer,
+    selectionBranch,
+  });
+  const branchTransition =
+    status === null
+      ? null
+      : reconcileCommitSelectionBranch({
+          selectionBranch,
+          statusRefName: status.refName,
+          isAwaitingBranchFiles,
+          pendingCreatedBranch: createdBranch,
+        });
+  if (branchTransition !== null) {
+    setSelectionBranch(branchTransition.nextBranch);
+    setConsumedTransfer(retained);
+    if (branchTransition.clearExcluded) {
+      setExcluded(new Set());
+    }
   }
-  const busy = git.operationLabel !== null;
+  const busy = git.operationLabel !== null || createdBranch === null;
   const files = hasCurrentFiles ? status.workingTree.files : [];
   const selected = files.filter((file) => !excluded.has(file.path));
   const allSelected = selected.length === files.length;
@@ -98,23 +135,46 @@ export function GitCommitScreen() {
   const commit = async (featureBranch: boolean) => {
     if (!canCommit || target === null || (featureBranch && !git.canChangeBranch)) return;
     dismissKeyboard();
-    const draft: Draft = { refName: selectionBranch, commitMessage: message, excluded };
-    if (key !== null) retainedDrafts.set(key, draft);
+    const submitted: RetainedCommitDraft = {
+      refName: selectionBranch,
+      commitMessage: message,
+      excluded,
+      createdBranch: featureBranch ? null : createdBranch,
+    };
+    if (key !== null) {
+      appAtomRegistry.update(retainedDraftsAtom, (entries) => new Map(entries).set(key, submitted));
+    }
     returnToThread(navigation, threadRef);
     const commitMessage = message.trim();
-    const result = await runThreadGitAction(
-      target,
-      {
-        action: "commit",
-        featureBranch,
-        ...(commitMessage ? { commitMessage } : {}),
-        ...(status?.refName ? { expectedBranch: status.refName } : {}),
-        ...(excluded.size > 0 ? { filePaths: selected.map((file) => file.path) } : {}),
-      },
-      navigation,
-    );
-    if (key !== null && result?.commit.status === "created" && retainedDrafts.get(key) === draft)
-      retainedDrafts.delete(key);
+    let checkedOutBranch: string | undefined;
+    let commitCreated = false;
+    try {
+      const result = await runThreadGitAction(
+        target,
+        {
+          action: "commit",
+          featureBranch,
+          ...(commitMessage ? { commitMessage } : {}),
+          ...(status?.refName ? { expectedBranch: status.refName } : {}),
+          ...(excluded.size > 0 ? { filePaths: selected.map((file) => file.path) } : {}),
+          onProgress: (event) => {
+            if (event.kind === "action_failed") checkedOutBranch = event.createdBranch;
+          },
+        },
+        navigation,
+      );
+      commitCreated = result?.commit.status === "created";
+    } finally {
+      if (key !== null) {
+        appAtomRegistry.update(retainedDraftsAtom, (entries) =>
+          settleRetainedCommitDraft(entries, key, submitted, {
+            commitCreated,
+            checkedOutBranch,
+            priorCreatedBranch: createdBranch,
+          }),
+        );
+      }
+    }
   };
 
   const toggle = (path: string) =>
@@ -148,6 +208,7 @@ export function GitCommitScreen() {
             layout={{ paddingLeft: 16, paddingRight: 16, paddingTop: 8, paddingBottom: 8 }}
           >
             <TextInput
+              key={messageResetKey}
               multiline
               defaultValue={message}
               placeholder={m(msg("Describe your changes…"))}

@@ -3015,7 +3015,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           );
           assert.include(sharedFp("stable.txt") ?? "", ":wt-");
           const fingerprintedGrowing = growingSharedFiles.filter(
-            (name) => sharedFp(name)?.includes(`:wt-${expectedGrowingHash}:`) === true,
+            (name) => sharedFp(name)?.includes(`:wt-${expectedGrowingHash}-`) === true,
           );
           assert.equal(fingerprintedGrowing.length, 8);
           assert.equal(growingSharedFiles.filter((name) => sharedFp(name) === undefined).length, 2);
@@ -3360,7 +3360,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           assert.isUndefined(fpOf("grows-over-cap.txt"));
           assert.include(fpOf("grows-last-byte.txt") ?? "", ":wt-");
           assert.include(fpOf("shrinks.txt") ?? "", ":wt-");
-          assert.include(fpOf("after-refund.txt") ?? "", `:wt-${expectedAfterRefundHash}:`);
+          assert.include(fpOf("after-refund.txt") ?? "", `:wt-${expectedAfterRefundHash}-`);
         }),
     );
 
@@ -3428,21 +3428,25 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
             });
             const commitSub = commitPreview.sources[0]!.files?.find((file) => file.path === "sub");
             assert.isDefined(commitSub?.fingerprint);
-            const [oldMode, newMode, oldOid, newOid, status] = commitSub!.fingerprint!.split(":");
+            const [oldMode, newMode, oldOid, newOidAndConversion, status] =
+              commitSub!.fingerprint!.split(":");
+            const [newOid, conversionHash] = newOidAndConversion!.split("-");
             assert.equal(oldMode, "160000");
             assert.equal(newMode, "160000");
             assert.isTrue(oldOid!.length >= 7 && oldSubSha.startsWith(oldOid!));
             assert.isTrue(newOid!.length >= 7 && newSubSha.startsWith(newOid!));
+            assert.match(conversionHash!, /^[0-9a-f]{16}$/);
             assert.equal(status, "M");
           }),
         ),
     );
 
     it.effect(
-      "changes working-tree fingerprints when .gitattributes or common info/attributes changes and omits them if an attribute file exceeds budget",
+      "changes working-tree fingerprints when attributes, indexed .gitattributes, or conversion config changes and omits them when conversion config exceeds budget",
       () =>
         Effect.gen(function* () {
           const cwd = yield* makeTmpDir();
+          const fileSystem = yield* FileSystem.FileSystem;
           yield* initRepoWithCommit(cwd);
           yield* writeTextFile(cwd, "doc.txt", "before\n");
           yield* writeTextFile(cwd, "nested/child.txt", "before\n");
@@ -3469,13 +3473,13 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
                 ),
               );
 
-          // Without attribute files, fingerprints stay stable and use the plain wt-<hash> form.
+          // Without attribute files, fingerprints stay stable and include the conversion digest.
           const beforeDoc = yield* readFp(cwd, "doc.txt");
           const beforeDocRepeat = yield* readFp(cwd, "doc.txt");
           const beforeChild = yield* readFp(cwd, "nested/child.txt");
           assert.isDefined(beforeDoc);
           assert.equal(beforeDocRepeat, beforeDoc);
-          assert.match(beforeDoc!, /:wt-[0-9a-f]{16}:M$/);
+          assert.match(beforeDoc!, /:wt-[0-9a-f]{16}-[0-9a-f]{16}:M$/);
           assert.isDefined(beforeChild);
 
           // Adding nested/.gitattributes changes nested/child.txt without busting root doc.txt.
@@ -3500,14 +3504,60 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           assert.isDefined(docWithNoIdent);
           assert.notEqual(docWithNoIdent, docWithIdent);
 
-          // Linked worktrees resolve info/attributes through commondir.
+          // Changing filter.<name>.clean in .git/config changes the fingerprint without changing file bytes.
+          yield* writeTextFile(cwd, ".gitattributes", "doc.txt filter=custom\n");
+          const docWithFilterAttr = yield* readFp(cwd, "doc.txt");
+          assert.isDefined(docWithFilterAttr);
+          yield* git(cwd, ["config", "filter.custom.clean", "sed s/before/one/"]);
+          const docWithCleanV1 = yield* readFp(cwd, "doc.txt");
+          assert.isDefined(docWithCleanV1);
+          assert.notEqual(docWithCleanV1, docWithFilterAttr);
+          yield* git(cwd, ["config", "filter.custom.clean", "sed s/before/two/"]);
+          const docWithCleanV2 = yield* readFp(cwd, "doc.txt");
+          assert.isDefined(docWithCleanV2);
+          assert.notEqual(docWithCleanV2, docWithCleanV1);
+
+          // Deleting a staged .gitattributes from the worktree still reflects the indexed rules and updates when the index changes.
+          yield* writeTextFile(cwd, ".gitattributes", "doc.txt binary\n");
+          yield* git(cwd, ["add", ".gitattributes"]);
+          yield* fileSystem.remove(NodePath.join(cwd, ".gitattributes"));
+          const docWithIndexedBinary = yield* readFp(cwd, "doc.txt");
+          assert.isDefined(docWithIndexedBinary);
+
+          yield* writeTextFile(cwd, ".gitattributes", "doc.txt -binary\n");
+          yield* git(cwd, ["add", ".gitattributes"]);
+          yield* fileSystem.remove(NodePath.join(cwd, ".gitattributes"));
+          const docWithIndexedText = yield* readFp(cwd, "doc.txt");
+          assert.isDefined(docWithIndexedText);
+          assert.notEqual(docWithIndexedText, docWithIndexedBinary);
+
+          yield* git(cwd, ["rm", "--cached", ".gitattributes"]);
+          const docAfterIndexAttrsRemoved = yield* readFp(cwd, "doc.txt");
+          assert.isDefined(docAfterIndexAttrsRemoved);
+          assert.notEqual(docAfterIndexAttrsRemoved, docWithIndexedText);
+          assert.notEqual(docAfterIndexAttrsRemoved, docWithIndexedBinary);
+
+          // Editing an external core.attributesFile changes fingerprints without editing .git/config.
+          const externalAttrsDir = yield* makeTmpDir("git-external-attrs-");
+          const externalAttrsPath = NodePath.join(externalAttrsDir, "attributes");
+          yield* writeTextFile(externalAttrsDir, "attributes", "doc.txt ident\n");
+          yield* git(cwd, ["config", "core.attributesFile", externalAttrsPath]);
+          const docWithExternalV1 = yield* readFp(cwd, "doc.txt");
+          assert.isDefined(docWithExternalV1);
+          yield* writeTextFile(externalAttrsDir, "attributes", "doc.txt binary\n");
+          const docWithExternalV2 = yield* readFp(cwd, "doc.txt");
+          assert.isDefined(docWithExternalV2);
+          assert.notEqual(docWithExternalV2, docWithExternalV1);
+          yield* git(cwd, ["config", "--unset", "core.attributesFile"]);
+
+          // Linked worktrees resolve info/attributes through commondir and worktree-local config.
           const worktreeParent = yield* makeTmpDir();
           const linkedCwd = NodePath.join(worktreeParent, "linked");
           yield* git(cwd, ["worktree", "add", "-b", "attrs-wt", linkedCwd]);
           yield* writeTextFile(linkedCwd, "doc.txt", identLine);
           const linkedBeforeInfo = yield* readFp(linkedCwd, "doc.txt");
           assert.isDefined(linkedBeforeInfo);
-          assert.match(linkedBeforeInfo!, /:wt-[0-9a-f]{16}:M$/);
+          assert.match(linkedBeforeInfo!, /:wt-[0-9a-f]{16}-[0-9a-f]{16}:M$/);
 
           yield* writeTextFile(cwd, ".git/info/attributes", "* ident\n");
           const linkedAfterInfo = yield* readFp(linkedCwd, "doc.txt");
@@ -3515,10 +3565,25 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           assert.notEqual(linkedAfterInfo, linkedBeforeInfo);
           assert.match(linkedAfterInfo!, /:wt-[0-9a-f]{16}-[0-9a-f]{16}:M$/);
 
-          // An attribute file exceeding the per-file byte budget omits wt- fingerprints cleanly.
-          yield* writeTextFile(cwd, ".gitattributes", `${"#".repeat(130 * 1024)}\n`);
-          const docWithOversizedAttrs = yield* readFp(cwd, "doc.txt");
-          assert.isUndefined(docWithOversizedAttrs);
+          yield* git(cwd, ["config", "extensions.worktreeConfig", "true"]);
+          yield* git(linkedCwd, ["config", "--worktree", "filter.wt.clean", "cat"]);
+          const linkedAfterWorktreeConfig = yield* readFp(linkedCwd, "doc.txt");
+          assert.isDefined(linkedAfterWorktreeConfig);
+          assert.notEqual(linkedAfterWorktreeConfig, linkedAfterInfo);
+
+          // Conversion config exceeding the per-file byte budget omits wt- fingerprints cleanly.
+          const configPath = NodePath.join(cwd, ".git", "config");
+          const existingConfig = yield* fileSystem.readFileString(configPath);
+          const padSection = [
+            '[diff "oversized"]',
+            ...Array.from(
+              { length: 20 },
+              (_, index) => `\tkey${String(index).padStart(2, "0")} = ${"x".repeat(8 * 1024)}`,
+            ),
+          ].join("\n");
+          yield* fileSystem.writeFileString(configPath, `${existingConfig}\n${padSection}\n`);
+          const docWithOversizedConfig = yield* readFp(cwd, "doc.txt");
+          assert.isUndefined(docWithOversizedConfig);
         }),
     );
 
@@ -3602,7 +3667,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
                 ),
               );
 
-          // Without attribute files, OID-backed and symlink fingerprints use the plain form.
+          // Without attribute files, OID-backed and symlink fingerprints include the conversion hash.
           const stagedBefore = yield* readWorktreeFp("staged.txt");
           const stagedBeforeRepeat = yield* readWorktreeFp("staged.txt");
           const deletedBefore = yield* readWorktreeFp("deleted.txt");
@@ -3616,19 +3681,34 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
 
           assert.isDefined(stagedBefore);
           assert.equal(stagedBeforeRepeat, stagedBefore);
-          assert.match(stagedBefore!, /^100644:100644:[0-9a-f]{7,16}:[0-9a-f]{7,16}:M$/);
+          assert.match(
+            stagedBefore!,
+            /^100644:100644:[0-9a-f]{7,16}:[0-9a-f]{7,16}-[0-9a-f]{16}:M$/,
+          );
           assert.isDefined(deletedBefore);
-          assert.match(deletedBefore!, /^100644:000000:[0-9a-f]{7,16}:0{7,16}:D$/);
+          assert.match(deletedBefore!, /^100644:000000:[0-9a-f]{7,16}:0{7,16}-[0-9a-f]{16}:D$/);
           assert.isDefined(movedBefore);
-          assert.match(movedBefore!, /^100644:100644:[0-9a-f]{7,16}:[0-9a-f]{7,16}:R\d+$/);
+          assert.match(
+            movedBefore!,
+            /^100644:100644:[0-9a-f]{7,16}:[0-9a-f]{7,16}-[0-9a-f]{16}:R\d+$/,
+          );
           assert.isDefined(commitBefore);
           assert.equal(commitBeforeRepeat, commitBefore);
-          assert.match(commitBefore!, /^100644:100644:[0-9a-f]{7,16}:[0-9a-f]{7,16}:M$/);
+          assert.match(
+            commitBefore!,
+            /^100644:100644:[0-9a-f]{7,16}:[0-9a-f]{7,16}-[0-9a-f]{16}:M$/,
+          );
           assert.isDefined(branchBefore);
-          assert.match(branchBefore!, /^100644:100644:[0-9a-f]{7,16}:[0-9a-f]{7,16}:M$/);
+          assert.match(
+            branchBefore!,
+            /^100644:100644:[0-9a-f]{7,16}:[0-9a-f]{7,16}-[0-9a-f]{16}:M$/,
+          );
           if (symlinksSupported) {
             assert.isDefined(linkBefore);
-            assert.match(linkBefore!, /^100644:120000:[0-9a-f]{7,16}:link-[0-9a-f]{16}:T$/);
+            assert.match(
+              linkBefore!,
+              /^100644:120000:[0-9a-f]{7,16}:link-[0-9a-f]{16}-[0-9a-f]{16}:T$/,
+            );
           }
 
           // Attributes under a rename's previousPath directory bust the renamed file only.
@@ -3656,8 +3736,9 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
             stagedWithBinary!,
             /^100644:100644:[0-9a-f]{7,16}:[0-9a-f]{7,16}-[0-9a-f]{16}:M$/,
           );
-          assert.isTrue(
-            stagedWithBinary!.split(":")[3]!.startsWith(`${stagedBefore!.split(":")[3]!}-`),
+          assert.equal(
+            stagedWithBinary!.split(":")[3]!.split("-")[0],
+            stagedBefore!.split(":")[3]!.split("-")[0],
           );
           assert.isDefined(deletedWithBinary);
           assert.notEqual(deletedWithBinary, deletedBefore);
@@ -3668,8 +3749,9 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
             commitWithBinary!,
             /^100644:100644:[0-9a-f]{7,16}:[0-9a-f]{7,16}-[0-9a-f]{16}:M$/,
           );
-          assert.isTrue(
-            commitWithBinary!.split(":")[3]!.startsWith(`${commitBefore!.split(":")[3]!}-`),
+          assert.equal(
+            commitWithBinary!.split(":")[3]!.split("-")[0],
+            commitBefore!.split(":")[3]!.split("-")[0],
           );
           assert.isDefined(branchWithBinary);
           assert.notEqual(branchWithBinary, branchBefore);
@@ -3677,8 +3759,9 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
             branchWithBinary!,
             /^100644:100644:[0-9a-f]{7,16}:[0-9a-f]{7,16}-[0-9a-f]{16}:M$/,
           );
-          assert.isTrue(
-            branchWithBinary!.split(":")[3]!.startsWith(`${branchBefore!.split(":")[3]!}-`),
+          assert.equal(
+            branchWithBinary!.split(":")[3]!.split("-")[0],
+            branchBefore!.split(":")[3]!.split("-")[0],
           );
           if (symlinksSupported) {
             const linkWithBinary = yield* readWorktreeFp("typechange.txt");
@@ -3713,8 +3796,17 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           assert.isDefined(branchWithInfo);
           assert.notEqual(branchWithInfo, branchWithDiff);
 
-          // An oversized attribute file omits OID-backed and symlink fingerprints cleanly.
-          yield* writeTextFile(cwd, ".gitattributes", `${"#".repeat(130 * 1024)}\n`);
+          // Oversized conversion config omits OID-backed and symlink fingerprints cleanly.
+          const configPath = NodePath.join(cwd, ".git", "config");
+          const existingConfig = yield* fileSystem.readFileString(configPath);
+          const padSection = [
+            '[diff "oversized"]',
+            ...Array.from(
+              { length: 20 },
+              (_, index) => `\tkey${String(index).padStart(2, "0")} = ${"x".repeat(8 * 1024)}`,
+            ),
+          ].join("\n");
+          yield* fileSystem.writeFileString(configPath, `${existingConfig}\n${padSection}\n`);
           assert.isUndefined(yield* readWorktreeFp("staged.txt"));
           assert.isUndefined(yield* readWorktreeFp("deleted.txt"));
           assert.isUndefined(yield* readCommitFp("committed.txt"));

@@ -731,18 +731,6 @@ function parseDefaultBranchFromRemoteHeadRef(value: string, remoteName: string):
   return refName.length > 0 && refName !== "HEAD" ? refName : null;
 }
 
-function isMissingPathError(error: PlatformError.PlatformError): boolean {
-  const { reason } = error;
-  return (
-    reason._tag === "NotFound" ||
-    (reason._tag === "BadResource" &&
-      typeof reason.cause === "object" &&
-      reason.cause !== null &&
-      "code" in reason.cause &&
-      reason.cause.code === "ENOTDIR")
-  );
-}
-
 function isMissingGitCwdError(error: GitCommandError): boolean {
   if (!(error.cause instanceof PlatformError.PlatformError)) {
     return false;
@@ -2539,11 +2527,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const currentBranch = needsCurrentBranch
       ? yield* readCurrentBranch("GitVcsDriver.review.currentBranch", cwd)
       : null;
-    return {
-      gitCommonDir: repository.gitCommonDir,
-      worktreeRoot: repository.worktreeRoot,
-      currentBranch,
-    };
+    return { worktreeRoot: repository.worktreeRoot, currentBranch };
   });
 
   const defaultBranchCache = yield* Cache.makeWith(
@@ -6259,11 +6243,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     {
       readonly key: string;
       readonly expiresAt: number;
-      readonly repository: {
-        readonly gitCommonDir: string;
-        readonly worktreeRoot: string;
-        readonly currentBranch: string | null;
-      };
+      readonly repository: { readonly worktreeRoot: string; readonly currentBranch: string | null };
       readonly review: { readonly baseRef: string | null; readonly mergeBase: string | null };
       readonly dirty: ReviewTrackedDiff;
       readonly base: ReviewTrackedDiff;
@@ -6362,30 +6342,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const growthSemaphore = Semaphore.makeUnsafe(1);
     const workingTreeHashCache = new Map<string, Deferred.Deferred<string | null>>();
     const symlinkTargetHashCache = new Map<string, Deferred.Deferred<string | null>>();
-    type GitAttributeFileSnapshot =
-      | { readonly _tag: "absent" }
-      | { readonly _tag: "present"; readonly digest: string }
-      | { readonly _tag: "unreadable" };
-    type DirAttrsState =
-      | { readonly _tag: "none" }
-      | { readonly _tag: "hash"; readonly hash: string }
-      | { readonly _tag: "unreadable" };
     const normalizedCwd = path.resolve(cwd);
-    const infoAttributesPath = path.join(repository.gitCommonDir, "info", "attributes");
-    const gitAttributeFileCache = new Map<string, Deferred.Deferred<GitAttributeFileSnapshot>>();
-    const candidateAttributePathsForDir = (dir: string): ReadonlyArray<string> => {
-      const dirs: Array<string> = [];
-      let current = dir;
-      while (true) {
-        dirs.push(current);
-        if (current === normalizedCwd) break;
-        const parent = path.dirname(current);
-        if (parent === current) break;
-        current = parent;
-      }
-      dirs.reverse();
-      return [...dirs.map((entry) => path.join(entry, ".gitattributes")), infoAttributesPath];
-    };
+    const pathAttributesCache = new Map<string, Deferred.Deferred<string | null>>();
+    const combinedConversionHashCache = new Map<string, string>();
+    let conversionConfigDeferred: Deferred.Deferred<string | null> | undefined;
     const resolveRepoFilePath = (repoRelativePath: string): string | null => {
       const fullPath = path.resolve(normalizedCwd, repoRelativePath);
       const relative = path.relative(normalizedCwd, fullPath);
@@ -6399,31 +6359,152 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       }
       return fullPath;
     };
-    const candidateAttributePathsForDirs = (dirs: ReadonlyArray<string>): ReadonlyArray<string> => {
-      if (dirs.length === 1) return candidateAttributePathsForDir(dirs[0]!);
-      const seen = new Set<string>();
-      const candidates: Array<string> = [];
-      for (const dir of dirs) {
-        for (const attrPath of candidateAttributePathsForDir(dir)) {
-          if (!seen.has(attrPath)) {
-            seen.add(attrPath);
-            candidates.push(attrPath);
-          }
-        }
-      }
-      return candidates;
-    };
     const formatFingerprint = (
       oldTag: string,
       contentTag: string,
-      attrs: DirAttrsState,
+      conversionHash: string,
       status: string,
-    ): string | undefined =>
-      attrs._tag === "unreadable"
-        ? undefined
-        : attrs._tag === "none"
-          ? `${oldTag}:${contentTag}:${status}`
-          : `${oldTag}:${contentTag}-${attrs.hash}:${status}`;
+    ): string => `${oldTag}:${contentTag}-${conversionHash}:${status}`;
+    const parseCheckAttrOutput = (
+      stdout: string,
+      expectedPaths: ReadonlyArray<string>,
+    ): Map<string, string> | null => {
+      if (stdout.length > 0 && !stdout.endsWith("\0")) return null;
+      const fields = stdout.length === 0 ? [] : stdout.slice(0, -1).split("\0");
+      if (fields.length % 3 !== 0) return null;
+      const byPath = new Map<string, Array<string>>();
+      for (const expectedPath of expectedPaths) {
+        byPath.set(expectedPath, []);
+      }
+      for (let index = 0; index < fields.length; index += 3) {
+        const filePath = fields[index]!;
+        const attr = fields[index + 1]!;
+        const value = fields[index + 2]!;
+        const entries = byPath.get(filePath);
+        if (entries === undefined) return null;
+        entries.push(`${attr.length}:${attr}=${value.length}:${value}`);
+      }
+      const encoded = new Map<string, string>();
+      for (const [filePath, entries] of byPath) {
+        entries.sort();
+        encoded.set(filePath, entries.join("\0"));
+      }
+      return encoded;
+    };
+    const readConversionConfig = Effect.fnUntraced(function* () {
+      if (conversionConfigDeferred !== undefined) {
+        return yield* Deferred.await(conversionConfigDeferred);
+      }
+      const deferred = Deferred.makeUnsafe<string | null>();
+      conversionConfigDeferred = deferred;
+      return yield* Effect.gen(function* () {
+        const hostEnv = yield* HostProcess.Environment;
+        // Only `git config` honors `GIT_CONFIG`; `git diff` reads the full config stack.
+        const env: NodeJS.ProcessEnv =
+          hostPlatform === "win32"
+            ? Object.fromEntries(
+                [
+                  ...Object.keys(hostEnv).filter((key) => key.toUpperCase() === "GIT_CONFIG"),
+                  "GIT_CONFIG",
+                ].map((key) => [key, undefined]),
+              )
+            : { GIT_CONFIG: undefined };
+        const result = yield* executeGit(
+          "GitVcsDriver.getReviewDiffPreview.conversionConfig",
+          cwd,
+          ["config", "--includes", "--null", "--get-regexp", "^(core\\.|diff\\.|filter\\.)"],
+          {
+            allowNonZeroExit: true,
+            maxOutputBytes: REVIEW_FILE_FINGERPRINT_MAX_BYTES,
+            env,
+          },
+        ).pipe(Effect.orElseSucceed(() => null));
+        if (result === null || result.stdoutTruncated) return null;
+        // Git exits 1 when no key matches, even if tracing wrote to stderr.
+        if (result.exitCode === 1 && result.stdout === "") return "";
+        if (result.exitCode !== 0) return null;
+        return yield* digest.digest(Digest.sha256, new TextEncoder().encode(result.stdout)).pipe(
+          Effect.map(Hex.encode),
+          Effect.orElseSucceed(() => null),
+        );
+      }).pipe(
+        Effect.tap((value) => Deferred.succeed(deferred, value)),
+        Effect.ensuring(
+          Effect.sync(() => {
+            Deferred.doneUnsafe(deferred, Effect.succeed(null));
+          }),
+        ),
+      );
+    });
+    const readPathAttributes = Effect.fnUntraced(function* (
+      repoPaths: ReadonlyArray<string>,
+      env?: NodeJS.ProcessEnv,
+    ) {
+      const indexScope = env?.GIT_INDEX_FILE ?? "";
+      const cacheKeyFor = (repoPath: string) => `${indexScope}\0${repoPath}`;
+      const missing: Array<readonly [string, Deferred.Deferred<string | null>]> = [];
+      for (const repoPath of repoPaths) {
+        const cacheKey = cacheKeyFor(repoPath);
+        if (!pathAttributesCache.has(cacheKey)) {
+          const deferred = Deferred.makeUnsafe<string | null>();
+          pathAttributesCache.set(cacheKey, deferred);
+          missing.push([repoPath, deferred]);
+        }
+      }
+      if (missing.length > 0) {
+        const missingPaths = missing.map(([repoPath]) => repoPath);
+        yield* Effect.gen(function* () {
+          const result = yield* executeGitWithStableDiagnostics(
+            "GitVcsDriver.getReviewDiffPreview.attributes",
+            cwd,
+            ["check-attr", "--all", "-z", "--stdin"],
+            {
+              allowNonZeroExit: true,
+              stdin: `${missingPaths.join("\0")}\0`,
+              maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES,
+              env,
+            },
+          ).pipe(Effect.orElseSucceed(() => null));
+          if (
+            result === null ||
+            result.exitCode !== 0 ||
+            result.stdoutTruncated ||
+            /(?:^|\n)warning: unable to access /i.test(result.stderr)
+          ) {
+            return;
+          }
+          const parsed = parseCheckAttrOutput(result.stdout, missingPaths);
+          if (parsed === null) return;
+          for (const [repoPath, deferred] of missing) {
+            Deferred.doneUnsafe(deferred, Effect.succeed(parsed.get(repoPath) ?? null));
+          }
+        }).pipe(
+          Effect.ensuring(
+            Effect.sync(() => {
+              for (const [, deferred] of missing) {
+                Deferred.doneUnsafe(deferred, Effect.succeed(null));
+              }
+            }),
+          ),
+        );
+      }
+      const resolved = new Map<string, string | null>();
+      yield* Effect.forEach(
+        repoPaths,
+        (repoPath) => {
+          const deferred = pathAttributesCache.get(cacheKeyFor(repoPath));
+          if (deferred === undefined) {
+            resolved.set(repoPath, null);
+            return Effect.void;
+          }
+          return Deferred.await(deferred).pipe(
+            Effect.tap((value) => Effect.sync(() => resolved.set(repoPath, value))),
+          );
+        },
+        { concurrency: "unbounded" },
+      );
+      return resolved;
+    });
     // Per-file helper covered by the enclosing GitVcsDriver.getReviewDiffPreview.fingerprints span.
     const readBoundedFile = Effect.fnUntraced(function* (
       fullPath: string,
@@ -6473,64 +6554,70 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           }
 
           if (!reachedEof) {
-            const probeReserved = reserveUnreserved(1);
             const probe = new Uint8Array(1);
-            const probeRead = yield* file.read(probe);
-            if (probeRead === 0) {
-              refundOwned(probeReserved);
-            } else {
-              // Charge only what this probe reserved so overflow checks cannot steal from peers.
-              reservation.remaining -= Math.min(reservation.remaining, probeRead);
-              if (totalRead >= REVIEW_FILE_FINGERPRINT_MAX_BYTES) {
+            if (totalRead >= REVIEW_FILE_FINGERPRINT_MAX_BYTES) {
+              const probeRead = yield* file.read(probe);
+              if (probeRead > 0) {
+                const charged = reserveUnreserved(probeRead);
+                reservation.remaining -= Math.min(reservation.remaining, charged);
                 return null;
               }
-              const grewWithinBudget = yield* growthSemaphore.withPermits(1)(
-                Effect.gen(function* () {
-                  if (probeReserved < probeRead) {
-                    const deficit = probeRead - probeReserved;
-                    const deferredReserved = reserveUnreserved(deficit);
-                    if (deferredReserved < deficit) {
-                      refundOwned(deferredReserved);
+            } else {
+              const probeReserved = reserveUnreserved(1);
+              const probeRead = yield* file.read(probe);
+              if (probeRead === 0) {
+                refundOwned(probeReserved);
+              } else {
+                // Charge only what this probe reserved so overflow checks cannot steal from peers.
+                reservation.remaining -= Math.min(reservation.remaining, probeRead);
+                const grewWithinBudget = yield* growthSemaphore.withPermits(1)(
+                  Effect.gen(function* () {
+                    if (probeReserved < probeRead) {
+                      const deficit = probeRead - probeReserved;
+                      const deferredReserved = reserveUnreserved(deficit);
+                      if (deferredReserved < deficit) {
+                        refundOwned(deferredReserved);
+                        return false;
+                      }
+                      reservation.remaining -= deferredReserved;
+                    }
+                    chunks.push(probe.subarray(0, probeRead));
+                    totalRead += probeRead;
+
+                    let growthEof = false;
+                    while (totalRead < REVIEW_FILE_FINGERPRINT_MAX_BYTES) {
+                      const readSize = reserveUnreserved(
+                        Math.min(
+                          REVIEW_FILE_FINGERPRINT_MAX_BYTES - totalRead,
+                          REVIEW_FILE_FINGERPRINT_READ_CHUNK_BYTES,
+                        ),
+                      );
+                      if (readSize === 0) break;
+                      const chunk = new Uint8Array(readSize);
+                      const bytesRead = yield* file.read(chunk);
+                      reservation.remaining -= bytesRead;
+                      refundOwned(readSize - bytesRead);
+                      if (bytesRead === 0) {
+                        growthEof = true;
+                        break;
+                      }
+                      chunks.push(bytesRead === readSize ? chunk : chunk.subarray(0, bytesRead));
+                      totalRead += bytesRead;
+                    }
+                    if (growthEof) return true;
+                    const overflowReserved = reserveUnreserved(1);
+                    const overflowProbe = new Uint8Array(1);
+                    const extra = yield* file.read(overflowProbe);
+                    if (extra > 0) {
+                      reservation.remaining -= Math.min(reservation.remaining, extra);
                       return false;
                     }
-                    reservation.remaining -= deferredReserved;
-                  }
-                  chunks.push(probe.subarray(0, probeRead));
-                  totalRead += probeRead;
-
-                  let growthEof = false;
-                  while (totalRead < REVIEW_FILE_FINGERPRINT_MAX_BYTES) {
-                    const readSize = reserveUnreserved(
-                      Math.min(
-                        REVIEW_FILE_FINGERPRINT_MAX_BYTES - totalRead,
-                        REVIEW_FILE_FINGERPRINT_READ_CHUNK_BYTES,
-                      ),
-                    );
-                    if (readSize === 0) break;
-                    const chunk = new Uint8Array(readSize);
-                    const bytesRead = yield* file.read(chunk);
-                    reservation.remaining -= bytesRead;
-                    refundOwned(readSize - bytesRead);
-                    if (bytesRead === 0) {
-                      growthEof = true;
-                      break;
-                    }
-                    chunks.push(bytesRead === readSize ? chunk : chunk.subarray(0, bytesRead));
-                    totalRead += bytesRead;
-                  }
-                  if (growthEof) return true;
-                  const overflowReserved = reserveUnreserved(1);
-                  const overflowProbe = new Uint8Array(1);
-                  const extra = yield* file.read(overflowProbe);
-                  if (extra > 0) {
-                    reservation.remaining -= Math.min(reservation.remaining, extra);
-                    return false;
-                  }
-                  refundOwned(overflowReserved);
-                  return true;
-                }),
-              );
-              if (!grewWithinBudget) return null;
+                    refundOwned(overflowReserved);
+                    return true;
+                  }),
+                );
+                if (!grewWithinBudget) return null;
+              }
             }
           }
 
@@ -6547,61 +6634,14 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         }),
       ).pipe(Effect.ensuring(Effect.sync(releaseUnusedBudget)));
     });
-    const readGitAttributeFile = Effect.fnUntraced(function* (attrPath: string) {
-      const cached = gitAttributeFileCache.get(attrPath);
-      if (cached !== undefined) return yield* Deferred.await(cached);
-      const deferred = Deferred.makeUnsafe<GitAttributeFileSnapshot>();
-      gitAttributeFileCache.set(attrPath, deferred);
-      return yield* Effect.gen(function* () {
-        const statResult = yield* fileSystem.stat(attrPath).pipe(
-          Effect.map((info) => ({ _tag: "ok" as const, info })),
-          Effect.catch((error) =>
-            Effect.succeed<{ readonly _tag: "absent" } | { readonly _tag: "unreadable" }>(
-              isMissingPathError(error) ? { _tag: "absent" } : { _tag: "unreadable" },
-            ),
-          ),
-        );
-        if (statResult._tag !== "ok") return statResult;
-        if (statResult.info.type === "Directory") return { _tag: "absent" as const };
-        if (statResult.info.type !== "File") return { _tag: "unreadable" as const };
-        const size = Number(statResult.info.size);
-        if (size < 0 || size > REVIEW_FILE_FINGERPRINT_MAX_BYTES || unreservedHashBytes < size) {
-          return { _tag: "unreadable" as const };
-        }
-        unreservedHashBytes -= size;
-        const reservation = { remaining: size };
-        return yield* readBoundedFile(attrPath, reservation).pipe(
-          Effect.flatMap((bytes): Effect.Effect<GitAttributeFileSnapshot> => {
-            if (bytes === null) return Effect.succeed({ _tag: "unreadable" });
-            return digest.digest(Digest.sha256, bytes).pipe(
-              Effect.map((digestBytes): GitAttributeFileSnapshot => ({
-                _tag: "present",
-                digest: Hex.encode(digestBytes),
-              })),
-              Effect.orElseSucceed((): GitAttributeFileSnapshot => ({ _tag: "unreadable" })),
-            );
-          }),
-          Effect.catch((error) =>
-            Effect.succeed<GitAttributeFileSnapshot>(
-              isMissingPathError(error) ? { _tag: "absent" } : { _tag: "unreadable" },
-            ),
-          ),
-          Effect.ensuring(
-            Effect.sync(() => {
-              if (reservation.remaining > 0) {
-                unreservedHashBytes += reservation.remaining;
-                reservation.remaining = 0;
-              }
-            }),
-          ),
-        );
-      }).pipe(
-        Effect.tap((snapshot) => Deferred.succeed(deferred, snapshot)),
-        Effect.ensuring(Deferred.succeed(deferred, { _tag: "unreadable" })),
-      );
-    });
     const attachFileFingerprints = Effect.fn("GitVcsDriver.getReviewDiffPreview.fingerprints")(
-      function* (parsed: ParsedReviewNumstat, options: { readonly comparesWorktree: boolean }) {
+      function* (
+        parsed: ParsedReviewNumstat,
+        options: {
+          readonly comparesWorktree: boolean;
+          readonly env?: NodeJS.ProcessEnv | undefined;
+        },
+      ) {
         if (!input.includeFileFingerprints || input.file !== undefined) {
           return parsed.files;
         }
@@ -6627,14 +6667,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               if (file.previousPath !== null && previousFullPath === null) {
                 return { _tag: "done" as const, file };
               }
-              const fileDir = path.dirname(fullPath);
-              const previousDir = previousFullPath === null ? null : path.dirname(previousFullPath);
-              const attrDirs =
-                previousDir === null || previousDir === fileDir
-                  ? ([fileDir] as const)
-                  : ([fileDir, previousDir] as const);
-              const attrScopeKey =
-                attrDirs.length === 1 ? attrDirs[0] : `${attrDirs[0]}\0${attrDirs[1]}`;
               if (meta.newMode === "000000" || !ZERO_GIT_OID_PATTERN.test(meta.newOid)) {
                 return {
                   _tag: "resolved" as const,
@@ -6642,8 +6674,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                   oldTag,
                   contentTag: meta.newOid.slice(0, 16),
                   status: meta.status,
-                  attrScopeKey,
-                  attrDirs,
                 };
               }
               if (meta.newMode === "120000") {
@@ -6658,8 +6688,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                         oldTag,
                         contentTag: `link-${targetHash}`,
                         status: meta.status,
-                        attrScopeKey,
-                        attrDirs,
                       };
                 }
                 const linkDeferred = Deferred.makeUnsafe<string | null>();
@@ -6682,8 +6710,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                       oldTag,
                       contentTag: `link-${targetHash}`,
                       status: meta.status,
-                      attrScopeKey,
-                      attrDirs,
                     };
               }
               const cached = workingTreeHashCache.get(fullPath);
@@ -6694,8 +6720,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                   oldTag,
                   status: meta.status,
                   fullPath,
-                  attrScopeKey,
-                  attrDirs,
                   deferred: cached,
                 };
               }
@@ -6707,105 +6731,94 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                 oldTag,
                 status: meta.status,
                 fullPath,
-                attrScopeKey,
-                attrDirs,
                 info,
               };
             }),
           { concurrency: 16 },
         );
-        // Include active Git attribute files (.gitattributes ancestors + info/attributes) in all
-        // fingerprints so attribute changes (binary, diff, ident, text, eol, filters) invalidate
-        // cached patches across working-tree, staged, branch-range, and commit comparisons.
-        const attrDirsByScope = new Map<string, ReadonlyArray<string>>();
+        // Include effective Git attributes (worktree/index .gitattributes, info/attributes,
+        // global/system attributes) and conversion/diff config (core.*, diff.*, filter.*) so
+        // attribute or filter changes invalidate cached patches across all comparison sources.
+        const uniqueAttrPaths = new Set<string>();
         for (const entry of inspected) {
           if (entry._tag !== "done") {
-            attrDirsByScope.set(entry.attrScopeKey, entry.attrDirs);
+            uniqueAttrPaths.add(entry.file.path);
+            if (entry.file.previousPath !== null) uniqueAttrPaths.add(entry.file.previousPath);
           }
         }
-        const scopedAttrs = new Map<string, DirAttrsState>();
-        if (attrDirsByScope.size > 0) {
-          const pathsByScope = new Map<string, ReadonlyArray<string>>();
-          const uniqueAttrPaths = new Set<string>();
-          for (const [scopeKey, dirs] of attrDirsByScope) {
-            const candidates = candidateAttributePathsForDirs(dirs);
-            pathsByScope.set(scopeKey, candidates);
-            for (const attrPath of candidates) uniqueAttrPaths.add(attrPath);
-          }
-          const attrSnapshots = new Map<string, GitAttributeFileSnapshot>();
-          yield* Effect.forEach(
-            [...uniqueAttrPaths].toSorted(),
-            (attrPath) =>
-              readGitAttributeFile(attrPath).pipe(
-                Effect.tap((snapshot) => Effect.sync(() => attrSnapshots.set(attrPath, snapshot))),
-              ),
-            { concurrency: 16 },
+        const conversionHashByFile = new Map<ReviewDiffFileStat, string | null>();
+        if (uniqueAttrPaths.size > 0) {
+          const [conversionConfigDigest, pathAttrs] = yield* Effect.all(
+            [
+              readConversionConfig(),
+              readPathAttributes([...uniqueAttrPaths].toSorted(), options.env),
+            ],
+            { concurrency: 2 },
           );
-          const combinedHashCache = new Map<string, string>();
-          for (const [scopeKey, candidates] of pathsByScope) {
-            let unreadable = false;
-            const present: Array<readonly [string, string]> = [];
-            for (const attrPath of candidates) {
-              const snapshot = attrSnapshots.get(attrPath);
-              if (snapshot === undefined || snapshot._tag === "unreadable") {
-                unreadable = true;
-                break;
-              }
-              if (snapshot._tag === "present") {
-                present.push([attrPath, snapshot.digest]);
-              }
+          for (const entry of inspected) {
+            if (entry._tag === "done") continue;
+            if (conversionConfigDigest === null) {
+              conversionHashByFile.set(entry.file, null);
+              continue;
             }
-            if (unreadable) {
-              scopedAttrs.set(scopeKey, { _tag: "unreadable" });
-            } else if (present.length === 0) {
-              scopedAttrs.set(scopeKey, { _tag: "none" });
-            } else {
-              const payload = present
-                .map(([attrPath, fileDigest]) => `${attrPath.length}:${attrPath}:${fileDigest}`)
-                .join("\0");
-              let hash = combinedHashCache.get(payload);
-              if (hash === undefined) {
-                const digested = yield* digest
-                  .digest(Digest.sha256, new TextEncoder().encode(payload))
-                  .pipe(
-                    Effect.map((bytes) => Hex.encode(bytes).slice(0, 16)),
-                    Effect.orElseSucceed(() => null),
-                  );
-                if (digested === null) {
-                  scopedAttrs.set(scopeKey, { _tag: "unreadable" });
-                  continue;
-                }
-                hash = digested;
-                combinedHashCache.set(payload, hash);
-              }
-              scopedAttrs.set(scopeKey, { _tag: "hash", hash });
+            const fileAttrs = pathAttrs.get(entry.file.path) ?? null;
+            const previousAttrs =
+              entry.file.previousPath === null
+                ? null
+                : (pathAttrs.get(entry.file.previousPath) ?? null);
+            if (
+              fileAttrs === null ||
+              (entry.file.previousPath !== null && previousAttrs === null)
+            ) {
+              conversionHashByFile.set(entry.file, null);
+              continue;
             }
+            const payload =
+              entry.file.previousPath === null
+                ? `cfg:${conversionConfigDigest}\0p:${fileAttrs}`
+                : `cfg:${conversionConfigDigest}\0p:${fileAttrs}\0prev:${previousAttrs}`;
+            let hash = combinedConversionHashCache.get(payload);
+            if (hash === undefined) {
+              const digested = yield* digest
+                .digest(Digest.sha256, new TextEncoder().encode(payload))
+                .pipe(
+                  Effect.map((bytes) => Hex.encode(bytes).slice(0, 16)),
+                  Effect.orElseSucceed(() => null),
+                );
+              if (digested === null) {
+                conversionHashByFile.set(entry.file, null);
+                continue;
+              }
+              hash = digested;
+              combinedConversionHashCache.set(payload, hash);
+            }
+            conversionHashByFile.set(entry.file, hash);
           }
         }
         // Allocate the shared content-hash byte budget in deterministic file order; files above
         // the budget omit a fingerprint rather than falling back to lossy size+mtime metadata.
         const planned = inspected.map((entry) => {
           if (entry._tag === "done") return entry;
-          const attrs = scopedAttrs.get(entry.attrScopeKey) ?? {
-            _tag: "unreadable" as const,
-          };
-          if (attrs._tag === "unreadable") {
+          const conversionHash = conversionHashByFile.get(entry.file) ?? null;
+          if (conversionHash === null) {
             return { _tag: "done" as const, file: entry.file };
           }
           if (entry._tag === "resolved") {
-            const fingerprint = formatFingerprint(
-              entry.oldTag,
-              entry.contentTag,
-              attrs,
-              entry.status,
-            );
             return {
               _tag: "done" as const,
-              file: fingerprint === undefined ? entry.file : { ...entry.file, fingerprint },
+              file: {
+                ...entry.file,
+                fingerprint: formatFingerprint(
+                  entry.oldTag,
+                  entry.contentTag,
+                  conversionHash,
+                  entry.status,
+                ),
+              },
             };
           }
           if (entry._tag === "cached") {
-            return { ...entry, attrs };
+            return { ...entry, conversionHash };
           }
           const cached = workingTreeHashCache.get(entry.fullPath);
           if (cached !== undefined) {
@@ -6815,7 +6828,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               oldTag: entry.oldTag,
               status: entry.status,
               fullPath: entry.fullPath,
-              attrs,
+              conversionHash,
               deferred: cached,
             };
           }
@@ -6837,7 +6850,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             oldTag: entry.oldTag,
             status: entry.status,
             fullPath: entry.fullPath,
-            attrs,
+            conversionHash,
             reservation: { remaining: size },
             deferred,
           };
@@ -6850,13 +6863,15 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               return Deferred.await(entry.deferred).pipe(
                 Effect.map((contentHash): ReviewDiffFileStat => {
                   if (contentHash === null) return entry.file;
-                  const fingerprint = formatFingerprint(
-                    entry.oldTag,
-                    `wt-${contentHash}`,
-                    entry.attrs,
-                    entry.status,
-                  );
-                  return fingerprint === undefined ? entry.file : { ...entry.file, fingerprint };
+                  return {
+                    ...entry.file,
+                    fingerprint: formatFingerprint(
+                      entry.oldTag,
+                      `wt-${contentHash}`,
+                      entry.conversionHash,
+                      entry.status,
+                    ),
+                  };
                 }),
               );
             }
@@ -6873,13 +6888,15 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               Effect.ensuring(Deferred.succeed(entry.deferred, null)),
               Effect.map((contentHash): ReviewDiffFileStat => {
                 if (contentHash === null) return entry.file;
-                const fingerprint = formatFingerprint(
-                  entry.oldTag,
-                  `wt-${contentHash}`,
-                  entry.attrs,
-                  entry.status,
-                );
-                return fingerprint === undefined ? entry.file : { ...entry.file, fingerprint };
+                return {
+                  ...entry.file,
+                  fingerprint: formatFingerprint(
+                    entry.oldTag,
+                    `wt-${contentHash}`,
+                    entry.conversionHash,
+                    entry.status,
+                  ),
+                };
               }),
             );
           },
@@ -6980,6 +6997,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           ref,
           files: yield* attachFileFingerprints(parseReviewNumstatWithMeta(result.stdout), {
             comparesWorktree: true,
+            env,
           }),
         };
       }
@@ -6995,6 +7013,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           ref: emptyTree,
           files: yield* attachFileFingerprints(parseReviewNumstatWithMeta(stdout), {
             comparesWorktree: true,
+            env,
           }),
         };
       }
