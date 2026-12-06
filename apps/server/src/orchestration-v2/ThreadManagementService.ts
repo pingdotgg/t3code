@@ -1166,11 +1166,45 @@ const make = Effect.gen(function* () {
     });
     const untilDelegatedWorkSettled = input.untilDelegatedWorkSettled === true;
     const delegatedWorkResult = Effect.gen(function* () {
-      const records = yield* getProjectThreadRecords(
+      const all = yield* getProjectThreadRecords(
         input,
         ["runs", "messages", "subagents", "providerThreads"],
         { messageRoles: ["user"], monitorNotificationsOnly: true },
       );
+      // A run's work is its own tasks and the wakes they lead to, not a message sent to the thread
+      // after it: a follow-up queued behind would otherwise hold it until the whole queue drains.
+      const laterRunIds = all.runs.flatMap((run) =>
+        input.runId !== undefined &&
+        run.ordinal > selectedRun.ordinal &&
+        run.restartContinuationOfRunId === undefined
+          ? [run.id]
+          : [],
+      );
+      const sent = new Set(
+        laterRunIds.length === 0
+          ? []
+          : (yield* getProjectThreadRecords(input, ["messages"], {
+              messageRoles: ["user"],
+              messageRunIds: laterRunIds,
+            })).messages.flatMap((message) =>
+              message.runId !== null &&
+              message.notification === undefined &&
+              message.delegatedCompletion === undefined
+                ? [message.runId]
+                : [],
+            ),
+      );
+      const kept = (runId: RunId | null | undefined) => runId == null || !sent.has(runId);
+      const records = {
+        ...all,
+        runs: all.runs.filter((run) => kept(run.id)),
+        messages: all.messages.filter((message) => kept(message.runId)),
+        subagents: all.subagents.filter((task) => kept(task.runId)),
+        providerThreads: all.providerThreads.map((thread) => ({
+          ...thread,
+          pendingBackgroundTasks: thread.pendingBackgroundTasks?.filter((task) => kept(task.runId)),
+        })),
+      };
       const progress = delegatedTaskProgress(records);
       // A thread rolled back past all its work, with nothing left running, has no answer to wait for.
       if (
@@ -1179,10 +1213,15 @@ const make = Effect.gen(function* () {
       ) {
         return latestRun(records);
       }
-      if (progress.state !== "result_available") return undefined;
-      const pending = yield* orchestrator
-        .delegatedTaskResultPending(input.threadId)
-        .pipe(Effect.mapError(loadError));
+      if (progress.state !== "result_available" || progress.resultRun === undefined)
+        return undefined;
+      // The thread-wide check would count the sends left out above.
+      const pending =
+        sent.size === 0
+          ? yield* orchestrator
+              .delegatedTaskResultPending(input.threadId)
+              .pipe(Effect.mapError(loadError))
+          : yield* orchestrator.restartContinuationPending(progress.resultRun);
       return pending ? undefined : progress.resultRun;
     });
     const evaluate = Effect.fn("orchestrationV2.threadManagement.evaluate")(function* (

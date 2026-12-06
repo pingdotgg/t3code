@@ -606,6 +606,91 @@ it.effect("waitForThread can wait past an ended run for the thread's delegated w
   }),
 );
 
+it.effect("a run's delegated work does not include a message queued behind it", () =>
+  Effect.gen(function* () {
+    const projectId = ProjectId.make("project:thread-management:wait-queued");
+    const threadId = ThreadId.make("thread:thread-management:wait-queued");
+    const runId = RunId.make("run:thread-management:wait-queued");
+    const queuedRunId = RunId.make("run:thread-management:wait-queued:queued");
+    const wakeRunId = RunId.make("run:thread-management:wait-queued:wake");
+    const subscribed = yield* Deferred.make<void>();
+    const events = yield* Queue.unbounded<OrchestrationV2StoredEvent>();
+    const at = (seconds: number) => DateTime.makeUnsafe(seconds * 1_000);
+    const run = (id: RunId, ordinal: number, status: OrchestrationV2Run["status"], end: number) =>
+      ({
+        id,
+        ordinal,
+        status,
+        startedAt: status === "queued" ? null : at(end - 1),
+        completedAt: status === "completed" ? at(end) : null,
+      }) as unknown as OrchestrationV2Run;
+    // The run ended; another message was sent to the thread and waits behind it.
+    let runs = [run(runId, 1, "completed", 1), run(queuedRunId, 2, "queued", 0)];
+    let messages: Array<object> = [{ runId: queuedRunId, role: "user", createdBy: "agent" }];
+    let subagents: Array<object> = [];
+    const stored = (sequence: number, event: object) =>
+      ({ sequence, event: { threadId, ...event } }) as unknown as OrchestrationV2StoredEvent;
+    const layerTest = ThreadManagementService.layer.pipe(
+      Layer.provide(Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({})),
+      Layer.provide(
+        Layer.mock(Orchestrator.OrchestratorV2)({
+          getThreadEventSequence: () => Effect.succeed(0),
+          restartContinuationPending: () => Effect.succeed(false),
+          delegatedTaskResultPending: () => Effect.succeed(false),
+          streamStoredEventsFrom: (input) =>
+            input?.eventType === "subagent.updated"
+              ? Stream.fromEffect(Deferred.succeed(subscribed, undefined)).pipe(
+                  Stream.drain,
+                  Stream.concat(Stream.fromQueue(events)),
+                )
+              : Stream.never,
+          getThreadRecords: (_threadId, _fields, filter) =>
+            Effect.sync(
+              () =>
+                ({
+                  thread: { id: threadId, projectId, deletedAt: null },
+                  runs,
+                  // Only a read of the runs' own messages sees the send; the other reads monitor notices.
+                  messages: filter?.messageRunIds === undefined ? [] : messages,
+                  subagents,
+                  providerThreads: [],
+                }) as unknown as OrchestrationV2ThreadProjection,
+            ),
+        }),
+      ),
+      Layer.provide(ServerSettings.layerTest()),
+      Layer.provide(layerReceiptsTest),
+    );
+    const service = yield* ThreadManagementService.ThreadManagementService.pipe(
+      Effect.provide(layerTest),
+    );
+    const wait = {
+      projectId,
+      threadId,
+      runId,
+      timeoutMs: 60 * 60 * 1_000,
+      untilDelegatedWorkSettled: true,
+    };
+    expect(yield* service.waitForThread(wait)).toMatchObject({
+      timedOut: false,
+      resultRun: { id: runId, status: "completed" },
+    });
+
+    // A task the run delegated still holds it, and its wake answers, ahead of the queued send.
+    subagents = [{ runId, status: "running" }];
+    const fiber = yield* service.waitForThread(wait).pipe(Effect.forkChild);
+    yield* Effect.raceFirst(Deferred.await(subscribed), Fiber.await(fiber));
+    subagents = [{ runId, status: "completed" }];
+    runs = [...runs, run(wakeRunId, 3, "completed", 3)];
+    messages = [...messages, { runId: wakeRunId, role: "user", delegatedCompletion: {} }];
+    yield* Queue.offer(events, stored(1, { type: "subagent.updated", payload: {} }));
+    expect(yield* Fiber.join(fiber)).toMatchObject({
+      timedOut: false,
+      resultRun: { id: wakeRunId, status: "completed" },
+    });
+  }),
+);
+
 it.effect(
   "a turn that ended without its result is waited past, and a later turn answers for it",
   () =>

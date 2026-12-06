@@ -900,19 +900,6 @@ const make = Effect.gen(function* () {
           Option.isSome(ended) ? Effect.succeed({ endedHere: true } as const) : Effect.never,
         ),
       );
-    // A follow-up shares the thread there with the task that launched it.
-    const followsUp = yield* threads
-      .getThreadRecords(parentThreadId, ["subagents"])
-      .pipe(
-        Effect.map(({ subagents }) =>
-          subagents.some(
-            (other) =>
-              other.id !== taskId &&
-              other.remoteChild?.environmentId === remote.environmentId &&
-              other.remoteChild.threadId === remote.threadId,
-          ),
-        ),
-      );
     const pending = task.status === "pending";
     const waited = yield* forwarding
       .waitForThread(scope, remote.environmentId, {
@@ -920,10 +907,10 @@ const make = Effect.gen(function* () {
         ...(remote.runId === undefined ? {} : { runId: remote.runId }),
         // A wait there ends only with the run, so a queued one is looked at again soon to see it start.
         timeoutMs: pending ? PENDING_WAIT_MS : FOLLOW_WAIT_MS,
-        // A thread there whose run ended may still be waiting on its own tasks to wake it for
-        // the answer, which the launching task here waits for too. A follow-up ends with its
-        // own run, as one to a child here does. An older peer ignores this.
-        untilDelegatedWorkSettled: !followsUp,
+        // A thread there whose run ended may still be waiting on its own
+        // tasks to wake it for the answer, which a task here waits for too.
+        // An older peer ignores this and reports the run alone.
+        untilDelegatedWorkSettled: true,
       })
       .pipe(Effect.raceFirst(endedHere));
     // The next look reads the result and stops it there.
