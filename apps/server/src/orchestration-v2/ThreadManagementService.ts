@@ -1899,7 +1899,10 @@ const make = Effect.gen(function* () {
   )(
     function* (input) {
       const records = yield* orchestrator
-        .getThreadRecords(input.threadId, ["turnItems", "runs", "providerThreads"])
+        .getThreadRecords(input.threadId, ["turnItems", "runs", "providerThreads"], {
+          turnItemTypes: ["command_execution"],
+          turnItemStatuses: ["running"],
+        })
         .pipe(
           Effect.mapError(
             (cause) =>

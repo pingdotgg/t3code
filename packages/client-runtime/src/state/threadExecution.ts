@@ -500,6 +500,9 @@ export function canResumeThread(
  * Whether a running foreground command item can be moved to the background by the user.
  * Matches ThreadManagementService.backgroundCommand so clients hide the control when it cannot act.
  */
+/** Most commands finish within this; showing the action sooner makes it flash beside quick ones. */
+export const BACKGROUND_COMMAND_REVEAL_MS = 2_000;
+
 export function canBackgroundCommandItem(
   projection:
     | Pick<

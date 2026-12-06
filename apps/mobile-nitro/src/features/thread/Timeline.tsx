@@ -12,6 +12,7 @@ import {
 } from "@t3tools/client-runtime/state/subagent-display";
 import { isActiveSubagentStatus } from "@t3tools/client-runtime/state/subagentRuntime";
 import {
+  BACKGROUND_COMMAND_REVEAL_MS,
   canBackgroundCommandItem,
   notificationChildThreadId,
 } from "@t3tools/client-runtime/state/thread-execution";
@@ -1056,8 +1057,13 @@ function BackgroundCommandAction(props: {
     canBackgroundCommandItem(thread?.projection, props.itemId),
   );
   const [busy, setBusy] = useState(false);
+  const [revealed, setRevealed] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setRevealed(true), BACKGROUND_COMMAND_REVEAL_MS);
+    return () => clearTimeout(timer);
+  }, []);
 
-  if (!supported || !permitted || !eligible) return null;
+  if (!supported || !permitted || !eligible || !revealed) return null;
 
   const trigger = async () => {
     if (busy) return;

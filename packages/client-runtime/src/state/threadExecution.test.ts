@@ -445,8 +445,8 @@ describe("isBackgroundWorkStopPending", () => {
 });
 
 describe("canBackgroundCommandItem", () => {
-  const runningRun = run("run-bg-cmd", 1, "running");
-  const providerThreadId = runningRun.providerThreadId!;
+  const providerThreadId = ProviderThreadId.make("provider-thread-bg-cmd");
+  const runningRun = { ...run("run-bg-cmd", 1, "running"), providerThreadId };
   const sessionId = ProviderSessionId.make("session-claude");
   const itemId = TurnItemId.make("item-bg-cmd");
   const baseCommand = {

@@ -16846,11 +16846,12 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           }) {
             const liveQuery = yield* Ref.get(queryContext);
             const turn = yield* Ref.get(activeTurn);
-            const nativeThreadId = providerThread.nativeThreadRef?.nativeId;
+            const requestedNativeThreadId = providerThread.nativeThreadRef?.nativeId;
+            if (requestedNativeThreadId == null) return false;
+            const nativeThreadId = resolveAdoptedNativeThreadId(requestedNativeThreadId);
             if (
               liveQuery === null ||
               liveQuery.stopping ||
-              nativeThreadId == null ||
               liveQuery.nativeThreadId !== nativeThreadId ||
               turn === null ||
               turn.nativeThreadId !== nativeThreadId

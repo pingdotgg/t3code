@@ -66,7 +66,10 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { canBackgroundCommandItem } from "@t3tools/client-runtime/state/thread-execution";
+import {
+  BACKGROUND_COMMAND_REVEAL_MS,
+  canBackgroundCommandItem,
+} from "@t3tools/client-runtime/state/thread-execution";
 import { workspacePreparationRetryRunIds } from "@t3tools/client-runtime/state/turn-item-presentation";
 import * as Dialog from "../../components/ui/Dialog";
 import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
@@ -882,8 +885,14 @@ function BackgroundCommandButton(props: {
     "background command",
   );
   const [busy, setBusy] = useState(false);
+  const [revealed, setRevealed] = useState(false);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- holds the action back so it does not flash beside commands that finish within 2s
+  useEffect(() => {
+    const timer = setTimeout(() => setRevealed(true), BACKGROUND_COMMAND_REVEAL_MS);
+    return () => clearTimeout(timer);
+  }, []);
 
-  if (!supported || !permitted || !eligible) return null;
+  if (!supported || !permitted || !eligible || !revealed) return null;
 
   const handlePress = async () => {
     if (busy) return;
@@ -903,15 +912,23 @@ function BackgroundCommandButton(props: {
   };
 
   return (
-    <View className="shrink-0">
-      <Button
-        label={busy ? gt`Backgrounding...` : gt`Run in background`}
-        size="compact"
-        tone="secondary"
-        disabled={busy}
-        onPress={() => void handlePress()}
-      />
-    </View>
+    <Pressable
+      accessibilityRole="button"
+      accessibilityState={{ disabled: busy, busy }}
+      disabled={busy}
+      hitSlop={8}
+      className="shrink-0 active:opacity-70"
+      onPress={() => void handlePress()}
+    >
+      <Text
+        className={cn(
+          "pr-1 font-t3-medium text-sm",
+          busy ? "text-foreground-muted" : "text-primary",
+        )}
+      >
+        {busy ? gt`Backgrounding...` : gt`Run in background`}
+      </Text>
+    </Pressable>
   );
 }
 
