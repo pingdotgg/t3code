@@ -40,14 +40,11 @@ import { resolveSymlinkTarget } from "@t3tools/shared/symlink";
 import { fromJsonStringPretty, fromLenientJson } from "@t3tools/shared/schemaJson";
 import {
   DEFAULT_KEYBINDINGS,
-  collectKeybindingWhenIdentifiers,
+  mergeWithDefaultKeybindings,
   compileResolvedKeybindingRule,
   compileResolvedKeybindingsConfig,
-  evaluateKeybindingWhenNode,
-  mergeWithDefaultKeybindings,
   parseKeybindingShortcut,
   parseKeybindingWhenExpression,
-  shortcutConflictKey,
 } from "@t3tools/shared/keybindings";
 
 export const ResolvedKeybindingFromConfig = KeybindingRule.pipe(
@@ -101,34 +98,26 @@ function isSameKeybindingRule(left: KeybindingRule, right: KeybindingRule): bool
   return keybindingRuleIdentity(left) === keybindingRuleIdentity(right);
 }
 
-function requireDefaultKeybinding(command: KeybindingRule["command"], key: string): KeybindingRule {
+function defaultKeybinding(command: KeybindingRule["command"], key: string): KeybindingRule {
   const rule = DEFAULT_KEYBINDINGS.find((entry) => entry.command === command && entry.key === key);
-  if (!rule) {
-    throw new Error(`Missing default keybinding ${command} (${key})`);
-  }
+  if (!rule) throw new Error(`Missing default keybinding ${command} (${key})`);
   return rule;
 }
 
 const LATE_DEFAULT_KEYBINDINGS: ReadonlyArray<{
   readonly id: string;
   readonly alongside: KeybindingRule;
-  readonly after?: ReadonlyArray<KeybindingRule>;
   readonly rule: KeybindingRule;
 }> = [
   {
     id: "composer.sendBackground:mod+enter",
-    alongside: requireDefaultKeybinding("composer.sendBackground", "mod+alt+enter"),
-    rule: requireDefaultKeybinding("composer.sendBackground", "mod+enter"),
+    alongside: defaultKeybinding("composer.sendBackground", "mod+alt+enter"),
+    rule: defaultKeybinding("composer.sendBackground", "mod+enter"),
   },
   {
     id: "thread.steerQueuedMessage:ctrl+enter",
-    alongside: requireDefaultKeybinding("thread.steerQueuedMessage", "mod+shift+enter"),
-    after: [
-      requireDefaultKeybinding("composer.sendAlternate", "mod+enter"),
-      requireDefaultKeybinding("composer.sendBackground", "mod+enter"),
-      requireDefaultKeybinding("composer.sendAndNextThread", "mod+enter"),
-    ],
-    rule: requireDefaultKeybinding("thread.steerQueuedMessage", "ctrl+enter"),
+    alongside: defaultKeybinding("thread.steerQueuedMessage", "mod+shift+enter"),
+    rule: defaultKeybinding("thread.steerQueuedMessage", "ctrl+enter"),
   },
 ];
 
@@ -147,54 +136,6 @@ function hasSameShortcutContext(left: KeybindingRule, right: KeybindingRule): bo
   const rightContext = keybindingShortcutContext(right);
   if (!leftContext || !rightContext) return false;
   return leftContext === rightContext;
-}
-
-function whenConditionsOverlap(
-  leftWhen: string | undefined,
-  rightWhen: string | undefined,
-  isMac: boolean,
-): boolean {
-  const leftAst = leftWhen === undefined ? undefined : parseKeybindingWhenExpression(leftWhen);
-  const rightAst = rightWhen === undefined ? undefined : parseKeybindingWhenExpression(rightWhen);
-  if ((leftWhen !== undefined && !leftAst) || (rightWhen !== undefined && !rightAst)) {
-    return true;
-  }
-  const variables = new Set<string>();
-  collectKeybindingWhenIdentifiers(leftAst, variables);
-  collectKeybindingWhenIdentifiers(rightAst, variables);
-  variables.delete("true");
-  variables.delete("false");
-  variables.delete("isMac");
-  if (variables.size > 8) return true;
-  const names = [...variables];
-  const env = new Map<string, boolean>([["isMac", isMac]]);
-  const lookup = (name: string) => env.get(name) ?? false;
-  const total = 1 << names.length;
-  for (let mask = 0; mask < total; mask += 1) {
-    for (let index = 0; index < names.length; index += 1) {
-      env.set(names[index]!, ((mask >> index) & 1) === 1);
-    }
-    if (
-      evaluateKeybindingWhenNode(leftAst, lookup) &&
-      evaluateKeybindingWhenNode(rightAst, lookup)
-    ) {
-      return true;
-    }
-  }
-  return false;
-}
-
-function rulesOverlap(left: KeybindingRule, right: KeybindingRule): boolean {
-  const leftShortcut = parseKeybindingShortcut(left.key);
-  const rightShortcut = parseKeybindingShortcut(right.key);
-  if (!leftShortcut || !rightShortcut) return false;
-  return (
-    (shortcutConflictKey(leftShortcut, "MacIntel") ===
-      shortcutConflictKey(rightShortcut, "MacIntel") &&
-      whenConditionsOverlap(left.when, right.when, true)) ||
-    (shortcutConflictKey(leftShortcut, "Linux") === shortcutConflictKey(rightShortcut, "Linux") &&
-      whenConditionsOverlap(left.when, right.when, false))
-  );
 }
 
 function keybindingRuleFromInput(input: ServerRemoveKeybindingInput): KeybindingRule {
@@ -571,10 +512,6 @@ const make = Effect.gen(function* () {
       const customConfig = runtimeConfig.keybindings;
       const existingCommands = new Set(customConfig.map((entry) => entry.command));
       const missingDefaults: KeybindingRule[] = [];
-      const insertedDefaults: Array<{
-        readonly rule: KeybindingRule;
-        readonly anchors: ReadonlyArray<KeybindingRule>;
-      }> = [];
       const shortcutConflictWarnings: Array<{
         defaultCommand: KeybindingRule["command"];
         conflictingCommand: KeybindingRule["command"];
@@ -597,19 +534,9 @@ const make = Effect.gen(function* () {
           });
           continue;
         }
-        const anchoredLateDefault = LATE_DEFAULT_KEYBINDINGS.find(
-          (late) => late.after !== undefined && isSameKeybindingRule(late.rule, defaultRule),
-        );
-        if (anchoredLateDefault?.after !== undefined) {
-          insertedDefaults.push({
-            rule: defaultRule,
-            anchors: [anchoredLateDefault.alongside, ...anchoredLateDefault.after],
-          });
-        } else {
-          missingDefaults.push(defaultRule);
-        }
+        missingDefaults.push(defaultRule);
       }
-      for (const { alongside, after, rule } of pendingLateDefaults) {
+      for (const { alongside, rule } of pendingLateDefaults) {
         if (
           customConfig.some((entry) => isSameKeybindingRule(entry, alongside)) &&
           !customConfig.some(
@@ -618,11 +545,7 @@ const make = Effect.gen(function* () {
               isSameKeybindingRule(entry, { ...rule, when: "false" }),
           )
         ) {
-          if (after !== undefined) {
-            insertedDefaults.push({ rule, anchors: [alongside, ...after] });
-          } else {
-            missingDefaults.push(rule);
-          }
+          missingDefaults.push(rule);
         }
       }
       for (const conflict of shortcutConflictWarnings) {
@@ -635,7 +558,7 @@ const make = Effect.gen(function* () {
           reason: "shortcut context already used by existing rule",
         });
       }
-      if (missingDefaults.length > 0 || insertedDefaults.length > 0) {
+      if (missingDefaults.length > 0) {
         const matchingDefaults = Array.filterMap(DEFAULT_KEYBINDINGS, (defaultRule) =>
           customConfig.some((entry) => isSameKeybindingRule(entry, defaultRule))
             ? Result.succeed(defaultRule.command)
@@ -651,13 +574,8 @@ const make = Effect.gen(function* () {
 
       // Put defaults before persisted rules so custom shortcuts win overlapping conditions.
       const availableSlots = Math.max(0, MAX_KEYBINDINGS_COUNT - customConfig.length);
-      const defaultsToPrepend = missingDefaults.slice(0, availableSlots);
-      const remainingSlots = Math.max(0, availableSlots - defaultsToPrepend.length);
-      const anchoredDefaultsToInsert = insertedDefaults.slice(0, remainingSlots);
-      const skippedDefaults = [
-        ...missingDefaults.slice(defaultsToPrepend.length),
-        ...insertedDefaults.slice(anchoredDefaultsToInsert.length).map((entry) => entry.rule),
-      ];
+      const defaultsToAppend = missingDefaults.slice(0, availableSlots);
+      const skippedDefaults = missingDefaults.slice(availableSlots);
       if (skippedDefaults.length > 0) {
         yield* Effect.logWarning("skipping default keybinding backfill at max entries", {
           path: keybindingsConfigPath,
@@ -665,36 +583,11 @@ const make = Effect.gen(function* () {
           commands: skippedDefaults.map((rule) => rule.command),
         });
       }
-      if (defaultsToPrepend.length > 0 || anchoredDefaultsToInsert.length > 0) {
-        const nextConfig: KeybindingRule[] = [...defaultsToPrepend, ...customConfig];
-        for (const { rule, anchors } of anchoredDefaultsToInsert) {
-          let insertIndex = -1;
-          let firstOverlappingCustomIndex = -1;
-          for (let index = 0; index < nextConfig.length; index += 1) {
-            const entry = nextConfig[index];
-            if (!entry) continue;
-            if (anchors.some((anchor) => isSameKeybindingRule(entry, anchor))) {
-              insertIndex = index;
-            }
-            if (
-              firstOverlappingCustomIndex === -1 &&
-              !DEFAULT_KEYBINDINGS.some((defaultRule) =>
-                isSameKeybindingRule(entry, defaultRule),
-              ) &&
-              rulesOverlap(entry, rule)
-            ) {
-              firstOverlappingCustomIndex = index;
-            }
-          }
-          if (firstOverlappingCustomIndex !== -1 && insertIndex >= firstOverlappingCustomIndex) {
-            insertIndex = firstOverlappingCustomIndex - 1;
-          }
-          nextConfig.splice(insertIndex + 1, 0, rule);
-        }
-        yield* writeConfigAtomically(nextConfig);
+      if (defaultsToAppend.length > 0) {
+        yield* writeConfigAtomically([...defaultsToAppend, ...customConfig]);
       }
       const settledLateDefaults = pendingLateDefaults.filter(
-        (late) => !skippedDefaults.some((skipped) => isSameKeybindingRule(skipped, late.rule)),
+        (late) => !skippedDefaults.includes(late.rule),
       );
       if (settledLateDefaults.length > 0) {
         yield* recordAppliedMigrations([

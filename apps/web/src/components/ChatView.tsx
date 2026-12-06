@@ -3501,16 +3501,28 @@ export default function ChatView(props: ChatViewProps) {
       })
       .finally(() => pendingDraftWork.end(draftKey));
   });
+  const steerShortcuts = effectiveShortcutsForCommand(keybindings, "thread.steerQueuedMessage", {
+    context: { terminalFocus: false },
+  });
+  const steerShortcut =
+    (steerShortcuts[0]?.key === "enter" && steerShortcuts[0].modKey && steerShortcuts[0].shiftKey
+      ? steerShortcuts.find(
+          (shortcut) =>
+            shortcut.key === "enter" &&
+            shortcut.ctrlKey &&
+            !shortcut.metaKey &&
+            !shortcut.shiftKey &&
+            !shortcut.altKey,
+        )
+      : undefined) ??
+    steerShortcuts[0] ??
+    null;
   const queuedRunsControl =
     isServerThread && activeThread ? (
       <>
         <QueuedRunsControl
           ref={queuedRunsControlRef}
-          steerShortcut={
-            effectiveShortcutsForCommand(keybindings, "thread.steerQueuedMessage", {
-              context: { terminalFocus: false },
-            })[0] ?? null
-          }
+          steerShortcut={steerShortcut}
           editShortcutLabel={shortcutLabelForCommand(keybindings, "thread.editQueuedMessage", {
             context: { composerFocus: true },
           })}

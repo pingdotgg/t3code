@@ -2495,10 +2495,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     }
     if (
       options?.fromShortcut &&
-      // Send-and-next shares Mod+Shift+Enter with the queue shortcut when sending needs a modifier.
+      // Send-and-next shares Mod+Shift+Enter with the queue shortcut when sending needs a modifier,
+      // and migrated non-Mac configs keep composer Mod+Enter after prepended Ctrl+Enter.
       ((submissionIntent === "next" &&
-        composerRequiresModifier(settings.sendShortcut, promptRef.current)) ||
-        (submissionIntent === "alternate" && dispatchMode === "steer")) &&
+        (composerRequiresModifier(settings.sendShortcut, promptRef.current) ||
+          !isMacPlatform(navigator.platform))) ||
+        (submissionIntent === "alternate" &&
+          (dispatchMode === "steer" || !isMacPlatform(navigator.platform)))) &&
       !activePendingProgress &&
       !isEditingQueuedMessage &&
       promptRef.current.trim().length === 0 &&

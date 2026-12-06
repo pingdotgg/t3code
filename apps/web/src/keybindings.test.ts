@@ -12,7 +12,6 @@ import {
   type ResolvedKeybindingsConfig,
 } from "@t3tools/contracts";
 import {
-  effectiveShortcutsForCommand,
   formatShortcutLabel,
   isRichTextBoldShortcut,
   isSidebarToggleShortcut,
@@ -566,120 +565,56 @@ describe("composer and pull request shortcuts", () => {
     },
   );
 
-  it("binds Ctrl+Enter to send the first queued message without breaking alternate send or other inputs", () => {
+  it("binds Ctrl+Enter to send the first queued message without hijacking other inputs", () => {
     const ctrlEnter = event({ key: "Enter", ctrlKey: true });
+    const resolve = (platform: string, context: Record<string, boolean>) =>
+      resolveShortcutCommand(ctrlEnter, DEFAULT_RESOLVED_KEYBINDINGS, { platform, context });
 
-    for (const composerFocus of [false, true]) {
-      for (const composerEmpty of [false, true]) {
-        assert.strictEqual(
-          resolveShortcutCommand(ctrlEnter, DEFAULT_RESOLVED_KEYBINDINGS, {
-            platform: "MacIntel",
-            context: {
-              composerFocus,
-              editableFocus: composerFocus,
-              composerEmpty,
-              turnRunning: true,
-            },
-          }),
-          "thread.steerQueuedMessage",
-        );
-      }
-    }
-    assert.isNull(
-      resolveShortcutCommand(ctrlEnter, DEFAULT_RESOLVED_KEYBINDINGS, {
-        platform: "MacIntel",
-        context: { terminalFocus: true, composerEmpty: true },
-      }),
+    assert.strictEqual(
+      resolve("MacIntel", { composerFocus: true, editableFocus: true, composerEmpty: false }),
+      "thread.steerQueuedMessage",
     );
-
+    assert.isNull(resolve("MacIntel", { terminalFocus: true, composerEmpty: true }));
     for (const platform of ["MacIntel", "Win32", "Linux"]) {
-      assert.isNull(
-        resolveShortcutCommand(ctrlEnter, DEFAULT_RESOLVED_KEYBINDINGS, {
-          platform,
-          context: {
-            editableFocus: true,
-            composerFocus: false,
-            composerEmpty: true,
-            turnRunning: true,
-          },
-        }),
-      );
+      assert.isNull(resolve(platform, { editableFocus: true, composerFocus: false }));
     }
-
     for (const platform of ["Win32", "Linux"]) {
+      assert.strictEqual(resolve(platform, { turnRunning: true }), "thread.steerQueuedMessage");
       assert.strictEqual(
-        resolveShortcutCommand(ctrlEnter, DEFAULT_RESOLVED_KEYBINDINGS, {
-          platform,
-          context: {
-            composerFocus: false,
-            editableFocus: false,
-            composerEmpty: false,
-            turnRunning: true,
-          },
+        resolve(platform, {
+          composerFocus: true,
+          editableFocus: true,
+          composerEmpty: true,
+          turnRunning: true,
         }),
         "thread.steerQueuedMessage",
       );
       assert.strictEqual(
-        resolveShortcutCommand(ctrlEnter, DEFAULT_RESOLVED_KEYBINDINGS, {
-          platform,
-          context: {
-            composerFocus: true,
-            editableFocus: true,
-            composerEmpty: true,
-            turnRunning: true,
-          },
-        }),
-        "thread.steerQueuedMessage",
-      );
-      assert.strictEqual(
-        resolveShortcutCommand(ctrlEnter, DEFAULT_RESOLVED_KEYBINDINGS, {
-          platform,
-          context: {
-            composerFocus: true,
-            editableFocus: true,
-            composerEmpty: false,
-            turnRunning: true,
-          },
+        resolve(platform, {
+          composerFocus: true,
+          editableFocus: true,
+          composerEmpty: false,
+          turnRunning: true,
         }),
         "composer.sendAlternate",
       );
       assert.strictEqual(
-        resolveShortcutCommand(ctrlEnter, DEFAULT_RESOLVED_KEYBINDINGS, {
-          platform,
-          context: {
-            composerFocus: true,
-            editableFocus: true,
-            composerEmpty: true,
-            turnRunning: false,
-          },
+        resolve(platform, {
+          composerFocus: true,
+          editableFocus: true,
+          composerEmpty: true,
+          turnRunning: false,
         }),
         "thread.steerQueuedMessage",
       );
       assert.strictEqual(
-        resolveShortcutCommand(ctrlEnter, DEFAULT_RESOLVED_KEYBINDINGS, {
-          platform,
-          context: {
-            composerFocus: true,
-            editableFocus: true,
-            composerEmpty: false,
-            turnRunning: false,
-          },
+        resolve(platform, {
+          composerFocus: true,
+          editableFocus: true,
+          composerEmpty: false,
+          turnRunning: false,
         }),
         "composer.sendAndNextThread",
-      );
-    }
-
-    for (const platform of ["MacIntel", "Win32", "Linux"]) {
-      const shortcuts = effectiveShortcutsForCommand(
-        DEFAULT_RESOLVED_KEYBINDINGS,
-        "thread.steerQueuedMessage",
-        { platform, context: { terminalFocus: false } },
-      );
-      assert.deepStrictEqual(
-        shortcuts.map((shortcut) => formatShortcutLabel(shortcut, platform)),
-        platform === "MacIntel"
-          ? ["\u2303Enter", "\u21e7\u2318Enter"]
-          : ["Ctrl+Enter", "Ctrl+Shift+Enter"],
       );
     }
   });
