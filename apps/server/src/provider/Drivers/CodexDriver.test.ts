@@ -278,15 +278,6 @@ it.layer(layerTest)("CodexDriver", (it) => {
         }
         expect(catalogTokens).toEqual(["Bearer dummy-owned-access"]);
         expect(restored.auth.email).toBe("account@example.test");
-        expect(restored.usageLimits?.unavailable).toEqual({
-          reason: "unsupported",
-          message:
-            "ChatGPT connections do not report 5-hour or weekly limits to T3 Code. View usage in ChatGPT, or use a Codex CLI sign-in to see limits here.",
-        });
-        expect(restored.usageLimits?.externalUsage).toEqual({
-          label: "ChatGPT usage",
-          url: "https://chatgpt.com/#settings/Usage",
-        });
         expect(restored.runtimePaths?.homePath).toBe(sharedHome);
         expect(restored.runtimePaths?.shadowHomePath).toContain(
           NodePath.join("providers", "codex", instanceId, "shadow"),

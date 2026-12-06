@@ -22739,5 +22739,5 @@
   "466fedece1f482ae": "Model",
   "b04d07a7e53f477b": "The OpenRouter model that transcribes your dictation.",
   "e7099a2abf7a2773": "tts text to speech speak read aloud Grok OpenRouter ElevenLabs voice playback",
-  "46e0d61827cf9ec9": "ChatGPT connections do not report 5-hour or weekly limits to T3 Code. View usage in ChatGPT, or use a Codex CLI sign-in to see limits here."
+  "d89bb839b681b82c": "ChatGPT connections do not report 5-hour or weekly limits to T3 Code. View usage in ChatGPT, or sign in to the Codex CLI with your ChatGPT account to see limits here."
 }

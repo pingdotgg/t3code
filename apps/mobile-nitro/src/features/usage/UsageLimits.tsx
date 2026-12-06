@@ -345,7 +345,7 @@ function ExternalUsageCard(props: {
     link.subscriptionSharing || (link.url === CHATGPT_USAGE_URL && !link.message)
       ? m(
           msg(
-            "ChatGPT connections do not report 5-hour or weekly limits to T3 Code. View usage in ChatGPT, or use a Codex CLI sign-in to see limits here.",
+            "ChatGPT connections do not report 5-hour or weekly limits to T3 Code. View usage in ChatGPT, or sign in to the Codex CLI with your ChatGPT account to see limits here.",
           ),
         )
       : link.message;

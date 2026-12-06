@@ -197,7 +197,13 @@ export function collectExternalUsageLinks(
   presentations: LimitPresentations,
   accountLabel = (provider: string, environment: string) => `${provider} on ${environment}`,
 ): readonly ExternalUsageLink[] {
-  const links = new Map<string, ExternalUsageLink>();
+  const links = new Map<
+    string,
+    {
+      link: ExternalUsageLink;
+      nonSharingMessage: string | undefined;
+    }
+  >();
   for (const presentation of presentations.values()) {
     for (const provider of providersWithLimits(presentation.serverConfig?.providers ?? [])) {
       const external = provider.usageLimits?.externalUsage;
@@ -208,21 +214,28 @@ export function collectExternalUsageLinks(
         );
         const existing = links.get(external.url);
         const sharing = usesChatGptSharing(provider);
+        const providerMessage = provider.usageLimits?.unavailable?.message?.trim() || undefined;
+        const nonSharingMessage = sharing
+          ? existing?.nonSharingMessage
+          : (providerMessage ?? existing?.nonSharingMessage);
         links.set(external.url, {
-          ...external,
-          driver: existing
-            ? existing.driver === provider.driver
-              ? existing.driver
-              : null
-            : provider.driver,
-          subscriptionSharing: existing ? existing.subscriptionSharing && sharing : sharing,
-          message: provider.usageLimits?.unavailable?.message ?? existing?.message,
-          accounts: [...new Set([...(existing?.accounts ?? []), account])],
+          nonSharingMessage,
+          link: {
+            ...external,
+            driver: existing
+              ? existing.link.driver === provider.driver
+                ? existing.link.driver
+                : null
+              : provider.driver,
+            subscriptionSharing: existing ? existing.link.subscriptionSharing && sharing : sharing,
+            message: nonSharingMessage ?? providerMessage ?? existing?.link.message,
+            accounts: [...new Set([...(existing?.link.accounts ?? []), account])],
+          },
         });
       }
     }
   }
-  return [...links.values()];
+  return [...links.values()].map((entry) => entry.link);
 }
 
 function accountKey(

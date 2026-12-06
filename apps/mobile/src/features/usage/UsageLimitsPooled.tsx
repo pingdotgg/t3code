@@ -467,7 +467,7 @@ function ExternalUsageCard({
         <Text className="text-sm text-foreground-muted">
           <T>
             ChatGPT connections do not report 5-hour or weekly limits to T3 Code. View usage in
-            ChatGPT, or use a Codex CLI sign-in to see limits here.
+            ChatGPT, or sign in to the Codex CLI with your ChatGPT account to see limits here.
           </T>
         </Text>
       ) : link.message ? (

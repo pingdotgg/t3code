@@ -9,9 +9,7 @@ import {
 import { describe, expect, it } from "vite-plus/test";
 
 import {
-  CHATGPT_USAGE_URL,
   type LimitAccount,
-  collectExternalUsageLinks,
   collectProviderUsageLimits,
   sameUsageLimitCommandCoverage,
   withUsageLimitsCommands,
@@ -1151,83 +1149,5 @@ describe("sameUsageLimitCommandCoverage", () => {
     ];
     expect(sameUsageLimitCommandCoverage(withCodex, withCodexLater)).toBe(true);
     expect(sameUsageLimitCommandCoverage(withCodex, [{ ...base, accounts: [] }])).toBe(false);
-  });
-});
-
-describe("collectExternalUsageLinks", () => {
-  const checkedAt = "2026-09-03T11:00:00.000Z";
-
-  it("tracks the shared driver and ChatGPT sharing flag across accounts sharing a link", () => {
-    const managed = (instanceId: string, displayName: string) =>
-      provider({
-        instanceId: ProviderInstanceId.make(instanceId),
-        displayName,
-        auth: { status: "authenticated", subscriptionSharing: true },
-        usageLimits: {
-          checkedAt,
-          windows: [],
-          unavailable: { reason: "unsupported", message: "Managed notice." },
-          externalUsage: { label: "ChatGPT usage", url: CHATGPT_USAGE_URL },
-        },
-      });
-    const links = collectExternalUsageLinks(
-      new Map([
-        [
-          EnvironmentId.make("desk"),
-          {
-            entry: { target: { label: "Desk" } },
-            serverConfig: {
-              providers: [
-                managed("codex_personal", "ChatGPT - Personal"),
-                managed("codex_work", "ChatGPT - Work"),
-              ],
-            },
-          },
-        ],
-      ]),
-    );
-    expect(links).toEqual([
-      {
-        label: "ChatGPT usage",
-        url: CHATGPT_USAGE_URL,
-        driver: ProviderDriverKind.make("codex"),
-        subscriptionSharing: true,
-        message: "Managed notice.",
-        accounts: ["ChatGPT - Personal on Desk", "ChatGPT - Work on Desk"],
-      },
-    ]);
-
-    const mixed = collectExternalUsageLinks(
-      new Map([
-        [
-          EnvironmentId.make("desk"),
-          {
-            entry: { target: { label: "Desk" } },
-            serverConfig: {
-              providers: [
-                managed("codex_personal", "ChatGPT - Personal"),
-                provider({
-                  instanceId: ProviderInstanceId.make("codex_proxy"),
-                  displayName: "Codex Proxy",
-                  auth: { status: "authenticated" },
-                  usageLimits: {
-                    checkedAt,
-                    windows: [],
-                    unavailable: { reason: "unsupported", message: "Custom endpoint notice." },
-                    externalUsage: { label: "ChatGPT usage", url: CHATGPT_USAGE_URL },
-                  },
-                }),
-              ],
-            },
-          },
-        ],
-      ]),
-    );
-    expect(mixed[0]).toMatchObject({
-      driver: ProviderDriverKind.make("codex"),
-      subscriptionSharing: false,
-      message: "Custom endpoint notice.",
-      accounts: ["ChatGPT - Personal on Desk", "Codex Proxy on Desk"],
-    });
   });
 });

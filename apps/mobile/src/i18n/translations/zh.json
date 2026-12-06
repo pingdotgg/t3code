@@ -12565,6 +12565,6 @@
   ],
   "172bd168010e1783": "没有匹配的语音模型。",
   "15cf1e5f6faf65ee": "没有匹配的声音。",
-  "46e0d61827cf9ec9": "ChatGPT 连接不会向 T3 Code 报告 5 小时或每周限额。请在 ChatGPT 中查看用量，或使用 Codex CLI 登录以在此处查看限额。",
-  "84de0306c0ae1af8": "ChatGPT 连接不会向 T3 Code 报告 5 小时或每周限额。请在 ChatGPT 中查看用量，或使用 Codex CLI 登录以在此处查看限额。"
+  "d89bb839b681b82c": "ChatGPT 连接不会向 T3 Code 报告 5 小时或每周限额。请在 ChatGPT 中查看用量，或使用你的 ChatGPT 账号登录 Codex CLI 以在此处查看限额。",
+  "62df47dc1779d031": "ChatGPT 连接不会向 T3 Code 报告 5 小时或每周限额。请在 ChatGPT 中查看用量，或使用你的 ChatGPT 账号登录 Codex CLI 以在此处查看限额。"
 }
