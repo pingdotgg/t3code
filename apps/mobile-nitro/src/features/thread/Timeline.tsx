@@ -102,6 +102,7 @@ import {
 } from "./ThreadHandoffRow.tsx";
 import { ViewedImages } from "./ViewedImages.tsx";
 import { type WorktreeSetupCardProps, WorktreeSetupFoldChip } from "./WorktreeSetupCard.tsx";
+import { workRowOutputText } from "./workRowOutput.ts";
 
 /** What a row needs from the screen besides its own entry: toggles, copy and history. */
 export interface TimelineActions {
@@ -874,7 +875,7 @@ function WorkRowDetail(props: {
     shown.type === "file_search" || shown.type === "web_search"
       ? turnItemOutputText(shown)
       : fetchedItem
-        ? (turnItemOutputText(fetchedItem) ??
+        ? (workRowOutputText(fetchedItem) ??
           (fetchedItem.type === "notification"
             ? fetchedItem.summary
             : fullDetail
