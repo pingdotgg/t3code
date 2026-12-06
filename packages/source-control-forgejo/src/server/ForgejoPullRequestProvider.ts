@@ -2,6 +2,7 @@ import { resolvePullRequestAuthorFilter, SourceControlProviderKind } from "@t3to
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Result from "effect/Result";
+import * as Schedule from "effect/Schedule";
 import type {
   PullRequestAction,
   PullRequestCapabilities,
@@ -13,12 +14,16 @@ import * as ForgejoCli from "./ForgejoCli.ts";
 import { parseDiffFileRevisions } from "@t3tools/source-control-core/server/diffFileRevisions";
 import {
   PullRequestProviderError,
+  tailLogLines,
+  type ProviderCheckReference,
   type ProviderChangeRequestDetail,
   type ProviderChangeRequestSummary,
   type ProviderRepositoryRef,
   type PullRequestProviderApi,
 } from "@t3tools/source-control-core/server/PullRequestProvider";
 import {
+  ForgejoActionRunJob,
+  ForgejoActionRunList,
   ForgejoPullRequest,
   ForgejoRepository,
   ForgejoUser,
@@ -45,6 +50,32 @@ import { ForgejoBranchStatusChecks, markRequiredForgejoChecks } from "./forgejoR
 import { definition } from "../shared/definition.ts";
 
 const isForgejoCliError = Schema.is(ForgejoCli.ForgejoCliError);
+
+/** Forgejo added the Actions log API in 16 and job re-runs in 17; older servers answer 404. */
+function actionsFailure(error: PullRequestProviderError, operation: "logs" | "rerun") {
+  const status = isForgejoCliError(error.cause) ? error.cause.httpStatus : undefined;
+  if (status !== 404 && status !== 405) return error.detail;
+  return operation === "logs"
+    ? "This Forgejo server has no API for Actions logs (Forgejo 16 and later have one). Open the check's URL to read it."
+    : "This Forgejo server cannot re-run jobs through its API (Forgejo 17 and later can). Push a new commit to run the checks again.";
+}
+
+/** The run number and job index of a check that links to one of this repository's Actions jobs. */
+function actionsJobRef(check: ProviderCheckReference, input: ProviderRepositoryRef) {
+  const url = check.url === null ? null : URL.parse(check.url);
+  const path = url?.pathname ?? "";
+  const match = /\/actions\/runs\/(\d+)\/jobs\/(\d+)\/?$/.exec(path);
+  // A commit status may link anywhere; only this repository's own runs are read.
+  const host = input.host.toLowerCase();
+  if (
+    url === null ||
+    match === null ||
+    (url.host !== host && url.hostname !== host) ||
+    !path.toLowerCase().endsWith(`/${input.repository.toLowerCase()}${match[0]}`)
+  )
+    return null;
+  return { run: Number(match[1]), job: Number(match[2]) };
+}
 
 const CAPABILITIES: PullRequestCapabilities = {
   diff: true,
@@ -223,6 +254,27 @@ export const make = Effect.gen(function* () {
     );
   const getRepo = (input: ProviderRepositoryRef) =>
     read({ ...input, path: repoPath(input) }, ForgejoRepository);
+  /** The API id of a check's Actions job; Forgejo numbers a run's jobs in id order. */
+  const actionsJobId = Effect.fn("ForgejoPullRequestProvider.actionsJobId")(function* (
+    input: ProviderRepositoryRef,
+    ref: { readonly run: number; readonly job: number },
+  ) {
+    const runs = yield* read(
+      { ...input, path: `${repoPath(input)}/actions/runs?run_number=${ref.run}` },
+      ForgejoActionRunList,
+    );
+    const run = runs.workflow_runs?.[0];
+    if (run === undefined)
+      return yield* failure("actionsJob", "Forgejo has no run for this check.");
+    const jobs = yield* readArray(
+      { ...input, path: `${repoPath(input)}/actions/runs/${run.id}/jobs` },
+      ForgejoActionRunJob,
+    );
+    const job = jobs.map(({ id }) => id).toSorted((a, b) => a - b)[ref.job];
+    if (job === undefined)
+      return yield* failure("actionsJob", "Forgejo has no job for this check.");
+    return job;
+  });
   const getViewer = (input: {
     readonly cwd: string;
     readonly repository?: string;
@@ -327,20 +379,31 @@ export const make = Effect.gen(function* () {
     whenChecksSucceed: boolean,
   ) {
     const deleteBranch = (yield* getRepo(input)).default_delete_branch_after_merge ?? false;
-    yield* write({
-      ...input,
-      path: `${pullPath(input)}/merge`,
-      method: "POST",
-      body: {
-        Do:
-          input.mergeMethod === "fast-forward"
-            ? "fast-forward-only"
-            : (input.mergeMethod ?? "merge"),
-        delete_branch_after_merge: deleteBranch,
-        ...(input.expectedHeadSha === undefined ? {} : { head_commit_id: input.expectedHeadSha }),
-        ...(whenChecksSucceed ? { merge_when_checks_succeed: true } : {}),
-      },
-    }).pipe(
+    yield* Effect.suspend(() =>
+      write({
+        ...input,
+        path: `${pullPath(input)}/merge`,
+        method: "POST",
+        body: {
+          Do:
+            input.mergeMethod === "fast-forward"
+              ? "fast-forward-only"
+              : (input.mergeMethod ?? "merge"),
+          delete_branch_after_merge: deleteBranch,
+          ...(input.expectedHeadSha === undefined ? {} : { head_commit_id: input.expectedHeadSha }),
+          ...(whenChecksSucceed ? { merge_when_checks_succeed: true } : {}),
+        },
+      }),
+    ).pipe(
+      // Forgejo refuses a merge while it is still computing mergeability, e.g. just after a push.
+      Effect.retry({
+        times: 5,
+        schedule: Schedule.exponential("500 millis"),
+        while: (error) =>
+          isForgejoCliError(error.cause) &&
+          error.cause.httpStatus === 405 &&
+          /try again later/i.test(error.detail),
+      }),
       Effect.catchTags({
         // Forgejo merges before deleting the branch, so a refused deletion still merged.
         PullRequestProviderError: (error) =>
@@ -638,6 +701,101 @@ export const make = Effect.gen(function* () {
         return { oldContents, newContents };
       },
     ),
+    getCheckLogs: Effect.fn("ForgejoPullRequestProvider.getCheckLogs")(function* (input) {
+      return yield* Effect.forEach(
+        input.checks,
+        (check) => {
+          const { name, url } = check;
+          const ref = actionsJobRef(check, input);
+          if (ref === null) {
+            return Effect.succeed({
+              name,
+              url,
+              log: null,
+              truncated: false,
+              detail: "This check is not a Forgejo Actions job. Open its URL to read its output.",
+            });
+          }
+          return actionsJobId(input, ref).pipe(
+            Effect.flatMap((id) =>
+              request({ ...input, path: `${repoPath(input)}/actions/jobs/${id}/logs` }),
+            ),
+            Effect.map((result) => {
+              if (result.stdout === "") {
+                return {
+                  name,
+                  url,
+                  log: null,
+                  truncated: false,
+                  detail: "Forgejo returned an empty log for this job.",
+                };
+              }
+              return { name, url, ...tailLogLines(result.stdout, input.tailLines), detail: null };
+            }),
+            Effect.catchTags({
+              PullRequestProviderError: (error) =>
+                Effect.succeed({
+                  name,
+                  url,
+                  log: null,
+                  truncated: false,
+                  detail: actionsFailure(error, "logs"),
+                }),
+            }),
+          );
+        },
+        { concurrency: 4 },
+      );
+    }),
+    rerunChecks: Effect.fn("ForgejoPullRequestProvider.rerunChecks")(function* (input) {
+      const located = yield* Effect.forEach(
+        input.checks,
+        (check) => {
+          const ref = actionsJobRef(check, input);
+          if (ref === null) {
+            return Effect.succeed({
+              check,
+              id: null,
+              detail: "This check is not a Forgejo Actions job, so it cannot be re-run from here.",
+            });
+          }
+          return actionsJobId(input, ref).pipe(
+            Effect.map((id) => ({ check, id, detail: null })),
+            Effect.catchTags({
+              PullRequestProviderError: (error) =>
+                Effect.succeed({
+                  check,
+                  id: null,
+                  detail: actionsFailure(error, "rerun"),
+                }),
+            }),
+          );
+        },
+        { concurrency: 4 },
+      );
+      // Re-running a job also re-runs the jobs that need it, so each job is asked for once.
+      const outcomes = new Map<number, string | null>();
+      yield* Effect.forEach(
+        new Set(located.flatMap(({ id }) => (id === null ? [] : [id]))),
+        (id) =>
+          request({
+            ...input,
+            path: `${repoPath(input)}/actions/jobs/${id}/rerun`,
+            method: "POST",
+          }).pipe(
+            Effect.as<string | null>(null),
+            Effect.catchTags({
+              PullRequestProviderError: (error) => Effect.succeed(actionsFailure(error, "rerun")),
+            }),
+            Effect.tap((detail) => Effect.sync(() => outcomes.set(id, detail))),
+          ),
+        { discard: true },
+      );
+      return located.map(({ check, id, detail }) => {
+        const outcome = id === null ? detail : (outcomes.get(id) ?? null);
+        return { name: check.name, rerun: outcome === null, detail: outcome };
+      });
+    }),
     runAction: (input) => {
       switch (input.action) {
         case "merge":
