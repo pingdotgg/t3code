@@ -78,10 +78,13 @@ function projectWorkspaceConnectionState(input: {
   readonly environments: ReadonlyArray<WorkspaceEnvironment>;
 }): WorkspaceConnectionState {
   const activeEnvironments = input.environments.filter((environment) => environment.isEnabled);
-  const failedEnvironment = activeEnvironments.find(
+  const answering = activeEnvironments.filter((environment) => !environment.isExpectedOffline);
+  // With nothing else to show, a machine that is often offline is still the user's workspace.
+  const reportedEnvironments = answering.length > 0 ? answering : activeEnvironments;
+  const failedEnvironment = reportedEnvironments.find(
     (environment) => environment.connectionError !== null,
   );
-  const connectingEnvironments = activeEnvironments.filter(
+  const connectingEnvironments = reportedEnvironments.filter(
     (environment) =>
       environment.connectionState === "connecting" ||
       environment.connectionState === "reconnecting",
@@ -95,7 +98,7 @@ function projectWorkspaceConnectionState(input: {
       activeEnvironments.some((environment) => environment.connectionState === "connected"),
     hasConnectingEnvironment: connectingEnvironments.length > 0,
     connectingEnvironments,
-    connectionState: overallConnectionState(activeEnvironments, input.networkStatus),
+    connectionState: overallConnectionState(reportedEnvironments, input.networkStatus),
     connectionError: failedEnvironment?.connectionError ?? null,
     ...(failedEnvironment?.i18nConnectionError !== undefined
       ? { i18nConnectionError: failedEnvironment.i18nConnectionError }
