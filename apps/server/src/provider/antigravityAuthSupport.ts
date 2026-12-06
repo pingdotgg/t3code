@@ -517,14 +517,21 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
       ],
       { concurrency: "unbounded" },
     );
+    // Version-manager shims and Node itself can print to stderr around the helper's marker line.
+    const expectedLine = `${ANTIGRAVITY_AUTH_BROWSER_MARKER}"${browserPreflightUrl}"`;
     if (
       Number(exitCode) !== 0 ||
       stdout.bytes !== 0 ||
       stdout.truncated ||
       stderr.truncated ||
-      stderr.text !== `${ANTIGRAVITY_AUTH_BROWSER_MARKER}"${browserPreflightUrl}"\n`
+      !stderr.text.split(/\r?\n/).includes(expectedLine)
     ) {
-      return yield* authSupportError("Antigravity browser suppression could not be verified.");
+      const output = `${stdout.text}${stderr.text}`.trim();
+      return yield* authSupportError(
+        output.length === 0
+          ? "Antigravity browser suppression could not be verified."
+          : `Antigravity browser suppression could not be verified. Helper output: ${output}`,
+      );
     }
   }).pipe(
     Effect.scoped,
