@@ -205,7 +205,8 @@ function spokenFile(href: string) {
     : `${name} lines ${file.line} to ${file.endLine}`;
 }
 
-const WEB_URL = /^https?:\/\/(?:[^@/?#]*@)?([^/?#:]+)(?::\d+)?([^?#]*)([?#].*)?$/i;
+const WEB_URL =
+  /^https?:\/\/(?:[^@/?#]*@)?(\[[0-9a-f.]*:[0-9a-f:.]*\]|[^/?#:[\]]+)(?::\d*)?(\/[^?#]*)?([?#].*)?$/i;
 // A host and one short path segment, such as `t3.codes/docs`, is read whole.
 const SHORT_URL = 32;
 
