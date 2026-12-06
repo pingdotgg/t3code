@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 import type * as AcpSchema from "effect-acp/compat";
 import { AcpRequestError, AcpTransportError } from "effect-acp/errors";
 
@@ -65,7 +66,7 @@ const makeHarness = (
   providerInstanceId = instanceId,
   authenticateError?: AcpRequestError,
   recoverySessionId?: string,
-  canList: boolean | "denied" = true,
+  canList: boolean | "denied" | "stalled" = true,
 ) =>
   Effect.gen(function* () {
     const verify = yield* Deferred.make<void>();
@@ -159,7 +160,9 @@ const makeHarness = (
                       errorMessage: "Listing unavailable",
                     }),
                   )
-                : Deferred.await(verify).pipe(Effect.as({ sessions: [] })),
+                : canList === "stalled"
+                  ? Effect.never
+                  : Deferred.await(verify).pipe(Effect.as({ sessions: [] })),
             handleElicitation: (handler) =>
               Effect.sync(() => {
                 elicitation = handler;
@@ -294,7 +297,7 @@ it.effect("keeps local credentials separate from a matching registry agent ID", 
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
-it.effect.each(["list", "load"] as const)(
+it.effect.each(["list", "load", "load after listing timeout"] as const)(
   "discovers methods without signing in, then verifies browser sign-in with session/%s",
   (method) =>
     Effect.gen(function* () {
@@ -304,7 +307,8 @@ it.effect.each(["list", "load"] as const)(
         undefined,
         instanceId,
         undefined,
-        method === "load" ? "original" : undefined,
+        method === "list" ? undefined : "original",
+        method === "load after listing timeout" ? "stalled" : true,
       );
       assert.deepEqual(h.authenticated, []);
       assert.deepEqual(h.started, []);
@@ -337,9 +341,10 @@ it.effect.each(["list", "load"] as const)(
       yield* h.phase("verifying");
       assert.deepEqual(h.changed, []);
       yield* Deferred.succeed(h.verify, undefined);
+      if (method === "load after listing timeout") yield* TestClock.adjust("30 seconds");
       yield* h.phase("succeeded");
       assert.deepEqual(h.authenticated, ["browser"]);
-      assert.deepEqual(verified, method === "load" ? ["original", "other"] : []);
+      assert.deepEqual(verified, method === "list" ? [] : ["original", "other"]);
       assert.deepEqual(h.started, []);
       assert.deepEqual(h.changed, [true]);
       assert.deepEqual(h.closed, [1, 2]);

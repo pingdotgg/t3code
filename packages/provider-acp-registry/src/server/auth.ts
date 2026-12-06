@@ -371,7 +371,9 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
           const ids = yield* options.recoverySessionIds ?? Effect.succeed([]);
           const { canList, canLoad, canResume } = nativeSessionCapabilities(response);
           const listing = canList
-            ? yield* Effect.result(session.listSessions().pipe(Effect.asVoid))
+            ? yield* Effect.result(
+                session.listSessions().pipe(Effect.timeout("30 seconds"), Effect.asVoid),
+              )
             : undefined;
           if (ids.length > 0 && (!canList || canLoad || canResume)) {
             let lastFailure: EffectAcpErrors.AcpError | undefined;
