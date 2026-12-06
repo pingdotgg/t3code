@@ -67,6 +67,8 @@ if (Platform.OS === "android") {
   const dateFields = ["weekday", "year", "month", "day"] as const;
   const timeFields = ["dayPeriod", "hour", "minute", "second", "fractionalSecondDigits"] as const;
   const formatters = new Map<string, Intl.DateTimeFormat>();
+  const january = new Date(Date.UTC(2026, 0, 1));
+  const july = new Date(Date.UTC(2026, 6, 1));
   const cachedDateMethod = (
     native: (locales?: Intl.LocalesArgument, options?: Intl.DateTimeFormatOptions) => string,
     required: "any" | "date" | "time",
@@ -83,14 +85,17 @@ if (Platform.OS === "android") {
       )
         return native.call(this, locales, options);
       // Intl.Locale objects stringify to their tags; JSON would collapse them all to {}. Without an
-      // explicit zone the key carries the local offset, a cheap native read, so a device zone change
-      // gets a new formatter; reading the zone's name would mean building a formatter per call.
+      // explicit zone the key carries this date's, January's and July's local offsets (cheap native
+      // reads), so a device zone change gets a new formatter even when the zones share this date's
+      // offset; reading the zone's name would mean building a formatter per call.
       const key = JSON.stringify([
         required,
         defaults,
         typeof locales === "object" ? [locales].flat().map(String) : locales,
         options,
-        options?.timeZone === undefined ? this.getTimezoneOffset() : null,
+        options?.timeZone === undefined
+          ? [this.getTimezoneOffset(), january.getTimezoneOffset(), july.getTimezoneOffset()]
+          : null,
       ]);
       let formatter = formatters.get(key);
       if (!formatter) {
