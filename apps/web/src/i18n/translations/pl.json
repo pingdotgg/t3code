@@ -23907,6 +23907,7 @@
   "b84ceb271c31d4d2": "Usunięto, ale to, co działa, jeszcze nie nadrobiło zaległości.",
   "26fbf055c91139cc": "Nie usunięto. Na serwerze nic się nie zmieniło.",
   "975bae8637348e11": "Te pliki nie pasują do siebie. To, co działało wcześniej, nadal działa.",
+  "d4793a5acf81ce7f": "ręczny",
   "3a7cb50c01031bdc": "Nie definiuje workflowów",
   "f1b07f6969cbae2f": "Nazwa pliku",
   "40fb3e84f3a54aca": [
@@ -23927,6 +23928,7 @@
   "0c165251a06f10f1": "Nowy plik",
   "8e97cf734b4463e7": "Utwórz",
   "2ec0d5108fd6cebe": "Nie ma jeszcze workflowów. Utwórz tu pierwszy plik albo poproś agenta, żeby napisał jeden w tym folderze.",
+  "d8bf9cfd626bbe5e": "Zapisano; ostatnia działająca wersja aktywna",
   "5601350626e8cfe9": "Nie wczytuje się",
   "6ae47f3ca6c2aff0": "Paused",
   "2685373b828ba976": "Question",
@@ -23966,7 +23968,6 @@
   "db71c0643c33a4eb": "Wybrane uruchomienie",
   "1a0156884c000be7": "Wybrane pytanie",
   "7acef5517195fa26": ["Oczekiwanie na ", ["pool"]],
-  "5b89593fcd070edf": "możliwe zawieszenie",
   "3e52bc2b3ba49404": ["PR ", ["number"]],
   "65daaec61d462640": ["Issue ", ["number"]],
   "3b1102df77761fb7": "Nic tu na ciebie nie czeka.",
@@ -24175,6 +24176,8 @@
       }
     ]
   ],
+  "27476552e042a3c1": ["budzi się za ", ["duration"]],
+  "02a653303ed085cc": "zaraz się obudzi",
   "c28f63d5f6bd956f": "Nie udało się wznowić uruchomienia",
   "9f08e4bc38784043": [
     "Anulować ",
@@ -24182,6 +24185,8 @@
     "? Jego agenci się zatrzymają i nie będzie można wznowić uruchomienia."
   ],
   "74f297a7ce3240b7": "Nie udało się anulować uruchomienia",
+  "b079ac8d4e7dd424": "Potwierdź zatrzymanie",
+  "d7d74ac6a9f96f6a": "Zatrzymaj",
   "99703b94c6899d04": "Zakończone",
   "68bbd009a6d1b2d9": "Zatrzymane",
   "e7306bac986e531e": "Pominięte",
@@ -24190,25 +24195,26 @@
   "6a9a51b328e5159e": [["step"], " failed after ", ["count"], " attempts"],
   "9fed22034d69bb6c": [["step"], " failed"],
   "59242bf7656eda70": "Wstrzymane",
-  "653d4c0672c71cf7": "Anuluj uruchomienie",
-  "d7d74ac6a9f96f6a": "Zatrzymaj",
+  "5673ac59837a436b": "Definicja",
+  "0f8bf9c96f5dc5c4": [["count"], " aktywne"],
   "21e5f768537773a1": "Czego dotknęło uruchomienie",
   "0836cfd62a0a5244": ["Linki · ", ["count"]],
   "47618e124a8c9437": ["spróbuje ponownie sam za ", ["duration"]],
   "394a8e237a31f40e": "zaraz spróbuje ponownie sam",
-  "fcec2af28d2309e2": [["count"], " działa"],
+  "e64e2987298bb3db": ["#", ["number"]],
   "533233cee32190c0": ["Oczekiwano na ", ["pool"]],
   "7ac83c5d3de4625e": [["names"], " i jeszcze ", ["count"]],
-  "041bd67fbb34b292": ["w kolejce do ", ["pool"]],
-  "43adb3ecb70cb8f0": ["oczekiwano ", ["duration"], " na ", ["pool"]],
+  "fcec2af28d2309e2": [["count"], " działa"],
+  "f61dc4688bd4a6be": ["Oczekiwanie na zasoby · w kolejce do ", ["pool"]],
+  "3e70b129995335c9": ["Oczekiwanie na zasoby · do ", ["duration"], " na ", ["pool"]],
+  "3df50be0a0f8f2ed": ["Oczekiwanie na zasoby · ", ["duration"], " na ", ["pool"]],
   "2b2b26d531b9208f": [["count"], " równolegle"],
+  "02777b844595f957": ["Rundy ", ["first"], "–", ["last"]],
   "d705a8ecb8581a52": "Pyta Cię",
   "8abb35a2b7c99f0a": "Kroki do tej pory",
   "06e22c4e59d9e3e0": "czeka na Twoje zatwierdzenie",
   "f96ef44f51316f7c": "startuje",
   "f93922a9de93c2fb": "pracuje",
-  "27476552e042a3c1": ["budzi się za ", ["duration"]],
-  "02a653303ed085cc": "zaraz się obudzi",
   "5b5e1f0f58bc6344": "działa",
   "67a9703a0adc15f2": ["Odpowiedziałeś: ", ["choice"]],
   "a10e5816028d73f9": [["who"], " powiedział: ", ["choice"]],
@@ -24239,10 +24245,9 @@
   "61fd58806359dfce": "wycofane",
   "942e2a0941c2d777": "spało",
   "3d1a88af11cc773c": "czekało",
-  "4de86ef104523c56": [["duration"], " do tej pory"],
   "fd9f4d3d3f64f954": "w kolejce",
-  "eb26df2cde78651e": ["działa od ", ["duration"]],
   "795dd474a703e4a2": "Open live thread",
+  "13de75e54231d1f7": "Na żywo",
   "d8d5a1783890c1bc": "waiting for you",
   "7934a79b6cf5cf3e": "Wróć do listy",
   "2996e0b92cb5a68f": [
@@ -24254,6 +24259,14 @@
   ],
   "6cab24f51bed3e5d": [
     "rozpoczęto",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "c1c094704eb8d22a": [
+    "zaktualizowano",
     " ",
     {
       "i": 1,
@@ -24273,6 +24286,8 @@
   "21189e045edfffa1": "Touched",
   "d9d310bf33cef69e": "Przed",
   "a6683f414423c8e4": "Po",
+  "69b47838e1d3eadf": "Runda",
+  "d4bf3b5545b39978": "Razem",
   "b805711b9c15625d": "Result",
   "1c8fbdd3d75ac3ae": [
     "Wątek na ",
@@ -24357,7 +24372,22 @@
       "v": "v"
     }
   ],
+  "11723d7c38061c3e": [
+    "dotąd ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "c98009be9a273b31": "Otwórz uruchomienie",
+  "5cfb1ec5139f4a9e": [
+    "działa od",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "16f1a3f1b6ae2035": "Ten wątek już tam nie ma.",
   "4963c6955bddfb92": "Wczytywanie wątku…",
   "6dee991a67aeabcf": "Środowisko",
@@ -24377,9 +24407,9 @@
     },
     "."
   ],
+  "cb6af3b1f18e1069": "Powrót do uruchomień",
   "2400254d362de84d": "Wczytywanie uruchomień workflowów…",
   "f0a212aadfe1257b": "Wczytywanie edytora…",
-  "cb6af3b1f18e1069": "Powrót do uruchomień",
   "7196a691b6f6f9c1": [
     "Żądanie do głównego środowiska nie powiodło się podczas ",
     ["operation"],

@@ -22127,6 +22127,7 @@
   "b84ceb271c31d4d2": "Borttagen, men det som körs har inte hunnit ikapp än.",
   "26fbf055c91139cc": "Inte borttagen. Inget ändrades på servern.",
   "975bae8637348e11": "De här filerna passar inte ihop. Det som kördes förut körs vidare.",
+  "d4793a5acf81ce7f": "manuell",
   "3a7cb50c01031bdc": "Definierar inga arbetsflöden",
   "f1b07f6969cbae2f": "Filnamn",
   "40fb3e84f3a54aca": [
@@ -22147,6 +22148,7 @@
   "0c165251a06f10f1": "Ny fil",
   "8e97cf734b4463e7": "Skapa",
   "2ec0d5108fd6cebe": "Inga arbetsflöden än. Skapa den första filen här, eller be en agent skriva en i den mappen.",
+  "d8bf9cfd626bbe5e": "Sparad; senaste fungerande version aktiv",
   "5601350626e8cfe9": "Går inte att läsa in",
   "6ae47f3ca6c2aff0": "Paused",
   "2685373b828ba976": "Question",
@@ -22186,7 +22188,6 @@
   "db71c0643c33a4eb": "Den valda körningen",
   "1a0156884c000be7": "Den valda frågan",
   "7acef5517195fa26": ["Väntar på ", ["pool"]],
-  "5b89593fcd070edf": "kan ha fastnat",
   "3e52bc2b3ba49404": ["PR ", ["number"]],
   "65daaec61d462640": ["Issue ", ["number"]],
   "3b1102df77761fb7": "Inget här väntar på dig.",
@@ -22393,6 +22394,8 @@
       }
     ]
   ],
+  "27476552e042a3c1": ["vaknar om ", ["duration"]],
+  "02a653303ed085cc": "vaknar strax",
   "c28f63d5f6bd956f": "Kunde inte återuppta körningen",
   "9f08e4bc38784043": [
     "Avbryta ",
@@ -22400,6 +22403,8 @@
     "? Dess agenter stoppas och körningen kan inte återupptas."
   ],
   "74f297a7ce3240b7": "Kunde inte avbryta körningen",
+  "b079ac8d4e7dd424": "Bekräfta stopp",
+  "d7d74ac6a9f96f6a": "Stoppa",
   "99703b94c6899d04": "Klar",
   "68bbd009a6d1b2d9": "Stoppad",
   "e7306bac986e531e": "Överhoppad",
@@ -22408,25 +22413,26 @@
   "6a9a51b328e5159e": [["step"], " failed after ", ["count"], " attempts"],
   "9fed22034d69bb6c": [["step"], " failed"],
   "59242bf7656eda70": "Pausad",
-  "653d4c0672c71cf7": "Avbryt körningen",
-  "d7d74ac6a9f96f6a": "Stoppa",
+  "5673ac59837a436b": "Definition",
+  "0f8bf9c96f5dc5c4": [["count"], " aktiva"],
   "21e5f768537773a1": "Vad körningen rörde",
   "0836cfd62a0a5244": ["Länkar · ", ["count"]],
   "47618e124a8c9437": ["försöker igen själv om ", ["duration"]],
   "394a8e237a31f40e": "försöker strax igen själv",
-  "fcec2af28d2309e2": [["count"], " körs"],
+  "e64e2987298bb3db": ["#", ["number"]],
   "533233cee32190c0": ["Väntade på ", ["pool"]],
   "7ac83c5d3de4625e": [["names"], " och ", ["count"], " till"],
-  "041bd67fbb34b292": ["i kö för ", ["pool"]],
-  "43adb3ecb70cb8f0": ["väntade ", ["duration"], " på ", ["pool"]],
+  "fcec2af28d2309e2": [["count"], " körs"],
+  "f61dc4688bd4a6be": ["Kapacitetsväntan · i kö för ", ["pool"]],
+  "3e70b129995335c9": ["Kapacitetsväntan · upp till ", ["duration"], " för ", ["pool"]],
+  "3df50be0a0f8f2ed": ["Kapacitetsväntan · ", ["duration"], " för ", ["pool"]],
   "2b2b26d531b9208f": [["count"], " parallellt"],
+  "02777b844595f957": ["Omgångar ", ["first"], "–", ["last"]],
   "d705a8ecb8581a52": "Frågar dig",
   "8abb35a2b7c99f0a": "Steg hittills",
   "06e22c4e59d9e3e0": "väntar på ditt godkännande",
   "f96ef44f51316f7c": "startar",
   "f93922a9de93c2fb": "arbetar",
-  "27476552e042a3c1": ["vaknar om ", ["duration"]],
-  "02a653303ed085cc": "vaknar strax",
   "5b5e1f0f58bc6344": "körs",
   "67a9703a0adc15f2": ["Du svarade ", ["choice"]],
   "a10e5816028d73f9": [["who"], " svarade ", ["choice"]],
@@ -22455,10 +22461,9 @@
   "61fd58806359dfce": "återkallad",
   "942e2a0941c2d777": "sov",
   "3d1a88af11cc773c": "väntade",
-  "4de86ef104523c56": [["duration"], " hittills"],
   "fd9f4d3d3f64f954": "köade",
-  "eb26df2cde78651e": ["har körts i ", ["duration"]],
   "795dd474a703e4a2": "Open live thread",
+  "13de75e54231d1f7": "Live",
   "d8d5a1783890c1bc": "waiting for you",
   "7934a79b6cf5cf3e": "Tillbaka till listan",
   "2996e0b92cb5a68f": [
@@ -22470,6 +22475,14 @@
   ],
   "6cab24f51bed3e5d": [
     "startade",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "c1c094704eb8d22a": [
+    "uppdaterad",
     " ",
     {
       "i": 1,
@@ -22489,6 +22502,8 @@
   "21189e045edfffa1": "Touched",
   "d9d310bf33cef69e": "Före",
   "a6683f414423c8e4": "Efter",
+  "69b47838e1d3eadf": "Omgång",
+  "d4bf3b5545b39978": "Totalt",
   "b805711b9c15625d": "Result",
   "1c8fbdd3d75ac3ae": [
     "Tråd på ",
@@ -22573,7 +22588,23 @@
       "v": "v"
     }
   ],
+  "11723d7c38061c3e": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ",
+    "hittills"
+  ],
   "c98009be9a273b31": "Öppna körning",
+  "5cfb1ec5139f4a9e": [
+    "körts i",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "16f1a3f1b6ae2035": "Den här tråden finns inte längre.",
   "4963c6955bddfb92": "Läser in tråden…",
   "6dee991a67aeabcf": "Miljö",
@@ -22593,9 +22624,9 @@
     },
     "."
   ],
+  "cb6af3b1f18e1069": "Tillbaka till körningar",
   "2400254d362de84d": "Läser in arbetsflödeskörningar…",
   "f0a212aadfe1257b": "Läser in redigeraren…",
-  "cb6af3b1f18e1069": "Tillbaka till körningar",
   "7196a691b6f6f9c1": [
     "Begäran till den primära miljön misslyckades under ",
     ["operation"],

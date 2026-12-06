@@ -23,6 +23,7 @@ import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { msg, T, useGT, useMessages, Var, ordinal, part as gtPart, plural } from "gt-react";
 import {
   ArrowLeftIcon,
+  ArrowUpRightIcon,
   BotIcon,
   CheckIcon,
   ChevronRightIcon,
@@ -31,7 +32,14 @@ import {
   MoonIcon,
 } from "lucide-react";
 import { secondTick } from "@t3tools/client-runtime/clock";
-import { Fragment, useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
+import {
+  Fragment,
+  useEffect,
+  useState,
+  useSyncExternalStore,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react";
 
 import { requestConfirmDialog } from "../../confirmDialog";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
@@ -68,6 +76,7 @@ import {
   workflowRunNow,
   workflowRunState,
   workflowReferenceLabel,
+  workflowTreeLivePath,
   workflowTreeSummaryLine,
   workflowValueText,
   workflowWithdrawal,
@@ -82,7 +91,9 @@ import {
   type WorkflowRunNode,
   type WorkflowRunTone,
   type WorkflowRunTree,
+  type WorkflowTreeCycleNode,
   type WorkflowTreeForkNode,
+  type WorkflowTreeLivePath,
   type WorkflowTreeNode,
   type WorkflowTreeSummary,
   type WorkflowValue,
@@ -157,6 +168,36 @@ function formatCoarseDuration(ms: number, resolve: MessageResolver): string {
     : resolve(msg`${{ minutes }}m`);
 }
 
+/** Isolated live duration label so a 1s timer never rebuilds the run timeline tree. */
+function LiveDuration({
+  startMs,
+  endMs,
+  live,
+  coarse = false,
+}: {
+  readonly startMs: number;
+  readonly endMs: number;
+  readonly live: boolean;
+  readonly coarse?: boolean;
+}) {
+  const m = useMessages();
+  const locale = useFormattingLocale();
+  const clockMs = useRunNowMs(live);
+  const raw = Math.max(0, (live ? clockMs : endMs) - startMs);
+  const shown = live ? wholeSeconds(raw) : raw;
+  return coarse ? formatCoarseDuration(shown, m) : workflowStepTime(shown, m, locale);
+}
+
+/** Isolated countdown for a sleeping step so it ticks without rebuilding the run tree. */
+function LiveSleepCountdown({ wakesMs }: { readonly wakesMs: number }) {
+  const gt = useGT();
+  const m = useMessages();
+  const clockMs = useRunNowMs(true);
+  return Number.isFinite(wakesMs) && wakesMs > clockMs
+    ? gt`wakes in ${{ duration: formatDuration(wholeSeconds(wakesMs - clockMs), m) }}`
+    : gt`about to wake`;
+}
+
 function stepHasMeaningfulDetails(beat: WorkflowBeat, touchedCount: number): boolean {
   if (touchedCount > 0) return true;
   if (beat.status === "failed" || beat.status === "running") return true;
@@ -165,12 +206,25 @@ function stepHasMeaningfulDetails(beat: WorkflowBeat, touchedCount: number): boo
 }
 
 function stepAsideSummary(result: WorkflowBeat["result"]): string | null {
+  let fallback: string | null = null;
   for (const line of workflowResultLines(result)) {
     const trimmed = line.value.trim();
     if (trimmed === "" || trimmed.startsWith("{") || trimmed.startsWith("[")) continue;
+    const labelLower = line.label?.toLowerCase() ?? null;
+    if (labelLower === "outcome" || labelLower === "status") {
+      if (trimmed.toLowerCase() === "ok" || trimmed.toLowerCase() === "done") {
+        fallback ??= trimmed;
+        continue;
+      }
+      return trimmed;
+    }
+    if (labelLower === "round") {
+      fallback ??= `${line.label}: ${trimmed}`;
+      continue;
+    }
     return line.label === null ? trimmed : `${line.label}: ${trimmed}`;
   }
-  return null;
+  return fallback;
 }
 
 function RelativeLabel({ value }: { readonly value: string }) {
@@ -286,16 +340,18 @@ export function useWorkflowRunControls(environmentId: EnvironmentId, run: Workfl
     reportFailure(gt`Could not resume the run`, result);
     return result._tag === "Success";
   };
-  const stop = async () => {
+  const stop = async (options?: { readonly skipConfirm?: boolean }) => {
     if (busy || run === null) return;
     const target = { environmentId, input: { runId: run.runId } };
     // Busy while the dialog is up, so a second click does not open a second one.
     setBusy(true);
-    const confirmed = await (requestConfirmDialog(
-      gt`Cancel ${{ title: run.title }}? Its agents stop and the run cannot be resumed.`,
-      { variant: "destructive" },
-    ) ?? Promise.resolve(false));
-    if (!confirmed) return setBusy(false);
+    if (options?.skipConfirm !== true) {
+      const confirmed = await (requestConfirmDialog(
+        gt`Cancel ${{ title: run.title }}? Its agents stop and the run cannot be resumed.`,
+        { variant: "destructive" },
+      ) ?? Promise.resolve(false));
+      if (!confirmed) return setBusy(false);
+    }
     const result = await cancelCommand(target);
     setBusy(false);
     reportFailure(gt`Could not cancel the run`, result);
@@ -307,6 +363,67 @@ export function useWorkflowRunControls(environmentId: EnvironmentId, run: Workfl
     resume,
     stop,
   };
+}
+
+/** Two-step inline stop control: never auto-focused, requires an explicit second click to cancel. */
+function RunStopButton({
+  busy,
+  disabled,
+  onConfirm,
+}: {
+  readonly busy: boolean;
+  readonly disabled: boolean;
+  readonly onConfirm: () => void;
+}) {
+  const gt = useGT();
+  const [armed, setArmed] = useState(false);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- auto-disarms inline stop confirmation after 4 seconds
+  useEffect(() => {
+    if (!armed) return;
+    const timer = window.setTimeout(() => setArmed(false), 4_000);
+    return () => window.clearTimeout(timer);
+  }, [armed]);
+  if (armed) {
+    return (
+      <span
+        className="inline-flex shrink-0 items-center gap-1"
+        onBlur={(event) => {
+          if (!event.currentTarget.contains(event.relatedTarget)) setArmed(false);
+        }}
+        onKeyDown={(event) => {
+          if (event.key === "Escape") {
+            event.stopPropagation();
+            setArmed(false);
+          }
+        }}
+      >
+        <Button
+          size="compact"
+          variant="destructive"
+          disabled={busy || disabled}
+          onClick={() => {
+            setArmed(false);
+            onConfirm();
+          }}
+        >
+          {gt`Confirm stop`}
+        </Button>
+        <Button size="compact" variant="ghost" onClick={() => setArmed(false)}>
+          {gt`Cancel`}
+        </Button>
+      </span>
+    );
+  }
+  return (
+    <Button
+      size="compact"
+      variant="ghost"
+      disabled={busy || disabled}
+      onClick={() => setArmed(true)}
+    >
+      {gt`Stop`}
+    </Button>
+  );
 }
 
 /** Reading column for one run: observed steps only, expanding in place. */
@@ -321,6 +438,7 @@ export function WorkflowRunFeed({
   onSelect,
   onOpenThread,
   onOpenReference,
+  onViewDefinition,
   onBack,
 }: {
   readonly environmentId: EnvironmentId;
@@ -335,15 +453,15 @@ export function WorkflowRunFeed({
   readonly onSelect: (runId: string) => void;
   readonly onOpenThread: (thread: WorkflowThreadTarget) => void;
   readonly onOpenReference: (reference: WorkflowRunSubject, opener: HTMLButtonElement) => void;
+  /** Open the workflow definition file for this run. */
+  readonly onViewDefinition?: (() => void) | undefined;
   /** On a narrow screen, the way back to the list. */
   readonly onBack?: (() => void) | undefined;
 }) {
   const { run } = node;
   const gt = useGT();
   const m = useMessages();
-  const clockMs = useRunNowMs(node.run.endedAt === null);
-  // An ended run's last step can still read as running for a moment; it ran until the run ended.
-  const nowMs = node.run.endedAt === null ? clockMs : Date.parse(node.run.endedAt);
+  const minuteMs = useNowMs();
   const [toggled, setToggled] = useState<ReadonlyMap<string, boolean>>(() => new Map());
   // Steps already there when the run opens are simply shown; only later ones arrive with motion.
   const [openedAtMs] = useState(() => Date.now());
@@ -353,11 +471,23 @@ export function WorkflowRunFeed({
   const controls = useWorkflowRunControls(environmentId, run);
   const ended = run.endedAt !== null;
   const held = isWorkflowRunHeld(run);
-  const ranMs = ended
-    ? Date.parse(run.endedAt) - Date.parse(run.startedAt)
-    : wholeSeconds(nowMs - Date.parse(run.startedAt));
   const steps = detail.data?.steps;
   const references = detail.data?.references ?? [];
+  // Stable snapshot timestamp derived from run/step data so 1s ticking timers live only in LiveDuration leaves.
+  let snapshotMs = ended
+    ? Date.parse(run.endedAt)
+    : Math.max(Date.parse(run.updatedAt), Date.parse(run.startedAt), minuteMs);
+  if (!ended && steps !== undefined) {
+    for (const step of steps) {
+      const started = Date.parse(step.startedAt);
+      if (Number.isFinite(started) && started > snapshotMs) snapshotMs = started;
+      if (step.endedAt !== null) {
+        const finished = Date.parse(step.endedAt);
+        if (Number.isFinite(finished) && finished > snapshotMs) snapshotMs = finished;
+      }
+    }
+  }
+  const nowMs = ended ? Date.parse(run.endedAt) : snapshotMs;
   const feed =
     steps === undefined
       ? null
@@ -376,9 +506,13 @@ export function WorkflowRunFeed({
           rows: feed,
           openQuestions: node.questions.map((question) => question.name),
         });
+  const livePath = tree === null ? null : workflowTreeLivePath(tree);
   const beats = (feed ?? []).flatMap((row) =>
     row.kind === "quick" ? [] : row.kind === "together" ? row.beats : [row],
   );
+  const completedBeatCount = beats.filter((beat) => beat.status === "completed").length;
+  const activeBeatCount = beats.filter((beat) => beat.status === "running").length;
+  const failedBeatCount = beats.filter((beat) => beat.status === "failed").length;
   const questionOf = (beat: WorkflowBeat) =>
     beat.kind === "ask" && beat.status === "running"
       ? (node.questions.find((question) => question.name === beat.name) ?? null)
@@ -473,6 +607,18 @@ export function WorkflowRunFeed({
       element?.scrollIntoView({ behavior: "smooth", block: "center" });
     });
   };
+  const jumpToKey = (key: string, ancestors: ReadonlyArray<string>) => {
+    setToggled((current) => {
+      const next = new Map(current);
+      for (const ancestorKey of ancestors) next.set(ancestorKey, true);
+      next.set(key, true);
+      return next;
+    });
+    requestAnimationFrame(() => {
+      const element = document.querySelector(`[data-timeline-key="${CSS.escape(key)}"]`);
+      element?.scrollIntoView({ behavior: "smooth", block: "center" });
+    });
+  };
   const endWord =
     run.status === "completed"
       ? gt({ context: "how a workflow run ended" })`Finished`
@@ -556,20 +702,29 @@ export function WorkflowRunFeed({
         <T>waiting for you</T>
       </MetaStatus>
     ) : (
-      <span className="flex items-center gap-1.5">
+      <span className="inline-flex items-center gap-2">
         <WorkflowStateWord node={node} />
-        <MetaDot />
         <span className="tabular-nums">
-          {run.status === "paused"
-            ? workflowRunNow(node, m, nowMs)
-            : formatCoarseDuration(ranMs, m)}
+          {run.status === "paused" ? (
+            workflowRunNow(node, m, minuteMs)
+          ) : (
+            <LiveDuration
+              startMs={Date.parse(run.startedAt)}
+              endMs={ended ? Date.parse(run.endedAt) : snapshotMs}
+              live={!ended}
+              coarse
+            />
+          )}
         </span>
       </span>
     );
   const [linksOpen, setLinksOpen] = useState(() => ask !== null);
+  const showContextStrip =
+    livePath !== null ||
+    (tree !== null && tree.jumps.length > 0 && (tree.hasFoldableGroups || tree.totalBeats > 6));
 
   return (
-    <article aria-label={run.title} className="flex w-full min-w-0 flex-col px-5 pt-7 pb-10">
+    <article aria-label={run.title} className="flex w-full min-w-0 flex-col px-6 pt-6 pb-10">
       <header>
         {onBack === undefined ? null : (
           <Button size="compact" variant="ghost" className="-ms-2.5 mb-2" onClick={onBack}>
@@ -590,23 +745,40 @@ export function WorkflowRunFeed({
         )}
         <div className="flex items-start gap-2">
           <h2 className="min-w-0 flex-1 text-xl leading-7 font-semibold break-words">{headline}</h2>
-          {ended || held ? null : (
-            <Button
-              size="compact"
-              variant="ghost"
-              disabled={controls.busy || !controls.canCancel}
-              title={gt`Cancel run`}
-              onClick={() => void controls.stop()}
-            >
-              {gt`Stop`}
-            </Button>
-          )}
+          <div className="flex shrink-0 items-center gap-1">
+            {onViewDefinition === undefined ? null : (
+              <Button size="compact" variant="ghost" onClick={onViewDefinition}>
+                {gt`Definition`}
+                <ArrowUpRightIcon aria-hidden className="size-3.5 opacity-60" />
+              </Button>
+            )}
+            {ended || held ? null : (
+              <RunStopButton
+                busy={controls.busy}
+                disabled={!controls.canCancel}
+                onConfirm={() => void controls.stop({ skipConfirm: true })}
+              />
+            )}
+          </div>
         </div>
-        <p className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-muted-foreground">
+        <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
           {status}
-          <MetaDot />
-          <span>{run.workflow}</span>
-          <MetaDot />
+          <span className="font-mono text-foreground/70">{run.workflow}</span>
+          {beats.length > 0 ? (
+            <span className="inline-flex items-center gap-2 tabular-nums">
+              {completedBeatCount > 0 ? (
+                <span>{gt`${{ count: completedBeatCount }} done`}</span>
+              ) : null}
+              {activeBeatCount > 0 ? (
+                <span className="text-info-foreground">
+                  {gt`${{ count: activeBeatCount }} active`}
+                </span>
+              ) : null}
+              {failedBeatCount > 0 ? (
+                <span className="text-destructive">{gt`${{ count: failedBeatCount }} failed`}</span>
+              ) : null}
+            </span>
+          ) : null}
           <span>
             <T>
               started{" "}
@@ -615,25 +787,37 @@ export function WorkflowRunFeed({
               </Var>
             </T>
           </span>
+          {!ended && run.updatedAt !== run.startedAt ? (
+            <span>
+              <T>
+                updated{" "}
+                <Var>
+                  <RelativeLabel value={run.updatedAt} />
+                </Var>
+              </T>
+            </span>
+          ) : null}
           {run.retired ? (
-            <>
-              <MetaDot />
-              <span>
-                <T>its version is no longer registered</T>
-              </span>
-            </>
+            <span>
+              <T>its version is no longer registered</T>
+            </span>
           ) : null}
           {subject === undefined ? null : (
-            <>
-              <MetaDot />
-              <WorkflowReferenceLink
-                reference={subject}
-                open={isShown(subject)}
-                onOpen={(opener) => onOpenReference(subject, opener)}
-              />
-            </>
+            <WorkflowReferenceLink
+              reference={subject}
+              open={isShown(subject)}
+              onOpen={(opener) => onOpenReference(subject, opener)}
+            />
           )}
-        </p>
+        </div>
+        {showContextStrip && tree !== null ? (
+          <RunContextStrip
+            livePath={livePath}
+            jumps={tree.jumps}
+            onJump={jumpTo}
+            onJumpKey={jumpToKey}
+          />
+        ) : null}
       </header>
       {ask?.body ? (
         <ChatMarkdown
@@ -730,10 +914,6 @@ export function WorkflowRunFeed({
       )}
     </article>
   );
-}
-
-function MetaDot() {
-  return <span aria-hidden>·</span>;
 }
 
 /** Sandboxed inline HTML render for any workflow ask or result that provides an HTML document. */
@@ -899,11 +1079,122 @@ function MetaStatus({
   readonly children: ReactNode;
 }) {
   return (
-    <span className="flex items-center gap-1.5">
+    <span className="inline-flex items-center gap-2">
       <span className={cn("font-medium", WORKFLOW_TONE_CLASS[tone])}>{word}</span>
-      <MetaDot />
       <span>{children}</span>
     </span>
+  );
+}
+
+/** Line 3 of the Run Desk header: clickable live-path breadcrumb and quiet inline attention links. */
+function RunContextStrip({
+  livePath,
+  jumps,
+  onJump,
+  onJumpKey,
+}: {
+  readonly livePath: WorkflowTreeLivePath | null;
+  readonly jumps: ReadonlyArray<WorkflowJumpTarget>;
+  readonly onJump: (target: WorkflowJumpTarget) => void;
+  readonly onJumpKey: (key: string, ancestors: ReadonlyArray<string>) => void;
+}) {
+  const gt = useGT();
+  const [cursors, setCursors] = useState<Readonly<Record<WorkflowJumpTarget["category"], number>>>({
+    running: 0,
+    asking: 0,
+    failed: 0,
+  });
+  const byCategory = {
+    asking: jumps.filter((jump) => jump.category === "asking"),
+    failed: jumps.filter((jump) => jump.category === "failed"),
+    running: jumps.filter((jump) => jump.category === "running"),
+  } as const;
+  const pick = (category: WorkflowJumpTarget["category"]) => {
+    const list = byCategory[category];
+    if (list.length === 0) return;
+    const index = cursors[category] % list.length;
+    onJump(list[index]!);
+    setCursors((current) => ({ ...current, [category]: (index + 1) % list.length }));
+  };
+  const dotClass =
+    livePath === null
+      ? ""
+      : livePath.target.category === "asking"
+        ? "bg-warning"
+        : livePath.target.category === "failed"
+          ? "bg-destructive"
+          : "bg-info";
+
+  return (
+    <div className="mt-2.5 flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 text-xs">
+      {livePath === null ? (
+        <span />
+      ) : (
+        <div className="flex min-w-0 flex-wrap items-center gap-1 text-muted-foreground">
+          <span aria-hidden className={cn("me-0.5 size-1.5 shrink-0 rounded-full", dotClass)} />
+          {livePath.segments.map((segment, index) => {
+            const isLast = index === livePath.segments.length - 1;
+            const ancestors = livePath.segments.slice(0, index).map((item) => item.key);
+            return (
+              <Fragment key={segment.key}>
+                {index > 0 ? (
+                  <ChevronRightIcon aria-hidden className="size-3 shrink-0 opacity-45" />
+                ) : null}
+                <button
+                  type="button"
+                  onClick={() =>
+                    isLast ? onJump(livePath.target) : onJumpKey(segment.key, ancestors)
+                  }
+                  className={cn(
+                    "max-w-[240px] cursor-pointer truncate rounded-sm transition-colors hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-none",
+                    isLast ? "font-medium text-foreground" : "text-muted-foreground",
+                  )}
+                >
+                  {segment.label}
+                </button>
+              </Fragment>
+            );
+          })}
+        </div>
+      )}
+      {jumps.length > 0 ? (
+        <div className="flex shrink-0 flex-wrap items-center gap-3">
+          {byCategory.asking.length > 0 ? (
+            <button
+              type="button"
+              onClick={() => pick("asking")}
+              className="inline-flex cursor-pointer items-center gap-1 rounded-sm font-medium text-warning-foreground underline-offset-2 hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-none"
+            >
+              {gt`${plural(
+                { count: byCategory.asking.length },
+                {
+                  one: gtPart`${{ count: byCategory.asking.length }} ask`,
+                  other: gtPart`${{ count: byCategory.asking.length }} asks`,
+                },
+              )}`}
+            </button>
+          ) : null}
+          {byCategory.failed.length > 0 ? (
+            <button
+              type="button"
+              onClick={() => pick("failed")}
+              className="inline-flex cursor-pointer items-center gap-1 rounded-sm font-medium text-destructive underline-offset-2 hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-none"
+            >
+              {gt`${{ count: byCategory.failed.length }} failed`}
+            </button>
+          ) : null}
+          {byCategory.running.length > 0 ? (
+            <button
+              type="button"
+              onClick={() => pick("running")}
+              className="inline-flex cursor-pointer items-center gap-1 rounded-sm font-medium text-info-foreground underline-offset-2 hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-none"
+            >
+              {gt`${{ count: byCategory.running.length }} active`}
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
   );
 }
 
@@ -981,19 +1272,23 @@ function StepMark({
   tone,
   pulse,
   draw,
+  group = false,
 }: {
   readonly tone: StepTone;
   /** It started while the run was open here. */
   readonly pulse: boolean;
   /** It ended while the run was open here. */
   readonly draw: boolean;
+  /** Foldable group container uses a subtle square mark when completed. */
+  readonly group?: boolean;
 }) {
   if (tone === "done") {
     return (
       <span aria-hidden className="relative z-10 grid size-5 shrink-0 place-items-center">
         <span
           className={cn(
-            "size-2 rounded-full bg-muted-foreground/45 ring-2 ring-background",
+            "size-2 bg-muted-foreground/45 ring-2 ring-background",
+            group ? "rounded-xs" : "rounded-full",
             draw ? "motion-safe:animate-step-in" : null,
           )}
         />
@@ -1060,6 +1355,7 @@ function TimelineRow({
   tone,
   enters,
   draw,
+  group = false,
   lead,
   name,
   note,
@@ -1067,6 +1363,7 @@ function TimelineRow({
   verbTone = "working",
   aside,
   asideTone,
+  barRatio,
   duration,
   action,
   expanded,
@@ -1082,16 +1379,20 @@ function TimelineRow({
   readonly enters: boolean;
   /** It ended while the run was open here. */
   readonly draw: boolean;
+  /** Foldable group row uses a square rail mark when finished. */
+  readonly group?: boolean;
   /** A small mark before the name, such as the agent's provider. */
   readonly lead?: ReactNode;
   readonly name: string;
   /** A quieter word after the name, such as the agent's model. */
   readonly note?: string | null;
-  readonly verb?: string | null;
+  readonly verb?: ReactNode;
   readonly verbTone?: keyof typeof VERB_TONE;
   readonly aside?: string | null;
   readonly asideTone?: "failed";
-  readonly duration?: string | null;
+  /** Local relative duration bar ratio (0..1) inside an expanded parallel fork. */
+  readonly barRatio?: number | undefined;
+  readonly duration?: ReactNode;
   /** A way out of the run from this step, such as its agent's thread; shown whether or not it is open. */
   readonly action?: ReactNode;
   /** What it did shows in place, under it. */
@@ -1103,30 +1404,30 @@ function TimelineRow({
   /** Quieter weight for finished helper steps. */
   readonly muted?: boolean;
   readonly onPick: () => void;
-  /** A step of a fork, hanging off the branch rather than the rail. */
+  /** A step of a fork, rendered inside the inset parallel branch table. */
   readonly sub?: boolean;
   readonly timelineKey?: string | undefined;
 }) {
   const live = tone === "working" || tone === "input";
   const mark = sub ? (
-    <span aria-hidden className="relative z-10 grid size-5 shrink-0 place-items-center">
+    <span aria-hidden className="relative z-10 grid size-4 shrink-0 place-items-center">
       <span
         className={cn(
-          "size-2.5 rounded-full border-2",
+          "size-2 rounded-full",
           tone === "done"
-            ? "border-transparent bg-muted-foreground/45"
+            ? "bg-muted-foreground/45"
             : tone === "failed"
-              ? "border-destructive bg-destructive"
+              ? "bg-destructive"
               : tone === "input"
-                ? "border-warning bg-warning"
+                ? "bg-warning"
                 : tone === "working"
-                  ? "border-info bg-info"
-                  : "border-muted-foreground/50 bg-background",
+                  ? "bg-info"
+                  : "border border-muted-foreground/60 bg-background",
         )}
       />
     </span>
   ) : (
-    <StepMark tone={tone} pulse={enters} draw={draw} />
+    <StepMark tone={tone} pulse={enters} draw={draw} group={group} />
   );
   const labelContent = (
     <>
@@ -1142,7 +1443,7 @@ function TimelineRow({
                 ? "font-medium text-foreground"
                 : muted
                   ? "text-muted-foreground"
-                  : "text-foreground/75",
+                  : "text-foreground/80",
             )}
           >
             {name}
@@ -1153,7 +1454,7 @@ function TimelineRow({
               className={cn(
                 "size-3 shrink-0 self-center text-muted-foreground transition-all",
                 expanded
-                  ? "rotate-90 opacity-60"
+                  ? "rotate-90 opacity-65"
                   : alwaysShowChevron
                     ? "opacity-45 group-hover/row:opacity-80 group-focus-visible/row:opacity-80"
                     : "opacity-0 group-hover/row:opacity-60 group-focus-visible/row:opacity-60",
@@ -1174,6 +1475,14 @@ function TimelineRow({
       </span>
     </>
   );
+  const barFillClass =
+    tone === "failed"
+      ? "bg-destructive/75"
+      : tone === "input"
+        ? "bg-warning/80"
+        : tone === "working"
+          ? "bg-info/75"
+          : "bg-muted-foreground/45";
   return (
     // The toggle's ::after covers the row, so a click anywhere but the action opens the step.
     <div
@@ -1184,18 +1493,22 @@ function TimelineRow({
         enters ? "motion-safe:animate-step-in" : null,
       )}
     >
-      {/* The highlight starts past the mark, so the rail and the branch stay whole. */}
+      {/* The highlight starts past the mark, so the rail stays whole. */}
       {expandable ? (
         <span
           aria-hidden
-          className="pointer-events-none absolute inset-y-0 start-6 -end-2 -z-10 rounded-lg group-hover/row:bg-accent/60"
+          className={cn(
+            "pointer-events-none absolute inset-y-0 -end-2 -z-10 rounded-lg group-hover/row:bg-accent/55",
+            sub ? "-start-1" : "start-6",
+          )}
         />
       ) : null}
       {expandable ? (
         <button
           type="button"
+          data-timeline-row
           aria-expanded={expanded}
-          className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 text-left after:absolute after:inset-0 after:content-['']"
+          className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 rounded-sm text-left after:absolute after:inset-0 after:content-[''] focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-none"
           onClick={onPick}
         >
           {labelContent}
@@ -1207,10 +1520,21 @@ function TimelineRow({
         <span className="relative z-10 flex shrink-0 items-center">{action}</span>
       )}
       {verb ? (
-        <span className={cn("max-w-[40%] shrink-0 truncate text-xs", VERB_TONE[verbTone])}>
+        <span className={cn("max-w-[36%] shrink-0 truncate text-xs", VERB_TONE[verbTone])}>
           {verb}
         </span>
       ) : null}
+      {barRatio === undefined ? null : (
+        <span
+          aria-hidden
+          className="hidden h-1 w-16 shrink-0 overflow-hidden rounded-full bg-muted/70 sm:block"
+        >
+          <span
+            className={cn("block h-full rounded-full", barFillClass)}
+            style={{ width: `${Math.max(4, Math.min(100, Math.round(barRatio * 100)))}%` }}
+          />
+        </span>
+      )}
       <span className="min-w-12 shrink-0 text-right text-xs text-muted-foreground tabular-nums">
         {duration ?? ""}
       </span>
@@ -1218,61 +1542,18 @@ function TimelineRow({
   );
 }
 
-/** The rail beside a row: from the row above to this mark, and on to the next unless it is last. */
+/** The 1px rail beside a row: from the row above to this mark, and on to the next unless it is last. */
 function Rail({ first, last }: { readonly first: boolean; readonly last: boolean }) {
   return (
     <span
       aria-hidden
       className={cn(
-        "pointer-events-none absolute start-[9px] w-0.5 bg-border",
+        "pointer-events-none absolute start-[9.5px] w-px bg-border",
         first ? "top-4" : "top-0",
         last ? "h-4" : "bottom-0",
         first && last ? "hidden" : null,
       )}
     />
-  );
-}
-
-// A fork leaves the rail under its mark, runs through each step's dot, and rejoins the rail.
-// The rail's centre is 10px in and a step's dot 39px in; the mark ends 26px down, the first dot
-// sits 46px down, and each dot is 14px below its own row's top.
-function BranchOut() {
-  return (
-    <svg
-      aria-hidden
-      viewBox="0 0 32 20"
-      className="pointer-events-none absolute start-[9px] top-[26px] h-5 w-8 overflow-visible"
-    >
-      <path
-        d="M1 0V1Q1 7 7 7H24Q30 7 30 13V20"
-        fill="none"
-        strokeWidth={2}
-        className="stroke-border"
-      />
-    </svg>
-  );
-}
-
-function BranchBack() {
-  return (
-    <>
-      <svg
-        aria-hidden
-        viewBox="0 0 32 14"
-        className="pointer-events-none absolute -start-4 top-3.5 h-3.5 w-8 overflow-visible"
-      >
-        <path
-          d="M30 0Q30 7 24 7H7Q1 7 1 13V14"
-          fill="none"
-          strokeWidth={2}
-          className="stroke-border"
-        />
-      </svg>
-      <span
-        aria-hidden
-        className="pointer-events-none absolute -start-4 top-7 bottom-0 w-0.5 bg-border"
-      />
-    </>
   );
 }
 
@@ -1284,69 +1565,153 @@ function summaryTone(summary: WorkflowTreeSummary): StepTone {
   return "done";
 }
 
-function WorkflowTimelineJumpChips({
-  jumps,
-  onJump,
+/** Compact borderless matrix for structurally repeating multi-stage rounds; every cell opens its real node. */
+function WorkflowCycleMatrix({
+  cycle,
+  renderCellDetail,
 }: {
-  readonly jumps: ReadonlyArray<WorkflowJumpTarget>;
-  readonly onJump: (target: WorkflowJumpTarget) => void;
+  readonly cycle: WorkflowTreeCycleNode;
+  readonly renderCellDetail: (node: WorkflowTreeNode) => ReactNode;
 }) {
   const gt = useGT();
-  const [cursors, setCursors] = useState<Readonly<Record<WorkflowJumpTarget["category"], number>>>({
-    running: 0,
-    asking: 0,
-    failed: 0,
-  });
-  const byCategory = {
-    asking: jumps.filter((jump) => jump.category === "asking"),
-    failed: jumps.filter((jump) => jump.category === "failed"),
-    running: jumps.filter((jump) => jump.category === "running"),
-  } as const;
-  const pick = (category: WorkflowJumpTarget["category"]) => {
-    const list = byCategory[category];
-    if (list.length === 0) return;
-    const index = cursors[category] % list.length;
-    onJump(list[index]!);
-    setCursors((current) => ({ ...current, [category]: (index + 1) % list.length }));
+  const m = useMessages();
+  const locale = useFormattingLocale();
+  const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const selectedNode =
+    selectedKey === null
+      ? null
+      : (cycle.rounds
+          .flatMap((round) => round.nodes)
+          .find((candidate) => candidate.key === selectedKey) ?? null);
+
+  const cellDuration = (cell: WorkflowTreeNode): ReactNode => {
+    switch (cell.kind) {
+      case "step":
+        return (
+          <LiveDuration
+            startMs={cell.beat.startMs}
+            endMs={cell.beat.endMs}
+            live={cell.beat.status === "running"}
+          />
+        );
+      case "quick":
+        return workflowStepTime(Math.max(0, cell.row.endMs - cell.row.startMs), m, locale);
+      case "fork":
+      case "section":
+      case "loop":
+      case "cycle":
+        return (
+          <LiveDuration
+            startMs={cell.summary.startMs}
+            endMs={cell.summary.endMs}
+            live={cell.summary.runningCount > 0}
+          />
+        );
+    }
   };
+
+  const cellTone = (cell: WorkflowTreeNode): StepTone => {
+    switch (cell.kind) {
+      case "step":
+        return cell.beat.status === "failed"
+          ? "failed"
+          : cell.beat.status === "running"
+            ? "working"
+            : "done";
+      case "quick":
+        return "done";
+      case "fork":
+      case "section":
+      case "loop":
+      case "cycle":
+        return summaryTone(cell.summary);
+    }
+  };
+
+  const dotClass = (tone: StepTone) =>
+    tone === "failed"
+      ? "bg-destructive"
+      : tone === "input"
+        ? "bg-warning"
+        : tone === "working"
+          ? "bg-info"
+          : "bg-muted-foreground/45";
+
   return (
-    <div className="mb-2 flex flex-wrap items-center gap-1.5">
-      {byCategory.asking.length > 0 ? (
-        <button
-          type="button"
-          className="inline-flex cursor-pointer items-center gap-1.5 rounded-md bg-warning/10 px-2 py-0.5 text-xs font-medium text-warning-foreground hover:bg-warning/15 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-none"
-          onClick={() => pick("asking")}
-        >
-          <span aria-hidden className="size-1.5 rounded-full bg-warning" />
-          {gt`${plural(
-            { count: byCategory.asking.length },
-            {
-              one: gtPart`${{ count: byCategory.asking.length }} ask`,
-              other: gtPart`${{ count: byCategory.asking.length }} asks`,
-            },
-          )}`}
-        </button>
-      ) : null}
-      {byCategory.failed.length > 0 ? (
-        <button
-          type="button"
-          className="inline-flex cursor-pointer items-center gap-1.5 rounded-md bg-destructive/10 px-2 py-0.5 text-xs font-medium text-destructive hover:bg-destructive/15 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-none"
-          onClick={() => pick("failed")}
-        >
-          <span aria-hidden className="size-1.5 rounded-full bg-destructive" />
-          {gt`${{ count: byCategory.failed.length }} failed`}
-        </button>
-      ) : null}
-      {byCategory.running.length > 0 ? (
-        <button
-          type="button"
-          className="inline-flex cursor-pointer items-center gap-1.5 rounded-md bg-info/10 px-2 py-0.5 text-xs font-medium text-info-foreground hover:bg-info/15 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-none"
-          onClick={() => pick("running")}
-        >
-          <span aria-hidden className="size-1.5 rounded-full bg-info" />
-          {gt`${{ count: byCategory.running.length }} running`}
-        </button>
-      ) : null}
+    <div className="ms-[9.5px] border-s border-border/60 ps-4 pt-1 pb-2">
+      <div className="overflow-x-auto">
+        <table className="w-full border-collapse text-xs">
+          <thead>
+            <tr className="border-b border-border/50 text-left text-muted-foreground">
+              <th className="py-1 pe-3 font-medium">
+                <T context="cycle round number column">Round</T>
+              </th>
+              {cycle.stageNames.map((stage) => (
+                <th key={stage} className="px-2 py-1 font-medium">
+                  {stage}
+                </th>
+              ))}
+              <th className="py-1 ps-2 text-right font-medium">
+                <T context="total round duration column">Total</T>
+              </th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-border/30">
+            {cycle.rounds.map((round) => (
+              <tr key={round.number}>
+                <td className="py-1.5 pe-3 font-medium text-muted-foreground tabular-nums">
+                  {gt`#${{ number: round.number }}`}
+                </td>
+                {cycle.stageNames.map((stage, stageIndex) => {
+                  const cell = round.nodes[stageIndex];
+                  if (cell === undefined) {
+                    return (
+                      <td key={stage} className="px-2 py-1.5 text-muted-foreground/40">
+                        -
+                      </td>
+                    );
+                  }
+                  const active = selectedKey === cell.key;
+                  const tone = cellTone(cell);
+                  return (
+                    <td key={cell.key} className="px-1 py-1">
+                      <button
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() =>
+                          setSelectedKey((cur) => (cur === cell.key ? null : cell.key))
+                        }
+                        className={cn(
+                          "inline-flex cursor-pointer items-center gap-1.5 rounded-md px-1.5 py-0.5 tabular-nums transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-none",
+                          active
+                            ? "bg-accent text-foreground"
+                            : "text-muted-foreground hover:bg-accent/55 hover:text-foreground",
+                        )}
+                      >
+                        <span
+                          aria-hidden
+                          className={cn("size-1.5 shrink-0 rounded-full", dotClass(tone))}
+                        />
+                        <span>{cellDuration(cell)}</span>
+                      </button>
+                    </td>
+                  );
+                })}
+                <td className="py-1.5 ps-2 text-right text-muted-foreground tabular-nums">
+                  <LiveDuration
+                    startMs={round.summary.startMs}
+                    endMs={round.summary.endMs}
+                    live={round.summary.runningCount > 0}
+                  />
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {selectedNode === null ? null : (
+        <div className="mt-2 border-t border-border/50 pt-2">{renderCellDetail(selectedNode)}</div>
+      )}
     </div>
   );
 }
@@ -1376,8 +1741,8 @@ function WorkflowTuckedHelpers({
       return next;
     });
   return (
-    <div className="mt-3 border-t border-border/50 pt-2">
-      <ul className="space-y-1">
+    <div className="mt-1.5">
+      <ul className="space-y-0.5">
         {helpers.map((helper) => {
           if (helper.kind === "quick") {
             const key = `quick:${helper.steps[0]?.name ?? String(helper.startMs)}`;
@@ -1540,10 +1905,9 @@ function WorkflowTimeline({
     return { verb: null, tone: "working" };
   };
 
-  const groupDuration = (summary: WorkflowTreeSummary) => {
-    const raw = Math.max(0, summary.endMs - summary.startMs);
-    return workflowStepTime(summary.runningCount > 0 ? wholeSeconds(raw) : raw, m, locale);
-  };
+  const groupDuration = (summary: WorkflowTreeSummary) => (
+    <LiveDuration startMs={summary.startMs} endMs={summary.endMs} live={summary.runningCount > 0} />
+  );
 
   const renderBeat = (
     beat: WorkflowBeat,
@@ -1551,6 +1915,7 @@ function WorkflowTimeline({
     helpers: ReadonlyArray<WorkflowBeat | WorkflowQuickSteps>,
     milestone: boolean,
     sub = false,
+    barRatio?: number | undefined,
   ) => {
     const key = `step:${beat.name}`;
     const open = isOpen(key, false);
@@ -1586,6 +1951,7 @@ function WorkflowTimeline({
           }
           onOpenThread={onOpenThread}
           sub={sub}
+          barRatio={barRatio}
           openedAtMs={openedAtMs}
           timelineKey={key}
         />
@@ -1594,20 +1960,16 @@ function WorkflowTimeline({
     );
   };
 
-  const forkWaitNote = (fork: WorkflowTreeForkNode): string | null => {
-    if (fork.waits.length === 0) return null;
-    return fork.waits
-      .map((wait) =>
-        wait.running
-          ? gt`queued for ${{ pool: wait.pool }}`
-          : gt`waited ${{ duration: workflowStepTime(wait.durationMs, m, locale) }} for ${{ pool: wait.pool }}`,
-      )
-      .join(" · ");
-  };
+  const forkWaitFootnotes = (fork: WorkflowTreeForkNode): ReadonlyArray<string> =>
+    fork.waits.map((wait) =>
+      wait.running
+        ? gt`Capacity wait · queued for ${{ pool: wait.pool }}`
+        : wait.beats.length > 1
+          ? gt`Capacity wait · up to ${{ duration: workflowStepTime(wait.durationMs, m, locale) }} for ${{ pool: wait.pool }}`
+          : gt`Capacity wait · ${{ duration: workflowStepTime(wait.durationMs, m, locale) }} for ${{ pool: wait.pool }}`,
+    );
 
-  const renderNode = (
-    treeNode: WorkflowTreeNode,
-  ): { readonly body: ReactNode; readonly branch?: boolean } => {
+  const renderNode = (treeNode: WorkflowTreeNode): { readonly body: ReactNode } => {
     switch (treeNode.kind) {
       case "step":
         return {
@@ -1653,19 +2015,21 @@ function WorkflowTimeline({
         const open = isOpen(treeNode.key, treeNode.defaultOpen);
         const verb = groupVerb(treeNode.summary);
         const label = treeNode.label ?? gt`${{ count: treeNode.lanes.length }} in parallel`;
-        const aside = open
-          ? forkWaitNote(treeNode)
-          : workflowTreeSummaryLine(treeNode.summary, m, locale) || null;
+        const maxLaneMs = Math.max(
+          1,
+          ...treeNode.lanes.map((lane) => Math.max(0, lane.primary.endMs - lane.primary.startMs)),
+        );
+        const waitNotes = forkWaitFootnotes(treeNode);
         return {
-          branch: open,
           body: (
             <>
               <TimelineRow
                 tone={summaryTone(treeNode.summary)}
                 enters={treeNode.summary.startMs > openedAtMs}
                 draw={treeNode.summary.runningCount === 0 && treeNode.summary.endMs > openedAtMs}
+                group
                 name={label}
-                aside={aside}
+                aside={open ? null : workflowTreeSummaryLine(treeNode.summary, m, locale) || null}
                 verb={verb.verb}
                 verbTone={verb.tone}
                 duration={groupDuration(treeNode.summary)}
@@ -1676,30 +2040,30 @@ function WorkflowTimeline({
                 timelineKey={treeNode.key}
               />
               {open ? (
-                <>
-                  <BranchOut />
-                  <ol className="relative ms-[9px] ps-4">
-                    {treeNode.lanes.map((lane, index) => {
-                      const firstLane = index === 0;
-                      const lastLane = index === treeNode.lanes.length - 1;
+                <div className="ms-[9.5px] border-s-2 border-border/80 ps-4 pt-0.5 pb-1.5">
+                  <ol className="space-y-0.5">
+                    {treeNode.lanes.map((lane) => {
+                      const laneMs = Math.max(0, lane.primary.endMs - lane.primary.startMs);
                       return (
                         <li key={lane.key} className="relative">
-                          <span
-                            aria-hidden
-                            className={cn(
-                              "pointer-events-none absolute start-[13px] w-0.5 bg-border",
-                              firstLane ? "top-3.5" : "top-0",
-                              lastLane ? "h-3.5" : "bottom-0",
-                              firstLane && lastLane ? "hidden" : null,
-                            )}
-                          />
-                          {lastLane ? <BranchBack /> : null}
-                          {renderBeat(lane.primary, lane.label, lane.helpers, lane.milestone, true)}
+                          {renderBeat(
+                            lane.primary,
+                            lane.label,
+                            lane.helpers,
+                            lane.milestone,
+                            true,
+                            treeNode.lanes.length > 1 ? laneMs / maxLaneMs : undefined,
+                          )}
                         </li>
                       );
                     })}
                   </ol>
-                </>
+                  {waitNotes.length === 0 ? null : (
+                    <p className="mt-1 ps-1 text-xs text-muted-foreground">
+                      {waitNotes.join(" · ")}
+                    </p>
+                  )}
+                </div>
               ) : null}
             </>
           ),
@@ -1715,6 +2079,7 @@ function WorkflowTimeline({
                 tone={summaryTone(treeNode.summary)}
                 enters={treeNode.summary.startMs > openedAtMs}
                 draw={treeNode.summary.runningCount === 0 && treeNode.summary.endMs > openedAtMs}
+                group
                 name={treeNode.label}
                 aside={open ? null : workflowTreeSummaryLine(treeNode.summary, m, locale) || null}
                 verb={verb.verb}
@@ -1727,7 +2092,7 @@ function WorkflowTimeline({
                 timelineKey={treeNode.key}
               />
               {open ? (
-                <div className="ms-[9px] border-s border-border/60 ps-4 pb-1">
+                <div className="ms-[9.5px] border-s border-border/60 ps-4 pb-1">
                   {renderList(treeNode.children)}
                 </div>
               ) : null}
@@ -1745,6 +2110,7 @@ function WorkflowTimeline({
                 tone={summaryTone(treeNode.summary)}
                 enters={false}
                 draw={false}
+                group
                 name={treeNode.label}
                 aside={open ? null : workflowTreeSummaryLine(treeNode.summary, m, locale) || null}
                 verb={verb.verb}
@@ -1757,9 +2123,42 @@ function WorkflowTimeline({
                 timelineKey={treeNode.key}
               />
               {open ? (
-                <div className="ms-[9px] border-s border-border/60 ps-4 pb-1">
+                <div className="ms-[9.5px] border-s border-border/60 ps-4 pb-1">
                   {renderList(treeNode.iterations)}
                 </div>
+              ) : null}
+            </>
+          ),
+        };
+      }
+      case "cycle": {
+        const open = isOpen(treeNode.key, treeNode.defaultOpen);
+        const verb = groupVerb(treeNode.summary);
+        const label = gt`Rounds ${{ first: treeNode.firstNumber }}–${{ last: treeNode.lastNumber }}`;
+        return {
+          body: (
+            <>
+              <TimelineRow
+                tone={summaryTone(treeNode.summary)}
+                enters={false}
+                draw={false}
+                group
+                name={label}
+                aside={open ? null : workflowTreeSummaryLine(treeNode.summary, m, locale) || null}
+                verb={verb.verb}
+                verbTone={verb.tone}
+                duration={groupDuration(treeNode.summary)}
+                expanded={open}
+                expandable
+                alwaysShowChevron
+                onPick={() => onToggle(treeNode.key, treeNode.defaultOpen)}
+                timelineKey={treeNode.key}
+              />
+              {open ? (
+                <WorkflowCycleMatrix
+                  cycle={treeNode}
+                  renderCellDetail={(cellNode) => renderNode(cellNode).body}
+                />
               ) : null}
             </>
           ),
@@ -1774,10 +2173,7 @@ function WorkflowTimeline({
         const rendered = renderNode(child);
         return (
           <li key={child.key} className="relative">
-            <Rail
-              first={index === 0}
-              last={rendered.branch === true || index === list.length - 1}
-            />
+            <Rail first={index === 0} last={index === list.length - 1} />
             {rendered.body}
           </li>
         );
@@ -1785,14 +2181,12 @@ function WorkflowTimeline({
     </ol>
   );
 
-  const items: Array<{
-    readonly key: string;
-    readonly body: ReactNode;
-    readonly branch?: boolean;
-  }> = tree.nodes.map((treeNode) => {
-    const rendered = renderNode(treeNode);
-    return { key: treeNode.key, body: rendered.body, ...(rendered.branch ? { branch: true } : {}) };
-  });
+  const items: Array<{ readonly key: string; readonly body: ReactNode }> = tree.nodes.map(
+    (treeNode) => ({
+      key: treeNode.key,
+      body: renderNode(treeNode).body,
+    }),
+  );
 
   for (const asked of loose) {
     // Keyed like its step's row, which replaces it once the step arrives, so it does not arrive twice.
@@ -1860,17 +2254,65 @@ function WorkflowTimeline({
     });
   }
   const live = end === null && !asking;
-  const showJumps = tree.jumps.length > 0 && (tree.hasFoldableGroups || tree.totalBeats > 6);
+  const onTimelineKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
+    const target = event.target;
+    if (!(target instanceof HTMLElement)) return;
+    if (target.closest("input, textarea, select, [contenteditable]")) return;
+    const rowButton = target.closest<HTMLButtonElement>("button[data-timeline-row]");
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      if (rowButton === null) return;
+      const rows = Array.from(
+        event.currentTarget.querySelectorAll<HTMLButtonElement>("button[data-timeline-row]"),
+      );
+      const index = rows.indexOf(rowButton);
+      if (index === -1) return;
+      const next = rows[index + (event.key === "ArrowDown" ? 1 : -1)];
+      if (next !== undefined) {
+        event.preventDefault();
+        next.focus();
+      }
+      return;
+    }
+    if (event.key === "ArrowRight" && rowButton !== null) {
+      if (rowButton.getAttribute("aria-expanded") === "false") {
+        event.preventDefault();
+        rowButton.click();
+      }
+      return;
+    }
+    if (event.key === "ArrowLeft" && rowButton !== null) {
+      if (rowButton.getAttribute("aria-expanded") === "true") {
+        event.preventDefault();
+        rowButton.click();
+      }
+      return;
+    }
+    if (event.key === "o" && rowButton !== null) {
+      const threadButton = rowButton
+        .closest("[data-timeline-key]")
+        ?.querySelector<HTMLButtonElement>("button[data-thread-action]");
+      if (threadButton !== undefined && threadButton !== null) {
+        event.preventDefault();
+        threadButton.click();
+      }
+      return;
+    }
+    if (event.key === "." || event.key === "f" || event.key === "a") {
+      const category = event.key === "." ? "running" : event.key === "f" ? "failed" : "asking";
+      const match = tree.jumps.find((jump) => jump.category === category);
+      if (match !== undefined) {
+        event.preventDefault();
+        onJump(match);
+      }
+    }
+  };
   return (
-    <nav aria-label={gt`Steps so far`} className="w-full">
-      {showJumps ? <WorkflowTimelineJumpChips jumps={tree.jumps} onJump={onJump} /> : null}
+    <nav aria-label={gt`Steps so far`} className="w-full" onKeyDown={onTimelineKeyDown}>
       <ol>
         {items.map((item, index) => (
           <li key={item.key} className="relative">
-            <Rail
-              first={index === 0}
-              last={item.branch === true || (index === items.length - 1 && !live)}
-            />
+            <Rail first={index === 0} last={index === items.length - 1 && !live} />
             {item.body}
           </li>
         ))}
@@ -1879,7 +2321,7 @@ function WorkflowTimeline({
         <div className="flex items-start gap-2.5">
           <span
             aria-hidden
-            className="ms-[9px] block h-5 w-0 border-s-2 border-dashed border-border"
+            className="ms-[9.5px] block h-5 w-0 border-s border-dashed border-border"
           />
         </div>
       ) : null}
@@ -1901,6 +2343,7 @@ function WorkflowBeatRow({
   threadShown,
   onOpenThread,
   sub,
+  barRatio,
   openedAtMs,
   timelineKey,
 }: {
@@ -1919,12 +2362,12 @@ function WorkflowBeatRow({
   readonly threadShown: boolean;
   readonly onOpenThread: (thread: WorkflowThreadTarget) => void;
   readonly sub: boolean;
+  readonly barRatio?: number | undefined;
   readonly openedAtMs: number;
   readonly timelineKey?: string | undefined;
 }) {
   const gt = useGT();
   const m = useMessages();
-  const locale = useFormattingLocale();
   const threadEnvironmentId =
     beat.thread?.environmentId == null
       ? environmentId
@@ -1956,7 +2399,7 @@ function WorkflowBeatRow({
   // questions drops it a moment before the step reports done.
   const needsYou = (under && (asks || beat.kind === "ask")) || agentAsks !== null;
   const model = shell === null ? null : formatModelSlugName(shell.modelSelection.model);
-  const verb = (() => {
+  const verb: ReactNode = (() => {
     if (!under) return null;
     if (agentAsks !== null) return agentAsks;
     switch (beat.kind) {
@@ -1970,9 +2413,7 @@ function WorkflowBeatRow({
           ? gt({ context: "a workflow step waits on a person's answer" })`Asks you`
           : null;
       case "sleep":
-        return Number.isFinite(wakes) && wakes > nowMs
-          ? gt`wakes in ${{ duration: formatDuration(wholeSeconds(wakes - nowMs), m) }}`
-          : gt`about to wake`;
+        return <LiveSleepCountdown wakesMs={wakes} />;
       case "wait":
         return gt`waiting`;
       case "queue":
@@ -2039,7 +2480,8 @@ function WorkflowBeatRow({
       verbTone={needsYou ? "input" : waits ? "quiet" : "working"}
       aside={aside}
       {...(failed ? { asideTone: "failed" as const } : {})}
-      duration={workflowStepTime(elapsedOf(beat), m, locale)}
+      barRatio={barRatio}
+      duration={<LiveDuration startMs={beat.startMs} endMs={beat.endMs} live={under} />}
       action={
         beat.kind === "agent" && beat.thread !== null ? (
           <WorkflowThreadAction
@@ -2047,6 +2489,7 @@ function WorkflowBeatRow({
             thread={beat.thread}
             live={under}
             open={threadShown}
+            expanded={expanded}
             onOpenThread={onOpenThread}
           />
         ) : null
@@ -3042,11 +3485,7 @@ function WorkflowBeatCard({
         <FeedCard label={beat.name}>
           <CardHead
             mark={<MoonIcon className="size-3.5 text-muted-foreground" />}
-            sub={
-              Number.isFinite(wakes) && wakes > nowMs
-                ? gt`wakes in ${{ duration: formatDuration(wholeSeconds(wakes - nowMs), m) }}`
-                : gt`about to wake`
-            }
+            sub={<LiveSleepCountdown wakesMs={wakes} />}
           />
         </FeedCard>
       );
@@ -3057,7 +3496,14 @@ function WorkflowBeatCard({
         <FeedCard label={beat.name}>
           <CardHead
             mark={<HourglassIcon className="size-3.5 text-muted-foreground" />}
-            sub={gt`${{ duration: length }} so far`}
+            sub={
+              <T>
+                <Var>
+                  <LiveDuration startMs={beat.startMs} endMs={beat.endMs} live coarse />
+                </Var>{" "}
+                so far
+              </T>
+            }
           />
         </FeedCard>
       );
@@ -3067,7 +3513,12 @@ function WorkflowBeatCard({
         <FeedCard label={beat.name}>
           <CardHead
             mark={<HourglassIcon className="size-3.5 text-muted-foreground" />}
-            sub={`${queuedText(beat, m)} · ${length}`}
+            sub={
+              <>
+                {queuedText(beat, m)} ·{" "}
+                <LiveDuration startMs={beat.startMs} endMs={beat.endMs} live coarse />
+              </>
+            }
           />
         </FeedCard>
       );
@@ -3105,7 +3556,17 @@ function WorkflowBeatCard({
           <FeedCard label={beat.name}>
             <CardHead
               mark={<span aria-hidden className="size-1.5 rounded-full bg-info" />}
-              sub={`${gt`running for ${{ duration: length }}`}${tries}`}
+              sub={
+                <>
+                  <T>
+                    running for{" "}
+                    <Var>
+                      <LiveDuration startMs={beat.startMs} endMs={beat.endMs} live coarse />
+                    </Var>
+                  </T>
+                  {tries}
+                </>
+              }
             />
           </FeedCard>
         );
@@ -3145,18 +3606,20 @@ function WorkflowBeatCard({
   }
 }
 
-/** An agent step's way to its thread, on the step's own row so it shows while the step is closed. */
+/** An agent step's way to its thread: quiet neutral action so blue stays reserved for live state. */
 function WorkflowThreadAction({
   environmentId,
   thread,
   live,
   open,
+  expanded,
   onOpenThread,
 }: {
   readonly environmentId: EnvironmentId;
   readonly thread: WorkflowThreadTarget;
   readonly live: boolean;
   readonly open: boolean;
+  readonly expanded: boolean;
   readonly onOpenThread: (thread: WorkflowThreadTarget) => void;
 }) {
   const gt = useGT();
@@ -3172,18 +3635,28 @@ function WorkflowThreadAction({
       </span>
     );
   }
+  const label = live ? gt`Open live thread` : gt`Open thread`;
   return (
     <button
       type="button"
+      data-thread-action
+      aria-label={label}
       aria-pressed={open}
       className={cn(
-        "inline-flex cursor-pointer items-center gap-1 rounded-sm text-xs whitespace-nowrap text-info-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-none",
-        open && "underline",
+        "inline-flex cursor-pointer items-center gap-1 rounded-md px-1.5 py-0.5 text-xs whitespace-nowrap transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-none",
+        open
+          ? "bg-accent font-medium text-foreground"
+          : live
+            ? "text-foreground/85 hover:bg-accent hover:text-foreground"
+            : expanded
+              ? "text-muted-foreground hover:bg-accent hover:text-foreground"
+              : "text-muted-foreground/45 group-hover/row:text-muted-foreground group-focus-within/row:text-muted-foreground hover:bg-accent hover:text-foreground",
       )}
       onClick={() => onOpenThread(thread)}
     >
-      <BotIcon aria-hidden className="size-3.5" />
-      {live ? gt`Open live thread` : gt`Open thread`}
+      {live || open ? <BotIcon aria-hidden className="size-3" /> : null}
+      {live ? <span>{gt`Live`}</span> : open ? <span>{gt`Thread`}</span> : null}
+      <ArrowUpRightIcon aria-hidden className="size-3.5" />
     </button>
   );
 }
@@ -3212,7 +3685,7 @@ function WorkflowAgentCard({
       : scopeThreadRef(threadEnvironmentId, ThreadId.make(beat.thread.threadId)),
   );
   const under = beat.status === "running";
-  const length = formatCoarseDuration(elapsedOf(beat), m);
+  const length = under ? null : formatCoarseDuration(elapsedOf(beat), m);
   const summary = workflowAgentSummary(beat);
   const factsValue =
     summary.facts.length === 0
@@ -3221,18 +3694,8 @@ function WorkflowAgentCard({
           Object.fromEntries(summary.facts.map((fact) => [fact.label, fact.value])),
         );
   const start = summary.said === null ? null : workflowSaidStart(summary.said, SAID_SHOWN);
-  const liveWord = !under
-    ? null
-    : shell?.hasPendingUserInput === true
-      ? gt({ context: "a workflow step waits on a person's answer" })`Asks you`
-      : shell?.hasPendingApprovals === true
-        ? gt`waits for your approval`
-        : shell?.runtime?.status === "preparing" || shell?.runtime?.status === "starting"
-          ? gt`starting`
-          : gt`working`;
   const sub = [
     shell === null ? null : formatModelSlugName(shell.modelSelection.model),
-    liveWord,
     length,
     beat.attempts > 1 ? nthTry(beat.attempts, m) : null,
     elsewhere ? gt`on ${{ environment: threadOpen.label ?? threadEnvironmentId }}` : null,

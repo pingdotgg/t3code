@@ -2,7 +2,11 @@ import { useAtomValue } from "@effect/atom-react";
 import { normalizeLineBreaks, type FileContents } from "@pierre/diffs";
 import { Editor, type EditorFactory, type EditorOptions, type Marker } from "@pierre/diffs/edit";
 import { EditProvider, File, Virtualizer } from "@pierre/diffs/react";
-import { type EnvironmentId, type WorkflowDefinitionProblem } from "@t3tools/contracts";
+import {
+  type EnvironmentId,
+  type WorkflowDefinitionProblem,
+  type WorkflowSummary,
+} from "@t3tools/contracts";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -425,6 +429,13 @@ export default function WorkflowDefinitionEditor({
   const query = useEnvironmentQuery(
     serverEnvironment.workflowDefinition({ environmentId, input: {} }),
   );
+  const liveRuns = useAtomValue(serverEnvironment.workflowsLive({ environmentId, input: {} }));
+  const registeredByName = new Map<string, WorkflowSummary>(
+    (liveRuns._tag === "Success" ? liveRuns.value.workflows : []).map((workflow) => [
+      workflow.name,
+      workflow,
+    ]),
+  );
   const canChange = useAtomValue(
     serverEnvironment.saveWorkflowDefinition.permissionAtom(environmentId),
   );
@@ -533,11 +544,35 @@ export default function WorkflowDefinitionEditor({
     </>
   );
 
+  const describeWorkflowTag = (
+    tag: string,
+  ): { readonly name: string; readonly triggers: string } => {
+    const name = tag.replace(/@\d+$/, "");
+    const summary = registeredByName.get(name);
+    const triggers =
+      summary === undefined || summary.triggers.length === 0
+        ? gt({ context: "a workflow has no automatic schedule or webhook trigger" })`manual`
+        : summary.triggers.join(", ");
+    return { name, triggers };
+  };
+
   if (file !== null) {
     const shown = files.find((candidate) => candidate.name === file) ?? null;
+    const shownWorkflows = (shown?.workflows ?? []).map(describeWorkflowTag);
     return (
       <div className="flex min-h-0 flex-1 flex-col">
         {between}
+        {shownWorkflows.length === 0 ? null : (
+          <div className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-b border-border/60 bg-card/25 px-4 py-1.5 text-xs text-muted-foreground">
+            {shownWorkflows.map((item) => (
+              <span key={item.name} className="inline-flex items-center gap-1.5">
+                <span className="font-mono text-foreground/85">{item.name}</span>
+                <span>·</span>
+                <span>{item.triggers}</span>
+              </span>
+            ))}
+          </div>
+        )}
         <DiffWorkerPoolProvider>
           {shown?.readonly === true ? (
             <ReadonlySurface
@@ -625,9 +660,15 @@ export default function WorkflowDefinitionEditor({
 
   const formatWorkflowList = (tags: ReadonlyArray<string>) => {
     if (tags.length === 0) return gt`Defines no workflows`;
-    const names = tags.map((tag) => tag.replace(/@\d+$/, ""));
-    const shown = names.slice(0, 3);
-    const extra = names.length - shown.length;
+    const entries = tags.map((tag) => {
+      const info = describeWorkflowTag(tag);
+      const summary = registeredByName.get(info.name);
+      return summary !== undefined && summary.triggers.length > 0
+        ? `${info.name} (${info.triggers})`
+        : info.name;
+    });
+    const shown = entries.slice(0, 3);
+    const extra = entries.length - shown.length;
     return extra > 0 ? `${shown.join(", ")} +${extra}` : shown.join(", ");
   };
 
@@ -635,7 +676,7 @@ export default function WorkflowDefinitionEditor({
     <div className="flex min-h-0 flex-1 flex-col">
       {between}
       <div className="scrollbar-gutter-both min-h-0 flex-1 overflow-auto">
-        <div className="mx-auto w-full max-w-[780px] space-y-5 px-5 pt-7 pb-10">
+        <div className="w-full max-w-[920px] space-y-5 px-6 pt-6 pb-10">
           <div className="flex items-center justify-between gap-3">
             <h2 className="text-xl leading-7 font-semibold">
               <T context="workflow definition files">Definitions</T>
@@ -694,7 +735,11 @@ export default function WorkflowDefinitionEditor({
                     </span>
                     {candidate.problems.length > 0 ? (
                       <span className="shrink-0 text-xs font-medium text-destructive-foreground">
-                        <T>Does not load</T>
+                        {candidate.workflows.length > 0 ? (
+                          <T>Saved; last working version active</T>
+                        ) : (
+                          <T>Does not load</T>
+                        )}
                       </span>
                     ) : null}
                   </button>

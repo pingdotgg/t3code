@@ -21987,6 +21987,7 @@
   "b84ceb271c31d4d2": "Deleted, but what runs has not caught up yet.",
   "26fbf055c91139cc": "Not deleted. Nothing changed on the server.",
   "975bae8637348e11": "These files do not fit together. What ran before keeps running.",
+  "d4793a5acf81ce7f": "manual",
   "3a7cb50c01031bdc": "Defines no workflows",
   "f1b07f6969cbae2f": "File name",
   "40fb3e84f3a54aca": [
@@ -22007,6 +22008,7 @@
   "0c165251a06f10f1": "New file",
   "8e97cf734b4463e7": "Create",
   "2ec0d5108fd6cebe": "No workflows yet. Make the first file here, or ask an agent to write one in that folder.",
+  "d8bf9cfd626bbe5e": "Saved; last working version active",
   "5601350626e8cfe9": "Does not load",
   "6ae47f3ca6c2aff0": "Paused",
   "2685373b828ba976": "Question",
@@ -22046,7 +22048,6 @@
   "db71c0643c33a4eb": "The picked run",
   "1a0156884c000be7": "The picked question",
   "7acef5517195fa26": ["Waiting for ", ["pool"]],
-  "5b89593fcd070edf": "may be stalled",
   "3e52bc2b3ba49404": ["PR ", ["number"]],
   "65daaec61d462640": ["Issue ", ["number"]],
   "3b1102df77761fb7": "Nothing here waits on you.",
@@ -22253,9 +22254,13 @@
       }
     ]
   ],
+  "27476552e042a3c1": ["wakes in ", ["duration"]],
+  "02a653303ed085cc": "about to wake",
   "c28f63d5f6bd956f": "Could not resume the run",
   "9f08e4bc38784043": ["Cancel ", ["title"], "? Its agents stop and the run cannot be resumed."],
   "74f297a7ce3240b7": "Could not cancel the run",
+  "b079ac8d4e7dd424": "Confirm stop",
+  "d7d74ac6a9f96f6a": "Stop",
   "99703b94c6899d04": "Finished",
   "68bbd009a6d1b2d9": "Stopped",
   "e7306bac986e531e": "Skipped",
@@ -22264,25 +22269,26 @@
   "6a9a51b328e5159e": [["step"], " failed after ", ["count"], " attempts"],
   "9fed22034d69bb6c": [["step"], " failed"],
   "59242bf7656eda70": "Paused",
-  "653d4c0672c71cf7": "Cancel run",
-  "d7d74ac6a9f96f6a": "Stop",
+  "5673ac59837a436b": "Definition",
+  "0f8bf9c96f5dc5c4": [["count"], " active"],
   "21e5f768537773a1": "What the run touched",
   "0836cfd62a0a5244": ["Links · ", ["count"]],
   "47618e124a8c9437": ["tries again by itself in ", ["duration"]],
   "394a8e237a31f40e": "about to try again by itself",
-  "fcec2af28d2309e2": [["count"], " running"],
+  "e64e2987298bb3db": ["#", ["number"]],
   "533233cee32190c0": ["Waited for ", ["pool"]],
   "7ac83c5d3de4625e": [["names"], " and ", ["count"], " more"],
-  "041bd67fbb34b292": ["queued for ", ["pool"]],
-  "43adb3ecb70cb8f0": ["waited ", ["duration"], " for ", ["pool"]],
+  "fcec2af28d2309e2": [["count"], " running"],
+  "f61dc4688bd4a6be": ["Capacity wait · queued for ", ["pool"]],
+  "3e70b129995335c9": ["Capacity wait · up to ", ["duration"], " for ", ["pool"]],
+  "3df50be0a0f8f2ed": ["Capacity wait · ", ["duration"], " for ", ["pool"]],
   "2b2b26d531b9208f": [["count"], " in parallel"],
+  "02777b844595f957": ["Rounds ", ["first"], "–", ["last"]],
   "d705a8ecb8581a52": "Asks you",
   "8abb35a2b7c99f0a": "Steps so far",
   "06e22c4e59d9e3e0": "waits for your approval",
   "f96ef44f51316f7c": "starting",
   "f93922a9de93c2fb": "working",
-  "27476552e042a3c1": ["wakes in ", ["duration"]],
-  "02a653303ed085cc": "about to wake",
   "5b5e1f0f58bc6344": "running",
   "67a9703a0adc15f2": ["You said ", ["choice"]],
   "a10e5816028d73f9": [["who"], " said ", ["choice"]],
@@ -22311,10 +22317,9 @@
   "61fd58806359dfce": "withdrawn",
   "942e2a0941c2d777": "slept",
   "3d1a88af11cc773c": "waited",
-  "4de86ef104523c56": [["duration"], " so far"],
   "fd9f4d3d3f64f954": "queued",
-  "eb26df2cde78651e": ["running for ", ["duration"]],
   "795dd474a703e4a2": "Open live thread",
+  "13de75e54231d1f7": "Live",
   "d8d5a1783890c1bc": "waiting for you",
   "7934a79b6cf5cf3e": "Back to the list",
   "2996e0b92cb5a68f": [
@@ -22326,6 +22331,14 @@
   ],
   "6cab24f51bed3e5d": [
     "started",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "c1c094704eb8d22a": [
+    "updated",
     " ",
     {
       "i": 1,
@@ -22345,6 +22358,8 @@
   "21189e045edfffa1": "Touched",
   "d9d310bf33cef69e": "Before",
   "a6683f414423c8e4": "After",
+  "69b47838e1d3eadf": "Round",
+  "d4bf3b5545b39978": "Total",
   "b805711b9c15625d": "Result",
   "1c8fbdd3d75ac3ae": [
     "Thread on ",
@@ -22429,7 +22444,23 @@
       "v": "v"
     }
   ],
+  "11723d7c38061c3e": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ",
+    "so far"
+  ],
   "c98009be9a273b31": "Open run",
+  "5cfb1ec5139f4a9e": [
+    "running for",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "16f1a3f1b6ae2035": "This thread is no longer there.",
   "4963c6955bddfb92": "Loading the thread…",
   "6dee991a67aeabcf": "Environment",
@@ -22449,9 +22480,9 @@
     },
     "."
   ],
+  "cb6af3b1f18e1069": "Back to runs",
   "2400254d362de84d": "Loading workflow runs…",
   "f0a212aadfe1257b": "Loading the editor…",
-  "cb6af3b1f18e1069": "Back to runs",
   "7196a691b6f6f9c1": [
     "Primary environment request failed during ",
     ["operation"],

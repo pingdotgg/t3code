@@ -22267,6 +22267,7 @@
   "b84ceb271c31d4d2": "Eliminado, pero lo que se ejecuta aún no se ha actualizado.",
   "26fbf055c91139cc": "No se eliminó. No cambió nada en el servidor.",
   "975bae8637348e11": "Estos archivos no encajan entre sí. Lo que se ejecutaba antes sigue en ejecución.",
+  "d4793a5acf81ce7f": "manual",
   "3a7cb50c01031bdc": "No define ningún flujo de trabajo",
   "f1b07f6969cbae2f": "Nombre del archivo",
   "40fb3e84f3a54aca": [
@@ -22287,6 +22288,7 @@
   "0c165251a06f10f1": "Nuevo archivo",
   "8e97cf734b4463e7": "Crear",
   "2ec0d5108fd6cebe": "Aún no hay flujos de trabajo. Crea aquí el primer archivo o pide a un agente que escriba uno en esa carpeta.",
+  "d8bf9cfd626bbe5e": "Guardado; última versión funcional activa",
   "5601350626e8cfe9": "No se carga",
   "6ae47f3ca6c2aff0": "Paused",
   "2685373b828ba976": "Question",
@@ -22326,7 +22328,6 @@
   "db71c0643c33a4eb": "La ejecución elegida",
   "1a0156884c000be7": "La pregunta elegida",
   "7acef5517195fa26": ["Esperando a ", ["pool"]],
-  "5b89593fcd070edf": "puede estar atascado",
   "3e52bc2b3ba49404": ["PR ", ["number"]],
   "65daaec61d462640": ["Issue ", ["number"]],
   "3b1102df77761fb7": "Aquí nada espera tu respuesta.",
@@ -22533,6 +22534,8 @@
       }
     ]
   ],
+  "27476552e042a3c1": ["despierta en ", ["duration"]],
+  "02a653303ed085cc": "a punto de despertar",
   "c28f63d5f6bd956f": "No se pudo reanudar la ejecución",
   "9f08e4bc38784043": [
     "¿Cancelar ",
@@ -22540,6 +22543,8 @@
     "? Sus agentes se detienen y la ejecución no se podrá reanudar."
   ],
   "74f297a7ce3240b7": "No se pudo cancelar la ejecución",
+  "b079ac8d4e7dd424": "Confirmar detención",
+  "d7d74ac6a9f96f6a": "Detener",
   "99703b94c6899d04": "Finalizada",
   "68bbd009a6d1b2d9": "Detenida",
   "e7306bac986e531e": "Omitida",
@@ -22548,25 +22553,26 @@
   "6a9a51b328e5159e": [["step"], " failed after ", ["count"], " attempts"],
   "9fed22034d69bb6c": [["step"], " failed"],
   "59242bf7656eda70": "En pausa",
-  "653d4c0672c71cf7": "Cancelar ejecución",
-  "d7d74ac6a9f96f6a": "Detener",
+  "5673ac59837a436b": "Definición",
+  "0f8bf9c96f5dc5c4": [["count"], " activos"],
   "21e5f768537773a1": "Lo que tocó la ejecución",
   "0836cfd62a0a5244": ["Enlaces · ", ["count"]],
   "47618e124a8c9437": ["lo reintenta sola en ", ["duration"]],
   "394a8e237a31f40e": "a punto de reintentarlo sola",
-  "fcec2af28d2309e2": [["count"], " en curso"],
+  "e64e2987298bb3db": ["#", ["number"]],
   "533233cee32190c0": ["Esperó a ", ["pool"]],
   "7ac83c5d3de4625e": [["names"], " y ", ["count"], " más"],
-  "041bd67fbb34b292": ["en cola para ", ["pool"]],
-  "43adb3ecb70cb8f0": ["esperó ", ["duration"], " por ", ["pool"]],
+  "fcec2af28d2309e2": [["count"], " en curso"],
+  "f61dc4688bd4a6be": ["Espera de capacidad · en cola para ", ["pool"]],
+  "3e70b129995335c9": ["Espera de capacidad · hasta ", ["duration"], " para ", ["pool"]],
+  "3df50be0a0f8f2ed": ["Espera de capacidad · ", ["duration"], " para ", ["pool"]],
   "2b2b26d531b9208f": [["count"], " en paralelo"],
+  "02777b844595f957": ["Rondas ", ["first"], "–", ["last"]],
   "d705a8ecb8581a52": "Te pregunta",
   "8abb35a2b7c99f0a": "Pasos hasta ahora",
   "06e22c4e59d9e3e0": "espera tu aprobación",
   "f96ef44f51316f7c": "empezando",
   "f93922a9de93c2fb": "trabajando",
-  "27476552e042a3c1": ["despierta en ", ["duration"]],
-  "02a653303ed085cc": "a punto de despertar",
   "5b5e1f0f58bc6344": "en curso",
   "67a9703a0adc15f2": ["Dijiste ", ["choice"]],
   "a10e5816028d73f9": [["who"], " dijo ", ["choice"]],
@@ -22595,10 +22601,9 @@
   "61fd58806359dfce": "retirada",
   "942e2a0941c2d777": "en espera",
   "3d1a88af11cc773c": "esperó",
-  "4de86ef104523c56": [["duration"], " hasta ahora"],
   "fd9f4d3d3f64f954": "en cola",
-  "eb26df2cde78651e": ["en ejecución desde hace ", ["duration"]],
   "795dd474a703e4a2": "Open live thread",
+  "13de75e54231d1f7": "En vivo",
   "d8d5a1783890c1bc": "waiting for you",
   "7934a79b6cf5cf3e": "Volver a la lista",
   "2996e0b92cb5a68f": [
@@ -22610,6 +22615,14 @@
   ],
   "6cab24f51bed3e5d": [
     "iniciada",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "c1c094704eb8d22a": [
+    "actualizado",
     " ",
     {
       "i": 1,
@@ -22629,6 +22642,8 @@
   "21189e045edfffa1": "Touched",
   "d9d310bf33cef69e": "Antes",
   "a6683f414423c8e4": "Después",
+  "69b47838e1d3eadf": "Ronda",
+  "d4bf3b5545b39978": "Total",
   "b805711b9c15625d": "Result",
   "1c8fbdd3d75ac3ae": [
     "Hilo en ",
@@ -22713,7 +22728,23 @@
       "v": "v"
     }
   ],
+  "11723d7c38061c3e": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ",
+    "hasta ahora"
+  ],
   "c98009be9a273b31": "Abrir ejecución",
+  "5cfb1ec5139f4a9e": [
+    "en ejecución durante",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "16f1a3f1b6ae2035": "Este hilo ya no existe.",
   "4963c6955bddfb92": "Cargando el hilo…",
   "6dee991a67aeabcf": "Entorno",
@@ -22733,9 +22764,9 @@
     },
     "."
   ],
+  "cb6af3b1f18e1069": "Volver a ejecuciones",
   "2400254d362de84d": "Cargando ejecuciones de flujos de trabajo…",
   "f0a212aadfe1257b": "Cargando el editor…",
-  "cb6af3b1f18e1069": "Volver a ejecuciones",
   "7196a691b6f6f9c1": [
     "Falló una solicitud al entorno principal durante ",
     ["operation"],

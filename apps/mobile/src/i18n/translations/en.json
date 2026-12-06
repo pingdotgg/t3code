@@ -4141,6 +4141,7 @@
   "7ac83c5d3de4625e": [["names"], " and ", ["count"], " more"],
   "2b2b26d531b9208f": [["count"], " in parallel"],
   "fcec2af28d2309e2": [["count"], " running"],
+  "02777b844595f957": ["Rounds ", ["first"], "–", ["last"]],
   "68bbd009a6d1b2d9": "Stopped",
   "e7306bac986e531e": "Skipped",
   "381cb077d77f652c": "Cancelled",

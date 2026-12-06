@@ -22344,6 +22344,7 @@
   "b84ceb271c31d4d2": "Gelöscht, aber was läuft, ist noch nicht nachgezogen.",
   "26fbf055c91139cc": "Nicht gelöscht. Auf dem Server hat sich nichts geändert.",
   "975bae8637348e11": "Diese Dateien passen nicht zusammen. Was bisher lief, läuft weiter.",
+  "d4793a5acf81ce7f": "manuell",
   "3a7cb50c01031bdc": "Definiert keine Workflows",
   "f1b07f6969cbae2f": "Dateiname",
   "40fb3e84f3a54aca": [
@@ -22364,6 +22365,7 @@
   "0c165251a06f10f1": "Neue Datei",
   "8e97cf734b4463e7": "Erstellen",
   "2ec0d5108fd6cebe": "Noch keine Workflows. Erstelle hier die erste Datei oder bitte einen Agenten, eine in diesem Ordner zu schreiben.",
+  "d8bf9cfd626bbe5e": "Gespeichert; letzte funktionierende Version aktiv",
   "5601350626e8cfe9": "Lässt sich nicht laden",
   "6ae47f3ca6c2aff0": "Paused",
   "2685373b828ba976": "Question",
@@ -22403,7 +22405,6 @@
   "db71c0643c33a4eb": "Der gewählte Lauf",
   "1a0156884c000be7": "Die gewählte Frage",
   "7acef5517195fa26": ["Wartet auf ", ["pool"]],
-  "5b89593fcd070edf": "hängt möglicherweise",
   "3e52bc2b3ba49404": ["PR ", ["number"]],
   "65daaec61d462640": ["Issue ", ["number"]],
   "3b1102df77761fb7": "Hier wartet nichts auf dich.",
@@ -22610,12 +22611,16 @@
       }
     ]
   ],
+  "27476552e042a3c1": ["wacht in ", ["duration"], " auf"],
+  "02a653303ed085cc": "wacht gleich auf",
   "c28f63d5f6bd956f": "Die Ausführung konnte nicht fortgesetzt werden",
   "9f08e4bc38784043": [
     ["title"],
     " abbrechen? Die Agenten stoppen und die Ausführung kann nicht fortgesetzt werden."
   ],
   "74f297a7ce3240b7": "Die Ausführung konnte nicht abgebrochen werden",
+  "b079ac8d4e7dd424": "Stopp bestätigen",
+  "d7d74ac6a9f96f6a": "Stoppen",
   "99703b94c6899d04": "Abgeschlossen",
   "68bbd009a6d1b2d9": "Gestoppt",
   "e7306bac986e531e": "Übersprungen",
@@ -22624,25 +22629,26 @@
   "6a9a51b328e5159e": [["step"], " failed after ", ["count"], " attempts"],
   "9fed22034d69bb6c": [["step"], " failed"],
   "59242bf7656eda70": "Pausiert",
-  "653d4c0672c71cf7": "Ausführung abbrechen",
-  "d7d74ac6a9f96f6a": "Stoppen",
+  "5673ac59837a436b": "Definition",
+  "0f8bf9c96f5dc5c4": [["count"], " aktiv"],
   "21e5f768537773a1": "Was die Ausführung berührt hat",
   "0836cfd62a0a5244": ["Links · ", ["count"]],
   "47618e124a8c9437": ["versucht es in ", ["duration"], " von selbst erneut"],
   "394a8e237a31f40e": "versucht es gleich von selbst erneut",
-  "fcec2af28d2309e2": [["count"], " laufen"],
+  "e64e2987298bb3db": ["#", ["number"]],
   "533233cee32190c0": ["Gewartet auf ", ["pool"]],
   "7ac83c5d3de4625e": [["names"], " und ", ["count"], " weitere"],
-  "041bd67fbb34b292": ["in Warteschlange für ", ["pool"]],
-  "43adb3ecb70cb8f0": [["duration"], " auf ", ["pool"], " gewartet"],
+  "fcec2af28d2309e2": [["count"], " laufen"],
+  "f61dc4688bd4a6be": ["Kapazitätswartezeit · in Warteschlange für ", ["pool"]],
+  "3e70b129995335c9": ["Kapazitätswartezeit · bis zu ", ["duration"], " für ", ["pool"]],
+  "3df50be0a0f8f2ed": ["Kapazitätswartezeit · ", ["duration"], " für ", ["pool"]],
   "2b2b26d531b9208f": [["count"], " parallel"],
+  "02777b844595f957": ["Runden ", ["first"], "–", ["last"]],
   "d705a8ecb8581a52": "Fragt dich",
   "8abb35a2b7c99f0a": "Bisherige Schritte",
   "06e22c4e59d9e3e0": "wartet auf deine Freigabe",
   "f96ef44f51316f7c": "startet",
   "f93922a9de93c2fb": "arbeitet",
-  "27476552e042a3c1": ["wacht in ", ["duration"], " auf"],
-  "02a653303ed085cc": "wacht gleich auf",
   "5b5e1f0f58bc6344": "läuft",
   "67a9703a0adc15f2": ["Du hast ", ["choice"], " gesagt"],
   "a10e5816028d73f9": [["who"], " hat ", ["choice"], " gesagt"],
@@ -22671,10 +22677,9 @@
   "61fd58806359dfce": "zurückgezogen",
   "942e2a0941c2d777": "hat geschlafen",
   "3d1a88af11cc773c": "hat gewartet",
-  "4de86ef104523c56": ["bisher ", ["duration"]],
   "fd9f4d3d3f64f954": "gewartet",
-  "eb26df2cde78651e": ["läuft seit ", ["duration"]],
   "795dd474a703e4a2": "Open live thread",
+  "13de75e54231d1f7": "Live",
   "d8d5a1783890c1bc": "waiting for you",
   "7934a79b6cf5cf3e": "Zurück zur Liste",
   "2996e0b92cb5a68f": [
@@ -22686,6 +22691,14 @@
   ],
   "6cab24f51bed3e5d": [
     "gestartet",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "c1c094704eb8d22a": [
+    "aktualisiert",
     " ",
     {
       "i": 1,
@@ -22705,6 +22718,8 @@
   "21189e045edfffa1": "Touched",
   "d9d310bf33cef69e": "Vorher",
   "a6683f414423c8e4": "Nachher",
+  "69b47838e1d3eadf": "Runde",
+  "d4bf3b5545b39978": "Gesamt",
   "b805711b9c15625d": "Result",
   "1c8fbdd3d75ac3ae": [
     "Thread auf ",
@@ -22789,7 +22804,23 @@
       "v": "v"
     }
   ],
+  "11723d7c38061c3e": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ",
+    "bisher"
+  ],
   "c98009be9a273b31": "Ausführung öffnen",
+  "5cfb1ec5139f4a9e": [
+    "läuft seit",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "16f1a3f1b6ae2035": "Diesen Thread gibt es nicht mehr.",
   "4963c6955bddfb92": "Thread wird geladen…",
   "6dee991a67aeabcf": "Umgebung",
@@ -22809,9 +22840,9 @@
     },
     "."
   ],
+  "cb6af3b1f18e1069": "Zurück zu Läufen",
   "2400254d362de84d": "Workflow-Ausführungen werden geladen…",
   "f0a212aadfe1257b": "Editor wird geladen…",
-  "cb6af3b1f18e1069": "Zurück zu Läufen",
   "7196a691b6f6f9c1": [
     "Anfrage an die primäre Umgebung während ",
     ["operation"],

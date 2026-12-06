@@ -515,16 +515,26 @@ export function WorkflowTimeline(props: {
         };
       }
       case "section":
-      case "loop": {
+      case "loop":
+      case "cycle": {
         const open = isOpen(treeNode.key, treeNode.defaultOpen);
         const { summary } = treeNode;
-        const children = treeNode.kind === "section" ? treeNode.children : treeNode.iterations;
+        const label =
+          treeNode.kind === "cycle"
+            ? m(msg`Rounds ${{ first: treeNode.firstNumber }}–${{ last: treeNode.lastNumber }}`)
+            : treeNode.label;
+        const children =
+          treeNode.kind === "section"
+            ? treeNode.children
+            : treeNode.kind === "loop"
+              ? treeNode.iterations
+              : treeNode.rounds.flatMap((round) => round.nodes);
         return {
           body: (
             <>
               <TimelineRow
                 tone={summaryTone(summary)}
-                name={treeNode.label}
+                name={label}
                 aside={open ? null : workflowTreeSummaryLine(summary, m, locale) || null}
                 verb={
                   summary.workingCount > 0

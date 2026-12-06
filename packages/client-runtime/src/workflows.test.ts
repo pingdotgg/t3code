@@ -28,6 +28,7 @@ import {
   workflowRunState,
   workflowOneLine,
   workflowTreeAncestorsOf,
+  workflowTreeLivePath,
   workflowTreeSummaryLine,
   workflowTriggerLine,
 } from "./workflows.ts";
@@ -757,5 +758,38 @@ describe("buildWorkflowRunTree", () => {
     expect(tree.hasFoldableGroups).toBe(false);
     expect(tree.nodes.map((node) => node.kind)).toEqual(["step", "step", "step"]);
     expect(tree.jumps.map((jump) => `${jump.category}:${jump.beatName}`)).toEqual(["asking:ask"]);
+  });
+
+  it("compresses repeating multi-stage numbered rounds into a cycle and computes live path", () => {
+    const steps: ReadonlyArray<WorkflowStep> = [
+      stepAt("Plan round 1", 0, 5),
+      stepAt("Scout 1 · a", 5, 30, { kind: "agent" }),
+      stepAt("Scout 1 · b", 6, 32, { kind: "agent" }),
+      stepAt("Plan round 2", 35, 40),
+      stepAt("Scout 2 · a", 40, 70, { kind: "agent" }),
+      stepAt("Scout 2 · b", 41, 72, { kind: "agent" }),
+      stepAt("Plan round 3", 75, 80),
+      stepAt("Scout 3 · a", 80, null, { kind: "agent" }),
+    ];
+    const feed = buildWorkflowFeed(
+      buildWorkflowTimeline({
+        run: run("r3", { startedAt: "2026-11-01T00:00:00.000Z", endedAt: null }),
+        steps,
+        children: [],
+        nowMs: Date.parse("2026-11-01T00:02:00.000Z"),
+      }),
+    );
+    const tree = buildWorkflowRunTree({ rows: feed });
+    expect(tree.nodes.map((n) => n.kind)).toEqual(["cycle", "step", "step"]);
+    const cycle = tree.nodes[0]!;
+    expect(cycle.kind).toBe("cycle");
+    if (cycle.kind === "cycle") {
+      expect(cycle.firstNumber).toBe(1);
+      expect(cycle.lastNumber).toBe(2);
+      expect(cycle.stageNames).toEqual(["Plan round", "Scout"]);
+      expect(cycle.rounds).toHaveLength(2);
+    }
+    const livePath = workflowTreeLivePath(tree);
+    expect(livePath?.segments.map((s) => s.label)).toEqual(["Scout 3 · a"]);
   });
 });

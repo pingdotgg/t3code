@@ -282,7 +282,7 @@ export function WorkflowInbox({
   readonly pane: WorkflowPaneState;
   /** Names `target` in the address with `pane` beside it. */
   readonly onPaneChange: (target: WorkflowRunTarget, pane: WorkflowPaneState) => void;
-  readonly onOpenDefinitions: (environmentId: EnvironmentId | null) => void;
+  readonly onOpenDefinitions: (environmentId: EnvironmentId | null, workflowName?: string) => void;
 }) {
   const gt = useGT();
   const wide = useMediaQuery("md");
@@ -1349,6 +1349,7 @@ export function WorkflowInbox({
         onSelect={(runId) => onOpenRun({ environmentId, runId })}
         onOpenThread={openThread}
         onOpenReference={openLink}
+        onViewDefinition={() => onOpenDefinitions(environmentId, runNode.run.workflow)}
         onBack={backHere}
       />
     ) : askSummary !== null ? (
@@ -1403,9 +1404,19 @@ export function WorkflowInbox({
         onStop={() => void held.stop()}
       />
     );
+  const dockedSplit = wide && shownTab !== null;
   const sibling =
     shownTab === null ? null : (
-      <div ref={viewerBox} className="flex min-h-0 flex-1 flex-col">
+      <div
+        ref={viewerBox}
+        data-workflows-inspector=""
+        className={cn(
+          "flex min-h-0 flex-col",
+          dockedSplit
+            ? "w-[420px] shrink-0 border-s border-border bg-card/25 xl:w-[460px]"
+            : "flex-1",
+        )}
+      >
         <div
           ref={attachViewerScroll}
           role="region"
@@ -1443,9 +1454,13 @@ export function WorkflowInbox({
     snapshot === undefined ? null : namedMissing ? (
       notHere
     ) : selected === null ? null : (
-      <>
-        {/* Kept mounted under a sibling tab, so the run keeps its scroll and its draft. */}
-        <div ref={runBox} hidden={shownTab !== null} className="flex min-h-0 flex-1 flex-col">
+      <div className="flex min-h-0 min-w-0 flex-1">
+        {/* On desktop the run and its decision bar stay visible beside the docked right inspector. */}
+        <div
+          ref={runBox}
+          hidden={!wide && shownTab !== null}
+          className="flex min-h-0 min-w-0 flex-1 flex-col"
+        >
           <div
             ref={attachRunScroll}
             role="region"
@@ -1453,16 +1468,16 @@ export function WorkflowInbox({
             aria-label={gt`The run`}
             className="min-h-0 flex-1 overflow-y-auto outline-none scrollbar-gutter-both"
           >
-            <div className="mx-auto w-full max-w-[780px]">{runBody}</div>
+            <div className="w-full max-w-[1040px]">{runBody}</div>
           </div>
           {actionBar === null ? null : (
-            <div className="shrink-0 border-t">
-              <div className="mx-auto w-full max-w-[780px] px-5 py-3">{actionBar}</div>
+            <div className="shrink-0 border-t border-border bg-card/35">
+              <div className="w-full max-w-[1040px] px-7 py-3">{actionBar}</div>
             </div>
           )}
         </div>
         {sibling}
-      </>
+      </div>
     );
 
   const filterText = allRuns ? runsFilter.text : queueFilter.text;
@@ -2319,9 +2334,15 @@ function useRowState({
       : state.word;
   if (working && nowMs - changedMs > QUIET_MS) {
     return {
-      indicator: dot("input"),
-      text: `${text} · ${gt`may be stalled`}`,
-      tone: "input",
+      // Quiet hollow ring instead of amber: amber is reserved for items waiting on the user.
+      indicator: (
+        <span
+          aria-hidden
+          className="size-1.5 shrink-0 rounded-full border border-muted-foreground/75"
+        />
+      ),
+      text,
+      tone: "quiet",
     };
   }
   return {
@@ -2414,13 +2435,24 @@ function InboxRowItem({
           : subjectText;
   const redundantSubject = subjectLabel !== null && title.includes(subjectLabel);
   const since = rowSince(row);
-  // Mirror Threads' sidebar row: context + status/age on line 1, clean title on line 2, quiet detail on line 3.
-  const lineOneHasStatus =
-    state.text !== "" && (row.tier === "needs-you" || row.tier === "finished");
-  const runningDetail = row.tier === "running" && state.text !== "" ? state.text : null;
+  // Title-first 2-line sidebar row: line 1 shows status dot, title, and age; line 2 shows activity/context.
+  const secondaryText =
+    answered !== null || pending !== null || failed
+      ? state.text
+      : row.tier === "needs-you"
+        ? state.text !== ""
+          ? state.text
+          : row.ask !== null
+            ? cleanRunTitle(row.ask.view.title, row.run?.workflow)
+            : ""
+        : row.tier === "running"
+          ? state.text
+          : state.text !== ""
+            ? state.text
+            : (row.run?.workflow ?? "");
   const tags = row.run?.tags ?? [];
-  const hasFooterMeta =
-    runningDetail !== null ||
+  const hasSecondaryLine =
+    secondaryText !== "" ||
     (!redundantSubject && subjectLabel !== null) ||
     tags.length > 0 ||
     environmentLabel !== null;
@@ -2440,68 +2472,76 @@ function InboxRowItem({
       )}
       onClick={onPick}
     >
-      <span className="flex min-w-0 items-center gap-2 text-xs text-sidebar-muted-foreground">
-        <span className="min-w-0 flex-1 truncate">{row.run?.workflow ?? ""}</span>
-        {lineOneHasStatus ? (
-          <span
-            data-row-status
-            className={cn(
-              "inline-flex max-w-[58%] shrink-0 items-center gap-1.5",
-              ROW_TONE_TEXT[state.tone],
-              (state.tone === "input" || state.tone === "failed") && "font-medium",
-            )}
-          >
-            {state.indicator}
-            <span className="truncate">{state.text}</span>
-          </span>
-        ) : (
-          <span className="inline-flex shrink-0 items-center gap-1.5">
-            {row.tier === "running" ? state.indicator : null}
-            <RowAge value={since} nowMs={nowMs} />
-          </span>
+      <span className="flex min-w-0 items-center gap-2">
+        {state.indicator === null ? null : (
+          <span className="flex shrink-0 items-center">{state.indicator}</span>
         )}
+        <span
+          data-row-title
+          className={cn(
+            "min-w-0 flex-1 truncate text-sm leading-5",
+            answered === null
+              ? current
+                ? "font-medium text-sidebar-foreground"
+                : TIER_TITLE[row.tier]
+              : "text-sidebar-muted-foreground line-through",
+          )}
+        >
+          {title}
+        </span>
+        <RowAge
+          value={since}
+          nowMs={nowMs}
+          tone={row.tier === "needs-you" && answered === null ? "input" : "quiet"}
+        />
       </span>
-      <span
-        data-row-title
-        className={cn(
-          "min-w-0 truncate text-sm leading-5",
-          answered === null
-            ? current
-              ? "text-sidebar-foreground"
-              : TIER_TITLE[row.tier]
-            : "text-sidebar-muted-foreground line-through",
-        )}
-      >
-        {title}
-      </span>
-      {hasFooterMeta ? (
-        <span className="flex min-w-0 items-center gap-1.5 overflow-hidden text-xs text-sidebar-muted-foreground/80">
-          {runningDetail !== null ? (
-            <span data-row-status className="min-w-0 flex-1 truncate">
-              {runningDetail}
+      {hasSecondaryLine ? (
+        <span className="flex min-w-0 items-center gap-1.5 overflow-hidden ps-3.5 text-xs text-sidebar-muted-foreground/85">
+          {secondaryText !== "" ? (
+            <span
+              data-row-status
+              className={cn(
+                "min-w-0 flex-1 truncate",
+                (state.tone === "input" || state.tone === "failed") && ROW_TONE_TEXT[state.tone],
+              )}
+            >
+              {secondaryText}
             </span>
           ) : null}
           {!redundantSubject && subjectLabel !== null ? (
-            <span className="truncate">{subjectLabel}</span>
+            <span className="shrink-0 truncate">{subjectLabel}</span>
           ) : null}
           {tags.map((tag) => (
-            <span key={`tag:${tag}`} className="truncate">
+            <span key={`tag:${tag}`} className="shrink-0 truncate">
               #{tag}
             </span>
           ))}
-          {environmentLabel !== null ? <span className="truncate">{environmentLabel}</span> : null}
+          {environmentLabel !== null ? (
+            <span className="shrink-0 truncate">{environmentLabel}</span>
+          ) : null}
         </span>
       ) : null}
     </li>
   );
 }
 
-function RowAge({ value, nowMs }: { readonly value: string | null; readonly nowMs: number }) {
+function RowAge({
+  value,
+  nowMs,
+  tone = "quiet",
+}: {
+  readonly value: string | null;
+  readonly nowMs: number;
+  readonly tone?: "input" | "quiet";
+}) {
   const age = value === null ? null : formatRelativeTime(value, nowMs);
   return (
     <span
       data-row-age
-      className="shrink-0 text-right text-xs whitespace-nowrap text-sidebar-muted-foreground tabular-nums"
+      className={cn(
+        "shrink-0 text-right text-xs whitespace-nowrap tabular-nums",
+        tone === "input" ? "text-warning-foreground" : "text-sidebar-muted-foreground",
+      )}
     >
       {age?.value}
     </span>

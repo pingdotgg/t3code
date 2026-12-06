@@ -2,7 +2,7 @@ import { EnvironmentId } from "@t3tools/contracts";
 import { Link, useLocation, useNavigate, useSearch } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import { ArrowLeftIcon, ChevronRightIcon, CopyIcon, FileCode2Icon, FolderIcon } from "lucide-react";
-import { lazy, Suspense, useEffect, useState, type MouseEvent } from "react";
+import { lazy, Suspense, useEffect, useRef, useState, type MouseEvent } from "react";
 import { createPortal } from "react-dom";
 
 import { isElectron } from "~/env";
@@ -121,6 +121,7 @@ export function WorkflowsPage() {
   const sidebarHost = useWorkflowSidebarHost();
   const { isMobile, setOpenMobile } = useSidebarMobile();
   const [fileActions, setFileActions] = useState<HTMLElement | null>(null);
+  const pendingWorkflowRef = useRef<string | null>(null);
   const [openDefinitionFolders, setOpenDefinitionFolders] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
@@ -157,7 +158,12 @@ export function WorkflowsPage() {
       });
   };
   // Keep the open run in the URL so the breadcrumb back reopens it.
-  const openDefinitions = (file: string | null, environmentId: string | undefined) =>
+  const openDefinitions = (
+    file: string | null,
+    environmentId: string | undefined,
+    workflowName?: string,
+  ) => {
+    pendingWorkflowRef.current = workflowName ?? null;
     go({
       ...(environmentId === undefined ? {} : { env: environmentId }),
       ...(environmentId === search.env ? run : {}),
@@ -165,6 +171,40 @@ export function WorkflowsPage() {
       definitions: true,
       ...(file === null ? {} : { file }),
     });
+  };
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- resolves a requested workflow name to its defining file route once the definitions list loads
+  useEffect(() => {
+    const wanted = pendingWorkflowRef.current;
+    if (!editing || wanted === null || definitions.data == null) return;
+    const match = definitions.data.files.find((candidate) =>
+      candidate.workflows.some((tag) => tag.replace(/@\d+$/, "") === wanted),
+    );
+    pendingWorkflowRef.current = null;
+    if (match !== undefined && search.file !== match.name) {
+      void navigate({
+        to: "/workflows",
+        search: {
+          ...(fileEnvironmentId === null ? {} : { env: fileEnvironmentId }),
+          ...(fileEnvironmentId === search.env && search.run !== undefined
+            ? { run: search.run }
+            : {}),
+          ...(search.view === undefined ? {} : { view: search.view }),
+          definitions: true,
+          file: match.name,
+        },
+        replace: true,
+      });
+    }
+  }, [
+    editing,
+    definitions.data,
+    fileEnvironmentId,
+    navigate,
+    search.env,
+    search.file,
+    search.run,
+    search.view,
+  ]);
   const backToRuns = () =>
     go({ ...(search.run === undefined ? {} : { ...env, ...run }), ...viewParam });
   const pane: WorkflowPaneState =
@@ -548,8 +588,8 @@ export function WorkflowsPage() {
             onPaneChange={(target, next) =>
               select({ env: target.environmentId, ...viewParam, run: target.runId, ...next })
             }
-            onOpenDefinitions={(environmentId) =>
-              openDefinitions(null, environmentId ?? search.env)
+            onOpenDefinitions={(environmentId, workflowName) =>
+              openDefinitions(null, environmentId ?? search.env, workflowName)
             }
           />
         )}

@@ -100,12 +100,35 @@ export interface WorkflowTreeLoopNode {
   readonly defaultOpen: boolean;
 }
 
+export interface WorkflowTreeCycleRound {
+  readonly number: number;
+  readonly nodes: ReadonlyArray<WorkflowTreeNode>;
+  readonly summary: WorkflowTreeSummary;
+}
+
+export interface WorkflowTreeCycleNode {
+  readonly kind: "cycle";
+  readonly key: string;
+  readonly firstNumber: number;
+  readonly lastNumber: number;
+  readonly stageNames: ReadonlyArray<string>;
+  readonly rounds: ReadonlyArray<WorkflowTreeCycleRound>;
+  readonly summary: WorkflowTreeSummary;
+  readonly defaultOpen: boolean;
+}
+
 export type WorkflowTreeNode =
   | WorkflowTreeStepNode
   | WorkflowTreeQuickNode
   | WorkflowTreeForkNode
   | WorkflowTreeSectionNode
-  | WorkflowTreeLoopNode;
+  | WorkflowTreeLoopNode
+  | WorkflowTreeCycleNode;
+
+export interface WorkflowTreeLivePath {
+  readonly segments: ReadonlyArray<{ readonly key: string; readonly label: string }>;
+  readonly target: WorkflowJumpTarget;
+}
 
 export interface WorkflowJumpTarget {
   readonly key: string;
@@ -472,6 +495,7 @@ function nodeSummary(
     case "section":
     case "loop":
     case "fork":
+    case "cycle":
       return node.summary;
     case "quick":
       return summarizeBeats(
@@ -857,7 +881,11 @@ function buildNodesAtDepth(
         }
 
         const children = buildNodesAtDepth(group, nextPath, openQuestions);
-        const compressedChildren = compressLoops(children, nextPath);
+        const compressedChildren = compressCycles(
+          compressLoops(children, nextPath),
+          nextPath,
+          openQuestions,
+        );
 
         // Collapse a section wrapping a single fork or single non-numbered section to avoid redundant stairs.
         if (compressedChildren.length === 1 && !matchesAdjacentNumbered) {
@@ -929,6 +957,142 @@ function buildNodesAtDepth(
   return nodes;
 }
 
+function nodeNumberedLabel(
+  node: WorkflowTreeNode,
+): { readonly base: string; readonly number: number } | null {
+  switch (node.kind) {
+    case "section":
+    case "step":
+      return numberedParts(node.label);
+    case "fork":
+      return node.label === null ? null : numberedParts(node.label);
+    case "quick":
+      return node.stepLabels.length === 1 ? numberedParts(node.stepLabels[0]!) : null;
+    default:
+      return null;
+  }
+}
+
+/**
+ * Compresses consecutive repeating multi-stage rounds sharing an incrementing integer suffix
+ * (e.g. `Plan round 1, Scout 1, Investigate 1` -> `Plan round 2, Scout 2, Investigate 2`) into
+ * a structural cycle node whose cells remain real drillable steps/sections.
+ */
+function compressCycles(
+  nodes: ReadonlyArray<WorkflowTreeNode>,
+  ancestorPath: ReadonlyArray<string>,
+  openQuestions: ReadonlySet<string>,
+): ReadonlyArray<WorkflowTreeNode> {
+  const result: Array<WorkflowTreeNode> = [];
+  let i = 0;
+
+  while (i < nodes.length) {
+    const firstParsed = nodeNumberedLabel(nodes[i]!);
+    if (firstParsed === null) {
+      result.push(nodes[i]!);
+      i += 1;
+      continue;
+    }
+
+    const firstNum = firstParsed.number;
+    const stageNames: Array<string> = [firstParsed.base];
+    const stageKeys: Array<string> = [firstParsed.base.toLowerCase()];
+    let stageEnd = i + 1;
+    while (stageEnd < nodes.length && stageNames.length < 4) {
+      const nextParsed = nodeNumberedLabel(nodes[stageEnd]!);
+      if (nextParsed === null || nextParsed.number !== firstNum) break;
+      const lower = nextParsed.base.toLowerCase();
+      if (stageKeys.includes(lower)) break;
+      stageNames.push(nextParsed.base);
+      stageKeys.push(lower);
+      stageEnd += 1;
+    }
+
+    const cycleLen = stageNames.length;
+    if (cycleLen < 2) {
+      result.push(nodes[i]!);
+      i += 1;
+      continue;
+    }
+
+    const matchedRounds: Array<WorkflowTreeCycleRound> = [
+      {
+        number: firstNum,
+        nodes: nodes.slice(i, stageEnd),
+        summary: mergeSummaries(
+          nodes.slice(i, stageEnd).map((node) => nodeSummary(node, openQuestions)),
+        ),
+      },
+    ];
+    let cursor = stageEnd;
+    let expectedNum = firstNum + 1;
+    while (cursor + cycleLen <= nodes.length) {
+      let fits = true;
+      for (let s = 0; s < cycleLen; s++) {
+        const parsed = nodeNumberedLabel(nodes[cursor + s]!);
+        if (
+          parsed === null ||
+          parsed.number !== expectedNum ||
+          parsed.base.toLowerCase() !== stageKeys[s]
+        ) {
+          fits = false;
+          break;
+        }
+      }
+      if (!fits) break;
+      const roundNodes = nodes.slice(cursor, cursor + cycleLen);
+      matchedRounds.push({
+        number: expectedNum,
+        nodes: roundNodes,
+        summary: mergeSummaries(roundNodes.map((node) => nodeSummary(node, openQuestions))),
+      });
+      cursor += cycleLen;
+      expectedNum += 1;
+    }
+
+    if (matchedRounds.length < 2) {
+      result.push(nodes[i]!);
+      i += 1;
+      continue;
+    }
+
+    let quietStart = 0;
+    const flushQuiet = (end: number) => {
+      const slice = matchedRounds.slice(quietStart, end);
+      if (slice.length === 0) return;
+      if (slice.length === 1) {
+        result.push(...slice[0]!.nodes);
+        return;
+      }
+      const first = slice[0]!;
+      const last = slice.at(-1)!;
+      const keyPrefix = ancestorPath.length > 0 ? `${ancestorPath.join("/")}/` : "";
+      result.push({
+        kind: "cycle",
+        key: `cycle:${keyPrefix}${stageNames.join("+")}:${first.number}`,
+        firstNumber: first.number,
+        lastNumber: last.number,
+        stageNames,
+        rounds: slice,
+        summary: mergeSummaries(slice.map((round) => round.summary)),
+        defaultOpen: false,
+      });
+    };
+
+    for (let r = 0; r < matchedRounds.length; r++) {
+      if (hasAttention(matchedRounds[r]!.summary)) {
+        flushQuiet(r);
+        result.push(...matchedRounds[r]!.nodes);
+        quietStart = r + 1;
+      }
+    }
+    flushQuiet(matchedRounds.length);
+    i = cursor;
+  }
+
+  return result;
+}
+
 function dedupeTreeKeys(
   nodes: ReadonlyArray<WorkflowTreeNode>,
   seen = new Map<string, number>(),
@@ -952,6 +1116,15 @@ function dedupeTreeKeys(
             seen,
           ) as ReadonlyArray<WorkflowTreeLoopIteration>,
         };
+      case "cycle":
+        return {
+          ...node,
+          key,
+          rounds: node.rounds.map((round) => ({
+            ...round,
+            nodes: dedupeTreeKeys(round.nodes, seen),
+          })),
+        };
       default:
         return key === node.key ? node : { ...node, key };
     }
@@ -970,7 +1143,11 @@ export function buildWorkflowRunTree(input: {
   const openQuestions = new Set(input.openQuestions ?? []);
   const workItems = toWorkItems(input.rows);
   const rawNodes = dedupeTreeKeys(
-    compressLoops(buildNodesAtDepth(workItems, [], openQuestions), []),
+    compressCycles(
+      compressLoops(buildNodesAtDepth(workItems, [], openQuestions), []),
+      [],
+      openQuestions,
+    ),
   );
 
   // If the entire run sits under a single top-level wrapper, open that outer shell so the user sees its contents.
@@ -1043,6 +1220,12 @@ export function buildWorkflowRunTree(input: {
           hasFoldableGroups = true;
           walk(node.iterations, [...ancestors, node.key]);
           break;
+        case "cycle":
+          hasFoldableGroups = true;
+          for (const round of node.rounds) {
+            walk(round.nodes, [...ancestors, node.key]);
+          }
+          break;
       }
     }
   };
@@ -1088,11 +1271,67 @@ export function workflowTreeAncestorsOf(
       } else if (node.kind === "loop") {
         const found = search(node.iterations, [...ancestors, node.key]);
         if (found !== null) return found;
+      } else if (node.kind === "cycle") {
+        for (const round of node.rounds) {
+          const found = search(round.nodes, [...ancestors, node.key]);
+          if (found !== null) return found;
+        }
       }
     }
     return null;
   };
   return search(tree.nodes, []) ?? [];
+}
+
+/**
+ * Resolves the highest-priority active path in the tree (asking -> failed -> running) as
+ * clickable breadcrumb segments for the run header.
+ */
+export function workflowTreeLivePath(tree: WorkflowRunTree): WorkflowTreeLivePath | null {
+  const target =
+    tree.jumps.find((jump) => jump.category === "asking") ??
+    tree.jumps.find((jump) => jump.category === "failed") ??
+    tree.jumps.find((jump) => jump.category === "running");
+  if (target === undefined) return null;
+
+  const labels = new Map<string, string>();
+  const indexLabels = (list: ReadonlyArray<WorkflowTreeNode>) => {
+    for (const node of list) {
+      switch (node.kind) {
+        case "section":
+          labels.set(node.key, node.label);
+          indexLabels(node.children);
+          break;
+        case "loop":
+          labels.set(node.key, node.label);
+          indexLabels(node.iterations);
+          break;
+        case "cycle":
+          labels.set(node.key, `${node.firstNumber}–${node.lastNumber}`);
+          for (const round of node.rounds) indexLabels(round.nodes);
+          break;
+        case "fork":
+          if (node.label !== null) labels.set(node.key, node.label);
+          for (const lane of node.lanes) labels.set(lane.key, lane.label);
+          break;
+        case "step":
+          labels.set(node.key, node.label);
+          break;
+        case "quick":
+          break;
+      }
+    }
+  };
+  indexLabels(tree.nodes);
+
+  const segments: Array<{ readonly key: string; readonly label: string }> = [];
+  for (const ancestorKey of target.ancestorKeys) {
+    const label = labels.get(ancestorKey);
+    if (label !== undefined) segments.push({ key: ancestorKey, label });
+  }
+  const leafLabel = labels.get(target.key) ?? target.beatName;
+  segments.push({ key: target.key, label: leafLabel });
+  return { segments, target };
 }
 
 /** Concise folded summary line for a section, loop, or parallel fork. */
