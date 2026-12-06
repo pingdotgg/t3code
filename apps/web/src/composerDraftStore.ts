@@ -4933,6 +4933,28 @@ export function restoreFailedDraftThread(
   }));
 }
 
+function promoteDraftLayoutTabs(draftId: DraftId, threadRef: ScopedThreadRef): void {
+  const layoutStore = useLayoutStore.getState();
+  for (const workspace of layoutStore.layout.workspaces) {
+    for (const column of workspace.columns) {
+      for (const pane of column.panes) {
+        for (const tab of pane.tabs) {
+          if (
+            tab.content.kind === "chat" &&
+            tab.content.target.kind === "draft" &&
+            tab.content.target.draftId === draftId
+          ) {
+            useLayoutStore.getState().replaceTabContent(tab.id, {
+              kind: "chat",
+              target: { kind: "server", threadRef },
+            });
+          }
+        }
+      }
+    }
+  }
+}
+
 export function finalizePromotedDraftThreadByRef(threadRef: ScopedThreadRef): void {
   const draftStore = useComposerDraftStore.getState();
   for (const [draftId, draftThread] of Object.entries(draftStore.draftThreadsByThreadKey)) {
@@ -4944,6 +4966,7 @@ export function finalizePromotedDraftThreadByRef(threadRef: ScopedThreadRef): vo
         draftThread.threadId === threadRef.threadId;
     if (matches) {
       const target = DraftId.make(draftId);
+      promoteDraftLayoutTabs(target, threadRef);
       draftStore.markDraftThreadPromoting(target, threadRef);
       draftStore.finalizePromotedDraftThread(target);
     }
@@ -5042,24 +5065,7 @@ export function subscribeDraftThreadPromotion(input: {
           if (disposed) return;
           const current = composerDraftStore.getState().draftThreadsByThreadKey[draftId];
           if (!current || !scopedThreadRefsEqual(current.promotedTo, ref)) return;
-          for (const workspace of useLayoutStore.getState().layout.workspaces) {
-            for (const column of workspace.columns) {
-              for (const pane of column.panes) {
-                for (const tab of pane.tabs) {
-                  if (
-                    tab.content.kind === "chat" &&
-                    tab.content.target.kind === "draft" &&
-                    tab.content.target.draftId === draftId
-                  ) {
-                    useLayoutStore.getState().replaceTabContent(tab.id, {
-                      kind: "chat",
-                      target: { kind: "server", threadRef: ref },
-                    });
-                  }
-                }
-              }
-            }
-          }
+          promoteDraftLayoutTabs(draftId, ref);
           finalizePromotedDraftThreadByRef(ref);
         });
       }

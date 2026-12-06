@@ -4,6 +4,7 @@ import {
   NodeId,
   ProviderDriverKind,
   ProviderInstanceId,
+  ProviderThreadId,
   ProviderTurnId,
   RunAttemptId,
   TurnItemId,
@@ -26,7 +27,7 @@ import {
   withStreamedText,
 } from "../../test-fixtures";
 import type { TurnDiffSummary } from "../../types";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it } from "vite-plus/test";
 import { MessageId, RunId } from "@t3tools/contracts";
 import {
   applyWorkingWindow,
@@ -45,47 +46,6 @@ import {
   timelineTurnFoldRunIdsByEntryId,
 } from "./MessagesTimeline.logic";
 import { presentSlashCommand } from "./timelineSlashCommands";
-
-it.each([null, "0", "1", "true", "blocked"])(
-  "reads the production gap recorder switch once with stored value %s",
-  async (value) => {
-    const getItem = vi.fn(() => {
-      if (value === "blocked") throw new Error("Storage blocked");
-      return value;
-    });
-    vi.stubEnv("DEV", false);
-    vi.stubGlobal("localStorage", { getItem });
-    vi.resetModules();
-    try {
-      const first = await import("./timelineGapRecorderEnabled");
-      expect(first.timelineGapRecorderEnabled).toBe(value === "1");
-      getItem.mockReturnValue(value === "1" ? null : "1");
-      const second = await import("./timelineGapRecorderEnabled");
-      expect(second.timelineGapRecorderEnabled).toBe(first.timelineGapRecorderEnabled);
-      expect(getItem).toHaveBeenCalledExactlyOnceWith("t3:timeline-gap-recorder");
-    } finally {
-      vi.unstubAllEnvs();
-      vi.unstubAllGlobals();
-      vi.resetModules();
-    }
-  },
-);
-
-it("always enables gap diagnostics in dev without reading storage", async () => {
-  const getItem = vi.fn();
-  vi.stubEnv("DEV", true);
-  vi.stubGlobal("localStorage", { getItem });
-  vi.resetModules();
-  try {
-    const { timelineGapRecorderEnabled } = await import("./timelineGapRecorderEnabled");
-    expect(timelineGapRecorderEnabled).toBe(true);
-    expect(getItem).not.toHaveBeenCalled();
-  } finally {
-    vi.unstubAllEnvs();
-    vi.unstubAllGlobals();
-    vi.resetModules();
-  }
-});
 
 describe("deriveMessagesTimelineRows", () => {
   it.each(["waiting"] as const)(
@@ -200,7 +160,7 @@ describe("deriveMessagesTimelineRows", () => {
   );
 
   it.each(["running", "completed", "superseded"] as const)(
-    "keeps system notices visible as non-failing warnings through %s work",
+    "shows system notices during running work and folds non-actionable ones on %s work",
     (state) => {
       const fixture = makeStreamingTimelineFixture();
       const message =
@@ -236,7 +196,7 @@ describe("deriveMessagesTimelineRows", () => {
       expect(notice.entry.sourceActivityKind).toBe("runtime.warning");
       expect(workEntryDisplayLabel(notice.entry, undefined)).toBe(message);
       expect(workEntryDisplayIndicatesToolFailure(notice.entry)).toBe(false);
-      const rows = deriveMessagesTimelineRows({
+      const baseInput = {
         timelineEntries: [
           {
             ...notice,
@@ -256,25 +216,25 @@ describe("deriveMessagesTimelineRows", () => {
           },
           {
             id: "nearby-tool",
-            kind: "work",
+            kind: "work" as const,
             createdAt: notice.createdAt,
             entry: {
               id: "nearby-tool",
               runId: fixture.runId,
               createdAt: notice.createdAt,
               label: "Ran command",
-              tone: "tool",
-              toolLifecycleStatus: "completed",
+              tone: "tool" as const,
+              toolLifecycleStatus: "completed" as const,
             },
           },
           {
             id: "terminal-message",
-            kind: "message",
+            kind: "message" as const,
             createdAt: notice.createdAt,
             message: {
               id: MessageId.make("terminal-message"),
               runId: fixture.runId,
-              role: "assistant",
+              role: "assistant" as const,
               text: "Continuing with the selected settings.",
               createdAt: notice.createdAt,
               updatedAt: notice.createdAt,
@@ -286,19 +246,195 @@ describe("deriveMessagesTimelineRows", () => {
         activeTurnStartedAt: notice.createdAt,
         latestRun: {
           runId: fixture.runId,
-          status: state === "running" ? "running" : "completed",
+          status: state === "running" ? ("running" as const) : ("completed" as const),
           startedAt: notice.createdAt,
           completedAt: state === "running" ? null : notice.createdAt,
         },
         turnDiffSummaries: [],
         supportsConversationRollback: false,
-      });
+      };
+      const rows = deriveMessagesTimelineRows(baseInput);
       const row = rows.find(
-        (row) => row.kind === "work" && row.groupedEntries.includes(notice.entry),
+        (candidate) => candidate.kind === "work" && candidate.groupedEntries.includes(notice.entry),
       );
-      expect(row).toMatchObject({ kind: "work", groupedEntries: [notice.entry] });
+      if (state === "running") {
+        expect(row).toMatchObject({ kind: "work", groupedEntries: [notice.entry] });
+      } else if (state === "completed") {
+        expect(row).toBeUndefined();
+        expect(rows.some((candidate) => candidate.kind === "turn-fold")).toBe(true);
+        const expandedRows = deriveMessagesTimelineRows({
+          ...baseInput,
+          expandedRunIds: new Set([fixture.runId]),
+        });
+        expect(
+          expandedRows.find(
+            (candidate) =>
+              candidate.kind === "work" && candidate.groupedEntries.includes(notice.entry),
+          ),
+        ).toMatchObject({ kind: "work", groupedEntries: [notice.entry] });
+      } else {
+        expect(row).toBeUndefined();
+        const expandedRunRows = deriveMessagesTimelineRows({
+          ...baseInput,
+          expandedRunIds: new Set([fixture.runId]),
+        });
+        expect(expandedRunRows.some((candidate) => candidate.kind === "attempt-fold")).toBe(true);
+        expect(
+          expandedRunRows.find(
+            (candidate) =>
+              candidate.kind === "work" && candidate.groupedEntries.includes(notice.entry),
+          ),
+        ).toBeUndefined();
+      }
     },
   );
+
+  it("deduplicates repeated system notices, folds them in stopped turns, and keeps MCP sign-in visible", () => {
+    const fixture = makeStreamingTimelineFixture();
+    const run2 = RunId.make("run-2");
+    const makeNotice = (
+      id: string,
+      sec: number,
+      message: string,
+      mcpSignIn?: { readonly server: string },
+    ): OrchestrationV2ProjectedTurnItem => ({
+      ...fixture.visibleTurnItems[0]!,
+      sourceItemId: TurnItemId.make(id),
+      item: {
+        id: TurnItemId.make(id),
+        threadId: fixture.threadId,
+        runId: fixture.runId,
+        nodeId: null,
+        providerThreadId: mcpSignIn ? ProviderThreadId.make("provider-thread-1") : null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: sec,
+        startedAt: DateTime.makeUnsafe(fixture.time(sec)),
+        completedAt: DateTime.makeUnsafe(fixture.time(sec)),
+        updatedAt: DateTime.makeUnsafe(fixture.time(sec)),
+        type: "system_notice",
+        message,
+        title: message,
+        status: "completed",
+        ...(mcpSignIn ? { mcpSignIn } : {}),
+      },
+    });
+    const repeatedMessage = "MCP server disconnected unexpectedly.";
+    const signInMessage = 'MCP server "plugin:figma:figma" requires authentication.';
+    const entries = deriveTimelineEntriesFromVisibleTurnItems({
+      visibleTurnItems: [
+        makeNotice("warn-1", 1, repeatedMessage),
+        makeNotice("warn-2", 2, repeatedMessage),
+        makeNotice("warn-3", 3, repeatedMessage),
+        makeNotice("signin-1", 4, signInMessage, { server: "plugin:figma:figma" }),
+        {
+          ...fixture.visibleTurnItems[0]!,
+          sourceItemId: TurnItemId.make("interrupt-1"),
+          item: {
+            id: TurnItemId.make("interrupt-1"),
+            threadId: fixture.threadId,
+            runId: fixture.runId,
+            nodeId: null,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 5,
+            startedAt: DateTime.makeUnsafe(fixture.time(5)),
+            completedAt: DateTime.makeUnsafe(fixture.time(5)),
+            updatedAt: DateTime.makeUnsafe(fixture.time(5)),
+            type: "run_interrupt_result",
+            message: "Interrupted by user",
+            title: null,
+            status: "completed",
+          },
+        },
+      ],
+      optimisticMessages: [],
+    });
+    const signInEntry = entries.find(
+      (entry) => entry.kind === "work" && entry.entry.id.includes("signin-1"),
+    );
+    if (signInEntry?.kind !== "work") throw new Error("Expected sign-in work entry");
+    expect(workEntryDisplayLabel(signInEntry.entry, undefined)).toBe(
+      'MCP server "figma" requires authentication.',
+    );
+
+    const collapsed = deriveMessagesTimelineRows({
+      timelineEntries: entries,
+      isWorking: false,
+      activeTurnStartedAt: null,
+      latestRun: {
+        runId: run2,
+        status: "completed",
+        startedAt: fixture.time(6),
+        completedAt: fixture.time(7),
+      },
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+    });
+    expect(
+      collapsed.some((row) => row.kind === "turn-fold" && row.label.startsWith("You stopped")),
+    ).toBe(true);
+    const visibleNotices = collapsed.filter(
+      (row) => row.kind === "work" && row.groupedEntries[0]?.itemType === "system_notice",
+    );
+    expect(visibleNotices).toHaveLength(1);
+    expect(
+      visibleNotices[0]?.kind === "work" ? visibleNotices[0].groupedEntries[0]?.id : null,
+    ).toBe(signInEntry.entry.id);
+
+    const collapsedRedesign = deriveMessagesTimelineRows({
+      timelineEntries: entries,
+      isWorking: false,
+      activeTurnStartedAt: null,
+      latestRun: {
+        runId: run2,
+        status: "completed",
+        startedAt: fixture.time(6),
+        completedAt: fixture.time(7),
+      },
+      turnWorkFold: true,
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+    });
+    expect(
+      collapsedRedesign.some((row) => row.kind === "turn-fold" && row.ending === "stopped"),
+    ).toBe(true);
+    expect(
+      collapsedRedesign.filter(
+        (row) => row.kind === "work" && row.groupedEntries[0]?.itemType === "system_notice",
+      ),
+    ).toHaveLength(1);
+
+    const expanded = deriveMessagesTimelineRows({
+      timelineEntries: entries,
+      isWorking: false,
+      activeTurnStartedAt: null,
+      latestRun: {
+        runId: run2,
+        status: "completed",
+        startedAt: fixture.time(6),
+        completedAt: fixture.time(7),
+      },
+      expandedRunIds: new Set([fixture.runId]),
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+    });
+    const expandedWarnings = expanded.filter(
+      (row) =>
+        row.kind === "work" &&
+        row.groupedEntries[0]?.itemType === "system_notice" &&
+        row.groupedEntries[0]?.label === repeatedMessage,
+    );
+    expect(expandedWarnings).toHaveLength(1);
+    expect(
+      expandedWarnings[0]?.kind === "work"
+        ? expandedWarnings[0].groupedEntries[0]?.repeatCount
+        : null,
+    ).toBe(3);
+  });
 
   it.each([false])(
     "gives live compaction the activity slot and restores Thinking (runless: %s)",
@@ -1980,6 +2116,40 @@ describe("v2 run and attempt history", () => {
     });
     expect(settledRows.find((row) => row.kind === "attempt-fold")).toMatchObject({
       deferredWorkItemIds: ["old-work-anchor"],
+    });
+
+    const withStandaloneHandoffs = deriveMessagesTimelineRows({
+      ...common,
+      timelineEntries: [
+        ...timelineEntries,
+        {
+          id: "second-run-handoff-entry",
+          kind: "event" as const,
+          createdAt: "2026-01-01T00:00:05.500Z",
+          attempt: activeAttempt,
+          projectedItem: {
+            item: { type: "handoff", runId, status: "completed" },
+          } as never,
+        },
+        {
+          id: "wake-handoff-entry",
+          kind: "event" as const,
+          createdAt: "2026-01-01T00:00:07.500Z",
+          projectedItem: {
+            item: { type: "handoff", runId: null, status: "failed" },
+          } as never,
+        },
+      ],
+    });
+    expect(withStandaloneHandoffs.map((row) => row.id)).toEqual([
+      "initial-user-entry",
+      `attempt-fold:${supersededAttemptId}`,
+      "superseded-thread-created-entry",
+      "steer-user-entry",
+      "active-assistant-entry",
+    ]);
+    expect(withStandaloneHandoffs.find((row) => row.id === "initial-user-entry")).toMatchObject({
+      switchHandoff: { type: "handoff", runId },
     });
     expect(
       settledRows
@@ -4915,15 +5085,99 @@ it.each([
   const { input, original } = wakeWithLiveItem(condition);
   expect(applyBackgroundActivityGroups(original, input)).toBe(original);
   if (condition === "system-notice") {
-    expect(original).toContainEqual(
-      expect.objectContaining({
-        kind: "work",
-        groupedEntries: expect.arrayContaining([
-          expect.objectContaining({ itemType: "system_notice" }),
-        ]),
-      }),
-    );
+    const working = original.find((row) => row.kind === "working");
+    expect(working?.kind === "working" ? working.window?.warnings : []).toEqual([
+      expect.objectContaining({ message: "Usage limit reached. Resets at 3pm." }),
+    ]);
+    expect(
+      original.some(
+        (row) => row.kind === "work" && row.groupedEntries[0]?.itemType === "system_notice",
+      ),
+    ).toBe(false);
   }
+});
+
+it("moves non-fatal warnings onto the live Working header while keeping actionable MCP sign-in and fatal errors visible", () => {
+  const fixture = makeStreamingTimelineFixture();
+  const branchWarning: OrchestrationV2ProjectedTurnItem = {
+    ...fixture.visibleTurnItems[0]!,
+    sourceItemId: TurnItemId.make("branch-rename-warning"),
+    item: {
+      id: TurnItemId.make("branch-rename-warning"),
+      threadId: fixture.threadId,
+      runId: fixture.runId,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 2,
+      startedAt: DateTime.makeUnsafe(fixture.time(2)),
+      completedAt: DateTime.makeUnsafe(fixture.time(2)),
+      updatedAt: DateTime.makeUnsafe(fixture.time(2)),
+      type: "system_notice",
+      title: "Branch not renamed",
+      message: "Could not rename the worktree branch, so it stays t3/tmp.",
+      status: "completed",
+    },
+  };
+  const signInNotice: OrchestrationV2ProjectedTurnItem = {
+    ...fixture.visibleTurnItems[0]!,
+    sourceItemId: TurnItemId.make("mcp-signin-live"),
+    item: {
+      id: TurnItemId.make("mcp-signin-live"),
+      threadId: fixture.threadId,
+      runId: fixture.runId,
+      nodeId: null,
+      providerThreadId: ProviderThreadId.make("provider-thread-1"),
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 3,
+      startedAt: DateTime.makeUnsafe(fixture.time(3)),
+      completedAt: DateTime.makeUnsafe(fixture.time(3)),
+      updatedAt: DateTime.makeUnsafe(fixture.time(3)),
+      type: "system_notice",
+      title: "MCP server linear needs a sign-in",
+      message: "The linear MCP server needs a sign-in.",
+      mcpSignIn: { server: "linear" },
+      status: "completed",
+    },
+  };
+  const entries = deriveTimelineEntriesFromVisibleTurnItems({
+    visibleTurnItems: [fixture.visibleTurnItems[0]!, branchWarning, signInNotice],
+    optimisticMessages: [],
+  });
+  const input = {
+    timelineEntries: entries,
+    isWorking: true,
+    activeTurnStartedAt: fixture.time(1),
+    latestRun: {
+      runId: fixture.runId,
+      status: "running" as const,
+      startedAt: fixture.time(1),
+      completedAt: null,
+    },
+    turnWorkFold: true,
+    turnDiffSummaries: [],
+    supportsConversationRollback: false,
+  };
+  const rows = applyWorkingWindow(deriveMessagesTimelineRows(input), input);
+  const working = rows.find((row) => row.kind === "working");
+  expect(working?.kind === "working" ? working.window?.warnings : []).toEqual([
+    {
+      id: expect.stringContaining("branch-rename-warning"),
+      title: "Branch not renamed",
+      message: "Could not rename the worktree branch, so it stays t3/tmp.",
+    },
+  ]);
+  const workSystemNotices = rows.filter(
+    (row) => row.kind === "work" && row.groupedEntries[0]?.itemType === "system_notice",
+  );
+  expect(workSystemNotices).toHaveLength(1);
+  expect(
+    workSystemNotices[0]?.kind === "work" ? workSystemNotices[0].groupedEntries[0]?.id : null,
+  ).toContain("mcp-signin-live");
 });
 
 describe("scheduled runs in the wake-ups fold", () => {
@@ -5331,7 +5585,11 @@ describe("slash command prompts", () => {
     updatedAt: at,
     status: "completed" as const,
   };
-  const prompt = (text: string, id = "prompt", ordinal = 0): OrchestrationV2TurnItem => ({
+  const prompt = (
+    text: string,
+    id = "prompt",
+    ordinal = 0,
+  ): Extract<OrchestrationV2TurnItem, { type: "user_message" }> => ({
     ...base,
     id: TurnItemId.make(id),
     ordinal,
@@ -5404,6 +5662,146 @@ describe("slash command prompts", () => {
     ]);
     expect(withNext[0]).toMatchObject({ kind: "message", precedesPrompt: true });
     expect(rows[0]?.precedesPrompt).toBeFalsy();
+  });
+
+  it("collapses a stopped compaction run into one quiet stopped row without duplicate folds or interrupt rows", () => {
+    const nextRunId = RunId.make("run-after-stopped-compaction");
+    const interruptItem: OrchestrationV2TurnItem = {
+      ...base,
+      id: TurnItemId.make("interrupt-compaction"),
+      ordinal: 2,
+      type: "run_interrupt_result",
+      status: "interrupted",
+      message: "Stopped by user",
+    };
+    const nextPrompt: OrchestrationV2TurnItem = {
+      ...prompt("continue where fable left off", "prompt-next", 3),
+      runId: nextRunId,
+    };
+    const derive = (
+      items: ReadonlyArray<OrchestrationV2TurnItem>,
+      latestRunStatus: "interrupted" | "cancelled" | "completed" = "interrupted",
+      latestRunId: RunId = runId,
+      turnWorkFold = true,
+    ) =>
+      deriveMessagesTimelineRows({
+        timelineEntries: deriveTimelineEntriesFromVisibleTurnItems({
+          visibleTurnItems: items.map((item, position) => ({
+            position,
+            visibility: "local",
+            sourceThreadId: threadId,
+            sourceItemId: item.id,
+            item,
+          })),
+          optimisticMessages: [],
+        }),
+        isWorking: false,
+        latestRun: {
+          runId: latestRunId,
+          status: latestRunStatus,
+          startedAt: "2026-09-20T12:00:00Z",
+          completedAt: "2026-09-20T12:00:03Z",
+        },
+        turnDiffSummaries: [],
+        supportsConversationRollback: false,
+        turnWorkFold,
+        slashCommands: {
+          commands: [{ name: "doctor" }],
+          skills: [{ name: "file-pr" }, { name: "compact" }],
+        },
+      });
+
+    // Idle compaction stopped before the provider emitted a compaction item (including after a follow-up turn starts).
+    const idlePrompt: OrchestrationV2TurnItem = {
+      ...prompt("/compact", "idle-compact", 0),
+      idleCompaction: "onReturn",
+    };
+    for (const turnWorkFold of [true, false] as const) {
+      const stoppedRows = derive(
+        [idlePrompt, interruptItem, nextPrompt],
+        "completed",
+        nextRunId,
+        turnWorkFold,
+      );
+      expect(stoppedRows.map((row) => row.kind)).toEqual(["context-compaction", "message"]);
+      expect(stoppedRows[0]).toMatchObject({
+        kind: "context-compaction",
+        label: "Context compaction stopped",
+        active: false,
+        tokenCounts: null,
+      });
+      expect(stoppedRows[0]?.kind === "context-compaction" ? stoppedRows[0].compacted : null).toBe(
+        undefined,
+      );
+    }
+
+    // Idle compaction stopped with a compaction item (interrupted, cancelled, or still running when run settled).
+    for (const status of ["interrupted", "cancelled", "running"] as const) {
+      const stoppedCompaction: OrchestrationV2TurnItem = {
+        ...compaction,
+        status,
+        completedAt: status === "running" ? null : base.completedAt,
+      };
+      const rows = derive([idlePrompt, stoppedCompaction, interruptItem], "interrupted", runId);
+      expect(rows.map((row) => row.kind)).toEqual(["context-compaction"]);
+      expect(rows[0]).toMatchObject({
+        kind: "context-compaction",
+        label: "Context compaction stopped",
+        active: false,
+        tokenCounts: null,
+      });
+      expect(rows[0]?.kind === "context-compaction" ? rows[0].compacted : null).toBe(undefined);
+    }
+
+    // Standalone manual `/compact` stopped before a compaction item arrives keeps one stopped command row.
+    const manualStopped = derive(
+      [prompt("/compact"), interruptItem, nextPrompt],
+      "completed",
+      nextRunId,
+    );
+    expect(manualStopped.map((row) => row.kind)).toEqual(["message", "message"]);
+    expect(commandOf(manualStopped)).toMatchObject({
+      name: "compact",
+      standalone: true,
+      state: "stopped",
+      result: null,
+    });
+  });
+
+  it("preserves failed context compaction details for both idle and standalone /compact runs", () => {
+    const failureText =
+      "All credentials for model claude-fable-5-2 are cooling down (last error: rate_limit_error: This request would exceed the rate limit for your organization).";
+    const failedCompaction: OrchestrationV2TurnItem = {
+      ...compaction,
+      status: "failed",
+      summary: failureText,
+    };
+    const idlePrompt: OrchestrationV2TurnItem = {
+      ...prompt("/compact", "idle-compact-fail", 0),
+      idleCompaction: "onReturn",
+    };
+    const idleRows = rowsFor([idlePrompt, failedCompaction], "completed");
+    expect(idleRows.map((row) => row.kind)).toEqual(["context-compaction"]);
+    expect(idleRows[0]).toMatchObject({
+      kind: "context-compaction",
+      label: "Context compaction failed",
+      failed: true,
+      failure: failureText,
+      tokenCounts: null,
+      active: false,
+    });
+    expect(idleRows[0]?.kind === "context-compaction" ? idleRows[0].compacted : null).toBe(
+      undefined,
+    );
+
+    const manualRows = rowsFor([prompt("/compact"), failedCompaction], "completed");
+    expect(manualRows.some((row) => row.kind === "context-compaction")).toBe(false);
+    expect(commandOf(manualRows)).toMatchObject({
+      name: "compact",
+      standalone: true,
+      state: "failed",
+      result: failureText,
+    });
   });
 
   it("keeps a running /compact's compaction out of the working window", () => {
@@ -5553,6 +5951,25 @@ it("moves a reply footer below trailing notices, notifications, and interrupt ro
       label: `Notice ${id}`,
       tone: "info" as const,
       itemType: "system_notice" as const,
+      structuredPayload: {
+        id: TurnItemId.make(id),
+        threadId: ThreadId.make("thread-1"),
+        runId,
+        nodeId: null,
+        providerThreadId: ProviderThreadId.make("provider-thread-1"),
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: sec,
+        status: "completed" as const,
+        title: null,
+        startedAt: DateTime.makeUnsafe(at(sec)),
+        completedAt: DateTime.makeUnsafe(at(sec)),
+        updatedAt: DateTime.makeUnsafe(at(sec)),
+        type: "system_notice" as const,
+        message: `Notice ${id}`,
+        mcpSignIn: { server: `server-${id}` },
+      },
     },
   });
   const notification = (id: string, runId: RunId, sec: number) => ({

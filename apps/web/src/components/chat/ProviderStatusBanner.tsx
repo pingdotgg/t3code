@@ -11,6 +11,7 @@ import {
 import { msg, T, useGT } from "gt-react";
 import { BotOffIcon, CircleAlertIcon, KeyRoundIcon, TriangleAlertIcon } from "lucide-react";
 import { Button } from "../ui/button";
+import { InlineCodeText } from "../InlineCodeText";
 import { m, type MessageResolver } from "../../i18n/messages";
 import { formatProviderDriverKindLabel } from "../../providerModels";
 import type { ComposerBannerStackItem } from "./ComposerBannerStack";
@@ -203,7 +204,7 @@ export function providerStatusBannerItem({
       <CircleAlertIcon />
     ),
     title,
-    description: message,
+    description: <InlineCodeText text={message} />,
     actions: (
       <>
         {openSetup ? (

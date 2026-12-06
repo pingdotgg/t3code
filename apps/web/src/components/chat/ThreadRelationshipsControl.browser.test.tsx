@@ -271,3 +271,50 @@ it("hides the Lineage card when an active session has no relatives", async () =>
   );
   await expect.element(page.getByRole("region", { name: "Lineage" })).not.toBeInTheDocument();
 });
+
+it("caps long side chat lists with a reversible Show more / Show less toggle", async () => {
+  setup();
+  const projection = makeThreadProjectionFixture();
+  const parentId = projection.thread.id;
+  state.projection = {
+    ...projection,
+    thread: {
+      ...projection.thread,
+      lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: parentId },
+      forkedFrom: null,
+    },
+  };
+  state.relatedShells = Array.from({ length: 7 }, (_, index) => ({
+    ...projection.thread,
+    id: ThreadId.make(`side-chat-${index + 1}`),
+    title: `Side chat ${index + 1}`,
+    lineage: {
+      parentThreadId: parentId,
+      relationshipToParent: "fork",
+      rootThreadId: parentId,
+      sideChat: true,
+    },
+    forkedFrom: null,
+  }));
+  await using _screen = await render(
+    <ThreadRelationshipsPanel
+      environmentId={environmentId}
+      threadId={parentId}
+      showLineage
+      showSideChats
+    />,
+  );
+  await expect.element(page.getByText("Side chat 5", { exact: true })).toBeVisible();
+  await expect.element(page.getByText("Side chat 6", { exact: true })).not.toBeInTheDocument();
+
+  const more = page.getByRole("button", { name: "Show 2 more" });
+  await expect.element(more).toHaveAttribute("aria-expanded", "false");
+  await more.click();
+  await expect.element(page.getByText("Side chat 7", { exact: true })).toBeVisible();
+
+  const less = page.getByRole("button", { name: "Show less" });
+  await expect.element(less).toHaveAttribute("aria-expanded", "true");
+  await less.click();
+  await expect.element(page.getByText("Side chat 6", { exact: true })).not.toBeInTheDocument();
+  await expect.element(page.getByRole("button", { name: "Show 2 more" })).toBeVisible();
+});

@@ -82,7 +82,7 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
         !row.assistantMetaBelow &&
         row.projectedItem?.item.status === "interrupted" ? (
           <div className="mt-1.5 flex">
-            <AssistantStatusBadge status="interrupted" />
+            <AssistantStatusNote status="interrupted" />
           </div>
         ) : null}
         {row.showAssistantMeta ? (
@@ -234,7 +234,7 @@ function AssistantMessageMeta({
       )}
     >
       {projectedItem && projectedItem.item.status !== "completed" ? (
-        <AssistantStatusBadge status={projectedItem.item.status} />
+        <AssistantStatusNote status={projectedItem.item.status} />
       ) : null}
       <AssistantCopyButton
         message={message}
@@ -308,10 +308,28 @@ function AssistantReplyButton({ message, itemId }: { message: ChatMessage; itemI
   );
 }
 
-function AssistantStatusBadge({ status }: { status: string }) {
+function AssistantStatusNote({
+  status,
+}: {
+  status: NonNullable<Extract<TimelineRow, { kind: "message" }>["projectedItem"]>["item"]["status"];
+}) {
+  const gt = useGT();
+  if (status !== "cancelled" && status !== "interrupted" && status !== "failed") return null;
+  const label =
+    status === "failed"
+      ? gt({ context: "status of an assistant reply that failed" })`Failed`
+      : status === "interrupted"
+        ? gt({ context: "status of an assistant reply that was interrupted" })`Interrupted`
+        : gt({ context: "status of an assistant reply that was cancelled" })`Cancelled`;
   return (
-    <span className="rounded-badge border border-transparent bg-badge-neutral px-1.5 py-0.5 font-mono text-3xs text-muted-foreground">
-      {status}
+    <span
+      data-assistant-message-status={status}
+      className={cn(
+        "text-meta",
+        status === "failed" ? "text-error-foreground" : "text-dim-foreground",
+      )}
+    >
+      {label}
     </span>
   );
 }

@@ -100,6 +100,7 @@ export const RELATED_CHAT_COMMANDS: ReadonlySet<string> = new Set([
   "threadPanel.toggle",
   "preview.toggle",
   "editor.openFavorite",
+  "thread.copyReference",
 ]);
 
 /** The focused pane taking the keyboard back (see `returnKeyboardToFocusedPane`). */

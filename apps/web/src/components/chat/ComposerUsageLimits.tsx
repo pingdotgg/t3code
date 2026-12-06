@@ -30,6 +30,7 @@ import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popov
 import { providerClients } from "../settings/providerDriverMeta";
 import { RedactedSensitiveText } from "../settings/RedactedSensitiveText";
 import { LimitWindows, ResetCredits } from "../usage/UsageLimits";
+import { InlineCodeText } from "../InlineCodeText";
 import { ComposerBanner } from "./ComposerBanner";
 import type { ComposerBannerStackItem } from "./ComposerBannerStack";
 import { Badge } from "../ui/badge";
@@ -294,7 +295,7 @@ function UsageLimitsAccounts({
                   </div>
                   {notice ? (
                     <Text variant="meta" tone="muted">
-                      {notice}
+                      <InlineCodeText text={notice} />
                     </Text>
                   ) : (
                     <LimitWindows
@@ -331,7 +332,7 @@ function UsageLimitsAccounts({
       })}
       {report.notices.map((notice) => (
         <span key={notice} className="text-meta text-muted-foreground">
-          {notice}
+          <InlineCodeText text={notice} />
         </span>
       ))}
     </>

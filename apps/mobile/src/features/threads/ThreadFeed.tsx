@@ -36,12 +36,7 @@ import {
   ThreadStatusLine,
   type ThreadStatusLineModel,
 } from "./thread-context-divider";
-import {
-  ThreadHandoffDivider,
-  ThreadMovedDivider,
-  ThreadHandoffRow,
-  ThreadModelSwitchDivider,
-} from "./thread-handoff-row";
+import { ThreadMovedDivider, UserMessageSwitchNote } from "./thread-handoff-row";
 import { GuestBubbleTint, GuestMessageName } from "./guestMessageStyle";
 import { ThreadGuestPendingMessage, useThreadGuestShare } from "./ThreadGuestShareBar";
 import { LinkRequestCard } from "./LinkRequestCard";
@@ -61,7 +56,6 @@ import * as Haptics from "expo-haptics";
 import { KeyboardAwareLegendList } from "@legendapp/list/keyboard";
 import { useViewabilityAmount, type LegendListRef } from "@legendapp/list/react-native";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import type { HandoffEndpoints } from "@t3tools/client-runtime/handoff";
 import {
   IDLE_COMPACTING_LABELS,
   resolveUserMessageFileCards,
@@ -213,6 +207,7 @@ import {
 } from "../../native/SelectableMarkdownText";
 
 import { AppText as Text } from "../../components/ui/AppText";
+import { SurfaceFrame } from "../../components/ui/SurfaceFrame";
 import { VideoPreviewModal, type VideoPreviewSource } from "../../components/ui/VideoPreviewModal";
 import { markdownFileEmbedLabel, resolveMarkdownMediaPreview } from "../../lib/markdownMedia";
 import {
@@ -256,7 +251,6 @@ import {
   deriveThreadFeedPresentation,
   threadFeedRunIsUnsettled,
   isContextCompactionActivityGroup,
-  isContextHandoffActivityGroup,
   isLinkRequestActivityGroup,
   isFeedbackRequestActivityGroup,
   isHandoffRequestActivityGroup,
@@ -284,6 +278,7 @@ import {
   ThreadThinkingRow,
   ThreadWorkLog,
   WORK_GROUP_TOGGLE_HEIGHT,
+  WorkingFoldWarningsChip,
 } from "./thread-work-log";
 import {
   appendGuestPendingMessages,
@@ -418,7 +413,6 @@ export interface ThreadFeedProps {
   readonly threadTitle: string;
   readonly workspaceRoot?: string | null;
   readonly feed: ReadonlyArray<ThreadFeedEntry>;
-  readonly pendingHandoff?: HandoffEndpoints | null;
   /** Thread states that close the feed: background work, then snooze or settle. */
   readonly statusLines?: ReadonlyArray<ThreadStatusLineModel>;
   readonly footer?: ReactNode;
@@ -1775,7 +1769,7 @@ function ThreadAutomationMessageRow(props: {
   readonly timestampLabel: string;
   readonly expanded: boolean;
   readonly onToggle: () => void;
-  readonly bubbleColor: ColorValue;
+  readonly bubbleSurface: ReturnType<typeof useAppearancePreferences>["surfaceTokens"]["bubble"];
   readonly bubbleMaxWidth: number | "85%";
   readonly contentMaxWidth: number;
   readonly iconSubtleColor: ColorValue;
@@ -1797,10 +1791,11 @@ function ThreadAutomationMessageRow(props: {
 
   return (
     <View className="mb-2 items-end">
-      <View
-        className="min-w-0 rounded-[20px]"
+      <SurfaceFrame
+        tokens={props.bubbleSurface}
+        borderRadius={20}
+        className="min-w-0"
         style={{
-          backgroundColor: props.bubbleColor,
           maxWidth: props.bubbleMaxWidth,
           ...(props.expanded ? { width: props.bubbleMaxWidth } : null),
         }}
@@ -1855,7 +1850,7 @@ function ThreadAutomationMessageRow(props: {
             </MarkdownImageAvailableWidthContext>
           </View>
         ) : null}
-      </View>
+      </SurfaceFrame>
       {props.expanded ? (
         <View className="mt-1 flex-row items-center justify-end gap-2 pr-0.5">
           {props.scheduledTaskId ? (
@@ -1889,8 +1884,10 @@ function compactionLabel(
   title: string | undefined,
   item: OrchestrationV2ProjectedTurnItem["item"],
   m: ReturnType<typeof useMessages>,
+  stopped = false,
 ) {
   const compacted =
+    !stopped &&
     item.type === "compaction" &&
     item.status !== "failed" &&
     item.status !== "cancelled" &&
@@ -2066,6 +2063,9 @@ function renderFeedEntry(
     readonly replyActionSize: { readonly button: number; readonly icon: number };
     readonly screenColor: string;
     readonly userBubbleColor: string | import("react-native").ColorValue;
+    readonly userBubbleSurface: ReturnType<
+      typeof useAppearancePreferences
+    >["surfaceTokens"]["bubble"];
     readonly markdownStyles: MarkdownStyleSets;
     readonly reviewCommentColors: ReviewCommentColors;
     readonly reviewCommentBubbleWidth: number;
@@ -2143,6 +2143,9 @@ function renderFeedEntry(
             iconColor={iconSubtleColor}
           />
         )}
+        {entry.warnings && entry.warnings.length > 0 ? (
+          <WorkingFoldWarningsChip warnings={entry.warnings} />
+        ) : null}
         {props.worktreeSetup && entry.id === props.setupFoldRowId ? (
           <WorktreeSetupFoldChip
             {...props.worktreeSetup}
@@ -2258,17 +2261,6 @@ function renderFeedEntry(
     );
   }
 
-  if (entry.type === "activity-group" && isContextHandoffActivityGroup(entry)) {
-    return (
-      <ThreadHandoffRow
-        environmentId={props.environmentId}
-        projectedItem={entry.activities[0]!.projectedItem}
-        iconColor={iconSubtleColor}
-        surfaceColor={props.screenColor}
-      />
-    );
-  }
-
   if (entry.type === "activity-group" && isSecretRequestActivityGroup(entry)) {
     return (
       <SecretRequestCard
@@ -2310,9 +2302,12 @@ function renderFeedEntry(
   }
 
   if (entry.type === "activity-group" && isContextCompactionActivityGroup(entry)) {
-    const label = entry.activities[0]!.summary;
-    const item = entry.activities[0]!.projectedItem.item;
+    const activity = entry.activities[0]!;
+    const label = activity.summary;
+    const item = activity.projectedItem.item;
+    const stopped = activity.lifecycleStatus === "stopped";
     const active =
+      !stopped &&
       props.unsettledTurnId !== null &&
       entry.runId === props.unsettledTurnId &&
       item.status === "running";
@@ -2322,12 +2317,11 @@ function renderFeedEntry(
     return (
       <ThreadContextDivider
         label={
-          failure
-            ? `${label} · ${failure}`
-            : active && labels
-              ? labels.compacting
-              : compactionLabel(label, labels?.title, item, m)
+          active && labels
+            ? labels.compacting
+            : compactionLabel(label, labels?.title, item, m, stopped)
         }
+        detail={failure}
         icon={
           item.status === "failed" ? "exclamationmark.circle" : "arrow.down.right.and.arrow.up.left"
         }
@@ -2358,13 +2352,28 @@ function renderFeedEntry(
       !assistantTurnStillInProgress &&
       !message.streaming;
 
+    const projected = message.projectedItem?.item;
+    const switchSource =
+      entry.switchHandoff?.item ??
+      (projected?.type === "user_message" ? projected.modelSwitch : undefined);
+    const switchNote = switchSource ? (
+      <UserMessageSwitchNote
+        environmentId={props.environmentId}
+        sourceThreadId={message.sourceThreadId}
+        source={switchSource}
+        surfaceColor={props.screenColor}
+      />
+    ) : null;
     if (isUser && props.workflowOpening?.messageId === message.id) {
       return (
-        <ThreadWorkflowOpening
-          environmentId={props.environmentId}
-          threadId={props.threadId}
-          opening={props.workflowOpening}
-        />
+        <>
+          <ThreadWorkflowOpening
+            environmentId={props.environmentId}
+            threadId={props.threadId}
+            opening={props.workflowOpening}
+          />
+          {switchNote}
+        </>
       );
     }
     if (isUser && isThreadMoveMessage(message)) {
@@ -2378,16 +2387,21 @@ function renderFeedEntry(
     }
     if (isCompactionCommandFeedEntry(entry)) {
       // Stands in for the compaction item until the provider reports it.
-      const active = props.unsettledTurnId !== null && message.runId === props.unsettledTurnId;
+      const active =
+        !message.compactionStopped &&
+        props.unsettledTurnId !== null &&
+        message.runId === props.unsettledTurnId;
       const reason = idleCompactionOf(message);
       return (
         <ThreadContextDivider
           label={
-            !active
-              ? m(msg("Context compaction"))
-              : reason === undefined
+            active
+              ? reason === undefined
                 ? m(msg("Compacting context"))
                 : props.m(IDLE_COMPACTING_LABELS[reason])
+              : message.compactionStopped
+                ? m(msg("Context compaction stopped"))
+                : m(msg("Context compaction"))
           }
           icon="arrow.down.right.and.arrow.up.left"
           iconColor={iconSubtleColor}
@@ -2398,24 +2412,27 @@ function renderFeedEntry(
     if (isUser && presentation.attribution === "automation") {
       const rowId = `automation:${message.id}`;
       return (
-        <ThreadAutomationMessageRow
-          environmentId={props.environmentId}
-          text={presentation.text}
-          context={message.context}
-          scheduledTaskId={presentation.scheduledTaskId}
-          timestampLabel={props.formatMessageTime(message.createdAt)}
-          expanded={props.expandedWorkRows[rowId] ?? false}
-          onToggle={() => props.onToggleWorkRow(rowId, entry.id)}
-          bubbleColor={userBubbleColor}
-          bubbleMaxWidth={props.duoColumns ? "85%" : props.userBubbleMaxWidth}
-          contentMaxWidth={props.userBubbleMaxWidth - USER_BUBBLE_HORIZONTAL_PADDING * 2}
-          iconSubtleColor={iconSubtleColor}
-          markdownStyles={markdownStyles.user}
-          reviewCommentColors={props.reviewCommentColors}
-          skills={props.skills}
-          linkHandlers={props.markdownLinkHandlers}
-          renderImage={props.renderMarkdownImage}
-        />
+        <>
+          <ThreadAutomationMessageRow
+            environmentId={props.environmentId}
+            text={presentation.text}
+            context={message.context}
+            scheduledTaskId={presentation.scheduledTaskId}
+            timestampLabel={props.formatMessageTime(message.createdAt)}
+            expanded={props.expandedWorkRows[rowId] ?? false}
+            onToggle={() => props.onToggleWorkRow(rowId, entry.id)}
+            bubbleSurface={props.userBubbleSurface}
+            bubbleMaxWidth={props.duoColumns ? "85%" : props.userBubbleMaxWidth}
+            contentMaxWidth={props.userBubbleMaxWidth - USER_BUBBLE_HORIZONTAL_PADDING * 2}
+            iconSubtleColor={iconSubtleColor}
+            markdownStyles={markdownStyles.user}
+            reviewCommentColors={props.reviewCommentColors}
+            skills={props.skills}
+            linkHandlers={props.markdownLinkHandlers}
+            renderImage={props.renderMarkdownImage}
+          />
+          {switchNote}
+        </>
       );
     }
     if (isUser) {
@@ -2533,10 +2550,11 @@ function renderFeedEntry(
             </View>
           ) : null}
           {hasBubble ? (
-            <View
-              className="min-w-0 rounded-[20px]"
+            <SurfaceFrame
+              tokens={props.userBubbleSurface}
+              borderRadius={20}
+              className="min-w-0"
               style={{
-                backgroundColor: userBubbleColor,
                 maxWidth: props.duoColumns ? "85%" : props.userBubbleMaxWidth,
                 ...(!bubbleBodyVisible
                   ? null
@@ -2664,8 +2682,9 @@ function renderFeedEntry(
                   ) : null}
                 </View>
               ) : null}
-            </View>
+            </SurfaceFrame>
           ) : null}
+          {switchNote}
           {bubbleBodyVisible ? (
             <View className="mt-1 flex-row items-center justify-end gap-1 pr-0.5">
               {foldRowId !== null && senderRef ? (
@@ -3228,7 +3247,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const [retainedMediaRowId, setRetainedMediaRowId] = useState<string | null>(null);
   const focused = useIsFocused();
   if (!focused && retainedMediaRowId !== null) setRetainedMediaRowId(null);
-  const { themeAppearance } = useAppearancePreferences();
+  const { themeAppearance, surfaceTokens } = useAppearancePreferences();
   const copyFeedbackTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const headerMaterialVisibleRef = useRef(false);
   const { width: windowWidth, fontScale } = useWindowDimensions();
@@ -3351,7 +3370,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     [androidButtonSize, androidIconSize],
   );
   const screenColor = theme["--color-screen"];
-  const userBubbleColor = theme["--color-user-bubble"];
+  const userBubbleSurface = surfaceTokens.bubble;
+  const userBubbleColor = userBubbleSurface.backgroundColor;
   const openSkillInstructions = (path: string) => {
     void Haptics.selectionAsync();
     navigation.navigate("ThreadFile", {
@@ -3879,6 +3899,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     reviewCommentColors,
     themeAppearance,
     userBubbleColor,
+    userBubbleSurface,
     viewportWidth,
     contentWidth,
     skills: props.skills,
@@ -4315,7 +4336,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
         if (entry.activities[0]?.projectedItem.item.type === "subagent") {
           return undefined;
         }
-        if (isContextCompactionActivityGroup(entry) || isContextHandoffActivityGroup(entry)) {
+        if (isContextCompactionActivityGroup(entry)) {
           return undefined;
         }
         if (
@@ -4428,16 +4449,6 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
               iconColor={iconSubtleColor}
             />
           ) : null}
-          {info.item.type === "message" &&
-          !isCompactionCommandFeedEntry(info.item) &&
-          info.item.message.projectedItem?.item.type === "user_message" &&
-          info.item.message.projectedItem.item.modelSwitch ? (
-            <ThreadModelSwitchDivider
-              environmentId={props.environmentId}
-              modelSwitch={info.item.message.projectedItem.item.modelSwitch}
-              iconColor={iconSubtleColor}
-            />
-          ) : null}
           {renderFeedEntry(info, {
             m,
             userMessageGrouping: info.item.userMessageGrouping,
@@ -4477,6 +4488,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             replyActionSize,
             screenColor,
             userBubbleColor,
+            userBubbleSurface,
             markdownStyles,
             reviewCommentColors,
             reviewCommentBubbleWidth,
@@ -4623,21 +4635,9 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
               </>
             }
             ListFooterComponent={
-              props.pendingHandoff ||
-              props.statusLines?.length ||
-              gapSeamsByRow.has(null) ||
-              props.footer ? (
+              props.statusLines?.length || gapSeamsByRow.has(null) || props.footer ? (
                 <>
                   {gapControls(null)}
-                  {props.pendingHandoff ? (
-                    <ThreadHandoffDivider
-                      environmentId={props.environmentId}
-                      endpoints={props.pendingHandoff}
-                      iconColor={iconSubtleColor}
-                      surfaceColor={screenColor}
-                      label={gt`Context handoff pending`}
-                    />
-                  ) : null}
                   {props.statusLines?.map((line) => (
                     <ThreadStatusLine key={line.key} line={line} iconColor={iconSubtleColor} />
                   ))}

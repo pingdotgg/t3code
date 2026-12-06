@@ -1526,10 +1526,11 @@ export function tabMuteMenuItem(
     canResolveRuntimeTabId: boolean;
   },
   resolve: MessageResolver = m,
-): { label: string; disabled: boolean } {
+): { label: string; icon: string; disabled: boolean } {
   const muted = input.overlay?.audioMuted ?? false;
   return {
     label: muted ? resolve(msg("Unmute tab")) : resolve(msg("Mute tab")),
+    icon: muted ? "volume-2" : "volume-x",
     disabled: input.overlay === null || !input.canResolveRuntimeTabId,
   };
 }
@@ -1572,11 +1573,17 @@ function surfaceTabMenu(tab: LayoutTab | undefined): {
       : null;
   const overlay = previewTabId ? (previewState.desktopByTabId[previewTabId] ?? null) : null;
   if (surface?.kind === "thread") {
-    items.push({ id: "open-in-main-view", label: m(msg("Open in main view")) });
+    items.push({
+      id: "open-in-main-view",
+      label: m(msg("Open in main view")),
+      icon: "arrow-up-right",
+    });
   }
-  if (surface?.kind === "device") items.push({ id: "rename", label: m(msg("Rename")) });
+  if (surface?.kind === "device") {
+    items.push({ id: "rename", label: m(msg("Rename")), icon: "pencil" });
+  }
   if (surface?.kind === "file" && surface.attachment === undefined) {
-    items.push({ id: "copy-path", label: m(msg("Copy path")) });
+    items.push({ id: "copy-path", label: m(msg("Copy path")), icon: "copy" });
   }
   if (surface?.kind === "preview") {
     items.push({

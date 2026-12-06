@@ -35,6 +35,7 @@ import {
   isProviderNativeSubagentThread,
   MessageId,
   type RunId,
+  type ScopedThreadRef,
   ThreadId,
   type ProjectScript,
 } from "@t3tools/contracts";
@@ -135,6 +136,7 @@ import {
   type ThreadUnavailableReason,
 } from "./thread-route-hydration";
 import { ThreadHeader } from "./ThreadHeader";
+import { useThreadActivityAction } from "./ThreadAgentsSheet";
 import { resumeThread } from "@t3tools/client-runtime/state/resume-thread";
 import {
   useAndroidWorkspaceBack,
@@ -586,6 +588,7 @@ function LiveThreadRouteController(props: ThreadRouteScreenProps) {
 
 function ThreadRouteHeader(
   props: Omit<ComponentProps<typeof ThreadHeader>, "subtitle"> & {
+    readonly activityTarget: ScopedThreadRef;
     readonly project: EnvironmentProject | null;
     readonly statusLabel: string | null;
     readonly environmentLabel: string | null;
@@ -594,13 +597,25 @@ function ThreadRouteHeader(
 ) {
   const projects = useProjects();
   const projectGroupingSettings = useMobileProjectGroupingSettings();
-  const { project, statusLabel, environmentLabel, originLabel, ...headerProps } = props;
+  const { activityTarget, project, statusLabel, environmentLabel, originLabel, ...headerProps } =
+    props;
+  const activityAction = useThreadActivityAction(activityTarget);
   const projectTitle = project
     ? resolveProjectDisplayTitle(project, projects, projectGroupingSettings)
     : null;
   const subtitle =
     statusLabel ?? [projectTitle, environmentLabel, originLabel].filter(Boolean).join(" · ");
-  return <ThreadHeader {...headerProps} subtitle={subtitle} />;
+  return <ThreadHeader {...headerProps} subtitle={subtitle} activityAction={activityAction} />;
+}
+
+function ThreadRouteInspectorHeader(
+  props: ComponentProps<typeof ThreadInspectorHeader> & {
+    readonly activityTarget: ScopedThreadRef;
+  },
+) {
+  const { activityTarget, ...headerProps } = props;
+  const activityAction = useThreadActivityAction(activityTarget);
+  return <ThreadInspectorHeader {...headerProps} activityAction={activityAction} />;
 }
 
 function ThreadRouteContent(
@@ -1311,11 +1326,19 @@ function ThreadRouteContent(
     connectionStatusLabel !== null ? connectionStatusLabel : threadSyncLabel,
   );
   const inspectorHeader = props.inspectorPresentation ? (
-    <ThreadInspectorHeader
-      title={selectedThread?.title ?? gt`Thread`}
-      subtitle={threadStatusLabel ?? undefined}
-      {...props.inspectorPresentation}
-    />
+    selectedThread ? (
+      <ThreadRouteInspectorHeader
+        activityTarget={{
+          environmentId: selectedThread.environmentId,
+          threadId: selectedThread.id,
+        }}
+        title={selectedThread.title}
+        subtitle={threadStatusLabel ?? undefined}
+        {...props.inspectorPresentation}
+      />
+    ) : (
+      <ThreadInspectorHeader title={gt`Thread`} {...props.inspectorPresentation} />
+    )
   ) : null;
   if (!environmentId || !threadId || !selectedThread) {
     return (
@@ -1355,6 +1378,10 @@ function ThreadRouteContent(
         header={
           props.inspectorPresentation ? null : (
             <ThreadRouteHeader
+              activityTarget={{
+                environmentId: selectedThread.environmentId,
+                threadId: selectedThread.id,
+              }}
               title={selectedThread.title}
               project={selectedThreadProject}
               statusLabel={threadStatusLabel}
@@ -1383,7 +1410,6 @@ function ThreadRouteContent(
         feedbackSubmissions={composer.feedbackSubmissions}
         onDismissFeedback={composer.dismissFeedback}
         selectedThreadFeed={composer.selectedThreadFeed}
-        pendingHandoff={composer.pendingHandoff}
         activityRun={composer.selectedThreadActivityRun}
         activeWorkStartedAt={
           creationState?.kind === "preparing" ||

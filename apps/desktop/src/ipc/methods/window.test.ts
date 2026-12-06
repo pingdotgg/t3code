@@ -1,6 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import type { ManagedPolicyLimits } from "@t3tools/contracts";
+import type { ContextMenuItem, ManagedPolicyLimits } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { ManagedPolicyFileError } from "@t3tools/shared/managedPolicyFile";
 import * as FileSystem from "effect/FileSystem";
@@ -12,13 +12,36 @@ import * as Stream from "effect/Stream";
 import { vi } from "vite-plus/test";
 import type * as Electron from "electron";
 
-const { focusedWebContents, ownerWindow } = vi.hoisted(() => ({
+const {
+  focusedWebContents,
+  ownerWindow,
+  menuBuildFromTemplate,
+  nativeImageCreateEmpty,
+  nativeImageCreateFromNamedImage,
+  nativeImageCreateFromDataURL,
+  nativeImageCreateFromBitmap,
+  nativeThemeState,
+} = vi.hoisted(() => ({
   focusedWebContents: vi.fn(),
   ownerWindow: vi.fn(),
+  menuBuildFromTemplate: vi.fn(),
+  nativeImageCreateEmpty: vi.fn(),
+  nativeImageCreateFromNamedImage: vi.fn(),
+  nativeImageCreateFromDataURL: vi.fn(),
+  nativeImageCreateFromBitmap: vi.fn(),
+  nativeThemeState: { shouldUseDarkColors: false },
 }));
 vi.mock("electron", () => ({
   webContents: { getFocusedWebContents: focusedWebContents },
   BrowserWindow: { fromWebContents: ownerWindow },
+  Menu: { buildFromTemplate: menuBuildFromTemplate },
+  nativeImage: {
+    createEmpty: nativeImageCreateEmpty,
+    createFromNamedImage: nativeImageCreateFromNamedImage,
+    createFromDataURL: nativeImageCreateFromDataURL,
+    createFromBitmap: nativeImageCreateFromBitmap,
+  },
+  nativeTheme: nativeThemeState,
 }));
 
 import * as DesktopEnvironment from "../../app/DesktopEnvironment.ts";
@@ -30,6 +53,7 @@ import * as DesktopShellEnvironment from "../../shell/DesktopShellEnvironment.ts
 import * as DesktopManagedPolicy from "../../app/DesktopManagedPolicy.ts";
 import * as DesktopWslEnvironment from "../../wsl/DesktopWslEnvironment.ts";
 import * as ElectronDialog from "../../electron/ElectronDialog.ts";
+import * as ElectronMenu from "../../electron/ElectronMenu.ts";
 import * as ElectronWindow from "../../electron/ElectronWindow.ts";
 import * as IpcChannels from "../channels.ts";
 import * as DesktopIpc from "../DesktopIpc.ts";
@@ -39,6 +63,7 @@ import {
   pickFolder,
   probeRemoteEditors,
   readMedia,
+  showContextMenu,
   syncHtmlFullscreen,
   toLocalBackendPath,
 } from "./window.ts";
@@ -481,3 +506,185 @@ it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
       assert.include(editors, "webstorm");
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
+
+describe("showContextMenu native icons", () => {
+  interface FakeMenuImage {
+    readonly kind: "empty" | "named" | "bitmap";
+    readonly reps: Array<{ scaleFactor?: number; dataURL?: string }>;
+    readonly bitmap?: Buffer;
+    readonly bitmapOptions?: { width: number; height: number; scaleFactor?: number };
+    template: boolean;
+    addRepresentation: (rep: { scaleFactor?: number; dataURL?: string }) => void;
+    setTemplateImage: (value: boolean) => void;
+    isEmpty: () => boolean;
+    resize: () => FakeMenuImage;
+  }
+
+  const makeEmptyImage = (): FakeMenuImage => {
+    const image: FakeMenuImage = {
+      kind: "empty",
+      reps: [],
+      template: false,
+      addRepresentation(rep) {
+        image.reps.push(rep);
+      },
+      setTemplateImage(value) {
+        image.template = value;
+      },
+      isEmpty: () => image.reps.length === 0,
+      resize: () => image,
+    };
+    return image;
+  };
+
+  const makeHostWindow = () =>
+    ({
+      id: 1,
+      webContents: { getZoomFactor: () => 1 },
+    }) as unknown as Electron.BrowserWindow;
+
+  const runMenu = (platform: NodeJS.Platform, items: readonly ContextMenuItem[]) =>
+    Effect.gen(function* () {
+      let capturedTemplate: readonly Electron.MenuItemConstructorOptions[] = [];
+      menuBuildFromTemplate.mockImplementation(
+        (template: readonly Electron.MenuItemConstructorOptions[]) => {
+          capturedTemplate = template;
+          return {
+            popup: (options: Electron.PopupOptions) => {
+              options.callback?.();
+            },
+          };
+        },
+      );
+      yield* showContextMenu.handler({ items });
+      return capturedTemplate;
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          ElectronMenu.layer.pipe(Layer.provide(Layer.succeed(HostProcess.Platform, platform))),
+          Layer.mock(ElectronWindow.ElectronWindow)({
+            focusedMainOrFirst: Effect.succeedSome(makeHostWindow()),
+          }),
+        ),
+      ),
+    );
+
+  it.effect("marks monochrome icons as macOS template images and keeps brand icons untinted", () =>
+    Effect.gen(function* () {
+      nativeImageCreateEmpty.mockImplementation(makeEmptyImage);
+      const namedTrash = makeEmptyImage();
+      namedTrash.reps.push({ scaleFactor: 1, dataURL: "named:trash" });
+      nativeImageCreateFromNamedImage.mockReset().mockReturnValue(namedTrash);
+
+      const template = yield* runMenu("darwin", [
+        { id: "rename", label: "Rename", icon: "pencil", iconImage: "data:image/png;base64,pen" },
+        { id: "editor", label: "Cursor", iconImage: "data:image/png;base64,cursor" },
+        {
+          id: "checked",
+          label: "Follow settings",
+          checked: true,
+          icon: "check",
+          iconImage: "data:image/png;base64,check",
+        },
+        {
+          id: "copy",
+          label: "Copy",
+          icon: "copy",
+          iconImage: "data:image/png;base64,copy",
+          children: [
+            { id: "path", label: "Path", icon: "folder", iconImage: "data:image/png;base64,dir" },
+          ],
+        },
+        {
+          id: "delete",
+          label: "Delete",
+          destructive: true,
+          icon: "trash",
+          iconImage: "data:image/png;base64,trash",
+        },
+        { id: "legacy-delete", label: "Remove", destructive: true },
+      ]);
+
+      const byLabel = (label: string) => template.find((entry) => entry.label === label);
+      const renameIcon = byLabel("Rename")?.icon as unknown as FakeMenuImage | undefined;
+      assert.isDefined(renameIcon);
+      assert.isTrue(renameIcon?.template);
+      assert.deepEqual(renameIcon?.reps, [
+        { scaleFactor: 2, dataURL: "data:image/png;base64,pen" },
+      ]);
+
+      const editorIcon = byLabel("Cursor")?.icon as unknown as FakeMenuImage | undefined;
+      assert.isDefined(editorIcon);
+      assert.isFalse(editorIcon?.template);
+
+      assert.isUndefined(byLabel("Follow settings")?.icon);
+
+      const copyMenu = byLabel("Copy");
+      const copyIcon = copyMenu?.icon as unknown as FakeMenuImage | undefined;
+      assert.isTrue(copyIcon?.template);
+      const submenu = Array.isArray(copyMenu?.submenu) ? copyMenu.submenu : [];
+      const pathIcon = submenu[0]?.icon as unknown as FakeMenuImage | undefined;
+      assert.isTrue(pathIcon?.template);
+
+      const deleteIcon = byLabel("Delete")?.icon as unknown as FakeMenuImage | undefined;
+      assert.deepEqual(deleteIcon?.reps, [
+        { scaleFactor: 2, dataURL: "data:image/png;base64,trash" },
+      ]);
+      assert.isTrue(deleteIcon?.template);
+
+      const legacyDeleteIcon = byLabel("Remove")?.icon as unknown as FakeMenuImage | undefined;
+      assert.strictEqual(legacyDeleteIcon, namedTrash);
+      assert.equal(nativeImageCreateFromNamedImage.mock.calls.length, 1);
+    }),
+  );
+
+  it.effect("tints monochrome icons for dark/light themes and disabled state off macOS", () =>
+    Effect.gen(function* () {
+      const sourcePixel = Buffer.from([0, 0, 0, 200]);
+      nativeImageCreateFromDataURL.mockReset().mockReturnValue({
+        isEmpty: () => false,
+        getSize: () => ({ width: 1, height: 1 }),
+        toBitmap: () => Buffer.from(sourcePixel),
+      });
+      nativeImageCreateFromBitmap.mockReset().mockImplementation(
+        (bitmap: Buffer, options: { width: number; height: number; scaleFactor?: number }) =>
+          ({
+            kind: "bitmap",
+            reps: [],
+            bitmap: Buffer.from(bitmap),
+            bitmapOptions: options,
+            template: false,
+            addRepresentation: () => {},
+            setTemplateImage: () => {},
+            isEmpty: () => false,
+            resize: () => ({}) as FakeMenuImage,
+          }) satisfies FakeMenuImage,
+      );
+
+      nativeThemeState.shouldUseDarkColors = true;
+      const darkTemplate = yield* runMenu("linux", [
+        { id: "pin", label: "Pin", icon: "pin", iconImage: "data:image/png;base64,pin" },
+        {
+          id: "archive",
+          label: "Archive",
+          icon: "archive",
+          iconImage: "data:image/png;base64,pin",
+          disabled: true,
+        },
+      ]);
+      const pinDark = darkTemplate[0]?.icon as unknown as FakeMenuImage | undefined;
+      assert.deepEqual(pinDark?.bitmapOptions, { width: 1, height: 1, scaleFactor: 2 });
+      assert.deepEqual([...(pinDark?.bitmap ?? [])], [176, 176, 176, 200]);
+
+      const archiveDark = darkTemplate[1]?.icon as unknown as FakeMenuImage | undefined;
+      assert.deepEqual([...(archiveDark?.bitmap ?? [])], [79, 79, 79, 90]);
+
+      nativeThemeState.shouldUseDarkColors = false;
+      const lightTemplate = yield* runMenu("linux", [
+        { id: "pin", label: "Pin", icon: "pin", iconImage: "data:image/png;base64,pin" },
+      ]);
+      const pinLight = lightTemplate[0]?.icon as unknown as FakeMenuImage | undefined;
+      assert.deepEqual([...(pinLight?.bitmap ?? [])], [60, 60, 60, 200]);
+    }),
+  );
+});

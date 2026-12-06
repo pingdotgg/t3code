@@ -94,7 +94,6 @@
     ["command"],
     "."
   ],
-  "9596ea2497ab3328": "Lägg till en Bitbucket-token i Inställningar → Versionshantering och ärenden.",
   "6af062189346cfa1": [
     "Installera Origin CLI med ",
     ["install"],
@@ -9595,8 +9594,6 @@
   "5f1018e6ac1d0b37": "Filer…",
   "5170ee5a3814cc69": "Mapp…",
   "7f8baa751c911108": "Detaljer om meddelandet",
-  "40a8b4e2270637a2": ["Visa hela titeln: ", ["title"]],
-  "2deeb2e7526036bb": "Visa titeldetaljer",
   "366e6c777b0ab795": ["Visa detaljer: ", ["title"]],
   "270f946b0b1a240b": "Visa detaljer om meddelandet",
   "6088a58ddd9117da": "Stäng varning",
@@ -10210,42 +10207,6 @@
   "03914ba40a674f65": "Snooza",
   "015a485547489ae6": "Inga meddelanden än",
   "70267e0b78c1df51": "Skicka ett meddelande för att starta konversationen.",
-  "8c2d81e40e6a8454": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    {
-      "t": "ArrowRightIcon",
-      "i": 3
-    },
-    {
-      "i": 4,
-      "v": "v"
-    },
-    " token"
-  ],
-  "1ef62b9636671aea": [
-    "Kontexten komprimerades ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    {
-      "t": "ArrowRightIcon",
-      "i": 2
-    },
-    {
-      "i": 3,
-      "v": "v"
-    },
-    " token"
-  ],
   "5a7a20dddd3eac02": "Stoppad av dig. Ändringarna hittills behålls.",
   "f148ef5e6af03d2a": "Stoppad av dig.",
   "5e304d3afa0b58f1": "Avbröts av en omstyrning",
@@ -10626,8 +10587,6 @@
   "d4b2f7ee5a355f8b": "Arbetsyta",
   "01c4c228140e4c4d": ["Flytta ", ["name"]],
   "3ed9c97f8d57c3ee": "Tråddetaljer",
-  "ace3070cbeb32e31": "Visa färre",
-  "bc685a9fc8b4f416": "Visa alla detaljer",
   "43c5fbd02c6f330a": "Visa mindre",
   "28d123ab4d64cf98": [
     "Visa ",
@@ -11429,8 +11388,6 @@
   "576dfa37e05731fb": "Öppna fork",
   "1e18736c5a0b0c8f": ["på ", ["environment"]],
   "173bb3a942561a0e": "Ny session",
-  "230ae77373738579": ["Kontextöverlämning misslyckades: ", ["providers"]],
-  "e8b7470ad999dfd4": ["Kontextöverlämning: ", ["providers"]],
   "50f167ba2a9765f4": "Kontextöverlämning",
   "ff8499f923b0d7d6": "Tråd flyttad från",
   "f58539dda26ef3a3": "Tråd flyttad",
@@ -16459,8 +16416,6 @@
     ", i dess Inställningar → Delning och åtkomst eller med `t3 auth pairing create`, och ange den här."
   ],
   "b8202934a70c3f04": "Parkoppla en annan miljö med den här klienten.",
-  "6376c778fad07067": "Ange en backend-värd och en parkopplingskod.",
-  "b9ef8b708adba03c": "Använd lokal SSH-konfiguration, agent och tunnlar för backenden.",
   "e147ee6a5a38e6cd": "Värd",
   "5e11277c0af743da": "Klistra in en fullständig parkopplings-URL här för att fylla i båda fälten automatiskt.",
   "4573320c3e8ab4b7": "Den här datorn finns på ditt T3 Connect-konto. Använd den som reservväg.",
@@ -16720,7 +16675,6 @@
   "1565dfce5dec4b82": "Skapa parkopplingslänk",
   "b40e476b23c85e10": "Generera en engångslänk som en annan enhet kan använda för att parkoppla med den här backenden som auktoriserad klient.",
   "f9688fef8cc2ff10": "Klientetikett (valfritt)",
-  "f65d50129cd76fd7": "Begränsa vad den parkopplade klienten kan göra.",
   "4e3d361728cb9b37": "Endast läsning",
   "e9b142be5c4b1e9a": "Välj minst en behörighet.",
   "3ac47fc45cfe7327": "Den här klienten kan skapa eller återkalla åtkomst för andra enheter.",
@@ -18850,8 +18804,6 @@
   "8b7fa7359bc5eed1": "Startar inloggning…",
   "7d01ccd5023dea7a": "Kontrollerar autentiseringsuppgifter och läser in modeller…",
   "1930483bf4818623": "Kontrollerar ditt konto…",
-  "134a7d9754fc2217": "Slutför inloggningen i terminalen nedan.",
-  "effd613ec02d2f4c": "Ange dina autentiseringsuppgifter nedan.",
   "0739a81c1e02a6b3": "Inloggad.",
   "87db335d17f1a59a": "Söker efter inloggningsmetoder…",
   "706a381ab54273c1": "Ingen inloggning i appen erbjuds. Följ leverantörens dokumentation för att slutföra konfigurationen.",
@@ -18888,23 +18840,8 @@
   ],
   "f507d41f66760d83": "Leverantörens standard",
   "366e370da9d8b04c": "Öppna webbläsare",
-  "50c877d9fa8db3ec": "Kopiera inloggningslänk",
   "663df6ba60de573b": "Öppna dokumentation",
   "78a1a02732fc74e8": "Logga ut",
-  "cc3ba9e67fbfaf2b": [
-    "Ange koden",
-    " ",
-    {
-      "t": "code",
-      "i": 1,
-      "c": {
-        "i": 2,
-        "v": "v"
-      }
-    },
-    " ",
-    "i din webbläsare."
-  ],
   "a11d2816a2b3106c": "Läser in inloggningsterminalen…",
   "b2f7638eb3def111": "Om den sista localhost-sidan inte laddas klistrar du in dess fullständiga URL här.",
   "3cc17a9a8be985ae": ["Installera ", ["version"]],
@@ -19121,20 +19058,13 @@
   "1a0c999db1e9896a": "Lägg till leverantör",
   "b99dc41dd7b736f7": "Importera konversationer",
   "4cf0b3f33d06a841": "Konfiguration av Antigravity",
-  "adee23dfba3ea5b5": "Enheten som kör den här leverantören.",
   "c5dc359ae97ce1e9": "Konfigurationen är inte tillgänglig",
   "a7480b33edca5a5a": "Leverantörskonfigurationen är skrivskyddad.",
   "4a5322248e3eb6a1": "Uppdatering krävs",
   "27d6b47d06fe4af6": "Uppdatera miljön för att hantera Antigravity.",
   "fd92bce32a0965f3": "Kontrollerar Antigravity-körmiljön.",
-  "194825587b4774fd": ["Laddar ned ", ["downloaded"], " MB av ", ["total"], " MB."],
-  "d072dc45541c7eba": "Packar upp Antigravity.",
-  "4a5552a96b6b96c3": "Kontrollerar den nedladdade körmiljön.",
-  "0d638292306b307d": "Installerad.",
   "1ec29f1f7d559e0f": "Den konfigurerade Antigravity-körmiljön är inte tillgänglig.",
   "df1177f86abd8b79": "Den konfigurerade Antigravity-körmiljön har inte kontrollerats.",
-  "c43633124300955f": ["Nedladdning på ", ["size"], " MB."],
-  "a910641d182b4244": "Inte installerad.",
   "cd5668bfc4cbc581": "Leverantörskonfigurationen misslyckades. Försök igen.",
   "5eea4fa67809479c": "Leverantörskonfigurationen misslyckades.",
   "fb5a760be0ab6e2c": [
@@ -19143,7 +19073,6 @@
     "? Google-inloggningen och trådhistoriken behålls."
   ],
   "f4bdaf05eef27e2a": "Tar bort körmiljön",
-  "74c54131272cc171": "Installera och hantera Antigravity.",
   "d272c89b1bd1efcf": "Nedladdning av Antigravity",
   "0f617530b2649b5d": "Avbryter installationen",
   "69c610cad71bf4d5": "Startar installationen",
@@ -19154,8 +19083,6 @@
   "9171a17ebce5bfc3": "Installera Antigravity",
   "d7e47f109b65f645": "Ta bort nedladdad körmiljö",
   "1608adbee6a360c8": "Aktivera Antigravity",
-  "38ba1e4df20cf7d1": "Använder den anpassade sökvägen till binärfilen nedan. Installationen behåller den sökvägen.",
-  "562e6d8722eaec1e": "Automatisk installation är inte tillgänglig. Ange en sökväg till binärfilen eller använd en annan miljö.",
   "b66d68c080ce9070": "Avbryt installationen",
   "5970e844f127f37f": "Ta bort nedladdad körmiljö",
   "b539d9ac22f1d10e": "Försök hämta konfigurationsstatus igen",
@@ -22109,7 +22036,6 @@
   "975137f883225ea8": "Endast mappar kan läggas till som projekt",
   "b1334089f58d4000": "Släpp filer på en tråd för att bifoga dem.",
   "ba96aa0a018ba351": "Släpp mappar för att lägga till projekt",
-  "48fd5559566d388a": "Avfärda meddelandet",
   "8331636ba4228be0": [["agent"], " (delad)"],
   "c153f5c952ec25fd": [["count"], " datorer behöver uppmärksamhet"],
   "a7bebb258ce00a08": [["count"], " datorer har nästan slut på diskutrymme"],
@@ -23910,5 +23836,96 @@
     "Använder ",
     ["usage"],
     " medan den här datorn har ont om minne. Att stoppa agenten hjälper resten."
-  ]
+  ],
+  "29bb51c0edcdcbf8": "Kontextöverföringen misslyckades",
+  "300ec1d00a839e77": "Modellbyte",
+  "fd25c8d176c008db": "Konfiguration",
+  "7789ed6a9b244af2": "Fortsätt till konfiguration",
+  "26cea7c025b1dea9": "Fler leverantörer",
+  "5e2cb91cb9c14d53": "Urklipps-API:t är inte tillgängligt vid kopiering av inloggningskoden.",
+  "322a341dda9b9155": "Kunde inte kopiera inloggningskoden till urklipp.",
+  "8342e3be5bb4c806": "Slutför inloggningen i terminalen.",
+  "d7a1456937180eea": "Ange dina autentiseringsuppgifter för att fortsätta.",
+  "e98ebd11ebec2476": "Kunde inte kopiera inloggningskoden.",
+  "6c86e26724a99441": ["Ansluten på ", ["environment"], "."],
+  "bee84fa7c1f543ec": ["Anslut ", ["provider"]],
+  "0f76020eb2fe072e": ["Logga in på ", ["provider"]],
+  "879a3c0a70f2aa5e": "Inloggningsmetod",
+  "c0f63af3ae9fdbd3": "Slutför inloggningen i terminalen nedan.",
+  "6116ff8c803b19a0": "Ange dina autentiseringsuppgifter nedan.",
+  "13726afc309fe46b": "Ange den här koden i webbläsaren för att slutföra inloggningen.",
+  "7e4fdc0b903457a6": "Godkänn åtkomst i webbläsaren och återvänd sedan hit för att fortsätta.",
+  "ba58f96850068f18": "Avbryt inloggning",
+  "22942b9942375098": "Fortsätt inloggning",
+  "2759e59d5eb877ed": "Laddar ned Antigravity",
+  "b5fe9ff94127216a": "Packar upp Antigravity",
+  "81c869a8f4debf4e": "Verifierar körmiljö",
+  "e5dbb629c642caa1": [["downloaded"], " / ", ["total"], " MB"],
+  "cb78e2584edf76d0": [["downloaded"], " MB"],
+  "3528948a99f538e0": "Steg 2 av 3",
+  "86849ebaa6288e61": "Steg 3 av 3",
+  "9a6fcef05b4d56b8": ["Installerar på ", ["environment"], "…"],
+  "c52036972256f4c9": "Använder den anpassade sökvägen till binärfilen nedan. Installationen behåller den sökvägen.",
+  "e763aafce331988f": ["Installerad på ", ["environment"], " (", ["version"], ")."],
+  "2564a0031bef1263": ["Installerad på ", ["environment"], "."],
+  "1c2f22e4471e3cbd": "Automatisk installation är inte tillgänglig. Ange en sökväg till binärfilen eller använd en annan miljö.",
+  "6fe68ff73147fb8d": ["Inte installerad (nedladdning på ", ["size"], " MB)."],
+  "31c07816677612d9": ["Inte installerad på ", ["environment"], "."],
+  "8dc09776a34c9c0d": [
+    "Aktivera Antigravity på ",
+    ["environment"],
+    " för att installera och logga in."
+  ],
+  "1f0d16c16667a461": "Förbereder installations- och inloggningsalternativ…",
+  "63df00e96bb046c8": "Hoppa över tills vidare",
+  "dd575299e43430f9": "Installera Antigravity ovan innan du loggar in.",
+  "70b79414be412f63": "Misslyckades",
+  "855e01a0fb6d14ca": "Avbruten",
+  "cf2f2aed7760e863": "Avbruten",
+  "1b308e4857934eaf": "Misslyckades",
+  "e7e4a4d89b62114b": "Avbruten",
+  "5a6dccf26aa79b2b": "Avbruten",
+  "785964287bb2bb17": ["Upprepad ", ["count"], " gånger"],
+  "1ca13c28e1b22eec": ["Varning ×", ["count"]],
+  "5e7ec250242695cc": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " varning"],
+        "other": [["count"], " varningar"]
+      }
+    ]
+  ],
+  "e91fd20bac8e7f58": ["Visa varning: ", ["label"]],
+  "13a6fe4140021380": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Visa ", ["count"], " varning"],
+        "other": ["Visa ", ["count"], " varningar"]
+      }
+    ]
+  ],
+  "884a2ee471fb6ae6": "Varning",
+  "f9e27dc70d3744a4": "Varningar",
+  "7448152d3d28bbdc": "Add a Bitbucket token below to enable Bitbucket pull requests and issues.",
+  "60adb9ac8a8e147c": "Connection method",
+  "8c042fc344058cd8": "View threads, files, diagnostics, and terminals without making changes.",
+  "ee9b1cfcb78e5d5d": "Full client access to threads, terminals, settings, and source control.",
+  "46543aff7b50a031": "Custom permission selection.",
+  "479fc31f9576501c": "Permission preset",
+  "d49d7d323ef0bbfa": [["selected"], "/", ["total"]],
+  "e66a7be3b25ae8b9": "Customize permissions",
+  "3e3b7d420e31bd65": ["Scale: 0–", ["max"], "%"],
+  "5eb60a2950bb0967": "CPU average & peak",
+  "53504c3ce6a2d7d3": "Default actions",
+  "863dde9b86f04626": "Inherited by every project on this environment unless overridden.",
+  "4ff06f666ff94b22": "Different default actions across environments",
+  "03e4c00ee227b46d": "Narrow the selection above to one environment to edit its list. Adding an action here adds it to every selected environment.",
+  "eafd7a8385a152ce": "Runs in each project's checkout or worktree, with an optional shortcut.",
+  "497f922ae69a05a5": ["Peak CPU ", ["cpu"], "%"],
+  "353f746c318930d5": ["Peak I/O ", ["io"]],
+  "e91f0a573bf74809": "Sign in to a supported provider to view subscription limits here."
 }

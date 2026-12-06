@@ -1,4 +1,5 @@
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { resolveModelShortName } from "@t3tools/client-runtime/provider-clients";
 import {
   normalizeProviderAccentColor,
   resolveProviderInstanceDisplayName,
@@ -8,12 +9,15 @@ import {
   resolveSubagentMetadata,
   subagentCardDetail,
 } from "@t3tools/client-runtime/state/subagent-display";
+import { isActiveSubagentStatus } from "@t3tools/client-runtime/state/subagentRuntime";
 import { formatSubagentEffort } from "@t3tools/client-runtime/state/thread-execution";
 import type { EnvironmentId, OrchestrationV2Subagent } from "@t3tools/contracts";
+import { formatModelSlugName } from "@t3tools/shared/model";
 import { msg, T, useMessages, Var } from "gt-react-native";
 import type { ReactNode } from "react";
 import { View } from "react-native";
 
+import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { ProviderIcon, ProviderInstanceIcon } from "../../components/ProviderIcon";
@@ -21,6 +25,7 @@ import { cn } from "../../lib/cn";
 import { useEnvironmentServerConfig, useProject, useThreadShell } from "../../state/entities";
 import { SUBAGENT_TONE_TEXT_CLASS, SubagentStatusDot } from "./SubagentStatusDot";
 import { resolveSubagentRowPresentation } from "./threadAgentsPresentation";
+import { WorkLogIconSlot } from "./work-log-layout";
 
 type SubagentRowSubagent = Pick<
   OrchestrationV2Subagent,
@@ -111,12 +116,13 @@ export function SubagentRow(props: {
   );
 }
 
-function SubagentMetadata(props: {
-  readonly environmentId: EnvironmentId;
-  readonly subagent: SubagentRowSubagent;
-}) {
-  const { environmentId, subagent } = props;
-  const messages = useMessages();
+function useSubagentProviderPresentation(
+  environmentId: EnvironmentId,
+  subagent: Pick<
+    SubagentRowSubagent,
+    "driver" | "model" | "modelSelection" | "providerInstanceId" | "remoteChild"
+  >,
+) {
   // A task in a linked environment runs a provider instance of that environment.
   const config = useEnvironmentServerConfig(subagent.remoteChild?.environmentId ?? environmentId);
   const providers = (config?.providers ?? []).map((candidate) => {
@@ -140,6 +146,139 @@ function SubagentMetadata(props: {
   // A remote task's own driver is only a "remote" label.
   const driver =
     provider?.driver ?? (subagent.remoteChild === undefined ? subagent.driver : undefined);
+  const modelSlug = subagent.model ?? subagent.modelSelection?.model ?? null;
+  const catalogModel =
+    modelSlug === null
+      ? undefined
+      : provider?.models.find((candidate) => candidate.slug === modelSlug);
+  const shortModelName =
+    modelSlug === null
+      ? null
+      : ((catalogModel ? resolveModelShortName(catalogModel, provider?.driver) : undefined) ??
+        catalogModel?.name ??
+        formatModelSlugName(modelSlug));
+  const effort = formatSubagentEffort({
+    modelSlug,
+    modelSelection: subagent.modelSelection,
+    provider,
+  });
+  return {
+    provider,
+    showBadge,
+    driver,
+    compactModelLabel: shortModelName
+      ? effort
+        ? `${shortModelName} ${effort}`
+        : shortModelName
+      : null,
+  };
+}
+
+function SubagentStatusGlyph({ status }: { readonly status: OrchestrationV2Subagent["status"] }) {
+  return (
+    <View className="h-4 w-4 shrink-0 items-center justify-center">
+      {isActiveSubagentStatus(status) ? (
+        <AppActivityIndicator
+          size="small"
+          colorClassName="accent-icon-muted"
+          style={{ transform: [{ scale: 0.6 }] }}
+        />
+      ) : status === "completed" ? (
+        <SymbolView
+          name="checkmark"
+          size={11}
+          weight="semibold"
+          tintColorClassName="accent-adaptive-emerald-600-400"
+          type="monochrome"
+        />
+      ) : status === "failed" ? (
+        <SymbolView
+          name="xmark"
+          size={11}
+          weight="semibold"
+          tintColorClassName="accent-adaptive-rose-600-400"
+          type="monochrome"
+        />
+      ) : (
+        <View className="h-1.5 w-1.5 rounded-full bg-foreground-muted" />
+      )}
+    </View>
+  );
+}
+
+/** Single-line timeline row matching web's SubagentTimelineLink: bare logo, title, model, time, status glyph. */
+export function SubagentTimelineRow(props: {
+  readonly environmentId: EnvironmentId;
+  readonly subagent: SubagentRowSubagent;
+  readonly elapsed: ReactNode;
+  readonly canOpenRemote?: boolean;
+}) {
+  const messages = useMessages();
+  const presentation = resolveSubagentRowPresentation(
+    props.subagent,
+    props.canOpenRemote,
+    messages,
+  );
+  const { provider, showBadge, driver, compactModelLabel } = useSubagentProviderPresentation(
+    props.environmentId,
+    props.subagent,
+  );
+  return (
+    <View className="min-w-0 flex-1 flex-row items-center gap-2 pr-1">
+      <WorkLogIconSlot>
+        {showBadge && provider !== undefined ? (
+          <ProviderInstanceIcon
+            provider={provider.driver}
+            iconUrl={provider.iconUrl}
+            size={16}
+            displayName={resolveProviderInstanceDisplayName(provider)}
+            accentColor={provider.accentColor}
+            showBadge
+          />
+        ) : driver === undefined ? (
+          <SymbolView name="robot" size={14} tintColorClassName="accent-icon-muted" />
+        ) : (
+          <ProviderIcon provider={driver} iconUrl={provider?.iconUrl} size={16} />
+        )}
+      </WorkLogIconSlot>
+      <View className="min-w-0 flex-1 flex-row items-baseline gap-1.5">
+        <Text
+          numberOfLines={1}
+          ellipsizeMode="tail"
+          className="min-w-0 shrink font-t3-medium text-sm text-foreground"
+        >
+          {presentation.title}
+        </Text>
+        {presentation.runsOn !== null ? (
+          <Text numberOfLines={1} className="shrink-0 text-xs text-foreground-muted">
+            <T>
+              on <Var>{presentation.runsOn}</Var>
+            </T>
+          </Text>
+        ) : null}
+      </View>
+      {compactModelLabel ? (
+        <Text
+          numberOfLines={1}
+          ellipsizeMode="tail"
+          className="max-w-[116px] shrink text-xs text-foreground-muted"
+        >
+          {compactModelLabel}
+        </Text>
+      ) : null}
+      {props.elapsed}
+      <SubagentStatusGlyph status={props.subagent.status} />
+    </View>
+  );
+}
+
+function SubagentMetadata(props: {
+  readonly environmentId: EnvironmentId;
+  readonly subagent: SubagentRowSubagent;
+}) {
+  const { environmentId, subagent } = props;
+  const messages = useMessages();
+  const { provider, showBadge, driver } = useSubagentProviderPresentation(environmentId, subagent);
   const parent = useThreadShell(scopeThreadRef(environmentId, subagent.threadId))?.source;
   const child = useThreadShell(
     subagent.childThreadId === null ? null : scopeThreadRef(environmentId, subagent.childThreadId),
@@ -165,7 +304,7 @@ function SubagentMetadata(props: {
   const effort = formatSubagentEffort({ modelSlug, modelSelection: selection, provider });
   return (
     <View className="min-w-0 flex-row items-center gap-1.5">
-      {showBadge ? (
+      {showBadge && provider !== undefined ? (
         <ProviderInstanceIcon
           provider={provider.driver}
           iconUrl={provider.iconUrl}

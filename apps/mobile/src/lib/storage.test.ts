@@ -121,6 +121,17 @@ describe("mobile connection storage", () => {
     });
   });
 
+  it("persists a surface style and ignores an unknown style when loading", async () => {
+    await savePreferencesPatch({ surfaceStyle: "aqua-blue" });
+    await savePreferencesPatch({ baseFontSize: 19 });
+    await expect(loadPreferences()).resolves.toEqual({
+      surfaceStyle: "aqua-blue",
+      baseFontSize: 19,
+    });
+    mocks.setPreferencesJson(JSON.stringify({ surfaceStyle: "unknown", baseFontSize: 19 }), 1);
+    await expect(loadPreferences()).resolves.toEqual({ baseFontSize: 19 });
+  });
+
   it("falls back to secure storage when SQLite cannot save preferences", async () => {
     mocks.setDatabaseFailures(true, true);
     await expect(savePreferencesPatch({ baseFontSize: 19 })).resolves.toEqual({ baseFontSize: 19 });

@@ -1,5 +1,6 @@
 import type { EnvironmentId, ProviderThreadId, ThreadId } from "@t3tools/contracts";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { formatMcpServerDisplayName } from "@t3tools/client-runtime/work-log/presentation";
 import {
   type AtomCommandResult,
   isAtomCommandInterrupted,
@@ -37,7 +38,7 @@ export function McpSignInSheet(props: {
   const gt = useGT();
   const m = useMessages();
   const insets = useSafeAreaInsets();
-  const { server } = props.target;
+  const displayServer = formatMcpServerDisplayName(props.target.server);
   const start = useAtomCommand(threadEnvironment.mcpSignInStart, {
     label: "start MCP sign-in",
     reportFailure: false,
@@ -112,7 +113,7 @@ export function McpSignInSheet(props: {
   };
 
   return (
-    <Sheet title={gt`Sign in to ${{ server }}`} onClose={close}>
+    <Sheet title={gt`Sign in to ${{ server: displayServer }}`} onClose={close}>
       <ScrollView
         className="flex-1 bg-sheet-solid"
         contentInsetAdjustmentBehavior="automatic"

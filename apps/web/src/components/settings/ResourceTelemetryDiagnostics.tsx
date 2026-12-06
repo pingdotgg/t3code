@@ -50,6 +50,7 @@ import { serverEnvironment } from "../../state/server";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useRelativeTimeState } from "../../hooks/useRelativeTimeState";
+import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { ScrollArea } from "../ui/scroll-area";
 import { StatusDot, type StatusDotTone } from "../ui/status-dot";
@@ -175,27 +176,30 @@ function SourceStatusBadge({
     | undefined;
 }) {
   const tone = presentation?.tone ?? sourceStatusTone(status);
+  const badgeVariant =
+    tone === "neutral"
+      ? "secondary"
+      : tone === "default"
+        ? "success"
+        : tone === "warning"
+          ? "warning"
+          : "error";
+  const dotTone: StatusDotTone =
+    tone === "neutral"
+      ? "neutral"
+      : tone === "default"
+        ? "success"
+        : tone === "warning"
+          ? "warning"
+          : "danger";
+  const text = label
+    ? `${label} ${presentation?.label ?? status}`
+    : (presentation?.label ?? status);
   return (
-    <span
-      className={cn(
-        "inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-badge border px-2.5 py-1 text-3xs font-medium",
-        tone === "neutral" && "border-transparent bg-secondary text-muted-foreground",
-        tone === "default" && "border-transparent bg-success/12 text-success-foreground",
-        tone === "warning" && "border-transparent bg-warning/12 text-warning-foreground",
-        tone === "danger" && "border-transparent bg-error/12 text-error-foreground",
-      )}
-    >
-      <span
-        className={cn(
-          "size-1.5 rounded-full",
-          tone === "neutral" && "bg-muted-foreground/55",
-          tone === "default" && "bg-success",
-          tone === "warning" && "bg-warning",
-          tone === "danger" && "bg-destructive",
-        )}
-      />
-      {label} {presentation?.label ?? status}
-    </span>
+    <Badge variant={badgeVariant} size="sm" className="shrink-0">
+      <StatusDot size="sm" tone={dotTone} />
+      {text}
+    </Badge>
   );
 }
 
@@ -203,13 +207,13 @@ function LastSampleLabel({ sampledAt }: { sampledAt: DateTime.Utc | null }) {
   const relative = useRelativeTimeState(sampledAt ? DateTime.formatIso(sampledAt) : null);
   if (relative.status !== "relative") {
     return (
-      <span className="text-2xs text-dim-foreground">
+      <span className="text-caption text-dim-foreground">
         <T>Waiting for sample</T>
       </span>
     );
   }
   return (
-    <span className="text-2xs text-dim-foreground">
+    <span className="text-caption text-dim-foreground">
       {relative.suffix ? (
         <T context="the time is an elapsed time such as 5m">
           Updated{" "}
@@ -245,7 +249,7 @@ function IconStat({
 }) {
   return (
     <div className="group min-w-0 px-4 py-4 sm:px-5">
-      <div className="flex items-center gap-2 text-3xs font-normal text-dim-foreground">
+      <div className="flex items-center gap-2 text-caption text-dim-foreground">
         <span className="text-dim-foreground transition-colors group-hover:text-foreground/65">
           {icon}
         </span>
@@ -253,7 +257,7 @@ function IconStat({
       </div>
       <div
         className={cn(
-          "mt-2.5 truncate font-sans text-2xl font-semibold tabular-nums text-foreground",
+          "mt-2 truncate font-sans text-title tabular-nums text-foreground",
           tone === "warning" && "text-warning-foreground",
           tone === "danger" && "text-destructive",
         )}
@@ -267,28 +271,32 @@ function IconStat({
 
 function AggregateCard({
   label,
-  accentClass,
+  tone,
   aggregate,
 }: {
   label: string;
-  accentClass: string;
+  tone: StatusDotTone;
   aggregate: ResourceTelemetryAggregate;
 }) {
   const gt = useGT();
   return (
     <div className="relative overflow-hidden border-t border-divider px-4 py-4 first:border-t-0 md:border-t-0 md:border-l md:first:border-l-0 sm:px-5">
-      <span className={cn("absolute inset-x-5 top-0 h-0.5 rounded-full opacity-75", accentClass)} />
       <div className="flex items-center justify-between gap-3">
-        <div className="text-3xs font-normal text-dim-foreground">{label}</div>
-        <div className="rounded-badge bg-secondary px-1.5 py-0.5 font-mono text-3xs tabular-nums text-dim-foreground">
-          {gt`${plural(
-            { count: aggregate.processCount },
-            {
-              one: part`${{ count: aggregate.processCount }} process`,
-              other: part`${{ count: aggregate.processCount }} processes`,
-            },
-          )}`}
+        <div className="flex min-w-0 items-center gap-1.5 text-caption text-dim-foreground">
+          <StatusDot size="sm" tone={tone} />
+          <span className="truncate">{label}</span>
         </div>
+        <Badge variant="quiet" size="sm" className="shrink-0">
+          <span className="font-mono tabular-nums">
+            {gt`${plural(
+              { count: aggregate.processCount },
+              {
+                one: part`${{ count: aggregate.processCount }} process`,
+                other: part`${{ count: aggregate.processCount }} processes`,
+              },
+            )}`}
+          </span>
+        </Badge>
       </div>
       <div className="mt-3.5 grid grid-cols-2 gap-x-4 gap-y-2.5">
         <MetricPair label={gt`CPU`} value={`${aggregate.currentCpuPercent.toFixed(1)}%`} />
@@ -303,10 +311,8 @@ function AggregateCard({
 function MetricPair({ label, value }: { label: string; value: string }) {
   return (
     <div className="min-w-0">
-      <div className="text-3xs font-normal text-dim-foreground">{label}</div>
-      <div className="truncate font-mono text-xs font-medium tabular-nums text-foreground">
-        {value}
-      </div>
+      <div className="text-caption text-dim-foreground">{label}</div>
+      <div className="truncate font-mono text-meta tabular-nums text-foreground">{value}</div>
     </div>
   );
 }
@@ -334,9 +340,9 @@ function HealthSource({ label, health }: { label: string; health: ResourceTeleme
   return (
     <div className="flex items-start justify-between gap-4 border-t border-divider py-3 first:border-t-0">
       <div className="min-w-0">
-        <div className="text-sm font-medium text-strong-foreground">{label}</div>
+        <div className="text-label text-strong-foreground">{label}</div>
         {unavailable ? null : (
-          <div className="mt-1 text-2xs leading-relaxed text-dim-foreground">
+          <div className="mt-1 text-meta leading-relaxed text-dim-foreground">
             {expectedInBrowser
               ? gt`Available when this page runs inside the desktop app.`
               : Option.match(health.lastError, {
@@ -421,16 +427,24 @@ function ResourceHistoryChart({
 
   return (
     <div className="border-t border-divider px-4 py-4 sm:px-5">
-      <div className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-3xs text-dim-foreground">
-        <span className="inline-flex items-center gap-1.5">
-          <span className="h-1.5 w-3 rounded-full bg-foreground/70" /> <T>CPU average</T>
-        </span>
-        <span className="inline-flex items-center gap-1.5">
-          <span className="h-1.5 w-3 rounded-full bg-info/70" /> <T>I/O reads</T>
-        </span>
-        <span className="inline-flex items-center gap-1.5">
-          <span className="h-1.5 w-3 rounded-full bg-warning/80" /> <T>I/O writes</T>
-        </span>
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-caption text-dim-foreground">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+          <span className="inline-flex items-center gap-1.5">
+            <span className="h-1.5 w-3 rounded-full bg-foreground opacity-70" /> <T>CPU average</T>
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="h-1.5 w-3 rounded-full bg-muted-foreground opacity-65" />{" "}
+            <T>I/O reads</T>
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="h-1.5 w-3 rounded-full bg-dim-foreground opacity-75" />{" "}
+            <T>I/O writes</T>
+          </span>
+        </div>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono tabular-nums">
+          <span>{gt`Peak CPU ${{ cpu: maxCpu.toFixed(0) }}%`}</span>
+          <span>{gt`Peak I/O ${{ io: formatBytes(maxIo) }}`}</span>
+        </div>
       </div>
       <div className="flex h-32 items-end gap-1 overflow-hidden rounded-control surface-well px-2 pt-3 pb-2">
         {buckets.map((bucket) => {
@@ -455,15 +469,15 @@ function ResourceHistoryChart({
               render={
                 <div className="grid h-full min-w-1 flex-1 grid-cols-3 items-end gap-px">
                   <span
-                    className="block rounded-t-sm bg-foreground/65"
+                    className="block rounded-t-kbd bg-foreground opacity-70"
                     style={{ height: `${cpuHeight}%` }}
                   />
                   <span
-                    className="block rounded-t-sm bg-info/70"
+                    className="block rounded-t-kbd bg-muted-foreground opacity-65"
                     style={{ height: `${readHeight}%` }}
                   />
                   <span
-                    className="block rounded-t-sm bg-warning/80"
+                    className="block rounded-t-kbd bg-dim-foreground opacity-75"
                     style={{ height: `${writeHeight}%` }}
                   />
                 </div>
@@ -553,7 +567,7 @@ function UnavailableNote({ children }: { children: ReactNode }) {
 /** A section whose data needs the monitor, once the reason has been stated above. */
 function UnavailableRows() {
   return (
-    <div className="px-4 py-4 text-xs text-muted-foreground sm:px-5">
+    <div className="px-4 py-4 text-meta text-muted-foreground sm:px-5">
       <T>Unavailable</T>
     </div>
   );
@@ -568,12 +582,12 @@ function ProcessDetail({ children }: { children: ReactNode }) {
   );
 }
 
-/** Read and write stacked in one cell, colored like the timeline legend. */
+/** Read and write stacked in one cell with neutral contrast hierarchy. */
 function IoPair({ read, write, tooltip }: { read: string; write: string; tooltip?: ReactNode }) {
   const pair = (
-    <div className="font-mono tabular-nums">
-      <div className="truncate text-info-foreground">{read}</div>
-      <div className="truncate text-warning-foreground">{write}</div>
+    <div className="font-mono text-meta tabular-nums">
+      <div className="truncate whitespace-nowrap text-foreground">{read}</div>
+      <div className="truncate whitespace-nowrap text-muted-foreground">{write}</div>
     </div>
   );
   if (!tooltip) return pair;
@@ -600,7 +614,7 @@ function ProcessActions({
   onSignal: (process: ResourceTelemetryProcess, signal: ServerProcessSignal) => void;
 }) {
   if (!canSignalProcess(process)) {
-    return <span className="text-3xs text-dim-foreground">-</span>;
+    return <span className="text-caption text-dim-foreground">-</span>;
   }
   const isSignaling = signalingKeys.has(processIdentityKey(process));
   return (
@@ -647,33 +661,33 @@ function ProcessTable({
         hideScrollbars
         className="max-h-[min(68vh,48rem)] w-full max-w-full"
       >
-        <table className="w-full table-fixed text-left text-xs">
+        <table className="w-full table-fixed text-left text-meta">
           <colgroup>
             <col />
-            <col className="w-16" />
-            <col className="w-18" />
             <col className="w-20" />
+            <col className="w-22" />
             <col className="w-24" />
             <col className="w-24" />
+            <col className="w-28" />
           </colgroup>
-          <thead className="sticky top-0 z-10 border-b border-divider bg-card text-3xs text-dim-foreground">
+          <thead className="sticky top-0 z-10 border-b border-divider surface-card-fill text-caption text-dim-foreground">
             <tr>
-              <th className="px-4 py-2 font-semibold sm:pl-5">
+              <th className="whitespace-nowrap px-4 py-2 sm:pl-5">
                 <T>Process</T>
               </th>
-              <th className="px-3 py-2 text-right font-semibold">
+              <th className="whitespace-nowrap px-3 py-2 text-right">
                 <T>CPU</T>
               </th>
-              <th className="px-3 py-2 text-right font-semibold">
+              <th className="whitespace-nowrap px-3 py-2 text-right">
                 <T>CPU time</T>
               </th>
-              <th className="px-3 py-2 text-right font-semibold">
+              <th className="whitespace-nowrap px-3 py-2 text-right">
                 <T>Memory</T>
               </th>
-              <th className="px-3 py-2 text-right font-semibold">
+              <th className="whitespace-nowrap px-3 py-2 text-right">
                 <T>I/O per sec</T>
               </th>
-              <th className="px-2 py-2 font-semibold sm:pr-4">
+              <th className="px-2 py-2 sm:pr-4">
                 <span className="sr-only">
                   <T>Signal</T>
                 </span>
@@ -683,30 +697,30 @@ function ProcessTable({
           <tbody className="divide-y divide-divider">
             {visible.length === 0 ? (
               <tr>
-                <td colSpan={6} className="px-4 py-5 text-xs text-muted-foreground sm:px-5">
+                <td colSpan={6} className="px-4 py-5 text-meta text-muted-foreground sm:px-5">
                   <T>Waiting for the native process monitor.</T>
                 </td>
               </tr>
             ) : null}
             {visible.map((process) => (
               <tr key={processIdentityKey(process)} className="hover:surface-ghost-hover">
-                <td className="px-4 py-2 sm:pl-5">
+                <td className="px-4 py-2 align-middle sm:pl-5">
                   <ProcessTreeName
                     process={process}
                     collapsed={collapsed.has(processIdentityKey(process))}
                     onToggle={toggle}
                   />
                 </td>
-                <td className="px-3 py-2 text-right font-mono tabular-nums">
+                <td className="whitespace-nowrap px-3 py-2 text-right align-middle font-mono tabular-nums">
                   {process.cpuPercent.toFixed(1)}%
                 </td>
-                <td className="px-3 py-2 text-right font-mono tabular-nums">
+                <td className="whitespace-nowrap px-3 py-2 text-right align-middle font-mono tabular-nums">
                   {formatCpuTime(process.cpuTimeMs / 1_000, messages)}
                 </td>
-                <td className="px-3 py-2 text-right font-mono tabular-nums">
+                <td className="whitespace-nowrap px-3 py-2 text-right align-middle font-mono tabular-nums">
                   {formatBytes(process.residentBytes)}
                 </td>
-                <td className="px-3 py-2 text-right">
+                <td className="px-3 py-2 text-right align-middle">
                   <IoPair
                     read={formatRate(process.ioReadBytesPerSecond)}
                     write={formatRate(process.ioWriteBytesPerSecond)}
@@ -723,7 +737,7 @@ function ProcessTable({
                     }
                   />
                 </td>
-                <td className="px-2 py-2 text-right sm:pr-4">
+                <td className="px-2 py-2 text-right align-middle sm:pr-4">
                   <ProcessActions
                     process={process}
                     canMaintainEnvironment={canMaintainEnvironment}
@@ -755,29 +769,29 @@ function HistoryProcessTable({
         hideScrollbars
         className="max-h-[28rem] w-full max-w-full"
       >
-        <table className="w-full table-fixed text-left text-xs">
+        <table className="w-full table-fixed text-left text-meta">
           <colgroup>
             <col />
-            <col className="w-20" />
-            <col className="w-20" />
+            <col className="w-22" />
             <col className="w-22" />
             <col className="w-24" />
+            <col className="w-24" />
           </colgroup>
-          <thead className="sticky top-0 z-10 border-b border-divider bg-card text-3xs text-dim-foreground">
+          <thead className="sticky top-0 z-10 border-b border-divider surface-card-fill text-caption text-dim-foreground">
             <tr>
-              <th className="px-4 py-2 font-semibold sm:pl-5">
+              <th className="whitespace-nowrap px-4 py-2 sm:pl-5">
                 <T>Process</T>
               </th>
-              <th className="px-3 py-2 text-right font-semibold">
+              <th className="whitespace-nowrap px-3 py-2 text-right">
                 <T>CPU time</T>
               </th>
-              <th className="px-3 py-2 text-right font-semibold">
+              <th className="whitespace-nowrap px-3 py-2 text-right">
                 <T>Peak CPU</T>
               </th>
-              <th className="px-3 py-2 text-right font-semibold">
+              <th className="whitespace-nowrap px-3 py-2 text-right">
                 <T>Peak mem</T>
               </th>
-              <th className="px-3 py-2 text-right font-semibold sm:pr-5">
+              <th className="whitespace-nowrap px-3 py-2 text-right sm:pr-5">
                 <T>I/O</T>
               </th>
             </tr>
@@ -785,14 +799,14 @@ function HistoryProcessTable({
           <tbody className="divide-y divide-divider">
             {processes.length === 0 ? (
               <tr>
-                <td colSpan={5} className="px-4 py-5 text-xs text-muted-foreground sm:px-5">
+                <td colSpan={5} className="px-4 py-5 text-meta text-muted-foreground sm:px-5">
                   <T>No retained process samples in this window.</T>
                 </td>
               </tr>
             ) : null}
             {processes.map((process) => (
               <tr key={processIdentityKey(process)} className="hover:surface-ghost-hover">
-                <td className="px-4 py-2 sm:pl-5">
+                <td className="px-4 py-2 align-middle sm:pl-5">
                   <SharedTooltipTrigger
                     render={
                       <span className="block truncate text-label text-strong-foreground">
@@ -820,16 +834,16 @@ function HistoryProcessTable({
                     </span>
                   </ProcessDetail>
                 </td>
-                <td className="px-3 py-2 text-right font-mono tabular-nums">
+                <td className="whitespace-nowrap px-3 py-2 text-right align-middle font-mono tabular-nums">
                   {formatCpuTime(process.cpuTimeMs / 1_000, messages)}
                 </td>
-                <td className="px-3 py-2 text-right font-mono tabular-nums">
+                <td className="whitespace-nowrap px-3 py-2 text-right align-middle font-mono tabular-nums">
                   {process.maxCpuPercent.toFixed(1)}%
                 </td>
-                <td className="px-3 py-2 text-right font-mono tabular-nums">
+                <td className="whitespace-nowrap px-3 py-2 text-right align-middle font-mono tabular-nums">
                   {formatBytes(process.peakRssBytes)}
                 </td>
-                <td className="px-3 py-2 text-right sm:pr-5">
+                <td className="px-3 py-2 text-right align-middle sm:pr-5">
                   <IoPair
                     read={formatBytes(process.ioReadBytes)}
                     write={formatBytes(process.ioWriteBytes)}
@@ -853,29 +867,29 @@ function HistoryProcessTable({
 function AttributionTable({ entries }: { entries: ReadonlyArray<ResourceAttributionEntry> }) {
   return (
     <div className="border-t border-divider">
-      <table className="w-full table-fixed text-left text-xs">
+      <table className="w-full table-fixed text-left text-meta">
         <colgroup>
           <col />
-          <col className="w-22" />
-          <col className="w-22" />
-          <col className="w-18" />
+          <col className="w-24" />
+          <col className="w-24" />
+          <col className="w-20" />
           <col className="w-20" />
         </colgroup>
-        <thead className="border-b border-divider text-3xs text-dim-foreground">
+        <thead className="border-b border-divider text-caption text-dim-foreground">
           <tr>
-            <th className="px-4 py-2 font-semibold sm:pl-5">
+            <th className="whitespace-nowrap px-4 py-2 sm:pl-5">
               <T>Operation</T>
             </th>
-            <th className="px-3 py-2 text-right font-semibold">
+            <th className="whitespace-nowrap px-3 py-2 text-right">
               <T>Read</T>
             </th>
-            <th className="px-3 py-2 text-right font-semibold">
+            <th className="whitespace-nowrap px-3 py-2 text-right">
               <T>Write</T>
             </th>
-            <th className="px-3 py-2 text-right font-semibold">
+            <th className="whitespace-nowrap px-3 py-2 text-right">
               <T>Count</T>
             </th>
-            <th className="px-3 py-2 text-right font-semibold sm:pr-5">
+            <th className="whitespace-nowrap px-3 py-2 text-right sm:pr-5">
               <T>Time</T>
             </th>
           </tr>
@@ -883,25 +897,27 @@ function AttributionTable({ entries }: { entries: ReadonlyArray<ResourceAttribut
         <tbody className="divide-y divide-divider">
           {entries.length === 0 ? (
             <tr>
-              <td colSpan={5} className="px-4 py-5 text-xs text-muted-foreground sm:px-5">
+              <td colSpan={5} className="px-4 py-5 text-meta text-muted-foreground sm:px-5">
                 <T>No instrumented application I/O has been recorded yet.</T>
               </td>
             </tr>
           ) : null}
           {entries.map((entry) => (
             <tr key={`${entry.component}:${entry.operation}`} className="hover:surface-ghost-hover">
-              <td className="px-4 py-2 sm:pl-5">
+              <td className="px-4 py-2 align-middle sm:pl-5">
                 <div className="truncate text-label text-strong-foreground">{entry.operation}</div>
                 <ProcessDetail>{entry.component}</ProcessDetail>
               </td>
-              <td className="px-3 py-2 text-right font-mono tabular-nums text-info-foreground">
+              <td className="whitespace-nowrap px-3 py-2 text-right align-middle font-mono tabular-nums text-foreground">
                 {formatBytes(entry.logicalReadBytes)}
               </td>
-              <td className="px-3 py-2 text-right font-mono tabular-nums text-warning-foreground">
+              <td className="whitespace-nowrap px-3 py-2 text-right align-middle font-mono tabular-nums text-foreground">
                 {formatBytes(entry.logicalWriteBytes)}
               </td>
-              <td className="px-3 py-2 text-right font-mono tabular-nums">{entry.count}</td>
-              <td className="px-3 py-2 text-right font-mono tabular-nums text-muted-foreground sm:pr-5">
+              <td className="whitespace-nowrap px-3 py-2 text-right align-middle font-mono tabular-nums">
+                {entry.count}
+              </td>
+              <td className="whitespace-nowrap px-3 py-2 text-right align-middle font-mono tabular-nums text-muted-foreground sm:pr-5">
                 {(entry.durationMs / 1_000).toFixed(2).replace(/\.0+$/, "")}s
               </td>
             </tr>
@@ -1130,13 +1146,13 @@ function ResourceTelemetryDiagnosticsBody({
           </div>
         }
       >
-        <div className="overflow-hidden rounded-card border border-transparent surface-card-settings">
-          <div className="flex flex-col gap-3 border-b border-divider surface-card-settings px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-5">
+        <div className="overflow-hidden">
+          <div className="flex flex-col gap-3 border-b border-divider px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-5">
             <div>
-              <div className="text-3xs font-normal text-dim-foreground">
+              <div className="text-caption text-dim-foreground">
                 <T>T3 system footprint</T>
               </div>
-              <p className="mt-1 max-w-xl text-xs leading-relaxed text-muted-foreground">
+              <p className="mt-1 max-w-xl text-meta leading-relaxed text-muted-foreground">
                 <T>
                   Live native counters for the server, providers, terminals, desktop processes, and
                   the monitor itself.
@@ -1144,12 +1160,12 @@ function ResourceTelemetryDiagnosticsBody({
               </p>
             </div>
             {nativeUnavailableReason ? (
-              <div className="flex items-center gap-2 text-3xs text-dim-foreground">
+              <div className="flex items-center gap-2 text-caption text-dim-foreground">
                 <StatusDot tone="neutral" label={nativeUnavailableReason} />
                 <T>Unavailable</T>
               </div>
             ) : (
-              <div className="flex items-center gap-2 text-3xs text-dim-foreground">
+              <div className="flex items-center gap-2 text-caption text-dim-foreground">
                 <StatusDot
                   tone={snapshot && snapshot.sampleIntervalMs > 0 ? "success" : "neutral"}
                 />
@@ -1251,20 +1267,16 @@ function ResourceTelemetryDiagnosticsBody({
             </div>
           ) : null}
           {snapshot && nativeUnavailableReason === null ? (
-            <div className="grid border-t border-divider bg-muted/10 md:grid-cols-3">
+            <div className="grid border-t border-divider md:grid-cols-3">
               <AggregateCard
                 label={gt`Backend + agents`}
-                accentClass="bg-success/80"
+                tone="success"
                 aggregate={snapshot.groups.backend}
               />
-              <AggregateCard
-                label={gt`Desktop`}
-                accentClass="bg-info/80"
-                aggregate={snapshot.groups.electron}
-              />
+              <AggregateCard label={gt`Desktop`} tone="info" aggregate={snapshot.groups.electron} />
               <AggregateCard
                 label={gt`Monitor overhead`}
-                accentClass="bg-warning/80"
+                tone="warning"
                 aggregate={snapshot.groups.monitor}
               />
             </div>
@@ -1286,13 +1298,13 @@ function ResourceTelemetryDiagnosticsBody({
         {/* Without host signals the host side is one note, so the two sides stack instead of leaving a tall empty column. */}
         <div
           className={cn(
-            "grid overflow-hidden rounded-card border border-transparent surface-card-settings",
+            "grid overflow-hidden",
             hasHostPowerSignal && "md:grid-cols-2 md:divide-x md:divide-divider",
           )}
         >
           <div className="px-4 py-4 sm:px-5">
-            <div className="mb-3 flex items-center gap-2 text-3xs font-normal text-dim-foreground">
-              <span className="flex size-6 items-center justify-center rounded-md bg-muted/60">
+            <div className="mb-3 flex items-center gap-2 text-caption text-dim-foreground">
+              <span className="flex size-6 items-center justify-center rounded-control surface-well">
                 <BatteryIcon className="size-3.5" />
               </span>
               <T>Host state</T>
@@ -1360,10 +1372,10 @@ function ResourceTelemetryDiagnosticsBody({
               </>
             ) : (
               <div>
-                <div className="text-sm font-medium text-strong-foreground">
+                <div className="text-label text-strong-foreground">
                   <T>Desktop host signals not connected</T>
                 </div>
-                <p className="mt-1 text-2xs leading-relaxed text-dim-foreground">
+                <p className="mt-1 text-meta leading-relaxed text-dim-foreground">
                   {snapshot?.health.native.status === "healthy" ||
                   snapshot?.health.native.status === "degraded" ? (
                     <T>
@@ -1383,8 +1395,8 @@ function ResourceTelemetryDiagnosticsBody({
               hasHostPowerSignal && "md:border-t-0",
             )}
           >
-            <div className="mb-3 flex items-center gap-2 text-3xs font-normal text-dim-foreground">
-              <span className="flex size-6 items-center justify-center rounded-md bg-muted/60">
+            <div className="mb-3 flex items-center gap-2 text-caption text-dim-foreground">
+              <span className="flex size-6 items-center justify-center rounded-control surface-well">
                 <GaugeIcon className="size-3.5" />
               </span>
               <T>Collection health</T>
@@ -1438,7 +1450,7 @@ function ResourceTelemetryDiagnosticsBody({
                 <DetailRow label={gt`Restarts`} value={String(snapshot.health.restartCount)} />
               </>
             ) : (
-              <div className="py-4 text-xs text-muted-foreground">
+              <div className="py-4 text-meta text-muted-foreground">
                 <T>Waiting for collector health.</T>
               </div>
             )}
@@ -1463,7 +1475,7 @@ function ResourceTelemetryDiagnosticsBody({
           </div>
         }
       >
-        <div className="overflow-hidden rounded-card border border-transparent surface-card-settings">
+        <div className="overflow-hidden">
           {historyProcesses.length === 0 && nativeUnavailableReason ? (
             <UnavailableRows />
           ) : (
@@ -1482,7 +1494,7 @@ function ResourceTelemetryDiagnosticsBody({
         title={gt`Live process tree`}
         headerAction={
           snapshot ? (
-            <span className="text-3xs text-dim-foreground">
+            <span className="text-caption text-dim-foreground">
               <T>
                 Identity: <span className="font-mono">PID + start time</span>
               </T>
@@ -1490,7 +1502,7 @@ function ResourceTelemetryDiagnosticsBody({
           ) : null
         }
       >
-        <div className="overflow-hidden rounded-card border border-transparent surface-card-settings">
+        <div className="overflow-hidden">
           {nativeUnavailableReason ? (
             <UnavailableRows />
           ) : (
@@ -1507,13 +1519,13 @@ function ResourceTelemetryDiagnosticsBody({
       <SettingsSection
         title={gt`Instrumented application I/O`}
         headerAction={
-          <span className="text-3xs text-dim-foreground">
+          <span className="text-caption text-dim-foreground">
             <T>Logical bytes by operation</T>
           </span>
         }
       >
-        <div className="overflow-hidden rounded-card border border-transparent surface-card-settings">
-          <div className="bg-muted/15 px-4 py-3 text-2xs leading-relaxed text-muted-foreground sm:px-5">
+        <div className="overflow-hidden">
+          <div className="px-4 py-3 text-meta leading-relaxed text-muted-foreground sm:px-5">
             <T>
               Native counters identify which process is reading or writing. These application-level
               counters identify known T3 operations so process spikes can be correlated with

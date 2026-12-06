@@ -25,8 +25,9 @@ import {
   useComposerTextStyle,
 } from "../../components/ComposerSurface";
 import {
-  ComposerActionButton,
   ComposerInlineControl,
+  ComposerSendPill,
+  ComposerSendPillSlot,
   ComposerToolbarRow,
 } from "../../components/ComposerToolbar";
 import { AppText as Text } from "../../components/ui/AppText";
@@ -128,11 +129,11 @@ export function IssueCommentComposer(props: {
     });
   };
   const sendButton = (
-    <ComposerActionButton
+    <ComposerSendPillSlot
       size={chrome.controlSize}
       accessibilityLabel={posting ? gt`Posting comment` : gt`Post comment`}
+      kind="action"
       icon="arrow.up"
-      variant="primary"
       disabled={!canSend}
       onPress={() => void send()}
     />
@@ -206,6 +207,7 @@ export function IssueCommentComposer(props: {
   const dictationStart = (
     <ComposerDictationStartAction
       ref={dictationStartRef}
+      inPill
       size={chrome.controlSize}
       state={voiceInput.state}
       isAvailable={voiceInput.isAvailable}
@@ -213,6 +215,12 @@ export function IssueCommentComposer(props: {
       onStart={voiceInput.start}
       onCancel={voiceInput.cancel}
     />
+  );
+  const sendPill = (
+    <ComposerSendPill size={chrome.controlSize}>
+      {dictationStart}
+      {sendButton}
+    </ComposerSendPill>
   );
 
   return (
@@ -250,14 +258,11 @@ export function IssueCommentComposer(props: {
               >
                 {props.blocked}
               </Text>
-              {sendButton}
+              <ComposerSendPill size={chrome.controlSize}>{sendButton}</ComposerSendPill>
             </View>
           ) : (
             <>
-              <ComposerDictationError
-                error={voiceInput.state.phase === "error" ? voiceInput.state.error : null}
-                onDismiss={voiceInput.cancel}
-              />
+              <ComposerDictationError state={voiceInput.state} onDismiss={voiceInput.cancel} />
               {props.audiences ? (
                 <ComposerDictationDraftContent compact hidden={dictating}>
                   <View className="px-3.5 pt-3 pb-1">{editor}</View>
@@ -267,8 +272,7 @@ export function IssueCommentComposer(props: {
                     style={{ paddingLeft: EDITOR_LEADING_INSET - 8 }}
                   >
                     <View className="min-w-0 flex-1 items-start">{audienceMenu}</View>
-                    {dictationStart}
-                    {sendButton}
+                    {sendPill}
                   </View>
                 </ComposerDictationDraftContent>
               ) : (
@@ -306,8 +310,7 @@ export function IssueCommentComposer(props: {
                           : undefined
                       }
                     >
-                      {dictationStart}
-                      {sendButton}
+                      {sendPill}
                     </View>
                   </ComposerDictationDraftContent>
                 </View>
@@ -354,7 +357,9 @@ export function IssueCommentComposer(props: {
                         onConfirm={voiceInput.stop}
                         onCancel={voiceInput.cancel}
                       />
-                      {voicePresentation.showsSend ? sendButton : null}
+                      {voicePresentation.showsSend ? (
+                        <ComposerSendPill size={chrome.controlSize}>{sendButton}</ComposerSendPill>
+                      ) : null}
                     </View>
                   </ComposerToolbarRow>
                 </ComposerDictationToolbar>
