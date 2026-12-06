@@ -4,6 +4,7 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -451,9 +452,11 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
       const filteredInheritance = `${JSON.stringify({
         inherits: [{ path: userSkillsJson, include_only: ["safe"] }],
       })}\n`;
-      yield* fs.writeFileString(profileSkillsJson, filteredInheritance);
-      yield* prepareAntigravityProfile({ profileDirectory, userHome });
-      expect(yield* fs.readFileString(profileSkillsJson)).toBe(filteredInheritance);
+      for (const customConfig of [filteredInheritance, "{}\n", '{"entries":[]}\n']) {
+        yield* fs.writeFileString(profileSkillsJson, customConfig);
+        yield* prepareAntigravityProfile({ profileDirectory, userHome });
+        expect(yield* fs.readFileString(profileSkillsJson)).toBe(customConfig);
+      }
     }),
   );
 
@@ -484,6 +487,41 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
         yield* fs.symlink(path.join(temporaryDirectory, "elsewhere"), cliLink);
         yield* fs.symlink(userSkillsJson, profileSkillsJson);
 
+        const denied = (method: string) =>
+          Effect.fail(
+            PlatformError.systemError({
+              _tag: "PermissionDenied",
+              module: "FileSystem",
+              method,
+            }),
+          );
+        yield* prepareAntigravityProfile({ profileDirectory, userHome }).pipe(
+          Effect.provideService(FileSystem.FileSystem, {
+            ...fs,
+            rename: (oldPath, newPath) =>
+              newPath === profileSkillsJson ? denied("rename") : fs.rename(oldPath, newPath),
+          }),
+        );
+        expect(yield* fs.readLink(profileSkillsJson)).toBe(userSkillsJson);
+        expect(yield* fs.readLink(configLink)).toBe(configSkills);
+
+        // The fallback pass above removed the dangling cliLink; restore it to test partial cleanup.
+        yield* fs.symlink(path.join(temporaryDirectory, "elsewhere"), cliLink);
+        yield* prepareAntigravityProfile({ profileDirectory, userHome }).pipe(
+          Effect.provideService(FileSystem.FileSystem, {
+            ...fs,
+            remove: (target, options) =>
+              target === cliLink ? denied("remove") : fs.remove(target, options),
+          }),
+        );
+        expect(yield* isLink(configLink)).toBe(false);
+        expect(yield* isLink(cliLink)).toBe(true);
+        expect(yield* isLink(profileSkillsJson)).toBe(false);
+        expect(decodeJson(yield* fs.readFileString(profileSkillsJson))).toEqual({
+          inherits: [{ path: userSkillsJson }],
+          entries: [{ path: configSkills }],
+        });
+
         yield* prepareAntigravityProfile({ profileDirectory, userHome });
         expect(yield* isLink(configLink)).toBe(false);
         expect(yield* isLink(cliLink)).toBe(false);
@@ -497,6 +535,13 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
         yield* fs.writeFileString(profileSkillsJson, '{"entries":[{"path":"/own"}]}');
         yield* prepareAntigravityProfile({ profileDirectory, userHome });
         expect(yield* fs.readFileString(profileSkillsJson)).toBe('{"entries":[{"path":"/own"}]}');
+        expect(yield* fs.readLink(configLink)).toBe(configSkills);
+
+        const customSkillsJson = path.join(temporaryDirectory, "custom-skills.json");
+        yield* fs.remove(profileSkillsJson);
+        yield* fs.symlink(customSkillsJson, profileSkillsJson);
+        yield* prepareAntigravityProfile({ profileDirectory, userHome });
+        expect(yield* fs.readLink(profileSkillsJson)).toBe(customSkillsJson);
         expect(yield* fs.readLink(configLink)).toBe(configSkills);
       }),
   );
@@ -574,6 +619,9 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
         expect(decodeJson(yield* fs.readFileString(profileSkillsJson))).toEqual({
           inherits: [{ path: userSkillsJson }],
         });
+        expect(
+          decodeJson(yield* fs.readFileString(path.join(profileDirectory, ".t3-rule-copies.json"))),
+        ).not.toHaveProperty("config/skills.json");
 
         yield* fs.writeFileString(path.join(userGemini, "AGENTS.md"), "edited agents rule");
         yield* fs.remove(path.join(userGemini, "GEMINI.md"));
@@ -587,6 +635,19 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
         yield* prepare;
         expect(yield* fs.readFileString(profileGemini)).toBe("profile's own rule");
         expect(yield* fs.exists(profileSkillsJson)).toBe(false);
+
+        const ruleCopiesPath = path.join(profileDirectory, ".t3-rule-copies.json");
+        yield* fs.writeFileString(userSkillsJson, '{"entries":[]}');
+        yield* fs.writeFileString(profileSkillsJson, '{"entries":[{"path":"/own"}]}');
+        yield* fs.writeFileString(
+          ruleCopiesPath,
+          JSON.stringify({ "config/skills.json": '{"entries":[]}' }),
+        );
+        yield* prepare;
+        expect(yield* fs.readFileString(profileSkillsJson)).toBe('{"entries":[{"path":"/own"}]}');
+        expect(decodeJson(yield* fs.readFileString(ruleCopiesPath))).not.toHaveProperty(
+          "config/skills.json",
+        );
       }),
   );
 
