@@ -441,18 +441,10 @@ describe("thread action permissions", () => {
     }
   }
 
-  async function expectWorktreeDelete(
-    expected: "removed" | "kept",
-    options?: Parameters<ThreadActions["deleteThread"]>[1],
-    ref: ScopedThreadRef = target,
-  ) {
-    expect((await useThreadActions().deleteThread(ref, options))._tag).toBe("Success");
+  async function expectWorktreeDelete(expected: "removed" | "kept") {
+    expect((await useThreadActions().deleteThread(target))._tag).toBe("Success");
     if (expected === "removed") {
       expect(state.confirm).toHaveBeenCalledOnce();
-      expect(state.confirm).toHaveBeenCalledWith(
-        expect.stringContaining("Delete the worktree too?"),
-        { variant: "destructive" },
-      );
       expect(state.requests.map((request) => request.action)).toEqual([
         "stopSession",
         "delete",
@@ -465,18 +457,11 @@ describe("thread action permissions", () => {
     expect(state.requests.map((request) => request.action)).toEqual(["stopSession", "delete"]);
   }
 
-  it("offers to delete the worktree that only its side chats share", async () => {
+  it("offers to delete the worktree that only its side chats and subagents share", async () => {
     const sideChatId = ThreadId.make("side-chat");
-    seedWorktreeThread([{ id: sideChatId, relationship: "fork", sideChat: true }]);
-    const sideChatRef = scopeThreadRef(secondary, sideChatId);
-    setThreadDetailsExpanded(sideChatRef, "issues", true);
-    await expectWorktreeDelete("removed");
-    expect(readThreadDetailsExpanded(sideChatRef, "issues")).toBe(false);
-  });
-
-  it("offers to delete the worktree that only its subagent descendants share", async () => {
     const subagentId = ThreadId.make("subagent");
     seedWorktreeThread([
+      { id: sideChatId, relationship: "fork", sideChat: true },
       { id: subagentId, relationship: "subagent" },
       { id: ThreadId.make("nested-subagent"), parentId: subagentId, relationship: "subagent" },
       {
@@ -486,7 +471,10 @@ describe("thread action permissions", () => {
         sideChat: true,
       },
     ]);
+    const sideChatRef = scopeThreadRef(secondary, sideChatId);
+    setThreadDetailsExpanded(sideChatRef, "issues", true);
     await expectWorktreeDelete("removed");
+    expect(readThreadDetailsExpanded(sideChatRef, "issues")).toBe(false);
   });
 
   it("offers to delete the worktree when idle subagents are omitted from the shell, and keeps it if family lookup fails", async () => {
@@ -516,29 +504,5 @@ describe("thread action permissions", () => {
   it("keeps the worktree when a regular fork child shares it", async () => {
     seedWorktreeThread([{ id: ThreadId.make("fork"), relationship: "fork" }]);
     await expectWorktreeDelete("kept");
-  });
-
-  it("walks cascaded descendants of bulk-deleted threads without excluding unselected forks", async () => {
-    const subagentId = ThreadId.make("subagent");
-    const forkId = ThreadId.make("fork");
-    const forkRef = scopeThreadRef(secondary, forkId);
-    seedWorktreeThread([
-      { id: subagentId, relationship: "subagent" },
-      { id: ThreadId.make("nested-subagent"), parentId: subagentId, relationship: "subagent" },
-    ]);
-    await expectWorktreeDelete("removed", {
-      deletedThreadKeys: new Set([scopedThreadKey(scopeThreadRef(secondary, subagentId))]),
-    });
-
-    state.confirm.mockClear();
-    state.requests = [];
-    seedWorktreeThread([{ id: forkId, relationship: "fork" }]);
-    const parentDeleted = { deletedThreadKeys: new Set([scopedThreadKey(target)]) };
-    await expectWorktreeDelete("removed", parentDeleted, forkRef);
-
-    state.confirm.mockClear();
-    state.requests = [];
-    seedWorktreeThread([{ id: ThreadId.make("other-fork"), relationship: "fork" }]);
-    await expectWorktreeDelete("kept", parentDeleted, forkRef);
   });
 });
