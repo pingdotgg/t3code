@@ -6,6 +6,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import type { ResolvedMcpServer } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
@@ -34,6 +35,8 @@ const oauthServer = (
     readonly discovery?: "standard" | "oidc-appended" | "challenge";
     /** Metadata past the size T3 reads. */
     readonly oversizedMetadata?: boolean;
+    /** An authorization server without dynamic client registration, like GitHub's. */
+    readonly noRegistration?: boolean;
   } = {},
 ) =>
   Effect.acquireRelease(
@@ -90,7 +93,9 @@ const oauthServer = (
                   issuer,
                   authorization_endpoint: `${base}/authorize`,
                   token_endpoint: `${options.tokenEndpointBase ?? base}/token`,
-                  registration_endpoint: `${options.tokenEndpointBase ?? base}/register`,
+                  ...(options.noRegistration
+                    ? {}
+                    : { registration_endpoint: `${options.tokenEndpointBase ?? base}/register` }),
                   ...(options.basicOnly
                     ? { token_endpoint_auth_methods_supported: ["client_secret_basic"] }
                     : {}),
@@ -448,5 +453,26 @@ it.effect("authenticates a confidential client with Basic when the server lists 
     assert.deepStrictEqual(mock.tokenRequests, [
       { grant: "authorization_code", basic: true, secretInBody: false },
     ]);
+  }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+it.effect("offers a sign-in only where one can start, without a client to register", () =>
+  Effect.gen(function* () {
+    const mock = yield* oauthServer({ noRegistration: true });
+    const oauth = yield* McpClientOAuth.McpClientOAuth;
+    const server: ResolvedMcpServer = {
+      name: "github",
+      transport: {
+        type: "http",
+        url: mock.url,
+        headers: [{ name: "Authorization", value: "Bearer saved", sensitive: true }],
+      },
+    };
+    const status = yield* oauth.status(server);
+    const started = yield* Effect.exit(oauth.start(server));
+    assert.isFalse(
+      status === "signedOut" && Exit.isFailure(started),
+      "status reports a sign-in to offer, but starting it fails for want of a client",
+    );
   }).pipe(Effect.scoped, Effect.provide(layer)),
 );
