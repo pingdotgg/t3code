@@ -68,7 +68,7 @@ describe("new thread model fallback", () => {
 
   const defaults = {
     defaultSelection: selection,
-    fallbackSelection: fallback,
+    fallbackSelections: [fallback],
     providers: [limited, available],
     now,
   };
@@ -104,6 +104,56 @@ describe("new thread model fallback", () => {
         providers: [limited, { ...available, ...overrides }],
       }).selection,
     ).toEqual(selection);
+  });
+  it("walks fallbacks in order until one is usable", () => {
+    const secondFallback = {
+      instanceId: ProviderInstanceId.make("opencode"),
+      model: "opencode/big-pickle",
+    };
+    const secondAvailable = provider({
+      instanceId: secondFallback.instanceId,
+      driver: ProviderDriverKind.make("opencode"),
+    });
+    const resolution = resolveNewThreadModelSelection({
+      ...defaults,
+      fallbackSelections: [fallback, secondFallback],
+      providers: [limited, { ...available, usageLimits: limited.usageLimits }, secondAvailable],
+    });
+    expect(resolution.selection).toEqual(secondFallback);
+    expect(resolution.fallback).toEqual({ provider: limited, resetsAt: window.resetsAt });
+  });
+  it("keeps the default when no fallback is configured", () => {
+    expect(
+      resolveNewThreadModelSelection({ ...defaults, fallbackSelections: [] }).selection,
+    ).toEqual(selection);
+  });
+  it("skips a fallback the project disables and takes the next", () => {
+    const secondFallback = {
+      instanceId: ProviderInstanceId.make("opencode"),
+      model: "opencode/big-pickle",
+    };
+    const secondAvailable = provider({
+      instanceId: secondFallback.instanceId,
+      driver: ProviderDriverKind.make("opencode"),
+    });
+    expect(
+      resolveNewThreadModelSelection({
+        ...defaults,
+        fallbackSelections: [fallback, secondFallback],
+        providers: [limited, available, secondAvailable],
+        settings: {
+          ...DEFAULT_SERVER_SETTINGS,
+          providerInstances: {
+            [fallback.instanceId]: { driver: available.driver, enabled: false, config: {} },
+            [secondFallback.instanceId]: {
+              driver: secondAvailable.driver,
+              enabled: true,
+              config: {},
+            },
+          },
+        },
+      }).selection,
+    ).toEqual(secondFallback);
   });
   it.each([undefined])("treats an unknown reset as exhausted: %s", (resetsAt) => {
     expect(
