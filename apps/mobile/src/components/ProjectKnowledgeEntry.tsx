@@ -261,9 +261,11 @@ function ProjectKnowledgeSheet(
     if (busy) return;
     if (!editorDirty.current) return leave();
     Dialog.confirm({
-      title: gt("Discard fact changes?"),
-      message: gt("Your unsaved fact changes will be lost."),
-      confirmText: gt("Discard", { $context: "discard unsaved project fact changes" }),
+      title: gt`Discard fact changes?`,
+      message: gt`Your unsaved fact changes will be lost.`,
+      confirmText: gt({
+        context: "discard unsaved project fact changes",
+      })`Discard`,
       destructive: true,
       onConfirm: leave,
     });
@@ -364,9 +366,7 @@ function ProjectKnowledgeSheet(
       result.value.context.projectId !== scope.projectId
     ) {
       setError(
-        gt(
-          "The prepared evidence belongs to a different environment or project. Refresh and try again.",
-        ),
+        gt`The prepared evidence belongs to a different environment or project. Refresh and try again.`,
       );
       return;
     }
@@ -379,7 +379,7 @@ function ProjectKnowledgeSheet(
       );
     }
     if (!insertComposerDraftContext(props.draftKey, reference)) {
-      setError(gt("Remove a context item before attaching project memory."));
+      setError(gt`Remove a context item before attaching project memory.`);
       return;
     }
     props.onClose();
@@ -417,11 +417,14 @@ function ProjectKnowledgeSheet(
       label:
         known?.label ??
         (selection.kind === "fact"
-          ? gt("Fact {factId} · revision {revision}", {
+          ? gt`Fact ${{
               factId: selection.factId.slice(0, 8),
+            }} · revision ${{
               revision: selection.revision,
-            })
-          : gt("Message {messageId}", { messageId: selection.messageId.slice(0, 8) })),
+            }}`
+          : gt`Message ${{
+              messageId: selection.messageId.slice(0, 8),
+            }}`),
     };
   });
   const selectionState = (current: KnowledgeSelection) =>
@@ -429,13 +432,15 @@ function ProjectKnowledgeSheet(
 
   const title =
     page.kind === "list"
-      ? gt("Project memory")
+      ? gt`Project memory`
       : page.kind === "fact"
-        ? gt("Fact", { $context: "project fact" })
+        ? gt({
+            context: "project fact",
+          })`Fact`
         : page.kind === "source"
-          ? gt("Source message")
+          ? gt`Source message`
           : page.kind === "remember"
-            ? gt("New fact")
+            ? gt`New fact`
             : factEditorTitle(page.mode, m);
 
   return (
@@ -457,7 +462,9 @@ function ProjectKnowledgeSheet(
           {stack.length > 1 ? (
             <View className="flex-row">
               <Button
-                label={gt("Back", { $context: "project memory navigation" })}
+                label={gt({
+                  context: "project memory navigation",
+                })`Back`}
                 icon="chevron.left"
                 tone="text"
                 onPress={pop}
@@ -521,11 +528,11 @@ function ProjectKnowledgeSheet(
                 }}
                 onForget={() =>
                   Dialog.confirm({
-                    title: gt("Forget this fact permanently?"),
-                    message: gt(
-                      "Its content, history and every copy sent to agents are removed and cannot be restored. If the fact changed rather than became wrong, supersede it instead.",
-                    ),
-                    confirmText: gt("Forget", { $context: "permanently forget a project fact" }),
+                    title: gt`Forget this fact permanently?`,
+                    message: gt`Its content, history and every copy sent to agents are removed and cannot be restored. If the fact changed rather than became wrong, supersede it instead.`,
+                    confirmText: gt({
+                      context: "permanently forget a project fact",
+                    })`Forget`,
                     destructive: true,
                     onConfirm: () =>
                       void apply({ action: "forget", ...factMutation(inspectedFact) }),
@@ -643,9 +650,7 @@ function RememberEditor(props: {
           kind: "create",
           content: "",
           sources: [{ kind: "user" }],
-          note: gt(
-            "That message can no longer be read, so the fact will be saved as your own assertion.",
-          ),
+          note: gt`That message can no longer be read, so the fact will be saved as your own assertion.`,
         };
   return (
     <ProjectKnowledgeFactEditor

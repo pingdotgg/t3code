@@ -1,3 +1,4 @@
+import { part, plural } from "gt-react-native";
 import { msg, useMessages } from "gt-react-native";
 import { useAtomValue } from "@effect/atom-react";
 import { useIsFocused, useNavigation, type StaticScreenProps } from "@react-navigation/native";
@@ -389,10 +390,23 @@ function HistoryResults(props: { readonly environmentId: EnvironmentId; readonly
   return (
     <View className="gap-3">
       <Text className="text-xs text-foreground-muted">
-        {m(msg("Searched {count, plural, one {# item} other {# items}}{ending}"), {
-          count: paging.examinedItems,
-          ending: paging.status === "searching" ? "…" : ".",
-        })}
+        {m(
+          msg`Searched ${plural(
+            {
+              count: paging.examinedItems,
+            },
+            {
+              one: part`${{
+                count: paging.examinedItems,
+              }} item`,
+              other: part`${{
+                count: paging.examinedItems,
+              }} items`,
+            },
+          )}${{
+            ending: paging.status === "searching" ? "…" : ".",
+          }}`,
+        )}
       </Text>
       {paging.status === "searching" ? (
         <Button label={m(msg("Stop search"))} onPress={() => dispatch({ type: "stop" })} />
@@ -412,10 +426,23 @@ function HistoryResults(props: { readonly environmentId: EnvironmentId; readonly
         >
           <Text className="text-sm font-t3-medium text-foreground">{match.threadTitle}</Text>
           <Text className="text-xs text-foreground-muted">
-            {m(msg("{role} · {count, plural, one {# character} other {# characters}}"), {
-              role: externalHistoryRoleLabel(match.role, m),
-              count: match.totalChars,
-            })}
+            {m(
+              msg`${{
+                role: externalHistoryRoleLabel(match.role, m),
+              }} · ${plural(
+                {
+                  count: match.totalChars,
+                },
+                {
+                  one: part`${{
+                    count: match.totalChars,
+                  }} character`,
+                  other: part`${{
+                    count: match.totalChars,
+                  }} characters`,
+                },
+              )}`,
+            )}
           </Text>
           <Text selectable className="text-sm text-foreground">
             {match.excerpt}
@@ -474,10 +501,13 @@ function HistorySource(props: {
         {externalHistoryRoleLabel(data.role, m)} · {externalHistoryRangeLabel(data, m)}
       </Text>
       <Text selectable className="text-xs text-foreground-muted">
-        {m(msg("Thread {threadId} · Item {itemId}"), {
-          threadId: data.ref.threadId,
-          itemId: props.match.itemId,
-        })}
+        {m(
+          msg`Thread ${{
+            threadId: data.ref.threadId,
+          }} · Item ${{
+            itemId: props.match.itemId,
+          }}`,
+        )}
       </Text>
       <Text selectable className="text-sm text-foreground">
         {data.text}

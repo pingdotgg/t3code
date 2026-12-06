@@ -21,14 +21,22 @@ export function parseCliProxyAddresses(
   for (const address of typed) {
     const origin = normalizeAddress(address);
     if (origin === null) {
-      return { error: resolve(msg('"{address}" is not an http or https address.', { address })) };
+      return {
+        error: resolve(
+          msg`"${{
+            address,
+          }}" is not an http or https address.`,
+        ),
+      };
     }
     addresses.push(origin);
   }
   if (addresses.length > MAX_ADDRESSES) {
     return {
       error: resolve(
-        msg("Enter at most {count} addresses, in order of preference.", { count: MAX_ADDRESSES }),
+        msg`Enter at most ${{
+          count: MAX_ADDRESSES,
+        }} addresses, in order of preference.`,
       ),
     };
   }

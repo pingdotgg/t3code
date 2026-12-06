@@ -172,6 +172,41 @@ const FIXED_COLORS = {
   },
 } as const;
 
+type Rgb = readonly [number, number, number];
+
+function parseHexColor(color: string): Rgb | undefined {
+  if (!/^#[0-9a-f]{6}$/iu.test(color)) return undefined;
+  const channel = (offset: number) => Number.parseInt(color.slice(offset, offset + 2), 16);
+  return [channel(1), channel(3), channel(5)];
+}
+
+function luminance(rgb: Rgb): number {
+  const [r, g, b] = rgb.map((value) => {
+    const scaled = value / 255;
+    return scaled <= 0.04045 ? scaled / 12.92 : ((scaled + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+}
+
+function contrastRatio(a: Rgb, b: Rgb): number {
+  const [first, second] = [luminance(a), luminance(b)];
+  return (Math.max(first, second) + 0.05) / (Math.min(first, second) + 0.05);
+}
+
+/** Moves `color` toward white or black until lines drawn with it reach WCAG's 3:1 on `background`. */
+function graphicColorOn(color: string, background: string): string {
+  const ink = parseHexColor(color);
+  const paper = parseHexColor(background);
+  if (ink === undefined || paper === undefined || contrastRatio(ink, paper) >= 3) return color;
+  const target = contrastRatio([255, 255, 255], paper) >= contrastRatio([0, 0, 0], paper) ? 255 : 0;
+  let mixed = ink;
+  for (let step = 1; step <= 20 && contrastRatio(mixed, paper) < 3; step += 1) {
+    const toward = (value: number) => Math.round(value + ((target - value) * step) / 20);
+    mixed = [toward(ink[0]), toward(ink[1]), toward(ink[2])];
+  }
+  return `#${mixed.map((value) => value.toString(16).padStart(2, "0")).join("")}`;
+}
+
 /** Uses app tokens, except --accent is the brand color rather than a neutral hover surface. */
 export function htmlRenderTheme(
   colors: ThemeColors,
@@ -179,6 +214,7 @@ export function htmlRenderTheme(
   fonts: HtmlRenderFonts = HTML_RENDER_DEFAULT_FONTS,
 ): HtmlRenderTheme {
   const fixed = FIXED_COLORS[appearance];
+  const accent = graphicColorOn(colors.accent, colors.canvas);
   return {
     appearance,
     variables: {
@@ -197,7 +233,7 @@ export function htmlRenderTheme(
       "--ring": colors.focus,
       "--primary": colors.messageAction,
       "--primary-foreground": colors.messageActionForeground,
-      "--accent": colors.accent,
+      "--accent": accent,
       "--accent-foreground": colors.accentForeground,
       "--accent-surface": colors.accentSurface,
       "--accent-surface-foreground": colors.accentSurfaceForeground,
@@ -213,7 +249,7 @@ export function htmlRenderTheme(
       "--info-foreground": fixed.infoForeground,
       "--code-background": colors.codeBackground,
       "--code-foreground": colors.codeForeground,
-      "--chart-1": colors.accent,
+      "--chart-1": accent,
       ...Object.fromEntries(fixed.chart.map((color, index) => [`--chart-${index + 2}`, color])),
       "--radius": "0.625rem",
       "--font-sans": fonts.sans,
@@ -245,6 +281,29 @@ const SIZE_CHANGED_METHOD = "ui/notifications/size-changed";
 const SHORTCUTS_METHOD = "t3/notifications/shortcuts";
 const KEY_DOWN_METHOD = "t3/notifications/keydown";
 const OPEN_IMAGE_METHOD = "t3/notifications/open-image";
+
+export const HTML_RENDER_FULLSCREEN_PARAM = "t3-fullscreen";
+
+// Served with the fullscreen document so previously published pages get the bridge too.
+export const HTML_RENDER_ESCAPE_SCRIPT = `<script>
+if (window.parent !== window) {
+  window.addEventListener("keydown", (event) => {
+    if (!event.isTrusted || event.key !== "Escape" || event.isComposing || event.repeat ||
+        document.fullscreenElement || document.querySelector(":modal")) return;
+    // Register during capture to run after the page's existing bubble listeners.
+    const forward = (bubbled) => {
+      if (bubbled !== event || event.defaultPrevented || event.cancelBubble) return;
+      window.parent.postMessage({
+        jsonrpc: "2.0",
+        method: ${JSON.stringify(KEY_DOWN_METHOD)},
+        params: { key: event.key, code: event.code },
+      }, "*");
+    };
+    window.addEventListener("keydown", forward);
+    setTimeout(() => window.removeEventListener("keydown", forward));
+  }, true);
+}
+</script>`;
 
 export function readHtmlRenderContentHeight(data: unknown): number | undefined {
   if (typeof data !== "object" || data === null) return undefined;

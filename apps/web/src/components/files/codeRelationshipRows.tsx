@@ -24,18 +24,22 @@ function indexedLanguagesSuffix(coverage: ProjectCodeCoverage): string {
 function coverageSummary(coverage: ProjectCodeCoverage, resolve: MessageResolver): string {
   switch (coverage.state) {
     case "complete":
-      return resolve(msg("Static candidates · {files} files indexed{languages}"), {
-        files: coverage.filesIndexed,
-        languages: indexedLanguagesSuffix(coverage),
-      });
+      return resolve(
+        msg`Static candidates · ${{
+          files: coverage.filesIndexed,
+        }} files indexed${{
+          languages: indexedLanguagesSuffix(coverage),
+        }}`,
+      );
     case "partial":
       return resolve(
-        msg("Static candidates · partial coverage, {indexed} of {listed} files indexed{languages}"),
-        {
+        msg`Static candidates · partial coverage, ${{
           indexed: coverage.filesIndexed,
+        }} of ${{
           listed: coverage.filesListed,
+        }} files indexed${{
           languages: indexedLanguagesSuffix(coverage),
-        },
+        }}`,
       );
     case "stale":
       return resolve(msg("Stale · some returned files changed since indexing. Verify in source."));

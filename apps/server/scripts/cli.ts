@@ -10,6 +10,7 @@ import { Command, Flag } from "effect/cli";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import { DEVELOPMENT_ICON_OVERRIDES } from "../../../scripts/lib/brand-assets.ts";
+import { cliAssets } from "../../../scripts/lib/cli-assets.ts";
 import { findEsmImportsOfExternalPackages } from "../../../scripts/lib/cli-executable-imports.ts";
 import { stageProjectMemory } from "../../../scripts/lib/project-memory-build.ts";
 import { stagePstackPack } from "../../../scripts/lib/pstack-build.ts";
@@ -159,7 +160,6 @@ const buildExeCmd = Command.make(
         );
 
       yield* pack("bundle");
-      const cliMainPath = path.join(cliAssetDir, "binMain.mjs");
       yield* pack(linuxArm64 ? "bootstrap" : "1");
 
       const workerOutput = path.join(serverDir, "dist-exe-code-intelligence-worker");
@@ -183,7 +183,8 @@ const buildExeCmd = Command.make(
 
       // Executables reject non-builtin imports even when bundling succeeds; inspect the emitted graph.
       const bootstrapPath = path.join(serverDir, "dist-exe/bin.mjs");
-      for (const bundlePath of [bootstrapPath, cliMainPath]) {
+      const cliModulePaths = Object.values(cliAssets(cliAssetDir));
+      for (const bundlePath of [bootstrapPath, ...cliModulePaths]) {
         const specifiers = findEsmImportsOfExternalPackages(yield* fs.readFileString(bundlePath));
         if (specifiers.length > 0) {
           return yield* new ServerCliExecutableImportError({ bundlePath, specifiers });
@@ -217,7 +218,7 @@ const buildExeCmd = Command.make(
       if (linuxArm64) {
         yield* injectLinuxArm64Sea({
           bundlePath: bootstrapPath,
-          cliAssetPath: cliMainPath,
+          cliAssetDir,
           outputPath: path.join(serverDir, "dist-exe/t3"),
           nodeVersion: rootPackageJson.engines.node,
           verbose: config.verbose,

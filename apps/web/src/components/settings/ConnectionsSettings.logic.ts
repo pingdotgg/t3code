@@ -1,7 +1,7 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import * as DateTime from "effect/DateTime";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
-import { msg } from "gt-react";
+import { msg, plural, part as gtPart } from "gt-react";
 
 import { resolveDesktopPairingUrl, resolveHostedPairingUrl } from "./pairingUrls";
 import { getPairingTokenFromUrl, setPairingTokenOnUrl } from "@t3tools/shared/remote";
@@ -115,7 +115,7 @@ export function resolveLocalVersionStatusLabel(
   if (!state) return resolve(msg("Up to date"));
   if (state.status === "downloading") {
     return state.availableVersion
-      ? resolve(msg("Downloading update {version}", { version: state.availableVersion }))
+      ? resolve(msg`Downloading update ${{ version: state.availableVersion }}`)
       : resolve(msg("Downloading update"));
   }
   const action = resolveDesktopUpdateButtonAction(state);
@@ -126,12 +126,12 @@ export function resolveLocalVersionStatusLabel(
   ) {
     const version = getDesktopUpdateDownloadedVersion(state);
     return version
-      ? resolve(msg("Update {version} downloaded", { version }))
+      ? resolve(msg`Update ${{ version }} downloaded`)
       : resolve(msg("Update downloaded"));
   }
   if (action === "download") {
     return state.availableVersion
-      ? resolve(msg("Update {version} available", { version: state.availableVersion }))
+      ? resolve(msg`Update ${{ version: state.availableVersion }} available`)
       : resolve(msg("Update available"));
   }
   return resolve(msg("Up to date"));
@@ -331,15 +331,23 @@ export function summarizeAuthorizedClients(
 ): string {
   const parts = [
     resolve(
-      msg("{count, plural, one {{count} client} other {{count} clients}}", {
-        count: sessions.length,
-      }),
+      msg`${plural(
+        { count: sessions.length },
+        {
+          one: gtPart`${{ count: sessions.length }} client`,
+          other: gtPart`${{ count: sessions.length }} clients`,
+        },
+      )}`,
     ),
     links.length > 0
       ? resolve(
-          msg("{count, plural, one {{count} pairing link} other {{count} pairing links}}", {
-            count: links.length,
-          }),
+          msg`${plural(
+            { count: links.length },
+            {
+              one: gtPart`${{ count: links.length }} pairing link`,
+              other: gtPart`${{ count: links.length }} pairing links`,
+            },
+          )}`,
         )
       : null,
   ];

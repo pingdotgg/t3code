@@ -229,6 +229,7 @@ export function subagentStopNotice(
       { readonly type: "system_notice" | "run_interrupt_result" }
     > =>
       ids.includes(item.id) &&
+      item.status !== "cancelled" &&
       (item.type === "system_notice" || item.type === "run_interrupt_result"),
   );
 }

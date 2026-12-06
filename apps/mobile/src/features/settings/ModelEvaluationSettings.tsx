@@ -173,29 +173,30 @@ function EnvironmentEvaluationSettings(props: {
     const result = await update({ environmentId, input: { patch } });
     setSaving(false);
     if (result._tag === "Failure")
-      Dialog.alert(
-        gt("Could not save model evaluations"),
-        String(squashAtomCommandFailure(result)),
-      );
+      Dialog.alert(gt`Could not save model evaluations`, String(squashAtomCommandFailure(result)));
   };
   const disabledFor = (key: string) => readOnly || isManagedSettingPath(config.managedPolicy, key);
   const actions: MenuAction[] = [
     {
       id: "default",
-      title: gt("Use text generation model"),
+      title: gt`Use text generation model`,
       state: settings.modelEvaluationModelSelection === null ? "on" : undefined,
     },
     ...buildModelMenuActions(groupByProvider(models), selection),
   ];
   return (
-    <SettingsSection title={gt("Model evaluations · {environment}", { environment: label })}>
+    <SettingsSection
+      title={gt`Model evaluations · ${{
+        environment: label,
+      }}`}
+    >
       <SettingsSwitchRow
         icon="flask"
-        label={gt("Blind model evaluations")}
+        label={gt`Blind model evaluations`}
         subtitle={
           props.projectSelected
-            ? gt("Environment-wide setting. Select all projects to change it.")
-            : gt("Each evaluation uses an additional model call.")
+            ? gt`Environment-wide setting. Select all projects to change it.`
+            : gt`Each evaluation uses an additional model call.`
         }
         value={settings.enableModelEvaluations}
         disabled={
@@ -207,7 +208,7 @@ function EnvironmentEvaluationSettings(props: {
         }}
       />
       <EvaluationMenu
-        label={gt("Judge model")}
+        label={gt`Judge model`}
         value={modelEvaluationSelectionLabel(selection)}
         disabled={disabledFor("modelEvaluationModelSelection")}
         actions={actions}
@@ -230,7 +231,7 @@ function EnvironmentEvaluationSettings(props: {
             </Text>
           ) : null}
           <Button
-            label={apiModelsLoading ? gt("Loading API models…") : gt("Refresh API models")}
+            label={apiModelsLoading ? gt`Loading API models…` : gt`Refresh API models`}
             tone="text"
             disabled={apiModelsLoading}
             onPress={refreshApiModels}
@@ -243,8 +244,8 @@ function EnvironmentEvaluationSettings(props: {
         </Text>
       ) : null}
       <EvaluationMenu
-        label={gt("Project guidance")}
-        value={project?.title ?? gt("Choose a project")}
+        label={gt`Project guidance`}
+        value={project?.title ?? gt`Choose a project`}
         disabled={props.projectSelected || projects.length === 0}
         actions={projects.map((item) => ({
           id: item.id,
@@ -326,26 +327,28 @@ function ProjectEvaluationReport(props: {
     });
     setClearing(false);
     if (result._tag === "Failure")
-      Dialog.alert(gt("Could not clear evaluations"), String(squashAtomCommandFailure(result)));
+      Dialog.alert(gt`Could not clear evaluations`, String(squashAtomCommandFailure(result)));
   };
   return (
     <View className="gap-3 px-4 py-3">
       <View className="flex-row flex-wrap gap-2">
         <Button
-          label={gt("Refresh")}
+          label={gt`Refresh`}
           tone="secondary"
           disabled={clearing || query.isPending}
           onPress={query.refresh}
         />
         <Button
-          label={gt("Clear history")}
+          label={gt`Clear history`}
           tone="text"
           disabled={!canClear || clearing || query.isPending || !query.data?.records.length}
           onPress={() =>
             Dialog.confirm({
-              title: gt("Clear evaluations for {project}?", { project: props.projectTitle }),
-              message: gt("This deletes this project's saved scores and learned guidance."),
-              confirmText: gt("Clear history"),
+              title: gt`Clear evaluations for ${{
+                project: props.projectTitle,
+              }}?`,
+              message: gt`This deletes this project's saved scores and learned guidance.`,
+              confirmText: gt`Clear history`,
               destructive: true,
               onConfirm: () => void clearHistory(),
             })
@@ -388,8 +391,12 @@ function ProjectEvaluationReport(props: {
             <Button
               label={
                 showHistory
-                  ? gt("Hide recent evaluations ({count})", { count: query.data.records.length })
-                  : gt("Show recent evaluations ({count})", { count: query.data.records.length })
+                  ? gt`Hide recent evaluations (${{
+                      count: query.data.records.length,
+                    }})`
+                  : gt`Show recent evaluations (${{
+                      count: query.data.records.length,
+                    }})`
               }
               tone="text"
               onPress={() => setShowHistory(!showHistory)}
@@ -443,10 +450,11 @@ function GuidanceCard({ guidance }: { guidance: ModelEvaluationGuidance }) {
           {guidance.scope}
         </Text>
         <Text className="text-xs text-foreground-muted">
-          {gt("{count} scored · {confidence}", {
+          {gt`${{
             count: guidance.sampleCount,
+          }} scored · ${{
             confidence: guidance.confidence,
-          })}
+          }}`}
         </Text>
       </RowPressable>
       {expanded ? (
@@ -459,33 +467,34 @@ function GuidanceCard({ guidance }: { guidance: ModelEvaluationGuidance }) {
           </Text>
           {modelEvaluationScoreRows(guidance, messages).map((score) => (
             <Text key={score.key} className="text-sm text-foreground">
-              {gt("{label}: {value} ({count} scored)", {
+              {gt`${{
                 label: score.label,
+              }}: ${{
                 value: score.value,
+              }} (${{
                 count: score.count,
-              })}
+              }} scored)`}
             </Text>
           ))}
           <Text className="text-xs text-foreground-muted">
-            {gt("{count} observations lacked sufficient evidence.", {
+            {gt`${{
               count: guidance.insufficientEvidenceCount,
-            })}
+            }} observations lacked sufficient evidence.`}
           </Text>
           {guidance.sampleCount > 0 ? (
             <Text className="text-xs text-foreground-muted">
-              {gt(
-                "Observed prompt lengths: {min}–{max} characters (median {median}); this is not a context-window limit.",
-                {
-                  min: guidance.promptChars.min.toLocaleString(),
-                  max: guidance.promptChars.max.toLocaleString(),
-                  median: Math.round(guidance.promptChars.median).toLocaleString(),
-                },
-              )}
+              {gt`Observed prompt lengths: ${{
+                min: guidance.promptChars.min.toLocaleString(),
+              }}–${{
+                max: guidance.promptChars.max.toLocaleString(),
+              }} characters (median ${{
+                median: Math.round(guidance.promptChars.median).toLocaleString(),
+              }}); this is not a context-window limit.`}
             </Text>
           ) : null}
-          <ObservationList title={gt("Observed strengths")} items={guidance.strengths} />
-          <ObservationList title={gt("Observed limitations")} items={guidance.weaknesses} />
-          <ObservationList title={gt("Prompting guidance")} items={guidance.promptAdvice} />
+          <ObservationList title={gt`Observed strengths`} items={guidance.strengths} />
+          <ObservationList title={gt`Observed limitations`} items={guidance.weaknesses} />
+          <ObservationList title={gt`Prompting guidance`} items={guidance.promptAdvice} />
         </View>
       ) : null}
     </View>

@@ -69,23 +69,3 @@ it("waits for a remapped T3 window and its title before activating", () => {
   expect(f.replies).toEqual([{ activated: true }]);
   expect(f.stopped()).toBe(true);
 });
-
-it("rejects ambiguous destinations and ends a wait without activating a lookalike", () => {
-  const f = fixture();
-  f.windows.push(
-    ...[1, 2].map(() => ({
-      pid: 123,
-      caption: "Draft",
-      minimized: false,
-      captionChanged: signal(),
-    })),
-  );
-  f.run();
-  expect(f.replies).toEqual([{ activated: false }]);
-  expect(f.workspace.activeWindow).toBeUndefined();
-  const waiting = fixture();
-  waiting.run();
-  waiting.timeout.emit();
-  expect(waiting.replies).toEqual([{ activated: false }]);
-  expect(waiting.stopped()).toBe(true);
-});

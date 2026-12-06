@@ -30,7 +30,9 @@ function SeatChip(props: { threadRef: ScopedThreadRef; seat: ThreadGroupSeat }) 
           <Button
             variant="ghost"
             size="compact"
-            aria-label={gt("{label}, group member", { label: seat.label })}
+            aria-label={gt`${{
+              label: seat.label,
+            }}, group member`}
           />
         }
       >
@@ -40,7 +42,7 @@ function SeatChip(props: { threadRef: ScopedThreadRef; seat: ThreadGroupSeat }) 
         <MenuItem
           onClick={() => useRightPanelStore.getState().openThread(threadRef, seat.threadId)}
         >
-          {gt("Open work")}
+          {gt`Open work`}
         </MenuItem>
         <MenuItem
           disabled={!canRemove}
@@ -50,13 +52,15 @@ function SeatChip(props: { threadRef: ScopedThreadRef; seat: ThreadGroupSeat }) 
               input: { threadId: threadRef.threadId, seatThreadId: seat.threadId },
             }).then((result) =>
               reportGroupCommandFailure(
-                gt("Could not remove {label}", { label: seat.label }),
+                gt`Could not remove ${{
+                  label: seat.label,
+                }}`,
                 result,
               ),
             )
           }
         >
-          {gt("Remove")}
+          {gt`Remove`}
         </MenuItem>
       </MenuPopup>
     </Menu>
@@ -88,7 +92,9 @@ export function GroupRosterBar(props: { threadRef: ScopedThreadRef; group: Threa
             <StarIcon className="size-3 fill-current" aria-hidden />
             <span aria-hidden>{group.primary.label}</span>
             <span className="sr-only">
-              {gt("{label}, primary", { label: group.primary.label })}
+              {gt`${{
+                label: group.primary.label,
+              }}, primary`}
             </span>
           </span>
           {seats.map((seat) => (
@@ -98,7 +104,7 @@ export function GroupRosterBar(props: { threadRef: ScopedThreadRef; group: Threa
             <Button
               variant="ghost-muted"
               size="icon-xs"
-              aria-label={gt("Invite a model")}
+              aria-label={gt`Invite a model`}
               onClick={() => requestGroupInvite(threadRef)}
             >
               <PlusIcon />
@@ -114,16 +120,18 @@ export function GroupRosterBar(props: { threadRef: ScopedThreadRef; group: Threa
               void endGroup({
                 environmentId: threadRef.environmentId,
                 input: { threadId: threadRef.threadId },
-              }).then((result) => reportGroupCommandFailure(gt("Could not end the group"), result))
+              }).then((result) => reportGroupCommandFailure(gt`Could not end the group`, result))
             }
           >
-            {gt("End group · Continue with {label}", { label: group.primary.label })}
+            {gt`End group · Continue with ${{
+              label: group.primary.label,
+            }}`}
           </Button>
         </ComposerBanner.Actions>
       </ComposerBanner.Row>
       {unanswered ? (
         <p className="px-2 pb-1 text-muted-foreground" role="status">
-          {gt("A member has unanswered replies. Any message continues.")}
+          {gt`A member has unanswered replies. Any message continues.`}
         </p>
       ) : null}
     </ComposerBanner.Root>

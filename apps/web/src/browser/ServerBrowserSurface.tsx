@@ -121,7 +121,7 @@ async function copyPageText(text: string) {
       type: "info",
       title: m(msg("The page copied text")),
       actionProps: {
-        children: m(msg("Copy", { $context: "verb, copies text to the clipboard" })),
+        children: m(msg({ context: "verb, copies text to the clipboard" })`Copy`),
         onClick: () => {
           toastManager.close(id);
           void navigator.clipboard.writeText(text).catch(() => undefined);
@@ -134,9 +134,9 @@ async function copyPageText(text: string) {
 function offerDownload(download: PreviewStreamDownload) {
   const id = toastManager.add({
     type: "info",
-    title: m(msg("Downloaded {fileName}", { fileName: download.fileName })),
+    title: m(msg`Downloaded ${{ fileName: download.fileName }}`),
     actionProps: {
-      children: m(msg("Save", { $context: "verb, saves a downloaded file" })),
+      children: m(msg({ context: "verb, saves a downloaded file" })`Save`),
       onClick: () => {
         toastManager.close(id);
         const anchor = document.createElement("a");
@@ -204,7 +204,7 @@ export function ServerBrowserSurface(props: {
     void uploadPreviewStreamFiles(chooser, files).catch((cause: unknown) =>
       toastManager.add({
         type: "error",
-        title: gt("Could not send the files to the page"),
+        title: gt`Could not send the files to the page`,
         description: thrownErrorMessage(cause, m) ?? undefined,
       }),
     );
@@ -818,7 +818,7 @@ export function ServerBrowserSurface(props: {
           <embed
             src={pdfUrl}
             type="application/pdf"
-            title={gt("PDF document")}
+            title={gt`PDF document`}
             className="absolute inset-0 z-10 size-full border-0"
           />
         ) : null}
@@ -841,8 +841,8 @@ export function ServerBrowserSurface(props: {
         {/* Pin top-left to avoid focus scrolling; 16px prevents iOS focus zoom. */}
         <textarea
           ref={inputRef}
-          aria-label={gt("Browser page")}
-          aria-description={gt("Press Shift+Escape to leave the browser page.")}
+          aria-label={gt`Browser page`}
+          aria-description={gt`Press Shift+Escape to leave the browser page.`}
           autoCapitalize="off"
           autoComplete="off"
           autoCorrect="off"
@@ -874,7 +874,7 @@ export function ServerBrowserSurface(props: {
               align="start"
               sideOffset={0}
               finalFocus={inputRef}
-              aria-label={gt("Page select options")}
+              aria-label={gt`Page select options`}
             >
               <MenuRadioGroup
                 value={selectMenu.selectedIndex}
@@ -913,7 +913,7 @@ export function ServerBrowserSurface(props: {
           <div
             className="absolute inset-x-2 top-2 z-10 flex flex-col gap-2 rounded-lg border border-border bg-background p-3 shadow-lg"
             role="dialog"
-            aria-label={gt("Choose files for the page")}
+            aria-label={gt`Choose files for the page`}
           >
             <p className="text-sm">
               {fileChooser.multiple ? (
@@ -948,14 +948,14 @@ export function ServerBrowserSurface(props: {
           <div
             className="absolute inset-x-2 top-2 z-10 flex flex-col gap-2 rounded-lg border border-border bg-background p-3 shadow-lg"
             role="dialog"
-            aria-label={gt("Browser dialog")}
+            aria-label={gt`Browser dialog`}
           >
             <p className="break-words text-sm">{control.dialog.message}</p>
             {control.controller === "you" ? (
               <>
                 {control.dialog.type === "prompt" ? (
                   <Input
-                    aria-label={gt("Dialog response")}
+                    aria-label={gt`Dialog response`}
                     value={promptText}
                     onChange={(event) => setPromptText(event.target.value)}
                   />
@@ -965,15 +965,15 @@ export function ServerBrowserSurface(props: {
                     <Input
                       key={control.dialog.authChallengeId}
                       ref={focusAuthUsername}
-                      aria-label={gt("Username")}
-                      placeholder={gt("Username")}
+                      aria-label={gt`Username`}
+                      placeholder={gt`Username`}
                       autoComplete="off"
                       value={promptText}
                       onChange={(event) => setPromptText(event.target.value)}
                     />
                     <Input
-                      aria-label={gt("Password")}
-                      placeholder={gt("Password")}
+                      aria-label={gt`Password`}
+                      placeholder={gt`Password`}
                       type="password"
                       autoComplete="off"
                       value={password}

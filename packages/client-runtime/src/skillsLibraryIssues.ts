@@ -1,6 +1,7 @@
+import { part, plural } from "gt-i18n";
 import type { SkillsLibraryStatus } from "@t3tools/contracts";
 import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 
 export interface SkillsLibraryIssue {
   readonly key: string;
@@ -12,7 +13,7 @@ export interface SkillsLibraryIssue {
 
 export function skillsLibraryIssues(
   status: SkillsLibraryStatus,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): SkillsLibraryIssue[] {
   return [
     ...status.conflicts.map((conflict) =>
@@ -39,12 +40,16 @@ export function skillsLibraryIssues(
     ...status.nameMismatches.map((mismatch) => ({
       key: `name:${mismatch.name}`,
       name: mismatch.name,
-      kind: resolve(msg('Named "{name}" in SKILL.md', { name: mismatch.frontmatterName })),
+      kind: resolve(
+        msg`Named "${{
+          name: mismatch.frontmatterName,
+        }}" in SKILL.md`,
+      ),
       paths: [],
       guidance: resolve(
-        msg('Some providers use the folder name and others use "{name}".', {
+        msg`Some providers use the folder name and others use "${{
           name: mismatch.frontmatterName,
-        }),
+        }}".`,
       ),
     })),
   ];
@@ -52,22 +57,42 @@ export function skillsLibraryIssues(
 
 export function skillsLibraryIssueSummary(
   status: SkillsLibraryStatus,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): string | null {
   const parts = [
     status.conflicts.length === 0
       ? null
       : resolve(
-          msg("{count, plural, one {{count} conflict} other {{count} conflicts}}", {
-            count: status.conflicts.length,
-          }),
+          msg`${plural(
+            {
+              count: status.conflicts.length,
+            },
+            {
+              one: part`${{
+                count: status.conflicts.length,
+              }} conflict`,
+              other: part`${{
+                count: status.conflicts.length,
+              }} conflicts`,
+            },
+          )}`,
         ),
     status.nameMismatches.length === 0
       ? null
       : resolve(
-          msg("{count, plural, one {{count} name mismatch} other {{count} name mismatches}}", {
-            count: status.nameMismatches.length,
-          }),
+          msg`${plural(
+            {
+              count: status.nameMismatches.length,
+            },
+            {
+              one: part`${{
+                count: status.nameMismatches.length,
+              }} name mismatch`,
+              other: part`${{
+                count: status.nameMismatches.length,
+              }} name mismatches`,
+            },
+          )}`,
         ),
   ].filter((part) => part !== null);
   return parts.length === 0 ? null : parts.join(" · ");

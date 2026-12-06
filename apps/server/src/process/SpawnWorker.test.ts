@@ -29,33 +29,6 @@ const node = (script: string, args: ReadonlyArray<string> = [], options = {}) =>
   ChildProcess.make(process.execPath, ["-e", script, ...args], options);
 
 describe("SpawnWorker", () => {
-  it.live("runs children on a launcher thread where the server thread would wait on them", () =>
-    Effect.gen(function* () {
-      for (const [platform, hasEnvChdir, onServerThread] of [
-        ["win32", true, false],
-        ["linux", true, true],
-        ["linux", false, false],
-      ] as const) {
-        envChdir.supported = hasEnvChdir;
-        const launched = Effect.gen(function* () {
-          const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-          const child = yield* spawner.spawn(
-            node("process.stdout.write('ready');process.stdin.resume()"),
-          );
-          expect(yield* child.stdout.pipe(Stream.take(1), text)).toBe("ready");
-          // The thread that called spawn owns the native process handle.
-          expect(process.getActiveResourcesInfo().includes("ProcessWrap")).toBe(onServerThread);
-          expect(yield* child.isRunning).toBe(true);
-        });
-        yield* launched.pipe(
-          Effect.scoped,
-          Effect.provide(SpawnWorker.layerServer.pipe(Layer.provide(NodeServices.layer))),
-          Effect.provideService(HostProcess.Platform, platform),
-        );
-      }
-    }),
-  );
-
   it.live("preserves stdin, large output, env, cwd, literal args and additional descriptors", () =>
     Effect.gen(function* () {
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;

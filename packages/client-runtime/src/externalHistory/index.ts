@@ -1,3 +1,4 @@
+import { num } from "gt-i18n";
 import {
   type ExternalHistoryMatch,
   type ExternalHistorySource,
@@ -6,7 +7,7 @@ import {
 } from "@t3tools/contracts";
 import type { Atom } from "effect/reactivity";
 import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import { createEnvironmentRpcQueryAtomFamily } from "../state/runtime.ts";
 
@@ -29,14 +30,18 @@ export function externalHistoryRangeLabel(
     readonly text: string;
     readonly totalChars: number;
   },
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): string {
   const start = source.text.length === 0 ? source.textOffset : source.textOffset + 1;
-  return resolve(msg("Characters {start, number}–{end, number} of {total, number}"), {
-    start,
-    end: source.textOffset + source.text.length,
-    total: source.totalChars,
-  });
+  return resolve(
+    msg`Characters ${num({
+      start,
+    })}–${num({
+      end: source.textOffset + source.text.length,
+    })} of ${num({
+      total: source.totalChars,
+    })}`,
+  );
 }
 
 export function externalHistorySearchFilters(
@@ -53,7 +58,7 @@ export function externalHistorySearchFilters(
 
 export function externalHistorySourceStatusLabel(
   status: ExternalHistorySource["status"],
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): string {
   return resolve(
     {
@@ -66,7 +71,7 @@ export function externalHistorySourceStatusLabel(
 
 export function externalHistoryRoleLabel(
   role: ExternalHistoryMatch["role"],
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): string {
   return resolve({ user: msg("User"), assistant: msg("Assistant"), tool: msg("Tool") }[role]);
 }

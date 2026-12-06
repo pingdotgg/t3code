@@ -173,11 +173,15 @@ function useFactGroup(target: ProjectSearchTarget, query: string | null): GroupS
               value: `fact:${fact.id}`,
               searchTerms: [],
               title: <HighlightedTerms text={fact.content} terms={terms} />,
-              description: m(msg("{kind} · {status} · trust {trust}"), {
-                kind: m(FACT_KIND_LABEL[fact.kind]),
-                status: fact.status,
-                trust: fact.trust.toFixed(2),
-              }),
+              description: m(
+                msg`${{
+                  kind: m(FACT_KIND_LABEL[fact.kind]),
+                }} · ${{
+                  status: fact.status,
+                }} · trust ${{
+                  trust: fact.trust.toFixed(2),
+                }}`,
+              ),
               icon: <BrainIcon className={ITEM_ICON_CLASS} />,
               run: async () => {
                 openProjectMemory({
@@ -337,9 +341,19 @@ function useSymbolGroups(target: ProjectSearchTarget, query: string | null): Sym
       kind: "action" as const,
       value: `explore:${symbol.id}`,
       searchTerms: [],
-      title: m(msg("Explore {name}"), { name: symbol.name }),
+      title: m(
+        msg`Explore ${{
+          name: symbol.name,
+        }}`,
+      ),
       description: (
-        <Snippet>{m(msg("Callers and callees · {path}"), { path: symbol.path })}</Snippet>
+        <Snippet>
+          {m(
+            msg`Callers and callees · ${{
+              path: symbol.path,
+            }}`,
+          )}
+        </Snippet>
       ),
       icon: <NetworkIcon className={ITEM_ICON_CLASS} />,
       run: async () => {
@@ -448,9 +462,11 @@ export function OpenProjectSearchPalette(props: {
       escapeLabel={m(msg("Back"))}
       footerActionLabel={m(msg("Open"))}
       inputProps={{
-        placeholder: m(msg("Search {project} facts, conversations, and symbols…"), {
-          project: props.target.projectName,
-        }),
+        placeholder: m(
+          msg`Search ${{
+            project: props.target.projectName,
+          }} facts, conversations, and symbols…`,
+        ),
         maxLength: MAX_QUERY_LENGTH,
       }}
       mode="none"

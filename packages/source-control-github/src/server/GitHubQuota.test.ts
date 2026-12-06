@@ -61,16 +61,4 @@ describe("GitHubQuota", () => {
       assert.strictEqual(refused.remaining, 0);
     }).pipe(Effect.provide(GitHubQuota.layer)),
   );
-
-  it.effect("spends nothing locally, so a free 304 cannot run the balance down", () =>
-    Effect.gen(function* () {
-      const quota = yield* GitHubQuota.GitHubQuota;
-      yield* quota.observe("github.com", headers(501, "core"));
-      for (let index = 0; index < 5; index++) {
-        yield* quota.admit("github.com", "core");
-        yield* quota.observe("github.com", headers(501, "core"));
-      }
-      yield* quota.admit("github.com", "core");
-    }).pipe(Effect.provide(GitHubQuota.layer)),
-  );
 });

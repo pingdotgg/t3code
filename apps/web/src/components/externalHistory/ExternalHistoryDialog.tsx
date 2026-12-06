@@ -1,3 +1,4 @@
+import { part, plural } from "gt-react";
 import { msg, useMessages } from "gt-react";
 import { useAtomValue } from "@effect/atom-react";
 import {
@@ -406,10 +407,23 @@ function HistoryResults(props: { readonly environmentId: EnvironmentId; readonly
   return (
     <div className="flex flex-col gap-3">
       <p className="text-muted-foreground text-xs">
-        {m(msg("Searched {count, plural, one {# item} other {# items}}{ending}"), {
-          count: paging.examinedItems,
-          ending: paging.status === "searching" ? "…" : ".",
-        })}
+        {m(
+          msg`Searched ${plural(
+            {
+              count: paging.examinedItems,
+            },
+            {
+              one: part`${{
+                count: paging.examinedItems,
+              }} item`,
+              other: part`${{
+                count: paging.examinedItems,
+              }} items`,
+            },
+          )}${{
+            ending: paging.status === "searching" ? "…" : ".",
+          }}`,
+        )}
       </p>
       {paging.status === "searching" ? (
         <div>
@@ -435,10 +449,23 @@ function HistoryResults(props: { readonly environmentId: EnvironmentId; readonly
         >
           <h3 className="text-sm font-medium">{match.threadTitle}</h3>
           <p className="text-muted-foreground text-xs">
-            {m(msg("{role} · {count, plural, one {# character} other {# characters}}"), {
-              role: externalHistoryRoleLabel(match.role, m),
-              count: match.totalChars,
-            })}
+            {m(
+              msg`${{
+                role: externalHistoryRoleLabel(match.role, m),
+              }} · ${plural(
+                {
+                  count: match.totalChars,
+                },
+                {
+                  one: part`${{
+                    count: match.totalChars,
+                  }} character`,
+                  other: part`${{
+                    count: match.totalChars,
+                  }} characters`,
+                },
+              )}`,
+            )}
           </p>
           <p className="max-h-48 overflow-auto whitespace-pre-wrap break-words text-sm">
             {match.excerpt}
@@ -507,10 +534,13 @@ function HistorySource(props: {
         {externalHistoryRoleLabel(data.role, m)} · {externalHistoryRangeLabel(data, m)}
       </p>
       <p className="break-all text-muted-foreground text-xs">
-        {m(msg("Thread {threadId} · Item {itemId}"), {
-          threadId: data.ref.threadId,
-          itemId: props.match.itemId,
-        })}
+        {m(
+          msg`Thread ${{
+            threadId: data.ref.threadId,
+          }} · Item ${{
+            itemId: props.match.itemId,
+          }}`,
+        )}
       </p>
       <pre className="max-h-96 overflow-auto whitespace-pre-wrap break-words rounded-md border p-3 text-sm">
         {data.text}

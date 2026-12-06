@@ -43,7 +43,11 @@ export function ThreadGroupBar({ thread }: { readonly thread: EnvironmentThreadS
         <ScrollView className="min-w-0 flex-1" horizontal showsHorizontalScrollIndicator={false}>
           <View className="flex-row items-center gap-2">
             <Text
-              accessibilityLabel={m(msg("{name}, primary"), { name: group.primary.label })}
+              accessibilityLabel={m(
+                msg`${{
+                  name: group.primary.label,
+                }}, primary`,
+              )}
               className="text-xs font-t3-medium text-foreground"
             >
               ★ {group.primary.label}
@@ -71,7 +75,11 @@ export function ThreadGroupBar({ thread }: { readonly thread: EnvironmentThreadS
                         input: { threadId: thread.id, seatThreadId: seat.threadId },
                       }).then((result) =>
                         alertGroupCommandFailure(
-                          m(msg("Could not remove {name}"), { name: seat.label }),
+                          m(
+                            msg`Could not remove ${{
+                              name: seat.label,
+                            }}`,
+                          ),
                           result,
                         ),
                       );
@@ -79,9 +87,11 @@ export function ThreadGroupBar({ thread }: { readonly thread: EnvironmentThreadS
                 >
                   <Pressable
                     accessibilityRole="button"
-                    accessibilityLabel={m(msg("{name}, group member actions"), {
-                      name: seat.label,
-                    })}
+                    accessibilityLabel={m(
+                      msg`${{
+                        name: seat.label,
+                      }}, group member actions`,
+                    )}
                     className="rounded-full border border-border bg-subtle px-3 py-2"
                   >
                     <Text className="text-xs text-foreground">{seat.label}</Text>
@@ -98,7 +108,11 @@ export function ThreadGroupBar({ thread }: { readonly thread: EnvironmentThreadS
               : []),
             {
               id: "end",
-              title: m(msg("End group · Continue with {name}"), { name: group.primary.label }),
+              title: m(
+                msg`End group · Continue with ${{
+                  name: group.primary.label,
+                }}`,
+              ),
               image: "rectangle.portrait.and.arrow.right",
               attributes: { disabled: !canEnd },
             },

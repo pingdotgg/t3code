@@ -1,3 +1,4 @@
+import { part, plural } from "gt-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   ClientSettingsSchema,
@@ -16,6 +17,7 @@ import {
   type ServerSettingsPatch,
 } from "@t3tools/contracts";
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
+import { resolveServerBackgroundActivitySettings } from "@t3tools/shared/backgroundActivitySettings";
 import {
   clearProjectSettingsOverrides,
   resolveProjectSettings,
@@ -201,6 +203,16 @@ export function resolveScopedSettingsTargets(
   );
 }
 
+export function scopedSettingsTargetMember(
+  scope: ResolvedSettingsScope,
+  target: Pick<ScopedSettingsTarget, "environmentId" | "projectId">,
+) {
+  if (scope.kind !== "project" && scope.kind !== "checkout") return undefined;
+  return scope.members.find(
+    (member) => member.environmentId === target.environmentId && member.id === target.projectId,
+  );
+}
+
 export function scopedSettingsAreMixed(
   targets: readonly Pick<ScopedSettingsTarget, "settings">[],
   keys: readonly (keyof ServerSettings)[],
@@ -226,16 +238,24 @@ export function scopedAssistedLearningUnavailableReason(
   const labels = unsupported.map((environment) => environment.label).join(", ");
   return unsupported.length < environments.length
     ? resolve(
-        msg(
-          "Automatic memory is supported on only some selected environments. Update T3 Code on {labels}, or select a supported environment.",
-        ),
-        { labels },
+        msg`Automatic memory is supported on only some selected environments. Update T3 Code on ${{
+          labels,
+        }}, or select a supported environment.`,
       )
     : resolve(
-        msg(
-          "{count, plural, =1 {Automatic memory is not supported on {labels}. Update T3 Code on that environment.} other {Automatic memory is not supported on {labels}. Update T3 Code on those environments.}}",
-        ),
-        { count: unsupported.length, labels },
+        msg`${plural(
+          {
+            count: unsupported.length,
+          },
+          {
+            "=1": part`Automatic memory is not supported on ${{
+              labels,
+            }}. Update T3 Code on that environment.`,
+            other: part`Automatic memory is not supported on ${{
+              labels,
+            }}. Update T3 Code on those environments.`,
+          },
+        )}`,
       );
 }
 
@@ -249,9 +269,11 @@ export function scopedMemoryCurationUnavailableReason(
   );
   return unsupported.length === 0
     ? null
-    : resolve(msg("Memory curation needs a newer T3 Code server on {labels}."), {
-        labels: unsupported.map((environment) => environment.label).join(", "),
-      });
+    : resolve(
+        msg`Memory curation needs a newer T3 Code server on ${{
+          labels: unsupported.map((environment) => environment.label).join(", "),
+        }}.`,
+      );
 }
 
 /**
@@ -399,14 +421,17 @@ export function planScopedSettingsPatch(
               const effective = resolveProjectSettings(settings, projectId).settings;
               const next: Record<string, unknown> = { ...current };
               for (const [key, value] of Object.entries<unknown>(serverPatch)) {
-                if (key === "worktreeCleanup" && serverPatch.worktreeCleanup?.mode === "custom") {
-                  next[key] = {
-                    mode: "custom",
-                    rules: {
-                      ...resolveWorktreeCleanup(settings, projectId),
-                      ...serverPatch.worktreeCleanup.rules,
-                    },
-                  };
+                if (key === "worktreeCleanup" && serverPatch.worktreeCleanup != null) {
+                  next[key] =
+                    serverPatch.worktreeCleanup.mode === "custom"
+                      ? {
+                          mode: "custom",
+                          rules: {
+                            ...resolveWorktreeCleanup(settings, projectId),
+                            ...serverPatch.worktreeCleanup.rules,
+                          },
+                        }
+                      : { mode: "off" };
                   continue;
                 }
                 // Inherit sends null; remove overrides whose keys cannot store null.
@@ -488,7 +513,7 @@ export function planScopedSettingsPatch(
                 ),
               )
             : scope.kind === "environment"
-              ? m(msg("Connect {environment} to save this setting.", { environment: scope.label }))
+              ? m(msg`Connect ${{ environment: scope.label }} to save this setting.`)
               : m(msg("Connect an environment to save this setting."));
   return { clientPatch, hasClientWrite, serverWrites, unavailableReason };
 }
@@ -594,15 +619,33 @@ function writeWasDropped(value: unknown, before: unknown, saved: unknown): boole
 /** Older servers silently drop unknown keys; report them so rows cannot stay mixed forever. */
 function droppedSettingKeys(write: ScopedServerWrite, saved: ServerSettings | undefined) {
   if (saved === undefined) return [];
-  return Object.entries(write.patch).flatMap(([key, value]) =>
-    writeWasDropped(
+  return Object.entries(write.patch).flatMap(([key, value]) => {
+    if (key === "backgroundActivity" && write.patch.backgroundActivity !== undefined) {
+      // Servers normalize this object, so compare effective values rather than the raw patch.
+      const before = resolveServerBackgroundActivitySettings(write.previous);
+      const expected = resolveServerBackgroundActivitySettings(
+        applyServerSettingsPatch(write.previous, {
+          backgroundActivity: write.patch.backgroundActivity,
+        }),
+      );
+      const after = resolveServerBackgroundActivitySettings(saved);
+      const fields = Object.keys(before) as Array<keyof typeof before>;
+      return fields.some(
+        (field) =>
+          !Equal.equals(expected[field], before[field]) &&
+          Equal.equals(after[field], before[field]),
+      )
+        ? [key]
+        : [];
+    }
+    return writeWasDropped(
       value,
       write.previous[key as keyof ServerSettings],
       saved[key as keyof ServerSettings],
     )
       ? [key]
-      : [],
-  );
+      : [];
+  });
 }
 
 type ScopedSettingsPlan = ReturnType<typeof planScopedSettingsPatch>;

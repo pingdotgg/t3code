@@ -1,3 +1,4 @@
+import { part, plural } from "gt-react";
 import { useAtomValue } from "@effect/atom-react";
 import { isLikelyTestPath } from "@t3tools/shared/testPaths";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
@@ -102,9 +103,21 @@ function relationLocations(
           detail:
             hops === null
               ? resolve(msg("static"))
-              : resolve(msg("{count, plural, one {{count} hop} other {{count} hops}} · static"), {
-                  count: hops,
-                }),
+              : resolve(
+                  msg`${plural(
+                    {
+                      count: hops,
+                    },
+                    {
+                      one: part`${{
+                        count: hops,
+                      }} hop`,
+                      other: part`${{
+                        count: hops,
+                      }} hops`,
+                    },
+                  )} · static`,
+                ),
           isTest: true,
         },
       ];
@@ -141,12 +154,37 @@ function relationLocations(
           line,
           detail: grade
             ? resolve(
-                msg("{count, plural, one {{count} symbol} other {{count} symbols}} · {grade}"),
-                { count, grade: resolve(GRADE_LABEL[grade]) },
+                msg`${plural(
+                  {
+                    count,
+                  },
+                  {
+                    one: part`${{
+                      count,
+                    }} symbol`,
+                    other: part`${{
+                      count,
+                    }} symbols`,
+                  },
+                )} · ${{
+                  grade: resolve(GRADE_LABEL[grade]),
+                }}`,
               )
-            : resolve(msg("{count, plural, one {{count} symbol} other {{count} symbols}}"), {
-                count,
-              }),
+            : resolve(
+                msg`${plural(
+                  {
+                    count,
+                  },
+                  {
+                    one: part`${{
+                      count,
+                    }} symbol`,
+                    other: part`${{
+                      count,
+                    }} symbols`,
+                  },
+                )}`,
+              ),
           isTest: isLikelyTestPath(path),
         };
       })
@@ -227,7 +265,11 @@ function RelationResults(props: {
   return (
     <div className="flex flex-col gap-1 border-t border-border/60 pt-1">
       <ToggleGroup
-        aria-label={m(msg("Relationships of {symbol}"), { symbol: props.symbol.name })}
+        aria-label={m(
+          msg`Relationships of ${{
+            symbol: props.symbol.name,
+          }}`,
+        )}
         className="mx-2"
         value={[mode]}
         onValueChange={(next) => {
@@ -248,8 +290,9 @@ function RelationResults(props: {
       ) : data.selection.state === "ambiguous" ? (
         <EmptyNote>
           {m(
-            msg("{count} symbols match this name here; the index cannot tell which one you mean."),
-            { count: data.selection.candidates.length },
+            msg`${{
+              count: data.selection.candidates.length,
+            }} symbols match this name here; the index cannot tell which one you mean.`,
           )}
         </EmptyNote>
       ) : data.selection.state === "not-found" ? (
@@ -355,10 +398,13 @@ function SymbolsTab(props: {
               <div className="min-w-0 flex-1">
                 <LocationRow
                   label={node.name}
-                  location={m(msg("{kind} · line {line}"), {
-                    kind: node.kind,
-                    line: node.startLine,
-                  })}
+                  location={m(
+                    msg`${{
+                      kind: node.kind,
+                    }} · line ${{
+                      line: node.startLine,
+                    }}`,
+                  )}
                   detail={node.isExported ? m(msg("exported")) : null}
                   pressed={selected?.id === node.id}
                   onOpen={() => {
@@ -375,7 +421,11 @@ function SymbolsTab(props: {
                     <Button
                       variant="ghost-muted"
                       size="icon-xs"
-                      aria-label={m(msg("Open {name} in explorer"), { name: node.name })}
+                      aria-label={m(
+                        msg`Open ${{
+                          name: node.name,
+                        }} in explorer`,
+                      )}
                       onClick={() =>
                         openExplorer({
                           environmentId: props.environmentId,
@@ -567,18 +617,25 @@ function DecisionPages(props: {
                 <span className="font-medium text-foreground">{fact.kind}</span>
                 <span className="min-w-0 flex-1 truncate">
                   {match.by === "path"
-                    ? m(msg("matched by path {label}"), { label: match.label })
-                    : m(msg("matched by name {label}"), { label: match.label })}
+                    ? m(
+                        msg`matched by path ${{
+                          label: match.label,
+                        }}`,
+                      )
+                    : m(
+                        msg`matched by name ${{
+                          label: match.label,
+                        }}`,
+                      )}
                 </span>
               </span>
               <span className="line-clamp-3 text-foreground">{fact.content}</span>
               {match.by === "name" ? (
                 <span className="text-2xs text-warning-foreground">
                   {m(
-                    msg(
-                      "Name, not identity: a fact about another {name} elsewhere in the project matches too.",
-                    ),
-                    { name: match.label },
+                    msg`Name, not identity: a fact about another ${{
+                      name: match.label,
+                    }} elsewhere in the project matches too.`,
                   )}
                 </span>
               ) : null}
@@ -673,13 +730,21 @@ function PriorWorkTab(props: {
               <LocationRow
                 label={entry.title}
                 location={m(
-                  msg(
-                    "present at {count, plural, one {{count} checkpoint} other {{count} checkpoints}} · {time}",
-                  ),
-                  {
-                    count: entry.checkpoints,
+                  msg`present at ${plural(
+                    {
+                      count: entry.checkpoints,
+                    },
+                    {
+                      one: part`${{
+                        count: entry.checkpoints,
+                      }} checkpoint`,
+                      other: part`${{
+                        count: entry.checkpoints,
+                      }} checkpoints`,
+                    },
+                  )} · ${{
                     time: formatRelativeTimeLabel(entry.lastCheckpointAt, undefined, m),
-                  },
+                  }}`,
                 )}
                 detail={entry.archived ? m(msg("archived")) : null}
                 onOpen={() =>
@@ -701,9 +766,11 @@ function PriorWorkTab(props: {
       {data.index.state === "catching-up" ? (
         <div className="flex items-center gap-2 px-2 text-2xs text-muted-foreground">
           <span className="min-w-0 flex-1">
-            {m(msg("{count} older checkpoints are not indexed yet."), {
-              count: data.index.pendingCheckpoints,
-            })}
+            {m(
+              msg`${{
+                count: data.index.pendingCheckpoints,
+              }} older checkpoints are not indexed yet.`,
+            )}
           </span>
           <Button variant="ghost-muted" size="micro" onClick={history.refresh}>
             <T>Continue</T>

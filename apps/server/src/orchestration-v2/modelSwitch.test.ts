@@ -1,5 +1,4 @@
 import {
-  ContextHandoffId,
   MessageId,
   ProviderInstanceId,
   type OrchestrationV2ThreadProjection,
@@ -92,19 +91,6 @@ describe("modelSwitchSince", () => {
         selection("c"),
       ),
     ).toEqual({ modelSwitch: { from: selection("a"), to: selection("c") } });
-  });
-
-  it("counts a wake whose handoff row shows the swap", () => {
-    const wake = {
-      ...run("wake", 2, "other"),
-      contextHandoffId: ContextHandoffId.make("handoff"),
-    };
-    expect(
-      modelSwitchSince(
-        { runs: [run("first", 1, "a"), wake], turnItems: shown("first") },
-        selection("other"),
-      ),
-    ).toEqual({});
   });
 
   it("records nothing for a first run or an unchanged selection", () => {

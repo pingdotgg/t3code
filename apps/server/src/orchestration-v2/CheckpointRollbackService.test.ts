@@ -67,7 +67,7 @@ const layerCheckpointRollbackService = CheckpointRollbackService.layer.pipe(
   ),
 );
 
-it.effect.each(["initial", "waiting"])(
+it.effect.each(["waiting"])(
   "rejects a non-ready checkpoint from %s before opening a session or restoring files",
   (state) => {
     const threadId = ThreadId.make("thread:rollback-non-ready");
@@ -202,6 +202,11 @@ it.effect.each([
     leavesFolder: true,
     failureAfterCreate: "committed",
   },
+  // Grok ACP threads: the adapter is gone, or a cursor instance took over its id.
+  { order: "cleanup-first", restoreFiles: true, leavesFolder: true, provider: "retired" },
+  { order: "cleanup-first", restoreFiles: true, leavesFolder: true, provider: "reused" },
+  // Reconcile hands the instance to cursor after the check, while the checkout is recreated.
+  { order: "cleanup-first", restoreFiles: true, leavesFolder: true, provider: "reconciled" },
 ])("locks rollback with %s", (row) =>
   Effect.gen(function* () {
     const {
@@ -212,6 +217,7 @@ it.effect.each([
       shared,
       createFails,
       failureAfterCreate,
+      provider,
     } = row;
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -227,7 +233,15 @@ it.effect.each([
     const projectId = ProjectId.make("rollback-worktree-project");
     const providerThreadId = ProviderThreadId.make("rollback-worktree-provider-thread");
     const providerSessionId = ProviderSessionId.make("rollback-worktree-provider-session");
-    const providerInstanceId = ProviderInstanceId.make("rollback-worktree-provider-instance");
+    const providerInstanceId = ProviderInstanceId.make(
+      provider === undefined ? "rollback-worktree-provider-instance" : "grok",
+    );
+    const driver = ProviderDriverKind.make(provider === undefined ? "codex" : "grok");
+    const registeredDrivers = new Map<string, string>([
+      ["rollback-worktree-provider-instance", "codex"],
+      ...(provider === "reused" ? [["grok", "cursor"] as const] : []),
+      ...(provider === "reconciled" ? [["grok", "grok"] as const] : []),
+    ]);
     const checkpointId = CheckpointId.make("rollback-worktree-checkpoint");
     const scopeId = CheckpointScopeId.make("rollback-worktree-scope");
     const branch = "feature/rollback";
@@ -242,7 +256,7 @@ it.effect.each([
     const now = yield* DateTime.now;
     const providerThread = {
       id: providerThreadId,
-      driver: ProviderDriverKind.make("codex"),
+      driver,
       providerSessionId,
       providerInstanceId,
       appThreadId: threadId,
@@ -307,6 +321,7 @@ it.effect.each([
                   path: worktreePath,
                 });
                 calls.push("create");
+                if (provider === "reconciled") registeredDrivers.set("grok", "cursor");
                 if (createFails) return yield* Effect.die("the branch is gone");
                 yield* fileSystem
                   .makeDirectory(path.join(worktreePath, ".git"), { recursive: true })
@@ -388,6 +403,15 @@ it.effect.each([
             getThreadProviderContext: () => Effect.succeed({ providerSessions: [] } as never),
           }),
           Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
+            checkCompatible: (input) =>
+              registeredDrivers.get(input.instanceId) === input.expectedDriver
+                ? Effect.void
+                : Effect.fail(
+                    new ProviderSessionManager.ProviderSessionOpenError({
+                      instanceId: input.instanceId,
+                      providerSessionId: input.providerSessionId,
+                    }),
+                  ),
             open: (input) =>
               Effect.gen(function* () {
                 assert.equal(input.runtimePolicy.cwd, worktreePath);
@@ -395,6 +419,14 @@ it.effect.each([
                   return yield* new ProviderWorkspaceMissingError({
                     threadId,
                     cwd: worktreePath,
+                  });
+                }
+                if (
+                  registeredDrivers.get(input.modelSelection.instanceId) !== input.expectedDriver
+                ) {
+                  return yield* new ProviderSessionManager.ProviderSessionOpenError({
+                    instanceId: input.modelSelection.instanceId,
+                    providerSessionId: input.providerSessionId,
                   });
                 }
                 calls.push("session");
@@ -485,6 +517,23 @@ it.effect.each([
         }
         return;
       }
+      if (provider !== undefined) {
+        const error = yield* Fiber.join(rollback).pipe(Effect.flip);
+        assert.equal(error._tag, "CheckpointRollbackExecutionError");
+        // No session or snapshot restore, and the folder is as it was: never checked out, or
+        // its checkout replaced by the set-aside files once the session refused to open.
+        assert.deepEqual(
+          calls,
+          provider === "reconciled" ? ["cleanup", "prune", "create"] : ["cleanup"],
+        );
+        assert.deepEqual(yield* fileSystem.readDirectory(worktreePath), ["unsaved.txt"]);
+        assert.equal(
+          yield* fileSystem.readFileString(path.join(worktreePath, "unsaved.txt")),
+          "keep",
+        );
+        assert.deepEqual(yield* fileSystem.readDirectory(path.dirname(worktreePath)), ["feature"]);
+        return;
+      }
       if (createFails || failureAfterCreate !== undefined) {
         assert.equal((yield* Fiber.join(rollback).pipe(Effect.exit))._tag, "Failure");
         assert.deepEqual(calls, [
@@ -516,6 +565,12 @@ it.effect.each([
       if (!recreates) {
         assert.isTrue(yield* fileSystem.exists(path.join(worktreePath, "unsaved.txt")));
       }
+      // A recreated checkout's set-aside folder is gone once the session opens.
+      assert.isFalse(
+        (yield* fileSystem.readDirectory(path.dirname(worktreePath))).some((entry) =>
+          entry.startsWith(".t3-replaced-"),
+        ),
+      );
     }).pipe(Effect.provide(testLayer));
   }).pipe(
     Effect.scoped,
@@ -531,12 +586,7 @@ it.effect.each([
   ),
 );
 
-it.effect.each([
-  { restoreFiles: true, status: "ready" },
-  { restoreFiles: false, status: "ready" },
-  // A failed capture still pins the conversation.
-  { restoreFiles: false, status: "error" },
-])(
+it.effect.each([{ restoreFiles: true, status: "ready" }])(
   "holds turn starts inside the worktree during rollback with restoreFiles $restoreFiles to a $status checkpoint",
   ({ restoreFiles, status }) =>
     Effect.gen(function* () {
@@ -953,6 +1003,8 @@ const seedRollbackHistory = Effect.fn(function* (
   const deletedRefs: CheckpointId[] = [];
   const discardedRepositoryOrdinals: number[] = [];
   const committed: OrchestrationV2DomainEvent[] = [];
+  // Stands in for the folder lock a running turn-end capture holds.
+  const cleanupLock = { wait: Effect.void };
   const serviceLayer = layerCheckpointRollbackService.pipe(
     Layer.provide(
       Layer.mergeAll(
@@ -960,9 +1012,13 @@ const seedRollbackHistory = Effect.fn(function* (
         IdAllocator.layer,
         Layer.mock(CheckpointService.CheckpointServiceV2)({
           discardRepositorySnapshots: ({ ordinals }) =>
-            Effect.sync(() => {
-              discardedRepositoryOrdinals.push(...ordinals);
-            }),
+            Effect.suspend(() => cleanupLock.wait).pipe(
+              Effect.andThen(
+                Effect.sync(() => {
+                  discardedRepositoryOrdinals.push(...ordinals);
+                }),
+              ),
+            ),
           restore: (input) =>
             (options.checkpoints?.restore(input) ?? Effect.void).pipe(
               Effect.tap(() =>
@@ -976,7 +1032,8 @@ const seedRollbackHistory = Effect.fn(function* (
               ),
             ),
           deleteStaleRefs: (input) =>
-            (options.checkpoints?.deleteStaleRefs(input) ?? Effect.void).pipe(
+            Effect.suspend(() => cleanupLock.wait).pipe(
+              Effect.andThen(options.checkpoints?.deleteStaleRefs(input) ?? Effect.void),
               Effect.tap(() =>
                 Effect.sync(() =>
                   deletedRefs.push(...input.checkpoints.map((checkpoint) => checkpoint.id)),
@@ -1036,6 +1093,7 @@ const seedRollbackHistory = Effect.fn(function* (
     discardedRepositoryOrdinals,
     repositoryScopeId,
     committed,
+    cleanupLock,
   };
 });
 

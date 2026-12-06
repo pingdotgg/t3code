@@ -30,7 +30,7 @@ export function MarkdownMermaidCodeBlock({
   const revealSource = () => setShowCode(true);
   const sourceRevealRef = findRevealRef(revealSource);
   const showDiagram = !showCode && !isStreaming && code.trim().length > 0;
-  const toggleLabel = showCode ? gt("Show diagram") : gt("Show code");
+  const toggleLabel = showCode ? gt`Show diagram` : gt`Show code`;
   return (
     <MarkdownCodeBlock
       code={code}

@@ -84,15 +84,14 @@ export function CliProxyConnectionSection({
   return (
     <SettingsSection
       title={title}
-      footer={gt(
-        "Addresses are reached from {environment}, so localhost means that machine. The key is the proxy's client key.",
-        { environment: environment.label },
-      )}
+      footer={gt`Addresses are reached from ${{
+        environment: environment.label,
+      }}, so localhost means that machine. The key is the proxy's client key.`}
     >
       {draft ? (
         <View className="gap-3 p-4">
           <ConnectionFormField
-            label={gt("Proxy addresses")}
+            label={gt`Proxy addresses`}
             autoCapitalize="none"
             autoCorrect={false}
             keyboardType="url"
@@ -102,10 +101,8 @@ export function CliProxyConnectionSection({
             onChangeText={(addresses) => setDraft({ ...draft, addresses })}
           />
           <SecretTextInput
-            accessibilityLabel={gt("Client API key")}
-            placeholder={
-              keySaved ? gt("Saved. Enter a new key to replace it") : gt("Client API key")
-            }
+            accessibilityLabel={gt`Client API key`}
+            placeholder={keySaved ? gt`Saved. Enter a new key to replace it` : gt`Client API key`}
             value={draft.key}
             onChangeText={(key) => setDraft({ ...draft, key })}
             onSubmitEditing={saveDraft}
@@ -118,13 +115,13 @@ export function CliProxyConnectionSection({
           ) : null}
           <View className="flex-row flex-wrap justify-end gap-2">
             <Button
-              label={gt("Cancel")}
+              label={gt`Cancel`}
               tone="secondary"
               disabled={saving}
               onPress={() => setDraft(null)}
             />
             <Button
-              label={gt("Save")}
+              label={gt`Save`}
               tone="primary"
               loading={saving}
               disabled={saving}
@@ -136,15 +133,15 @@ export function CliProxyConnectionSection({
         <ListActionRow
           icon="globe"
           label={saved.addresses.join(", ")}
-          description={keySaved ? gt("Client key saved") : gt("No client key set")}
+          description={keySaved ? gt`Client key saved` : gt`No client key set`}
           disabled={!canUpdate}
           onPress={edit}
         />
       ) : (
         <ListActionRow
           icon="plus"
-          label={gt("Add CLI proxy")}
-          description={gt("Send Claude and Codex model requests through a proxy you run.")}
+          label={gt`Add CLI proxy`}
+          description={gt`Send Claude and Codex model requests through a proxy you run.`}
           disabled={!canUpdate}
           onPress={edit}
         />
@@ -152,16 +149,16 @@ export function CliProxyConnectionSection({
       {draft === null && saved?.addresses.length ? (
         <ListActionRow
           icon="trash"
-          label={gt("Remove CLI proxy")}
+          label={gt`Remove CLI proxy`}
           tone="danger"
           disabled={!canUpdate || saving}
           onPress={() =>
             Dialog.alert(
-              gt("Remove the CLI proxy?"),
-              gt("Instances set to use it cannot run until you turn the switch off for them."),
+              gt`Remove the CLI proxy?`,
+              gt`Instances set to use it cannot run until you turn the switch off for them.`,
               [
-                { text: gt("Cancel"), style: "cancel" },
-                { text: gt("Remove"), style: "destructive", onPress: () => void save(undefined) },
+                { text: gt`Cancel`, style: "cancel" },
+                { text: gt`Remove`, style: "destructive", onPress: () => void save(undefined) },
               ],
             )
           }

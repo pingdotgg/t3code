@@ -1,6 +1,6 @@
 // @effect-diagnostics nodeBuiltinImport:off - hashes inputs with node:crypto and sizes the budget with node:os.
 // Runs CI's fast checks for this branch's changes: format and lint of the
-// changed files, knip, generated GraphQL operations, typecheck of the affected
+// changed files, knip, generated GraphQL operations, i18n catalogs, typecheck of the affected
 // packages and their dependents, the test files beside the changed files, and
 // the cross-file checks those miss (agent context budget, React Compiler
 // coverage of the changed client files).
@@ -107,16 +107,6 @@ const CacheEntry = Schema.fromJsonString(
 );
 const decodeCacheEntry = Schema.decodeEffect(CacheEntry);
 const encodeCacheEntry = Schema.encodeEffect(CacheEntry);
-const decodeRootPackageJson = Schema.decodeEffect(
-  Schema.fromJsonString(
-    Schema.Struct({
-      scripts: Schema.Struct({
-        "knip:check:files": Schema.String,
-        "knip:check:exports": Schema.String,
-      }),
-    }),
-  ),
-);
 
 // Steps that read a built artifact wait for its one shared build, and skip when it fails.
 export const afterBuild = <R>(build: Step<R>, step: Step<R>): Step<R> => ({
@@ -234,7 +224,7 @@ const TEST = /\.test\.[cm]?[jt]sx?$/;
 // CI runs the .github/scripts tests with `node --test`; vitest passes a failing node:test file.
 const NODE_TEST = /^\.github[/\\]scripts[/\\]/;
 export const splitTests = (tests: Iterable<string>) => {
-  const all = [...tests];
+  const all = [...new Set([...tests].map((file) => file.replaceAll("\\", "/")))];
   return {
     vitestTests: all.filter((file) => !NODE_TEST.test(file)),
     nodeTests: all.filter((file) => NODE_TEST.test(file)),
@@ -363,8 +353,8 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   const packages = readWorkspace();
   const { affected, outputs } = decide(files, packages, false);
 
-  // Native binding tests use node:test, not Vitest.
-  const isNative = (file: string) => file.startsWith("native/");
+  // The project-memory binding uses node:test; KDE's native helper tests use Vitest.
+  const isNative = (file: string) => file.startsWith("native/project-memory/");
 
   // Changed test files, and the test files beside a changed source file
   // (foo.ts -> foo.test.ts, foo.browser.test.tsx). Vitest's import-graph
@@ -377,7 +367,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     const prefix = `${path.basename(file).replace(CODE, "")}.`;
     for (const entry of yield* fs.readDirectory(inRoot(dir))) {
       if (entry.startsWith(prefix) && TEST.test(entry)) {
-        const test = path.join(dir, entry);
+        const test = path.join(dir, entry).replaceAll("\\", "/");
         (isNative(test) ? nativeTests : tests).add(test);
       }
     }
@@ -422,26 +412,11 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
 
   // knip:check cannot be scoped to a package. Any code change can leave a file,
   // export, or dependency unused (removing the last import of a helper does), so
-  // it runs whenever code or a manifest changes.
+  // it runs whenever code or a manifest changes. It reparses only what changed
+  // since its last run in this checkout.
   const runKnip = files.some(
     (file) => CODE.test(file) || path.basename(file) === "package.json" || file === "knip.jsonc",
   );
-  // CI runs knip:check as a task that depends on one script per pass. The passes
-  // do not depend on each other, so they run side by side here.
-  const rootPackage = yield* fs
-    .readFileString(inRoot("package.json"))
-    .pipe(Effect.flatMap(decodeRootPackageJson), Effect.orDie);
-  const knipPasses: Array<Array<string>> = [];
-  for (const command of [
-    rootPackage.scripts["knip:check:files"],
-    rootPackage.scripts["knip:check:exports"],
-  ]) {
-    const [bin, ...args] = command.trim().split(/\s+/);
-    if (bin !== "knip" || /["'$\\|;&<>]/.test(command)) {
-      return yield* Effect.fail(`check:changed cannot split knip:check: ${command}`);
-    }
-    knipPasses.push(["exec", "knip", ...args]);
-  }
 
   // A version bump can leave a patch unused, causing pnpm to reject the install
   // with ERR_PNPM_UNUSED_PATCH. Check it here as Release Smoke does in CI.
@@ -475,7 +450,11 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
           [Stream.mkString(Stream.decodeText(handle.all)), handle.exitCode],
           { concurrency: 2 },
         );
-        return { ok: exitCode === 0, output };
+        return {
+          ok: exitCode === 0,
+          output:
+            exitCode === 0 ? output : `${output}\n${command} exited with status ${exitCode}.\n`,
+        };
       }),
     ).pipe(Effect.catch((error) => Effect.succeed({ ok: false, output: error.message })));
   const vp = (args: ReadonlyArray<string>, cwd = root) => spawn("vp", args, cwd);
@@ -523,9 +502,34 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     "packages/issue-tracker-linear",
     "packages/source-control-github",
   ].filter((dir) => files.some((file) => file.startsWith(`${dir}/`)));
+  // CI's Lint job checks the GT catalogs, which gt generates from these apps and the
+  // packages they depend on.
+  const runI18n = ["@t3tools/desktop", "@t3tools/mobile", "@t3tools/web"].some((app) =>
+    affected.includes(app),
+  );
   const filters = (names: ReadonlyArray<string>) => names.flatMap((name) => ["--filter", name]);
   const typecheckWorkers = Math.min(concurrency, affected.length);
   const command = (name: string, args: ReadonlyArray<string>) => ({ name, run: vp(args) });
+  const fileCommand = (name: string, args: ReadonlyArray<string>, paths: ReadonlyArray<string>) => {
+    // Large upstream merges otherwise exhaust the linter's memory and Windows' command line.
+    const longest = paths.reduce((max, file) => Math.max(max, file.length), 0);
+    const size = Math.max(1, Math.min(128, Math.floor(24_000 / (longest + 16))));
+    return {
+      name,
+      run: Effect.gen(function* () {
+        const output: Array<string> = [];
+        for (let start = 0; start < paths.length; start += size) {
+          const result = yield* vp([...args, ...paths.slice(start, start + size)]);
+          output.push(result.output);
+          if (!result.ok) {
+            output.push(`File batch starting with ${paths[start]} failed.`);
+            return { ok: false, output: output.join("\n") };
+          }
+        }
+        return { ok: true, output: output.join("\n") };
+      }),
+    };
+  };
   const compilerFiles = compilerApps.reduce((count, app) => count + app.names.length, 0);
 
   // Server tests and the project-memory native tests load the same addon build.
@@ -563,17 +567,16 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     ...(memoryBuild === undefined ? [] : [memoryBuild]),
     ...(runPatchCheck ? [{ name: "unused patches", run: checkPatches }] : []),
     ...(present.length > 0
-      ? [command("format", ["fmt", "--check", "--no-error-on-unmatched-pattern", ...present])]
+      ? [fileCommand("format", ["fmt", "--check", "--no-error-on-unmatched-pattern"], present)]
       : []),
     ...(code.length > 0
-      ? [command("lint", ["lint", "--no-error-on-unmatched-pattern", ...code])]
+      ? [fileCommand("lint", ["lint", "--no-error-on-unmatched-pattern"], code)]
       : []),
-    ...(runKnip
-      ? knipPasses.map((args, index) => command(`knip ${index + 1}/${knipPasses.length}`, args))
-      : []),
+    ...(runKnip ? [command("knip", ["run", "knip:check"])] : []),
     ...graphql.map((dir) =>
       command(`graphql (${dir})`, ["run", "--filter", `./${dir}`, "generate", "--check"]),
     ),
+    ...(runI18n ? [command("i18n", ["run", "i18n:check"])] : []),
     ...(affected.length > 0
       ? [
           {

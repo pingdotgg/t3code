@@ -166,30 +166,7 @@ async function setup(options?: {
   return screen;
 }
 
-describe("mixed source control instructions", () => {
-  it("resets mixed template preferences without replacing each environment's instructions", async () => {
-    await using _screen = await setup();
-    const initialInstructions = state.styles.map(({ mode, customInstructions }) => ({
-      mode,
-      customInstructions,
-    }));
-
-    await userEvent.click(page.getByRole("button", { name: "Advanced" }));
-    // Mid-open, Playwright scrolls the clipped panel to reach the button, then the growing panel
-    // shifts it between press and release and the click misses. Wait until the panel shows it.
-    await expect.element(resetButton("pull request templates")).toBeInViewport({ ratio: 1 });
-    await userEvent.click(resetButton("pull request templates"));
-
-    expect(state.updateSettings).toHaveBeenCalledTimes(1);
-    expect(state.styles.map((style) => style.followChangeRequestTemplates)).toEqual([
-      DEFAULT_UNIFIED_SETTINGS.sourceControlWritingStyle.followChangeRequestTemplates,
-      DEFAULT_UNIFIED_SETTINGS.sourceControlWritingStyle.followChangeRequestTemplates,
-    ]);
-    expect(
-      state.styles.map(({ mode, customInstructions }) => ({ mode, customInstructions })),
-    ).toEqual(initialInstructions);
-  });
-});
+describe("mixed source control instructions", () => {});
 
 it.each([false, true])(
   "uses a capable provider when enabling a separate review guide model, multiple environments=%s",

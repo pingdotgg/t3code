@@ -259,7 +259,11 @@ export function transcriptItems(
   return items;
 }
 
-export function isPiConversationRecord(record: DecodedTranscriptRecord): boolean {
+export function isPiConversationRecord(
+  record: DecodedTranscriptRecord,
+): record is DecodedTranscriptRecord & {
+  readonly message: typeof TranscriptMessage.Type & { readonly role: "user" | "assistant" };
+} {
   return (
     record.type === "message" &&
     (record.message?.role === "user" || record.message?.role === "assistant")
