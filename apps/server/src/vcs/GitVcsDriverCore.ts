@@ -3811,6 +3811,79 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     Effect.orElseSucceed(() => null),
   );
 
+  // Without optional locks Git never saves its stat refresh, so a stat-stale index re-hashes every
+  // file on each read. Refresh a hard link (Git writes indexes by rename) and hold index.lock only to
+  // swap it in. A stat refresh never changes the size; a size change means Git dropped an extension.
+  let indexRefreshLinks = 0;
+  const saveIndexRefresh = (cwd: string, indexPath: string) => {
+    const stamp = (file: string) => {
+      const info = NodeFS.statSync(file);
+      return { size: info.size, key: `${info.size}:${info.ino}:${info.mtimeMs}` };
+    };
+    const saveFailed = (cause: unknown) =>
+      new GitCommandError({
+        operation: "GitVcsDriver.statusDetails.saveIndexRefresh",
+        command: "swap refreshed index",
+        cwd,
+        detail: "Failed to save the refreshed index.",
+        cause,
+      });
+    return Effect.acquireUseRelease(
+      Effect.try({
+        try: () => {
+          const linkPath = `${indexPath}.t3-refresh-${process.pid}-${++indexRefreshLinks}`;
+          NodeFS.linkSync(indexPath, linkPath);
+          return { linkPath, linked: stamp(linkPath) };
+        },
+        catch: saveFailed,
+      }),
+      (link) =>
+        executeGit(
+          "GitVcsDriver.statusDetails.refreshIndex",
+          cwd,
+          [
+            // fsmonitor stays off as in every workspace read; keep leaves the untracked cache alone.
+            "-c",
+            "core.fsmonitor=false",
+            "-c",
+            "core.untrackedCache=keep",
+            // The real index keeps its shared index until the swap, which may not happen.
+            "-c",
+            "splitIndex.sharedIndexExpire=never",
+            "update-index",
+            "-q",
+            "--ignore-submodules",
+            "--refresh",
+          ],
+          { allowNonZeroExit: true, env: { GIT_INDEX_FILE: link.linkPath } },
+        ).pipe(
+          Effect.flatMap(() =>
+            Effect.try({
+              try: () => {
+                const refreshed = stamp(link.linkPath);
+                if (refreshed.key === link.linked.key || refreshed.size !== link.linked.size)
+                  return;
+                const lockPath = `${indexPath}.lock`;
+                // Synchronous, and link fails when the lock exists; once it is ours, release it on any failure.
+                NodeFS.linkSync(link.linkPath, lockPath);
+                try {
+                  if (stamp(indexPath).key === link.linked.key)
+                    NodeFS.renameSync(lockPath, indexPath);
+                  else NodeFS.rmSync(lockPath);
+                } catch (cause) {
+                  NodeFS.rmSync(lockPath, { force: true });
+                  throw cause;
+                }
+              },
+              catch: saveFailed,
+            }),
+          ),
+        ),
+      (link) =>
+        Effect.sync(() => NodeFS.rmSync(link.linkPath, { force: true })).pipe(Effect.ignore),
+    ).pipe(Effect.ignore({ log: "Debug" }));
+  };
+
   const readStatusDetailsLocal = Effect.fn("readStatusDetailsLocal")(function* (
     cwd: string,
     options?: GitVcsDriver.GitLocalStatusOptions,
@@ -3965,6 +4038,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             ),
           ),
         ),
+        indexPath ? saveIndexRefresh(cwd, path.resolve(cwd, indexPath)) : Effect.void,
       ],
       { concurrency: "unbounded" },
     );
@@ -7588,10 +7662,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       });
     }
     const targetBranch = input.newRefName ?? input.refName;
-    // Resolve sub/.. before taking the basename.
-    const repoName = path.basename(path.resolve(input.cwd));
-    let worktreePath = input.path;
-    if (worktreePath == null) {
+    const resolveWorktreePath = Effect.gen(function* () {
+      if (input.path != null) return input.path;
+      // Resolve sub/.. before taking the basename.
+      const repoName = path.basename(path.resolve(input.cwd));
       const parentDir = resolveWorktreesDirectory(
         options?.worktreesDirectory ?? "",
         worktreesDir,
@@ -7616,29 +7690,36 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       }
       const basePath = path.join(parentDir, repoName, `${prefix}-${Hex.encode(hash).slice(0, 16)}`);
       // The name is stable per branch, so a folder left by an earlier worktree must not block it.
-      worktreePath = basePath;
+      let candidate = basePath;
       for (
         let suffix = 2;
-        yield* fileSystem.exists(worktreePath).pipe(Effect.orElseSucceed(() => false));
+        yield* fileSystem.exists(candidate).pipe(Effect.orElseSucceed(() => false));
         suffix++
       ) {
-        worktreePath = `${basePath}-${suffix}`;
+        candidate = `${basePath}-${suffix}`;
       }
-    }
-    // Later steps run git inside the worktree, so resolve a relative path the way worktree add does.
-    worktreePath = path.resolve(input.cwd, worktreePath);
-    // Read before the branch exists, so a missing pattern file leaves nothing behind.
-    const sparsePatterns = yield* readWorktreeSparsePatterns(input.cwd, input.refName);
+      return candidate;
+    });
     const newRefName = input.newRefName;
+    // Read sparse patterns before the branch exists so a missing pattern file leaves nothing behind.
     // Older Git still creates worktrees normally, but cannot prove ownership for cancellation.
-    const addHelp = newRefName
-      ? yield* executeGit(
-          "GitVcsDriver.createWorktree.capabilities",
-          input.cwd,
-          ["worktree", "add", "-h"],
-          { allowNonZeroExit: true },
-        )
-      : null;
+    const { rawWorktreePath, sparsePatterns, addHelp } = yield* Effect.all(
+      {
+        rawWorktreePath: resolveWorktreePath,
+        sparsePatterns: readWorktreeSparsePatterns(input.cwd, input.refName),
+        addHelp: newRefName
+          ? executeGit(
+              "GitVcsDriver.createWorktree.capabilities",
+              input.cwd,
+              ["worktree", "add", "-h"],
+              { allowNonZeroExit: true },
+            )
+          : Effect.succeed(null),
+      },
+      { concurrency: "unbounded" },
+    );
+    // Later steps run git inside the worktree, so resolve a relative path the way worktree add does.
+    const worktreePath = path.resolve(input.cwd, rawWorktreePath);
     const lockReason =
       addHelp && `${addHelp.stdout}\n${addHelp.stderr}`.includes("--reason")
         ? `t3-create-${yield* random.uuidV4()}`

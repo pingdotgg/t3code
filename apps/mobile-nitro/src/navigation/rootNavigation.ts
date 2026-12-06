@@ -25,7 +25,7 @@ import {
 import { t3Platform } from "../platform/native.ts";
 import { selectForgeList } from "../features/forge/forgeList.tsx";
 import type { TabRoutes } from "../routes.ts";
-import { environmentPresentations } from "../state/environments.ts";
+import { environmentCatalog, environmentPresentations } from "../state/environments.ts";
 import { beginNewChat } from "../state/newChat.ts";
 import { appAtomRegistry } from "../state/registry.ts";
 import { environmentProjects, environmentThreadShells } from "../state/threads.ts";
@@ -361,20 +361,25 @@ const promptLinkNav = {
 };
 
 function resolveScheduledTaskEnvironmentId(preferred?: string): EnvironmentId | null {
-  const presentations = [
-    ...appAtomRegistry.get(environmentPresentations.presentationsAtom).values(),
-  ];
+  const presentations = appAtomRegistry.get(environmentPresentations.presentationsAtom);
   if (preferred) {
-    const match = presentations.find((entry) => entry.entry.target.environmentId === preferred);
-    if (match) return match.entry.target.environmentId;
+    for (const entry of presentations.values()) {
+      if (entry.entry.target.environmentId === preferred) {
+        return entry.entry.target.environmentId;
+      }
+    }
     return EnvironmentId.make(preferred);
   }
-  const connected = presentations.find(
+  const ordered = [
+    ...appAtomRegistry.get(environmentCatalog.catalogValueAtom).entries.keys(),
+  ].flatMap((environmentId) => {
+    const presentation = presentations.get(environmentId);
+    return presentation !== undefined ? [presentation] : [];
+  });
+  const connected = ordered.find(
     (entry) => entry.connection.phase === "connected" && entry.serverConfig !== null,
   );
-  return (
-    connected?.entry.target.environmentId ?? presentations[0]?.entry.target.environmentId ?? null
-  );
+  return connected?.entry.target.environmentId ?? ordered[0]?.entry.target.environmentId ?? null;
 }
 
 /** Opens the screen `link` names, after the navigation tree mounts if it has not yet. */
