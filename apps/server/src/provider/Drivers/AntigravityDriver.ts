@@ -93,7 +93,6 @@ import {
   makeAntigravityProvider,
 } from "../AntigravityProvider.ts";
 import { makeAntigravityUsageProbe } from "../antigravityUsageLimits.ts";
-import { withUsageAccess } from "@t3tools/provider-core/server/usageLimits";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import * as ModelCatalog from "@t3tools/provider-core/server/ModelCatalog";
 import {
@@ -1090,7 +1089,8 @@ export const AntigravityDriver: ProviderDriver<
         ),
       ),
       probe,
-      probeUsage: withUsageAccess(usageAccess, usage.probe),
+      probeUsage: usage.probe,
+      usageAccess,
       clearUsage: usage.clear,
       auth: { type: auth.authMethod, label: antigravityAuthLabel(auth.authMethod) },
       ...(rememberedRuntimeModes ? { rememberedRuntimeModes } : {}),
