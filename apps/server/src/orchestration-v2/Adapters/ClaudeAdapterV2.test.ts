@@ -11973,6 +11973,134 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       ),
   );
 
+  it.effect(
+    "settles a partial wake as interrupted when its adopted-session process exited before the result",
+    () =>
+      Effect.gen(function* () {
+        const stoppedTasks: Array<string> = [];
+        const harness = yield* makeWakeHarnessWithOptions({
+          freshQueueOnReopen: true,
+          close: (queue) => Queue.shutdown(queue),
+          stopTask: (taskId) =>
+            Effect.sync(() => {
+              stoppedTasks.push(taskId);
+            }),
+        });
+        const now = yield* DateTime.now;
+        yield* harness.runtime.startTurn(
+          makeClaudeTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now,
+            attemptId: RunAttemptId.make("attempt-adopted-partial-wake-1"),
+            text: "Run tests in the background.",
+            attachments: [],
+            providerTurnOrdinal: 1,
+          }),
+        );
+        yield* harness.offerAndWait(
+          claudeSdkFrame({
+            type: "system",
+            subtype: "init",
+            session_id: "adopted-partial-wake-session",
+            uuid: "00000000-0000-4000-8000-000000000421",
+          }),
+        );
+        yield* harness.offerAndWait(wakeTaskStarted);
+        yield* harness.offerAndWait(turnOneResult);
+        yield* Queue.take(harness.terminalReceipts);
+        const adoptedThread = harness.events.findLast(
+          (event) => event.type === "provider_thread.updated",
+        )?.providerThread;
+        assert.equal(adoptedThread?.nativeThreadRef?.nativeId, "adopted-partial-wake-session");
+
+        // The wake writes its reply and starts a subagent, then the process exits before its result.
+        yield* harness.offerAndWait(wakeNotification);
+        yield* harness.offerAndWait(wakeAssistant);
+        yield* harness.offerAndWait(
+          claudeSdkFrame({
+            type: "system",
+            subtype: "task_started",
+            task_id: "partial-wake-subagent",
+            tool_use_id: "toolu-partial-wake-subagent",
+            description: "Inspect failure",
+            task_type: "local_agent",
+            uuid: "00000000-0000-4000-8000-000000000422",
+            session_id: "adopted-partial-wake-session",
+          }),
+        );
+        yield* Queue.take(harness.continuationReceipts);
+        yield* Queue.shutdown(harness.processQueues[0]!);
+        yield* harness.until(() => harness.runtime.providerSession.startupPhase === "launch");
+
+        yield* harness.runtime.startTurn(
+          makeClaudeTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: adoptedThread!,
+            now,
+            attemptId: RunAttemptId.make("attempt-adopted-partial-wake-2"),
+            text: "Background work reported.",
+            attachments: [],
+            providerTurnOrdinal: 2,
+            messageCreatedBy: "agent",
+            messageCreationSource: "provider",
+          }),
+        );
+        // The replacement process was never prompted, so the next user message must start now.
+        yield* harness.runtime.startTurn(
+          makeClaudeTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: adoptedThread!,
+            now,
+            attemptId: RunAttemptId.make("attempt-adopted-partial-wake-3"),
+            text: "Next question.",
+            attachments: [],
+            providerTurnOrdinal: 3,
+          }),
+        );
+        const continuationTerminal = yield* Queue.take(harness.terminalReceipts);
+        assert.equal(continuationTerminal.status, "interrupted");
+        assert.deepEqual(stoppedTasks, []);
+        assert.isTrue(
+          harness.events.some(
+            (event) =>
+              event.type === "turn_item.updated" &&
+              event.turnItem.type === "assistant_message" &&
+              event.turnItem.text === WAKE_ASSISTANT_TEXT,
+          ),
+        );
+        const settledSubagent = harness.events.findLast(
+          (event) =>
+            event.type === "subagent.updated" &&
+            event.subagent.nativeTaskRef?.nativeId === "partial-wake-subagent",
+        );
+        assert.equal(
+          settledSubagent?.type === "subagent.updated" ? settledSubagent.subagent.status : null,
+          "cancelled",
+        );
+        assert.equal(harness.processQueues.length, 2);
+        assert.equal(harness.offeredMessages.length, 2);
+        yield* harness.offerAndWait(turnOneResult);
+        const userTerminal = yield* Queue.take(harness.terminalReceipts);
+        assert.equal(userTerminal.status, "completed");
+        assert.isFalse(
+          yield* harness.runtime.hasPendingBackgroundWorkForThread!(adoptedThread!, {
+            includeSubagents: true,
+          }),
+        );
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      ),
+  );
+
   // Claude 2.1.323 wakes a session per Monitor event with only init, assistant and a
   // task-notification result; just the Monitor's end sends a task_notification frame.
   it.effect.each([
