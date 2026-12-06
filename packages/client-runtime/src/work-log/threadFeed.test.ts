@@ -514,6 +514,62 @@ function assistantMessage(updatedAt = "2026-06-20T00:00:03.000Z") {
   };
 }
 
+it("folds an answer a Stop hook continued past above the hook's notice", () => {
+  const answer = {
+    ...assistantMessage("2026-06-20T00:00:02.000Z"),
+    ...base("item-answer", "2026-06-20T00:00:02.000Z", 1),
+    messageId: MessageId.make("message-answer"),
+    text: "First answer",
+    phase: "final_answer" as const,
+  };
+  const notice = (summary: string): OrchestrationV2TurnItem => ({
+    ...base("item-stop-hook", "2026-06-20T00:00:02.500Z", 2),
+    type: "notification",
+    source: { kind: "system" },
+    outcome: "updated",
+    summary,
+  });
+  const rewrite = { ...assistantMessage(), ...base("item-rewrite", "2026-06-20T00:00:03.000Z", 3) };
+  const latestRun = {
+    runId,
+    status: "completed" as const,
+    startedAt: "2026-06-20T00:00:01.000Z",
+    completedAt: "2026-06-20T00:00:03.000Z",
+  };
+  const rows = (summary: string, expanded: ReadonlyArray<string> = []) =>
+    deriveThreadFeedPresentation(
+      buildThreadFeed([
+        projected(userMessage(), 0),
+        projected(answer, 1),
+        projected(notice(summary), 2),
+        projected(rewrite, 3),
+      ]),
+      latestRun,
+      new Set(),
+      new Set(expanded),
+    ).map((entry) => (entry.type === "message" ? entry.message.id : entry.type));
+
+  expect(rows("Stop hook asked Claude to continue")).toEqual([
+    "message-user",
+    "original-response",
+    "activity-group",
+    "message-assistant",
+  ]);
+  expect(rows("Stop hook asked Claude to continue", ["original-response:message-answer"])).toEqual([
+    "message-user",
+    "original-response",
+    "message-answer",
+    "activity-group",
+    "message-assistant",
+  ]);
+  expect(rows("Task finished")).toEqual([
+    "message-user",
+    "message-answer",
+    "activity-group",
+    "message-assistant",
+  ]);
+});
+
 describe("buildThreadFeed", () => {
   it("hides a withdrawn reply after its replacement completes", () => {
     const reply = assistantMessage();
