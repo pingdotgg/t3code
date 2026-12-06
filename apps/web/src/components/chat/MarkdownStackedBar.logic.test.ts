@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { shareBarCategory, shareBarInk } from "../ui/share-bar.logic";
-import { parseStackedBar } from "./MarkdownStackedBar.logic";
+import { parseStackedBar, stackedBarCategory, stackedBarInk } from "./MarkdownStackedBar.logic";
 
 describe("parseStackedBar", () => {
   it("reads one labelled value per line, giving each value its own color and room a neutral one", () => {
@@ -16,10 +15,10 @@ describe("parseStackedBar", () => {
     );
 
     expect(segments?.map(({ label, value, color }) => [label, value, color])).toEqual([
-      ["System tools (+26K on demand)", 600, shareBarCategory(0)],
-      ["plugin:skill", 200, shareBarCategory(1)],
-      ["Free space", 150, shareBarInk(14)],
-      ["Buffer", 50, shareBarInk(28)],
+      ["System tools (+26K on demand)", 600, stackedBarCategory(0)],
+      ["plugin:skill", 200, stackedBarCategory(1)],
+      ["Free space", 150, stackedBarInk(14)],
+      ["Buffer", 50, stackedBarInk(28)],
     ]);
     expect(new Set(segments?.map((segment) => segment.key)).size).toBe(4);
   });

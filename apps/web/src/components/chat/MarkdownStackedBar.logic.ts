@@ -1,5 +1,9 @@
-import type { ShareBarSegment } from "../ui/share-bar";
-import { shareBarCategory, shareBarInk } from "../ui/share-bar.logic";
+export interface StackedBarSegment {
+  readonly key: string;
+  readonly label: string;
+  readonly value: number;
+  readonly color: string;
+}
 
 type StackedBarKind = "value" | "empty" | "reserved";
 
@@ -11,6 +15,17 @@ interface StackedBarRow {
 
 const LINE = /^(?<label>.+?):\s*(?<value>\d+(?:\.\d+)?)\s*(?:\[(?<kind>empty|reserved)\])?$/;
 
+/** The usage page's share ink: the foreground mixed into the background, so bars follow the theme. */
+export const stackedBarInk = (percent: number) =>
+  `color-mix(in oklab, var(--foreground) ${percent}%, var(--background))`;
+
+// One lightness and chroma, hues ordered so neighbors contrast; no part outshouts another.
+const CATEGORY_HUES = [255, 75, 170, 300, 25, 215, 135, 345];
+
+/** A distinct, theme-neutral color for the `index`th value, cycling past the palette. */
+export const stackedBarCategory = (index: number) =>
+  `oklch(0.7 0.13 ${CATEGORY_HUES[index % CATEGORY_HUES.length]})`;
+
 // Values take category colors in order; room stays neutral and faint.
 const ROOM_INK = { reserved: 28, empty: 14 };
 
@@ -19,7 +34,7 @@ const ROOM_INK = { reserved: 28, empty: 14 };
  * `[empty]` marks room left and `[reserved]` room held back. Null unless every line is a row and
  * one has a value, so anything else renders as code.
  */
-export function parseStackedBar(code: string): readonly ShareBarSegment[] | null {
+export function parseStackedBar(code: string): readonly StackedBarSegment[] | null {
   const rows = code
     .split("\n")
     .map((line) => line.trim())
@@ -33,7 +48,8 @@ export function parseStackedBar(code: string): readonly ShareBarSegment[] | null
     key: `${index}:${row.label}`,
     label: row.label,
     value: row.value,
-    color: row.kind === "value" ? shareBarCategory(valueIndex++) : shareBarInk(ROOM_INK[row.kind]),
+    color:
+      row.kind === "value" ? stackedBarCategory(valueIndex++) : stackedBarInk(ROOM_INK[row.kind]),
   }));
 }
 
