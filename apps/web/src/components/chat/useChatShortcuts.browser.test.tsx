@@ -6,6 +6,7 @@ import { userEvent } from "vite-plus/test/browser";
 import { compileResolvedKeybindingsConfig } from "@t3tools/shared/keybindings";
 import { isPreviewFocused } from "~/lib/previewFocus";
 import { surfaceShortcutKey } from "~/lib/surfaceShortcutKey";
+import { LayoutPaneContext, useLayoutPane } from "../../layout/layoutPaneContext";
 import { render } from "../../../test/render";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import type { ChatComposerHandle } from "./ChatComposer";
@@ -312,4 +313,49 @@ it("runs right panel commands from inside a side chat pane, once per press, but 
 
   expect(ran).toEqual(["toggle", "close", "toggle", "toggle", "toggle"]);
   expect(passedThrough).toEqual([false, false, false, false]);
+});
+
+function RelatedChatCopyProbe(props: { copied: string[] }) {
+  useChatShortcuts({
+    enabled: true,
+    keybindings: [ctrl("c", "thread.copyReference", true)],
+    scriptKeybindings: [],
+    getShortcutContext: () => shortcutContext,
+    threadFindActive: false,
+    composerRef: { current: null },
+    branchToolbarRef: { current: null },
+    closeThreadFind: () => {},
+    commands: {
+      "thread.copyReference": () => void props.copied.push("copied"),
+    },
+    fallback: () => undefined,
+  });
+  return (
+    <div data-side-chat-pane>
+      <textarea aria-label="Side chat input" />
+    </div>
+  );
+}
+
+function RelatedPaneWrapper(props: { focused: boolean; related: boolean; copied: string[] }) {
+  const pane = useLayoutPane();
+  return (
+    <LayoutPaneContext value={{ ...pane, focused: props.focused, related: props.related }}>
+      <RelatedChatCopyProbe copied={props.copied} />
+    </LayoutPaneContext>
+  );
+}
+
+it("copies the thread reference while a companion surface or side chat pane has focus", async () => {
+  const copied: string[] = [];
+  await using screen = await render(
+    <RelatedPaneWrapper focused={false} related copied={copied} />,
+    options,
+  );
+
+  await userEvent.keyboard("{Control>}{Shift>}C{/Shift}{/Control}");
+  await userEvent.click(screen.getByLabelText("Side chat input"));
+  await userEvent.keyboard("{Control>}{Shift>}C{/Shift}{/Control}");
+
+  expect(copied).toEqual(["copied", "copied"]);
 });

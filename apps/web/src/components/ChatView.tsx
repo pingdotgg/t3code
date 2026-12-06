@@ -192,6 +192,8 @@ import { useWorkspaceRevision } from "../hooks/useWorkspaceRevision";
 import { DEFAULT_INTERACTION_MODE, type ChatMessage } from "../types";
 import { buildThreadRouteParams } from "../threadRoutes";
 import { useTheme } from "../hooks/useTheme";
+import { selectFocusedTab } from "../layout/layoutModel";
+import { useLayoutStore } from "../layout/layoutStore";
 import { copyThreadReference } from "../lib/copyThreadReference";
 import { subscribeSnapShotComposerFocus } from "../lib/desktopSnapShot";
 import { useMediaQuery } from "../hooks/useMediaQuery";
@@ -2785,8 +2787,12 @@ export default function ChatView(props: ChatViewProps) {
             threadRef: activeThreadRef,
             title: activeThread?.title ?? "",
             openPanelPullRequestUrl,
-            pullRequests: activeThread?.pullRequests,
-            linkedPullRequestUrl: linkedThreadPullRequest?.url ?? null,
+            pullRequests: (activeThreadShell ?? activeThread)?.pullRequests,
+            linkedPullRequestUrl:
+              linkedThreadPullRequest?.url ??
+              activeThreadShell?.branchPullRequest?.url ??
+              activeThread?.branchPullRequest?.url ??
+              null,
             hostedAppUrl: configuredHostedAppUrl(),
           },
           messages,
@@ -3340,6 +3346,21 @@ export default function ChatView(props: ChatViewProps) {
       ...rightPanelShortcuts,
       ...threadLifecycleShortcuts,
       "thread.copyReference": ({ event }) => {
+        if (!layoutPaneFocusedRef.current) {
+          const focusedContent = selectFocusedTab(useLayoutStore.getState().layout)?.content;
+          if (focusedContent?.kind === "surface") {
+            const { threadRef, surfaceId } = focusedContent;
+            if (
+              selectThreadRightPanelState(
+                useRightPanelStore.getState().byThreadKey,
+                threadRef,
+              ).surfaces.find((surface) => surface.id === surfaceId)?.kind === "pull-request"
+            ) {
+              return false;
+            }
+          }
+        }
+        if (activeThreadReferenceCopyTarget === null) return false;
         if (!event.repeat) copyActiveThreadReference();
       },
       "chat.find": () => {
