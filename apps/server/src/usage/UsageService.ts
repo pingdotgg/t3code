@@ -390,6 +390,22 @@ export const make = Effect.gen(function* () {
     if (scanCacheLoaded) scanCacheChangedSinceBoot = true;
     return true;
   };
+  // Old live files stay warm without enlarging persisted history or normal-window cache walks.
+  // They count toward dedupe keys so a resumed session's copies are never treated as isolated.
+  const historicalFileCache: ScanCache = new Map();
+  const setHistoricalFileCache = (filePath: string, entry: CachedFile) => {
+    const previous = historicalFileCache.get(filePath);
+    if (previous !== undefined) removeDedupeCounts(previous);
+    addDedupeCounts(entry);
+    historicalFileCache.set(filePath, entry);
+  };
+  const deleteHistoricalFileCache = (filePath: string) => {
+    const previous = historicalFileCache.get(filePath);
+    if (previous === undefined) return;
+    removeDedupeCounts(previous);
+    historicalFileCache.delete(filePath);
+  };
+
   const isIsolatedCachedFile = (entry: CachedFile): boolean => {
     if (entry.tailRecords.length > 0) return false;
     const meta = getFileMeta(entry);
@@ -1236,7 +1252,7 @@ export const make = Effect.gen(function* () {
     readonly failed?: true;
     readonly update?: { readonly entry: CachedFile; readonly replaces: CachedFile | undefined };
   }> {
-    const cached = fileCache.get(filePath);
+    const cached = fileCache.get(filePath) ?? historicalFileCache.get(filePath);
     // Provider is part of the identity: if both providers were ever pointed
     // at one directory, a hit parsed by the other parser must not be reused.
     if (
@@ -1368,6 +1384,7 @@ export const make = Effect.gen(function* () {
   const scanTranscriptDir = Effect.fn("UsageService.scanTranscriptDir")(function* (
     source: TranscriptSource,
     windowStartMs: number,
+    retentionCutoffMs: number,
     fromMemory: boolean,
   ) {
     const { provider, format, dir, volumeId, physicalSourceId, fileName } = source;
@@ -1390,6 +1407,17 @@ export const make = Effect.gen(function* () {
     const { files, walked, failedPaths } = yield* Effect.promise(() =>
       listTranscriptFiles(dir, windowStartMs, fileName === undefined ? undefined : { fileName }),
     );
+    if (windowStartMs < retentionCutoffMs && failedPaths === 0) {
+      const livePaths = new Set(files.map((file) => file.path));
+      for (const [filePath, entry] of historicalFileCache) {
+        if (
+          entry.mtimeMs >= windowStartMs &&
+          isWithinDirectory(filePath, dir) &&
+          !livePaths.has(filePath)
+        )
+          deleteHistoricalFileCache(filePath);
+      }
+    }
     const read = yield* Effect.forEach(
       files,
       (file) =>
@@ -1400,30 +1428,47 @@ export const make = Effect.gen(function* () {
     );
     const parsedFiles: ScannedFile[] = read.map(
       ({ path, records, malformedRecords, cached, update }) => {
-        if (update === undefined) {
-          return cached === undefined
-            ? { path, records, malformedRecords }
-            : { path, records, malformedRecords, cached };
-        }
         // A scan of another window may have cached its own read of this file
         // meanwhile. Then keep whichever read saw the later file, so a slower
         // scan never replaces newer usage with older.
-        const current = fileCache.get(path);
+        const current = fileCache.get(path) ?? historicalFileCache.get(path);
+        let stored = cached;
         if (
-          current === update.replaces ||
-          current === undefined ||
-          isLaterRead(update.entry, current)
+          update !== undefined &&
+          (current === update.replaces ||
+            current === undefined ||
+            isLaterRead(update.entry, current))
         ) {
-          const stored: CachedFile = {
+          stored = {
             ...update.entry,
             records: correctedBatch(update.entry.records),
             tailRecords: correctedBatch(update.entry.tailRecords),
           };
+          if (stored.mtimeMs < retentionCutoffMs) {
+            setHistoricalFileCache(path, stored);
+            if (deleteFileCache(path)) cacheDirty = true;
+          } else {
+            deleteHistoricalFileCache(path);
+            setFileCache(path, stored);
+            cacheDirty = true;
+          }
+        } else if (update !== undefined) {
+          stored = undefined;
+        }
+        const historical = historicalFileCache.get(path);
+        if (historical !== undefined && historical.mtimeMs >= retentionCutoffMs) {
+          deleteHistoricalFileCache(path);
+          stored = {
+            ...historical,
+            records: correctedBatch(historical.records),
+            tailRecords: correctedBatch(historical.tailRecords),
+          };
           setFileCache(path, stored);
           cacheDirty = true;
-          return { path, records, malformedRecords, cached: stored };
         }
-        return { path, records, malformedRecords };
+        return stored === undefined
+          ? { path, records, malformedRecords }
+          : { path, records, malformedRecords, cached: stored };
       },
     );
     const livePaths = new Set(files.map((file) => file.path));
@@ -1526,6 +1571,7 @@ export const make = Effect.gen(function* () {
           (dir) => {
             const freshAt =
               !transcriptsFromMemory &&
+              windowStartMs >= retentionCutoffMs &&
               maxStaleMs !== undefined &&
               maxStaleMs > 0 &&
               !dirs.some(
@@ -1541,6 +1587,7 @@ export const make = Effect.gen(function* () {
             return scanTranscriptDir(
               dir,
               windowStartMs,
+              retentionCutoffMs,
               transcriptsFromMemory || freshAt !== undefined,
             );
           },
@@ -1739,8 +1786,10 @@ export const make = Effect.gen(function* () {
       );
       // A window no complete scan has read would show partial totals, so every directory must cover it.
       // Saved files are keyed by path, so two providers reading one directory keep only one parse.
+      // Windows reaching past retention need the in-memory historical files, which a saved snapshot lacks.
       const fromMemory =
         provisional &&
+        windowStartMs >= retentionCutoffMs &&
         resolved.dirs.length > 0 &&
         new Set(resolved.dirs.map((source) => source.dir)).size === resolved.dirs.length &&
         resolved.dirs.every(
