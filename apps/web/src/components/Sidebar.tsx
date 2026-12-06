@@ -3910,7 +3910,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               isDropTarget={dragTargetSection === "active"}
                               showDivider={
                                 pinnedThreads.length > 0 &&
-                                (activeThreads.length > 0 || hasProjectFolders)
+                                (projectFolders !== null
+                                  ? hasProjectFolders
+                                  : activeThreads.length > 0)
                               }
                             />,
                           );

@@ -368,6 +368,17 @@ export interface ThreadListV2Layout {
   readonly nextSnoozeWakeAt: string | null;
   /** Threads listed only because their messages match the search. */
   readonly contentOnlyThreadKeys: ReadonlySet<string>;
+  readonly searching: boolean;
+}
+
+export function shouldShowPinnedSectionDivider(
+  current: Pick<ThreadListV2Item, "pinned">,
+  next: Pick<ThreadListV2Item, "pinned" | "variant"> | undefined,
+  searching = false,
+): boolean {
+  return (
+    !searching && current.pinned && next !== undefined && !next.pinned && next.variant === "card"
+  );
 }
 
 export interface ThreadListV2ThreadListItem {
@@ -523,6 +534,7 @@ export function buildThreadListV2ListItems<P extends ThreadListPendingTask>(inpu
   readonly queuedThreadKeys?: ReadonlySet<string>;
   readonly moveAvailability?: ReadonlyMap<string, ThreadMoveAvailability>;
   readonly shelfPreferencesLoading?: boolean;
+  readonly searching?: boolean;
   readonly resolve?: M;
 }): ThreadListV2ListItem<P>[] {
   const resolve = input.resolve ?? mFallback;
@@ -613,11 +625,11 @@ export function buildThreadListV2ListItems<P extends ThreadListPendingTask>(inpu
     const showTrailingDivider =
       next?.type === "v2-thread" || (next?.type === "v2-pending" && !next.showPendingDivider);
     if (entry.type === "v2-thread") {
-      const showPinnedSectionDivider =
-        entry.item.pinned &&
-        next?.type === "v2-thread" &&
-        !next.item.pinned &&
-        next.item.variant === "card";
+      const showPinnedSectionDivider = shouldShowPinnedSectionDivider(
+        entry.item,
+        next?.type === "v2-thread" ? next.item : undefined,
+        input.searching === true,
+      );
       return showTrailingDivider === entry.showTrailingDivider &&
         showPinnedSectionDivider === entry.showPinnedSectionDivider
         ? entry
@@ -753,6 +765,7 @@ export function buildThreadListV2Items(input: {
       settledShelfHeaderIndex: null,
       nextSnoozeWakeAt: partition.nextSnoozeWakeAt,
       contentOnlyThreadKeys,
+      searching: true,
     };
   }
 
@@ -813,5 +826,6 @@ export function buildThreadListV2Items(input: {
     settledShelfHeaderIndex,
     nextSnoozeWakeAt: partition.nextSnoozeWakeAt,
     contentOnlyThreadKeys: NO_CONTENT_ONLY_KEYS,
+    searching: false,
   };
 }

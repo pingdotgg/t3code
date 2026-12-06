@@ -25,6 +25,7 @@ import {
   partitionThreadList,
   resolveThreadListSection,
   searchThreadList,
+  shouldShowPinnedSectionDivider,
   THREAD_LIST_SETTLED_INITIAL_COUNT,
   THREAD_LIST_SETTLED_PAGE_COUNT,
 } from "@t3tools/client-runtime/state/thread-list";
@@ -391,6 +392,7 @@ export interface ThreadListV2Layout {
   readonly nextSnoozeWakeAt: string | null;
   /** Threads listed only because their messages match the search. */
   readonly contentOnlyThreadKeys: ReadonlySet<string>;
+  readonly searching: boolean;
 }
 
 export interface ThreadListV2ThreadListItem {
@@ -561,6 +563,7 @@ export function buildThreadListV2ListItems(input: {
   readonly queuedThreadKeys?: ReadonlySet<string>;
   readonly moveAvailability?: ReadonlyMap<string, ThreadMoveAvailability>;
   readonly shelfPreferencesLoading?: boolean;
+  readonly searching?: boolean;
   readonly resolve?: MessageResolver;
 }): ThreadListV2ListItem[] {
   const resolve = input.resolve ?? m;
@@ -658,11 +661,11 @@ export function buildThreadListV2ListItems(input: {
     const showTrailingDivider =
       next?.type === "v2-thread" || (next?.type === "v2-pending" && !next.showPendingDivider);
     if (entry.type === "v2-thread") {
-      const showPinnedSectionDivider =
-        entry.item.pinned &&
-        next?.type === "v2-thread" &&
-        !next.item.pinned &&
-        next.item.variant === "card";
+      const showPinnedSectionDivider = shouldShowPinnedSectionDivider(
+        entry.item,
+        next?.type === "v2-thread" ? next.item : undefined,
+        input.searching === true,
+      );
       return showTrailingDivider === entry.showTrailingDivider &&
         showPinnedSectionDivider === entry.showPinnedSectionDivider
         ? entry
@@ -789,6 +792,7 @@ export function buildThreadListV2Items(input: {
       settledShelfHeaderIndex: null,
       nextSnoozeWakeAt: partition.nextSnoozeWakeAt,
       contentOnlyThreadKeys,
+      searching: true,
     };
   }
 
@@ -881,5 +885,6 @@ export function buildThreadListV2Items(input: {
     settledShelfHeaderIndex,
     nextSnoozeWakeAt: partition.nextSnoozeWakeAt,
     contentOnlyThreadKeys: new Set<string>(),
+    searching: false,
   };
 }

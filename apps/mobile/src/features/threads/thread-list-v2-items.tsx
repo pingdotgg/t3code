@@ -1774,18 +1774,13 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         style={rowAppearance.cardStyle}
       >
         {sidebarPane ? (
-          <>
-            {fadedCardContent}
-            {props.showPinnedSectionDivider ? (
-              <View className="mx-3 mt-2 h-px bg-drawer-border" />
-            ) : null}
-          </>
+          fadedCardContent
         ) : (
           <View>
             <View className={THREAD_LIST_V2_ROW_CONTENT_CLASS_NAME}>{fadedCardContent}</View>
-            {props.showPinnedSectionDivider ? (
-              <View className="h-px bg-border" />
-            ) : THREAD_LIST_V2_ROW_DIVIDERS && props.showTrailingDivider !== false ? (
+            {THREAD_LIST_V2_ROW_DIVIDERS &&
+            props.showTrailingDivider !== false &&
+            !props.showPinnedSectionDivider ? (
               <View className="ml-5 h-px bg-border-subtle" />
             ) : null}
           </View>
@@ -1933,8 +1928,30 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       </RowPressable>
     );
 
-  if (props.preview || !canSwipe)
-    return <View style={rowAppearance.swipeContainerStyle}>{rowContent(() => {})}</View>;
+  const pinnedSectionDivider =
+    variant === "card" && props.showPinnedSectionDivider ? (
+      <View
+        className={cn(
+          "h-px",
+          sidebarPane
+            ? "mx-3 my-1.5 bg-drawer-border"
+            : THREAD_LIST_V2_ROW_DIVIDERS
+              ? "bg-border"
+              : "mx-5 my-1.5 bg-border",
+        )}
+      />
+    ) : null;
+
+  if (props.preview || !canSwipe) {
+    const content = <View style={rowAppearance.swipeContainerStyle}>{rowContent(() => {})}</View>;
+    if (pinnedSectionDivider === null) return content;
+    return (
+      <View>
+        {content}
+        {pinnedSectionDivider}
+      </View>
+    );
+  }
 
   return (
     <View collapsable={false}>
@@ -1975,6 +1992,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
           </Menu>
         )}
       </ThreadSwipeable>
+      {pinnedSectionDivider}
     </View>
   );
 });

@@ -400,6 +400,7 @@ export function useThreadListV2(input: {
       queuedThreadKeys: input.queuedThreadKeys,
       moveAvailability,
       shelfPreferencesLoading: !input.shelfPreferencesLoaded,
+      searching: layout.searching,
       resolve: messages,
     });
   }, [

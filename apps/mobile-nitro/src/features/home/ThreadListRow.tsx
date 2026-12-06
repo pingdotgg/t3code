@@ -177,6 +177,13 @@ const HISTORY_ICON_LAYOUT = { marginRight: -4 } as const;
 const PROVIDER_NAME_LAYOUT = { marginLeft: 6, maxWidth: 140 } as const;
 const DIVIDER_LAYOUT = { height: 1, marginLeft: 20 } as const;
 const PINNED_DIVIDER_LAYOUT = { height: 1 } as const;
+const SIDEBAR_PINNED_DIVIDER_LAYOUT = {
+  height: 1,
+  marginLeft: 20,
+  marginRight: 20,
+  marginTop: 6,
+  marginBottom: 6,
+} as const;
 const OPACITY_FULL_STYLE = { opacity: 1 } as const;
 const OPACITY_DIM_STYLE = { opacity: 0.55 } as const;
 const FADE_OPACITY = 0.55;
@@ -228,6 +235,7 @@ function buildThemeRowStyles(theme: Theme) {
     selectedBg: { background: theme.splitSelection },
     dividerBg: { background: theme.borderSubtle },
     pinnedDividerBg: { background: theme.border },
+    sidebarPinnedDividerBg: { background: theme.drawerBorder },
     // A fill with a corner radius and no clipping, so a row costs no offscreen pass.
     sidebarBg: { background: theme.drawer, cornerRadius: SIDEBAR_ROW_RADIUS },
     sidebarSelectedBg: { background: theme.threadSelected, cornerRadius: SIDEBAR_ROW_RADIUS },
@@ -744,7 +752,7 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
               <Icon name="tray.and.arrow.up" size={12} color={tone.muted} opacity={fadeOpacity} />
             ) : null}
             {props.pinned ? (
-              <Icon name="pin.fill" size={12} color={tone.secondary} opacity={fadeOpacity} />
+              <Icon name="pin.fill" size={12} color={tone.foreground} opacity={fadeOpacity} />
             ) : null}
             {hostPressure === null ? null : (
               <ThreadHostPressureIcon
@@ -833,7 +841,7 @@ function defaultThreadCard(
             <Icon name="tray.and.arrow.up" size={12} color={tone.muted} opacity={fadeOpacity} />
           ) : null}
           {props.pinned ? (
-            <Icon name="pin.fill" size={12} color={tone.secondary} opacity={fadeOpacity} />
+            <Icon name="pin.fill" size={12} color={tone.foreground} opacity={fadeOpacity} />
           ) : null}
           {live.hostPressure === null ? null : (
             <ThreadHostPressureIcon
@@ -1398,13 +1406,22 @@ function ThreadListRowView(props: ThreadRowData) {
       }
     >
       {body}
-      {variant === "card" && item.showPinnedSectionDivider ? (
-        <View layout={PINNED_DIVIDER_LAYOUT} style={rowStyles.pinnedDividerBg} />
-      ) : variant === "card" && item.showTrailingDivider && !sidebarPane ? (
+      {variant === "card" &&
+      item.showTrailingDivider &&
+      !item.showPinnedSectionDivider &&
+      !sidebarPane ? (
         <View layout={DIVIDER_LAYOUT} style={rowStyles.dividerBg} />
       ) : null}
     </Pressable>
   );
+
+  const pinnedSectionDivider =
+    variant === "card" && item.showPinnedSectionDivider ? (
+      <View
+        layout={sidebarPane ? SIDEBAR_PINNED_DIVIDER_LAYOUT : PINNED_DIVIDER_LAYOUT}
+        style={sidebarPane ? rowStyles.sidebarPinnedDividerBg : rowStyles.pinnedDividerBg}
+      />
+    ) : null;
 
   const withMenu = (
     <ContextMenu
@@ -1415,8 +1432,7 @@ function ThreadListRowView(props: ThreadRowData) {
       {row}
     </ContextMenu>
   );
-  if (!canSwipe) return withMenu;
-  return (
+  const content = canSwipe ? (
     <SwipeActions
       actions={swipeActionSpecs}
       hasActions={canSwipe}
@@ -1430,6 +1446,15 @@ function ThreadListRowView(props: ThreadRowData) {
     >
       {withMenu}
     </SwipeActions>
+  ) : (
+    withMenu
+  );
+  if (pinnedSectionDivider === null) return content;
+  return (
+    <View>
+      {content}
+      {pinnedSectionDivider}
+    </View>
   );
 }
 

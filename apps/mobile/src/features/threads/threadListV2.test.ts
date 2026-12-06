@@ -736,6 +736,80 @@ describe("buildThreadListV2ListItems", () => {
     expect(
       items.map((item) => (item.type === "v2-thread" ? item.showPinnedSectionDivider : null)),
     ).toEqual([false, true, false, null, false]);
+    const dividerItem = items[1]!;
+    expect(dividerItem.type).toBe("v2-thread");
+    if (dividerItem.type === "v2-thread") {
+      expect(threadListV2ListItemsAreEqual(dividerItem, { ...dividerItem })).toBe(true);
+      expect(
+        threadListV2ListItemsAreEqual(dividerItem, {
+          ...dividerItem,
+          showPinnedSectionDivider: false,
+        }),
+      ).toBe(false);
+    }
+  });
+
+  it("omits showPinnedSectionDivider for pinned-only lists and during search", () => {
+    const pinnedFirst = makeThread({
+      id: ThreadId.make("pin-only-1"),
+      title: "Needle pinned 1",
+      pinnedAt: "2026-06-01T10:00:00.000Z",
+      pinOrderKey: "a",
+    });
+    const pinnedLast = makeThread({
+      id: ThreadId.make("pin-only-2"),
+      title: "Needle pinned 2",
+      pinnedAt: "2026-06-01T09:00:00.000Z",
+      pinOrderKey: "b",
+    });
+    const active = makeThread({
+      id: ThreadId.make("active-search"),
+      title: "Needle active",
+      createdAt: NOW,
+    });
+    const settled = makeThread({
+      id: ThreadId.make("settled-only"),
+      title: "Settled",
+      settledOverride: "settled",
+      settledAt: NOW,
+    });
+
+    const pinnedOnlyLayout = buildThreadListV2Items({
+      threads: [pinnedFirst, pinnedLast, settled],
+      environmentId: null,
+      searchQuery: "",
+      now: NOW,
+    });
+    const pinnedOnlyItems = buildThreadListV2ListItems({
+      items: pinnedOnlyLayout.items,
+      pendingTasks: [],
+      snoozeLabelNow: NOW,
+      settledCount: pinnedOnlyLayout.settledCount,
+      settledShelfHeaderIndex: pinnedOnlyLayout.settledShelfHeaderIndex,
+      searching: pinnedOnlyLayout.searching,
+    });
+    expect(
+      pinnedOnlyItems.map((item) =>
+        item.type === "v2-thread" ? item.showPinnedSectionDivider : null,
+      ),
+    ).toEqual([false, false, null, false]);
+
+    const searchLayout = buildThreadListV2Items({
+      threads: [pinnedFirst, active],
+      environmentId: null,
+      searchQuery: "Needle",
+      now: NOW,
+    });
+    expect(searchLayout.searching).toBe(true);
+    const searchItems = buildThreadListV2ListItems({
+      items: searchLayout.items,
+      pendingTasks: [],
+      snoozeLabelNow: NOW,
+      searching: searchLayout.searching,
+    });
+    expect(
+      searchItems.map((item) => (item.type === "v2-thread" ? item.showPinnedSectionDivider : null)),
+    ).toEqual([false, false]);
   });
 });
 
