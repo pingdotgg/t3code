@@ -299,6 +299,10 @@ it("bypasses throttling for unvisited wakes even when wokeAt equals updatedAt, a
     t.update({ updatedAt: at(15), wokeAt: at(15) });
     expect(t.visits.slice(1)).toEqual([{ threadId: t.ref.threadId, visitedAt: at(15) }]);
 
+    // Streaming before the wake visit's echo stays throttled.
+    t.update({ updatedAt: at(16), wokeAt: at(15) });
+    expect(t.visits).toHaveLength(2);
+
     t.update({ lastVisitedAt: at(15) });
     vi.advanceTimersByTime(10_000);
     t.update({ updatedAt: at(25), wokeAt: at(15) });

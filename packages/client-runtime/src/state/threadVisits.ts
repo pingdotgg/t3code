@@ -280,8 +280,14 @@ export function createThreadVisitTracker(options: ThreadVisitTrackerOptions) {
         const hasUnseenCompletion =
           !Number.isNaN(completedAtMs) &&
           (Number.isNaN(lastVisitedAtMs) || completedAtMs > lastVisitedAtMs);
-        const hasUnseenWake =
-          !Number.isNaN(wokeAtMs) && (Number.isNaN(lastVisitedAtMs) || wokeAtMs > lastVisitedAtMs);
+        // A sent or accepted wake visit covers the wake before its echo lands,
+        // so streaming in that window stays throttled.
+        const wakeSeenAtMs = Math.max(
+          Number.isNaN(lastVisitedAtMs) ? -Infinity : lastVisitedAtMs,
+          lastAcceptedUpdatedAt === null ? -Infinity : Date.parse(lastAcceptedUpdatedAt),
+          lastDispatchedUpdatedAt === null ? -Infinity : Date.parse(lastDispatchedUpdatedAt),
+        );
+        const hasUnseenWake = !Number.isNaN(wokeAtMs) && wokeAtMs > wakeSeenAtMs;
         if (
           retryPending ||
           hasUnseenCompletion ||

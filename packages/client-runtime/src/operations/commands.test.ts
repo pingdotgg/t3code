@@ -1224,13 +1224,13 @@ describe("V2 environment commands", () => {
             text: "Start in worktree",
             attachments: [],
           },
+          modelSelection: v2Projection.thread.modelSelection,
           runtimeMode: "full-access",
           interactionMode: "default",
           bootstrap: {
             existingThread: {
               projectId: v2Projection.thread.projectId,
               title: v2Projection.thread.title,
-              modelSelection: v2Projection.thread.modelSelection,
             },
             prepareWorktree: {
               projectCwd: "/workspace/project",

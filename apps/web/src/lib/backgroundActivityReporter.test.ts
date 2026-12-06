@@ -227,7 +227,7 @@ describe("layer", () => {
           ttlMs: 120_000,
         });
 
-        // Duplicate unchanged hidden triggers within 25s are skipped.
+        // Duplicate unchanged hidden triggers within 15s are skipped.
         yield* TestClock.adjust("5 seconds");
         windowTarget.dispatchEvent(new Event("blur"));
         yield* TestClock.adjust("1 second");
@@ -327,7 +327,7 @@ describe("layer", () => {
         yield* TestClock.adjust("1 second");
         expect(reports).toHaveLength(1);
 
-        // Drop and reconnect 5s later (well inside the 25s unchanged-skip window).
+        // Drop and reconnect 5s later (well inside the 15s unchanged-skip window).
         yield* TestClock.adjust("5 seconds");
         const backoffState: SupervisorConnectionState = {
           ...AVAILABLE_CONNECTION_STATE,
@@ -354,7 +354,7 @@ describe("layer", () => {
       Effect.gen(function* () {
         const environmentId = EnvironmentId.make("environment-timeout-restore");
         const entries = yield* SubscriptionRef.make(new Map([[environmentId, { enabled: true }]]));
-        let hiddenMode: "normal" | "timeout" | "late-ack" = "timeout";
+        let hiddenMode: "normal" | "timeout" | "late-ack" | "late-apply-timeout" = "timeout";
         const serverApplied: Array<{
           readonly atMs: number;
           readonly visible: boolean;
@@ -370,6 +370,15 @@ describe("layer", () => {
             return Effect.gen(function* () {
               if (mode === "timeout") {
                 // Server applies the hidden report immediately, but its ack never returns (times out at 15s).
+                serverApplied.push({
+                  atMs: yield* Clock.currentTimeMillis,
+                  visible: payload.visible,
+                });
+                return yield* Effect.never;
+              }
+              if (mode === "late-apply-timeout") {
+                // Server applies the hidden report after the visible one, then its ack times out.
+                yield* Effect.sleep("14 seconds");
                 serverApplied.push({
                   atMs: yield* Clock.currentTimeMillis,
                   visible: payload.visible,
@@ -407,7 +416,7 @@ describe("layer", () => {
           { atMs: 1250, visible: false },
         ]);
 
-        // t = 16.50s (inside the 25s unchanged-skip window from t = 0.25s): restore window.
+        // t = 16.50s: restore window.
         // Deduplication must not skip the foreground report until the 75s heartbeat.
         visibilityState = "visible";
         focused = true;
@@ -447,6 +456,23 @@ describe("layer", () => {
           { atMs: 18250, visible: true },
           { atMs: 20750, visible: false },
           { atMs: 21000, visible: true },
+        ]);
+
+        // t = 21.50s: hide, then restore at 22.00s. The superseded hidden report lands on the
+        // server at 35.75s and times out client-side at 36.75s; the client must still re-assert.
+        hiddenMode = "late-apply-timeout";
+        visibilityState = "hidden";
+        focused = false;
+        documentTarget.dispatchEvent(new Event("visibilitychange"));
+        yield* TestClock.adjust("500 millis");
+        visibilityState = "visible";
+        focused = true;
+        documentTarget.dispatchEvent(new Event("visibilitychange"));
+        yield* TestClock.adjust("16 seconds");
+        expect(serverApplied.slice(6)).toEqual([
+          { atMs: 22250, visible: true },
+          { atMs: 35750, visible: false },
+          { atMs: 37000, visible: true },
         ]);
       }),
   );
@@ -587,7 +613,7 @@ describe("layer", () => {
     "retries a failed or timed-out active renewal once within 5s before the 120s lease expires without looping",
     () =>
       Effect.gen(function* () {
-        // Immediate failure at t = 150.25s after a t = 51.25s active report (lease expires 171.25s).
+        // Immediate failure at t = 150.25s after a t = 61.25s active report (lease expires 181.25s).
         yield* Effect.scoped(
           Effect.gen(function* () {
             reports.length = 0;
@@ -619,7 +645,7 @@ describe("layer", () => {
               ),
             );
 
-            yield* TestClock.adjust("51 seconds");
+            yield* TestClock.adjust("61 seconds");
             expect(attempts).toEqual([250]);
 
             const release = yield* observeBackgroundActivitySubscription({
@@ -627,18 +653,18 @@ describe("layer", () => {
               method: WS_METHODS.subscribeVcsStatus,
               input: { cwd: "/repo-retry" },
             });
-            yield* TestClock.adjust("99 seconds");
-            expect(attempts).toEqual([250, 51250]);
+            yield* TestClock.adjust("89 seconds");
+            expect(attempts).toEqual([250, 61250]);
 
             failMode = "once";
             yield* TestClock.adjust("10 seconds");
-            expect(attempts).toEqual([250, 51250, 150250, 155250]);
-            expect(attempts.at(-1)! - 51250).toBeLessThan(120_000);
+            expect(attempts).toEqual([250, 61250, 150250, 155250]);
+            expect(attempts.at(-1)! - 61250).toBeLessThan(120_000);
 
             // If both the 225.25s renewal and its 230.25s retry fail, stop retrying until 300.25s.
             failMode = "always";
             yield* TestClock.adjust("139 seconds");
-            expect(attempts).toEqual([250, 51250, 150250, 155250, 225250, 230250]);
+            expect(attempts).toEqual([250, 61250, 150250, 155250, 225250, 230250]);
 
             // Hiding the tab while a retry is pending cancels the retry.
             failMode = "once";
@@ -648,14 +674,14 @@ describe("layer", () => {
             focused = false;
             documentTarget.dispatchEvent(new Event("visibilitychange"));
             yield* TestClock.adjust("10 seconds");
-            expect(attempts).toEqual([250, 51250, 150250, 155250, 225250, 230250, 300250, 301250]);
+            expect(attempts).toEqual([250, 61250, 150250, 155250, 225250, 230250, 300250, 301250]);
             visibilityState = "visible";
             focused = true;
             yield* release;
           }),
         );
 
-        // Full 15s timeout at t = 150.25s (settles at 165.25s) still retries at 170.25s (< 171.25s).
+        // Full 15s timeout at t = 150.25s (settles at 165.25s) still retries at 170.25s (< 181.25s).
         yield* Effect.scoped(
           Effect.gen(function* () {
             reports.length = 0;
@@ -684,19 +710,19 @@ describe("layer", () => {
               ),
             );
 
-            yield* TestClock.adjust("51 seconds");
+            yield* TestClock.adjust("61 seconds");
             const release = yield* observeBackgroundActivitySubscription({
               environmentId,
               method: WS_METHODS.subscribeVcsStatus,
               input: { cwd: "/repo-timeout" },
             });
-            yield* TestClock.adjust("99 seconds");
-            expect(attempts).toEqual([250, 51250]);
+            yield* TestClock.adjust("89 seconds");
+            expect(attempts).toEqual([250, 61250]);
 
             hangNext = true;
             yield* TestClock.adjust("21 seconds");
-            expect(attempts).toEqual([250, 51250, 150250, 170250]);
-            expect(attempts.at(-1)! - 51250).toBeLessThan(120_000);
+            expect(attempts).toEqual([250, 61250, 150250, 170250]);
+            expect(attempts.at(-1)! - 61250).toBeLessThan(120_000);
             yield* release;
           }),
         );

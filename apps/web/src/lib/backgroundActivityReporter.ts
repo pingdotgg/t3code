@@ -27,12 +27,13 @@ const CLIENT_ID_STORAGE_KEY = "t3.backgroundActivity.clientId";
 const REPORT_INTERVAL_MS = 75_000;
 // Shorter than the interval, so a report that never settles cannot hold up the next one.
 const REPORT_TIMEOUT_MS = 15_000;
-// Fires before the 120s lease expires even after a 25s skip window + 75s cadence + 15s timeout.
+// Fires before the 120s lease expires even after a 15s skip window + 75s cadence + 15s timeout.
 const RETRY_DELAY_MS = 5_000;
 // Matches server MAX_LEASE_TTL_MS (120s), leaving 45s headroom over REPORT_INTERVAL_MS.
 const LEASE_TTL_MS = 120_000;
-// Unchanged re-sends within 25s skip while keeping worst-case renewal (25s + 75s) under 120s.
-const UNCHANGED_SKIP_WINDOW_NANOS = 25_000_000_000n;
+// Unchanged re-sends within 15s skip. Worst-case renewal (15s skip + 75s cadence + 15s lookup
+// + 15s RPC timeout) still fits the 120s lease.
+const UNCHANGED_SKIP_WINDOW_NANOS = 15_000_000_000n;
 const RECENT_INTERACTION_WINDOW_MS = LEASE_TTL_MS;
 const BASELINE_SCOPES: ReadonlyArray<BackgroundScope> = [{ type: "provider-status" }];
 
@@ -538,46 +539,43 @@ export const layer = Layer.effectDiscard(
                   inFlightByEnvironment.delete(environmentId);
                 }
                 const latest = latestAttemptByEnvironment.get(environmentId);
-                if (Exit.isFailure(exit)) {
-                  if (latest?.attemptSeq === attemptSeq) {
-                    lastSentByEnvironment.delete(environmentId);
-                    if (
-                      !attemptIsRetry &&
-                      payload.visible &&
-                      !disposed &&
-                      document.visibilityState === "visible"
-                    ) {
-                      yield* scheduleRetry(environmentId, currentEntry, attemptSeq);
-                    }
-                  }
-                  return;
-                }
                 if (latest === undefined) return;
                 const currentReassertEpoch = reassertEpochByEnvironment.get(environmentId) ?? 0;
-                if (latest.attemptSeq === attemptSeq) {
-                  if (currentReassertEpoch === attemptReassertEpoch) {
-                    cancelPendingRetry(environmentId);
-                    lastSentByEnvironment.set(environmentId, {
-                      entry: currentEntry,
-                      generation,
-                      reassertEpoch: attemptReassertEpoch,
-                      fingerprint,
-                      sentAtNanos: observedAtNanos,
-                    });
+                if (latest.attemptSeq !== attemptSeq) {
+                  // A superseded report with other state may have landed last on the server, even
+                  // when it timed out here, so re-assert current state once. Same-state reports
+                  // cannot overwrite anything, and re-asserting them would chain forever on slow acks.
+                  const couldOverwriteLatest =
+                    latest.entry !== currentEntry ||
+                    latest.generation !== generation ||
+                    latest.fingerprint !== fingerprint;
+                  if (couldOverwriteLatest) {
+                    reassertEpochByEnvironment.set(environmentId, currentReassertEpoch + 1);
+                    requestReport();
                   }
                   return;
                 }
-                // A superseded report settled after a newer one started. If it carried other
-                // state, the server may have applied it last, so re-assert current state once.
-                // Same-state reports cannot overwrite anything, and re-asserting them would
-                // chain forever whenever acks take longer than the report debounce.
-                if (
-                  latest.entry !== currentEntry ||
-                  latest.generation !== generation ||
-                  latest.fingerprint !== fingerprint
-                ) {
-                  reassertEpochByEnvironment.set(environmentId, currentReassertEpoch + 1);
-                  requestReport();
+                if (Exit.isFailure(exit)) {
+                  lastSentByEnvironment.delete(environmentId);
+                  if (
+                    !attemptIsRetry &&
+                    payload.visible &&
+                    !disposed &&
+                    document.visibilityState === "visible"
+                  ) {
+                    yield* scheduleRetry(environmentId, currentEntry, attemptSeq);
+                  }
+                  return;
+                }
+                if (currentReassertEpoch === attemptReassertEpoch) {
+                  cancelPendingRetry(environmentId);
+                  lastSentByEnvironment.set(environmentId, {
+                    entry: currentEntry,
+                    generation,
+                    reassertEpoch: attemptReassertEpoch,
+                    fingerprint,
+                    sentAtNanos: observedAtNanos,
+                  });
                 }
               }),
             ),

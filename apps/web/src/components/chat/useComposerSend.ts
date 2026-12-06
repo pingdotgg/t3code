@@ -1618,7 +1618,6 @@ export function useComposerSend(input: ComposerSendInput) {
                     existingThread: {
                       projectId: activeProject.id,
                       title: activeThread.title,
-                      modelSelection: activeThread.modelSelection,
                     },
                   }),
               ...(baseBranchForWorktree

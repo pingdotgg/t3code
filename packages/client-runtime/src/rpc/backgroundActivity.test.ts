@@ -378,7 +378,7 @@ describe("mobile background activity", () => {
         yield* TestClock.adjust("1 second");
         expect(reports).toHaveLength(1);
 
-        // Drop and reconnect 5s later (inside the 25s unchanged-skip window).
+        // Drop and reconnect 5s later (inside the 15s unchanged-skip window).
         yield* TestClock.adjust("5 seconds");
         const backoffState: SupervisorConnectionState = {
           ...AVAILABLE_CONNECTION_STATE,
@@ -762,7 +762,7 @@ describe("mobile background activity", () => {
     "retries a failed or timed-out foreground renewal once within 5s before the 120s lease expires without looping",
     () =>
       Effect.gen(function* () {
-        // Immediate RPC failure at t = 150.25s after a t = 51.25s active report (lease expires 171.25s).
+        // Immediate RPC failure at t = 150.25s after a t = 61.25s active report (lease expires 181.25s).
         yield* Effect.scoped(
           Effect.gen(function* () {
             reports.length = 0;
@@ -797,32 +797,32 @@ describe("mobile background activity", () => {
             );
 
             // t = 0.25s: initial foreground report.
-            yield* TestClock.adjust("51 seconds");
+            yield* TestClock.adjust("61 seconds");
             expect(attempts).toEqual([250]);
 
-            // t = 51.00s -> 51.25s: active report succeeds (lease expires at 171.25s), suppressing 75.25s.
+            // t = 61.00s -> 61.25s: active report succeeds (lease expires at 181.25s), suppressing 75.25s.
             const release = yield* activity.observeSubscription({
               environmentId,
               method: WS_METHODS.subscribeVcsStatus,
               input: { cwd: "/workspace-retry" },
             });
             yield* TestClock.adjust("1 second");
-            expect(attempts).toEqual([250, 51250]);
+            expect(attempts).toEqual([250, 61250]);
 
-            // Advance past 75.25s (skipped because 24s < 25s) to just before 150.25s.
-            yield* TestClock.adjust("98 seconds");
-            expect(attempts).toEqual([250, 51250]);
+            // Advance past 75.25s (skipped because 14s < 15s) to just before 150.25s.
+            yield* TestClock.adjust("88 seconds");
+            expect(attempts).toEqual([250, 61250]);
 
-            // t = 150.25s: periodic renewal fails -> single bounded retry succeeds at 155.25s (< 171.25s).
+            // t = 150.25s: periodic renewal fails -> single bounded retry succeeds at 155.25s (< 181.25s).
             failMode = "once";
             yield* TestClock.adjust("10 seconds");
-            expect(attempts).toEqual([250, 51250, 150250, 155250]);
-            expect(attempts.at(-1)! - 51250).toBeLessThan(120_000);
+            expect(attempts).toEqual([250, 61250, 150250, 155250]);
+            expect(attempts.at(-1)! - 61250).toBeLessThan(120_000);
 
             // If both the 225.25s renewal and its 230.25s retry fail, stop retrying until 300.25s.
             failMode = "always";
             yield* TestClock.adjust("139 seconds");
-            expect(attempts).toEqual([250, 51250, 150250, 155250, 225250, 230250]);
+            expect(attempts).toEqual([250, 61250, 150250, 155250, 225250, 230250]);
 
             // Backgrounding while a retry is pending cancels the retry.
             failMode = "once";
@@ -830,12 +830,12 @@ describe("mobile background activity", () => {
             expect(attempts.at(-1)).toBe(300250);
             appState.change("background");
             yield* TestClock.adjust("10 seconds");
-            expect(attempts).toEqual([250, 51250, 150250, 155250, 225250, 230250, 300250, 301000]);
+            expect(attempts).toEqual([250, 61250, 150250, 155250, 225250, 230250, 300250, 301000]);
             yield* release;
           }),
         );
 
-        // Full 15s RPC timeout at t = 150.25s (settles at 165.25s) must STILL retry at 170.25s (< 171.25s).
+        // Full 15s RPC timeout at t = 150.25s (settles at 165.25s) must STILL retry at 170.25s (< 181.25s).
         yield* Effect.scoped(
           Effect.gen(function* () {
             reports.length = 0;
@@ -866,19 +866,19 @@ describe("mobile background activity", () => {
               ),
             );
 
-            yield* TestClock.adjust("51 seconds");
+            yield* TestClock.adjust("61 seconds");
             const release = yield* activity.observeSubscription({
               environmentId,
               method: WS_METHODS.subscribeVcsStatus,
               input: { cwd: "/workspace-timeout" },
             });
-            yield* TestClock.adjust("99 seconds");
-            expect(attempts).toEqual([250, 51250]);
+            yield* TestClock.adjust("89 seconds");
+            expect(attempts).toEqual([250, 61250]);
 
             hangNext = true;
             yield* TestClock.adjust("21 seconds");
-            expect(attempts).toEqual([250, 51250, 150250, 170250]);
-            expect(attempts.at(-1)! - 51250).toBeLessThan(120_000);
+            expect(attempts).toEqual([250, 61250, 150250, 170250]);
+            expect(attempts.at(-1)! - 61250).toBeLessThan(120_000);
             yield* release;
           }),
         );

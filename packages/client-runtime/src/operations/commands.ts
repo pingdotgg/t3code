@@ -187,11 +187,13 @@ interface StartThreadBootstrap {
     readonly worktreePath: string | null;
     readonly createdAt: string;
   };
-  /** Avoids a round trip to fetch thread metadata when preparing a worktree for a loaded thread. */
+  /**
+   * Avoids a round trip to fetch thread metadata when preparing a worktree for a loaded thread.
+   * Used only with an explicit `modelSelection`; otherwise the server's current one is read.
+   */
   readonly existingThread?: {
     readonly projectId: ProjectId;
     readonly title: string;
-    readonly modelSelection: ModelSelection;
   };
   readonly prepareWorktree?: {
     readonly requireWorktree?: boolean;
@@ -859,7 +861,10 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
   const prepareWorktree = input.bootstrap?.prepareWorktree;
   if (bootstrap !== undefined || prepareWorktree !== undefined) {
     const thread =
-      bootstrap ?? existingThread ?? (yield* getProjection(input.threadId, { fields: [] })).thread;
+      bootstrap ??
+      (existingThread !== undefined && input.modelSelection !== undefined
+        ? { ...existingThread, modelSelection: input.modelSelection }
+        : (yield* getProjection(input.threadId, { fields: [] })).thread);
     const workspaceStrategy =
       prepareWorktree !== undefined
         ? {
