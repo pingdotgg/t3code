@@ -123,9 +123,11 @@ const QUOTED_NOTICE = Buffer.from(
 const reusable = (failure: OrchestrationV2ProviderFailure) =>
   ({ failure, threadDisposition: "reusable" }) as const;
 const failureOf = <A extends { readonly evidenceId?: number }>(
-  outcome: A | "completed" | undefined,
+  outcome: A | "completed" | "inconclusive" | undefined,
 ) => {
-  if (outcome === "completed") return assert.fail("expected no completed outcome");
+  if (outcome === "completed" || outcome === "inconclusive") {
+    return assert.fail(`expected no ${outcome} outcome`);
+  }
   if (outcome === undefined) return undefined;
   const { evidenceId: _evidenceId, ...rest } = outcome;
   return rest;
@@ -162,7 +164,9 @@ describe("watchAntigravityPromptOutcome", () => {
           const check = yield* watchAntigravityPromptOutcome(profileDirectory, sessionId);
           appendSteps(steps);
           const outcome = yield* check(result, options);
-          return outcome === "completed" ? assert.fail("expected no completed outcome") : outcome;
+          return outcome === "completed" || outcome === "inconclusive"
+            ? assert.fail(`expected no ${outcome} outcome`)
+            : outcome;
         });
       const turn = (
         steps: ReadonlyArray<readonly [number, Uint8Array]>,
@@ -475,8 +479,9 @@ describe("watchAntigravityPromptOutcome", () => {
       const dbPath = path.join(conversations, `${sessionId}.db`);
       const originalBytes = yield* fs.readFile(dbPath);
       yield* fs.writeFile(dbPath, Buffer.from("not a sqlite database"));
-      assert.isUndefined(
+      assert.equal(
         yield* progressCheck({ stopReason: "end_turn" }, { reportProgress: true }),
+        "inconclusive",
       );
       yield* fs.writeFile(dbPath, originalBytes);
       appendSteps([[PLANNER_RESPONSE, reply]]);
@@ -511,7 +516,9 @@ describe("watchAntigravityPromptOutcome", () => {
       );
       // Ignoring an already-known error boundary lets a subsequent planner response confirm progress.
       const knownErrorIndex =
-        errorBeforeTool !== undefined && errorBeforeTool !== "completed"
+        errorBeforeTool !== undefined &&
+        errorBeforeTool !== "completed" &&
+        errorBeforeTool !== "inconclusive"
           ? errorBeforeTool.evidenceId
           : undefined;
       assert.isDefined(knownErrorIndex);
@@ -527,7 +534,9 @@ describe("watchAntigravityPromptOutcome", () => {
       appendSteps([[ERROR_MESSAGE, BAD_GATEWAY_ERROR]]);
       const ignoredNewestError = yield* ignoredNewestCheck({ stopReason: "end_turn" });
       const ignoredNewestIdx =
-        ignoredNewestError !== undefined && ignoredNewestError !== "completed"
+        ignoredNewestError !== undefined &&
+        ignoredNewestError !== "completed" &&
+        ignoredNewestError !== "inconclusive"
           ? ignoredNewestError.evidenceId
           : undefined;
       assert.isDefined(ignoredNewestIdx);
@@ -537,13 +546,19 @@ describe("watchAntigravityPromptOutcome", () => {
           { reportProgress: true, ignoreErrorAtOrBefore: ignoredNewestIdx },
         ),
       );
-      // An unreadable SQLite baseline (e.g. SQLITE_BUSY) must mark baselineUnavailable so callers
-      // can keep a prior usable watcher instead of silently downgrading to typedOnly.
+      // An unreadable SQLite baseline (e.g. SQLITE_BUSY) must mark baselineUnavailable and report
+      // "inconclusive" on non-refusal checks (both for typedOnly and for valid watchers hitting a lock).
       const lockConnection = new NodeSqlite.DatabaseSync(dbPath);
       try {
         lockConnection.exec("BEGIN EXCLUSIVE");
         const lockedCheck = yield* watchAntigravityPromptOutcome(profileDirectory, sessionId);
         assert.isTrue(lockedCheck.baselineUnavailable);
+        assert.equal(yield* lockedCheck({ stopReason: "end_turn" }), "inconclusive");
+        assert.equal(
+          failureOf(yield* lockedCheck({ stopReason: "refusal" }))?.failure.code,
+          "QUOTA_EXHAUSTED",
+        );
+        assert.equal(yield* progressCheck({ stopReason: "end_turn" }), "inconclusive");
       } finally {
         lockConnection.exec("ROLLBACK");
         lockConnection.close();
@@ -559,7 +574,9 @@ describe("watchAntigravityPromptOutcome", () => {
       ]);
       const wakeError = yield* wakeBoundedCheck({ stopReason: "end_turn" });
       const wakeErrorIdx =
-        wakeError !== undefined && wakeError !== "completed" ? wakeError.evidenceId : undefined;
+        wakeError !== undefined && wakeError !== "completed" && wakeError !== "inconclusive"
+          ? wakeError.evidenceId
+          : undefined;
       assert.isDefined(wakeErrorIdx);
       appendSteps([
         [USER_INPUT, input],
@@ -571,7 +588,8 @@ describe("watchAntigravityPromptOutcome", () => {
       );
       assert.isDefined(newTurn404);
       assert.notEqual(newTurn404, "completed");
-      if (newTurn404 !== undefined && newTurn404 !== "completed") {
+      assert.notEqual(newTurn404, "inconclusive");
+      if (newTurn404 !== undefined && newTurn404 !== "completed" && newTurn404 !== "inconclusive") {
         assert.equal(newTurn404.failure.code, "NOT_FOUND");
         assert.isUndefined(newTurn404.resumeWith);
       }
@@ -587,7 +605,12 @@ describe("watchAntigravityPromptOutcome", () => {
       const steerBeforeAnswer404 = yield* steeredWithoutTurnProgress({ stopReason: "end_turn" });
       assert.isDefined(steerBeforeAnswer404);
       assert.notEqual(steerBeforeAnswer404, "completed");
-      if (steerBeforeAnswer404 !== undefined && steerBeforeAnswer404 !== "completed") {
+      assert.notEqual(steerBeforeAnswer404, "inconclusive");
+      if (
+        steerBeforeAnswer404 !== undefined &&
+        steerBeforeAnswer404 !== "completed" &&
+        steerBeforeAnswer404 !== "inconclusive"
+      ) {
         assert.equal(steerBeforeAnswer404.failure.code, "NOT_FOUND");
         assert.isUndefined(steerBeforeAnswer404.resumeWith);
       }
@@ -604,7 +627,12 @@ describe("watchAntigravityPromptOutcome", () => {
       const steerAfterAnswer404 = yield* steeredAfterTurnProgress({ stopReason: "end_turn" });
       assert.isDefined(steerAfterAnswer404);
       assert.notEqual(steerAfterAnswer404, "completed");
-      if (steerAfterAnswer404 !== undefined && steerAfterAnswer404 !== "completed") {
+      assert.notEqual(steerAfterAnswer404, "inconclusive");
+      if (
+        steerAfterAnswer404 !== undefined &&
+        steerAfterAnswer404 !== "completed" &&
+        steerAfterAnswer404 !== "inconclusive"
+      ) {
         assert.equal(steerAfterAnswer404.failure.code, "NOT_FOUND");
         assert.equal(steerAfterAnswer404.resumeWith, "continue");
       }

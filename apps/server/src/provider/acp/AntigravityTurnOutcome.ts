@@ -359,7 +359,7 @@ type PromptOutcomeCheck = ((
     readonly ignoreErrorAtOrBefore?: number;
     readonly ignoreTurnEvidenceAtOrBefore?: number;
   },
-) => Effect.Effect<ReturnType<typeof turnFailure> | "completed">) & {
+) => Effect.Effect<ReturnType<typeof turnFailure> | "completed" | "inconclusive">) & {
   readonly baselineUnavailable?: boolean;
 };
 
@@ -391,7 +391,11 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
 ) {
   const typedOnly: PromptOutcomeCheck = Object.assign(
     (result: EffectAcpSchema.PromptResponse) =>
-      DateTime.now.pipe(Effect.map((now) => turnFailure(result.stopReason, undefined, now))),
+      DateTime.now.pipe(
+        Effect.map(
+          (now) => turnFailure(result.stopReason, undefined, now) ?? ("inconclusive" as const),
+        ),
+      ),
     { baselineUnavailable: true as const },
   );
   if (!NATIVE_SESSION_ID.test(sessionId)) return typedOnly;
@@ -463,17 +467,34 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
     },
   ) {
     // The same file as before the prompt, or one this prompt created, still unlinked.
-    const after = yield* Effect.tryPromise({
-      try: () => antigravityManagedPath(before.root, segments, "file"),
+    const afterPath = NodePath.join(before.root, ...segments);
+    const afterLookup = yield* Effect.tryPromise({
+      try: async () => {
+        const managed = await antigravityManagedPath(before.root, segments, "file");
+        if (managed !== undefined) return { _tag: "managed" as const, file: managed };
+        if (before.identity !== undefined) return { _tag: "unreadable" as const };
+        const missing = await NodeFSP.lstat(afterPath).then(
+          () => false,
+          (error: unknown) =>
+            typeof error === "object" &&
+            error !== null &&
+            "code" in error &&
+            error.code === "ENOENT",
+        );
+        return missing ? { _tag: "absent" as const } : { _tag: "unreadable" as const };
+      },
       catch: sessionLogError,
-    }).pipe(Effect.orElseSucceed(() => undefined));
+    }).pipe(Effect.orElseSucceed(() => ({ _tag: "unreadable" as const })));
     const sameFile =
-      after !== undefined &&
+      afterLookup._tag === "managed" &&
       (before.identity === undefined ||
-        (after.info.dev === before.identity.dev && after.info.ino === before.identity.ino));
-    const inspection = sameFile
+        (afterLookup.file.info.dev === before.identity.dev &&
+          afterLookup.file.info.ino === before.identity.ino));
+    const readOutcome:
+      | { readonly _tag: "ok"; readonly inspection: StepInspection | undefined }
+      | { readonly _tag: "unreadable" } = sameFile
       ? yield* readSteps(
-          after.path,
+          afterLookup.file.path,
           inspectStepsAfter(
             startIndex,
             turnStartIndex,
@@ -481,12 +502,16 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
             options?.ignoreTurnEvidenceAtOrBefore,
           ),
         ).pipe(
+          Effect.map((inspection) => ({ _tag: "ok" as const, inspection })),
           Effect.tapError(() =>
             Effect.logWarning("Could not read the Antigravity session log after the prompt."),
           ),
-          Effect.orElseSucceed(() => undefined),
+          Effect.orElseSucceed(() => ({ _tag: "unreadable" as const })),
         )
-      : undefined;
+      : afterLookup._tag === "absent"
+        ? { _tag: "ok" as const, inspection: undefined }
+        : { _tag: "unreadable" as const };
+    const inspection = readOutcome._tag === "ok" ? readOutcome.inspection : undefined;
     // A retired prompt's check runs long after the error, so a relative delay has no anchor.
     const retired = options?.retired === true;
     const now = retired ? undefined : yield* DateTime.now;
@@ -494,12 +519,15 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
     // The reply finished while session/prompt never answered, or a caller asked whether
     // a newer planner response appeared after this check's baseline.
     const finished =
+      readOutcome._tag === "ok" &&
       failure === undefined &&
       ((retired &&
         inspection?.newest.type === PLANNER_RESPONSE_STEP_TYPE &&
         inspection.newest.status === DONE_STEP_STATUS) ||
         (options?.reportProgress === true && inspection?.hasPlannerResponseAfterBound === true));
-    return finished ? ("completed" as const) : failure;
+    return finished
+      ? ("completed" as const)
+      : (failure ?? (readOutcome._tag === "unreadable" ? ("inconclusive" as const) : undefined));
   });
   promptBaselines.set(check, {
     root: before.root,
