@@ -2675,6 +2675,67 @@
   "b4dc01021faf4127": "Verknüpfe diese Umgebung mit T3 Connect, um eine öffentliche URL zu erhalten.",
   "c197c95f5ed66584": "Nur dieser Computer kann diese Adresse aufrufen. Verknüpfe T3 Connect für eine öffentliche URL.",
   "656bc2938fa43ab7": "Funktioniert überall, wo die Adresse dieser Umgebung erreichbar ist, zum Beispiel über Tailscale oder deinen eigenen Proxy. Verknüpfe T3 Connect für eine öffentliche URL.",
+  "8d8b53f61fcb4f53": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Agent"],
+        "other": [["count"], " Agenten"]
+      }
+    ]
+  ],
+  "53df0600313b6fc3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Lauf"],
+        "other": [["count"], " Läufe"]
+      }
+    ]
+  ],
+  "d6cf70809522e27c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Rückfrage"],
+        "other": [["count"], " Rückfragen"]
+      }
+    ]
+  ],
+  "2e971d932bbeca15": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Wartezeit"],
+        "other": [["count"], " Wartezeiten"]
+      }
+    ]
+  ],
+  "4101f92b3ad7578c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Schritt"],
+        "other": [["count"], " Schritte"]
+      }
+    ]
+  ],
+  "beced2070712a761": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Wiederholung"],
+        "other": [["count"], " Wiederholungen"]
+      }
+    ]
+  ],
+  "1b8333be8db783df": [["duration"], " gewartet"],
   "50bf2c8a1914d74d": "Auf diesem Server nicht mehr registriert",
   "ff740b9a85183f7a": "Läuft als Teil anderer Workflows",
   "3a22d6e521b377c5": "Wird von Hand gestartet",
@@ -3569,16 +3630,6 @@
   ],
   "37c2334897cd002b": ["Phase ", ["number"]],
   "9549028c19657d3b": "Workflow",
-  "8d8b53f61fcb4f53": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " Agent"],
-        "other": [["count"], " Agenten"]
-      }
-    ]
-  ],
   "f5655e9e3559a718": "Arbeitet",
   "8f87dd57633cf866": "Genehmigung nötig",
   "775c4a4f12684201": "Braucht deine Eingabe",
@@ -22579,10 +22630,12 @@
   "0836cfd62a0a5244": ["Links · ", ["count"]],
   "47618e124a8c9437": ["versucht es in ", ["duration"], " von selbst erneut"],
   "394a8e237a31f40e": "versucht es gleich von selbst erneut",
+  "fcec2af28d2309e2": [["count"], " laufen"],
   "533233cee32190c0": ["Gewartet auf ", ["pool"]],
   "7ac83c5d3de4625e": [["names"], " und ", ["count"], " weitere"],
+  "041bd67fbb34b292": ["in Warteschlange für ", ["pool"]],
+  "43adb3ecb70cb8f0": [["duration"], " auf ", ["pool"], " gewartet"],
   "2b2b26d531b9208f": [["count"], " parallel"],
-  "fcec2af28d2309e2": [["count"], " laufen"],
   "d705a8ecb8581a52": "Fragt dich",
   "8abb35a2b7c99f0a": "Bisherige Schritte",
   "06e22c4e59d9e3e0": "wartet auf deine Freigabe",

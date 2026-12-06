@@ -26,6 +26,7 @@ import { daily, every, Tick, webhook, WebhookRequest } from "./triggers.ts";
 import { issues, pullRequests } from "./forgeApi.ts";
 import { cancel, runs, signalAll, start, withdraw } from "./stepServices.ts";
 import {
+  group,
   type InRun,
   invoke,
   skip,
@@ -3780,6 +3781,48 @@ it.effect("one run moving sends a watcher an update about that run, not the whol
           assert.isBelow(many, few * 2, `${few} bytes beside 10 runs, ${many} beside 300`);
         }
       }).pipe(Effect.scoped),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("group prefixes nested steps, waits, and pools with ·", () =>
+  Effect.gen(function* () {
+    const { boot } = yield* harness();
+    const grouped = workflow("grouped", { version: 1, payload: Schema.Struct({}) }, () =>
+      Effect.gen(function* () {
+        yield* step("top", { returns: Schema.String }, Effect.succeed("ok"));
+        for (const round of [1, 2]) {
+          yield* group(
+            `Preview ${round}`,
+            within(
+              "builders",
+              { limit: 2 },
+              group(
+                "capture",
+                step("prepare", { returns: Schema.String }, Effect.succeed(`r${round}`)),
+              ),
+            ),
+          );
+        }
+        return "done";
+      }),
+    );
+
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const { runId } = yield* workflows.start("grouped", {}, { idempotencyKey: "g-1" });
+        yield* workflows.waitFor(runId, status("completed"));
+        const detail = yield* workflows.get(runId);
+        expect(detail.steps.map((s) => s.name)).toEqual([
+          "top",
+          "Preview 1 · @pool:builders",
+          "Preview 1 · capture · prepare",
+          "Preview 2 · @pool:builders",
+          "Preview 2 · capture · prepare",
+        ]);
+      }),
+      [grouped],
     );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );

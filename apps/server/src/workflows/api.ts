@@ -12,6 +12,7 @@ export { issues, pullRequests } from "./forgeApi.ts";
 export { cancel, runs, signal, signalAll, start, store, withdraw } from "./stepServices.ts";
 export { Issue, IssueDetail, PullRequest, PullRequestStanding } from "./WorkflowForge.ts";
 export {
+  group,
   invoke,
   skip,
   sleep,

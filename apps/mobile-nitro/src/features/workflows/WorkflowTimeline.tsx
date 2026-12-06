@@ -1,4 +1,5 @@
 import {
+  buildWorkflowRunTree,
   isOwnWorkflowAnswer,
   workflowAgentSummary,
   workflowAnswer,
@@ -6,15 +7,18 @@ import {
   workflowResultLines,
   workflowRunNow,
   workflowStepTime,
+  workflowTreeSummaryLine,
   workflowWithdrawal,
   type WorkflowBeat,
   type WorkflowFeedRow,
   type WorkflowRunNode,
+  type WorkflowTreeNode,
+  type WorkflowTreeSummary,
 } from "@t3tools/client-runtime/workflows";
 import type { WorkflowQuestion } from "@t3tools/contracts";
 import { themeColorWithAlpha } from "@t3tools/shared/mobileTheme";
 import { msg, plural, part } from "gt-i18n";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { Text, View } from "nitro-ui-renderer";
 
 import { useLocale, useMessages } from "../../i18n/messages.ts";
@@ -360,8 +364,31 @@ export function WorkflowTimeline(props: {
   const timeOf = (beat: WorkflowBeat) =>
     beat.status === "running" ? null : workflowStepTime(beat.endMs - beat.startMs, m, locale);
 
-  const beatRow = (beat: WorkflowBeat, sub = false) => {
-    const name = beat.childRun?.title ?? beat.name;
+  const [toggled, setToggled] = useState<ReadonlyMap<string, boolean>>(() => new Map());
+  const isOpen = (key: string, defaultOpen: boolean) => toggled.get(key) ?? defaultOpen;
+  const toggle = (key: string, defaultOpen: boolean) =>
+    setToggled((current) => {
+      const next = new Map(current);
+      next.set(key, !(current.get(key) ?? defaultOpen));
+      return next;
+    });
+  const tree = buildWorkflowRunTree({
+    rows: props.rows,
+    openQuestions: node.questions.map((question) => question.name),
+  });
+  const summaryTone = (summary: WorkflowTreeSummary): StepTone =>
+    summary.askingCount > 0
+      ? "input"
+      : summary.workingCount > 0
+        ? "working"
+        : summary.runningCount > 0
+          ? "quiet"
+          : summary.failedCount > 0
+            ? "failed"
+            : "done";
+
+  const beatRow = (beat: WorkflowBeat, displayName?: string, sub = false) => {
+    const name = beat.childRun?.title ?? displayName ?? beat.name;
     return (
       <TimelineRow
         tone={toneOf(beat)}
@@ -394,107 +421,158 @@ export function WorkflowTimeline(props: {
     );
   };
 
+  const renderNode = (
+    treeNode: WorkflowTreeNode,
+  ): { readonly branch?: boolean; readonly body: ReactNode } => {
+    switch (treeNode.kind) {
+      case "step":
+        return {
+          body: (
+            <>
+              {beatRow(treeNode.beat, treeNode.label)}
+              {under(treeNode.beat)}
+            </>
+          ),
+        };
+      case "quick": {
+        const names = treeNode.stepLabels;
+        const firstStep = treeNode.row.steps[0]?.name ?? "";
+        return {
+          body: (
+            <TimelineRow
+              tone="done"
+              name={
+                names.length <= 2
+                  ? names.join(" · ")
+                  : m(
+                      msg`${{ names: names.slice(0, 2).join(" · ") }} and ${{ count: names.length - 2 }} more`,
+                    )
+              }
+              aside={null}
+              verb={null}
+              time={workflowStepTime(
+                Math.max(0, treeNode.row.endMs - treeNode.row.startMs),
+                m,
+                locale,
+              )}
+              onPress={() =>
+                props.onOpenStep(
+                  firstStep,
+                  names.length > 1 ? names.join(" · ") : (names[0] ?? firstStep),
+                )
+              }
+            />
+          ),
+        };
+      }
+      case "fork": {
+        const open = isOpen(treeNode.key, treeNode.defaultOpen);
+        const { summary } = treeNode;
+        const label = treeNode.label ?? m(msg`${{ count: treeNode.lanes.length }} in parallel`);
+        return {
+          branch: open,
+          body: (
+            <>
+              {open ? <BranchOut /> : null}
+              <TimelineRow
+                tone={summaryTone(summary)}
+                name={label}
+                aside={open ? null : workflowTreeSummaryLine(summary, m, locale) || null}
+                verb={
+                  summary.workingCount > 0
+                    ? m(msg`${{ count: summary.workingCount }} running`)
+                    : null
+                }
+                time={
+                  summary.runningCount > 0
+                    ? null
+                    : workflowStepTime(Math.max(0, summary.endMs - summary.startMs), m, locale)
+                }
+                onPress={() => toggle(treeNode.key, treeNode.defaultOpen)}
+              />
+              {open ? (
+                <View>
+                  {treeNode.lanes.map((lane, index) => {
+                    const first = index === 0;
+                    const last = index === treeNode.lanes.length - 1;
+                    return (
+                      <View key={lane.key}>
+                        {first && last ? null : last ? (
+                          <Line left={38} top={first ? SUB_ROW / 2 : 0} height={SUB_ROW / 2} />
+                        ) : (
+                          <Line left={38} top={first ? SUB_ROW / 2 : 0} bottom={0} />
+                        )}
+                        {last ? <BranchBack /> : null}
+                        {beatRow(lane.primary, lane.label, true)}
+                        {under(lane.primary)}
+                      </View>
+                    );
+                  })}
+                </View>
+              ) : null}
+            </>
+          ),
+        };
+      }
+      case "section":
+      case "loop": {
+        const open = isOpen(treeNode.key, treeNode.defaultOpen);
+        const { summary } = treeNode;
+        const children = treeNode.kind === "section" ? treeNode.children : treeNode.iterations;
+        return {
+          body: (
+            <>
+              <TimelineRow
+                tone={summaryTone(summary)}
+                name={treeNode.label}
+                aside={open ? null : workflowTreeSummaryLine(summary, m, locale) || null}
+                verb={
+                  summary.workingCount > 0
+                    ? m(msg`${{ count: summary.workingCount }} running`)
+                    : null
+                }
+                time={
+                  summary.runningCount > 0
+                    ? null
+                    : workflowStepTime(Math.max(0, summary.endMs - summary.startMs), m, locale)
+                }
+                onPress={() => toggle(treeNode.key, treeNode.defaultOpen)}
+              />
+              {open ? (
+                <View layout={{ marginLeft: 10, paddingLeft: 12 }}>
+                  {children.map((child, index) => {
+                    const rendered = renderNode(child);
+                    return (
+                      <View key={child.key}>
+                        <Rail
+                          first={index === 0}
+                          last={rendered.branch === true || index === children.length - 1}
+                        />
+                        {rendered.body}
+                      </View>
+                    );
+                  })}
+                </View>
+              ) : null}
+            </>
+          ),
+        };
+      }
+    }
+  };
+
   const items: Array<{
     readonly key: string;
     readonly branch?: boolean;
     readonly body: ReactNode;
-  }> = [];
-  for (const row of props.rows) {
-    if (row.kind === "quick") {
-      const names = row.steps.map((step) => step.name);
-      items.push({
-        key: names[0] ?? "quick",
-        body: (
-          <TimelineRow
-            tone="done"
-            name={
-              names.length <= 2
-                ? names.join(" · ")
-                : m(
-                    msg`${{ names: names.slice(0, 2).join(" · ") }} and ${{ count: names.length - 2 }} more`,
-                  )
-            }
-            aside={null}
-            verb={null}
-            time={workflowStepTime(Math.max(0, row.endMs - row.startMs), m, locale)}
-            onPress={() =>
-              props.onOpenStep(
-                names[0] ?? "",
-                names.length > 1 ? names.join(" · ") : (names[0] ?? ""),
-              )
-            }
-          />
-        ),
-      });
-      continue;
-    }
-    if (row.kind === "together") {
-      const running = row.beats.filter((beat) => beat.status === "running").length;
-      const working = row.beats.some(
-        (beat) =>
-          beat.status === "running" &&
-          beat.kind !== "sleep" &&
-          beat.kind !== "wait" &&
-          beat.kind !== "queue",
-      );
-      const startMs = Math.min(...row.beats.map((beat) => beat.startMs));
-      const endMs = Math.max(...row.beats.map((beat) => beat.endMs));
-      items.push({
-        key: row.beats[0]?.name ?? "together",
-        branch: true,
-        body: (
-          <>
-            <BranchOut />
-            <TimelineRow
-              tone={
-                row.beats.some(asks)
-                  ? "input"
-                  : working
-                    ? "working"
-                    : running > 0
-                      ? "quiet"
-                      : row.beats.some((beat) => beat.status === "failed")
-                        ? "failed"
-                        : "done"
-              }
-              name={m(msg`${{ count: row.beats.length }} in parallel`)}
-              aside={null}
-              verb={working ? m(msg`${{ count: running }} running`) : null}
-              time={running > 0 ? null : workflowStepTime(endMs - startMs, m, locale)}
-            />
-            <View>
-              {row.beats.map((beat, index) => {
-                const first = index === 0;
-                const last = index === row.beats.length - 1;
-                return (
-                  <View key={beat.name}>
-                    {first && last ? null : last ? (
-                      <Line left={38} top={first ? SUB_ROW / 2 : 0} height={SUB_ROW / 2} />
-                    ) : (
-                      <Line left={38} top={first ? SUB_ROW / 2 : 0} bottom={0} />
-                    )}
-                    {last ? <BranchBack /> : null}
-                    {beatRow(beat, true)}
-                    {under(beat)}
-                  </View>
-                );
-              })}
-            </View>
-          </>
-        ),
-      });
-      continue;
-    }
-    items.push({
-      key: row.name,
-      body: (
-        <>
-          {beatRow(row)}
-          {under(row)}
-        </>
-      ),
-    });
-  }
+  }> = tree.nodes.map((treeNode) => {
+    const rendered = renderNode(treeNode);
+    return {
+      key: treeNode.key,
+      ...(rendered.branch ? { branch: true } : {}),
+      body: rendered.body,
+    };
+  });
   for (const asked of props.loose) {
     items.push({
       key: asked.name,

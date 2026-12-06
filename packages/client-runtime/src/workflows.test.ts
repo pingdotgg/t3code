@@ -9,6 +9,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   allWorkflowRunNodes,
   buildWorkflowFeed,
+  buildWorkflowRunTree,
   buildWorkflowTimeline,
   defaultWorkflowListTab,
   defaultWorkflowRunId,
@@ -26,6 +27,8 @@ import {
   workflowResultValue,
   workflowRunState,
   workflowOneLine,
+  workflowTreeAncestorsOf,
+  workflowTreeSummaryLine,
   workflowTriggerLine,
 } from "./workflows.ts";
 
@@ -618,5 +621,141 @@ describe("workflowResultValue", () => {
       { label: "evidence", value: "none" },
       { label: "history", value: "1 item" },
     ]);
+  });
+});
+
+describe("buildWorkflowRunTree", () => {
+  const stepAt = (
+    name: string,
+    startSec: number,
+    endSec: number | null,
+    fields: Partial<WorkflowStep> = {},
+  ): WorkflowStep => {
+    const iso = (s: number) => at(Math.floor(s / 60), s % 60);
+    return {
+      name,
+      kind: "step",
+      status: endSec === null ? "running" : "completed",
+      attempts: 1,
+      detail: null,
+      result: null,
+      said: null,
+      threadId: null,
+      environmentId: null,
+      startedAt: iso(startSec),
+      endedAt: endSec === null ? null : iso(endSec),
+      ...fields,
+    };
+  };
+
+  it("folds finished path sections, compresses numbered loops, pairs parallel lanes, and tracks jumps", () => {
+    const steps: ReadonlyArray<WorkflowStep> = [
+      // Completed loop iterations 1 and 2
+      stepAt("Build 1 · Preview 1 · serve", 0, 10),
+      stepAt("Build 1 · Preview 1 · audit", 10, 60, { kind: "agent" }),
+      stepAt("Build 1 · Preview 2 · serve", 60, 70),
+      stepAt("Build 1 · Preview 2 · audit", 70, 120, { kind: "agent", attempts: 2 }),
+      // Active iteration 3 with completed parallel fork + sequential helper + live parallel fork
+      stepAt("Build 1 · Preview 3 · serve", 120, 130),
+      stepAt("@pool:capture-pool", 130, 130, { kind: "queue" }),
+      stepAt("@pool:capture-pool#2", 130, 200, { kind: "queue" }),
+      stepAt("Build 1 · Preview 3 · capture · iOS · prepare", 130, 136),
+      stepAt("Build 1 · Preview 3 · capture · Web · prepare", 131, 138),
+      stepAt("Build 1 · Preview 3 · capture · iOS", 136, 300, { kind: "agent" }),
+      stepAt("Build 1 · Preview 3 · capture · Web", 138, 310, { kind: "agent" }),
+      stepAt("Build 1 · Preview 3 · audit · prepare", 310, 315),
+      stepAt("Build 1 · Preview 3 · audit", 315, 400, { kind: "agent" }),
+      stepAt("@pool:capture-pool#3", 400, 480, { kind: "queue" }),
+      stepAt("Build 1 · Preview 3 · recapture · iOS · prepare", 400, 406),
+      stepAt("Build 1 · Preview 3 · recapture · Web · prepare", 401, 409),
+      stepAt("Build 1 · Preview 3 · recapture · iOS", 406, 520, { kind: "agent" }),
+      stepAt("Build 1 · Preview 3 · recapture · Web", 409, null, { kind: "agent" }),
+    ];
+    const feed = buildWorkflowFeed(
+      buildWorkflowTimeline({
+        run: run("r1", { startedAt: "2026-11-01T00:00:00.000Z", endedAt: null }),
+        steps,
+        children: [],
+        nowMs: Date.parse("2026-11-01T00:10:00.000Z"),
+      }),
+    );
+    const tree = buildWorkflowRunTree({ rows: feed });
+
+    expect(tree.nodes).toHaveLength(1);
+    const build = tree.nodes[0]!;
+    expect(build.kind).toBe("section");
+    if (build.kind !== "section") return;
+    expect(build.label).toBe("Build 1");
+    expect(build.defaultOpen).toBe(true);
+    expect(
+      build.children.map((node) => `${node.kind}:${"label" in node ? node.label : ""}`),
+    ).toEqual(["loop:Preview 1–2", "section:Preview 3"]);
+
+    const loop = build.children[0]!;
+    expect(loop.kind).toBe("loop");
+    if (loop.kind === "loop") {
+      expect(loop.defaultOpen).toBe(false);
+      expect(loop.iterations).toHaveLength(2);
+      expect(workflowTreeSummaryLine(loop.summary)).toBe("2 agents · 1 retry");
+    }
+
+    const preview3 = build.children[1]!;
+    expect(preview3.kind).toBe("section");
+    if (preview3.kind !== "section") return;
+    expect(preview3.defaultOpen).toBe(true);
+    expect(
+      preview3.children.map((node) => `${node.kind}:${"label" in node ? node.label : ""}`),
+    ).toEqual(["step:serve", "fork:capture", "step:audit", "fork:recapture"]);
+
+    const captureFork = preview3.children[1]!;
+    expect(captureFork.kind).toBe("fork");
+    if (captureFork.kind === "fork") {
+      expect(captureFork.defaultOpen).toBe(false);
+      expect(captureFork.lanes.map((lane) => lane.label)).toEqual(["iOS", "Web"]);
+      expect(captureFork.lanes[0]!.helpers).toHaveLength(1);
+      expect(captureFork.waits.map((wait) => wait.pool)).toEqual(["capture-pool"]);
+    }
+
+    const audit = preview3.children[2]!;
+    expect(audit.kind).toBe("step");
+    if (audit.kind === "step") {
+      expect(audit.helpers).toHaveLength(1);
+    }
+
+    const recaptureFork = preview3.children[3]!;
+    expect(recaptureFork.kind).toBe("fork");
+    if (recaptureFork.kind === "fork") {
+      expect(recaptureFork.defaultOpen).toBe(true);
+      expect(recaptureFork.lanes.map((lane) => lane.label)).toEqual(["iOS", "Web"]);
+    }
+
+    expect(tree.jumps).toHaveLength(1);
+    expect(tree.jumps[0]).toMatchObject({
+      beatName: "Build 1 · Preview 3 · recapture · Web",
+      category: "running",
+    });
+    expect(workflowTreeAncestorsOf(tree, "step:Build 1 · Preview 3 · recapture · Web")).toEqual(
+      tree.jumps[0]!.ancestorKeys,
+    );
+  });
+
+  it("keeps flat workflows without separators flat and splits quick batches across sections", () => {
+    const steps: ReadonlyArray<WorkflowStep> = [
+      stepAt("fetch", 0, 2),
+      stepAt("analyze", 2, 10, { kind: "agent" }),
+      stepAt("ask", 10, null, { kind: "ask" }),
+    ];
+    const feed = buildWorkflowFeed(
+      buildWorkflowTimeline({
+        run: run("r2", { startedAt: "2026-11-01T00:00:00.000Z", endedAt: null }),
+        steps,
+        children: [],
+        nowMs: Date.parse("2026-11-01T00:01:00.000Z"),
+      }),
+    );
+    const tree = buildWorkflowRunTree({ rows: feed, openQuestions: ["ask"] });
+    expect(tree.hasFoldableGroups).toBe(false);
+    expect(tree.nodes.map((node) => node.kind)).toEqual(["step", "step", "step"]);
+    expect(tree.jumps.map((jump) => `${jump.category}:${jump.beatName}`)).toEqual(["asking:ask"]);
   });
 });

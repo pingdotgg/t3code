@@ -456,13 +456,15 @@ export function cleanRunTitle(raw: string, workflowName?: string): string {
 
 /** Formats internal pool step ids and deduplicates repeated path segments in a step name. */
 export function cleanStepName(raw: string, formatPool?: (pool: string) => string): string {
-  const poolMatch = raw.match(/^@pool:([^#]+?)(?:#\d+)?$/);
-  if (poolMatch?.[1]) return formatPool ? formatPool(poolMatch[1]) : poolMatch[1];
+  const formatSegment = (segment: string) => {
+    const poolMatch = segment.match(/^@pool:([^#]+?)(?:#\d+)?$/);
+    return poolMatch?.[1] ? (formatPool ? formatPool(poolMatch[1]) : poolMatch[1]) : segment;
+  };
   const parts = raw
     .split(/\s*·\s*/)
-    .map((part) => part.trim())
+    .map((part) => formatSegment(part.trim()))
     .filter((part) => part.length > 0);
-  if (parts.length <= 1) return raw;
+  if (parts.length <= 1) return parts[0] ?? raw;
   const deduped: string[] = [];
   const seen = new Set<string>();
   for (const part of parts) {

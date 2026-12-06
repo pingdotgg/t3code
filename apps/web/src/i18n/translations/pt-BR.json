@@ -2654,6 +2654,67 @@
   "b4dc01021faf4127": "Vincule este ambiente ao T3 Connect para ter uma URL pública.",
   "c197c95f5ed66584": "Só este computador pode acessar este endereço. Vincule o T3 Connect para ter uma URL pública.",
   "656bc2938fa43ab7": "Funciona onde o endereço deste ambiente for acessível, por exemplo pelo Tailscale ou pelo seu próprio proxy. Vincule o T3 Connect para ter uma URL pública.",
+  "8d8b53f61fcb4f53": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " agente"],
+        "other": [["count"], " agentes"]
+      }
+    ]
+  ],
+  "53df0600313b6fc3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " execução"],
+        "other": [["count"], " execuções"]
+      }
+    ]
+  ],
+  "d6cf70809522e27c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " pergunta"],
+        "other": [["count"], " perguntas"]
+      }
+    ]
+  ],
+  "2e971d932bbeca15": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " espera"],
+        "other": [["count"], " esperas"]
+      }
+    ]
+  ],
+  "4101f92b3ad7578c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " etapa"],
+        "other": [["count"], " etapas"]
+      }
+    ]
+  ],
+  "beced2070712a761": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " nova tentativa"],
+        "other": [["count"], " novas tentativas"]
+      }
+    ]
+  ],
+  "1b8333be8db783df": ["aguardou ", ["duration"]],
   "50bf2c8a1914d74d": "Não está mais registrado neste servidor",
   "ff740b9a85183f7a": "Executa como parte de outros workflows",
   "3a22d6e521b377c5": "Iniciado manualmente",
@@ -3534,16 +3595,6 @@
   ],
   "37c2334897cd002b": ["Fase ", ["number"]],
   "9549028c19657d3b": "Workflow",
-  "8d8b53f61fcb4f53": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " agente"],
-        "other": [["count"], " agentes"]
-      }
-    ]
-  ],
   "f5655e9e3559a718": "Trabalhando",
   "8f87dd57633cf866": "Precisa de aprovação",
   "775c4a4f12684201": "Precisa da sua resposta",
@@ -22524,10 +22575,12 @@
   "0836cfd62a0a5244": ["Links · ", ["count"]],
   "47618e124a8c9437": ["tenta de novo sozinha em ", ["duration"]],
   "394a8e237a31f40e": "prestes a tentar de novo sozinha",
+  "fcec2af28d2309e2": [["count"], " em execução"],
   "533233cee32190c0": ["Aguardou ", ["pool"]],
   "7ac83c5d3de4625e": [["names"], " e mais ", ["count"]],
+  "041bd67fbb34b292": ["na fila para ", ["pool"]],
+  "43adb3ecb70cb8f0": ["aguardou ", ["duration"], " por ", ["pool"]],
   "2b2b26d531b9208f": [["count"], " em paralelo"],
-  "fcec2af28d2309e2": [["count"], " em execução"],
   "d705a8ecb8581a52": "Pergunta a você",
   "8abb35a2b7c99f0a": "Etapas até agora",
   "06e22c4e59d9e3e0": "aguarda sua aprovação",

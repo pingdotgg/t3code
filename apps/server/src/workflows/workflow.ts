@@ -92,6 +92,37 @@ export type InRun =
   | WorkflowEngine.WorkflowEngine
   | WorkflowEngine.WorkflowInstance;
 
+/** Separator between `group(...)` labels and a step's own name. */
+const GROUP_SEPARATOR = " · ";
+
+/** Enclosing `group(...)` labels around the workflow code currently running. */
+const GroupPath = Context.Reference<ReadonlyArray<string>>("t3/workflows/workflow/GroupPath", {
+  defaultValue: () => [],
+});
+
+/** Prefixes `name` with any enclosing `group(...)` labels, joined by ` · `. */
+export const qualifyName = (name: string): Effect.Effect<string> =>
+  Effect.map(GroupPath, (path) =>
+    path.length === 0 ? name : `${path.join(GROUP_SEPARATOR)}${GROUP_SEPARATOR}${name}`,
+  );
+
+/**
+ * Groups the steps inside `body` under `name` by prefixing each nested step, agent, ask, wait,
+ * sleep, invoke, and pool queue name with `<name> · `. Groups can be nested.
+ */
+export const group = <A, E, R>(
+  name: string,
+  body: Effect.Effect<A, E, R>,
+): Effect.Effect<A, E, R> => {
+  if (typeof name !== "string" || name.trim() === "") {
+    throw new Error('group takes a non-empty name first, as in group("Preview 1", …).');
+  }
+  const trimmed = name.trim();
+  return Effect.flatMap(GroupPath, (path) =>
+    Effect.provideService(body, GroupPath, [...path, trimmed]),
+  );
+};
+
 /** Takes `name` for one step of the run. Step results and the step list are both kept by name. */
 export const claim = (name: string, internal = false) =>
   Effect.flatMap(RunContext, (run) => {
@@ -281,7 +312,9 @@ export const step = Object.assign(
     code: Effect.Effect<A, E, InStep>,
   ): Effect.Effect<A, never, InRun> => {
     checkStepOptions(`step("${name}")`, options);
-    return Effect.orDie(stepAs(claim(name), name, options, code));
+    return Effect.flatMap(qualifyName(name), (fullName) =>
+      Effect.orDie(stepAs(claim(fullName), fullName, options, code)),
+    );
   },
   {
     /** As `step`, but a failure left after the retries comes back as `failed` with the reason. */
@@ -291,24 +324,26 @@ export const step = Object.assign(
       code: Effect.Effect<A, E, InStep>,
     ): Effect.Effect<StepAttempt<A>, never, InRun> => {
       checkStepOptions(`step.try("${name}")`, options);
-      return Effect.orDie(
-        stepAs(
-          claim(name),
-          name,
-          { returns: attemptOf(options.returns), retry: options.retry },
-          code,
-          (tried) =>
-            tried.pipe(
-              Effect.map((value): StepAttempt<A> => ({ outcome: "done", value })),
-              Effect.catchCause((cause) =>
-                Cause.hasInterruptsOnly(cause)
-                  ? Effect.failCause(cause as Cause.Cause<never>)
-                  : Effect.succeed<StepAttempt<A>>({
-                      outcome: "failed",
-                      reason: text(Cause.squash(cause)),
-                    }),
+      return Effect.flatMap(qualifyName(name), (fullName) =>
+        Effect.orDie(
+          stepAs(
+            claim(fullName),
+            fullName,
+            { returns: attemptOf(options.returns), retry: options.retry },
+            code,
+            (tried) =>
+              tried.pipe(
+                Effect.map((value): StepAttempt<A> => ({ outcome: "done", value })),
+                Effect.catchCause((cause) =>
+                  Cause.hasInterruptsOnly(cause)
+                    ? Effect.failCause(cause as Cause.Cause<never>)
+                    : Effect.succeed<StepAttempt<A>>({
+                        outcome: "failed",
+                        reason: text(Cause.squash(cause)),
+                      }),
+                ),
               ),
-            ),
+          ),
         ),
       );
     },
@@ -367,15 +402,16 @@ const stepAs = <A, I, X, E>(
 
 /** A sleep that survives a restart. */
 export const sleep = Effect.fn("workflow.sleep")(function* (
-  name: string,
+  rawName: string,
   duration: Duration.Input,
 ): Effect.fn.Return<void, never, InRun> {
-  const length = durationOf(`sleep("${name}")`, duration);
+  const length = durationOf(`sleep("${rawName}")`, duration);
   if (!Duration.isFinite(length)) {
     throw new Error(
-      `sleep("${name}") needs a finite duration. Use wait(...) to wait without a timeout.`,
+      `sleep("${rawName}") needs a finite duration. Use wait(...) to wait without a timeout.`,
     );
   }
+  const name = yield* qualifyName(rawName);
   const run = yield* claim(name);
   // Listed like any step, with when it wakes, so a run that sleeps for days says so.
   yield* Activity.make({
@@ -485,9 +521,10 @@ export const jsonSchemaOf = (schema: Schema.Top, closed = false): Record<string,
 /** `wait`, also as the question a person answers: `request` is what an inbox shows them. */
 export const waitAs = Effect.fn("workflow.wait")(function* <A, I>(
   kind: "wait" | "ask" | "queue",
-  name: string,
+  rawName: string,
   options: WaitOptions<A, I>,
 ): Effect.fn.Return<Option.Option<A>, StepFailed, InRun> {
+  const name = yield* qualifyName(rawName);
   return yield* waitClaimed(yield* claim(name), kind, name, options);
 });
 
@@ -761,13 +798,17 @@ export const within = <A, E, R>(
   }
   checkOptions(`within("${pool}")`, options, ["limit"]);
   checkLimit(`within("${pool}")`, options?.limit);
-  return Effect.flatMap(RunContext, (current) => {
-    // Numbered by how many came before in the body, which a replay walks the same way.
-    let n = 1;
-    const named = (index: number) => `${PLACE_PREFIX}${pool}${index === 1 ? "" : `#${index}`}`;
-    while (current.names.has(named(n))) n++;
-    return holding(named(n), pool, options.limit, body);
-  });
+  return Effect.flatMap(RunContext, (current) =>
+    Effect.flatMap(GroupPath, (path) => {
+      const prefix = path.length === 0 ? "" : `${path.join(GROUP_SEPARATOR)}${GROUP_SEPARATOR}`;
+      // Numbered by how many came before in the body, which a replay walks the same way.
+      let n = 1;
+      const named = (index: number) =>
+        `${prefix}${PLACE_PREFIX}${pool}${index === 1 ? "" : `#${index}`}`;
+      while (current.names.has(named(n))) n++;
+      return holding(named(n), pool, options.limit, body);
+    }),
+  );
 };
 
 /** End the run by the workflow's own decision. It ends as `stopped`, which is not a failure. */
@@ -937,7 +978,7 @@ export const invoke = <P, A>(
 };
 
 const invokeAs = Effect.fn("workflow.invoke")(function* <P, A>(
-  name: string,
+  rawName: string,
   workflow: WorkflowDefinition<P, A>,
   payload: P,
   options?: { readonly key?: string },
@@ -947,9 +988,11 @@ const invokeAs = Effect.fn("workflow.invoke")(function* <P, A>(
   StepFailed,
   InRun
 > {
+  const name = yield* qualifyName(rawName);
   // Taken before the child starts: a name already used would refuse the wait after the start.
   const run = yield* claim(name);
-  yield* step(
+  yield* stepAs(
+    claim(`${name}/start`),
     `${name}/start`,
     { returns: Schema.String },
     Effect.flatMap(Runs, (runs) =>

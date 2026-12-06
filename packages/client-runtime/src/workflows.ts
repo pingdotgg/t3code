@@ -1420,3 +1420,21 @@ export function workflowOneLine(text: string): string {
   const end = plain.search(/[.!?](\s|$)/);
   return end === -1 ? plain : plain.slice(0, end + 1);
 }
+
+export {
+  buildWorkflowRunTree,
+  workflowTreeAncestorsOf,
+  workflowTreeSummaryLine,
+  type WorkflowJumpTarget,
+  type WorkflowRunTree,
+  type WorkflowTreeForkNode,
+  type WorkflowTreeLane,
+  type WorkflowTreeLoopIteration,
+  type WorkflowTreeLoopNode,
+  type WorkflowTreeNode,
+  type WorkflowTreePoolWait,
+  type WorkflowTreeQuickNode,
+  type WorkflowTreeSectionNode,
+  type WorkflowTreeStepNode,
+  type WorkflowTreeSummary,
+} from "./workflowTree.ts";

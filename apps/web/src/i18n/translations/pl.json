@@ -3308,6 +3308,79 @@
   "b4dc01021faf4127": "Powiąż to środowisko z T3 Connect, aby uzyskać publiczny adres URL.",
   "c197c95f5ed66584": "Tylko ten komputer może wywołać ten adres. Powiąż środowisko z T3 Connect, aby uzyskać publiczny adres URL.",
   "656bc2938fa43ab7": "Działa wszędzie tam, gdzie dostępny jest adres tego środowiska, na przykład przez Tailscale lub własne proxy. Powiąż środowisko z T3 Connect, aby uzyskać publiczny adres URL.",
+  "8d8b53f61fcb4f53": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " agenci"],
+        "many": [["count"], " agentów"],
+        "one": [["count"], " agent"],
+        "other": [["count"], " agentów"]
+      }
+    ]
+  ],
+  "53df0600313b6fc3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " przebieg"],
+        "few": [["count"], " przebiegi"],
+        "many": [["count"], " przebiegów"],
+        "other": [["count"], " przebiegu"]
+      }
+    ]
+  ],
+  "d6cf70809522e27c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " pytanie"],
+        "few": [["count"], " pytania"],
+        "many": [["count"], " pytań"],
+        "other": [["count"], " pytania"]
+      }
+    ]
+  ],
+  "2e971d932bbeca15": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " oczekiwanie"],
+        "few": [["count"], " oczekiwania"],
+        "many": [["count"], " oczekiwań"],
+        "other": [["count"], " oczekiwania"]
+      }
+    ]
+  ],
+  "4101f92b3ad7578c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " krok"],
+        "few": [["count"], " kroki"],
+        "many": [["count"], " kroków"],
+        "other": [["count"], " kroku"]
+      }
+    ]
+  ],
+  "beced2070712a761": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " ponowienie"],
+        "few": [["count"], " ponowienia"],
+        "many": [["count"], " ponowień"],
+        "other": [["count"], " ponowienia"]
+      }
+    ]
+  ],
+  "1b8333be8db783df": ["oczekiwano ", ["duration"]],
   "50bf2c8a1914d74d": "Nie jest już zarejestrowane na tym serwerze",
   "ff740b9a85183f7a": "Uruchamia się w ramach innych przepływów pracy",
   "3a22d6e521b377c5": "Uruchomione ręcznie",
@@ -4196,18 +4269,6 @@
   ],
   "37c2334897cd002b": ["Faza ", ["number"]],
   "9549028c19657d3b": "Przepływ pracy",
-  "8d8b53f61fcb4f53": [
-    [
-      "count",
-      "plural",
-      {
-        "few": [["count"], " agenci"],
-        "many": [["count"], " agentów"],
-        "one": [["count"], " agent"],
-        "other": [["count"], " agentów"]
-      }
-    ]
-  ],
   "f5655e9e3559a718": "W toku",
   "8f87dd57633cf866": "Wymaga zatwierdzenia",
   "775c4a4f12684201": "Wymaga Twojej odpowiedzi",
@@ -24135,10 +24196,12 @@
   "0836cfd62a0a5244": ["Linki · ", ["count"]],
   "47618e124a8c9437": ["spróbuje ponownie sam za ", ["duration"]],
   "394a8e237a31f40e": "zaraz spróbuje ponownie sam",
+  "fcec2af28d2309e2": [["count"], " działa"],
   "533233cee32190c0": ["Oczekiwano na ", ["pool"]],
   "7ac83c5d3de4625e": [["names"], " i jeszcze ", ["count"]],
+  "041bd67fbb34b292": ["w kolejce do ", ["pool"]],
+  "43adb3ecb70cb8f0": ["oczekiwano ", ["duration"], " na ", ["pool"]],
   "2b2b26d531b9208f": [["count"], " równolegle"],
-  "fcec2af28d2309e2": [["count"], " działa"],
   "d705a8ecb8581a52": "Pyta Cię",
   "8abb35a2b7c99f0a": "Kroki do tej pory",
   "06e22c4e59d9e3e0": "czeka na Twoje zatwierdzenie",

@@ -23,6 +23,7 @@ import {
   useWorkflowsStarting,
 } from "./useWorkflowEnvironmentIds";
 import { cn } from "../../lib/utils";
+import { Button } from "../ui/button";
 import { ScrollArea } from "../ui/scroll-area";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { SidebarInset, useSidebarMobile } from "../ui/sidebar";
@@ -78,9 +79,16 @@ export function WorkflowsPage() {
     (asked === null
       ? workflowIds.length === 0 && connectedIds.length > 0
       : connectedIds.includes(asked) && !workflowIds.includes(asked));
+  const askedEnvironment =
+    asked === null
+      ? undefined
+      : environments.find((environment) => environment.environmentId === asked);
+  // A stale environment id no longer known to this client falls back to connected workflow runs.
+  const staleUnknownEnv =
+    !editing && asked !== null && askedEnvironment === undefined && workflowIds.length > 0;
   const away =
-    asked !== null && !workflowIds.includes(asked) && !turnedOff && !starting
-      ? (environments.find((environment) => environment.environmentId === asked)?.label ?? asked)
+    asked !== null && !staleUnknownEnv && !workflowIds.includes(asked) && !turnedOff && !starting
+      ? (askedEnvironment?.label ?? asked)
       : null;
   const definitionsEnvironmentId =
     asked !== null
@@ -224,13 +232,14 @@ export function WorkflowsPage() {
     </WorkspaceBreadcrumb>
   );
   const environmentPicker =
-    editing &&
-    ((connected.length > 1 && definitionsEnvironmentId !== null) ||
-      ((away !== null || turnedOff) && connected.length > 0)) ? (
+    (editing && connected.length > 1 && definitionsEnvironmentId !== null) ||
+    ((away !== null || turnedOff) && connected.length > 0) ? (
       <Select
         value={definitionsEnvironmentId ?? asked}
         onValueChange={(value) => {
-          if (value !== null) select({ env: value, ...viewParam, definitions: true });
+          if (value !== null) {
+            select(editing ? { env: value, ...viewParam, definitions: true } : viewParam);
+          }
         }}
       >
         <SelectTrigger
@@ -281,6 +290,13 @@ export function WorkflowsPage() {
       <WorkflowsEmpty
         title={gt`${{ name: away }} is not connected`}
         description={gt`Its workflows show again when it reconnects. Pick another environment to see its runs.`}
+        action={
+          connected.length === 0 ? undefined : (
+            <Button size="sm" variant="outline" onClick={() => select(viewParam)}>
+              <T>Back to runs</T>
+            </Button>
+          )
+        }
       />
     );
   const loading = (
@@ -506,6 +522,7 @@ export function WorkflowsPage() {
           <>
             <WorkspacePageHeader data-chat-header electron={isElectron}>
               {breadcrumb}
+              {environmentPicker}
             </WorkspacePageHeader>
             <div className="flex min-h-0 flex-1 flex-col">{runsBody ?? offline}</div>
           </>
@@ -517,7 +534,10 @@ export function WorkflowsPage() {
               search.run === undefined
                 ? null
                 : {
-                    environmentId: search.env === undefined ? null : EnvironmentId.make(search.env),
+                    environmentId:
+                      search.env === undefined || staleUnknownEnv
+                        ? null
+                        : EnvironmentId.make(search.env),
                     runId: search.run,
                   }
             }

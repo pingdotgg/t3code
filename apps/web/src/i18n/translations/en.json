@@ -2624,6 +2624,67 @@
   "b4dc01021faf4127": "Link this environment to T3 Connect for a public URL.",
   "c197c95f5ed66584": "Only this computer can call this address. Link T3 Connect for a public URL.",
   "656bc2938fa43ab7": "Works wherever this environment's address is reachable, for example over Tailscale or your own proxy. Link T3 Connect for a public URL.",
+  "8d8b53f61fcb4f53": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " agent"],
+        "other": [["count"], " agents"]
+      }
+    ]
+  ],
+  "53df0600313b6fc3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " run"],
+        "other": [["count"], " runs"]
+      }
+    ]
+  ],
+  "d6cf70809522e27c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " ask"],
+        "other": [["count"], " asks"]
+      }
+    ]
+  ],
+  "2e971d932bbeca15": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " wait"],
+        "other": [["count"], " waits"]
+      }
+    ]
+  ],
+  "4101f92b3ad7578c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " step"],
+        "other": [["count"], " steps"]
+      }
+    ]
+  ],
+  "beced2070712a761": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " retry"],
+        "other": [["count"], " retries"]
+      }
+    ]
+  ],
+  "1b8333be8db783df": ["waited ", ["duration"]],
   "50bf2c8a1914d74d": "No longer registered on this server",
   "ff740b9a85183f7a": "Runs as part of other workflows",
   "3a22d6e521b377c5": "Started by hand",
@@ -3447,16 +3508,6 @@
   ],
   "37c2334897cd002b": ["Phase ", ["number"]],
   "9549028c19657d3b": "Workflow",
-  "8d8b53f61fcb4f53": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " agent"],
-        "other": [["count"], " agents"]
-      }
-    ]
-  ],
   "f5655e9e3559a718": "Working",
   "8f87dd57633cf866": "Needs approval",
   "775c4a4f12684201": "Needs your input",
@@ -22219,10 +22270,12 @@
   "0836cfd62a0a5244": ["Links · ", ["count"]],
   "47618e124a8c9437": ["tries again by itself in ", ["duration"]],
   "394a8e237a31f40e": "about to try again by itself",
+  "fcec2af28d2309e2": [["count"], " running"],
   "533233cee32190c0": ["Waited for ", ["pool"]],
   "7ac83c5d3de4625e": [["names"], " and ", ["count"], " more"],
+  "041bd67fbb34b292": ["queued for ", ["pool"]],
+  "43adb3ecb70cb8f0": ["waited ", ["duration"], " for ", ["pool"]],
   "2b2b26d531b9208f": [["count"], " in parallel"],
-  "fcec2af28d2309e2": [["count"], " running"],
   "d705a8ecb8581a52": "Asks you",
   "8abb35a2b7c99f0a": "Steps so far",
   "06e22c4e59d9e3e0": "waits for your approval",

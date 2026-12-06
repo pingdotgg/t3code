@@ -54,6 +54,7 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import {
   buildWorkflowFeed,
+  buildWorkflowRunTree,
   buildWorkflowTimeline,
   workflowRunChildren,
   workflowAgentSummary,
@@ -67,6 +68,7 @@ import {
   workflowRunNow,
   workflowRunState,
   workflowReferenceLabel,
+  workflowTreeSummaryLine,
   workflowValueText,
   workflowWithdrawal,
   workflowSaidStart,
@@ -74,11 +76,15 @@ import {
   workflowStepTime,
   workflowOneLine,
   type WorkflowBeat,
-  type WorkflowFeedRow,
   type WorkflowField,
+  type WorkflowJumpTarget,
   type WorkflowQuickSteps,
   type WorkflowRunNode,
   type WorkflowRunTone,
+  type WorkflowRunTree,
+  type WorkflowTreeForkNode,
+  type WorkflowTreeNode,
+  type WorkflowTreeSummary,
   type WorkflowValue,
 } from "@t3tools/client-runtime/workflows";
 import { WorkflowReferenceChip, WorkflowReferenceMark } from "./WorkflowReferences";
@@ -338,7 +344,7 @@ export function WorkflowRunFeed({
   const clockMs = useRunNowMs(node.run.endedAt === null);
   // An ended run's last step can still read as running for a moment; it ran until the run ended.
   const nowMs = node.run.endedAt === null ? clockMs : Date.parse(node.run.endedAt);
-  const [picked, setPicked] = useState<string | null>(null);
+  const [toggled, setToggled] = useState<ReadonlyMap<string, boolean>>(() => new Map());
   // Steps already there when the run opens are simply shown; only later ones arrive with motion.
   const [openedAtMs] = useState(() => Date.now());
   const detail = useEnvironmentQuery(
@@ -363,6 +369,13 @@ export function WorkflowRunFeed({
             nowMs,
           }),
         );
+  const tree =
+    feed === null
+      ? null
+      : buildWorkflowRunTree({
+          rows: feed,
+          openQuestions: node.questions.map((question) => question.name),
+        });
   const beats = (feed ?? []).flatMap((row) =>
     row.kind === "quick" ? [] : row.kind === "together" ? row.beats : [row],
   );
@@ -388,12 +401,6 @@ export function WorkflowRunFeed({
   const rawResult = detail.data?.run?.result ?? run.result;
   const resultValue = workflowResultValue(rawResult);
   const pausedApart = run.status === "paused" && pausedAt === null;
-  const keys = new Set([
-    ...(feed ?? []).flatMap((row) => (row.kind === "quick" ? [`quick:${row.steps[0]?.name}`] : [])),
-    ...beats.map((beat) => `step:${beat.name}`),
-    ...(pausedApart ? ["pause"] : []),
-    ...(ended ? ["end"] : []),
-  ]);
   const latest = (found: ReadonlyArray<WorkflowBeat>) =>
     found.reduce<WorkflowBeat | undefined>(
       (best, beat) => (best === undefined || beat.endMs >= best.endMs ? beat : best),
@@ -402,14 +409,16 @@ export function WorkflowRunFeed({
   const lastAgent = latest(
     beats.filter((beat) => beat.kind === "agent" && beat.status === "completed"),
   );
-  // A finished run opens on its last agent's reply; its result has a section of its own.
+  // Short finished runs open on the last agent's reply; long grouped finished runs start folded cleanly.
   const focus =
     feed === null
       ? null
       : ended
-        ? lastAgent === undefined
+        ? tree?.hasFoldableGroups
           ? null
-          : `step:${lastAgent.name}`
+          : lastAgent === undefined
+            ? null
+            : `step:${lastAgent.name}`
         : workflowFlowFocus({
             rows: feed,
             status: run.status,
@@ -443,8 +452,27 @@ export function WorkflowRunFeed({
       null)
     : null;
   const automatic = asking ? (before === null ? null : `step:${before.name}`) : focus;
-  const expanded = picked === null ? automatic : keys.has(picked) ? picked : null;
-  const toggle = (key: string) => setPicked(key === expanded ? COLLAPSED : key);
+  const isOpen = (key: string, defaultOpen = false): boolean =>
+    toggled.get(key) ?? (defaultOpen || key === automatic);
+  const toggle = (key: string, defaultOpen = false) =>
+    setToggled((current) => {
+      const next = new Map(current);
+      const nowOpen = current.get(key) ?? (defaultOpen || key === automatic);
+      next.set(key, !nowOpen);
+      return next;
+    });
+  const jumpTo = (target: WorkflowJumpTarget) => {
+    setToggled((current) => {
+      const next = new Map(current);
+      for (const ancestorKey of target.ancestorKeys) next.set(ancestorKey, true);
+      if (target.category === "failed") next.set(target.key, true);
+      return next;
+    });
+    requestAnimationFrame(() => {
+      const element = document.querySelector(`[data-timeline-key="${CSS.escape(target.key)}"]`);
+      element?.scrollIntoView({ behavior: "smooth", block: "center" });
+    });
+  };
   const endWord =
     run.status === "completed"
       ? gt({ context: "how a workflow run ended" })`Finished`
@@ -453,30 +481,10 @@ export function WorkflowRunFeed({
         : run.status === "skipped"
           ? gt({ context: "how a workflow run ended" })`Skipped`
           : gt({ context: "how a workflow run ended" })`Cancelled`;
-  const expansion = (key: string): ReactNode => {
-    if (key !== expanded) return null;
-    if (key === "end") {
-      return run.detail ? (
-        <p className="text-sm break-words whitespace-pre-wrap text-muted-foreground">
-          {run.detail}
-        </p>
-      ) : null;
-    }
-    if (key === "pause") return run.detail ? <PauseReason run={run} nowMs={nowMs} /> : null;
-    const quick = (feed ?? []).find(
-      (row) => row.kind === "quick" && `quick:${row.steps[0]?.name}` === key,
-    );
-    if (quick?.kind === "quick") {
-      return (
-        <WorkflowQuickStepsCard
-          row={quick}
-          environmentId={environmentId}
-          onOpenThread={onOpenThread}
-        />
-      );
-    }
-    const beat = beats.find((candidate) => `step:${candidate.name}` === key);
-    if (beat === undefined) return null;
+  const renderBeatDetail = (
+    beat: WorkflowBeat,
+    helpers: ReadonlyArray<WorkflowBeat | WorkflowQuickSteps> = [],
+  ): ReactNode => {
     // With one reference, the header already says it.
     const touched = references.length > 1 ? workflowStepReferences(references, beat.name) : [];
     return (
@@ -495,8 +503,29 @@ export function WorkflowRunFeed({
             ))}
           </div>
         )}
+        {helpers.length === 0 ? null : (
+          <WorkflowTuckedHelpers
+            helpers={helpers}
+            environmentId={environmentId}
+            stepCard={stepCard}
+            onOpenThread={onOpenThread}
+          />
+        )}
       </div>
     );
+  };
+  const renderQuickDetail = (row: WorkflowQuickSteps): ReactNode => (
+    <WorkflowQuickStepsCard row={row} environmentId={environmentId} onOpenThread={onOpenThread} />
+  );
+  const renderMetaDetail = (key: "pause" | "end"): ReactNode => {
+    if (key === "end") {
+      return run.detail ? (
+        <p className="text-sm break-words whitespace-pre-wrap text-muted-foreground">
+          {run.detail}
+        </p>
+      ) : null;
+    }
+    return run.detail ? <PauseReason run={run} nowMs={nowMs} /> : null;
   };
 
   const subject = links.inApp[0];
@@ -649,7 +678,7 @@ export function WorkflowRunFeed({
         />
       ) : null}
       <div className="mt-5 border-t" />
-      {Boolean(detail.error) || feed === null ? (
+      {Boolean(detail.error) || tree === null ? (
         detail.error ? (
           <p className="mt-4 text-xs text-destructive">{detail.error}</p>
         ) : (
@@ -661,13 +690,16 @@ export function WorkflowRunFeed({
         <div className="mt-3">
           <WorkflowTimeline
             environmentId={environmentId}
-            rows={feed}
+            tree={tree}
             node={node}
             references={references}
             nowMs={nowMs}
-            expanded={expanded}
-            expansion={expansion}
+            isOpen={isOpen}
             onToggle={toggle}
+            onJump={jumpTo}
+            renderBeatDetail={renderBeatDetail}
+            renderQuickDetail={renderQuickDetail}
+            renderMetaDetail={renderMetaDetail}
             shownThread={shownThread}
             onOpenThread={onOpenThread}
             loose={loose}
@@ -699,9 +731,6 @@ export function WorkflowRunFeed({
     </article>
   );
 }
-
-// A step the person closed, so the panel stops opening one on its own.
-const COLLAPSED = ":collapsed";
 
 function MetaDot() {
   return <span aria-hidden>·</span>;
@@ -1042,8 +1071,11 @@ function TimelineRow({
   action,
   expanded,
   expandable = true,
+  alwaysShowChevron = false,
+  muted = false,
   onPick,
   sub = false,
+  timelineKey,
 }: {
   readonly tone: StepTone;
   /** It started while the run was open here, so it arrives instead of just being there. */
@@ -1066,9 +1098,14 @@ function TimelineRow({
   readonly expanded: boolean;
   /** False when expanding would add nothing beyond the row itself. */
   readonly expandable?: boolean;
+  /** Keep disclosure chevron subtly visible before hover for collapsible group rows. */
+  readonly alwaysShowChevron?: boolean;
+  /** Quieter weight for finished helper steps. */
+  readonly muted?: boolean;
   readonly onPick: () => void;
   /** A step of a fork, hanging off the branch rather than the rail. */
   readonly sub?: boolean;
+  readonly timelineKey?: string | undefined;
 }) {
   const live = tone === "working" || tone === "input";
   const mark = sub ? (
@@ -1101,7 +1138,11 @@ function TimelineRow({
           <span
             className={cn(
               "min-w-0 truncate text-sm",
-              live || expanded ? "font-medium text-foreground" : "text-foreground/75",
+              live || expanded
+                ? "font-medium text-foreground"
+                : muted
+                  ? "text-muted-foreground"
+                  : "text-foreground/75",
             )}
           >
             {name}
@@ -1113,7 +1154,9 @@ function TimelineRow({
                 "size-3 shrink-0 self-center text-muted-foreground transition-all",
                 expanded
                   ? "rotate-90 opacity-60"
-                  : "opacity-0 group-hover/row:opacity-60 group-focus-visible/row:opacity-60",
+                  : alwaysShowChevron
+                    ? "opacity-45 group-hover/row:opacity-80 group-focus-visible/row:opacity-80"
+                    : "opacity-0 group-hover/row:opacity-60 group-focus-visible/row:opacity-60",
               )}
             />
           ) : null}
@@ -1134,6 +1177,7 @@ function TimelineRow({
   return (
     // The toggle's ::after covers the row, so a click anywhere but the action opens the step.
     <div
+      data-timeline-key={timelineKey}
       className={cn(
         "group/row relative isolate flex w-full min-w-0 items-center gap-2.5",
         sub ? "py-1 ps-1" : "py-1.5",
@@ -1232,19 +1276,199 @@ function BranchBack() {
   );
 }
 
+function summaryTone(summary: WorkflowTreeSummary): StepTone {
+  if (summary.askingCount > 0) return "input";
+  if (summary.workingCount > 0) return "working";
+  if (summary.runningCount > 0) return "quiet";
+  if (summary.failedCount > 0) return "failed";
+  return "done";
+}
+
+function WorkflowTimelineJumpChips({
+  jumps,
+  onJump,
+}: {
+  readonly jumps: ReadonlyArray<WorkflowJumpTarget>;
+  readonly onJump: (target: WorkflowJumpTarget) => void;
+}) {
+  const gt = useGT();
+  const [cursors, setCursors] = useState<Readonly<Record<WorkflowJumpTarget["category"], number>>>({
+    running: 0,
+    asking: 0,
+    failed: 0,
+  });
+  const byCategory = {
+    asking: jumps.filter((jump) => jump.category === "asking"),
+    failed: jumps.filter((jump) => jump.category === "failed"),
+    running: jumps.filter((jump) => jump.category === "running"),
+  } as const;
+  const pick = (category: WorkflowJumpTarget["category"]) => {
+    const list = byCategory[category];
+    if (list.length === 0) return;
+    const index = cursors[category] % list.length;
+    onJump(list[index]!);
+    setCursors((current) => ({ ...current, [category]: (index + 1) % list.length }));
+  };
+  return (
+    <div className="mb-2 flex flex-wrap items-center gap-1.5">
+      {byCategory.asking.length > 0 ? (
+        <button
+          type="button"
+          className="inline-flex cursor-pointer items-center gap-1.5 rounded-md bg-warning/10 px-2 py-0.5 text-xs font-medium text-warning-foreground hover:bg-warning/15 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-none"
+          onClick={() => pick("asking")}
+        >
+          <span aria-hidden className="size-1.5 rounded-full bg-warning" />
+          {gt`${plural(
+            { count: byCategory.asking.length },
+            {
+              one: gtPart`${{ count: byCategory.asking.length }} ask`,
+              other: gtPart`${{ count: byCategory.asking.length }} asks`,
+            },
+          )}`}
+        </button>
+      ) : null}
+      {byCategory.failed.length > 0 ? (
+        <button
+          type="button"
+          className="inline-flex cursor-pointer items-center gap-1.5 rounded-md bg-destructive/10 px-2 py-0.5 text-xs font-medium text-destructive hover:bg-destructive/15 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-none"
+          onClick={() => pick("failed")}
+        >
+          <span aria-hidden className="size-1.5 rounded-full bg-destructive" />
+          {gt`${{ count: byCategory.failed.length }} failed`}
+        </button>
+      ) : null}
+      {byCategory.running.length > 0 ? (
+        <button
+          type="button"
+          className="inline-flex cursor-pointer items-center gap-1.5 rounded-md bg-info/10 px-2 py-0.5 text-xs font-medium text-info-foreground hover:bg-info/15 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-none"
+          onClick={() => pick("running")}
+        >
+          <span aria-hidden className="size-1.5 rounded-full bg-info" />
+          {gt`${{ count: byCategory.running.length }} running`}
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
+/** Quiet tucked helper steps (e.g. prepare/setup) revealed inside an expanded milestone card. */
+function WorkflowTuckedHelpers({
+  helpers,
+  environmentId,
+  stepCard,
+  onOpenThread,
+}: {
+  readonly helpers: ReadonlyArray<WorkflowBeat | WorkflowQuickSteps>;
+  readonly environmentId: EnvironmentId;
+  readonly stepCard: (beat: WorkflowBeat) => ReactNode;
+  readonly onOpenThread: (thread: WorkflowThreadTarget) => void;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const locale = useFormattingLocale();
+  const [openKeys, setOpenKeys] = useState<ReadonlySet<string>>(() => new Set());
+  const formatPool = (pool: string) => gt`Waited for ${{ pool }}`;
+  const toggleKey = (key: string) =>
+    setOpenKeys((current) => {
+      const next = new Set(current);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  return (
+    <div className="mt-3 border-t border-border/50 pt-2">
+      <ul className="space-y-1">
+        {helpers.map((helper) => {
+          if (helper.kind === "quick") {
+            const key = `quick:${helper.steps[0]?.name ?? String(helper.startMs)}`;
+            const expanded = openKeys.has(key);
+            const names = helper.steps.map((step) => cleanStepName(step.name, formatPool));
+            const label =
+              names.length <= 2
+                ? names.join(" · ")
+                : gt`${{ names: names.slice(0, 2).join(" · ") }} and ${{ count: names.length - 2 }} more`;
+            return (
+              <li key={key} className="min-w-0">
+                <button
+                  type="button"
+                  aria-expanded={expanded}
+                  className="flex w-full cursor-pointer items-center gap-1.5 rounded-sm py-0.5 text-left text-xs text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-none"
+                  onClick={() => toggleKey(key)}
+                >
+                  <ChevronRightIcon
+                    aria-hidden
+                    className={cn("size-3 shrink-0 transition-transform", expanded && "rotate-90")}
+                  />
+                  <span className="min-w-0 flex-1 truncate">{label}</span>
+                  <span className="shrink-0 tabular-nums">
+                    {workflowStepTime(Math.max(0, helper.endMs - helper.startMs), m, locale)}
+                  </span>
+                </button>
+                {expanded ? (
+                  <div className="ms-4 pt-1.5 pb-1">
+                    <WorkflowQuickStepsCard
+                      row={helper}
+                      environmentId={environmentId}
+                      onOpenThread={onOpenThread}
+                    />
+                  </div>
+                ) : null}
+              </li>
+            );
+          }
+          const key = `step:${helper.name}`;
+          const expanded = openKeys.has(key);
+          const hasDetails = stepHasMeaningfulDetails(helper, 0);
+          const cleaned = cleanStepName(helper.name, formatPool);
+          const label = cleaned.split(" · ").at(-1) ?? cleaned;
+          const duration = workflowStepTime(elapsedOf(helper), m, locale);
+          return (
+            <li key={key} className="min-w-0">
+              {hasDetails ? (
+                <button
+                  type="button"
+                  aria-expanded={expanded}
+                  className="flex w-full cursor-pointer items-center gap-1.5 rounded-sm py-0.5 text-left text-xs text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-none"
+                  onClick={() => toggleKey(key)}
+                >
+                  <ChevronRightIcon
+                    aria-hidden
+                    className={cn("size-3 shrink-0 transition-transform", expanded && "rotate-90")}
+                  />
+                  <span className="min-w-0 flex-1 truncate">{label}</span>
+                  <span className="shrink-0 tabular-nums">{duration}</span>
+                </button>
+              ) : (
+                <div className="flex items-center gap-1.5 py-0.5 ps-4.5 text-xs text-muted-foreground">
+                  <span className="min-w-0 flex-1 truncate">{label}</span>
+                  <span className="shrink-0 tabular-nums">{duration}</span>
+                </div>
+              )}
+              {expanded ? <div className="ms-4 pt-1.5 pb-1">{stepCard(helper)}</div> : null}
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
+
 /**
- * The run as it went, one line per step that took time or involved someone. Steps that ran at once
- * hang off a branch. It never draws what comes next: a run can branch, so the rail just goes on.
+ * The run as it went, organized into collapsible path sections, compressed loops, and parallel
+ * branch lanes. Finished past sections fold into one summary line while active paths stay open.
  */
 function WorkflowTimeline({
   environmentId,
-  rows,
+  tree,
   node,
   references,
   nowMs,
-  expanded,
-  expansion,
+  isOpen,
   onToggle,
+  onJump,
+  renderBeatDetail,
+  renderQuickDetail,
+  renderMetaDetail,
   shownThread,
   onOpenThread,
   loose,
@@ -1254,15 +1478,19 @@ function WorkflowTimeline({
   openedAtMs,
 }: {
   readonly environmentId: EnvironmentId;
-  readonly rows: ReadonlyArray<WorkflowFeedRow>;
+  readonly tree: WorkflowRunTree;
   readonly node: WorkflowRunNode;
   readonly references: ReadonlyArray<WorkflowRunReference>;
   readonly nowMs: number;
-  /** The step open in place. */
-  readonly expanded: string | null;
-  /** What an open step shows under its row. */
-  readonly expansion: (key: string) => ReactNode;
-  readonly onToggle: (key: string) => void;
+  readonly isOpen: (key: string, defaultOpen?: boolean) => boolean;
+  readonly onToggle: (key: string, defaultOpen?: boolean) => void;
+  readonly onJump: (target: WorkflowJumpTarget) => void;
+  readonly renderBeatDetail: (
+    beat: WorkflowBeat,
+    helpers?: ReadonlyArray<WorkflowBeat | WorkflowQuickSteps>,
+  ) => ReactNode;
+  readonly renderQuickDetail: (row: WorkflowQuickSteps) => ReactNode;
+  readonly renderMetaDetail: (key: "pause" | "end") => ReactNode;
   readonly shownThread: { readonly thread: string; readonly env?: string } | null;
   readonly onOpenThread: (thread: WorkflowThreadTarget) => void;
   /** Questions whose step is not in the list yet. */
@@ -1280,182 +1508,292 @@ function WorkflowTimeline({
   const m = useMessages();
   const locale = useFormattingLocale();
   const completed = node.run.status === "completed";
-  const opened = (key: string) => {
-    const content = expanded === key ? expansion(key) : null;
-    return content === null ? null : <div className="ms-7 pt-1 pb-3">{content}</div>;
-  };
   const formatPool = (pool: string) => gt`Waited for ${{ pool }}`;
-  const beatRow = (beat: WorkflowBeat, previousName: string | null, sub = false) => (
-    <>
-      <WorkflowBeatRow
-        environmentId={environmentId}
-        beat={beat}
-        displayName={
-          beat.childRun !== null
-            ? cleanRunTitle(beat.childRun.title, beat.childRun.workflow)
-            : relativeStepName(beat.name, previousName, formatPool)
-        }
-        expandable={stepHasMeaningfulDetails(
-          beat,
-          references.length > 1 ? workflowStepReferences(references, beat.name).length : 0,
-        )}
-        child={node.children.find((child) => child.run.runId === beat.childRun?.runId) ?? null}
-        asks={node.questions.some((asked) => asked.name === beat.name)}
-        nowMs={nowMs}
-        expanded={expanded === `step:${beat.name}`}
-        onPick={() => onToggle(`step:${beat.name}`)}
-        threadShown={
-          beat.thread !== null &&
-          shownThread !== null &&
-          beat.thread.threadId === shownThread.thread &&
-          (beat.thread.environmentId ?? undefined) === shownThread.env
-        }
-        onOpenThread={onOpenThread}
-        sub={sub}
-        openedAtMs={openedAtMs}
-      />
-      {opened(`step:${beat.name}`)}
-    </>
-  );
-  const items: Array<{
-    readonly key: string;
-    readonly body: ReactNode;
-    /** Its steps hang off a branch, which carries the rail past them. */
-    readonly branch?: boolean;
-  }> = [];
-  let previousStepName: string | null = null;
-  for (const row of rows) {
-    if (row.kind === "quick") {
-      const key = `quick:${row.steps[0]?.name}`;
-      // Keyed by its first step, as that step's own row was, so regrouping does not remount it.
-      const itemKey = row.steps[0]?.name ?? key;
-      const names = row.steps.map((step) => cleanStepName(step.name, formatPool));
-      const shownNames = names.slice(0, 2).map((stepName, index) => {
-        const display = relativeStepName(
-          stepName,
-          index === 0 ? previousStepName : names[index - 1]!,
-          formatPool,
-        );
-        return display;
-      });
-      previousStepName = row.steps.at(-1)?.name ?? previousStepName;
-      items.push({
-        key: itemKey,
-        body: (
-          <>
-            <TimelineRow
-              tone="done"
-              // A finished step's own row turns into this one, so it is already there.
-              enters={false}
-              draw={row.endMs > openedAtMs}
-              name={
-                names.length <= 2
-                  ? shownNames.join(" · ")
-                  : gt`${{ names: shownNames.join(" · ") }} and ${{ count: names.length - 2 }} more`
-              }
-              duration={workflowStepTime(Math.max(0, row.endMs - row.startMs), m, locale)}
-              expanded={expanded === key}
-              onPick={() => onToggle(key)}
-            />
-            {opened(key)}
-          </>
-        ),
-      });
-      continue;
+
+  const groupVerb = (
+    summary: WorkflowTreeSummary,
+  ): {
+    readonly verb: string | null;
+    readonly tone: keyof typeof VERB_TONE;
+  } => {
+    if (summary.askingCount > 0) {
+      return {
+        verb: gt`${plural(
+          { count: summary.askingCount },
+          {
+            one: gtPart`${{ count: summary.askingCount }} ask`,
+            other: gtPart`${{ count: summary.askingCount }} asks`,
+          },
+        )}`,
+        tone: "input",
+      };
     }
-    if (row.kind === "together") {
-      const running = row.beats.filter((beat) => beat.status === "running").length;
-      // Steps that only sleep or wait are under way without working.
-      const working = row.beats.some(
-        (beat) =>
-          beat.status === "running" &&
-          beat.kind !== "sleep" &&
-          beat.kind !== "wait" &&
-          beat.kind !== "queue",
+    if (summary.workingCount > 0) {
+      return { verb: gt`${{ count: summary.workingCount }} running`, tone: "working" };
+    }
+    if (summary.runningCount > 0) {
+      return { verb: gt`waiting`, tone: "quiet" };
+    }
+    if (summary.failedCount > 0) {
+      return { verb: gt`${{ count: summary.failedCount }} failed`, tone: "failed" };
+    }
+    return { verb: null, tone: "working" };
+  };
+
+  const groupDuration = (summary: WorkflowTreeSummary) => {
+    const raw = Math.max(0, summary.endMs - summary.startMs);
+    return workflowStepTime(summary.runningCount > 0 ? wholeSeconds(raw) : raw, m, locale);
+  };
+
+  const renderBeat = (
+    beat: WorkflowBeat,
+    displayName: string,
+    helpers: ReadonlyArray<WorkflowBeat | WorkflowQuickSteps>,
+    milestone: boolean,
+    sub = false,
+  ) => {
+    const key = `step:${beat.name}`;
+    const open = isOpen(key, false);
+    const expandable =
+      helpers.length > 0 ||
+      stepHasMeaningfulDetails(
+        beat,
+        references.length > 1 ? workflowStepReferences(references, beat.name).length : 0,
       );
-      const failed = row.beats.some((beat) => beat.status === "failed");
-      const asks = row.beats.some(
-        (beat) => beat.status === "running" && node.questions.some((q) => q.name === beat.name),
-      );
-      const startMs = Math.min(...row.beats.map((beat) => beat.startMs));
-      const endMs = Math.max(...row.beats.map((beat) => beat.endMs));
-      const first = row.beats[0];
-      const basePrevious = previousStepName;
-      previousStepName = row.beats.at(-1)?.name ?? previousStepName;
-      items.push({
-        key: first?.name ?? "together",
-        branch: true,
-        body: (
-          <>
-            <div className="flex items-center gap-2.5 py-1.5">
-              <StepMark
-                tone={
-                  asks
-                    ? "input"
-                    : working
-                      ? "working"
-                      : running > 0
-                        ? "quiet"
-                        : failed
-                          ? "failed"
-                          : "done"
+    const content = open ? renderBeatDetail(beat, helpers) : null;
+    return (
+      <>
+        <WorkflowBeatRow
+          environmentId={environmentId}
+          beat={beat}
+          displayName={
+            beat.childRun !== null
+              ? cleanRunTitle(beat.childRun.title, beat.childRun.workflow)
+              : cleanStepName(displayName, formatPool)
+          }
+          expandable={expandable}
+          muted={!milestone && beat.status === "completed"}
+          child={node.children.find((child) => child.run.runId === beat.childRun?.runId) ?? null}
+          asks={node.questions.some((asked) => asked.name === beat.name)}
+          nowMs={nowMs}
+          expanded={open}
+          onPick={() => onToggle(key, false)}
+          threadShown={
+            beat.thread !== null &&
+            shownThread !== null &&
+            beat.thread.threadId === shownThread.thread &&
+            (beat.thread.environmentId ?? undefined) === shownThread.env
+          }
+          onOpenThread={onOpenThread}
+          sub={sub}
+          openedAtMs={openedAtMs}
+          timelineKey={key}
+        />
+        {content === null ? null : <div className="ms-7 pt-1 pb-3">{content}</div>}
+      </>
+    );
+  };
+
+  const forkWaitNote = (fork: WorkflowTreeForkNode): string | null => {
+    if (fork.waits.length === 0) return null;
+    return fork.waits
+      .map((wait) =>
+        wait.running
+          ? gt`queued for ${{ pool: wait.pool }}`
+          : gt`waited ${{ duration: workflowStepTime(wait.durationMs, m, locale) }} for ${{ pool: wait.pool }}`,
+      )
+      .join(" · ");
+  };
+
+  const renderNode = (
+    treeNode: WorkflowTreeNode,
+  ): { readonly body: ReactNode; readonly branch?: boolean } => {
+    switch (treeNode.kind) {
+      case "step":
+        return {
+          body: renderBeat(treeNode.beat, treeNode.label, treeNode.helpers, treeNode.milestone),
+        };
+      case "quick": {
+        const open = isOpen(treeNode.key, false);
+        const names = treeNode.stepLabels.map((label) => cleanStepName(label, formatPool));
+        const shownNames = names
+          .slice(0, 2)
+          .map((stepName, index) =>
+            index === 0 ? stepName : relativeStepName(stepName, names[index - 1]!, formatPool),
+          );
+        const content = open ? renderQuickDetail(treeNode.row) : null;
+        return {
+          body: (
+            <>
+              <TimelineRow
+                tone="done"
+                enters={false}
+                draw={treeNode.row.endMs > openedAtMs}
+                muted
+                name={
+                  names.length <= 2
+                    ? shownNames.join(" · ")
+                    : gt`${{ names: shownNames.join(" · ") }} and ${{ count: names.length - 2 }} more`
                 }
-                pulse={startMs > openedAtMs}
-                draw={running === 0 && endMs > openedAtMs}
-              />
-              <span
-                className={cn(
-                  "min-w-0 flex-1 truncate text-sm",
-                  running > 0 ? "font-medium" : "text-muted-foreground",
-                )}
-              >
-                {gt`${{ count: row.beats.length }} in parallel`}
-              </span>
-              {working ? (
-                <span className="text-xs text-info-foreground">
-                  {gt`${{ count: running }} running`}
-                </span>
-              ) : null}
-              <span className="min-w-12 shrink-0 text-right text-xs text-muted-foreground tabular-nums">
-                {workflowStepTime(
-                  running > 0 ? wholeSeconds(endMs - startMs) : endMs - startMs,
+                duration={workflowStepTime(
+                  Math.max(0, treeNode.row.endMs - treeNode.row.startMs),
                   m,
                   locale,
                 )}
-              </span>
-            </div>
-            <BranchOut />
-            <ol className="relative ms-[9px] ps-4">
-              {row.beats.map((beat, index) => {
-                const firstBeat = index === 0;
-                const lastBeat = index === row.beats.length - 1;
-                const prev = index === 0 ? basePrevious : (row.beats[index - 1]?.name ?? null);
-                return (
-                  <li key={beat.name} className="relative">
-                    <span
-                      aria-hidden
-                      className={cn(
-                        "pointer-events-none absolute start-[13px] w-0.5 bg-border",
-                        firstBeat ? "top-3.5" : "top-0",
-                        lastBeat ? "h-3.5" : "bottom-0",
-                        firstBeat && lastBeat ? "hidden" : null,
-                      )}
-                    />
-                    {lastBeat ? <BranchBack /> : null}
-                    {beatRow(beat, prev, true)}
-                  </li>
-                );
-              })}
-            </ol>
-          </>
-        ),
-      });
-      continue;
+                expanded={open}
+                onPick={() => onToggle(treeNode.key, false)}
+                timelineKey={treeNode.key}
+              />
+              {content === null ? null : <div className="ms-7 pt-1 pb-3">{content}</div>}
+            </>
+          ),
+        };
+      }
+      case "fork": {
+        const open = isOpen(treeNode.key, treeNode.defaultOpen);
+        const verb = groupVerb(treeNode.summary);
+        const label = treeNode.label ?? gt`${{ count: treeNode.lanes.length }} in parallel`;
+        const aside = open
+          ? forkWaitNote(treeNode)
+          : workflowTreeSummaryLine(treeNode.summary, m, locale) || null;
+        return {
+          branch: open,
+          body: (
+            <>
+              <TimelineRow
+                tone={summaryTone(treeNode.summary)}
+                enters={treeNode.summary.startMs > openedAtMs}
+                draw={treeNode.summary.runningCount === 0 && treeNode.summary.endMs > openedAtMs}
+                name={label}
+                aside={aside}
+                verb={verb.verb}
+                verbTone={verb.tone}
+                duration={groupDuration(treeNode.summary)}
+                expanded={open}
+                expandable
+                alwaysShowChevron
+                onPick={() => onToggle(treeNode.key, treeNode.defaultOpen)}
+                timelineKey={treeNode.key}
+              />
+              {open ? (
+                <>
+                  <BranchOut />
+                  <ol className="relative ms-[9px] ps-4">
+                    {treeNode.lanes.map((lane, index) => {
+                      const firstLane = index === 0;
+                      const lastLane = index === treeNode.lanes.length - 1;
+                      return (
+                        <li key={lane.key} className="relative">
+                          <span
+                            aria-hidden
+                            className={cn(
+                              "pointer-events-none absolute start-[13px] w-0.5 bg-border",
+                              firstLane ? "top-3.5" : "top-0",
+                              lastLane ? "h-3.5" : "bottom-0",
+                              firstLane && lastLane ? "hidden" : null,
+                            )}
+                          />
+                          {lastLane ? <BranchBack /> : null}
+                          {renderBeat(lane.primary, lane.label, lane.helpers, lane.milestone, true)}
+                        </li>
+                      );
+                    })}
+                  </ol>
+                </>
+              ) : null}
+            </>
+          ),
+        };
+      }
+      case "section": {
+        const open = isOpen(treeNode.key, treeNode.defaultOpen);
+        const verb = groupVerb(treeNode.summary);
+        return {
+          body: (
+            <>
+              <TimelineRow
+                tone={summaryTone(treeNode.summary)}
+                enters={treeNode.summary.startMs > openedAtMs}
+                draw={treeNode.summary.runningCount === 0 && treeNode.summary.endMs > openedAtMs}
+                name={treeNode.label}
+                aside={open ? null : workflowTreeSummaryLine(treeNode.summary, m, locale) || null}
+                verb={verb.verb}
+                verbTone={verb.tone}
+                duration={groupDuration(treeNode.summary)}
+                expanded={open}
+                expandable
+                alwaysShowChevron
+                onPick={() => onToggle(treeNode.key, treeNode.defaultOpen)}
+                timelineKey={treeNode.key}
+              />
+              {open ? (
+                <div className="ms-[9px] border-s border-border/60 ps-4 pb-1">
+                  {renderList(treeNode.children)}
+                </div>
+              ) : null}
+            </>
+          ),
+        };
+      }
+      case "loop": {
+        const open = isOpen(treeNode.key, treeNode.defaultOpen);
+        const verb = groupVerb(treeNode.summary);
+        return {
+          body: (
+            <>
+              <TimelineRow
+                tone={summaryTone(treeNode.summary)}
+                enters={false}
+                draw={false}
+                name={treeNode.label}
+                aside={open ? null : workflowTreeSummaryLine(treeNode.summary, m, locale) || null}
+                verb={verb.verb}
+                verbTone={verb.tone}
+                duration={groupDuration(treeNode.summary)}
+                expanded={open}
+                expandable
+                alwaysShowChevron
+                onPick={() => onToggle(treeNode.key, treeNode.defaultOpen)}
+                timelineKey={treeNode.key}
+              />
+              {open ? (
+                <div className="ms-[9px] border-s border-border/60 ps-4 pb-1">
+                  {renderList(treeNode.iterations)}
+                </div>
+              ) : null}
+            </>
+          ),
+        };
+      }
     }
-    const prev = previousStepName;
-    previousStepName = row.name;
-    items.push({ key: row.name, body: beatRow(row, prev) });
-  }
+  };
+
+  const renderList = (list: ReadonlyArray<WorkflowTreeNode>) => (
+    <ol>
+      {list.map((child, index) => {
+        const rendered = renderNode(child);
+        return (
+          <li key={child.key} className="relative">
+            <Rail
+              first={index === 0}
+              last={rendered.branch === true || index === list.length - 1}
+            />
+            {rendered.body}
+          </li>
+        );
+      })}
+    </ol>
+  );
+
+  const items: Array<{
+    readonly key: string;
+    readonly body: ReactNode;
+    readonly branch?: boolean;
+  }> = tree.nodes.map((treeNode) => {
+    const rendered = renderNode(treeNode);
+    return { key: treeNode.key, body: rendered.body, ...(rendered.branch ? { branch: true } : {}) };
+  });
+
   for (const asked of loose) {
     // Keyed like its step's row, which replaces it once the step arrives, so it does not arrive twice.
     items.push({
@@ -1469,12 +1807,15 @@ function WorkflowTimeline({
           verb={gt({ context: "a workflow step waits on a person's answer" })`Asks you`}
           verbTone="input"
           expanded={false}
-          onPick={() => onToggle(`question:${asked.name}`)}
+          onPick={() => onToggle(`question:${asked.name}`, false)}
+          timelineKey={`question:${asked.name}`}
         />
       ),
     });
   }
   if (paused) {
+    const open = isOpen("pause", false);
+    const content = open ? renderMetaDetail("pause") : null;
     items.push({
       key: "pause",
       body: (
@@ -1485,10 +1826,11 @@ function WorkflowTimeline({
             draw={false}
             name={gt({ context: "a workflow run is paused" })`Paused`}
             aside={null}
-            expanded={expanded === "pause"}
-            onPick={() => onToggle("pause")}
+            expanded={open}
+            onPick={() => onToggle("pause", false)}
+            timelineKey="pause"
           />
-          {opened("pause")}
+          {content === null ? null : <div className="ms-7 pt-1 pb-3">{content}</div>}
         </>
       ),
     });
@@ -1496,6 +1838,8 @@ function WorkflowTimeline({
   // A finished run needs no closing row: the header says so, and the last step is the end.
   if (end !== null && !completed) {
     const endedMs = Date.parse(node.run.endedAt ?? node.run.updatedAt);
+    const open = isOpen("end", false);
+    const content = open ? renderMetaDetail("end") : null;
     items.push({
       key: "end",
       body: (
@@ -1506,17 +1850,20 @@ function WorkflowTimeline({
             draw={false}
             name={end}
             aside={node.run.detail}
-            expanded={expanded === "end"}
-            onPick={() => onToggle("end")}
+            expanded={open}
+            onPick={() => onToggle("end", false)}
+            timelineKey="end"
           />
-          {opened("end")}
+          {content === null ? null : <div className="ms-7 pt-1 pb-3">{content}</div>}
         </>
       ),
     });
   }
   const live = end === null && !asking;
+  const showJumps = tree.jumps.length > 0 && (tree.hasFoldableGroups || tree.totalBeats > 6);
   return (
     <nav aria-label={gt`Steps so far`} className="w-full">
+      {showJumps ? <WorkflowTimelineJumpChips jumps={tree.jumps} onJump={onJump} /> : null}
       <ol>
         {items.map((item, index) => (
           <li key={item.key} className="relative">
@@ -1545,6 +1892,7 @@ function WorkflowBeatRow({
   beat,
   displayName,
   expandable,
+  muted = false,
   child,
   asks,
   nowMs,
@@ -1554,11 +1902,13 @@ function WorkflowBeatRow({
   onOpenThread,
   sub,
   openedAtMs,
+  timelineKey,
 }: {
   readonly environmentId: EnvironmentId;
   readonly beat: WorkflowBeat;
   readonly displayName: string;
   readonly expandable: boolean;
+  readonly muted?: boolean;
   readonly child: WorkflowRunNode | null;
   /** A person's answer is what it waits for. */
   readonly asks: boolean;
@@ -1570,6 +1920,7 @@ function WorkflowBeatRow({
   readonly onOpenThread: (thread: WorkflowThreadTarget) => void;
   readonly sub: boolean;
   readonly openedAtMs: number;
+  readonly timelineKey?: string | undefined;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -1702,8 +2053,10 @@ function WorkflowBeatRow({
       }
       expanded={expanded}
       expandable={expandable}
+      muted={muted}
       onPick={onPick}
       sub={sub}
+      timelineKey={timelineKey}
     />
   );
 }
