@@ -4283,7 +4283,7 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
           const userTerminal = (yield* throughTerminal).at(-1);
           assert.equal(userTerminal?.type === "turn.terminal" && userTerminal.status, "completed");
         }
-        yield* offers[0]!.dispatchIfCurrent!(Effect.void);
+        assert.isTrue(Option.isSome(yield* offers[0]!.dispatchIfCurrent!(Effect.void)));
         yield* startTurn(mode === "after intervening user turn" ? 3 : 2, true);
         yield* TestClock.adjust("2 minutes");
 
