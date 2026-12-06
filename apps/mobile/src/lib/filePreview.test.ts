@@ -154,6 +154,15 @@ vi.mock("../state/assets", () => ({
   useAssetUrlState: () => ({ _tag: "Success", url: "https://example.com/clip.mp4" }),
   assetEnvironment: {},
 }));
+vi.mock("../features/threads/live-activity-dots", async () => {
+  const { createContext } = await import("react");
+  return {
+    LiveAccentColorContext: createContext<string | undefined>(undefined),
+    LiveActivityVisibleContext: createContext(true),
+    LiveActivityDots: () => null,
+    LiveActivityLabel: () => null,
+  };
+});
 vi.mock("../features/threads/ThreadMarkdownVideo", async (importOriginal) => {
   const { createContext } = await import("react");
   const actual = await importOriginal<typeof import("../features/threads/ThreadMarkdownVideo")>();
@@ -239,6 +248,8 @@ vi.mock("react-native-reanimated", () => {
     FadeIn: transition,
     FadeInDown: transition,
     FadeInUp: transition,
+    runOnJS: (fn: () => void) => fn,
+    useAnimatedReaction: () => {},
   };
 });
 vi.mock("react-native-safe-area-context", () => ({
@@ -502,8 +513,10 @@ describe("ThreadInlineFilePreview playback", () => {
           }),
         ),
       );
-      const link = Array.from(container.querySelectorAll("button")).find((button) =>
-        button.textContent?.startsWith("open target.ts"),
+      // The user bubble is itself pressable, so take the innermost button: the markdown link.
+      const link = Array.from(container.querySelectorAll("button")).find(
+        (button) =>
+          button.textContent?.startsWith("open target.ts") && !button.querySelector("button"),
       )!;
       const playLabel = kind === "audio" ? "Play audio" : `Play ${name}`;
       const play = () =>
