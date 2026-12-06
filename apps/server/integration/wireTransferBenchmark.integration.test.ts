@@ -246,11 +246,16 @@ import {
 // typecheck here until the benchmark exercises them.
 const CLIENT_BOUNDED_OPT_INS = {
   compactTurnItems: "1",
+  compactItemBodies: "1",
   dedupeBodies: "1",
   compactIds: "1",
   deferWork: "1",
 } satisfies Required<typeof EnvironmentOrchestrationThreadBoundedSnapshotQuery.Type>;
-const CLIENT_HISTORY_OPT_INS = { compactIds: "1", deferWork: "1" } satisfies Required<
+const CLIENT_HISTORY_OPT_INS = {
+  compactIds: "1",
+  compactItemBodies: "1",
+  deferWork: "1",
+} satisfies Required<
   Omit<
     typeof EnvironmentOrchestrationThreadHistoryQuery.Type,
     "cursor" | "throughEntryId" | "view" | "detach"
@@ -267,6 +272,7 @@ const CLIENT_THREAD_SUBSCRIPTION = {
   acceptBoundedSnapshot: true,
   acceptDeferredWork: true,
   acceptCompactTurnItems: true,
+  acceptCompactItemBodies: true,
   acceptCompactIds: true,
   acceptDedupedBodies: true,
   acceptTextDeltas: true,
@@ -2012,7 +2018,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         return yield* Effect.die("Expected folded thread to expose a deferred work anchor");
       }
       const workPageHttp = yield* httpGet(
-        `/api/orchestration/threads/${FOLDED_THREAD_ID}/history?cursor=${encodeURIComponent(workAnchor.item.deferredWork.cursor)}&view=work&throughEntryId=${encodeURIComponent(workAnchor.sourceItemId)}&compactIds=1`,
+        `/api/orchestration/threads/${FOLDED_THREAD_ID}/history?cursor=${encodeURIComponent(workAnchor.item.deferredWork.cursor)}&view=work&throughEntryId=${encodeURIComponent(workAnchor.sourceItemId)}&compactIds=1&compactItemBodies=1`,
       );
       assert.equal(workPageHttp.status, 200);
       const decodedWorkPage = yield* decodeHistoryPage(
