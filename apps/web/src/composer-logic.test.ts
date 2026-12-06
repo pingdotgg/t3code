@@ -41,7 +41,7 @@ const citationSource = serializeAssistantCitation(citation).replaceAll("+", "%20
 describe("composerSubmissionIntentForKey", () => {
   const input = {
     keybindings: DEFAULT_RESOLVED_KEYBINDINGS,
-    context: {},
+    readContext: () => ({}),
     platform: "Linux",
     isSoftwareKeyboardOpen: false,
     isDraftThread: false,
@@ -198,7 +198,7 @@ describe("composerSubmissionIntentForKey", () => {
         composerSubmissionIntentForKey({
           ...input,
           platform,
-          context,
+          readContext: () => context,
           sendShortcut,
           prompt,
           event: { ...enter, ...mods },

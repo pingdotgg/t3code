@@ -139,13 +139,18 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
     const inSideChatPane = sideChatOwnerFor(event.target) !== null;
     const terminalFocusOwner = getTerminalFocusOwner();
     if (event.defaultPrevented && terminalFocusOwner === null) return;
-    const shortcutContext = input.getShortcutContext(event.target);
+    // Most keys neither redirect to the composer nor match a shortcut, so the context waits.
+    let shortcutContext: ReturnType<ChatShortcutsInput["getShortcutContext"]> | undefined;
+    const readContext = () => {
+      if (shortcutContext === undefined) shortcutContext = input.getShortcutContext(event.target);
+      return shortcutContext;
+    };
 
     if (
       !inSideChatPane &&
-      !shortcutContext.terminalFocus &&
-      !shortcutContext.modelPickerOpen &&
       shouldTypeToFocusComposer(event) &&
+      !readContext().terminalFocus &&
+      !readContext().modelPickerOpen &&
       input.composerRef.current?.insertTextAtEnd(event.key) === true
     ) {
       event.preventDefault();
@@ -153,8 +158,13 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
       return;
     }
 
+    const handlerFor = (candidate: KeybindingCommand) =>
+      input.commands[candidate] ??
+      composerShortcutCommands(input.composerRef, input.branchToolbarRef)[candidate] ??
+      input.fallback(candidate);
     const command = resolveChatShortcutCommand(event, keybindings, input.scriptKeybindings, {
-      context: shortcutContext,
+      handles: (candidate) => handlerFor(candidate) !== undefined,
+      readContext,
     });
     if (!command || (inSideChatPane && !SIDE_CHAT_PANE_COMMANDS.has(command))) return;
     if (isRightPanelShortcutBlockedByContextMenu(command)) return;
@@ -171,10 +181,7 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
       document.querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR) !== null
     )
       return;
-    const run =
-      input.commands[command] ??
-      composerShortcutCommands(input.composerRef, input.branchToolbarRef)[command] ??
-      input.fallback(command);
+    const run = handlerFor(command);
     if (!run) return;
     if (!inSideChatPane) popupOwner = null;
     const handled = run({ event, terminalFocusOwner });
@@ -209,7 +216,7 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
     if (event.defaultPrevented || isCommandPaletteOpen()) return;
     if (sideChatOwnerFor(event.target) !== pane || !isSideChatCommandTarget(event.target)) return;
     const command = resolveChatShortcutCommand(event, input.keybindings, input.scriptKeybindings, {
-      context: input.getShortcutContext(event.target),
+      readContext: () => input.getShortcutContext(event.target),
     });
     let run: ChatShortcutHandler | undefined;
     if (command && SIDE_CHAT_OWN_COMMANDS.has(command)) run = input.commands[command];

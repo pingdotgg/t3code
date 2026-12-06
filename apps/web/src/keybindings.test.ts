@@ -382,7 +382,48 @@ describe("cross-command precedence", () => {
   });
 });
 
+describe("handled commands", () => {
+  it("reads context only for keys a handled command can match", () => {
+    let reads = 0;
+    const options = {
+      platform: "Linux",
+      handles: (command: KeybindingCommand) => command === "thread.undo",
+      readContext: () => {
+        reads += 1;
+        return {};
+      },
+    };
+    // The Usage page binds plain c, t and l, which no thread listener handles.
+    for (const key of ["a", "c", "t", "l", " "]) {
+      assert.isNull(resolveShortcutCommand(event({ key }), DEFAULT_RESOLVED_KEYBINDINGS, options));
+    }
+    assert.strictEqual(reads, 0);
+
+    assert.strictEqual(
+      resolveShortcutCommand(event({ key: "z", ctrlKey: true }), DEFAULT_RESOLVED_KEYBINDINGS, {
+        ...options,
+        context: { editableFocus: false },
+      }),
+      "thread.undo",
+    );
+    assert.strictEqual(reads, 1);
+  });
+});
+
 describe("resolveChatShortcutCommand", () => {
+  it("keeps an unhandled primary command shadowing the active environment's script", () => {
+    const script = "script.dev.run";
+    const primary = compile([{ shortcut: modShortcut("u"), command: "usage.open" }]);
+    const active = compile([{ shortcut: modShortcut("u"), command: script }]);
+    assert.strictEqual(
+      resolveChatShortcutCommand(event({ key: "u", metaKey: true }), primary, active, {
+        platform: "MacIntel",
+        handles: (command) => command === script,
+      }),
+      "usage.open",
+    );
+  });
+
   it("runs the active environment's script shortcut instead of the primary environment's", () => {
     const primary = compile([{ shortcut: modShortcut("r"), command: "script.setup.run" }]);
     const active = compile([{ shortcut: modShortcut("t"), command: "script.setup.run" }]);

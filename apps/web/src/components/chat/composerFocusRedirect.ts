@@ -41,10 +41,11 @@ export const TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR = [
 
 export function eventPathContainsSelector(event: Event, selector: string): boolean {
   const path = event.composedPath();
-  if (path.length === 0 && event.target) {
-    path.push(event.target);
+  // The path is only set during dispatch; it already lists every ancestor, so each is matched once.
+  if (path.length === 0) {
+    return event.target instanceof Element && event.target.closest(selector) !== null;
   }
-  return path.some((target) => target instanceof Element && target.closest(selector));
+  return path.some((target) => target instanceof Element && target.matches(selector));
 }
 
 const SECRET_REQUEST_SELECTOR = '[data-v2-item-type="secret_request"]';
