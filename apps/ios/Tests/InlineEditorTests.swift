@@ -86,12 +86,12 @@ final class InlineEditorTests: XCTestCase {
         let older = try WorkspaceDocument(["contents": "café", "byteLength": 5, "truncated": false])
         guard case .confirm = older.save(draft, cwd: "/project", path: "main.swift"),
               case .write = older.save(draft, cwd: "/project", path: "main.swift",
-                                       confirmation: .write(older.bytes, olderServer: true)) else {
+                                       confirmation: .writeOnOlderServer(older.bytes)) else {
             return XCTFail("An older host needs confirmation for each save")
         }
         let changed = try WorkspaceDocument(["contents": "cafe\u{301}", "byteLength": 6, "truncated": false])
         guard case .review = changed.save(draft, cwd: "/project", path: "main.swift",
-                                         confirmation: .write(older.bytes, olderServer: true)) else {
+                                         confirmation: .writeOnOlderServer(older.bytes)) else {
             return XCTFail("A normalized spelling is still a different file")
         }
         XCTAssertTrue(FileEditConflict.matches(RPCError("changed", detail: [
@@ -122,11 +122,11 @@ final class InlineEditorTests: XCTestCase {
 
     func testLostReplyAndRelaunchRecognizeOnlyAnExactCompleteCopy() throws {
         var draft = FileEdits.Draft(original: "before", text: "café\r\n")
-        XCTAssertTrue(draft.keepBackup(Data("before".utf8), repairing: false))
+        XCTAssertTrue(try draft.keepBackup(Data("before".utf8), repairing: false))
         let saved = try WorkspaceDocument(["contents": .string(draft.text), "byteLength": 7, "truncated": false])
         let recovered = try JSONDecoder().decode(FileEdits.Draft.self, from: JSONEncoder().encode(draft))
         XCTAssertTrue(saved.contains(recovered))
-        let retry = WorkspaceDocument.Confirmation.write(Data("before".utf8), olderServer: true)
+        let retry = WorkspaceDocument.Confirmation.writeOnOlderServer(Data("before".utf8))
         let cleanup = WorkspaceDocument.Confirmation.deleteCopies(saved.bytes)
         guard case .copies = saved.save(recovered, cwd: "/", path: "a", confirmation: retry),
               case .current = saved.save(recovered, cwd: "/", path: "a", confirmation: cleanup) else {

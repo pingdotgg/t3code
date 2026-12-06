@@ -405,6 +405,7 @@
 "Delete and Switch" = "Supprimer et changer de compte";
 "Delete draft" = "Supprimer le brouillon";
 "Delete draft?" = "Supprimer ce brouillon ?";
+"Delete earlier backups" = "Supprimer les anciennes sauvegardes";
 "Delete shared item?" = "Supprimer l’élément partagé ?";
 "Delete task" = "Supprimer la tâche";
 "Delete task?" = "Supprimer la tâche ?";
@@ -459,6 +460,7 @@
 "Duplicate request key" = "Clé de requête en double";
 "Each line can run a command." = "Chaque ligne peut exécuter une commande.";
 "Earlier agents" = "Agents précédents";
+"Earlier backups deleted. Tap Save to try again." = "Les anciennes sauvegardes ont été supprimées. Touchez « Enregistrer » pour réessayer.";
 "Earlier steps are not shown." = "Les étapes précédentes ne sont pas affichées.";
 "Edit" = "Modifier";
 "Edit Claude account" = "Modifier le compte Claude";
@@ -990,7 +992,6 @@
 "Replace guest link" = "Remplacer le lien invité";
 "Replace guest link?" = "Remplacer le lien invité ?";
 "Replace selection" = "Remplacer la sélection";
-"Replace the latest text backup?" = "Remplacer la dernière sauvegarde du texte ?";
 "Replace the server file with your draft?" = "Remplacer le fichier sur le serveur par votre brouillon ?";
 "Replace the webhook?" = "Remplacer le webhook ?";
 "Replace with server version" = "Remplacer par la version du serveur";
@@ -1093,11 +1094,13 @@
 "Same repository" = "Même dépôt";
 "Same repository path" = "Même chemin de dépôt";
 "Save" = "Enregistrer";
+"Save all copies to Files" = "Enregistrer toutes les copies dans Fichiers";
 "Save Anyway" = "Enregistrer quand même";
 "Save current view" = "Enregistrer la vue actuelle";
 "Save current view…" = "Enregistrer la vue actuelle…";
 "Save damaged file to Files" = "Enregistrer le fichier endommagé dans Fichiers";
 "Save draft" = "Enregistrer le brouillon";
+"Save earlier backup to Files" = "Enregistrer une ancienne sauvegarde dans Fichiers";
 "Save files from %@?" = "Enregistrer les fichiers de %@ ?";
 "Save first backup to Files" = "Enregistrer la première sauvegarde dans Fichiers";
 "Save latest repair backup to Files" = "Enregistrer la dernière sauvegarde avant réparation dans Fichiers";
@@ -1192,6 +1195,7 @@
 "Show Preview" = "Afficher l’aperçu";
 "Show replies" = "Afficher les réponses";
 "Show skipped" = "Afficher les étapes ignorées";
+"Show search text" = "Afficher le texte recherché";
 "Show Source" = "Afficher la source";
 "Show the full range" = "Afficher toute la période";
 "Show viewed files" = "Afficher les fichiers consultés";
@@ -1347,6 +1351,7 @@
 "The server did not confirm the rewind. Check the chat before you try again." = "Le serveur n’a pas confirmé le retour en arrière. Vérifiez la discussion avant de réessayer.";
 "The server did not return a triage prompt." = "Le serveur n’a fourni aucune consigne de diagnostic.";
 "The server did not send a valid T3 Code response." = "Le serveur n’a pas envoyé de réponse T3 Code valide.";
+"The server file changed. All recovery copies are still on this device." = "Le fichier a changé sur le serveur. Toutes les sauvegardes sont encore sur cet appareil.";
 "The server file contains invalid UTF-8. This preview shows unreadable bytes as �. Repair replaces the entire file with your draft." = "Le fichier sur le serveur contient des séquences UTF-8 non valides. Dans cet aperçu, le symbole � représente les octets illisibles. « Réparer » remplace tout le fichier par votre brouillon.";
 "The server interrupted the request." = "Le serveur a interrompu la requête.";
 "The server rejected this connection. Reconnect with T3 Connect or use a new pairing code." = "Le serveur a refusé la connexion. Reconnectez-vous avec T3 Connect ou utilisez un nouveau code d’appairage.";
@@ -1364,6 +1369,7 @@
 "The thread moved during checkout." = "Le fil a été déplacé pendant le changement de copie de travail.";
 "The workspace changed. Check it before sending." = "L’espace de travail a changé. Vérifiez-le avant l’envoi.";
 "The worktree is not at the pull request head. Check for local changes and try again." = "Le worktree ne correspond pas au dernier commit de la pull request. Vérifiez les modifications locales et réessayez.";
+"There is no room for another backup. Export the copies you need before you delete the earlier backups. The first backup, the latest text and repair backups and your draft will stay on this device." = "Il n’y a plus de place pour une autre sauvegarde. Exportez les copies dont vous avez besoin avant de supprimer les anciennes sauvegardes. La première sauvegarde, la dernière sauvegarde du texte, la dernière sauvegarde avant réparation et votre brouillon resteront sur cet appareil.";
 "There is nothing to share." = "Aucun élément à partager.";
 "These repositories kept their changes" = "Ces dépôts ont conservé leurs modifications";
 "Thinking" = "Réflexion";
@@ -1413,8 +1419,6 @@
 "This removes offline previews from this device. Your connections, drafts, unsent messages and server threads stay intact." = "Les aperçus hors ligne seront supprimés de cet appareil. Vos connexions, brouillons, messages non envoyés et fils sur le serveur seront conservés.";
 "This removes the account from the model picker on %@. The folder and its sign-in stay on the server." = "Le compte sera retiré du sélecteur de modèles sur %@. Le dossier et sa session seront conservés sur le serveur.";
 "This removes the unfinished checkout on the host." = "La copie de travail incomplète sera supprimée de l’hôte.";
-"This replaces the latest repair backup before trying the write. Export that backup first if you need it." = "La dernière sauvegarde avant réparation sera remplacée avant toute tentative d’écriture. Exportez-la d’abord si vous en avez besoin.";
-"This replaces the latest text backup before trying the write. Export that backup first if you need it." = "La dernière sauvegarde du texte sera remplacée avant toute tentative d’écriture. Exportez-la d’abord si vous en avez besoin.";
 "This save could overwrite changes made after the file check." = "L’enregistrement risque d’écraser les modifications apportées depuis la dernière vérification du fichier.";
 "This server can’t open the file as text. Use Save to Files to keep a copy of your draft." = "Ce serveur ne peut pas ouvrir le fichier en mode texte. Utilisez « Enregistrer dans Fichiers » pour conserver une copie de votre brouillon.";
 "This server is no longer available to your account. Refresh the list and try again." = "Votre compte n’a plus accès à ce serveur. Actualisez la liste et réessayez.";

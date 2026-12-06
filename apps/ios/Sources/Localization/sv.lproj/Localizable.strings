@@ -405,6 +405,7 @@
 "Delete and Switch" = "Radera och byt konto";
 "Delete draft" = "Ta bort utkast";
 "Delete draft?" = "Ta bort det här utkastet?";
+"Delete earlier backups" = "Radera tidigare säkerhetskopior";
 "Delete shared item?" = "Radera det delade objektet?";
 "Delete task" = "Ta bort uppgift";
 "Delete task?" = "Ta bort uppgiften?";
@@ -459,6 +460,7 @@
 "Duplicate request key" = "Nyckel för dubblettbegäran";
 "Each line can run a command." = "Varje rad kan köra ett kommando.";
 "Earlier agents" = "Tidigare agenter";
+"Earlier backups deleted. Tap Save to try again." = "De tidigare säkerhetskopiorna har raderats. Tryck på ”Spara” för att försöka igen.";
 "Earlier steps are not shown." = "Tidigare steg visas inte.";
 "Edit" = "Redigera";
 "Edit Claude account" = "Redigera Claude-konto";
@@ -990,7 +992,6 @@
 "Replace guest link" = "Ersätt gästlänk";
 "Replace guest link?" = "Ersätta gästlänken?";
 "Replace selection" = "Ersätt markering";
-"Replace the latest text backup?" = "Ersätta den senaste textkopian?";
 "Replace the server file with your draft?" = "Ersätta filen på servern med ditt utkast?";
 "Replace the webhook?" = "Ersätta webhooken?";
 "Replace with server version" = "Ersätt med serverversionen";
@@ -1093,11 +1094,13 @@
 "Same repository" = "Samma repo";
 "Same repository path" = "Samma sökväg till repo";
 "Save" = "Spara";
+"Save all copies to Files" = "Spara alla kopior i Filer";
 "Save Anyway" = "Spara ändå";
 "Save current view" = "Spara aktuell vy";
 "Save current view…" = "Spara aktuell vy…";
 "Save damaged file to Files" = "Spara skadad fil i Filer";
 "Save draft" = "Spara utkast";
+"Save earlier backup to Files" = "Spara tidigare säkerhetskopia i Filer";
 "Save files from %@?" = "Spara filer från %@?";
 "Save first backup to Files" = "Spara första säkerhetskopian i Filer";
 "Save latest repair backup to Files" = "Spara senaste kopian före reparationen i Filer";
@@ -1192,6 +1195,7 @@
 "Show Preview" = "Visa förhandsvisning";
 "Show replies" = "Visa svar";
 "Show skipped" = "Visa överhoppade";
+"Show search text" = "Visa söktext";
 "Show Source" = "Visa källa";
 "Show the full range" = "Visa hela perioden";
 "Show viewed files" = "Visa sedda filer";
@@ -1347,6 +1351,7 @@
 "The server did not confirm the rewind. Check the chat before you try again." = "Servern bekräftade inte återställningen. Kontrollera chatten innan du försöker igen.";
 "The server did not return a triage prompt." = "Servern skickade inga instruktioner för felsökning.";
 "The server did not send a valid T3 Code response." = "Servern skickade inget giltigt svar för T3 Code.";
+"The server file changed. All recovery copies are still on this device." = "Filen har ändrats på servern. Alla säkerhetskopior finns kvar på den här enheten.";
 "The server file contains invalid UTF-8. This preview shows unreadable bytes as �. Repair replaces the entire file with your draft." = "Filen på servern innehåller ogiltiga UTF-8-sekvenser. I förhandsvisningen visas oläsbara byte som �. ”Reparera” ersätter hela filen med ditt utkast.";
 "The server interrupted the request." = "Servern avbröt begäran.";
 "The server rejected this connection. Reconnect with T3 Connect or use a new pairing code." = "Servern nekade anslutningen. Anslut igen med T3 Connect eller använd en ny parkopplingskod.";
@@ -1364,6 +1369,7 @@
 "The thread moved during checkout." = "Tråden flyttades under bytet av arbetskopia.";
 "The workspace changed. Check it before sending." = "Arbetsytan har ändrats. Kontrollera den innan du skickar.";
 "The worktree is not at the pull request head. Check for local changes and try again." = "Worktree pekar inte på den senaste committen i denna pull request. Kontrollera om det finns lokala ändringar och försök igen.";
+"There is no room for another backup. Export the copies you need before you delete the earlier backups. The first backup, the latest text and repair backups and your draft will stay on this device." = "Det finns inte plats för fler säkerhetskopior. Exportera de kopior du behöver innan du raderar de tidigare säkerhetskopiorna. Den första säkerhetskopian, den senaste textkopian, den senaste kopian från före reparationen och ditt utkast finns kvar på den här enheten.";
 "There is nothing to share." = "Det finns inget att dela.";
 "These repositories kept their changes" = "Ändringarna finns kvar i de här arkiven";
 "Thinking" = "Tänker";
@@ -1413,8 +1419,6 @@
 "This removes offline previews from this device. Your connections, drafts, unsent messages and server threads stay intact." = "Detta tar bort förhandsvisningar offline från enheten. Dina anslutningar, utkast, oskickade meddelanden och trådar på servern finns kvar.";
 "This removes the account from the model picker on %@. The folder and its sign-in stay on the server." = "Kontot tas bort från modellväljaren på %@. Mappen och inloggningen finns kvar på servern.";
 "This removes the unfinished checkout on the host." = "Den ofullständiga arbetskopian på värddatorn tas bort.";
-"This replaces the latest repair backup before trying the write. Export that backup first if you need it." = "Den senaste kopian från före reparationen ersätts redan innan appen försöker skriva till filen. Exportera kopian först om du behöver den.";
-"This replaces the latest text backup before trying the write. Export that backup first if you need it." = "Den senaste textkopian ersätts redan innan appen försöker skriva till filen. Exportera kopian först om du behöver den.";
 "This save could overwrite changes made after the file check." = "Om du sparar nu kan ändringar som gjorts sedan filen senast kontrollerades skrivas över.";
 "This server can’t open the file as text. Use Save to Files to keep a copy of your draft." = "Den här servern kan inte öppna filen som text. Välj ”Spara i Filer” för att behålla en kopia av ditt utkast.";
 "This server is no longer available to your account. Refresh the list and try again." = "Ditt konto har inte längre åtkomst till servern. Uppdatera listan och försök igen.";

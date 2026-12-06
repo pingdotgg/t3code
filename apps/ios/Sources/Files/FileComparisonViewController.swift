@@ -6,6 +6,15 @@ struct FileBackup: Equatable, Sendable {
     let label: String?
     let bytes: Data
 
+    private var version: String {
+        SHA256.hash(data: bytes).prefix(5).map { String(format: "%02x", $0) }.joined()
+    }
+
+    var detail: String {
+        let size = bytes.count.formatted(.byteCount(style: .file, allowedUnits: .bytes))
+        return "\(size) · \(version)"
+    }
+
     func filename(for path: String) -> String {
         let name = LocalAsset.filename(path, mime: nil) as NSString
         // The first backup can come from a repair. Keep invalid bytes out of text previews.
@@ -13,11 +22,13 @@ struct FileBackup: Equatable, Sendable {
         let ext = text ? name.pathExtension : "damaged"
         var stem = text ? name.deletingPathExtension : name as String
         if stem.hasPrefix(".") { stem = "File " + stem }
-        // Exporting a later repair into the same folder must not suggest the old copy’s name.
-        let version = SHA256.hash(data: bytes).prefix(5).map { String(format: "%02x", $0) }.joined()
-        let marker = label.map { " (\($0) \(version))" } ?? " (\(version))"
+        // Files can truncate the middle of a damaged filename, including its version.
+        let prefix = text ? "" : version + " "
+        let tags = [label, text ? version : nil].compactMap { $0 }.joined(separator: " ")
+        let marker = tags.isEmpty ? "" : " (\(tags))"
         let suffix = marker + "." + (ext.isEmpty || ext.utf8.count > 100 ? "txt" : ext)
-        return (stem.utf8.count + suffix.utf8.count > 255 ? "File" : stem) + suffix
+        if prefix.utf8.count + stem.utf8.count + suffix.utf8.count > 255 { stem = "File" }
+        return prefix + stem + suffix
     }
 
     @MainActor func export(path: String, from page: UIViewController) {
@@ -26,6 +37,10 @@ struct FileBackup: Equatable, Sendable {
 }
 
 extension FileEdits.Draft {
+    var draftExport: FileBackup {
+        FileBackup(title: String(localized: "Save to Files"), label: "draft", bytes: Data(text.utf8))
+    }
+
     var backupExports: [FileBackup] {
         guard let backup else { return [] }
         var copies = [FileBackup(title: String(localized: "Save first backup to Files"), label: "backup", bytes: backup)]
@@ -35,6 +50,9 @@ extension FileEdits.Draft {
         if let repairBackup {
             copies.append(.init(title: String(localized: "Save latest repair backup to Files"), label: "repair backup", bytes: repairBackup))
         }
+        for bytes in (previousBackups ?? []).reversed() {
+            copies.append(.init(title: String(localized: "Save earlier backup to Files"), label: "earlier backup", bytes: bytes))
+        }
         return copies
     }
 
@@ -42,13 +60,28 @@ extension FileEdits.Draft {
         [FileBackup(title: String(localized: "Save damaged file to Files"), label: nil, bytes: damage.bytes)]
             + backupExports.filter { $0.bytes != damage.bytes }
     }
+
+    @MainActor func exportDraft(path: String, from page: UIViewController, recovering: Bool = false) {
+        let copy = draftExport
+        let name = recovering || backup != nil ? copy.filename(for: path) : path
+        page.performAction { try await OutputActions(page).save([(name, copy.bytes)]) }
+    }
+
+    @MainActor func exportAll(path: String, damage: DamagedFile? = nil, from page: UIViewController) {
+        let draft = draftExport
+        let copies = damage.map(repairExports) ?? backupExports
+        let distinct = [draft] + copies.filter { $0.bytes != draft.bytes }
+        page.performAction {
+            try await OutputActions(page).save(distinct.map { ($0.filename(for: path), $0.bytes) })
+        }
+    }
 }
 
 final class FileComparisonViewController: UITableViewController {
     private typealias Choice = FileComparison.Choice
 
     private enum Row: Sendable, Equatable {
-        case instructions, damage, result
+        case instructions, damage, result, exportAll
         case export(FileBackup)
         case choice(Choice)
         case line(Int, Choice?, FileComparison.Line, String)
@@ -99,7 +132,8 @@ final class FileComparisonViewController: UITableViewController {
             comparison = diff
             self.sections = sections
             if case let .repair(damage, draft, _) = mode {
-                self.sections.insert([.damage] + draft.repairExports(damage).map(Row.export), at: 0)
+                self.sections.insert([.damage, .exportAll], at: 0)
+                self.sections.append(draft.repairExports(damage).map(Row.export))
             }
             choices = Array(repeating: nil, count: diff.changes.count)
             task = nil
@@ -264,7 +298,7 @@ final class FileComparisonViewController: UITableViewController {
     override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { sections[section].count }
 
     override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
-        guard section >= firstChangeSection, comparison.changes.count > 1 else { return nil }
+        guard comparison.changes.count > 1, comparison.changes.indices.contains(section - firstChangeSection) else { return nil }
         return "\(section - firstChangeSection + 1) / \(comparison.changes.count)"
     }
 
@@ -336,9 +370,14 @@ final class FileComparisonViewController: UITableViewController {
             content.imageProperties.tintColor = .systemOrange
             content.text = String(localized: "The server file contains invalid UTF-8. This preview shows unreadable bytes as �. Repair replaces the entire file with your draft.")
             content.secondaryText = previewChanges
-        } else if case .export(let copy) = row {
+        } else if isExport(row) {
             content.image = UIImage(systemName: "square.and.arrow.down")
-            content.text = copy.title
+            if case let .export(copy) = row {
+                content.text = copy.title
+                content.secondaryText = copy.detail
+            } else {
+                content.text = String(localized: "Save all copies to Files")
+            }
             content.textProperties.color = .systemBlue
             content.directionalLayoutMargins.top = 12
             content.directionalLayoutMargins.bottom = 12
@@ -355,14 +394,24 @@ final class FileComparisonViewController: UITableViewController {
         cell.contentConfiguration = content
     }
 
+    private func isExport(_ row: Row) -> Bool {
+        if case .export = row { return true }
+        return row == .exportAll
+    }
+
     override func tableView(_ tableView: UITableView, willSelectRowAt indexPath: IndexPath) -> IndexPath? {
-        if case .export = sections[indexPath.section][indexPath.row] { return indexPath }
+        if isExport(sections[indexPath.section][indexPath.row]) { return indexPath }
         guard canResolve, case .choice = sections[indexPath.section][indexPath.row] else { return nil }
         return indexPath
     }
 
     override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         let index = indexPath.section
+        if sections[index][indexPath.row] == .exportAll, case let .repair(damage, draft, _) = mode {
+            tableView.deselectRow(at: indexPath, animated: true)
+            draft.exportAll(path: path, damage: damage, from: self)
+            return
+        }
         if case let .export(copy) = sections[index][indexPath.row] {
             tableView.deselectRow(at: indexPath, animated: true)
             copy.export(path: path, from: self)

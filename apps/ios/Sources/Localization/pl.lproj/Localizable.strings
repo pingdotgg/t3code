@@ -405,6 +405,7 @@
 "Delete and Switch" = "Usuń i zmień konto";
 "Delete draft" = "Usuń szkic";
 "Delete draft?" = "Usunąć ten szkic?";
+"Delete earlier backups" = "Usuń wcześniejsze kopie";
 "Delete shared item?" = "Usunąć udostępniony element?";
 "Delete task" = "Usuń zadanie";
 "Delete task?" = "Usunąć zadanie?";
@@ -459,6 +460,7 @@
 "Duplicate request key" = "Klucz duplikatu żądania";
 "Each line can run a command." = "Każdy wiersz może uruchomić polecenie.";
 "Earlier agents" = "Wcześniejsi agenci";
+"Earlier backups deleted. Tap Save to try again." = "Usunięto wcześniejsze kopie. Stuknij „Zapisz”, aby spróbować ponownie.";
 "Earlier steps are not shown." = "Wcześniejsze kroki nie są wyświetlane.";
 "Edit" = "Edytuj";
 "Edit Claude account" = "Edytuj konto Claude";
@@ -990,7 +992,6 @@
 "Replace guest link" = "Zastąp link dla gościa";
 "Replace guest link?" = "Zastąpić link dla gościa?";
 "Replace selection" = "Zastąp zaznaczenie";
-"Replace the latest text backup?" = "Zastąpić ostatnią kopię tekstu?";
 "Replace the server file with your draft?" = "Zastąpić plik na serwerze szkicem?";
 "Replace the webhook?" = "Zastąpić webhook?";
 "Replace with server version" = "Zastąp wersją z serwera";
@@ -1093,11 +1094,13 @@
 "Same repository" = "To samo repozytorium";
 "Same repository path" = "Ta sama ścieżka repozytorium";
 "Save" = "Zapisz";
+"Save all copies to Files" = "Zachowaj wszystkie kopie w aplikacji Pliki";
 "Save Anyway" = "Zapisz mimo to";
 "Save current view" = "Zapisz bieżący widok";
 "Save current view…" = "Zapisz bieżący widok…";
 "Save damaged file to Files" = "Zachowaj uszkodzony plik w aplikacji Pliki";
 "Save draft" = "Zapisz szkic";
+"Save earlier backup to Files" = "Zachowaj wcześniejszą kopię w aplikacji Pliki";
 "Save files from %@?" = "Zapisać pliki z serwera %@?";
 "Save first backup to Files" = "Zachowaj pierwszą kopię w aplikacji Pliki";
 "Save latest repair backup to Files" = "Zachowaj ostatnią kopię sprzed naprawy w aplikacji Pliki";
@@ -1192,6 +1195,7 @@
 "Show Preview" = "Pokaż podgląd";
 "Show replies" = "Pokaż odpowiedzi";
 "Show skipped" = "Pokaż pominięte";
+"Show search text" = "Pokaż szukany tekst";
 "Show Source" = "Pokaż źródło";
 "Show the full range" = "Pokaż cały okres";
 "Show viewed files" = "Pokaż przejrzane pliki";
@@ -1347,6 +1351,7 @@
 "The server did not confirm the rewind. Check the chat before you try again." = "Serwer nie potwierdził cofnięcia. Sprawdź czat przed ponowną próbą.";
 "The server did not return a triage prompt." = "Serwer nie zwrócił instrukcji diagnostycznych.";
 "The server did not send a valid T3 Code response." = "Serwer nie wysłał prawidłowej odpowiedzi T3 Code.";
+"The server file changed. All recovery copies are still on this device." = "Plik zmienił się na serwerze. Wszystkie kopie zapasowe nadal są na tym urządzeniu.";
 "The server file contains invalid UTF-8. This preview shows unreadable bytes as �. Repair replaces the entire file with your draft." = "Plik na serwerze zawiera nieprawidłowe sekwencje UTF-8. W podglądzie znak � oznacza bajty, których nie można odczytać. Opcja „Napraw” zastępuje cały plik szkicem.";
 "The server interrupted the request." = "Serwer przerwał żądanie.";
 "The server rejected this connection. Reconnect with T3 Connect or use a new pairing code." = "Serwer odrzucił połączenie. Połącz się ponownie przez T3 Connect lub użyj nowego kodu parowania.";
@@ -1364,6 +1369,7 @@
 "The thread moved during checkout." = "Wątek przeniesiono podczas zmiany kopii roboczej.";
 "The workspace changed. Check it before sending." = "Obszar roboczy się zmienił. Sprawdź go przed wysłaniem wiadomości.";
 "The worktree is not at the pull request head. Check for local changes and try again." = "Katalog roboczy nie wskazuje na ostatni commit pull requesta. Sprawdź lokalne zmiany i spróbuj ponownie.";
+"There is no room for another backup. Export the copies you need before you delete the earlier backups. The first backup, the latest text and repair backups and your draft will stay on this device." = "Brak miejsca na kolejną kopię zapasową. Przed usunięciem wcześniejszych kopii wyeksportuj te, których potrzebujesz. Na tym urządzeniu pozostaną pierwsza kopia, ostatnia kopia tekstu, ostatnia kopia sprzed naprawy i Twój szkic.";
 "There is nothing to share." = "Nie ma nic do udostępnienia.";
 "These repositories kept their changes" = "W tych repozytoriach zachowano zmiany";
 "Thinking" = "Myślenie";
@@ -1413,8 +1419,6 @@
 "This removes offline previews from this device. Your connections, drafts, unsent messages and server threads stay intact." = "Spowoduje to usunięcie podglądów offline z tego urządzenia. Połączenia, szkice, niewysłane wiadomości i wątki na serwerze zostaną zachowane.";
 "This removes the account from the model picker on %@. The folder and its sign-in stay on the server." = "Konto zniknie z listy wyboru modelu na %@. Folder i jego sesja logowania pozostaną na serwerze.";
 "This removes the unfinished checkout on the host." = "Anulowanie usunie niepełną kopię roboczą z hosta.";
-"This replaces the latest repair backup before trying the write. Export that backup first if you need it." = "Jeszcze przed próbą zapisu aplikacja zastąpi ostatnią kopię sprzed naprawy. Jeśli potrzebujesz tej kopii, najpierw ją wyeksportuj.";
-"This replaces the latest text backup before trying the write. Export that backup first if you need it." = "Jeszcze przed próbą zapisu aplikacja zastąpi ostatnią kopię tekstu. Jeśli potrzebujesz tej kopii, najpierw ją wyeksportuj.";
 "This save could overwrite changes made after the file check." = "Zapisanie pliku może nadpisać zmiany wprowadzone od czasu jego ostatniego sprawdzenia.";
 "This server can’t open the file as text. Use Save to Files to keep a copy of your draft." = "Ten serwer nie może otworzyć pliku jako tekstu. Aby zachować kopię szkicu, wybierz „Zachowaj w aplikacji Pliki”.";
 "This server is no longer available to your account. Refresh the list and try again." = "Twoje konto nie ma już dostępu do tego serwera. Odśwież listę i spróbuj ponownie.";

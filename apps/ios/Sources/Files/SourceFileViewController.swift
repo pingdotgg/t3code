@@ -53,30 +53,27 @@ struct WorkspaceDocument {
     }
 
     enum Confirmation: Equatable {
-        case write(Data, olderServer: Bool)
+        case writeOnOlderServer(Data)
         case deleteCopies(Data)
     }
 
     enum Save {
-        case current, copies, review, confirm(olderServer: Bool), invalid(String), write(JSON)
+        case current, copies, review, confirm, invalid(String), write(JSON)
     }
 
     func save(_ draft: FileEdits.Draft, cwd: String, path: String, confirmation: Confirmation? = nil) -> Save {
-        // A previous write may have reached the host even if its reply never arrived.
-        if contains(draft) {
-            return draft.backup == nil || confirmation == .deleteCopies(bytes) ? .current : .copies
-        }
         // Permission to remove local copies never authorizes a host write.
-        if case .deleteCopies = confirmation { return .review }
+        if case .deleteCopies(let expected) = confirmation {
+            return contains(draft) && bytes == expected ? .current : .review
+        }
+        // A previous write may have reached the host even if its reply never arrived.
+        if contains(draft) { return draft.backup == nil ? .current : .copies }
         // Older servers ignore the digest. Keep the preflight check for those hosts.
         guard editable, draft.matches(text) else { return .review }
         if let issue = draft.saveIssue(retainingBOM: hasBOM) { return .invalid(issue) }
-        let older = !supportsConditionalWrite
         if let confirmation {
-            guard confirmation == .write(bytes, olderServer: older) else { return .review }
-        } else if older || draft.replacesBackup(with: bytes, repairing: false) {
-            return .confirm(olderServer: older)
-        }
+            guard !supportsConditionalWrite, confirmation == .writeOnOlderServer(bytes) else { return .review }
+        } else if !supportsConditionalWrite { return .confirm }
         return .write([
             "cwd": .string(cwd), "relativePath": .string(path), "contents": .string(draft.text),
             "expectedContentSha256": .string(draft.baseline),
@@ -368,7 +365,13 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
 
     private var displayPath: String { editKey.path(in: files.environment.id, cwd: files.cwd) ?? path }
 
-    private var destination: String { "\(machine)\n\(files.cwd)\n\(displayPath)" }
+    var destination: String { "\(machine)\n\(files.cwd)\n\(displayPath)" }
+
+    private var checkoutName: String {
+        files.cwd.split(whereSeparator: { $0 == "/" || $0 == "\\" }).last.map(String.init) ?? files.cwd
+    }
+
+    private var fileIdentity: String { "\(machine) · \(checkoutName)/\(displayPath)" }
 
     private func fileMenu(_ actions: [UIMenuElement]) -> UIMenu {
         let copy = UIAction(title: String(localized: "Copy Path"), subtitle: path,
@@ -382,8 +385,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         if let close = navigationItem.leftBarButtonItem, close.isHidden, let action = close.primaryAction {
             items.insert(action, at: 0)
         }
-        let folder = checkout.split(whereSeparator: { $0 == "/" || $0 == "\\" }).last.map(String.init) ?? checkout
-        return UIMenu(title: "\(machine) · \(folder)", children: items)
+        return UIMenu(title: "\(machine) · \(checkoutName)", children: items)
     }
 
     func textView(_ textView: UITextView, primaryActionFor textItem: UITextItem, defaultAction: UIAction) -> UIAction? {
@@ -655,11 +657,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         guard let edit else { return [] }
         var actions: [UIMenuElement] = []
         if text.isEditable, !text.isFirstResponder {
-            actions.append(UIAction(title: String(localized: "Show keyboard"), image: UIImage(systemName: "keyboard")) {
-                [weak self] _ in
-                guard let self, text.isEditable, text.becomeFirstResponder() else { return }
-                text.scrollRangeToVisible(text.selectedRange)
-            })
+            actions.append(text.showKeyboard)
         }
         actions.append(UIAction(title: String(localized: "Find"), image: UIImage(systemName: "magnifyingglass")) {
             [weak self] _ in self?.search.open()
@@ -676,10 +674,18 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
                                     attributes: undo.canRedo ? [] : .disabled) { [weak undo] _ in undo?.redo() })
         }
         if canEditDraft || hasSavedCopies { actions.append(copyAll) }
+        if edit.backup != nil {
+            actions.append(UIAction(title: String(localized: "Save all copies to Files"),
+                                    image: UIImage(systemName: "square.and.arrow.down")) { [weak self] _ in
+                guard let self, stillEditing(edit) else { return }
+                edit.exportAll(path: path, from: self)
+            })
+        }
         actions.append(exportDraft)
         for copy in edit.backupExports {
-            actions.append(UIAction(title: copy.title, image: UIImage(systemName: "square.and.arrow.down")) { [weak self] _ in
-                guard let self else { return }
+            actions.append(UIAction(title: copy.title, subtitle: copy.detail,
+                                    image: UIImage(systemName: "square.and.arrow.down")) { [weak self] _ in
+                guard let self, stillEditing(edit) else { return }
                 copy.export(path: path, from: self)
             })
         }
@@ -717,12 +723,8 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         UIAction(title: String(localized: "Save to Files"), image: UIImage(systemName: "square.and.arrow.down")) {
             [weak self] _ in
             guard let self, let edit else { return }
-            exportDraft(edit, from: self)
+            edit.exportDraft(path: path, from: self)
         }
-    }
-
-    private func exportDraft(_ draft: FileEdits.Draft, from page: UIViewController) {
-        page.performAction { [path] in try await OutputActions(page).save([(path, Data(draft.text.utf8))]) }
     }
 
     private func viewServerFile() {
@@ -736,6 +738,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         guard let current = edit, !saving else { return false }
         return current.baseline == draft.baseline && current.backup == draft.backup
             && current.textBackup == draft.textBackup && current.repairBackup == draft.repairBackup
+            && current.previousBackups == draft.previousBackups
             && current.text.utf8.elementsEqual(draft.text.utf8)
     }
 
@@ -927,6 +930,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         let enabled = canEditDraft && !saving
         if text.isEditable != enabled {
             text.isEditable = enabled
+            view.setNeedsLayout()
             search.updateEditing()
             notifyEditorChanged()
         }
@@ -991,8 +995,6 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         }
     }
 
-    var fileIdentity: String { "\(machine) · \((displayPath as NSString).lastPathComponent)" }
-
     private func reviewDamage(_ damage: DamagedFile, draft: FileEdits.Draft) {
         document = nil
         showConflict(damaged: true)
@@ -1018,13 +1020,15 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
     }
 
     private func confirmRepair(_ damage: DamagedFile, draft: FileEdits.Draft, from page: FileComparisonViewController) {
+        if draft.needsBackupSpace(for: damage.bytes, repairing: true) {
+            confirmSpace(draft, from: page, damage: damage)
+            return
+        }
         let question = [String(localized: "Replace the server file with your draft?"), page.previewChanges]
             .compactMap { $0 }.joined(separator: "\n")
-        let warning = draft.replacesBackup(with: damage.bytes, repairing: true)
-            ? String(localized: "This replaces the latest repair backup before trying the write. Export that backup first if you need it.")
-            : String(localized: "Recovery copies stay on this device after repair.")
         confirm(draft, from: page, question: question,
-                warning: warning, action: String(localized: "Replace"), damage: damage) { $0.saveDraft(repair: damage) }
+                warning: String(localized: "Recovery copies stay on this device after repair."),
+                action: String(localized: "Replace"), damage: damage) { $0.saveDraft(repair: damage) }
     }
 
     @objc private func save() {
@@ -1064,20 +1068,42 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         }
     }
 
-    private func confirmWrite(_ draft: FileEdits.Draft, original: Data, olderServer: Bool) {
+    private func confirmWrite(_ draft: FileEdits.Draft, original: Data) {
         saving = false
         updateControls()
-        var warnings: [String] = []
-        if olderServer {
-            warnings.append(String(localized: "This save could overwrite changes made after the file check."))
+        if draft.needsBackupSpace(for: original, repairing: false) {
+            confirmSpace(draft, from: self)
+            return
         }
-        if draft.replacesBackup(with: original, repairing: false) {
-            warnings.append(String(localized: "This replaces the latest text backup before trying the write. Export that backup first if you need it."))
+        confirm(draft, from: self, question: String(localized: "Save on this older server?"),
+                warning: String(localized: "This save could overwrite changes made after the file check."),
+                action: String(localized: "Save Anyway")) {
+            $0.saveDraft(confirmation: .writeOnOlderServer(original))
         }
-        let title = olderServer ? String(localized: "Save on this older server?") : String(localized: "Replace the latest text backup?")
-        let action = olderServer ? String(localized: "Save Anyway") : String(localized: "Save")
-        confirm(draft, from: self, question: title, warning: warnings.joined(separator: "\n\n"), action: action) {
-            $0.saveDraft(confirmation: .write(original, olderServer: olderServer))
+    }
+
+    private func confirmSpace(_ draft: FileEdits.Draft, from source: UIViewController, damage: DamagedFile? = nil) {
+        let action = String(localized: "Delete earlier backups")
+        let warning = String(localized: "There is no room for another backup. Export the copies you need before you delete the earlier backups. The first backup, the latest text and repair backups and your draft will stay on this device.")
+        confirm(draft, from: source, question: action, warning: warning, action: action, damage: damage) {
+            $0.deleteEarlierBackups()
+        }
+    }
+
+    private func deleteEarlierBackups() {
+        guard var draft = edit, draft.previousBackups != nil, !saving else { return }
+        writing?.cancel()
+        draft.position = restoredPosition ?? text.sourcePosition ?? draft.position
+        draft.clearPreviousBackups()
+        saving = true
+        updateControls()
+        writing = Task {
+            let kept = await keepLocal(draft)
+            writing = nil
+            guard kept else { return }
+            saving = false
+            updateControls()
+            showNotice(String(localized: "Earlier backups deleted. Tap Save to try again."), recovery: true)
         }
     }
 
@@ -1103,17 +1129,26 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
             navigation.popToViewController(self, animated: false)
             proceed(self)
         })
-        for copy in damage.map(draft.repairExports) ?? draft.backupExports {
-            rows.append(.init(copy.title, symbol: "square.and.arrow.down", color: .systemBlue) {
+        let copies = damage.map(draft.repairExports) ?? draft.backupExports
+        if !copies.isEmpty {
+            rows.append(.init(String(localized: "Save all copies to Files"), symbol: "square.and.arrow.down",
+                              color: .systemBlue) { [weak self, weak page] in
+                guard let self, let page, page.navigationController?.topViewController === page, stillEditing(draft) else { return }
+                draft.exportAll(path: path, damage: damage, from: page)
+            })
+        }
+        for copy in copies {
+            rows.append(.init(copy.title, detail: copy.detail, symbol: "square.and.arrow.down", color: .systemBlue) {
                 [weak self, weak page] in
                 guard let self, let page, page.navigationController?.topViewController === page, stillEditing(draft) else { return }
                 copy.export(path: path, from: page)
             })
         }
-        rows.append(.init(String(localized: "Save to Files"), detail: String(localized: "Draft"),
+        let detail = [String(localized: "Draft"), draft.draftExport.detail].joined(separator: " · ")
+        rows.append(.init(String(localized: "Save to Files"), detail: detail,
                           symbol: "square.and.arrow.down", color: .systemBlue) { [weak self, weak page] in
             guard let self, let page, page.navigationController?.topViewController === page, stillEditing(draft) else { return }
-            exportDraft(draft, from: page)
+            draft.exportDraft(path: path, from: page, recovering: damage != nil)
         })
         page.sections = [.init(nil, rows)]
         navigationController.pushViewController(page, animated: true)
@@ -1184,10 +1219,11 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
                     return
                 case .review:
                     saving = false
-                    review(draft, against: latest)
+                    if case .deleteCopies = confirmation { cleanupBlocked(latest) }
+                    else { review(draft, against: latest) }
                     return
-                case .confirm(let older):
-                    confirmWrite(draft, original: latest.bytes, olderServer: older)
+                case .confirm:
+                    confirmWrite(draft, original: latest.bytes)
                     return
                 case .invalid(let issue):
                     showInvalidDraft(issue)
@@ -1198,7 +1234,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
                 }
             }
             var protected = draft
-            if protected.keepBackup(original, repairing: repair != nil) {
+            if try protected.keepBackup(original, repairing: repair != nil) {
                 guard await keepLocal(protected) else { return }
             }
             attemptedWrite = true
@@ -1206,9 +1242,14 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
             let saved = WorkspaceDocument(saved: draft.text, retainingBOM: original.starts(with: WorkspaceDocument.bom))
             if repair != nil || draft.backup != nil { keepCopies(after: saved) }
             else { finish(saved) }
+        } catch is FileEdits.BackupLimitReached {
+            saving = false
+            updateControls()
+            confirmSpace(draft, from: self, damage: repair)
         } catch let damage as DamagedFile {
             saving = false
-            reviewDamage(damage, draft: draft)
+            if case .deleteCopies = confirmation { cleanupBlocked(nil) }
+            else { reviewDamage(damage, draft: draft) }
         } catch {
             if attemptedWrite { document = nil }
             saving = false
@@ -1255,7 +1296,8 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
     private func showNotice(_ message: String, recovery: Bool = false, action: UIAction? = nil) {
         dismissNoticeOnEdit = recovery
         var config = UIButton.Configuration.plain()
-        config.title = message
+        let label = edit?.backup == nil ? message : "\(fileIdentity)\n\(message)"
+        config.title = label
         config.subtitle = action?.title
         let action = action ?? UIAction(title: String(localized: "Dismiss"), image: UIImage(systemName: "xmark")) {
             [weak self] _ in self?.hideNotice()
@@ -1266,7 +1308,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         config.imagePadding = 10
         config.baseForegroundColor = recovery ? .secondaryLabel : .systemOrange
         notice.configuration = config
-        notice.accessibilityLabel = message
+        notice.accessibilityLabel = label
         notice.accessibilityValue = action.title
         notice.accessibilityUserInputLabels = [action.title, message]
         if let noticeAction { notice.removeAction(noticeAction, for: .touchUpInside) }
@@ -1276,10 +1318,22 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         notice.isHidden = false
     }
 
+    private func cleanupBlocked(_ latest: WorkspaceDocument?) {
+        document = latest
+        updateControls()
+        let message = String(localized: "The server file changed. All recovery copies are still on this device.")
+        if hasSavedCopies { showNotice(message, action: reviewCopies) }
+        else { offerComparison(message) }
+    }
+
     private func showConflict(damaged: Bool = false) {
         let message = damaged
             ? String(localized: "The server file contains unreadable bytes. Your draft is still here.")
             : String(localized: "The file changed on the server. Your edits are still here.")
+        offerComparison(message)
+    }
+
+    private func offerComparison(_ message: String) {
         showNotice(message, action: UIAction(title: String(localized: "Compare with server"), image: UIImage(systemName: "plusminus")) {
             [weak self] _ in self?.compare()
         })

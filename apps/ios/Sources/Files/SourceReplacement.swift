@@ -86,7 +86,7 @@ final class SourceReplacement: UIStackView {
         page.sections = [.init(nil, [
             .init(find, detail: query.text.debugDescription),
             .init(String(localized: "Replacement"), detail: value.debugDescription),
-            .init("\(action) (\(count.formatted()))", detail: owner.fileIdentity,
+            .init("\(action) (\(count.formatted()))", detail: owner.destination,
                   color: value.isEmpty ? .systemRed : .systemBlue) {
                 [weak page, weak owner] in
                 guard let page, let owner, let navigation = page.navigationController,

@@ -247,7 +247,7 @@ final class PromptBar: UIView {
             presentation.selectedDetentIdentifier = .large
             presentation.prefersGrabberVisible = true
         }
-        if prompt.kind == .approval, let workspace = host.workspace?.pairedRoot {
+        if let workspace = host.workspace?.pairedRoot {
             workspace.placeSheet(navigation, leading: workspace.chat === host)
         }
         sheet = content

@@ -405,6 +405,7 @@
 "Delete and Switch" = "삭제하고 전환";
 "Delete draft" = "초안 삭제";
 "Delete draft?" = "이 초안을 삭제할까요?";
+"Delete earlier backups" = "이전 백업 삭제";
 "Delete shared item?" = "공유 항목을 삭제할까요?";
 "Delete task" = "작업 삭제";
 "Delete task?" = "작업을 삭제할까요?";
@@ -459,6 +460,7 @@
 "Duplicate request key" = "중복 요청 키";
 "Each line can run a command." = "각 줄마다 명령이 실행될 수 있습니다.";
 "Earlier agents" = "이전 에이전트";
+"Earlier backups deleted. Tap Save to try again." = "이전 백업을 삭제했습니다. ‘저장’을 탭해 다시 시도하세요.";
 "Earlier steps are not shown." = "이전 단계는 표시되지 않습니다.";
 "Edit" = "편집";
 "Edit Claude account" = "Claude 계정 편집";
@@ -990,7 +992,6 @@
 "Replace guest link" = "게스트 링크 교체";
 "Replace guest link?" = "게스트 링크를 교체할까요?";
 "Replace selection" = "선택한 텍스트 바꾸기";
-"Replace the latest text backup?" = "최신 텍스트 백업을 교체할까요?";
 "Replace the server file with your draft?" = "서버 파일을 초안으로 바꿀까요?";
 "Replace the webhook?" = "웹훅을 교체할까요?";
 "Replace with server version" = "서버 버전으로 교체";
@@ -1093,11 +1094,13 @@
 "Same repository" = "같은 저장소";
 "Same repository path" = "저장소 경로가 같은 프로젝트";
 "Save" = "저장";
+"Save all copies to Files" = "모든 사본을 파일 앱에 저장";
 "Save Anyway" = "그래도 저장";
 "Save current view" = "현재 보기 저장";
 "Save current view…" = "현재 보기 저장…";
 "Save damaged file to Files" = "손상된 파일을 파일 앱에 저장";
 "Save draft" = "초안 저장";
+"Save earlier backup to Files" = "이전 백업을 파일 앱에 저장";
 "Save files from %@?" = "%@에서 받은 파일을 저장할까요?";
 "Save first backup to Files" = "첫 백업을 파일 앱에 저장";
 "Save latest repair backup to Files" = "복구 전 최신 백업을 파일 앱에 저장";
@@ -1192,6 +1195,7 @@
 "Show Preview" = "미리 보기 표시";
 "Show replies" = "답글 표시";
 "Show skipped" = "건너뛴 항목 표시";
+"Show search text" = "검색어 표시";
 "Show Source" = "소스 표시";
 "Show the full range" = "전체 기간 보기";
 "Show viewed files" = "확인한 파일 표시";
@@ -1347,6 +1351,7 @@
 "The server did not confirm the rewind. Check the chat before you try again." = "서버가 되돌리기를 확인하지 않았습니다. 다시 시도하기 전에 채팅을 확인하세요.";
 "The server did not return a triage prompt." = "서버가 진단용 프롬프트를 반환하지 않았습니다.";
 "The server did not send a valid T3 Code response." = "서버에서 유효한 T3 Code 응답을 보내지 않았습니다.";
+"The server file changed. All recovery copies are still on this device." = "서버에서 파일이 변경되었습니다. 모든 복구용 사본은 이 기기에 그대로 있습니다.";
 "The server file contains invalid UTF-8. This preview shows unreadable bytes as �. Repair replaces the entire file with your draft." = "서버 파일에 유효하지 않은 UTF-8 바이트가 있습니다. 미리보기에서는 읽을 수 없는 바이트를 � 기호로 표시합니다. ‘복구’를 선택하면 파일 전체가 초안으로 바뀝니다.";
 "The server interrupted the request." = "서버에서 요청을 중단했습니다.";
 "The server rejected this connection. Reconnect with T3 Connect or use a new pairing code." = "서버에서 연결을 거부했습니다. T3 Connect로 다시 연결하거나 새 페어링 코드를 사용하세요.";
@@ -1364,6 +1369,7 @@
 "The thread moved during checkout." = "체크아웃 중 스레드가 이동했습니다.";
 "The workspace changed. Check it before sending." = "작업 영역이 변경되었습니다. 보내기 전에 확인하세요.";
 "The worktree is not at the pull request head. Check for local changes and try again." = "워크트리가 풀 리퀘스트의 최신 커밋과 일치하지 않습니다. 로컬 변경 사항을 확인하고 다시 시도하세요.";
+"There is no room for another backup. Export the copies you need before you delete the earlier backups. The first backup, the latest text and repair backups and your draft will stay on this device." = "백업을 더 저장할 공간이 없습니다. 이전 백업을 삭제하기 전에 필요한 사본을 내보내세요. 첫 백업, 최신 텍스트 백업, 복구 전 최신 백업, 초안은 이 기기에 남습니다.";
 "There is nothing to share." = "공유할 항목이 없습니다.";
 "These repositories kept their changes" = "다음 저장소의 변경 사항은 유지되었습니다";
 "Thinking" = "생각 중";
@@ -1413,8 +1419,6 @@
 "This removes offline previews from this device. Your connections, drafts, unsent messages and server threads stay intact." = "이 기기에서 오프라인 미리 보기를 삭제합니다. 연결, 초안, 보내지 않은 메시지, 서버의 스레드는 그대로 유지됩니다.";
 "This removes the account from the model picker on %@. The folder and its sign-in stay on the server." = "%@의 모델 선택 목록에서 계정을 제거합니다. 서버의 폴더와 로그인 상태는 유지됩니다.";
 "This removes the unfinished checkout on the host." = "호스트에서 완료되지 않은 체크아웃을 삭제합니다.";
-"This replaces the latest repair backup before trying the write. Export that backup first if you need it." = "파일 쓰기를 시도하기 전에 복구 전 최신 백업을 교체합니다. 이 백업이 필요하면 먼저 내보내세요.";
-"This replaces the latest text backup before trying the write. Export that backup first if you need it." = "파일 쓰기를 시도하기 전에 최신 텍스트 백업을 교체합니다. 이 백업이 필요하면 먼저 내보내세요.";
 "This save could overwrite changes made after the file check." = "지금 저장하면 파일을 확인한 후에 변경된 내용을 덮어쓸 수 있습니다.";
 "This server can’t open the file as text. Use Save to Files to keep a copy of your draft." = "이 서버에서는 파일을 텍스트로 열 수 없습니다. 초안의 사본을 보관하려면 ‘파일 앱에 저장’을 선택하세요.";
 "This server is no longer available to your account. Refresh the list and try again." = "이 계정에서 더 이상 이 서버를 사용할 수 없습니다. 목록을 새로 고친 후 다시 시도하세요.";

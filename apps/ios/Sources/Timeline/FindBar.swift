@@ -5,6 +5,8 @@ class FindBar: UIView, UITextFieldDelegate {
     private var method: UITextSearchOptions.WordMatchMethod = .contains
     private var matchCase = false
     let field = UISearchTextField()
+    private var queryWidth: CGFloat = 0
+    private let expand = UIButton(type: .system)
     private let count = UILabel()
     private let controls = UIStackView()
     private let settings = UIButton(type: .system)
@@ -27,8 +29,15 @@ class FindBar: UIView, UITextFieldDelegate {
         field.smartQuotesType = .no
         field.returnKeyType = .done
         field.delegate = self
-        field.addTarget(self, action: #selector(queryChanged), for: .editingChanged)
+        field.addTarget(self, action: #selector(editedQuery), for: .editingChanged)
         addSubview(field)
+        expand.setImage(UIImage(systemName: "arrow.up.left.and.arrow.down.right"), for: .normal)
+        expand.accessibilityLabel = String(localized: "Show search text")
+        expand.addTarget(self, action: #selector(showSearchText), for: .touchUpInside)
+        addSubview(expand)
+        registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (bar: FindBar, _) in
+            bar.measureQuery()
+        }
 
         count.font = .preferredFont(forTextStyle: .footnote)
         count.adjustsFontForContentSizeCategory = true
@@ -71,7 +80,32 @@ class FindBar: UIView, UITextFieldDelegate {
         updateMenu()
         field.text = value
         field.selectAll(nil)
+        editedQuery()
+    }
+
+    @objc private func editedQuery() {
+        measureQuery()
         queryChanged()
+    }
+
+    private func measureQuery() {
+        let text = (field.text ?? "") as NSString
+        let font = field.font ?? .preferredFont(forTextStyle: .body)
+        // Leave space for both native icons even when the clear button is hidden.
+        queryWidth = text.length > 2048 ? .greatestFiniteMagnitude
+            : ceil(text.size(withAttributes: [.font: font]).width) + 84
+        setNeedsLayout()
+        superview?.setNeedsLayout()
+    }
+
+    @objc private func showSearchText() {
+        var owner: UIResponder? = next
+        while let current = owner, !(current is UIViewController) { owner = current.next }
+        guard let page = owner as? UIViewController, page.presentedViewController == nil else { return }
+        let sheet = UIAlertController(title: field.text, message: nil, preferredStyle: .actionSheet)
+        sheet.addAction(UIAlertAction(title: String(localized: "Close"), style: .default))
+        sheet.popoverPresentationController?.sourceView = expand
+        page.present(sheet, animated: true)
     }
 
     private func updateMenu() {
@@ -100,45 +134,50 @@ class FindBar: UIView, UITextFieldDelegate {
     private var rowHeight: CGFloat {
         max(44, field.intrinsicContentSize.height, count.font.lineHeight * (showsPart ? 2 : 1))
     }
-    private func stacks(_ width: CGFloat) -> Bool {
-        width < 390 || traitCollection.preferredContentSizeCategory.isAccessibilityCategory
-    }
 
-    private func inlineReplacement(_ width: CGFloat) -> Bool {
-        replacement?.isHidden == false && width >= 648 && !stacks(width)
+    // Keep the buttons still as counts change. A long query takes its own row.
+    private func layout(for width: CGFloat) -> (stack: Bool, inline: Bool, query: CGFloat, controlsEnd: CGFloat) {
+        let large = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
+        let buttons: CGFloat = showsPart ? 236 : 208
+        let space = width - 44 - buttons
+        // Keep the replacement field and its two actions together on short landscape displays.
+        let inline = replacement?.isHidden == false && !large && space >= 44 + 240
+        let compact = inline ? min(floor(space * 0.4), space - 240) : space
+        let stack = width < 390 || large || queryWidth > compact
+        return (stack, inline, stack ? width : compact, compact + buttons)
     }
 
     override func sizeThatFits(_ size: CGSize) -> CGSize {
-        var rows: CGFloat = stacks(size.width) ? 2 : 1
-        if replacement?.isHidden == false && !inlineReplacement(size.width) { rows += 1 }
+        let layout = layout(for: size.width)
+        var rows: CGFloat = layout.stack ? 2 : 1
+        if replacement?.isHidden == false && !layout.inline { rows += 1 }
         return CGSize(width: size.width, height: rowHeight * rows)
     }
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        let stack = stacks(bounds.width)
-        let inline = inlineReplacement(bounds.width)
+        guard bounds.width > 0 else { return }
+        let layout = layout(for: bounds.width)
         let available = bounds.width - 44
-        let buttons = 132 + max(72, count.intrinsicContentSize.width + 12)
-        // Keep the two text fields still as the result count changes.
-        let width = stack ? available : (inline ? 212 : min(available - 140, buttons))
-        let space = available - width
-        let query = stack ? bounds.width : (inline ? floor(space / 3) : space)
-        field.frame = CGRect(x: 0, y: 0, width: query, height: rowHeight)
-        controls.frame = CGRect(x: stack ? 0 : query, y: stack ? rowHeight : 0, width: width, height: rowHeight)
+        let y = layout.stack ? rowHeight : 0
+        expand.isHidden = !layout.stack || !field.hasText
+        expand.frame = CGRect(x: 0, y: y, width: 44, height: rowHeight)
+        let start = layout.stack ? (expand.isHidden ? 0 : expand.frame.maxX) : layout.query
+        field.frame = CGRect(x: 0, y: 0, width: layout.query, height: rowHeight)
+        controls.frame = CGRect(x: start, y: y, width: layout.controlsEnd - start, height: rowHeight)
         closeButton.frame = CGRect(x: available, y: controls.frame.minY, width: 44, height: rowHeight)
-        replacement?.frame = inline
-            ? CGRect(x: controls.frame.maxX, y: 0, width: available - controls.frame.maxX, height: rowHeight)
+        replacement?.frame = layout.inline
+            ? CGRect(x: controls.frame.maxX, y: y, width: available - controls.frame.maxX, height: rowHeight)
             : CGRect(x: 0, y: controls.frame.maxY, width: bounds.width, height: rowHeight)
         if effectiveUserInterfaceLayoutDirection == .rightToLeft {
-            for view in [field, controls, closeButton, replacement].compactMap({ $0 }) {
+            for view in [field, expand, controls, closeButton, replacement].compactMap({ $0 }) {
                 view.frame.origin.x = bounds.width - view.frame.maxX
             }
         }
     }
 
     func show() {
-        superview?.setNeedsLayout()
+        measureQuery()
         if isHidden {
             isHidden = false
             onVisibilityChange?(true)

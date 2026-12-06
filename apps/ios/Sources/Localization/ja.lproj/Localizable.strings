@@ -405,6 +405,7 @@
 "Delete and Switch" = "削除して切り替える";
 "Delete draft" = "下書きを削除";
 "Delete draft?" = "この下書きを削除しますか？";
+"Delete earlier backups" = "以前のバックアップを削除";
 "Delete shared item?" = "共有項目を削除しますか？";
 "Delete task" = "タスクを削除";
 "Delete task?" = "タスクを削除しますか？";
@@ -459,6 +460,7 @@
 "Duplicate request key" = "重複リクエストのキー";
 "Each line can run a command." = "各行でコマンドが実行される場合があります。";
 "Earlier agents" = "以前のエージェント";
+"Earlier backups deleted. Tap Save to try again." = "以前のバックアップを削除しました。「保存」をタップしてもう一度お試しください。";
 "Earlier steps are not shown." = "以前のステップは表示されていません。";
 "Edit" = "編集";
 "Edit Claude account" = "Claude アカウントを編集";
@@ -990,7 +992,6 @@
 "Replace guest link" = "ゲストリンクを置換";
 "Replace guest link?" = "ゲストリンクを置き換えますか？";
 "Replace selection" = "選択範囲を置き換え";
-"Replace the latest text backup?" = "テキストの最新バックアップを置き換えますか？";
 "Replace the server file with your draft?" = "サーバー上のファイルを下書きで置き換えますか？";
 "Replace the webhook?" = "Webhook を置き換えますか？";
 "Replace with server version" = "サーバーの内容に置き換える";
@@ -1093,11 +1094,13 @@
 "Same repository" = "同じリポジトリ";
 "Same repository path" = "同じリポジトリパス";
 "Save" = "保存";
+"Save all copies to Files" = "すべてのコピーを「ファイル」に保存";
 "Save Anyway" = "そのまま保存";
 "Save current view" = "現在のビューを保存";
 "Save current view…" = "現在のビューを保存…";
 "Save damaged file to Files" = "破損したファイルを「ファイル」に保存";
 "Save draft" = "下書きを保存";
+"Save earlier backup to Files" = "以前のバックアップを「ファイル」に保存";
 "Save files from %@?" = "%@ からのファイルを保存しますか？";
 "Save first backup to Files" = "最初のバックアップを「ファイル」に保存";
 "Save latest repair backup to Files" = "直近の修復前に作成したバックアップを「ファイル」に保存";
@@ -1192,6 +1195,7 @@
 "Show Preview" = "プレビューを表示";
 "Show replies" = "返信を表示";
 "Show skipped" = "スキップした項目を表示";
+"Show search text" = "検索文字列を表示";
 "Show Source" = "ソースを表示";
 "Show the full range" = "期間全体を表示";
 "Show viewed files" = "確認済みファイルを表示";
@@ -1347,6 +1351,7 @@
 "The server did not confirm the rewind. Check the chat before you try again." = "サーバーから巻き戻しの確認がありません。再試行する前にチャットを確認してください。";
 "The server did not return a triage prompt." = "サーバーから調査用のプロンプトが返されませんでした。";
 "The server did not send a valid T3 Code response." = "サーバーから有効な T3 Code の応答がありませんでした。";
+"The server file changed. All recovery copies are still on this device." = "サーバー上でファイルが変更されました。すべてのバックアップはこのデバイスに残っています。";
 "The server file contains invalid UTF-8. This preview shows unreadable bytes as �. Repair replaces the entire file with your draft." = "サーバー上のファイルに不正な UTF-8 バイト列が含まれています。このプレビューでは、読み取れないバイトを � で表示します。「修復」を選ぶと、ファイル全体が下書きで置き換わります。";
 "The server interrupted the request." = "サーバーがリクエストを中断しました。";
 "The server rejected this connection. Reconnect with T3 Connect or use a new pairing code." = "サーバーが接続を拒否しました。T3 Connect で再接続するか、新しいペアリングコードを使ってください。";
@@ -1364,6 +1369,7 @@
 "The thread moved during checkout." = "チェックアウト中にスレッドが移動しました。";
 "The workspace changed. Check it before sending." = "ワークスペースが変わりました。送信前に確認してください。";
 "The worktree is not at the pull request head. Check for local changes and try again." = "ワークツリーがプルリクエストの最新コミットと一致しません。ローカルの変更を確認してから、もう一度お試しください。";
+"There is no room for another backup. Export the copies you need before you delete the earlier backups. The first backup, the latest text and repair backups and your draft will stay on this device." = "これ以上バックアップを保存できません。以前のバックアップを削除する前に、必要なコピーを書き出してください。最初のバックアップ、テキストの最新バックアップ、直近の修復前に作成したバックアップ、下書きはこのデバイスに残ります。";
 "There is nothing to share." = "共有する項目がありません。";
 "These repositories kept their changes" = "次のリポジトリには変更が残っています";
 "Thinking" = "思考中";
@@ -1413,8 +1419,6 @@
 "This removes offline previews from this device. Your connections, drafts, unsent messages and server threads stay intact." = "このデバイスからオフラインプレビューを削除します。接続、下書き、未送信のメッセージ、サーバー上のスレッドは残ります。";
 "This removes the account from the model picker on %@. The folder and its sign-in stay on the server." = "%@ のモデル選択画面からアカウントを削除します。サーバー上のフォルダーとサインイン状態は維持されます。";
 "This removes the unfinished checkout on the host." = "ホスト上の未完了のチェックアウトを削除します。";
-"This replaces the latest repair backup before trying the write. Export that backup first if you need it." = "書き込みを試みる前に、直近の修復前に作成したバックアップを置き換えます。必要な場合は先に書き出してください。";
-"This replaces the latest text backup before trying the write. Export that backup first if you need it." = "書き込みを試みる前に、テキストの最新バックアップを置き換えます。必要な場合は先に書き出してください。";
 "This save could overwrite changes made after the file check." = "保存すると、ファイルの確認後に加えられた変更を上書きする可能性があります。";
 "This server can’t open the file as text. Use Save to Files to keep a copy of your draft." = "このサーバーではファイルをテキストとして開けません。下書きのコピーを残すには、『「ファイル」に保存』を選んでください。";
 "This server is no longer available to your account. Refresh the list and try again." = "このアカウントではこのサーバーを利用できません。リストを更新して再試行してください。";

@@ -1,5 +1,29 @@
 import UIKit
 
+// On Duo, UIKit can skip a reader update as a fast swipe starts to coast.
+// Request frames from first contact until scrolling stops. UIKit still moves
+// the text. Fail the gesture immediately so selection and links work as usual.
+private final class ReaderFrames: UIGestureRecognizer {
+    private weak var link: CADisplayLink?
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        state = .failed
+        guard link == nil else { return }
+        let frames = CADisplayLink(target: self, selector: #selector(checkMotion))
+        link = frames
+        frames.add(to: .main, forMode: .common)
+    }
+
+    @objc private func checkMotion() {
+        guard let scroll = view as? UIScrollView, scroll.window?.windowScene?.activationState == .foregroundActive,
+              scroll.isTracking || scroll.isDragging || scroll.isDecelerating else {
+            link?.invalidate()
+            link = nil
+            return
+        }
+    }
+}
+
 final class ToolOutputTextView: AccessibleTextView, FindText {
     weak var searchBar: ToolFindBar?
     weak var parts: OutputParts?
@@ -104,14 +128,17 @@ final class ToolOutputTextView: AccessibleTextView, FindText {
         // show its start and let the reader scroll through the rest.
         let span = first.union(caretRect(for: match.end))
         let rect = span.height <= page.height ? span : first
-        if target.distance == nil, rect.minY >= page.minY, rect.maxY <= page.maxY {
-            checkVisibleMatch()
-            return
-        }
         let top = -adjustedContentInset.top
         // After rewrapping, the estimated document can end above the last match.
         let height = max(contentSize.height, rect.maxY + textContainerInset.bottom)
         let bottom = height - bounds.height + adjustedContentInset.bottom
+        // Leave a couple of lines above the keyboard when the page and the end of the log allow it.
+        let margin = min(2 * first.height, max(0, (page.height - rect.height) / 2))
+        if target.distance == nil, rect.minY >= page.minY, rect.maxY <= page.maxY,
+           rect.maxY + margin <= page.maxY + 0.5 || contentOffset.y >= bottom - 0.5 {
+            checkVisibleMatch()
+            return
+        }
         let y = target.distance.map { rect.minY - $0 } ?? (rect.midY - page.height / 2)
         let next = max(top, min(y + top, bottom))
         if abs(next - contentOffset.y) > 0.5 { contentOffset.y = next }
@@ -243,6 +270,7 @@ class OutputReaderController: UIViewController, UITextViewDelegate, ChatOutput {
         text.textContainerInset = UIEdgeInsets(top: 12, left: 12, bottom: 24, right: 12)
         text.isEditable = false
         text.delegate = self
+        text.addGestureRecognizer(ReaderFrames())
         text.accessibilityBeginReading = { [weak self] in self?.text.stopFollowingMatch() }
         text.keyboardDismissMode = .interactive
         text.font = outputFont

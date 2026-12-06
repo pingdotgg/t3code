@@ -2,10 +2,14 @@ import UIKit
 
 final class SourceKeys: UIScrollView {
     private weak var editor: InlineSourceTextView?
+    private let resume: UIButton
     let bottom: NSLayoutConstraint
 
     init(editor: InlineSourceTextView, container: UIView) {
         self.editor = editor
+        var config = UIButton.Configuration.plain()
+        config.imagePadding = 8
+        resume = UIButton(configuration: config, primaryAction: editor.showKeyboard)
         bottom = editor.bottomAnchor.constraint(equalTo: container.keyboardLayoutGuide.topAnchor)
         super.init(frame: .zero)
         isHidden = true
@@ -15,6 +19,9 @@ final class SourceKeys: UIScrollView {
         contentInsetAdjustmentBehavior = .never
         translatesAutoresizingMaskIntoConstraints = false
         container.addSubview(self)
+        resume.isHidden = true
+        resume.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(resume)
 
         let row = UIStackView()
         row.distribution = .fillEqually
@@ -50,6 +57,10 @@ final class SourceKeys: UIScrollView {
             leadingAnchor.constraint(equalTo: editor.leadingAnchor),
             trailingAnchor.constraint(equalTo: editor.trailingAnchor),
             heightAnchor.constraint(equalToConstant: 44),
+            resume.topAnchor.constraint(equalTo: topAnchor),
+            resume.leadingAnchor.constraint(equalTo: leadingAnchor),
+            resume.trailingAnchor.constraint(equalTo: trailingAnchor),
+            resume.bottomAnchor.constraint(equalTo: bottomAnchor),
             row.topAnchor.constraint(equalTo: contentLayoutGuide.topAnchor),
             row.bottomAnchor.constraint(equalTo: contentLayoutGuide.bottomAnchor),
             row.leadingAnchor.constraint(equalTo: contentLayoutGuide.leadingAnchor),
@@ -70,8 +81,11 @@ final class SourceKeys: UIScrollView {
         guard let container = superview, let editor else { return }
         let keyboard = container.keyboardLayoutGuide.layoutFrame
         // A hardware keyboard can leave a shortcut strip at the bottom.
-        let visible = editor.isFirstResponder && editor.isEditable && keyboard.height > 100
-        if isHidden == visible { isHidden = !visible }
+        let typing = editor.isFirstResponder && editor.isEditable && keyboard.height > 100
+        let canResume = editor.isEditable && !editor.isFirstResponder && keyboard.height <= 100
+        if isHidden == typing { isHidden = !typing }
+        if resume.isHidden == canResume { resume.isHidden = !canResume }
+        let visible = typing || canResume
         var top = keyboard.minY - (visible ? 44 : 0)
         #if canImport(UIKit, _version: 9127.0.85)
         if #available(iOS 27.1, *), visible, window != nil {
@@ -89,6 +103,16 @@ final class SourceKeys: UIScrollView {
 }
 
 extension InlineSourceTextView {
+    var showKeyboard: UIAction {
+        UIAction(title: String(localized: "Show keyboard"), image: UIImage(systemName: "keyboard")) { [weak self] _ in
+            guard let self, isEditable else { return }
+            stopScrollingAndZooming()
+            guard becomeFirstResponder() else { return }
+            revealInsertionOnLayout()
+            scrollRangeToVisible(selectedRange)
+        }
+    }
+
     func insertBlock(_ source: String) {
         // A closing Markdown fence consumes the last newline. Keep the next
         // statement on its own line when inserting a block at a line boundary.

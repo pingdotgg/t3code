@@ -405,6 +405,7 @@
 "Delete and Switch" = "Eliminar y cambiar de cuenta";
 "Delete draft" = "Eliminar borrador";
 "Delete draft?" = "¿Eliminar este borrador?";
+"Delete earlier backups" = "Eliminar copias anteriores";
 "Delete shared item?" = "¿Eliminar el elemento compartido?";
 "Delete task" = "Eliminar tarea";
 "Delete task?" = "¿Eliminar la tarea?";
@@ -459,6 +460,7 @@
 "Duplicate request key" = "Clave de solicitud duplicada";
 "Each line can run a command." = "Cada línea puede ejecutar un comando.";
 "Earlier agents" = "Agentes anteriores";
+"Earlier backups deleted. Tap Save to try again." = "Se eliminaron las copias anteriores. Toca «Guardar» para volver a intentarlo.";
 "Earlier steps are not shown." = "No se muestran los pasos anteriores.";
 "Edit" = "Editar";
 "Edit Claude account" = "Editar cuenta de Claude";
@@ -990,7 +992,6 @@
 "Replace guest link" = "Sustituir enlace de invitado";
 "Replace guest link?" = "¿Sustituir el enlace de invitado?";
 "Replace selection" = "Reemplazar selección";
-"Replace the latest text backup?" = "¿Reemplazar la última copia del texto?";
 "Replace the server file with your draft?" = "¿Reemplazar el archivo del servidor por tu borrador?";
 "Replace the webhook?" = "¿Sustituir el webhook?";
 "Replace with server version" = "Reemplazar por la versión del servidor";
@@ -1093,11 +1094,13 @@
 "Same repository" = "Mismo repositorio";
 "Same repository path" = "Misma ruta del repositorio";
 "Save" = "Guardar";
+"Save all copies to Files" = "Guardar todas las copias en Archivos";
 "Save Anyway" = "Guardar de todos modos";
 "Save current view" = "Guardar vista actual";
 "Save current view…" = "Guardar vista actual…";
 "Save damaged file to Files" = "Guardar archivo dañado en Archivos";
 "Save draft" = "Guardar borrador";
+"Save earlier backup to Files" = "Guardar una copia anterior en Archivos";
 "Save files from %@?" = "¿Guardar archivos de %@?";
 "Save first backup to Files" = "Guardar la primera copia en Archivos";
 "Save latest repair backup to Files" = "Guardar la última copia previa a la reparación en Archivos";
@@ -1192,6 +1195,7 @@
 "Show Preview" = "Mostrar vista previa";
 "Show replies" = "Mostrar respuestas";
 "Show skipped" = "Mostrar omitidos";
+"Show search text" = "Mostrar el texto de búsqueda";
 "Show Source" = "Mostrar el código fuente";
 "Show the full range" = "Mostrar todo el periodo";
 "Show viewed files" = "Mostrar archivos vistos";
@@ -1347,6 +1351,7 @@
 "The server did not confirm the rewind. Check the chat before you try again." = "El servidor no confirmó la reversión. Revisa el chat antes de volver a intentarlo.";
 "The server did not return a triage prompt." = "El servidor no devolvió instrucciones para el diagnóstico.";
 "The server did not send a valid T3 Code response." = "El servidor no envió una respuesta válida de T3 Code.";
+"The server file changed. All recovery copies are still on this device." = "El archivo cambió en el servidor. Todas las copias de recuperación siguen en este dispositivo.";
 "The server file contains invalid UTF-8. This preview shows unreadable bytes as �. Repair replaces the entire file with your draft." = "El archivo del servidor contiene secuencias UTF-8 no válidas. En esta vista previa, � indica los bytes que no se pueden leer. «Reparar» reemplaza todo el archivo por tu borrador.";
 "The server interrupted the request." = "El servidor interrumpió la solicitud.";
 "The server rejected this connection. Reconnect with T3 Connect or use a new pairing code." = "El servidor rechazó la conexión. Vuelve a conectarte con T3 Connect o usa un nuevo código de emparejamiento.";
@@ -1364,6 +1369,7 @@
 "The thread moved during checkout." = "El hilo se movió durante el checkout.";
 "The workspace changed. Check it before sending." = "El espacio de trabajo ha cambiado. Revísalo antes de enviar.";
 "The worktree is not at the pull request head. Check for local changes and try again." = "El worktree no está en el último commit de la pull request. Comprueba si hay cambios locales y vuelve a intentarlo.";
+"There is no room for another backup. Export the copies you need before you delete the earlier backups. The first backup, the latest text and repair backups and your draft will stay on this device." = "No hay espacio para otra copia. Exporta las que necesites antes de eliminar las copias anteriores. En este dispositivo se conservarán la primera copia, la última copia del texto, la última copia previa a la reparación y tu borrador.";
 "There is nothing to share." = "No hay nada que compartir.";
 "These repositories kept their changes" = "Estos repositorios conservaron sus cambios";
 "Thinking" = "Pensando";
@@ -1413,8 +1419,6 @@
 "This removes offline previews from this device. Your connections, drafts, unsent messages and server threads stay intact." = "Esto elimina las vistas previas sin conexión de este dispositivo. Se conservan las conexiones, los borradores, los mensajes sin enviar y los hilos del servidor.";
 "This removes the account from the model picker on %@. The folder and its sign-in stay on the server." = "Se quitará la cuenta del selector de modelos de %@. La carpeta y su sesión se conservarán en el servidor.";
 "This removes the unfinished checkout on the host." = "Se eliminará el checkout incompleto del host.";
-"This replaces the latest repair backup before trying the write. Export that backup first if you need it." = "Se reemplazará la última copia previa a la reparación antes de intentar escribir en el archivo. Si necesitas esa copia, expórtala primero.";
-"This replaces the latest text backup before trying the write. Export that backup first if you need it." = "Se reemplazará la última copia del texto antes de intentar escribir en el archivo. Si necesitas esa copia, expórtala primero.";
 "This save could overwrite changes made after the file check." = "Si guardas ahora, podrías sobrescribir los cambios realizados después de la última comprobación del archivo.";
 "This server can’t open the file as text. Use Save to Files to keep a copy of your draft." = "Este servidor no puede abrir el archivo como texto. Usa «Guardar en Archivos» para conservar una copia de tu borrador.";
 "This server is no longer available to your account. Refresh the list and try again." = "Tu cuenta ya no tiene acceso a este servidor. Actualiza la lista y vuelve a intentarlo.";

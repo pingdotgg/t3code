@@ -6,6 +6,8 @@ actor FileEdits {
     static let shared = FileEdits(root: URL.applicationSupportDirectory.appending(path: "FileEdits"))
     static let didChange = Notification.Name("FileEdits.didChange")
 
+    struct BackupLimitReached: Error {}
+
     struct Key: Sendable {
         let machine: String
         var file: String { canonical.file }
@@ -43,6 +45,7 @@ actor FileEdits {
         private(set) var backup: Data?
         private(set) var textBackup: Data?
         private(set) var repairBackup: Data?
+        private(set) var previousBackups: [Data]?
         fileprivate var path: String?
 
         init(original: String, text: String) {
@@ -57,24 +60,35 @@ actor FileEdits {
             text = merged
         }
 
-        func replacesBackup(with bytes: Data, repairing: Bool) -> Bool {
-            guard let previous = repairing ? repairBackup : textBackup else { return false }
-            return bytes != backup && bytes != previous
+        mutating func clearPreviousBackups() {
+            previousBackups = nil
         }
 
-        mutating func keepBackup(_ bytes: Data, repairing: Bool) -> Bool {
-            // Keep the first copy. A failed repair must also leave the last text
-            // version intact, since it can contain host edits made after that copy.
-            if backup == bytes { return false }
-            if backup == nil {
+        private func hasCurrentBackup(_ bytes: Data) -> Bool {
+            bytes == backup || bytes == textBackup || bytes == repairBackup
+        }
+
+        func needsBackupSpace(for bytes: Data, repairing: Bool) -> Bool {
+            guard let previousBackups, previousBackups.count >= 8,
+                  (repairing ? repairBackup : textBackup) != nil else { return false }
+            return !hasCurrentBackup(bytes) && !previousBackups.contains(bytes)
+        }
+
+        mutating func keepBackup(_ bytes: Data, repairing: Bool) throws -> Bool {
+            guard !needsBackupSpace(for: bytes, repairing: repairing) else { throw BackupLimitReached() }
+            if hasCurrentBackup(bytes) { return false }
+            guard backup != nil else {
                 backup = bytes
-            } else if repairing {
-                guard repairBackup != bytes else { return false }
-                repairBackup = bytes
-            } else {
-                guard textBackup != bytes else { return false }
-                textBackup = bytes
+                return true
             }
+            // A refused write can still displace the only copy of a host edit.
+            // If an earlier version returns, reuse its slot for the displaced bytes.
+            var earlier = previousBackups ?? []
+            earlier.removeAll { $0 == bytes }
+            if let previous = repairing ? repairBackup : textBackup { earlier.append(previous) }
+            previousBackups = earlier.isEmpty ? nil : earlier
+            if repairing { repairBackup = bytes }
+            else { textBackup = bytes }
             return true
         }
 

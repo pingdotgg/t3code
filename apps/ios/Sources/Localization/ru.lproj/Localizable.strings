@@ -405,6 +405,7 @@
 "Delete and Switch" = "Удалить и сменить аккаунт";
 "Delete draft" = "Удалить черновик";
 "Delete draft?" = "Удалить этот черновик?";
+"Delete earlier backups" = "Удалить предыдущие копии";
 "Delete shared item?" = "Удалить переданный объект?";
 "Delete task" = "Удалить задачу";
 "Delete task?" = "Удалить задачу?";
@@ -459,6 +460,7 @@
 "Duplicate request key" = "Ключ дублирующегося запроса";
 "Each line can run a command." = "Каждая строка может выполнить команду.";
 "Earlier agents" = "Предыдущие агенты";
+"Earlier backups deleted. Tap Save to try again." = "Предыдущие копии удалены. Нажмите «Сохранить», чтобы повторить попытку.";
 "Earlier steps are not shown." = "Более ранние шаги не показаны.";
 "Edit" = "Изменить";
 "Edit Claude account" = "Изменить аккаунт Claude";
@@ -990,7 +992,6 @@
 "Replace guest link" = "Заменить гостевую ссылку";
 "Replace guest link?" = "Заменить гостевую ссылку?";
 "Replace selection" = "Заменить выделенное";
-"Replace the latest text backup?" = "Заменить последнюю копию текста?";
 "Replace the server file with your draft?" = "Заменить файл на сервере вашим черновиком?";
 "Replace the webhook?" = "Заменить вебхук?";
 "Replace with server version" = "Заменить версией с сервера";
@@ -1093,11 +1094,13 @@
 "Same repository" = "Тот же репозиторий";
 "Same repository path" = "Тот же путь к репозиторию";
 "Save" = "Сохранить";
+"Save all copies to Files" = "Сохранить все копии в «Файлы»";
 "Save Anyway" = "Всё равно сохранить";
 "Save current view" = "Сохранить текущее представление";
 "Save current view…" = "Сохранить текущее представление…";
 "Save damaged file to Files" = "Сохранить повреждённый файл в «Файлы»";
 "Save draft" = "Сохранить черновик";
+"Save earlier backup to Files" = "Сохранить предыдущую копию в «Файлы»";
 "Save files from %@?" = "Сохранить файлы с сервера %@?";
 "Save first backup to Files" = "Сохранить первую копию в «Файлы»";
 "Save latest repair backup to Files" = "Сохранить последнюю копию до исправления в «Файлы»";
@@ -1192,6 +1195,7 @@
 "Show Preview" = "Показать предпросмотр";
 "Show replies" = "Показать ответы";
 "Show skipped" = "Показать пропущенные";
+"Show search text" = "Показать текст поиска";
 "Show Source" = "Показать исходник";
 "Show the full range" = "Показать весь период";
 "Show viewed files" = "Показать просмотренные файлы";
@@ -1347,6 +1351,7 @@
 "The server did not confirm the rewind. Check the chat before you try again." = "Сервер не подтвердил откат. Проверьте чат перед повторной попыткой.";
 "The server did not return a triage prompt." = "Сервер не вернул инструкции для диагностики.";
 "The server did not send a valid T3 Code response." = "Сервер не вернул корректный ответ T3 Code.";
+"The server file changed. All recovery copies are still on this device." = "Файл изменился на сервере. Все резервные копии остались на этом устройстве.";
 "The server file contains invalid UTF-8. This preview shows unreadable bytes as �. Repair replaces the entire file with your draft." = "Файл на сервере содержит недопустимые последовательности UTF-8. В режиме просмотра нечитаемые байты обозначены символом �. Команда «Исправить» заменит весь файл вашим черновиком.";
 "The server interrupted the request." = "Сервер прервал запрос.";
 "The server rejected this connection. Reconnect with T3 Connect or use a new pairing code." = "Сервер отклонил подключение. Подключитесь снова через T3 Connect или используйте новый код сопряжения.";
@@ -1364,6 +1369,7 @@
 "The thread moved during checkout." = "Тред переместился во время переключения.";
 "The workspace changed. Check it before sending." = "Рабочая область изменилась. Проверьте её перед отправкой.";
 "The worktree is not at the pull request head. Check for local changes and try again." = "Рабочее дерево не соответствует последнему коммиту пул-реквеста. Проверьте локальные изменения и повторите попытку.";
+"There is no room for another backup. Export the copies you need before you delete the earlier backups. The first backup, the latest text and repair backups and your draft will stay on this device." = "Нет места для ещё одной резервной копии. Прежде чем удалить предыдущие копии, экспортируйте нужные. На этом устройстве останутся первая копия, последняя копия текста, последняя копия до исправления и ваш черновик.";
 "There is nothing to share." = "Нет объектов для передачи.";
 "These repositories kept their changes" = "В этих репозиториях изменения сохранились";
 "Thinking" = "Думает";
@@ -1413,8 +1419,6 @@
 "This removes offline previews from this device. Your connections, drafts, unsent messages and server threads stay intact." = "Офлайн-превью будут удалены с этого устройства. Подключения, черновики, неотправленные сообщения и треды на сервере сохранятся.";
 "This removes the account from the model picker on %@. The folder and its sign-in stay on the server." = "Аккаунт исчезнет из списка выбора модели на %@. Папка останется на сервере, а сеанс входа сохранится.";
 "This removes the unfinished checkout on the host." = "При отмене неполная рабочая копия на хосте будет удалена.";
-"This replaces the latest repair backup before trying the write. Export that backup first if you need it." = "Ещё до попытки записи приложение заменит последнюю копию, сделанную перед исправлением. Если она вам нужна, сначала экспортируйте её.";
-"This replaces the latest text backup before trying the write. Export that backup first if you need it." = "Ещё до попытки записи приложение заменит последнюю копию текста. Если она вам нужна, сначала экспортируйте её.";
 "This save could overwrite changes made after the file check." = "При сохранении можно перезаписать изменения, внесённые после последней проверки файла.";
 "This server can’t open the file as text. Use Save to Files to keep a copy of your draft." = "Этот сервер не может открыть файл как текст. Чтобы сохранить копию черновика, выберите „Сохранить в «Файлы»“.";
 "This server is no longer available to your account. Refresh the list and try again." = "Этот сервер больше не доступен для вашей учётной записи. Обновите список и попробуйте ещё раз.";
