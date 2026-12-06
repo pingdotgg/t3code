@@ -35,7 +35,7 @@ import { msg } from "gt-react-native";
 
 import { m } from "../../i18n/messages";
 import { findLinkedRoute, findStackRoute, updateLinkedRoute } from "../../lib/appLinking";
-import type { AppWindowId } from "../../lib/appWindows";
+import { isAppWindowClosed, type AppWindowId } from "../../lib/appWindows";
 import {
   rootNavigationRef,
   rootNavigationForWindow,
@@ -94,15 +94,19 @@ const shellsSettledAtom = Atom.make((get) => {
   );
 }).pipe(Atom.withLabel("mobile:prompt-link-shells-settled"));
 
-let pendingLink: string | null = null;
-// The window that took the link: its screen lands there, and only that window's state shows it.
-let pendingWindow: AppWindowId | null = null;
-let stopWaitingForShells: (() => void) | null = null;
+type PendingNewTaskLink = {
+  search: string;
+  readonly windowId: AppWindowId | null;
+  stopWaitingForShells: (() => void) | null;
+};
+
+// Keyed by window so a link in one window cannot replace or drop another window's waiting link.
+const pendingLinks = new Map<AppWindowId | null, PendingNewTaskLink>();
 
 /**
  * `new?prompt=…&repo=…` drops its params as it arrives, so the screen never sees them and each
  * opening resolves once. It resolves when its screen is on the navigation state that follows and
- * the shells have settled; a newer link replaces one still waiting.
+ * the shells have settled; a newer link replaces one still waiting in that same window.
  */
 export function takeNewTaskPromptLink(
   state: PartialState<NavigationState> | undefined,
@@ -113,8 +117,8 @@ export function takeNewTaskPromptLink(
     route?.params as Readonly<Record<string, unknown>> | undefined,
   );
   if (search === null) return state;
-  pendingLink = search;
-  pendingWindow = windowId;
+  dropPendingLink(windowId);
+  pendingLinks.set(windowId, { search, windowId, stopWaitingForShells: null });
   return updateLinkedRoute(state, NEW_TASK_ROUTES, (linked) => ({
     ...linked,
     params: withoutPromptLinkParams(linked.params),
@@ -122,45 +126,65 @@ export function takeNewTaskPromptLink(
 }
 
 /** Wired to the navigation container's state changes. */
-export function resolvePendingNewTaskPromptLink(state: NavigationState | undefined): void {
-  if (pendingLink === null) return;
-  const owner = rootNavigationWindowStatus(pendingWindow);
-  if (owner === "closed") dropPendingLink();
+export function resolvePendingNewTaskPromptLink(
+  state: NavigationState | undefined,
+  windowId: AppWindowId | null = rootNavigationWindowId(),
+): void {
+  for (const ownerId of pendingLinks.keys()) {
+    if (rootNavigationWindowStatus(ownerId) === "closed") dropPendingLink(ownerId);
+  }
+  const entry = pendingLinks.get(windowId);
+  if (entry === undefined) return;
+  const owner = rootNavigationWindowStatus(entry.windowId);
+  if (owner === "closed") dropPendingLink(entry.windowId);
   if (owner !== "current") return;
-  const step = stepPendingPromptLink(pendingLink, {
+  const step = stepPendingPromptLink(entry.search, {
     // A screen pushed above New task (such as Add project) drops the link, so it never lands
     // over the wrong screen.
     screenOnStack: findStackRoute(state, NEW_TASK_ROUTE)?.focused === true,
     ready: appAtomRegistry.get(shellsSettledAtom),
   });
-  if (step.pending === null) dropPendingLink();
-  else pendingLink = step.pending;
-  if (step.resolve !== null) resolveLink(step.resolve);
+  if (step.pending === null) dropPendingLink(entry.windowId);
+  else entry.search = step.pending;
+  if (step.resolve !== null) resolveLink(step.resolve, entry.windowId ?? rootNavigationWindowId());
   else if (step.pending !== null) {
-    stopWaitingForShells ??= appAtomRegistry.subscribe(shellsSettledAtom, (settled) => {
-      if (settled) resolvePendingNewTaskPromptLink(rootNavigationRef.getRootState());
+    entry.stopWaitingForShells ??= appAtomRegistry.subscribe(shellsSettledAtom, (settled) => {
+      if (settled) {
+        resolvePendingNewTaskPromptLink(rootNavigationRef.getRootState(), entry.windowId);
+      }
     });
   }
 }
 
-function dropPendingLink(): void {
-  pendingLink = null;
-  stopWaitingForShells?.();
-  stopWaitingForShells = null;
+function dropPendingLink(windowId: AppWindowId | null): void {
+  const entry = pendingLinks.get(windowId);
+  if (!entry) return;
+  pendingLinks.delete(windowId);
+  entry.stopWaitingForShells?.();
+}
+
+function newTaskScreenStillOpen(windowId: AppWindowId): boolean {
+  if (isAppWindowClosed(windowId)) return false;
+  const navigation = rootNavigationForWindow(windowId);
+  if (!navigation?.isReady()) return false;
+  return findStackRoute(navigation.getRootState(), NEW_TASK_ROUTE) !== undefined;
 }
 
 /** Dispatches as the new-task screen would, so `replace` swaps that screen out. */
-function dispatchFromNewTask(windowId: AppWindowId, action: StackActionType): void {
+function dispatchFromNewTask(windowId: AppWindowId, action: StackActionType): boolean {
+  if (isAppWindowClosed(windowId)) return false;
   const navigation = rootNavigationForWindow(windowId);
-  if (!navigation?.isReady()) return;
+  if (!navigation?.isReady()) return false;
   const root = navigation.getRootState();
   const screen = findStackRoute(root, NEW_TASK_ROUTE);
-  const target = screen?.navigatorKey ?? root?.key;
+  if (!screen) return false;
+  const target = screen.navigatorKey ?? root?.key;
   navigation.dispatch({
     ...action,
     ...(target ? { target } : {}),
-    ...(screen ? { source: screen.routeKey } : {}),
+    source: screen.routeKey,
   });
+  return true;
 }
 
 function runQuery<A, E>(atom: Atom.Atom<AsyncResult.AsyncResult<A, E>>) {
@@ -190,13 +214,14 @@ function openThread(
   thread: { readonly environmentId: EnvironmentId; readonly id: ThreadId },
   prompt: LinkedDraftRequest["prompt"],
 ) {
-  dispatchFromNewTask(
+  const opened = dispatchFromNewTask(
     windowId,
     StackActions.replace("Thread", {
       environmentId: String(thread.environmentId),
       threadId: String(thread.id),
     }),
   );
+  if (!opened) return;
   if (prompt) {
     void applyLinkedPromptToThreadDraft(
       scopedThreadKey(thread.environmentId, thread.id),
@@ -249,17 +274,25 @@ async function openProjectDraft(project: EnvironmentProject, request: LinkedDraf
   try {
     await waitForComposerDraftsLoaded();
   } catch {
-    Dialog.alert(
-      m(msg("Could not open link")),
-      m(msg("Drafts could not be loaded, so the prompt was not added.")),
-    );
+    if (!isAppWindowClosed(request.windowId)) {
+      Dialog.alert(
+        m(msg("Could not open link")),
+        m(msg("Drafts could not be loaded, so the prompt was not added.")),
+      );
+    }
     return;
   }
-  const draftKey = createNewTaskDraft({
-    environmentId: project.environmentId,
-    projectId: project.id,
-  });
+  if (!newTaskScreenStillOpen(request.windowId)) return;
   let pullRequestUnavailable: number | null = null;
+  let workspaceSelection:
+    | {
+        readonly mode: "worktree";
+        readonly branch: string;
+        readonly worktreePath: null;
+        readonly startFromOrigin: false;
+        readonly pullRequestReference: string;
+      }
+    | undefined;
   if (request.pullRequest) {
     const detail = await runQuery(
       composerPullRequests.detail({
@@ -277,21 +310,26 @@ async function openProjectDraft(project: EnvironmentProject, request: LinkedDraf
       }),
     );
     if (detail._tag === "Success") {
-      updateComposerDraftSettings(draftKey, {
-        workspaceSelection: {
-          mode: "worktree",
-          branch: detail.value.headBranch,
-          worktreePath: null,
-          startFromOrigin: false,
-          pullRequestReference: detail.value.url,
-        },
-      });
+      workspaceSelection = {
+        mode: "worktree",
+        branch: detail.value.headBranch,
+        worktreePath: null,
+        startFromOrigin: false,
+        pullRequestReference: detail.value.url,
+      };
     } else {
       pullRequestUnavailable = request.pullRequest.number;
     }
   }
+  // Verify the originating window and New Task screen still own this request before mutating drafts.
+  if (!newTaskScreenStillOpen(request.windowId)) return;
+  const draftKey = createNewTaskDraft({
+    environmentId: project.environmentId,
+    projectId: project.id,
+  });
+  if (workspaceSelection) updateComposerDraftSettings(draftKey, { workspaceSelection });
   const modelUnavailable = writeDraft(draftKey, project.environmentId, request);
-  dispatchFromNewTask(
+  const opened = dispatchFromNewTask(
     request.windowId,
     StackActions.push("Thread", {
       draft: {
@@ -302,6 +340,7 @@ async function openProjectDraft(project: EnvironmentProject, request: LinkedDraf
       },
     }),
   );
+  if (!opened) return;
   if (request.prompt || pullRequestUnavailable !== null || modelUnavailable) {
     showPromptLinkNotice(
       promptLinkNotice({
@@ -342,7 +381,7 @@ async function openScratchDraft(request: LinkedDraftRequest) {
     { reportFailure: false },
   );
   if (result._tag === "Failure") {
-    if (!isAtomCommandInterrupted(result)) {
+    if (!isAtomCommandInterrupted(result) && !isAppWindowClosed(request.windowId)) {
       const error = squashAtomCommandFailure(result);
       Dialog.alert(
         m(msg("Could not start without a project")),
@@ -353,6 +392,7 @@ async function openScratchDraft(request: LinkedDraftRequest) {
     }
     return;
   }
+  if (!newTaskScreenStillOpen(request.windowId)) return;
   await openProjectDraft(result.value, { ...request, pullRequest: null });
 }
 
@@ -371,7 +411,7 @@ function cloneRepository(repository: PromptLinkRepository, request: LinkedDraftR
     appAtomRegistry.get(environmentServerConfigsAtom).has(environmentId)
       ? request.prompt
       : null;
-  dispatchFromNewTask(
+  const opened = dispatchFromNewTask(
     request.windowId,
     StackActions.push("AddProjectDestination", {
       environmentId,
@@ -381,7 +421,7 @@ function cloneRepository(repository: PromptLinkRepository, request: LinkedDraftR
       ...(prompt ? { prompt: prompt.text } : {}),
     }),
   );
-  if (!request.prompt) return;
+  if (!opened || !request.prompt) return;
   showPromptLinkNotice(
     [
       promptLinkNotice({
@@ -395,8 +435,7 @@ function cloneRepository(repository: PromptLinkRepository, request: LinkedDraftR
   );
 }
 
-function resolveLink(linkSearch: string) {
-  const windowId = rootNavigationWindowId();
+function resolveLink(linkSearch: string, windowId: AppWindowId | null) {
   if (windowId === null) return;
   const threads = appAtomRegistry.get(environmentThreadShells.threadShellsAtom);
   const parsed = parseNewThreadLink(linkSearch, m);
@@ -453,6 +492,7 @@ function resolveLink(linkSearch: string) {
     const { pullRequest } = request;
     void (async () => {
       const thread = pullRequest && (await findServerPullRequestThread(projects, pullRequest));
+      if (!newTaskScreenStillOpen(windowId)) return;
       if (thread) openThread(windowId, thread, request.prompt);
       else await openProjectDraft(project, request);
     })();

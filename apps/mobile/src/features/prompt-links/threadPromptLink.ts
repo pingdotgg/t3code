@@ -34,14 +34,17 @@ type PendingThreadLink = {
   readonly windowId: AppWindowId | null;
 };
 
+type PendingThreadLinkEntry = PendingThreadLink & {
+  stopWaitingForShell: (() => void) | null;
+  stopWaitingForDetail: (() => void) | null;
+};
+
 function firstString(value: unknown): string | null {
   const first = Array.isArray(value) ? value[0] : value;
   return typeof first === "string" && first.length > 0 ? first : null;
 }
 
-let pendingLink: PendingThreadLink | null = null;
-let stopWaitingForShell: (() => void) | null = null;
-let stopWaitingForDetail: (() => void) | null = null;
+const pendingLinks = new Map<AppWindowId | null, PendingThreadLinkEntry>();
 
 /**
  * `threads/<environment>/<thread>?prompt=…` fills that thread's composer draft. The param is
@@ -59,8 +62,8 @@ export function takeThreadPromptLink(
   const params = route?.params as Readonly<Record<string, unknown>> | undefined;
   const search = promptLinkSearchFromParams(params, THREAD_LINK_KEYS);
   if (!route || !params || search === null) return state;
-  // A newer link replaces a waiting one even when it turns out to be invalid.
-  dropPendingLink();
+  // A newer link replaces only this window's waiting link, even when it turns out to be invalid.
+  dropPendingLink(windowId);
   const { prompt: _prompt, ...rest } = params;
   const routes = state.routes.slice();
   routes[index] = { ...route, params: rest };
@@ -75,22 +78,31 @@ export function takeThreadPromptLink(
     return nextState;
   }
   if (parsed.value !== null) {
-    pendingLink = {
+    pendingLinks.set(windowId, {
       ref: { environmentId: EnvironmentId.make(environmentId), threadId: ThreadId.make(threadId) },
       prompt: parsed.value,
       windowId,
-    };
+      stopWaitingForShell: null,
+      stopWaitingForDetail: null,
+    });
   }
   return nextState;
 }
 
 /** Wired to the navigation container's state changes. */
-export function resolvePendingThreadPromptLink(state: NavigationState | undefined): void {
-  if (pendingLink === null) return;
-  const owner = rootNavigationWindowStatus(pendingLink.windowId);
-  if (owner === "closed") dropPendingLink();
+export function resolvePendingThreadPromptLink(
+  state: NavigationState | undefined,
+  windowId: AppWindowId | null = rootNavigationWindowId(),
+): void {
+  for (const ownerId of pendingLinks.keys()) {
+    if (rootNavigationWindowStatus(ownerId) === "closed") dropPendingLink(ownerId);
+  }
+  const entry = pendingLinks.get(windowId);
+  if (entry === undefined) return;
+  const owner = rootNavigationWindowStatus(entry.windowId);
+  if (owner === "closed") dropPendingLink(entry.windowId);
   if (owner !== "current") return;
-  const { ref } = pendingLink;
+  const { ref } = entry;
   // A subagent thread the environment's list leaves out gets a shell once the screen mounts its
   // family. An archived thread never does; the screen shows it from its detail.
   const shellAtom = environmentThreadShells.threadShellAtom(ref);
@@ -98,7 +110,7 @@ export function resolvePendingThreadPromptLink(state: NavigationState | undefine
   // Read detail only while the screen holds it: opening it here for an unknown thread would keep
   // retrying with no screen to close it.
   const screenHoldsDetail = appAtomRegistry.getNodes().has(detailAtom);
-  const step = stepPendingPromptLink(pendingLink, {
+  const step = stepPendingPromptLink(entry, {
     screenOnStack:
       findStackRoute(
         state,
@@ -111,7 +123,7 @@ export function resolvePendingThreadPromptLink(state: NavigationState | undefine
       appAtomRegistry.get(shellAtom) !== null ||
       (screenHoldsDetail && detailLoaded(appAtomRegistry.get(detailAtom))),
   });
-  if (step.pending === null) dropPendingLink();
+  if (step.pending === null) dropPendingLink(entry.windowId);
   if (step.resolve !== null) {
     const { prompt } = step.resolve;
     void applyLinkedPromptToThreadDraft(
@@ -120,12 +132,16 @@ export function resolvePendingThreadPromptLink(state: NavigationState | undefine
       promptLinkNotice({ hiddenCharacters: prompt.hiddenCharacters }),
     );
   } else if (step.pending !== null) {
-    stopWaitingForShell ??= appAtomRegistry.subscribe(shellAtom, (shell) => {
-      if (shell !== null) resolvePendingThreadPromptLink(rootNavigationRef.getRootState());
+    entry.stopWaitingForShell ??= appAtomRegistry.subscribe(shellAtom, (shell) => {
+      if (shell !== null) {
+        resolvePendingThreadPromptLink(rootNavigationRef.getRootState(), entry.windowId);
+      }
     });
     if (screenHoldsDetail) {
-      stopWaitingForDetail ??= appAtomRegistry.subscribe(detailAtom, (detail) => {
-        if (detailLoaded(detail)) resolvePendingThreadPromptLink(rootNavigationRef.getRootState());
+      entry.stopWaitingForDetail ??= appAtomRegistry.subscribe(detailAtom, (detail) => {
+        if (detailLoaded(detail)) {
+          resolvePendingThreadPromptLink(rootNavigationRef.getRootState(), entry.windowId);
+        }
       });
     }
   }
@@ -137,10 +153,10 @@ function detailLoaded(
   return Option.isSome(Option.flatMap(AsyncResult.value(result), (state) => state.data));
 }
 
-function dropPendingLink(): void {
-  pendingLink = null;
-  stopWaitingForShell?.();
-  stopWaitingForShell = null;
-  stopWaitingForDetail?.();
-  stopWaitingForDetail = null;
+function dropPendingLink(windowId: AppWindowId | null): void {
+  const entry = pendingLinks.get(windowId);
+  if (!entry) return;
+  pendingLinks.delete(windowId);
+  entry.stopWaitingForShell?.();
+  entry.stopWaitingForDetail?.();
 }

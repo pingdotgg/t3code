@@ -461,7 +461,10 @@ const config: ExpoConfig = {
     ],
     "./plugins/withIosCocoaPodsUuidCache.cjs",
     // Capture builds stay full screen with one window, so every shot is of the same scene.
-    ...(process.env.T3_SHOWCASE_CAPTURE_BUILD === "1"
+    // Development (Expo dev client) builds also stay single-window: EXDevLauncherController owns
+    // one DevLauncherViewController and crashes with UIViewControllerHierarchyInconsistency when a
+    // second UIWindowScene opens. Test multiple windows in a Release build.
+    ...(process.env.T3_SHOWCASE_CAPTURE_BUILD === "1" || APP_VARIANT === "development"
       ? []
       : ["./plugins/withIosMultipleWindows.cjs"]),
     // Compile out the unused pedometer to avoid an iOS motion purpose string.

@@ -6,9 +6,31 @@ import UIKit.UIGestureRecognizerSubclass
 final class T3WindowStateView: ExpoView {
   let onWindowStateChange = EventDispatcher()
   private weak var observedWindow: UIWindow?
+  private weak var observedScene: UIScene?
   private var touchObserver: T3WindowTouchObserver?
   // Touches arrive constantly; only a change of window is news.
   private static weak var lastActive: T3WindowStateView?
+  private struct WeakView {
+    weak var view: T3WindowStateView?
+  }
+  private static var viewsByWindowId: [Int: WeakView] = [:]
+
+  var windowId: Int = 0 {
+    didSet {
+      guard windowId != oldValue else { return }
+      Self.viewsByWindowId = Self.viewsByWindowId.filter { $0.value.view != nil }
+      if oldValue > 0, Self.viewsByWindowId[oldValue]?.view === self {
+        Self.viewsByWindowId.removeValue(forKey: oldValue)
+      }
+      if windowId > 0 {
+        Self.viewsByWindowId[windowId] = WeakView(view: self)
+      }
+    }
+  }
+
+  static func window(for windowId: Int) -> UIWindow? {
+    viewsByWindowId[windowId]?.view?.observedWindow
+  }
 
   required init(appContext: AppContext? = nil) {
     super.init(appContext: appContext)
@@ -28,12 +50,23 @@ final class T3WindowStateView: ExpoView {
       self.touchObserver = nil
     }
     guard let window, let scene = window.windowScene else {
-      // A root view can outlive its window; it has nothing left to show.
+      // Do not close a window on a transient view detach while its scene is still connected.
+      if let scene = observedScene, UIApplication.shared.connectedScenes.contains(scene) {
+        center.addObserver(
+          self,
+          selector: #selector(sceneDidDisconnect),
+          name: UIScene.didDisconnectNotification,
+          object: scene
+        )
+        return
+      }
       if observedWindow != nil { report("closed") }
       observedWindow = nil
+      observedScene = nil
       return
     }
     observedWindow = window
+    observedScene = scene
     center.addObserver(self, selector: #selector(windowDidBecomeActive), name: UIWindow.didBecomeKeyNotification, object: window)
     center.addObserver(self, selector: #selector(windowDidBecomeActive), name: UIScene.didActivateNotification, object: scene)
     center.addObserver(self, selector: #selector(sceneDidDisconnect), name: UIScene.didDisconnectNotification, object: scene)
@@ -52,6 +85,11 @@ final class T3WindowStateView: ExpoView {
   @objc private func sceneDidDisconnect() {
     report("closed")
     releaseAppDelegateWindow()
+    if windowId > 0, Self.viewsByWindowId[windowId]?.view === self {
+      Self.viewsByWindowId.removeValue(forKey: windowId)
+    }
+    observedWindow = nil
+    observedScene = nil
   }
 
   private func report(_ state: String) {

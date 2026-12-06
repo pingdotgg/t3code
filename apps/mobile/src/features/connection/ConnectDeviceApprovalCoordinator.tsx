@@ -23,6 +23,7 @@ import {
   type ConnectDeviceApprovalPrompt,
   connectDeviceApprovalPrompts,
   createApprovalPromptQueue,
+  createWatchedKeyRegistry,
   describeConnectDevice,
 } from "./connectDeviceApproval";
 
@@ -79,6 +80,7 @@ const announcedHosts = new Map<
     readonly devices: ReadonlyArray<AuthConnectDevice>;
   }
 >();
+const announcedHostWatchers = createWatchedKeyRegistry<EnvironmentId>();
 
 const loadSeenThrough = async () => {
   const preferences = await loadPreferences().catch(() => null);
@@ -212,13 +214,13 @@ function NewConnectDeviceWatcher(props: {
   useEffect(() => {
     if (devices !== undefined) void check(devices);
   }, [devices]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- forgets this host and drops its queued notice when it goes away
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- forgets this host and drops its queued notice once no window is watching it
   useEffect(() => {
     const environmentId = props.environmentId;
-    return () => {
+    return announcedHostWatchers.watch(environmentId, () => {
       announcedHosts.delete(environmentId);
       newDeviceNotices.drop((notice) => notice.environmentId === environmentId);
-    };
+    });
   }, [props.environmentId]);
 
   return null;
@@ -233,7 +235,7 @@ interface QueuedApprovalPrompt extends ConnectDeviceApprovalPrompt {
   readonly deny: () => Promise<ApprovalAnswer>;
 }
 
-const watchedEnvironments = new Set<EnvironmentId>();
+const watchedEnvironments = createWatchedKeyRegistry<EnvironmentId>();
 
 // One queue for every host: a second Android alert would replace an unanswered first one.
 const approvalPrompts = createApprovalPromptQueue<QueuedApprovalPrompt>((prompt, answer) => {
@@ -316,14 +318,12 @@ function EnvironmentApprovalWatcher(props: {
       })),
     );
   });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers this host with the module-level prompt queue and drops its prompts when it goes away
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers this host with the module-level prompt queue and drops its prompts once no window is watching it
   useEffect(() => {
     const environmentId = props.environmentId;
-    watchedEnvironments.add(environmentId);
-    return () => {
-      watchedEnvironments.delete(environmentId);
+    return watchedEnvironments.watch(environmentId, () => {
       approvalPrompts.drop((prompt) => prompt.environmentId === environmentId);
-    };
+    });
   }, [props.environmentId]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a new request on the access stream opens a native alert
   useEffect(() => {

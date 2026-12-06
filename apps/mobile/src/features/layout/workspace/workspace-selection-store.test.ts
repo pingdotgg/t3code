@@ -40,15 +40,25 @@ vi.mock("../../../persistence/imperative", () => ({
   }),
   savePreferencesPatch: async () => undefined,
 }));
+const metricsFixture = vi.hoisted(() => ({
+  byWindow: new Map<number, { width: number; height: number } | null>(),
+  firstByWindow: new Map<number, { width: number; height: number } | null>(),
+}));
 vi.mock("../../../native/native-layout-metrics", () => ({
-  currentNativeLayoutMetrics: () => null,
-  firstNativeLayoutMetrics: async () => null,
+  currentNativeLayoutMetrics: (windowId?: number | null) =>
+    windowId === undefined || windowId === null
+      ? null
+      : (metricsFixture.byWindow.get(windowId) ?? null),
+  firstNativeLayoutMetrics: async (windowId: number) =>
+    metricsFixture.firstByWindow.get(windowId) ?? null,
 }));
 vi.mock("../../../native/NativeWorkspaceColumns", () => ({
   NATIVE_METRICS_TIMEOUT_MS: 0,
   nativeWorkspaceColumnsSupportedFor: () => true,
 }));
-vi.mock("../../../lib/layout", () => ({ deriveLayout: () => ({ usesSplitView: true }) }));
+vi.mock("../../../lib/layout", () => ({
+  deriveLayout: ({ width }: { readonly width: number }) => ({ usesSplitView: width >= 900 }),
+}));
 // The environment catalog has not loaded yet, as on a cold start.
 vi.mock("../../../connection/catalog", () => ({
   environmentCatalog: { catalogValueAtom: { isReady: false } },
@@ -66,10 +76,17 @@ vi.mock("../../../state/threads", () => ({
   startOpeningEnvironmentThread: vi.fn(),
 }));
 
-import { launchWorkspaceURL } from "./workspace-selection-store";
+import { activateAppWindow, allocateAppWindowId, closeAppWindow } from "../../../lib/appWindows";
+import {
+  currentWorkspaceSelections,
+  launchWorkspaceURL,
+  recordWorkspaceSelections,
+  settingsLinkPage,
+} from "./workspace-selection-store";
 
 it("reopens a remembered chat whose id has reserved characters at that same chat", async () => {
-  const url = await launchWorkspaceURL(1);
+  const windowId = allocateAppWindowId();
+  const url = await launchWorkspaceURL(windowId);
   expect(url).not.toBeNull();
 
   const state = getStateFromPath(url!.replace(/^t3code-dev:\/\//, ""), {
@@ -80,4 +97,64 @@ it("reopens a remembered chat whose id has reserved characters at that same chat
     name: "Thread",
     params: { environmentId: ENVIRONMENT_ID, threadId: MCP_THREAD_ID },
   });
+});
+
+it("keeps in-session selections separate per window and respects each window's latest layout", async () => {
+  const winA = allocateAppWindowId();
+  const winB = allocateAppWindowId();
+  activateAppWindow(winA);
+  activateAppWindow(winB);
+  metricsFixture.byWindow.set(winA, { width: 1180, height: 820 });
+  metricsFixture.byWindow.set(winB, null);
+
+  recordWorkspaceSelections(
+    {
+      index: 1,
+      routes: [
+        { key: "home-a", name: "Home" },
+        {
+          key: "thread-a",
+          name: "Thread",
+          params: { environmentId: ENVIRONMENT_ID, threadId: "t-a" },
+        },
+      ],
+    } as never,
+    winA,
+  );
+  recordWorkspaceSelections(
+    {
+      index: 1,
+      routes: [
+        { key: "home-b", name: "Home" },
+        {
+          key: "thread-b",
+          name: "Thread",
+          params: { environmentId: ENVIRONMENT_ID, threadId: "t-b" },
+        },
+      ],
+    } as never,
+    winB,
+  );
+
+  expect(currentWorkspaceSelections(winA).threads?.threadId).toBe("t-a");
+  expect(currentWorkspaceSelections(winB).threads?.threadId).toBe("t-b");
+
+  // Unknown dimensions in a multi-window session must not borrow shared wide dimensions.
+  expect(await launchWorkspaceURL(winB)).toBeNull();
+  expect(settingsLinkPage(winB)).toBeUndefined();
+
+  // Resizing compact during hydration skips reopening even if the initial measurement was wide.
+  metricsFixture.firstByWindow.set(winB, { width: 1180, height: 820 });
+  metricsFixture.byWindow.set(winB, { width: 420, height: 820 });
+  expect(await launchWorkspaceURL(winB)).toBeNull();
+
+  // A third window seeded after persistence inherits the latest chat without route keys.
+  const winC = allocateAppWindowId();
+  expect(currentWorkspaceSelections(winC).threads).toEqual({
+    environmentId: ENVIRONMENT_ID,
+    threadId: "t-b",
+  });
+
+  closeAppWindow(winB);
+  closeAppWindow(winA);
 });

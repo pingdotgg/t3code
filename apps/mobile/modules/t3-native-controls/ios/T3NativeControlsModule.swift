@@ -57,6 +57,7 @@ public final class T3NativeControlsModule: Module {
     View(T3WindowStateView.self) {
       ViewName("WindowState")
       Events("onWindowStateChange")
+      Prop("windowId") { (view: T3WindowStateView, value: Int) in view.windowId = value }
     }
 
     View(T3ScrollEdgeBleedView.self) {
@@ -238,23 +239,33 @@ public final class T3NativeControlsModule: Module {
   }
 
   // expo-splash-screen covers each window's root view with the launch screen but keeps, and
-  // hides, only the newest. Windows that connect together would leave the others covered.
+  // hides, only the newest. Remove only the ready window's launch screen so another window
+  // still waiting on layout keeps its splash visible.
   @JS
   @MainActor
-  func revealWindows() async {
-    let launchScreens = UIApplication.shared.connectedScenes
-      .compactMap { $0 as? UIWindowScene }
-      .flatMap { $0.windows }
-      .compactMap { window -> UIView? in
-        guard let rootView = window.rootViewController?.view,
-          rootView.responds(to: NSSelectorFromString("loadingView"))
-        else { return nil }
-        return rootView.value(forKey: "loadingView") as? UIView
-      }
-    // Expo marks its splash hidden before fading; leave that transition alone.
-    for launchScreen in launchScreens where !launchScreen.isHidden {
+  func revealWindow(windowId: Int) async -> Bool {
+    let launchScreenFor: (UIWindow) -> UIView? = { window in
+      guard let rootView = window.rootViewController?.view,
+        rootView.responds(to: NSSelectorFromString("loadingView"))
+      else { return nil }
+      return rootView.value(forKey: "loadingView") as? UIView
+    }
+    let targetWindow: UIWindow?
+    if let registered = T3WindowStateView.window(for: windowId) {
+      targetWindow = registered
+    } else {
+      let splashWindows = UIApplication.shared.connectedScenes
+        .compactMap { $0 as? UIWindowScene }
+        .flatMap { $0.windows }
+        .filter { launchScreenFor($0) != nil }
+      targetWindow = splashWindows.count == 1 ? splashWindows.first : nil
+    }
+    guard let targetWindow else { return false }
+    if let launchScreen = launchScreenFor(targetWindow), !launchScreen.isHidden {
+      launchScreen.isHidden = true
       launchScreen.removeFromSuperview()
     }
+    return true
   }
 
   @JS

@@ -1,6 +1,11 @@
 import { createContext, use, useEffect, useState, type ReactNode } from "react";
 import { Platform } from "react-native";
-import { activeAppWindowId, useAppWindowId, type AppWindowId } from "../lib/appWindows";
+import {
+  activeAppWindowId,
+  openAppWindowCount,
+  useAppWindowId,
+  type AppWindowId,
+} from "../lib/appWindows";
 import { deriveDeviceType, isDuoDevice, type DeviceType } from "../lib/device-type";
 import type { NativeLayoutMetrics } from "../lib/reserved-regions";
 import { NativeLayoutObserver } from "./NativeLayoutObserver";
@@ -41,14 +46,14 @@ export function firstNativeLayoutMetrics(windowId: AppWindowId, timeoutMs: numbe
   });
 }
 
-/** The metrics of the window in use. */
-export function currentNativeLayoutMetrics() {
-  const active = activeAppWindowId();
-  return (
-    (active === null ? undefined : latestMetrics.get(active)) ??
-    [...latestMetrics.values()].at(-1) ??
-    null
-  );
+/** The metrics of `windowId`, or the window in use. Never borrows another window's metrics in multi-window sessions. */
+export function currentNativeLayoutMetrics(windowId: AppWindowId | null = activeAppWindowId()) {
+  if (windowId !== null) {
+    const own = latestMetrics.get(windowId);
+    if (own !== undefined) return own;
+    if (openAppWindowCount() > 1) return null;
+  }
+  return [...latestMetrics.values()].at(-1) ?? null;
 }
 
 export function NativeLayoutMetricsProvider(props: { readonly children: ReactNode }) {

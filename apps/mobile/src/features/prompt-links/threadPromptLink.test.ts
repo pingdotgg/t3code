@@ -83,19 +83,33 @@ function stack(routes: NavigationState["routes"]): NavigationState {
 const threadRoute = stack([{ key: "thread", name: "Thread", params: threadParams }]);
 
 describe("takeThreadPromptLink", () => {
-  it("fills the draft once the linked thread shows on its screen", () => {
+  it("fills the draft when its shell arrives without clearing another window's pending link", () => {
     setup();
-    takeThreadPromptLink(linkedState(), 1);
+    // Window 1 takes a link while its shell is not loaded yet.
+    takeThreadPromptLink(linkedState("Window 1 prompt"), 1);
     fixture.activeWindow = 2;
-    resolvePendingThreadPromptLink(stack([{ key: "home", name: "Home" }]));
-    appAtomRegistry.set(fixtureShell, { id: "thread-1" });
+    resolvePendingThreadPromptLink(stack([{ key: "home", name: "Home" }]), 2);
+    // Window 2 taking its own link must not overwrite window 1's waiting prompt.
+    takeThreadPromptLink(linkedState("Window 2 prompt"), 2);
     expect(fixture.applied).toEqual([]);
 
+    // Return to window 1 while its shell is still missing, then publish the shell without another navigation call.
     fixture.activeWindow = 1;
     fixture.root = threadRoute;
-    resolvePendingThreadPromptLink(threadRoute);
-    expect(fixture.applied).toEqual([{ draftKey: expect.any(String), text: "Fix the bug" }]);
+    resolvePendingThreadPromptLink(threadRoute, 1);
+    expect(fixture.applied).toEqual([]);
+
+    appAtomRegistry.set(fixtureShell, { id: "thread-1" });
+    expect(fixture.applied).toEqual([{ draftKey: expect.any(String), text: "Window 1 prompt" }]);
     appAtomRegistry.set(fixtureShell, { id: "thread-1", title: "renamed" });
     expect(fixture.applied).toHaveLength(1);
+
+    // Switching back to window 2 still resolves window 2's prompt.
+    fixture.activeWindow = 2;
+    resolvePendingThreadPromptLink(threadRoute, 2);
+    expect(fixture.applied).toEqual([
+      { draftKey: expect.any(String), text: "Window 1 prompt" },
+      { draftKey: expect.any(String), text: "Window 2 prompt" },
+    ]);
   });
 });

@@ -11,6 +11,8 @@ export type AppWindowId = number;
 let nextWindowId = 1;
 // Open windows, the one used last at the end.
 let windows: ReadonlyArray<AppWindowId> = [];
+// Windows that closed, so navigation and async work stop targeting them even before their ref detaches.
+const closedWindows = new Set<AppWindowId>();
 const listeners = new Set<() => void>();
 
 function setWindows(next: ReadonlyArray<AppWindowId>) {
@@ -24,17 +26,29 @@ export function allocateAppWindowId(): AppWindowId {
 
 /** The window was opened, or the person came back to it: app-wide work now targets it. */
 export function activateAppWindow(id: AppWindowId): void {
-  if (windows.at(-1) === id) return;
+  const reopened = closedWindows.delete(id);
+  if (!reopened && windows.at(-1) === id) return;
   setWindows([...windows.filter((open) => open !== id), id]);
 }
 
 /** The window closed, or its root unmounted. */
 export function closeAppWindow(id: AppWindowId): void {
+  const wasClosed = closedWindows.has(id);
+  closedWindows.add(id);
   if (windows.includes(id)) setWindows(windows.filter((open) => open !== id));
+  else if (!wasClosed) setWindows(windows);
 }
 
 export function isAppWindowOpen(id: AppWindowId): boolean {
   return windows.includes(id);
+}
+
+export function isAppWindowClosed(id: AppWindowId): boolean {
+  return closedWindows.has(id);
+}
+
+export function openAppWindowCount(): number {
+  return windows.length;
 }
 
 export function activeAppWindowId(): AppWindowId | null {

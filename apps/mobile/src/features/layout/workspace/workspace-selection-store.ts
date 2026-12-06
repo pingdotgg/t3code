@@ -4,8 +4,15 @@ import * as Linking from "expo-linking";
 import { AppState, Dimensions, Platform } from "react-native";
 
 import { environmentCatalog } from "../../../connection/catalog";
-import type { AppWindowId } from "../../../lib/appWindows";
+import {
+  activeAppWindowId,
+  isAppWindowClosed,
+  openAppWindowCount,
+  subscribeAppWindows,
+  type AppWindowId,
+} from "../../../lib/appWindows";
 import { deriveLayout } from "../../../lib/layout";
+import type { NativeLayoutMetrics } from "../../../lib/reserved-regions";
 import {
   NATIVE_METRICS_TIMEOUT_MS,
   nativeWorkspaceColumnsSupportedFor,
@@ -34,16 +41,30 @@ import {
 const REMEMBERS = Platform.OS === "ios";
 
 // Read synchronously when a tab opens, so it lives in memory and is saved when the app leaves
-// the foreground rather than on every chat switch.
-let selections: WorkspaceSelections = {};
-let saved = selections;
+// the foreground rather than on every chat switch. Each window owns its in-session selections;
+// `persistedSelections` seeds new windows and is written when the app leaves the foreground.
+let persistedSelections: WorkspaceSelections = {};
+let saved = persistedSelections;
 let hydration: Promise<void> | null = null;
-// The chat a tab switch or a cold start reopened by itself, until the user opens something.
-let reopened: WorkspaceSelections["threads"];
+const windowSelections = new Map<AppWindowId, WorkspaceSelections>();
+// The chat a tab switch or a cold start reopened by itself in each window, until the user opens something.
+const reopenedByWindow = new Map<
+  AppWindowId | null,
+  { readonly thread: WorkspaceSelections["threads"]; readonly count: number }
+>();
 let reopenings = 0;
 
+subscribeAppWindows(() => {
+  for (const windowId of windowSelections.keys()) {
+    if (isAppWindowClosed(windowId)) windowSelections.delete(windowId);
+  }
+  for (const windowId of reopenedByWindow.keys()) {
+    if (windowId !== null && isAppWindowClosed(windowId)) reopenedByWindow.delete(windowId);
+  }
+});
+
 function save() {
-  const writing = selections;
+  const writing = persistedSelections;
   if (saved === writing) return;
   // Marked saved only once written, so a failed write is retried on the next background.
   void savePreferencesPatch({ workspaceSelections: writing })
@@ -79,8 +100,12 @@ export function hydrateWorkspaceSelections() {
   if (!REMEMBERS) return Promise.resolve();
   hydration ??= loadPreferences()
     .then((preferences) => {
-      selections = { ...withoutRouteKeys(preferences.workspaceSelections), ...selections };
-      saved = selections;
+      const loaded = withoutRouteKeys(preferences.workspaceSelections);
+      persistedSelections = { ...loaded, ...persistedSelections };
+      for (const [windowId, current] of windowSelections) {
+        windowSelections.set(windowId, { ...loaded, ...current });
+      }
+      saved = persistedSelections;
       AppState.addEventListener("change", (status) => {
         if (status !== "active") save();
       });
@@ -89,24 +114,33 @@ export function hydrateWorkspaceSelections() {
   return hydration;
 }
 
-export function currentWorkspaceSelections() {
-  return selections;
+export function currentWorkspaceSelections(
+  windowId: AppWindowId | null = activeAppWindowId(),
+): WorkspaceSelections {
+  if (windowId === null) return persistedSelections;
+  return windowSelections.get(windowId) ?? withoutRouteKeys(persistedSelections);
 }
 
 /**
  * The navigation container's `onReady` and `onStateChange`: remembers the page each tab is
- * showing. The initial state, such as a cold start's reopened chat, reaches only `onReady`.
+ * showing in `windowId`. The initial state, such as a cold start's reopened chat, reaches only `onReady`.
  */
-export function recordWorkspaceSelections(state: NavigationState | undefined) {
+export function recordWorkspaceSelections(
+  state: NavigationState | undefined,
+  windowId: AppWindowId | null = activeAppWindowId(),
+) {
   if (!REMEMBERS || !state) return;
   const routes = state.routes.slice(0, state.index + 1);
-  selections = workspaceSelectionsIn(routes, selections);
+  const previous = currentWorkspaceSelections(windowId);
+  const next = workspaceSelectionsIn(routes, previous);
+  if (windowId !== null) windowSelections.set(windowId, next);
+  if (next !== previous) {
+    persistedSelections = { ...persistedSelections, ...withoutRouteKeys(next) };
+  }
   // Opening another chat, or anything from the reopened one, makes what is on screen the user's.
-  if (
-    reopened &&
-    (!sameThread(reopened, selections.threads) || threadHasPageOpened(routes, reopened))
-  ) {
-    reopened = undefined;
+  const reopened = reopenedByWindow.get(windowId)?.thread;
+  if (reopened && (!sameThread(reopened, next.threads) || threadHasPageOpened(routes, reopened))) {
+    reopenedByWindow.delete(windowId);
   }
 }
 
@@ -117,10 +151,17 @@ function sameThread(
   return left.environmentId === right?.environmentId && left.threadId === right.threadId;
 }
 
-/** Marks the chat a tab switch reopened by itself; see `threadReopenedByTab`. */
-export function markWorkspaceThreadReopened(thread: WorkspaceSelections["threads"]) {
-  reopened = thread;
-  if (thread) reopenings += 1;
+/** Marks the chat a tab switch reopened by itself in `windowId`; see `threadReopenedByTab`. */
+export function markWorkspaceThreadReopened(
+  thread: WorkspaceSelections["threads"],
+  windowId: AppWindowId | null = activeAppWindowId(),
+) {
+  if (!thread) {
+    reopenedByWindow.delete(windowId);
+    return;
+  }
+  reopenings += 1;
+  reopenedByWindow.set(windowId, { thread, count: reopenings });
 }
 
 /**
@@ -129,9 +170,14 @@ export function markWorkspaceThreadReopened(thread: WorkspaceSelections["threads
  * deleted, where a chat somebody opened shows what it has. iOS keeps a screen mounted across tab
  * switches, so what the screen learned counts for one reopening only.
  */
-export function workspaceThreadReopening(environmentId: EnvironmentId, threadId: ThreadId) {
-  return reopened !== undefined && sameThread(reopened, { environmentId, threadId })
-    ? reopenings
+export function workspaceThreadReopening(
+  environmentId: EnvironmentId,
+  threadId: ThreadId,
+  windowId: AppWindowId | null = activeAppWindowId(),
+) {
+  const entry = reopenedByWindow.get(windowId);
+  return entry?.thread !== undefined && sameThread(entry.thread, { environmentId, threadId })
+    ? entry.count
     : null;
 }
 
@@ -166,13 +212,28 @@ export const workspaceSelectionCheck: WorkspaceSelectionCheck = {
 
 /** Stops reopening a chat its own screen found archived or deleted. */
 export function forgetWorkspaceThread(environmentId: EnvironmentId, threadId: ThreadId) {
-  const { threads, ...rest } = selections;
-  if (threads && sameThread(threads, { environmentId, threadId })) selections = rest;
-  if (reopened && sameThread(reopened, { environmentId, threadId })) reopened = undefined;
+  const dropThread = (current: WorkspaceSelections) => {
+    const { threads, ...rest } = current;
+    return threads && sameThread(threads, { environmentId, threadId }) ? rest : current;
+  };
+  persistedSelections = dropThread(persistedSelections);
+  for (const [windowId, current] of windowSelections) {
+    const next = dropThread(current);
+    if (next !== current) windowSelections.set(windowId, next);
+  }
+  for (const [windowId, entry] of reopenedByWindow) {
+    if (entry.thread && sameThread(entry.thread, { environmentId, threadId })) {
+      reopenedByWindow.delete(windowId);
+    }
+  }
 }
 
 /** Whether the window lays the workspace out in columns, by the rule the layout itself uses. */
-export function workspaceHasColumns(metrics = currentNativeLayoutMetrics()) {
+export function workspaceHasColumns(
+  metrics: NativeLayoutMetrics | null = currentNativeLayoutMetrics(),
+  options?: { readonly allowSharedFallback?: boolean },
+) {
+  if (metrics === null && options?.allowSharedFallback === false) return false;
   const { width, height } = metrics ?? Dimensions.get("window");
   return deriveLayout({
     width,
@@ -182,9 +243,14 @@ export function workspaceHasColumns(metrics = currentNativeLayoutMetrics()) {
   }).usesSplitView;
 }
 
-/** The Settings page a bare `settings` link opens beside the list when there are columns. */
-export function settingsLinkPage() {
-  return REMEMBERS && workspaceHasColumns() ? rememberedSettingsPage(selections) : undefined;
+/** The Settings page a bare `settings` link opens beside the list when `windowId` has columns. */
+export function settingsLinkPage(windowId: AppWindowId | null = activeAppWindowId()) {
+  if (!REMEMBERS) return undefined;
+  const metrics = currentNativeLayoutMetrics(windowId);
+  if (!workspaceHasColumns(metrics, { allowSharedFallback: openAppWindowCount() <= 1 })) {
+    return undefined;
+  }
+  return rememberedSettingsPage(currentWorkspaceSelections(windowId));
 }
 
 /**
@@ -196,7 +262,7 @@ export async function launchWorkspaceURL(windowId: AppWindowId): Promise<string 
   if (!REMEMBERS) return null;
   const metrics = firstNativeLayoutMetrics(windowId, NATIVE_METRICS_TIMEOUT_MS);
   await hydrateWorkspaceSelections();
-  const thread = selections.threads;
+  const thread = currentWorkspaceSelections(windowId).threads;
   // Read the chat's cached copy while the layout metrics are still on their way.
   if (thread) {
     startOpeningEnvironmentThread(
@@ -204,12 +270,17 @@ export async function launchWorkspaceURL(windowId: AppWindowId): Promise<string 
       thread.threadId as ThreadId,
     );
   }
-  // The opening window's own layout: another window may have columns while this one does not.
-  const windowMetrics = await metrics;
-  if (!thread || !workspaceHasColumns(windowMetrics) || !workspaceSelectionCheck.thread(thread)) {
+  // Re-read the opening window's latest metrics after hydration: it may have resized while loading.
+  const awaitedMetrics = await metrics;
+  const windowMetrics = currentNativeLayoutMetrics(windowId) ?? awaitedMetrics;
+  if (
+    !thread ||
+    !workspaceHasColumns(windowMetrics, { allowSharedFallback: openAppWindowCount() <= 1 }) ||
+    !workspaceSelectionCheck.thread(thread)
+  ) {
     return null;
   }
-  markWorkspaceThreadReopened(thread);
+  markWorkspaceThreadReopened(thread, windowId);
   // createURL runs encodeURI over its path, which would encode each segment a second time.
   return `${Linking.createURL("/")}threads/${encodeURIComponent(thread.environmentId)}/${encodeURIComponent(thread.threadId)}`;
 }

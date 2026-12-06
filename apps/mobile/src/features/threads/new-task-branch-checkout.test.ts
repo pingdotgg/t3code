@@ -39,6 +39,7 @@ function setup() {
 
 const success = (name: string): BranchCheckoutResult =>
   AsyncResult.success({ name, current: true, isDefault: false, worktreePath: null });
+const failure: BranchCheckoutResult = AsyncResult.fail(new Error("boom"));
 
 describe("new task branch checkouts", () => {
   it("runs once per request even when its atom node is removed and rebuilt", async () => {
@@ -71,10 +72,11 @@ describe("new task branch checkouts", () => {
   });
   it("handles a failure only after the route is released, and never once it left", async () => {
     const { checkouts, runs, holds, onFailure } = setup();
+    const registry = AtomRegistry.make();
     const keyA = branchCheckoutRequestKey(request("flow-a", "a"));
     const keyB = branchCheckoutRequestKey(request("flow-b", "b"));
-    const unmountA = appAtomRegistry.mount(checkouts.atom(keyA));
-    const unmountB = appAtomRegistry.mount(checkouts.atom(keyB));
+    const unmountA = registry.mount(checkouts.atom(keyA));
+    const unmountB = registry.mount(checkouts.atom(keyB));
 
     await vi.waitFor(() => expect(runs).toHaveLength(1));
     runs[0]!.settle(failure);

@@ -21,8 +21,8 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { m } from "../../i18n/messages";
 import { useProjects } from "../../state/entities";
 import { appAtomRegistry } from "../../state/atom-registry";
-import { useAppWindowId } from "../../lib/appWindows";
-import { rootNavigationForWindow } from "../../lib/rootNavigation";
+import { subscribeAppWindows, useAppWindowId, type AppWindowId } from "../../lib/appWindows";
+import { rootNavigationForWindow, rootNavigationWindowStatus } from "../../lib/rootNavigation";
 import { threadSelectionDeferral } from "../layout/deferred-navigation";
 import { useWorkspaceState } from "../../state/workspace";
 import { vcsEnvironment } from "../../state/vcs";
@@ -42,6 +42,23 @@ import { NewTaskDraftScreen } from "./NewTaskDraftScreen";
 
 import type { NewTaskDraftRouteParams } from "./thread-route-state";
 export type { NewTaskDraftRouteParams } from "./thread-route-state";
+
+// React Native's native alert presents on the active iOS scene, so defer checkout errors for
+// another window until that window comes back into focus (and drop them if it closes).
+function alertInWindow(windowId: AppWindowId, title: string, message: string) {
+  const status = rootNavigationWindowStatus(windowId);
+  if (status === "closed") return;
+  if (status === "current") {
+    Dialog.alert(title, message);
+    return;
+  }
+  const unsubscribe = subscribeAppWindows(() => {
+    const next = rootNavigationWindowStatus(windowId);
+    if (next === "waiting") return;
+    unsubscribe();
+    if (next === "current") Dialog.alert(title, message);
+  });
+}
 
 const branchCheckouts = makeNewTaskBranchCheckouts({
   run: (request) =>
@@ -72,7 +89,8 @@ const branchCheckouts = makeNewTaskBranchCheckouts({
     if (!navigation?.isReady()) return;
     if (!isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
-      Dialog.alert(
+      alertInWindow(
+        request.windowId,
         m(msg("Could not switch branch")),
         errorDisplayMessage(error, m) ?? m(msg("The branch could not be checked out.")),
       );

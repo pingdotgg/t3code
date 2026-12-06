@@ -7,6 +7,7 @@ import {
 
 import {
   activeAppWindowId,
+  isAppWindowClosed,
   isAppWindowOpen,
   subscribeAppWindows,
   type AppWindowId,
@@ -27,8 +28,16 @@ const containers = new Map<AppWindowId, RootNavigation>();
 
 function retarget() {
   const active = activeAppWindowId();
-  rootNavigationRef.current =
-    (active === null ? [...containers.values()].at(-1) : containers.get(active)) ?? null;
+  if (active !== null) {
+    rootNavigationRef.current = containers.get(active) ?? null;
+  } else {
+    // Only unregistered startup containers qualify for fallback; explicitly closed windows do not.
+    let fallback: RootNavigation | null = null;
+    for (const [windowId, container] of containers) {
+      if (!isAppWindowClosed(windowId)) fallback = container;
+    }
+    rootNavigationRef.current = fallback;
+  }
   // Work queued for a window that was still mounting runs in the ready one that took over.
   flushRootNavigationQueue();
 }
@@ -74,6 +83,7 @@ export function rootNavigationWindowStatus(
   windowId: AppWindowId | null,
 ): "current" | "waiting" | "closed" {
   if (windowId === null) return "current";
+  if (isAppWindowClosed(windowId)) return "closed";
   const container = containers.get(windowId);
   if (container === undefined) return isAppWindowOpen(windowId) ? "waiting" : "closed";
   return container === rootNavigationRef.current ? "current" : "waiting";
@@ -82,8 +92,10 @@ export function rootNavigationWindowStatus(
 /** The root routes of every window, for state that lives as long as any window shows it. */
 export function rootNavigationRoutes(): { readonly routes: NavigationState["routes"] } {
   return {
-    routes: [...containers.values()].flatMap((container) =>
-      container.isReady() ? (container.getRootState()?.routes ?? []) : [],
+    routes: [...containers.entries()].flatMap(([windowId, container]) =>
+      !isAppWindowClosed(windowId) && container.isReady()
+        ? (container.getRootState()?.routes ?? [])
+        : [],
     ),
   };
 }
@@ -109,6 +121,7 @@ export function flushRootNavigationQueue(): void {
       console.error("[navigation] queued navigation failed", error);
     }
   }
+  flushPendingWarmUrls();
 }
 
 /**
@@ -123,4 +136,39 @@ export function linkToRootPath(href: string, toAction: (href: string) => Navigat
       ...toAction(href),
     });
   });
+}
+
+// One app-level warm-URL router: buffers URLs arriving while the selected window's container is
+// still mounting, then delivers each URL once to whichever ready window owns navigation.
+const warmUrlListeners = new Map<AppWindowId, (url: string) => void>();
+const pendingWarmUrls: Array<string> = [];
+
+function flushPendingWarmUrls(): void {
+  if (!rootNavigationRef.isReady() || pendingWarmUrls.length === 0) return;
+  const targetWindowId = rootNavigationWindowId();
+  const listener = targetWindowId === null ? undefined : warmUrlListeners.get(targetWindowId);
+  if (!listener) return;
+  for (const url of pendingWarmUrls.splice(0)) {
+    try {
+      listener(url);
+    } catch (error) {
+      console.error("[navigation] queued URL delivery failed", error);
+    }
+  }
+}
+
+export function registerWindowUrlListener(
+  windowId: AppWindowId,
+  listener: (url: string) => void,
+): () => void {
+  warmUrlListeners.set(windowId, listener);
+  flushPendingWarmUrls();
+  return () => {
+    if (warmUrlListeners.get(windowId) === listener) warmUrlListeners.delete(windowId);
+  };
+}
+
+export function deliverWarmUrl(url: string): void {
+  pendingWarmUrls.push(url);
+  flushPendingWarmUrls();
 }

@@ -43,3 +43,13 @@ it.each([
   ]);
   expect(assetLinks.map((link) => link.target.package_name)).toContain(identifier);
 });
+
+it("enables iOS multiple windows for release variants and omits them for the Expo dev client", async () => {
+  const production = await loadConfig("production");
+  const preview = await loadConfig("preview");
+  const development = await loadConfig("development");
+
+  expect(production.plugins).toContain("./plugins/withIosMultipleWindows.cjs");
+  expect(preview.plugins).toContain("./plugins/withIosMultipleWindows.cjs");
+  expect(development.plugins).not.toContain("./plugins/withIosMultipleWindows.cjs");
+});
