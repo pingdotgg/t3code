@@ -12,6 +12,7 @@ import {
   filterAvailableSettingsSearchItems,
   getSettingsSearchTargetScope,
   getThreadAutoSettlementSearchAvailability,
+  getPullRequestWatchOwnPostsSearchAvailability,
   isSettingsSearchScopeAvailable,
   movedSettingsPath,
   searchSettings,
@@ -304,6 +305,51 @@ describe("settings search targets", () => {
     for (const id of ["tool-call-visibility", "sidebar-layout"]) {
       expect(getSettingsSearchTargetScope(id)!.scope).toBeNull();
     }
+  });
+});
+
+describe("own-post search target availability", () => {
+  it("offers supporting targets instead of opening hidden rows on an older server", () => {
+    const capable = {
+      environmentId: EnvironmentId.make("capable"),
+      connection: { phase: "connected" as const },
+      serverConfig: {
+        settings: {},
+        environment: { capabilities: { pullRequestWatchOwnPosts: true } },
+      },
+    };
+    const older = {
+      ...capable,
+      environmentId: EnvironmentId.make("older"),
+      serverConfig: { settings: {}, environment: { capabilities: {} } },
+    };
+    const offline = {
+      ...capable,
+      environmentId: EnvironmentId.make("offline"),
+      connection: { phase: "offline" as const },
+    };
+    for (const id of ["pr-watch-own-posts-owned", "pr-watch-own-posts-everywhere"]) {
+      expect(getSettingsSearchTargetScope(id)).toMatchObject({
+        pullRequestWatchOwnPostsOnly: true,
+      });
+    }
+    for (const selected of [older, offline, capable]) {
+      expect(
+        getPullRequestWatchOwnPostsSearchAvailability([capable, older, offline], {
+          kind: "environment",
+          environmentIds: [selected.environmentId],
+        }),
+      ).toEqual({
+        eligibleEnvironmentIds: [capable.environmentId],
+        isTargetAvailable: selected === capable,
+      });
+    }
+    expect(
+      getPullRequestWatchOwnPostsSearchAvailability([capable, older], {
+        kind: "all",
+        environmentIds: [capable.environmentId, older.environmentId],
+      }).isTargetAvailable,
+    ).toBe(false);
   });
 });
 

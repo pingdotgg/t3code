@@ -48,7 +48,12 @@ interface ScopedSettingsEnvironment {
 }
 
 export function supportsPullRequestWatchOwnPosts(
-  environments: readonly Pick<ScopedSettingsEnvironment, "serverConfig">[],
+  environments: readonly {
+    readonly serverConfig: Pick<
+      NonNullable<ScopedSettingsEnvironment["serverConfig"]>,
+      "environment"
+    > | null;
+  }[],
 ) {
   return (
     environments.length > 0 &&

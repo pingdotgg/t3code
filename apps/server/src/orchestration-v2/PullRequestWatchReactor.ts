@@ -55,6 +55,8 @@ import {
   pullRequestWatchMessage,
 } from "./pullRequestWatch.ts";
 
+import { requiresOwnPostsSettings } from "./pullRequestWatch.core.ts";
+
 /** Checks take minutes; faster sweeps waste the account's shared host quota. */
 const SWEEP_MINUTES = 2;
 const READ_FAILURE_LIMIT = 8;
@@ -736,10 +738,11 @@ export const make = Effect.gen(function* () {
           fingerprint === null ? QUIET_REREAD_MS : FINGERPRINT_REREAD_MS,
         )
       : null;
-    const settings = remarks?.length
+    const needsSettings = requiresOwnPostsSettings(detail, remarks);
+    const settings = needsSettings
       ? yield* settingsService.getTrustedSettings.pipe(Effect.orElseSucceed(() => null))
       : null;
-    const settingsUnavailable = Boolean(remarks?.length) && settings === null;
+    const settingsUnavailable = needsSettings && settings === null;
     if (settingsUnavailable) remarks = null;
     const since = settings?.pullRequestWatchOwnPostsSince;
     const ownPostsSince = {

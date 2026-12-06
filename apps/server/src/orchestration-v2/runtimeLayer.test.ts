@@ -7375,7 +7375,14 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     }),
   );
 
-  it.effect.each(["suppression", "rewatch", "malformed settings"] as const)(
+  const pullRequestOwnPostConsumptionModes = [
+    "suppression",
+    "rewatch",
+    "malformed settings",
+    "third-party only",
+    "non-GitHub",
+  ] as const;
+  it.effect.each(pullRequestOwnPostConsumptionModes)(
     "retains own-post consumption across %s",
     (mode) =>
       Effect.gen(function* () {
@@ -7420,6 +7427,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           }),
           checks: [],
         };
+        if (mode === "non-GitHub") detail.provider = SourceControlProviderKind.make("gitlab");
         const makeReactor = PullRequestWatchReactor.make.pipe(
           Effect.provide(
             Layer.mergeAll(
@@ -7445,6 +7453,25 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           yield* settings.updateSettings({ pullRequestWatchOwnPostsEverywhere: true });
         }
         comments = [own];
+        if (mode === "third-party only" || mode === "non-GitHub") {
+          comments = [
+            {
+              ...own,
+              id: "third-party",
+              body: "Third-party feedback",
+              author: { ...own.author!, login: "reviewer" },
+              createdAt: DateTime.formatIso(DateTime.makeUnsafe(Date.parse(at) + 2000)),
+            },
+          ];
+          if (mode === "non-GitHub") comments.push(own);
+          yield* fs.writeFileString(config.settingsPath, "{malformed");
+          yield* Effect.exit(settings.updateSettings({}));
+          yield* (yield* makeReactor).sweep;
+          yield* worker.drain();
+          const { messages } = yield* orchestrator.getThreadRecords(threadId, ["messages"]);
+          assert.include(messages.at(-1)?.text ?? "", "Third-party feedback");
+          return;
+        }
         if (mode === "malformed settings") {
           comments.push({
             ...own,

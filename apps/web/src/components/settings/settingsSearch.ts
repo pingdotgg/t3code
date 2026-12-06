@@ -15,6 +15,7 @@ import { TYPOGRAPHY_ADVANCED_STORAGE_KEY } from "../../appearanceFonts";
 import { writeLocalStorageValue } from "../../hooks/useLocalStorage";
 import type { MessageResolver } from "../../i18n/messages";
 import { commandLabel } from "./KeybindingsSettings.logic";
+import { supportsPullRequestWatchOwnPosts } from "./scopedSettings";
 import type { ResolvedSettingsScope } from "./settingsScope";
 
 export type SettingsPath =
@@ -1585,6 +1586,7 @@ export function getSettingsSearchTargetScope(targetId: string) {
     ? {
         title: item.title,
         scope: item.scope ?? SETTINGS_CATEGORY_SCOPES[item.to],
+        ...(item.pullRequestWatchOwnPostsOnly ? { pullRequestWatchOwnPostsOnly: true } : {}),
         ...(item.requiresThreadAutoSettlement ? { requiresThreadAutoSettlement: true } : {}),
       }
     : null;
@@ -1615,6 +1617,31 @@ export function getThreadAutoSettlementSearchAvailability(
       scope.kind !== "unavailable" &&
       selected.length > 0 &&
       selected.every((environment) => eligibleEnvironmentIds.includes(environment.environmentId)),
+  };
+}
+
+export function getPullRequestWatchOwnPostsSearchAvailability(
+  environments: readonly (Omit<AutoSettlementSearchEnvironment, "serverConfig"> &
+    Parameters<typeof supportsPullRequestWatchOwnPosts>[0][number])[],
+  scope?: Pick<ResolvedSettingsScope, "kind" | "environmentIds">,
+) {
+  const connected = environments.filter(
+    (environment) =>
+      environment.connection.phase === "connected" && environment.serverConfig !== null,
+  );
+  const eligibleEnvironmentIds = connected
+    .filter((environment) => supportsPullRequestWatchOwnPosts([environment]))
+    .map((environment) => environment.environmentId);
+  const selected = connected.filter((environment) =>
+    scope?.environmentIds.includes(environment.environmentId),
+  );
+  return {
+    eligibleEnvironmentIds,
+    isTargetAvailable:
+      scope !== undefined &&
+      scope.kind !== "unavailable" &&
+      selected.length > 0 &&
+      supportsPullRequestWatchOwnPosts(selected),
   };
 }
 
