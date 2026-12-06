@@ -29,6 +29,8 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`agent activity`,
   ],
   SettingsAppearance: [
+    msg("Show usage consumed"),
+    msg("usage limits bars direction used remaining quota percent"),
     msg({ context: "settings search keyword" })`theme`,
     msg({ context: "settings search keyword" })`dark mode`,
     msg({ context: "settings search keyword" })`light mode`,
