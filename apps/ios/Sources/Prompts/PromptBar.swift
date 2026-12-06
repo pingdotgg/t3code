@@ -244,8 +244,11 @@ final class PromptBar: UIView {
         navigation.modalPresentationStyle = .pageSheet
         if let presentation = navigation.sheetPresentationController {
             presentation.detents = [.medium(), .large()]
-            presentation.selectedDetentIdentifier = prompt.kind == .approval ? .medium : .large
+            presentation.selectedDetentIdentifier = .large
             presentation.prefersGrabberVisible = true
+        }
+        if prompt.kind == .approval, let workspace = host.workspace?.pairedRoot {
+            workspace.placeSheet(navigation, leading: workspace.chat === host)
         }
         sheet = content
         host.present(navigation, animated: true)

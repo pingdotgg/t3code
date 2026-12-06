@@ -295,17 +295,21 @@ final class MachinesViewController: UITableViewController, UITextFieldDelegate {
         }
         var next = NSDiffableDataSourceSnapshot<MachineInbox.Section, Row>()
         var updates = changed.map(Row.thread)
-        if !status.isEmpty {
-            next.appendSections([.machines])
-            for id in machines where status[id] != nil {
-                next.appendItems([.notice(id)], toSection: .machines)
-                if notices[id] != nil, notices[id] != status[id] { updates.append(.notice(id)) }
-            }
-        }
         for section in MachineInbox.Section.allCases {
             guard let ids = fresh.sections[section] else { continue }
             next.appendSections([section])
             next.appendItems(ids.map(Row.thread), toSection: section)
+        }
+        if !status.isEmpty {
+            if query.isEmpty, let first = next.sectionIdentifiers.first {
+                next.insertSections([.machines], beforeSection: first)
+            } else {
+                next.appendSections([.machines])
+            }
+            for id in machines where status[id] != nil {
+                next.appendItems([.notice(id)], toSection: .machines)
+                if notices[id] != nil, notices[id] != status[id] { updates.append(.notice(id)) }
+            }
         }
 
         // Anchor a quiet row when a reply moves another machine's conversation to the top.

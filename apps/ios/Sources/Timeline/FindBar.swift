@@ -34,7 +34,6 @@ class FindBar: UIView, UITextFieldDelegate {
         count.adjustsFontForContentSizeCategory = true
         count.adjustsFontSizeToFitWidth = true
         count.minimumScaleFactor = 0.65
-        count.numberOfLines = 2
         count.textAlignment = .center
         count.accessibilityTraits.insert(.updatesFrequently)
         controls.addArrangedSubview(count)
@@ -193,6 +192,7 @@ class FindBar: UIView, UITextFieldDelegate {
             label = field.hasText ? String(localized: "No matches") : nil
         }
         guard count.text != label else { return }
+        count.numberOfLines = part == nil ? 1 : 2
         count.text = label
         setNeedsLayout()
     }

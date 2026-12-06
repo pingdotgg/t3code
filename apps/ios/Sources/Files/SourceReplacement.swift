@@ -74,6 +74,11 @@ final class SourceReplacement: UIStackView {
         let action = value.isEmpty ? String(localized: "Delete") : String(localized: "Replace All")
         let page = SettingsList(style: .plain)
         page.title = owner.title
+        page.navigationItem.rightBarButtonItem = UIBarButtonItem(primaryAction: UIAction(title: String(localized: "Cancel")) {
+            [weak page] _ in
+            guard let page, page.navigationController?.topViewController === page else { return }
+            page.navigationController?.popViewController(animated: true)
+        })
         let method = query.matchEnd ? String(localized: "Whole Words")
             : query.matchStart ? String(localized: "Starts With") : String(localized: "Contains")
         let matchCase = query.options.contains(.caseInsensitive) ? String(localized: "Off") : String(localized: "On")
@@ -82,12 +87,7 @@ final class SourceReplacement: UIStackView {
             .init(String(localized: "Find"), detail: query.text.debugDescription),
             .init(String(localized: "Replacement"), detail: value.debugDescription),
             .init(String(localized: "Search options"), detail: options),
-            .init(String(localized: "Cancel"), color: .systemBlue) { [weak page] in
-                guard let page, page.navigationController?.topViewController === page else { return }
-                page.navigationController?.popViewController(animated: true)
-            },
-            .init("\(action) (\(count.formatted()))", symbol: value.isEmpty ? "trash" : "arrow.triangle.2.circlepath",
-                  color: value.isEmpty ? .systemRed : .systemBlue) {
+            .init("\(action) (\(count.formatted()))", color: value.isEmpty ? .systemRed : .systemBlue) {
                 [weak page, weak owner] in
                 guard let page, let owner, let navigation = page.navigationController,
                       navigation.topViewController === page, page.viewIfLoaded?.window != nil else { return }

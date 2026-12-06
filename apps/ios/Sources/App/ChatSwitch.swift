@@ -21,7 +21,8 @@ extension UINavigationItem {
         var value = AttributedString(text)
         if let range = value.range(of: machine) {
             value[range].foregroundColor = UIColor.label
-            value[range].font = UIFont.boldSystemFont(ofSize: 13)
+            let font = UIFont.preferredFont(forTextStyle: .footnote)
+            value[range].font = UIFont.boldSystemFont(ofSize: font.pointSize)
         }
         attributedSubtitle = value
     }
