@@ -63,6 +63,31 @@ it("advertises only string enum values, which Gemini requires", () => {
   expect(enumValues.filter((value) => typeof value !== "string")).toEqual([]);
 });
 
+it("gives every advertised property a type, which Vertex AI requires", () => {
+  const untyped: Array<string> = [];
+  const visit = (node: unknown, path: string): void => {
+    if (typeof node !== "object" || node === null) return;
+    const schema = node as Record<string, unknown>;
+    for (const key of ["anyOf", "oneOf", "allOf"]) {
+      const branches = schema[key];
+      if (Array.isArray(branches))
+        branches.forEach((branch, i) => visit(branch, `${path}.${key}[${i}]`));
+    }
+    if (schema.items !== undefined) visit(schema.items, `${path}[]`);
+    const properties = schema.properties as Record<string, Record<string, unknown>> | undefined;
+    for (const [name, property] of Object.entries(properties ?? {})) {
+      if (!("type" in property) && !("anyOf" in property)) untyped.push(`${path}.${name}`);
+      visit(property, `${path}.${name}`);
+    }
+  };
+  for (const toolkit of [OrchestratorToolkit, ProjectToolkit, ThreadToolkit, ThemeToolkit]) {
+    for (const [name, tool] of Object.entries(toolkit.tools))
+      visit(advertisedJsonSchema(tool), name);
+  }
+
+  expect(untyped).toEqual([]);
+});
+
 const advertisedOptions = (
   tool: Parameters<typeof advertisedJsonSchema>[0],
   path: ReadonlyArray<string>,
