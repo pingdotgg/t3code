@@ -9582,7 +9582,7 @@
   ],
   "053874d81eaeaa89": "Användningsgränser",
   "3cf5edff32d8b019": "Stäng användningsgränser",
-  "08f979c38ed4282d": ["Använder ", ["model"]],
+  "cf3de2fac97e66b9": ["Använder ", ["model"], " på ", ["provider"]],
   "895bec2dd692227a": [["provider"], " har slut på användning · återställs ", ["time"]],
   "617eacd73691e907": [["provider"], " har slut på användning"],
   "8e06c110d8bdbf7b": ["Använd ", ["model"]],
@@ -17360,7 +17360,7 @@
   "cba32673d613be50": "Av",
   "7cbf6648fc51999c": "Balansera belastningen automatiskt",
   "0437f14dc850d81d": ["Belastningsinställning för ", ["environment"]],
-  "a49a651079f9664d": "Nya trådar i delade projekt startar på den dator som har mest ledig CPU och minne, viktat efter varje dators inställning.",
+  "a0c7af8a419328b4": "Nya trådar i delade projekt startar på den dator som har mest ledig CPU och minne, viktat efter varje dators inställning. Om du stänger av en dator kan den bara väljas manuellt, och trådarna som Auto startade där flyttas till en annan dator; trådar som du själv startade där stannar.",
   "eee9cceb562f819c": "Det gick inte att ändra inställningen.",
   "d05c902c7595fac6": "Kör agenter på den här datorn. Stäng av för att bara använda T3 Code med fjärrmiljöer.",
   "6dae9abc78e31699": "Avstängd. Agenter körs bara i fjärrmiljöer.",
@@ -17485,6 +17485,8 @@
   "c190142bc3ddfe92": "Reservmodell",
   "367731ba52fe87d8": "Ingen",
   "c79388eb51b3174d": "Reservmodellen sparades inte",
+  "5152f6f8141e6866": "När användningen tar slut, fortsätt med samma modell på ett annat konto och sedan hos en annan leverantör. Nya trådar provar reservmodellen först.",
+  "8bbaf8cae77f3cb0": "Återställ byte till tillgängliga konton",
   "bd96d1be6b0a3e4e": "Nya trådar",
   "557c56510769a334": "Behörigheter för nya trådar i det här projektet.",
   "68ed8b9e3bc92b69": "Standardbehörigheter för nya trådar. Projekt kan åsidosätta dem.",
@@ -20637,6 +20639,8 @@
   "6a8eb002d70c2a5f": "Standardmodell",
   "467875da50db85b7": "ny tråd projekt leverantör resonemang ansträngning reasoning effort",
   "7faaa0f1c83fec5b": "reserv agent leverantör slut på användning nya trådar fallback",
+  "d92184121a0077d9": "Byt till ett konto med användning kvar",
+  "46986d51bed82042": "automatiskt konto leverantör användning gräns nya trådar",
   "6d8e3d01a4c7a48f": "ny tråd standard körläge övervakad godkännanden godkänn ändringar automatiskt full åtkomst",
   "07b88f0e514ec75b": "Färgschema",
   "814fc53dfb629524": "utseende ljust mörkt system läge",
@@ -22584,5 +22588,77 @@
       }
     ]
   ],
-  "4ffc7bec32e0b867": ["Navigeringsposter: ", ["enabled"], " av ", ["total"], " på"]
+  "4ffc7bec32e0b867": ["Navigeringsposter: ", ["enabled"], " av ", ["total"], " på"],
+  "0bc83b390a8f41f5": "Trådar i en profil körs på profilens första konto med användning kvar och flyttas till nästa när den tar slut. Varje miljö schemalägger sina egna trådar.",
+  "970b485c0df86bbd": "Profilnamn",
+  "6d904fd9dfefe16e": ["Tagg placement:", ["id"], ". Kontona provas uppifrån och ned."],
+  "39937882067f12f9": ["Ta bort profilen ", ["profile"]],
+  "a68895c86816f620": ["Konto ", ["position"]],
+  "d3e45c2eafa4337b": ["Använd konto ", ["position"]],
+  "7eeff150da8f7623": ["Flytta konto ", ["position"], " uppåt"],
+  "9b8f90bcd32e99fd": ["Flytta konto ", ["position"], " nedåt"],
+  "50b71ec6e1ff3c06": ["Ta bort konto ", ["position"]],
+  "b7c593dacb677167": "Lägg till ett konto",
+  "f22bb8631f47ffde": "De valda miljöerna har olika profiler. När du sparar ersätts alla med profilerna som visas här.",
+  "95d31028d2d003a0": "Välj en profil i modellväljaren, eller låt delegerade uppgifter använda en efter roll.",
+  "ee8c715a86d26eab": "Namn på ny profil",
+  "bd6e08761a9b56e5": "Lägg till",
+  "9aef40a149e28f12": "Profilen som en delegerad uppgift med den här rollen körs i. Ärv använder den överordnade trådens profil.",
+  "042a8ef92040a160": ["Profil för ", ["role"], "-uppgifter"],
+  "cc0838a35924b9e3": "Ärv",
+  "95b9b6a1920371ac": "Placeringsprofiler",
+  "2e6eb08ec0f16c16": "konton ordning användning gräns byta flytta kvot schemaläggare rotera placement",
+  "8d1db998c9e4fb94": "Profiler för delegerade uppgifter",
+  "4b92030f4222833f": "delegera underagent roll implementering granskning research placering profil",
+  "d78f8a5899b5fa86": ["Flyttar ", ["thread"], " till ", ["target"]],
+  "b7fd613d4c8484e4": [["thread"], " stannar på ", ["machine"]],
+  "867c76cfbe1c4f99": "Ingen annan dator som är tillgänglig för Auto kan ta över den.",
+  "ed7e6315f7070b00": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " tråd flyttas till en annan dator."],
+        "other": [["count"], " trådar flyttas till andra datorer."]
+      }
+    ]
+  ],
+  "d62771c7490d2619": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " tråd flyttas när dess tur är klar."],
+        "other": [["count"], " trådar flyttas när deras turer är klara."]
+      }
+    ]
+  ],
+  "9f34d283af6ef987": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " tråd stannar: ingen annan dator som är tillgänglig för Auto kan ta över den."
+        ],
+        "other": [
+          ["count"],
+          " trådar stannar: ingen annan dator som är tillgänglig för Auto kan ta över dem."
+        ]
+      }
+    ]
+  ],
+  "60525156d7915f01": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " tråd kunde inte flyttas."],
+        "other": [["count"], " trådar kunde inte flyttas."]
+      }
+    ]
+  ],
+  "a1a771c26098257d": ["Flyttar Auto-trådar från ", ["machine"]],
+  "434efb7f70521f75": ["Använd ", ["environment"], " för automatiskt val av dator"]
 }

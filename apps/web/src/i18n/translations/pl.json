@@ -10591,7 +10591,7 @@
   ],
   "053874d81eaeaa89": "Limity użycia",
   "3cf5edff32d8b019": "Zamknij limity użycia",
-  "08f979c38ed4282d": ["Użycie ", ["model"]],
+  "cf3de2fac97e66b9": ["Korzysta z ", ["model"], " w ", ["provider"]],
   "895bec2dd692227a": ["Wyczerpano użycie ", ["provider"], " · reset ", ["time"]],
   "617eacd73691e907": ["Wyczerpano użycie ", ["provider"]],
   "8e06c110d8bdbf7b": ["Użyj ", ["model"]],
@@ -18869,7 +18869,7 @@
   "cba32673d613be50": "Wyłączone",
   "7cbf6648fc51999c": "Automatycznie balansuj obciążenie",
   "0437f14dc850d81d": ["Preferencje obciążenia: ", ["environment"]],
-  "a49a651079f9664d": "Nowe wątki we współdzielonych projektach uruchamiają się na komputerze z największą ilością wolnego CPU i pamięci, ważonym zgodnie z preferencjami każdego komputera.",
+  "a0c7af8a419328b4": "Nowe wątki we współdzielonych projektach uruchamiają się na komputerze z największą ilością wolnego CPU i pamięci, ważonym zgodnie z preferencjami każdego komputera. Wyłączenie komputera sprawia, że można go wybrać tylko ręcznie, a wątki uruchomione tam przez Auto przenoszą się na inny komputer; wątki uruchomione tam przez Ciebie zostają.",
   "eee9cceb562f819c": "Nie udało się zmienić tego ustawienia.",
   "d05c902c7595fac6": "Uruchamiaj agentów na tym komputerze. Wyłącz, aby używać T3 Code tylko ze zdalnymi środowiskami.",
   "6dae9abc78e31699": "Wyłączono. Agenci uruchamiają się tylko w zdalnych środowiskach.",
@@ -18996,6 +18996,8 @@
   "c190142bc3ddfe92": "Model zapasowy",
   "367731ba52fe87d8": "Brak",
   "c79388eb51b3174d": "Nie zapisano modelu zapasowego",
+  "5152f6f8141e6866": "Gdy limit użycia się wyczerpie, kontynuuj na innym koncie z tym samym modelem, a potem u innego dostawcy. Nowe wątki najpierw próbują modelu zapasowego.",
+  "8bbaf8cae77f3cb0": "Przywróć domyślne przełączanie na dostępne konta",
   "bd96d1be6b0a3e4e": "Nowe wątki",
   "557c56510769a334": "Uprawnienia nowych wątków w tym projekcie.",
   "68ed8b9e3bc92b69": "Domyślne uprawnienia nowych wątków. Projekty mogą je nadpisać.",
@@ -22230,6 +22232,8 @@
   "6a8eb002d70c2a5f": "Domyślny model",
   "467875da50db85b7": "nowy wątek projekt dostawca wnioskowanie wysiłek",
   "7faaa0f1c83fec5b": "zapasowy agent dostawca wyczerpany limit użycia nowe wątki",
+  "d92184121a0077d9": "Przełącz na konto z pozostałym limitem użycia",
+  "46986d51bed82042": "automatycznie konto dostawca wyczerpany limit użycia nowe wątki",
   "6d8e3d01a4c7a48f": "nowy wątek domyślny tryb Nadzorowany Automatyczne akceptowanie zmian Auto Pełny dostęp",
   "07b88f0e514ec75b": "Schemat kolorów",
   "814fc53dfb629524": "wygląd jasny ciemny systemowy tryb",
@@ -24368,5 +24372,91 @@
       }
     ]
   ],
-  "4ffc7bec32e0b867": ["Elementy nawigacji: włączone ", ["enabled"], " z ", ["total"]]
+  "4ffc7bec32e0b867": ["Elementy nawigacji: włączone ", ["enabled"], " z ", ["total"]],
+  "0bc83b390a8f41f5": "Wątki w profilu działają na jego pierwszym koncie z pozostałym limitem i przechodzą na następne, gdy limit się wyczerpie. Każde środowisko planuje własne wątki.",
+  "970b485c0df86bbd": "Nazwa profilu",
+  "6d904fd9dfefe16e": ["Tag placement:", ["id"], ". Konta są próbowane od góry."],
+  "39937882067f12f9": ["Usuń profil ", ["profile"]],
+  "a68895c86816f620": ["Konto ", ["position"]],
+  "d3e45c2eafa4337b": ["Używaj konta ", ["position"]],
+  "7eeff150da8f7623": ["Przesuń konto ", ["position"], " w górę"],
+  "9b8f90bcd32e99fd": ["Przesuń konto ", ["position"], " w dół"],
+  "50b71ec6e1ff3c06": ["Usuń konto ", ["position"]],
+  "b7c593dacb677167": "Dodaj konto",
+  "f22bb8631f47ffde": "Wybrane środowiska mają różne profile. Zapisanie zastąpi je wszystkie profilami widocznymi tutaj.",
+  "95d31028d2d003a0": "Wybierz profil w selektorze modeli albo pozwól zadaniom delegowanym używać go według roli.",
+  "ee8c715a86d26eab": "Nazwa nowego profilu",
+  "bd6e08761a9b56e5": "Dodaj",
+  "9aef40a149e28f12": "Profil, w którym działa zadanie delegowane z tą rolą. Dziedzicz używa profilu wątku nadrzędnego.",
+  "042a8ef92040a160": ["Profil dla zadań ", ["role"]],
+  "cc0838a35924b9e3": "Dziedzicz",
+  "95b9b6a1920371ac": "Profile przydziału",
+  "2e6eb08ec0f16c16": "konta kolejność użycie limit przełącz przenieś przydział harmonogram rotacja placement",
+  "8d1db998c9e4fb94": "Profile zadań delegowanych",
+  "4b92030f4222833f": "deleguj podagent rola implementacja przegląd badanie przydział profil",
+  "d78f8a5899b5fa86": ["Przenoszenie ", ["thread"], " na ", ["target"]],
+  "b7fd613d4c8484e4": [["thread"], " zostaje na ", ["machine"]],
+  "867c76cfbe1c4f99": "Żaden inny komputer dostępny dla Auto nie może go przejąć.",
+  "ed7e6315f7070b00": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " wątek jest przenoszony na inny komputer."],
+        "other": [["count"], " wątku jest przenoszone na inne komputery."],
+        "few": [["count"], " wątki są przenoszone na inne komputery."],
+        "many": [["count"], " wątków jest przenoszonych na inne komputery."]
+      }
+    ]
+  ],
+  "d62771c7490d2619": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " wątek zostanie przeniesiony po zakończeniu tury."],
+        "other": [["count"], " wątku zostanie przeniesione po zakończeniu tur."],
+        "few": [["count"], " wątki zostaną przeniesione po zakończeniu tur."],
+        "many": [["count"], " wątków zostanie przeniesionych po zakończeniu tur."]
+      }
+    ]
+  ],
+  "9f34d283af6ef987": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " wątek zostaje: żaden inny komputer dostępny dla Auto nie może go przejąć."
+        ],
+        "other": [
+          ["count"],
+          " wątku zostaje: żaden inny komputer dostępny dla Auto nie może ich przejąć."
+        ],
+        "few": [
+          ["count"],
+          " wątki zostają: żaden inny komputer dostępny dla Auto nie może ich przejąć."
+        ],
+        "many": [
+          ["count"],
+          " wątków zostaje: żaden inny komputer dostępny dla Auto nie może ich przejąć."
+        ]
+      }
+    ]
+  ],
+  "60525156d7915f01": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " wątku nie udało się przenieść."],
+        "other": [["count"], " wątku nie udało się przenieść."],
+        "few": [["count"], " wątków nie udało się przenieść."],
+        "many": [["count"], " wątków nie udało się przenieść."]
+      }
+    ]
+  ],
+  "a1a771c26098257d": ["Przenoszenie wątków Auto z ", ["machine"]],
+  "434efb7f70521f75": ["Używaj ", ["environment"], " przy automatycznym wyborze komputera"]
 }
