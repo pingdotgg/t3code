@@ -12,8 +12,15 @@ export const ownPostLogin = (detail: Pick<PullRequestDetail, "viewer" | "author"
 
 export const remarkActiveAt = (remark: PullRequestComment) => remark.editedAt ?? remark.createdAt;
 
+const remarkSecond = (at: string) => Math.floor(Date.parse(at) / 1000) * 1000;
+
 export const initialOwnRemarksThrough = (watch: Pick<ThreadPullRequestWatch, "startedAt">) =>
-  Math.floor(Date.parse(watch.startedAt) / 1000) * 1000;
+  remarkSecond(watch.startedAt);
+
+export const isInitialOwnRemarksSecond = (
+  watch: Pick<ThreadPullRequestWatch, "startedAt">,
+  at: string,
+) => remarkSecond(at) === initialOwnRemarksThrough(watch);
 
 export function ownPostsCutoff(
   detail: Pick<PullRequestDetail, "provider" | "viewer" | "baseRepositoryUserOwnerLogin">,
