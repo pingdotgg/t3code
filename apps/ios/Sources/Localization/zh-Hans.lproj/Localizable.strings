@@ -149,6 +149,7 @@
 "Automation" = "自动化";
 "Available memory" = "可用内存";
 "Back" = "返回";
+"Back to comparison" = "返回比较";
 "Background task" = "后台任务";
 "Background work" = "后台任务";
 "Background work · %lld" = "后台任务 · %lld";
@@ -184,6 +185,7 @@
 "Cancel the fresh session" = "取消新会话";
 "Cancel this run?" = "要取消此运行吗？";
 "Cancelled" = "已取消";
+"Cannot insert here. Check the terminal and choose Insert in Terminal again." = "无法在此处插入。请检查终端，然后再次选择“插入到终端”。";
 "Category" = "分类";
 "Change account" = "切换账户";
 "Change what %@ shares with the agent?" = "更改 %@ 与智能体共享的内容？";
@@ -201,9 +203,11 @@
 "Check sign-in or pairing" = "检查登录或配对状态";
 "Check the latest limits." = "查看最新限额。";
 "Check the previous send before changing this draft." = "修改草稿前，请确认上一条消息是否已发送。";
+"Check the prompt. Insert sends text without Return." = "请检查命令提示符。“插入”只发送文本，不发送回车键。";
 "Check the repository or pull request in the link." = "检查链接中的仓库或拉取请求。";
 "Check the sign-in fields and try again." = "请检查登录信息后重试。";
 "Check the value and try again." = "请检查该值并重试。";
+"Checking model…" = "正在检查模型…";
 "Checking out files" = "正在检出文件";
 "Checking storage…" = "正在检查存储空间…";
 "Checkpoint" = "检查点";
@@ -354,6 +358,7 @@
 "Could not update provider sign-in." = "无法更新提供方的登录信息。";
 "Could not update threads (%lld)" = "无法更新会话（%lld）";
 "Could not upload %@." = "无法上传 %@。";
+"Couldn’t check for active agents." = "无法确认是否有正在工作的智能体。";
 "Couldn’t complete this request" = "无法完成请求";
 "Couldn’t confirm rewind" = "无法确认回退";
 "Couldn’t keep a local copy. Copy your edits or use Save to Files before leaving." = "无法在本机保存副本。离开前，请复制你的修改或选择「保存到“文件”」。";
@@ -624,6 +629,7 @@
 "Input" = "输入";
 "Insert" = "插入";
 "Insert at cursor" = "在光标处插入";
+"Insert in Terminal…" = "插入到终端…";
 "Insert new line" = "插入换行";
 "Installed %@" = "已安装 %@";
 "Instructions after the move" = "迁移后的指令";
@@ -648,6 +654,7 @@
 "Keep Editing" = "继续编辑";
 "Keep editing" = "继续编辑";
 "Keep it here" = "留在这里";
+"Keep on iPhone" = "保留在 iPhone 上";
 "Keep running" = "继续运行";
 "Keep server awake while agents work" = "智能体工作时保持唤醒";
 "Keep the current draft?" = "保留当前草稿？";
@@ -694,6 +701,7 @@
 "Loading workflows…" = "正在加载工作流…";
 "Loading…" = "加载中…";
 "Local" = "本地";
+"Local draft. Compare before saving." = "这是本地草稿。保存前请与服务器版本比较。";
 "Local servers" = "本地服务器";
 "Look up repository" = "查找仓库";
 "Looking up repository…" = "正在查找仓库…";
@@ -1112,6 +1120,7 @@
 "Save damaged file to Files" = "将损坏的文件保存到“文件”";
 "Save draft" = "保存草稿";
 "Save Draft as a Copy…" = "保存草稿副本…";
+"Save draft to Files" = "将草稿保存到“文件”";
 "Save earlier damaged backup %lld to Files" = "将损坏文件的较早备份 %lld 保存到“文件”";
 "Save earlier text backup %lld to Files" = "将较早的文本备份 %lld 保存到“文件”";
 "Save files from %@?" = "保存来自 %@ 的文件？";
@@ -1123,6 +1132,7 @@
 "Save or share" = "保存或分享";
 "Save original HTML to Files" = "将原始 HTML 保存到“文件”";
 "Save plan to workspace" = "将计划保存到工作区";
+"Save result to Files" = "将结果保存到“文件”";
 "Save to Files" = "保存到“文件”";
 "Save to workspace…" = "保存到工作区…";
 "Saved %@" = "已保存 %@";
@@ -1337,6 +1347,7 @@
 "The browser needs setup on this host." = "请在此主机上设置浏览器。";
 "The changes are ready for review." = "更改已准备好，可以审查了。";
 "The chat changed. Select the message again." = "会话已更改。请选择一条消息重新回退。";
+"The connection changed. Check the thread and try again." = "连接已更改。请先查看会话，再重试。";
 "The conversation and code will move. This copy will become read-only." = "对话和代码将一起迁移。此副本将变为只读。";
 "The destination gets this conversation, unpushed commits, and uncommitted changes. This copy becomes read-only." = "会话会连同对话和代码一起移动，包括尚未推送的提交和未提交的更改。此副本将变为只读。";
 "The device lease ended." = "设备租期已结束。";
@@ -1468,6 +1479,7 @@
 "Thread list" = "线程列表";
 "Thread or prompt link" = "会话或提示词链接";
 "Thread settings" = "会话设置";
+"Thread updates stopped. Tap to retry." = "会话已停止更新。轻点重试。";
 "Threads" = "会话";
 "Time" = "时间";
 "Time of day" = "每日时间";
@@ -1550,6 +1562,7 @@
 "Use default" = "使用默认值";
 "Use desktop or web for the webhook URL and signature settings." = "请在桌面端或网页端设置 Webhook 地址和签名。";
 "Use local branch" = "使用本地分支";
+"Use one line of visible text." = "请只输入一行可见文本。";
 "Use project default" = "使用项目默认值";
 "Use request fields such as {{body.issue.title}} in the prompt. Get the webhook URL on desktop or web after saving." = "在提示词中使用 {{body.issue.title}} 等请求字段。保存后，在桌面端或网页端获取 Webhook 地址。";
 "Use T3 Connect" = "使用 T3 Connect";

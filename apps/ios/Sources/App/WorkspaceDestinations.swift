@@ -157,8 +157,8 @@ extension WorkspaceController {
             guard let id = source.threadID else { return }
             showTool(.devices, from: source) {
                 let viewer = DevicePreviewViewController(rpc: rpc, environment: environment, threadID: id)
-                viewer.onEmpty = { [weak self, weak viewer, weak source] in
-                    if let source, viewer?.viewIfLoaded?.window != nil { self?.closeTool(from: source) }
+                viewer.onEmpty = { [weak self, weak viewer, weak tools = source.threadTools] in
+                    if let source = tools?.activeSource, viewer?.viewIfLoaded?.window != nil { self?.closeTool(from: source) }
                 }
                 return viewer
             }

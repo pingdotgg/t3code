@@ -364,9 +364,14 @@ final class TimelineCell: UICollectionViewCell, UITextViewDelegate {
             let selection = textView.textStorage.attributedSubstring(from: range).string
             actions.append(UIAction(title: String(localized: "Quote"), image: UIImage(systemName: "text.quote")) { _ in quote(selection) })
         }
-        if let block = MarkdownCodeBlock(body.textStorage, at: range.location) {
+        let block = MarkdownCodeBlock(body.textStorage, at: range.location)
+        if let block {
             actions.insert(UIAction(title: String(localized: "Copy code")) { _ in UIPasteboard.general.string = block.source }, at: 0)
             actions.append(UIAction(title: String(localized: "Copy as Markdown")) { _ in UIPasteboard.general.string = block.markdown })
+        }
+        if let code = block?.source ?? body.inlineCode(at: range.location),
+           let insert = ChatController.terminalInsertion(from: self, code: code) {
+            actions.insert(insert, at: 0)
         }
         return UIMenu(children: actions)
     }
@@ -381,6 +386,8 @@ final class TimelineCell: UICollectionViewCell, UITextViewDelegate {
         guard !body.isHidden, body.bounds.contains(local),
               let position = body.closestPosition(to: local) else { return nil }
         let index = body.offset(from: body.beginningOfDocument, to: position)
-        return MarkdownCodeBlock(body.textStorage, at: index)?.source
+        if let block = MarkdownCodeBlock(body.textStorage, at: index) { return block.source }
+        guard let character = body.characterRange(at: local) else { return nil }
+        return body.inlineCode(at: body.offset(from: body.beginningOfDocument, to: character.start))
     }
 }

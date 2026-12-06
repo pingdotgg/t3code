@@ -26,9 +26,19 @@ final class ChatController: UIViewController {
         let state = thread?.raw["handoff"]["state"].string
         return state != "departing" && state != "departed"
     }
+    var activeSubscription: RPCSubscription? {
+        guard let workspace, workspace.shellReady, let source = detail?.subscription,
+              source.socketID == workspace.socketID else { return nil }
+        return source
+    }
+    var liveCommands: ChatCommands? {
+        guard canWrite, let activeSubscription else { return nil }
+        return ChatCommands(rpc: rpc, subscription: activeSubscription)
+    }
     private var canOperate: Bool {
-        guard let workspace, workspace.canOperate, detail?.isCached != true else { return false }
-        return thread != nil || workspace.project(project.id)?.raw["archivedAt"] == .null
+        guard let workspace, workspace.canOperate else { return false }
+        if thread != nil { return activeSubscription != nil }
+        return workspace.project(project.id)?.raw["archivedAt"] == .null
     }
     var canManageGoal: Bool { canOperate && canCompose && streamError == nil && connectionMessage == nil }
     private lazy var goal = ThreadGoalBar(chat: self)
@@ -93,7 +103,7 @@ final class ChatController: UIViewController {
     ]))
     private lazy var filesButton = UIBarButtonItem(image: UIImage(named: "t3-files"), primaryAction: UIAction { [weak self] _ in
         guard let self else { return }
-        if threadTools?.showingFiles == true { workspace?.closeTool(from: self) }
+        if threadTools?.activeTool != nil { workspace?.closeTool(from: self) }
         else { files() }
     })
     private lazy var resumeButton = UIBarButtonItem(primaryAction: UIAction { [weak self] _ in
@@ -138,8 +148,8 @@ final class ChatController: UIViewController {
         filesButton.accessibilityLabel = String(localized: "Files")
         filesButton.accessibilityIdentifier = "thread.files"
         filesButton.menu = UIMenu(children: [UIDeferredMenuElement.uncached { [weak self] done in
-            guard let self, let workspace else { done([]); return }
-            done(workspace.menuActions([.files, .changes, .terminal, .browser, .devices], from: self))
+            guard let self else { done([]); return }
+            done([ThreadTools.menu(for: self)])
         }])
         resumeButton.menu = filesButton.menu
         addChild(timeline)
@@ -240,6 +250,10 @@ final class ChatController: UIViewController {
         updateBarButtons()
     }
 
+    func focusComposerIfVisible() {
+        if canCompose, !finding, composer.viewIfLoaded?.window != nil { composer.focus() }
+    }
+
     var showsFilesButton: Bool {
         workspace?.hiddenTool == nil && view.bounds.width >= 370 && environment.permissions.contains("filesystem:read") &&
             workspace?.connected == true && !showingCache
@@ -265,10 +279,16 @@ final class ChatController: UIViewController {
                 resumeButton.accessibilityIdentifier = "thread.resumeTool"
             }
             trailing.append(resumeButton)
-        } else if showsFilesButton { trailing.append(filesButton) }
+        } else if showsFilesButton || threadTools?.activeTool != nil { trailing.append(filesButton) }
         trailing.append(timeline.jumpButton)
         if navigationItem.rightBarButtonItems != trailing { navigationItem.rightBarButtonItems = trailing }
-        let open = threadTools?.showingFiles == true
+        let active = threadTools?.activeTool
+        let tool = active ?? .files
+        if filesButton.accessibilityLabel != tool.label.title {
+            filesButton.image = .workspaceIcon(tool.label.symbol)
+            filesButton.accessibilityLabel = tool.label.title
+        }
+        let open = active != nil
         if filesButton.isSelected != open { filesButton.isSelected = open }
         let closeVisit = workspace?.isMainRoot(self) == true ? visitReturnButton : nil
         let leading = closeVisit ?? (workspace?.hasInspector == true ? showList : nil)
@@ -349,6 +369,8 @@ final class ChatController: UIViewController {
     func stop() {
         subscription?.cancel()
         subscription = nil
+        detail?.subscription = nil
+        prompts.canOperate = false
         history?.cancel()
         history = nil
         loadingHistory = nil
@@ -405,14 +427,13 @@ final class ChatController: UIViewController {
         prompts.workspace = data
         prompts.onOpenURL = { [weak self] in self?.openURL($0) }
         prompts.onOpenThread = { [weak workspace] host, id in workspace?.openThread(id, environmentID: host, linked: true) }
-        prompts.commands = commands
         if environment.permissions.contains("filesystem:write") {
             prompts.writableWorkspace = { [weak self] in self?.cwd }
         }
         prompts.canOperate = canOperate
         guard canWrite else { return }
         timeline.canRewind = { [weak self] item in
-            guard let self, !showingCache, workspace?.connected == true else { return false }
+            guard let self, canOperate else { return false }
             return rewind.canRewind(item, detail: detail, catalog: workspace?.catalog)
         }
         timeline.onRewind = { [weak self] item in
@@ -431,7 +452,7 @@ final class ChatController: UIViewController {
         }
         prompts.upload = { [rpc] in try await ComposerAttachment.upload($0, rpc: rpc) }
         prompts.onImplementPlan = { [weak self] threadID, planID, text in
-            guard let self, let thread, thread.id == threadID else { throw WorkspaceError.unavailable }
+            guard let self, let thread, thread.id == threadID, let commands = liveCommands else { throw WorkspaceError.unavailable }
             guard let selection = composer.selection else { throw WorkspaceError.noModel }
             try await commands.implementPlan(thread: thread, planID: planID, text: text, selection: selection)
             composer.setInteractionMode("default")
@@ -446,7 +467,7 @@ final class ChatController: UIViewController {
             try await startSideChat(from: threadID, submission: submission)
         }
         composer.onInterrupt = { [weak self] in
-            guard let self, let threadID else { throw WorkspaceError.unavailable }
+            guard let self, let threadID, let commands = liveCommands else { throw WorkspaceError.unavailable }
             try await commands.stop(threadID: threadID)
         }
         composer.onSubmit = { [weak self] submission in
@@ -457,6 +478,7 @@ final class ChatController: UIViewController {
 
     private func send(_ submission: DraftSubmission) async throws {
         guard canCompose, canOperate else { throw WorkspaceError.readOnly }
+        let commands = ChatCommands(rpc: rpc, subscription: activeSubscription)
         let attempt: PendingSend
         let created: ThreadSummary?
         if let pending = composer.pendingSend,
@@ -465,11 +487,13 @@ final class ChatController: UIViewController {
             created = thread == nil ? try await data.lookupThread(pending.threadID) : nil
         } else {
             let message = submission.message
+            guard activeSubscription == commands.subscription else { throw RPCSubscription.changed }
             if try await prompts.handleApprovalBeforeSend(text: submission.text, hasAttachments: !message.attachments.isEmpty) {
                 try composer.acknowledge(message)
                 return
             }
             let uploads = try await composer.upload(message.attachments)
+            guard activeSubscription == commands.subscription else { throw RPCSubscription.changed }
             guard canCompose, canOperate else { throw WorkspaceError.readOnly }
             let target: JSON? = thread == nil
                 ? try await commands.launchWorkspace(submission.workspace, project: project, catalog: workspace?.catalog,
@@ -527,7 +551,7 @@ final class ChatController: UIViewController {
     private var outputConversation: OutputConversation? {
         guard let id = threadID, canCompose, canOperate, thread?.archivedAt == nil else { return nil }
         return OutputConversation(threadID: id) { [weak self] text in
-            guard let self, workspace?.chat === self, canCompose, canOperate,
+            guard let self, workspace?.chat === self, canCompose, let commands = liveCommands,
                   let thread, thread.id == id, thread.archivedAt == nil else { throw WorkspaceError.readOnly }
             guard let selection = composer.selection else { throw WorkspaceError.noModel }
             try await commands.send(thread: thread, text: text, selection: selection, delivery: .queue)
@@ -543,18 +567,23 @@ final class ChatController: UIViewController {
     private func subscribeIfNeeded() {
         guard let id = threadID, subscription == nil else { return }
         streamError = nil
-        updateBanner()
+        setConnectionMessage(workspace?.connectionMessage)
+        if detail != nil { updateHeading() }
         subscription = Task { [weak self, data] in
             do {
                 for try await next in await data.thread(id) {
                     guard !Task.isCancelled, let self, threadID == id else { return }
                     apply(next)
                 }
+                guard !Task.isCancelled else { return }
+                self?.streamError = String(localized: "Thread updates stopped. Tap to retry.")
             } catch {
                 guard !Task.isCancelled else { return }
                 self?.streamError = error.localizedDescription
-                self?.updateBanner()
             }
+            self?.detail?.subscription = nil
+            self?.updateBanner()
+            self?.refreshComposer()
         }
     }
 
@@ -569,24 +598,26 @@ final class ChatController: UIViewController {
         let wasWritable = canCompose
         detail = next
         thread = next.thread
+        let subscriptionChanged = old?.subscription != next.subscription
         if old?.isCached != next.isCached { updateBanner() }
         let runningChanged = old?.thread.isRunning != next.thread.isRunning
-        if runningChanged || old?.thread.title != next.thread.title || old?.thread.branch != next.thread.branch {
+        if subscriptionChanged || runningChanged || old?.thread.title != next.thread.title || old?.thread.branch != next.thread.branch {
             updateHeading()
         }
-        if wasWritable != canCompose || runningChanged || old?.supportsSteer != next.supportsSteer || old?.isCached != next.isCached ||
+        if subscriptionChanged || wasWritable != canCompose || runningChanged ||
+            old?.supportsSteer != next.supportsSteer || old?.isCached != next.isCached ||
             old?.thread.modelSelection != next.thread.modelSelection || old?.thread.runtimeMode != next.thread.runtimeMode ||
             old?.thread.interactionMode != next.thread.interactionMode || old?.thread.archivedAt != next.thread.archivedAt ||
             old?.thread.worktreePath != next.thread.worktreePath {
             refreshComposer()
         } else {
             agents.update(detail: next, canOperate: canOperate, catalog: workspace?.catalog)
+            if old?.queuedRuns != next.queuedRuns || old?.queuedItems != next.queuedItems ||
+                old?.thread.activeRunId != next.thread.activeRunId {
+                updateQueue(queue, detail: next)
+            }
         }
-        if old?.isCached == true || (old?.thread.isRunning == true && !next.thread.isRunning) { markVisited() }
-        if wasWritable != canCompose || old?.isCached != next.isCached || old?.supportsSteer != next.supportsSteer ||
-            old?.queuedRuns != next.queuedRuns || old?.queuedItems != next.queuedItems || old?.thread.activeRunId != next.thread.activeRunId {
-            updateQueue(queue, detail: next)
-        }
+        if subscriptionChanged || (old?.thread.isRunning == true && !next.thread.isRunning) { markVisited() }
         if runningChanged { git?.isRunning = next.thread.isRunning }
         if old?.checkpoints != next.checkpoints { git?.update(checkpoints: next.checkpoints) }
         settings?.update(next.thread, sequence: next.sequence)
@@ -648,6 +679,8 @@ final class ChatController: UIViewController {
         let status: String?
         if let bannerMessage {
             status = finding ? bannerMessage : nil
+        } else if detail != nil, activeSubscription == nil {
+            status = String(localized: "Loading thread…")
         } else if !prompts.isHidden {
             status = String(localized: "Needs attention")
         } else {
@@ -730,7 +763,9 @@ final class ChatController: UIViewController {
     func refreshComposer() {
         guard isViewLoaded else { return }
         agents.update(detail: detail, canOperate: canOperate, catalog: workspace?.catalog)
+        prompts.commands = liveCommands ?? commands
         prompts.canOperate = canOperate
+        if let detail { updateQueue(queue, detail: detail) }
         composer.view.isHidden = !canCompose
         let catalog = workspace?.catalog?.forProject(project)
         goal.catalog = catalog
@@ -740,7 +775,7 @@ final class ChatController: UIViewController {
         updateDirectory()
         composer.update(catalog: catalog, selection: choice, isRunning: thread?.isRunning == true,
                         canSend: canCompose && canOperate && thread?.archivedAt == nil &&
-                            (thread == nil ? workspace?.catalogReady == true : detail != nil),
+                            (thread != nil || workspace?.catalogReady == true),
                         catalogReady: workspace?.catalogReady == true,
                         supportsSteer: detail?.supportsSteer, redirectingApproval: prompts.redirectingApproval)
         updateWorkspaceTitle()

@@ -101,7 +101,8 @@ final class ThreadGoalBar: UIStackView {
 
     private func send(_ command: ThreadGoal.Command) {
         // Use the thread's account in Build mode and leave its unsent draft and attachments alone.
-        guard let chat, let thread = chat.detail?.thread, let state = current, state == displayed, state.enabled,
+        guard let chat, let commands = chat.liveCommands, let thread = chat.detail?.thread,
+              let state = current, state == displayed, state.enabled,
               state.goal.supports(command, whileRunning: state.running),
               let selection = catalog?.selection(modelSelection: thread.modelSelection, runtimeMode: thread.runtimeMode,
                                                  interactionMode: "default") else { return }
@@ -109,7 +110,7 @@ final class ThreadGoalBar: UIStackView {
         update()
         Task {
             defer { sending = false; update() }
-            do { try await chat.commands.send(thread: thread, text: command.rawValue, selection: selection, delivery: nil) }
+            do { try await commands.send(thread: thread, text: command.rawValue, selection: selection, delivery: nil) }
             catch { chat.reportFailure(error) }
         }
     }

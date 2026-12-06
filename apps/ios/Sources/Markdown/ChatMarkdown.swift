@@ -312,7 +312,10 @@ private final class MarkdownRenderer {
                 face = UIFont(descriptor: descriptor, size: face.pointSize)
             }
             attributes[.font] = face
-            if traits.contains(.code) { attributes[.foregroundColor] = UIColor(red: 0.8, green: 0.88, blue: 0.95, alpha: 1) }
+            if traits.contains(.code) {
+                attributes[.chatInlineCode] = true
+                attributes[.foregroundColor] = UIColor(red: 0.8, green: 0.88, blue: 0.95, alpha: 1)
+            }
             if traits.contains(.strikethrough) { attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
             if let image = run.imageURL, value == "\u{fffc}" {
                 value = image.lastPathComponent.isEmpty ? image.absoluteString : image.lastPathComponent

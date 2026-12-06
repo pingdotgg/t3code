@@ -51,6 +51,12 @@ struct ComposerModelKey: Hashable, Codable {
 }
 
 final class ModelPickerController: UITableViewController {
+    struct Display: Equatable {
+        var key: ComposerModelKey?
+        var name: String?
+        var checking = false
+    }
+
     private struct Row {
         let provider: ChatProvider
         let model: ChatModel
@@ -61,7 +67,7 @@ final class ModelPickerController: UITableViewController {
     var onRetry: (() -> Void)?
     private var problem: String?
     private var providers: [ChatProvider]?
-    private var selection: ChatSelection?
+    private var selection: Display
     private let recent: [ComposerModelKey]
     private let rpc: RPCClient?
     private var favorites: [ComposerModelKey]
@@ -69,7 +75,7 @@ final class ModelPickerController: UITableViewController {
     private var sections: [(title: String, showProvider: Bool, rows: [Row])] = []
     private let search = NavigationSearchField()
 
-    init(catalog: ProviderCatalog?, selection: ChatSelection?, problem: String?, environment: String, rpc: RPCClient) {
+    init(catalog: ProviderCatalog?, selection: Display, problem: String?, environment: String, rpc: RPCClient) {
         providers = catalog?.providers
         self.problem = problem
         favorites = catalog?.favorites.compactMap(ComposerModelKey.init) ?? []
@@ -81,7 +87,7 @@ final class ModelPickerController: UITableViewController {
 
     init(providers: [ChatProvider], selection: ChatSelection?) {
         self.providers = providers
-        self.selection = selection
+        self.selection = Display(key: selection.map { ComposerModelKey($0.instanceId, $0.model) })
         favorites = []
         recent = []
         rpc = nil
@@ -108,7 +114,7 @@ final class ModelPickerController: UITableViewController {
         filter()
     }
 
-    func update(catalog: ProviderCatalog?, selection: ChatSelection?, problem: String?) {
+    func update(catalog: ProviderCatalog?, selection: Display, problem: String?) {
         let favorites = updating ? self.favorites : catalog?.favorites.compactMap(ComposerModelKey.init) ?? []
         guard providers != catalog?.providers || self.selection != selection || self.favorites != favorites ||
                 self.problem != problem else { return }
@@ -188,6 +194,8 @@ final class ModelPickerController: UITableViewController {
             var content = UIListContentConfiguration.subtitleCell()
             if providers == nil {
                 content.text = problem ?? String(localized: "Loading…")
+            } else if selection.checking {
+                content.text = String(localized: "Checking model…")
             } else {
                 let empty = (search.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 content.text = empty ? String(localized: "No providers available.") : String(localized: "No results")
@@ -209,13 +217,17 @@ final class ModelPickerController: UITableViewController {
         let cell = tableView.dequeueReusableCell(withIdentifier: "model", for: indexPath)
         let group = sections[indexPath.section]
         let row = group.rows[indexPath.row]
-        let selected = row.provider.id == selection?.instanceId && row.model.id == selection?.model
+        let selected = row.key == selection.key
         cell.backgroundColor = .clear
         if selected { cell.accessibilityTraits.insert(.selected) }
         else { cell.accessibilityTraits.remove(.selected) }
         var content = cell.defaultContentConfiguration()
         content.text = row.model.name
         content.secondaryText = group.showProvider ? row.provider.name : nil
+        if selected && selection.checking {
+            content.secondaryText = [content.secondaryText, String(localized: "Checking model…")]
+                .compactMap { $0 }.joined(separator: " · ")
+        }
         content.image = selected ? UIImage(systemName: "checkmark") : row.provider.mark
         content.imageProperties.tintColor = .label
         content.imageProperties.reservedLayoutSize = CGSize(width: 20, height: 20)

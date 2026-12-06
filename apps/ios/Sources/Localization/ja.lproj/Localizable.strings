@@ -149,6 +149,7 @@
 "Automation" = "自動化";
 "Available memory" = "使用可能なメモリ";
 "Back" = "戻る";
+"Back to comparison" = "比較に戻る";
 "Background task" = "バックグラウンドタスク";
 "Background work" = "バックグラウンドの作業";
 "Background work · %lld" = "バックグラウンド処理 · %lld";
@@ -184,6 +185,7 @@
 "Cancel the fresh session" = "新規セッションをキャンセル";
 "Cancel this run?" = "この実行をキャンセルしますか？";
 "Cancelled" = "キャンセル済み";
+"Cannot insert here. Check the terminal and choose Insert in Terminal again." = "ここには挿入できません。ターミナルを確認し、もう一度「ターミナルに挿入」を選んでください。";
 "Category" = "カテゴリ";
 "Change account" = "アカウントを切り替える";
 "Change what %@ shares with the agent?" = "%@ がエージェントと共有する内容を変更しますか？";
@@ -201,9 +203,11 @@
 "Check sign-in or pairing" = "ログインまたはペアリングを確認してください";
 "Check the latest limits." = "最新の上限を確認します。";
 "Check the previous send before changing this draft." = "下書きを変更する前に、前のメッセージが送信されたか確認してください。";
+"Check the prompt. Insert sends text without Return." = "プロンプトを確認してください。「挿入」は Return キーを押さずにテキストを送信します。";
 "Check the repository or pull request in the link." = "リンク先のリポジトリまたはプルリクエストを確認してください。";
 "Check the sign-in fields and try again." = "サインインの入力内容を確認して、もう一度お試しください。";
 "Check the value and try again." = "値を確認して再試行してください。";
+"Checking model…" = "モデルを確認中…";
 "Checking out files" = "ファイルをチェックアウトしています";
 "Checking storage…" = "ストレージを確認中…";
 "Checkpoint" = "チェックポイント";
@@ -354,6 +358,7 @@
 "Could not update provider sign-in." = "プロバイダーのサインイン情報を更新できませんでした。";
 "Could not update threads (%lld)" = "スレッドを更新できませんでした（%lld 件）";
 "Could not upload %@." = "%@ をアップロードできませんでした。";
+"Couldn’t check for active agents." = "作業中のエージェントがいるか確認できませんでした。";
 "Couldn’t complete this request" = "リクエストを完了できませんでした";
 "Couldn’t confirm rewind" = "巻き戻しを確認できませんでした";
 "Couldn’t keep a local copy. Copy your edits or use Save to Files before leaving." = "ローカルにコピーを保存できませんでした。エディタを閉じる前に、編集内容をコピーするか、『「ファイル」に保存』を選んでください。";
@@ -624,6 +629,7 @@
 "Input" = "入力";
 "Insert" = "挿入";
 "Insert at cursor" = "カーソル位置に挿入";
+"Insert in Terminal…" = "ターミナルに挿入…";
 "Insert new line" = "改行を挿入";
 "Installed %@" = "インストール済み %@";
 "Instructions after the move" = "移動後の指示";
@@ -648,6 +654,7 @@
 "Keep Editing" = "編集を続ける";
 "Keep editing" = "編集を続ける";
 "Keep it here" = "ここに残す";
+"Keep on iPhone" = "iPhone に残す";
 "Keep running" = "実行を続ける";
 "Keep server awake while agents work" = "エージェントの作業中はスリープしない";
 "Keep the current draft?" = "現在の下書きを残しますか？";
@@ -694,6 +701,7 @@
 "Loading workflows…" = "ワークフローを読み込んでいます…";
 "Loading…" = "読み込んでいます…";
 "Local" = "ローカル";
+"Local draft. Compare before saving." = "この iPhone の下書きです。保存する前にサーバー上のファイルと比較してください。";
 "Local servers" = "ローカルサーバー";
 "Look up repository" = "リポジトリを検索";
 "Looking up repository…" = "リポジトリを検索しています…";
@@ -1112,6 +1120,7 @@
 "Save damaged file to Files" = "破損したファイルを「ファイル」に保存";
 "Save draft" = "下書きを保存";
 "Save Draft as a Copy…" = "下書きのコピーを保存…";
+"Save draft to Files" = "下書きを「ファイル」に保存";
 "Save earlier damaged backup %lld to Files" = "破損したファイルの以前のバックアップ %lld を「ファイル」に保存";
 "Save earlier text backup %lld to Files" = "以前のテキストのバックアップ %lld を「ファイル」に保存";
 "Save files from %@?" = "%@ からのファイルを保存しますか？";
@@ -1123,6 +1132,7 @@
 "Save or share" = "保存または共有";
 "Save original HTML to Files" = "元の HTML を「ファイル」に保存";
 "Save plan to workspace" = "プランをワークスペースに保存";
+"Save result to Files" = "結果を「ファイル」に保存";
 "Save to Files" = "「ファイル」に保存";
 "Save to workspace…" = "ワークスペースに保存…";
 "Saved %@" = "%@ を保存しました";
@@ -1337,6 +1347,7 @@
 "The browser needs setup on this host." = "このホストでブラウザを設定してください。";
 "The changes are ready for review." = "変更をレビューできるようになりました。";
 "The chat changed. Select the message again." = "スレッドが変更されました。巻き戻すメッセージをもう一度選択してください。";
+"The connection changed. Check the thread and try again." = "接続が変わりました。スレッドを確認してから、もう一度お試しください。";
 "The conversation and code will move. This copy will become read-only." = "会話とコードを移動します。このコピーは読み取り専用になります。";
 "The destination gets this conversation, unpushed commits, and uncommitted changes. This copy becomes read-only." = "スレッドは会話とコードごと移動します。プッシュしていないコミットや未コミットの変更も含まれます。このコピーは読み取り専用になります。";
 "The device lease ended." = "デバイスの利用期間が終了しました。";
@@ -1468,6 +1479,7 @@
 "Thread list" = "スレッド一覧";
 "Thread or prompt link" = "スレッドまたはプロンプトのリンク";
 "Thread settings" = "スレッドの設定";
+"Thread updates stopped. Tap to retry." = "スレッドの更新が停止しました。タップして再試行してください。";
 "Threads" = "スレッド";
 "Time" = "時刻";
 "Time of day" = "時刻";
@@ -1550,6 +1562,7 @@
 "Use default" = "デフォルトを使用";
 "Use desktop or web for the webhook URL and signature settings." = "Webhook URL と署名はデスクトップまたはウェブで設定してください。";
 "Use local branch" = "ローカルブランチを使用";
+"Use one line of visible text." = "表示できる文字だけを使い、1 行で入力してください。";
 "Use project default" = "プロジェクトの既定値を使用";
 "Use request fields such as {{body.issue.title}} in the prompt. Get the webhook URL on desktop or web after saving." = "プロンプトに {{body.issue.title}} などのリクエストフィールドを使えます。保存後、デスクトップまたはウェブで Webhook URL を取得してください。";
 "Use T3 Connect" = "T3 Connect を使う";

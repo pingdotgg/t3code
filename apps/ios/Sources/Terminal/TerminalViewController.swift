@@ -10,7 +10,12 @@ final class TerminalViewController: UIViewController {
     private var selection: String?
     private var opened = false
     private var stopped = false
-    private var writer: TerminalWriter?
+    private var writer: TerminalWriter? {
+        didSet { if oldValue != nil { command?.invalidate() } }
+    }
+    private var attached: TerminalTab?
+    private var command: TerminalCommandReview?
+    var isReviewingCommand: Bool { command != nil }
     private var metadata: Task<Void, Never>?
     private var attachment: Task<Void, Never>?
     private var connection: Task<Void, Never>?
@@ -71,7 +76,14 @@ final class TerminalViewController: UIViewController {
         notice.directionalLayoutMargins = .init(top: 0, leading: 10, bottom: 0, trailing: 10)
 
         surface.alpha = 0
-        surface.onInput = { [weak self] text, reply in self?.writer?.write(text, reply: reply) }
+        if navigationController is ThreadTools {
+            let buttons = ThreadTools.keyboardButtons("terminal") { [weak self] in self }
+            surface.addToolKeys(buttons.tools, buttons.thread)
+        }
+        surface.onInput = { [weak self] text, reply in
+            guard let self, reply || command == nil else { return }
+            writer?.write(text, as: reply ? .reply : .keys)
+        }
         surface.onPaste = { [weak self] in self?.pasteText() }
         surface.onSelectText = { [weak self] text in
             guard let self else { return }
@@ -115,6 +127,8 @@ final class TerminalViewController: UIViewController {
 
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
+        command?.removeFromSuperview()
+        command = nil
         disconnect()
     }
 
@@ -213,9 +227,10 @@ final class TerminalViewController: UIViewController {
         let method = canOperate ? "terminal.attach" : "terminal.observe"
         attachment = Task { [weak self, rpc, parameters] in
             do {
-                for try await event in try await rpc.stream(method, parameters) {
+                let events = try await rpc.stream(method, parameters) { ($0, $1) }
+                for try await (event, subscription) in events {
                     guard !Task.isCancelled else { return }
-                    self?.receive(event, id: id)
+                    self?.receive(event, id: id, subscription: subscription)
                 }
             } catch {
                 if !Task.isCancelled {
@@ -226,7 +241,7 @@ final class TerminalViewController: UIViewController {
         }
     }
 
-    private func receive(_ event: JSON, id: String) {
+    private func receive(_ event: JSON, id: String, subscription: RPCSubscription) {
         switch event["type"] {
         case "snapshot", "restarted":
             let snapshot = event["snapshot"]
@@ -250,7 +265,8 @@ final class TerminalViewController: UIViewController {
                 if snapshot["supportsConditionalWrites"].bool == true, snapshot["pid"].int != nil {
                     destination["expectedPid"] = snapshot["pid"]
                 }
-                writer = TerminalWriter(rpc: rpc, target: destination) { [weak self] error in
+                attached = TerminalTab(snapshot, threadID: sessions.threadID)
+                writer = TerminalWriter(rpc: rpc, target: destination, subscription: subscription) { [weak self] error in
                     self?.show(error.localizedDescription, action: String(localized: "Retry"))
                 }
                 show(nil)
@@ -331,8 +347,15 @@ final class TerminalViewController: UIViewController {
     }
 
     private func updateControls() {
-        surface.isWritable = writer != nil
-        keyboard.isEnabled = writer != nil
+        if let command, let writer {
+            if let attached, let chat = command.chat, command.writer == nil {
+                command.attach(writer, tab: attached, machine: chat.machineName)
+                surface.showPrompt()
+            }
+            if !canInsert(command) { command.invalidate() }
+        }
+        surface.isWritable = writer != nil && command == nil
+        keyboard.isEnabled = surface.isWritable
         navigationItem.title = sessions.tabs.first(where: { $0.id == selection })?.label ?? String(localized: "Terminal")
         var choices = sessions.tabs.map { tab in
             UIAction(
@@ -384,7 +407,7 @@ final class TerminalViewController: UIViewController {
                 self?.surface.selectText()
             },
         ]
-        if writer != nil {
+        if surface.isWritable {
             actions.append(
                 UIAction(title: String(localized: "Paste"), image: UIImage(systemName: "doc.on.clipboard")) { [weak self] _ in
                     self?.pasteText()
@@ -428,6 +451,39 @@ final class TerminalViewController: UIViewController {
                 self?.show(error.localizedDescription, action: String(localized: "Retry"))
             }
         }
+    }
+
+    func review(_ code: String, from chat: ChatController, socket: Int) {
+        loadViewIfNeeded()
+        guard command == nil else { return }
+        let review = TerminalCommandReview(code, chat: chat, socket: socket)
+        command = review
+        stack.addArrangedSubview(review)
+        review.cancel.addAction(UIAction { [weak self] _ in self?.endReview() }, for: .primaryActionTriggered)
+        review.insert.addAction(UIAction { [weak self, weak review] _ in
+            guard let self, let review, command === review, let text = review.line else { return }
+            guard canInsert(review), view.window != nil else { review.invalidate(); return }
+            writer?.write(text, as: .insertion)
+            endReview()
+            surface.focus()
+        }, for: .primaryActionTriggered)
+        updateControls()
+    }
+
+    private func canInsert(_ review: TerminalCommandReview) -> Bool {
+        guard let chat = review.chat, let writer, let attached else { return false }
+        return writer === review.writer && writer.checksProcess && writer.subscription.socketID == review.socket
+            && attached.running && attached.id == selection && attached.cwd.utf8.elementsEqual(cwd.utf8)
+            && attached.worktreePath == worktreePath && chat.thread?.worktreePath == worktreePath
+            && chat.terminalSocket == review.socket && chat.rpc === rpc && chat.threadID == sessions.threadID
+            && chat.cwd.utf8.elementsEqual(cwd.utf8) && navigationController?.topViewController === self
+            && (navigationController as? ThreadTools)?.activeSource === chat
+    }
+
+    private func endReview() {
+        command?.removeFromSuperview()
+        command = nil
+        updateControls()
     }
 
     private func pasteText() {

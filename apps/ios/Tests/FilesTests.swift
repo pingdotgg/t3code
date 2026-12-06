@@ -216,9 +216,8 @@ final class FilesTests: XCTestCase {
         XCTAssertEqual(payload["repair"]["expectedBytesSha256"],
                        "24a291c9ebab9ed3b11c62b575c9383a8d1a5522efac5a6affcdb58c7b3d491b")
         let repaired = WorkspaceDocument(saved: draft.text, using: damage.writes)
-        XCTAssertTrue(repaired.writes.conditional)
-        let copy = try XCTUnwrap(repaired.writes.copy(draft, cwd: "/repo", path: "copy.txt"))
-        XCTAssertEqual(copy["create"]["contents"].string, "\u{feff}A�B")
+        XCTAssertTrue(repaired.writes.createOnly)
+        XCTAssertEqual(repaired.bytes, Data("\u{feff}A�B".utf8))
         response["truncated"] = true
         XCTAssertThrowsError(try DamagedFile(response))
         response["truncated"] = false

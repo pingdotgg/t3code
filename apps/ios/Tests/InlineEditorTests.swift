@@ -129,6 +129,26 @@ final class InlineEditorTests: XCTestCase {
         XCTAssertNotNil(draft.saveIssue(retainingBOM: false))
     }
 
+    func testTypingDuringSaveSurvivesConfirmationAndUsesTheNewBaseline() throws {
+        let saved = try WorkspaceDocument([
+            "contents": "sent", "byteLength": 7, "truncated": false, "supportsConditionalWrite": true,
+        ])
+        var draft = FileEdits.Draft(original: "before", text: "sent")
+        _ = try draft.keepBackup(Data("before".utf8), repairing: false)
+        draft.text = "sent and still typing"
+        draft.confirm(saved, keepingCopies: false)
+        XCTAssertNil(draft.backup)
+        let offline = try JSONDecoder().decode(FileEdits.Draft.self, from: JSONEncoder().encode(draft))
+        XCTAssertEqual(offline.draftExport(using: nil).bytes, Data("\u{feff}sent and still typing".utf8))
+        XCTAssertTrue(draft.needsRecovery(against: saved))
+        guard case .write(let next) = saved.save(draft, cwd: "/project", path: "main.swift") else {
+            return XCTFail("The next save should compare against the version the host accepted")
+        }
+        XCTAssertEqual(next["contents"], "sent and still typing")
+        draft.text = "sent"
+        XCTAssertFalse(draft.needsRecovery(against: saved))
+    }
+
     func testLostReplyAndRelaunchRecognizeOnlyAnExactCompleteCopy() throws {
         var draft = FileEdits.Draft(original: "before", text: "café\r\n")
         XCTAssertTrue(try draft.keepBackup(Data("before".utf8), repairing: false))

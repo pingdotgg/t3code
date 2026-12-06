@@ -65,6 +65,23 @@ struct TerminalTabs {
 }
 
 enum TerminalInput {
+    private static let limit = 65_536
+
+    // Keep the reviewed line in one write. Never strip or replace characters on its way to the PTY.
+    static func canInsert(_ text: String) -> Bool {
+        guard text.utf16.count <= limit, text.utf8.contains(where: { $0 != 32 }) else { return false }
+        return text.unicodeScalars.allSatisfy { scalar in
+            if scalar == " " { return true }
+            switch scalar.properties.generalCategory {
+            case .control, .format, .lineSeparator, .paragraphSeparator, .spaceSeparator,
+                 .privateUse, .unassigned, .surrogate:
+                return false
+            default:
+                return !scalar.properties.isDefaultIgnorableCodePoint
+            }
+        }
+    }
+
     static func paste(_ text: String) -> String {
         text.replacingOccurrences(of: #"[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]"#, with: " ", options: .regularExpression)
             .replacingOccurrences(of: "\r\n", with: "\r")
@@ -86,7 +103,6 @@ enum TerminalInput {
 
     // The RPC limit counts JavaScript UTF-16 units. Splitting on a scalar keeps pairs intact.
     static func chunks(_ text: String) -> [String] {
-        let limit = 65_536
         guard text.utf16.count > limit else { return [text] }
         var result: [String] = []
         var chunk = ""
@@ -109,33 +125,39 @@ enum TerminalInput {
 // One writer per live PTY. Batch pending keystrokes while the last write crosses the network.
 @MainActor
 final class TerminalWriter {
+    enum Input { case keys, reply, insertion }
+
+    let subscription: RPCSubscription
+    var checksProcess: Bool { (target["expectedPid"].int ?? 0) > 0 }
     private let rpc: RPCClient
     private let target: JSON
     private let onError: (Error) -> Void
-    private var pending: [(text: String, reply: Bool)] = []
+    private var pending: [(text: String, kind: Input)] = []
     private var task: Task<Void, Never>?
 
-    init(rpc: RPCClient, target: JSON, onError: @escaping (Error) -> Void) {
+    init(rpc: RPCClient, target: JSON, subscription: RPCSubscription, onError: @escaping (Error) -> Void) {
         self.rpc = rpc
         self.target = target
+        self.subscription = subscription
         self.onError = onError
     }
 
     deinit { task?.cancel() }
 
-    func write(_ text: String, reply: Bool = false) {
+    func write(_ text: String, as kind: Input) {
         guard !text.isEmpty else { return }
-        if !reply, pending.last?.reply == false {
+        if kind == .insertion, !checksProcess || !TerminalInput.canInsert(text) { return }
+        if kind == .keys, pending.last?.kind == .keys {
             pending[pending.count - 1].text += text
         } else {
-            pending.append((text, reply))
+            pending.append((text, kind))
         }
         guard task == nil else { return }
-        task = Task { [weak self, rpc, target] in
+        task = Task { [weak self, rpc, target, subscription] in
             defer { self?.task = nil }
             do {
                 while self?.pending.isEmpty == false, let next = self?.pending.removeFirst() {
-                    try await Self.send(next.text, reply: next.reply, rpc: rpc, target: target)
+                    try await Self.send(next.text, reply: next.kind == .reply, rpc: rpc, target: target, subscription: subscription)
                 }
             } catch {
                 self?.pending.removeAll()
@@ -144,7 +166,8 @@ final class TerminalWriter {
         }
     }
 
-    private nonisolated static func send(_ text: String, reply: Bool, rpc: RPCClient, target: JSON) async throws {
+    private nonisolated static func send(_ text: String, reply: Bool, rpc: RPCClient, target: JSON,
+                                         subscription: RPCSubscription) async throws {
         try Task.checkCancellation()
         let chunks = TerminalInput.chunks(text)
         var request = target
@@ -156,7 +179,7 @@ final class TerminalWriter {
                 if chunks.count > 1 {
                     request["plainWrite"] = index == 0 ? "start" : index == chunks.count - 1 ? "end" : "continue"
                 }
-                _ = try await rpc.call("terminal.write", request)
+                _ = try await rpc.call("terminal.write", request, whileActive: subscription)
             }
         } catch {
             if request["plainWrite"] != .null {

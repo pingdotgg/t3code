@@ -149,6 +149,7 @@
 "Automation" = "Автоматизация";
 "Available memory" = "Доступная память";
 "Back" = "Назад";
+"Back to comparison" = "Вернуться к сравнению";
 "Background task" = "Фоновая задача";
 "Background work" = "Фоновая работа";
 "Background work · %lld" = "Фоновые задачи · %lld";
@@ -184,6 +185,7 @@
 "Cancel the fresh session" = "Отменить новый сеанс";
 "Cancel this run?" = "Отменить этот запуск?";
 "Cancelled" = "Отменён";
+"Cannot insert here. Check the terminal and choose Insert in Terminal again." = "Сюда нельзя вставить текст. Проверьте терминал и снова выберите «Вставить в Терминал».";
 "Category" = "Категория";
 "Change account" = "Сменить аккаунт";
 "Change what %@ shares with the agent?" = "Изменить данные, которыми сервер %@ делится с агентом?";
@@ -201,9 +203,11 @@
 "Check sign-in or pairing" = "Проверьте вход в аккаунт или сопряжение";
 "Check the latest limits." = "Проверьте текущие лимиты.";
 "Check the previous send before changing this draft." = "Перед изменением черновика проверьте, отправилось ли предыдущее сообщение.";
+"Check the prompt. Insert sends text without Return." = "Проверьте приглашение командной строки. Кнопка «Вставить» отправляет текст без нажатия Return.";
 "Check the repository or pull request in the link." = "Проверьте репозиторий или пул-реквест в ссылке.";
 "Check the sign-in fields and try again." = "Проверьте данные для входа и повторите попытку.";
 "Check the value and try again." = "Проверьте значение и повторите попытку.";
+"Checking model…" = "Проверка модели…";
 "Checking out files" = "Извлечение файлов";
 "Checking storage…" = "Проверка хранилища…";
 "Checkpoint" = "Контрольная точка";
@@ -354,6 +358,7 @@
 "Could not update provider sign-in." = "Не удалось обновить данные для входа у провайдера.";
 "Could not update threads (%lld)" = "Не удалось обновить треды (%lld)";
 "Could not upload %@." = "Не удалось отправить %@.";
+"Couldn’t check for active agents." = "Не удалось проверить, есть ли активные агенты.";
 "Couldn’t complete this request" = "Не удалось выполнить запрос";
 "Couldn’t confirm rewind" = "Не удалось подтвердить откат";
 "Couldn’t keep a local copy. Copy your edits or use Save to Files before leaving." = "Не удалось сохранить локальную копию. Перед выходом скопируйте правки или выберите „Сохранить в «Файлы»“.";
@@ -624,6 +629,7 @@
 "Input" = "Ввод";
 "Insert" = "Вставить";
 "Insert at cursor" = "Вставить в позицию курсора";
+"Insert in Terminal…" = "Вставить в Терминал…";
 "Insert new line" = "Вставить перенос строки";
 "Installed %@" = "Установлена версия %@";
 "Instructions after the move" = "Инструкции после переноса";
@@ -648,6 +654,7 @@
 "Keep Editing" = "Продолжить редактирование";
 "Keep editing" = "Продолжить редактирование";
 "Keep it here" = "Оставить здесь";
+"Keep on iPhone" = "Оставить на iPhone";
 "Keep running" = "Продолжить выполнение";
 "Keep server awake while agents work" = "Не давать уснуть, пока работают агенты";
 "Keep the current draft?" = "Сохранить текущий черновик?";
@@ -694,6 +701,7 @@
 "Loading workflows…" = "Загрузка воркфлоу…";
 "Loading…" = "Загрузка…";
 "Local" = "Локально";
+"Local draft. Compare before saving." = "Локальный черновик. Сравните версии перед сохранением.";
 "Local servers" = "Локальные серверы";
 "Look up repository" = "Найти репозиторий";
 "Looking up repository…" = "Поиск репозитория…";
@@ -1112,6 +1120,7 @@
 "Save damaged file to Files" = "Сохранить повреждённый файл в «Файлы»";
 "Save draft" = "Сохранить черновик";
 "Save Draft as a Copy…" = "Сохранить копию черновика…";
+"Save draft to Files" = "Сохранить черновик в «Файлы»";
 "Save earlier damaged backup %lld to Files" = "Сохранить предыдущую копию № %lld повреждённого файла в «Файлы»";
 "Save earlier text backup %lld to Files" = "Сохранить предыдущую копию текста № %lld в «Файлы»";
 "Save files from %@?" = "Сохранить файлы с сервера %@?";
@@ -1123,6 +1132,7 @@
 "Save or share" = "Сохранить или поделиться";
 "Save original HTML to Files" = "Сохранить исходный HTML в «Файлы»";
 "Save plan to workspace" = "Сохранить план в рабочую область";
+"Save result to Files" = "Сохранить результат в «Файлы»";
 "Save to Files" = "Сохранить в «Файлы»";
 "Save to workspace…" = "Сохранить в рабочую область…";
 "Saved %@" = "Сохранено %@";
@@ -1337,6 +1347,7 @@
 "The browser needs setup on this host." = "Настройте браузер на этом хосте.";
 "The changes are ready for review." = "Изменения готовы к проверке.";
 "The chat changed. Select the message again." = "Тред изменился. Выберите сообщение, чтобы откатиться снова.";
+"The connection changed. Check the thread and try again." = "Подключение изменилось. Проверьте тред и попробуйте ещё раз.";
 "The conversation and code will move. This copy will become read-only." = "Чат и код будут перенесены. Эта копия станет доступна только для чтения.";
 "The destination gets this conversation, unpushed commits, and uncommitted changes. This copy becomes read-only." = "Тред переносится вместе с перепиской и кодом, включая неотправленные коммиты и незакоммиченные изменения. Эта копия станет доступной только для чтения.";
 "The device lease ended." = "Срок аренды устройства истёк.";
@@ -1468,6 +1479,7 @@
 "Thread list" = "Список тредов";
 "Thread or prompt link" = "Ссылка на тред или промпт";
 "Thread settings" = "Настройки треда";
+"Thread updates stopped. Tap to retry." = "Тред перестал обновляться. Нажмите, чтобы повторить.";
 "Threads" = "Треды";
 "Time" = "Время";
 "Time of day" = "Время суток";
@@ -1550,6 +1562,7 @@
 "Use default" = "По умолчанию";
 "Use desktop or web for the webhook URL and signature settings." = "Настройте URL вебхука и подпись в настольном приложении или веб-версии.";
 "Use local branch" = "Использовать локальную ветку";
+"Use one line of visible text." = "Используйте одну строку видимого текста.";
 "Use project default" = "Использовать настройки проекта";
 "Use request fields such as {{body.issue.title}} in the prompt. Get the webhook URL on desktop or web after saving." = "Используйте в запросе поля вроде {{body.issue.title}}. После сохранения получите URL вебхука в настольном приложении или веб-версии.";
 "Use T3 Connect" = "Использовать T3 Connect";

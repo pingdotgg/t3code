@@ -392,6 +392,39 @@ final class WorkspaceNavigationTests: XCTestCase, UINavigationControllerDelegate
     }
 
     @MainActor
+    func testReturningToAThreadKeepsItsToolsOnlyInTheSameCheckout() async throws {
+        guard #available(iOS 26, *) else { throw XCTSkip("Inspector columns require iOS 26.") }
+        try await withDraft { workspace, _, draft in
+            @MainActor func select(_ id: String, path: String = "/project") -> ChatController {
+                var thread = ThreadSummary(id: id, projectId: draft.project.id, title: id)
+                thread.worktreePath = path
+                let chat = ChatController(workspace: workspace, project: draft.project, thread: thread)
+                workspace.showChat(chat, linked: false)
+                return chat
+            }
+            let first = select("one")
+            let editor = UIViewController()
+            workspace.showTool(.files) { editor }
+            await layout(workspace)
+            let tools = try XCTUnwrap(first.threadTools)
+            _ = select("two")
+            await layout(workspace)
+            XCTAssertNil(editor.viewIfLoaded?.window)
+            XCTAssertNil(tools.activeSource)
+            let returned = select("one")
+            await layout(workspace)
+            XCTAssertTrue(returned.threadTools === tools)
+            XCTAssertTrue(tools.activeSource === returned)
+            XCTAssertNotNil(editor.viewIfLoaded?.window)
+            _ = select("two")
+            let moved = select("one", path: "/other")
+            await layout(workspace)
+            XCTAssertNil(moved.threadTools)
+            XCTAssertNil(editor.viewIfLoaded?.window)
+        }
+    }
+
+    @MainActor
     func testWideLinkedThreadsShareOneStackAndKeepSeparateDrafts() async throws {
         try await withDraft { workspace, nav, draft in
             @MainActor func page(_ id: String) -> ChatController {

@@ -868,6 +868,7 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
         let cell = collectionView.cellForItem(at: indexPath) as? TimelineCell
         if cell?.hitsCodeAccessory(at: point, in: collectionView) == true { return nil }
         let code = cell?.code(at: point, in: collectionView)
+        let insert = code.flatMap { ChatController.terminalInsertion(from: collectionView, code: $0) }
         let selectable = row.body(in: items) != nil
         let title = item.createdAt?.formatted(date: .abbreviated, time: .shortened) ?? ""
         return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
@@ -878,6 +879,7 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
                 })
             }
             if let code {
+                if let insert { actions.append(insert) }
                 actions.append(UIAction(title: String(localized: "Copy code"), image: UIImage(systemName: "chevron.left.forwardslash.chevron.right")) { _ in
                     UIPasteboard.general.string = code
                 })

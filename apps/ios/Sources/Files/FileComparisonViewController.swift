@@ -64,6 +64,12 @@ struct FileBackup: Equatable, Sendable {
     let label: String?
     let bytes: Data
 
+    fileprivate static func source(_ text: String, label: String, hasBOM: Bool) -> FileBackup {
+        let prefix = hasBOM && !text.utf8.starts(with: WorkspaceDocument.bom) ? WorkspaceDocument.bom : Data()
+        let bytes = prefix + Data(text.utf8)
+        return FileBackup(title: String(localized: "Save to Files"), label: label, bytes: bytes)
+    }
+
     private var version: String {
         SHA256.hash(data: bytes).prefix(5).map { String(format: "%02x", $0) }.joined()
     }
@@ -95,8 +101,8 @@ struct FileBackup: Equatable, Sendable {
 }
 
 extension FileEdits.Draft {
-    var draftExport: FileBackup {
-        FileBackup(title: String(localized: "Save to Files"), label: "draft", bytes: Data(text.utf8))
+    func draftExport(using writes: FileWriteOptions?) -> FileBackup {
+        .source(text, label: "draft", hasBOM: writes?.hasBOM ?? hasBOM ?? (backup?.starts(with: WorkspaceDocument.bom) == true))
     }
 
     var backupExports: [FileBackup] {
@@ -122,14 +128,14 @@ extension FileEdits.Draft {
             + backupExports.filter { $0.bytes != damage.bytes }
     }
 
-    @MainActor func exportDraft(path: String, from page: UIViewController, recovering: Bool = false) {
-        let copy = draftExport
+    @MainActor func exportDraft(path: String, using writes: FileWriteOptions?, from page: UIViewController, recovering: Bool = false) {
+        let copy = draftExport(using: writes)
         let name = recovering || backup != nil ? copy.filename(for: path) : path
         exportCopies([(name, copy.bytes)], from: page)
     }
 
-    @MainActor func exportAll(path: String, damage: DamagedFile? = nil, from page: UIViewController) {
-        let draft = draftExport
+    @MainActor func exportAll(path: String, using writes: FileWriteOptions?, damage: DamagedFile? = nil, from page: UIViewController) {
+        let draft = draftExport(using: damage?.writes ?? writes)
         let copies = damage.map(repairExports) ?? backupExports
         let distinct = [draft] + copies.filter { $0.bytes != draft.bytes }
         exportCopies(distinct.map { ($0.filename(for: path), $0.bytes) }, from: page)
@@ -140,7 +146,7 @@ final class FileComparisonViewController: UITableViewController {
     private typealias Choice = FileComparison.Choice
 
     private enum Row: Sendable, Equatable {
-        case instructions, damage, result, exportAll, saveCopy
+        case instructions, damage, result, exportAll, saveCopy, saveDraft, saveResult
         case export(FileBackup)
         case choice(Choice)
         case line(Int, Choice?, FileComparison.Line, String)
@@ -148,6 +154,8 @@ final class FileComparisonViewController: UITableViewController {
 
     private let path: String
     private let folder: String
+    private let draft: String
+    private let writes: FileWriteOptions
     enum Mode {
         case inspect
         case merge((FileComparisonViewController, String) -> Void)
@@ -157,6 +165,12 @@ final class FileComparisonViewController: UITableViewController {
     var saveCopy: ((FileComparisonViewController, FileCopyViewController.Contents) -> Void)?
     private var canResolve: Bool { if case .merge = mode { return true }; return false }
     private var canCopyResult: Bool { canResolve && !choices.contains(nil) && choices.contains { $0 != .draft } }
+    private var saveRows: [Row] {
+        var rows: [Row] = saveCopy == nil ? [] : [.saveCopy]
+        if canCopyResult { rows.append(.saveResult) }
+        rows.append(.saveDraft)
+        return rows
+    }
     private var firstChangeSection: Int { if case .repair = mode { return 1 }; return 0 }
     private var comparison = FileComparison(server: "", draft: "")
     var previewChanges: String? {
@@ -172,9 +186,11 @@ final class FileComparisonViewController: UITableViewController {
     private lazy var action = UIBarButtonItem(title: nil, style: .done, target: self, action: #selector(advance))
     private lazy var codeFont = currentFont()
 
-    init(path: String, folder: String, checkout: String, server: String, draft: String, mode: Mode) {
+    init(path: String, folder: String, checkout: String, server: String, draft: String, writes: FileWriteOptions, mode: Mode) {
         self.path = path
         self.folder = folder
+        self.draft = draft
+        self.writes = writes
         self.mode = mode
         super.init(style: .plain)
         title = (path as NSString).lastPathComponent
@@ -197,10 +213,10 @@ final class FileComparisonViewController: UITableViewController {
             comparison = diff
             self.sections = sections
             if case let .repair(damage, draft, _) = mode {
-                self.sections.insert(saveCopy == nil ? [.damage, .exportAll] : [.damage, .saveCopy, .exportAll], at: 0)
+                self.sections.insert([.damage] + saveRows + [.exportAll], at: 0)
                 self.sections.append(draft.repairExports(damage).map(Row.export))
-            } else if saveCopy != nil, !sections.isEmpty {
-                self.sections[0].insert(.saveCopy, at: 0)
+            } else if !sections.isEmpty {
+                self.sections[0].insert(contentsOf: saveRows, at: 0)
             }
             choices = Array(repeating: nil, count: diff.changes.count)
             task = nil
@@ -448,6 +464,10 @@ final class FileComparisonViewController: UITableViewController {
             if row == .saveCopy {
                 content.image = UIImage(systemName: "plus.square.on.square")
                 content.text = canCopyResult ? String(localized: "Save a Copy…") : String(localized: "Save Draft as a Copy…")
+            } else if row == .saveDraft {
+                content.text = String(localized: "Save draft to Files")
+            } else if row == .saveResult {
+                content.text = String(localized: "Save result to Files")
             } else if case let .export(copy) = row {
                 content.text = copy.title
                 content.secondaryText = copy.detail
@@ -472,7 +492,7 @@ final class FileComparisonViewController: UITableViewController {
 
     private func isExport(_ row: Row) -> Bool {
         if case .export = row { return true }
-        return row == .exportAll || row == .saveCopy
+        return row == .exportAll || row == .saveCopy || row == .saveDraft || row == .saveResult
     }
 
     override func tableView(_ tableView: UITableView, willSelectRowAt indexPath: IndexPath) -> IndexPath? {
@@ -483,37 +503,48 @@ final class FileComparisonViewController: UITableViewController {
 
     override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         let index = indexPath.section
-        if sections[index][indexPath.row] == .saveCopy {
-            tableView.deselectRow(at: indexPath, animated: true)
+        let row = sections[index][indexPath.row]
+        tableView.deselectRow(at: indexPath, animated: isExport(row))
+        switch row {
+        case .saveCopy:
             guard let saveCopy else { return }
             if canCopyResult {
                 withResult { page, text in saveCopy(page, .comparison(result: text)) }
             } else {
                 saveCopy(self, canResolve ? .comparison(result: nil) : .draft)
             }
-            return
-        }
-        if sections[index][indexPath.row] == .exportAll, case let .repair(damage, draft, _) = mode {
-            tableView.deselectRow(at: indexPath, animated: true)
-            draft.exportAll(path: path, damage: damage, from: self)
-            return
-        }
-        if case let .export(copy) = sections[index][indexPath.row] {
-            tableView.deselectRow(at: indexPath, animated: true)
+        case .saveDraft:
+            FileBackup.source(draft, label: "draft", hasBOM: writes.hasBOM).export(path: path, from: self)
+        case .saveResult:
+            withResult { page, text in
+                FileBackup.source(text, label: "result", hasBOM: page.writes.hasBOM).export(path: page.path, from: page)
+            }
+        case .exportAll:
+            guard case let .repair(damage, draft, _) = mode else { return }
+            draft.exportAll(path: path, using: writes, damage: damage, from: self)
+        case .export(let copy):
             copy.export(path: path, from: self)
-            return
+        case .choice(let choice):
+            if canResolve, task == nil, choices[index] != choice { select(choice, in: index) }
+        default: break
         }
-        guard canResolve, task == nil, case .choice(let choice) = sections[index][indexPath.row] else { return }
-        tableView.deselectRow(at: indexPath, animated: false)
-        guard choices[index] != choice else { return }
+    }
+
+    private func select(_ choice: Choice, in index: Int) {
+        tableView.tableHeaderView = nil
         if choices[index] != .both, choice != .both {
+            let hadResult = canCopyResult
             let previousOffsets = resultOffsets
             choices[index] = choice
             updateChoices()
+            if hadResult != canCopyResult {
+                reloadSaveRows()
+                return
+            }
             let visible = tableView.indexPathsForVisibleRows ?? []
             tableView.reconfigureRows(at: visible.filter { path in
                 let section = path.section
-                return section == index || sections[section][path.row] == .saveCopy
+                return section == index
                     || (choices[section] == .both && previousOffsets[section] != resultOffsets[section])
             })
             return
@@ -521,22 +552,28 @@ final class FileComparisonViewController: UITableViewController {
         action.isEnabled = false
         tableView.isUserInteractionEnabled = false
         task = Task { [weak self, comparison] in
-            var rows = await Self.rows(in: comparison, index: index, canResolve: true, combined: choice == .both)
+            let rows = await Self.rows(in: comparison, index: index, canResolve: true, combined: choice == .both)
             guard let self, !Task.isCancelled else { return }
             task = nil
-            if index == 0, saveCopy != nil { rows.insert(.saveCopy, at: 0) }
             sections[index] = rows
             choices[index] = choice
             updateChoices()
             tableView.isUserInteractionEnabled = true
-            tableView.reloadData()
-            if let row = rows.firstIndex(of: .choice(choice)) {
+            reloadSaveRows()
+            if let row = sections[index].firstIndex(of: .choice(choice)) {
                 let selected = IndexPath(row: row, section: index)
-                let target = choice == .both && rows.first == .saveCopy ? IndexPath(row: 0, section: index) : selected
+                let target = choice == .both && index == 0 ? IndexPath(row: 0, section: index) : selected
                 tableView.scrollToRow(at: target, at: choice == .both ? .top : .none, animated: false)
                 UIAccessibility.post(notification: .layoutChanged, argument: tableView.cellForRow(at: selected))
             }
         }
+    }
+
+    private func reloadSaveRows() {
+        // A choice in any section can make the result available at the top.
+        let previous = sections[0].prefix(while: isExport).count
+        sections[0].replaceSubrange(..<previous, with: saveRows)
+        tableView.reloadData()
     }
 
     override func tableView(_ tableView: UITableView, contextMenuConfigurationForRowAt indexPath: IndexPath,

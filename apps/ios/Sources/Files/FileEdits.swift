@@ -42,6 +42,8 @@ actor FileEdits {
     struct Draft: Codable, Sendable {
         private(set) var baseline: String
         var text: String
+        // An offline export can outlive the document that supplied the encoding.
+        var hasBOM: Bool?
         var position: SourcePosition?
         private(set) var backup: Data?
         private(set) var textBackup: Data?
@@ -52,7 +54,7 @@ actor FileEdits {
         // Value copies share a revision until one changes its recovery bytes.
         fileprivate var revision = UUID()
         private enum CodingKeys: String, CodingKey {
-            case baseline, text, position, backup, textBackup, repairBackup, previousBackups, path
+            case baseline, text, hasBOM, position, backup, textBackup, repairBackup, previousBackups, path
         }
 
         fileprivate mutating func takeCopies() -> Copies {
@@ -75,6 +77,17 @@ actor FileEdits {
         mutating func merge(_ merged: String, against original: String) {
             baseline = digest(original)
             text = merged
+        }
+
+        // A reply confirms the submitted version. Typing and Undo can change
+        // the live draft while the request is in flight.
+        mutating func confirm(_ saved: WorkspaceDocument, keepingCopies: Bool) {
+            baseline = digest(saved.text)
+            hasBOM = saved.writes.hasBOM
+            if !keepingCopies, backup != nil {
+                _ = takeCopies()
+                revision = UUID()
+            }
         }
 
         mutating func clearPreviousBackups() {

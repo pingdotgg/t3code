@@ -149,6 +149,7 @@
 "Automation" = "Automatisering";
 "Available memory" = "Tillgängligt minne";
 "Back" = "Tillbaka";
+"Back to comparison" = "Tillbaka till jämförelsen";
 "Background task" = "Bakgrundsuppgift";
 "Background work" = "Bakgrundsarbete";
 "Background work · %lld" = "Bakgrundsarbete · %lld";
@@ -184,6 +185,7 @@
 "Cancel the fresh session" = "Avbryt den nya sessionen";
 "Cancel this run?" = "Avbryta den här körningen?";
 "Cancelled" = "Avbruten";
+"Cannot insert here. Check the terminal and choose Insert in Terminal again." = "Det går inte att infoga här. Kontrollera terminalen och välj ”Infoga i Terminal” igen.";
 "Category" = "Kategori";
 "Change account" = "Byt konto";
 "Change what %@ shares with the agent?" = "Ändra vad %@ delar med agenten?";
@@ -201,9 +203,11 @@
 "Check sign-in or pairing" = "Kontrollera inloggning eller parkoppling";
 "Check the latest limits." = "Kontrollera aktuella gränser.";
 "Check the previous send before changing this draft." = "Kontrollera att det förra meddelandet skickades innan du ändrar utkastet.";
+"Check the prompt. Insert sends text without Return." = "Kontrollera kommandoprompten. När du väljer ”Infoga” skickas texten utan att returtangenten trycks ned.";
 "Check the repository or pull request in the link." = "Kontrollera arkivet eller pull requesten i länken.";
 "Check the sign-in fields and try again." = "Kontrollera inloggningsuppgifterna och försök igen.";
 "Check the value and try again." = "Kontrollera värdet och försök igen.";
+"Checking model…" = "Kontrollerar modellen…";
 "Checking out files" = "Checkar ut filer";
 "Checking storage…" = "Kontrollerar lagring…";
 "Checkpoint" = "Kontrollpunkt";
@@ -354,6 +358,7 @@
 "Could not update provider sign-in." = "Det gick inte att uppdatera inloggningen hos leverantören.";
 "Could not update threads (%lld)" = "Det gick inte att uppdatera trådarna (%lld)";
 "Could not upload %@." = "Kunde inte ladda upp %@.";
+"Couldn’t check for active agents." = "Det gick inte att kontrollera om några agenter är aktiva.";
 "Couldn’t complete this request" = "Kunde inte slutföra begäran";
 "Couldn’t confirm rewind" = "Kunde inte bekräfta återställningen";
 "Couldn’t keep a local copy. Copy your edits or use Save to Files before leaving." = "Det gick inte att spara en lokal kopia. Kopiera dina ändringar eller välj ”Spara i Filer” innan du stänger redigeraren.";
@@ -624,6 +629,7 @@
 "Input" = "Indata";
 "Insert" = "Infoga";
 "Insert at cursor" = "Infoga vid markören";
+"Insert in Terminal…" = "Infoga i Terminal…";
 "Insert new line" = "Infoga radbrytning";
 "Installed %@" = "Installerad version %@";
 "Instructions after the move" = "Instruktioner efter flytten";
@@ -648,6 +654,7 @@
 "Keep Editing" = "Fortsätt redigera";
 "Keep editing" = "Fortsätt redigera";
 "Keep it here" = "Behåll den här";
+"Keep on iPhone" = "Behåll på iPhone";
 "Keep running" = "Fortsätt köra";
 "Keep server awake while agents work" = "Håll vaken medan agenter arbetar";
 "Keep the current draft?" = "Behåll det aktuella utkastet?";
@@ -694,6 +701,7 @@
 "Loading workflows…" = "Läser in arbetsflöden…";
 "Loading…" = "Läser in…";
 "Local" = "Lokal";
+"Local draft. Compare before saving." = "Lokalt utkast. Jämför versionerna innan du sparar.";
 "Local servers" = "Lokala servrar";
 "Look up repository" = "Sök efter arkiv";
 "Looking up repository…" = "Söker efter arkiv…";
@@ -1112,6 +1120,7 @@
 "Save damaged file to Files" = "Spara skadad fil i Filer";
 "Save draft" = "Spara utkast";
 "Save Draft as a Copy…" = "Spara en kopia av utkastet…";
+"Save draft to Files" = "Spara utkastet i Filer";
 "Save earlier damaged backup %lld to Files" = "Spara tidigare kopia %lld av den skadade filen i Filer";
 "Save earlier text backup %lld to Files" = "Spara tidigare textkopia %lld i Filer";
 "Save files from %@?" = "Spara filer från %@?";
@@ -1123,6 +1132,7 @@
 "Save or share" = "Spara eller dela";
 "Save original HTML to Files" = "Spara ursprunglig HTML i Filer";
 "Save plan to workspace" = "Spara planen i arbetsytan";
+"Save result to Files" = "Spara resultatet i Filer";
 "Save to Files" = "Spara i Filer";
 "Save to workspace…" = "Spara i arbetsytan…";
 "Saved %@" = "Sparade %@";
@@ -1337,6 +1347,7 @@
 "The browser needs setup on this host." = "Ställ in webbläsaren på värddatorn.";
 "The changes are ready for review." = "Ändringarna är redo för granskning.";
 "The chat changed. Select the message again." = "Tråden har ändrats. Välj ett meddelande för att spola tillbaka igen.";
+"The connection changed. Check the thread and try again." = "Anslutningen har ändrats. Kontrollera tråden och försök igen.";
 "The conversation and code will move. This copy will become read-only." = "Samtalet och koden flyttas. Den här kopian blir skrivskyddad.";
 "The destination gets this conversation, unpushed commits, and uncommitted changes. This copy becomes read-only." = "Tråden flyttas med sin konversation och sin kod, inklusive commits som du inte har pushat och ändringar som inte är committade. Den här kopian blir skrivskyddad.";
 "The device lease ended." = "Enhetens lånetid har gått ut.";
@@ -1468,6 +1479,7 @@
 "Thread list" = "Trådlista";
 "Thread or prompt link" = "Länk till tråd eller prompt";
 "Thread settings" = "Trådinställningar";
+"Thread updates stopped. Tap to retry." = "Tråden uppdateras inte längre. Tryck för att försöka igen.";
 "Threads" = "Trådar";
 "Time" = "Tid";
 "Time of day" = "Tid på dagen";
@@ -1550,6 +1562,7 @@
 "Use default" = "Använd standard";
 "Use desktop or web for the webhook URL and signature settings." = "Ställ in webhookens URL och signatur i datorappen eller på webben.";
 "Use local branch" = "Använd lokal gren";
+"Use one line of visible text." = "Använd en enda rad med synlig text.";
 "Use project default" = "Använd projektets standardvärde";
 "Use request fields such as {{body.issue.title}} in the prompt. Get the webhook URL on desktop or web after saving." = "Använd anropsfält som {{body.issue.title}} i instruktionen. Hämta webhookens URL i datorappen eller på webben när du har sparat.";
 "Use T3 Connect" = "Använd T3 Connect";

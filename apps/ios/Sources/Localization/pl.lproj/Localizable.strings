@@ -149,6 +149,7 @@
 "Automation" = "Automatyzacja";
 "Available memory" = "Dostępna pamięć";
 "Back" = "Wstecz";
+"Back to comparison" = "Wróć do porównania";
 "Background task" = "Zadanie w tle";
 "Background work" = "Praca w tle";
 "Background work · %lld" = "Praca w tle · %lld";
@@ -184,6 +185,7 @@
 "Cancel the fresh session" = "Anuluj nową sesję";
 "Cancel this run?" = "Anulować to uruchomienie?";
 "Cancelled" = "Anulowane";
+"Cannot insert here. Check the terminal and choose Insert in Terminal again." = "Nie można tu wstawić tekstu. Sprawdź terminal i ponownie wybierz „Wstaw w Terminalu”.";
 "Category" = "Kategoria";
 "Change account" = "Zmień konto";
 "Change what %@ shares with the agent?" = "Zmienić dane, które serwer %@ udostępnia agentowi?";
@@ -201,9 +203,11 @@
 "Check sign-in or pairing" = "Sprawdź logowanie lub parowanie";
 "Check the latest limits." = "Sprawdź aktualne limity.";
 "Check the previous send before changing this draft." = "Zanim zmienisz szkic, sprawdź, czy poprzednia wiadomość została wysłana.";
+"Check the prompt. Insert sends text without Return." = "Sprawdź znak zachęty. Polecenie „Wstaw” wysyła tekst bez naciskania klawisza Return.";
 "Check the repository or pull request in the link." = "Sprawdź repozytorium lub pull request w linku.";
 "Check the sign-in fields and try again." = "Sprawdź dane logowania i spróbuj ponownie.";
 "Check the value and try again." = "Sprawdź wartość i spróbuj ponownie.";
+"Checking model…" = "Sprawdzanie modelu…";
 "Checking out files" = "Zapisywanie plików w kopii roboczej";
 "Checking storage…" = "Sprawdzanie pamięci…";
 "Checkpoint" = "Punkt kontrolny";
@@ -354,6 +358,7 @@
 "Could not update provider sign-in." = "Nie udało się zaktualizować danych logowania u dostawcy.";
 "Could not update threads (%lld)" = "Nie udało się zaktualizować wątków (%lld)";
 "Could not upload %@." = "Nie udało się przesłać pliku %@.";
+"Couldn’t check for active agents." = "Nie udało się sprawdzić, czy są aktywni agenci.";
 "Couldn’t complete this request" = "Nie udało się wykonać żądania";
 "Couldn’t confirm rewind" = "Nie udało się potwierdzić cofnięcia";
 "Couldn’t keep a local copy. Copy your edits or use Save to Files before leaving." = "Nie udało się zapisać lokalnej kopii. Przed wyjściem skopiuj zmiany lub wybierz „Zachowaj w aplikacji Pliki”.";
@@ -624,6 +629,7 @@
 "Input" = "Wejście";
 "Insert" = "Wstaw";
 "Insert at cursor" = "Wstaw w miejscu kursora";
+"Insert in Terminal…" = "Wstaw w Terminalu…";
 "Insert new line" = "Wstaw nowy wiersz";
 "Installed %@" = "Zainstalowana wersja %@";
 "Instructions after the move" = "Instrukcje po przeniesieniu";
@@ -648,6 +654,7 @@
 "Keep Editing" = "Kontynuuj edycję";
 "Keep editing" = "Kontynuuj edycję";
 "Keep it here" = "Zostaw tutaj";
+"Keep on iPhone" = "Zachowaj na iPhonie";
 "Keep running" = "Kontynuuj działanie";
 "Keep server awake while agents work" = "Nie usypiaj, gdy pracują agenci";
 "Keep the current draft?" = "Zachować bieżącą wersję roboczą?";
@@ -694,6 +701,7 @@
 "Loading workflows…" = "Wczytywanie przepływów pracy…";
 "Loading…" = "Wczytywanie…";
 "Local" = "Lokalne";
+"Local draft. Compare before saving." = "Lokalny szkic. Porównaj wersje przed zapisaniem.";
 "Local servers" = "Serwery lokalne";
 "Look up repository" = "Wyszukaj repozytorium";
 "Looking up repository…" = "Wyszukiwanie repozytorium…";
@@ -1112,6 +1120,7 @@
 "Save damaged file to Files" = "Zachowaj uszkodzony plik w aplikacji Pliki";
 "Save draft" = "Zapisz szkic";
 "Save Draft as a Copy…" = "Zapisz kopię szkicu…";
+"Save draft to Files" = "Zachowaj szkic w aplikacji Pliki";
 "Save earlier damaged backup %lld to Files" = "Zachowaj wcześniejszą kopię nr %lld uszkodzonego pliku w aplikacji Pliki";
 "Save earlier text backup %lld to Files" = "Zachowaj wcześniejszą kopię tekstu nr %lld w aplikacji Pliki";
 "Save files from %@?" = "Zapisać pliki z serwera %@?";
@@ -1123,6 +1132,7 @@
 "Save or share" = "Zapisz lub udostępnij";
 "Save original HTML to Files" = "Zachowaj oryginalny HTML w aplikacji Pliki";
 "Save plan to workspace" = "Zapisz plan w obszarze roboczym";
+"Save result to Files" = "Zachowaj wynik w aplikacji Pliki";
 "Save to Files" = "Zachowaj w aplikacji Pliki";
 "Save to workspace…" = "Zapisz w obszarze roboczym…";
 "Saved %@" = "Zapisano %@";
@@ -1337,6 +1347,7 @@
 "The browser needs setup on this host." = "Skonfiguruj przeglądarkę na tym hoście.";
 "The changes are ready for review." = "Zmiany są gotowe do przeglądu.";
 "The chat changed. Select the message again." = "Wątek się zmienił. Wybierz wiadomość, aby cofnąć ponownie.";
+"The connection changed. Check the thread and try again." = "Połączenie się zmieniło. Sprawdź wątek i spróbuj ponownie.";
 "The conversation and code will move. This copy will become read-only." = "Rozmowa i kod zostaną przeniesione. Ta kopia będzie tylko do odczytu.";
 "The destination gets this conversation, unpushed commits, and uncommitted changes. This copy becomes read-only." = "Wątek przenosi się z rozmową i kodem, łącznie z niewypchniętymi commitami i niezatwierdzonymi zmianami. Ta kopia staje się tylko do odczytu.";
 "The device lease ended." = "Czas rezerwacji urządzenia dobiegł końca.";
@@ -1468,6 +1479,7 @@
 "Thread list" = "Lista wątków";
 "Thread or prompt link" = "Link do wątku lub promptu";
 "Thread settings" = "Ustawienia wątku";
+"Thread updates stopped. Tap to retry." = "Wątek nie jest już aktualizowany. Stuknij, aby spróbować ponownie.";
 "Threads" = "Wątki";
 "Time" = "Czas";
 "Time of day" = "Pora dnia";
@@ -1550,6 +1562,7 @@
 "Use default" = "Użyj domyślnych";
 "Use desktop or web for the webhook URL and signature settings." = "Adres webhooka i podpis ustaw na komputerze lub w przeglądarce.";
 "Use local branch" = "Użyj lokalnej gałęzi";
+"Use one line of visible text." = "Użyj jednego wiersza widocznego tekstu.";
 "Use project default" = "Użyj ustawień domyślnych projektu";
 "Use request fields such as {{body.issue.title}} in the prompt. Get the webhook URL on desktop or web after saving." = "W poleceniu użyj pól żądania, np. {{body.issue.title}}. Po zapisaniu pobierz adres webhooka na komputerze lub w przeglądarce.";
 "Use T3 Connect" = "Użyj T3 Connect";

@@ -71,6 +71,7 @@ struct ChatTurn: Sendable {
 
 struct ChatCommands: Sendable {
     let rpc: RPCClient
+    var subscription: RPCSubscription?
 
     func catalog() async throws -> ProviderCatalog {
         ProviderCatalog(config: try await rpc.call("server.getConfig", [:]))
@@ -83,7 +84,7 @@ struct ChatCommands: Sendable {
                     let stream = try await rpc.stream("subscribeServerConfig", [
                         "omitKeybindings": true, "workspaceSnapshotsOnDemand": true,
                         "providerCatalogsOnDemand": true
-                    ]) { ($0, $1) }
+                    ]) { ($0, $1.socketID) }
                     var config: JSON = [:]
                     var previous: ProviderCatalog?
                     for try await (event, socketID) in stream {
@@ -152,7 +153,7 @@ struct ChatCommands: Sendable {
         let turn = ChatTurn(messageID: messageID, text: text, selection: selection, attachments: attachments)
         try await applyModes(thread: thread, selection: selection, commandID: messageID)
         let payload = turn.dispatch(threadID: thread.id, delivery: delivery, planID: planID, freshContext: freshContext)
-        _ = try await rpc.call("orchestration.dispatchCommand", payload)
+        _ = try await rpc.call("orchestration.dispatchCommand", payload, whileActive: subscription)
     }
 
     func setSelection(thread: ThreadSummary, selection: ChatSelection) async throws {
@@ -196,11 +197,14 @@ struct ChatCommands: Sendable {
                         if let skipped = try target.completion(in: detail, requestID: requestID) { return skipped }
                         continue
                     }
+                    // Downloading the original attachments can outlast this thread's connection.
+                    guard let subscription = detail.subscription else { continue }
                     guard RewindTarget(item, detail: detail, catalog: catalog) == target else {
                         throw RPCError(String(localized: "The chat changed. Select the message again."))
                     }
                     try Task.checkCancellation()
-                    try await dispatch("checkpoint.rollback", target.threadID, [
+                    let current = ChatCommands(rpc: rpc, subscription: subscription)
+                    try await current.dispatch("checkpoint.rollback", target.threadID, [
                         "scopeId": .string(target.scopeID), "checkpointId": .string(target.checkpointID),
                         "restoreFiles": .bool(restoreFiles)
                     ], id: requestID)
@@ -311,7 +315,7 @@ struct ChatCommands: Sendable {
     func fork(threadID: String, sideChat: Bool = false, runID: String? = nil) async throws -> String {
         let target = UUID().uuidString
         let command = Self.forkCommand(threadID: threadID, targetID: target, sideChat: sideChat, runID: runID)
-        _ = try await rpc.call("orchestration.dispatchCommand", command)
+        _ = try await rpc.call("orchestration.dispatchCommand", command, whileActive: subscription)
         return target
     }
 
@@ -331,6 +335,6 @@ struct ChatCommands: Sendable {
         payload["type"] = .string(type)
         payload["threadId"] = .string(threadID)
         payload["commandId"] = .string(id)
-        _ = try await rpc.call("orchestration.dispatchCommand", .object(payload))
+        _ = try await rpc.call("orchestration.dispatchCommand", .object(payload), whileActive: subscription)
     }
 }

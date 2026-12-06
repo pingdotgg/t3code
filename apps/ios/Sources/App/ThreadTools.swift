@@ -7,10 +7,21 @@ final class ThreadTools: WorkspaceColumn, UINavigationControllerDelegate {
     private weak var workspace: WorkspaceController?
     weak var source: ChatController?
     private var saved: [WorkspaceAction: [UIViewController]] = [:]
-    var showingFiles: Bool { selected == .files && parent is ToolPane }
+    var activeTool: WorkspaceAction? { parent is ToolPane ? selected : nil }
     private(set) var selected: WorkspaceAction?
-    private var context: Context?
+    private(set) var context: Context?
     private(set) var isVisible = false
+
+    var git: GitViewController? {
+        (selected == .changes ? viewControllers : saved[.changes])?.first as? GitViewController
+    }
+
+    // A returning thread can attach these tools to a new chat controller.
+    var activeSource: ChatController? {
+        guard let source, source.threadTools === self, workspace?.chat === source,
+              workspace?.ownsInspector(self) == true else { return nil }
+        return source
+    }
 
     struct Context: Equatable {
         let thread: String?
@@ -55,14 +66,25 @@ final class ThreadTools: WorkspaceColumn, UINavigationControllerDelegate {
             if !preserveStack, viewIfLoaded?.window != nil { popToRootViewController(animated: true) }
             return
         }
-        if let selected, selected != action { saved[selected] = viewControllers }
-        let previous = saved.removeValue(forKey: action)
+        if let selected, selected != action {
+            (topViewController as? SourceFileViewController)?.rememberEditorFocus()
+            saved[selected] = viewControllers
+        }
+        let previous = selected == action ? viewControllers : saved.removeValue(forKey: action)
         let next: [UIViewController]
         if let previous, !replacing {
             next = previous
         } else {
             let root = make()
-            next = (root as? FilesViewController)?.initialStack() ?? [root]
+            let opened = (root as? FilesViewController)?.initialStack() ?? [root]
+            if action == .files, let previous,
+               let editor = previous.lastIndex(where: { ($0 as? SourceFileViewController)?.editingFileID != nil }) {
+                // Keep Back available to the last editor and its comparison. Replace later readers.
+                let end = Self.endOfVisit(in: previous, startingAt: editor)
+                next = Array(previous[..<end]) + (opened.count > 1 ? Array(opened.dropFirst()) : opened)
+            } else {
+                next = opened
+            }
         }
         selected = action
         source?.viewIfLoaded?.setNeedsLayout()
@@ -71,17 +93,69 @@ final class ThreadTools: WorkspaceColumn, UINavigationControllerDelegate {
         setViewControllers(next, animated: false)
     }
 
+    private func stack(_ action: WorkspaceAction) -> [UIViewController] {
+        action == selected ? viewControllers : saved[action] ?? []
+    }
+
+    private static func startsVisit(_ page: UIViewController) -> Bool {
+        page is FilesViewController || (page as? SourceFileViewController)?.startsFileVisit == true
+    }
+
+    private static func endOfVisit(in pages: [UIViewController], startingAt start: Int) -> Int {
+        pages[(start + 1)...].firstIndex { startsVisit($0) } ?? pages.endIndex
+    }
+
+    var visibleEditorID: String? {
+        guard isVisible, viewIfLoaded?.window != nil else { return nil }
+        let page = viewControllers.last { Self.startsVisit($0) }
+        return (page as? SourceFileViewController)?.editingFileID
+    }
+
+    // Move the editor together with its comparison, confirmation and preview pages.
+    // Their actions still refer to the same editor, including its selection and Undo.
+    private func takeEditor(_ editor: SourceFileViewController, from owner: ThreadTools, action: WorkspaceAction,
+                            replacingReader: Bool) -> Bool {
+        let sameStack = owner === self && selected == action
+        var pages = owner.stack(action)
+        if sameStack && replacingReader { pages.removeLast() }
+        guard let start = pages.firstIndex(of: editor) else { return false }
+        let end = Self.endOfVisit(in: pages, startingAt: start)
+        if sameStack, !replacingReader, end == pages.endIndex { return true }
+        let moving = Array(pages[start..<end])
+        pages.removeSubrange(start..<end)
+        if sameStack {
+            setViewControllers(pages + moving, animated: false)
+        } else {
+            guard !pages.isEmpty else { return false }
+            if owner.selected == action { owner.setViewControllers(pages, animated: false) }
+            else { owner.saved[action] = pages }
+            setViewControllers(Array(viewControllers.dropLast()) + moving, animated: false)
+        }
+        return true
+    }
+
+    func resume(_ editor: SourceFileViewController, replacing reader: SourceFileViewController) -> Bool {
+        guard let workspace, let chat = activeSource, context?.directory.utf8.elementsEqual(chat.cwd.utf8) == true,
+              topViewController === reader, reader.viewIfLoaded?.window != nil, presentedViewController == nil else { return false }
+        for owner in workspace.retainedTools where owner === self || owner.viewIfLoaded?.window == nil {
+            guard owner.presentedViewController == nil, let directory = owner.context?.directory,
+                  context?.directory.utf8.elementsEqual(directory.utf8) == true else { continue }
+            for action in [WorkspaceAction.files, .changes] where owner.stack(action).contains(editor) {
+                return takeEditor(editor, from: owner, action: action, replacingReader: true)
+            }
+        }
+        return false
+    }
+
     func resumeEditor(path: String, from chat: ChatController) -> Bool {
         guard source === chat, let workspace, workspace.chat === chat,
               context == Context(thread: chat.threadID, directory: chat.cwd) else { return false }
         // Files and Changes can both own an editor. Reopening the draft loses its Undo stack.
         for action in Self.tools {
-            let stack = action == selected ? viewControllers : saved[action] ?? []
-            guard let editor = stack.compactMap({ $0 as? SourceFileViewController })
+            guard let editor = stack(action).compactMap({ $0 as? SourceFileViewController })
                 .first(where: { $0.resumeIfEditing(path: path, cwd: chat.cwd) }) else { continue }
             workspace.showTool(action, from: chat, preserveStack: true) { editor }
-            popToViewController(editor, animated: false)
-            return true
+            return takeEditor(editor, from: self, action: action, replacingReader: false)
         }
         return false
     }
@@ -107,6 +181,70 @@ final class ThreadTools: WorkspaceColumn, UINavigationControllerDelegate {
         let available = workspace?.availableActions(for: source) ?? []
         let actions = Self.tools.filter { available.contains($0) || $0 == selected }
         pane.showSwitcher(actions, selected: selected) { [weak self] action in self?.run(action) }
+    }
+
+    static func keyboardButtons(_ prefix: String, page: @escaping () -> UIViewController?) -> (tools: UIButton, thread: UIButton) {
+        func button(_ name: String, _ image: UIImage?, _ id: String) -> UIButton {
+            var config = UIButton.Configuration.plain()
+            config.contentInsets = .zero
+            config.image = image
+            let button = UIButton(configuration: config)
+            button.tintColor = .label
+            button.accessibilityIdentifier = prefix + "." + id
+            button.accessibilityLabel = name
+            button.largeContentTitle = name
+            button.showsLargeContentViewer = true
+            return button
+        }
+        let tools = button(String(localized: "Tools"), UIImage(systemName: "square.grid.2x2"), "tools")
+        tools.showsMenuAsPrimaryAction = true
+        tools.menu = UIMenu(children: [UIDeferredMenuElement.uncached { done in
+            guard let page = page(), let chat = (page.navigationController as? ThreadTools)?.activeSource else {
+                done([])
+                return
+            }
+            done([menu(for: chat, from: page)])
+        }])
+        let thread = button(String(localized: "Thread"), UIImage(named: "t3-message-square"), "thread")
+        thread.addAction(UIAction { _ in showThread(from: page()) }, for: .primaryActionTriggered)
+        return (tools, thread)
+    }
+
+    private static func showThread(from page: UIViewController?) {
+        guard let page, page.viewIfLoaded?.window != nil, let tools = page.navigationController as? ThreadTools,
+              tools.topViewController === page, let chat = tools.activeSource else { return }
+        if let pane = tools.parent as? ToolPane, pane.showsThread {
+            if let editor = page as? SourceFileViewController { editor.switchToChat() }
+            else {
+                page.view.endEditing(true)
+                pane.showThread()
+            }
+        } else { chat.focusComposerIfVisible() }
+    }
+
+    static func menu(for chat: ChatController, from page: UIViewController? = nil) -> UIMenu {
+        let directory = chat.cwd
+        let checkout = directory.split(whereSeparator: { $0 == "/" || $0 == "\\" }).last.map(String.init) ?? directory
+        let current = chat.threadTools?.activeTool ?? chat.workspace?.hiddenTool
+        let available = chat.workspace?.availableActions(for: chat) ?? []
+        var actions: [UIAction] = []
+        if let page {
+            actions.append(UIAction(title: String(localized: "Thread"), image: UIImage(named: "t3-message-square")) {
+                [weak page] _ in showThread(from: page)
+            })
+        }
+        for tool in tools where available.contains(tool) || tool == current {
+            let label = tool.label
+            actions.append(UIAction(title: label.title, image: .workspaceIcon(label.symbol),
+                                    state: tool == current ? .on : .off) { [weak chat] _ in
+                guard let chat, let workspace = chat.workspace, workspace.chat === chat,
+                      chat.cwd.utf8.elementsEqual(directory.utf8) else { return }
+                // Selecting the current tool must not pop an editor back to the file list.
+                if workspace.hiddenTool == tool { workspace.resumeTool() }
+                else if chat.threadTools?.activeTool != tool { workspace.runTool(tool, from: chat) }
+            })
+        }
+        return UIMenu(title: "\(chat.machineName) · \(checkout)", options: .displayInline, children: actions)
     }
 
     func machineName(for environment: SavedEnvironment) -> String {
@@ -138,7 +276,7 @@ final class ThreadTools: WorkspaceColumn, UINavigationControllerDelegate {
         item.backButtonDisplayMode = .minimal
         guard item.leftBarButtonItem?.accessibilityIdentifier != "tools.close" else { return }
         let action = UIAction(title: String(localized: "Close"), image: UIImage(systemName: "xmark")) {
-            [weak self] _ in self?.close()
+            [weak page] _ in (page?.navigationController as? ThreadTools)?.close()
         }
         let close = UIBarButtonItem(primaryAction: action)
         close.accessibilityLabel = action.title

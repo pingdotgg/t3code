@@ -2,6 +2,7 @@ import UIKit
 
 extension NSAttributedString.Key {
     static let chatCodeBlock = Self("t3.codeBlock")
+    static let chatInlineCode = Self("t3.inlineCode")
     static let chatCodeSurface = Self("t3.codeSurface")
     static let chatAccessory = Self("t3.markdownAccessory")
 }

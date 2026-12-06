@@ -3,7 +3,8 @@ import UIKit
 final class SourceKeys: UIScrollView {
     private weak var editor: InlineSourceTextView?
     private let resume: UIButton
-    private let thread = UIButton()
+    private let tools: UIButton
+    private let thread: UIButton
     private let undo = UIButton()
     private let redo = UIButton()
     private let brackets = UIButton()
@@ -12,6 +13,7 @@ final class SourceKeys: UIScrollView {
 
     init(editor: InlineSourceTextView, container: UIView) {
         self.editor = editor
+        (tools, thread) = ThreadTools.keyboardButtons("file") { [weak editor] in editor?.file }
         var config = UIButton.Configuration.plain()
         config.imagePadding = 8
         resume = UIButton(configuration: config, primaryAction: editor.showKeyboard)
@@ -54,10 +56,8 @@ final class SourceKeys: UIScrollView {
             key(button, label, image: .workspaceIcon(name))
             button.addAction(action(run), for: .primaryActionTriggered)
         }
-        symbol(String(localized: "Thread"), "t3-message-square", button: thread) { editor in
-            editor.file?.switchToChat()
-        }
-        thread.accessibilityIdentifier = "file.thread"
+        row.addArrangedSubview(tools)
+        row.addArrangedSubview(thread)
         symbol(nil, "arrow.uturn.backward", button: undo) { $0.file?.undoEdit() }
         symbol(nil, "arrow.uturn.forward", button: redo) { $0.file?.redoEdit() }
         undo.accessibilityIdentifier = "file.undo"
@@ -118,12 +118,15 @@ final class SourceKeys: UIScrollView {
         redo.accessibilityLabel = history?.redoMenuItemTitle
     }
 
-    private func fitKeys(width: CGFloat, showThread: Bool) {
-        // Undo, indent, both arrows and dismiss stay visible. Group the pairs
-        // only when necessary. Redo also lives in the filename menu.
-        let available = Int(width / 44) - 5 - (showThread ? 1 : 0)
-        let grouped = available < pairs.count
-        let hideRedo = available <= (grouped ? 1 : pairs.count)
+    private func fitKeys(width: CGFloat, file: SourceFileViewController?) {
+        let showTools = (file?.navigationController as? ThreadTools)?.source != nil
+        let showThread = file?.threadPane != nil
+        // Keep Undo and Thread within reach even when the row has to scroll.
+        // Redo also lives in the filename menu.
+        let available = Int(width / 44) - 5 - (showTools ? 1 : 0) - (showThread ? 1 : 0)
+        let grouped = available <= pairs.count
+        let hideRedo = available < 2
+        if tools.isHidden == showTools { tools.isHidden = !showTools }
         if thread.isHidden == showThread { thread.isHidden = !showThread }
         if redo.isHidden != hideRedo { redo.isHidden = hideRedo }
         if brackets.isHidden == grouped { brackets.isHidden = !grouped }
@@ -143,7 +146,7 @@ final class SourceKeys: UIScrollView {
             editor.file?.visibleKeys = typing ? self : nil
         }
         if resume.isHidden == canResume { resume.isHidden = !canResume }
-        if typing { fitKeys(width: editor.bounds.width, showThread: editor.file?.threadPane != nil) }
+        if typing { fitKeys(width: editor.bounds.width, file: editor.file) }
         let visible = typing || canResume
         var top = keyboard.minY - (visible ? 44 : 0)
         #if canImport(UIKit, _version: 9127.0.85)

@@ -54,6 +54,7 @@ final class FileCopyViewController: UITableViewController {
         tableView.backgroundColor = .black
         tableView.keyboardDismissMode = .interactive
         tableView.separatorStyle = .none
+        versions.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
         versions.selectedSegmentIndex = 0
         versions.addTarget(self, action: #selector(versionChanged), for: .valueChanged)
         updateHelp()

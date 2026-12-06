@@ -149,6 +149,7 @@
 "Automation" = "자동화";
 "Available memory" = "사용 가능한 메모리";
 "Back" = "뒤로";
+"Back to comparison" = "비교 화면으로 돌아가기";
 "Background task" = "백그라운드 작업";
 "Background work" = "백그라운드 작업";
 "Background work · %lld" = "백그라운드 작업 · %lld";
@@ -184,6 +185,7 @@
 "Cancel the fresh session" = "새 세션 취소";
 "Cancel this run?" = "이 실행을 취소할까요?";
 "Cancelled" = "취소됨";
+"Cannot insert here. Check the terminal and choose Insert in Terminal again." = "여기에는 삽입할 수 없습니다. 터미널을 확인한 후 ‘터미널에 삽입’을 다시 선택하세요.";
 "Category" = "범주";
 "Change account" = "계정 전환";
 "Change what %@ shares with the agent?" = "%@ 서버가 에이전트와 공유하는 정보를 변경할까요?";
@@ -201,9 +203,11 @@
 "Check sign-in or pairing" = "로그인 또는 페어링 확인";
 "Check the latest limits." = "최신 한도를 확인하세요.";
 "Check the previous send before changing this draft." = "초안을 변경하기 전에 이전 메시지가 전송되었는지 확인하세요.";
+"Check the prompt. Insert sends text without Return." = "명령 프롬프트를 확인하세요. ‘삽입’은 Return 키를 누르지 않고 텍스트를 보냅니다.";
 "Check the repository or pull request in the link." = "링크의 저장소나 풀 리퀘스트를 확인하세요.";
 "Check the sign-in fields and try again." = "로그인 정보를 확인하고 다시 시도하세요.";
 "Check the value and try again." = "값을 확인하고 다시 시도하세요.";
+"Checking model…" = "모델 확인 중…";
 "Checking out files" = "파일 체크아웃 중";
 "Checking storage…" = "저장 공간 확인 중…";
 "Checkpoint" = "체크포인트";
@@ -354,6 +358,7 @@
 "Could not update provider sign-in." = "제공자 로그인 정보를 업데이트할 수 없습니다.";
 "Could not update threads (%lld)" = "스레드를 업데이트하지 못했습니다(%lld개)";
 "Could not upload %@." = "%@을(를) 업로드할 수 없습니다.";
+"Couldn’t check for active agents." = "작업 중인 에이전트가 있는지 확인하지 못했습니다.";
 "Couldn’t complete this request" = "요청을 완료할 수 없습니다";
 "Couldn’t confirm rewind" = "되돌리기를 확인할 수 없습니다";
 "Couldn’t keep a local copy. Copy your edits or use Save to Files before leaving." = "기기에 사본을 저장할 수 없습니다. 나가기 전에 수정 내용을 복사하거나 ‘파일 앱에 저장’을 선택하세요.";
@@ -624,6 +629,7 @@
 "Input" = "입력";
 "Insert" = "삽입";
 "Insert at cursor" = "커서 위치에 삽입";
+"Insert in Terminal…" = "터미널에 삽입…";
 "Insert new line" = "줄바꿈 삽입";
 "Installed %@" = "설치된 버전 %@";
 "Instructions after the move" = "이동 후 지침";
@@ -648,6 +654,7 @@
 "Keep Editing" = "계속 편집";
 "Keep editing" = "계속 편집";
 "Keep it here" = "여기에 유지";
+"Keep on iPhone" = "iPhone에 보관";
 "Keep running" = "계속 실행";
 "Keep server awake while agents work" = "에이전트 작업 중 절전 방지";
 "Keep the current draft?" = "현재 초안을 유지할까요?";
@@ -694,6 +701,7 @@
 "Loading workflows…" = "워크플로 불러오는 중…";
 "Loading…" = "불러오는 중…";
 "Local" = "로컬";
+"Local draft. Compare before saving." = "이 기기의 초안입니다. 저장하기 전에 서버 파일과 비교하세요.";
 "Local servers" = "로컬 서버";
 "Look up repository" = "저장소 조회";
 "Looking up repository…" = "저장소 조회 중…";
@@ -1112,6 +1120,7 @@
 "Save damaged file to Files" = "손상된 파일을 파일 앱에 저장";
 "Save draft" = "초안 저장";
 "Save Draft as a Copy…" = "초안 사본 저장…";
+"Save draft to Files" = "초안을 파일 앱에 저장";
 "Save earlier damaged backup %lld to Files" = "손상된 파일의 이전 백업 %lld번을 파일 앱에 저장";
 "Save earlier text backup %lld to Files" = "이전 텍스트 백업 %lld번을 파일 앱에 저장";
 "Save files from %@?" = "%@에서 받은 파일을 저장할까요?";
@@ -1123,6 +1132,7 @@
 "Save or share" = "저장 또는 공유";
 "Save original HTML to Files" = "원본 HTML을 파일 앱에 저장";
 "Save plan to workspace" = "계획을 작업 영역에 저장";
+"Save result to Files" = "결과를 파일 앱에 저장";
 "Save to Files" = "파일 앱에 저장";
 "Save to workspace…" = "작업 영역에 저장…";
 "Saved %@" = "%@ 저장됨";
@@ -1337,6 +1347,7 @@
 "The browser needs setup on this host." = "이 호스트에서 브라우저를 설정하세요.";
 "The changes are ready for review." = "변경 사항을 검토할 준비가 되었습니다.";
 "The chat changed. Select the message again." = "스레드가 변경되었습니다. 되감을 메시지를 다시 선택하세요.";
+"The connection changed. Check the thread and try again." = "연결이 변경되었습니다. 스레드를 확인한 후 다시 시도하세요.";
 "The conversation and code will move. This copy will become read-only." = "대화와 코드가 이동합니다. 이 사본은 읽기 전용이 됩니다.";
 "The destination gets this conversation, unpushed commits, and uncommitted changes. This copy becomes read-only." = "스레드는 대화와 코드와 함께 이동하며, 푸시하지 않은 커밋과 커밋하지 않은 변경 사항도 포함됩니다. 이 사본은 읽기 전용이 됩니다.";
 "The device lease ended." = "기기 사용 기간이 끝났습니다.";
@@ -1468,6 +1479,7 @@
 "Thread list" = "스레드 목록";
 "Thread or prompt link" = "스레드 또는 프롬프트 링크";
 "Thread settings" = "스레드 설정";
+"Thread updates stopped. Tap to retry." = "스레드 업데이트가 중단되었습니다. 탭하여 다시 시도하세요.";
 "Threads" = "스레드";
 "Time" = "시간";
 "Time of day" = "시각";
@@ -1550,6 +1562,7 @@
 "Use default" = "기본값 사용";
 "Use desktop or web for the webhook URL and signature settings." = "웹훅 URL 및 서명은 데스크톱 또는 웹에서 설정하세요.";
 "Use local branch" = "로컬 브랜치 사용";
+"Use one line of visible text." = "표시할 수 있는 문자만 한 줄로 입력하세요.";
 "Use project default" = "프로젝트 기본값 사용";
 "Use request fields such as {{body.issue.title}} in the prompt. Get the webhook URL on desktop or web after saving." = "프롬프트에 {{body.issue.title}} 같은 요청 필드를 사용하세요. 저장 후 데스크톱 또는 웹에서 웹훅 URL을 확인하세요.";
 "Use T3 Connect" = "T3 Connect 사용";

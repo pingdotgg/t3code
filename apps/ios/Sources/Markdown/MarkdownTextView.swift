@@ -126,8 +126,18 @@ final class MarkdownTextView: AccessibleTextView, UIDragInteractionDelegate {
             let action = SourceFileViewController.insertionAction(from: self) { [weak self, weak button] in
                 self?.code(for: button)?.source
             }
-            finish(action.map { [$0] } ?? [])
+            let terminal = code(for: button).flatMap { ChatController.terminalInsertion(from: self, code: $0.source) }
+            finish([action, terminal].compactMap { $0 })
         }
+    }
+
+    func inlineCode(at index: Int) -> String? {
+        let all = NSRange(location: 0, length: storage.length)
+        var range = NSRange()
+        guard NSLocationInRange(index, all),
+              storage.attribute(.chatInlineCode, at: index, longestEffectiveRange: &range, in: all) != nil
+        else { return nil }
+        return (storage.string as NSString).substring(with: range)
     }
 
     @objc private func updateInsertButtons() {

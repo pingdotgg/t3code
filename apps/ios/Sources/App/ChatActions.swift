@@ -4,7 +4,8 @@ import UIKit
 extension ChatController {
     func tools() -> [UIMenuElement] {
         guard let workspace, !showingCache else { return [] }
-        var main: [UIMenuElement] = workspace.menuActions(showsFilesButton ? [.terminal] : [.files, .terminal], from: self)
+        let filesVisible = showsFilesButton && (threadTools?.activeTool ?? .files) == .files
+        var main: [UIMenuElement] = workspace.menuActions(filesVisible ? [.terminal] : [.files, .terminal], from: self)
         if canReviewChanges {
             main.append(UIAction(title: String(localized: "Uncommitted changes"), image: UIImage(named: "t3-git-compare-arrows")) { [weak self] _ in
                 self?.changes(workingTree: true)
@@ -24,6 +25,38 @@ extension ChatController {
         workspace?.showTool(.terminal, from: self) {
             TerminalViewController(rpc: rpc, environment: environment, cwd: cwd,
                                    threadID: threadID, worktreePath: thread?.worktreePath)
+        }
+    }
+
+    // Opening Terminal on the cover stops the chat detail subscription. The shell
+    // still tracks this thread's checkout while the chat is off screen.
+    var terminalSocket: Int? {
+        guard let workspace, workspace.chat === self, workspace.shellReady,
+              workspace.environment.permissions.contains("terminal:operate"),
+              let row = workspace.snapshot.threads.first(where: { $0.id == threadID }),
+              row.projectId == project.id, row.worktreePath == thread?.worktreePath,
+              let current = workspace.project(row.projectId),
+              (row.worktreePath ?? current.workspaceRoot).utf8.elementsEqual(cwd.utf8)
+        else { return nil }
+        return workspace.socketID
+    }
+
+    static func terminalInsertion(from reply: UIView, code: String) -> UIAction? {
+        guard reply.window != nil, TerminalInput.canInsert(code) else { return nil }
+        var responder: UIResponder? = reply
+        while responder != nil && !(responder is TimelineViewController) { responder = responder?.next }
+        guard let timeline = responder as? TimelineViewController, let chat = timeline.parent as? ChatController,
+              chat.timeline === timeline, let socket = chat.terminalSocket,
+              (chat.threadTools?.topViewController as? TerminalViewController)?.isReviewingCommand != true
+        else { return nil }
+        let directory = chat.cwd
+        let thread = chat.threadID
+        return UIAction(title: String(localized: "Insert in Terminal…"), subtitle: "\(chat.machineName) · \(directory)",
+                        image: UIImage(named: "t3-terminal")) { [weak chat] _ in
+            guard let chat, chat.threadID == thread, chat.terminalSocket == socket,
+                  chat.cwd.utf8.elementsEqual(directory.utf8) else { return }
+            chat.terminal()
+            (chat.threadTools?.topViewController as? TerminalViewController)?.review(code, from: chat, socket: socket)
         }
     }
 
@@ -102,10 +135,10 @@ extension ChatController {
         workspace?.showTool(.browser, from: self, replacing: url != nil) {
             let browser = BrowserViewController(rpc: rpc, environment: environment, threadID: threadID, initialURL: url)
             if canCompose {
-                browser.onAttach = { [weak self] text, file in
-                    guard let self, canCompose else { throw WorkspaceError.unavailable }
-                    try composer.appendContext(text, attachments: [file])
-                    workspace?.closeTool(from: self) { [weak self] in self?.composer.focus() }
+                browser.onAttach = { [weak tools = threadTools] text, file in
+                    guard let chat = tools?.activeSource, chat.canCompose else { throw WorkspaceError.unavailable }
+                    try chat.composer.appendContext(text, attachments: [file])
+                    chat.workspace?.closeTool(from: chat) { [weak chat] in chat?.composer.focus() }
                 }
             }
             return browser
@@ -154,9 +187,9 @@ extension ChatController {
                                                threadID: threadID, checkpoints: detail?.checkpoints ?? [], project: project)
             controller.isRunning = thread?.isRunning == true
             if canCompose {
-                controller.onQuote = { [weak self] text in
-                    guard let self else { return }
-                    workspace?.closeTool(from: self) { self.insert(text) }
+                controller.onQuote = { [weak tools = threadTools] text in
+                    guard let chat = tools?.activeSource, chat.canCompose else { return }
+                    chat.workspace?.closeTool(from: chat) { chat.insert(text) }
                 }
             }
             git = controller
@@ -199,8 +232,10 @@ extension ChatController {
     }
 
     func startSideChat(from id: String, submission: ComposerSubmission) async throws {
+        guard let commands = liveCommands, canCompose else { throw RPCSubscription.changed }
         let newID = try await commands.fork(threadID: id, sideChat: true)
         guard let created = try await family(newID).first(where: { $0.id == newID }) else { throw WorkspaceError.unavailable }
+        guard activeSubscription == commands.subscription, canCompose else { throw RPCSubscription.changed }
         try await commands.send(thread: created, text: submission.text, selection: submission.selection,
                                 attachments: submission.attachments)
         if view.window != nil { workspace?.open(created, linked: true) }
@@ -228,8 +263,10 @@ extension ChatController {
     }
 
     func updateQueue(_ button: UIButton, detail: ThreadDetail) {
-        if !detail.isCached { composer.updateQueuedRuns(detail.queuedRuns) }
         button.isHidden = detail.queuedRuns.isEmpty || !canCompose
+        button.isEnabled = liveCommands != nil
+        guard let commands = liveCommands else { return }
+        composer.updateQueuedRuns(detail.queuedRuns)
         guard !button.isHidden else { return }
         let id = detail.thread.id
         var config = UIButton.Configuration.plain()
@@ -237,7 +274,6 @@ extension ChatController {
         config.imagePadding = 8
         config.title = String(localized: "\(detail.queuedRuns.count) queued")
         button.configuration = config
-        button.isEnabled = canWrite
         var entries: [UIMenuElement] = []
         if !detail.thread.isRunning {
             entries.append(UIAction(title: String(localized: "Resume queue"), image: UIImage(systemName: "play")) { [weak self, commands] _ in

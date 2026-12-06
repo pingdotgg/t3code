@@ -76,6 +76,7 @@ struct ShellSnapshot: Equatable, Sendable {
 }
 
 struct ThreadDetail: Equatable, Sendable {
+    var subscription: RPCSubscription?
     var sequence = 0
     var thread: ThreadSummary
     var items: [TimelineItem] = []

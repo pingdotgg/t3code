@@ -58,12 +58,9 @@ final class FileRecoveryButton: UIButton {
 
     private var resumablePath: String? {
         guard let chat, let directory else { return nil }
-        guard let tools = chat.threadTools, tools.isVisible, tools.viewIfLoaded?.window != nil else { return paths.first }
-        // A comparison can sit above the editor. A different saved file is still worth offering.
-        let editing = tools.viewControllers.compactMap { ($0 as? SourceFileViewController)?.editingFileID }
-        guard !editing.isEmpty else { return paths.first }
+        guard let editing = chat.threadTools?.visibleEditorID else { return paths.first }
         return paths.first {
-            !editing.contains(FileEdits.Key(environment: chat.environment.id, cwd: directory, path: $0).file)
+            FileEdits.Key(environment: chat.environment.id, cwd: directory, path: $0).file != editing
         }
     }
 
@@ -75,14 +72,13 @@ final class FileRecoveryButton: UIButton {
             isHidden = true
             return
         }
-        let name = (path as NSString).lastPathComponent
         var config = UIButton.Configuration.plain()
-        config.title = String(localized: "Resume editing \(name)")
+        config.title = String(localized: "Resume editing \(path)")
         config.image = UIImage(systemName: "square.and.pencil")
         config.imagePadding = 6
         config.titleLineBreakMode = .byTruncatingMiddle
         configuration = config
-        accessibilityLabel = String(localized: "Resume editing \(path)")
+        accessibilityLabel = config.title
         isHidden = false
     }
 

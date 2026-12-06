@@ -201,6 +201,13 @@ struct ProviderCatalog: Equatable, Sendable {
 
     var defaultSelection: ChatSelection? { selection(modelSelection: nil) }
 
+    var checkingDefault: (instanceId: String, model: String?)? {
+        let requested = requestedProjectModel ?? preferredModel
+        let id = requested["instanceId"].string ?? requested["provider"].string ?? providers.first?.id
+        guard let provider = providers.first(where: { $0.id == id }), provider.checkingModels else { return nil }
+        return (provider.id, requested["model"].string)
+    }
+
     // A picker can suggest a fallback. A first message needs confirmation before switching accounts or models.
     func matchesConfiguredModel(_ choice: ChatSelection) -> Bool {
         let requested = requestedProjectModel ?? preferredModel

@@ -28,6 +28,25 @@ final class DataTests: XCTestCase {
          "event": ["threadId": "t", "type": .string(type), "payload": payload]]
     }
 
+    func testResumedThreadWaitsForItsOwnCompletionEvenWhenReplayIsEmpty() throws {
+        let first = RPCSubscription(requestID: 1, socketID: 1)
+        let resumed = RPCSubscription(requestID: 1, socketID: 2)
+        let state = try ThreadProjection(snapshot: snapshot(), subscription: first)
+        XCTAssertEqual(state.detail.subscription, first)
+
+        try state.apply(update(11, "thread.updated", thread), from: resumed)
+        XCTAssertNil(state.detail.subscription)
+        let ready: JSON = ["kind": "synchronized"]
+        XCTAssertTrue(try state.apply(ready, from: resumed))
+        XCTAssertEqual(state.detail.subscription, resumed)
+
+        state.endSubscription()
+        XCTAssertNil(state.detail.subscription)
+        let reopened = RPCSubscription(requestID: 2, socketID: 2)
+        XCTAssertTrue(try state.apply(ready, from: reopened))
+        XCTAssertEqual(state.detail.subscription, reopened)
+    }
+
     func testCompactIDsExpandOnlyRecordFieldsAndUseEachPagesOwnTable() throws {
         var input = snapshot()
         input["ids"] = ["t", "p", "tool", "r"]

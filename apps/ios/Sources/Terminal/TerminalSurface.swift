@@ -68,6 +68,10 @@ final class TerminalSurface: UIView, UIScrollViewDelegate, UIContextMenuInteract
 
     required init?(coder: NSCoder) { nil }
 
+    func addToolKeys(_ tools: UIButton, _ thread: UIButton) {
+        keyboard.addToolKeys(tools, thread)
+    }
+
     override var accessibilityValue: String? {
         get { viewport.viewportText() }
         set {}
@@ -87,6 +91,7 @@ final class TerminalSurface: UIView, UIScrollViewDelegate, UIContextMenuInteract
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        keyboard.fitKeys(width: bounds.width)
         viewport.frame = bounds
         scroll.frame = bounds
         if bounds.size != lastSize || traitCollection.displayScale != lastScale {
@@ -99,6 +104,8 @@ final class TerminalSurface: UIView, UIScrollViewDelegate, UIContextMenuInteract
     @objc func focus() {
         if isWritable { keyboard.becomeFirstResponder() }
     }
+
+    func showPrompt() { viewport.scrollToBottom() }
 
     func send(_ text: String) {
         guard isWritable else { return }

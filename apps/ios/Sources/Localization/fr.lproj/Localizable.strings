@@ -149,6 +149,7 @@
 "Automation" = "Automatisation";
 "Available memory" = "Mémoire disponible";
 "Back" = "Retour";
+"Back to comparison" = "Revenir à la comparaison";
 "Background task" = "Tâche en arrière-plan";
 "Background work" = "Travail en arrière-plan";
 "Background work · %lld" = "Tâches en arrière-plan · %lld";
@@ -184,6 +185,7 @@
 "Cancel the fresh session" = "Annuler la nouvelle session";
 "Cancel this run?" = "Annuler cette exécution ?";
 "Cancelled" = "Annulée";
+"Cannot insert here. Check the terminal and choose Insert in Terminal again." = "Insertion impossible ici. Vérifiez le terminal et choisissez à nouveau « Insérer dans Terminal ».";
 "Category" = "Catégorie";
 "Change account" = "Changer de compte";
 "Change what %@ shares with the agent?" = "Modifier les informations que %@ partage avec l’agent ?";
@@ -201,9 +203,11 @@
 "Check sign-in or pairing" = "Vérifiez la connexion au compte ou le jumelage";
 "Check the latest limits." = "Vérifier les limites actuelles.";
 "Check the previous send before changing this draft." = "Avant de modifier ce brouillon, vérifiez si le message précédent a été envoyé.";
+"Check the prompt. Insert sends text without Return." = "Vérifiez l’invite de commande. « Insérer » envoie le texte sans appuyer sur Retour.";
 "Check the repository or pull request in the link." = "Vérifiez le dépôt ou la pull request du lien.";
 "Check the sign-in fields and try again." = "Vérifiez les champs de connexion et réessayez.";
 "Check the value and try again." = "Vérifiez la valeur et réessayez.";
+"Checking model…" = "Vérification du modèle…";
 "Checking out files" = "Extraction des fichiers";
 "Checking storage…" = "Vérification du stockage…";
 "Checkpoint" = "Point de contrôle";
@@ -354,6 +358,7 @@
 "Could not update provider sign-in." = "Impossible de mettre à jour la connexion au fournisseur.";
 "Could not update threads (%lld)" = "Impossible de mettre à jour les fils (%lld)";
 "Could not upload %@." = "Impossible d’envoyer %@.";
+"Couldn’t check for active agents." = "Impossible de vérifier si des agents sont actifs.";
 "Couldn’t complete this request" = "Impossible de terminer cette demande";
 "Couldn’t confirm rewind" = "Retour en arrière non confirmé";
 "Couldn’t keep a local copy. Copy your edits or use Save to Files before leaving." = "Impossible de conserver une copie locale. Avant de quitter l’éditeur, copiez vos modifications ou utilisez « Enregistrer dans Fichiers ».";
@@ -624,6 +629,7 @@
 "Input" = "Entrée";
 "Insert" = "Insérer";
 "Insert at cursor" = "Insérer à la position du curseur";
+"Insert in Terminal…" = "Insérer dans Terminal…";
 "Insert new line" = "Insérer un saut de ligne";
 "Installed %@" = "Version installée %@";
 "Instructions after the move" = "Instructions après le déplacement";
@@ -648,6 +654,7 @@
 "Keep Editing" = "Continuer la modification";
 "Keep editing" = "Continuer la modification";
 "Keep it here" = "Le garder ici";
+"Keep on iPhone" = "Conserver sur l’iPhone";
 "Keep running" = "Poursuivre l’exécution";
 "Keep server awake while agents work" = "Empêcher la mise en veille pendant que les agents travaillent";
 "Keep the current draft?" = "Conserver le brouillon actuel ?";
@@ -694,6 +701,7 @@
 "Loading workflows…" = "Chargement des workflows…";
 "Loading…" = "Chargement…";
 "Local" = "Local";
+"Local draft. Compare before saving." = "Brouillon local. Comparez les versions avant d’enregistrer.";
 "Local servers" = "Serveurs locaux";
 "Look up repository" = "Rechercher le dépôt";
 "Looking up repository…" = "Recherche du dépôt…";
@@ -1112,6 +1120,7 @@
 "Save damaged file to Files" = "Enregistrer le fichier endommagé dans Fichiers";
 "Save draft" = "Enregistrer le brouillon";
 "Save Draft as a Copy…" = "Enregistrer une copie du brouillon…";
+"Save draft to Files" = "Enregistrer le brouillon dans Fichiers";
 "Save earlier damaged backup %lld to Files" = "Enregistrer l’ancienne sauvegarde n° %lld du fichier endommagé dans Fichiers";
 "Save earlier text backup %lld to Files" = "Enregistrer l’ancienne sauvegarde n° %lld du texte dans Fichiers";
 "Save files from %@?" = "Enregistrer les fichiers de %@ ?";
@@ -1123,6 +1132,7 @@
 "Save or share" = "Enregistrer ou partager";
 "Save original HTML to Files" = "Enregistrer le HTML d’origine dans Fichiers";
 "Save plan to workspace" = "Enregistrer le plan dans l’espace de travail";
+"Save result to Files" = "Enregistrer le résultat dans Fichiers";
 "Save to Files" = "Enregistrer dans Fichiers";
 "Save to workspace…" = "Enregistrer dans l’espace de travail…";
 "Saved %@" = "%@ enregistré";
@@ -1337,6 +1347,7 @@
 "The browser needs setup on this host." = "Configurez le navigateur sur cet hôte.";
 "The changes are ready for review." = "Les modifications sont prêtes pour la revue.";
 "The chat changed. Select the message again." = "Le fil a changé. Sélectionnez un message pour revenir en arrière à nouveau.";
+"The connection changed. Check the thread and try again." = "La connexion a changé. Vérifiez le fil et réessayez.";
 "The conversation and code will move. This copy will become read-only." = "La conversation et le code seront déplacés. Cette copie passera en lecture seule.";
 "The destination gets this conversation, unpushed commits, and uncommitted changes. This copy becomes read-only." = "Le fil est déplacé avec sa conversation et son code, y compris les commits non poussés et les modifications non commitées. Cette copie passe en lecture seule.";
 "The device lease ended." = "La réservation de l’appareil a pris fin.";
@@ -1468,6 +1479,7 @@
 "Thread list" = "Liste des fils";
 "Thread or prompt link" = "Lien de fil ou de prompt";
 "Thread settings" = "Paramètres du fil";
+"Thread updates stopped. Tap to retry." = "Le fil ne se met plus à jour. Touchez pour réessayer.";
 "Threads" = "Conversations";
 "Time" = "Heure";
 "Time of day" = "Heure";
@@ -1550,6 +1562,7 @@
 "Use default" = "Utiliser la valeur par défaut";
 "Use desktop or web for the webhook URL and signature settings." = "Réglez l’URL du webhook et la signature sur ordinateur ou sur le Web.";
 "Use local branch" = "Utiliser la branche locale";
+"Use one line of visible text." = "Utilisez une seule ligne de texte visible.";
 "Use project default" = "Utiliser la valeur par défaut du projet";
 "Use request fields such as {{body.issue.title}} in the prompt. Get the webhook URL on desktop or web after saving." = "Utilisez des champs comme {{body.issue.title}} dans la demande. Après l’enregistrement, récupérez l’URL du webhook sur ordinateur ou sur le Web.";
 "Use T3 Connect" = "Utiliser T3 Connect";

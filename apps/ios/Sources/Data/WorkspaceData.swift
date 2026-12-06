@@ -73,7 +73,7 @@ actor WorkspaceData {
         do {
             var input: JSON = ["omitIdleSubagents": true, "omitOlderSettled": true, "requestCompletionMarker": true]
             if let shellState { input["afterSequence"] = .number(Double(shellState.sequence)) }
-            let updates = try await rpc.stream("orchestration.subscribeShell", input) { ($0, $1) }
+            let updates = try await rpc.stream("orchestration.subscribeShell", input) { ($0, $1.socketID) }
             for try await (update, socketID) in updates {
                 try Task.checkCancellation()
                 // A replacement socket can answer a ping before replaying project removals.
@@ -223,6 +223,7 @@ actor WorkspaceData {
     private func retire(_ id: String) {
         feeds[id] = nil
         guard let state = threads[id] else { return }
+        state.endSubscription()
         if state.detail.items.count > 2_000 {
             threads[id] = nil
             return
@@ -240,19 +241,25 @@ actor WorkspaceData {
                 "acceptCompactIds": true, "acceptDeferredWork": true, "requestCompletionMarker": true
             ]
             if let sequence = threads[id]?.resumeSequence { input["afterSequence"] = .number(Double(sequence)) }
-            let updates = try await rpc.stream("orchestration.subscribeThread", input)
-            for try await update in updates {
+            let updates = try await rpc.stream("orchestration.subscribeThread", input) { ($0, $1) }
+            for try await (update, subscription) in updates {
                 try Task.checkCancellation()
                 if update["kind"] == "snapshot" {
-                    let state = try ThreadProjection(snapshot: update)
+                    let state = try ThreadProjection(snapshot: update, subscription: subscription)
                     guard state.detail.thread.id == id else { throw WorkspaceReadError.invalidSnapshot }
                     _ = state.setShellTasks(shellTasks(id))
                     threads[id] = state
                     publishThread(state, to: feed)
-                } else if let state = threads[id], try state.apply(update), feed.flush == nil {
+                } else if let state = threads[id], try state.apply(update, from: subscription) {
+                    if update["kind"] == "synchronized" {
+                        publishThread(state, to: feed)
+                        continue
+                    }
+                    guard feed.flush == nil else { continue }
                     feed.flush = Task {
                         do { try await Task.sleep(for: .milliseconds(32)) } catch { return }
-                        if !Task.isCancelled { publishThread(state, to: feed) }
+                        guard !Task.isCancelled, feeds[id] === feed, threads[id] === state else { return }
+                        publishThread(state, to: feed)
                     }
                 }
             }
@@ -260,7 +267,10 @@ actor WorkspaceData {
             failure = error
         }
         guard !Task.isCancelled, feeds[id] === feed else { return }
-        if let state = threads[id] { feed.publish(state.detail) }
+        if let state = threads[id] {
+            state.endSubscription()
+            feed.publish(state.detail)
+        }
         if failure as? WorkspaceReadError == .deletedThread {
             Task { await WorkspaceCache.shared.removeThread(id, owner: cacheOwner) }
         }

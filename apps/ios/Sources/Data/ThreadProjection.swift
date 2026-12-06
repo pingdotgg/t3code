@@ -44,7 +44,7 @@ final class ThreadProjection {
         } ? nil : sequence
     }
 
-    init(snapshot: JSON) throws {
+    init(snapshot: JSON, subscription: RPCSubscription? = nil) throws {
         let projection = try snapshot.records(in: "projection")
         guard let thread = ThreadSummary(wire: projection["thread"]),
               let sequence = snapshot["snapshotSequence"].int,
@@ -53,7 +53,7 @@ final class ThreadProjection {
         providerThreads = projection["providerThreads"].array ?? []
         let cursor = snapshot["hasMoreHistory"].bool == true ? snapshot["historyCursor"].string : nil
         latestOrdinal = snapshot["latestLocalTurnOrdinal"].int ?? -1
-        detail = ThreadDetail(sequence: sequence, thread: thread, hasMoreHistory: cursor != nil,
+        detail = ThreadDetail(subscription: subscription, sequence: sequence, thread: thread, hasMoreHistory: cursor != nil,
                               historyCursor: cursor,
                               pendingRequests: (projection["runtimeRequests"].array ?? []).filter { $0["status"] == "pending" },
                               checkpoints: projection["checkpoints"].array ?? [],
@@ -102,8 +102,19 @@ final class ThreadProjection {
         refreshRequests()
     }
 
+    func endSubscription() {
+        detail.subscription = nil
+    }
+
     @discardableResult
-    func apply(_ update: JSON) throws -> Bool {
+    func apply(_ update: JSON, from subscription: RPCSubscription? = nil) throws -> Bool {
+        // A replay can have no events. Only its completion marker makes the saved projection current.
+        if update["kind"] == "synchronized" {
+            guard detail.subscription != subscription else { return false }
+            detail.subscription = subscription
+            return true
+        }
+        if detail.subscription != subscription { endSubscription() }
         guard let next = update["sequence"].int, next > sequence else { return false }
         let event = update["event"]
         guard event["threadId"].string == detail.thread.id else { return false }

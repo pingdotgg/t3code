@@ -149,6 +149,7 @@
 "Automation" = "Automatisierung";
 "Available memory" = "Verfügbarer Arbeitsspeicher";
 "Back" = "Zurück";
+"Back to comparison" = "Zurück zum Vergleich";
 "Background task" = "Hintergrundaufgabe";
 "Background work" = "Hintergrundarbeit";
 "Background work · %lld" = "Hintergrundaufgaben · %lld";
@@ -184,6 +185,7 @@
 "Cancel the fresh session" = "Neue Sitzung abbrechen";
 "Cancel this run?" = "Diese Ausführung abbrechen?";
 "Cancelled" = "Abgebrochen";
+"Cannot insert here. Check the terminal and choose Insert in Terminal again." = "Hier ist kein Einfügen möglich. Prüfe das Terminal und wähle erneut „Im Terminal einfügen“.";
 "Category" = "Kategorie";
 "Change account" = "Konto wechseln";
 "Change what %@ shares with the agent?" = "Ändern, was %@ mit dem Agenten teilt?";
@@ -201,9 +203,11 @@
 "Check sign-in or pairing" = "Anmeldung oder Kopplung prüfen";
 "Check the latest limits." = "Aktuelle Limits prüfen.";
 "Check the previous send before changing this draft." = "Prüfe vor dem Bearbeiten dieses Entwurfs, ob die letzte Nachricht gesendet wurde.";
+"Check the prompt. Insert sends text without Return." = "Prüfe die Eingabeaufforderung. „Einfügen“ sendet den Text, ohne die Eingabetaste zu drücken.";
 "Check the repository or pull request in the link." = "Prüfe das Repository oder den Pull Request im Link.";
 "Check the sign-in fields and try again." = "Prüfe die Anmeldedaten und versuche es erneut.";
 "Check the value and try again." = "Prüfe den Wert und versuche es erneut.";
+"Checking model…" = "Modell wird geprüft…";
 "Checking out files" = "Dateien werden ausgecheckt";
 "Checking storage…" = "Speicher wird geprüft…";
 "Checkpoint" = "Prüfpunkt";
@@ -354,6 +358,7 @@
 "Could not update provider sign-in." = "Die Anmeldung beim Anbieter konnte nicht aktualisiert werden.";
 "Could not update threads (%lld)" = "Threads konnten nicht aktualisiert werden (%lld)";
 "Could not upload %@." = "%@ konnte nicht hochgeladen werden.";
+"Couldn’t check for active agents." = "Es konnte nicht geprüft werden, ob Agenten aktiv sind.";
 "Couldn’t complete this request" = "Anfrage konnte nicht abgeschlossen werden";
 "Couldn’t confirm rewind" = "Zurücksetzen nicht bestätigt";
 "Couldn’t keep a local copy. Copy your edits or use Save to Files before leaving." = "Es konnte keine lokale Kopie gespeichert werden. Kopiere deine Änderungen oder wähle »In „Dateien“ sichern«, bevor du den Editor schließt.";
@@ -624,6 +629,7 @@
 "Input" = "Eingabe";
 "Insert" = "Einfügen";
 "Insert at cursor" = "An der Cursorposition einfügen";
+"Insert in Terminal…" = "Im Terminal einfügen…";
 "Insert new line" = "Zeilenumbruch einfügen";
 "Installed %@" = "Installierte Version %@";
 "Instructions after the move" = "Anweisungen nach dem Verschieben";
@@ -648,6 +654,7 @@
 "Keep Editing" = "Weiter bearbeiten";
 "Keep editing" = "Weiter bearbeiten";
 "Keep it here" = "Hier behalten";
+"Keep on iPhone" = "Auf dem iPhone behalten";
 "Keep running" = "Weiter ausführen";
 "Keep server awake while agents work" = "Wach halten, während Agenten arbeiten";
 "Keep the current draft?" = "Aktuellen Entwurf behalten?";
@@ -694,6 +701,7 @@
 "Loading workflows…" = "Workflows werden geladen…";
 "Loading…" = "Wird geladen…";
 "Local" = "Lokal";
+"Local draft. Compare before saving." = "Lokaler Entwurf. Vergleiche die Versionen vor dem Speichern.";
 "Local servers" = "Lokale Server";
 "Look up repository" = "Repository suchen";
 "Looking up repository…" = "Repository wird gesucht…";
@@ -1112,6 +1120,7 @@
 "Save damaged file to Files" = "Beschädigte Datei in „Dateien“ sichern";
 "Save draft" = "Entwurf speichern";
 "Save Draft as a Copy…" = "Kopie des Entwurfs speichern…";
+"Save draft to Files" = "Entwurf in „Dateien“ sichern";
 "Save earlier damaged backup %lld to Files" = "Früheres Backup %lld der beschädigten Datei in „Dateien“ sichern";
 "Save earlier text backup %lld to Files" = "Früheres Text-Backup %lld in „Dateien“ sichern";
 "Save files from %@?" = "Dateien von %@ speichern?";
@@ -1123,6 +1132,7 @@
 "Save or share" = "Speichern oder teilen";
 "Save original HTML to Files" = "Original-HTML in „Dateien“ sichern";
 "Save plan to workspace" = "Plan im Arbeitsbereich speichern";
+"Save result to Files" = "Ergebnis in „Dateien“ sichern";
 "Save to Files" = "In „Dateien“ sichern";
 "Save to workspace…" = "Im Arbeitsbereich speichern…";
 "Saved %@" = "%@ gespeichert";
@@ -1337,6 +1347,7 @@
 "The browser needs setup on this host." = "Richte den Browser auf diesem Host ein.";
 "The changes are ready for review." = "Die Änderungen können geprüft werden.";
 "The chat changed. Select the message again." = "Der Thread hat sich geändert. Wähle eine Nachricht, um erneut zurückzuspulen.";
+"The connection changed. Check the thread and try again." = "Die Verbindung hat sich geändert. Prüfe den Thread und versuche es erneut.";
 "The conversation and code will move. This copy will become read-only." = "Unterhaltung und Code werden verschoben. Diese Kopie ist danach schreibgeschützt.";
 "The destination gets this conversation, unpushed commits, and uncommitted changes. This copy becomes read-only." = "Der Thread zieht mit seiner Unterhaltung und seinem Code um, einschließlich nicht gepushter Commits und nicht committeter Änderungen. Diese Kopie wird schreibgeschützt.";
 "The device lease ended." = "Die Nutzungszeit für das Gerät ist abgelaufen.";
@@ -1468,6 +1479,7 @@
 "Thread list" = "Thread-Liste";
 "Thread or prompt link" = "Link zu Thread oder Prompt";
 "Thread settings" = "Thread-Einstellungen";
+"Thread updates stopped. Tap to retry." = "Der Thread wird nicht mehr aktualisiert. Zum Wiederholen tippen.";
 "Threads" = "Threads";
 "Time" = "Uhrzeit";
 "Time of day" = "Uhrzeit";
@@ -1550,6 +1562,7 @@
 "Use default" = "Standard verwenden";
 "Use desktop or web for the webhook URL and signature settings." = "Webhook-URL und Signatur stellst du in der Desktop- oder Web-App ein.";
 "Use local branch" = "Lokalen Branch verwenden";
+"Use one line of visible text." = "Verwende eine einzige Zeile mit sichtbaren Zeichen.";
 "Use project default" = "Projektstandard verwenden";
 "Use request fields such as {{body.issue.title}} in the prompt. Get the webhook URL on desktop or web after saving." = "Nutze Anfragefelder wie {{body.issue.title}} in der Eingabe. Nach dem Speichern findest du die Webhook-URL in der Desktop- oder Web-App.";
 "Use T3 Connect" = "T3 Connect verwenden";

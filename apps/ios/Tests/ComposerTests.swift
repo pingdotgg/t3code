@@ -18,12 +18,15 @@ final class ComposerTests: XCTestCase {
         defer { ComposerDrafts.remove(environmentID: environment) }
         let key = environment + "/new/project"
         let rpc = RPCClient(environmentID: environment)
-        var provider: JSON = [
+        let settled: JSON = [
             "instanceId": "work", "driver": "acpRegistry", "status": "ready",
             "nativeSessions": ["canList": false, "canLoad": false, "canResume": false],
             "models": [["slug": "swift", "name": "Swift review"]]
         ]
-        func update(_ composer: ComposerViewController, mode: String = "auto") {
+        var checking = settled
+        checking["nativeSessions"] = .null
+        checking["models"] = [["slug": "default", "isDefault": true], ["slug": "swift"]]
+        func update(_ composer: ComposerViewController, _ provider: JSON, mode: String = "auto") {
             let catalog = ProviderCatalog(config: [
                 "providers": [provider], "settings": ["defaultRuntimeMode": .string(mode)]
             ])
@@ -32,7 +35,9 @@ final class ComposerTests: XCTestCase {
 
         let first = ComposerViewController()
         first.configure(draftID: key, rpc: rpc)
-        update(first)
+        update(first, settled)
+        // Start typing while the host checks the model shown on the empty draft.
+        update(first, checking)
         first.insert("Check the changes")
         ComposerDrafts.persist()
 
@@ -40,24 +45,20 @@ final class ComposerTests: XCTestCase {
         reopened.configure(draftID: key, rpc: rpc)
         let send = try XCTUnwrap(find(reopened.view, "composer.send") as? UIButton)
         XCTAssertFalse(send.isEnabled)
-        let settled = provider
-        provider["instanceId"] = "personal"
-        update(reopened)
+        var other = settled
+        other["instanceId"] = "personal"
+        update(reopened, other)
         XCTAssertFalse(send.isEnabled)
-        provider = settled
-        provider["nativeSessions"] = .null
-        provider["models"] = [["slug": "default", "isDefault": true], ["slug": "swift"]]
-        update(reopened)
+        update(reopened, checking)
         XCTAssertFalse(send.isEnabled)
         reopened.insert(" again")
-        provider = settled
-        update(reopened)
+        update(reopened, settled)
         XCTAssertTrue(send.isEnabled)
         let submitted = try XCTUnwrap(reopened.selection)
         XCTAssertEqual(submitted.model, "swift")
         XCTAssertNoThrow(try reopened.validateLaunch(submitted))
 
-        update(reopened, mode: "approval-required")
+        update(reopened, settled, mode: "approval-required")
         XCTAssertThrowsError(try reopened.validateLaunch(submitted))
         XCTAssertEqual(reopened.selection?.runtimeMode, "approval-required")
         XCTAssertEqual(ComposerDrafts.read(key).text, "Check the changes again")

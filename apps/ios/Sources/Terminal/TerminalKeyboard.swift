@@ -4,6 +4,7 @@ final class TerminalKeyboard: UITextField, UITextFieldDelegate {
     var onInput: ((String) -> Void)?
     var onPaste: (() -> Void)?
     let keys = UIStackView()
+    private lazy var keyHeight = keys.heightAnchor.constraint(equalToConstant: 44)
 
     // Keep a character behind the caret so iOS repeats a held Backspace.
     private let sentinel = "\u{200B}"
@@ -126,14 +127,37 @@ final class TerminalKeyboard: UITextField, UITextFieldDelegate {
         reset()
     }
 
+    func addToolKeys(_ tools: UIButton, _ thread: UIButton) {
+        let commands = UIStackView(arrangedSubviews: [tools, thread])
+        let movement = UIStackView()
+        var row = commands
+        for button in keys.arrangedSubviews {
+            button.removeFromSuperview()
+            row.addArrangedSubview(button)
+            if button === control { row = movement }
+        }
+        for group in [commands, movement] {
+            group.distribution = .fillEqually
+            keys.addArrangedSubview(group)
+        }
+    }
+
+    func fitKeys(width: CGFloat) {
+        guard keys.arrangedSubviews.first is UIStackView else { return }
+        let wrap = width < 10 * 44
+        let axis: NSLayoutConstraint.Axis = wrap ? .vertical : .horizontal
+        guard axis != keys.axis else { return }
+        keys.axis = axis
+        keyHeight.constant = wrap ? 88 : 44
+    }
+
     private func configureKeys() {
         keys.isHidden = true
         keys.distribution = .fillEqually
         keys.maximumContentSizeCategory = .large
         keys.addInteraction(UILargeContentViewerInteraction())
-        let height = keys.heightAnchor.constraint(equalToConstant: 44)
-        height.priority = .init(999)
-        height.isActive = true
+        keyHeight.priority = .init(999)
+        keyHeight.isActive = true
 
         func key(_ label: String, symbol: String? = nil, sequence: String? = nil) {
             var config = UIButton.Configuration.plain()

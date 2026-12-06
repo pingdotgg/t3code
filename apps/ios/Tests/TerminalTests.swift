@@ -84,6 +84,13 @@ final class TerminalTests: XCTestCase {
         XCTAssertEqual(paste, "🪴\tred [31m\rline\rlast ")
     }
 
+    func testReviewedTerminalInputRejectsLineBreaksAndHiddenKeys() {
+        XCTAssertTrue(TerminalInput.canInsert("swift test --filter Café"))
+        for key in ["\r", "\n", "\t", "\u{1B}", "\u{7F}", "\u{85}", "\u{2028}", "\u{202E}", "\u{200B}"] {
+            XCTAssertFalse(TerminalInput.canInsert("echo one" + key + "echo two"))
+        }
+    }
+
     func testLongPasteDoesNotSplitASurrogateAtTheWireLimit() {
         let text = String(repeating: "x", count: 65_535) + "🪴" + String(repeating: "日", count: 65_536)
         let chunks = TerminalInput.chunks(text)

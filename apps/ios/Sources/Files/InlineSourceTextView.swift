@@ -243,6 +243,16 @@ final class InlineSourceTextView: AccessibleTextView, FindText, NSTextLayoutMana
         return NSRange(location: offset(from: beginningOfDocument, to: visible), length: 0)
     }
 
+    func finishTypingGroup() {
+        guard isFirstResponder, markedTextRange == nil, let selection = selectedTextRange, selection.isEmpty,
+              let undo = undoManager, undo.canUndo, !undo.canRedo else { return }
+        // UIKit coalesces typing across Save. An empty replacement ends that
+        // group. Exclude the replacement itself so Undo never takes an empty step.
+        undo.disableUndoRegistration()
+        replace(selection, withText: "")
+        undo.enableUndoRegistration()
+    }
+
     // Replacing attributedText resets the insertion point and UIKit's typing undo group.
     // Change only the runs whose style changed, outside the user's undo history.
     func applyCodeStyle(_ styled: NSAttributedString) {

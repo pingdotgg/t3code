@@ -1,6 +1,15 @@
 import Foundation
 import Network
 
+struct RPCSubscription: Equatable, Sendable {
+    let requestID: Int
+    let socketID: Int
+
+    static var changed: RPCError {
+        RPCError(String(localized: "The connection changed. Check the thread and try again."))
+    }
+}
+
 actor RPCClient {
     enum Status: Equatable, Sendable {
         case connecting, connected, disconnected(String, needsAccount: Bool), closed
@@ -65,11 +74,17 @@ actor RPCClient {
         observers[id] = nil
     }
 
-    func call(_ method: String, _ payload: JSON = [:]) async throws -> JSON {
-        try await callWithOrigin(method, payload).value
+    func call(_ method: String, _ payload: JSON = [:], whileActive subscription: RPCSubscription? = nil) async throws -> JSON {
+        try await callWithOrigin(method, payload, whileActive: subscription).value
     }
 
-    func callWithOrigin(_ method: String, _ payload: JSON) async throws -> RPCReply {
+    func callWithOrigin(_ method: String, _ payload: JSON, whileActive subscription: RPCSubscription? = nil) async throws -> RPCReply {
+        // A stream can end and reopen on the same socket while a file uploads.
+        if let subscription {
+            guard connectedSocketID == subscription.socketID, requests[subscription.requestID] != nil else {
+                throw RPCSubscription.changed
+            }
+        }
         let (_, stream) = try start(method, payload, isStream: false)
         for try await result in stream {
             if case .reply(let reply) = result { return reply }
@@ -82,7 +97,7 @@ actor RPCClient {
     }
 
     func stream<Value: Sendable>(_ method: String, _ payload: JSON,
-                                 transform: @escaping @Sendable (JSON, Int) -> Value) throws -> AsyncThrowingStream<Value, Error> {
+                                 transform: @escaping @Sendable (JSON, RPCSubscription) -> Value) throws -> AsyncThrowingStream<Value, Error> {
         let (id, stream) = try start(method, payload, isStream: true)
         // Acknowledge only after the reader takes the chunk. The server then bounds the backlog
         // independently for each stream, including busy terminals while the main thread is occupied.
@@ -90,7 +105,8 @@ actor RPCClient {
             var iterator = stream.makeAsyncIterator()
             while let delivery = try await iterator.next() {
                 switch delivery {
-                case .value(let value, let socketID): return transform(value, socketID)
+                case .value(let value, let socketID):
+                    return transform(value, RPCSubscription(requestID: id, socketID: socketID))
                 case .endOfChunk(let socketID): await self?.acknowledge(id, on: socketID)
                 case .reply: return nil
                 }
