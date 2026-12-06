@@ -97,6 +97,8 @@ import {
   type ProjectFileOperation,
   type ProjectMutation,
   ProjectListEntriesError,
+  ProjectCreateDirectoryError,
+  ProjectDeleteEntryError,
   ProjectReadFileError,
   ProjectSearchContentsError,
   ProjectSearchEntriesError,
@@ -265,6 +267,7 @@ import * as LayoutCommandApprovalWrites from "./workspace/LayoutCommandApprovalW
 import * as TaskFolders from "./workspace/TaskFolders.ts";
 import * as KnownWorkspaces from "./workspace/KnownWorkspaces.ts";
 import * as WorkspaceFileSystem from "./workspace/WorkspaceFileSystem.ts";
+import * as WorkspaceTrash from "./workspace/WorkspaceTrash.ts";
 import { readWorkflowScript } from "./orchestration-v2/workflowScriptQuery.ts";
 import * as WorkspacePaths from "./workspace/WorkspacePaths.ts";
 import * as VcsStatusBroadcaster from "./vcs/VcsStatusBroadcaster.ts";
@@ -1158,7 +1161,9 @@ function projectFileFailureContext(
   error:
     | WorkspaceFileSystem.WorkspaceFileSystemError
     | WorkspacePaths.WorkspacePathOutsideRootError
-    | KnownWorkspaces.UnknownWorkspaceError,
+    | KnownWorkspaces.UnknownWorkspaceError
+    | WorkspaceTrash.WorkspaceTrashError
+    | WorkspaceTrash.WorkspaceTrashUnavailableError,
 ): {
   readonly failure: ProjectFileFailure;
   readonly resolvedPath?: string;
@@ -1187,6 +1192,12 @@ function projectFileFailureContext(
       return { failure: "path_not_file", resolvedPath: error.resolvedPath };
     case "WorkspaceBinaryFileError":
       return { failure: "binary_file", resolvedPath: error.resolvedPath };
+    case "WorkspacePathExistsError":
+      return { failure: "already_exists", resolvedPath: error.resolvedPath };
+    case "WorkspaceTrashUnavailableError":
+      return { failure: "trash_unavailable" };
+    case "WorkspaceTrashError":
+      return { failure: "operation_failed", operation: "trash", operationPath: error.path };
     default:
       return unexpectedCompatibilityError(error);
   }
@@ -2154,6 +2165,7 @@ export const layerWsRpc = (
       const layoutCommandApprovalWrites =
         yield* LayoutCommandApprovalWrites.LayoutCommandApprovalWrites;
       const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+      const workspaceTrash = yield* WorkspaceTrash.WorkspaceTrash;
       const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
       const backgroundPolicy = yield* BackgroundPolicy.BackgroundPolicy;
       const rpcClientIds = yield* Ref.make(new Set<RpcClientId>());
@@ -2540,6 +2552,7 @@ export const layerWsRpc = (
           shellThreadFamilies: true,
           threadLinkMetadata: true,
           shellOlderSettled: true,
+          canTrash: yield* workspaceTrash.canTrash,
           threadResumeCompletionMarker: true,
           threadSnapshotPagination: true,
           threadFind: true,
@@ -4010,6 +4023,30 @@ export const layerWsRpc = (
             Effect.mapError(
               (cause) =>
                 new ProjectWriteFileError({
+                  cwd: input.cwd,
+                  relativePath: input.relativePath,
+                  ...projectFileFailureContext(cause),
+                  cause,
+                }),
+            ),
+          ),
+        [WS_METHODS.projectsCreateDirectory]: (input) =>
+          workspaceFileSystem.createDirectory(input).pipe(
+            Effect.mapError(
+              (cause) =>
+                new ProjectCreateDirectoryError({
+                  cwd: input.cwd,
+                  relativePath: input.relativePath,
+                  ...projectFileFailureContext(cause),
+                  cause,
+                }),
+            ),
+          ),
+        [WS_METHODS.projectsDeleteEntry]: (input) =>
+          workspaceFileSystem.deleteEntry(input).pipe(
+            Effect.mapError(
+              (cause) =>
+                new ProjectDeleteEntryError({
                   cwd: input.cwd,
                   relativePath: input.relativePath,
                   ...projectFileFailureContext(cause),

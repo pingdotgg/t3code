@@ -51,6 +51,8 @@ import {
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
   AuthFilesystemReadScope,
+  AuthFilesystemWriteScope,
+  AuthTerminalOperateScope,
   type DesktopWslState,
   type EnvironmentId,
   type FilesystemBrowseResult,
@@ -69,6 +71,7 @@ import {
   CheckIcon,
   ChevronRightIcon,
   CornerLeftUpIcon,
+  FilePlus2Icon,
   FileSearchIcon,
   FolderGit2Icon,
   FolderIcon,
@@ -84,12 +87,15 @@ import {
   PinOffIcon,
   PlugIcon,
   SquarePenIcon,
+  SquareTerminalIcon,
   TextSearchIcon,
+  Trash2Icon,
   UserPlusIcon,
   WorkflowIcon,
 } from "lucide-react";
 import { openThreadFind } from "./chat/threadFindStore";
 import { preloadThreadPullRequestsPanel } from "./chat/rightPanelSurfacePreload";
+import { dispatchFilePanelCommand } from "./files/filePanelCommands";
 import { dispatchPreviewAction } from "./preview/previewActionBus";
 import { previewBridge } from "./preview/previewBridge";
 import {
@@ -1783,6 +1789,64 @@ function OpenCommandPaletteDialog(props: {
       openChildSearch("content", { query, linkedThreadSearch });
     },
   });
+
+  const filesPanelRoot = activeThread?.worktreePath ?? currentProjectCwd;
+  const filesPanelKey =
+    currentProjectEnvironmentId !== null && filesPanelRoot !== null
+      ? `${currentProjectEnvironmentId}:${filesPanelRoot}`
+      : null;
+  const canManageFiles =
+    currentProjectEnvironmentId !== null &&
+    readEnvironmentScope(currentProjectEnvironmentId, AuthFilesystemWriteScope);
+  const canTerminalInFiles =
+    currentProjectEnvironmentId !== null &&
+    readEnvironmentScope(currentProjectEnvironmentId, AuthTerminalOperateScope);
+  if (filesPanelKey !== null && canManageFiles) {
+    actionItems.push(
+      {
+        kind: "action",
+        value: "action:files-new-file",
+        searchTerms: ["new file", "create file", "file"],
+        title: gt`New file`,
+        icon: <FilePlus2Icon className={ITEM_ICON_CLASS} />,
+        run: async () => {
+          dispatchFilePanelCommand(filesPanelKey, "new-file");
+        },
+      },
+      {
+        kind: "action",
+        value: "action:files-new-folder",
+        searchTerms: ["new folder", "create folder", "directory"],
+        title: gt`New folder`,
+        icon: <FolderPlusIcon className={ITEM_ICON_CLASS} />,
+        run: async () => {
+          dispatchFilePanelCommand(filesPanelKey, "new-folder");
+        },
+      },
+      {
+        kind: "action",
+        value: "action:files-delete",
+        searchTerms: ["delete file", "delete folder", "remove", "trash"],
+        title: gt`Delete file or folder`,
+        icon: <Trash2Icon className={ITEM_ICON_CLASS} />,
+        run: async () => {
+          dispatchFilePanelCommand(filesPanelKey, "delete");
+        },
+      },
+    );
+  }
+  if (filesPanelKey !== null && canTerminalInFiles) {
+    actionItems.push({
+      kind: "action",
+      value: "action:files-open-terminal",
+      searchTerms: ["open terminal", "terminal at folder", "shell", "cd"],
+      title: gt`Open folder in terminal`,
+      icon: <SquareTerminalIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        dispatchFilePanelCommand(filesPanelKey, "open-terminal");
+      },
+    });
+  }
 
   if (newProjectEnvironmentOptions.length > 0) {
     actionItems.push({

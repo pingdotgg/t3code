@@ -73,6 +73,7 @@ interface RightPanelFileProps {
   readonly availableEditors: ReadonlyArray<EditorId>;
   readonly pendingSurfaceIds: ReadonlySet<string>;
   readonly onOpenFile: (relativePath: string, tabMode?: FileTabMode) => void;
+  readonly onOpenTerminalAtFolder?: ((absolutePath: string) => void) | undefined;
   readonly onPendingChange: (relativePath: string, pending: boolean) => void;
 }
 
@@ -324,6 +325,20 @@ export function RightPanelSurfaceContent(props: {
             }
             folderTrail={surface.folderTrail}
             onPendingChange={files.onPendingChange}
+            {...(files.onOpenTerminalAtFolder
+              ? { onOpenTerminalAtFolder: files.onOpenTerminalAtFolder }
+              : {})}
+            onEntryDeleted={(deletedPath) => {
+              if (surface.kind !== "file") return;
+              if (
+                surface.relativePath !== deletedPath &&
+                !surface.relativePath.startsWith(`${deletedPath}/`)
+              ) {
+                return;
+              }
+              // Keep the file surface mounted as the root explorer instead of dropping the Files panel.
+              useRightPanelStore.getState().navigateFolder(threadRef, surface.id, "", "", false);
+            }}
             selectedFilePending={surface.kind === "file" && files.pendingSurfaceIds.has(surface.id)}
             workspaceMutationId={props.workspaceMutationId}
           />
