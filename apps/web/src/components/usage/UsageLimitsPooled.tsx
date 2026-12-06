@@ -611,19 +611,44 @@ function PoolBar({
               inlineLabels={inlineLabels}
             />
           ) : pool.kind === "monthly" && member.account.limits.zeroSpendCap ? (
-            <div
-              key={member.account.key}
-              style={{ gridColumn: position + 1, gridRow: 1 }}
-              className={cn(
-                "flex h-5 min-w-0 items-center justify-center gap-1.5 overflow-hidden rounded-md border border-dashed border-border text-3xs whitespace-nowrap text-muted-foreground",
-                inlineLabels && "h-8 justify-start px-2 text-xs",
-              )}
-            >
-              {inlineLabels ? (
-                <AccountName account={member.account} className="min-w-0 truncate" />
+            <Fragment key={member.account.key}>
+              <div
+                style={{ gridColumn: position + 1, gridRow: 1 }}
+                className={cn(
+                  "flex h-5 min-w-0 items-center justify-center gap-1.5 overflow-hidden rounded-md border border-dashed border-border text-3xs whitespace-nowrap text-muted-foreground",
+                  inlineLabels && "h-8 justify-start px-2 text-xs",
+                )}
+              >
+                {inlineLabels ? (
+                  <>
+                    <AccountName account={member.account} className="min-w-0 truncate" />
+                    {gt`$0 cap`}
+                  </>
+                ) : (
+                  <span className="font-semibold text-foreground/80 tabular-nums">
+                    {position + 1}
+                  </span>
+                )}
+              </div>
+              {!inlineLabels ? (
+                <div
+                  style={{ gridColumn: "1 / -1", gridRow: position + 2 }}
+                  className="flex h-7 min-w-0 items-center gap-2 px-2 text-xs"
+                >
+                  <span className="inline-flex size-4 shrink-0 items-center justify-center rounded-sm border border-dashed border-border text-3xs leading-none font-semibold text-foreground/80 tabular-nums">
+                    <span className="sr-only">{`${gt`Segment`} `}</span>
+                    <span>{position + 1}</span>
+                  </span>
+                  <AccountName
+                    account={member.account}
+                    className="min-w-0 truncate font-medium text-foreground"
+                  />
+                  <span className="ms-auto shrink-0 text-2xs text-muted-foreground">
+                    {gt`$0 cap`}
+                  </span>
+                </div>
               ) : null}
-              {gt`$0 cap`}
-            </div>
+            </Fragment>
           ) : null,
         )}
       </div>
