@@ -283,7 +283,7 @@ const ThreadUpdateTool = Tool.make("t3_thread_update", {
   dependencies: threadMetadataDependencies,
 })
   .annotate(Tool.Title, "Update T3 thread metadata")
-  .annotate(Tool.Destructive, true)
+  .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, false);
 
 const ThreadSendTool = Tool.make("t3_thread_send", {
@@ -296,7 +296,7 @@ const ThreadSendTool = Tool.make("t3_thread_send", {
   dependencies: sendDependencies,
 })
   .annotate(Tool.Title, "Send to a T3 thread")
-  .annotate(Tool.Destructive, true)
+  .annotate(Tool.Destructive, false)
   .annotate(Tool.OpenWorld, true);
 
 const ThreadWaitTool = Tool.make("t3_thread_wait", {
