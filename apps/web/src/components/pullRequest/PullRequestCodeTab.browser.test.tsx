@@ -6,7 +6,7 @@ import {
   type PullRequestDiffResult,
 } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { __setClientSettingsForTests } from "../../hooks/useSettings";
@@ -277,6 +277,45 @@ it("keeps the diff after a refresh that brings back the same page", async () => 
     .element(screen.getByText("This pull request has no file changes."))
     .not.toBeInTheDocument();
   await expect.element(screen.getByText("1 file", { exact: true })).toBeVisible();
+});
+
+it("lists GitHub commits that share a timestamp newest first", async () => {
+  setup({ paged: false });
+  const committedDate = "2026-09-01T00:00:00Z";
+  await using screen = await render(
+    <PullRequestCodeTab
+      scrollerRef={() => {}}
+      environmentId={EnvironmentId.make("environment")}
+      reference={detail}
+      detail={{
+        ...detail,
+        commits: ["first", "second", "third"].map((messageHeadline, index) => ({
+          oid: `${index}`.repeat(40),
+          messageHeadline,
+          committedDate,
+          authors: [],
+        })),
+      }}
+      selectedCommitOid={null}
+      onSelectedCommitChange={() => {}}
+      onRefresh={() => {}}
+      refreshToken={0}
+      revealRequest={null}
+    />,
+  );
+
+  await screen.getByRole("button", { name: /Diff scope/ }).click();
+  await expect.element(page.getByRole("menuitemradio", { name: /third/ })).toBeVisible();
+  const headlines = page
+    .getByRole("menuitemradio")
+    .elements()
+    .map((item) => item.textContent);
+  expect(headlines).toEqual([
+    "All commits",
+    `third${"2".repeat(7)}`,
+    `second${"1".repeat(7)}`,
+    `first${"0".repeat(7)}`,
+  ]);
 });
 
 it("restores saved Viewed folds, follows cleared marks, and allows explicit expansion", async () => {
