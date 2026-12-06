@@ -945,7 +945,11 @@ it.live("removes a task folder's clean worktrees and keeps the one with uncommit
           updatedAt: at(-DAY_MS),
         }),
       ]);
-      yield* service.runNow;
+      const shared = yield* service.runNow;
+      expect(shared.entries.find((entry) => entry.path === root)).toMatchObject({
+        outcome: "kept",
+        reason: "Shared by 2 threads",
+      });
       expect(yield* fs.exists(`${root}/dist/api/tracked.txt`)).toBe(true);
 
       // A nested worktree's uncommitted work must survive its thread's cleanup.

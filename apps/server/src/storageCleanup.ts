@@ -1533,12 +1533,9 @@ const make = Effect.gen(function* () {
               ).pipe(Effect.map((nested) => nested.length));
         if (!exists) return;
         if (deleted && !settings.worktreeOnDelete) return keep("no rules apply");
-        const sharers = members.length + (yield* threadsElsewhereInFolder(liveKeys));
-        if (
-          sharers > members.length ||
-          (members.length > 1 && worktreeOwner(members) === undefined)
-        )
-          return keep(`shared by ${sharers} threads`);
+        const elsewhere = yield* threadsElsewhereInFolder(liveKeys);
+        if (elsewhere > 0 || (members.length > 1 && worktreeOwner(members) === undefined))
+          return keep(`shared by ${members.length + elsewhere} threads`);
         if (project === undefined) return keep("project is unavailable");
         if (!group.every((member) => storageCleanupThreadIdle(member, now, serverSettings)))
           return keep(waitForStop("thread is running or has pending work"));
