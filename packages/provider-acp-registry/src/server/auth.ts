@@ -409,6 +409,8 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
                 reader = undefined;
                 continue;
               }
+              if (lastFailure.method !== "session/load" && lastFailure.method !== "session/resume")
+                continue;
               if (lastFailure.code === -32002) {
                 yield* record?.("missing") ?? Effect.void;
               } else if (lastFailure.code === -32000) {

@@ -71,6 +71,7 @@ const makeHarness = (
   Effect.gen(function* () {
     const verify = yield* Deferred.make<void>();
     const changed: boolean[] = [];
+    const reads = new Map<string, boolean | "missing">();
     const closed: number[] = [];
     const authenticated: string[] = [];
     const started: number[] = [];
@@ -96,6 +97,13 @@ const makeHarness = (
           : [],
       ),
       sessionDirectory: (id) => `/worktrees/${id}`,
+      beginVerification: (id) =>
+        Effect.succeed((value) =>
+          Effect.sync(() => {
+            reads.set(id, value);
+            return value === true;
+          }),
+        ),
       onChanged: (value) =>
         Effect.sync(() => {
           changed.push(value);
@@ -155,7 +163,7 @@ const makeHarness = (
                   )
                 : Effect.fail(
                     new AcpRequestError({
-                      method: "session/load",
+                      method: failVerification === "transient" ? "initialize" : "session/load",
                       code: nativeId === "restricted" ? -32000 : -32002,
                       errorMessage: nativeId === "restricted" ? "Read denied" : "Missing session",
                     }),
@@ -274,6 +282,7 @@ const makeHarness = (
       controller,
       verify,
       changed,
+      reads,
       closed,
       authenticated,
       started,
@@ -506,6 +515,7 @@ it.effect.each([
         verified,
         canList === "closed" ? ["original"] : failure === "first read times out" ? ["other"] : [],
       );
+      if (failure === "transient") assert.equal(h.reads.size, 0);
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
