@@ -605,6 +605,20 @@ describe("rightPanelStore", () => {
     ).toMatchObject({ isOpen: true, activeSurfaceId: "diff" });
   });
 
+  it("skips the store write when browser reconciliation changes nothing", () => {
+    const store = useRightPanelStore.getState();
+    store.openBrowser(refA, "tab-a");
+    let writes = 0;
+    const unsubscribe = useRightPanelStore.subscribe(() => {
+      writes += 1;
+    });
+    store.reconcileBrowserSurfaces(refA, ["tab-a"]);
+    store.reconcileBrowserSurfaces(refA, ["tab-a", "tab-hidden"], new Set(["tab-hidden"]));
+    store.reconcileBrowserSurfaces(refB, []);
+    unsubscribe();
+    expect(writes).toBe(0);
+  });
+
   it("drops panel terminals the server stopped listing, even behind another tab", () => {
     const store = useRightPanelStore.getState();
     store.openTerminal(refA, "term-1");
