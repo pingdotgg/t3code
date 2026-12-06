@@ -115,11 +115,11 @@ describe("layer", () => {
       yield* TestClock.adjust("1 second");
       expect(calls).toBe(1);
 
-      // Bounded 5s retry recovers promptly, then periodic 75s reporting continues.
-      yield* TestClock.adjust("5 seconds");
+      // Bounded 2s retry recovers promptly, then periodic 75s reporting continues.
+      yield* TestClock.adjust("2 seconds");
       expect(calls).toBe(2);
 
-      yield* TestClock.adjust("70 seconds");
+      yield* TestClock.adjust("73 seconds");
       expect(calls).toBe(3);
     }),
   );
@@ -149,11 +149,11 @@ describe("layer", () => {
       yield* TestClock.adjust("1 second");
       expect(calls).toBe(1);
 
-      // 15s timeout at 15.25s triggers one 5s retry at 20.25s, followed by the 75.25s heartbeat.
-      yield* TestClock.adjust("20 seconds");
+      // 15s timeout at 15.25s triggers one 2s retry at 17.25s, followed by the 75.25s heartbeat.
+      yield* TestClock.adjust("17 seconds");
       expect(calls).toBe(2);
 
-      yield* TestClock.adjust("55 seconds");
+      yield* TestClock.adjust("58 seconds");
       expect(calls).toBe(3);
       expect(reported).toEqual([
         EnvironmentId.make("environment-reporter-test"),
@@ -566,7 +566,7 @@ describe("layer", () => {
           layerScope,
         );
 
-        // t = 0.25s: envA's state lookup hangs for 15s (until t = 15.25s), while healthy envB
+        // t = 0.25s: envA's state lookup hangs for 2s (until t = 2.25s), while healthy envB
         // reports immediately without waiting for envA.
         yield* TestClock.adjust("1 second");
         expect(sent).toEqual([[250, envB, true]]);
@@ -588,9 +588,9 @@ describe("layer", () => {
         ]);
         expect(envAStateCalls).toBe(1);
 
-        // t = 15.25s: envA's hanging state lookup times out and sends CURRENT visible state.
-        yield* TestClock.adjust("14 seconds");
-        expect(sent.filter(([, env]) => env === envA)).toEqual([[15250, envA, true]]);
+        // t = 2.25s: envA's hanging state lookup times out after 2s, falls back to undefined, and sends CURRENT visible state.
+        yield* TestClock.adjust("1 second");
+        expect(sent.filter(([, env]) => env === envA)).toEqual([[2250, envA, true]]);
 
         // Closing the layer scope while a new lookup is hanging interrupts it without leaking sends.
         const releaseEnvA = yield* observeBackgroundActivitySubscription({
@@ -610,7 +610,7 @@ describe("layer", () => {
   );
 
   it.effect(
-    "retries a failed or timed-out active renewal once within 5s before the 120s lease expires without looping",
+    "retries a failed or timed-out active renewal once within 2s before the 120s lease expires without looping",
     () =>
       Effect.gen(function* () {
         // Immediate failure at t = 150.25s after a t = 61.25s active report (lease expires 181.25s).
@@ -658,13 +658,13 @@ describe("layer", () => {
 
             failMode = "once";
             yield* TestClock.adjust("10 seconds");
-            expect(attempts).toEqual([250, 61250, 150250, 155250]);
+            expect(attempts).toEqual([250, 61250, 150250, 152250]);
             expect(attempts.at(-1)! - 61250).toBeLessThan(120_000);
 
-            // If both the 225.25s renewal and its 230.25s retry fail, stop retrying until 300.25s.
+            // If both the 225.25s renewal and its 227.25s retry fail, stop retrying until 300.25s.
             failMode = "always";
             yield* TestClock.adjust("139 seconds");
-            expect(attempts).toEqual([250, 61250, 150250, 155250, 225250, 230250]);
+            expect(attempts).toEqual([250, 61250, 150250, 152250, 225250, 227250]);
 
             // Hiding the tab while a retry is pending cancels the retry.
             failMode = "once";
@@ -674,14 +674,16 @@ describe("layer", () => {
             focused = false;
             documentTarget.dispatchEvent(new Event("visibilitychange"));
             yield* TestClock.adjust("10 seconds");
-            expect(attempts).toEqual([250, 61250, 150250, 155250, 225250, 230250, 300250, 301250]);
+            expect(attempts).toEqual([250, 61250, 150250, 152250, 225250, 227250, 300250, 301250]);
             visibilityState = "visible";
             focused = true;
             yield* release;
           }),
         );
 
-        // Full 15s timeout at t = 150.25s (settles at 165.25s) still retries at 170.25s (< 181.25s).
+        // Worst-case renewal: 150.25s hits 2s lookup stall + 15s RPC timeout (167.25s) ->
+        // 169.25s retry hits 2s lookup stall -> retry dispatches at 171.25s (110s after 61.25s,
+        // leaving 10s before the 181.25s lease expiry).
         yield* Effect.scoped(
           Effect.gen(function* () {
             reports.length = 0;
@@ -691,9 +693,23 @@ describe("layer", () => {
             );
             const startMs = yield* Clock.currentTimeMillis;
             const attempts: Array<number> = [];
+            let stallLookup = false;
+            let stalledLookupCount = 0;
             let hangNext = false;
             const registry = EnvironmentRegistry.EnvironmentRegistry.of({
               entries,
+              state: () => {
+                if (stallLookup) {
+                  stalledLookupCount += 1;
+                  return Effect.never;
+                }
+                return Effect.succeed({
+                  ...AVAILABLE_CONNECTION_STATE,
+                  desired: true,
+                  phase: "connected" as const,
+                  generation: 1,
+                });
+              },
               run: () =>
                 Effect.gen(function* () {
                   attempts.push((yield* Clock.currentTimeMillis) - startMs);
@@ -719,10 +735,14 @@ describe("layer", () => {
             yield* TestClock.adjust("89 seconds");
             expect(attempts).toEqual([250, 61250]);
 
+            stallLookup = true;
             hangNext = true;
-            yield* TestClock.adjust("21 seconds");
-            expect(attempts).toEqual([250, 61250, 150250, 170250]);
+            yield* TestClock.adjust("22 seconds");
+            expect(stalledLookupCount).toBe(2);
+            expect(attempts).toEqual([250, 61250, 152250, 171250]);
+            expect(attempts.at(-1)! - 61250).toBe(110_000);
             expect(attempts.at(-1)! - 61250).toBeLessThan(120_000);
+            stallLookup = false;
             yield* release;
           }),
         );

@@ -717,7 +717,7 @@ describe("mobile background activity", () => {
           layerScope,
         );
 
-        // t = 0.25s: envA's state lookup hangs for 15s (until t = 15.25s), while healthy envB
+        // t = 0.25s: envA's state lookup hangs for 2s (until t = 2.25s), while healthy envB
         // reports foreground immediately without waiting for envA.
         yield* TestClock.adjust("1 second");
         expect(sent).toEqual([[250, envB, true]]);
@@ -737,9 +737,9 @@ describe("mobile background activity", () => {
         // Duplicate lookups must not pile up for envA while its state lookup is already in flight.
         expect(envAStateCalls).toBe(1);
 
-        // t = 15.25s: envA's hanging lookup times out and sends CURRENT foreground state.
-        yield* TestClock.adjust("14 seconds");
-        expect(sent.filter(([, env]) => env === envA)).toEqual([[15250, envA, true]]);
+        // t = 2.25s: envA's hanging lookup times out after 2s, falls back to undefined, and sends CURRENT foreground state.
+        yield* TestClock.adjust("1 second");
+        expect(sent.filter(([, env]) => env === envA)).toEqual([[2250, envA, true]]);
 
         // Closing the layer scope while a new lookup is hanging interrupts it without leaking sends.
         const releaseEnvA = yield* activity.observeSubscription({
@@ -759,7 +759,7 @@ describe("mobile background activity", () => {
   );
 
   it.effect(
-    "retries a failed or timed-out foreground renewal once within 5s before the 120s lease expires without looping",
+    "retries a failed or timed-out foreground renewal once within 2s before the 120s lease expires without looping",
     () =>
       Effect.gen(function* () {
         // Immediate RPC failure at t = 150.25s after a t = 61.25s active report (lease expires 181.25s).
@@ -813,16 +813,16 @@ describe("mobile background activity", () => {
             yield* TestClock.adjust("88 seconds");
             expect(attempts).toEqual([250, 61250]);
 
-            // t = 150.25s: periodic renewal fails -> single bounded retry succeeds at 155.25s (< 181.25s).
+            // t = 150.25s: periodic renewal fails -> single bounded retry succeeds at 152.25s (< 181.25s).
             failMode = "once";
             yield* TestClock.adjust("10 seconds");
-            expect(attempts).toEqual([250, 61250, 150250, 155250]);
+            expect(attempts).toEqual([250, 61250, 150250, 152250]);
             expect(attempts.at(-1)! - 61250).toBeLessThan(120_000);
 
-            // If both the 225.25s renewal and its 230.25s retry fail, stop retrying until 300.25s.
+            // If both the 225.25s renewal and its 227.25s retry fail, stop retrying until 300.25s.
             failMode = "always";
             yield* TestClock.adjust("139 seconds");
-            expect(attempts).toEqual([250, 61250, 150250, 155250, 225250, 230250]);
+            expect(attempts).toEqual([250, 61250, 150250, 152250, 225250, 227250]);
 
             // Backgrounding while a retry is pending cancels the retry.
             failMode = "once";
@@ -830,12 +830,14 @@ describe("mobile background activity", () => {
             expect(attempts.at(-1)).toBe(300250);
             appState.change("background");
             yield* TestClock.adjust("10 seconds");
-            expect(attempts).toEqual([250, 61250, 150250, 155250, 225250, 230250, 300250, 301000]);
+            expect(attempts).toEqual([250, 61250, 150250, 152250, 225250, 227250, 300250, 301000]);
             yield* release;
           }),
         );
 
-        // Full 15s RPC timeout at t = 150.25s (settles at 165.25s) must STILL retry at 170.25s (< 181.25s).
+        // Worst-case renewal: 150.25s hits 2s lookup stall + 15s RPC timeout (167.25s) ->
+        // 169.25s retry hits 2s lookup stall -> retry dispatches at 171.25s (110s after 61.25s,
+        // leaving 10s before the 181.25s lease expiry).
         yield* Effect.scoped(
           Effect.gen(function* () {
             reports.length = 0;
@@ -847,9 +849,23 @@ describe("mobile background activity", () => {
             );
             const startMs = yield* Clock.currentTimeMillis;
             const attempts: Array<number> = [];
+            let stallLookup = false;
+            let stalledLookupCount = 0;
             let hangNext = false;
             const registry = EnvironmentRegistry.EnvironmentRegistry.of({
               entries,
+              state: () => {
+                if (stallLookup) {
+                  stalledLookupCount += 1;
+                  return Effect.never;
+                }
+                return Effect.succeed({
+                  ...AVAILABLE_CONNECTION_STATE,
+                  desired: true,
+                  phase: "connected" as const,
+                  generation: 1,
+                });
+              },
               run: () =>
                 Effect.gen(function* () {
                   attempts.push((yield* Clock.currentTimeMillis) - startMs);
@@ -875,10 +891,14 @@ describe("mobile background activity", () => {
             yield* TestClock.adjust("89 seconds");
             expect(attempts).toEqual([250, 61250]);
 
+            stallLookup = true;
             hangNext = true;
-            yield* TestClock.adjust("21 seconds");
-            expect(attempts).toEqual([250, 61250, 150250, 170250]);
+            yield* TestClock.adjust("22 seconds");
+            expect(stalledLookupCount).toBe(2);
+            expect(attempts).toEqual([250, 61250, 152250, 171250]);
+            expect(attempts.at(-1)! - 61250).toBe(110_000);
             expect(attempts.at(-1)! - 61250).toBeLessThan(120_000);
+            stallLookup = false;
             yield* release;
           }),
         );

@@ -23,14 +23,16 @@ import {
 } from "./client.ts";
 
 const REPORT_INTERVAL_MS = 75_000;
+// Best-effort dedupe hint; capped tightly so stalled lookups cannot push renewals past 120s.
+const GENERATION_LOOKUP_TIMEOUT_MS = 2_000;
 // Shorter than the interval, so a report that never settles cannot hold up the next one.
 const REPORT_TIMEOUT_MS = 15_000;
-// Fires before the 120s lease expires even after a 15s skip window + 75s cadence + 15s timeout.
-const RETRY_DELAY_MS = 5_000;
+// Bounded retry delay keeping worst-case renewal + retry dispatch under the 120s lease.
+const RETRY_DELAY_MS = 2_000;
 // Matches server MAX_LEASE_TTL_MS (120s), leaving 45s headroom over REPORT_INTERVAL_MS.
 const LEASE_TTL_MS = 120_000;
-// Unchanged re-sends within 15s skip. Worst-case renewal (15s skip + 75s cadence + 15s lookup
-// + 15s RPC timeout) still fits the 120s lease.
+// Unchanged re-sends within 15s skip. Worst-case renewal + retry dispatch (15s skip + 75s cadence
+// + 2s lookup + 15s RPC timeout + 2s retry delay + 2s retry lookup = 111s < 120s) fits the lease.
 const UNCHANGED_SKIP_WINDOW_NANOS = 15_000_000_000n;
 const BASELINE_SCOPES: ReadonlyArray<BackgroundScope> = [{ type: "provider-status" }];
 
@@ -287,7 +289,7 @@ export function makeBackgroundActivity<R>(options: {
         typeof registry.state === "function"
           ? registry.state(environmentId).pipe(
               Effect.map((state) => (state.phase === "connected" ? state.generation : undefined)),
-              Effect.timeout(`${REPORT_TIMEOUT_MS} millis`),
+              Effect.timeout(`${GENERATION_LOOKUP_TIMEOUT_MS} millis`),
               Effect.orElseSucceed(() => undefined),
             )
           : Effect.undefined;
