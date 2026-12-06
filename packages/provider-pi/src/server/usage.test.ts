@@ -21,8 +21,8 @@ describe("piUsageReader CLIProxyAPI discovery", () => {
           yield* fs.writeFileString(file, "{}\n");
         });
       const piSessions = path.join(home, ".cli-proxy-api", "pi", "sessions");
-      yield* write(path.join(piSessions, "--workspace--", "0001_abc.jsonl"));
-      const grokSession = path.join(home, ".cli-proxy-api", "grok", "sessions", "%2Fwork", "s1");
+      yield* write(path.join(piSessions, "--workspace--", "0001_abc.jsonl.zst"));
+      const grokSession = path.join(home, ".cli-proxy-api", "grok", "sessions", "s1");
       yield* write(path.join(grokSession, "updates.jsonl"));
       yield* write(path.join(grokSession, "chat_history.jsonl"));
       yield* write(path.join(grokSession, "events.jsonl"));

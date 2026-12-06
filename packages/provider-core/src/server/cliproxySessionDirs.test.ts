@@ -6,14 +6,14 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 
-import { discoverCliproxySessionDirs } from "./cliproxySessionDirs.ts";
+import { discoverCliproxySessionDirs, resolveCliproxyDataDirs } from "./cliproxySessionDirs.ts";
 
 /** Isolates HomeDirectory and Environment so the default ~/.cli-proxy-api root is a temp dir. */
-const layer = (home: string) =>
+const layer = (home: string, environment: NodeJS.ProcessEnv = {}) =>
   Layer.mergeAll(
     NodeServices.layer,
     Layer.succeed(HostProcess.HomeDirectory, home),
-    Layer.succeed(HostProcess.Environment, {}),
+    Layer.succeed(HostProcess.Environment, environment),
   );
 
 const writeFile = (path: Path.Path, fs: FileSystem.FileSystem, filePath: string) =>
@@ -21,6 +21,20 @@ const writeFile = (path: Path.Path, fs: FileSystem.FileSystem, filePath: string)
     yield* fs.makeDirectory(path.dirname(filePath), { recursive: true });
     yield* fs.writeFileString(filePath, "{}\n");
   });
+
+describe("resolveCliproxyDataDirs", () => {
+  it.effect("uses only the effective merged environment", () =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const home = "/home/ada";
+      const dirs = yield* resolveCliproxyDataDirs({}).pipe(
+        Effect.provide(layer(home, { CLIPROXY_HOME: "/proxy-from-host" })),
+      );
+
+      expect(dirs).toEqual([path.join(home, ".cli-proxy-api")]);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+});
 
 describe("discoverCliproxySessionDirs", () => {
   it.effect("finds a provider session dir nested under the default data dir", () =>
@@ -113,6 +127,26 @@ describe("discoverCliproxySessionDirs", () => {
       }).pipe(Effect.provide(layer(home)));
 
       expect(dirs).toEqual([]);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("continues below a leaf that fails its probe", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-cliproxy-home-" });
+      const outer = path.join(home, ".cli-proxy-api", "sessions");
+      const inner = path.join(outer, "pi", "sessions");
+      yield* writeFile(path, fs, path.join(inner, "work", "a.jsonl"));
+
+      const dirs = yield* discoverCliproxySessionDirs({
+        environment: {},
+        leafName: "sessions",
+        filePattern: /\.jsonl$/,
+        fileProbeDepth: 1,
+      }).pipe(Effect.provide(layer(home)));
+
+      expect(dirs).toEqual([inner]);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 

@@ -574,7 +574,7 @@ export const codexUsageReader: ProviderUsageReader<
     const cliproxyDirs = yield* discoverCliproxySessionDirs({
       environment,
       leafName: "sessions",
-      filePattern: /^rollout-.*\.jsonl$/,
+      filePattern: /^rollout-.*\.jsonl(?:\.zst)?$/,
       exclude: [sessionsDir],
     });
     return [{ dir: sessionsDir }, ...cliproxyDirs.map((dir) => ({ dir, cliproxy: true as const }))];

@@ -1797,8 +1797,12 @@ describe("UsageService", () => {
   it.effect("reads legacy Grok transcripts discovered under CLIProxyAPI data dirs", () =>
     Effect.gen(function* () {
       const { settings, home } = yield* setup;
-      const proxySessions = NodePath.join(home, ".cli-proxy-api", "grok-home", "sessions");
+      const actualProxyRoot = NodePath.join(home, "actual-proxy");
+      const proxyRoot = NodePath.join(home, "linked-proxy");
+      const proxySessions = NodePath.join(proxyRoot, "grok-home", "sessions");
       yield* Effect.promise(async () => {
+        await NodeFSP.mkdir(actualProxyRoot, { recursive: true });
+        await NodeFSP.symlink(actualProxyRoot, proxyRoot, "junction");
         await NodeFSP.mkdir(NodePath.join(proxySessions, "session"), { recursive: true });
         await NodeFSP.writeFile(
           NodePath.join(proxySessions, "session", "updates.jsonl"),
@@ -1816,23 +1820,29 @@ describe("UsageService", () => {
           }) + "\n",
         );
       });
+      const canonicalProxySessions = yield* Effect.promise(() => NodeFSP.realpath(proxySessions));
       yield* Effect.gen(function* () {
         const service = yield* UsageService.make;
         const summary = yield* service.readSummary(WINDOW);
         assert.strictEqual(totalOutputTokens(summary), 13);
         assert.isTrue(
-          summary.sources.some((source) => source.fingerprint.resolvedHomePath === proxySessions),
+          summary.sources.some(
+            (source) => source.fingerprint.resolvedHomePath === canonicalProxySessions,
+          ),
         );
         yield* service.awaitPersisted;
 
-        // Cleanup can remove the confirming transcript before retention expires. The cached source
-        // still counts while the CLIProxyAPI root remains configured.
-        yield* Effect.promise(() => NodeFSP.rm(proxySessions, { recursive: true, force: true }));
+        // Cleanup can remove the whole proxy root before retention expires. The cached source still
+        // counts while the same configured root remains in place, even when that root was a
+        // symlink whose target can no longer be canonicalized from disk.
+        yield* Effect.promise(() => NodeFSP.rm(actualProxyRoot, { recursive: true, force: true }));
         const restarted = yield* UsageService.make;
         const retained = yield* restarted.readSummary(WINDOW);
         assert.strictEqual(totalOutputTokens(retained), 13);
         assert.isTrue(
-          retained.sources.some((source) => source.fingerprint.resolvedHomePath === proxySessions),
+          retained.sources.some(
+            (source) => source.fingerprint.resolvedHomePath === canonicalProxySessions,
+          ),
         );
       }).pipe(
         Effect.scoped,
@@ -1840,6 +1850,7 @@ describe("UsageService", () => {
           layerService({
             prefix: "usage-service-cliproxy-grok-test",
             home,
+            environment: { CLIPROXY_HOME: proxyRoot },
             settings: {
               ...settings,
               providerInstances: {
@@ -2953,6 +2964,7 @@ describe("UsageService", () => {
         const serviceLayer = layerService({
           prefix: "usage-service-persisted-summary",
           home,
+          environment: { CLIPROXY_HOME: NodePath.join(home, "proxy-host") },
           settings: settingsWithSecrets,
           ratesDocument: {
             "claude-fable-5": { input_cost_per_token: 1e-5, output_cost_per_token: 5e-5 },
@@ -2977,6 +2989,7 @@ describe("UsageService", () => {
           assert.notInclude(persistedText, "--no-mcp");
           assert.include(persistedText, piSessionDir);
           assert.include(persistedText, NodePath.join(home, "proxy-a"));
+          assert.include(persistedText, NodePath.join(home, "proxy-host"));
           assert.include(persistedText, "sha256:");
 
           // Restart serves provisional directly from usage-summary-cache-v1.json with refreshing: true.

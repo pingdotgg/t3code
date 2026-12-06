@@ -150,7 +150,7 @@ export const piUsageReader: ProviderUsageReader<PiSettings, PiUsageReaderEnv> = 
     const cliproxyDirs = yield* discoverCliproxySessionDirs({
       environment,
       leafName: "sessions",
-      filePattern: /^(?!rollout-|updates\.|session\.|chat_history\.|events\.).*\.jsonl$/,
+      filePattern: /^(?!rollout-|updates\.|session\.|chat_history\.|events\.).*\.jsonl(?:\.zst)?$/,
       fileProbeDepth: 1,
       exclude: [sessionsDir, ...(launchDir === undefined ? [] : [launchDir])],
     });

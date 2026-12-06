@@ -154,7 +154,7 @@ export const claudeUsageReader: ProviderUsageReader<
     const cliproxyDirs = yield* discoverCliproxySessionDirs({
       environment,
       leafName: "projects",
-      filePattern: /\.jsonl$/,
+      filePattern: /\.jsonl(?:\.zst)?$/,
       exclude: [projectsDir],
     });
     return [{ dir: projectsDir }, ...cliproxyDirs.map((dir) => ({ dir, cliproxy: true as const }))];

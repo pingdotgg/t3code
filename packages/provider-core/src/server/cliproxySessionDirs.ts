@@ -11,7 +11,7 @@ import { expandHomePath } from "./pathExpansion.ts";
  * for provider-shaped session directories under the proxy data dir, so sessions keep counting no
  * matter which home a proxied account used.
  */
-const CLIPROXY_DIR_ENV_NAMES = [
+export const CLIPROXY_DIR_ENV_NAMES = [
   "CLIPROXY_API_AUTH_DIR",
   "CLIPROXY_AUTH_DIR",
   "CLIPROXY_HOME",
@@ -28,11 +28,8 @@ export const resolveCliproxyDataDirs = Effect.fn("cliproxySessionDirs.resolveCli
   function* (environment: NodeJS.ProcessEnv) {
     const path = yield* Path.Path;
     const home = yield* HostProcess.HomeDirectory;
-    const processEnvironment = yield* HostProcess.Environment;
     const candidates = [
-      ...CLIPROXY_DIR_ENV_NAMES.map(
-        (name) => environment[name]?.trim() || processEnvironment[name]?.trim() || "",
-      ),
+      ...CLIPROXY_DIR_ENV_NAMES.map((name) => environment[name]?.trim() || ""),
       path.join(home, DEFAULT_CLIPROXY_DIR_NAME),
     ];
     const seen = new Set<string>();
@@ -117,6 +114,10 @@ export const discoverCliproxySessionDirs = Effect.fn(
           if (matches) {
             seen.add(child);
             found.push(child);
+            continue;
+          }
+          if (!excluded.has(child) && depth < MAX_LEAF_DEPTH) {
+            stack.push({ dir: child, depth: depth + 1 });
           }
           continue;
         }

@@ -42,6 +42,7 @@ import { BUILT_IN_USAGE_DRIVERS, type BuiltInUsageReadersEnv } from "../provider
 import type { ProviderDriver } from "@t3tools/provider-core/server/driver";
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
 import {
+  CLIPROXY_DIR_ENV_NAMES,
   discoverCliproxySessionDirs,
   resolveCliproxyDataDirs,
 } from "@t3tools/provider-core/server/cliproxySessionDirs";
@@ -111,9 +112,7 @@ const FILE_ROLLUP_CONTEXT_LIMIT = 2;
 
 const GROK_LEGACY_USAGE_ENV_NAMES: ReadonlySet<string> = new Set([
   "GROK_HOME",
-  "CLIPROXY_API_AUTH_DIR",
-  "CLIPROXY_AUTH_DIR",
-  "CLIPROXY_HOME",
+  ...CLIPROXY_DIR_ENV_NAMES,
 ]);
 
 const transcriptReaders = BUILT_IN_USAGE_DRIVERS.flatMap((driver) =>
@@ -180,6 +179,8 @@ const CachedSource = Schema.Struct({
   volumeId: Schema.String,
   fileName: Schema.optional(Schema.String),
   cliproxy: Schema.optional(Schema.Boolean),
+  cliproxyRoot: Schema.optional(Schema.String),
+  cliproxyConfiguredRoot: Schema.optional(Schema.String),
 });
 
 // The retired Grok driver always resolves as disabled, so its usage follows the saved flags instead.
@@ -331,6 +332,7 @@ export const make = Effect.gen(function* () {
   const httpClient = yield* HttpClient.HttpClient;
   const hostEnvironment = yield* HostProcess.Environment;
   const hostPlatform = yield* HostProcess.Platform;
+  const hostCliproxyDataDirs = yield* resolveCliproxyDataDirs(hostEnvironment);
   const hostScope = hostEnvironment[DESKTOP_HOST_SCOPE_ENV]?.trim();
   // A mount or a directory's on-disk name does not change under a running server.
   // A miss is not cached: the directory may not exist yet.
@@ -475,6 +477,47 @@ export const make = Effect.gen(function* () {
     return relative !== ".." && !relative.startsWith(".." + path.sep) && !path.isAbsolute(relative);
   };
 
+  // realPath fails for a cleaned-up root even when its existing ancestors still identify the
+  // same canonical location. Resolve those ancestors, then append the missing components.
+  const realPathResolvingMissing = Effect.fnUntraced(function* (input: string) {
+    const missing: Array<string> = [];
+    let current = input;
+    while (true) {
+      const resolved = yield* fileSystem
+        .realPath(current)
+        .pipe(Effect.orElseSucceed(() => undefined));
+      if (resolved !== undefined) return path.resolve(resolved, ...missing);
+      const parent = path.dirname(current);
+      if (parent === current) return input;
+      missing.unshift(path.basename(current));
+      current = parent;
+    }
+  });
+
+  const cliproxyRootIdentities = Effect.fnUntraced(function* (
+    environments: ReadonlyArray<NodeJS.ProcessEnv>,
+  ) {
+    const identities: Array<{
+      readonly configuredRoot: string;
+      readonly canonicalRoot?: string;
+    }> = [];
+    const seen = new Set<string>();
+    for (const environment of environments) {
+      for (const root of yield* resolveCliproxyDataDirs(environment)) {
+        if (seen.has(root)) continue;
+        seen.add(root);
+        const canonicalRoot = yield* fileSystem
+          .realPath(root)
+          .pipe(Effect.orElseSucceed(() => undefined));
+        identities.push({
+          configuredRoot: root,
+          ...(canonicalRoot === undefined ? {} : { canonicalRoot }),
+        });
+      }
+    }
+    return identities;
+  });
+
   // A discovered CLIProxyAPI source stays authoritative while the proxy root remains configured.
   // Restoring only cache-confirmed discoveries avoids claiming a same-named directory by shape alone.
   const restoredCliproxyDirectories = Effect.fn("UsageService.restoredCliproxyDirectories")(
@@ -484,9 +527,25 @@ export const make = Effect.gen(function* () {
       retentionCutoffMs: number,
     ) {
       const roots = new Set<string>();
-      for (const environment of environments) {
-        for (const root of yield* resolveCliproxyDataDirs(environment)) {
-          roots.add(yield* fileSystem.realPath(root).pipe(Effect.orElseSucceed(() => root)));
+      for (const identity of yield* cliproxyRootIdentities(environments)) {
+        if (identity.canonicalRoot !== undefined) {
+          roots.add(identity.canonicalRoot);
+          continue;
+        }
+        roots.add(yield* realPathResolvingMissing(identity.configuredRoot));
+        // A deleted root cannot be canonicalized again. The scan cache confirms which canonical
+        // location this configured root previously identified, without trusting shape alone.
+        for (const [sourceKey, cached] of sourceCache) {
+          const separator = sourceKey.indexOf("\0");
+          if (
+            separator >= 0 &&
+            sourceKey.slice(0, separator) === provider &&
+            cached.cliproxy === true &&
+            cached.cliproxyConfiguredRoot === identity.configuredRoot &&
+            cached.cliproxyRoot !== undefined
+          ) {
+            roots.add(cached.cliproxyRoot);
+          }
         }
       }
       if (roots.size === 0) return [];
@@ -496,6 +555,8 @@ export const make = Effect.gen(function* () {
         readonly fileName?: string;
         readonly refreshing?: true;
         readonly cliproxy: true;
+        readonly cliproxyRoot?: string;
+        readonly cliproxyConfiguredRoot?: string;
       }> = [];
       const seenDirs = new Set<string>();
       for (const [sourceKey, cached] of sourceCache) {
@@ -519,6 +580,10 @@ export const make = Effect.gen(function* () {
           dir: cached.dir,
           ...(cached.fileName === undefined ? {} : { fileName: cached.fileName }),
           cliproxy: true,
+          ...(cached.cliproxyRoot === undefined ? {} : { cliproxyRoot: cached.cliproxyRoot }),
+          ...(cached.cliproxyConfiguredRoot === undefined
+            ? {}
+            : { cliproxyConfiguredRoot: cached.cliproxyConfiguredRoot }),
         });
       }
       return restored;
@@ -833,6 +898,9 @@ export const make = Effect.gen(function* () {
           provider: reader.provider,
           format: reader.format,
           directories: [...directories.flat(), ...restored],
+          cliproxyRoots: yield* cliproxyRootIdentities(
+            instances.map((instance) => instance.environment),
+          ),
         };
       }),
     );
@@ -887,9 +955,17 @@ export const make = Effect.gen(function* () {
           retentionCutoffMs,
         )),
       ],
+      cliproxyRoots: yield* cliproxyRootIdentities(grokSources.map((source) => source.environment)),
     });
-    for (const { provider, format, directories } of sources) {
-      for (const { dir: directory, fileName, refreshing, cliproxy } of directories) {
+    for (const { provider, format, directories, cliproxyRoots } of sources) {
+      for (const directoryEntry of directories) {
+        const { dir: directory, fileName, refreshing, cliproxy } = directoryEntry;
+        const savedCliproxyRoot =
+          "cliproxyRoot" in directoryEntry ? directoryEntry.cliproxyRoot : undefined;
+        const savedCliproxyConfiguredRoot =
+          "cliproxyConfiguredRoot" in directoryEntry
+            ? directoryEntry.cliproxyConfiguredRoot
+            : undefined;
         if (refreshing) {
           const key = `${provider}\0${directory}`;
           if (seen.has(key)) continue;
@@ -924,17 +1000,42 @@ export const make = Effect.gen(function* () {
           previous?.dir === dir && (hasRetainedHistory || !currentVolumeId)
             ? previous.volumeId || currentVolumeId
             : currentVolumeId;
+        const confirmedRoot =
+          cliproxy === true
+            ? cliproxyRoots.find(
+                (root) =>
+                  root.canonicalRoot !== undefined && isWithinDirectory(dir, root.canonicalRoot),
+              )
+            : undefined;
+        const cliproxyProvenance:
+          | { readonly cliproxyRoot: string; readonly cliproxyConfiguredRoot: string }
+          | undefined =
+          typeof confirmedRoot?.canonicalRoot === "string"
+            ? {
+                cliproxyRoot: confirmedRoot.canonicalRoot,
+                cliproxyConfiguredRoot: confirmedRoot.configuredRoot,
+              }
+            : typeof savedCliproxyRoot === "string" &&
+                typeof savedCliproxyConfiguredRoot === "string"
+              ? {
+                  cliproxyRoot: savedCliproxyRoot,
+                  cliproxyConfiguredRoot: savedCliproxyConfiguredRoot,
+                }
+              : undefined;
         const cachedSource = {
           dir,
           volumeId,
           ...(fileName === undefined ? {} : { fileName }),
           ...(cliproxy === true ? { cliproxy: true } : {}),
+          ...cliproxyProvenance,
         };
         if (
           previous?.dir !== cachedSource.dir ||
           previous.volumeId !== cachedSource.volumeId ||
           previous.fileName !== fileName ||
-          (previous.cliproxy === true) !== (cliproxy === true)
+          (previous.cliproxy === true) !== (cliproxy === true) ||
+          previous.cliproxyRoot !== cachedSource.cliproxyRoot ||
+          previous.cliproxyConfiguredRoot !== cachedSource.cliproxyConfiguredRoot
         ) {
           sourceCache.set(sourceKey, cachedSource);
           cacheDirty = true;
@@ -1025,13 +1126,12 @@ export const make = Effect.gen(function* () {
     "XDG_DATA_HOME",
     "ANTIGRAVITY_DATA_DIR",
     "MUSE_HOME",
-    "CLIPROXY_API_AUTH_DIR",
-    "CLIPROXY_AUTH_DIR",
-    "CLIPROXY_HOME",
+    ...CLIPROXY_DIR_ENV_NAMES,
   ]);
 
   const persistedSummarySettings = (settings: ServerSettingsValue) => ({
     usageHistoryRetentionDays: settings.usageHistoryRetentionDays,
+    hostCliproxyDataDirs,
     usagePriceOverrides: settings.usagePriceOverrides,
     usageModelAliases: settings.usageModelAliases,
     providerInstances: Object.entries(settings.providerInstances)
