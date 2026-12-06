@@ -654,15 +654,10 @@ function ChatsContent() {
   const [selection, setSelection] = useState<ThreadSelectionState>(IDLE_THREAD_SELECTION);
   const settledResetKey = `${environmentFilter}:${projectFilter}:${searchQuery}`;
   const [lastSettledResetKey, setLastSettledResetKey] = useState(settledResetKey);
-  const [wasFocused, setWasFocused] = useState(focused);
-  if (lastSettledResetKey !== settledResetKey) {
+  const resetSelection = lastSettledResetKey !== settledResetKey;
+  if (resetSelection) {
     setLastSettledResetKey(settledResetKey);
     setSettledVisibleCount(THREAD_LIST_SETTLED_INITIAL_COUNT);
-    if (selection.active) setSelection(exitThreadSelection());
-  }
-  if (wasFocused !== focused) {
-    setWasFocused(focused);
-    if (!focused && selection.active) setSelection(exitThreadSelection());
   }
 
   const now = useThreadListNow(threads);
@@ -855,9 +850,15 @@ function ChatsContent() {
   useLayoutEffect(() => {
     visibleKeySetRef.current = visibleKeySet;
   }, [visibleKeySet]);
+  const cancelSelectionForRender = resetSelection || !focused;
   const effectiveSelection = useMemo(
-    () => pruneThreadSelection(selection, visibleKeySet),
-    [selection, visibleKeySet],
+    () =>
+      cancelSelectionForRender
+        ? selection.active
+          ? exitThreadSelection()
+          : selection
+        : pruneThreadSelection(selection, visibleKeySet),
+    [cancelSelectionForRender, selection, visibleKeySet],
   );
   if (effectiveSelection !== selection) {
     setSelection(effectiveSelection);

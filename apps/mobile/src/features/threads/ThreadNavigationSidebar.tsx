@@ -301,15 +301,15 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   const listActive = tabActive && props.visible;
   const settledResetKey = `${options.selectedEnvironmentId ?? "all"}:${selectedProjectKey ?? "all"}:${props.searchQuery.trim()}`;
   const [lastSettledResetKey, setLastSettledResetKey] = useState(settledResetKey);
-  const [wasListActive, setWasListActive] = useState(listActive);
-  if (lastSettledResetKey !== settledResetKey) {
+  const resetSelection = lastSettledResetKey !== settledResetKey;
+  if (resetSelection) {
     setLastSettledResetKey(settledResetKey);
     setSettledVisibleCount(THREAD_LIST_V2_SETTLED_INITIAL_COUNT);
-    if (selection.active) setSelection(exitThreadSelection());
   }
-  if (wasListActive !== listActive) {
-    setWasListActive(listActive);
-    if (!listActive && selection.active) setSelection(exitThreadSelection());
+  const effectiveSelection =
+    (resetSelection || !listActive) && selection.active ? exitThreadSelection() : selection;
+  if (effectiveSelection !== selection) {
+    setSelection(effectiveSelection);
   }
   const showMoreSettled = () =>
     setSettledVisibleCount((count) => count + THREAD_LIST_V2_SETTLED_PAGE_COUNT);
@@ -396,7 +396,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   );
   const { selectionMode, selectedThreadKeys, startSelection, toggleSelection, selectionBar } =
     useThreadListSelection({
-      selection,
+      selection: effectiveSelection,
       onSelectionChange: setSelection,
       visibleThreads,
       active: listActive,

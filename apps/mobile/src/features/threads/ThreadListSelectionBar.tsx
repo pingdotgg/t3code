@@ -103,10 +103,14 @@ export function useThreadListSelection(input: {
 } {
   const m = useMessages();
 
-  const { selection, onSelectionChange } = input;
+  const { active, selection, onSelectionChange } = input;
   const visibleKeys = input.visibleThreads.map(threadSelectionKey);
   const visibleKeySet = new Set(visibleKeys);
-  const effectiveSelection = pruneThreadSelection(selection, visibleKeySet);
+  const effectiveSelection = active
+    ? pruneThreadSelection(selection, visibleKeySet)
+    : selection.active
+      ? exitThreadSelection()
+      : selection;
   const selectionMode = effectiveSelection.active;
   const deleting = effectiveSelection.active && effectiveSelection.phase === "deleting";
   const selectedThreadKeys = effectiveSelection.active
@@ -119,9 +123,9 @@ export function useThreadListSelection(input: {
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- persists selection pruning to parent-owned state when threads leave the visible list (e.g. shelf collapse)
   useEffect(() => {
-    if (effectiveSelection === selection) return;
+    if (!active || effectiveSelection === selection) return;
     onSelectionChange((current) => pruneThreadSelection(current, visibleKeySet));
-  }, [effectiveSelection, onSelectionChange, selection, visibleKeySet]);
+  }, [active, effectiveSelection, onSelectionChange, selection, visibleKeySet]);
 
   const plan = resolveBulkThreadActions({
     threads: selectedThreads,

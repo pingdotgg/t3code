@@ -903,6 +903,7 @@ export async function settleThreads(inputThreads: ReadonlyArray<Thread>): Promis
   const failures: string[] = [];
   const eligible: Thread[] = [];
   for (const thread of threads) {
+    if (thread.settledOverride === "settled") continue;
     if (!hasPermission(thread, true)) {
       failures.push(m(msg("This connection cannot change threads.")));
       continue;
@@ -921,8 +922,7 @@ export async function settleThreads(inputThreads: ReadonlyArray<Thread>): Promis
   }
   if (eligible.length > 0) impactHaptic();
   const sequence = ThreadUndo.nextSequence();
-  let succeededCount = 0;
-  const undoEntries: {
+  const succeeded: {
     readonly thread: Thread;
     readonly claim: ReturnType<typeof ThreadUndo.begin>;
     readonly plan: ThreadUndo.ThreadUndoPlan;
@@ -930,11 +930,10 @@ export async function settleThreads(inputThreads: ReadonlyArray<Thread>): Promis
   await Promise.all(
     eligible.map(async (thread) => {
       const key = threadKey(thread);
-      const alreadySettled = thread.settledOverride === "settled";
-      const plan = alreadySettled ? null : ThreadUndo.planThreadUndo("settle", thread);
+      const plan = ThreadUndo.planThreadUndo("settle", thread);
       ThreadUndo.invalidate("pin", key);
       ThreadUndo.invalidate("snooze", key);
-      const claim = alreadySettled ? null : ThreadUndo.begin("settle", key);
+      const claim = ThreadUndo.begin("settle", key);
       const result = await runAtomCommand(
         appAtomRegistry,
         threadEnvironment.settle,
@@ -942,17 +941,14 @@ export async function settleThreads(inputThreads: ReadonlyArray<Thread>): Promis
         { reportFailure: false },
       );
       if (result._tag === "Failure") {
-        claim?.finish();
+        claim.finish();
         failures.push(failureText(result.cause, m(ACTION_FAILURES.settle)));
         return;
       }
-      succeededCount += 1;
-      if (claim !== null && plan !== null) {
-        undoEntries.push({ thread, claim, plan });
-      }
+      succeeded.push({ thread, claim, plan });
     }),
   );
-  if (undoEntries.length > 0) offerBulkUndo(undoEntries, "Settled", sequence);
+  if (succeeded.length > 0) offerBulkUndo(succeeded, "Settled", sequence);
   if (failures.length > 0) {
     const count = failures.length;
     alert(
@@ -970,7 +966,7 @@ export async function settleThreads(inputThreads: ReadonlyArray<Thread>): Promis
       failures[0]!,
     );
   }
-  return succeededCount;
+  return succeeded.length;
 }
 
 export async function unsettleThreads(inputThreads: ReadonlyArray<Thread>): Promise<number> {

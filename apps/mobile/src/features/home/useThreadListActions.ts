@@ -990,6 +990,7 @@ export function useThreadListActions(): {
     const failures: string[] = [];
     const eligible: EnvironmentThreadShell[] = [];
     for (const thread of threads) {
+      if (thread.settledOverride === "settled") continue;
       if (!hasThreadOperationPermission(thread, true)) {
         failures.push(m(msg("This connection cannot change threads.")));
         continue;
@@ -1008,8 +1009,7 @@ export function useThreadListActions(): {
     }
     if (eligible.length > 0) selectionHaptic();
     const sequence = ThreadUndo.nextSequence();
-    let succeededCount = 0;
-    const undoEntries: {
+    const succeeded: {
       readonly thread: EnvironmentThreadShell;
       readonly claim: ReturnType<typeof ThreadUndo.begin>;
       readonly plan: ThreadUndo.ThreadUndoPlan;
@@ -1017,27 +1017,23 @@ export function useThreadListActions(): {
     await Promise.all(
       eligible.map(async (thread) => {
         const key = scopedThreadKey(thread.environmentId, thread.id);
-        const alreadySettled = thread.settledOverride === "settled";
-        const plan = alreadySettled ? null : ThreadUndo.planThreadUndo("settle", thread);
+        const plan = ThreadUndo.planThreadUndo("settle", thread);
         ThreadUndo.invalidate("pin", key);
         ThreadUndo.invalidate("snooze", key);
-        const claim = alreadySettled ? null : ThreadUndo.begin("settle", key);
+        const claim = ThreadUndo.begin("settle", key);
         const result = await settleMutation({
           environmentId: thread.environmentId,
           input: { threadId: thread.id },
         });
         if (result._tag === "Failure") {
-          claim?.finish();
+          claim.finish();
           failures.push(causeErrorText(result.cause, m(ACTION_FAILURES.settle)));
           return;
         }
-        succeededCount += 1;
-        if (claim !== null && plan !== null) {
-          undoEntries.push({ thread, claim, plan });
-        }
+        succeeded.push({ thread, claim, plan });
       }),
     );
-    if (undoEntries.length > 0) offerBulkUndo(undoEntries, "Settled", sequence);
+    if (succeeded.length > 0) offerBulkUndo(succeeded, "Settled", sequence);
     if (failures.length > 0) {
       const count = failures.length;
       Dialog.alert(
@@ -1055,7 +1051,7 @@ export function useThreadListActions(): {
         failures[0]!,
       );
     }
-    return succeededCount;
+    return succeeded.length;
   };
 
   const unsettleThreads = async (inputThreads: ReadonlyArray<EnvironmentThreadShell>) => {

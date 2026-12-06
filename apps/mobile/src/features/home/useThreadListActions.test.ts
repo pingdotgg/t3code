@@ -691,7 +691,7 @@ describe("bulk thread actions", () => {
     expect(state.alerts).toEqual([]);
   });
 
-  it("skips already-unpinned live rows in unpinThreads and already-settled rows from bulk settle undo", async () => {
+  it("skips already-unpinned live rows in unpinThreads and already-settled live rows in settleThreads", async () => {
     const actions = useThreadListActions();
     const stalePinned = makeThread({
       id: ThreadId.make("already-unpinned"),
@@ -720,18 +720,28 @@ describe("bulk thread actions", () => {
 
     state.requests = [];
     const unsettled = makeThread({ id: ThreadId.make("u-1") });
-    const alreadySettled = makeThread({
+    const staleActive = makeThread({ id: ThreadId.make("s-1") });
+    const liveSettledAndSnoozed = makeThread({
       id: ThreadId.make("s-1"),
       settledOverride: "settled",
       settledAt: "2026-09-02T00:00:00.000Z",
+      snoozedUntil: "2099-01-01T09:00:00.000Z",
     });
-    state.shells = [unsettled, alreadySettled];
-    expect(await actions.settleThreads([unsettled, alreadySettled])).toBe(2);
+    state.shells = [unsettled, liveSettledAndSnoozed];
+    expect(await actions.settleThreads([unsettled, staleActive])).toBe(1);
+    expect(state.requests.map(({ action, input }) => `${action}:${input.threadId}`)).toEqual([
+      "settle:u-1",
+    ]);
     state.requests = [];
     await readThreadUndoNotice()!.undo();
     expect(state.requests.map(({ action, input }) => `${action}:${input.threadId}`)).toEqual([
       "unsettle:u-1",
     ]);
+
+    state.requests = [];
+    expect(await actions.settleThreads([staleActive])).toBe(0);
+    expect(state.requests).toEqual([]);
+    expect(readThreadUndoNotice()).toBeNull();
   });
 
   it("preserves newer undo notices when an older batch finishes late and retires conflicting unpin claims on snooze", async () => {

@@ -175,14 +175,14 @@ export function HomeRouteScreen() {
     resolveHomeProjectFilterScope(projectScopes, projects, listOptions)?.key ?? null;
   const selectionResetKey = `${selectedEnvironmentId ?? "all"}:${selectedProjectKey ?? "all"}:${searchQuery.trim()}`;
   const [lastSelectionResetKey, setLastSelectionResetKey] = useState(selectionResetKey);
-  const [wasVisible, setWasVisible] = useState(visible);
-  if (lastSelectionResetKey !== selectionResetKey) {
+  const resetSelection = lastSelectionResetKey !== selectionResetKey;
+  if (resetSelection) {
     setLastSelectionResetKey(selectionResetKey);
-    if (selection.active) setSelection(exitThreadSelection());
   }
-  if (wasVisible !== visible) {
-    setWasVisible(visible);
-    if (!visible && selection.active) setSelection(exitThreadSelection());
+  const effectiveSelection =
+    (resetSelection || !visible) && selection.active ? exitThreadSelection() : selection;
+  if (effectiveSelection !== selection) {
+    setSelection(effectiveSelection);
   }
 
   if (layout.usesSplitView && !nativePrimaryColumn) {
@@ -196,7 +196,7 @@ export function HomeRouteScreen() {
   }
 
   return (
-    <AndroidHomeFabLayout disabled={selection.active} onStartNewTask={startNewTask}>
+    <AndroidHomeFabLayout disabled={effectiveSelection.active} onStartNewTask={startNewTask}>
       <>
         <WorkspaceListHeader
           accessibilityLabel={gt`T3 Code, Threads`}
@@ -217,7 +217,7 @@ export function HomeRouteScreen() {
                 selectedProjectKey,
                 onEnvironmentChange: setSelectedEnvironmentId,
                 onProjectChange: setSelectedProjectKey,
-                ...(hasSelectableThreads && !selection.active
+                ...(hasSelectableThreads && !effectiveSelection.active
                   ? { onSelectThreads: () => setSelection(enterThreadSelection()) }
                   : {}),
               },
@@ -272,7 +272,7 @@ export function HomeRouteScreen() {
           searchQuery={searchQuery}
           selectedEnvironmentId={selectedEnvironmentId}
           selectedProjectKey={selectedProjectKey}
-          selection={selection}
+          selection={effectiveSelection}
           threads={threads}
           visible={visible}
         />
