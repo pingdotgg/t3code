@@ -616,7 +616,10 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   const { id, method, params } = JSON.parse(line);
   if (id === undefined) return;
   if (method === "initialize") {
-    send({ id, result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] } });
+    send({ id, result: { protocolVersion: 1, agentCapabilities: {loadSession:true}, authMethods: [] } });
+  } else if (method === "session/load") {
+    send({id,result:{configOptions:configOptions()}});
+    send({method:"session/update",params:{sessionId:params.sessionId,update:{sessionUpdate:"available_commands_update",availableCommands:[]}}});
   } else if (method === "session/new") {
     send({ id, result: { sessionId: "probe-session", configOptions: configOptions() } });
     send({
@@ -627,6 +630,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       },
     });
   } else if (method === "session/set_config_option" && params.configId === "model") {
+    if(params.sessionId !== "probe-session") throw new Error("switched the imported session");
     appendFileSync(logPath, params.value + "\\n");
     current = params.value;
     send({ id, result: { configOptions: configOptions() } });
@@ -1040,51 +1044,70 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
       },
     ]);
 
-  it.effect("reads each visible model's own reasoning levels before its first session", () =>
-    Effect.gen(function* () {
-      const instanceId = ProviderInstanceId.make("acpRegistry_discovery");
-      yield* (yield* TestProviderHost.TestProviderHostSettings).set({
-        ...DEFAULT_SERVER_SETTINGS,
-        favorites: [{ provider: instanceId, model: "fav" }],
-        providerModelPreferences: { [instanceId]: { hiddenModels: ["hidden"], modelOrder: [] } },
-      });
-      const agent = yield* makePerModelEffortAgent({
-        default: ["medium", "high"],
-        plain: null,
-        other: ["low", "high"],
-        hidden: ["low"],
-        fav: ["none", "max"],
-      });
-      const instance = yield* createRegistryInstance(instanceId, agent.spawn, "1.0.0");
+  it.effect.each([false, true])(
+    "discovers visible models' reasoning levels after import (still viewed: %s)",
+    (stillViewed) =>
+      Effect.gen(function* () {
+        const instanceId = ProviderInstanceId.make(
+          `acpRegistry_discovery_${stillViewed ? "viewed" : "closed"}`,
+        );
+        yield* (yield* TestProviderHost.TestProviderHostSettings).set({
+          ...DEFAULT_SERVER_SETTINGS,
+          favorites: [{ provider: instanceId, model: "fav" }],
+          providerModelPreferences: { [instanceId]: { hiddenModels: ["hidden"], modelOrder: [] } },
+        });
+        const agent = yield* makePerModelEffortAgent({
+          default: ["medium", "high"],
+          plain: null,
+          other: ["low", "high"],
+          hidden: ["low"],
+          fav: ["none", "max"],
+        });
+        const host = yield* ProviderHost.ProviderHost;
+        let viewed = true;
+        const instance = yield* createRegistryInstance(instanceId, agent.spawn, "1.0.0").pipe(
+          Effect.provideService(ProviderHost.ProviderHost, {
+            ...host,
+            viewedNativeSessions: () =>
+              Effect.succeed(viewed ? [{ nativeId: "import", cwd: host.paths.cwd }] : []),
+          }),
+        );
+        const changes = yield* (yield* ProviderSessionAccessChanges.ProviderSessionAccessChanges)
+          .subscribe;
+        yield* instance.snapshot.refresh.pipe(
+          Effect.provideService(ExplicitProviderRefresh, "credentials"),
+        );
+        yield* changes.pipe(Stream.runHead);
+        viewed = stillViewed;
 
-      yield* refreshUntilEffortLevels(
-        instance,
-        "default:medium+high,plain:,other:low+high,hidden:,fav:none+max",
-      );
-      // Favorites first, hidden models skipped, then the agent's own model restored.
-      expect(yield* agent.modelSwitches).toEqual(["fav", "plain", "other", "default"]);
+        yield* refreshUntilEffortLevels(
+          instance,
+          "default:medium+high,plain:,other:low+high,hidden:,fav:none+max",
+        );
+        // Favorites first, hidden models skipped, then the agent's own model restored.
+        expect(yield* agent.modelSwitches).toEqual(["fav", "plain", "other", "default"]);
 
-      // What a live session reports for a model outranks what discovery read for it.
-      const coordinator = yield* AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator;
-      const models = ["default", "plain", "other", "hidden", "fav"];
-      const live = yield* instance.snapshot.streamChanges.pipe(
-        Stream.filter(
-          (snapshot) =>
-            effortLevels(snapshot) === "default:high,plain:,other:xhigh,hidden:,fav:none+max",
-        ),
-        Stream.runHead,
-        Effect.forkScoped({ startImmediately: true }),
-      );
-      yield* coordinator.publishLiveConfiguration(
-        instanceId,
-        liveSession(models, "other", ["xhigh"]),
-      );
-      yield* coordinator.publishLiveConfiguration(
-        instanceId,
-        liveSession(models, "default", ["high"]),
-      );
-      expect(Option.isSome(yield* Fiber.join(live))).toBe(true);
-    }),
+        // What a live session reports for a model outranks what discovery read for it.
+        const coordinator = yield* AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator;
+        const models = ["default", "plain", "other", "hidden", "fav"];
+        const live = yield* instance.snapshot.streamChanges.pipe(
+          Stream.filter(
+            (snapshot) =>
+              effortLevels(snapshot) === "default:high,plain:,other:xhigh,hidden:,fav:none+max",
+          ),
+          Stream.runHead,
+          Effect.forkScoped({ startImmediately: true }),
+        );
+        yield* coordinator.publishLiveConfiguration(
+          instanceId,
+          liveSession(models, "other", ["xhigh"]),
+        );
+        yield* coordinator.publishLiveConfiguration(
+          instanceId,
+          liveSession(models, "default", ["high"]),
+        );
+        expect(Option.isSome(yield* Fiber.join(live))).toBe(true);
+      }),
   );
 
   it.effect(
