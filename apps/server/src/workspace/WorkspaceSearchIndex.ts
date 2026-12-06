@@ -658,8 +658,7 @@ function parseGlobQuery(query: string) {
 }
 
 function exclusionMatcher(word: string): (path: string) => boolean {
-  // fff reads every `!*.x` as a literal extension, braces included.
-  const extension = /^\*\.([^*?/]+)$/.exec(word)?.[1]?.toLowerCase();
+  const extension = EXTENSION_GLOB.exec(word)?.[1]?.toLowerCase();
   if (extension) return (path) => path.toLowerCase().endsWith(`.${extension}`);
   if (GLOB_WORD.test(word)) return globMatcher(word);
   const needle = word.toLowerCase();
@@ -680,7 +679,7 @@ type GlobToken =
 // fff's `*` and `?` cross folders. Matching tracks every reachable path offset at once, so a
 // typed glob costs its length times the path length, however many wildcards or braces it has.
 function globMatcher(glob: string): (path: string) => boolean {
-  const tokens = parseGlob(glob, 0, glob.length);
+  const tokens = parseGlob(glob, 0, glob.length, 0);
   return (path) => {
     const start = new Uint8Array(path.length + 1);
     start[0] = 1;
@@ -688,7 +687,10 @@ function globMatcher(glob: string): (path: string) => boolean {
   };
 }
 
-function parseGlob(glob: string, start: number, end: number): GlobToken[] {
+// Deeper braces read as literal text, which bounds parse and match recursion on hostile queries.
+const GLOB_BRACE_DEPTH_MAX = 8;
+
+function parseGlob(glob: string, start: number, end: number, braceDepth: number): GlobToken[] {
   const tokens: GlobToken[] = [];
   let index = start;
   while (index < end) {
@@ -707,7 +709,7 @@ function parseGlob(glob: string, start: number, end: number): GlobToken[] {
       tokens.push({ kind: "any" });
       index += 1;
     } else if (char === "{") {
-      const close = closingBrace(glob, index, end);
+      const close = braceDepth < GLOB_BRACE_DEPTH_MAX ? closingBrace(glob, index, end) : undefined;
       if (close === undefined) {
         tokens.push({ kind: "char", char });
         index += 1;
@@ -720,11 +722,11 @@ function parseGlob(glob: string, start: number, end: number): GlobToken[] {
         if (glob[cursor] === "{") depth += 1;
         else if (glob[cursor] === "}") depth -= 1;
         else if (glob[cursor] === "," && depth === 0) {
-          options.push(parseGlob(glob, optionStart, cursor));
+          options.push(parseGlob(glob, optionStart, cursor, braceDepth + 1));
           optionStart = cursor + 1;
         }
       }
-      options.push(parseGlob(glob, optionStart, close));
+      options.push(parseGlob(glob, optionStart, close, braceDepth + 1));
       tokens.push({ kind: "alternatives", options });
       index = close + 1;
     } else {
