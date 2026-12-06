@@ -717,15 +717,17 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     snapshot: {
       ...managed,
       getSnapshot,
-      // The registry runs this when usage access changes. A revoked grant needs no health check.
-      refreshUsage: usageAccess.pipe(
-        Effect.flatMap((allowed) =>
-          allowed || !options.probeUsage || !settings.enabled
-            ? (managed.refreshUsage ?? Effect.void)
-            : denyUsage,
+      // A revoked grant clears limits without a health check, which can hang. Each read launches
+      // agy, so only a user's refresh skips the interval, and it joins a read already running.
+      refreshUsage: ({ fresh = false } = {}) =>
+        usageAccess.pipe(
+          Effect.flatMap((allowed) => {
+            if (!allowed && options.probeUsage && settings.enabled) return denyUsage;
+            if (fresh) lastUsageReadAt = undefined;
+            return managed.refreshUsage?.() ?? Effect.void;
+          }),
         ),
-      ),
-    },
+    } satisfies ManagedServerProvider,
     onSessionStarted,
     onConfigOptionsUpdated,
     onAvailableCommands,
