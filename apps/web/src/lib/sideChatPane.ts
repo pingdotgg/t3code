@@ -63,6 +63,27 @@ function canOpenThreadInPanel(
 }
 
 /**
+ * Opens any thread as a tab in `panelRef`'s right panel, beside the open one. False where the
+ * panel cannot show it: no open thread, another environment, or the open thread itself.
+ */
+export function openThreadBeside(
+  threadRef: ScopedThreadRef,
+  panelRef: ScopedThreadRef | null,
+): boolean {
+  if (!canOpenThreadInPanel(threadRef, panelRef)) return false;
+  useRightPanelStore.getState().openThread(panelRef, threadRef.threadId);
+  return true;
+}
+
+/** Whether `threadRef` can open beside the thread `panelRef` names. */
+export function canOpenThreadBeside(
+  threadRef: ScopedThreadRef,
+  panelRef: ScopedThreadRef | null,
+): boolean {
+  return canOpenThreadInPanel(threadRef, panelRef);
+}
+
+/**
  * Opens a side chat or subagent where the click asked: as a tab beside `panelRef`, the thread the
  * click happened in, or on the main screen through `navigate`. Returns where it went.
  */

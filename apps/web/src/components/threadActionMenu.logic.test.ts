@@ -27,6 +27,13 @@ const baseState: ThreadActionMenuState = {
 };
 
 describe("buildThreadActionMenuItems", () => {
+  it("offers Open beside only where the thread can show beside the open one", () => {
+    const ids = (canOpenBeside: boolean) =>
+      buildThreadActionMenuItems({ ...baseState, canOpenBeside }).map((item) => item.id);
+    expect(ids(true)[0]).toBe("open-beside");
+    expect(ids(false)).not.toContain("open-beside");
+  });
+
   it.each([false, true])(
     "disables both lifecycle directions without permission (reversed: %s)",
     (reversed) => {
