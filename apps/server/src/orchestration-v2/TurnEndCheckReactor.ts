@@ -3,22 +3,78 @@ import {
   isListedThreadLineage,
   MessageId,
   type OrchestrationV2DomainEvent,
+  type OrchestrationV2TurnItem,
   type ThreadId,
 } from "@t3tools/contracts";
+import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 
+import { ProcessRunner } from "../processRunner.ts";
 import { forkParked } from "../serverActivation.ts";
 import { announcedWork } from "./announcedWork.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import * as ProjectStore from "./ProjectStore.ts";
 
 const PUSH_MESSAGE_PREFIX = "message:turn-end-check:";
+// Hooks may keep a session working on purpose; this bounds how long they can hold it.
+const MAX_CONSECUTIVE_PUSHES = 3;
+const HOOKS_ENV = "T3CODE_TURN_END_HOOKS";
+
+/** How many pushes in a row led to this run: 0 when the user or anything else started it. */
+export function pushDepth(userMessageId: string | undefined): number {
+  if (userMessageId === undefined || !userMessageId.startsWith(PUSH_MESSAGE_PREFIX)) return 0;
+  const depth = Number(userMessageId.slice(PUSH_MESSAGE_PREFIX.length).split(":")[0]);
+  return Number.isInteger(depth) && depth > 0 ? depth : MAX_CONSECUTIVE_PUSHES;
+}
+
+/** The run's commands and file edits in order, as a Stop hook reads them for any provider. */
+type HookToolCall =
+  | { readonly type: "command_execution"; readonly command: string }
+  | { readonly type: "file_change"; readonly file: string };
+
+export function toolCallsOf(items: ReadonlyArray<OrchestrationV2TurnItem>): Array<HookToolCall> {
+  return items.flatMap((item): Array<HookToolCall> => {
+    if (item.type === "command_execution") return [{ type: item.type, command: item.input }];
+    if (item.type === "file_change") return [{ type: item.type, file: item.fileName }];
+    return [];
+  });
+}
+
+/** A Stop hook's refusal from its stdout, in Claude Code's format, or null when it lets the turn end. */
+export function hookRefusal(stdout: string): string | null {
+  const text = stdout.trim();
+  if (text === "") return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  if (typeof parsed !== "object" || parsed === null) return null;
+  const { decision, reason } = parsed as { decision?: unknown; reason?: unknown };
+  return decision === "block" && typeof reason === "string" && reason.trim() !== ""
+    ? reason.trim()
+    : null;
+}
+
+function parseHooks(json: string): ReadonlyArray<string> | null {
+  try {
+    const parsed: unknown = JSON.parse(json);
+    return Array.isArray(parsed) && parsed.every((entry) => typeof entry === "string")
+      ? parsed
+      : null;
+  } catch {
+    return null;
+  }
+}
 
 export class TurnEndCheckReactor extends Context.Service<
   TurnEndCheckReactor,
@@ -31,6 +87,40 @@ export class TurnEndCheckReactor extends Context.Service<
 const make = Effect.gen(function* () {
   const engine = yield* Orchestrator.OrchestratorV2;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
+  const projects = yield* ProjectStore.ProjectStoreV2;
+  const processes = yield* ProcessRunner;
+  const hooksJson = yield* Config.String(HOOKS_ENV).pipe(Config.option);
+  const hooks = yield* Option.match(hooksJson, {
+    onNone: () => Effect.succeed<ReadonlyArray<string>>([]),
+    onSome: (json) => {
+      const parsed = parseHooks(json);
+      return parsed === null
+        ? Effect.logError(
+            `${HOOKS_ENV} is not a JSON array of command paths, no turn end hooks run`,
+          ).pipe(Effect.as<ReadonlyArray<string>>([]))
+        : Effect.succeed(parsed);
+    },
+  });
+
+  const runHook = Effect.fnUntraced(function* (command: string, input: string, cwd?: string) {
+    const output = yield* processes.run({
+      command,
+      args: [],
+      cwd,
+      stdin: input,
+      timeout: "10 seconds",
+    });
+    if (output.timedOut || output.code !== 0) {
+      yield* Effect.logWarning("turn end hook failed", {
+        command,
+        code: output.code,
+        timedOut: output.timedOut,
+        stderr: output.stderr.slice(-400),
+      });
+      return null;
+    }
+    return hookRefusal(output.stdout);
+  });
 
   // Provider-neutral: every provider's turn ends in run.updated, so one check covers them all.
   const handle: TurnEndCheckReactor["Service"]["handle"] = Effect.fnUntraced(
@@ -38,12 +128,13 @@ const make = Effect.gen(function* () {
       if (event.type !== "run.updated" || event.payload.status !== "completed") return;
       const run = event.payload;
       if (run.delegatedTaskId !== undefined || run.outputSchema !== undefined) return;
-      // Asks once: the turn that answers a push is let end.
-      if (run.userMessageId?.startsWith(PUSH_MESSAGE_PREFIX)) return;
-      const records = yield* projections.getThreadRecords(event.threadId, ["messages", "runs"], {
-        messageRoles: ["assistant"],
-        messageRunIds: [run.id],
-      });
+      const depth = pushDepth(run.userMessageId);
+      if (depth >= MAX_CONSECUTIVE_PUSHES || (depth > 0 && hooks.length === 0)) return;
+      const records = yield* projections.getThreadRecords(
+        event.threadId,
+        ["messages", "runs", "turnItems"],
+        { messageRoles: ["assistant"], messageRunIds: [run.id], turnItemRunId: run.id },
+      );
       const thread = records.thread;
       if (thread.archivedAt !== null || thread.deletedAt !== null) return;
       if (!isListedThreadLineage(thread.lineage) || thread.lineage.parentThreadId !== null) return;
@@ -51,15 +142,50 @@ const make = Effect.gen(function* () {
       if (records.runs.some((candidate) => candidate.status === "queued")) return;
       const final = records.messages.filter((message) => !message.streaming).at(-1);
       if (final === undefined) return;
-      const sentence = announcedWork(final.text);
-      if (sentence === null) return;
-      const key = `${event.threadId}:${run.id}`;
+
+      const reasons: Array<string> = [];
+      // Asks once: the turn that answers a push is let end by this check.
+      const sentence = depth === 0 ? announcedWork(final.text) : null;
+      if (sentence !== null) {
+        reasons.push(
+          `Your last message announces work and ends the turn: "${sentence.slice(0, 200)}". Start that work now. If it truly needs the user's decision first (a product or UX choice, something outward-facing or irreversible), end with that one question in full instead of announcing.`,
+        );
+      }
+      if (hooks.length > 0) {
+        const project = yield* projects.get(thread.projectId);
+        const cwd =
+          thread.worktreePath ??
+          Option.match(project, { onNone: () => undefined, onSome: (row) => row.workspaceRoot });
+        const input = JSON.stringify({
+          hook_event_name: "Stop",
+          session_id: thread.id,
+          thread_id: thread.id,
+          provider: thread.providerInstanceId,
+          cwd,
+          last_assistant_message: final.text,
+          stop_hook_active: depth > 0,
+          tool_calls: toolCallsOf(records.turnItems),
+        });
+        for (const command of hooks) {
+          const reason = yield* runHook(command, input, cwd).pipe(
+            Effect.catchCause((cause) =>
+              Effect.logWarning("turn end hook could not run", { command, cause }).pipe(
+                Effect.as(null),
+              ),
+            ),
+          );
+          if (reason !== null) reasons.push(reason);
+        }
+      }
+      if (reasons.length === 0) return;
+
+      const key = `${depth + 1}:${event.threadId}:${run.id}`;
       yield* engine.dispatch({
         type: "message.dispatch",
         commandId: CommandId.make(`server:turn-end-check:${key}`),
         threadId: event.threadId,
         messageId: MessageId.make(`${PUSH_MESSAGE_PREFIX}${key}`),
-        text: `[T3 Code turn check, not the user] Your last message announces work and ends the turn: "${sentence.slice(0, 200)}". Start that work now. If it truly needs the user's decision first (a product or UX choice, something outward-facing or irreversible), end with that one question in full instead of announcing.`,
+        text: `[T3 Code turn check, not the user]\n\n${reasons.join("\n\n")}`,
         attachments: [],
         dispatchMode: { type: "queue_after_active" },
         createdBy: "agent",
