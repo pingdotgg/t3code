@@ -63,3 +63,12 @@ noticed before ours grows beside it.
 ## Where things go
 
 [CODEBASE.md](CODEBASE.md) maps the code and says where each kind of change belongs.
+
+## Relay connector
+
+`fork/relay` carries T3 Code traffic over the relay worker the Paseo daemon already uses, so a
+host whose network must not change (the work laptop) reaches home with the same traffic as before.
+It depends on `@getpaseo/relay` at the exact version Paseo ships, so the wire protocol stays
+Paseo's, and needs no Paseo install. `node fork/relay/connector.mjs {keygen|host|edge} <config>`:
+`host` runs beside a T3 server and dials it for each stream, `edge` listens on loopback and carries
+each connection to its host.
