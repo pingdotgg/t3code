@@ -13,7 +13,7 @@ import {
 } from "@t3tools/shared/model";
 
 import { isReasoningSelect } from "./modelTraits.ts";
-import type { EnvironmentThread, ThreadStructure } from "./state/models.ts";
+import type { EnvironmentThreadShell, ThreadStructure } from "./state/models.ts";
 import { isProjectionBehindShell } from "./state/threadActivityAnnouncement.ts";
 import { REASONING_EFFORT_OPTION_IDS } from "./state/threadExecution.ts";
 
@@ -32,7 +32,7 @@ export function resolvePendingHandoff(
     | undefined,
   selection: ModelSelection | null | undefined,
   providers: ReadonlyArray<ServerProvider>,
-  shell?: Pick<EnvironmentThread, "latestRun" | "modelSelection"> | null,
+  shell?: Pick<EnvironmentThreadShell, "latestRun" | "modelSelection"> | null,
 ): HandoffEndpoints | null {
   // A thread with an empty timeline has nothing to hand off. Any loaded row
   // counts: paging can leave a window of only tool rows.

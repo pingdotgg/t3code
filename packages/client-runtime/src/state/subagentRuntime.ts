@@ -13,8 +13,7 @@ import { hasPendingBackgroundSubagent } from "@t3tools/shared/orchestrationV2Pen
 import { mFallback, msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
 
-import type { EnvironmentThread } from "./models.ts";
-import { threadRuntimeIsActive } from "./threadStatus.ts";
+import { type EnvironmentThreadShell, threadRuntimeIsActive } from "./models.ts";
 
 export type RuntimeSubagentStatus =
   | "pending"
@@ -112,7 +111,7 @@ export function settleStaleSubagentStatus(input: {
   readonly status: RuntimeSubagentStatus;
   readonly detailBehindShell: boolean;
   readonly shell: Pick<
-    EnvironmentThread,
+    EnvironmentThreadShell,
     "runtime" | "latestRun" | "runningSubagentCount" | "pendingBackgroundTasks"
   > | null;
   readonly providerInstanceId: ProviderInstanceId;

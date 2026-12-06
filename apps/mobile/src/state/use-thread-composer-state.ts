@@ -480,6 +480,7 @@ export function useThreadComposerState(input: {
   const resumeCompactionTokens = (selection: ModelSelection | null, text: string, now: string) =>
     selectedEnvironmentRuntime?.connectionState === "connected" &&
     selectedThreadProjection !== null &&
+    !isProjectionBehindShell(selectedThreadProjection.projection, selectedThreadShell) &&
     serverConfig != null &&
     selection !== null
       ? compactBeforeSendTokens({

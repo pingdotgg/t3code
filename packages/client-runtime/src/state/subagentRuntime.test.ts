@@ -280,21 +280,13 @@ describe("settleStaleSubagentStatus", () => {
   const instanceId = ProviderInstanceId.make("claudeAgent");
 
   it("settles a stale active subagent to a stopped or failed status without claiming completed", () => {
-    const idleRuntime = {
-      activeRunId: null,
-      activeRunStatus: null,
-      activeTurnId: null,
-      isInterrupted: false,
-      lastError: null,
-      lastErrorSource: null,
-    };
     expect(
       settleStaleSubagentStatus({
         status: "running",
         detailBehindShell: true,
         providerInstanceId: instanceId,
         shell: {
-          runtime: idleRuntime,
+          runtime: null,
           latestRun: { status: "completed" } as never,
           runningSubagentCount: 0,
           pendingBackgroundTasks: [],
@@ -307,7 +299,7 @@ describe("settleStaleSubagentStatus", () => {
         detailBehindShell: true,
         providerInstanceId: instanceId,
         shell: {
-          runtime: idleRuntime,
+          runtime: null,
           latestRun: { status: "cancelled" } as never,
           runningSubagentCount: 0,
           pendingBackgroundTasks: [],
@@ -323,14 +315,7 @@ describe("settleStaleSubagentStatus", () => {
         detailBehindShell: true,
         providerInstanceId: instanceId,
         shell: {
-          runtime: {
-            activeRunId: null,
-            activeRunStatus: null,
-            activeTurnId: null,
-            isInterrupted: false,
-            lastError: null,
-            lastErrorSource: null,
-          },
+          runtime: null,
           latestRun: null,
           runningSubagentCount: 1,
           pendingBackgroundTasks: [],
@@ -344,14 +329,7 @@ describe("settleStaleSubagentStatus", () => {
         detailBehindShell: true,
         providerInstanceId: instanceId,
         shell: {
-          runtime: {
-            activeRunId: null,
-            activeRunStatus: null,
-            activeTurnId: null,
-            isInterrupted: false,
-            lastError: null,
-            lastErrorSource: null,
-          },
+          runtime: null,
           latestRun: null,
           runningSubagentCount: 0,
           pendingBackgroundTasks: [

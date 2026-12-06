@@ -3,7 +3,7 @@ import { latestExecutedRun } from "@t3tools/shared/orchestrationV2ThreadError";
 import { mFallback, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
-import type { EnvironmentThread, ThreadStructure } from "./models.ts";
+import type { EnvironmentThreadShell, ThreadStructure } from "./models.ts";
 import { deriveLatestThreadRun } from "./threadExecution.ts";
 
 export type ThreadActivityStatus = "working" | "approval" | "input" | "idle";
@@ -121,7 +121,7 @@ function compareTimestamp(detailIso: string | null | undefined, shellIso: string
  */
 export function isProjectionBehindShell(
   projection: Pick<ThreadStructure, "runs" | "turnItems" | "providerSessions" | "thread"> | null | undefined,
-  shell: Pick<EnvironmentThread, "latestRun"> | null | undefined,
+  shell: Pick<EnvironmentThreadShell, "latestRun"> | null | undefined,
 ): boolean {
   const shellRun = shell?.latestRun ?? null;
   if (shellRun === null) return false;

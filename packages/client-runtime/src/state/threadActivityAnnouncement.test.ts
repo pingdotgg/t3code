@@ -1,4 +1,5 @@
 import { RunId } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -69,9 +70,10 @@ describe("isProjectionBehindShell", () => {
         id: run.id,
         ordinal: index + 1,
         status: run.status,
-        requestedAt: "2026-12-03T10:26:14Z",
-        startedAt: "2026-12-03T10:26:14Z",
-        completedAt: run.status === "completed" ? "2026-12-03T10:27:10Z" : null,
+        requestedAt: DateTime.makeUnsafe("2026-12-03T10:26:14Z"),
+        startedAt: DateTime.makeUnsafe("2026-12-03T10:26:14Z"),
+        completedAt:
+          run.status === "completed" ? DateTime.makeUnsafe("2026-12-03T10:27:10Z") : null,
         activeAttemptId: null,
         providerInstanceId: "claude",
       })),
@@ -120,7 +122,7 @@ describe("isProjectionBehindShell", () => {
           ...boundedNewer!,
           runs: boundedNewer!.runs.map((run) => ({
             ...run,
-            requestedAt: "2026-12-06T12:00:00Z",
+            requestedAt: DateTime.makeUnsafe("2026-12-06T12:00:00Z"),
           })),
         } as unknown as Parameters<typeof isProjectionBehindShell>[0],
         shellCompletedFirst,
@@ -134,7 +136,7 @@ describe("isProjectionBehindShell", () => {
           ...retriedFirst!,
           runs: retriedFirst!.runs.map((run) => ({
             ...run,
-            requestedAt: "2026-12-06T12:00:00Z",
+            requestedAt: DateTime.makeUnsafe("2026-12-06T12:00:00Z"),
           })),
         } as unknown as Parameters<typeof isProjectionBehindShell>[0],
         shellCompletedFirst,

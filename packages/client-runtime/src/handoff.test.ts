@@ -4,6 +4,7 @@ import {
   type OrchestrationV2ThreadProjection,
   type ServerProvider,
 } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 import {
   resolveModelSwitchChange,
@@ -53,6 +54,16 @@ describe("pending context handoff", () => {
   it("omits the pending handoff banner when a cached projection lags behind the live shell", () => {
     const staleProjection = {
       ...projection,
+      runs: [
+        {
+          ...run("source", 1, from, "source"),
+          status: "completed",
+          contextHandoffId: null,
+          requestedAt: DateTime.makeUnsafe("2026-10-11T00:00:00Z"),
+          startedAt: DateTime.makeUnsafe("2026-10-11T00:00:00Z"),
+          completedAt: DateTime.makeUnsafe("2026-10-11T00:00:01Z"),
+        },
+      ],
       thread: { id: "thread-1" },
       turnItems: [],
       providerSessions: [],

@@ -2863,6 +2863,7 @@ export default function ChatView(props: ChatViewProps) {
   const resumeCompactionTokens =
     activeContextWindow &&
     pendingHandoff === null &&
+    !(isServerThread && isProjectionBehindShell(serverProjection, activeThreadShell)) &&
     !freshSessionPending &&
     resolveIdleCompaction(
       settings,
