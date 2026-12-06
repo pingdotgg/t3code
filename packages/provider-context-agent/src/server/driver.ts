@@ -16,6 +16,12 @@ import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import { type ContextAgentAdapterV2DriverEnv, makeContextAgentAdapterV2Driver } from "./adapter.ts";
 import { CONTEXT_AGENT_DRIVER_KIND } from "./acpSupport.ts";
 import { followEngineModelChanges } from "./engineEvents.ts";
+import {
+  ENGINE_MCP_SERVER_NAME,
+  engineMcpTokenFile,
+  syncEngineMcpServer,
+} from "./engineMcpServer.ts";
+import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
 import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
 import {
   buildInitialContextAgentSnapshot,
@@ -115,13 +121,37 @@ export const ContextAgentDriver: ProviderDriver<ContextAgentSettings, ContextAge
       ),
     );
 
+    // Claude and Codex threads get the engine's Goal, board and memory tools from this server.
+    const engineMcpServer = host.mcpServer?.(ENGINE_MCP_SERVER_NAME);
+    const engineMcpToken = yield* engineMcpTokenFile({
+      environment: yield* mergeProviderInstanceEnvironment(
+        environment,
+        yield* HostProcess.Environment,
+      ),
+      home: yield* HostProcess.HomeDirectory,
+    });
+    const syncMcpServer =
+      engineMcpServer === undefined
+        ? Effect.void
+        : syncEngineMcpServer({
+            server: engineMcpServer,
+            enabled,
+            appUrl: effectiveConfig.appUrl,
+            tokenFile: engineMcpToken,
+          }).pipe(Effect.provideService(FileSystem.FileSystem, fileSystem));
+    yield* (host.awaitServerReady ?? Effect.void).pipe(
+      Effect.andThen(syncMcpServer),
+      Effect.forkScoped,
+    );
+
     // The app announces model and sign-in changes, so its models show here at once instead of at
-    // the next periodic check.
+    // the next periodic check. A stream also opens when the app starts, which is when it makes a
+    // new MCP token if its file was removed.
     if (enabled) {
       yield* followEngineModelChanges(
         httpClient,
         effectiveConfig.appUrl,
-        Effect.asVoid(snapshot.refresh),
+        syncMcpServer.pipe(Effect.andThen(snapshot.refresh), Effect.asVoid),
       ).pipe(Effect.forkScoped);
     }
 
