@@ -1025,6 +1025,11 @@ describe("EnvironmentThreads", () => {
               (row) => row.sourceItemId === userPrompt.id,
             ),
           ).toBe(true);
+          expect(
+            Option.getOrThrow(afterSecond.data).messages.some(
+              (entry) => entry.id === MessageId.make("opener") && entry.text === "Run every check",
+            ),
+          ).toBe(true);
         }),
     );
 
@@ -1187,6 +1192,7 @@ describe("EnvironmentThreads", () => {
           ).toBe(true);
         }),
     );
+
     // A fork's parent row keeps its own source; the child's Stop must not touch it.
     const inheritedRow = {
       position: 0,

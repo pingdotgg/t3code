@@ -103,6 +103,7 @@ const CLIENT_BOUNDED_OPT_INS = {
   dedupeBodies: "1",
   compactIds: "1",
   compactItemBodies: "1",
+  pruneOffWindowMessages: "1",
   deferWork: "1",
 } satisfies Required<typeof EnvironmentOrchestrationThreadBoundedSnapshotQuery.Type>;
 const CLIENT_HISTORY_OPT_INS = {
@@ -130,6 +131,7 @@ const CLIENT_THREAD_SUBSCRIPTION = {
   acceptDedupedBodies: true,
   acceptTextDeltas: true,
   acceptCompactItemBodies: true,
+  acceptPrunedOffWindowMessages: true,
 } satisfies Required<Omit<OrchestrationV2SubscribeThreadInput, "threadId" | "afterSequence">>;
 type ShellResumeField = "afterSequence" | "httpSnapshotFallback" | "knownProjectIdentities";
 const CLIENT_SHELL_SUBSCRIPTION = {
