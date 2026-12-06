@@ -30,6 +30,8 @@ const state = vi.hoisted(() => ({
   registry: null as unknown as AtomRegistry.AtomRegistry,
   detailReads: [] as Array<string>,
   search: null as Record<string, string> | null,
+  extraEnvironments: [] as Array<unknown>,
+  listTargets: [] as ReadonlyArray<{ environmentId: string }>,
 }));
 const environmentId = EnvironmentId.make("env-1");
 const answers = Atom.make<ReadonlyArray<readonly [EnvironmentId, IssueListResult]>>([]);
@@ -53,8 +55,10 @@ vi.mock(import("~/state/environments"), async (original) => ({
       {
         environmentId: "env-1",
         label: "Local",
+        entry: { enabled: true },
         serverConfig: { environment: { capabilities: { issues: true } } },
       },
+      ...state.extraEnvironments,
     ],
   })) as never,
   useIssuesSupported: () => true,
@@ -74,15 +78,18 @@ vi.mock(import("~/state/issues"), async (original) => {
         return actual.issueEnvironment.detail(target);
       }) as never,
     },
-    useIssueList: () => ({
-      answers: useAtomValue(answers),
-      readAnswers: () => state.registry.get(answers),
-      isPending: false,
-      error: null,
-      refresh: () => {},
-      reload: () => {},
-      retry: () => {},
-    }),
+    useIssueList: ((targets: ReadonlyArray<{ environmentId: string }>) => {
+      state.listTargets = targets;
+      return {
+        answers: useAtomValue(answers),
+        readAnswers: () => state.registry.get(answers),
+        isPending: false,
+        error: null,
+        refresh: () => {},
+        reload: () => {},
+        retry: () => {},
+      };
+    }) as never,
     useIssueFilterCandidates: () => ({
       labels: [
         { name: "bug", color: "d73a4a", description: null },
@@ -121,6 +128,7 @@ function setup() {
   state.loadPage.mockReset();
   state.detailReads = [];
   state.search = null;
+  state.extraEnvironments = [];
   const registry = AtomRegistry.make();
   state.registry = registry;
   useRightPanelStore.setState({ byThreadKey: {}, userActionRevisionByThreadKey: {} });
@@ -205,5 +213,27 @@ describe("IssuesPage selection", () => {
     await screen.rerender(ui());
     await expect.element(row).toHaveAttribute("aria-current", "true");
     expect(panelOpen()).toBe(true);
+  });
+});
+
+describe("IssuesPage environments", () => {
+  it("does not read issues from an environment switched off in Settings", async () => {
+    using setupState = setup();
+    state.search = { who: "all", status: "open", host: "github.com" };
+    state.extraEnvironments = [
+      {
+        environmentId: "env-off",
+        label: "Remote",
+        entry: { enabled: false },
+        serverConfig: { environment: { capabilities: { issues: true } } },
+      },
+    ];
+    await using _screen = await render(
+      <RegistryContext value={setupState.registry}>
+        <IssuesPage />
+      </RegistryContext>,
+    );
+
+    expect(state.listTargets.map((target) => target.environmentId)).toEqual(["env-1"]);
   });
 });
