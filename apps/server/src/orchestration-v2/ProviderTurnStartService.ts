@@ -1217,7 +1217,9 @@ export const layer: Layer.Layer<
         checkpointScope,
         sourceOrdinalWithinScope,
       });
-      const brokenNativeThread = providerThread.status === "error";
+      const brokenNativeThread =
+        providerThread.status === "error" &&
+        !(isUserImportedConversation && providerThread.driver === "acpRegistry");
       // Opened without the broken native id, a session that was not live starts fresh.
       const opensFreshSession =
         brokenNativeThread &&

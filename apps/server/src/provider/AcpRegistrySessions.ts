@@ -127,7 +127,7 @@ const make = Effect.gen(function* () {
         AND provider.provider_instance_id = ${input.instanceId}
         AND json_extract(provider.payload_json, '$.nativeThreadRef.nativeId') = ${input.sessionId}
         AND thread.deleted_at IS NULL
-      ORDER BY (provider.provider_thread_id = thread.active_provider_thread_id) DESC, thread.updated_at DESC
+      ORDER BY (provider.provider_thread_id = thread.active_provider_thread_id) DESC, thread.updated_at DESC, provider.provider_thread_id
       LIMIT 1
     `.pipe(
       Effect.mapError(
@@ -277,7 +277,7 @@ const make = Effect.gen(function* () {
           ? workspaceRoot
           : (yield* project(existing.projectId)).workspaceRoot);
       if (verifyRead) {
-        const readable = yield* verifyRead(input.sessionId, historyDirectory).pipe(
+        const readable = yield* verifyRead(input.sessionId, historyDirectory, threadId).pipe(
           Effect.mapError(
             (cause) =>
               new AcpRegistryOperationError({

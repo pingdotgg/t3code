@@ -50,6 +50,7 @@ export const nativeSessionExtraRoots = Effect.fn("ProviderHost.nativeSessionExtr
     forThread: WorkspaceFolders.WorkspaceFolders["Service"]["forThread"],
     instanceId: ProviderInstanceId,
     nativeId: string,
+    threadId?: ThreadId,
   ) {
     const [thread] = yield* sql<{ projectId: ProjectId; worktreePath: string | null }>`
     SELECT thread.project_id AS projectId, json_extract(thread.payload_json,'$.worktreePath') AS worktreePath
@@ -57,7 +58,8 @@ export const nativeSessionExtraRoots = Effect.fn("ProviderHost.nativeSessionExtr
     JOIN orchestration_v2_projection_threads AS thread ON thread.thread_id = binding.thread_id
     WHERE binding.provider_instance_id = ${instanceId} AND json_extract(binding.payload_json,'$.nativeThreadRef.nativeId') = ${nativeId}
       AND thread.deleted_at IS NULL
-    ORDER BY (binding.provider_thread_id = thread.active_provider_thread_id) DESC, binding.updated_at DESC, binding.provider_thread_id
+      ${threadId === undefined ? sql`` : sql`AND thread.thread_id = ${threadId}`}
+    ORDER BY (binding.provider_thread_id = thread.active_provider_thread_id) DESC, thread.updated_at DESC, binding.provider_thread_id
     LIMIT 1`;
     return thread ? (yield* forThread(thread)).extraRoots : null;
   },
@@ -91,12 +93,13 @@ export const layer = Layer.effect(
     return ProviderHost.ProviderHost.of({
       ...(Option.isSome(database) && Option.isSome(folders)
         ? {
-            nativeSessionExtraRoots: (instanceId, nativeId) =>
+            nativeSessionExtraRoots: (instanceId, nativeId, threadId) =>
               nativeSessionExtraRoots(
                 database.value,
                 folders.value.forThread,
                 instanceId,
                 nativeId,
+                threadId,
               ),
           }
         : {}),

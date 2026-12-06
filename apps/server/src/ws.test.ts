@@ -2620,8 +2620,8 @@ it.effect("ACP session RPCs list a thread missing its history and repair it on i
     const instance = {
       driverKind: acpDriver,
       orchestrationAdapter: {
-        verifySessionRead: (id: string, cwd: string) =>
-          Effect.succeed(id === "cross-project" && cwd === ownerRoot),
+        verifySessionRead: (id: string, cwd: string, owner?: ThreadId) =>
+          Effect.succeed(id === "cross-project" && cwd === ownerRoot && owner === crossProject),
       },
       snapshot: {
         getSnapshot: Effect.succeed({

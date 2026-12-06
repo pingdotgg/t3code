@@ -5,6 +5,7 @@ import type {
   RunId,
   ServerSettings,
   ServerSettingsError,
+  ThreadId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
@@ -39,6 +40,7 @@ export class ProviderHost extends Context.Service<
     readonly nativeSessionExtraRoots?: (
       instanceId: ProviderInstanceId,
       nativeId: string,
+      threadId?: ThreadId,
     ) => Effect.Effect<ReadonlyArray<string> | null>;
     readonly queuedNativeSessionRuns?: (
       instanceId: ProviderInstanceId,
@@ -46,7 +48,11 @@ export class ProviderHost extends Context.Service<
     ) => Effect.Effect<ReadonlyArray<RunId> | null>;
     readonly viewedNativeSessions?: (
       instanceId: ProviderInstanceId,
-    ) => Effect.Effect<ReadonlyArray<{ readonly nativeId: string; readonly cwd: string }> | null>;
+    ) => Effect.Effect<ReadonlyArray<{
+      readonly nativeId: string;
+      readonly cwd: string;
+      readonly threadId?: ThreadId;
+    }> | null>;
     readonly settings: {
       readonly get: Effect.Effect<ServerSettings, ServerSettingsError>;
       /** Runs `use` on a settings snapshot that no settings write can change until it finishes. */

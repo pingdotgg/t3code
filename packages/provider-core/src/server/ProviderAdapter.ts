@@ -927,6 +927,7 @@ export class ProviderAdapterV2 extends Context.Service<
     readonly verifySessionRead?: (
       nativeThreadId: string,
       cwd: string,
+      threadId?: ThreadId,
     ) => Effect.Effect<boolean, ProviderAdapterV2Error>;
     readonly getCapabilities: () => Effect.Effect<
       OrchestrationV2ProviderCapabilities,

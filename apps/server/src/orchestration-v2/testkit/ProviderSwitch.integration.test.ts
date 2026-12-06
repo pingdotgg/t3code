@@ -635,6 +635,7 @@ describe("orchestration v2 provider switching", () => {
       const driver = ProviderDriverKind.make("acpRegistry");
       const modelSelection = { instanceId: ProviderInstanceId.make("workbench"), model: "default" };
       let accessDenied = false;
+      const runtimeStarts = yield* Ref.make<ReadonlyArray<string>>([]);
       const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
       const injectedHistory = yield* Ref.make<ReadonlyArray<unknown>>([]);
       const adapters = [
@@ -645,6 +646,7 @@ describe("orchestration v2 provider switching", () => {
             modelSelection,
             capturedTurns,
             injectedHistory,
+            runtimeStarts,
             capabilities: {
               ...AcpProviderCapabilitiesV2,
               threads: { ...AcpProviderCapabilitiesV2.threads, preservesImportedSession: true },
@@ -735,6 +737,25 @@ describe("orchestration v2 provider switching", () => {
         const blocked = yield* waitForIdle(threadId);
         assert.equal(blocked.runs.length, denied.runs.length);
         assert.equal(blocked.messages.length, denied.messages.length);
+        const binding = blocked.providerThreads[0]!;
+        yield* orchestrator.dispatch({
+          type: "provider-session.detach",
+          threadId,
+          commandId: CommandId.make("detach-before-reconnect"),
+          providerSessionId: binding.providerSessionId!,
+        });
+        yield* (yield* EffectWorker.OrchestrationEffectWorkerV2).drain();
+        yield* (yield* EventSink.EventSinkV2).write({
+          events: [
+            {
+              id: EventId.make("legacy-error-binding"),
+              type: "provider-thread.updated",
+              threadId,
+              occurredAt: yield* DateTime.now,
+              payload: { ...binding, status: "error" },
+            },
+          ],
+        });
         accessDenied = false;
         const recordRead = yield* ProviderAuthService.makeRecordSessionRead;
         assert.isFalse(yield* Effect.isSuccess(send("Unverified replacement", [], true)));
@@ -750,6 +771,7 @@ describe("orchestration v2 provider switching", () => {
         yield* send("Continue", []);
         const restored = yield* waitForIdle(threadId);
         assert.equal(restored.runs.at(-1)?.status, "completed");
+        assert.deepEqual(yield* Ref.get(runtimeStarts), ["existing", "existing"]);
         yield* recordRead(modelSelection.instanceId, "existing", Effect.succeed(true));
         accessDenied = true;
         yield* syncAccess;

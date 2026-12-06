@@ -9,6 +9,7 @@ import {
   type CustomModelSetting,
   type ServerProvider,
   type ServerProviderModel,
+  type ThreadId,
 } from "@t3tools/contracts";
 import { AcpRegistrySettings } from "../settings.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -708,11 +709,12 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
             }),
         ),
       );
-    const sessionExtraRoots = (id: string) =>
-      host.nativeSessionExtraRoots?.(instanceId, id) ?? Effect.succeed(null);
+    const sessionExtraRoots = (id: string, threadId?: ThreadId) =>
+      host.nativeSessionExtraRoots?.(instanceId, id, threadId) ?? Effect.succeed(null);
     const verifySessionRead = Effect.fn("AcpRegistryDriver.verifySessionRead")(function* (
       id: string,
       directory?: string,
+      threadId?: ThreadId,
       source: "reconnect" | "probe" = "reconnect",
     ) {
       const cwd = confirmedAuthentication.sessionDirectory(id, directory) ?? host.paths.cwd;
@@ -728,7 +730,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
           source === "probe" ? providerProbeEnvironment(processEnvironment) : processEnvironment,
         cwd,
         terminalAuthentication,
-        sessionExtraRoots,
+        sessionExtraRoots: (id) => sessionExtraRoots(id, threadId),
       }).pipe(
         Effect.flatMap((runtime) => runtime.verifyReadAccess(id, cwd)),
         Effect.scoped,
@@ -983,7 +985,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
       const secondaryReads = yield* Effect.forEach(
         viewed.slice(1),
         (session) =>
-          verifySessionRead(session.nativeId, session.cwd, "probe").pipe(
+          verifySessionRead(session.nativeId, session.cwd, session.threadId, "probe").pipe(
             Effect.orElseSucceed(() => false),
             Effect.tap((readable) => publishRead(session.nativeId, readable)),
           ),
@@ -1027,7 +1029,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
             ...(existingSessionId && recordProbeRead
               ? {
                   existingSessionId,
-                  sessionExtraRoots,
+                  sessionExtraRoots: (id) => sessionExtraRoots(id, viewed[0]?.threadId),
                   verifiedAnotherSession: Fiber.join(secondaryReads).pipe(
                     Effect.map((results) => results.some(Boolean)),
                   ),
