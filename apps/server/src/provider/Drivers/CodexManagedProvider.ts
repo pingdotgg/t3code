@@ -21,6 +21,7 @@ import {
   makePendingCodexProvider,
   probeCodexSkillsForCwd,
 } from "../CodexProvider.ts";
+import { resolveProviderProbeTimeoutMs } from "@t3tools/provider-core/server/snapshotProbe";
 import { makeManagedServerProvider } from "@t3tools/provider-core/server/managedProvider";
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
 import {
@@ -323,6 +324,9 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
                   cwd,
                   environment: effective.environment,
                 }).pipe(
+                  Effect.timeout(
+                    resolveProviderProbeTimeoutMs("codex", 20_000, effective.environment),
+                  ),
                   Effect.flatMap((skills) =>
                     snapshot.getSnapshot.pipe(Effect.map((draft) => ({ ...draft, skills }))),
                   ),
