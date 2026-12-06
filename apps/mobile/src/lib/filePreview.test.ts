@@ -238,7 +238,7 @@ vi.mock("@legendapp/list/keyboard", () => ({
     ),
 }));
 vi.mock("react-native-keyboard-controller", () => ({
-  KeyboardController: { isVisible: () => false, dismiss: async () => {} },
+  KeyboardController: { dismiss: vi.fn() },
 }));
 vi.mock("@legendapp/list/react-native", () => ({
   useViewabilityAmount: (callback: (token: { sizeVisible: number }) => void) =>
