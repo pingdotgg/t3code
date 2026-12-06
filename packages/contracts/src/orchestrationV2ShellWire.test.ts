@@ -549,4 +549,62 @@ describe("compact shell wire codec", () => {
       syncMarker,
     );
   });
+
+  it("preserves pullRequests (omitted, explicit [], and non-empty) across compact round-trips", () => {
+    const { pullRequests: _omitted, ...omitted } = makeFullThreadShell("thread:prs-omitted");
+    const empty = makeFullThreadShell("thread:prs-empty", { pullRequests: [] });
+    const linked = makeFullThreadShell("thread:prs-linked", {
+      pullRequests: [
+        {
+          host: "github.com",
+          repository: "pingdotgg/t3code",
+          number: 48467,
+          url: "https://github.com/pingdotgg/t3code/pull/48467",
+          source: "agent",
+          linkedAt: "2026-10-02T00:00:00.000Z",
+          snapshot: null,
+          stack: null,
+        },
+      ],
+    });
+    const snapshot: OrchestrationV2ShellHttpSnapshot = {
+      schemaVersion: 1,
+      snapshotSequence: 11,
+      projects: [makeProjectShell(projectA)],
+      threads: [omitted, empty, linked],
+      archivedThreads: [],
+    };
+
+    const plainWire = JSON.parse(JSON.stringify(encodeHttp(snapshot))) as Record<string, unknown>;
+    const compactWire = JSON.parse(
+      JSON.stringify(encodeHttp({ ...snapshot, compactShell: true, idTable: true })),
+    ) as { readonly threads: ReadonlyArray<Record<string, unknown>> };
+
+    expect("pullRequests" in compactWire.threads[0]!).toBe(false);
+    expect(compactWire.threads[1]?.pullRequests).toEqual([]);
+    expect(compactWire.threads[2]?.pullRequests).toHaveLength(1);
+
+    const decodedPlain = decodeHttp(plainWire);
+    const decodedCompact = decodeHttp(compactWire);
+    expect(decodedCompact.threads[0]?.pullRequests).toBeUndefined();
+    expect("pullRequests" in decodedCompact.threads[0]!).toBe(false);
+    expect(decodedCompact.threads[1]?.pullRequests).toEqual([]);
+    expect(decodedCompact.threads[2]?.pullRequests).toEqual(linked.pullRequests);
+    expect(decodedCompact).toEqual(decodedPlain);
+    expect(decodedCompact).toEqual(snapshot);
+
+    const updatedOmitted: OrchestrationV2ShellStreamItem = {
+      kind: "thread.updated",
+      sequence: 12,
+      location: "active",
+      thread: omitted,
+    };
+    const decodedUpdated = decodeStreamItem(
+      JSON.parse(JSON.stringify(encodeStreamItem({ ...updatedOmitted, compactShell: true }))),
+    );
+    expect(decodedUpdated).toEqual(updatedOmitted);
+    if (decodedUpdated.kind === "thread.updated") {
+      expect(decodedUpdated.thread.pullRequests).toBeUndefined();
+    }
+  });
 });
