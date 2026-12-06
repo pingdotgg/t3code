@@ -573,6 +573,19 @@ it("shows why an install could not start, and never treats or stops another inst
   expect(state.cancelProviderInstall).not.toHaveBeenCalled();
 });
 
+it("leaves the install step when Antigravity's install stream goes back to its managed runtime", async () => {
+  setup([agent("antigravity", "Antigravity", notInstalled), agent("claudeAgent", "Claude Code")]);
+  await using _screen = await mountWelcome();
+
+  await click("Set up Antigravity");
+  await vi.waitFor(() => expect(state.startProviderInstall).toHaveBeenCalled());
+  state.refreshProviders.mockClear();
+  // The operation's own end never reaches the page: the stream shows the managed runtime again.
+  await act(async () => setInstall("antigravity", install({ operationId: null, phase: "idle" })));
+  await vi.waitFor(() => expect(state.refreshProviders).toHaveBeenCalled());
+  expect(pageText()).not.toContain("Installing");
+});
+
 it("keeps a sign-in handed to a terminal from starting again by itself", async () => {
   setup([agent("claudeAgent", "Claude Code", signedOut), agent("codex", "Codex")]);
   // Welcome reopens while a sign-in it started earlier still runs.
