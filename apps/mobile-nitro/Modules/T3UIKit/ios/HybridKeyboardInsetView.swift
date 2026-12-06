@@ -35,6 +35,7 @@ final class KeyboardInsetHostView: UIView {
   private let scrollToEnd = KeyboardInsetHostView.makeScrollToEndButton()
   private var offsetObservation: NSKeyValueObservation?
   private var scrollToEndShown = false
+  private var dragStartOffset: CGFloat?
 
   var anchorsToEnd = false {
     didSet { applyAnchoring() }
@@ -238,6 +239,7 @@ final class KeyboardInsetHostView: UIView {
       if let scrollView = children.lazy.compactMap({ self.firstScrollView(in: $0) }).first {
         insetScrollView = scrollView
         scrollView.keyboardDismissMode = .interactive
+        scrollView.panGestureRecognizer.addTarget(self, action: #selector(handleFeedPan(_:)))
         appliedInset = 0
         appliedIndicatorInset = 0
         applyAnchoring()
@@ -268,6 +270,25 @@ final class KeyboardInsetHostView: UIView {
     }
   }
 
+  /// The composer floats above the keyboard, so a chat drag never reaches the keyboard frame where
+  /// interactive dismissal starts. Close it once a drag heads toward older messages.
+  @objc private func handleFeedPan(_ pan: UIPanGestureRecognizer) {
+    guard let scrollView = pan.view as? UIScrollView else { return }
+    switch pan.state {
+    case .began:
+      dragStartOffset = anchorsToEnd ? scrollView.contentOffset.y : nil
+    case .changed:
+      guard let start = dragStartOffset,
+        start - scrollView.contentOffset.y > KeyboardInsetHostView.keyboardDismissDragDistance
+      else { return }
+      dragStartOffset = nil
+      endEditing(true)
+    default:
+      dragStartOffset = nil
+    }
+  }
+
+  private static let keyboardDismissDragDistance: CGFloat = 16
   private static let scrollToEndSize: CGFloat = 40
   // About half a screen of history before the control appears, like apps/mobile.
   private static let scrollToEndThreshold: CGFloat = 320
