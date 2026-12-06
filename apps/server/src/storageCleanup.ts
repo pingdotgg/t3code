@@ -1004,18 +1004,28 @@ const make = Effect.gen(function* () {
     return file === undefined ? null : `has ignored files (${file})`;
   });
 
-  // Git refuses to remove a worktree whose gitlink is gone without force, as nested checkouts are.
-  const recordsGitlink = Effect.fn("StorageCleanup.recordsGitlink")(function* (
+  // Git removes a worktree whose nested checkout's gitlink is gone only with force. Force only
+  // then: status cannot see files inside any other gitlink directory.
+  const nestedGitlinksOnly = Effect.fn("StorageCleanup.nestedGitlinksOnly")(function* (
     cwd: string,
-    paths: ReadonlySet<string>,
+    nestedCheckouts: ReadonlySet<string>,
   ) {
-    if (paths.size === 0) return false;
+    if (nestedCheckouts.size === 0) return false;
     const index = yield* git.execute({
-      operation: "StorageCleanup.recordsGitlink",
+      operation: "StorageCleanup.nestedGitlinks",
       cwd,
-      args: ["ls-files", "--stage", "-z", "--", ...[...paths].map((entry) => `:(literal)${entry}`)],
+      args: ["ls-files", "--stage", "-z"],
+      maxOutputBytes: 16 * 1024 * 1024,
     });
-    return index.stdout.split("\0").some((entry) => entry.startsWith("160000 "));
+    if (index.stdoutTruncated) return false;
+    let nested = false;
+    for (const entry of index.stdout.split("\0")) {
+      if (!entry.startsWith("160000 ")) continue;
+      const file = entry.slice(entry.indexOf("\t") + 1);
+      if (nestedCheckouts.has(file)) nested = true;
+      else if (yield* fs.exists(path.join(cwd, file))) return false;
+    }
+    return nested;
   });
 
   const submoduleRemoval = Effect.fn("StorageCleanup.submoduleRemoval")(
@@ -1386,7 +1396,8 @@ const make = Effect.gen(function* () {
         const submodules = yield* submoduleRemoval(checkoutPath, rules);
         if (submodules.reason !== null)
           return { keep: submodules.reason, force: submodules.force, bytes };
-        const force = submodules.force || (yield* recordsGitlink(checkoutPath, nestedCheckouts));
+        const force =
+          submodules.force || (yield* nestedGitlinksOnly(checkoutPath, nestedCheckouts));
         if (rules.worktreeKeepWhen === "tracked-changes" && !force)
           yield* cleanupGit(checkoutPath, ["clean", "-ffdx"], "git clean");
         return {
