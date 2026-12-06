@@ -8,7 +8,6 @@ import type * as Scope from "effect/Scope";
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import type * as EffectAcpErrors from "effect-acp/errors";
 
-import { formatReadToolLabel } from "@t3tools/shared/toolActivity";
 import {
   acpPermissionDisposition,
   unknownRecord,
@@ -186,7 +185,7 @@ export function kiroApprovalPresentation(
   const prompt = hasStructuredDetail
     ? undefined
     : requestKind === "file-read" || parsed.kind === "read"
-      ? formatReadToolLabel(resource)
+      ? `Read ${resource}`
       : resource;
   if (requestKind === undefined && prompt === undefined) return undefined;
   return {

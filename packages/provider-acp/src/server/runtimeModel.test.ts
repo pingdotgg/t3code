@@ -430,6 +430,12 @@ describe("AcpRuntimeModel", () => {
 
     expect(
       parse({
+        toolCall: { toolCallId: "read-edges", kind: "read", rawInput: { filename: " notes.md " } },
+      }),
+    ).toMatchObject({ kind: "read", detail: "Read  notes.md " });
+
+    expect(
+      parse({
         toolCall: {
           toolCallId: "search-1",
           kind: "search",

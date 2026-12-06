@@ -93,5 +93,53 @@ describe("KiroDriver", () => {
       prompt: "probe.txt",
     });
     assert.equal(kindlessPresentation?.prompt ?? parsedKindlessWrite.detail, "probe.txt");
+
+    const kindlessReadWithWhitespace = {
+      sessionId: "sess-1",
+      toolCall: { toolCallId: "tool-3", status: "pending" as const, title: "Read File" },
+      options: [{ optionId: "accept", name: "Allow", kind: "allow_once" as const }],
+      _meta: {
+        kiro: {
+          toolId: "fs_read",
+          consent: { capability: "fs_read", resource: " notes.md " },
+        },
+      },
+    };
+    assert.deepEqual(
+      kiroApprovalPresentation(
+        kindlessReadWithWhitespace,
+        parsePermissionRequest(kindlessReadWithWhitespace),
+      ),
+      {
+        requestKind: "file-read",
+        prompt: "Read  notes.md ",
+      },
+    );
+
+    const typedReadWithTrailingWhitespace = {
+      sessionId: "sess-1",
+      toolCall: {
+        toolCallId: "tool-4",
+        kind: "read" as const,
+        status: "pending" as const,
+        title: "Read File",
+      },
+      options: [{ optionId: "accept", name: "Allow", kind: "allow_once" as const }],
+      _meta: {
+        kiro: {
+          toolId: "fs_read",
+          consent: { capability: "fs_read", resource: "notes.md " },
+        },
+      },
+    };
+    assert.deepEqual(
+      kiroApprovalPresentation(
+        typedReadWithTrailingWhitespace,
+        parsePermissionRequest(typedReadWithTrailingWhitespace),
+      ),
+      {
+        prompt: "Read notes.md ",
+      },
+    );
   });
 });

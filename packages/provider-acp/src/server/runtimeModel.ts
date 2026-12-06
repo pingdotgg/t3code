@@ -1621,6 +1621,7 @@ export function parsePermissionRequest(
     kind === "edit" || kind === "delete" || kind === "move"
       ? extractPermissionFilePaths(params.toolCall)
       : [];
+  const readPaths = kind === "read" ? extractPermissionFilePaths(params.toolCall) : [];
   const specificPresentationTitle =
     toolCall?.title !== undefined && !GENERIC_TOOL_SUMMARIES.has(toolCall.title)
       ? toolCall.title === sentTitle?.trim()
@@ -1634,6 +1635,7 @@ export function parsePermissionRequest(
       : (extractToolCallCommand(params.toolCall.rawInput, sentTitle, toolCall.kind, true) ??
         toolCall.command)) ??
     (fileChangePaths.length > 0 ? fileChangePaths.join("\n") : undefined) ??
+    (readPaths.length > 0 ? readPaths.map((path) => `Read ${path}`).join("\n") : undefined) ??
     specificPresentationTitle ??
     sentTitle ??
     toolCall?.detail ??
