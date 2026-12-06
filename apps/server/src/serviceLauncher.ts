@@ -8,6 +8,7 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
 import { acquireServiceSelectionLock } from "./cloud/serviceSelectionLock.ts";
+import { restoreInterruptedRuntimeSwaps } from "./cloud/runtimeSwap.ts";
 import { RESTORE_OOMD_WATCH_SCRIPT } from "./cloud/userManagerOom.ts";
 import { windowsSystem32Path } from "@l3tools/shared/windowsSystem";
 import { isNoCopyOnWrite, markNoCopyOnWrite } from "./noCopyOnWrite.ts";
@@ -1675,6 +1676,13 @@ export async function main(options: LauncherOptions = {}): Promise<void> {
     };
     const environment = await readServiceEnvironment(baseDir, managerEnvironment);
     const statePath = NodePath.join(baseDir, "runtime", SERVICE_STATE_FILE);
+    // An update that died mid-swap leaves the runtime it replaced aside, perhaps the selected one.
+    await restoreInterruptedRuntimeSwaps(NodePath.join(baseDir, "runtime", "versions")).catch(
+      (error: unknown) =>
+        process.stderr.write(
+          `[service-launcher] Could not restore an interrupted runtime swap: ${error instanceof Error ? error.message : String(error)}\n`,
+        ),
+    );
     const serviceUnit = await serviceUnitFromEnvironment(managerEnvironment);
     const contents =
       (await readStateContents(statePath)) ??
