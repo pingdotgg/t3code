@@ -312,7 +312,6 @@ export function usePendingThreadRequests(input: {
   readonly serverProjection: ThreadStructure | null;
   readonly supportsQuestionAttachments: boolean;
   readonly composerDraftTarget: ScopedThreadRef | DraftId;
-  readonly setComposerDraftPrompt: (target: ScopedThreadRef | DraftId, prompt: string) => void;
   readonly promptRef: { current: string };
   readonly composerRef: RefObject<Pick<ChatComposerHandle, "resetCursorState"> | null>;
   readonly setThreadError: (threadId: ThreadId, error: string | null) => void;
@@ -864,10 +863,10 @@ export function usePendingThreadRequests(input: {
           withdrawnPrompt,
           staleIds.size > 0 ? { removeThreadContextIds: staleIds } : undefined,
         );
-      if (updateResult === "conflict") {
+      if (updateResult !== "ok") {
         toastManager.add({
           type: "error",
-          title: attachmentTransferFailureMessage("conflict"),
+          title: attachmentTransferFailureMessage(updateResult),
           data: {
             threadRef: activeThreadId ? { environmentId, threadId: activeThreadId } : null,
           },

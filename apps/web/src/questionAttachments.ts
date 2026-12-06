@@ -66,11 +66,16 @@ export function openQuestionAttachmentDraft(
   return openQuestionDrafts.get(scopedThreadKey(threadRef)) ?? null;
 }
 
-export function countQuestionRequestAttachments(draftId: DraftId): number | null {
+export function openQuestionRequestKeys(draftId: DraftId): ReadonlyArray<DraftId> | null {
   for (const draft of openQuestionDrafts.values()) {
-    if (draft.draftId === draftId) return countQuestionAttachments(draft.requestKeys);
+    if (draft.draftId === draftId) return draft.requestKeys;
   }
   return null;
+}
+
+export function countQuestionRequestAttachments(draftId: DraftId): number | null {
+  const requestKeys = openQuestionRequestKeys(draftId);
+  return requestKeys ? countQuestionAttachments(requestKeys) : null;
 }
 
 export function trackOpenQuestionAttachmentDraft(

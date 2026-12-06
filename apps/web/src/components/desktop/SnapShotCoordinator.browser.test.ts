@@ -215,6 +215,75 @@ describe("durable snapshot delivery", () => {
     expect(draft?.images[0]?.file).toBe(editedFile);
     expect(draft?.persistedAttachments).toEqual([editedPersisted]);
   });
+
+  it("keeps a saved screenshot edit in memory and durable storage when a retried delivery hits a failed storage read", async () => {
+    using _env = setup();
+    const target = scopeThreadRef(environmentId, ThreadId.make("edited-retry-read-fail-thread"));
+    const capture = {
+      id: "12345678-1234-1234-1234-123456789abc",
+      name: "window.png",
+      mimeType: "image/png" as const,
+      sizeBytes: 3,
+      dataUrl: "data:image/png;base64,AQID",
+      source: {
+        kind: "snap-shot" as const,
+        capturedAt: "2026-09-01T00:00:00.000Z",
+        appName: "Editor",
+        windowTitle: "main.ts",
+      },
+    };
+    const acknowledgeSnapShot = vi
+      .fn<DesktopBridge["acknowledgeSnapShot"]>()
+      .mockRejectedValueOnce(new Error("ack interrupted"))
+      .mockResolvedValueOnce(undefined);
+    const bridge = {
+      readSnapShot: async () => capture,
+      acknowledgeSnapShot,
+    } as unknown as DesktopBridge;
+
+    // 1. Capture saves to the draft, but acknowledgment is interrupted.
+    await expect(deliverSnapShot(bridge, capture, () => target)).rejects.toThrow("ack interrupted");
+
+    // 2. User edits the saved screenshot successfully.
+    const store = useComposerDraftStore.getState();
+    const editedFile = new File([new Uint8Array([9, 8, 7, 6])], "window.png", {
+      type: "image/png",
+    });
+    const editedPersisted = {
+      ...capture,
+      sizeBytes: editedFile.size,
+      dataUrl: "data:image/png;base64,CQgHBg==",
+    };
+    expect(
+      store.replaceImageFile(target, capture.id, editedFile, { persisted: editedPersisted }),
+    ).toBe(true);
+
+    // 3. Retry delivery while one durable storage read fails.
+    const originalGetItem = storage.getItem;
+    let remainingReadFailures = 1;
+    storage.getItem = (key: string) => {
+      if (remainingReadFailures > 0) {
+        remainingReadFailures -= 1;
+        throw new DOMException("Storage read denied", "SecurityError");
+      }
+      return originalGetItem(key);
+    };
+    try {
+      await deliverSnapShot(bridge, capture, () => target);
+    } finally {
+      storage.getItem = originalGetItem;
+    }
+
+    expect(acknowledgeSnapShot).toHaveBeenCalledTimes(2);
+    const draft = useComposerDraftStore.getState().getComposerDraft(target);
+    expect(draft?.images).toHaveLength(1);
+    expect(draft?.images[0]?.file).toBe(editedFile);
+    expect(draft?.persistedAttachments).toEqual([editedPersisted]);
+    expect(draft?.nonPersistedImageIds).toEqual([]);
+    const persistedRaw = storage.getItem("t3code:composer-drafts:v1");
+    expect(persistedRaw).not.toBeNull();
+    expect(persistedRaw).toContain(editedPersisted.dataUrl);
+  });
 });
 
 describe("snapshot destination ownership", () => {

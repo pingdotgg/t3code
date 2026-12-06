@@ -732,26 +732,29 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     activePendingProgress?.activeQuestion?.allowCustomAnswer !== false &&
     !activePendingIsResponding;
   const questionRequest = pendingUserInputs[0];
+  const questionCapacityScopeTargets =
+    questionAttachmentTarget && questionRequest && activeThreadId
+      ? questionRequest.questions.map((question) =>
+          questionAttachmentDraftId(
+            environmentId,
+            activeThreadId,
+            questionRequest.requestId,
+            question.id,
+          ),
+        )
+      : undefined;
   // Publish eligibility before async captures can observe a question the UI has already closed.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers the open question's attachment draft in the module tracker before async captures read it
   useLayoutEffect(() => {
-    if (!questionAttachmentTarget || !questionRequest || !questionTakesSnapShots) return;
+    if (!questionAttachmentTarget || !questionCapacityScopeTargets || !questionTakesSnapShots)
+      return;
     return trackOpenQuestionAttachmentDraft(routeThreadRef, {
       draftId: questionAttachmentTarget,
-      requestKeys: questionRequest.questions.map((question) =>
-        questionAttachmentDraftId(
-          environmentId,
-          activeThreadId!,
-          questionRequest.requestId,
-          question.id,
-        ),
-      ),
+      requestKeys: questionCapacityScopeTargets,
     });
   }, [
-    activeThreadId,
-    environmentId,
     questionAttachmentTarget,
-    questionRequest,
+    questionCapacityScopeTargets,
     questionTakesSnapShots,
     routeThreadRef,
   ]);
@@ -1423,15 +1426,38 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     setComposerDraftPrompt(composerDraftTarget, nextPrompt);
   };
 
-  const addComposerImage = (image: ComposerImageAttachment) =>
-    addComposerDraftImages(attachmentDraftTarget, [image]);
+  const addComposerImage = (
+    image: ComposerImageAttachment,
+    options?: Parameters<typeof addComposerDraftImages>[2],
+  ) =>
+    addComposerDraftImages(attachmentDraftTarget, [image], {
+      ...(questionCapacityScopeTargets
+        ? { capacityScopeTargets: questionCapacityScopeTargets }
+        : {}),
+      ...options,
+    });
 
-  const addComposerImagesToDraft = (images: ComposerImageAttachment[]) =>
-    addComposerDraftImages(attachmentDraftTarget, images);
+  const addComposerImagesToDraft = (
+    images: ComposerImageAttachment[],
+    options?: Parameters<typeof addComposerDraftImages>[2],
+  ) =>
+    addComposerDraftImages(attachmentDraftTarget, images, {
+      ...(questionCapacityScopeTargets
+        ? { capacityScopeTargets: questionCapacityScopeTargets }
+        : {}),
+      ...options,
+    });
 
-  const addComposerFilesToDraft = (files: ComposerFileAttachment[]) =>
+  const addComposerFilesToDraft = (
+    files: ComposerFileAttachment[],
+    options?: Parameters<typeof addComposerDraftFiles>[2],
+  ) =>
     addComposerDraftFiles(attachmentDraftTarget, files, {
       appendReference: questionAttachmentTarget === null,
+      ...(questionCapacityScopeTargets
+        ? { capacityScopeTargets: questionCapacityScopeTargets }
+        : {}),
+      ...options,
     });
 
   const removeComposerImageFromDraft = (imageId: string) => {
@@ -1781,7 +1807,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         const freshSerialized = serialized.filter(
           (attachment) => liveImagesById.get(attachment.id) === encodedFilesById.get(attachment.id),
         );
-        syncComposerDraftPersistedAttachments(attachmentDraftTarget, freshSerialized);
+        await syncComposerDraftPersistedAttachments(attachmentDraftTarget, freshSerialized, {
+          enforceCapacityLimit: true,
+          ...(questionCapacityScopeTargets
+            ? { capacityScopeTargets: questionCapacityScopeTargets }
+            : {}),
+        });
       } catch {
         const currentImageIds = new Set(composerImages.map((image) => image.id));
         const fallbackPersistedAttachments = getPersistedAttachmentsForThread();
@@ -1796,7 +1827,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           fallbackPersistedIdSet.has(attachment.id),
         );
         if (cancelled) return;
-        syncComposerDraftPersistedAttachments(attachmentDraftTarget, fallbackAttachments);
+        await syncComposerDraftPersistedAttachments(attachmentDraftTarget, fallbackAttachments, {
+          enforceCapacityLimit: true,
+          ...(questionCapacityScopeTargets
+            ? { capacityScopeTargets: questionCapacityScopeTargets }
+            : {}),
+        });
       }
     })();
     return () => {
@@ -1807,6 +1843,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     clearComposerDraftPersistedAttachments,
     composerImages,
     getComposerDraft,
+    questionCapacityScopeTargets,
     syncComposerDraftPersistedAttachments,
   ]);
 

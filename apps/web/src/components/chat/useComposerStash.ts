@@ -440,8 +440,44 @@ export function useComposerStash(input: {
       }
       const restoredFiles = [...markerReplacements, ...filesToAppend];
       if (restoredFiles.length > 0) {
-        addComposerDraftFiles(composerDraftTarget, restoredFiles, { appendReference: true });
-        const restoredFilePrompt = getComposerDraft(composerDraftTarget)?.prompt;
+        const reservedFiles =
+          countPreparingComposerImages(attachmentTargetKey) +
+          (pendingThreadImportsRef.current.get(composerTargetKey(composerDraftTarget)) ?? 0);
+        const rejectedFiles: ComposerFileAttachment[] = [];
+        addComposerDraftFiles(composerDraftTarget, restoredFiles, {
+          appendReference: true,
+          reservedAttachments: reservedFiles,
+          onCapacityExceeded: (file) => rejectedFiles.push(file),
+        });
+        if (rejectedFiles.length > 0) {
+          skippedFiles.push(...rejectedFiles);
+          unrestoredFileNames = skippedFiles.map((file) => file.name);
+          if (durable) {
+            for (const file of rejectedFiles) {
+              if (file.uploadedAttachmentId) {
+                releasePersistedAttachmentUpload({
+                  id: file.id,
+                  environmentId,
+                  attachmentId: file.uploadedAttachmentId,
+                });
+              }
+            }
+          }
+        }
+        let restoredFilePrompt = getComposerDraft(composerDraftTarget)?.prompt;
+        if (restoredFilePrompt !== undefined && rejectedFiles.length > 0) {
+          let strippedPrompt = restoredFilePrompt;
+          for (const file of rejectedFiles) {
+            strippedPrompt = removeInlineContextReference(
+              strippedPrompt,
+              toKindScopedComposerContextId("file", file.id),
+            ).prompt;
+          }
+          if (strippedPrompt !== restoredFilePrompt) {
+            setComposerDraftPrompt(composerDraftTarget, strippedPrompt);
+            restoredFilePrompt = strippedPrompt;
+          }
+        }
         if (restoredFilePrompt !== undefined && restoredFilePrompt !== promptRef.current) {
           promptRef.current = restoredFilePrompt;
           setComposerCursor(
@@ -479,6 +515,9 @@ export function useComposerStash(input: {
       const restoredImages = pending.slice(0, capacity);
       if (restoredImages.length > 0) {
         addComposerDraftImages(composerDraftTarget, restoredImages, {
+          reservedAttachments:
+            countPreparingComposerImages(attachmentTargetKey) +
+            (pendingThreadImportsRef.current.get(composerTargetKey(composerDraftTarget)) ?? 0),
           onCapacityExceeded: (image) => skippedImages.push(image),
         });
       }

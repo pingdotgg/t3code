@@ -103,7 +103,10 @@ export function useComposerContextImport(input: {
   readonly composerContextRecords: ComposerDraftContextRecords;
   readonly composerImages: ReadonlyArray<ComposerImageAttachment>;
   readonly pendingThreadImportsRef: RefObject<Map<string, number>>;
-  readonly addComposerFilesToDraft: (files: ComposerFileAttachment[]) => {
+  readonly addComposerFilesToDraft: (
+    files: ComposerFileAttachment[],
+    options?: Parameters<ReturnType<typeof useComposerDraftStore.getState>["addFiles"]>[2],
+  ) => {
     readonly committedIds: ReadonlyArray<string>;
   };
   readonly removedQueuedAttachments?: ReadonlyArray<QueuedAttachmentContextBinding> | undefined;
@@ -270,6 +273,19 @@ export function useComposerContextImport(input: {
       return;
     }
     releaseQuestionPreparation();
+    const questionRequest = pendingUserInputs[0];
+    const capacityScopeTargets =
+      questionAttachmentTarget && questionRequest && activeThreadId
+        ? questionRequest.questions.map((question) =>
+            questionAttachmentDraftId(
+              environmentId,
+              activeThreadId,
+              questionRequest.requestId,
+              question.id,
+            ),
+          )
+        : undefined;
+    const reservedAttachments = countPreparingComposerImages(attachmentTargetKey);
     if (stagedImage) {
       const image = { ...stagedImage, previewUrl: URL.createObjectURL(file) };
       const accepted = addComposerDraftImages(attachmentDraftTarget, [image], {
@@ -277,25 +293,44 @@ export function useComposerContextImport(input: {
           getComposerDraft(composerDraftTarget)?.previewAnnotations.some(
             (annotation) => annotation.id === localId,
           ) ?? false,
+        reservedAttachments,
+        ...(capacityScopeTargets ? { capacityScopeTargets } : {}),
       });
       if (!accepted.includes(localId)) {
         fail(m(msg("The draft rejected this attachment (duplicate or attachment limit reached).")));
         return;
       }
-      await useComposerDraftStore
+      const persistStatus = await useComposerDraftStore
         .getState()
-        .appendPersistedAttachments(attachmentDraftTarget, [image], serialized);
+        .appendPersistedAttachments(attachmentDraftTarget, [image], serialized, {
+          reservedAttachments,
+          ...(capacityScopeTargets ? { capacityScopeTargets } : {}),
+        });
+      if (
+        persistStatus !== "ok" &&
+        !getComposerDraft(attachmentDraftTarget)?.images.some(
+          (candidate) => candidate.id === localId,
+        )
+      ) {
+        fail(m(msg("The draft rejected this attachment (duplicate or attachment limit reached).")));
+      }
     } else {
-      const { committedIds } = addComposerFilesToDraft([
+      const { committedIds } = addComposerFilesToDraft(
+        [
+          {
+            type: "file",
+            id: localId,
+            name: record.name,
+            mimeType: file.type,
+            sizeBytes: file.size,
+            file,
+          },
+        ],
         {
-          type: "file",
-          id: localId,
-          name: record.name,
-          mimeType: file.type,
-          sizeBytes: file.size,
-          file,
+          reservedAttachments,
+          ...(capacityScopeTargets ? { capacityScopeTargets } : {}),
         },
-      ]);
+      );
       if (!committedIds.includes(localId))
         fail(m(msg("The draft rejected this attachment (duplicate or attachment limit reached).")));
     }

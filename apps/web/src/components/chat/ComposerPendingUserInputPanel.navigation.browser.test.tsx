@@ -116,8 +116,6 @@ function useProbeRequests({ environmentId, projection, loading = false, draftTar
     serverProjection: loading ? null : projection,
     supportsQuestionAttachments: false,
     composerDraftTarget: draftTarget ?? { environmentId, threadId: projection.thread.id },
-    setComposerDraftPrompt: (target, prompt) =>
-      useComposerDraftStore.getState().setPrompt(target, prompt),
     promptRef,
     composerRef,
     setThreadError: () => {},
@@ -799,8 +797,6 @@ function PendingRequestsEditorProbe({ environmentId, projection, draftTarget }: 
     serverProjection: projection,
     supportsQuestionAttachments: true,
     composerDraftTarget: draftTarget ?? { environmentId, threadId: projection.thread.id },
-    setComposerDraftPrompt: (target, prompt) =>
-      useComposerDraftStore.getState().setPrompt(target, prompt),
     promptRef,
     composerRef,
     setThreadError: () => {},

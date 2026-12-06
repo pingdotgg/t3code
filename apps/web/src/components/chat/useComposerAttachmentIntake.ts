@@ -63,6 +63,13 @@ import {
   removePreparingComposerImages,
 } from "./preparingComposerImages";
 
+type AddComposerImagesOptions = Parameters<
+  ReturnType<typeof useComposerDraftStore.getState>["addImages"]
+>[2];
+type AddComposerFilesOptions = Parameters<
+  ReturnType<typeof useComposerDraftStore.getState>["addFiles"]
+>[2];
+
 /**
  * Takes files into the draft: validates and reserves slots, compresses images, inserts
  * their inline chips, folds large pastes into text attachments, and confirms removing a referenced image.
@@ -85,10 +92,19 @@ export function useComposerAttachmentIntake(input: {
   readonly isRevertingCheckpointRef: RefObject<boolean>;
   readonly setThreadError: ChatComposerProps["setThreadError"];
   readonly countReservedAttachments: () => number;
-  readonly addComposerImage: (image: ComposerImageAttachment) => string[];
-  readonly addComposerImagesToDraft: (images: ComposerImageAttachment[]) => string[];
+  readonly addComposerImage: (
+    image: ComposerImageAttachment,
+    options?: AddComposerImagesOptions,
+  ) => string[];
+  readonly addComposerImagesToDraft: (
+    images: ComposerImageAttachment[],
+    options?: AddComposerImagesOptions,
+  ) => string[];
   /** Added ids get inline chips; committed ids also count files that replaced reattach markers. */
-  readonly addComposerFilesToDraft: (files: ComposerFileAttachment[]) => {
+  readonly addComposerFilesToDraft: (
+    files: ComposerFileAttachment[],
+    options?: AddComposerFilesOptions,
+  ) => {
     readonly addedIds: ReadonlyArray<string>;
     readonly committedIds: ReadonlyArray<string>;
   };
@@ -249,7 +265,35 @@ export function useComposerAttachmentIntake(input: {
     let insertedAny = false;
     let stagedCount = 0;
     if (acceptedFiles.length > 0) {
-      const { addedIds, committedIds } = addComposerFilesToDraft(acceptedFiles);
+      let fileCapacityRejected = false;
+      let fileStorageRejected = false;
+      const { addedIds, committedIds } = addComposerFilesToDraft(acceptedFiles, {
+        reservedAttachments: getPreparingComposerImages(attachmentTargetKey).length,
+        failClosedOnStorageError: true,
+        onCapacityExceeded: () => {
+          fileCapacityRejected = true;
+        },
+        onStorageError: () => {
+          fileStorageRejected = true;
+        },
+      });
+      if (fileStorageRejected) {
+        setThreadError(
+          threadId,
+          m(
+            msg(
+              "Local storage is unavailable or full. Try again after freeing space or allowing storage.",
+            ),
+          ),
+        );
+      } else if (fileCapacityRejected) {
+        setThreadError(
+          threadId,
+          m(
+            msg`You can attach up to ${{ max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }} files per message.`,
+          ),
+        );
+      }
       const storedIds = new Set(addedIds);
       const storedFiles = acceptedFiles.filter((file) => storedIds.has(file.id));
       stagedCount = committedIds.length;
@@ -364,22 +408,30 @@ export function useComposerAttachmentIntake(input: {
       (image) => !batchIds.has(image.id),
     ).length;
     const unrestoredImageNames: string[] = [];
+    const capacityRejectedImageNames: string[] = [];
     const storageRejectedImageNames: string[] = [];
     const draftStore = useComposerDraftStore.getState();
+    const addImageOptions: AddComposerImagesOptions = {
+      reservedAttachments: otherPreparingCount,
+      failClosedOnStorageError: true,
+      onCapacityExceeded: (image) => {
+        if (movedThread) {
+          unrestoredImageNames.push(image.name);
+        } else {
+          capacityRejectedImageNames.push(image.name);
+        }
+      },
+      onStorageError: (image) => storageRejectedImageNames.push(image.name),
+    };
     const storedImageIds = joinPreparedImagesToDraft(
       () =>
         new Set(
           movedThread
-            ? draftStore.addImages(movedThread, nextImages, {
-                reservedAttachments: otherPreparingCount,
-                failClosedOnStorageError: true,
-                onCapacityExceeded: (image) => unrestoredImageNames.push(image.name),
-                onStorageError: (image) => storageRejectedImageNames.push(image.name),
-              })
+            ? draftStore.addImages(movedThread, nextImages, addImageOptions)
             : nextImages.length === 1 && nextImages[0]
-              ? addComposerImage(nextImages[0])
+              ? addComposerImage(nextImages[0], addImageOptions)
               : nextImages.length > 1
-                ? addComposerImagesToDraft(nextImages)
+                ? addComposerImagesToDraft(nextImages, addImageOptions)
                 : [],
         ),
     );
@@ -424,6 +476,7 @@ export function useComposerAttachmentIntake(input: {
       cancelSubmission:
         completionErrors.length > 0 ||
         unrestoredImageNames.length > 0 ||
+        capacityRejectedImageNames.length > 0 ||
         storageRejectedImageNames.length > 0,
     });
     if (questionAttachmentTarget && !movedThread)
@@ -453,6 +506,13 @@ export function useComposerAttachmentIntake(input: {
       completionErrors.push(
         m(
           msg`${{ names: unrestoredImageNames.join(", ") }} could not be restored: the composer is at its ${{ limit: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }}-attachment limit.`,
+        ),
+      );
+    }
+    if (capacityRejectedImageNames.length > 0) {
+      completionErrors.push(
+        m(
+          msg`You can attach up to ${{ max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }} files per message.`,
         ),
       );
     }

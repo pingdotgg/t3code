@@ -44,6 +44,7 @@ import { dispatchSnapShotComposerFocus, getDesktopSnapShotBridge } from "../../l
 import {
   countQuestionRequestAttachments,
   openQuestionAttachmentDraft,
+  openQuestionRequestKeys,
 } from "../../questionAttachments";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { readComposerImageBytes } from "../chat/composerAttachmentFiles";
@@ -198,6 +199,7 @@ export async function deliverSnapShot(
     file,
     source,
   };
+  const questionRequestKeys = typeof target === "string" ? openQuestionRequestKeys(target) : null;
   if (!existingImage) {
     const questionAttachmentCount =
       typeof target === "string" ? countQuestionRequestAttachments(target) : null;
@@ -206,7 +208,13 @@ export async function deliverSnapShot(
       questionAttachmentCount === null
         ? store.addImage(target, image)
         : questionAttachmentCount < PROVIDER_SEND_TURN_MAX_ATTACHMENTS &&
-          store.addImages(target, [image]).includes(capture.id);
+          store
+            .addImages(
+              target,
+              [image],
+              questionRequestKeys ? { capacityScopeTargets: questionRequestKeys } : undefined,
+            )
+            .includes(capture.id);
     if (!added) throw new Error(m(msg("Remove an attachment, then try this capture again.")));
   }
   const persisted: PersistedComposerImageAttachment = {
@@ -217,7 +225,12 @@ export async function deliverSnapShot(
     dataUrl,
     source,
   };
-  await store.appendPersistedAttachments(target, [image], [persisted]);
+  await store.appendPersistedAttachments(
+    target,
+    [image],
+    [persisted],
+    questionRequestKeys ? { capacityScopeTargets: questionRequestKeys } : undefined,
+  );
   const savedDraft = store.getComposerDraft(target);
   if (
     !savedDraft?.persistedAttachments.some(({ id }) => id === capture.id) ||
