@@ -8,7 +8,7 @@ import {
 } from "@t3tools/client-runtime/state/issues";
 import { useAtomValue } from "@effect/atom-react";
 import { selectEnvironmentQueryData } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId, IssueState, ThreadIssueLink } from "@t3tools/contracts";
+import type { EnvironmentId, IssueRef, IssueState, ThreadIssueLink } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 
 import { connectionAtomRuntime } from "../connection/runtime";
@@ -47,6 +47,29 @@ export function useLinkedIssueDetail(
 
 const emptySidebarIssueState = Atom.make<IssueState | null>(null);
 
+const sidebarLinkedIssueStateAtom = Atom.family((serialized: string) => {
+  const { environmentId, refs } = JSON.parse(serialized) as {
+    readonly environmentId: EnvironmentId;
+    readonly refs: ReadonlyArray<IssueRef>;
+  };
+  return Atom.make((get): IssueState | null => {
+    const states = refs.map(
+      (input) =>
+        selectEnvironmentQueryData(
+          get(issueEnvironment.detail({ environmentId, input }, "sidebar")),
+        )?.state,
+    );
+    const open = states.find((state) => state?.category === "open");
+    if (open !== undefined) return open;
+    if (states.includes(undefined)) return null;
+    return (
+      states.find((state) => state?.closeReason && state.closeReason !== "completed") ??
+      states[0] ??
+      null
+    );
+  });
+});
+
 export function useSidebarLinkedIssueState(
   environmentId: EnvironmentId,
   links: ReadonlyArray<ThreadIssueLink> | undefined,
@@ -59,27 +82,9 @@ export function useSidebarLinkedIssueState(
   );
   const aggregate =
     links?.length && issuesSupported
-      ? Atom.make((get): IssueState | null => {
-          const states = links.map(
-            (link) =>
-              selectEnvironmentQueryData(
-                get(
-                  issueEnvironment.detail(
-                    { environmentId, input: linkedIssueRef(link) },
-                    "sidebar",
-                  ),
-                ),
-              )?.state,
-          );
-          const open = states.find((state) => state?.category === "open");
-          if (open !== undefined) return open;
-          if (states.includes(undefined)) return null;
-          return (
-            states.find((state) => state?.closeReason && state.closeReason !== "completed") ??
-            states[0] ??
-            null
-          );
-        })
+      ? sidebarLinkedIssueStateAtom(
+          JSON.stringify({ environmentId, refs: links.map(linkedIssueRef) }),
+        )
       : emptySidebarIssueState;
   return useAtomValue(aggregate);
 }
