@@ -23,6 +23,8 @@ const USER_INPUT_STEP_TYPE = 14;
 const DONE_STEP_STATUS = 3;
 // The harness error text leads the payload; a Go stack trace follows it.
 const MAX_ERROR_PAYLOAD_BYTES = 16_384;
+// Bounded slice of a USER_INPUT payload used only to reconcile unanchored prompts on resumed sessions.
+const MAX_USER_INPUT_MATCH_BYTES = 131_072;
 // The Go harness's rendering of a Google API error, as the agent's api_errors.py reads it.
 // Status is a gRPC code, or an HTTP status line such as "502 Bad Gateway". A message
 // stops at the next error, so each start scans its own span and the match stays linear.
@@ -380,16 +382,20 @@ function turnFailure(
   const apiError = API_ERROR.exec(text) ?? statusError(text);
   const reusable = (failure: OrchestrationV2ProviderFailure) =>
     ({ failure, threadDisposition: "reusable", ...evidence }) as const;
+  const isQuotaOrRateLimitStep =
+    QUOTA_EXHAUSTED.test(text) || apiError?.[1] === "429" || apiError?.[3] === "RESOURCE_EXHAUSTED";
   if (stopReason === "refusal" || QUOTA_EXHAUSTED.test(text)) {
-    return reusable(
-      makeProviderFailure({
-        class: "usage_limit",
-        message: "You have reached your Antigravity quota for this period.",
-        code: apiError?.[3] ?? "QUOTA_EXHAUSTED",
-        retryable: true,
-        resetAt: resetAtFrom(text, now) ?? null,
-      }),
-    );
+    const quotaStep = isQuotaOrRateLimitStep;
+    const quotaFailure = makeProviderFailure({
+      class: "usage_limit",
+      message: "You have reached your Antigravity quota for this period.",
+      code: quotaStep ? (apiError?.[3] ?? "QUOTA_EXHAUSTED") : "QUOTA_EXHAUSTED",
+      retryable: true,
+      resetAt: quotaStep ? (resetAtFrom(text, now) ?? null) : null,
+    });
+    return quotaStep
+      ? reusable(quotaFailure)
+      : ({ failure: quotaFailure, threadDisposition: "reusable" } as const);
   }
   if (INVALID_THINKING_SIGNATURE.test(text)) {
     return {
@@ -466,6 +472,7 @@ type PromptOutcomeCheck = ((
   },
 ) => Effect.Effect<ReturnType<typeof turnFailure> | "completed" | "inconclusive">) & {
   readonly baselineUnavailable?: boolean;
+  readonly remainingUnanchoredPriorPromptCount?: number;
   readonly hasUserInputSinceBaseline?: () => Effect.Effect<boolean>;
   readonly ownUserInputIndex?: (userInputOffsetDelta?: number) => Effect.Effect<number | undefined>;
 };
@@ -499,7 +506,9 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
   watchOptions?: {
     readonly priorPromptCount?: number;
     readonly promptCountBaseline?: unknown;
+    readonly countFromSessionStart?: boolean;
     readonly unanchoredPriorPromptCount?: number;
+    readonly unanchoredPriorPromptTexts?: ReadonlyArray<string>;
   },
 ) {
   const typedOnly: PromptOutcomeCheck = Object.assign(
@@ -540,10 +549,15 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
       ? turnStart.baseCheck
       : turnStart;
   const turnBaseline = rawTurnStart === undefined ? undefined : promptBaselines.get(rawTurnStart);
-  const rawCountBaselineInput =
-    watchOptions?.promptCountBaseline === undefined
-      ? rawTurnStart
-      : watchOptions.promptCountBaseline;
+  const countFromSessionStart = watchOptions?.countFromSessionStart === true;
+  const rawCountBaselineInput = countFromSessionStart
+    ? undefined
+    : watchOptions?.promptCountBaseline !== undefined
+      ? watchOptions.promptCountBaseline
+      : watchOptions?.unanchoredPriorPromptCount !== undefined &&
+          watchOptions?.priorPromptCount === undefined
+        ? undefined
+        : rawTurnStart;
   const rawCountBaseline =
     rawCountBaselineInput !== null &&
     (typeof rawCountBaselineInput === "object" || typeof rawCountBaselineInput === "function") &&
@@ -575,6 +589,12 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
     watchOptions.unanchoredPriorPromptCount > 0
       ? watchOptions.unanchoredPriorPromptCount
       : 0;
+  const unanchoredPriorPromptTexts =
+    unanchoredPriorPromptCount > 0 &&
+    watchOptions?.unanchoredPriorPromptTexts !== undefined &&
+    watchOptions.unanchoredPriorPromptTexts.length === unanchoredPriorPromptCount
+      ? watchOptions.unanchoredPriorPromptTexts
+      : undefined;
   const matchesBaseline = (
     baseline: PromptBaseline | undefined,
     currentStartIndex: number,
@@ -589,36 +609,117 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
         baseline.identity.ino === before.identity.ino));
   const baselineRead =
     before.startIndex !== undefined
-      ? { startIndex: before.startIndex, committedPriorUserInputs: 0 }
+      ? {
+          startIndex: before.startIndex,
+          committedPriorUserInputs: 0,
+          remainingUnanchoredPriorPromptCount: unanchoredPriorPromptCount,
+        }
       : yield* readSteps(NodePath.join(before.root, ...segments), (database) => {
           const currentStartIndex = lastStepIndex(database) ?? -1;
-          if (
-            !matchesBaseline(countBaseline, currentStartIndex) ||
-            priorPromptCount + unanchoredPriorPromptCount === 0
-          ) {
-            return { startIndex: currentStartIndex, committedPriorUserInputs: 0 };
+          const matchedCountAnchor = matchesBaseline(countBaseline, currentStartIndex);
+          if (matchedCountAnchor || countFromSessionStart) {
+            if (priorPromptCount + unanchoredPriorPromptCount === 0) {
+              return {
+                startIndex: currentStartIndex,
+                committedPriorUserInputs: 0,
+                remainingUnanchoredPriorPromptCount: unanchoredPriorPromptCount,
+              };
+            }
+            const anchorStartIndex = matchedCountAnchor ? countBaseline.startIndex : -1;
+            const row = database
+              .prepare(
+                "SELECT count(*) AS count FROM steps WHERE idx > ? AND idx <= ? AND step_type = ?",
+              )
+              .get(anchorStartIndex, currentStartIndex, USER_INPUT_STEP_TYPE);
+            const committedPriorUserInputs = typeof row?.count === "number" ? row.count : 0;
+            return {
+              startIndex: currentStartIndex,
+              committedPriorUserInputs,
+              remainingUnanchoredPriorPromptCount: unanchoredPriorPromptCount,
+            };
           }
-          const row = database
+          if (unanchoredPriorPromptTexts === undefined || currentStartIndex < 0) {
+            return {
+              startIndex: currentStartIndex,
+              committedPriorUserInputs: 0,
+              remainingUnanchoredPriorPromptCount: unanchoredPriorPromptCount,
+            };
+          }
+          const recentRows = database
             .prepare(
-              "SELECT count(*) AS count FROM steps WHERE idx > ? AND idx <= ? AND step_type = ?",
+              `SELECT CASE
+                 WHEN length(step_payload) <= ? THEN step_payload
+                 ELSE substr(step_payload, length(step_payload) - ?)
+               END AS payload
+               FROM steps WHERE idx <= ? AND step_type = ? ORDER BY idx DESC LIMIT ?`,
             )
-            .get(countBaseline.startIndex, currentStartIndex, USER_INPUT_STEP_TYPE);
-          const committedPriorUserInputs = typeof row?.count === "number" ? row.count : 0;
-          return { startIndex: currentStartIndex, committedPriorUserInputs };
+            .all(
+              MAX_USER_INPUT_MATCH_BYTES,
+              MAX_USER_INPUT_MATCH_BYTES - 1,
+              currentStartIndex,
+              USER_INPUT_STEP_TYPE,
+              unanchoredPriorPromptTexts.length,
+            );
+          const decoder = new TextDecoder();
+          const recentTexts = recentRows
+            .reverse()
+            .map((row) =>
+              typeof row?.payload === "string"
+                ? row.payload
+                : row?.payload instanceof Uint8Array
+                  ? decoder.decode(row.payload)
+                  : "",
+            );
+          let matchedUnanchored = 0;
+          const maxCandidate = Math.min(recentTexts.length, unanchoredPriorPromptTexts.length);
+          for (let count = maxCandidate; count >= 1; count -= 1) {
+            let allMatched = true;
+            for (let i = 0; i < count; i += 1) {
+              const needle = unanchoredPriorPromptTexts[i]!.trim();
+              if (
+                needle.length === 0 ||
+                !recentTexts[recentTexts.length - count + i]!.includes(needle)
+              ) {
+                allMatched = false;
+                break;
+              }
+            }
+            if (allMatched) {
+              matchedUnanchored = count;
+              break;
+            }
+          }
+          return {
+            startIndex: currentStartIndex,
+            committedPriorUserInputs: 0,
+            remainingUnanchoredPriorPromptCount: Math.max(
+              0,
+              unanchoredPriorPromptCount - matchedUnanchored,
+            ),
+          };
         }).pipe(
-          Effect.map((result) => result ?? { startIndex: -1, committedPriorUserInputs: 0 }),
+          Effect.map(
+            (result) =>
+              result ?? {
+                startIndex: -1,
+                committedPriorUserInputs: 0,
+                remainingUnanchoredPriorPromptCount: unanchoredPriorPromptCount,
+              },
+          ),
           Effect.orElseSucceed(() => undefined),
         );
   if (baselineRead === undefined) {
     yield* Effect.logWarning("Could not read the Antigravity session log before the prompt.");
     return typedOnly;
   }
-  const { startIndex, committedPriorUserInputs } = baselineRead;
+  const { startIndex, committedPriorUserInputs, remainingUnanchoredPriorPromptCount } =
+    baselineRead;
   const matchedTurnBaseline = matchesBaseline(turnBaseline, startIndex);
   const matchedCountBaseline = matchesBaseline(countBaseline, startIndex);
-  const ownUserInputOffset = matchedCountBaseline
+  const hasCountAnchor = matchedCountBaseline || countFromSessionStart;
+  const ownUserInputOffset = hasCountAnchor
     ? Math.max(0, priorPromptCount + unanchoredPriorPromptCount - committedPriorUserInputs)
-    : unanchoredPriorPromptCount;
+    : remainingUnanchoredPriorPromptCount;
   const baseTurnStartIndex = matchedTurnBaseline ? turnBaseline.startIndex : startIndex;
   const turnStartIndex =
     matchedTurnBaseline &&
@@ -757,7 +858,13 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
       // A retired prompt's check runs long after the error, so a relative delay has no anchor.
       const retired = options?.retired === true;
       const now = retired ? undefined : yield* DateTime.now;
-      const failure = turnFailure(result.stopReason, inspection?.selected, now);
+      const failureStep =
+        result.stopReason === "refusal" &&
+        options?.boundErrorToOwnUserInput === true &&
+        inspection?.ownUserInputIndex === undefined
+          ? undefined
+          : inspection?.selected;
+      const failure = turnFailure(result.stopReason, failureStep, now);
       // The reply finished while session/prompt never answered, or a caller asked whether
       // a newer planner response appeared after this check's baseline.
       const finished =
@@ -774,7 +881,13 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
         ? ("completed" as const)
         : (failure ?? (readOutcome._tag === "unreadable" ? ("inconclusive" as const) : undefined));
     }),
-    { hasUserInputSinceBaseline, ownUserInputIndex },
+    {
+      hasUserInputSinceBaseline,
+      ownUserInputIndex,
+      ...(unanchoredPriorPromptTexts !== undefined && !hasCountAnchor
+        ? { remainingUnanchoredPriorPromptCount }
+        : {}),
+    },
   );
   promptBaselines.set(check, {
     root: before.root,

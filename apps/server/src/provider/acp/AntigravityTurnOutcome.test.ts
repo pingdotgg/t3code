@@ -1231,6 +1231,158 @@ describe("watchAntigravityPromptOutcome", () => {
           retryable: true,
         }),
       );
+      // A typed refusal must never inherit an unrelated error step's code or evidenceId
+      // (both before a replacement prompt's own USER_INPUT and in general), while an owned
+      // quota step still preserves its quota code, resetAt, and evidenceId.
+      const refusalWithUnrelated502 = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        progressBoundSessionId,
+      );
+      writeStatusSteps([[ERROR_MESSAGE, 3, BAD_GATEWAY_ERROR]]);
+      const unownedRefusalOutcome = yield* refusalWithUnrelated502(
+        { stopReason: "refusal" },
+        { boundErrorToOwnUserInput: true },
+      );
+      assert.isUndefined(
+        typeof unownedRefusalOutcome === "object" ? unownedRefusalOutcome.evidenceId : undefined,
+      );
+      assert.deepEqual(
+        failureOf(unownedRefusalOutcome),
+        reusable({
+          class: "usage_limit",
+          message: "You have reached your Antigravity quota for this period.",
+          code: "QUOTA_EXHAUSTED",
+          retryable: true,
+        }),
+      );
+      const generalUnrelatedRefusal = yield* refusalWithUnrelated502({ stopReason: "refusal" });
+      assert.isUndefined(
+        typeof generalUnrelatedRefusal === "object"
+          ? generalUnrelatedRefusal.evidenceId
+          : undefined,
+      );
+      assert.equal(failureOf(generalUnrelatedRefusal)?.failure.code, "QUOTA_EXHAUSTED");
+      writeStatusSteps([
+        [USER_INPUT, 3, input],
+        [ERROR_MESSAGE, 3, STATUS_QUOTA_ERROR],
+      ]);
+      const ownedQuotaRefusal = yield* refusalWithUnrelated502(
+        { stopReason: "refusal" },
+        { boundErrorToOwnUserInput: true },
+      );
+      assert.isDefined(
+        typeof ownedQuotaRefusal === "object" ? ownedQuotaRefusal.evidenceId : undefined,
+      );
+      assert.equal(failureOf(ownedQuotaRefusal)?.failure.code, "RESOURCE_EXHAUSTED");
+      assert.isNotNull(failureOf(ownedQuotaRefusal)?.failure.resetAt);
+
+      // Fresh-session locked initial baselines count committed USER_INPUT rows from session start
+      // (idx > -1) so a committed Prompt A does not permanently shift Steer B or Steer C by +1.
+      const freshSessionId = "d21a8874-1c56-48ef-a0de-119b4c9e2001";
+      const freshDbPath = path.join(conversations, `${freshSessionId}.db`);
+      const writeFreshSteps = (steps: ReadonlyArray<readonly [number, number, Uint8Array]>) => {
+        const database = new NodeSqlite.DatabaseSync(freshDbPath);
+        try {
+          database.exec(
+            "CREATE TABLE IF NOT EXISTS steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, step_payload BLOB)",
+          );
+          const nextRow = database
+            .prepare("SELECT coalesce(max(idx), -1) + 1 AS next FROM steps")
+            .get();
+          let nextIdx = typeof nextRow?.next === "number" ? nextRow.next : 0;
+          const insert = database.prepare("INSERT INTO steps VALUES (?, ?, ?, ?)");
+          for (const [type, status, payload] of steps) {
+            insert.run(nextIdx++, type, status, payload);
+          }
+        } finally {
+          database.close();
+        }
+      };
+      writeFreshSteps([]);
+      const freshUncommittedSteer = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        freshSessionId,
+        undefined,
+        { priorPromptCount: 1, countFromSessionStart: true },
+      );
+      writeFreshSteps([
+        [USER_INPUT, 3, Buffer.from("Prompt A")],
+        [PLANNER_RESPONSE, 3, reply],
+      ]);
+      assert.isFalse(yield* freshUncommittedSteer.hasUserInputSinceBaseline!());
+      const freshCommittedSteerB = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        freshSessionId,
+        undefined,
+        { priorPromptCount: 1, countFromSessionStart: true },
+      );
+      writeFreshSteps([
+        [ERROR_MESSAGE, 3, BAD_GATEWAY_ERROR],
+        [USER_INPUT, 3, Buffer.from("Steer B")],
+        [PLANNER_RESPONSE, 3, reply],
+      ]);
+      assert.isTrue(yield* freshCommittedSteerB.hasUserInputSinceBaseline!());
+      assert.equal(
+        yield* freshCommittedSteerB(
+          { stopReason: "end_turn" },
+          { retired: true, requireUserInputBeforeComplete: true, boundErrorToOwnUserInput: true },
+        ),
+        "completed",
+      );
+      const freshCommittedSteerC = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        freshSessionId,
+        undefined,
+        { priorPromptCount: 2, countFromSessionStart: true },
+      );
+      writeFreshSteps([
+        [USER_INPUT, 3, Buffer.from("Steer C")],
+        [PLANNER_RESPONSE, 3, reply],
+      ]);
+      assert.isTrue(yield* freshCommittedSteerC.hasUserInputSinceBaseline!());
+      assert.equal(
+        yield* freshCommittedSteerC(
+          { stopReason: "end_turn" },
+          { retired: true, requireUserInputBeforeComplete: true, boundErrorToOwnUserInput: true },
+        ),
+        "completed",
+      );
+
+      // Resumed sessions without a count anchor reconcile unanchored prior prompts by tail USER_INPUT text.
+      const resumedBeforeCommit = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        freshSessionId,
+        undefined,
+        {
+          unanchoredPriorPromptCount: 1,
+          unanchoredPriorPromptTexts: ["Resumed Prompt A unique"],
+        },
+      );
+      assert.equal(resumedBeforeCommit.remainingUnanchoredPriorPromptCount, 1);
+      writeFreshSteps([[USER_INPUT, 3, Buffer.from("Resumed Prompt A unique")]]);
+      const resumedAfterCommit = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        freshSessionId,
+        undefined,
+        {
+          unanchoredPriorPromptCount: 1,
+          unanchoredPriorPromptTexts: ["Resumed Prompt A unique"],
+        },
+      );
+      assert.equal(resumedAfterCommit.remainingUnanchoredPriorPromptCount, 0);
+      writeFreshSteps([
+        [ERROR_MESSAGE, 3, BAD_GATEWAY_ERROR],
+        [USER_INPUT, 3, Buffer.from("Resumed Steer B")],
+        [PLANNER_RESPONSE, 3, reply],
+      ]);
+      assert.isTrue(yield* resumedAfterCommit.hasUserInputSinceBaseline!());
+      assert.equal(
+        yield* resumedAfterCommit(
+          { stopReason: "end_turn" },
+          { retired: true, requireUserInputBeforeComplete: true, boundErrorToOwnUserInput: true },
+        ),
+        "completed",
+      );
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 });

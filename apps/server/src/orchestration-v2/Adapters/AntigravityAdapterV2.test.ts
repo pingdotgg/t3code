@@ -3166,6 +3166,186 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
   );
 
   it.effect(
+    "does not shift steer ownership when Prompt A commits after a locked initial baseline",
+    () =>
+      Effect.gen(function* () {
+        const { profileDirectory, dbPath, appendStatusSteps } = yield* makeStatusStepAppender(
+          "t3-agy-locked-initial-committed-",
+        );
+        const badGateway = Buffer.from(
+          "Agent execution terminated due to error.\u0012agent executor error: HTTP 502 Bad Gateway",
+        );
+        appendStatusSteps([]);
+        const steerBGate = yield* Deferred.make<EffectAcpSchema.PromptResponse>();
+        const steerCGate = yield* Deferred.make<EffectAcpSchema.PromptResponse>();
+        let steerCount = 0;
+        const opened = yield* openSessionWithRunningCommand(
+          {},
+          undefined,
+          { agentVersion: "1.5.11", holdsFirstPrompt: true },
+          {
+            profileDirectory,
+            initialToolCalls: [],
+            skipInitialReply: true,
+            skipInitialUsage: true,
+            onSteerPrompt: () => {
+              steerCount += 1;
+              return Deferred.await(steerCount === 1 ? steerBGate : steerCGate);
+            },
+          },
+        );
+        const lockConn = new NodeSqlite.DatabaseSync(dbPath);
+        try {
+          lockConn.exec("BEGIN EXCLUSIVE");
+          yield* opened.startTurn(1, false);
+        } finally {
+          try {
+            lockConn.exec("ROLLBACK");
+          } finally {
+            lockConn.close();
+          }
+        }
+        yield* opened.send({
+          sessionUpdate: "agent_thought_chunk",
+          content: { type: "text", text: "Prompt A thinking." },
+        });
+        const beforeSteer = yield* opened.until(
+          (event) => event.type === "turn_item.updated" && event.turnItem.type === "reasoning",
+        );
+        const providerTurnId = beforeSteer.flatMap((event) =>
+          event.type === "provider_turn.updated" ? [event.providerTurn.id] : [],
+        )[0]!;
+        // Prompt A commits its USER_INPUT before Steer B captures the first usable baseline.
+        appendStatusSteps([[14, 3, Buffer.from("Prompt A")]]);
+        yield* opened.session.steerTurn({
+          threadId: ThreadId.make("thread-antigravity-wake"),
+          runId: RunId.make("run-antigravity-wake-1"),
+          providerThread: opened.providerThread,
+          providerTurnId,
+          message: {
+            messageId: MessageId.make("message-antigravity-locked-committed-steer-b"),
+            text: "Steer B after Prompt A committed",
+            attachments: [],
+            createdBy: "user",
+            creationSource: "web",
+          },
+        });
+        // Delayed 502 from Prompt A lands before Steer B's own USER_INPUT + answer.
+        appendStatusSteps([
+          [17, 3, badGateway],
+          [14, 3, Buffer.from("Steer B after Prompt A committed")],
+          [15, 3, Buffer.from("Steer B answered.")],
+        ]);
+        yield* opened.send({
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "Steer B answered." },
+        });
+        yield* opened.send(opened.usage);
+        yield* opened.session.steerTurn({
+          threadId: ThreadId.make("thread-antigravity-wake"),
+          runId: RunId.make("run-antigravity-wake-1"),
+          providerThread: opened.providerThread,
+          providerTurnId,
+          message: {
+            messageId: MessageId.make("message-antigravity-locked-committed-steer-c"),
+            text: "Steer C after Steer B committed",
+            attachments: [],
+            createdBy: "user",
+            creationSource: "web",
+          },
+        });
+        appendStatusSteps([
+          [17, 3, badGateway],
+          [14, 3, Buffer.from("Steer C after Steer B committed")],
+          [15, 3, Buffer.from("Steer C answered.")],
+        ]);
+        yield* opened.send({
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "Steer C answered." },
+        });
+        yield* opened.send(opened.usage);
+        yield* Deferred.succeed(steerCGate, { stopReason: "end_turn" });
+        const finished = yield* opened.until((event) => event.type === "turn.terminal");
+        const terminal = finished.at(-1);
+        assert.equal(
+          terminal?.type === "turn.terminal" && terminal.status,
+          "completed",
+          "committed Prompt A after a locked fresh baseline must not shift Steer B or Steer C ownership by +1",
+        );
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "does not complete an unanswered continuation steer from Turn 1's delayed USER_INPUT",
+    () =>
+      Effect.gen(function* () {
+        const { profileDirectory, appendStatusSteps } = yield* makeStatusStepAppender(
+          "t3-agy-continuation-uncommitted-turn1-",
+        );
+        const opened = yield* openSessionWithRunningCommand(
+          { WaitMsBeforeAsync: 10000 },
+          undefined,
+          { agentVersion: "1.5.11", holdsFirstPrompt: false },
+          {
+            profileDirectory,
+            onSteerPrompt: () => Effect.never,
+          },
+        );
+        yield* opened.startTurn(1, false);
+        yield* opened.throughPromptSettled;
+        yield* Queue.take(opened.promptSettledWithBackgroundWork);
+        // Turn 1 completes cleanly BEFORE SQLite commits Prompt 1's USER_INPUT.
+        yield* opened.send({
+          sessionUpdate: "tool_call_update",
+          ...opened.command,
+          status: "completed",
+          rawOutput: { output: "Done.", exit_code: 0 },
+        });
+        yield* opened.send(opened.usage);
+        yield* TestClock.adjust("3 seconds");
+        const turn1Done = yield* opened.until((event) => event.type === "turn.terminal");
+        const turn1Terminal = turn1Done.at(-1);
+        assert.equal(turn1Terminal?.type === "turn.terminal" && turn1Terminal.status, "completed");
+        // Detached wake triggers Continuation Turn 2; Turn 2 is steered before Prompt 1 commits.
+        yield* opened.send({
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "Background wake update." },
+        });
+        yield* opened.startTurn(2, true);
+        const turn2Started = yield* opened.until((event) => event.type === "provider_turn.updated");
+        const turn2Id = turn2Started.flatMap((event) =>
+          event.type === "provider_turn.updated" ? [event.providerTurn.id] : [],
+        )[0]!;
+        yield* opened.session.steerTurn({
+          threadId: ThreadId.make("thread-antigravity-wake"),
+          runId: RunId.make("run-antigravity-wake-2"),
+          providerThread: opened.providerThread,
+          providerTurnId: turn2Id,
+          message: {
+            messageId: MessageId.make("message-antigravity-continuation-unanswered-steer"),
+            text: "Unanswered continuation steer B",
+            attachments: [],
+            createdBy: "user",
+            creationSource: "web",
+          },
+        });
+        // Only Prompt 1's delayed USER_INPUT + DONE planner response commit; steer B never answers.
+        appendStatusSteps([
+          [14, 3, Buffer.from("Prompt 1")],
+          [15, 3, Buffer.from("Prompt 1 finished.")],
+        ]);
+        yield* TestClock.adjust("16 minutes");
+        const turn2Done = yield* opened.until((event) => event.type === "turn.terminal");
+        const turn2Terminal = turn2Done.at(-1);
+        assert.equal(
+          turn2Terminal?.type === "turn.terminal" && turn2Terminal.status,
+          "failed",
+          "an unanswered continuation steer must not falsely complete from Turn 1's delayed USER_INPUT",
+        );
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
     "clears a detached pre-ownership 502 on continuation attach once the steered turn's USER_INPUT commits",
     () =>
       Effect.gen(function* () {
