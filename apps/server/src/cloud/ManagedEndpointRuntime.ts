@@ -258,7 +258,10 @@ export const make = Effect.gen(function* () {
   // Without T3 Connect no connector ever runs, whoever asks for one.
   const connectAllowed = ManagedLimits.allowsConnect(yield* ManagedPolicy.ManagedPolicy);
   const activeRef = yield* Ref.make<ActiveConnector | null>(null);
-  const pendingPreviousRef = yield* Ref.make<ActiveConnector | null>(null);
+  const pendingPreviousRef = yield* Ref.make<{
+    readonly owner: ActiveConnector;
+    readonly previous: ActiveConnector;
+  } | null>(null);
   const desiredConfigRef = yield* Ref.make<RelayManagedEndpointRuntimeConfig | null>(null);
   const recoveryRequests = yield* Queue.sliding<RelayManagedEndpointRuntimeConfig>(1);
   const tunnelConnections = yield* Queue.sliding<void>(1);
@@ -376,14 +379,21 @@ export const make = Effect.gen(function* () {
     yield* stopConnector(active);
   });
 
-  const stopPendingPrevious = Ref.getAndSet(pendingPreviousRef, null).pipe(
-    Effect.flatMap(stopConnector),
+  const takePendingPrevious = Ref.getAndSet(pendingPreviousRef, null).pipe(
+    Effect.map((handoff) => handoff?.previous ?? null),
   );
 
-  const stopHandoffPrevious = (expected: ActiveConnector) =>
-    Ref.modify(pendingPreviousRef, (current) =>
-      current === expected ? ([current, null] as const) : ([null, current] as const),
-    ).pipe(Effect.flatMap(stopConnector));
+  // Handoff helpers run under the caller's reconcile or observer span; keep them untraced to avoid duplicate spans.
+  const stopPendingPrevious = Effect.uninterruptible(
+    takePendingPrevious.pipe(Effect.flatMap(stopConnector)),
+  );
+
+  const stopHandoffForOwner = (owner: ActiveConnector) =>
+    Effect.uninterruptible(
+      Ref.modify(pendingPreviousRef, (current) =>
+        current?.owner === owner ? ([current.previous, null] as const) : ([null, current] as const),
+      ).pipe(Effect.flatMap(stopConnector)),
+    );
 
   const attachHandoffPrevious = Effect.fnUntraced(function* (
     next: ActiveConnector,
@@ -394,13 +404,13 @@ export const make = Effect.gen(function* () {
       return;
     }
     yield* stopPendingPrevious;
-    yield* Ref.set(pendingPreviousRef, previous);
+    yield* Ref.set(pendingPreviousRef, { owner: next, previous });
     yield* Scope.addFinalizer(
       next.scope,
-      Effect.suspend(() => stopHandoffPrevious(previous)),
+      Effect.suspend(() => stopHandoffForOwner(next)),
     );
     if (yield* Deferred.isDone(next.registered)) {
-      yield* stopHandoffPrevious(previous);
+      yield* stopHandoffForOwner(next);
     }
   });
 
@@ -500,9 +510,13 @@ export const make = Effect.gen(function* () {
           // Keep any live upgrade handoff connector across the replacement respawn.
           yield* Effect.uninterruptible(
             Effect.gen(function* () {
-              const handedOffPrevious = yield* Ref.getAndSet(pendingPreviousRef, null);
+              const handedOffPrevious = yield* takePendingPrevious;
               yield* Ref.set(activeRef, null);
               yield* stopConnector(connector);
+              if (shutdownSignalReceived) {
+                yield* stopConnector(handedOffPrevious);
+                return;
+              }
               yield* Queue.offer(recoveryRequests, connector.config);
               const status = yield* reconcileConfig(desiredConfig);
               yield* finishHandoffReconcile(handedOffPrevious, desiredConfig, status);
@@ -544,6 +558,7 @@ export const make = Effect.gen(function* () {
             // A scanner can block a fresh binary's probe; retry instead of restarting onto the older binary.
             const resolved = yield* relayClient.resolve;
             if (
+              shutdownSignalReceived ||
               resolved.status !== "available" ||
               resolved.executablePath !== installed.executablePath ||
               resolved.version !== installed.version
@@ -556,7 +571,7 @@ export const make = Effect.gen(function* () {
             });
             yield* Effect.uninterruptible(
               Effect.gen(function* () {
-                const existingPending = yield* Ref.getAndSet(pendingPreviousRef, null);
+                const existingPending = yield* takePendingPrevious;
                 const previousActive = yield* Ref.getAndSet(activeRef, null);
                 let previous = previousActive;
                 if (existingPending) {
@@ -746,7 +761,7 @@ export const make = Effect.gen(function* () {
             tunnelName: connector.config.tunnelName,
           },
         );
-        const handedOffPrevious = yield* Ref.getAndSet(pendingPreviousRef, null);
+        const handedOffPrevious = yield* takePendingPrevious;
         yield* stopActive;
         const persistExit = yield* Effect.exit(restore(rememberHttp2Fallback()));
         if (Exit.isFailure(persistExit) || shutdownSignalReceived) {
@@ -777,7 +792,11 @@ export const make = Effect.gen(function* () {
 
   const noteQuicStartupFailure = Effect.fnUntraced(function* (
     connector: ActiveConnector,
-    options: { readonly restart: boolean },
+    options: {
+      readonly restart: boolean;
+      readonly onSwitchQueued?: () => void;
+      readonly onSwitchSettled?: () => void;
+    },
   ) {
     if (transportChosenByUser || (yield* Ref.get(http2Ref))) return false;
     if ((yield* Ref.get(activeRef)) !== connector) return false;
@@ -785,12 +804,19 @@ export const make = Effect.gen(function* () {
     if (failures < QUIC_STARTUP_FAILURES_BEFORE_HTTP2) return false;
     yield* Ref.set(quicStartupFailuresRef, 0);
     if (options.restart) {
+      options.onSwitchQueued?.();
       // Stopping the connector interrupts the output observer that called this.
       yield* Effect.forkIn(
         switchToHttp2(connector, {
           message: "Relay client keeps timing out on initial QUIC dial; switching to HTTP/2",
           onlyIfUnregistered: true,
-        }),
+        }).pipe(
+          Effect.ensuring(
+            Effect.sync(() => {
+              options.onSwitchSettled?.();
+            }),
+          ),
+        ),
         runtimeScope,
       );
       return true;
@@ -807,7 +833,7 @@ export const make = Effect.gen(function* () {
 
   const observeConnectorOutput = (connector: ActiveConnector) => {
     let rejectedRegistrations = 0;
-    let startupSwitchRequested = false;
+    let startupSwitchInFlight = false;
 
     return connector.child.all.pipe(
       Stream.decodeText(),
@@ -832,14 +858,11 @@ export const make = Effect.gen(function* () {
               Effect.flatMap((allowed) =>
                 allowed
                   ? Deferred.succeed(connector.registered, undefined).pipe(
+                      Effect.andThen(stopHandoffForOwner(connector)),
                       Effect.andThen(
                         Ref.get(activeRef).pipe(
                           Effect.flatMap((active) =>
-                            active === connector
-                              ? Ref.set(quicStartupFailuresRef, 0).pipe(
-                                  Effect.andThen(stopPendingPrevious),
-                                )
-                              : Effect.void,
+                            active === connector ? Ref.set(quicStartupFailuresRef, 0) : Effect.void,
                           ),
                         ),
                       ),
@@ -882,13 +905,17 @@ export const make = Effect.gen(function* () {
                 Effect.flatMap((registered) =>
                   registered
                     ? noteQuicStall(connector)
-                    : startupSwitchRequested
+                    : startupSwitchInFlight
                       ? Effect.void
-                      : noteQuicStartupFailure(connector, { restart: true }).pipe(
-                          Effect.map((switched) => {
-                            if (switched) startupSwitchRequested = true;
-                          }),
-                        ),
+                      : noteQuicStartupFailure(connector, {
+                          restart: true,
+                          onSwitchQueued: () => {
+                            startupSwitchInFlight = true;
+                          },
+                          onSwitchSettled: () => {
+                            startupSwitchInFlight = false;
+                          },
+                        }),
                 ),
                 Effect.andThen(
                   Effect.logWarning("Relay client reported a transport warning", attributes),
@@ -969,7 +996,7 @@ export const make = Effect.gen(function* () {
       if ((yield* Ref.get(pendingPreviousRef)) !== null) {
         return yield* Effect.uninterruptible(
           Effect.gen(function* () {
-            const handedOffPrevious = yield* Ref.getAndSet(pendingPreviousRef, null);
+            const handedOffPrevious = yield* takePendingPrevious;
             yield* stopActive;
             const status = yield* reconcileConfig(config);
             if (!handedOffPrevious) {
