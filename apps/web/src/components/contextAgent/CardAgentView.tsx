@@ -65,6 +65,10 @@ function sendOutcomeText(outcome: SendOutcome, resolve: MessageResolver): string
       return resolve(msg("This agent has ended, and a message does not wake it."));
     case "empty_message":
       return resolve(msg("Write a message first."));
+    // Refusals of answers, which a message does not get.
+    case "facts_changed":
+    case "answer_conflict":
+    case "not_waiting":
     case "refused":
       return resolve(msg("context-agent refused the message."));
     case null:
@@ -190,6 +194,8 @@ function CardAgentComposer(props: {
     });
     setSending(false);
     if (result._tag === "Success") {
+      // A message is answered with where it went.
+      if (result.value._tag !== "CardAgentMessageSent") return;
       setDraft("");
       setOutcome({ _tag: "Sent", delivery: result.value.delivery });
       return;

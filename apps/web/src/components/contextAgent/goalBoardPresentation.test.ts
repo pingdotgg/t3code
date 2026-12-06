@@ -5,7 +5,15 @@ import type {
 } from "@t3tools/contracts";
 import { expect, it } from "vite-plus/test";
 
-import { cardCurrentAgent, goalBoardState, groupBoardCards } from "./goalBoardPresentation";
+import { m } from "~/i18n/messages";
+
+import {
+  boardWaitingCount,
+  cardCurrentAgent,
+  decisionChoiceLabel,
+  goalBoardState,
+  groupBoardCards,
+} from "./goalBoardPresentation";
 
 const card = (
   id: string,
@@ -102,4 +110,63 @@ it("links a card to its running agent, or else its latest one", () => {
   const third = agent("g4", "completed", "2026-12-06T13:00:00.000Z");
   expect(cardCurrentAgent(card("c1", "done"), [first, third])?.id).toBe("g4");
   expect(cardCurrentAgent(card("c9", "backlog"), [first])).toBeNull();
+});
+
+it("counts decisions, cards waiting for approval and agents' tool calls as waiting", () => {
+  expect(boardWaitingCount(null)).toBe(0);
+  const snapshot = {
+    sessionId: "session",
+    goalInstanceId: "goal-1",
+    agents: [],
+  };
+  // A server older than the waits leaves them out.
+  expect(boardWaitingCount(snapshot)).toBe(0);
+  expect(
+    boardWaitingCount({
+      ...snapshot,
+      board: {
+        goal: null,
+        running: true,
+        paused: false,
+        loop: "healthy",
+        plannerStalled: false,
+        targetBranch: null,
+        merge: null,
+        outcomes: [],
+        cards: [card("c1", "backlog", { review: null }), card("c2", "human_decision")],
+      },
+      decisions: [
+        {
+          requestId: "r1",
+          goalInstanceId: "goal-1",
+          cardId: "c2",
+          factsSeq: 1,
+          factsChanged: false,
+          question: { _tag: "RetryExhausted", attempts: 2 },
+          choices: ["requeue", "stop"],
+          askedAt: "2026-12-06T10:00:00.000Z",
+        },
+      ],
+      approvals: [
+        {
+          id: "a1",
+          subagentId: "card-c3-g1",
+          toolName: "run_command",
+          detail: "ls",
+          reason: "Unsure.",
+          askedBy: "review",
+          askedAt: "2026-12-06T10:00:00.000Z",
+        },
+      ],
+    }),
+  ).toBe(3);
+});
+
+it("words an answer by what it does for its kind of decision", () => {
+  expect(m(decisionChoiceLabel("IntegrationConflict", "resolved"))).toBe(
+    "I resolved it; check again",
+  );
+  expect(m(decisionChoiceLabel("MergeConflict", "resolved"))).toBe("I resolved it; merge again");
+  expect(m(decisionChoiceLabel("MergeConflict", "stop"))).toBe("Stop merging by itself");
+  expect(m(decisionChoiceLabel("RetryExhausted", "stop"))).toBe("Stop the card");
 });
