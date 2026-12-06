@@ -25,13 +25,15 @@ type AssistantReply = Extract<TurnFoldReplyEntry, { readonly kind: "assistant" }
 const RICH_STRUCTURE_RE = /(?:^#{1,6}\s+\S|^```|^\|.+\|\s*$)/m;
 const LIST_ITEM_RE = /^\s*(?:[-*+]|\d+\.)\s+\S/gm;
 
-const QUESTION_TOOL_RE = /(?:^|[._:/-])(?:askuserquestion|ask_question)$/i;
-const INTERACTIVE_PAUSE_TOOL_RE = /(?:^|[._:/-])(?:askuserquestion|ask_question|request_secret)$/i;
+// Antigravity names tools by their display title, e.g. "Run manage_task".
+const QUESTION_TOOL_RE = /(?:^|[\s._:/-])(?:askuserquestion|ask_question)$/i;
+const INTERACTIVE_PAUSE_TOOL_RE = /(?:^|[\s._:/-])(?:askuserquestion|ask_question|request_secret)$/i;
 // Tools an agent calls to wait or tidy up after it has already answered.
 const HOUSEKEEPING_TOOL_RE =
-  /(?:^|[._:/-])(?:watch_pull_request|unwatch_pull_request|link_pull_requests?|link_issue|t3_background_wait|taskstop|manage_task|t3_preview_close|preview_close|device_close|t3_thread_organize)$/i;
+  /(?:^|[\s._:/-])(?:watch_pull_request|unwatch_pull_request|link_pull_requests?|link_issue|t3_background_wait|taskstop|manage_task|t3_preview_close|preview_close|device_close|t3_thread_organize)$/i;
 const MAX_HOUSEKEEPING_TOOLS = 4;
 const MIN_ANSWER_LENGTH = 180;
+const MAX_CLEANUP_NOTE_LENGTH = 900;
 
 function isShortInterimNarration(text: string): boolean {
   return (
@@ -131,7 +133,10 @@ export function selectRetainedTurnFoldAssistantIds(
   const terminal = entries[terminalIndex];
   if (terminal?.kind !== "assistant") return retained;
   const terminalText = terminal.text.trim();
-  if (!isThinReply(terminalText)) return retained;
+  const thin = isThinReply(terminalText);
+  const tooRichForNote =
+    terminalText.length > MAX_CLEANUP_NOTE_LENGTH || RICH_STRUCTURE_RE.test(terminalText);
+  if (!thin && tooRichForNote) return retained;
   let housekeepingTools = 0;
   const reply = replyBefore(entries, terminalIndex, (skipped) => {
     if (skipped.kind === "assistant") return skipped.text.trim().length < MIN_ANSWER_LENGTH;
@@ -140,6 +145,8 @@ export function selectRetainedTurnFoldAssistantIds(
     return housekeepingTools <= MAX_HOUSEKEEPING_TOOLS;
   });
   if (reply === null || reply.phase !== undefined) return retained;
+  // A longer plain note only counts as a sign-off when it follows cleanup, like a task kill.
+  if (!thin && housekeepingTools === 0) return retained;
   const text = reply.text.trim();
   if (text.length >= terminalText.length * 1.5 && !isShortInterimNarration(text)) {
     retained.add(reply.id);
