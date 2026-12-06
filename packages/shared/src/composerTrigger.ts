@@ -181,9 +181,6 @@ export function isClearComposerCommand(text: string): boolean {
 
 /** `/side [prompt]`, or its alias `/btw [prompt]`, as the whole message. */
 export function parseSideChatCommand(text: string): { prompt: string } | null {
-  const match = /^\/(?:side|btw)(?=\s|$)([\s\S]*)$/i.exec(text.trim());
-  if (!match) return null;
-  // Text on the command's own line starts there; lines below it keep the first one's indentation.
-  const rest = match[1]!;
-  return { prompt: trimMessageText(/^[^\S\n]*\n/.test(rest) ? rest : rest.trimStart()) };
+  const match = /^\/(?:side|btw)(?=\s|$)[^\S\n]*([\s\S]*)$/i.exec(text.trim());
+  return match ? { prompt: trimMessageText(match[1] ?? "") } : null;
 }
