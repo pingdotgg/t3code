@@ -3040,6 +3040,7 @@ describe("UsageService", () => {
         const codexHome = NodePath.join(home, "codex");
         const codexRollout = NodePath.join(codexHome, "sessions", "rollout.jsonl");
         const codexTimestamp = "2026-08-01T11:00:00.000Z";
+        const codexTimestamp2 = "2026-08-01T11:05:00.000Z";
         yield* Effect.promise(async () => {
           await NodeFSP.mkdir(NodePath.dirname(codexRollout), { recursive: true });
           await NodeFSP.writeFile(
@@ -3080,6 +3081,31 @@ describe("UsageService", () => {
                   },
                 },
               }),
+              JSON.stringify({
+                type: "event_msg",
+                timestamp: codexTimestamp2,
+                payload: {
+                  type: "token_count",
+                  info: {
+                    last_token_usage: {
+                      input_tokens: 80,
+                      cached_input_tokens: 0,
+                      cache_write_input_tokens: 0,
+                      output_tokens: 15,
+                      reasoning_output_tokens: 0,
+                      total_tokens: 95,
+                    },
+                    total_token_usage: {
+                      input_tokens: 180,
+                      cached_input_tokens: 0,
+                      cache_write_input_tokens: 0,
+                      output_tokens: 35,
+                      reasoning_output_tokens: 5,
+                      total_tokens: 215,
+                    },
+                  },
+                },
+              }),
             ].join("\n") + "\n",
           );
         });
@@ -3096,6 +3122,7 @@ describe("UsageService", () => {
           const olderTs = Date.parse("2026-07-10T10:00:00Z");
           const claudeNativeTs = Date.parse("2026-08-01T10:00:00Z");
           const codexNativeTs = Date.parse(codexTimestamp);
+          const codexNativeTs2 = Date.parse(codexTimestamp2);
           const msiFile = NodePath.join(importsDir, "01-msi.json");
           const msiPart2File = NodePath.join(importsDir, "02-msi-part2.json");
           const corruptFile = NodePath.join(importsDir, "03-corrupt.json");
@@ -3154,17 +3181,17 @@ describe("UsageService", () => {
                   },
                   {
                     provider: "codex",
-                    timestampMs: codexNativeTs,
+                    timestampMs: codexNativeTs2,
                     model: "gpt-5.6-sol",
                     sessionId: "codex-native-session",
                     totals: {
-                      uncachedInputTokens: 100,
+                      uncachedInputTokens: 80,
                       cachedInputTokens: 0,
                       cacheCreationTokens: 0,
-                      outputTokens: 20,
-                      reasoningTokens: 5,
+                      outputTokens: 15,
+                      reasoningTokens: 0,
                     },
-                    importId: "aiusage:native-codex-extra-same-ts",
+                    importId: "aiusage:native-codex-ts2-mirror",
                   },
                   {
                     provider: "codex",
@@ -3231,6 +3258,20 @@ describe("UsageService", () => {
                     },
                     importId: "aiusage:codex-shared-dup",
                   },
+                  {
+                    provider: "codex",
+                    timestampMs: codexNativeTs2,
+                    model: "gpt-5.6-sol",
+                    sessionId: "codex-native-session",
+                    totals: {
+                      uncachedInputTokens: 80,
+                      cachedInputTokens: 0,
+                      cacheCreationTokens: 0,
+                      outputTokens: 15,
+                      reasoningTokens: 0,
+                    },
+                    importId: "aiusage:native-codex-ts2-extra",
+                  },
                 ],
               }),
             );
@@ -3274,11 +3315,11 @@ describe("UsageService", () => {
 
           const service = yield* UsageService.make;
           const first = yield* service.readSummary(longWindow);
-          // 5 native Claude + 20 native Codex + 20 extra imported Codex at same timestamp
+          // 5 native Claude + 35 native Codex (20 + 15) + 15 extra imported Codex at ts2 (across part2)
           // + 37 imported MSI Claude (30 + 7) + 10 imported MSI Codex
           // + 7 hostless (3 Claude + 4 Codex sharing importId "shared-req-1" across providers).
           // Overlapping native copies (including Codex with differing totals) and repeated importIds drop.
-          assert.strictEqual(totalOutputTokens(first), 99);
+          assert.strictEqual(totalOutputTokens(first), 109);
           const msiClaudeSources = first.sources.filter(
             (source) =>
               source.fingerprint.provider === "claude" &&
@@ -3315,7 +3356,7 @@ describe("UsageService", () => {
             await NodeFSP.mkdir(msiPart2File);
           });
           const afterDirReplacement = yield* service.readSummary(longWindow);
-          assert.strictEqual(totalOutputTokens(afterDirReplacement), 92);
+          assert.strictEqual(totalOutputTokens(afterDirReplacement), 87);
 
           // Deleting the scan cache and restarting under default 92-day retention still preserves July imported history.
           yield* service.awaitPersisted;
@@ -3325,7 +3366,7 @@ describe("UsageService", () => {
           });
           const restarted = yield* UsageService.make;
           const afterRestart = yield* restarted.readSummary(longWindow);
-          assert.strictEqual(totalOutputTokens(afterRestart), 92);
+          assert.strictEqual(totalOutputTokens(afterRestart), 87);
           assert.isFalse(
             afterRestart.sources.some(
               (source) => source.fingerprint.resolvedHomePath === "imported:failed:03-corrupt.json",

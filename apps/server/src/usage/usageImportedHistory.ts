@@ -61,6 +61,7 @@ interface ImportedSourceFile {
   readonly path: string;
   readonly records: readonly UsageRecord[];
   readonly malformedRecords: readonly number[];
+  readonly explicitDedupeKeyRecords?: ReadonlySet<UsageRecord>;
 }
 
 export interface ImportedUsageSource {
@@ -116,14 +117,19 @@ function documentToSources(
   filePath: string,
   document: ImportedUsageDocument,
 ): readonly ParsedImportedSource[] {
-  const byProvider = new Map<UsageProviderKind, UsageRecord[]>();
+  const byProvider = new Map<
+    UsageProviderKind,
+    { readonly records: UsageRecord[]; readonly explicitDedupeKeyRecords: Set<UsageRecord> }
+  >();
   for (const raw of document.records) {
     let bucket = byProvider.get(raw.provider);
     if (bucket === undefined) {
-      bucket = [];
+      bucket = { records: [], explicitDedupeKeyRecords: new Set<UsageRecord>() };
       byProvider.set(raw.provider, bucket);
     }
-    bucket.push(toUsageRecord(raw));
+    const usageRecord = toUsageRecord(raw);
+    bucket.records.push(usageRecord);
+    if (raw.dedupeKey != null) bucket.explicitDedupeKeyRecords.add(usageRecord);
   }
   const sourceId = document.source.id;
   const hostId = document.source.hostId ?? `imported:${sourceId}`;
@@ -133,7 +139,7 @@ function documentToSources(
   ).slice(0, 12);
   const dir = `imported:${sourceId}#${identityHash}`;
   const sources: ParsedImportedSource[] = [];
-  for (const [provider, records] of byProvider) {
+  for (const [provider, { records, explicitDedupeKeyRecords }] of byProvider) {
     sources.push({
       sourceId,
       provider,
@@ -143,7 +149,14 @@ function documentToSources(
       ...(document.source.physicalSourceId === undefined
         ? {}
         : { physicalSourceId: document.source.physicalSourceId }),
-      files: [{ path: filePath, records, malformedRecords: [] }],
+      files: [
+        {
+          path: filePath,
+          records,
+          malformedRecords: [],
+          ...(explicitDedupeKeyRecords.size > 0 ? { explicitDedupeKeyRecords } : {}),
+        },
+      ],
       imported: true,
     });
   }
