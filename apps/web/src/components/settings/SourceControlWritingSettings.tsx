@@ -76,7 +76,14 @@ export function SourceControlWritingSettingsSection() {
   const updateSettings = useUpdateScopedSettings();
   const mixedReviewGuidesEnabled = useScopedSettingsMixed(["reviewGuidesEnabled"]);
   const navigate = useNavigate();
-  const { environment, connectedEnvironments, targets, target } = useSettingsScope();
+  const { scope, environment, connectedEnvironments, targets, target } = useSettingsScope();
+  // A project override stores the whole style, filled in from values a policy may lock, so a lock on
+  // any field locks both rows there.
+  const isProjectScope = scope.kind === "project" || scope.kind === "checkout";
+  const styleLockPaths = (...fields: (keyof ServerSettings["sourceControlWritingStyle"])[]) =>
+    isProjectScope
+      ? ["sourceControlWritingStyle"]
+      : fields.map((field) => `sourceControlWritingStyle.${field}`);
   const environmentId = environment?.environmentId ?? null;
   const hasServerTargets = connectedEnvironments.length > 0;
   const providersByEnvironment = useEnvironmentProviders();
@@ -206,10 +213,7 @@ export function SourceControlWritingSettingsSection() {
       <SettingsRow
         serverScoped
         settingKeys={["sourceControlWritingStyle"]}
-        managedPaths={[
-          "sourceControlWritingStyle.mode",
-          "sourceControlWritingStyle.customInstructions",
-        ]}
+        managedPaths={styleLockPaths("mode", "customInstructions")}
         mixed={writingStyleMixed}
         {...setting("source-control-writing-style")}
         description={messages(MODE_OPTIONS[style.mode].description)}
@@ -496,7 +500,7 @@ export function SourceControlWritingSettingsSection() {
         <SettingsRow
           serverScoped
           settingKeys={["sourceControlWritingStyle"]}
-          managedPaths={["sourceControlWritingStyle.followChangeRequestTemplates"]}
+          managedPaths={styleLockPaths("followChangeRequestTemplates")}
           mixed={templatesMixed}
           {...setting("follow-change-request-templates")}
           description={gt`Use the repository's pull request template when it has one.`}
