@@ -246,14 +246,22 @@ function InstanceSessionManagement(
     );
   };
 
-  const importNativeSession = async (session: AcpRegistrySession) => {
+  const openNativeSession = async (session: AcpRegistrySession) => {
     const generation = projectGeneration.current;
-    if (
-      !readEnvironmentScope(props.environmentId, AuthOrchestrationOperateScope) ||
-      projectId === null ||
-      importingSessionId !== null
-    )
+    if (projectId === null || importingSessionId !== null) return;
+    if (!canImport || !readEnvironmentScope(props.environmentId, AuthOrchestrationOperateScope)) {
+      if (
+        session.importedThreadId !== null &&
+        !needsImport(session) &&
+        readEnvironmentScope(props.environmentId, AuthOrchestrationReadScope)
+      ) {
+        await navigate({
+          to: "/$environmentId/$threadId",
+          params: { environmentId: props.environmentId, threadId: session.importedThreadId },
+        });
+      }
       return;
+    }
     setImportingSessionId(session.sessionId);
     const result = await importSession({
       environmentId: props.environmentId,
@@ -528,8 +536,11 @@ function InstanceSessionManagement(
                         type="button"
                         size="xs"
                         variant="ghost-muted"
-                        disabled={!canOperate || !canImport || importingSessionId !== null}
-                        onClick={() => void importNativeSession(session)}
+                        disabled={
+                          importingSessionId !== null ||
+                          ((!canOperate || !canImport) && (!canRead || needsImport(session)))
+                        }
+                        onClick={() => void openNativeSession(session)}
                       >
                         {!needsImport(session)
                           ? gt`Open thread`

@@ -176,11 +176,27 @@ it.each([null, ThreadId.make("previous-owner")])(
     await using screen = await renderSection();
     await screen.click("List sessions");
     await screen.click(importedThreadId === null ? "Import" : "Open thread");
-    await expect
-      .poll(() => screen.router?.state.location.pathname)
-      .toBe("/remote-device/thread-imported");
+    await vi.waitFor(() =>
+      expect(screen.router?.state.location.pathname).toBe("/remote-device/thread-imported"),
+    );
   },
 );
+
+it("opens a listed owner with read access without importing", async () => {
+  setup();
+  grants.scopes = new Set(["orchestration:read"]);
+  commands.list.mockResolvedValueOnce({
+    _tag: "Success",
+    value: { sessions: [{ ...session, importedThreadId: ThreadId.make("local-owner") }] },
+  });
+  await using screen = await renderSection();
+  await screen.click("List sessions");
+  await screen.click("Open thread");
+  await vi.waitFor(() =>
+    expect(screen.router?.state.location.pathname).toBe("/remote-device/local-owner"),
+  );
+  expect(commands.import).not.toHaveBeenCalled();
+});
 
 it("keeps Delete off and Import retryable after a failed history copy", async () => {
   setup();
