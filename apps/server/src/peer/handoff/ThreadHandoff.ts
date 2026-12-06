@@ -396,12 +396,19 @@ const make = Effect.gen(function* () {
       const packed =
         cwd === undefined
           ? undefined
-          : yield* git.pack({ cwd, handoffId: handoff.handoffId, outDir: tempDir }).pipe(
-              // A folder outside git is refused too: moving only the conversation leaves its files behind.
-              Effect.mapError(
-                (error) => new ThreadHandoffError({ reason: "refused", message: error.message }),
-              ),
-            );
+          : yield* git
+              .pack({
+                cwd,
+                handoffId: handoff.handoffId,
+                outDir: tempDir,
+                trackedFolders: project?.trackedFolders ?? [],
+              })
+              .pipe(
+                // A folder outside git is refused too: moving only the conversation leaves its files behind.
+                Effect.mapError(
+                  (error) => new ThreadHandoffError({ reason: "refused", message: error.message }),
+                ),
+              );
       const attachmentId =
         packed === undefined ? undefined : yield* upload(scope, handoff.environmentId, packed);
       const importThere = forwarding.call(

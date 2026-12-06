@@ -137,11 +137,15 @@ export type HandoffGitError =
 export class HandoffGit extends Context.Service<
   HandoffGit,
   {
-    /** Packages `cwd`'s branch and working tree into a bundle in `outDir`. */
+    /**
+     * Packages `cwd`'s branch and working tree into a bundle in `outDir`. Refuses when a
+     * separate repository among `trackedFolders` has uncommitted changes the bundle leaves behind.
+     */
     readonly pack: (input: {
       readonly cwd: string;
       readonly handoffId: string;
       readonly outDir: string;
+      readonly trackedFolders?: ReadonlyArray<{ readonly path: string; readonly name: string }>;
     }) => Effect.Effect<HandoffPackage, HandoffGitError>;
     /**
      * Applies a package in `repoRoot`: a new worktree at `worktreePath` on its
@@ -866,6 +870,27 @@ const make = Effect.gen(function* () {
     },
   );
 
+  const requireCleanTrackedRepository = Effect.fn("HandoffGit.requireCleanTrackedRepository")(
+    function* (folder: { readonly path: string; readonly name: string }, packedTopLevel: string) {
+      const topLevel = yield* git(folder.path, ["rev-parse", "--show-toplevel"], {
+        allowNonZeroExit: true,
+      }).pipe(Effect.orElseSucceed(() => undefined));
+      if (topLevel === undefined || topLevel.exitCode !== 0) return;
+      if (topLevel.stdout.replace(/\r?\n$/, "") === packedTopLevel) return;
+      const status = yield* git(
+        folder.path,
+        ["--no-optional-locks", "status", "--porcelain=v2", "-z", "--untracked-files=normal"],
+        { env: { GIT_OPTIONAL_LOCKS: "0" }, outputMode: "truncate" },
+      );
+      if (status.stdout !== "" || status.stdoutTruncated) {
+        return yield* new HandoffGitStepError({
+          step: "status",
+          detail: `Tracked repository ${folder.name} has uncommitted changes that a move would leave behind. Commit and push them there, then move again.`,
+        });
+      }
+    },
+  );
+
   const pack: HandoffGit["Service"]["pack"] = Effect.fn("HandoffGit.pack")(function* (input) {
     if (!(yield* ok(input.cwd, ["rev-parse", "--verify", "HEAD"]))) {
       return yield* new HandoffNotARepositoryError({ cwd: input.cwd });
@@ -873,6 +898,9 @@ const make = Effect.gen(function* () {
     // Resolve the repository root first so every whole-tree check covers sibling directories too.
     const topLevel = yield* outPath(input.cwd, ["rev-parse", "--show-toplevel"]);
     const tip = yield* out(topLevel, ["rev-parse", "HEAD"]);
+    for (const folder of input.trackedFolders ?? []) {
+      yield* requireCleanTrackedRepository(folder, topLevel);
+    }
     yield* requireNoLfsPointers(topLevel, tip);
     const indexGitlinks = yield* listIndexGitlinks(topLevel);
     if (indexGitlinks.unmerged.length > 0) {
