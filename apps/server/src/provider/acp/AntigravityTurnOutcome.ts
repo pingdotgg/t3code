@@ -13,8 +13,6 @@ import type * as EffectAcpSchema from "effect-acp/compat";
 
 import { antigravityManagedPath, antigravityProfileRoot } from "./AntigravityProfilePaths.ts";
 
-// CORTEX_STEP_TYPE_USER_INPUT: local user prompt echoed before the model responds.
-const USER_INPUT_STEP_TYPE = 14;
 // CORTEX_STEP_TYPE_ERROR_MESSAGE in the native trajectory.
 const ERROR_STEP_TYPE = 17;
 // CORTEX_STEP_TYPE_PLANNER_RESPONSE: the model answered within this turn.
@@ -124,7 +122,8 @@ const lastStepIndex = (database: NodeSqlite.DatabaseSync) => {
 
 interface StepInspection {
   readonly newest: LastStep;
-  readonly errorAfterInspected: LastStep | undefined;
+  readonly selected: LastStep;
+  readonly hasPlannerResponseAfterBound: boolean;
 }
 
 const parseStep = (
@@ -143,7 +142,7 @@ const parseStep = (
 
 // The final step is the current prompt's own; whether the model answered spans the whole turn.
 const inspectStepsAfter =
-  (startIndex: number, inspectedIndex: number, turnStartIndex: number) =>
+  (startIndex: number, turnStartIndex: number, ignoreErrorAtOrBefore?: number) =>
   (database: NodeSqlite.DatabaseSync): StepInspection | undefined => {
     const hasStatus =
       database.prepare("SELECT 1 FROM pragma_table_info('steps') WHERE name = 'status'").get() !==
@@ -156,24 +155,42 @@ const inspectStepsAfter =
       );
     const newestRow = selectStep("idx > ?").get(MAX_ERROR_PAYLOAD_BYTES, startIndex);
     if (typeof newestRow?.idx !== "number" || typeof newestRow?.type !== "number") return undefined;
-    const reachedModel =
+    const errorLowerBound =
+      ignoreErrorAtOrBefore === undefined
+        ? startIndex
+        : Math.max(startIndex, ignoreErrorAtOrBefore);
+    const errorRow =
+      newestRow.type === ERROR_STEP_TYPE && newestRow.idx > errorLowerBound
+        ? newestRow
+        : selectStep("idx > ? AND step_type = ?").get(
+            MAX_ERROR_PAYLOAD_BYTES,
+            errorLowerBound,
+            ERROR_STEP_TYPE,
+          );
+    const reachedModelBefore = (stepIndex: number) =>
+      database
+        .prepare("SELECT 1 FROM steps WHERE idx > ? AND idx < ? AND step_type = ? LIMIT 1")
+        .get(turnStartIndex, stepIndex, PLANNER_RESPONSE_STEP_TYPE) !== undefined;
+    const newest = parseStep(
+      newestRow,
+      newestRow.type === ERROR_STEP_TYPE ? reachedModelBefore(newestRow.idx) : false,
+    );
+    if (newest === undefined) return undefined;
+    const errorStep =
+      typeof errorRow?.idx === "number" && typeof errorRow?.type === "number"
+        ? errorRow === newestRow
+          ? newest
+          : parseStep(
+              errorRow,
+              errorRow.type === ERROR_STEP_TYPE ? reachedModelBefore(errorRow.idx) : false,
+            )
+        : undefined;
+    const selected = errorStep ?? newest;
+    const hasPlannerResponseAfterBound =
       database
         .prepare("SELECT 1 FROM steps WHERE idx > ? AND step_type = ? LIMIT 1")
-        .get(turnStartIndex, PLANNER_RESPONSE_STEP_TYPE) !== undefined;
-    const newest = parseStep(newestRow, reachedModel);
-    if (newest === undefined) return undefined;
-    const errorAfterInspected =
-      newest.type === ERROR_STEP_TYPE && newest.index > inspectedIndex
-        ? newest
-        : parseStep(
-            selectStep("idx > ? AND step_type = ?").get(
-              MAX_ERROR_PAYLOAD_BYTES,
-              inspectedIndex,
-              ERROR_STEP_TYPE,
-            ),
-            reachedModel,
-          );
-    return { newest, errorAfterInspected };
+        .get(errorLowerBound, PLANNER_RESPONSE_STEP_TYPE) !== undefined;
+    return { newest, selected, hasPlannerResponseAfterBound };
   };
 
 function resetAtFrom(text: string, now: DateTime.Utc | undefined): string | undefined {
@@ -328,7 +345,7 @@ type PromptOutcomeCheck = (
   options?: {
     readonly retired?: boolean;
     readonly reportProgress?: boolean;
-    readonly preserveInterveningErrors?: boolean;
+    readonly ignoreErrorAtOrBefore?: number;
   },
 ) => Effect.Effect<ReturnType<typeof turnFailure> | "completed">;
 
@@ -404,13 +421,12 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
         turnBaseline.identity.ino === before.identity.ino))
       ? turnBaseline.startIndex
       : startIndex;
-  let inspectedIndex = startIndex;
   const check: PromptOutcomeCheck = Effect.fn("AntigravityTurnOutcome.check")(function* (
     result: EffectAcpSchema.PromptResponse,
     options?: {
       readonly retired?: boolean;
       readonly reportProgress?: boolean;
-      readonly preserveInterveningErrors?: boolean;
+      readonly ignoreErrorAtOrBefore?: number;
     },
   ) {
     // The same file as before the prompt, or one this prompt created, still unlinked.
@@ -425,7 +441,7 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
     const inspection = sameFile
       ? yield* readSteps(
           after.path,
-          inspectStepsAfter(startIndex, inspectedIndex, turnStartIndex),
+          inspectStepsAfter(startIndex, turnStartIndex, options?.ignoreErrorAtOrBefore),
         ).pipe(
           Effect.tapError(() =>
             Effect.logWarning("Could not read the Antigravity session log after the prompt."),
@@ -433,30 +449,18 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
           Effect.orElseSucceed(() => undefined),
         )
       : undefined;
-    const preserveError =
-      inspection?.errorAfterInspected !== undefined &&
-      (options?.preserveInterveningErrors === true ||
-        inspection.newest.type !== PLANNER_RESPONSE_STEP_TYPE);
-    const step = preserveError ? inspection?.errorAfterInspected : inspection?.newest;
-    if (
-      inspection !== undefined &&
-      (inspection.errorAfterInspected === undefined ||
-        (!preserveError && inspection.newest.type === PLANNER_RESPONSE_STEP_TYPE))
-    ) {
-      inspectedIndex = Math.max(inspectedIndex, inspection.newest.index);
-    }
     // A retired prompt's check runs long after the error, so a relative delay has no anchor.
     const retired = options?.retired === true;
     const now = retired ? undefined : yield* DateTime.now;
-    const failure = turnFailure(result.stopReason, step, now);
+    const failure = turnFailure(result.stopReason, inspection?.selected, now);
     // The reply finished while session/prompt never answered, or a caller asked whether
-    // a newer non-error step appeared after this check's baseline.
+    // a newer planner response appeared after this check's baseline.
     const finished =
       failure === undefined &&
-      ((retired && step?.type === PLANNER_RESPONSE_STEP_TYPE && step.status === DONE_STEP_STATUS) ||
-        (options?.reportProgress === true &&
-          step !== undefined &&
-          step.type !== USER_INPUT_STEP_TYPE));
+      ((retired &&
+        inspection?.newest.type === PLANNER_RESPONSE_STEP_TYPE &&
+        inspection.newest.status === DONE_STEP_STATUS) ||
+        (options?.reportProgress === true && inspection?.hasPlannerResponseAfterBound === true));
     return finished ? ("completed" as const) : failure;
   });
   promptBaselines.set(check, {

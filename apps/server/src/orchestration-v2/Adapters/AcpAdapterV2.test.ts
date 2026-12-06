@@ -10901,9 +10901,12 @@ describe("AcpAdapterV2", () => {
       if (isUnresolvedPreExistingUsageMode) {
         const steerFiber = yield* steerEffect.pipe(Effect.forkScoped);
         yield* TestClock.adjust("50 millis");
+        // Steer must not capture its replacement baseline before draining the pending prior check.
+        assert.equal(watchCalls, 1);
         // Release the pre-existing check with 404 while steerWithPrompt is waiting for it.
         yield* Deferred.succeed(deferredCheckRelease, undefined);
         yield* Fiber.join(steerFiber);
+        assert.equal(watchCalls, 2);
       } else {
         yield* steerEffect;
       }
@@ -12408,6 +12411,7 @@ describe("AcpAdapterV2", () => {
     "existing background command when deferred retry usage_update check is inconclusive",
     "existing background command when retry prompt check is inconclusive",
     "immediate retry end_turn when outcome check is inconclusive",
+    "automatic retry separates late error chunk across usage_update",
   ] as const)("handles automatic outcome retry recovery accurately (%s)", (mode) =>
     Effect.gen(function* () {
       const isExistingBgRetryMode = mode.startsWith("existing background command");
@@ -12415,6 +12419,8 @@ describe("AcpAdapterV2", () => {
         mode === "existing background command when retry prompt check is inconclusive";
       const isImmediateInconclusiveRetry =
         mode === "immediate retry end_turn when outcome check is inconclusive";
+      const isLateErrorChunkRetry =
+        mode === "automatic retry separates late error chunk across usage_update";
       const isOverlappingUsageCheckMode =
         mode ===
         "existing background command when a second usage_update completes before a pending 502 check";
@@ -12476,7 +12482,7 @@ describe("AcpAdapterV2", () => {
                 yield* Deferred.succeed(promptOptions.dispatched, undefined);
               }
               if (promptCalls === 1) {
-                return isExistingBgRetryMode
+                return isExistingBgRetryMode || isLateErrorChunkRetry
                   ? yield* Deferred.await(firstPromptGate)
                   : { stopReason: "end_turn" as const };
               }
@@ -12491,7 +12497,7 @@ describe("AcpAdapterV2", () => {
           driver: ACP_TEST_DRIVER,
           capabilities: AcpProviderCapabilitiesV2,
           deferFinalizeForBackgroundWork: true,
-          replyEndsWithUsageUpdate: isExistingBgRetryMode,
+          replyEndsWithUsageUpdate: isExistingBgRetryMode || isLateErrorChunkRetry,
           toolOutlivesPrompt: (tool) =>
             tool.title === "Run schedule" || tool.toolCallId === "cmd-bg-retry",
           hasPendingReply: () =>
@@ -12659,6 +12665,15 @@ describe("AcpAdapterV2", () => {
           },
         });
         yield* Deferred.succeed(firstPromptGate, { stopReason: "end_turn" });
+      } else if (isLateErrorChunkRetry) {
+        yield* sessionUpdateHandler!({
+          sessionId: "mock-session-1",
+          update: {
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: "old " },
+          },
+        });
+        yield* Deferred.succeed(firstPromptGate, { stopReason: "end_turn" });
       }
       yield* Deferred.await(retryPromptStarted);
 
@@ -12800,6 +12815,61 @@ describe("AcpAdapterV2", () => {
               event.turnItem.title === "Provider recovered",
           ),
           "existing background work with a pending retry reply must not report recovery prematurely",
+        );
+        return;
+      }
+
+      if (isLateErrorChunkRetry) {
+        // Late error chunk from the failed prompt arrives after retry admission, closed by usage_update.
+        yield* sessionUpdateHandler!({
+          sessionId: "mock-session-1",
+          update: {
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: "404" },
+          },
+        });
+        yield* sessionUpdateHandler!({
+          sessionId: "mock-session-1",
+          update: { sessionUpdate: "usage_update", size: 100, used: 10 },
+        });
+        yield* sessionUpdateHandler!({
+          sessionId: "mock-session-1",
+          update: {
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: "Recovered answer" },
+          },
+        });
+        yield* sessionUpdateHandler!({
+          sessionId: "mock-session-1",
+          update: { sessionUpdate: "usage_update", size: 100, used: 20 },
+        });
+        yield* Deferred.succeed(retryPromptGate, { stopReason: "end_turn" });
+        const seen: Array<ProviderAdapter.ProviderAdapterV2Event> = [];
+        while (true) {
+          const event = yield* Queue.take(events);
+          seen.push(event);
+          if (event.type === "turn.terminal" && event.providerTurnId === turn1Id) {
+            assert.equal(event.status, "completed");
+            break;
+          }
+        }
+        const finalAssistant = seen.findLast(
+          (event) => event.type === "message.updated" && event.message.role === "assistant",
+        );
+        assert.equal(
+          finalAssistant?.type === "message.updated" ? finalAssistant.message.text : null,
+          "Recovered answer",
+          "automatic retry answer must not merge with a late error chunk from the failed prompt",
+        );
+        assert.isFalse(
+          seen.some(
+            (event) =>
+              event.type === "turn_item.updated" &&
+              event.turnItem.type === "assistant_message" &&
+              (event.turnItem.text.includes("old ") || event.turnItem.text.includes("404")) &&
+              event.turnItem.phase === "final_answer",
+          ),
+          "late error chunks from failed prompt must not be promoted to final_answer",
         );
         return;
       }
@@ -12959,16 +13029,21 @@ describe("AcpAdapterV2", () => {
     "second background command finishes after 502",
     "both background commands finish before 502 and reply 2 advances the log",
     "stale finalizer records 502 before timer rearm and replacement reads completed",
+    "replacement finalizer waits for older stale finalizer returning 502",
     "failure written while final hasPendingReply probe returns false",
     "failure written while immediate hasPendingReply probe returns false",
+    "stalled final hasPendingReply probe times out cleanly",
   ] as const)("preserves a deferred wake failure on an ordinary turn (%s)", (mode) =>
     Effect.gen(function* () {
       const isStaleFinalizerMode =
         mode === "stale finalizer records 502 before timer rearm and replacement reads completed";
+      const isReverseStaleFinalizerMode =
+        mode === "replacement finalizer waits for older stale finalizer returning 502";
       const isImmediateProbeMode =
         mode === "failure written while immediate hasPendingReply probe returns false";
       const isFinalProbeMode =
         mode === "failure written while final hasPendingReply probe returns false";
+      const isStalledProbeMode = mode === "stalled final hasPendingReply probe times out cleanly";
       const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
       const idAllocator = yield* IdAllocator.IdAllocatorV2;
       const selfInvocation = yield* resolveSelfInvocation();
@@ -12979,7 +13054,10 @@ describe("AcpAdapterV2", () => {
       const promptSettledWithBg = yield* Deferred.make<void>();
       const usageCheckEntered = yield* Deferred.make<void>();
       const staleCheckRelease = yield* Deferred.make<void>();
+      const stalledProbeEntered = yield* Deferred.make<void>();
       let checks = 0;
+      let probeCalls = 0;
+      let promptCalls = 0;
       let secondCommandAppended = false;
       let probeWroteFailure = false;
       const badGateway = {
@@ -12995,7 +13073,7 @@ describe("AcpAdapterV2", () => {
           driver: ACP_TEST_DRIVER,
           capabilities: AcpProviderCapabilitiesV2,
           deferFinalizeForBackgroundWork: true,
-          replyEndsWithUsageUpdate: !isStaleFinalizerMode,
+          replyEndsWithUsageUpdate: !isStaleFinalizerMode && !isReverseStaleFinalizerMode,
           toolOutlivesPrompt: (tool) =>
             tool.toolCallId === "cmd-bg-1" || tool.toolCallId === "cmd-bg-2",
           ...(isFinalProbeMode || isImmediateProbeMode
@@ -13008,10 +13086,24 @@ describe("AcpAdapterV2", () => {
                     return false;
                   }),
               }
-            : {}),
+            : isStalledProbeMode
+              ? {
+                  hasPendingReply: () => {
+                    probeCalls += 1;
+                    return probeCalls === 2
+                      ? Deferred.succeed(stalledProbeEntered, undefined).pipe(
+                          Effect.andThen(Effect.never),
+                        )
+                      : Effect.succeed(false);
+                  },
+                }
+              : {}),
           watchPromptOutcome: () =>
             Effect.succeed(() => {
               checks += 1;
+              if (isStalledProbeMode) {
+                return Effect.succeed("completed" as const);
+              }
               if (isFinalProbeMode || isImmediateProbeMode) {
                 return Effect.succeed(
                   probeWroteFailure
@@ -13028,7 +13120,7 @@ describe("AcpAdapterV2", () => {
                   failure: badGateway,
                   threadDisposition: "reusable" as const,
                 } as const;
-                if (isStaleFinalizerMode) {
+                if (isStaleFinalizerMode || isReverseStaleFinalizerMode) {
                   return Deferred.succeed(usageCheckEntered, undefined).pipe(
                     Effect.andThen(Deferred.await(staleCheckRelease)),
                     Effect.as(failureResult),
@@ -13059,10 +13151,14 @@ describe("AcpAdapterV2", () => {
                 }).pipe(Effect.andThen(runtime.handleSessionUpdate(handler))),
               prompt: (_payload, promptOptions) =>
                 Effect.gen(function* () {
+                  promptCalls += 1;
                   if (promptOptions?.dispatched !== undefined) {
                     yield* Deferred.succeed(promptOptions.dispatched, undefined);
                   }
-                  return yield* Deferred.await(promptGate);
+                  if (promptCalls === 1) {
+                    return yield* Deferred.await(promptGate);
+                  }
+                  return { stopReason: "end_turn" as const };
                 }),
             }),
           }),
@@ -13119,7 +13215,13 @@ describe("AcpAdapterV2", () => {
           },
         });
       }
-      if (!isFinalProbeMode && !isImmediateProbeMode && !isStaleFinalizerMode) {
+      if (
+        !isFinalProbeMode &&
+        !isImmediateProbeMode &&
+        !isStaleFinalizerMode &&
+        !isReverseStaleFinalizerMode &&
+        !isStalledProbeMode
+      ) {
         yield* sessionUpdateHandler!({
           sessionId: "mock-session-1",
           update: {
@@ -13138,7 +13240,7 @@ describe("AcpAdapterV2", () => {
 
       if (isImmediateProbeMode) {
         // Immediate followPrompt completion rechecks after hasPendingReply returns false.
-      } else if (isStaleFinalizerMode) {
+      } else if (isStaleFinalizerMode || isReverseStaleFinalizerMode) {
         yield* sessionUpdateHandler!({
           sessionId: "mock-session-1",
           update: {
@@ -13158,12 +13260,20 @@ describe("AcpAdapterV2", () => {
             content: { type: "text", text: "Second reply" },
           },
         });
-        // First finalizer finishes with 502, persists it, and exits stale; replacement reads completed.
-        yield* Deferred.succeed(staleCheckRelease, undefined);
-        yield* TestClock.adjust("50 millis");
-        secondCommandAppended = true;
-        yield* TestClock.adjust("3 seconds");
-      } else if (isFinalProbeMode) {
+        if (isReverseStaleFinalizerMode) {
+          // Replacement finalizer fires while the older check is still pending (within its 5s timeout);
+          // replacement must wait for the older check instead of committing completed early.
+          secondCommandAppended = true;
+          yield* TestClock.adjust("3 seconds");
+          yield* Deferred.succeed(staleCheckRelease, undefined);
+        } else {
+          // First finalizer finishes with 502, persists it, and exits stale; replacement reads completed.
+          yield* Deferred.succeed(staleCheckRelease, undefined);
+          yield* TestClock.adjust("50 millis");
+          secondCommandAppended = true;
+          yield* TestClock.adjust("3 seconds");
+        }
+      } else if (isFinalProbeMode || isStalledProbeMode) {
         yield* sessionUpdateHandler!({
           sessionId: "mock-session-1",
           update: {
@@ -13184,6 +13294,10 @@ describe("AcpAdapterV2", () => {
           update: { sessionUpdate: "usage_update", size: 100, used: 10 },
         });
         yield* TestClock.adjust("3 seconds");
+        if (isStalledProbeMode) {
+          yield* Deferred.await(stalledProbeEntered);
+          yield* TestClock.adjust("5 seconds");
+        }
       } else if (
         mode === "both background commands finish before 502 and reply 2 advances the log"
       ) {
@@ -13274,9 +13388,37 @@ describe("AcpAdapterV2", () => {
       while (true) {
         const event = yield* Queue.take(events);
         if (event.type === "turn.terminal" && event.providerTurnId === turn1Id) {
-          assert.equal(event.status, "failed");
-          assert.equal(event.failure?.code, "502");
+          if (isStalledProbeMode) {
+            assert.equal(event.status, "completed");
+          } else {
+            assert.equal(event.status, "failed");
+            assert.equal(event.failure?.code, "502");
+          }
           break;
+        }
+      }
+      if (isStalledProbeMode) {
+        // Session must remain usable after a stalled pending-reply probe times out.
+        yield* runtime.startTurn(
+          makeTurnInput({
+            threadId,
+            providerThread,
+            instanceId,
+            runtimePolicy,
+            now: yield* DateTime.now,
+            ordinal: 2,
+          }),
+        );
+        const turn2Id = idAllocator.derive.providerTurn({
+          driver: ACP_TEST_DRIVER,
+          nativeTurnId: acpScopedNativeId(instanceId, "mock-session-1:turn:2"),
+        });
+        while (true) {
+          const event = yield* Queue.take(events);
+          if (event.type === "turn.terminal" && event.providerTurnId === turn2Id) {
+            assert.equal(event.status, "completed");
+            break;
+          }
         }
       }
     }).pipe(Effect.provide(layerTest)),

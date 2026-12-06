@@ -467,6 +467,11 @@ describe("watchAntigravityPromptOutcome", () => {
       assert.isUndefined(
         yield* progressCheck({ stopReason: "end_turn" }, { reportProgress: true }),
       );
+      // An unrelated background tool step without a planner response must not satisfy reportProgress.
+      appendSteps([[TOOL, reply]]);
+      assert.isUndefined(
+        yield* progressCheck({ stopReason: "end_turn" }, { reportProgress: true }),
+      );
       const dbPath = path.join(conversations, `${sessionId}.db`);
       const originalBytes = yield* fs.readFile(dbPath);
       yield* fs.writeFile(dbPath, Buffer.from("not a sqlite database"));
@@ -479,21 +484,16 @@ describe("watchAntigravityPromptOutcome", () => {
         yield* progressCheck({ stopReason: "end_turn" }, { reportProgress: true }),
         "completed",
       );
-      // An intervening background tool step after an error must not hide the error as completed.
+      // An intervening background tool or later reply must not hide an earlier error even on the first read.
       const deferredErrorCheck = yield* watchAntigravityPromptOutcome(profileDirectory, sessionId);
       appendSteps([
         [USER_INPUT, input],
-        [PLANNER_RESPONSE, reply],
-        [TOOL, reply],
-      ]);
-      assert.isUndefined(yield* deferredErrorCheck({ stopReason: "end_turn" }));
-      appendSteps([
         [ERROR_MESSAGE, BAD_GATEWAY_ERROR],
         [TOOL, reply],
       ]);
       const errorBeforeTool = yield* deferredErrorCheck(
         { stopReason: "end_turn" },
-        { reportProgress: true, preserveInterveningErrors: true },
+        { reportProgress: true },
       );
       assert.notEqual(errorBeforeTool, "completed");
       assert.deepInclude(failureOf(errorBeforeTool)?.failure, {
@@ -501,25 +501,36 @@ describe("watchAntigravityPromptOutcome", () => {
         message: "Bad Gateway: Failed to connect to backend API",
         retryable: true,
       });
-      // A later reply within the same deferred prompt still preserves the error when requested,
-      // while non-deferred checks allow a planner response to supersede an earlier error step.
       appendSteps([[PLANNER_RESPONSE, reply]]);
       assert.deepInclude(
-        failureOf(
-          yield* deferredErrorCheck(
-            { stopReason: "end_turn" },
-            { reportProgress: true, preserveInterveningErrors: true },
-          ),
-        )?.failure,
+        failureOf(yield* deferredErrorCheck({ stopReason: "end_turn" }))?.failure,
         {
           class: "provider_error",
           message: "Bad Gateway: Failed to connect to backend API",
         },
       );
+      // Ignoring an already-known error boundary lets a subsequent planner response confirm progress.
+      const knownErrorIndex =
+        errorBeforeTool !== undefined && errorBeforeTool !== "completed"
+          ? errorBeforeTool.evidenceId
+          : undefined;
+      assert.isDefined(knownErrorIndex);
       assert.equal(
-        yield* deferredErrorCheck({ stopReason: "end_turn" }, { reportProgress: true }),
+        yield* deferredErrorCheck(
+          { stopReason: "end_turn" },
+          { reportProgress: true, ignoreErrorAtOrBefore: knownErrorIndex },
+        ),
         "completed",
       );
+      // A later planner response after a 404 must not retroactively mark that 404 as resumable.
+      const earlyNotFound = yield* turn([
+        [USER_INPUT, input],
+        [ERROR_MESSAGE, NOT_FOUND_ERROR],
+        [PLANNER_RESPONSE, reply],
+      ]);
+      assert.equal(earlyNotFound?.failure.code, "NOT_FOUND");
+      assert.equal(earlyNotFound?.failure.retryable, false);
+      assert.isUndefined(earlyNotFound?.resumeWith);
       // The agent maps the SDK's QUOTA_EXHAUSTED stop reason to `refusal`.
       const refusal = yield* rawTurn([], { stopReason: "refusal" });
       assert.isUndefined(refusal?.evidenceId);
