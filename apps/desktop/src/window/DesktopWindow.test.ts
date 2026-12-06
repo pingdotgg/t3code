@@ -1098,4 +1098,43 @@ describe("DesktopWindow", () => {
         }).pipe(Effect.provide(layer));
       }),
   );
+
+  it.effect("reveals a main window created by activation after a quiet relaunch", () =>
+    Effect.gen(function* () {
+      const fakeWindow = makeFakeBrowserWindow();
+      const createCount = yield* Ref.make(0);
+      const mainWindow = yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none());
+      const onHide = vi.fn();
+      const onReveal = vi.fn();
+      const layer = layerTest({
+        window: fakeWindow.window,
+        createCount,
+        mainWindow,
+        platform: "darwin",
+        desktopSettings: {
+          ...DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS,
+          localEnvironmentEnabled: false,
+        },
+        onHide,
+        onReveal,
+      });
+
+      yield* Effect.gen(function* () {
+        const desktopWindow = yield* DesktopWindow.DesktopWindow;
+        const state = yield* DesktopState.DesktopState;
+        yield* Ref.set(state.suppressInitialReveal, true);
+
+        yield* desktopWindow.activate;
+        assert.equal(yield* Ref.get(createCount), 1);
+        assert.equal(onReveal.mock.calls.length, 0);
+
+        fakeWindow.windowListeners.get("ready-to-show")?.();
+        yield* Effect.promise(() => Promise.resolve());
+
+        assert.isFalse(yield* Ref.get(state.suppressInitialReveal));
+        assert.equal(onReveal.mock.calls.length, 1);
+        assert.equal(onHide.mock.calls.length, 0);
+      }).pipe(Effect.provide(layer));
+    }),
+  );
 });

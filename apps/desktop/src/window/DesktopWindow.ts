@@ -1285,19 +1285,20 @@ export const make = Effect.gen(function* () {
         yield* revealMain(existingWindow.value);
         return;
       }
-      if (mainClosedDuringStartup) {
-        yield* ensureMain;
-        return;
-      }
-      const backendReady = yield* Ref.get(backendReadyRef);
-      if (!backendReady) {
-        const splash = yield* Ref.get(splashWindowRef);
-        if (Option.isSome(splash)) {
-          yield* electronWindow.reveal(splash.value);
-          return;
+      if (!mainClosedDuringStartup) {
+        const backendReady = yield* Ref.get(backendReadyRef);
+        if (!backendReady) {
+          const splash = yield* Ref.get(splashWindowRef);
+          if (Option.isSome(splash)) {
+            yield* electronWindow.reveal(splash.value);
+            return;
+          }
         }
+        if (yield* waitingForBackend) return;
       }
-      yield* createMainIfBackendReady;
+      // Activation is an explicit reveal request, so a window it creates must not stay hidden by a quiet start.
+      const window = yield* ensureMain;
+      if (Option.isSome(window)) yield* revealMain(window.value);
     }).pipe(Effect.withSpan("desktop.window.activate")),
     createMainIfBackendReady,
     showConnectingSplash,
