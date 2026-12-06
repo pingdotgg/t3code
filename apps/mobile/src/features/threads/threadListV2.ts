@@ -685,7 +685,7 @@ export function buildThreadListV2ListItems(input: {
     if (entry.type === "v2-thread") {
       const showPinnedSectionDivider = shouldShowPinnedSectionDivider(
         entry.item,
-        next?.type === "v2-thread" ? next.item : undefined,
+        next,
         input.searching === true,
       );
       return showTrailingDivider === entry.showTrailingDivider &&

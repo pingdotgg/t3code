@@ -469,14 +469,23 @@ export interface ThreadListV2Layout {
   readonly searching: boolean;
 }
 
+type ThreadListV2DividerNextItem =
+  | {
+      readonly type: "v2-thread";
+      readonly item: Pick<ThreadListV2Item, "pinned" | "variant">;
+    }
+  | {
+      readonly type: Exclude<ThreadListV2ListItem["type"], "v2-thread">;
+    };
+
 export function shouldShowPinnedSectionDivider(
   current: Pick<ThreadListV2Item, "pinned">,
-  next: Pick<ThreadListV2Item, "pinned" | "variant"> | undefined,
+  next: ThreadListV2DividerNextItem | undefined,
   searching = false,
 ): boolean {
-  return (
-    !searching && current.pinned && next !== undefined && !next.pinned && next.variant === "card"
-  );
+  if (searching || !current.pinned || next === undefined) return false;
+  if (next.type === "v2-project-folder") return true;
+  return next.type === "v2-thread" && !next.item.pinned && next.item.variant === "card";
 }
 
 export interface ThreadListV2ThreadListItem {
@@ -808,7 +817,7 @@ export function buildThreadListV2ListItems<P extends ThreadListPendingTask>(inpu
     if (entry.type === "v2-thread") {
       const showPinnedSectionDivider = shouldShowPinnedSectionDivider(
         entry.item,
-        next?.type === "v2-thread" ? next.item : undefined,
+        next,
         input.searching === true,
       );
       return showTrailingDivider === entry.showTrailingDivider &&

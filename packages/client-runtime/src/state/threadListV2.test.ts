@@ -145,4 +145,92 @@ describe("buildThreadListV2Items", () => {
       ).toBe(false);
     }
   });
+
+  it("shows showPinnedSectionDivider before non-empty project folders and omits it when folders are empty", () => {
+    const pinnedFirst = {
+      ...pinned!,
+      pinnedAt: "2026-06-01T10:00:00.000Z",
+      pinOrderKey: "a",
+    };
+    const pinnedLast = {
+      ...working!,
+      pinnedAt: "2026-06-01T09:00:00.000Z",
+      pinOrderKey: "b",
+    };
+    const folderActive = { ...active! };
+    const settledOnly = {
+      ...settledOther!,
+      settledOverride: "settled" as const,
+    };
+    const projectFolders = {
+      groups: [
+        {
+          key: "project-1",
+          memberProjectRefs: [
+            { environmentId: folderActive.environmentId, projectId: folderActive.projectId },
+          ],
+        },
+      ],
+      collapsedKeys: new Set<string>(),
+      showAllKeys: new Set<string>(),
+    };
+
+    const populatedLayout = buildThreadListV2Items({
+      threads: [pinnedFirst, pinnedLast, folderActive, settledOnly],
+      environmentId: null,
+      searchQuery: "",
+      now: NOW,
+      projectFolders,
+    });
+    const populatedRows = buildThreadListV2ListItems({
+      ...populatedLayout,
+      pendingTasks: [],
+    });
+    expect(
+      populatedRows.map((row) => (row.type === "v2-thread" ? row.item.thread.id : row.type)),
+    ).toEqual([
+      pinnedFirst.id,
+      pinnedLast.id,
+      "v2-project-folder",
+      folderActive.id,
+      "v2-settled-shelf",
+      settledOnly.id,
+    ]);
+    expect(
+      populatedRows.map((row) => (row.type === "v2-thread" ? row.showPinnedSectionDivider : null)),
+    ).toEqual([false, true, null, false, null, false]);
+
+    const collapsedLayout = buildThreadListV2Items({
+      threads: [pinnedFirst, pinnedLast, folderActive],
+      environmentId: null,
+      searchQuery: "",
+      now: NOW,
+      projectFolders: { ...projectFolders, collapsedKeys: new Set(["project-1"]) },
+    });
+    const collapsedRows = buildThreadListV2ListItems({
+      ...collapsedLayout,
+      pendingTasks: [],
+    });
+    expect(
+      collapsedRows.map((row) => (row.type === "v2-thread" ? row.showPinnedSectionDivider : null)),
+    ).toEqual([false, true, null]);
+
+    const emptyFolderLayout = buildThreadListV2Items({
+      threads: [pinnedFirst, pinnedLast, settledOnly],
+      environmentId: null,
+      searchQuery: "",
+      now: NOW,
+      projectFolders,
+    });
+    expect(emptyFolderLayout.projectFolders).toEqual([]);
+    const emptyFolderRows = buildThreadListV2ListItems({
+      ...emptyFolderLayout,
+      pendingTasks: [],
+    });
+    expect(
+      emptyFolderRows.map((row) =>
+        row.type === "v2-thread" ? row.showPinnedSectionDivider : null,
+      ),
+    ).toEqual([false, false, null, false]);
+  });
 });
