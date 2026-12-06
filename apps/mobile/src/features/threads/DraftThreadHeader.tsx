@@ -9,6 +9,7 @@ import {
   AuthFilesystemReadScope,
   AuthSourceControlWriteScope,
   type ServerProvider,
+  type UsageLimitSourceSnapshots,
 } from "@t3tools/contracts";
 import type {
   EnvironmentProject,
@@ -26,6 +27,7 @@ export function DraftThreadHeader(props: {
   readonly project: EnvironmentProject;
   readonly cwd: string | null;
   readonly providers?: readonly ServerProvider[] | undefined;
+  readonly usageLimitSources?: UsageLimitSourceSnapshots | undefined;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -57,7 +59,9 @@ export function DraftThreadHeader(props: {
       draft
       title={gt`New thread`}
       subtitle=""
+      projectTitle={props.project.title}
       providers={props.providers}
+      usageLimitSources={props.usageLimitSources}
       modelSelection={props.thread.modelSelection}
       hasThreadCwd={props.cwd !== null}
       cwd={props.cwd}

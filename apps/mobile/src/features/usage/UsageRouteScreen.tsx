@@ -66,7 +66,7 @@ import { UsageAccessCard, type UsageAccessPrompt } from "./UsageAccessCard";
 import { UsageDailyChart } from "./UsageDailyChart";
 import { toggleUsageEnvironment } from "./usageEnvironmentSelection";
 import { useRefreshLimits } from "./UsageLimitsSection";
-import { UsageLimitsSection } from "./UsageLimitsPooled";
+import { UsageLimitsCustomizeSheetHost, UsageLimitsSection } from "./UsageLimitsPooled";
 import type { UsageChartMetric } from "./usageChartData";
 import { PROVIDER_LABEL, useProviderColors, useUsageMixColors } from "./usageProviders";
 
@@ -215,6 +215,7 @@ function UsageScreen(props: {
     : merged.daily;
 
   const [refreshingUsage, setRefreshingUsage] = useState(false);
+  const [customizeLimitsOpen, setCustomizeLimitsOpen] = useState(false);
   const refreshingRef = useRef(false);
   const showingLimits = view === "limits";
   const metric: UsageChartMetric = view === "tokens" ? "tokens" : "cost";
@@ -291,9 +292,22 @@ function UsageScreen(props: {
     ],
   };
 
+  const canCustomizeLimits = showingLimits && accessPrompts.length === 0;
+
   return (
     <SettingsScreen
       title={gt({ context: "screen title" })`Usage`}
+      actions={
+        canCustomizeLimits
+          ? [
+              {
+                accessibilityLabel: gt`Customize limits`,
+                icon: "slider.horizontal.3",
+                onPress: () => setCustomizeLimitsOpen(true),
+              },
+            ]
+          : undefined
+      }
       menus={showEnvironmentFilter ? [environmentMenu] : undefined}
       workspaceRoot={props.workspace}
     >
@@ -359,6 +373,7 @@ function UsageScreen(props: {
                   failedEnvironmentIds={limits.failedIds}
                   selectedEnvironmentIds={selectedEnvironmentIds}
                   wide={wide}
+                  onOpenCustomize={() => setCustomizeLimitsOpen(true)}
                 />
               ) : (
                 <>
@@ -490,6 +505,13 @@ function UsageScreen(props: {
           </View>
         </ScrollView>
       )}
+      {customizeLimitsOpen ? (
+        <UsageLimitsCustomizeSheetHost
+          now={limits.now}
+          selectedEnvironmentIds={selectedEnvironmentIds}
+          onClose={() => setCustomizeLimitsOpen(false)}
+        />
+      ) : null}
     </SettingsScreen>
   );
 }

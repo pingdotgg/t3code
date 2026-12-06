@@ -582,6 +582,7 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate, UITextDro
     textView.delegate = self
     textView.textDropDelegate = self
     textView.backgroundColor = .clear
+    textView.contentInsetAdjustmentBehavior = .never
     textView.textContainerInset = .zero
     textView.textContainer.lineFragmentPadding = 0
     // Scrolling a long draft must not drag the keyboard away; the feed above owns that gesture.
@@ -741,6 +742,8 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate, UITextDro
           textView.scrollRectToVisible(textView.caretRect(for: selection.end), animated: false)
         }
       }
+    } else if !textView.isScrollEnabled, textView.contentOffset != .zero {
+      textView.setContentOffset(.zero, animated: false)
     }
     let placeholderX = textView.textContainerInset.left + textView.textContainer.lineFragmentPadding
     let placeholderY = textView.textContainerInset.top
@@ -1382,10 +1385,19 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate, UITextDro
 
   private func emitContentSizeIfNeeded() {
     guard bounds.width > 0 else { return }
-    // Fit independently of the animated viewport: when scrolling is disabled,
-    // its current height can clip TextKit's laid-out line fragments.
-    let fittedHeight = textView.sizeThatFits(CGSize(width: bounds.width, height: .greatestFiniteMagnitude)).height
-      - textView.textContainerInset.top - textView.textContainerInset.bottom
+    let fittedHeight: CGFloat
+    if value.isEmpty {
+      fittedHeight = lineHeight
+    } else {
+      // Fit independently of the animated viewport: when scrolling is disabled,
+      // its current height can clip TextKit's laid-out line fragments.
+      let rawHeight = textView.sizeThatFits(CGSize(width: bounds.width, height: .greatestFiniteMagnitude)).height
+        - textView.textContainerInset.top
+        - textView.textContainerInset.bottom
+        - textView.adjustedContentInset.top
+        - textView.adjustedContentInset.bottom
+      fittedHeight = max(lineHeight, rawHeight)
+    }
     let measuredHeight = min(lineHeight * 8, fittedHeight)
     let width = fittedHeight <= lineHeight + 0.5
       ? textView.layoutManager.usedRect(for: textView.textContainer).width

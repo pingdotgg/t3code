@@ -80,18 +80,21 @@ export function SubscriptionUsage(props: SubscriptionUsageProps, environment: Wi
   type Line =
     | {
         type: "window";
+        key: string;
         provider: string;
         color: string;
         window: SubscriptionUsageProps["providers"][number]["windows"][number];
       }
-    | { type: "note"; provider: string; text: string };
+    | { type: "note"; key: string; provider: string; text: string };
   const lines: Line[] = providers.flatMap((provider): Line[] => {
+    const providerKey = provider.id ?? provider.name;
     const stale =
       provider.windows.length > 0 && provider.expiresAt > 0 && now >= provider.expiresAt;
     if (stale || provider.windows.length === 0)
       return [
         {
           type: "note",
+          key: `${providerKey}-note`,
           provider: provider.name,
           text: stale ? text.refresh : provider.detail,
         },
@@ -100,6 +103,7 @@ export function SubscriptionUsage(props: SubscriptionUsageProps, environment: Wi
       .sort((a, b) => (kindOrder[a.kind ?? ""] ?? 2) - (kindOrder[b.kind ?? ""] ?? 2))
       .map((window) => ({
         type: "window",
+        key: `${providerKey}:${window.id ?? `${window.kind ?? ""}:${window.label}`}`,
         provider: provider.name,
         color: provider.colors?.[appearance] ?? colors.onSurface,
         window,
@@ -272,7 +276,7 @@ export function SubscriptionUsage(props: SubscriptionUsageProps, environment: Wi
     if (line.type === "note")
       return (
         <Row
-          key={`${line.provider}-note`}
+          key={line.key}
           verticalAlignment="center"
           modifiers={[fillMaxWidth(), height(rowHeight)]}
         >
@@ -286,7 +290,11 @@ export function SubscriptionUsage(props: SubscriptionUsageProps, environment: Wi
       );
     if (!full)
       return (
-        <Row key={label} verticalAlignment="center" modifiers={[fillMaxWidth(), height(rowHeight)]}>
+        <Row
+          key={line.key}
+          verticalAlignment="center"
+          modifiers={[fillMaxWidth(), height(rowHeight)]}
+        >
           <Text
             color={colors.muted}
             maxLines={1}
@@ -302,7 +310,11 @@ export function SubscriptionUsage(props: SubscriptionUsageProps, environment: Wi
         </Row>
       );
     return (
-      <Row key={label} verticalAlignment="center" modifiers={[fillMaxWidth(), height(rowHeight)]}>
+      <Row
+        key={line.key}
+        verticalAlignment="center"
+        modifiers={[fillMaxWidth(), height(rowHeight)]}
+      >
         <Column modifiers={[width(labelWidth)]}>
           <Text color={colors.muted} maxLines={1} style={{ fontSize: 10 }}>
             {label}

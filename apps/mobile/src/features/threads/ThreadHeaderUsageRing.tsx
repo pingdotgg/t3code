@@ -1,3 +1,4 @@
+import type { ServerProvider } from "@t3tools/contracts";
 import { useGT } from "gt-react-native";
 import { Pressable, StyleSheet, View } from "react-native";
 import Svg, { Circle } from "react-native-svg";
@@ -5,9 +6,10 @@ import { useResolveClassNames } from "uniwind";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { themeColorWithAlpha } from "../../lib/mobileTheme";
+import { usageProviderKind, useQuotaColors } from "../usage/usageProviders";
 
-const RING_SIZE = 28;
-const STROKE_WIDTH = 2.4;
+const RING_SIZE = 30;
+const STROKE_WIDTH = 2.6;
 const CENTER = RING_SIZE / 2;
 const RADIUS = (RING_SIZE - STROKE_WIDTH) / 2;
 const CIRCUMFERENCE = 2 * Math.PI * RADIUS;
@@ -17,24 +19,29 @@ function colorOf(style: ReturnType<typeof useResolveClassNames>): string {
 }
 
 export function ThreadHeaderUsageRing(props: {
+  /** Remaining quota percentage (0-100). */
   readonly percent: number;
   readonly windowLabel: string;
+  readonly driver?: ServerProvider["driver"];
   readonly onPress: () => void;
 }) {
   const gt = useGT();
+  const quotaColors = useQuotaColors();
   const foreground = colorOf(useResolveClassNames("text-header-foreground"));
-  const normalArc = colorOf(useResolveClassNames("text-update-foreground"));
+  const fallbackArc = colorOf(useResolveClassNames("text-update-foreground"));
   const warningArc = colorOf(useResolveClassNames("text-warning-foreground"));
   const dangerArc = colorOf(useResolveClassNames("text-danger-foreground"));
+  const providerKind = props.driver ? usageProviderKind(props.driver) : null;
+  const normalArc = providerKind ? quotaColors[providerKind] : fallbackArc;
   const clamped = Math.round(Math.max(0, Math.min(100, props.percent)));
   const dashOffset = CIRCUMFERENCE * (1 - clamped / 100);
-  const trackColor = themeColorWithAlpha(foreground, 0.22);
-  const arcColor = clamped >= 90 ? dangerArc : clamped >= 75 ? warningArc : normalArc;
+  const trackColor = themeColorWithAlpha(foreground, 0.2);
+  const arcColor = clamped <= 10 ? dangerArc : clamped <= 25 ? warningArc : normalArc;
 
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={`${gt`Usage limits`}: ${props.windowLabel}, ${clamped}%`}
+      accessibilityLabel={gt`Usage limits: ${{ label: props.windowLabel }}, ${{ percent: clamped }}% left`}
       hitSlop={6}
       onPress={props.onPress}
       style={({ pressed }) => [styles.button, pressed && styles.pressed]}
@@ -82,7 +89,7 @@ export function ThreadHeaderUsageRing(props: {
 
 const styles = StyleSheet.create({
   button: {
-    width: 40,
+    width: 38,
     height: 44,
     alignItems: "center",
     justifyContent: "center",
@@ -104,7 +111,7 @@ const styles = StyleSheet.create({
   },
   label: {
     fontSize: 10.5,
-    fontWeight: "600",
+    fontWeight: "700",
     fontVariant: ["tabular-nums"],
     includeFontPadding: false,
     lineHeight: 12,

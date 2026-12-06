@@ -31,6 +31,7 @@ import type { FollowUpBehavior } from "../lib/followUpBehavior";
 import { sanitizeModelPresets, type ModelPreset } from "../lib/modelPresets";
 import { isMicrophoneKind, type MicrophoneEntry } from "../lib/microphonePriority";
 import { MOBILE_THEME_IDS, type MobileThemeId, type MobileThemeMode } from "../lib/mobileTheme";
+import { sanitizeUsageLimitsPreferences } from "../features/usage/usageLimitsPreferences";
 import * as MobileDatabase from "./mobile-database";
 import * as MobileSecureStorage from "./mobile-secure-storage";
 import { MobileStorageDecodeError, MobileStorageEncodeError } from "./mobile-storage";
@@ -211,6 +212,8 @@ export interface Preferences {
   readonly workspaceSelections?: WorkspaceSelections;
   readonly pullRequestSavedViews?: ReadonlyArray<PullRequestSavedView>;
   readonly issueSavedViews?: ReadonlyArray<IssueSavedView>;
+  readonly usageLimitsProviderOrder?: readonly string[];
+  readonly hiddenUsageLimitWindows?: readonly string[];
 }
 
 export class MobilePreferencesLoadError extends Schema.TaggedError<MobilePreferencesLoadError>()(
@@ -309,6 +312,8 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     workspaceSelections?: WorkspaceSelections;
     pullRequestSavedViews?: ReadonlyArray<PullRequestSavedView>;
     issueSavedViews?: ReadonlyArray<IssueSavedView>;
+    usageLimitsProviderOrder?: readonly string[];
+    hiddenUsageLimitWindows?: readonly string[];
   } = {};
 
   if (Array.isArray(parsed.hiddenNavigationTabs)) {
@@ -516,6 +521,13 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   }
   if (Array.isArray(parsed.issueSavedViews)) {
     preferences.issueSavedViews = parsed.issueSavedViews.filter(isIssueSavedView);
+  }
+  const usageLimitsPrefs = sanitizeUsageLimitsPreferences(parsed);
+  if (usageLimitsPrefs.usageLimitsProviderOrder !== undefined) {
+    preferences.usageLimitsProviderOrder = usageLimitsPrefs.usageLimitsProviderOrder;
+  }
+  if (usageLimitsPrefs.hiddenUsageLimitWindows !== undefined) {
+    preferences.hiddenUsageLimitWindows = usageLimitsPrefs.hiddenUsageLimitWindows;
   }
   return preferences;
 }

@@ -1,9 +1,14 @@
+import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
+import { ProviderDriverKind, type ServerProvider } from "@t3tools/contracts";
 import {
+  collectHttpQuotaSources,
   collectLimitAccounts,
   collectLimitPools,
+  displayLimitWindows,
   remainingPercent,
   type LimitAccount,
+  type LimitPool,
   type LimitPoolWindow,
   type LimitPresentations,
 } from "@t3tools/shared/usageLimits";
@@ -12,6 +17,16 @@ import { msg, plural, part } from "gt-react-native";
 import { m, type MessageResolver } from "../i18n/messages";
 
 import { providerColors } from "../features/usage/providerColors";
+import { antigravityQuotaWindow, isAntigravitySource } from "../features/usage/quotaPace";
+import {
+  driverProviderKey,
+  httpSourceProviderKey,
+  orderUsageLimitSections,
+  visibleHttpQuotaAccounts,
+  visiblePoolWindows,
+  type CollectedHttpQuotaSource,
+  type UsageLimitsPreferences,
+} from "../features/usage/usageLimitsPreferences";
 import type { WidgetTheme } from "./widgetTheme";
 
 /**
@@ -53,10 +68,12 @@ export interface SubscriptionUsageSnapshot {
   text?: SubscriptionUsageText;
   checkedAt: number;
   providers: Array<{
+    id?: string;
     name: string;
     colors?: { light: string; dark: string };
     detail: string;
     windows: Array<{
+      id?: string;
       kind?: string;
       label: string;
       remaining: number;
@@ -93,13 +110,35 @@ export function createWidgetRefresher<Id>(refresh: (id: Id) => Promise<unknown>)
 }
 
 // Widget snapshots must not persist account emails.
+const EMAIL_SUBSTRING = /[A-Z0-9._%+-]+@[A-Z0-9.-]+/gi;
+
+function redactAccountLabel(label: string | null | undefined, resolve: MessageResolver): string {
+  if (label && !label.includes("@")) return label;
+  if (!label?.includes("@")) {
+    return resolve(msg({ context: "an unnamed provider account" })`Account`);
+  }
+  const [local = "", domain = ""] = label.split("@");
+  return `${local[0] ?? ""}${domain[0] ?? ""}`.toUpperCase();
+}
+
+function sanitizeWidgetText(value: string, resolve: MessageResolver): string {
+  if (!value.includes("@")) return value;
+  const replaced = value.replace(EMAIL_SUBSTRING, (match) => redactAccountLabel(match, resolve));
+  return replaced.includes("@") ? redactAccountLabel(replaced, resolve) : replaced;
+}
+
+function opaqueWidgetHash(input: string): string {
+  let hash = 0x811c9dc5;
+  for (let index = 0; index < input.length; index += 1) {
+    hash ^= input.charCodeAt(index);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(36);
+}
+
 function accountName(account: LimitAccount, resolve: MessageResolver) {
   if (account.displayName && !account.displayName.includes("@")) return account.displayName;
-  const email = account.email ?? account.displayName;
-  if (!email?.includes("@"))
-    return resolve(msg({ context: "an unnamed provider account" })`Account`);
-  const [local = "", domain = ""] = email.split("@");
-  return `${local[0] ?? ""}${domain[0] ?? ""}`.toUpperCase();
+  return redactAccountLabel(account.email ?? account.displayName, resolve);
 }
 
 function clockLabel(at: number, from: number) {
@@ -162,6 +201,37 @@ const resetTime = (at: number) =>
     minute: "2-digit",
   });
 
+function widgetProviderName(driver: ServerProvider["driver"]): string {
+  if (driver === "codex") return "Codex";
+  if (driver === "claudeAgent") return "Claude";
+  return providerClients.get(driver)?.label ?? driver;
+}
+
+const WIDGET_PROVIDER_KINDS = [
+  "codex",
+  "claude",
+  "grok",
+  "cursor",
+  "opencode",
+  "antigravity",
+  "pi",
+  "muse",
+] as const;
+
+function widgetProviderColors(driver: ServerProvider["driver"]): { light: string; dark: string } {
+  if (driver === "antigravity") {
+    return { light: "#23784a", dark: "#67c790" };
+  }
+  const kind =
+    driver === "claudeAgent"
+      ? "claude"
+      : (WIDGET_PROVIDER_KINDS.find((candidate) => candidate === driver) ?? "codex");
+  return {
+    light: providerColors("light")[kind],
+    dark: providerColors("dark")[kind],
+  };
+}
+
 function subscriptionUsageText(
   resolve: MessageResolver,
   maxHiddenWindows: number,
@@ -206,92 +276,253 @@ function subscriptionUsageText(
   };
 }
 
+type WidgetProviderEntry = {
+  readonly providerKey: string;
+  readonly checkedAt: number | null;
+  readonly snapshot: SubscriptionUsageSnapshot["providers"][number];
+};
+
+function buildPoolProviderEntry(
+  driver: ServerProvider["driver"],
+  pool: LimitPool | undefined,
+  now: number,
+  maxWindowsPerProvider: number,
+  hiddenWindows: ReadonlySet<string>,
+  resolve: MessageResolver,
+): WidgetProviderEntry | null {
+  const providerKey = driverProviderKey(driver);
+  const name = widgetProviderName(driver);
+  const colors = widgetProviderColors(driver);
+  if (!pool) {
+    return {
+      providerKey,
+      checkedAt: null,
+      snapshot: {
+        id: providerKey,
+        name,
+        colors,
+        detail: resolve(msg("No limits available")),
+        windows: [],
+        expiresAt: 0,
+        totalWindows: 0,
+      },
+    };
+  }
+
+  const displayed = displayLimitWindows(pool);
+  const visible = visiblePoolWindows(driver, displayed, hiddenWindows);
+  if (displayed.length > 0 && visible.length === 0) {
+    return null;
+  }
+
+  const checkedAt = Math.min(...pool.accounts.map((a) => Date.parse(a.limits.checkedAt)));
+  const expiresAt = Math.min(
+    checkedAt + SNAPSHOT_MAX_AGE,
+    ...visible.flatMap((window) => window.resets.filter(isUpcoming).map((reset) => reset.at)),
+  );
+  const fresh = Number.isFinite(expiresAt) && expiresAt > now;
+  const sortedWindows = [...visible].sort((a, b) => a.remainingPercent - b.remainingPercent);
+  const selectedWindows = [
+    ...new Set([
+      sortedWindows.find((window) => window.kind === "session"),
+      sortedWindows.find((window) => window.kind === "weekly"),
+      ...sortedWindows,
+    ]),
+  ]
+    .filter((window) => window !== undefined)
+    .slice(0, maxWindowsPerProvider)
+    .sort((a, b) => a.remainingPercent - b.remainingPercent);
+
+  return {
+    providerKey,
+    checkedAt: Number.isFinite(checkedAt) ? checkedAt : null,
+    snapshot: {
+      id: providerKey,
+      name,
+      colors,
+      detail: !fresh
+        ? resolve(msg`Open ${{ app: "Halo" }} to refresh`)
+        : pool.accounts.length > 1
+          ? resolve(
+              msg`${plural(
+                { count: pool.accounts.length },
+                {
+                  one: part`${{ count: pool.accounts.length }} account · pooled`,
+                  other: part`${{ count: pool.accounts.length }} accounts · pooled`,
+                },
+              )}`,
+            )
+          : resolve(msg("Subscription remaining")),
+      expiresAt: fresh ? expiresAt : 0,
+      totalWindows: fresh ? visible.length : 0,
+      windows: fresh
+        ? selectedWindows.map((window) => ({
+            id: `${window.kind}:${window.id}`,
+            kind: window.kind,
+            label: window.label,
+            remaining: Math.round(window.remainingPercent),
+            reset: window.resets[0]
+              ? isUpcoming(window.resets[0])
+                ? resolve(msg`Next reset ${{ time: resetTime(window.resets[0].at) }}`)
+                : resolve(msg`Reset ${{ time: resetTime(window.resets[0].at) }}`)
+              : resolve(msg("Reset time unavailable")),
+            accounts: widgetAccounts(window, resolve),
+          }))
+        : [],
+    },
+  };
+}
+
+function buildHttpProviderEntry(
+  source: CollectedHttpQuotaSource,
+  now: number,
+  maxWindowsPerProvider: number,
+  hiddenWindows: ReadonlySet<string>,
+  resolve: MessageResolver,
+): WidgetProviderEntry | null {
+  const accounts = visibleHttpQuotaAccounts(source, hiddenWindows);
+  if (accounts.length === 0) return null;
+
+  const isAntigravity = isAntigravitySource(source.id, source.rawLabel);
+  const colors = isAntigravity
+    ? { light: "#23784a", dark: "#67c790" }
+    : { light: providerColors("light").codex, dark: providerColors("dark").codex };
+  const checkedAt = Date.parse(source.checkedAt);
+  const multipleAccounts = accounts.length > 1;
+
+  const flattened = accounts.flatMap((account, accountIndex) => {
+    const safeAccount = redactAccountLabel(account.label, resolve);
+    return account.windows.map((rawWindow, windowIndex) => {
+      const window = antigravityQuotaWindow(rawWindow, isAntigravity);
+      const safeWindowLabel = sanitizeWidgetText(window.label, resolve);
+      const resetsAt = window.resetsAt ? Date.parse(window.resetsAt) : NaN;
+      const upcoming =
+        Number.isFinite(resetsAt) && Number.isFinite(checkedAt) && resetsAt > checkedAt;
+      const remaining = remainingPercent(window);
+      const accountEntry: WidgetLimitAccount = {
+        name: safeAccount,
+        remaining,
+        refill: upcoming ? 100 - remaining : 0,
+        ...(upcoming && {
+          resetsAt,
+          reset: clockLabel(resetsAt, checkedAt),
+        }),
+        ...(window.windowDurationMins && {
+          durationMs: window.windowDurationMins * 60_000,
+        }),
+      };
+      return {
+        id: `a${accountIndex}:${window.kind}:${windowIndex}`,
+        kind: window.kind,
+        label: multipleAccounts ? `${safeAccount} · ${safeWindowLabel}` : safeWindowLabel,
+        remaining,
+        upcomingResetAt: upcoming ? resetsAt : null,
+        reset: Number.isFinite(resetsAt)
+          ? upcoming
+            ? resolve(msg`Next reset ${{ time: resetTime(resetsAt) }}`)
+            : resolve(msg`Reset ${{ time: resetTime(resetsAt) }}`)
+          : resolve(msg("Reset time unavailable")),
+        accounts: [accountEntry],
+      };
+    });
+  });
+
+  if (flattened.length === 0) return null;
+
+  const upcomingResets = flattened
+    .map((window) => window.upcomingResetAt)
+    .filter((at): at is number => at !== null);
+  const expiresAt = Math.min(checkedAt + SNAPSHOT_MAX_AGE, ...upcomingResets);
+  const fresh = Number.isFinite(expiresAt) && expiresAt > now;
+  const sortedWindows = [...flattened].sort((a, b) => a.remaining - b.remaining);
+  const selectedWindows = [
+    ...new Set([
+      sortedWindows.find((window) => window.kind === "session"),
+      sortedWindows.find((window) => window.kind === "weekly"),
+      ...sortedWindows,
+    ]),
+  ]
+    .filter((window) => window !== undefined)
+    .slice(0, maxWindowsPerProvider)
+    .sort((a, b) => a.remaining - b.remaining);
+
+  return {
+    providerKey: httpSourceProviderKey(source.id),
+    checkedAt: Number.isFinite(checkedAt) ? checkedAt : null,
+    snapshot: {
+      id: `http:${opaqueWidgetHash(source.key)}`,
+      name: sanitizeWidgetText(source.rawLabel, resolve),
+      colors,
+      detail: !fresh
+        ? resolve(msg`Open ${{ app: "Halo" }} to refresh`)
+        : resolve(msg("Subscription remaining")),
+      expiresAt: fresh ? expiresAt : 0,
+      totalWindows: fresh ? flattened.length : 0,
+      windows: fresh ? selectedWindows.map(({ upcomingResetAt: _, ...window }) => window) : [],
+    },
+  };
+}
+
 function subscriptionUsageProps(
   accounts: readonly LimitAccount[],
+  httpSources: readonly CollectedHttpQuotaSource[],
   now: number,
-  configuredDrivers: ReadonlySet<string>,
+  configuredDrivers: ReadonlySet<ServerProvider["driver"]>,
   maxWindowsPerProvider: number,
   resolve: MessageResolver,
+  preferences?: UsageLimitsPreferences,
 ): SubscriptionUsageSnapshot {
   const pools = collectLimitPools(accounts, now);
-  const checked = accounts
-    .filter((account) => account.driver === "codex" || account.driver === "claudeAgent")
-    .map((account) => Date.parse(account.limits.checkedAt));
+  const hiddenWindows = new Set(preferences?.hiddenUsageLimitWindows ?? []);
+
+  const driverList: ServerProvider["driver"][] = [];
+  const addDriver = (driver: ServerProvider["driver"]) => {
+    if (!driverList.includes(driver)) driverList.push(driver);
+  };
+  for (const primary of [
+    ProviderDriverKind.make("codex"),
+    ProviderDriverKind.make("claudeAgent"),
+  ]) {
+    if (configuredDrivers.has(primary) || accounts.some((account) => account.driver === primary)) {
+      addDriver(primary);
+    }
+  }
+  for (const pool of pools) {
+    addDriver(pool.driver);
+  }
+
+  const entries: WidgetProviderEntry[] = [];
+  for (const driver of driverList) {
+    const pool = pools.find((candidate) => candidate.driver === driver);
+    const entry = buildPoolProviderEntry(
+      driver,
+      pool,
+      now,
+      maxWindowsPerProvider,
+      hiddenWindows,
+      resolve,
+    );
+    if (entry !== null) entries.push(entry);
+  }
+  for (const source of httpSources) {
+    const entry = buildHttpProviderEntry(
+      source,
+      now,
+      maxWindowsPerProvider,
+      hiddenWindows,
+      resolve,
+    );
+    if (entry !== null) entries.push(entry);
+  }
+
+  const orderedEntries = orderUsageLimitSections(entries, preferences?.usageLimitsProviderOrder);
+  const checkedTimes = orderedEntries
+    .map((entry) => entry.checkedAt)
+    .filter((value): value is number => value !== null && Number.isFinite(value));
+
   return {
-    checkedAt: checked.length > 0 && checked.every(Number.isFinite) ? Math.min(...checked) : 0,
-    providers: (["codex", "claudeAgent"] as const)
-      .filter(
-        (driver) =>
-          configuredDrivers.has(driver) || accounts.some((account) => account.driver === driver),
-      )
-      .map((driver) => {
-        const pool = pools.find((candidate) => candidate.driver === driver);
-        const name = driver === "codex" ? "Codex" : "Claude";
-        const kind = driver === "codex" ? "codex" : "claude";
-        const colors = { light: providerColors("light")[kind], dark: providerColors("dark")[kind] };
-        if (!pool)
-          return {
-            name,
-            colors,
-            detail: resolve(msg("No limits available")),
-            windows: [],
-            expiresAt: 0,
-            totalWindows: 0,
-          };
-        const checkedAt = Math.min(...pool.accounts.map((a) => Date.parse(a.limits.checkedAt)));
-        const expiresAt = Math.min(
-          checkedAt + SNAPSHOT_MAX_AGE,
-          ...pool.windows.flatMap((window) =>
-            window.resets.filter(isUpcoming).map((reset) => reset.at),
-          ),
-        );
-        const fresh = Number.isFinite(expiresAt) && expiresAt > now;
-        const sortedWindows = [...pool.windows].sort(
-          (a, b) => a.remainingPercent - b.remainingPercent,
-        );
-        const selectedWindows = [
-          ...new Set([
-            sortedWindows.find((window) => window.kind === "session"),
-            sortedWindows.find((window) => window.kind === "weekly"),
-            ...sortedWindows,
-          ]),
-        ]
-          .filter((window) => window !== undefined)
-          .slice(0, maxWindowsPerProvider)
-          .sort((a, b) => a.remainingPercent - b.remainingPercent);
-        return {
-          name,
-          colors,
-          detail: !fresh
-            ? resolve(msg`Open ${{ app: "Halo" }} to refresh`)
-            : pool.accounts.length > 1
-              ? resolve(
-                  msg`${plural(
-                    { count: pool.accounts.length },
-                    {
-                      one: part`${{ count: pool.accounts.length }} account · pooled`,
-                      other: part`${{ count: pool.accounts.length }} accounts · pooled`,
-                    },
-                  )}`,
-                )
-              : resolve(msg("Subscription remaining")),
-          expiresAt: fresh ? expiresAt : 0,
-          totalWindows: fresh ? pool.windows.length : 0,
-          windows: fresh
-            ? selectedWindows.map((window) => ({
-                kind: window.kind,
-                label: window.label,
-                remaining: Math.round(window.remainingPercent),
-                reset: window.resets[0]
-                  ? isUpcoming(window.resets[0])
-                    ? resolve(msg`Next reset ${{ time: resetTime(window.resets[0].at) }}`)
-                    : resolve(msg`Reset ${{ time: resetTime(window.resets[0].at) }}`)
-                  : resolve(msg("Reset time unavailable")),
-                accounts: widgetAccounts(window, resolve),
-              }))
-            : [],
-        };
-      }),
+    checkedAt: checkedTimes.length > 0 ? Math.min(...checkedTimes) : 0,
+    providers: orderedEntries.map((entry) => entry.snapshot),
   };
 }
 
@@ -300,8 +531,9 @@ export function buildSubscriptionUsageSnapshot(
   url: string,
   maxWindowsPerProvider = 6,
   resolve: MessageResolver = m,
+  preferences?: UsageLimitsPreferences,
 ): SubscriptionUsageSnapshot {
-  const configuredDrivers = new Set(
+  const configuredDrivers = new Set<ServerProvider["driver"]>(
     [...presentations.values()].flatMap((presentation) =>
       (presentation.serverConfig?.providers ?? [])
         // Servers report default-enabled drivers even when their CLI is missing.
@@ -316,10 +548,12 @@ export function buildSubscriptionUsageSnapshot(
   );
   const props = subscriptionUsageProps(
     collectLimitAccounts(presentations),
+    collectHttpQuotaSources(presentations),
     0,
     configuredDrivers,
     maxWindowsPerProvider,
     resolve,
+    preferences,
   );
   return {
     ...props,

@@ -98,6 +98,10 @@ import {
   NewTaskRepositoriesPickerRouteScreen,
 } from "./features/threads/NewTaskContextPickerScreens";
 import {
+  ExistingThreadRuntimeRouteScreen,
+  NewTaskRuntimeRouteScreen,
+} from "./features/threads/ThreadRuntimeSheet";
+import {
   ExistingThreadSettingsRouteScreen,
   NewTaskThreadSettingsRouteScreen,
 } from "./features/threads/ThreadSettingsSheet";
@@ -779,6 +783,10 @@ const RootStackConfig = createWorkspaceStackNavigator({
       linking: "new/draft/settings",
       options: THREAD_SETTINGS_ROUTE,
     }),
+    NewTaskRuntimeSheet: createNativeStackScreen({
+      screen: NewTaskRuntimeRouteScreen,
+      options: sheetRoute({ detent: 0.56, androidFit: true }),
+    }),
     ThreadTerminal: createNativeStackScreen({
       screen: ThreadTerminalRouteScreen,
       linking: `${THREAD_LINKING_PREFIX}/terminal`,
@@ -841,6 +849,10 @@ const RootStackConfig = createWorkspaceStackNavigator({
     ThreadSettingsSheet: createNativeStackScreen({
       screen: ExistingThreadSettingsRouteScreen,
       options: THREAD_SETTINGS_ROUTE,
+    }),
+    ThreadRuntimeSheet: createNativeStackScreen({
+      screen: ExistingThreadRuntimeRouteScreen,
+      options: sheetRoute({ detent: 0.56, androidFit: true }),
     }),
     ThreadQueue: createNativeStackScreen({
       screen: ThreadQueueSheet,

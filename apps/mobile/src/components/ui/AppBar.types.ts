@@ -81,7 +81,7 @@ export interface AppBarProps {
   readonly title: string;
   /** iOS: uses a smaller, lighter title so longer chat titles fit cleanly on one line. */
   readonly compactTitle?: boolean;
-  /** Android: replaces the title text, such as the brand title. iOS ignores it. */
+  /** Custom title element replacing the plain text title on iOS and Android. */
   readonly titleContent?: ReactNode;
   readonly subtitle?: string | null;
   readonly actions?: ReadonlyArray<AppBarAction>;
@@ -130,6 +130,8 @@ export interface AppBarProps {
     readonly onPress?: () => void;
   };
   readonly hideBottomBorder?: boolean;
+  /** Rendered in the trailing slot before overflow menus (e.g. a compact status indicator). */
+  readonly trailingBeforeMenus?: ReactNode;
   readonly trailing?: ReactNode;
   readonly matchSearchSurface?: boolean;
   readonly optionsVersion?: unknown;

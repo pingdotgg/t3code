@@ -1021,6 +1021,7 @@ export function NewTaskDraftScreen(props: {
             project={selectedProject}
             cwd={flow.workspaceCwd}
             providers={selectedEnvironmentServerConfig?.providers}
+            usageLimitSources={selectedEnvironmentServerConfig?.usageLimitSources}
           />
         }
         draftMode={{

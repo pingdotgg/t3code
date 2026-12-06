@@ -92,6 +92,7 @@ import {
 } from "../../state/use-composer-drafts";
 import { useQuietThreadStructure } from "../../state/use-thread-detail";
 import { activeComposerDraftKey, useQueuedRunEdit } from "../../state/queued-run-edit";
+import { RuntimeModeSelector } from "./ThreadRuntimeSheet";
 import { selectThreadModel } from "../../state/thread-model-selection";
 import { useThreadSelection } from "../../state/use-thread-selection";
 import { useSelectedThreadWorktree } from "../../state/use-selected-thread-worktree";
@@ -1294,7 +1295,6 @@ function ThreadSettingsChoiceContent(props: {
 }) {
   const insets = useSafeAreaInsets();
   const gt = useGT();
-  const m = useMessages();
   const session = useThreadSettingsSession();
   const descriptorId = props.submenu.kind === "descriptor" ? props.submenu.id : null;
 
@@ -1305,57 +1305,67 @@ function ThreadSettingsChoiceContent(props: {
         )
       : undefined;
 
+  if (props.submenu.kind === "runtime") {
+    return (
+      <ScrollView
+        className="flex-1 bg-sheet"
+        style={READABLE_WIDTH_STYLE}
+        contentContainerStyle={{
+          paddingBottom: insets.bottom + 12,
+          paddingHorizontal: 16,
+          paddingTop: 16,
+        }}
+        contentInsetAdjustmentBehavior="automatic"
+        showsVerticalScrollIndicator={false}
+      >
+        <RuntimeModeSelector
+          choices={session.runtimeModeChoices}
+          selectedMode={session.runtimeMode}
+          onSelect={(mode) => {
+            session.onUpdateRuntimeMode(mode);
+            props.onSelected();
+          }}
+        />
+      </ScrollView>
+    );
+  }
+
   const submenuContent =
-    props.submenu.kind === "runtime"
+    activeDescriptor?.type === "select"
       ? {
-          rows: session.runtimeModeChoices.map((choice) => ({
-            id: choice.mode,
-            label: m(choice.label),
-            description: choice.disabledReason ?? m(choice.description),
-            disabled: choice.disabledReason !== undefined,
-            selected: choice.mode === session.runtimeMode,
+          rows: selectableChoices(activeDescriptor).map((choice) => ({
+            id: choice.id,
+            label: choice.label,
+            description: choice.description,
+            disabled: false,
+            selected:
+              choice.id ===
+              (session.promptTraits.ultrathinkPromptControlled &&
+              activeDescriptor.id === session.promptTraits.primarySelectDescriptor?.id
+                ? "ultrathink"
+                : getProviderOptionCurrentValue(
+                    activeDescriptor,
+                    session.displayedModelSelection,
+                    session.reportedModelSelection,
+                  )),
             onPress: () => {
               void Haptics.selectionAsync();
-              session.onUpdateRuntimeMode(choice.mode);
+              if (
+                session.promptTraits.ultrathinkInBodyText &&
+                activeDescriptor.id === session.promptTraits.primarySelectDescriptor?.id
+              ) {
+                Dialog.alert(
+                  gt`Reasoning controlled by prompt`,
+                  gt`Your prompt contains "ultrathink" in the text. Remove it to change this option.`,
+                );
+                return;
+              }
+              session.applyOptionChange(activeDescriptor.id, choice.id);
               props.onSelected();
             },
           })),
         }
-      : activeDescriptor?.type === "select"
-        ? {
-            rows: selectableChoices(activeDescriptor).map((choice) => ({
-              id: choice.id,
-              label: choice.label,
-              description: choice.description,
-              disabled: false,
-              selected:
-                choice.id ===
-                (session.promptTraits.ultrathinkPromptControlled &&
-                activeDescriptor.id === session.promptTraits.primarySelectDescriptor?.id
-                  ? "ultrathink"
-                  : getProviderOptionCurrentValue(
-                      activeDescriptor,
-                      session.displayedModelSelection,
-                      session.reportedModelSelection,
-                    )),
-              onPress: () => {
-                void Haptics.selectionAsync();
-                if (
-                  session.promptTraits.ultrathinkInBodyText &&
-                  activeDescriptor.id === session.promptTraits.primarySelectDescriptor?.id
-                ) {
-                  Dialog.alert(
-                    gt`Reasoning controlled by prompt`,
-                    gt`Your prompt contains "ultrathink" in the text. Remove it to change this option.`,
-                  );
-                  return;
-                }
-                session.applyOptionChange(activeDescriptor.id, choice.id);
-                props.onSelected();
-              },
-            })),
-          }
-        : null;
+      : null;
 
   if (!submenuContent) {
     return <View className="flex-1 bg-sheet" />;
