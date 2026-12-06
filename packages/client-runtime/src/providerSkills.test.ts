@@ -87,6 +87,13 @@ describe("resolveProviderSkillSourceKind", () => {
     ).toBe("plugin");
     expect(
       resolveProviderSkillSourceKind({
+        path: "/repo/.agents/plugins/review-kit/skills/pr-checklist/SKILL.md",
+        scope: "user",
+        plugin: "review-kit",
+      }),
+    ).toBe("plugin");
+    expect(
+      resolveProviderSkillSourceKind({
         path: "/home/me/.claude/skills/review/SKILL.md",
         scope: "user",
       }),
