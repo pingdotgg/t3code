@@ -820,7 +820,7 @@ export interface AcpAdapterV2Flavor {
   /** Grok can retain task_already_running until process exit. */
   readonly restartRuntimeAfterInterrupt?: boolean;
   /** Prompt failures after which the agent process keeps failing until replaced. */
-  readonly restartRuntimeAfterPromptError?: (error: unknown) => boolean;
+  readonly restartRuntimeAfterPromptError?: (error: unknown) => boolean | "reopen";
   readonly restartRuntimeOnEveryInterrupt?: boolean;
   readonly terminateRuntimeProcessGroupOnInterrupt?: boolean;
   readonly preserveRuntimeOnSettledInterrupt?: boolean;
@@ -3090,7 +3090,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           flavor.supportsCompaction === true ||
           flavor.compactSession !== undefined ||
           flavor.compactViaAdvertisedCommand === true;
-        const runtimeRestartRequired = yield* Ref.make(false);
+        const runtimeRestartRequired = yield* Ref.make<boolean | "reopen">(false);
         const runtimeTeardownState = yield* Ref.make<AcpRuntimeTeardownState>({ _tag: "Idle" });
         const runtimeCallbackGeneration = yield* Ref.make(0);
         const runtimeCallbackGenerationCounter = yield* Ref.make(0);
@@ -3549,7 +3549,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           Effect.void;
         let reportRuntimeGone: Effect.Effect<void> = Effect.void;
         const requireRuntimeRestart = Effect.gen(function* () {
-          yield* Ref.set(runtimeRestartRequired, true);
+          yield* Ref.update(runtimeRestartRequired, (required) =>
+            required === "reopen" ? required : true,
+          );
           yield* reportRuntimeGone;
         });
         // openSession configures the session itself; a late setup that lands
@@ -11119,8 +11121,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           if (!restartRequired) return false;
           yield* reportStartupPhase("launch");
           const reopen =
-            input.preserveImportedSession === true &&
-            flavor.capabilities.threads.preservesImportedSession === true;
+            restartRequired === "reopen" ||
+            (input.preserveImportedSession === true &&
+              flavor.capabilities.threads.preservesImportedSession === true);
           yield* restartAcpRuntime(threadId, reopen ? sessionId : undefined).pipe(
             Effect.onError(() => reportStartupPhase(undefined)),
           );
@@ -11424,12 +11427,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       error.success.code === -32800);
                   const failure = Cause.squash(cause);
                   // A resumed prompt stands in for an outcome failure, which always restarts.
-                  if (
-                    !interrupted &&
-                    (context.outcomeResumed ||
-                      flavor.restartRuntimeAfterPromptError?.(failure) === true)
-                  ) {
-                    yield* requireRuntimeRestart;
+                  if (!interrupted) {
+                    const restart = flavor.restartRuntimeAfterPromptError?.(failure);
+                    if (restart === "reopen") yield* Ref.set(runtimeRestartRequired, restart);
+                    if (restart || context.outcomeResumed) yield* requireRuntimeRestart;
                   }
                   // An agent that answered with an error may still finish tools it started,
                   // never pending ones; any other failure means its process or pipe is gone.

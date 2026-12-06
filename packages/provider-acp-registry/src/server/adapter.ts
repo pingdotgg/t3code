@@ -344,8 +344,9 @@ export const makeAcpRegistryAdapterV2 = Effect.fn("makeAcpRegistryAdapterV2")(fu
     compactViaAdvertisedCommand: true,
     requiresSignIn: AcpSessionRuntime.isAcpSessionAccessDenied,
     restartRuntimeAfterPromptError: (cause) =>
-      (isAcpRequestError(cause) && cause.code === -32000) ||
-      (isCopilot && isCopilotLostSessionError(cause)),
+      isAcpRequestError(cause) && cause.code === -32000
+        ? "reopen"
+        : isCopilot && isCopilotLostSessionError(cause),
     ...(isAntigravityCli
       ? { wakeOnDetachedRequest: true, replyEndsWithUsageUpdate: true, deferMcpTools: "proxy" }
       : {}),

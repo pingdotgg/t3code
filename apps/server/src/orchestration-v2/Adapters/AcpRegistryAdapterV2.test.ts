@@ -531,7 +531,7 @@ describe("AcpRegistryAdapterV2", () => {
           runtimePolicy,
           providerSessionId: ProviderSessionId.make("existing"),
           initialNativeThreadId: "original",
-          preserveImportedSession: true,
+          preserveImportedSession: method !== "resume",
         });
         const session = yield* open;
         const providerThread = yield* session.ensureThread({
