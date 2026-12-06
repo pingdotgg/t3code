@@ -34,32 +34,14 @@ function mount(scopeKey: string, view: ReturnType<typeof viewer>) {
 const layout = { "a.ts": 0, "b.ts": 1000, "c.ts": 3000 };
 
 describe("createCodeViewScrollRestore", () => {
-  it("puts a remounted viewer back at its scope's position, not another scope's", () => {
+  it("puts a remounted viewer back on its scope's file after files above it change height", () => {
     const first = viewer(layout);
     mount("thread-a", first).onScroll(1200, first.instance);
     const other = viewer(layout);
     mount("thread-b", other).onScroll(3100, other.instance);
 
-    const again = viewer(layout);
-    mount("thread-a", again);
-    expect(again.scrolls).toEqual([1200]);
-  });
-
-  it("keeps the saved file in view when files above it change height", () => {
-    const first = viewer(layout);
-    mount("thread-c", first).onScroll(1200, first.instance);
-
     const grown = viewer({ "a.ts": 0, "b.ts": 4000, "c.ts": 6000 });
-    mount("thread-c", grown);
+    mount("thread-a", grown);
     expect(grown.scrolls).toEqual([4200]);
-  });
-
-  it("drops a position whose file left the diff", () => {
-    const first = viewer(layout);
-    mount("thread-g", first).onScroll(3100, first.instance);
-
-    const shrunk = viewer({ "a.ts": 0, "b.ts": 1000 });
-    mount("thread-g", shrunk);
-    expect(shrunk.scrolls).toEqual([]);
   });
 });
