@@ -182,6 +182,46 @@ describe("CodexAdapter assistant message streaming", () => {
 });
 
 describe("CodexAdapter runtime policy", () => {
+  it.effect("routes subagents through T3 delegation and prefers role when configured", () =>
+    Effect.gen(function* () {
+      const build = (subscriptionSharing: boolean) =>
+        CodexAdapter.buildCodexTurnStartParams({
+          nativeThreadId: "native-delegation",
+          codexInput: [{ type: "text", text: "Ask a subagent to review this change." }],
+          runtimePolicy: { runtimeMode: "full-access", interactionMode: "default", cwd: null },
+          modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+          hasT3Mcp: true,
+          subscriptionSharing,
+        });
+
+      const sharing = yield* build(true);
+      const sharingInstructions = sharing.additionalContext?.["t3_code_orchestration_01"]?.value;
+      assert.include(sharingInstructions, "delegate_task({ task, role })");
+      assert.include(sharingInstructions, "Never use built-in/native subagent tools");
+
+      const local = yield* build(false);
+      const localInstructions = local.additionalContext?.["t3_code_orchestration_01"]?.value;
+      assert.include(localInstructions, "delegate_task({ task, role })");
+      // Local sessions keep native subagents unless delegation is configured for the project.
+      assert.include(localInstructions, "use your native tool");
+
+      const configuredTarget = yield* CodexAdapter.buildCodexTurnStartParams({
+        nativeThreadId: "native-delegation-target",
+        codexInput: [{ type: "text", text: "Delegate this review." }],
+        runtimePolicy: { runtimeMode: "full-access", interactionMode: "default", cwd: null },
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+        hasT3Mcp: true,
+        configuredDelegationTarget: true,
+      });
+      const configuredInstructions =
+        configuredTarget.additionalContext?.["t3_code_orchestration_01"]?.value;
+      assert.include(configuredInstructions, "delegate_task({ task, role })");
+      assert.include(configuredInstructions, "Prefer `role` over an explicit `target`");
+      assert.include(configuredInstructions, "Never use built-in/native subagent tools");
+      assert.notInclude(localInstructions, "Prefer `role` over an explicit `target`");
+    }),
+  );
+
   it.effect.each([false, true])(
     "selects native collaboration modes without prompt overrides with hasT3Mcp=%s",
     (hasT3Mcp) =>
