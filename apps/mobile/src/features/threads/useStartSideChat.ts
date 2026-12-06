@@ -176,5 +176,7 @@ export function useStartSideChat() {
     source: ScopedThreadRef,
     message: SideChatMessage,
     settings: { readonly runtimeMode: RuntimeMode; readonly modelSelection: ModelSelection },
-  ) => start(source, message, settings, watchShownPage());
+    // Callers that await work first pass the check they took when the user asked.
+    stillOnSourcePage = watchShownPage(),
+  ) => start(source, message, settings, stillOnSourcePage);
 }

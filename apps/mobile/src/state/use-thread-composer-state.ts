@@ -87,6 +87,7 @@ import {
 import { threadAllowsProviderSwitch } from "./thread-provider-switching";
 import { appAtomRegistry } from "./atom-registry";
 import { pendingThreadCreationMessage } from "./pending-thread-creation";
+import { watchShownPage } from "../features/threads/threadForkNavigation";
 import type { SideChatMessage } from "../features/threads/useStartSideChat";
 import {
   composerAttachmentUploadBlockReason,
@@ -238,6 +239,7 @@ export function useThreadComposerState(input: {
     source: ScopedThreadRef,
     message: SideChatMessage,
     settings: { readonly runtimeMode: RuntimeMode; readonly modelSelection: ModelSelection },
+    stillOnSourcePage: () => boolean,
   ) => Promise<boolean>;
 }) {
   const {
@@ -724,6 +726,7 @@ export function useThreadComposerState(input: {
         alertModelUnavailable();
       } else {
         startingSideChatRef.current = true;
+        const stillOnSourcePage = watchShownPage();
         // Cleared at send, like a queued message, so nothing in it can vanish mid-start. The
         // holds keep the local files until the side chat has them or the draft has them back.
         const fileHolds = attachments
@@ -758,6 +761,7 @@ export function useThreadComposerState(input: {
               runtimeMode: draft.runtimeMode ?? thread.runtimeMode,
               modelSelection,
             },
+            stillOnSourcePage,
           );
         });
         if (AsyncResult.isSuccess(started) && started.value) {

@@ -20,12 +20,21 @@ export async function waitForThreadShell(ref: ScopedThreadRef): Promise<boolean>
   return read();
 }
 
-// The detail column reuses a route's key when it switches threads, so the thread ids count too.
+// The detail column reuses a route's key when it switches threads, and the inspector changes only
+// params, so the thread ids and the inspector target count too.
 function shownPage() {
   const route = rootNavigationRef.isReady() ? rootNavigationRef.getCurrentRoute() : undefined;
   if (!route) return null;
-  const params = route.params as { environmentId?: unknown; threadId?: unknown } | undefined;
-  return JSON.stringify([route.key, route.name, params?.environmentId, params?.threadId]);
+  const params = route.params as
+    | { environmentId?: unknown; threadId?: unknown; inspector?: unknown }
+    | undefined;
+  return JSON.stringify([
+    route.key,
+    route.name,
+    params?.environmentId,
+    params?.threadId,
+    params?.inspector ?? null,
+  ]);
 }
 
 /** Notes the page shown now; the returned check tells whether the user is still on it. */
