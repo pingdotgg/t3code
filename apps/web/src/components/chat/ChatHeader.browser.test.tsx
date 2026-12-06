@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { createRef, type Ref, useState } from "react";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
@@ -22,14 +22,15 @@ vi.mock(import("~/hooks/useThreadActionMenu"), () => ({
   useThreadActionMenu: () => ({ openMenu, closeMenu: () => {}, readMenu: () => null }),
 }));
 
-import { render } from "../../../test/render";
-import { ChatHeader } from "./ChatHeader";
+import { act, render } from "../../../test/render";
+import { ChatHeader, type ChatHeaderHandle } from "./ChatHeader";
 
-function Header({ title }: { title: string }) {
+function Header({ title, ref }: { title: string; ref: Ref<ChatHeaderHandle> }) {
   const [renamingTitle, setRenamingTitle] = useState<string | null>(null);
   return (
     <>
       <ChatHeader
+        ref={ref}
         activeThreadEnvironmentId={EnvironmentId.make("environment")}
         activeThreadId={ThreadId.make("thread")}
         activeThreadTitle={title}
@@ -47,13 +48,11 @@ function Header({ title }: { title: string }) {
   );
 }
 
-function header(title: string) {
-  return <Header title={title} />;
-}
-
 it.each(["blur", "Enter"] as const)(
-  "preserves a concurrent title update when an untouched rename ends with %s",
+  "preserves a concurrent title update when rename is invoked again and ends with %s",
   async (finish) => {
+    const headerRef = createRef<ChatHeaderHandle>();
+    const header = (title: string) => <Header ref={headerRef} title={title} />;
     persisted.title = "New thread";
     await using screen = await render(header(persisted.title));
     await screen.getByRole("button", { name: "Thread actions for New thread" }).dblClick();
@@ -62,6 +61,7 @@ it.each(["blur", "Enter"] as const)(
 
     persisted.title = "Fix login redirect";
     await screen.rerender(header(persisted.title));
+    await act(() => headerRef.current!.startRename());
     openMenu.mockClear();
     const outside = screen.getByText("Outside rename");
     if (finish === "Enter") await userEvent.keyboard("{Enter}");

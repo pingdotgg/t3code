@@ -1333,7 +1333,7 @@ export default function ChatView(props: ChatViewProps) {
   // An embedded side chat has no panel; a stale maximized flag would hide its own column.
   const rightPanelMaximized =
     !embedded &&
-    !hidePanelForTitleRename &&
+    renamingTitle === null &&
     canMaximizeRightPanel &&
     rightPanelState.maximized === true;
   const inlineRightPanelOwnsTitleBar = rightPanelOpen && !shouldUsePlanSidebarSheet;
