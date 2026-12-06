@@ -30,8 +30,20 @@ export function ConnectionsRouteScreen() {
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
   const [expandedId, setExpandedId] = useState<EnvironmentId | null>(null);
+  const [draftUrls, setDraftUrls] = useState<Readonly<Partial<Record<EnvironmentId, string>>>>({});
   const handleToggle = (environmentId: EnvironmentId) => {
     setExpandedId((prev) => (prev === environmentId ? null : environmentId));
+  };
+  const handleDraftUrlChange = (environmentId: EnvironmentId, nextUrl: string | undefined) => {
+    setDraftUrls((prev) => {
+      if (nextUrl === undefined) {
+        if (!(environmentId in prev)) return prev;
+        const next = { ...prev };
+        delete next[environmentId];
+        return next;
+      }
+      return prev[environmentId] === nextUrl ? prev : { ...prev, [environmentId]: nextUrl };
+    });
   };
 
   return (
@@ -69,6 +81,8 @@ export function ConnectionsRouteScreen() {
               <LocalEnvironmentList
                 environments={pinnedEnvironments}
                 expandedId={expandedId}
+                draftUrls={draftUrls}
+                onDraftUrlChange={handleDraftUrlChange}
                 onToggle={handleToggle}
                 onReconnect={onReconnectEnvironment}
                 onRemove={onRemoveEnvironmentPress}
@@ -93,6 +107,8 @@ export function ConnectionsRouteScreen() {
               <LocalEnvironmentList
                 environments={unpinnedEnvironments}
                 expandedId={expandedId}
+                draftUrls={draftUrls}
+                onDraftUrlChange={handleDraftUrlChange}
                 onToggle={handleToggle}
                 onReconnect={onReconnectEnvironment}
                 onRemove={onRemoveEnvironmentPress}

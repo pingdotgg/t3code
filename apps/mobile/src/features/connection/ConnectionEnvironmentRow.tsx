@@ -57,6 +57,8 @@ export function ConnectionEnvironmentRow(props: {
   readonly onRemove: (environmentId: EnvironmentId) => void;
   readonly onSetEnabled: (environmentId: EnvironmentId, enabled: boolean) => void;
   readonly onSetPinned?: (environmentId: EnvironmentId, pinned: boolean) => void;
+  readonly draftUrl?: string | undefined;
+  readonly onDraftUrlChange?: (environmentId: EnvironmentId, url: string | undefined) => void;
   readonly onUpdate: (
     environmentId: EnvironmentId,
     updates: { readonly displayUrl: string },
@@ -64,7 +66,12 @@ export function ConnectionEnvironmentRow(props: {
 }) {
   const gt = useGT();
   const m = useMessages();
-  const [url, setUrl] = useState(props.environment.displayUrl);
+  const [localUrl, setLocalUrl] = useState(props.environment.displayUrl);
+  const url = props.draftUrl ?? localUrl;
+  const setUrl = (nextUrl: string) => {
+    setLocalUrl(nextUrl);
+    props.onDraftUrlChange?.(props.environment.environmentId, nextUrl);
+  };
   const serverConfig = useAtomValue(
     serverEnvironment.configValueAtom(props.environment.environmentId),
   );
@@ -89,10 +96,13 @@ export function ConnectionEnvironmentRow(props: {
     (props.environment.connectionState === "connecting" ||
       props.environment.connectionState === "reconnecting");
   const handleSave = async () => {
+    const trimmedUrl = url.trim();
     const result = await props.onUpdate(props.environment.environmentId, {
-      displayUrl: url.trim(),
+      displayUrl: trimmedUrl,
     });
     if (AsyncResult.isSuccess(result)) {
+      setLocalUrl(trimmedUrl);
+      props.onDraftUrlChange?.(props.environment.environmentId, undefined);
       props.onToggle();
       return;
     }
