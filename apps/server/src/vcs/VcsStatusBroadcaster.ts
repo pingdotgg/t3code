@@ -438,8 +438,8 @@ export const make = Effect.gen(function* () {
     });
   });
 
-  // Only full subscribers and direct reads show Changes totals. Command palette rows subscribe
-  // without remote status and skip them, which halves the git processes a burst of rows spawns.
+  // Command palette rows request neither remote status nor Changes totals, which halves
+  // the Git processes a burst of rows spawns.
   const branchChangesDemand = new Map<string, number>();
   const wantsBranchChanges = (cwd: string) => branchChangesDemand.has(cwd);
   const acquireBranchChangesDemand = (cwd: string) =>

@@ -746,7 +746,7 @@ describe("cached VCS refs", () => {
 
 describe("shared VCS status streams", () => {
   it.effect(
-    "hands off between local-only, full, and full-files status streams with at most one live subscription",
+    "hands off between local branch totals, full, and full-files status streams with at most one live subscription",
     () =>
       Effect.gen(function* () {
         const subscriptions: VcsStatusSubscriptionInput[] = [];
@@ -829,9 +829,15 @@ describe("shared VCS status streams", () => {
           environmentId: TARGET.environmentId,
           input: { cwd: "/repo", omitWorkingTreeFiles: false },
         });
+        const localBranchStatus = {
+          cwd: "/repo",
+          includeRemote: false,
+          includeBranchChanges: true,
+          omitWorkingTreeFiles: true,
+        };
         const localAtom = atoms.status({
           environmentId: TARGET.environmentId,
-          input: { cwd: "/repo", includeRemote: false },
+          input: localBranchStatus,
         });
         expect(explicitFullAtom).toBe(fullAtom);
 
@@ -880,9 +886,7 @@ describe("shared VCS status streams", () => {
         expect(
           yield* waitForStatus(localAtom, (value) => value.refName === "feature/row"),
         ).toMatchObject({ refName: "feature/row", aheadCount: 0 });
-        expect(subscriptions).toEqual([
-          { cwd: "/repo", includeRemote: false, omitWorkingTreeFiles: true },
-        ]);
+        expect(subscriptions).toEqual([localBranchStatus]);
         expect(liveStreams).toBe(1);
 
         // 2. Git actions opens: upgrades to full slim, immediately cancels the local stream, and keeps the cached value.
@@ -900,7 +904,7 @@ describe("shared VCS status streams", () => {
           yield* waitForStatus(localAtom, (value) => value.refName === "feature/full"),
         ).toMatchObject({ refName: "feature/full", aheadCount: 3 });
         expect(subscriptions).toEqual([
-          { cwd: "/repo", includeRemote: false, omitWorkingTreeFiles: true },
+          localBranchStatus,
           { cwd: "/repo", omitWorkingTreeFiles: true },
         ]);
         expect(liveStreams).toBe(1);
@@ -923,7 +927,7 @@ describe("shared VCS status streams", () => {
           workingTree: { files: [{ path: "a.ts", insertions: 2, deletions: 1 }] },
         });
         expect(subscriptions).toEqual([
-          { cwd: "/repo", includeRemote: false, omitWorkingTreeFiles: true },
+          localBranchStatus,
           { cwd: "/repo", omitWorkingTreeFiles: true },
           { cwd: "/repo", omitWorkingTreeFiles: false },
         ]);
@@ -945,7 +949,7 @@ describe("shared VCS status streams", () => {
           yield* waitForStatus(fullAtom, (value) => value.refName === "feature/full-after-commit"),
         ).toMatchObject({ refName: "feature/full-after-commit", aheadCount: 3 });
         expect(subscriptions).toEqual([
-          { cwd: "/repo", includeRemote: false, omitWorkingTreeFiles: true },
+          localBranchStatus,
           { cwd: "/repo", omitWorkingTreeFiles: true },
           { cwd: "/repo", omitWorkingTreeFiles: false },
           { cwd: "/repo", omitWorkingTreeFiles: true },
@@ -970,11 +974,11 @@ describe("shared VCS status streams", () => {
           yield* waitForStatus(localAtom, (value) => value.refName === "feature/local-only"),
         ).toMatchObject({ refName: "feature/local-only", aheadCount: 0 });
         expect(subscriptions).toEqual([
-          { cwd: "/repo", includeRemote: false, omitWorkingTreeFiles: true },
+          localBranchStatus,
           { cwd: "/repo", omitWorkingTreeFiles: true },
           { cwd: "/repo", omitWorkingTreeFiles: false },
           { cwd: "/repo", omitWorkingTreeFiles: true },
-          { cwd: "/repo", includeRemote: false, omitWorkingTreeFiles: true },
+          localBranchStatus,
         ]);
         expect(liveStreams).toBe(1);
         expect(maxLiveStreams).toBe(1);
@@ -990,11 +994,11 @@ describe("shared VCS status streams", () => {
           yield* waitForStatus(fullAtom, (value) => value.refName === "feature/full-again"),
         ).toMatchObject({ refName: "feature/full-again", aheadCount: 1 });
         expect(subscriptions).toEqual([
-          { cwd: "/repo", includeRemote: false, omitWorkingTreeFiles: true },
+          localBranchStatus,
           { cwd: "/repo", omitWorkingTreeFiles: true },
           { cwd: "/repo", omitWorkingTreeFiles: false },
           { cwd: "/repo", omitWorkingTreeFiles: true },
-          { cwd: "/repo", includeRemote: false, omitWorkingTreeFiles: true },
+          localBranchStatus,
           { cwd: "/repo", omitWorkingTreeFiles: true },
         ]);
 
@@ -1006,11 +1010,11 @@ describe("shared VCS status streams", () => {
             .then(() => Promise.resolve()),
         );
         expect(subscriptions).toEqual([
-          { cwd: "/repo", includeRemote: false, omitWorkingTreeFiles: true },
+          localBranchStatus,
           { cwd: "/repo", omitWorkingTreeFiles: true },
           { cwd: "/repo", omitWorkingTreeFiles: false },
           { cwd: "/repo", omitWorkingTreeFiles: true },
-          { cwd: "/repo", includeRemote: false, omitWorkingTreeFiles: true },
+          localBranchStatus,
           { cwd: "/repo", omitWorkingTreeFiles: true },
         ]);
         expect(liveStreams).toBe(1);
