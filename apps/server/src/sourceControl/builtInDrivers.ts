@@ -5,7 +5,9 @@ import type {
 } from "@t3tools/source-control-core/server/driver";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
+import * as Cache from "effect/Cache";
 import * as Context from "effect/Context";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
@@ -41,8 +43,10 @@ export function fromInstances(
   };
 }
 
+type DriverImport = () => Promise<{ readonly driver: SourceControlDriver }>;
+
 // Each driver is a large module graph, and most servers only ever talk to one host.
-const DRIVERS: Readonly<Record<string, () => Promise<{ readonly driver: SourceControlDriver }>>> = {
+const DRIVERS: Readonly<Record<string, DriverImport>> = {
   github: () => import("@t3tools/source-control-github/server/driver"),
   "cursor-origin": () => import("@t3tools/source-control-cursor-origin/server/driver"),
   gitlab: () => import("@t3tools/source-control-gitlab/server/driver"),
@@ -66,7 +70,7 @@ export const make = Effect.gen(function* () {
 
   const build = Effect.fn("SourceControlDrivers.build")(function* (
     kind: SourceControlProviderKind,
-    load: () => Promise<{ readonly driver: SourceControlDriver }>,
+    load: DriverImport,
   ) {
     const { driver } = yield* Effect.promise(load);
     // A driver's state lives as long as the server, but an abandoned build leaves nothing behind.
@@ -78,28 +82,32 @@ export const make = Effect.gen(function* () {
     loaded.set(kind, instance);
     return instance;
   });
-  const services = yield* Effect.context<Effect.Services<ReturnType<typeof build>>>();
+  const builds = yield* Cache.makeWith(
+    (driver: { readonly kind: SourceControlProviderKind; readonly load: DriverImport }) =>
+      build(driver.kind, driver.load),
+    {
+      capacity: Number.POSITIVE_INFINITY,
+      // A failed import or build is retried by the next request instead of lasting until restart.
+      timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero),
+    },
+  );
 
   const drivers = new Map(
-    yield* Effect.forEach(
-      sourceControlDefinitions.definitions.flatMap(({ kind }) => {
-        const load = DRIVERS[kind];
-        const flag = FLAGGED_DRIVERS[kind];
-        return load === undefined || (flag !== undefined && !flags[flag]) ? [] : [{ kind, load }];
-      }),
-      ({ kind, load }) =>
-        Effect.cached(build(kind, load).pipe(Effect.provideContext(services))).pipe(
-          Effect.map((instance) => [kind, instance] as const),
-        ),
-    ),
+    sourceControlDefinitions.definitions.flatMap(({ kind }) => {
+      const load = DRIVERS[kind];
+      const flag = FLAGGED_DRIVERS[kind];
+      return load === undefined || (flag !== undefined && !flags[flag])
+        ? []
+        : [[kind, { kind, load }] as const];
+    }),
   );
   const kinds = [...drivers.keys()];
 
   return SourceControlDrivers.of({
     kinds,
     get: Effect.fn("SourceControlDrivers.get")(function* (kind) {
-      const instance = drivers.get(kind);
-      return instance === undefined ? null : yield* instance;
+      const driver = drivers.get(kind);
+      return driver === undefined ? null : yield* Cache.get(builds, driver);
     }),
     loaded: () => kinds.flatMap((kind) => loaded.get(kind) ?? []),
   });

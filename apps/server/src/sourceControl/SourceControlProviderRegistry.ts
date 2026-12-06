@@ -158,6 +158,12 @@ function selectProviderContext(
   );
 }
 
+// A host asks to place a remote it claimed (Forgejo's login lookup), so only it is consulted.
+function claimingKind(remoteUrl: string): SourceControlProviderKind | undefined {
+  const kind = sourceControlDefinitions.recognizeRemote(remoteUrl)?.kind;
+  return kind === "unknown" ? undefined : kind;
+}
+
 // Failed probes are not cached, so cwd is irrelevant; equality ignores lookup, unlike Data.Class.
 class UnknownRemoteLookup {
   readonly key: string;
@@ -261,7 +267,10 @@ const makeRegistry = Effect.fn("makeSourceControlProviderRegistry")(function* (i
   readonly get: (
     kind: SourceControlProviderKind,
   ) => Effect.Effect<SourceControlProvider.SourceControlProvider["Service"] | null>;
-  readonly discoverySpecs: Effect.Effect<ReadonlyArray<SourceControlProviderDiscoverySpec>>;
+  /** One host's spec when `kind` is given, else every host's. */
+  readonly discoverySpecs: (
+    kind?: SourceControlProviderKind,
+  ) => Effect.Effect<ReadonlyArray<SourceControlProviderDiscoverySpec>>;
 }) {
   const config = yield* ServerConfig.ServerConfig;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
@@ -295,11 +304,13 @@ const makeRegistry = Effect.fn("makeSourceControlProviderRegistry")(function* (i
           unknownRemoteCache,
           new UnknownRemoteLookup(
             context,
-            input.discoverySpecs.pipe(
-              Effect.flatMap((specs) =>
-                refineUnknownRemoteProvider({ specs, process, cwd, context }),
+            input
+              .discoverySpecs(claimingKind(context.remoteUrl))
+              .pipe(
+                Effect.flatMap((specs) =>
+                  refineUnknownRemoteProvider({ specs, process, cwd, context }),
+                ),
               ),
-            ),
           ),
         ).pipe(Effect.map(({ provider }) => (provider ? { ...context, provider } : context)));
 
@@ -376,7 +387,7 @@ const makeRegistry = Effect.fn("makeSourceControlProviderRegistry")(function* (i
     resolve: Effect.fn("SourceControlProviderRegistry.resolve")(function (input) {
       return resolveHandle(input).pipe(Effect.map((handle) => handle.provider));
     }),
-    discover: input.discoverySpecs.pipe(
+    discover: input.discoverySpecs().pipe(
       Effect.flatMap((discoverySpecs) =>
         Effect.forEach(
           discoverySpecs,
@@ -409,7 +420,12 @@ export const makeWithProviders = Effect.fn("makeSourceControlProviderRegistryWit
     );
     return makeRegistry({
       get: (kind) => Effect.succeed(providers.get(kind) ?? null),
-      discoverySpecs: Effect.succeed(registrations.map((registration) => registration.discovery)),
+      discoverySpecs: (kind) =>
+        Effect.succeed(
+          registrations.flatMap((registration) =>
+            kind === undefined || registration.kind === kind ? [registration.discovery] : [],
+          ),
+        ),
     });
   },
 );
@@ -419,9 +435,10 @@ const make = Effect.gen(function* () {
   return yield* makeRegistry({
     get: (kind) =>
       drivers.get(kind).pipe(Effect.map((instance) => instance?.sourceControl ?? null)),
-    discoverySpecs: Effect.forEach(drivers.kinds, (kind) => drivers.get(kind)).pipe(
-      Effect.map((instances) => instances.flatMap((instance) => instance?.discovery ?? [])),
-    ),
+    discoverySpecs: (kind) =>
+      Effect.forEach(kind === undefined ? drivers.kinds : [kind], (kind) => drivers.get(kind)).pipe(
+        Effect.map((instances) => instances.flatMap((instance) => instance?.discovery ?? [])),
+      ),
   });
 });
 

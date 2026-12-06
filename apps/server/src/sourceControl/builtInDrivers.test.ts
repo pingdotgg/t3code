@@ -50,10 +50,12 @@ const layerTest = Layer.mergeAll(
 function setup() {
   const built: string[] = [];
   const closed: string[] = [];
+  const failing = new Set<string>();
   mock.make = (name) =>
     Effect.gen(function* () {
       const flags = yield* FeatureFlags.FeatureFlags;
       assert.isFalse(flags.tanstackSource);
+      if (failing.delete(name)) return yield* Effect.die(new Error(`${name} failed to load`));
       built.push(name);
       yield* Effect.addFinalizer(() =>
         Effect.sync(() => {
@@ -62,36 +64,41 @@ function setup() {
       );
       return fakeSourceControlDriverInstance(name);
     });
-  return { built, closed };
+  return { built, closed, failing };
 }
 
-it.effect("loads selected drivers once and exposes loaded instances in definition order", () => {
-  const { built, closed } = setup();
-  return Effect.gen(function* () {
-    const scope = yield* Scope.make();
-    const drivers = yield* BuiltInDrivers.make.pipe(Effect.provideService(Scope.Scope, scope));
-    assert.deepStrictEqual(
-      drivers.kinds,
-      sourceControlDefinitions.definitions
-        .map(({ kind }) => kind)
-        .filter((kind) => kind !== "tanstack-source"),
-    );
-    assert.deepStrictEqual(drivers.loaded(), []);
-    assert.strictEqual(yield* drivers.get(kind("tanstack-source")), null);
-    assert.strictEqual(yield* drivers.get(kind("missing")), null);
-    assert.deepStrictEqual(built, []);
-    const gitlab = yield* drivers.get(kind("gitlab"));
-    const [first, second] = yield* Effect.all(
-      [drivers.get(kind("github")), drivers.get(kind("github"))],
-      { concurrency: "unbounded" },
-    );
-    assert.ok(first);
-    assert.ok(gitlab);
-    assert.strictEqual(first, second);
-    assert.deepStrictEqual(built, ["gitlab", "github"]);
-    assert.deepStrictEqual(drivers.loaded(), [first, gitlab]);
-    assert.deepStrictEqual(closed, []);
-    yield* Scope.close(scope, Exit.void);
-    assert.deepStrictEqual(closed.sort(), ["github", "gitlab"]);
-  }).pipe(Effect.provide(layerTest));
-});
+it.effect(
+  "loads selected drivers once, retries failed loads, and exposes loaded instances in order",
+  () => {
+    const { built, closed, failing } = setup();
+    return Effect.gen(function* () {
+      const scope = yield* Scope.make();
+      const drivers = yield* BuiltInDrivers.make.pipe(Effect.provideService(Scope.Scope, scope));
+      assert.deepStrictEqual(
+        drivers.kinds,
+        sourceControlDefinitions.definitions
+          .map(({ kind }) => kind)
+          .filter((kind) => kind !== "tanstack-source"),
+      );
+      assert.deepStrictEqual(drivers.loaded(), []);
+      assert.strictEqual(yield* drivers.get(kind("tanstack-source")), null);
+      assert.strictEqual(yield* drivers.get(kind("missing")), null);
+      assert.deepStrictEqual(built, []);
+      failing.add("gitlab");
+      assert.isTrue(Exit.hasDies(yield* Effect.exit(drivers.get(kind("gitlab")))));
+      const gitlab = yield* drivers.get(kind("gitlab"));
+      const [first, second] = yield* Effect.all(
+        [drivers.get(kind("github")), drivers.get(kind("github"))],
+        { concurrency: "unbounded" },
+      );
+      assert.ok(first);
+      assert.ok(gitlab);
+      assert.strictEqual(first, second);
+      assert.deepStrictEqual(built, ["gitlab", "github"]);
+      assert.deepStrictEqual(drivers.loaded(), [first, gitlab]);
+      assert.deepStrictEqual(closed, []);
+      yield* Scope.close(scope, Exit.void);
+      assert.deepStrictEqual(closed.sort(), ["github", "gitlab"]);
+    }).pipe(Effect.provide(layerTest));
+  },
+);
