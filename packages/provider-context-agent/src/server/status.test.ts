@@ -222,8 +222,11 @@ describe("context-agent usage limits", () => {
 });
 
 describe("context-agent status", () => {
-  /** An app on a compatible endpoint, with Claude signed in and ChatGPT signed out. */
-  const app = (quota: { readonly status: number; readonly body: object }) => {
+  /**
+   * An app on a compatible endpoint, with Claude signed in and ChatGPT signed out. Without a
+   * release it is an app older than `/api/version`.
+   */
+  const app = (quota: { readonly status: number; readonly body: object }, release?: string) => {
     const asked: Array<string> = [];
     const client = HttpClient.make((request) => {
       const url = new URL(request.url);
@@ -238,6 +241,8 @@ describe("context-agent status", () => {
           return json({ _tag: "compatible-endpoint", accounts: [{ id: "local", label: "Local" }] });
         case "/api/accounts/quota":
           return json(quota.body, quota.status);
+        case "/api/version":
+          return release === undefined ? json({}, 404) : json({ release });
         case "/api/models":
           return provider === "anthropic"
             ? json({
@@ -273,27 +278,31 @@ describe("context-agent status", () => {
 
   it.effect("shows the quota of a signed-in subscription the app is not running on", () =>
     Effect.gen(function* () {
-      const { client, asked } = app({
-        status: 200,
-        body: {
-          provider: "anthropic",
-          checkedAt,
-          accounts: [
-            {
-              accountId: "profile",
-              label: "Profile",
-              selected: true,
-              quota: {
-                _tag: "observed",
-                windows: [window("five_hour", 14, 18_000)],
-                observedAt: checkedAt,
+      const { client, asked } = app(
+        {
+          status: 200,
+          body: {
+            provider: "anthropic",
+            checkedAt,
+            accounts: [
+              {
+                accountId: "profile",
+                label: "Profile",
+                selected: true,
+                quota: {
+                  _tag: "observed",
+                  windows: [window("five_hour", 14, 18_000)],
+                  observedAt: checkedAt,
+                },
               },
-            },
-          ],
+            ],
+          },
         },
-      });
+        "1.2.3",
+      );
       const provider = yield* check(client);
       assert.strictEqual(provider.status, "ready");
+      assert.strictEqual(provider.version, "1.2.3");
       assert.deepEqual(
         provider.usageLimits?.windows.map((usage) => [usage.id, usage.modelIds]),
         [["anthropic.five_hour", ["claude-opus-5-5"]]],
@@ -312,6 +321,8 @@ describe("context-agent status", () => {
       assert.strictEqual(provider.status, "ready");
       assert.strictEqual(provider.auth.status, "authenticated");
       assert.strictEqual(provider.message, undefined);
+      // An app that does not name its release still runs.
+      assert.strictEqual(provider.version, null);
       assert.deepEqual(provider.usageLimits?.unavailable, {
         reason: "probeFailed",
         message: "The context-agent app could not read the Claude usage limits.",
