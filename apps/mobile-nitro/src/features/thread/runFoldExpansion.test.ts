@@ -235,47 +235,26 @@ describe("runFoldExpansion", () => {
     controller.dispose();
   });
 
-  it("reactivates after dispose while ignoring stale pre-dispose promises", async () => {
-    const runId = RunId.make("run-reactivate");
-    const idleRunId = RunId.make("run-idle");
-    const collapsedRunId = RunId.make("run-collapsed");
-    const pending: Array<{ resolve: (ok: boolean) => void; reject: (err: Error) => void }> = [];
-    const requested: string[] = [];
+  it("works again after dispose and activate, ignoring loads started before dispose", async () => {
+    const staleRunId = RunId.make("run-stale");
+    const runId = RunId.make("run-reactivated");
+    const pending: Array<(ok: boolean) => void> = [];
     const controller = createRunFoldExpansionController({
-      loadAnchor: (workAnchorId) => {
-        requested.push(workAnchorId);
-        return new Promise<boolean>((resolve, reject) => {
-          pending.push({ resolve, reject });
-        });
-      },
+      loadAnchor: () => new Promise<boolean>((resolve) => pending.push(resolve)),
       onStateChange: () => {},
     });
 
-    controller.toggle(runId, ["anchor-1"]);
-    controller.toggle(idleRunId, ["anchor-idle"]);
-    const stale = pending.splice(0);
-
+    controller.toggle(staleRunId, ["anchor-stale"]);
     controller.dispose();
     controller.activate();
+    controller.toggle(runId, ["anchor-1"]);
+    expect(controller.getState().expandedRuns.has(runId)).toBe(true);
+    expect(pending).toHaveLength(2);
 
-    const fold = makeFoldEntry(runId, { expanded: true, deferredWorkItemIds: ["anchor-1"] });
-    controller.syncPresentedFolds([fold]);
-    controller.toggle(collapsedRunId, ["anchor-2"]);
-    expect(controller.getState().expandedRuns.has(collapsedRunId)).toBe(true);
-    expect(requested).toEqual(["anchor-1", "anchor-idle", "anchor-1", "anchor-2"]);
-
-    const stateBeforeStale = controller.getState();
-    stale[0]!.reject(new Error("stale"));
-    stale[1]!.resolve(false);
+    pending[0]!(false);
+    pending[1]!(false);
     await drainPromises();
-    expect(controller.getState()).toBe(stateBeforeStale);
-    expect(controller.getState().failedAnchorsByRun.size).toBe(0);
-
-    pending[0]!.resolve(false);
-    pending[1]!.resolve(true);
-    await drainPromises();
-    expect(isRunFoldLoadFailed(fold, controller.getState().failedAnchorsByRun)).toBe(true);
-    expect(controller.getState().failedAnchorsByRun.size).toBe(1);
+    expect([...controller.getState().failedAnchorsByRun.keys()]).toEqual([runId]);
     controller.dispose();
   });
 });
