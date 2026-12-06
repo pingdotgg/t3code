@@ -183,13 +183,14 @@ function mapStatusToIcalStatus(
   return "CONFIRMED";
 }
 
-// Preserve imported calendar identities. Only additional environments sharing a UID get a suffix.
-function resolveUidIds(
+// Preserve imported identities; generated UIDs use a domain no legacy ID can produce.
+function resolveUids(
   events: ReadonlyArray<IcalWorklogEventInput>,
   localEnvironmentIds: ReadonlyArray<string>,
+  uidDomain: string,
 ): ReadonlyArray<string> {
   const ids = events.map((event) => event.id.replace(/[^a-zA-Z0-9._:-]/g, "-"));
-  const occupied = new Set(ids);
+  const uids = ids.map((id) => `${id}@${uidDomain}`);
   const local = new Set(localEnvironmentIds);
   const groups = new Map<string, Array<number>>();
   for (const [index, event] of events.entries()) {
@@ -216,15 +217,10 @@ function resolveUidIds(
       for (let i = 0; i < environmentId.length; i++) {
         encoded += environmentId.charCodeAt(i).toString(16).padStart(4, "0");
       }
-      const base = `${id}:env:${encoded}`;
-      let candidate = base;
-      let suffix = 1;
-      while (occupied.has(candidate)) candidate = `${base}:${suffix++}`;
-      occupied.add(candidate);
-      ids[index] = candidate;
+      uids[index] = `${id}:env:${encoded}@env.${uidDomain}`;
     }
   }
-  return ids;
+  return uids;
 }
 
 export function generateWorklogIcalFeed(
@@ -235,7 +231,7 @@ export function generateWorklogIcalFeed(
   const calendarName = options?.calendarName ?? "T3 Code Agent Worklog";
   const uidDomain = options?.uidDomain ?? "t3.codes";
   const dtStamp = formatIcalUtcDateTime(options?.generatedAt ?? "2026-01-01T00:00:00.000Z");
-  const uidIds = resolveUidIds(events, options?.localEnvironmentIds ?? []);
+  const uids = resolveUids(events, options?.localEnvironmentIds ?? [], uidDomain);
 
   const rawLines: Array<string> = [
     "BEGIN:VCALENDAR",
@@ -259,10 +255,9 @@ export function generateWorklogIcalFeed(
     const categories = buildCategoriesList(event)
       .map((cat) => escapeIcalText(cat))
       .join(",");
-    const sanitizedUidId = uidIds[index]!;
 
     rawLines.push("BEGIN:VEVENT");
-    rawLines.push(`UID:${sanitizedUidId}@${uidDomain}`);
+    rawLines.push(`UID:${uids[index]!}`);
     rawLines.push(`DTSTAMP:${dtStamp}`);
     rawLines.push(`DTSTART:${formatIcalUtcDateTime(event.startedAt)}`);
     rawLines.push(`DTEND:${formatIcalUtcDateTime(event.endedAt)}`);

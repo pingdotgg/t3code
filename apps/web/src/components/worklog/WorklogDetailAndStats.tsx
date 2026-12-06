@@ -4,6 +4,7 @@ import {
   generateWorklogIcalFeed,
 } from "@t3tools/shared/icalGenerator.core";
 import {
+  getWorklogBlockCalendarId,
   type MergedWorklogCoreBlock,
   type WorklogDaySlice,
 } from "@t3tools/shared/worklogGrouping.core";
@@ -421,7 +422,8 @@ export function WorklogIcalDialog(props: WorklogIcalDialogProps) {
   const handleDownloadIcs = () => {
     const ics = generateWorklogIcalFeed(
       props.blocks.map((block) => ({
-        id: block.id,
+        id: getWorklogBlockCalendarId(block),
+        environmentId: block.environmentId,
         provider: block.provider,
         title: block.title,
         startedAt: block.startedAt,

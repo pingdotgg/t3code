@@ -29,6 +29,7 @@ import {
   groupWorklogEntries,
   summarizeWorklogByDay,
   type DailyWorklogDurationSummary,
+  getWorklogBlockCalendarId,
   type MergedWorklogCoreBlock,
   type WorklogCoreEntry,
   type WorklogDaySlice,
@@ -911,7 +912,7 @@ export const make = Effect.fn("WorklogService.make")(function* (config?: Worklog
 
     const icsText = generateWorklogIcalFeed(
       coreBlocks.map((block) => ({
-        id: block.id,
+        id: getWorklogBlockCalendarId(block),
         environmentId: block.environmentId,
         provider: block.provider,
         title: block.title,

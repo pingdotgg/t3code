@@ -341,6 +341,23 @@ export function deduplicateWorklogEntries(
   };
 }
 
+// Calendar subscribers retain the identity used before environment-scoped UI selection.
+export function getWorklogBlockCalendarId(block: MergedWorklogCoreBlock): string {
+  const firstEntryId = block.entryIds[0]!;
+  return block.entryIds.length === 1
+    ? firstEntryId
+    : `merged:${firstEntryId}:${block.entryIds.length}`;
+}
+
+export function getWorklogBlockEntries<
+  T extends { readonly id: string; readonly environmentId: string },
+>(entries: ReadonlyArray<T>, block: MergedWorklogCoreBlock): ReadonlyArray<T> {
+  const entryIds = new Set(block.entryIds);
+  return entries.filter(
+    (entry) => entry.environmentId === block.environmentId && entryIds.has(entry.id),
+  );
+}
+
 function buildBlockFromCluster(
   cluster: ReadonlyArray<{
     readonly entry: WorklogCoreEntry;
@@ -402,8 +419,7 @@ function buildBlockFromCluster(
 
   const durationMs = Math.max(0, maxEndMs - minStartMs);
   const activeDurationMs = calculateMergedIntervalDurationMs(intervals);
-  const blockId =
-    cluster.length === 1 ? first.entry.id : `merged:${first.entry.id}:${cluster.length}`;
+  const blockId = JSON.stringify([first.entry.environmentId, first.entry.id, cluster.length]);
 
   return {
     id: blockId,
