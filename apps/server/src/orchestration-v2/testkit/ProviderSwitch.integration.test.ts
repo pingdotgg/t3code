@@ -1029,18 +1029,22 @@ describe("orchestration v2 provider switching", () => {
           );
           denied = false;
           yield* record(CLAUDE_MODEL_SELECTION.instanceId, "original", Effect.succeed(false));
+          yield* send("New reply", true);
+          const newReply = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
+            (run) => run.userMessageId === MessageId.make("New reply"),
+          )!;
+          assert.equal(newReply.status, "queued");
+          assert.notStrictEqual(newReply.queueHeld, true);
           yield* Deferred.succeed(release, undefined);
           yield* orchestrator.streamStoredEvents.pipe(
             Stream.filter(
               ({ event }) =>
                 event.type === "run.updated" &&
-                event.runId === before[0]!.id &&
+                event.runId === newReply.id &&
                 event.payload.status === "completed",
             ),
             Stream.runHead,
           );
-          yield* worker.drain();
-          yield* send("New reply", false);
           yield* worker.drain();
           assert.isTrue((yield* Ref.get(turns)).some((turn) => turn.text === "New reply"));
           assert.equal(
