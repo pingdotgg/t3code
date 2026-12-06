@@ -283,17 +283,25 @@ class GlobalVoiceSession {
     }
   }
 
-  private startRecordingActivity(): void {
-    getNativeVoice().setKeepAwake(true);
-    this.sampleRecording();
-    this.meteringTimer = setInterval(() => this.sampleRecording(), METERING_INTERVAL_MS);
-  }
-
-  private stopRecordingActivity(): void {
+  private clearMeteringTimer(): void {
     if (this.meteringTimer !== null) {
       clearInterval(this.meteringTimer);
       this.meteringTimer = null;
     }
+  }
+
+  private startRecordingActivity(): void {
+    if (this.controller?.currentState.phase !== "recording") return;
+    this.clearMeteringTimer();
+    getNativeVoice().setKeepAwake(true);
+    this.sampleRecording();
+    if (this.controller?.currentState.phase === "recording" && this.meteringTimer === null) {
+      this.meteringTimer = setInterval(() => this.sampleRecording(), METERING_INTERVAL_MS);
+    }
+  }
+
+  private stopRecordingActivity(): void {
+    this.clearMeteringTimer();
     getNativeVoice().setKeepAwake(false);
   }
 
