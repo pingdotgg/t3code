@@ -849,6 +849,8 @@ describe("EnvironmentRegistry", () => {
           expect(yield* entry(first)).toBeUndefined();
 
           yield* registry.removeRelayEnvironments();
+          // The listing from before the sign-out is still in memory and must not save again.
+          yield* SubscriptionRef.update(state, (current) => ({ ...current }));
           yield* list(discovered(first));
           yield* saved(first);
           expect(yield* entry(second)).toBeUndefined();

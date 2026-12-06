@@ -74,47 +74,43 @@ export const watchDiscoveredCompatibility = Effect.fn("connection.watchDiscovere
 
 /**
  * Saves every compatible environment the T3 Connect account lists, so a signed-in client
- * connects to all of them. Each one is offered once per listing: the sign-out cleanup removes
- * them while the last listing is still in memory, and must not see them saved again.
+ * connects to all of them. A listing saves only in the relay generation it started in, so a
+ * listing still in memory does not undo the sign-out cleanup.
  */
 export const adoptDiscoveredEnvironments = Effect.fn("connection.adoptDiscoveredEnvironments")(
   function* () {
     const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
     const discovery = yield* RelayEnvironmentDiscovery.RelayEnvironmentDiscovery;
-    const offered = new Set<string>();
+    let generation = yield* registry.relayGeneration;
     // Discovery lists only on request, and nothing else asks before a settings page opens.
     yield* discovery.refresh.pipe(Effect.forkScoped);
     yield* SubscriptionRef.changes(discovery.state).pipe(
       Stream.runForEach(
         Effect.fnUntraced(function* (current) {
           if (!current.listed) {
-            offered.clear();
+            generation = yield* registry.relayGeneration;
             return;
           }
           const saved = yield* SubscriptionRef.get(registry.entries);
           for (const { environment, availability, status } of current.environments.values()) {
             const environmentId = environment.environmentId;
-            if (offered.has(environmentId)) continue;
-            if (saved.has(environmentId)) {
-              offered.add(environmentId);
-              continue;
-            }
-            // An incompatible host is offered again when a later health check accepts it.
+            // A machine saved over another route gets no T3 Connect route. An incompatible host
+            // is saved when a later health check accepts it.
             const descriptor = Option.getOrUndefined(status)?.descriptor;
             if (
+              saved.has(environmentId) ||
               availability === "checking" ||
               (descriptor !== undefined &&
                 orchestrationProtocolCompatibilityError(descriptor) !== null)
             ) {
               continue;
             }
-            offered.add(environmentId);
             yield* registry
               .register(
                 new RelayConnectionRegistration({
                   target: new RelayConnectionTarget({ environmentId, label: environment.label }),
                 }),
-                { adopt: true },
+                { adopt: generation },
               )
               .pipe(
                 Effect.catch((error) =>
@@ -161,12 +157,15 @@ export function layerWithOptions(options: ConnectionLayerOptions) {
       yield* watchDiscoveredCompatibility().pipe(Effect.forkScoped);
       yield* registry.start;
       // Platform environments are applied first, or this machine's own environment, which the
-      // account also lists, would be saved as a T3 Connect one.
+      // account also lists, would be saved as a T3 Connect one. An empty scan is a local
+      // backend that has not answered yet; a client with no local backend ends the stream.
       const platformApplied = yield* Deferred.make<void>();
       const markPlatformApplied = Deferred.succeed(platformApplied, undefined);
       yield* platformSource.registrations.pipe(
         Stream.runForEach((registrations) =>
-          registry.reconcilePlatform(registrations).pipe(Effect.andThen(markPlatformApplied)),
+          registry
+            .reconcilePlatform(registrations)
+            .pipe(Effect.andThen(registrations.length > 0 ? markPlatformApplied : Effect.void)),
         ),
         Effect.ensuring(markPlatformApplied),
         Effect.forkScoped,
