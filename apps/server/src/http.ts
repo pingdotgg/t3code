@@ -201,30 +201,64 @@ const readBoundedFile = Effect.fn("readBoundedFile")(function* (filePath: string
   return bytes;
 });
 
+const bytesOrHeadResponse = (
+  body: Uint8Array,
+  headers: Record<string, string>,
+  method: "GET" | "HEAD",
+  contentType?: string,
+) =>
+  method === "HEAD"
+    ? HttpServerResponse.stream(Stream.empty, {
+        status: 200,
+        headers,
+        contentLength: body.byteLength,
+        ...(contentType !== undefined ? { contentType } : {}),
+      })
+    : HttpServerResponse.uint8Array(body, {
+        headers,
+        ...(contentType !== undefined ? { contentType } : {}),
+      });
+
 const filePreviewHashedResponse = Effect.fn("filePreviewHashedResponse")(function* (
   body: Uint8Array,
   headers: Record<string, string>,
   method: "GET" | "HEAD",
   ifNoneMatch: string | undefined,
-  options?: { readonly acceptRanges?: boolean },
+  options?: { readonly acceptRanges?: boolean; readonly rangeHeader?: string },
 ) {
   const digest = yield* Digest.Digest;
   const hash = yield* digest.digestHex(Digest.sha256, body);
   const etag = `W/"fp-${hash.slice(0, 32)}"`;
-  headers.ETag = etag;
   if (matchesIfNoneMatch(ifNoneMatch, etag)) {
     return HttpServerResponse.empty({
       status: 304,
-      headers: { ...headers, Vary: "Accept-Encoding" },
+      headers: { ...headers, ETag: etag, Vary: "Accept-Encoding" },
     });
   }
   if (options?.acceptRanges) {
     headers["Accept-Ranges"] = "bytes";
   }
-  headers["Content-Length"] = String(body.byteLength);
-  return method === "HEAD"
-    ? HttpServerResponse.empty({ status: 200, headers })
-    : HttpServerResponse.uint8Array(body, { headers });
+  if (options?.rangeHeader) {
+    const range = assetByteRange(options.rangeHeader, BigInt(body.byteLength));
+    if (range?._tag === "Unsatisfiable") {
+      return HttpServerResponse.empty({
+        status: 416,
+        headers: { ...headers, "Content-Range": `bytes */${body.byteLength}` },
+      });
+    }
+    if (range?._tag === "Range") {
+      const start = Number(range.offset);
+      return HttpServerResponse.uint8Array(
+        body.subarray(start, start + Number(range.bytesToRead)),
+        {
+          status: 206,
+          headers: { ...headers, "Content-Range": range.contentRange },
+        },
+      );
+    }
+  }
+  headers.ETag = etag;
+  return bytesOrHeadResponse(body, headers, method);
 });
 
 export const assetFileResponse = Effect.fn("assetFileResponse")(function* (
@@ -274,10 +308,7 @@ export const assetFileResponse = Effect.fn("assetFileResponse")(function* (
     const body = new TextEncoder().encode(
       proof === undefined || isFrameNavigation ? injectMcpAppDocumentBootstrap(html, proof) : html,
     );
-    headers["Content-Length"] = String(body.byteLength);
-    return method === "HEAD"
-      ? HttpServerResponse.empty({ status: 200, headers })
-      : HttpServerResponse.uint8Array(body, { headers });
+    return bytesOrHeadResponse(body, headers, method);
   }
   const isFilePreviewHtml =
     isFilePreview && !asset.download && headers["Content-Type"] === "text/html; charset=utf-8";
@@ -302,7 +333,9 @@ export const assetFileResponse = Effect.fn("assetFileResponse")(function* (
     !asset.download &&
     headers["Content-Type"] === "text/html; charset=utf-8"
   ) {
-    if (method === "HEAD") return HttpServerResponse.empty({ status: 200, headers });
+    if (method === "HEAD") {
+      return HttpServerResponse.stream(Stream.empty, { status: 200, headers });
+    }
     const fs = yield* FileSystem.FileSystem;
     return HttpServerResponse.stream(
       fs
@@ -320,7 +353,13 @@ export const assetFileResponse = Effect.fn("assetFileResponse")(function* (
   }
   const hasRangeRequest = method === "GET" && Boolean(rangeHeader) && ifRangeHeader === undefined;
   const isAudioOrVideo = isMedia || /^(?:audio|video)\//i.test(headers["Content-Type"] ?? "");
-  if (isFilePreview && !isFilePreviewHtml && !mediaFile && !isAudioOrVideo && !hasRangeRequest) {
+  if (
+    isFilePreview &&
+    !isFilePreviewHtml &&
+    !mediaFile &&
+    !isAudioOrVideo &&
+    (!hasRangeRequest || conditionalHeaders?.ifNoneMatch !== undefined)
+  ) {
     // Workspace dependencies share a signed URL across edits; hash bounded bytes instead of relying on size/mtime.
     const bytes = yield* readBoundedFile(asset.path, FILE_PREVIEW_ETAG_MAX_BYTES);
     if (bytes !== null) {
@@ -329,7 +368,10 @@ export const assetFileResponse = Effect.fn("assetFileResponse")(function* (
         headers,
         method,
         conditionalHeaders?.ifNoneMatch,
-        { acceptRanges: true },
+        {
+          acceptRanges: true,
+          ...(hasRangeRequest && rangeHeader !== undefined ? { rangeHeader } : {}),
+        },
       );
     }
   }
@@ -347,14 +389,8 @@ export const assetFileResponse = Effect.fn("assetFileResponse")(function* (
         headers.ETag = weakFileEtag(fileInfo.size, modifiedAt.getTime());
       }
     }
-    if (
-      matchesConditionalHeaders({
-        ifNoneMatch: conditionalHeaders?.ifNoneMatch,
-        ifModifiedSince: conditionalHeaders?.ifModifiedSince,
-        etag: headers.ETag,
-        lastModified: headers["Last-Modified"],
-      })
-    ) {
+    // Same-second overwrites share HTTP-date precision; only revalidate signed files with ETag.
+    if (matchesIfNoneMatch(conditionalHeaders?.ifNoneMatch, headers.ETag)) {
       return HttpServerResponse.empty({
         status: 304,
         headers: { ...headers, Vary: "Accept-Encoding" },
@@ -389,7 +425,7 @@ export const assetFileResponse = Effect.fn("assetFileResponse")(function* (
     const size = bytesToRead ?? mediaInfo.size;
     headers["Content-Length"] = String(size);
     if (method === "HEAD" || size === 0n) {
-      return HttpServerResponse.empty({ status, headers });
+      return HttpServerResponse.stream(Stream.empty, { status, headers });
     }
     const body = streamMediaFile(mediaFile, offset, size);
     if (!body) {
@@ -695,20 +731,12 @@ export const layerAssetRoute = HttpRouter.add(
           headers: { ...headers, vary: "Accept-Encoding" },
         });
       }
-      if (request.method === "HEAD") {
-        return HttpServerResponse.empty({
-          status: 200,
-          headers: {
-            ...headers,
-            "content-type": asset.mimeType,
-            "content-length": String(asset.bytes.byteLength),
-          },
-        });
-      }
-      return HttpServerResponse.uint8Array(asset.bytes, {
-        contentType: asset.mimeType,
+      return bytesOrHeadResponse(
+        asset.bytes,
         headers,
-      });
+        request.method === "HEAD" ? "HEAD" : "GET",
+        asset.mimeType,
+      );
     }
     if (asset.kind === "source-control-media") {
       return yield* sourceControlMediaResponse(asset, request.headers).pipe(

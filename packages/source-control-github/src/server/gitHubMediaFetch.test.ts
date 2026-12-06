@@ -275,6 +275,25 @@ describe("GitHubMediaFetch", () => {
         });
         expect(lfs?.status).toBe(304);
         expect(lfs?.headers.etag).toBe('"lfs-v1"');
+        expect(seen.slice(-2)).toEqual([
+          {
+            url: "https://raw.githubusercontent.com/owner/repo/HEAD/art/lfs.png",
+            authorization: "Bearer signed-in",
+            ifNoneMatch: '"lfs-v1"',
+          },
+          {
+            url: "https://media.githubusercontent.com/media/owner/repo/HEAD/art/lfs.png",
+            authorization: "Bearer signed-in",
+            ifNoneMatch: '"lfs-v1"',
+          },
+        ]);
+
+        const lfsChanged = yield* fetchMedia({
+          url: "https://raw.githubusercontent.com/owner/repo/HEAD/art/lfs.png",
+          headers: { "if-none-match": '"lfs-v0"' },
+        });
+        expect(lfsChanged?.status).toBe(200);
+        expect(lfsChanged?.headers["content-type"]).toBe("image/png");
       }).pipe(
         Effect.provide(
           Layer.merge(
@@ -321,7 +340,12 @@ describe("GitHubMediaFetch", () => {
               return respond(pointer, { headers: { "content-type": "text/plain; charset=utf-8" } });
             }
             if (url.hostname === "media.githubusercontent.com") {
-              return respond(null, { status: 304, headers: { etag: '"lfs-v1"' } });
+              return request.headers["if-none-match"] === '"lfs-v1"'
+                ? respond(null, { status: 304, headers: { etag: '"lfs-v1"' } })
+                : respond("lfs-image", {
+                    status: 200,
+                    headers: { "content-type": "image/png", etag: '"lfs-v1"' },
+                  });
             }
             return respond(null, { status: 304, headers: { etag: '"raw-v1"' } });
           }),

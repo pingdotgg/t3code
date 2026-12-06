@@ -712,6 +712,9 @@ describe("asset conditional requests", () => {
       const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-asset-304-" });
       const filePath = path.join(directory, "photo.png");
       const firstModified = DateTime.toDateUtc(DateTime.makeUnsafe("2026-01-10T00:00:00.000Z"));
+      const sameSecondModified = DateTime.toDateUtc(
+        DateTime.makeUnsafe("2026-01-10T00:00:00.500Z"),
+      );
       const secondModified = DateTime.toDateUtc(DateTime.makeUnsafe("2026-01-11T00:00:00.000Z"));
       yield* fs.writeFileString(filePath, "png-bytes-v1");
       yield* fs.utimes(filePath, firstModified, firstModified);
@@ -741,7 +744,7 @@ describe("asset conditional requests", () => {
           { ifNoneMatch: etag!.replace(/^W\//, "") },
           { ifNoneMatch: `"other", ${etag!}` },
           { ifNoneMatch: "*" },
-          { ifModifiedSince: lastModified! },
+          { ifNoneMatch: etag!, ifModifiedSince: lastModified! },
         ]) {
           // Matching conditional headers take precedence over Range requests (RFC 9110 §13.2.2).
           const unchanged = HttpServerResponse.toWeb(
@@ -761,6 +764,15 @@ describe("asset conditional requests", () => {
           expect(yield* Effect.promise(() => unchanged.text())).toBe("");
         }
 
+        // Date-only If-Modified-Since does not return 304 for signed files, avoiding stale same-second overwrites.
+        const dateOnly = HttpServerResponse.toWeb(
+          yield* assetFileResponse(yield* openAsset, undefined, undefined, "GET", false, {
+            ifModifiedSince: lastModified!,
+          }),
+        );
+        expect(dateOnly.status).toBe(200);
+        expect(yield* Effect.promise(() => dateOnly.text())).toBe("png-bytes-v1");
+
         // If-None-Match mismatch takes precedence over matching If-Modified-Since.
         const mismatched = HttpServerResponse.toWeb(
           yield* assetFileResponse(yield* openAsset, undefined, undefined, "GET", false, {
@@ -770,6 +782,21 @@ describe("asset conditional requests", () => {
         );
         expect(mismatched.status).toBe(200);
         expect(yield* Effect.promise(() => mismatched.text())).toBe("png-bytes-v1");
+
+        // Same-second overwrite keeps the same HTTP-date Last-Modified; date-only requests still receive fresh bytes.
+        yield* fs.writeFileString(filePath, "png-bytes-same-second");
+        yield* fs.utimes(filePath, sameSecondModified, sameSecondModified);
+        const sameSecondDateOnly = HttpServerResponse.toWeb(
+          yield* assetFileResponse(yield* openAsset, undefined, undefined, "GET", false, {
+            ifModifiedSince: lastModified!,
+          }),
+        );
+        expect(sameSecondDateOnly.status).toBe(200);
+        expect(sameSecondDateOnly.headers.get("last-modified")).toBe(lastModified);
+        expect(sameSecondDateOnly.headers.get("etag")).not.toBe(etag);
+        expect(yield* Effect.promise(() => sameSecondDateOnly.text())).toBe(
+          "png-bytes-same-second",
+        );
 
         // Changing the file invalidates the ETag and returns 200 with updated bytes.
         yield* fs.writeFileString(filePath, "png-bytes-version-2");
@@ -1097,7 +1124,26 @@ describe("asset conditional requests", () => {
         expect(unchangedV2.headers.get("etag")).toBe(etagV2);
         expect(yield* Effect.promise(() => unchangedV2.text())).toBe("");
 
-        // Byte-range requests on file-preview dependencies remain 206/416 and honor If-Range fallback.
+        // If-None-Match takes precedence over Range on bounded file-preview dependencies (RFC 9110 §13.2.2).
+        for (const range of ["bytes=11-14", "bytes=15-"] as const) {
+          const rangeUnchanged = HttpServerResponse.toWeb(
+            yield* assetFileResponse(
+              { path: style, renderIntent: "file-preview" },
+              range,
+              undefined,
+              "GET",
+              false,
+              { ifNoneMatch: etagV2! },
+            ),
+          );
+          expect(rangeUnchanged.status).toBe(304);
+          expect(rangeUnchanged.headers.get("etag")).toBe(etagV2);
+          expect(rangeUnchanged.headers.get("content-range")).toBeNull();
+          expect(rangeUnchanged.headers.get("vary")).toBe("Accept-Encoding");
+          expect(yield* Effect.promise(() => rangeUnchanged.text())).toBe("");
+        }
+
+        // Byte-range requests with mismatched ETag or without validators remain 206/416 and honor If-Range fallback.
         const partial = HttpServerResponse.toWeb(
           yield* assetFileResponse(
             { path: style, renderIntent: "file-preview" },
@@ -1127,16 +1173,21 @@ describe("asset conditional requests", () => {
         expect(ifRangeFallback.headers.get("etag")).toBe(etagV2);
         expect(yield* Effect.promise(() => ifRangeFallback.text())).toBe("body{color:tan}");
 
-        const unsatisfiable = HttpServerResponse.toWeb(
-          yield* assetFileResponse(
-            { path: style, renderIntent: "file-preview" },
-            "bytes=15-",
-            undefined,
-            "GET",
-          ),
-        );
-        expect(unsatisfiable.status).toBe(416);
-        expect(unsatisfiable.headers.get("content-range")).toBe("bytes */15");
+        for (const conditional of [undefined, { ifNoneMatch: etagV1! }]) {
+          const unsatisfiable = HttpServerResponse.toWeb(
+            yield* assetFileResponse(
+              { path: style, renderIntent: "file-preview" },
+              "bytes=15-",
+              undefined,
+              "GET",
+              false,
+              conditional,
+            ),
+          );
+          expect(unsatisfiable.status).toBe(416);
+          expect(unsatisfiable.headers.get("content-range")).toBe("bytes */15");
+          expect(unsatisfiable.headers.get("etag")).toBeNull();
+        }
 
         // Audio/video dependencies inside a file-preview skip buffering and validators while supporting Range.
         const clip = path.join(directory, "clip.mp4");
@@ -1260,6 +1311,103 @@ describe("asset conditional requests", () => {
       expect(response.headers.get("last-modified")).toBeNull();
       expect(yield* Effect.promise(() => response.text())).toBe("png-without-mtime");
     }).pipe(Effect.provide(layerFileResponse)),
+  );
+
+  it.effect(
+    "omits stale uncompressed Content-Length on compressed HEAD while keeping identity length when uncompressed",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-preview-head-gzip-" });
+          const largeCss = "body{color:red;margin:0;padding:0;}\n".repeat(40);
+          const smallCss = "body{color:red}";
+          const largePng = new Uint8Array(1024).fill(0x41);
+          const largeCssPath = path.join(directory, "large.css");
+          const smallCssPath = path.join(directory, "small.css");
+          const largePngPath = path.join(directory, "large.png");
+          yield* fs.writeFileString(largeCssPath, largeCss);
+          yield* fs.writeFileString(smallCssPath, smallCss);
+          yield* fs.writeFile(largePngPath, largePng);
+
+          const assets = {
+            "/large.css": largeCssPath,
+            "/small.css": smallCssPath,
+            "/large.png": largePngPath,
+          } as const;
+          const route = (resource: keyof typeof assets) =>
+            HttpRouter.add(
+              "GET",
+              resource,
+              Effect.gen(function* () {
+                const request = yield* HttpServerRequest.HttpServerRequest;
+                return yield* assetFileResponse(
+                  { path: assets[resource], renderIntent: "file-preview" },
+                  request.method === "GET" ? request.headers.range : undefined,
+                  request.headers["if-range"],
+                  request.method === "HEAD" ? "HEAD" : "GET",
+                  false,
+                  { ifNoneMatch: request.headers["if-none-match"] },
+                );
+              }),
+            );
+          const layerApp = Layer.mergeAll(
+            route("/large.css"),
+            route("/small.css"),
+            route("/large.png"),
+            ServerHttp.layerHttpCompression,
+          ).pipe(Layer.provideMerge(layerFileResponse));
+          const services = yield* Layer.build(
+            HttpRouter.serve(layerApp, { disableListenLog: true, disableLogger: true }).pipe(
+              Layer.provideMerge(NodeHttpServer.layerTest),
+            ),
+          );
+          const client = Context.get(services, HttpClient.HttpClient);
+          const request = (resource: string, method: "GET" | "HEAD", acceptEncoding: string) =>
+            client.execute(
+              HttpClientRequest.make(method)(resource, {
+                headers: { "accept-encoding": acceptEncoding },
+              }),
+            );
+
+          const getGzip = yield* request("/large.css", "GET", "gzip");
+          expect(getGzip.status).toBe(200);
+          expect(getGzip.headers["content-encoding"]).toBe("gzip");
+          expect(getGzip.headers["vary"]).toContain("Accept-Encoding");
+          expect(Number(getGzip.headers["content-length"])).toBeLessThan(
+            Buffer.byteLength(largeCss),
+          );
+          expect(yield* getGzip.text).toBe(largeCss);
+
+          const headGzip = yield* request("/large.css", "HEAD", "gzip");
+          expect(headGzip.status).toBe(200);
+          expect(headGzip.headers["content-encoding"]).toBe("gzip");
+          expect(headGzip.headers["vary"]).toContain("Accept-Encoding");
+          expect(headGzip.headers["content-length"]).toBeUndefined();
+          expect(headGzip.headers["etag"]).toBe(getGzip.headers["etag"]);
+          expect(yield* headGzip.text).toBe("");
+
+          const headIdentity = yield* request("/large.css", "HEAD", "identity");
+          expect(headIdentity.status).toBe(200);
+          expect(headIdentity.headers["content-encoding"]).toBeUndefined();
+          expect(headIdentity.headers["vary"]).toContain("Accept-Encoding");
+          expect(headIdentity.headers["content-length"]).toBe(String(Buffer.byteLength(largeCss)));
+          expect(yield* headIdentity.text).toBe("");
+
+          const headSmall = yield* request("/small.css", "HEAD", "gzip");
+          expect(headSmall.status).toBe(200);
+          expect(headSmall.headers["content-encoding"]).toBeUndefined();
+          expect(headSmall.headers["content-length"]).toBe(String(Buffer.byteLength(smallCss)));
+          expect(yield* headSmall.text).toBe("");
+
+          const headPng = yield* request("/large.png", "HEAD", "gzip");
+          expect(headPng.status).toBe(200);
+          expect(headPng.headers["content-encoding"]).toBeUndefined();
+          expect(headPng.headers["content-length"]).toBe(String(largePng.byteLength));
+          expect(yield* headPng.text).toBe("");
+        }),
+      ).pipe(Effect.provide(layerFileResponse)),
   );
 });
 
