@@ -1,14 +1,17 @@
-import type {
-  EnvironmentId,
-  OrchestrationV2ProviderFailureClass,
-  ProviderInstanceId,
-  ServerProvider,
-  ThreadId,
-  UsageLimitSourceSnapshots,
+import {
+  AuthProvidersManageScope,
+  type EnvironmentId,
+  type OrchestrationV2ProviderFailureClass,
+  type ProviderInstanceId,
+  type ServerProvider,
+  type ThreadId,
+  type UsageLimitSourceSnapshots,
 } from "@t3tools/contracts";
 import { useMessages } from "gt-react";
 import { type Dispatch, type SetStateAction, useState } from "react";
 import { getDefaultServerModel } from "../../providerModels";
+import { useEnvironments } from "../../state/environments";
+import { useEnvironmentScope } from "../../state/session";
 import {
   dismissProviderStatusBannerForSession,
   providerStatusBannerItem,
@@ -68,6 +71,10 @@ export function useChatBannerLane(input: {
     setThreadErrorBannerDismissTick,
   } = input;
   const messages = useMessages();
+  const { environments } = useEnvironments();
+  const canManageProviders = useEnvironmentScope(environmentId, AuthProvidersManageScope);
+  const environmentLabel =
+    environments.find((environment) => environment.environmentId === environmentId)?.label ?? null;
   const [, setTrayNoticeDismissTick] = useState(0);
   const lowLimitSignal = resolveLowLimitSignal(
     activeProviderStatus,
@@ -83,6 +90,8 @@ export function useChatBannerLane(input: {
   const items: ComposerBannerStackItem[] = [];
   const providerItem = providerStatusBannerItem({
     environmentId,
+    environmentLabel,
+    canManageProviders,
     status: providerStatus,
     onDismiss: () => dismissProviderStatusBannerForSession(providerStatusDismissalKey),
     onOpenProviderSetup,
