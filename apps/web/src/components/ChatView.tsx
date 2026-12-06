@@ -3148,6 +3148,7 @@ export default function ChatView(props: ChatViewProps) {
         if (next) onEnvironmentChangeStable(next.environmentId);
       },
       "thread.steerQueuedMessage": ({ event }) => {
+        if (event.isComposing || event.keyCode === 229) return false;
         // Frozen dictation blurs the composer to the page; keep Ctrl+Enter free for dictation submit on non-Mac.
         if (
           composerRef.current?.isVoiceInputActive() &&
