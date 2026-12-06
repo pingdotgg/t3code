@@ -455,11 +455,16 @@ export function ProviderAuthenticationSection({
               }}
             >
               <label className="grid gap-1">
-                <T>If the final localhost page does not load, paste its full URL here.</T>
+                {/* Claude Code's remote sign-in ends on claude.ai's code page, not a localhost URL. */}
+                {provider.driver === "claudeAgent" ? (
+                  gt`Paste the code`
+                ) : (
+                  <T>If the final localhost page does not load, paste its full URL here.</T>
+                )}
                 <Input
                   size="sm"
                   id={`provider-callback-${instanceId}`}
-                  type="url"
+                  type={provider.driver === "claudeAgent" ? "password" : "url"}
                   autoComplete="off"
                   value={values.callback ?? ""}
                   disabled={disabled}
