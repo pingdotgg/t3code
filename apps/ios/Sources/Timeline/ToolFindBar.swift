@@ -62,6 +62,7 @@ final class ToolFindBar: UIView, UITextFieldDelegate {
     private let settings = UIButton(type: .system)
     private let previous = UIButton(type: .system)
     private let nextButton = UIButton(type: .system)
+    private let closeButton = UIButton(type: .system)
     private var replacement: SourceReplacement?
     private var replacingAll: Task<Void, Never>?
     var onRead: (() -> Void)?
@@ -105,7 +106,10 @@ final class ToolFindBar: UIView, UITextFieldDelegate {
         updateMenu()
         add(previous, "chevron.up", String(localized: "Previous Result"), #selector(back))
         add(nextButton, "chevron.down", String(localized: "Next Result"), #selector(forward))
-        add(UIButton(type: .system), "xmark", String(localized: "Close"), #selector(close))
+        closeButton.setImage(UIImage(systemName: "xmark"), for: .normal)
+        closeButton.accessibilityLabel = String(localized: "Close")
+        closeButton.addTarget(self, action: #selector(close), for: .touchUpInside)
+        addSubview(closeButton)
         updateResults()
     }
 
@@ -146,18 +150,31 @@ final class ToolFindBar: UIView, UITextFieldDelegate {
         width < 390 || traitCollection.preferredContentSizeCategory.isAccessibilityCategory
     }
 
+    private func inlineReplacement(_ width: CGFloat) -> Bool {
+        replacement?.isHidden == false && width >= 630 && !stacks(width)
+    }
+
     override func sizeThatFits(_ size: CGSize) -> CGSize {
-        let rows: CGFloat = stacks(size.width) ? 2 : 1
-        return CGSize(width: size.width, height: rowHeight * (rows + (replacement?.isHidden == false ? 1 : 0)))
+        var rows: CGFloat = stacks(size.width) ? 2 : 1
+        if replacement?.isHidden == false && !inlineReplacement(size.width) { rows += 1 }
+        return CGSize(width: size.width, height: rowHeight * rows)
     }
 
     override func layoutSubviews() {
         super.layoutSubviews()
         let stack = stacks(bounds.width)
-        let width = stack ? bounds.width : min(bounds.width - 140, 176 + max(72, count.intrinsicContentSize.width + 12))
-        field.frame = CGRect(x: 0, y: 0, width: stack ? bounds.width : bounds.width - width, height: rowHeight)
-        controls.frame = CGRect(x: bounds.width - width, y: stack ? rowHeight : 0, width: width, height: rowHeight)
-        replacement?.frame = CGRect(x: 0, y: controls.frame.maxY, width: bounds.width, height: rowHeight)
+        let inline = inlineReplacement(bounds.width)
+        let available = bounds.width - 44
+        let buttons = 132 + max(72, count.intrinsicContentSize.width + 12)
+        let width = stack ? available : min(inline ? 218 : available - 140, buttons)
+        let space = available - width
+        let query = stack ? bounds.width : (inline ? floor(space / 3) : space)
+        field.frame = CGRect(x: 0, y: 0, width: query, height: rowHeight)
+        controls.frame = CGRect(x: stack ? 0 : query, y: stack ? rowHeight : 0, width: width, height: rowHeight)
+        closeButton.frame = CGRect(x: available, y: controls.frame.minY, width: 44, height: rowHeight)
+        replacement?.frame = inline
+            ? CGRect(x: controls.frame.maxX, y: 0, width: available - controls.frame.maxX, height: rowHeight)
+            : CGRect(x: 0, y: controls.frame.maxY, width: bounds.width, height: rowHeight)
     }
 
     func open(replacing: Bool = false) {
@@ -267,7 +284,12 @@ final class ToolFindBar: UIView, UITextFieldDelegate {
                 updateResults()
                 return
             }
-            apply(value, in: selected, original: matches.source)
+            guard canApply(to: matches.source),
+                  let start = text.position(from: text.beginningOfDocument, offset: selected.location),
+                  let end = text.position(from: start, offset: selected.length),
+                  let range = text.textRange(from: start, to: end) else { return }
+            text.replace(range, withText: value)
+            search(keepingPosition: false, from: selected.location + value.utf16.count)
             return
         }
         replacement.enable(0, showFirst: false)
@@ -279,24 +301,15 @@ final class ToolFindBar: UIView, UITextFieldDelegate {
                 onReplacementError?(String(localized: "This file would exceed the 1 MiB limit."))
                 return
             }
-            apply(result.text, in: NSRange(location: 0, length: matches.source.utf16.count),
-                  original: matches.source, returnTo: result.position)
+            guard canApply(to: matches.source) else { return }
+            (text as? InlineSourceTextView)?.replaceDocument(with: result.text, caret: result.position)
         }
     }
 
-    private func apply(_ value: String, in span: NSRange, original: String, returnTo position: Int? = nil) {
-        // An edit, Undo or a save can finish while the replacement is being prepared.
-        guard !isHidden, text.isEditable, text.markedTextRange == nil, field.markedTextRange == nil,
-              replacement?.field.markedTextRange == nil, text.searchSource.utf8.elementsEqual(original.utf8),
-              let start = text.position(from: text.beginningOfDocument, offset: span.location),
-              let end = text.position(from: start, offset: span.length),
-              let range = text.textRange(from: start, to: end) else { return }
-        text.replace(range, withText: value)
-        if let position {
-            text.selectedRange = NSRange(location: position, length: 0)
-            text.scrollRangeToVisible(text.selectedRange)
-        }
-        search(keepingPosition: position != nil, from: position ?? (span.location + value.utf16.count))
+    // An edit, Undo or a save can finish while the replacement is being prepared.
+    private func canApply(to original: String) -> Bool {
+        !isHidden && text.isEditable && text.markedTextRange == nil && field.markedTextRange == nil &&
+            replacement?.field.markedTextRange == nil && text.searchSource.utf8.elementsEqual(original.utf8)
     }
 
     private func updateResults() {

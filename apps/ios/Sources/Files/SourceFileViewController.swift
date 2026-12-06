@@ -202,7 +202,6 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         search.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(search)
         text.searchBar = search
-        text.accessibilityBeginReading = { [weak text] in text?.beginReadingScroll() }
         search.onReplacementError = { [weak self] message in
             // A replacement error must leave any recovery or conflict notice available.
             let alert = UIAlertController(title: String(localized: "Replace"), message: message, preferredStyle: .alert)

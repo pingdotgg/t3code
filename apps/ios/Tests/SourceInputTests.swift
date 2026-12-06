@@ -146,9 +146,22 @@ final class SourceInputTests: XCTestCase {
         replace.sendActions(for: .touchUpInside)
         await find.searching?.value
         XCTAssertEqual(draft.text, "// 🗺️\r\nlet map = load(savedMap)")
-        try XCTUnwrap(editor.undoManager).undo()
+        let undo = try XCTUnwrap(editor.undoManager)
+        undo.undo()
         await find.searching?.value
         XCTAssertEqual(draft.text, original)
+
+        let before = editor.selectedRange.location
+        let replaced = original.replacingOccurrences(of: "map", with: "savedMap")
+        let after = (replaced as NSString).range(of: "savedMap", options: .backwards).location
+        editor.replaceDocument(with: replaced, caret: after)
+        undo.undo()
+        XCTAssertEqual(draft.text, original)
+        XCTAssertEqual(editor.selectedRange, NSRange(location: before, length: 0))
+        undo.redo()
+        XCTAssertEqual(draft.text, replaced)
+        XCTAssertEqual(editor.selectedRange, NSRange(location: after, length: 0))
+        await find.searching?.value
     }
 
     @MainActor

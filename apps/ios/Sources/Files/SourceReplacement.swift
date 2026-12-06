@@ -1,5 +1,26 @@
 import UIKit
 
+extension InlineSourceTextView {
+    // UIKit selects the whole file on Undo. If Find has focus, that selection
+    // is invisible and the next keystroke can replace the entire draft.
+    func replaceDocument(with value: String, caret: Int) {
+        guard let range = textRange(from: beginningOfDocument, to: endOfDocument) else { return }
+        let original = searchSource
+        let previous = selectedRange.location
+        let undo = undoManager
+        undo?.disableUndoRegistration()
+        replace(range, withText: value)
+        undo?.enableUndoRegistration()
+        undo?.registerUndo(withTarget: self) { editor in
+            guard editor.isEditable, editor.searchSource.utf8.elementsEqual(value.utf8) else { return }
+            editor.replaceDocument(with: original, caret: previous)
+        }
+        selectedRange = NSRange(location: min(caret, textStorage.length), length: 0)
+        scrollRangeToVisible(selectedRange)
+        searchBar?.search(keepingPosition: true, from: selectedRange.location)
+    }
+}
+
 final class SourceReplacement: UIStackView {
     let field = UITextField()
     private let single = UIButton(type: .system)
