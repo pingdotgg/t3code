@@ -153,6 +153,28 @@ describe("extractMarkdownLinkHrefs", () => {
       "[a](/x/app/(a)/page.tsx) [b](/x/app/(b)/page.tsx)",
       ["/x/app/(a)/page.tsx", "/x/app/(b)/page.tsx"],
     ],
+    [
+      String.raw`![Bust](Z:/Projects/Demo App/Output Shots/bust.jpg) [Details](C:\Users\First Last\src\Details.tsx:12) [Notes](/Users/me/Mobile Documents/notes.md) ![Shot](./img !32.png) ![Rel](screenshots/my shot (1).png)`,
+      [
+        "Z:/Projects/Demo App/Output Shots/bust.jpg",
+        String.raw`C:\Users\First Last\src\Details.tsx:12`,
+        "/Users/me/Mobile Documents/notes.md",
+        "./img !32.png",
+        "screenshots/my shot (1).png",
+      ],
+    ],
+    [
+      String.raw`[a](/home/u/My Folder/a.pdf "Title") [b](C:\My Drive\b.html 'it\'s') [c](/tmp/x y.md "Revision )") [d](/home/u/Bob's Files/d.md)`,
+      [
+        "/home/u/My Folder/a.pdf",
+        String.raw`C:\My Drive\b.html`,
+        "/tmp/x y.md",
+        "/home/u/Bob's Files/d.md",
+      ],
+    ],
+    [`[a](/tmp/x y.md "unclosed) [b](ok)`, ["ok"]],
+    [`[a](/tmp/x y.md 'unclosed) [b](ok)`, ["ok"]],
+    [`[a](/tmp/Rock 'n' Roll/a.md)`, ["/tmp/Rock 'n' Roll/a.md"]],
   ])("keeps balanced parentheses in a destination like the parser: %s", (markdown, hrefs) => {
     expect(extractMarkdownLinkHrefs(markdown)).toEqual(hrefs);
   });
