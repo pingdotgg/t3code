@@ -45,6 +45,7 @@ import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { normalizeProviderAccentColor } from "../../providerInstances";
 import { Badge } from "../ui/badge";
+import { InlineCodeText } from "../InlineCodeText";
 import { Button } from "../ui/button";
 import { DraftInput } from "../ui/draft-input";
 import { SecretSourceInput, type SecretSource } from "./SecretSourceInput";
@@ -1097,7 +1098,9 @@ export function ProviderInstanceCard({
         <span className="block">{authLabel ?? summary.authLabel}</span>
       ) : null}
       {hasCompatibilityWarning && needsAttention && summary.detail ? (
-        <span className="block">{summary.detail}</span>
+        <span className="block">
+          <InlineCodeText text={summary.detail} />
+        </span>
       ) : null}
     </>
   );
@@ -1124,7 +1127,9 @@ export function ProviderInstanceCard({
           </T>
         </span>
         {inlineStatusDetail ? (
-          <span className="min-w-0 basis-full [overflow-wrap:anywhere]">{inlineStatusDetail}</span>
+          <span className="min-w-0 basis-full [overflow-wrap:anywhere]">
+            <InlineCodeText text={inlineStatusDetail} />
+          </span>
         ) : null}
       </>
     ) : (
@@ -1132,7 +1137,9 @@ export function ProviderInstanceCard({
         {statusDotNode}
         <span>{summary.headline}</span>
         {inlineStatusDetail ? (
-          <span className="min-w-0 basis-full [overflow-wrap:anywhere]">{inlineStatusDetail}</span>
+          <span className="min-w-0 basis-full [overflow-wrap:anywhere]">
+            <InlineCodeText text={inlineStatusDetail} />
+          </span>
         ) : null}
       </>
     );
@@ -1179,7 +1186,7 @@ export function ProviderInstanceCard({
                   : "text-muted-foreground",
               )}
             >
-              {versionAdvisory.detail}
+              <InlineCodeText text={versionAdvisory.detail} />
             </p>
           </div>
           {onRunVersionAction ? (
@@ -1242,7 +1249,9 @@ export function ProviderInstanceCard({
         {isAuthenticated && authEmail ? <span className="block">{authEmail}</span> : null}
         {statusDiagnostic}
         {enabled && !hasCompatibilityWarning && summary.detail ? (
-          <span className="block">{summary.detail}</span>
+          <span className="block">
+            <InlineCodeText text={summary.detail} />
+          </span>
         ) : null}
       </>
     );
@@ -1388,7 +1397,9 @@ export function ProviderInstanceCard({
       ) : null}
       {urlAuthAction && onAcceptUrlAuth ? (
         <div className="grid max-w-xl gap-1.5 pt-1 text-meta">
-          <p>{urlAuthAction.message}</p>
+          <p>
+            <InlineCodeText text={urlAuthAction.message} />
+          </p>
           <code className="break-all text-caption">{urlAuthAction.url}</code>
           <Button
             render={

@@ -13,6 +13,10 @@ export function DelimitedFilePreview(props: {
 }) {
   const gt = useGT();
   const { table } = useAppearancePreferences().surfaceTokens;
+  const headerRule = {
+    borderBottomColor: table.border,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  };
   const rowRule = {
     borderBottomColor: table.hairline,
     borderBottomWidth: StyleSheet.hairlineWidth,
@@ -45,7 +49,7 @@ export function DelimitedFilePreview(props: {
               className="flex-row"
               style={[
                 rowIndex === 0 && { backgroundColor: table.headerFill },
-                rowIndex < props.table.rows.length - 1 && rowRule,
+                rowIndex < props.table.rows.length - 1 && (rowIndex === 0 ? headerRule : rowRule),
               ]}
             >
               {row.map((cell, columnIndex) => (
@@ -61,7 +65,9 @@ export function DelimitedFilePreview(props: {
                     selectable
                     className={
                       rowIndex === 0
-                        ? "text-sm font-t3-semibold tabular-nums text-foreground"
+                        ? table.headerBold
+                          ? "text-sm font-t3-semibold tabular-nums text-foreground"
+                          : "text-sm font-t3-medium tabular-nums text-foreground"
                         : "text-sm tabular-nums text-foreground"
                     }
                   >

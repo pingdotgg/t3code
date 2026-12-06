@@ -5,6 +5,7 @@ import { AUTH_SCOPE_OPTIONS as PAIRING_SCOPE_OPTIONS } from "@t3tools/shared/aut
 import {
   PlugIcon,
   CheckIcon,
+  ChevronRightIcon,
   CopyIcon,
   MonitorIcon,
   QrCodeIcon,
@@ -48,6 +49,8 @@ import { useNowSecond } from "../../hooks/useNowSecond";
 import { SettingsRow, SettingsRowTile } from "./settingsLayout";
 import { Input } from "../ui/input";
 import { Checkbox } from "../ui/checkbox";
+import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
+import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import {
   Dialog,
   DialogFooter,
@@ -655,12 +658,34 @@ export const AuthorizedClientsHeaderAction = memo(function AuthorizedClientsHead
     reportFailure: false,
   });
   const [dialogOpen, setDialogOpen] = useState(false);
+  const [customizeScopesOpen, setCustomizeScopesOpen] = useState(false);
   const pairingDialogSessionRef = useRef(0);
   const [pairingLabel, setPairingLabel] = useState("");
   const [pairingScopes, setPairingScopes] = useState<ReadonlyArray<AuthGrantScope>>([
     ...AuthStandardClientScopes,
   ]);
+  const readOnlyScopes = [
+    AuthOrchestrationReadScope,
+    AuthFilesystemReadScope,
+    AuthDiagnosticsReadScope,
+    AuthTerminalReadScope,
+  ].filter((scope) => delegatableScopes.includes(scope));
+  const standardScopes = AuthStandardClientScopes.filter((scope) =>
+    delegatableScopes.includes(scope),
+  );
+  const delegatableScopeOptions = PAIRING_SCOPE_OPTIONS.filter(({ scope }) =>
+    delegatableScopes.includes(scope),
+  );
   const selectedScopes = pairingScopes.filter((scope) => delegatableScopes.includes(scope));
+  const matchesScopes = (preset: ReadonlyArray<AuthGrantScope>) =>
+    preset.length > 0 &&
+    selectedScopes.length === preset.length &&
+    selectedScopes.every((scope) => preset.includes(scope));
+  const activePreset: "read-only" | "standard" | "custom" = matchesScopes(readOnlyScopes)
+    ? "read-only"
+    : matchesScopes(standardScopes)
+      ? "standard"
+      : "custom";
   const terminalSelected = selectedScopes.includes(AuthTerminalOperateScope);
   const relayAdminSelected = selectedScopes.includes(AuthRelayConfigureScope);
   const [isCreatingPairingLink, setIsCreatingPairingLink] = useState(false);
@@ -669,10 +694,9 @@ export const AuthorizedClientsHeaderAction = memo(function AuthorizedClientsHead
     setDialogOpen(open);
     if (!open) {
       pairingDialogSessionRef.current += 1;
+      setCustomizeScopesOpen(false);
       setPairingLabel("");
-      setPairingScopes(
-        AuthStandardClientScopes.filter((scope) => delegatableScopes.includes(scope)),
-      );
+      setPairingScopes(standardScopes);
     }
   };
 
@@ -793,82 +817,98 @@ export const AuthorizedClientsHeaderAction = memo(function AuthorizedClientsHead
               />
             </label>
             <section className="space-y-3">
-              <div className="flex items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <h3 className="text-meta text-strong-foreground">
                     <T>Permissions</T>
                   </h3>
                   <p className="text-meta text-muted-foreground">
-                    <T>Limit what the paired client can do.</T>
+                    {activePreset === "read-only"
+                      ? gt`View threads, files, diagnostics, and terminals without making changes.`
+                      : activePreset === "standard"
+                        ? gt`Full client access to threads, terminals, settings, and source control.`
+                        : gt`Custom permission selection.`}
                   </p>
                 </div>
-                <div className="flex gap-1">
-                  <Button
-                    size="xs"
-                    variant="secondary"
-                    disabled={isCreatingPairingLink}
-                    onClick={() =>
-                      setPairingScopes(
-                        [
-                          AuthOrchestrationReadScope,
-                          AuthFilesystemReadScope,
-                          AuthDiagnosticsReadScope,
-                          AuthTerminalReadScope,
-                        ].filter((scope) => delegatableScopes.includes(scope)),
-                      )
-                    }
-                  >
+                <ToggleGroup
+                  aria-label={gt`Permission preset`}
+                  variant="segmented"
+                  value={activePreset === "custom" ? [] : [activePreset]}
+                  disabled={isCreatingPairingLink}
+                  onValueChange={(next) => {
+                    const preset = next[0];
+                    if (preset === "read-only") setPairingScopes(readOnlyScopes);
+                    else if (preset === "standard") setPairingScopes(standardScopes);
+                  }}
+                >
+                  <Toggle value="read-only">
                     <T>Read only</T>
-                  </Button>
-                  <Button
-                    size="xs"
-                    variant="secondary"
-                    disabled={isCreatingPairingLink}
-                    onClick={() =>
-                      setPairingScopes(
-                        AuthStandardClientScopes.filter((scope) =>
-                          delegatableScopes.includes(scope),
-                        ),
-                      )
-                    }
-                  >
+                  </Toggle>
+                  <Toggle value="standard">
                     {gt({ context: "standard permission preset" })`Standard`}
-                  </Button>
-                </div>
+                  </Toggle>
+                </ToggleGroup>
               </div>
-              <div className="divide-y divide-border rounded-control surface-well">
-                {PAIRING_SCOPE_OPTIONS.filter(({ scope }) => delegatableScopes.includes(scope)).map(
-                  ({ scope, title, description }) => (
-                    <label
-                      key={scope}
-                      className="flex cursor-pointer items-start gap-3 px-3 py-2.5 transition-colors hover:surface-ghost-hover"
-                    >
-                      <Checkbox
-                        className="mt-0.5"
-                        checked={pairingScopes.includes(scope)}
-                        disabled={isCreatingPairingLink}
-                        onCheckedChange={(checked) => togglePairingScope(scope, checked === true)}
+              {delegatableScopeOptions.length > 0 ? (
+                <Collapsible open={customizeScopesOpen} onOpenChange={setCustomizeScopesOpen}>
+                  <CollapsibleTrigger
+                    variant="muted"
+                    className="w-full justify-between"
+                    disabled={isCreatingPairingLink}
+                  >
+                    <span className="flex items-center gap-1.5">
+                      <ChevronRightIcon
+                        aria-hidden
+                        className={cn(
+                          "size-3.5 shrink-0 transition-transform duration-150 motion-reduce:transition-none",
+                          customizeScopesOpen && "rotate-90",
+                        )}
                       />
-                      <span className="min-w-0">
-                        <span className="block text-meta text-strong-foreground">{m(title)}</span>
-                        <span className="block text-meta leading-snug text-muted-foreground">
-                          {m(description)}
-                        </span>
-                        {terminalSelected && scope === AuthTerminalOperateScope ? (
-                          <span className="block text-meta text-warning-foreground">
-                            {gt`Terminal commands can read or change files within the server account’s permissions.`}
+                      <T>Customize permissions</T>
+                    </span>
+                    <span className="text-caption text-dim-foreground tabular-nums">
+                      {gt`${{ selected: selectedScopes.length }}/${{ total: delegatableScopeOptions.length }}`}
+                    </span>
+                  </CollapsibleTrigger>
+                  <CollapsiblePanel>
+                    <div className="mt-2 max-h-64 divide-y divide-divider overflow-y-auto rounded-control surface-well">
+                      {delegatableScopeOptions.map(({ scope, title, description }) => (
+                        <label
+                          key={scope}
+                          className="flex cursor-pointer items-start gap-3 px-3 py-2.5 transition-colors hover:surface-ghost-hover"
+                        >
+                          <Checkbox
+                            className="mt-0.5"
+                            checked={pairingScopes.includes(scope)}
+                            disabled={isCreatingPairingLink}
+                            onCheckedChange={(checked) =>
+                              togglePairingScope(scope, checked === true)
+                            }
+                          />
+                          <span className="min-w-0">
+                            <span className="block text-meta text-strong-foreground">
+                              {m(title)}
+                            </span>
+                            <span className="block text-meta leading-snug text-muted-foreground">
+                              {m(description)}
+                            </span>
+                            {terminalSelected && scope === AuthTerminalOperateScope ? (
+                              <span className="block text-meta text-warning-foreground">
+                                {gt`Terminal commands can read or change files within the server account’s permissions.`}
+                              </span>
+                            ) : null}
+                            {relayAdminSelected && scope === AuthRelayConfigureScope ? (
+                              <span className="block text-meta text-warning-foreground">
+                                {gt`This client can change who can issue pairing credentials.`}
+                              </span>
+                            ) : null}
                           </span>
-                        ) : null}
-                        {relayAdminSelected && scope === AuthRelayConfigureScope ? (
-                          <span className="block text-meta text-warning-foreground">
-                            {gt`This client can change who can issue pairing credentials.`}
-                          </span>
-                        ) : null}
-                      </span>
-                    </label>
-                  ),
-                )}
-              </div>
+                        </label>
+                      ))}
+                    </div>
+                  </CollapsiblePanel>
+                </Collapsible>
+              ) : null}
               {selectedScopes.length === 0 ? (
                 <p className="text-meta text-destructive">
                   <T>Select at least one permission.</T>

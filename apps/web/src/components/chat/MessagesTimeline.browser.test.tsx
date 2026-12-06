@@ -37,7 +37,6 @@ import "~/index.css";
 import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
 import { act, fakeTimers, render, stubGlobal } from "../../../test/render";
 import { MessagesTimeline } from "./MessagesTimeline";
-import { timelineGapDevApi } from "./TimelineGapRecorder";
 import { LayoutPaneContext, type LayoutPaneState } from "../../layout/layoutPaneContext";
 import { ScrollToEndButton } from "./TimelineOverlays";
 import { useTimelineFollow } from "./useTimelineFollow";
@@ -903,160 +902,6 @@ describe("MessagesTimeline messages", () => {
       expect(props.listRef.current!.getState().sizeAtIndex(0)).toBeGreaterThan(0);
     });
     expect(maxNestedCommits).toBeLessThan(20);
-  });
-
-  it("reports missing slots even when no buffered rows remain mounted", async () => {
-    setup();
-    const props = baseProps();
-    const entries = Array.from({ length: 120 }, (_, index) =>
-      message(`Turn ${index}:\n\n${"x ".repeat(200)}`, {}, `gap-${index}`),
-    );
-    await using screen = await renderElement(
-      <MessagesTimeline {...props} timelineEntries={entries} />,
-    );
-    const snapshot = () =>
-      timelineGapDevApi.checkGapsNow().find((report) => report.threadKey === props.routeThreadKey)!;
-    await vi.waitFor(() => expect(screen.text()).toContain("Turn 119:"));
-    // The recorder is a lazy chunk; it measures once it has mounted.
-    await vi.waitFor(() => expect(snapshot()).toBeDefined());
-    const state = props.listRef.current!.getState();
-    const slots = Array.from({ length: state.endBuffered - state.startBuffered + 1 }, (_, i) => {
-      const index = state.startBuffered + i;
-      const slot = state.elementAtIndex(index)!;
-      return { index, slot, parent: slot.parentNode!, next: slot.nextSibling };
-    });
-    expect(snapshot().findings).toEqual([]);
-    const viewport = props.listRef.current!.getScrollableNode()!;
-    expect(Math.abs(snapshot().listScroll! - viewport.scrollTop)).toBeLessThan(2);
-    try {
-      for (const { slot } of slots) slot.remove();
-      const report = snapshot();
-      expect(report.rows).toEqual([]);
-      expect(report.findings!.filter((finding) => finding.type === "missing-slot")).toHaveLength(
-        slots.length,
-      );
-      expect(report.missingRows!.map((row) => row.index)).toEqual(slots.map(({ index }) => index));
-      expect(report.missingRows![0]).toMatchObject({
-        reason: "no slot mounted for a row in range",
-        inBufferedRange: true,
-        key: state.data[state.startBuffered].id,
-      });
-      expect(report.slots!.some((slot) => slot.key === state.data[0].id)).toBe(true);
-    } finally {
-      for (const { slot, parent, next } of slots.toReversed()) parent.insertBefore(slot, next);
-    }
-    expect(snapshot().findings).toEqual([]);
-  });
-
-  it("reports a blank stretch that heals before the delayed gap checks look", async () => {
-    setup();
-    localStorage.removeItem("t3dev:timeline-gap-reports");
-    using _timers = fakeTimers();
-    const props = baseProps();
-    const entries = Array.from({ length: 120 }, (_, index) =>
-      message(`Turn ${index}:\n\n${"x ".repeat(200)}`, {}, `flash-${index}`),
-    );
-    await using screen = await renderElement(
-      <MessagesTimeline {...props} timelineEntries={entries} />,
-    );
-    const blankReports = () =>
-      timelineGapDevApi
-        .gapReports()
-        .filter(
-          (report): report is { phase: string; durationMs: number; missingRows: unknown[] } =>
-            (report as { phase?: string }).phase === "blank stretch",
-        );
-    await vi.waitFor(() => expect(screen.text()).toContain("Turn 119:"));
-    // The recorder is a lazy chunk; it samples once it has mounted.
-    await vi.waitFor(() => expect(timelineGapDevApi.checkGapsNow()).not.toEqual([]));
-    const state = props.listRef.current!.getState();
-    const slots = Array.from({ length: state.endBuffered - state.startBuffered + 1 }, (_, i) => {
-      const slot = state.elementAtIndex(state.startBuffered + i)!;
-      return { slot, parent: slot.parentNode!, next: slot.nextSibling };
-    });
-    try {
-      for (const { slot } of slots) slot.remove();
-      await act(() => vi.advanceTimersByTimeAsync(400));
-    } finally {
-      for (const { slot, parent, next } of slots.toReversed()) parent.insertBefore(slot, next);
-    }
-    await act(() => vi.advanceTimersByTimeAsync(100));
-    expect(blankReports()).toHaveLength(1);
-    const [report] = blankReports();
-    expect(report!.durationMs).toBeGreaterThanOrEqual(100);
-    expect(report!.durationMs).toBeLessThan(2000);
-    expect(report!.missingRows).toHaveLength(slots.length);
-  });
-
-  it("reports painted rows that overlap while the delayed gap checks are not looking", async () => {
-    setup();
-    localStorage.removeItem("t3dev:timeline-gap-reports");
-    using _timers = fakeTimers();
-    const props = baseProps();
-    const entries = Array.from({ length: 120 }, (_, index) =>
-      message(`Turn ${index}:\n\n${"x ".repeat(200)}`, {}, `overlap-${index}`),
-    );
-    await using screen = await renderElement(
-      <MessagesTimeline {...props} timelineEntries={entries} />,
-    );
-    const overlapReports = () =>
-      timelineGapDevApi
-        .gapReports()
-        .filter(
-          (report): report is { phase: string; durationMs: number; largestPx: number } =>
-            (report as { phase?: string }).phase === "overlap stretch",
-        );
-    await vi.waitFor(() => expect(screen.text()).toContain("Turn 119:"));
-    await vi.waitFor(() => expect(timelineGapDevApi.checkGapsNow()).not.toEqual([]));
-    const view = props.listRef.current!.getScrollableNode()!.getBoundingClientRect();
-    const row = [...screen.container.querySelectorAll<HTMLElement>("[data-timeline-row-id]")].find(
-      (candidate) => {
-        const { top } = candidate.getBoundingClientRect();
-        return top > view.top + 200 && top < view.bottom - 200;
-      },
-    )!;
-    try {
-      row.style.translate = "0 -120px";
-      await act(() => vi.advanceTimersByTimeAsync(400));
-    } finally {
-      row.style.translate = "";
-    }
-    await act(() => vi.advanceTimersByTimeAsync(100));
-    expect(overlapReports()).toHaveLength(1);
-    const [report] = overlapReports();
-    expect(report!.durationMs).toBeGreaterThanOrEqual(100);
-    expect(report!.largestPx).toBeGreaterThanOrEqual(110);
-  });
-
-  it("reports a scroll through rows that were not drawn, not one over the space under the last row", async () => {
-    setup();
-    localStorage.removeItem("t3dev:timeline-gap-reports");
-    using _timers = fakeTimers();
-    const props = baseProps();
-    const entries = Array.from({ length: 120 }, (_, index) =>
-      message(`Turn ${index}:\n\n${"x ".repeat(200)}`, {}, `travel-${index}`),
-    );
-    await using screen = await renderElement(
-      <MessagesTimeline {...props} timelineEntries={entries} contentInsetEndAdjustment={200} />,
-    );
-    const travelReports = () =>
-      timelineGapDevApi
-        .gapReports()
-        .filter((report) => (report as { phase?: string }).phase === "scroll travel");
-    await vi.waitFor(() => expect(screen.text()).toContain("Turn 119:"));
-    await vi.waitFor(() => expect(timelineGapDevApi.checkGapsNow()).not.toEqual([]));
-    const viewport = props.listRef.current!.getScrollableNode()!;
-    const scrollInSteps = async (step: number) => {
-      for (let i = 0; i < 5; i++) {
-        viewport.scrollTop += step;
-        await act(() => vi.advanceTimersByTimeAsync(50));
-      }
-      await act(() => vi.advanceTimersByTimeAsync(100));
-    };
-    await scrollInSteps(-60);
-    expect(travelReports()).toEqual([]);
-    await scrollInSteps(-4000);
-    expect(travelReports()).toHaveLength(1);
   });
 
   it("re-measures rows its hidden pane sized at another width once the pane shows again", async () => {
@@ -3228,5 +3073,82 @@ describe("MessagesTimeline work rows", () => {
       "Compaction failed because the provider timed out waiting for the summary response.",
     );
     expect(screen.container.querySelector(".wrap-anywhere")).toBeNull();
+  });
+
+  it("surfaces non-fatal working warnings on the Working header popover without cluttering the live work log", async () => {
+    using _fold = withTurnWorkFold();
+    using _permission = vi
+      .spyOn(threadEnvironment.mcpSignInStart, "permissionAtom")
+      .mockReturnValue(Atom.make(true) as never);
+    const runId = RunId.make("run-working-warnings");
+    const at = DateTime.makeUnsafe("2026-06-01T00:00:00.000Z");
+    const branchWarning = v2Item("system_notice", {
+      id: "branch-rename-warn",
+      runId,
+      title: "Branch not renamed",
+      message: "Could not rename the worktree branch, so it stays t3/tmp.",
+      status: "completed",
+      startedAt: at,
+      completedAt: at,
+      updatedAt: at,
+    });
+    const signInItem = v2Item("system_notice", {
+      id: "mcp-signin-keep",
+      runId,
+      providerThreadId: ProviderThreadId.make("provider-thread-1"),
+      message: 'MCP server "plugin:figma:figma" requires authentication.',
+      mcpSignIn: { server: "plugin:figma:figma" },
+      status: "completed",
+      startedAt: at,
+      completedAt: at,
+      updatedAt: at,
+    });
+    const entries = deriveTimelineEntriesFromVisibleTurnItems({
+      visibleTurnItems: [
+        v2Item("user_message", {
+          id: "u1",
+          messageId: MessageId.make("u1"),
+          runId,
+          text: "Ship the polish fixes",
+          attachments: [],
+          status: "completed",
+          startedAt: at,
+          completedAt: at,
+          updatedAt: at,
+        }),
+        branchWarning,
+        signInItem,
+      ],
+      optimisticMessages: [],
+    });
+
+    await using screen = await renderTimeline(entries, {
+      isWorking: true,
+      activeTurnStartedAt: "2026-06-01T00:00:00.000Z",
+      latestRun: {
+        runId,
+        status: "running",
+        startedAt: "2026-06-01T00:00:00.000Z",
+        completedAt: null,
+      },
+    });
+    await vi.waitFor(() =>
+      expect(screen.container.querySelector('[data-working-bar-warnings="1"]')).not.toBeNull(),
+    );
+    expect(screen.text()).not.toContain(
+      "Could not rename the worktree branch, so it stays t3/tmp.",
+    );
+    expect(screen.text()).toContain('MCP server "figma" requires authentication.');
+
+    const trigger = screen.container.querySelector<HTMLButtonElement>(
+      '[data-working-bar-warnings="1"]',
+    )!;
+    expect(trigger.textContent).toContain("Branch not renamed");
+    await click(trigger);
+    await vi.waitFor(() =>
+      expect(document.body.textContent).toContain(
+        "Could not rename the worktree branch, so it stays t3/tmp.",
+      ),
+    );
   });
 });

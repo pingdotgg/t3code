@@ -45,6 +45,7 @@ import {
   parseSideChatCommand,
   replaceTextRange,
 } from "@t3tools/shared/composerTrigger";
+import { flattenThemeColor } from "@t3tools/shared/mobileTheme";
 import { isUsageLimitsCommand } from "@t3tools/shared/usageLimits";
 import { msg } from "gt-i18n";
 import * as Cause from "effect/Cause";
@@ -198,6 +199,8 @@ function RoundButton(props: {
   const sendSize = props.large ? 42 : 30;
   const sendIconSize = props.large ? 19 : 15;
   const iconSize = props.large ? 20 : 18;
+  const accentFill =
+    props.filled && enabled && !danger ? theme.surfaceTokens.primaryFill : undefined;
   return (
     <Pressable
       onPress={() => {
@@ -223,14 +226,22 @@ function RoundButton(props: {
               ? theme.composerSendDisabled
               : danger
                 ? theme.dangerBackground
-                : theme.primary,
+                : (accentFill ?? theme.primary),
             cornerRadius: sendSize / 2,
           }}
         >
           <Icon
             name={props.icon}
             size={sendIconSize}
-            color={!enabled ? theme.tertiary : danger ? theme.danger : theme.primaryForeground}
+            color={
+              !enabled
+                ? theme.tertiary
+                : danger
+                  ? theme.danger
+                  : accentFill
+                    ? "#ffffff"
+                    : theme.primaryForeground
+            }
           />
         </View>
       ) : (
@@ -304,6 +315,17 @@ function Waveform(props: { readonly levels: ReadonlyArray<number> }) {
   );
 }
 
+function composerNoticeSurface(theme: ReturnType<typeof useTheme>) {
+  return {
+    background: flattenThemeColor(theme.surfaceTokens.composer.backgroundColor, theme.screen),
+    borderColor:
+      theme.surfaceTokens.card.borderColor === "transparent"
+        ? theme.border
+        : theme.surfaceTokens.card.borderColor,
+    cornerRadius: 16,
+  } as const;
+}
+
 /** A line above the composer, as apps/mobile's floating notices; `onDismiss` adds its close button. */
 function ComposerNotice(props: {
   readonly icon: string;
@@ -313,19 +335,23 @@ function ComposerNotice(props: {
   readonly onDismiss?: () => void;
 }) {
   const theme = useTheme();
-  const color = props.tone === "danger" ? theme.danger : theme.muted;
+  const color = props.tone === "danger" ? theme.danger : theme.secondary;
   return (
     <View
       layout={{
         flexDirection: "row",
         alignItems: "center",
         gap: 8,
-        paddingLeft: 16,
-        paddingRight: props.onDismiss ? 4 : 16,
+        paddingLeft: 12,
+        paddingRight: props.onDismiss ? 4 : 12,
+        paddingTop: 6,
+        paddingBottom: 6,
+        borderWidth: 1,
       }}
+      style={composerNoticeSurface(theme)}
     >
-      <Icon name={props.icon} size={12} color={color} />
-      <View layout={{ flex: 1, gap: 2, paddingTop: 4, paddingBottom: 4 }}>
+      <Icon name={props.icon} size={13} color={color} />
+      <View layout={{ flex: 1, gap: 2, paddingTop: 2, paddingBottom: 2 }}>
         <Text fontSize={12} color={color}>
           {props.text}
         </Text>
@@ -357,13 +383,14 @@ function ModelChip(props: { readonly threadRef: ScopedThreadRef; readonly compac
       layout={{
         flexDirection: "row",
         alignItems: "center",
+        justifyContent: props.compact ? "center" : "flex-start",
         gap: 5,
         height: BUTTON,
-        paddingLeft: 6,
-        paddingRight: 6,
+        paddingLeft: props.compact ? 0 : 6,
+        paddingRight: props.compact ? 0 : 6,
         // Only the spelled-out label truncates; shrinking the icon-only chip would clip it.
         flexShrink: props.compact ? 0 : 1,
-        minWidth: 0,
+        minWidth: props.compact ? BUTTON : 0,
       }}
     >
       {summary.driver === null ? null : <ProviderIcon driver={summary.driver} size={16} />}
@@ -378,7 +405,6 @@ function ModelChip(props: { readonly threadRef: ScopedThreadRef; readonly compac
           {summary.effortLabel ? `${summary.label} · ${summary.effortLabel}` : summary.label}
         </Text>
       )}
-      <Icon name="chevron.down" size={10} color={theme.secondary} />
     </Pressable>
   );
 }
@@ -611,6 +637,7 @@ export function Composer(props: {
 
   const dictation = useDictation({
     ownerKey: composerKey,
+    environmentId,
     label: props.run !== undefined ? m(msg("Thread")) : m(msg("New thread")),
     read: () => {
       const text = readComposerDraft(composerKey).text;
@@ -1144,12 +1171,16 @@ export function Composer(props: {
             flexDirection: "row",
             alignItems: "center",
             gap: 8,
-            paddingLeft: 16,
-            paddingRight: 8,
+            paddingLeft: 12,
+            paddingRight: 6,
+            paddingTop: 2,
+            paddingBottom: 2,
+            borderWidth: 1,
           }}
+          style={composerNoticeSurface(theme)}
         >
-          <Icon name="pencil" size={12} color={theme.muted} />
-          <Text fontSize={12} color={theme.muted} numberOfLines={1} layout={{ flex: 1 }}>
+          <Icon name="pencil" size={12} color={theme.iconMuted} />
+          <Text fontSize={12} color={theme.secondary} numberOfLines={1} layout={{ flex: 1 }}>
             {m(msg("Editing queued message"))}
           </Text>
           <Pressable
@@ -1159,12 +1190,12 @@ export function Composer(props: {
               replaceDraft("");
               clearDraftAttachments(composerKey, environmentId);
             }}
-            layout={{ height: 36, justifyContent: "center", paddingLeft: 8, paddingRight: 8 }}
+            layout={{ height: 32, justifyContent: "center", paddingLeft: 10, paddingRight: 10 }}
           >
             <Text
-              fontSize={15}
+              fontSize={13}
               fontWeight="medium"
-              color={savingEdit ? theme.muted : theme.primaryText}
+              color={savingEdit ? theme.muted : theme.secondary}
             >
               {m(msg("Cancel"))}
             </Text>
@@ -1172,22 +1203,46 @@ export function Composer(props: {
         </View>
       )}
       {advisory ? (
-        <Text
-          fontSize={12}
-          color={advisory.broken ? theme.danger : theme.foreground}
-          layout={{ paddingLeft: 16, paddingRight: 16 }}
+        <View
+          layout={{
+            paddingLeft: 12,
+            paddingRight: 12,
+            paddingTop: 8,
+            paddingBottom: 8,
+            borderWidth: 1,
+          }}
+          style={composerNoticeSurface(theme)}
         >
-          {advisory.message}
-        </Text>
+          <Text fontSize={12} color={advisory.broken ? theme.danger : theme.secondary}>
+            {advisory.message}
+          </Text>
+        </View>
       ) : null}
       {modelUnavailable ? (
         <Pressable
           onPress={() => openModelPicker(props.threadRef)}
-          layout={{ paddingLeft: 16, paddingRight: 16, paddingTop: 4, paddingBottom: 4 }}
+          layout={{
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 8,
+            paddingLeft: 12,
+            paddingRight: 12,
+            paddingTop: 9,
+            paddingBottom: 9,
+            borderWidth: 1,
+          }}
+          style={composerNoticeSurface(theme)}
         >
-          <Text fontSize={13} fontWeight="medium" color={theme.primaryText}>
+          <Icon name="exclamationmark.circle" size={14} color={theme.iconMuted} />
+          <Text
+            fontSize={12}
+            fontWeight="medium"
+            color={theme.secondary}
+            layout={{ flex: 1, minWidth: 0 }}
+          >
             {m(msg("Model unavailable. Open model settings."))}
           </Text>
+          <Icon name="chevron.right" size={11} color={theme.iconSubtle} />
         </Pressable>
       ) : null}
       {freshSession && local.offersFreshSession && queuedEdit === null && !redirectsApproval ? (
@@ -1212,27 +1267,54 @@ export function Composer(props: {
       <ComposerFeedback composerKey={composerKey} />
       {message === null ? null : microphoneSettings ? (
         <View
-          layout={{ flexDirection: "row", alignItems: "center", paddingLeft: 16, paddingRight: 16 }}
+          layout={{
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 8,
+            paddingLeft: 12,
+            paddingRight: 8,
+            paddingTop: 6,
+            paddingBottom: 6,
+            borderWidth: 1,
+          }}
+          style={composerNoticeSurface(theme)}
         >
-          <Text fontSize={13} color={theme.muted} layout={{ flex: 1 }}>
+          <Text fontSize={12} color={theme.secondary} layout={{ flex: 1 }}>
             {message}
           </Text>
           <Button label={m(msg("Settings"))} tone="text" onPress={openMicrophoneSettings} />
         </View>
       ) : (
-        <Text fontSize={13} color={theme.danger} layout={{ paddingLeft: 16, paddingRight: 16 }}>
-          {message}
-        </Text>
+        <View
+          layout={{
+            paddingLeft: 12,
+            paddingRight: 12,
+            paddingTop: 8,
+            paddingBottom: 8,
+            borderWidth: 1,
+          }}
+          style={composerNoticeSurface(theme)}
+        >
+          <Text fontSize={12} color={theme.danger}>
+            {message}
+          </Text>
+        </View>
       )}
       {/* apps/mobile's surface: untinted glass on iOS; elevated card surface + border on Android. */}
       <View
+        layout={
+          Platform.OS === "android"
+            ? { borderWidth: theme.surfaceTokens.composer.borderColor === "transparent" ? 0 : 1 }
+            : undefined
+        }
         style={{
           cornerRadius: pillRadius,
           ...(Platform.OS === "android"
             ? {
-                background: theme.composerSurface,
-                borderWidth: 1,
-                borderColor: theme.composerBorder,
+                background: theme.surfaceTokens.composer.backgroundColor,
+                ...(theme.surfaceTokens.composer.borderColor === "transparent"
+                  ? {}
+                  : { borderColor: theme.surfaceTokens.composer.borderColor }),
               }
             : {
                 boxShadow: [

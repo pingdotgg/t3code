@@ -48,6 +48,7 @@ function enrichedStyle(
   dark: boolean,
   fontScale: number,
   table: ReturnType<typeof useAppearancePreferences>["surfaceTokens"]["table"],
+  mediumFontFamily: string,
 ): MarkdownStyle {
   const monospace = style.monoFontFamily;
   // The system family bolds only by weight, and Android bolds fallback glyphs only at a bold weight (app.config.ts).
@@ -163,9 +164,11 @@ function enrichedStyle(
       ...body,
       ...block,
       ...MOBILE_TABLE_LAYOUT,
+      fontSize: Math.max(12, Math.round(style.fontSize * 0.93)),
+      lineHeight: Math.round(style.lineHeight * 0.93),
       borderColor: table.hairline,
-      headerFontFamily: style.boldFontFamily,
-      headerTextColor: style.strongColor,
+      headerFontFamily: table.headerBold ? style.boldFontFamily : mediumFontFamily,
+      headerTextColor: table.headerBold ? style.strongColor : style.color,
       headerBackgroundColor: table.headerFill,
       rowEvenBackgroundColor: table.fill,
       rowOddBackgroundColor: table.fill,
@@ -237,8 +240,10 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
   const {
     themeAppearance,
     mathRenderingEnabled,
+    fontFamilies,
     surfaceTokens: { table },
   } = useAppearancePreferences();
+  const mediumFontFamily = fontFamilies?.medium ?? props.textStyle.fontFamily;
   // The library fills in {n}, {content} and {speech} itself when VoiceOver or TalkBack speaks.
   const accessibilityLabels = useMemo<AccessibilityLabels>(
     () => ({
@@ -388,14 +393,20 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
     : undefined;
   const { fontScale } = useWindowDimensions();
   const baseMarkdownStyle = useMemo(() => {
-    const style = enrichedStyle(props.textStyle, themeAppearance === "dark", fontScale, table);
+    const style = enrichedStyle(
+      props.textStyle,
+      themeAppearance === "dark",
+      fontScale,
+      table,
+      mediumFontFamily,
+    );
     return {
       ...style,
       paragraph: props.textAlign
         ? { ...style.paragraph, textAlign: props.textAlign }
         : style.paragraph,
     };
-  }, [props.textStyle, props.textAlign, themeAppearance, fontScale, table]);
+  }, [props.textStyle, props.textAlign, themeAppearance, fontScale, table, mediumFontFamily]);
   // Link variants change as a message streams. The code renderer reads only the base style, so
   // it stays the same function and the library keeps its rendered blocks.
   const markdownStyle = useMemo(

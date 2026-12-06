@@ -85,7 +85,6 @@
     ["command"],
     "."
   ],
-  "9596ea2497ab3328": "Add a Bitbucket token in Settings → Source control & issues.",
   "6af062189346cfa1": ["Install the Origin CLI with ", ["install"], ", then run ", ["login"], "."],
   "795d518c8f085157": [
     "Install ",
@@ -9488,8 +9487,6 @@
   "5f1018e6ac1d0b37": "Files…",
   "5170ee5a3814cc69": "Folder…",
   "7f8baa751c911108": "Notice details",
-  "40a8b4e2270637a2": ["Show full title: ", ["title"]],
-  "2deeb2e7526036bb": "Show title details",
   "366e6c777b0ab795": ["Show details: ", ["title"]],
   "270f946b0b1a240b": "Show notice details",
   "6088a58ddd9117da": "Dismiss warning",
@@ -16280,8 +16277,6 @@
     ", in its Settings → Sharing & access or with `t3 auth pairing create`, and enter it here."
   ],
   "b8202934a70c3f04": "Pair another environment to this client.",
-  "6376c778fad07067": "Enter a backend host and pairing code.",
-  "b9ef8b708adba03c": "Use local SSH config, agent, and tunnels for the backend.",
   "e147ee6a5a38e6cd": "Host",
   "5e11277c0af743da": "Paste a full pairing URL here to fill both fields automatically.",
   "4573320c3e8ab4b7": "This machine is on your T3 Connect account. Use it as a fallback route.",
@@ -16540,7 +16535,6 @@
   "1565dfce5dec4b82": "Create pairing link",
   "b40e476b23c85e10": "Generate a one-time link that another device can use to pair with this backend as an authorized client.",
   "f9688fef8cc2ff10": "Client label (optional)",
-  "f65d50129cd76fd7": "Limit what the paired client can do.",
   "4e3d361728cb9b37": "Read only",
   "e9b142be5c4b1e9a": "Select at least one permission.",
   "3ac47fc45cfe7327": "This client can create or revoke access for other devices.",
@@ -21842,7 +21836,6 @@
   "975137f883225ea8": "Only folders can be added as projects",
   "b1334089f58d4000": "Drop files on a thread to attach them.",
   "ba96aa0a018ba351": "Drop folders to add projects",
-  "48fd5559566d388a": "Dismiss notice",
   "8331636ba4228be0": [["agent"], " (shared)"],
   "c153f5c952ec25fd": [["count"], " machines need attention"],
   "3525064e6cf55976": ["Memory is slowing agents on ", ["count"], " machines"],
@@ -23698,18 +23691,46 @@
   "e7e4a4d89b62114b": "Interrupted",
   "5a6dccf26aa79b2b": "Cancelled",
   "785964287bb2bb17": ["Repeated ", ["count"], " times"],
-  "7de5e681d2cb7dc4": [
+  "1ca13c28e1b22eec": ["Warning ×", ["count"]],
+  "5e7ec250242695cc": [
     [
       "count",
       "plural",
       {
-        "one": [["count"], " machine"],
-        "other": [["count"], " machines"]
+        "one": [["count"], " warning"],
+        "other": [["count"], " warnings"]
       }
     ]
   ],
-  "7d8b2932ec87f090": "High memory",
-  "676ccd5d97f3bdfc": "Low disk space",
-  "7dc250688f771cd6": "High load",
-  "e9257be85e7c50a6": "System pressure"
+  "e91fd20bac8e7f58": ["Show warning: ", ["label"]],
+  "13a6fe4140021380": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Show ", ["count"], " warning"],
+        "other": ["Show ", ["count"], " warnings"]
+      }
+    ]
+  ],
+  "884a2ee471fb6ae6": "Warning",
+  "f9e27dc70d3744a4": "Warnings",
+  "7448152d3d28bbdc": "Add a Bitbucket token below to enable Bitbucket pull requests and issues.",
+  "60adb9ac8a8e147c": "Connection method",
+  "8c042fc344058cd8": "View threads, files, diagnostics, and terminals without making changes.",
+  "ee9b1cfcb78e5d5d": "Full client access to threads, terminals, settings, and source control.",
+  "46543aff7b50a031": "Custom permission selection.",
+  "479fc31f9576501c": "Permission preset",
+  "d49d7d323ef0bbfa": [["selected"], "/", ["total"]],
+  "e66a7be3b25ae8b9": "Customize permissions",
+  "3e3b7d420e31bd65": ["Scale: 0–", ["max"], "%"],
+  "5eb60a2950bb0967": "CPU average & peak",
+  "53504c3ce6a2d7d3": "Default actions",
+  "863dde9b86f04626": "Inherited by every project on this environment unless overridden.",
+  "4ff06f666ff94b22": "Different default actions across environments",
+  "03e4c00ee227b46d": "Narrow the selection above to one environment to edit its list. Adding an action here adds it to every selected environment.",
+  "eafd7a8385a152ce": "Runs in each project's checkout or worktree, with an optional shortcut.",
+  "497f922ae69a05a5": ["Peak CPU ", ["cpu"], "%"],
+  "353f746c318930d5": ["Peak I/O ", ["io"]],
+  "e91f0a573bf74809": "Sign in to a supported provider to view subscription limits here."
 }

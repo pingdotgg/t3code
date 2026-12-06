@@ -95,7 +95,6 @@
     ["command"],
     "."
   ],
-  "9596ea2497ab3328": "Adicione um token do Bitbucket em Configurações → Controle de versão e issues.",
   "6af062189346cfa1": ["Instale a CLI do Origin com ", ["install"], " e execute ", ["login"], "."],
   "795d518c8f085157": [
     "Instale o ",
@@ -11109,7 +11108,6 @@
   "980ec2f26bf88a09": "Tente copiar este contexto novamente.",
   "0cd2f28e806054ac": "Copiar skill",
   "173bb3a942561a0e": "Nova sessão",
-  "e068ab7312d3a55a": "Transferência de contexto pendente",
   "6852a074969dc277": "Nenhuma conversa ainda",
   "6b6c65f2ed1d5b86": "Peça ao agente para inspecionar o repositório, executar um comando ou continuar a thread ativa.",
   "0eacc25529bfcee6": "Carregando atividade ignorada…",
@@ -11535,7 +11533,6 @@
   "300ec1d00a839e77": "Troca de modelo",
   "915c92ecde05b381": "Pendente",
   "8e87a705b94895b2": "Em execução",
-  "fcbb0fb807f28ffe": "Mostrar conta do provedor",
   "ee1504893044fff8": "Maximizar thread",
   "97ef817cf428fd96": "Fechar thread",
   "eaea9892f463184a": "Aprovação",
@@ -11641,7 +11638,6 @@
   "9fcf43f2644e7fe9": "Os provedores compatíveis aprovam ações rotineiras; os outros continuam perguntando.",
   "782f53e41d8cb118": "Acesso total",
   "6420d1b544e25bc0": "Permite comandos e edições sem perguntar.",
-  "e42976095384db57": [["label"], ", ", ["summary"]],
   "ae34c537dfc5679e": "Agente gerenciado pelo provedor",
   "3c857a9759c68dc6": "Gerando novamente…",
   "a63790d180d14271": "Gerar título novamente",
@@ -13537,5 +13533,54 @@
   "7d8b2932ec87f090": "Memória alta",
   "676ccd5d97f3bdfc": "Pouco espaço em disco",
   "7dc250688f771cd6": "Carga alta",
-  "e9257be85e7c50a6": "Pressão do sistema"
+  "e9257be85e7c50a6": "Pressão do sistema",
+  "5dc1983b124a8cc9": "Em execução",
+  "969c6dfdfacd5f51": "Requer atenção",
+  "335c96010fc1e5a6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " chat paralelo"],
+        "other": [["count"], " chats paralelos"]
+      }
+    ]
+  ],
+  "2e10e674de7e474e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " pré-visualização"],
+        "other": [["count"], " pré-visualizações"]
+      }
+    ]
+  ],
+  "74a8b74b9b313558": "Escolha um provedor de transcrição em Configurações → Voz para ditar neste dispositivo.",
+  "a5ac44b4401b2128": "Aviso",
+  "388098f78c6ed7ea": "Avisos",
+  "1ca13c28e1b22eec": ["Aviso ×", ["count"]],
+  "7f9082282b6178fe": "Aviso",
+  "5e7ec250242695cc": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " aviso"],
+        "other": [["count"], " avisos"]
+      }
+    ]
+  ],
+  "e91fd20bac8e7f58": ["Mostrar aviso: ", ["label"]],
+  "13a6fe4140021380": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Mostrar ", ["count"], " aviso"],
+        "other": ["Mostrar ", ["count"], " avisos"]
+      }
+    ]
+  ],
+  "7448152d3d28bbdc": "Add a Bitbucket token below to enable Bitbucket pull requests and issues."
 }

@@ -36,7 +36,6 @@ import type { WorktreeSetupCardProps } from "./worktree-setup-card";
 import type { ComposerTextPaste } from "../../native/T3ComposerEditor.types";
 import { type EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import type { HandoffEndpoints } from "@t3tools/client-runtime/handoff";
 import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-edit";
 import {
   childThreadInputsTitle,
@@ -257,7 +256,6 @@ export interface ThreadDetailScreenProps {
   readonly feedbackSubmissions: ReadonlyArray<CodexFeedbackSubmission>;
   readonly onDismissFeedback: (id: MessageId) => void;
   readonly selectedThreadFeed: ReadonlyArray<ThreadFeedEntry>;
-  readonly pendingHandoff?: HandoffEndpoints | null;
   readonly activityRun: ThreadFeedLatestRun | null;
   readonly activeWorkStartedAt: string | null;
   readonly runlessWorkActive?: boolean;
@@ -758,10 +756,21 @@ function ThreadDetailBody(
     : null;
   const backgroundLine = ((): ThreadStatusLineModel | null => {
     if (pendingBackgroundWork === null || contentPresentationKind !== "ready") return null;
+    const singleItem =
+      pendingBackgroundWork.items.length === 1 ? pendingBackgroundWork.items[0] : undefined;
+    const hasNamedSingleItem =
+      singleItem !== undefined &&
+      pendingBackgroundWork.title.includes(" · ") &&
+      pendingBackgroundWork.title.endsWith(singleItem.label);
     return {
       key: "background",
       icon: pendingBackgroundWork.waiting ? "person.2" : "terminal",
-      label: pendingBackgroundWork.title,
+      label: hasNamedSingleItem
+        ? pendingBackgroundWork.waiting
+          ? gt({ context: "thread status" })`Waiting`
+          : gt({ context: "thread status" })`Running`
+        : pendingBackgroundWork.title,
+      detail: hasNamedSingleItem ? singleItem.label : undefined,
       accessibilityLabel: `${pendingBackgroundWork.title}: ${pendingBackgroundWork.items
         .map((item) => item.label)
         .join(", ")}`,
@@ -1548,7 +1557,6 @@ function ThreadDetailBody(
                     detailRef={props.selectedThreadDetailRef}
                     workspaceRoot={props.threadCwd}
                     feed={props.selectedThreadFeed}
-                    pendingHandoff={props.pendingHandoff}
                     statusLines={statusLines}
                     footer={
                       props.missingWorkspace ? (

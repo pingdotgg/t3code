@@ -1,4 +1,3 @@
-import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
 import type { ComposerTextPaste } from "../../native/T3ComposerEditor.types";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
@@ -30,7 +29,7 @@ import { StackActions, useFocusEffect, useNavigation } from "@react-navigation/n
 import { msg, T, useGT, useMessages } from "gt-react-native";
 import type { ReactNode } from "react";
 import { useEffect, useEffectEvent, useRef, useState, type RefObject } from "react";
-import { Keyboard, Platform, View } from "react-native";
+import { Keyboard, Platform, Pressable, StyleSheet, View } from "react-native";
 import { composerImageGallery } from "../../lib/composerImageGallery";
 import { filePreviewGallery } from "../../lib/filePreviewGallery";
 import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
@@ -41,7 +40,7 @@ import {
 } from "../../state/composer-attachment-uploads";
 import Animated, { FadeIn, FadeOut, ReduceMotion } from "react-native-reanimated";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
-import { themeColorWithAlpha } from "../../lib/mobileTheme";
+import { flattenThemeColor, themeColorWithAlpha } from "../../lib/mobileTheme";
 import { armAgentAwarenessLiveActivityForLocalWork } from "../agent-awareness/remoteRegistration";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import {
@@ -266,7 +265,15 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const messages = useMessages();
   const project = useProject(scopeProjectRef(props.environmentId, props.selectedThread.projectId));
   const projects = useProjects();
-  const { themeVariables: materialTheme } = useAppearancePreferences();
+  const { surfaceTokens, themeVariables: materialTheme } = useAppearancePreferences();
+  const noticeBackgroundColor = flattenThemeColor(
+    surfaceTokens.composer.backgroundColor,
+    materialTheme["--color-screen"],
+  );
+  const noticeBorderColor =
+    surfaceTokens.card.borderColor === "transparent"
+      ? materialTheme["--color-border-subtle"]
+      : surfaceTokens.card.borderColor;
   const composerPanel = materialTheme["--color-composer-panel"];
   const navigation = useNavigation();
   const foregroundColor = useUniwindTheme()["--color-foreground"];
@@ -465,6 +472,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   });
   const voiceInput = useVoiceInputController({
     ownerKey: composerDraftKey,
+    environmentId: props.environmentId,
     label: props.selectedThread.title || gt`Untitled thread`,
     readDraftMessage: () => getComposerDraftSnapshot(composerDraftKey).text,
     selection: composerMenu.selection,
@@ -798,7 +806,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         {selectedProviderStatus?.compatibilityAdvisory?.message &&
         (selectedProviderStatus.compatibilityAdvisory.status === "unsupported" ||
           selectedProviderStatus.compatibilityAdvisory.status === "broken") ? (
-          <Text
+          <View
             accessibilityRole={
               selectedProviderStatus.compatibilityAdvisory.status === "broken" ? "alert" : undefined
             }
@@ -809,19 +817,58 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
             }
             className={
               selectedProviderStatus.compatibilityAdvisory.status === "broken"
-                ? "bg-danger px-3 py-2 text-xs text-danger-foreground"
-                : "px-3 py-2 text-xs text-foreground"
+                ? "mb-2 rounded-2xl border border-danger-border bg-danger px-3.5 py-2.5"
+                : "mb-2 rounded-2xl px-3.5 py-2.5"
+            }
+            style={
+              selectedProviderStatus.compatibilityAdvisory.status === "broken"
+                ? undefined
+                : {
+                    backgroundColor: noticeBackgroundColor,
+                    borderColor: noticeBorderColor,
+                    borderWidth: StyleSheet.hairlineWidth,
+                  }
             }
           >
-            {selectedProviderStatus.compatibilityAdvisory.message}
-          </Text>
+            <Text
+              className={
+                selectedProviderStatus.compatibilityAdvisory.status === "broken"
+                  ? "text-xs text-danger-foreground"
+                  : "text-xs text-foreground-secondary"
+              }
+            >
+              {selectedProviderStatus.compatibilityAdvisory.message}
+            </Text>
+          </View>
         ) : null}
         {modelUnavailable ? (
-          <Button
-            label={gt`Model unavailable. Open model settings.`}
-            tone="text"
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={gt`Model unavailable. Open model settings.`}
             onPress={openSettings}
-          />
+            className="mb-2 flex-row items-center gap-2 rounded-2xl px-3.5 py-2.5 active:opacity-80"
+            style={{
+              backgroundColor: noticeBackgroundColor,
+              borderColor: noticeBorderColor,
+              borderWidth: StyleSheet.hairlineWidth,
+            }}
+          >
+            <SymbolView
+              name="exclamationmark.circle"
+              size={14}
+              tintColorClassName="accent-icon-muted"
+              type="monochrome"
+            />
+            <Text className="min-w-0 flex-1 font-t3-medium text-xs text-foreground-secondary">
+              {gt`Model unavailable. Open model settings.`}
+            </Text>
+            <SymbolView
+              name="chevron.right"
+              size={11}
+              tintColorClassName="accent-icon-subtle"
+              type="monochrome"
+            />
+          </Pressable>
         ) : null}
 
         <ComposerSurface
@@ -1181,9 +1228,18 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         </ComposerSurface>
 
         {props.connectionState === "connected" && operateDenied ? (
-          <Text className="pt-2 text-xs text-foreground-muted">
-            <T>This connection cannot control this task. You can still edit your draft.</T>
-          </Text>
+          <View
+            className="mt-2 rounded-2xl px-3.5 py-2"
+            style={{
+              backgroundColor: noticeBackgroundColor,
+              borderColor: noticeBorderColor,
+              borderWidth: StyleSheet.hairlineWidth,
+            }}
+          >
+            <Text className="text-xs text-foreground-muted">
+              <T>This connection cannot control this task. You can still edit your draft.</T>
+            </Text>
+          </View>
         ) : null}
       </Animated.View>
 

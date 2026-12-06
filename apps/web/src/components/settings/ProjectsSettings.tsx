@@ -2,6 +2,7 @@ import { EnvironmentId } from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
 import { T, useGT, plural, part } from "gt-react";
 import {
+  ChevronRightIcon,
   FolderOpenIcon,
   FolderPlusIcon,
   GitBranchIcon,
@@ -72,7 +73,6 @@ export function ProjectsSettings() {
           environmentId={value.machine ? EnvironmentId.make(value.machine) : null}
           checkoutKey={value.checkout ?? null}
           unavailable={unavailable}
-          header={<ImportProjectsSection />}
         />
       ) : unavailable ? (
         unavailable
@@ -197,7 +197,7 @@ function ProjectChooser() {
       </SettingsEmptyState>
       <ImportProjectsSection />
       <SettingsSection title={gt`Your projects`}>
-        <div className="p-1">
+        <div className="divide-y divide-divider/60">
           {groups.map((group) => {
             const location =
               group.memberProjects.length === 1
@@ -210,30 +210,36 @@ function ProjectChooser() {
                     },
                   )}`;
             return (
-              <Tooltip key={group.projectKey}>
-                <TooltipTrigger
-                  render={
-                    <Button
-                      variant="ghost"
-                      className="w-full justify-start"
-                      aria-label={gt`Open ${{ project: group.displayName }} settings`}
-                      onClick={() => selectScope(selectProjectAxis(search, group.projectKey))}
+              <div key={group.projectKey} className="p-1">
+                <Tooltip>
+                  <TooltipTrigger
+                    render={
+                      <Button
+                        variant="ghost"
+                        className="w-full justify-start"
+                        aria-label={gt`Open ${{ project: group.displayName }} settings`}
+                        onClick={() => selectScope(selectProjectAxis(search, group.projectKey))}
+                      />
+                    }
+                  >
+                    <ProjectFavicon project={group} className="size-4 shrink-0" />
+                    <span className="min-w-0 truncate text-label">{group.displayName}</span>
+                    <span className="min-w-0 flex-1 truncate text-left text-meta text-dim-foreground">
+                      {location}
+                    </span>
+                    <ChevronRightIcon
+                      aria-hidden
+                      className="size-3.5 shrink-0 text-dim-foreground"
                     />
-                  }
-                >
-                  <ProjectFavicon project={group} className="size-4 shrink-0" />
-                  <span className="min-w-0 truncate text-label">{group.displayName}</span>
-                  <span className="min-w-0 flex-1 truncate text-left text-meta text-dim-foreground">
-                    {location}
-                  </span>
-                </TooltipTrigger>
-                <TooltipPopup side="top">
-                  <span className="flex flex-col gap-0.5">
-                    <span>{group.displayName}</span>
-                    <span>{location}</span>
-                  </span>
-                </TooltipPopup>
-              </Tooltip>
+                  </TooltipTrigger>
+                  <TooltipPopup side="top">
+                    <span className="flex flex-col gap-0.5">
+                      <span>{group.displayName}</span>
+                      <span>{location}</span>
+                    </span>
+                  </TooltipPopup>
+                </Tooltip>
+              </div>
             );
           })}
         </div>

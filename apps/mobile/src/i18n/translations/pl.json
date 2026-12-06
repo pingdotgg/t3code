@@ -98,7 +98,6 @@
     ["command"],
     "."
   ],
-  "9596ea2497ab3328": "Dodaj token Bitbucketa w Ustawienia → Kontrola wersji i zgłoszenia.",
   "6af062189346cfa1": [
     "Zainstaluj Origin CLI poleceniem ",
     ["install"],
@@ -12067,7 +12066,6 @@
   "980ec2f26bf88a09": "Spróbuj skopiować ten kontekst ponownie.",
   "0cd2f28e806054ac": "Kopiuj umiejętność",
   "173bb3a942561a0e": "Nowa sesja",
-  "e068ab7312d3a55a": "Oczekuje na przekazanie kontekstu",
   "6852a074969dc277": "Brak rozmowy",
   "6b6c65f2ed1d5b86": "Poproś agenta o zbadanie repo, uruchomienie polecenia lub kontynuowanie aktywnego wątku.",
   "0eacc25529bfcee6": "Wczytywanie pominiętej aktywności…",
@@ -12508,7 +12506,6 @@
   "300ec1d00a839e77": "Zmiana modelu",
   "915c92ecde05b381": "Oczekuje",
   "8e87a705b94895b2": "W toku",
-  "fcbb0fb807f28ffe": "Pokaż konto dostawcy",
   "ee1504893044fff8": "Maksymalizuj wątek",
   "97ef817cf428fd96": "Zamknij wątek",
   "eaea9892f463184a": "Zatwierdzenie",
@@ -12620,7 +12617,6 @@
   "9fcf43f2644e7fe9": "Obsługiwani dostawcy zatwierdzają rutynowe działania; pozostali nadal pytają.",
   "782f53e41d8cb118": "Pełny dostęp",
   "6420d1b544e25bc0": "Zezwalaj na polecenia i edycje bez promptów.",
-  "e42976095384db57": [["label"], ", ", ["summary"]],
   "ae34c537dfc5679e": "Agent zarządzany przez dostawcę",
   "3c857a9759c68dc6": "Ponowne generowanie…",
   "a63790d180d14271": "Wygeneruj tytuł ponownie",
@@ -14558,5 +14554,62 @@
   "7d8b2932ec87f090": "Wysokie użycie pamięci",
   "676ccd5d97f3bdfc": "Mało miejsca na dysku",
   "7dc250688f771cd6": "Wysokie obciążenie",
-  "e9257be85e7c50a6": "Obciążenie systemu"
+  "e9257be85e7c50a6": "Obciążenie systemu",
+  "5dc1983b124a8cc9": "Działa",
+  "969c6dfdfacd5f51": "Wymaga uwagi",
+  "335c96010fc1e5a6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " czat boczny"],
+        "few": [["count"], " czaty boczne"],
+        "many": [["count"], " czatów bocznych"],
+        "other": [["count"], " czatów bocznych"]
+      }
+    ]
+  ],
+  "2e10e674de7e474e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " podgląd"],
+        "few": [["count"], " podglądy"],
+        "many": [["count"], " podglądów"],
+        "other": [["count"], " podglądów"]
+      }
+    ]
+  ],
+  "74a8b74b9b313558": "Wybierz dostawcę transkrypcji w Ustawienia → Głos, aby dyktować na tym urządzeniu.",
+  "a5ac44b4401b2128": "Ostrzeżenie",
+  "388098f78c6ed7ea": "Ostrzeżenia",
+  "1ca13c28e1b22eec": ["Ostrzeżenie ×", ["count"]],
+  "7f9082282b6178fe": "Ostrzeżenie",
+  "5e7ec250242695cc": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " ostrzeżenie"],
+        "few": [["count"], " ostrzeżenia"],
+        "many": [["count"], " ostrzeżeń"],
+        "other": [["count"], " ostrzeżenia"]
+      }
+    ]
+  ],
+  "e91fd20bac8e7f58": ["Pokaż ostrzeżenie: ", ["label"]],
+  "13a6fe4140021380": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Pokaż ", ["count"], " ostrzeżenie"],
+        "few": ["Pokaż ", ["count"], " ostrzeżenia"],
+        "many": ["Pokaż ", ["count"], " ostrzeżeń"],
+        "other": ["Pokaż ", ["count"], " ostrzeżenia"]
+      }
+    ]
+  ],
+  "7448152d3d28bbdc": "Add a Bitbucket token below to enable Bitbucket pull requests and issues."
 }

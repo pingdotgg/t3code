@@ -85,7 +85,6 @@
     ["command"],
     "."
   ],
-  "9596ea2497ab3328": "Add a Bitbucket token in Settings → Source control & issues.",
   "6af062189346cfa1": ["Install the Origin CLI with ", ["install"], ", then run ", ["login"], "."],
   "795d518c8f085157": [
     "Install ",
@@ -10915,7 +10914,6 @@
   "980ec2f26bf88a09": "Try copying this context again.",
   "0cd2f28e806054ac": "Copy skill",
   "173bb3a942561a0e": "New session",
-  "e068ab7312d3a55a": "Context handoff pending",
   "6852a074969dc277": "No conversation yet",
   "6b6c65f2ed1d5b86": "Ask the agent to inspect the repo, run a command, or continue the active thread.",
   "0eacc25529bfcee6": "Loading skipped activity…",
@@ -11338,7 +11336,6 @@
   "300ec1d00a839e77": "Model switch",
   "915c92ecde05b381": "Pending",
   "8e87a705b94895b2": "Running",
-  "fcbb0fb807f28ffe": "Show provider account",
   "ee1504893044fff8": "Maximize thread",
   "97ef817cf428fd96": "Close thread",
   "eaea9892f463184a": "Approval",
@@ -11444,7 +11441,6 @@
   "9fcf43f2644e7fe9": "Supported providers approve routine actions; others still ask.",
   "782f53e41d8cb118": "Full access",
   "6420d1b544e25bc0": "Allow commands and edits without prompts.",
-  "e42976095384db57": [["label"], ", ", ["summary"]],
   "ae34c537dfc5679e": "Provider-managed agent",
   "3c857a9759c68dc6": "Regenerating…",
   "a63790d180d14271": "Regenerate title",
@@ -13334,5 +13330,54 @@
   "7d8b2932ec87f090": "High memory",
   "676ccd5d97f3bdfc": "Low disk space",
   "7dc250688f771cd6": "High load",
-  "e9257be85e7c50a6": "System pressure"
+  "e9257be85e7c50a6": "System pressure",
+  "5dc1983b124a8cc9": "Running",
+  "969c6dfdfacd5f51": "Needs attention",
+  "335c96010fc1e5a6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " side chat"],
+        "other": [["count"], " side chats"]
+      }
+    ]
+  ],
+  "2e10e674de7e474e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " preview"],
+        "other": [["count"], " previews"]
+      }
+    ]
+  ],
+  "74a8b74b9b313558": "Choose a transcription provider in Settings → Voice to dictate on this device.",
+  "a5ac44b4401b2128": "Warning",
+  "388098f78c6ed7ea": "Warnings",
+  "1ca13c28e1b22eec": ["Warning ×", ["count"]],
+  "7f9082282b6178fe": "Warning",
+  "5e7ec250242695cc": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " warning"],
+        "other": [["count"], " warnings"]
+      }
+    ]
+  ],
+  "e91fd20bac8e7f58": ["Show warning: ", ["label"]],
+  "13a6fe4140021380": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Show ", ["count"], " warning"],
+        "other": ["Show ", ["count"], " warnings"]
+      }
+    ]
+  ],
+  "7448152d3d28bbdc": "Add a Bitbucket token below to enable Bitbucket pull requests and issues."
 }

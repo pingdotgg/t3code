@@ -94,7 +94,6 @@
     ["command"],
     "."
   ],
-  "9596ea2497ab3328": "Lägg till en Bitbucket-token i Inställningar → Versionshantering och ärenden.",
   "6af062189346cfa1": [
     "Installera Origin CLI med ",
     ["install"],
@@ -11013,7 +11012,6 @@
   "980ec2f26bf88a09": "Försök kopiera kontexten igen.",
   "0cd2f28e806054ac": "Kopiera färdighet",
   "173bb3a942561a0e": "Ny session",
-  "e068ab7312d3a55a": "Kontextöverlämning väntar",
   "6852a074969dc277": "Ingen konversation än",
   "6b6c65f2ed1d5b86": "Be agenten granska repot, köra ett kommando eller fortsätta den aktiva tråden.",
   "0eacc25529bfcee6": "Läser in överhoppad aktivitet…",
@@ -11436,7 +11434,6 @@
   "300ec1d00a839e77": "Modellbyte",
   "915c92ecde05b381": "Väntar",
   "8e87a705b94895b2": "Körs",
-  "fcbb0fb807f28ffe": "Visa leverantörskonto",
   "ee1504893044fff8": "Maximera tråden",
   "97ef817cf428fd96": "Stäng tråden",
   "eaea9892f463184a": "Godkännande",
@@ -11542,7 +11539,6 @@
   "9fcf43f2644e7fe9": "Leverantörer som stöder det godkänner rutinåtgärder; andra frågar fortfarande.",
   "782f53e41d8cb118": "Full åtkomst",
   "6420d1b544e25bc0": "Tillåt kommandon och ändringar utan att fråga.",
-  "e42976095384db57": [["label"], ", ", ["summary"]],
   "ae34c537dfc5679e": "Leverantörshanterad agent",
   "3c857a9759c68dc6": "Genererar om…",
   "a63790d180d14271": "Generera om titel",
@@ -13407,5 +13403,54 @@
   "7d8b2932ec87f090": "Hög minnesanvändning",
   "676ccd5d97f3bdfc": "Lågt diskutrymme",
   "7dc250688f771cd6": "Hög belastning",
-  "e9257be85e7c50a6": "Systembelastning"
+  "e9257be85e7c50a6": "Systembelastning",
+  "5dc1983b124a8cc9": "Körs",
+  "969c6dfdfacd5f51": "Kräver uppmärksamhet",
+  "335c96010fc1e5a6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " sidochatt"],
+        "other": [["count"], " sidochattar"]
+      }
+    ]
+  ],
+  "2e10e674de7e474e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " förhandsvisning"],
+        "other": [["count"], " förhandsvisningar"]
+      }
+    ]
+  ],
+  "74a8b74b9b313558": "Välj en transkriberingsleverantör under Inställningar → Röst för att diktera på den här enheten.",
+  "a5ac44b4401b2128": "Varning",
+  "388098f78c6ed7ea": "Varningar",
+  "1ca13c28e1b22eec": ["Varning ×", ["count"]],
+  "7f9082282b6178fe": "Varning",
+  "5e7ec250242695cc": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " varning"],
+        "other": [["count"], " varningar"]
+      }
+    ]
+  ],
+  "e91fd20bac8e7f58": ["Visa varning: ", ["label"]],
+  "13a6fe4140021380": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Visa ", ["count"], " varning"],
+        "other": ["Visa ", ["count"], " varningar"]
+      }
+    ]
+  ],
+  "7448152d3d28bbdc": "Add a Bitbucket token below to enable Bitbucket pull requests and issues."
 }

@@ -98,7 +98,6 @@
     ["command"],
     "."
   ],
-  "9596ea2497ab3328": "Füge unter Einstellungen → Versionskontrolle & Issues ein Bitbucket-Token hinzu.",
   "6af062189346cfa1": [
     "Installiere die Origin CLI mit ",
     ["install"],
@@ -11145,7 +11144,6 @@
   "980ec2f26bf88a09": "Versuch erneut, diesen Kontext zu kopieren.",
   "0cd2f28e806054ac": "Skill kopieren",
   "173bb3a942561a0e": "Neue Sitzung",
-  "e068ab7312d3a55a": "Kontextübergabe ausstehend",
   "6852a074969dc277": "Noch keine Unterhaltung",
   "6b6c65f2ed1d5b86": "Bitte den Agenten, das Repository zu untersuchen, einen Befehl auszuführen oder den aktiven Thread fortzusetzen.",
   "0eacc25529bfcee6": "Übersprungene Aktivität wird geladen…",
@@ -11576,7 +11574,6 @@
   "300ec1d00a839e77": "Modellwechsel",
   "915c92ecde05b381": "Ausstehend",
   "8e87a705b94895b2": "Läuft",
-  "fcbb0fb807f28ffe": "Anbieterkonto anzeigen",
   "ee1504893044fff8": "Thread maximieren",
   "97ef817cf428fd96": "Thread schließen",
   "eaea9892f463184a": "Genehmigung",
@@ -11682,7 +11679,6 @@
   "9fcf43f2644e7fe9": "Unterstützte Anbieter genehmigen Routineaktionen; andere fragen weiterhin nach.",
   "782f53e41d8cb118": "Vollzugriff",
   "6420d1b544e25bc0": "Befehle und Änderungen ohne Nachfrage erlauben.",
-  "e42976095384db57": [["label"], ", ", ["summary"]],
   "ae34c537dfc5679e": "Vom Anbieter verwalteter Agent",
   "3c857a9759c68dc6": "Wird neu erzeugt…",
   "a63790d180d14271": "Titel neu erzeugen",
@@ -13587,5 +13583,54 @@
   "7d8b2932ec87f090": "Hohe Speicherauslastung",
   "676ccd5d97f3bdfc": "Wenig Speicherplatz",
   "7dc250688f771cd6": "Hohe Auslastung",
-  "e9257be85e7c50a6": "Systembelastung"
+  "e9257be85e7c50a6": "Systembelastung",
+  "5dc1983b124a8cc9": "Läuft",
+  "969c6dfdfacd5f51": "Erfordert Aufmerksamkeit",
+  "335c96010fc1e5a6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Nebenchat"],
+        "other": [["count"], " Nebenchats"]
+      }
+    ]
+  ],
+  "2e10e674de7e474e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Vorschau"],
+        "other": [["count"], " Vorschauen"]
+      }
+    ]
+  ],
+  "74a8b74b9b313558": "Wähle in Einstellungen → Spracheingabe einen Transkriptionsanbieter, um auf diesem Gerät zu diktieren.",
+  "a5ac44b4401b2128": "Warnung",
+  "388098f78c6ed7ea": "Warnungen",
+  "1ca13c28e1b22eec": ["Warnung ×", ["count"]],
+  "7f9082282b6178fe": "Warnung",
+  "5e7ec250242695cc": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Warnung"],
+        "other": [["count"], " Warnungen"]
+      }
+    ]
+  ],
+  "e91fd20bac8e7f58": ["Warnung anzeigen: ", ["label"]],
+  "13a6fe4140021380": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Warnung anzeigen"],
+        "other": [["count"], " Warnungen anzeigen"]
+      }
+    ]
+  ],
+  "7448152d3d28bbdc": "Add a Bitbucket token below to enable Bitbucket pull requests and issues."
 }

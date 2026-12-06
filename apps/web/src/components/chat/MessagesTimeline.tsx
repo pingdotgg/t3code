@@ -87,9 +87,7 @@ import { preserveReadingPosition } from "~/lib/preserveReadingPosition";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { resolveChatListAnchoredEndSpace } from "@t3tools/shared/chatList";
 import {
-  lazy,
   memo,
-  Suspense,
   use,
   useContext,
   useEffect,
@@ -106,14 +104,7 @@ import {
   type MaintainScrollAtEndOptions,
 } from "@legendapp/list/react";
 import { type PendingApproval, type TimelineEntry } from "../../session-logic";
-import { timelineGapRecorderEnabled } from "./timelineGapRecorderEnabled";
 import { type CodexArtifactTemplate } from "@t3tools/shared/codexArtifactTemplates";
-
-const TimelineGapRecorder = timelineGapRecorderEnabled
-  ? lazy(() =>
-      import("./TimelineGapRecorder").then((module) => ({ default: module.TimelineGapRecorder })),
-    )
-  : null;
 
 const EMPTY_PENDING_APPROVALS: ReadonlyArray<PendingApproval> = [];
 const EMPTY_PENDING_APPROVAL_REQUEST_IDS: ReadonlySet<RuntimeRequestId> = new Set();
@@ -135,7 +126,7 @@ import {
   Clock3Icon,
   MessageSquareIcon,
 } from "lucide-react";
-import type { HandoffEndpoints } from "@t3tools/client-runtime/handoff";
+import type { HandoffEndpoints, HandoffTimelineRun } from "@t3tools/client-runtime/handoff";
 import { Skeleton } from "../ui/skeleton";
 import { ExpandedImagePreview } from "./ExpandedImagePreview";
 import {
@@ -178,7 +169,6 @@ import { useOpenPrLink } from "~/lib/openPullRequestLink";
 import { useMediaQuery } from "~/hooks/useMediaQuery";
 import { cn } from "~/lib/utils";
 import { type TimestampFormat } from "@t3tools/contracts/settings";
-import { type HandoffTimelineRun } from "./V2LifecycleRow";
 import { TimelineSystemDivider } from "./TimelineSystemDivider";
 import { SideChatContextLine } from "./SideChatContextLine";
 import { forwardWheelToTimeline } from "./timelineMinimapWheel";
@@ -1948,18 +1938,6 @@ const ConversationTimeline = memo(function ConversationTimeline({
   return (
     <TooltipProvider>
       {activityAnnouncer}
-      {TimelineGapRecorder ? (
-        <Suspense fallback={null}>
-          <TimelineGapRecorder
-            listRef={listRef}
-            threadKey={listIdentityKey}
-            dataLength={rows.length}
-            latestRunId={latestRun?.runId ?? null}
-            runStatus={latestRun?.status ?? null}
-            foldCollapsing={workingHistoryCollapsing}
-          />
-        </Suspense>
-      ) : null}
       <MarkdownFindContext value={findActive}>
         <TimelineWakeUpsRailInteractionCtx value={wakeUpsRailInteraction}>
           <TimelineRowActivityCtx value={activityState}>
@@ -2428,7 +2406,11 @@ function ContextCompactionTimelineRow({
         : row.title
       : row.label;
   return (
-    <div role="separator" aria-label={row.failure ? `${label}: ${row.failure}` : label}>
+    <div
+      role="separator"
+      aria-label={row.failure ? `${label}: ${row.failure}` : label}
+      className="min-w-0"
+    >
       <TimelineSystemDivider
         label={label}
         icon={row.failed ? CircleAlertIcon : Minimize2Icon}

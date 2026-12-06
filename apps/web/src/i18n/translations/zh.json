@@ -76,7 +76,6 @@
     ["command"],
     " 启用 Azure DevOps 支持。"
   ],
-  "9596ea2497ab3328": "请在“设置 → 版本控制与 issue”中添加 Bitbucket token。",
   "6af062189346cfa1": ["请使用 ", ["install"], " 安装 Origin CLI，然后运行 ", ["login"], "。"],
   "795d518c8f085157": [
     "请从 ",
@@ -8819,8 +8818,6 @@
   "5f1018e6ac1d0b37": "文件…",
   "5170ee5a3814cc69": "文件夹…",
   "7f8baa751c911108": "提示详情",
-  "40a8b4e2270637a2": ["显示完整标题：", ["title"]],
-  "2deeb2e7526036bb": "显示标题详情",
   "366e6c777b0ab795": ["显示详情：", ["title"]],
   "270f946b0b1a240b": "显示提示详情",
   "6088a58ddd9117da": "关闭警告",
@@ -15328,8 +15325,6 @@
     " 的设置 → 共享与访问中或使用 `t3 auth pairing create` 创建配对码，然后在此输入。"
   ],
   "b8202934a70c3f04": "将其他环境与此客户端配对。",
-  "6376c778fad07067": "输入后端主机和配对码。",
-  "b9ef8b708adba03c": "使用本地 SSH 配置、认证代理和隧道连接后端。",
   "e147ee6a5a38e6cd": "主机",
   "5e11277c0af743da": "在这里粘贴完整的配对 URL，即可自动填写两个字段。",
   "4573320c3e8ab4b7": "此机器属于你的 T3 Connect 账户。可将其用作备用线路。",
@@ -15587,7 +15582,6 @@
   "1565dfce5dec4b82": "创建配对链接",
   "b40e476b23c85e10": "生成一次性链接，让其他设备与此后端配对，成为已授权的客户端。",
   "f9688fef8cc2ff10": "客户端名称（可选）",
-  "f65d50129cd76fd7": "限制已配对客户端可以执行的操作。",
   "4e3d361728cb9b37": "只读",
   "e9b142be5c4b1e9a": "请至少选择一项权限。",
   "3ac47fc45cfe7327": "此客户端可以为其他设备创建或撤销访问权限。",
@@ -20717,7 +20711,6 @@
   "975137f883225ea8": "只能将文件夹添加为项目",
   "b1334089f58d4000": "将文件拖入会话即可添加附件。",
   "ba96aa0a018ba351": "拖入文件夹以添加项目",
-  "48fd5559566d388a": "关闭通知",
   "8331636ba4228be0": [["agent"], "（共享）"],
   "c153f5c952ec25fd": [["count"], " 台机器需要处理"],
   "3525064e6cf55976": ["内存正在拖慢 ", ["count"], " 台机器上的智能体"],
@@ -22456,17 +22449,44 @@
   "e7e4a4d89b62114b": "已中断",
   "5a6dccf26aa79b2b": "已取消",
   "785964287bb2bb17": ["重复了 ", ["count"], " 次"],
-  "7de5e681d2cb7dc4": [
+  "1ca13c28e1b22eec": ["警告 ×", ["count"]],
+  "5e7ec250242695cc": [
     [
       "count",
       "plural",
       {
-        "other": [["count"], " 台机器"]
+        "other": [["count"], " 条警告"]
       }
     ]
   ],
-  "7d8b2932ec87f090": "内存占用高",
-  "676ccd5d97f3bdfc": "磁盘空间不足",
-  "7dc250688f771cd6": "负载过高",
-  "e9257be85e7c50a6": "系统负载压力"
+  "e91fd20bac8e7f58": ["显示警告：", ["label"]],
+  "13a6fe4140021380": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["显示 ", ["count"], " 条警告"]
+      }
+    ]
+  ],
+  "884a2ee471fb6ae6": "警告",
+  "f9e27dc70d3744a4": "警告",
+  "7448152d3d28bbdc": "Add a Bitbucket token below to enable Bitbucket pull requests and issues.",
+  "60adb9ac8a8e147c": "Connection method",
+  "8c042fc344058cd8": "View threads, files, diagnostics, and terminals without making changes.",
+  "ee9b1cfcb78e5d5d": "Full client access to threads, terminals, settings, and source control.",
+  "46543aff7b50a031": "Custom permission selection.",
+  "479fc31f9576501c": "Permission preset",
+  "d49d7d323ef0bbfa": [["selected"], "/", ["total"]],
+  "e66a7be3b25ae8b9": "Customize permissions",
+  "3e3b7d420e31bd65": ["Scale: 0–", ["max"], "%"],
+  "5eb60a2950bb0967": "CPU average & peak",
+  "53504c3ce6a2d7d3": "Default actions",
+  "863dde9b86f04626": "Inherited by every project on this environment unless overridden.",
+  "4ff06f666ff94b22": "Different default actions across environments",
+  "03e4c00ee227b46d": "Narrow the selection above to one environment to edit its list. Adding an action here adds it to every selected environment.",
+  "eafd7a8385a152ce": "Runs in each project's checkout or worktree, with an optional shortcut.",
+  "497f922ae69a05a5": ["Peak CPU ", ["cpu"], "%"],
+  "353f746c318930d5": ["Peak I/O ", ["io"]],
+  "e91f0a573bf74809": "Sign in to a supported provider to view subscription limits here."
 }

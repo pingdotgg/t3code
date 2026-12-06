@@ -131,6 +131,7 @@ function buildStyleJson(
     typography?.appearance.isCodeFontSizeCustom ? typography.appearance.codeFontSize : null,
   );
   const uiFamily = typography?.nativeUiFonts.regular ?? SYSTEM;
+  const uiMediumFamily = typography?.nativeUiFonts.medium ?? uiFamily;
   const uiBoldFamily = typography?.nativeUiFonts.bold ?? "";
   const monoFamily = typography?.nativeMonoFont ?? MONOSPACE;
   const v = theme.variables;
@@ -224,10 +225,12 @@ function buildStyleJson(
     table: {
       ...body,
       ...block,
+      FontSize: Math.max(12, Math.round(sizes.body * 0.93)),
+      LineHeight: Math.round(sizes.bodyLineHeight * 0.93),
       BorderColor: table.hairline,
       BorderRadius: MOBILE_TABLE_LAYOUT.borderRadius,
-      HeaderFontFamily: uiBoldFamily,
-      HeaderTextColor: strongColor,
+      HeaderFontFamily: table.headerBold ? uiBoldFamily : uiMediumFamily,
+      HeaderTextColor: table.headerBold ? strongColor : bodyColor,
       HeaderBackgroundColor: table.headerFill,
       RowEvenBackgroundColor: table.fill,
       RowOddBackgroundColor: table.fill,

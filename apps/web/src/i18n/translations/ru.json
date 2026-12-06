@@ -87,7 +87,6 @@
     ["command"],
     "."
   ],
-  "9596ea2497ab3328": "Добавьте токен Bitbucket в Настройки → Контроль версий и issue.",
   "6af062189346cfa1": [
     "Установите Origin CLI командой ",
     ["install"],
@@ -10512,8 +10511,6 @@
   "5f1018e6ac1d0b37": "Файлы…",
   "5170ee5a3814cc69": "Папка…",
   "7f8baa751c911108": "Подробности уведомления",
-  "40a8b4e2270637a2": ["Показать полное название: ", ["title"]],
-  "2deeb2e7526036bb": "Показать подробности названия",
   "366e6c777b0ab795": ["Показать подробности: ", ["title"]],
   "270f946b0b1a240b": "Показать подробности уведомления",
   "6088a58ddd9117da": "Закрыть предупреждение",
@@ -17739,8 +17736,6 @@
     " в разделе «Настройки → Общий доступ» или командой `t3 auth pairing create` и введите его здесь."
   ],
   "b8202934a70c3f04": "Выполните сопряжение этого клиента с другим окружением.",
-  "6376c778fad07067": "Введите хост бэкенда и код сопряжения.",
-  "b9ef8b708adba03c": "Использовать локальные конфигурацию SSH, агент и туннели для бэкенда.",
   "e147ee6a5a38e6cd": "Хост",
   "5e11277c0af743da": "Вставьте сюда полный URL сопряжения, чтобы заполнить оба поля автоматически.",
   "4573320c3e8ab4b7": "Эта машина есть в вашем аккаунте T3 Connect. Используйте её как запасной маршрут.",
@@ -18004,7 +17999,6 @@
   "1565dfce5dec4b82": "Создать ссылку для сопряжения",
   "b40e476b23c85e10": "Создайте одноразовую ссылку, по которой другое устройство сможет выполнить сопряжение с этим бэкендом как авторизованный клиент.",
   "f9688fef8cc2ff10": "Название клиента (необязательно)",
-  "f65d50129cd76fd7": "Ограничьте возможности клиента после сопряжения.",
   "4e3d361728cb9b37": "Только чтение",
   "e9b142be5c4b1e9a": "Выберите хотя бы одно разрешение.",
   "3ac47fc45cfe7327": "Этот клиент может выдавать и отзывать доступ для других устройств.",
@@ -23615,7 +23609,6 @@
   "975137f883225ea8": "Проектами могут быть только папки",
   "b1334089f58d4000": "Перетащите файлы на тред, чтобы прикрепить их.",
   "ba96aa0a018ba351": "Перетащите папки, чтобы добавить проекты",
-  "48fd5559566d388a": "Скрыть уведомление",
   "8331636ba4228be0": [["agent"], " (общий)"],
   "c153f5c952ec25fd": [
     [
@@ -25654,20 +25647,50 @@
   "e7e4a4d89b62114b": "Прервано",
   "5a6dccf26aa79b2b": "Отменено",
   "785964287bb2bb17": ["Повторено ", ["count"], " раз"],
-  "7de5e681d2cb7dc4": [
+  "1ca13c28e1b22eec": ["Предупреждение ×", ["count"]],
+  "5e7ec250242695cc": [
     [
       "count",
       "plural",
       {
-        "few": [["count"], " машины"],
-        "many": [["count"], " машин"],
-        "one": [["count"], " машина"],
-        "other": [["count"], " машины"]
+        "one": [["count"], " предупреждение"],
+        "few": [["count"], " предупреждения"],
+        "many": [["count"], " предупреждений"],
+        "other": [["count"], " предупреждений"]
       }
     ]
   ],
-  "7d8b2932ec87f090": "Высокая загрузка памяти",
-  "676ccd5d97f3bdfc": "Мало места на диске",
-  "7dc250688f771cd6": "Высокая нагрузка",
-  "e9257be85e7c50a6": "Нагрузка на систему"
+  "e91fd20bac8e7f58": ["Показать предупреждение: ", ["label"]],
+  "13a6fe4140021380": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Показать ", ["count"], " предупреждение"],
+        "few": ["Показать ", ["count"], " предупреждения"],
+        "many": ["Показать ", ["count"], " предупреждений"],
+        "other": ["Показать ", ["count"], " предупреждений"]
+      }
+    ]
+  ],
+  "884a2ee471fb6ae6": "Предупреждение",
+  "f9e27dc70d3744a4": "Предупреждения",
+  "7448152d3d28bbdc": "Add a Bitbucket token below to enable Bitbucket pull requests and issues.",
+  "60adb9ac8a8e147c": "Connection method",
+  "8c042fc344058cd8": "View threads, files, diagnostics, and terminals without making changes.",
+  "ee9b1cfcb78e5d5d": "Full client access to threads, terminals, settings, and source control.",
+  "46543aff7b50a031": "Custom permission selection.",
+  "479fc31f9576501c": "Permission preset",
+  "d49d7d323ef0bbfa": [["selected"], "/", ["total"]],
+  "e66a7be3b25ae8b9": "Customize permissions",
+  "3e3b7d420e31bd65": ["Scale: 0–", ["max"], "%"],
+  "5eb60a2950bb0967": "CPU average & peak",
+  "53504c3ce6a2d7d3": "Default actions",
+  "863dde9b86f04626": "Inherited by every project on this environment unless overridden.",
+  "4ff06f666ff94b22": "Different default actions across environments",
+  "03e4c00ee227b46d": "Narrow the selection above to one environment to edit its list. Adding an action here adds it to every selected environment.",
+  "eafd7a8385a152ce": "Runs in each project's checkout or worktree, with an optional shortcut.",
+  "497f922ae69a05a5": ["Peak CPU ", ["cpu"], "%"],
+  "353f746c318930d5": ["Peak I/O ", ["io"]],
+  "e91f0a573bf74809": "Sign in to a supported provider to view subscription limits here."
 }

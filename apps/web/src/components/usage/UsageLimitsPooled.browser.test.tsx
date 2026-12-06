@@ -10,7 +10,9 @@ import { describe, expect, it } from "vite-plus/test";
 
 import "~/index.css";
 
+import { render } from "../../../test/render";
 import { resolveLowLimitSignal } from "../chat/ComposerUsageLimits";
+import { UsageLimitsPooled } from "./UsageLimitsPooled";
 
 const checkedAt = "2026-10-25T16:00:00.000Z";
 
@@ -104,5 +106,43 @@ describe("pooled composer usage warning", () => {
       Date.parse(checkedAt),
     );
     expect(signal ? 100 - signal.window.usedPercent : null).toBe(expected);
+  });
+
+  it("renders inline code and an empty state when only provider notices exist", async () => {
+    const codexSignedOut: ServerProvider = {
+      ...managedChatGpt("codex", "Codex"),
+      status: "error",
+      auth: { status: "unauthenticated" },
+      message: "Codex CLI is not authenticated. Run `codex login` and try again.",
+      usageLimits: {
+        checkedAt,
+        windows: [],
+        unavailable: {
+          reason: "probeFailed",
+          message: "Codex CLI is not authenticated. Run `codex login` and try again.",
+        },
+      },
+    };
+    const presentations = new Map([
+      [
+        EnvironmentId.make("local"),
+        {
+          entry: { target: { label: "local" } },
+          serverConfig: {
+            providers: [codexSignedOut],
+            usageLimitSources: [],
+          },
+        },
+      ],
+    ]);
+
+    await using screen = await render(
+      <UsageLimitsPooled presentations={presentations as never} now={Date.parse(checkedAt)} />,
+    );
+
+    const code = screen.container.querySelector("code");
+    expect(code?.textContent).toBe("codex login");
+    expect(screen.container.textContent).not.toContain("`codex login`");
+    await expect.element(screen.getByText("No limits to show")).toBeVisible();
   });
 });

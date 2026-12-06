@@ -32,6 +32,7 @@ import { ModelListRow } from "./ModelListRow";
 import { ModelPickerSidebar } from "./ModelPickerSidebar";
 import { useProviderWorkspaceSnapshotRefresh } from "./useProviderWorkspaceSnapshotRefresh";
 import { getProviderStatusMessage, hasProviderSetup } from "./ProviderStatusBanner";
+import { InlineCodeText } from "../InlineCodeText";
 import {
   modelPickerLegacySectionKey,
   modelPickerModelKey,
@@ -231,7 +232,7 @@ function ModelPickerProviderNotices({
           {setupEntries.map((entry) => (
             <div key={entry.instanceId} className="px-1 py-1.5 text-xs leading-snug">
               <p className="line-clamp-3 text-muted-foreground">
-                {getProviderStatusMessage(entry.snapshot, messages)}
+                <InlineCodeText text={getProviderStatusMessage(entry.snapshot, messages)} />
               </p>
               <InlineButton
                 className="mt-1"

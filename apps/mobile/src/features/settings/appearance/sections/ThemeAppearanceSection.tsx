@@ -185,10 +185,25 @@ function ThemeCard(props: {
     </Pressable>
   );
 
+  const cardHasBorder = surfaceTokens.card.borderColor !== "transparent";
+  const cardShadow =
+    surfaceTokens.shadowOpacity > 0
+      ? {
+          shadowColor: "#000000",
+          shadowOffset: { width: 0, height: 1 },
+          shadowOpacity: surfaceTokens.shadowOpacity,
+          shadowRadius: 3,
+          elevation: 2,
+        }
+      : undefined;
+
   return (
     <View
-      className="min-w-36 flex-1 basis-[47%] gap-3 rounded-[24px] border px-2 py-4"
-      style={surfaceTokens.card}
+      className={cn(
+        "min-w-36 flex-1 basis-[47%] gap-3 rounded-[24px] px-2 py-4",
+        cardHasBorder && "border",
+      )}
+      style={[surfaceTokens.card, cardShadow]}
     >
       <Pressable
         accessibilityHint={gt`Sets both light and dark appearances`}
@@ -292,6 +307,17 @@ function ModeCard(props: {
 }) {
   const gt = useGT();
   const { surfaceTokens } = useAppearancePreferences();
+  const cardHasBorder = surfaceTokens.card.borderColor !== "transparent";
+  const cardShadow =
+    surfaceTokens.shadowOpacity > 0
+      ? {
+          shadowColor: "#000000",
+          shadowOffset: { width: 0, height: 1 },
+          shadowOpacity: surfaceTokens.shadowOpacity,
+          shadowRadius: 3,
+          elevation: 2,
+        }
+      : undefined;
   return (
     <Pressable
       accessibilityLabel={gt`${{ mode: props.label }} appearance`}
@@ -299,13 +325,14 @@ function ModeCard(props: {
       accessibilityState={{ checked: props.selected, disabled: props.disabled }}
       className={cn(
         "min-w-0 flex-1 gap-2 rounded-[24px] p-2 active:scale-[0.97]",
-        props.selected ? "border-2 border-primary bg-subtle" : "border",
+        props.selected ? "border-2 border-primary bg-subtle" : cardHasBorder && "border",
       )}
-      style={
+      style={[
         props.selected
           ? surfaceTokens.selectionFill && { backgroundColor: surfaceTokens.selectionFill }
-          : surfaceTokens.card
-      }
+          : surfaceTokens.card,
+        !props.selected && cardShadow,
+      ]}
       disabled={props.disabled}
       onPress={props.onPress}
     >

@@ -534,10 +534,7 @@ export function AddProviderInstanceDialog({
           )
         ) : (
           <>
-            <WizardPanel
-              // The body scrolls so the footer stays pinned inside a viewport-capped dialog.
-              className="min-h-0 overflow-y-auto"
-            >
+            <WizardPanel>
               <div className={cn("grid gap-2.5", wizardStep !== 0 && "hidden")}>
                 <Text variant="meta" tone="dim" id="add-instance-driver-label" render={<div />}>
                   {gt({ context: "wizard step" })`Provider`}

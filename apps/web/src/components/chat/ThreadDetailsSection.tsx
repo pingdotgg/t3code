@@ -1,6 +1,5 @@
 import { type ComponentProps, type ReactNode, type Ref, useId } from "react";
 import * as Schema from "effect/Schema";
-import { ChevronDownIcon } from "lucide-react";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { updateClientSettings, useClientSettings } from "../../hooks/useSettings";
 import { cn } from "../../lib/utils";
@@ -102,15 +101,6 @@ export function ThreadDetailsSection({
             aria-controls={children == null ? undefined : contentId}
             onClick={() => setCollapsed(!isCollapsed)}
           >
-            {children == null ? null : (
-              <ChevronDownIcon
-                aria-hidden
-                className={cn(
-                  "size-3 shrink-0 text-dim-foreground transition-transform duration-150 motion-reduce:transition-none",
-                  isCollapsed && "-rotate-90",
-                )}
-              />
-            )}
             <span className="shrink-0">{title}</span>
             {shownSummary !== undefined ? (
               <span className="ms-auto truncate text-caption text-muted-foreground">

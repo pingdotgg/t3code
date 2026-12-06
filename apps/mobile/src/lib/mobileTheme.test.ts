@@ -71,6 +71,43 @@ describe("mobile themes", () => {
     }
   });
 
+  it("matches web surface style semantics across all six styles", () => {
+    for (const appearance of ["light", "dark"] as const) {
+      const dark = appearance === "dark";
+      const colors = getMobileThemeRuntimeVariables(DEFAULT_MOBILE_THEME_ID, appearance, "ios");
+      const standard = resolveMobileSurfaceStyleTokens("gradient-rim", colors, dark);
+      const flat = resolveMobileSurfaceStyleTokens("flat", colors, dark);
+      const soft = resolveMobileSurfaceStyleTokens("soft-gradient", colors, dark);
+      const gloss = resolveMobileSurfaceStyleTokens("aqua-gloss-full", colors, dark);
+      const accentGloss = resolveMobileSurfaceStyleTokens("aqua-blue", colors, dark);
+      const outline = resolveMobileSurfaceStyleTokens("gradient-rim-everywhere", colors, dark);
+
+      expect(standard.table.columnRules).toBe(true);
+      expect(standard.table.headerBold).toBe(false);
+      expect(standard.table.headerFill).not.toBe(standard.table.fill);
+
+      expect(flat.composer.borderColor).toBe("transparent");
+      expect(flat.bubble.borderColor).toBe("transparent");
+      expect(flat.table.columnRules).toBe(false);
+      expect(flat.table.headerBold).toBe(true);
+      expect(flat.table.headerFill).not.toBe(flat.table.fill);
+
+      expect(soft.card.borderColor).toBe("transparent");
+      expect(soft.composer.borderColor).toBe("transparent");
+      expect(soft.shadowOpacity).toBeGreaterThan(0);
+
+      expect(gloss.shadowOpacity).toBeGreaterThan(0);
+      expect(gloss.primaryFill).toBeUndefined();
+      expect(accentGloss.primaryFill).toBeDefined();
+      expect(accentGloss.selectionFill).toBeDefined();
+
+      expect(outline.card.backgroundColor).not.toBe("transparent");
+      expect(outline.bubble.backgroundColor).not.toBe("transparent");
+      expect(outline.shadowOpacity).toBe(0);
+      expect(outline.card.borderTopColor).not.toBe(outline.card.borderColor);
+    }
+  });
+
   it("declares every runtime theme variable in the static stylesheet", () => {
     const generatedVariables = createMobileThemeVariables(T3_CHAT_THEME.colors, "light");
     expect(Object.keys(readDefaultMobileThemeVariables("light")).sort()).toEqual(
