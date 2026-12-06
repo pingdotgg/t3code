@@ -324,11 +324,16 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
     const login = Effect.scoped(
       Effect.gen(function* () {
         const resolved = yield* resolve;
-        const runtimeScope = yield* Scope.make();
-        yield* Effect.addFinalizer(() => Scope.close(runtimeScope, Exit.void));
-        const runtime = yield* makeRuntime(resolved.spawn).pipe(
-          Effect.provideService(Scope.Scope, runtimeScope),
-        );
+        const owner = yield* Scope.Scope;
+        let runtimeScope = yield* Scope.fork(owner);
+        const openRuntime = () =>
+          makeRuntime(resolved.spawn).pipe(Effect.provideService(Scope.Scope, runtimeScope));
+        const replaceRuntime = Effect.gen(function* () {
+          yield* Scope.close(runtimeScope, Exit.void);
+          runtimeScope = yield* Scope.fork(owner);
+          return yield* openRuntime();
+        });
+        const runtime = yield* openRuntime();
         yield* runtime.handleElicitation((request) =>
           Effect.gen(function* () {
             if (
@@ -388,7 +393,7 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
                 : session;
             for (const id of ids) {
               if (!reader) {
-                const replacement = yield* Effect.result(makeRuntime(resolved.spawn));
+                const replacement = yield* Effect.result(replaceRuntime);
                 if (replacement._tag === "Failure") break;
                 reader = replacement.success;
               }
@@ -441,7 +446,7 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
           yield* runTerminal(resolved, method, context).pipe(Effect.scoped);
           // Terminal login is a separate invocation. Reconnect after it exits so
           // the ACP process reads the credentials its login command persisted.
-          const verifiedRuntime = yield* makeRuntime(resolved.spawn);
+          const verifiedRuntime = yield* replaceRuntime;
           yield* context.verifying;
           const afterLogin = yield* verifiedRuntime
             .initialize()

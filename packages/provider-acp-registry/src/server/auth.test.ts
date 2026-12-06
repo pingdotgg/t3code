@@ -73,6 +73,7 @@ const makeHarness = (
     const changed: boolean[] = [];
     const reads = new Map<string, boolean | "missing">();
     const closed: number[] = [];
+    const activeAtOpen: number[] = [];
     const authenticated: string[] = [];
     const started: number[] = [];
     let runtimes = 0;
@@ -110,6 +111,7 @@ const makeHarness = (
         }),
       makeRuntime: () =>
         Effect.gen(function* () {
+          activeAtOpen.push(runtimes - closed.length);
           const id = ++runtimes;
           let retired = false;
           yield* Effect.addFinalizer(() =>
@@ -284,6 +286,7 @@ const makeHarness = (
       changed,
       reads,
       closed,
+      activeAtOpen,
       authenticated,
       started,
       phase,
@@ -516,6 +519,7 @@ it.effect.each([
         canList === "closed" ? ["original"] : failure === "first read times out" ? ["other"] : [],
       );
       if (failure === "transient") assert.equal(h.reads.size, 0);
+      assert.isTrue(h.activeAtOpen.every((count) => count === 0));
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 

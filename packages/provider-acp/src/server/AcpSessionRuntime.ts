@@ -2455,9 +2455,9 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
     if (!sessionId || !options.sessionExtraRoots) return sessionSetupFields(initialized);
     const roots = yield* options.sessionExtraRoots(sessionId);
     if (roots === null)
-      return yield* new EffectAcpErrors.AcpTransportError({
-        detail: "Could not resolve workspace folders for the conversation.",
-        cause: undefined,
+      return yield* new EffectAcpErrors.AcpRequestError({
+        code: -32602,
+        errorMessage: "Could not resolve workspace folders for the conversation.",
       });
     return sessionSetupFields(initialized, roots);
   });
