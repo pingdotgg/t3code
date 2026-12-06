@@ -891,9 +891,11 @@ describe("EnvironmentSupervisor", () => {
 
       expect(yield* Ref.get(probeCount)).toBe(1);
       expect(yield* Ref.get(harness.sessionCount)).toBe(1);
+      // Thread lists wait for this answer before they count the socket as current.
       expect(yield* SubscriptionRef.get(supervisor.state)).toMatchObject({
         phase: "connected",
         generation: 1,
+        confirmedResumes: 1,
       });
     }).pipe(Effect.provide(TestClock.layer())),
   );
