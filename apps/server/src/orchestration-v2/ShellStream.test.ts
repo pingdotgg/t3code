@@ -230,32 +230,25 @@ describe("makeSubagentChainRestorer", () => {
   const sent = (items: ReadonlyArray<OrchestrationV2ShellStreamItem>) =>
     items.map((item) => (item.kind === "thread.updated" ? [item.thread.id, item.sequence] : []));
 
-  it.effect("sends a woken child's dormant ancestors once, at sequences no item uses", () =>
+  it.effect("sends a woken child's ancestors below its sequence, or asks for a snapshot", () =>
     Effect.gen(function* () {
       const reads: Array<ReadonlyArray<string>> = [];
+      let readFails = false;
       const restorer = makeSubagentChainRestorer((threadIds) =>
-        Effect.sync(() => {
+        Effect.suspend(() => {
           reads.push(threadIds);
-          return [upper, middle].filter((thread) => threadIds.includes(thread.id));
+          return readFails
+            ? Effect.fail("read failed")
+            : Effect.succeed([upper, middle].filter((thread) => threadIds.includes(thread.id)));
         }),
       );
-      restorer.start({ afterSequence: 10, threadIds: ["root"] });
-      // 11 to 13 were filtered transcript events, so the ancestors take them, top first.
-      expect(sent(yield* restorer.restore(events(14), [updated(woken, 14)]))).toEqual([
-        ["upper", 11],
-        ["middle", 12],
-        ["woken", 14],
-      ]);
-      expect(sent(yield* restorer.restore(events(20), [updated(woken, 20)]))).toEqual([
-        ["woken", 20],
-      ]);
-      expect(reads).toEqual([["middle"], ["upper"]]);
-
-      // A resume knows none of the rows its client holds. With no free sequence, the chain waits.
-      restorer.start({ afterSequence: 30 });
-      expect(sent(yield* restorer.restore(events(31), [updated(woken, 31)]))).toEqual([
-        ["woken", 31],
-      ]);
+      const restore = (
+        sequences: ReadonlyArray<number>,
+        items: ReadonlyArray<ReturnType<typeof updated>>,
+      ) =>
+        restorer
+          .restore(events(...sequences), items)
+          .pipe(Effect.map((result) => (result === null ? null : sent(result))));
       const other = shellFixture({
         id: ThreadId.make("other"),
         lineage: {
@@ -264,11 +257,37 @@ describe("makeSubagentChainRestorer", () => {
           rootThreadId: ThreadId.make("other"),
         },
       });
-      expect(sent(yield* restorer.restore(events(33, 34), [updated(other, 34)]))).toEqual([
-        ["upper", 32],
-        ["middle", 33],
-        ["other", 34],
+
+      // The snapshot held `upper` but not `middle`. 11 to 13 were filtered events.
+      restorer.start({ afterSequence: 10, threadIds: ["root", "upper"] });
+      expect(yield* restore([14], [updated(woken, 14)])).toEqual([
+        ["middle", 11],
+        ["woken", 14],
       ]);
+      expect(yield* restore([20], [updated(woken, 20)])).toEqual([["woken", 20]]);
+      expect(reads).toEqual([["middle"]]);
+
+      // A resume holds nothing it can name. 32 and 33 are free, but a cursor there would hold the
+      // child without its chain, so only a snapshot can carry it.
+      restorer.start({ afterSequence: 30 });
+      expect(yield* restore([31, 34], [updated(woken, 31), updated(other, 34)])).toBeNull();
+      // That snapshot (at 40) holds every live chain and the batch items it replaced.
+      restorer.start({ afterSequence: 40, threadIds: ["root", "upper", "middle", "woken"] });
+      expect(yield* restore([38, 41], [updated(woken, 38), updated(other, 41)])).toEqual([
+        ["other", 41],
+      ]);
+
+      restorer.start({ afterSequence: 50 });
+      expect(yield* restore([54], [updated(woken, 54)])).toEqual([
+        ["middle", 51],
+        ["upper", 52],
+        ["woken", 54],
+      ]);
+
+      // A failed read asks for a snapshot instead of sending the child alone.
+      restorer.start({ afterSequence: 60 });
+      readFails = true;
+      expect(yield* restore([64], [updated(woken, 64)])).toBeNull();
     }),
   );
 });
@@ -616,7 +635,10 @@ describe("skipUnchangedThreadShells", () => {
   });
   type Step =
     | { readonly advanceMs: number }
-    | Exclude<OrchestrationV2ShellStreamItem, { readonly kind: "snapshot" | "synchronized" }>;
+    | Exclude<
+        OrchestrationV2ShellStreamItem,
+        { readonly kind: "synchronized" | "snapshot-required" }
+      >;
   const updated = (sequence: number, thread: OrchestrationV2ThreadShell): Step => ({
     kind: "thread.updated",
     sequence,
@@ -636,14 +658,17 @@ describe("skipUnchangedThreadShells", () => {
       Effect.map((items) => Array.from(items, (item) => ("sequence" in item ? item.sequence : -1))),
     );
 
-  it.effect("sends the next update after a removal", () =>
+  it.effect("sends the next update after a removal or an authoritative snapshot", () =>
     Effect.gen(function* () {
       const sent = yield* run([
         updated(1, shell("a")),
         { kind: "thread.removed", sequence: 2, location: "active", threadId: ThreadId.make("a") },
         updated(3, shell("a")),
+        // The snapshot replaced the client's rows, so the same row goes out again.
+        { kind: "snapshot", snapshot: {} as OrchestrationV2ShellSnapshot },
+        updated(4, shell("a")),
       ]);
-      expect(sent).toEqual([1, 2, 3]);
+      expect(sent).toEqual([1, 2, 3, -1, 4]);
     }),
   );
 

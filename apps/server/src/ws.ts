@@ -168,6 +168,7 @@ import {
   skipUnchangedThreadShells,
   toShellApplicationEvent,
   type ShellApplicationEvent,
+  type ShellBatchItem,
 } from "./orchestration-v2/ShellStream.ts";
 import { shellReplayFromChanges } from "./orchestration-v2/ShellChangeLog.ts";
 import { ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION } from "./orchestration-v2/ProjectionStore.ts";
@@ -1388,7 +1389,17 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
           }),
         { concurrency: 8 },
       );
-      return subagentChains === null ? items : yield* subagentChains.restore(events, items);
+      const restored: ReadonlyArray<ShellBatchItem> | null =
+        subagentChains === null ? items : yield* subagentChains.restore(events, items);
+      if (restored !== null) return restored;
+      // A woken child's chain did not fit below it, so a snapshot carries it instead.
+      const { snapshot } = yield* loadSnapshot().pipe(
+        Effect.provideService(ProjectEnrichmentService.ProjectEnrichmentService, projectEnrichment),
+      );
+      const resync: ReadonlyArray<ShellBatchItem> = [
+        { kind: "snapshot", snapshot, sequence: snapshot.snapshotSequence },
+      ];
+      return resync;
     });
 
     const toShellStream = <E, R>(stream: Stream.Stream<ShellApplicationEvent, E, R>) =>

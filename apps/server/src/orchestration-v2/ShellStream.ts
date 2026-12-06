@@ -41,6 +41,17 @@ import type { ShellChanges } from "./ShellChangeLog.ts";
 
 type ShellDelta = Extract<OrchestrationV2ShellStreamItem, { readonly sequence: number }>;
 
+/**
+ * An authoritative snapshot the shell stream sends in place of a batch. `sequence` orders it in
+ * the live buffer; the wire schema drops it, as it drops `acknowledgesCommand`.
+ */
+type ShellResyncItem = Extract<OrchestrationV2ShellStreamItem, { readonly kind: "snapshot" }> & {
+  readonly sequence: number;
+};
+
+/** What the shell stream projects from each batch of events. */
+export type ShellBatchItem = ShellDelta | ShellResyncItem;
+
 // Replaying each intervening event costs a shell refetch; past this gap a
 // single O(active-threads) snapshot is cheaper and bounded.
 const SHELL_RESUME_MAX_GAP = 1_000;
@@ -159,15 +170,20 @@ export function resumeIdentityRoots(input: {
   return input.resolvedRepositoryIdentityRoots.filter((root) => withoutIdentity.has(root));
 }
 
-/** Snapshots, synchronization, and enrichment markers must bypass full-state coalescing. */
+/**
+ * Synchronization and enrichment markers must bypass full-state coalescing. A resync snapshot
+ * replaces only an older one and sorts after the deltas it already holds.
+ */
 export const bufferShellLiveStream = <E, R>(
-  source: Stream.Stream<ShellDelta, E, R>,
+  source: Stream.Stream<ShellBatchItem, E, R>,
   limits?: { readonly maxItems?: number; readonly maxSerializedBytes?: number },
 ) =>
   bufferLatestLiveStream(
     source,
     (item) => {
       switch (item.kind) {
+        case "snapshot":
+          return "snapshot";
         case "project.updated":
           return `project:${item.project.id}`;
         case "project.removed":
@@ -830,6 +846,11 @@ export function skipUnchangedThreadShells<A extends OrchestrationV2ShellStreamIt
     return stream.pipe(
       Stream.filterEffect((item) =>
         Effect.map(Clock.currentTimeMillis, (now) => {
+          if (item.kind === "snapshot") {
+            // The client now holds the snapshot's rows, not the ones sent before it.
+            if (item.resolvedRepositoryIdentityRoots === undefined) lastSent.clear();
+            return true;
+          }
           if (item.kind === "thread.removed") {
             lastSent.delete(item.threadId);
             return true;
@@ -891,18 +912,19 @@ export function shellStreamItemFromThreadShell(input: {
 type ThreadUpdatedItem = Extract<ShellDelta, { readonly kind: "thread.updated" }>;
 
 /**
- * Once a child goes live, sends the dormant chain above it that a trimmed snapshot left out. Clients
- * apply only rising sequences, so each ancestor takes a batch sequence no item uses (a filtered
- * event's, or one whose aggregate sends a later state), or waits for the next batch.
+ * Sends the dormant subagents above a woken child. Clients apply only rising sequences, so each
+ * takes an unused sequence between the client's cursor and the child's, and any cursor holding the
+ * child holds its chain. Too few such sequences, or a failed read, answer null: the caller then
+ * sends a snapshot in place of the batch, which holds every live chain.
  */
 export function makeSubagentChainRestorer<E, R>(
   readShells: (
     threadIds: ReadonlyArray<ThreadId>,
   ) => Effect.Effect<ReadonlyArray<OrchestrationV2ThreadShell>, E, R>,
 ) {
-  /** Rows the subscriber holds along with every subagent above them. */
+  /** Rows the client holds, each with every subagent above it. */
   let held = new Set<string>();
-  let owed: ReadonlyArray<ThreadId> = [];
+  /** The highest sequence the client can hold before the next batch. */
   let afterSequence = 0;
 
   /** The parent a live child's walk continues to; a root is never a subagent. */
@@ -916,7 +938,6 @@ export function makeSubagentChainRestorer<E, R>(
     /** A snapshot's rows hold their chains; a resume knows none of the rows it holds. */
     start: (input: { readonly afterSequence: number; readonly threadIds?: Iterable<string> }) => {
       held = new Set(input.threadIds);
-      owed = [];
       afterSequence = input.afterSequence;
     },
     /** Each batch of shell items, in sequence order, with the events they came from. */
@@ -926,24 +947,31 @@ export function makeSubagentChainRestorer<E, R>(
     ) {
       const from = afterSequence;
       for (const event of events) afterSequence = Math.max(afterSequence, event.sequence);
+      // A snapshot sent in place of an earlier batch already holds these.
+      const fresh = items.filter((item) => item.sequence > from);
       const sent = new Map<string, OrchestrationV2ThreadShell>();
-      const wanted = [...owed];
-      for (const item of items) {
+      // Every restored row lands before the first child that needs one.
+      let before = Number.POSITIVE_INFINITY;
+      let frontier: Array<ThreadId> = [];
+      for (const item of fresh) {
         if (item.kind === "thread.removed") held.delete(item.threadId);
         if (item.kind !== "thread.updated") continue;
-        sent.set(item.thread.id, item.thread);
-        if (
-          item.thread.lineage.relationshipToParent === "subagent" &&
-          isLiveSubagentShell(item.thread)
-        ) {
-          held.add(item.thread.id);
-          wanted.push(...subagentParentOf(item.thread));
+        const thread = item.thread;
+        sent.set(thread.id, thread);
+        if (thread.lineage.relationshipToParent !== "subagent" || !isLiveSubagentShell(thread)) {
+          continue;
         }
+        held.add(thread.id);
+        const parents = subagentParentOf(thread).filter((id) => !held.has(id));
+        if (parents.length === 0) continue;
+        before = Math.min(before, item.sequence);
+        frontier.push(...parents);
       }
       // Each pass reads the next generation up.
       const missing: Array<OrchestrationV2ThreadShell> = [];
+      const reached: Array<string> = [];
       const visited = new Set<string>();
-      for (let frontier = wanted; frontier.length > 0;) {
+      while (frontier.length > 0) {
         const ids = [...new Set(frontier)].filter((id) => !visited.has(id) && !held.has(id));
         for (const id of ids) visited.add(id);
         const unread = ids.filter((id) => !sent.has(id));
@@ -951,59 +979,34 @@ export function makeSubagentChainRestorer<E, R>(
           unread.length === 0
             ? []
             : yield* readShells(unread).pipe(Effect.orElseSucceed(() => null));
-        if (read === null) {
-          owed = [...new Set(wanted)];
-          return items;
-        }
+        if (read === null) return null;
         const readById = new Map<string, OrchestrationV2ThreadShell>(
           read.map((thread) => [thread.id, thread]),
         );
         frontier = [];
         for (const id of ids) {
           const thread = sent.get(id) ?? readById.get(id);
+          // A deleted or archived ancestor ends the walk, as it does on the client.
           if (thread === undefined || thread.archivedAt !== null) continue;
-          if (thread.lineage.relationshipToParent !== "subagent") {
-            held.add(id);
-            continue;
-          }
-          if (sent.has(id)) held.add(id);
-          else missing.push(thread);
+          reached.push(id);
+          if (thread.lineage.relationshipToParent !== "subagent") continue;
+          if (!sent.has(id)) missing.push(thread);
           frontier.push(...subagentParentOf(thread));
         }
       }
-      const missingById = new Map<string, OrchestrationV2ThreadShell>(
-        missing.map((thread) => [thread.id, thread]),
-      );
-      // Ancestors first, so a short supply of sequences still sends whole chains from the top.
-      const missingAbove = (thread: OrchestrationV2ThreadShell) => {
-        let count = 0;
-        for (
-          let above = missingById.get(thread.lineage.parentThreadId ?? "");
-          above !== undefined && count < missing.length;
-          above = missingById.get(above.lineage.parentThreadId ?? "")
-        ) {
-          count++;
-        }
-        return count;
-      };
-      const topDown = missing
-        .map((thread) => ({ thread, above: missingAbove(thread) }))
-        .toSorted((left, right) => left.above - right.above)
-        .map(({ thread }) => thread);
-      const used = new Set(items.map((item) => item.sequence));
+      const used = new Set(fresh.map((item) => item.sequence));
       const restored: Array<ThreadUpdatedItem> = [];
       let slot = from;
-      for (const thread of topDown) {
+      for (const thread of missing) {
         do slot++;
         while (used.has(slot));
-        if (slot > afterSequence) break;
-        held.add(thread.id);
+        if (slot >= before) return null;
         restored.push({ kind: "thread.updated", sequence: slot, location: "active", thread });
       }
-      owed = topDown.slice(restored.length).map((thread) => thread.id);
+      for (const id of reached) held.add(id);
       return restored.length === 0
-        ? items
-        : [...items, ...restored].toSorted((left, right) => left.sequence - right.sequence);
+        ? fresh
+        : [...fresh, ...restored].toSorted((left, right) => left.sequence - right.sequence);
     }),
   };
 }
