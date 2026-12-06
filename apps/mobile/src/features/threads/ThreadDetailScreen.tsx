@@ -1642,6 +1642,10 @@ function ThreadDetailBody(
     });
   };
 
+  const handleUserScrollDrag = () => {
+    responseStartLookupRef.current?.cancel("user-scroll");
+  };
+
   const showScrollToEndButton = !props.draftMode && contentPresentationKind === "ready" && !isAtEnd;
   const { themeAppearance } = useAppearancePreferences();
   const isDarkMode = themeAppearance === "dark";
@@ -1763,6 +1767,7 @@ function ThreadDetailBody(
                       responseStartTarget.kind === "ready" ? responseStartTarget.messageId : null
                     }
                     onResponseStartJumpVisibleChange={setResponseStartJumpNeeded}
+                    onUserScrollDrag={handleUserScrollDrag}
                     contentInsetEndAdjustment={combinedContentInsetEndAdjustment}
                     keyboardOffset={composerKeyboardOffset}
                     sendingWithKeyboard={sendingWithKeyboard}

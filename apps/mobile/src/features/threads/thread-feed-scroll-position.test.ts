@@ -336,4 +336,68 @@ describe("threadMessageJump and response-start lookup", () => {
     driver.cancel("unmount");
     expect(driver.getState()).toMatchObject({ phase: "cancelled", reason: "unmount" });
   });
+
+  it("cancels an in-flight response-start lookup on manual scroll drag", async () => {
+    let aborted = false;
+    let resolveLoad!: (outcome: "loaded") => void;
+    const driver = createResponseStartLookupDriver(threadKey);
+    driver.start({
+      isHistoryLoading: () => false,
+      subscribeHistoryLoading: () => () => {},
+      resolve: () => ({
+        kind: "load-history",
+        gapSeamItemId: null,
+        fallbackMessageId: MessageId.make("msg-fallback"),
+      }),
+      loadHistory: (_gap, signal) => {
+        signal.addEventListener("abort", () => {
+          aborted = true;
+        });
+        return new Promise((resolve) => {
+          resolveLoad = resolve;
+        });
+      },
+    });
+    expect(driver.getState().phase).toBe("loading-history");
+
+    driver.cancel("user-scroll");
+    expect(aborted).toBe(true);
+    expect(driver.getState()).toMatchObject({ phase: "cancelled", reason: "user-scroll" });
+
+    resolveLoad("loaded");
+    await Promise.resolve();
+    expect(pendingThreadMessageJump(threadKey)).toBeNull();
+
+    let historyLoading = true;
+    let loadCalls = 0;
+    const settledListeners = new Set<() => void>();
+    driver.start({
+      isHistoryLoading: () => historyLoading,
+      subscribeHistoryLoading: (listener) => {
+        settledListeners.add(listener);
+        return () => {
+          settledListeners.delete(listener);
+        };
+      },
+      resolve: () => ({
+        kind: "load-history",
+        gapSeamItemId: null,
+        fallbackMessageId: MessageId.make("msg-late"),
+      }),
+      loadHistory: async () => {
+        loadCalls += 1;
+        return "loaded";
+      },
+    });
+    expect(driver.getState().phase).toBe("waiting-active-history");
+
+    driver.cancel("user-scroll");
+    expect(driver.getState()).toMatchObject({ phase: "cancelled", reason: "user-scroll" });
+    expect(settledListeners.size).toBe(0);
+
+    historyLoading = false;
+    for (const listener of settledListeners) listener();
+    expect(loadCalls).toBe(0);
+    expect(pendingThreadMessageJump(threadKey)).toBeNull();
+  });
 });

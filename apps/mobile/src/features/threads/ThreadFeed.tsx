@@ -455,6 +455,7 @@ export interface ThreadFeedProps {
   readonly onJumpedToMessage?: (token?: number) => void;
   readonly responseStartMessageId?: MessageId | null;
   readonly onResponseStartJumpVisibleChange?: (visible: boolean) => void;
+  readonly onUserScrollDrag?: () => void;
   readonly contentInsetEndAdjustment: SharedValue<number>;
   readonly keyboardOffset: number;
   readonly sendingWithKeyboard?: boolean;
@@ -4978,6 +4979,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
                 cancelAnimationFrame(reflowSettleFrameRef.current);
                 reflowSettleFrameRef.current = null;
               }
+              props.onUserScrollDrag?.();
             }}
             onScrollEndDrag={() => {
               isDraggingRef.current = false;

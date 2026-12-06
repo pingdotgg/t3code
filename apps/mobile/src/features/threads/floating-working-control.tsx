@@ -98,7 +98,7 @@ export function FloatingWorkingControl(props: {
   const [previewWidth, setPreviewWidth] = useState(0);
   const agents = props.agents;
   const hasAgents = agents !== null;
-  // Only reserve the scroll button's slot while it is visible.
+  // Only reserve space for the scroll-to-end and response-start buttons while each is visible.
   const reservedWidth =
     (props.showScrollToEnd ? CONTROL_HEIGHT + 32 : 16) + (props.onResponseStart !== null ? 60 : 0);
   const availableLabelWidth = Math.max(

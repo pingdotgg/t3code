@@ -60,7 +60,12 @@ export const RESPONSE_START_HISTORY_LOAD_LIMIT = 3;
 export const RESPONSE_START_ACTIVE_WAIT_LIMIT = 3;
 export const RESPONSE_START_ACTIVE_WAIT_TIMEOUT_MS = 10_000;
 
-export type ResponseStartLookupCancelReason = "superseded" | "send" | "scroll-to-end" | "unmount";
+export type ResponseStartLookupCancelReason =
+  | "superseded"
+  | "send"
+  | "scroll-to-end"
+  | "user-scroll"
+  | "unmount";
 
 export type ResponseStartLookupState =
   | { readonly phase: "idle"; readonly lastAttemptId: number }
