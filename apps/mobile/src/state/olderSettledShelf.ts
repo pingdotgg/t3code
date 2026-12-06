@@ -1,6 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
-import { settledPageUnits } from "@t3tools/client-runtime/state/thread-list";
 import {
   isListedSettledThread,
   settledShelfFrontier,
@@ -97,12 +96,13 @@ export function showMoreOlderSettled(
 /** Reads the next pages while the shelf lists fewer rows than it shows. */
 export function useOlderSettledShelfGrowth(
   shelf: ReturnType<typeof useOlderSettledShelf>,
-  listedSettledThreads: ReadonlyArray<EnvironmentThreadShell>,
+  /** In the units the caller pages by: rows, or `settledPageUnits` where a group counts once. */
+  listedCount: number,
 ) {
   const wanted = wantedOlderSettledPages({
     requested: shelf.pages,
     environments: shelf.environments,
-    listedCount: settledPageUnits(listedSettledThreads),
+    listedCount,
     visibleCount: shelf.visibleCount,
   });
   const { grow, pages } = shelf;

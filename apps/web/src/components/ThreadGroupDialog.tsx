@@ -164,10 +164,13 @@ function ThreadGroupDialog({ request }: { request: Request }) {
     .filter((t) => !t.group && permitted.has(t.environmentId))
     .slice(0, 100);
   const selected = proposals?.flatMap(({ group, members, existing }) => {
+    // An existing group can be renamed or removed while the suggestions are on screen.
+    const current = existing ? groups.find((g) => g.id === group.id) : group;
+    if (!current) return [];
     const included = members.filter((t) => !excluded.has(key(t)));
     return included.length < (existing ? 1 : 2)
       ? []
-      : included.map((thread) => ({ thread, group }));
+      : included.map((thread) => ({ thread, group: current }));
   });
 
   const generate = async () => {
