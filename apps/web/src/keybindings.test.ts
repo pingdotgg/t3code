@@ -554,6 +554,13 @@ describe("composer and pull request shortcuts", () => {
           }),
           "thread.steerQueuedMessage",
         );
+        assert.strictEqual(
+          resolveShortcutCommand(shiftedEnter, DEFAULT_RESOLVED_KEYBINDINGS, {
+            platform,
+            context: { ...context, turnRunning: false },
+          }),
+          composerRequiresModifier ? "composer.sendAndNextThread" : "thread.steerQueuedMessage",
+        );
       }
     },
   );
