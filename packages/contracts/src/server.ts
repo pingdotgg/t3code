@@ -30,7 +30,6 @@ import { HostPressure } from "./resourceTelemetry.ts";
 import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
 import { ServerProviderUsageLimits, UsageLimitSourceSnapshots } from "./providerUsageLimits.ts";
 import {
-  DEFAULT_SERVER_SETTINGS,
   ServerSettings,
   ServerSettingsWirePatch,
   SparseServerSettings,
@@ -968,7 +967,13 @@ export const CompactServerConfig = ServerConfig.mapFields((fields) => ({
   sparseSettings: Schema.optionalKey(SparseServerSettings),
   modelCapabilityProfiles: Schema.optionalKey(ModelCapabilityProfiles),
   keybindingsOverridesOnly: Schema.optionalKey(Schema.Literal(true)),
-}));
+})).check(
+  Schema.makeFilter((config) =>
+    config.settings !== undefined || config.sparseSettings !== undefined
+      ? true
+      : "CompactServerConfig must include settings or sparseSettings.",
+  ),
+);
 export type CompactServerConfig = typeof CompactServerConfig.Type;
 
 export function expandCompactServerConfig(config: CompactServerConfig): ServerConfig {
@@ -980,13 +985,15 @@ export function expandCompactServerConfig(config: CompactServerConfig): ServerCo
     providers,
     ...rest
   } = config;
+  const resolvedSettings =
+    sparseSettings !== undefined ? decodeSparseServerSettings(sparseSettings) : settings;
+  if (resolvedSettings === undefined) {
+    throw new Error("CompactServerConfig must include settings or sparseSettings.");
+  }
   return {
     ...rest,
     providers: expandProviderModelCapabilities(providers, modelCapabilityProfiles),
-    settings:
-      sparseSettings !== undefined
-        ? decodeSparseServerSettings(sparseSettings)
-        : (settings ?? DEFAULT_SERVER_SETTINGS),
+    settings: resolvedSettings,
   };
 }
 

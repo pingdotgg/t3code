@@ -353,13 +353,35 @@ describe("SERVER_SETTINGS_DEFAULTS_DIGEST", () => {
     expect(canonicalJsonDigest({ a: 1, b: { y: true, x: "hi" } })).toBe(
       canonicalJsonDigest({ b: { x: "hi", y: true }, a: 1 }),
     );
-    const alteredDefaults = {
-      ...(encodeServerSettingsJson(DEFAULT_SERVER_SETTINGS) as Record<string, unknown>),
-      defaultAutoPull: true,
+    const encodedDefaults = encodeServerSettingsJson(DEFAULT_SERVER_SETTINGS) as Record<
+      string,
+      unknown
+    >;
+    const digestInput = {
+      defaults: encodedDefaults,
+      nested: [
+        "agentFeedback",
+        "cloudSpeechCredentials",
+        "observability",
+        "sourceControlWritingStyle",
+        "storageCleanup",
+      ],
+      legacy: [
+        "projectAgentBrowserAccessOverrides",
+        "projectAutoPullOverrides",
+        "projectScriptOverrides",
+      ],
     };
-    expect(canonicalJsonDigest(alteredDefaults)).not.toBe(
-      canonicalJsonDigest(encodeServerSettingsJson(DEFAULT_SERVER_SETTINGS)),
-    );
+    expect(SERVER_SETTINGS_DEFAULTS_DIGEST).toBe(canonicalJsonDigest(digestInput));
+    expect(
+      canonicalJsonDigest({
+        ...digestInput,
+        defaults: {
+          ...encodedDefaults,
+          defaultAutoPull: true,
+        },
+      }),
+    ).not.toBe(SERVER_SETTINGS_DEFAULTS_DIGEST);
   });
 });
 
@@ -561,5 +583,76 @@ describe("sparse ServerSettings wire encoding", () => {
     expect(compact.settings.defaultAutoPull).toBe(true);
     expect(compact.settings.enableProviderUpdateChecks).toBe(true);
     expect(compact).not.toHaveProperty("sparseSettings");
+  });
+
+  it("rejects compactSnapshot payloads that omit both settings and sparseSettings", () => {
+    const baseCompactConfig = {
+      environment: {
+        environmentId: EnvironmentId.make("env-1"),
+        label: "Env",
+        platform: { os: "linux" as const, arch: "x64" as const },
+        serverVersion: "1.0.0",
+        capabilities: { repositoryIdentity: true },
+      },
+      auth: {
+        policy: "loopback-browser" as const,
+        bootstrapMethods: [] as const,
+        sessionMethods: ["browser-session-cookie" as const],
+        sessionCookieName: "t3_session",
+      },
+      cwd: "/tmp",
+      keybindingsConfigPath: "/tmp/keybindings.json",
+      keybindings: [] as const,
+      issues: [] as const,
+      providers: [] as const,
+      availableEditors: [] as const,
+      observability: {
+        logsDirectoryPath: "/tmp/logs",
+        localTracingEnabled: false,
+        otlpTracesEnabled: false,
+        otlpMetricsEnabled: false,
+        otlpLogsEnabled: false,
+      },
+    };
+
+    expect(() =>
+      decodeServerConfigStreamEvent({
+        version: 1,
+        type: "compactSnapshot",
+        config: baseCompactConfig,
+      }),
+    ).toThrow(/settings or sparseSettings/);
+
+    expect(() => expandCompactServerConfig(baseCompactConfig)).toThrow(
+      /settings or sparseSettings/,
+    );
+
+    const emptySparse = decodeServerConfigStreamEvent({
+      version: 1,
+      type: "compactSnapshot",
+      config: { ...baseCompactConfig, sparseSettings: {} },
+    });
+    expect(emptySparse.type).toBe("compactSnapshot");
+    if (emptySparse.type === "compactSnapshot") {
+      expect(expandCompactServerConfig(emptySparse.config).settings).toEqual(
+        DEFAULT_SERVER_SETTINGS,
+      );
+    }
+
+    const fullSettings = decodeServerConfigStreamEvent({
+      version: 1,
+      type: "compactSnapshot",
+      config: {
+        ...baseCompactConfig,
+        settings: encodeServerSettingsJson({
+          ...DEFAULT_SERVER_SETTINGS,
+          defaultAutoPull: true,
+        }),
+      },
+    });
+    expect(fullSettings.type).toBe("compactSnapshot");
+    if (fullSettings.type === "compactSnapshot") {
+      expect(expandCompactServerConfig(fullSettings.config).settings.defaultAutoPull).toBe(true);
+    }
   });
 });
