@@ -14344,8 +14344,6 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           }),
         );
         yield* harness.awaitContinuation(2);
-        // The wake arrived before the reset, so starting its run after the reset must not complete it.
-        yield* TestClock.setTime(Date.parse("2026-09-25T01:20:00.000Z"));
         yield* harness.runtime.startTurn(
           makeClaudeTestTurnInput({
             threadId: harness.threadId,

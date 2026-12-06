@@ -13516,14 +13516,14 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 ? context.compactionFailure
                 : null;
             // A wake while the limit holds ends with an empty success that never reached the model.
+            // Use the run's own time: recovery only arms a reset still ahead of the run.
             const limitedWakeResetAt =
               !interrupted &&
               !usageLimited &&
               isClaudeProviderContinuationTurn(context.input) &&
               isClaudeEmptyTaskNotificationSuccess(message) &&
               liveQuery.usageLimitResetAt !== null &&
-              Date.parse(liveQuery.usageLimitResetAt) >
-                DateTime.toEpochMillis(bufferedResultArrivals.get(message) ?? completedAt)
+              Date.parse(liveQuery.usageLimitResetAt) > DateTime.toEpochMillis(completedAt)
                 ? liveQuery.usageLimitResetAt
                 : null;
             const resultFailure = interrupted
