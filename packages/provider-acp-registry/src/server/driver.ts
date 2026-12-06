@@ -622,6 +622,7 @@ const checkAcpRegistryProviderReadiness = Effect.fn("AcpRegistryDriver.checkProv
 );
 
 export type AcpRegistryDriverEnv =
+  | AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator
   | AcpRegistryAdapterV2DriverEnv
   | Digest.Digest
   | ProviderHost.ProviderHost;

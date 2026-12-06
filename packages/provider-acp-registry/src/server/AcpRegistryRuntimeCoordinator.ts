@@ -13,6 +13,7 @@ import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
 import * as Semaphore from "effect/Semaphore";
+import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
 import type { AcpRegistryAvailableCommands, AcpRegistryLiveConfiguration } from "./probe.ts";
@@ -59,6 +60,9 @@ interface PendingUrlAuthAction {
 export class AcpRegistryRuntimeCoordinator extends Context.Service<
   AcpRegistryRuntimeCoordinator,
   {
+    readonly acquireCacheWriter: (
+      filePath: string,
+    ) => Effect.Effect<{ lock: Semaphore.Semaphore; isCurrent: () => boolean }, never, Scope.Scope>;
     readonly withForegroundStartup: <A, E, R>(
       agentId: string,
       effect: Effect.Effect<A, E, R>,
@@ -123,6 +127,7 @@ export class AcpRegistryRuntimeCoordinator extends Context.Service<
 >()("@t3tools/provider-acp-registry/server/AcpRegistryRuntimeCoordinator") {}
 
 const make = Effect.gen(function* () {
+  const cacheWriters = new Map<string, { lock: Semaphore.Semaphore; owner: symbol }>();
   const foregroundStarts = yield* PubSub.unbounded<string>();
   const activeForegroundCounts = yield* Ref.make(new Map<string, number>());
   const availableCommandsUpdates = yield* PubSub.unbounded<AvailableCommandsUpdate>();
@@ -400,6 +405,26 @@ const make = Effect.gen(function* () {
     );
 
   return AcpRegistryRuntimeCoordinator.of({
+    acquireCacheWriter: Effect.fn("AcpRegistryRuntimeCoordinator.acquireCacheWriter")(
+      function* (filePath) {
+        const owner = Symbol();
+        const writer = yield* Effect.acquireRelease(
+          Effect.sync(() => {
+            const current = cacheWriters.get(filePath) ?? { lock: Semaphore.makeUnsafe(1), owner };
+            current.owner = owner;
+            cacheWriters.set(filePath, current);
+            return current;
+          }),
+          (current) =>
+            current.lock.withPermit(
+              Effect.sync(() => {
+                if (current.owner === owner) cacheWriters.delete(filePath);
+              }),
+            ),
+        );
+        return { lock: writer.lock, isCurrent: () => cacheWriters.get(filePath)?.owner === owner };
+      },
+    ),
     withForegroundStartup,
     runBackgroundProbe,
     withSessionMutation,

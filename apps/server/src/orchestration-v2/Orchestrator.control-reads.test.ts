@@ -286,7 +286,7 @@ it.effect(
       const outbox = yield* EffectOutbox.EffectOutboxV2;
       const threadId = ThreadId.make("thread:approval-feedback");
       const sessionId = ProviderSessionId.make("session:approval-feedback");
-      const driver = ProviderDriverKind.make("acpRegistry");
+      const driver = adapter.driver;
       const now = yield* DateTime.now;
       yield* orchestrator.dispatch({
         type: "thread.create",
@@ -438,11 +438,7 @@ it.effect(
           },
         ],
       );
-    }).pipe(
-      Effect.provide(
-        makeTestLayer(undefined, { ...adapter, driver: ProviderDriverKind.make("acpRegistry") }),
-      ),
-    ),
+    }).pipe(Effect.provide(makeTestLayer(undefined, { ...adapter, canSendToSession: () => true }))),
 );
 
 it.effect("a change to a thread's tool overrides waits for its work and replaces its session", () =>

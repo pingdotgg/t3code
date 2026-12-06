@@ -14,6 +14,7 @@ import * as Semaphore from "effect/Semaphore";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import { isAcpSessionAccessDenied } from "@t3tools/provider-acp/server/AcpSessionRuntime";
 import { AcpRequestError, type AcpError } from "effect-acp/errors";
+import * as AcpRegistryRuntimeCoordinator from "./AcpRegistryRuntimeCoordinator.ts";
 
 const decodeState = Schema.decodeUnknownEffect(
   Schema.fromJsonString(
@@ -31,7 +32,6 @@ const decodeState = Schema.decodeUnknownEffect(
   ),
 );
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
-const cacheWriters = new Map<string, { lock: Semaphore.Semaphore; owner: symbol }>();
 const hash = Effect.fn("AcpRegistryAuthenticationState.hash")(function* (value: unknown) {
   const crypto = yield* Digest.Digest;
   const json = yield* encodeJson(value).pipe(Effect.orDie);
@@ -98,21 +98,8 @@ export const makeAcpRegistryAuthenticationState = Effect.fn("makeAcpRegistryAuth
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const filePath = path.join(input.cacheDir, `acp-auth-${yield* hash(input.instanceId)}.json`);
-    const owner = Symbol();
-    const writer = yield* Effect.acquireRelease(
-      Effect.sync(() => {
-        const current = cacheWriters.get(filePath) ?? { lock: Semaphore.makeUnsafe(1), owner };
-        current.owner = owner;
-        cacheWriters.set(filePath, current);
-        return current;
-      }),
-      (current) =>
-        current.lock.withPermit(
-          Effect.sync(() => {
-            if (current.owner === owner) cacheWriters.delete(filePath);
-          }),
-        ),
-    );
+    const coordinator = yield* AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator;
+    const writer = yield* coordinator.acquireCacheWriter(filePath);
     // Cosmetic settings and model discovery do not change the account binding.
     const binding = yield* hash({
       ...(input.settings.source === "local"
@@ -172,7 +159,7 @@ export const makeAcpRegistryAuthenticationState = Effect.fn("makeAcpRegistryAuth
     const persist = (authenticated: boolean) =>
       writer.lock.withPermit(
         Effect.gen(function* () {
-          if (cacheWriters.get(filePath)?.owner !== owner) return;
+          if (!writer.isCurrent()) return;
           yield* writeFileStringAtomically({
             filePath,
             contents: yield* encodeJson({

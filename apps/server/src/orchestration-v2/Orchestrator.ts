@@ -12485,7 +12485,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         });
       }
       let answers = command.answers;
-      if (providerSession?.driver === "acpRegistry") {
+      if (providerSession) {
         const requestBinding = context.node?.providerThreadId ?? context.item?.providerThreadId;
         const { thread, runs, providerThreads } = yield* projectionStore
           .getThreadRecords(command.threadId, ["providerThreads", "runs"], {
