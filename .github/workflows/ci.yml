@@ -22,6 +22,8 @@ jobs:
           node-version-file: package.json
           run-install: false
       - uses: pnpm/action-setup@078e9d416474b29c0c387560859308974f7e9c53 # v6.0.1
+      - name: Install browser secret helper build libraries
+        run: sudo apt-get update && sudo apt-get install -y libsecret-1-dev pkg-config
       - run: pnpm install --frozen-lockfile
       - run: vp run --filter @l3tools/desktop ensure:electron
       - run: vp run typecheck
