@@ -499,7 +499,7 @@ it.effect("copies the baseline of a repository whose uncommitted work a turn lef
 );
 
 it.effect(
-  "backs off after repeated capture timeouts, then probes with a staging budget a first capture can finish in",
+  "backs off after repeated capture timeouts, then warms the capture index off the turn",
   () =>
     Effect.gen(function* () {
       const rootScope: OrchestrationV2CheckpointScope = {
@@ -522,6 +522,10 @@ it.effect(
       const nestedHead = yield* Ref.make<string | null>(null);
       const nestedFast = yield* Ref.make(false);
       const refs = yield* Ref.make(new Set<string>());
+      const warmed = yield* Ref.make(false);
+      const warmupStarted = yield* Deferred.make<void>();
+      const releaseWarmup = yield* Deferred.make<void>();
+      const warmupRefDeleted = yield* Deferred.make<void>();
       const timeoutError = (cwd: string) =>
         new VcsProcessTimeoutError({
           operation: "GitVcsDriver.checkpoints.captureCheckpoint",
@@ -553,7 +557,8 @@ it.effect(
               copyCheckpointRefIfUnchanged: () => Effect.succeed(false),
               diffCheckpoints: () => Effect.succeed("1\t0\tfile.ts\0"),
               listAuthoredPaths: () => Effect.succeed(null),
-              // Staging this workspace outlasts the default Git timeout.
+              deleteCheckpointRefs: () => Deferred.succeed(warmupRefDeleted, undefined),
+              // Staging this workspace outlasts the default Git timeout until its index is warm.
               captureCheckpoint: ({ cwd, stagingTimeoutMs }) =>
                 Effect.gen(function* () {
                   yield* Ref.update(
@@ -570,10 +575,14 @@ it.effect(
                       unchanged: false,
                     };
                   }
-                  if ((stagingTimeoutMs ?? 0) <= 30_000) {
-                    return yield* timeoutError(cwd);
+                  if ((stagingTimeoutMs ?? 0) > 30_000) {
+                    yield* Deferred.succeed(warmupStarted, undefined);
+                    yield* Deferred.await(releaseWarmup);
+                    yield* Ref.set(warmed, true);
+                    return null;
                   }
-                  return null;
+                  if (cwd !== nestedRepoCwd && (yield* Ref.get(warmed))) return null;
+                  return yield* timeoutError(cwd);
                 }),
             }),
           ),
@@ -603,10 +612,19 @@ it.effect(
         assert.strictEqual((yield* captureTurn(4)).status, "error");
         assert.strictEqual(yield* Ref.get(rootCaptures), 2);
 
-        // Once the cooldown elapses, the probe gets the longer staging budget and lands a checkpoint.
+        // Once the cooldown elapses, the long staging runs in the background: the turn does not
+        // wait on it, and captures skip while it runs.
         yield* TestClock.adjust("5 minutes");
-        assert.strictEqual((yield* captureTurn(5)).status, "ready");
+        assert.strictEqual((yield* captureTurn(5)).status, "error");
+        yield* Deferred.await(warmupStarted);
+        assert.strictEqual((yield* captureTurn(6)).status, "error");
         assert.strictEqual(yield* Ref.get(rootCaptures), 3);
+        yield* Deferred.succeed(releaseWarmup, undefined);
+        yield* Deferred.await(warmupRefDeleted);
+
+        // The warmed index lets the next capture finish within the default budget.
+        assert.strictEqual((yield* captureTurn(7)).status, "ready");
+        assert.strictEqual(yield* Ref.get(rootCaptures), 4);
 
         // Tracked nested repository baselines also record timeouts and skip once backed off.
         yield* Effect.result(

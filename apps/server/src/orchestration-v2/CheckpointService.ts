@@ -27,6 +27,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
 
 import { isGitImport, parseTurnDiffFilesFromNumstat } from "../checkpointing/Diffs.ts";
 import type { CheckpointStoreError } from "../checkpointing/Errors.ts";
@@ -42,8 +43,8 @@ const BASELINE_CAPTURE_BUDGET = "5 seconds";
 const POST_TURN_TIMEOUT_BACKOFF_INITIAL_MS = 5 * 60 * 1000;
 const POST_TURN_TIMEOUT_BACKOFF_MAX_MS = 30 * 60 * 1000;
 // A timed-out `git add` keeps none of its hashing, so a workspace whose first capture outgrows the
-// default budget would never get one. The probe after a cooldown may run this long; once it saves
-// a kept index, later captures only rehash what changed.
+// default budget would never get one. The warm-up after a cooldown may stage this long; once it
+// saves a kept index, later captures only rehash what changed.
 const BACKOFF_PROBE_STAGING_TIMEOUT_MS = 10 * 60 * 1000;
 // Git processes are already capped server-wide; this keeps one thread from taking every slot.
 const REPOSITORY_SCOPE_CONCURRENCY = 6;
@@ -425,6 +426,10 @@ export const layer: Layer.Layer<
       Effect.sync(() => {
         lastCaptures.set(cwd, { count: (lastCaptures.get(cwd)?.count ?? 0) + 1, timedOut });
       });
+    // Folders whose capture index is warming in the background; it outlives the turn that began it.
+    const warmups = new Set<string>();
+    const warmupScope = yield* Scope.make();
+    yield* Effect.addFinalizer(() => Scope.close(warmupScope, Exit.void));
     const capturesSoFar = (cwd: string) => lastCaptures.get(cwd)?.count ?? 0;
     const withCaptureLock = Effect.fn("CheckpointService.withCaptureLock")(function* <A, E, R>(
       cwd: string,
@@ -546,6 +551,42 @@ export const layer: Layer.Layer<
     ) {
       const seenAt = Math.floor((yield* Clock.currentTimeMillis) / 1000);
       repositoryStates.set(scopeId, { ...state, seenAt });
+    });
+
+    // The turn-end capture holds its thread's lane, so the one long staging a slow folder needs runs
+    // here instead. It skips the workspace lock so restores need not wait on it, and writes a scratch
+    // ref only so the scope's kept capture index gets saved for later captures.
+    const startCaptureIndexWarmup = Effect.fnUntraced(function* (input: {
+      readonly scope: OrchestrationV2CheckpointScope;
+      readonly excludePaths?: ReadonlyArray<string> | undefined;
+    }) {
+      const { cwd } = input.scope;
+      if (warmups.has(cwd)) return;
+      warmups.add(cwd);
+      const checkpointRef = yield* scopeRef(input.scope.id, "ordinal/warmup").pipe(
+        Effect.provideService(Digest.Digest, crypto),
+      );
+      yield* captureWorkspaceCheckpoint({
+        cwd,
+        checkpointRef,
+        stagingTimeoutMs: BACKOFF_PROBE_STAGING_TIMEOUT_MS,
+        ...(input.excludePaths === undefined ? {} : { excludePaths: input.excludePaths }),
+      }).pipe(
+        Effect.catch((cause) =>
+          Effect.logWarning("orchestration V2 checkpoint index warm-up failed", {
+            scopeId: input.scope.id,
+            cwd,
+            cause: String(cause),
+          }),
+        ),
+        Effect.ensuring(
+          checkpointStore
+            .deleteCheckpointRefs({ cwd, checkpointRefs: [checkpointRef] })
+            .pipe(Effect.ignore),
+        ),
+        Effect.ensuring(Effect.sync(() => warmups.delete(cwd))),
+        Effect.forkIn(warmupScope),
+      );
     });
 
     const skipBaselineAfterRepeatedTimeouts = Effect.fnUntraced(function* (input: {
@@ -828,9 +869,6 @@ export const layer: Layer.Layer<
                   checkpointRef,
                   ...(input.ordinalWithinScope > 0 ? { previousCheckpointRef } : {}),
                   ...(input.excludePaths === undefined ? {} : { excludePaths: input.excludePaths }),
-                  ...(Option.isSome(timeoutState) && timeoutState.value.fullTimeouts >= 2
-                    ? { stagingTimeoutMs: BACKOFF_PROBE_STAGING_TIMEOUT_MS }
-                    : {}),
                 }).pipe(Effect.map((range) => ({ status: "ready" as const, range })))
               : checkpointStore
                   .captureHeadCheckpoint({
@@ -857,20 +895,30 @@ export const layer: Layer.Layer<
                     ...timeoutBackoff,
                   },
                 ).pipe(Effect.as({ status: "error" as const }))
-              : yield* snapshot.pipe(
-                  Effect.catchTags({
-                    VcsUnsupportedOperationError: () =>
-                      Effect.succeed({ status: "missing" as const }),
-                  }),
-                  Effect.catch((cause) =>
-                    Effect.logWarning("orchestration V2 checkpoint capture failed", {
-                      scopeId: input.scope.id,
-                      cwd: input.scope.cwd,
-                      checkpointRef,
-                      cause: String(cause),
-                    }).pipe(Effect.as({ status: "error" as const })),
-                  ),
-                );
+              : Option.isSome(timeoutState) && timeoutState.value.fullTimeouts >= 2
+                ? yield* startCaptureIndexWarmup(input).pipe(
+                    Effect.andThen(
+                      Effect.logWarning(
+                        "orchestration V2 checkpoint capture skipped while its index warms up",
+                        { scopeId: input.scope.id, cwd: input.scope.cwd, checkpointRef },
+                      ),
+                    ),
+                    Effect.as({ status: "error" as const }),
+                  )
+                : yield* snapshot.pipe(
+                    Effect.catchTags({
+                      VcsUnsupportedOperationError: () =>
+                        Effect.succeed({ status: "missing" as const }),
+                    }),
+                    Effect.catch((cause) =>
+                      Effect.logWarning("orchestration V2 checkpoint capture failed", {
+                        scopeId: input.scope.id,
+                        cwd: input.scope.cwd,
+                        checkpointRef,
+                        cause: String(cause),
+                      }).pipe(Effect.as({ status: "error" as const })),
+                    ),
+                  );
 
           if (captured.status !== "ready") {
             return {
