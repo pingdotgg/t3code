@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import {
   CheckpointId,
@@ -187,6 +188,7 @@ function layerExecutorFor(input: {
         ServerSettings.layerTest(
           input.continueAfterRestart === true ? { continueThreadsAfterServerUpdate: true } : {},
         ),
+        NodeCrypto.layer,
       ),
     ),
   );
@@ -993,8 +995,8 @@ it.effect(
                 ...current,
                 { commandId: command.commandId, requestId: command.requestId },
               ]);
-              // Poison attempts 0..3 with alternating rejected & conflict receipt errors so recovery spans
-              // both in-place bumps and a durable recording-failure worker retry (dispatchAttempt = 4).
+              // Poison the first 4 unique command IDs with alternating rejected & conflict receipt errors
+              // so recovery spans both in-place retries and a durable recording-failure worker retry.
               if (next.length <= 4) {
                 return yield* next.length % 2 === 1
                   ? new OrchestratorCommandPreviouslyRejectedError({
@@ -1047,16 +1049,15 @@ it.effect(
           },
         ]);
 
-        // Attempt 1 hits 4 poisoned IDs (0..3), persists dispatchAttempt=4, then Attempt 2 succeeds on :4 and unblocks detach.
+        // Attempt 1 hits 4 poisoned IDs, persists recording-failure, then Attempt 2 succeeds with a fresh UUID and unblocks detach.
         yield* worker.drain();
         const mid = Option.getOrUndefined(yield* outbox.get(rollbackEffectId));
         assert.equal(mid?.status, "pending");
         assert.equal(
-          mid?.request.type === "provider-thread.rollback" &&
-            mid.request.progress?.stage === "recording-failure"
-            ? mid.request.progress.dispatchAttempt
+          mid?.request.type === "provider-thread.rollback"
+            ? mid.request.progress?.stage
             : undefined,
-          4,
+          "recording-failure",
         );
         assert.deepEqual(yield* Ref.get(events), []);
 
@@ -1071,16 +1072,13 @@ it.effect(
       }).pipe(Effect.provide(testLayer));
 
       const commands = yield* Ref.get(seenCommands);
-      assert.deepEqual(
-        commands.map((entry) => entry.commandId),
-        [
-          CommandId.make(`${rollbackCommandId}:rollback-failed`),
-          CommandId.make(`${rollbackCommandId}:rollback-failed:1`),
-          CommandId.make(`${rollbackCommandId}:rollback-failed:2`),
-          CommandId.make(`${rollbackCommandId}:rollback-failed:3`),
-          CommandId.make(`${rollbackCommandId}:rollback-failed:4`),
-        ],
-      );
-      assert.isTrue(commands.every((entry) => entry.requestId === rollbackCommandId));
+      assert.equal(commands.length, 5);
+      const uniqueIds = new Set(commands.map((entry) => entry.commandId));
+      assert.equal(uniqueIds.size, 5);
+      for (const entry of commands) {
+        assert.notEqual(entry.commandId, CommandId.make(`${rollbackCommandId}:rollback-failed`));
+        assert.isTrue(entry.commandId.startsWith(`${rollbackCommandId}:rollback-failed:`));
+        assert.equal(entry.requestId, rollbackCommandId);
+      }
     }),
 );

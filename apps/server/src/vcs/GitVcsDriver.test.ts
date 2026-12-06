@@ -2256,3 +2256,176 @@ it.live(
       assert.strictEqual(yield* fileSystem.readFileString(path.join(cwd, "tracked.txt")), "v1\n");
     }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
+
+it.live(
+  "strictSubmodules propagates submodule capture and restore failures without reporting unchanged",
+  () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const realVcsProcess = yield* VcsProcess.VcsProcess;
+      let failSubmoduleForeach = false;
+      let failSubmoduleCapture = false;
+      let libraryCwd = "";
+      const driver = yield* GitVcsDriver.makeVcsDriverShape().pipe(
+        Effect.provideService(VcsProcess.VcsProcess, {
+          run: (input) => {
+            if (failSubmoduleForeach && input.args.includes("submodule")) {
+              return Effect.fail(
+                new VcsProcessExitError({
+                  operation: input.operation,
+                  command: input.command,
+                  cwd: input.cwd,
+                  exitCode: 128,
+                  detail: "submodule enumeration failed",
+                  failureKind: "command-failed",
+                }),
+              );
+            }
+            if (
+              failSubmoduleCapture &&
+              libraryCwd !== "" &&
+              input.cwd === libraryCwd &&
+              input.args.includes("update-ref") &&
+              !input.args.includes("-d")
+            ) {
+              return Effect.fail(
+                new VcsProcessExitError({
+                  operation: input.operation,
+                  command: input.command,
+                  cwd: input.cwd,
+                  exitCode: 128,
+                  detail: "submodule capture failed",
+                  failureKind: "command-failed",
+                }),
+              );
+            }
+            return realVcsProcess.run(input);
+          },
+        }),
+      );
+      const git = (cwd: string, args: ReadonlyArray<string>) =>
+        driver.execute({ operation: "test.git", cwd, args });
+      const makeRepo = Effect.fn("makeStrictSubmoduleRepo")(function* (prefix: string) {
+        const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix });
+        yield* git(cwd, ["init", "-b", "main"]);
+        yield* git(cwd, ["config", "user.email", "test@example.com"]);
+        yield* git(cwd, ["config", "user.name", "Test"]);
+        yield* fileSystem.writeFileString(path.join(cwd, "file.txt"), "v0\n");
+        yield* git(cwd, ["add", "."]);
+        yield* git(cwd, ["commit", "-m", "initial"]);
+        return cwd;
+      });
+      const librarySrc = yield* makeRepo("t3-strict-sub-lib-");
+      const root = yield* makeRepo("t3-strict-sub-root-");
+      yield* git(root, ["-c", "protocol.file.allow=always", "submodule", "add", librarySrc, "lib"]);
+      yield* git(root, ["commit", "-m", "add submodule"]);
+      libraryCwd = path.join(root, "lib");
+
+      // 1. Strict capture fails on submodule enumeration error and removes partial root ref.
+      const enumFailRef = CheckpointRef.make("refs/t3/checkpoints/strict-enum-fail");
+      failSubmoduleForeach = true;
+      const enumErr = yield* driver.checkpoints
+        .captureCheckpoint({ cwd: root, checkpointRef: enumFailRef, strictSubmodules: true })
+        .pipe(Effect.flip);
+      failSubmoduleForeach = false;
+      assert.strictEqual(enumErr._tag, "VcsProcessExitError");
+      assert.isFalse(
+        yield* driver.checkpoints.hasCheckpointRef({ cwd: root, checkpointRef: enumFailRef }),
+      );
+
+      // 2. Strict capture fails on nested submodule capture error and removes partial root ref.
+      const nestedFailRef = CheckpointRef.make("refs/t3/checkpoints/strict-nested-fail");
+      failSubmoduleCapture = true;
+      const nestedErr = yield* driver.checkpoints
+        .captureCheckpoint({ cwd: root, checkpointRef: nestedFailRef, strictSubmodules: true })
+        .pipe(Effect.flip);
+      failSubmoduleCapture = false;
+      assert.strictEqual(nestedErr._tag, "VcsProcessExitError");
+      assert.isFalse(
+        yield* driver.checkpoints.hasCheckpointRef({ cwd: root, checkpointRef: nestedFailRef }),
+      );
+
+      // 3. Strict restore fails on missing submodule ref, submodule index lock, and enumeration failure,
+      //    and never invokes onConfirmedWorkspaceUnchanged once root has been restored.
+      const targetRef = CheckpointRef.make("refs/t3/checkpoints/strict-target");
+      yield* driver.checkpoints.captureCheckpoint({
+        cwd: root,
+        checkpointRef: targetRef,
+        strictSubmodules: true,
+      });
+      yield* fileSystem.writeFileString(path.join(root, "file.txt"), "edited\n");
+      yield* fileSystem.writeFileString(path.join(libraryCwd, "file.txt"), "edited\n");
+
+      // 3a. Missing submodule ref.
+      yield* git(libraryCwd, ["update-ref", "-d", targetRef]);
+      let unchanged = false;
+      const missingRefErr = yield* driver.checkpoints
+        .restoreCheckpoint({
+          cwd: root,
+          checkpointRef: targetRef,
+          fallbackToHead: false,
+          strictSubmodules: true,
+          onConfirmedWorkspaceUnchanged: () => {
+            unchanged = true;
+          },
+        })
+        .pipe(Effect.flip);
+      assert.strictEqual(missingRefErr._tag, "VcsProcessExitError");
+      if (missingRefErr._tag === "VcsProcessExitError") {
+        assert.match(missingRefErr.detail, /Submodule checkpoint ref is unavailable/);
+      }
+      assert.isFalse(unchanged);
+
+      // Re-capture cleanly so both root and submodule have targetRef.
+      yield* fileSystem.writeFileString(path.join(root, "file.txt"), "v0\n");
+      yield* fileSystem.writeFileString(path.join(libraryCwd, "file.txt"), "v0\n");
+      yield* driver.checkpoints.captureCheckpoint({
+        cwd: root,
+        checkpointRef: targetRef,
+        strictSubmodules: true,
+      });
+      yield* fileSystem.writeFileString(path.join(libraryCwd, "file.txt"), "edited\n");
+
+      // 3b. Submodule index.lock.
+      const subGitDir = (yield* git(libraryCwd, ["rev-parse", "--git-dir"])).stdout.trim();
+      const subLockFile = path.resolve(libraryCwd, subGitDir, "index.lock");
+      yield* fileSystem.writeFileString(subLockFile, "");
+      unchanged = false;
+      const subLockErr = yield* driver.checkpoints
+        .restoreCheckpoint({
+          cwd: root,
+          checkpointRef: targetRef,
+          fallbackToHead: false,
+          strictSubmodules: true,
+          onConfirmedWorkspaceUnchanged: () => {
+            unchanged = true;
+          },
+        })
+        .pipe(Effect.flip);
+      yield* fileSystem.remove(subLockFile);
+      assert.strictEqual(subLockErr._tag, "VcsProcessExitError");
+      if (subLockErr._tag === "VcsProcessExitError") {
+        assert.strictEqual(subLockErr.detail, VcsProcess.GIT_INDEX_LOCKED_DETAIL);
+      }
+      assert.isFalse(unchanged);
+
+      // 3c. Submodule enumeration failure.
+      failSubmoduleForeach = true;
+      unchanged = false;
+      const restoreEnumErr = yield* driver.checkpoints
+        .restoreCheckpoint({
+          cwd: root,
+          checkpointRef: targetRef,
+          fallbackToHead: false,
+          strictSubmodules: true,
+          onConfirmedWorkspaceUnchanged: () => {
+            unchanged = true;
+          },
+        })
+        .pipe(Effect.flip);
+      failSubmoduleForeach = false;
+      assert.strictEqual(restoreEnumErr._tag, "VcsProcessExitError");
+      assert.isFalse(unchanged);
+    }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);

@@ -16,6 +16,7 @@ import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -376,6 +377,7 @@ export const layer: Layer.Layer<
   never,
   | CheckpointStore.CheckpointStore
   | Digest.Digest
+  | SecureRandom.SecureRandom
   | IdAllocator.IdAllocatorV2
   | WorkspaceFolders.WorkspaceFolders
   | FileSystem.FileSystem
@@ -388,6 +390,7 @@ export const layer: Layer.Layer<
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const crypto = yield* Digest.Digest;
+    const random = yield* SecureRandom.SecureRandom;
     const checkpointRefFor = (input: Parameters<typeof checkpointRefForScopeOrdinal>[0]) =>
       checkpointRefForScopeOrdinal(input).pipe(Effect.provideService(Digest.Digest, crypto));
     const idAllocator = yield* IdAllocator.IdAllocatorV2;
@@ -912,32 +915,31 @@ export const layer: Layer.Layer<
             return yield* Effect.flip(failed(target, "Checkpoint ref is unavailable.", true));
           }
         }
+        const attemptId = yield* random.uuidV4();
         const nested = yield* resolveNestedScopePaths(input.scopes);
         const snapshots: Array<{
           readonly snapshot: Omit<
             CheckpointStore.RestoreCheckpointInput,
-            "fallbackToHead" | "onConfirmedWorkspaceUnchanged"
+            "fallbackToHead" | "onConfirmedWorkspaceUnchanged" | "strictSubmodules"
           >;
-          readonly createdByThisRestore: boolean;
           modified: boolean;
+          // A snapshot that could not be put back is the only copy of this attempt's pre-rewind state.
+          unrecovered: boolean;
         }> = [];
-        // A snapshot that could not be put back is the only copy of the folder's pre-rewind state.
-        const unrecovered = new Set<string>();
-        let restoreSucceeded = false;
         const compensate = Effect.gen(function* () {
           let compensatedCleanly = true;
           for (const entry of snapshots.toReversed()) {
             if (!entry.modified) continue;
-            // A pre-rewind ref kept from an earlier failed rewind does not capture this attempt's state.
-            if (!entry.createdByThisRestore) {
-              compensatedCleanly = false;
-            }
             const restored = yield* withWorkspaceLock(
               entry.snapshot.cwd,
-              checkpointStore.restoreCheckpoint(entry.snapshot),
+              checkpointStore.restoreCheckpoint({
+                ...entry.snapshot,
+                fallbackToHead: false,
+                strictSubmodules: true,
+              }),
             ).pipe(
               Effect.catchCause((cause) => {
-                unrecovered.add(entry.snapshot.checkpointRef);
+                entry.unrecovered = true;
                 compensatedCleanly = false;
                 return Effect.logWarning("A failed rewind left a folder partly restored", {
                   cwd: entry.snapshot.cwd,
@@ -947,7 +949,7 @@ export const layer: Layer.Layer<
               }),
             );
             if (!restored) {
-              unrecovered.add(entry.snapshot.checkpointRef);
+              entry.unrecovered = true;
               compensatedCleanly = false;
             }
           }
@@ -955,11 +957,7 @@ export const layer: Layer.Layer<
         });
         const cleanupSnapshots = Effect.suspend(() =>
           Effect.forEach(
-            snapshots.filter(
-              (entry) =>
-                (restoreSucceeded || entry.createdByThisRestore) &&
-                !unrecovered.has(entry.snapshot.checkpointRef),
-            ),
+            snapshots.filter((entry) => !entry.unrecovered),
             (entry) =>
               checkpointStore
                 .deleteCheckpointRefs({
@@ -985,24 +983,19 @@ export const layer: Layer.Layer<
                           cwd: target.scope.cwd,
                           ...(excludePaths === undefined ? {} : { excludePaths }),
                         };
-                        const preRewindRef = yield* scopeRef(target.scope.id, "pre-rewind").pipe(
-                          Effect.provideService(Digest.Digest, crypto),
-                        );
-                        // One an earlier failed rewind left is still the only copy of how the folder was.
-                        const kept = yield* checkpointStore.hasCheckpointRef({
-                          cwd: target.scope.cwd,
+                        const preRewindRef = yield* scopeRef(
+                          target.scope.id,
+                          `pre-rewind-attempts/${attemptId}`,
+                        ).pipe(Effect.provideService(Digest.Digest, crypto));
+                        yield* checkpointStore.captureCheckpoint({
+                          ...folder,
                           checkpointRef: preRewindRef,
+                          strictSubmodules: true,
                         });
-                        if (!kept) {
-                          yield* checkpointStore.captureCheckpoint({
-                            ...folder,
-                            checkpointRef: preRewindRef,
-                          });
-                        }
                         const entry = {
                           snapshot: { ...folder, checkpointRef: preRewindRef },
-                          createdByThisRestore: !kept,
                           modified: false,
+                          unrecovered: false,
                         };
                         snapshots.push(entry);
                         // What this process knew of the folder no longer holds.
@@ -1014,6 +1007,7 @@ export const layer: Layer.Layer<
                             ...folder,
                             checkpointRef: target.checkpoint.ref,
                             fallbackToHead: false,
+                            strictSubmodules: true,
                             onConfirmedWorkspaceUnchanged: () => {
                               targetConfirmedUnchanged = true;
                             },
@@ -1038,7 +1032,6 @@ export const layer: Layer.Layer<
               ),
             );
             if (Exit.isSuccess(exit)) {
-              restoreSucceeded = true;
               return;
             }
             const workspaceUnchanged = yield* compensate;

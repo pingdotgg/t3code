@@ -1,6 +1,7 @@
-import { CommandId, NonNegativeInt, type RunId } from "@t3tools/contracts";
+import { CommandId, type RunId } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -60,7 +61,6 @@ class RollbackFailureNoticePendingError extends Schema.TaggedError<RollbackFailu
   {
     message: Schema.String,
     terminalStatus: Schema.Literals(["succeeded", "failed"]),
-    dispatchAttempt: Schema.optional(NonNegativeInt),
     cause: Schema.optional(Schema.Defect()),
   },
 ) {}
@@ -135,6 +135,7 @@ export const layerExecutor: Layer.Layer<
   | ProjectionStore.ProjectionStoreV2
   | ProjectionMaintenance.ProjectionMaintenanceV2
   | ServerSettings.ServerSettingsService
+  | SecureRandom.SecureRandom
 > = Layer.effect(
   OrchestrationEffectExecutorV2,
   Effect.gen(function* () {
@@ -151,6 +152,7 @@ export const layerExecutor: Layer.Layer<
     const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
     const projectionMaintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
     const settings = yield* ServerSettings.ServerSettingsService;
+    const random = yield* SecureRandom.SecureRandom;
     const startRun = (
       effect: EffectOutbox.OrchestrationEffectV2,
       runId: RunId,
@@ -615,16 +617,14 @@ export const layerExecutor: Layer.Layer<
               message: string,
               terminalStatus: "succeeded" | "failed",
               retryCount: number,
-              initialDispatchAttempt = 0,
             ) {
-              let dispatchAttempt = initialDispatchAttempt;
               let remainingRetries = retryCount;
               let receiptRejectionsHandled = 0;
               while (true) {
+                // Use a fresh unique command ID per attempt so prepopulated receipts cannot
+                // shadow or stall failure recording; Orchestrator deduplicates on requestId.
                 const commandId = CommandId.make(
-                  dispatchAttempt === 0
-                    ? `${effect.commandId}:rollback-failed`
-                    : `${effect.commandId}:rollback-failed:${dispatchAttempt}`,
+                  `${effect.commandId}:rollback-failed:${yield* random.uuidV4()}`,
                 );
                 const exit = yield* Effect.exit(
                   threads.dispatch({
@@ -644,9 +644,7 @@ export const layerExecutor: Layer.Layer<
                   isOrchestratorCommandPreviouslyRejectedError(error) ||
                   isOrchestratorCommandIdConflictError(error)
                 ) {
-                  dispatchAttempt += 1;
-                  // Allocate a fresh internal commandId when an earlier receipt is poisoned;
-                  // cap in-place bumps so a conflict storm still yields to outbox backoff.
+                  // Cap in-place retries so a conflict storm still yields to outbox backoff.
                   if (receiptRejectionsHandled < 3) {
                     receiptRejectionsHandled += 1;
                     continue;
@@ -658,15 +656,14 @@ export const layerExecutor: Layer.Layer<
                 return yield* new RollbackFailureNoticePendingError({
                   message,
                   terminalStatus,
-                  ...(dispatchAttempt === 0 ? {} : { dispatchAttempt }),
                   cause: Cause.squash(exit.cause),
                 });
               }
             });
 
             if (request.progress?.stage === "recording-failure") {
-              const { message, terminalStatus, dispatchAttempt } = request.progress;
-              return recordRollbackFailure(message, terminalStatus, 2, dispatchAttempt ?? 0).pipe(
+              const { message, terminalStatus } = request.progress;
+              return recordRollbackFailure(message, terminalStatus, 2).pipe(
                 Effect.andThen(
                   terminalStatus === "succeeded"
                     ? Effect.void
@@ -1148,10 +1145,6 @@ export const layerWithOptions = (
                     stage: "recording-failure",
                     message: pendingRollbackFailure.value.message,
                     terminalStatus: pendingRollbackFailure.value.terminalStatus,
-                    ...(pendingRollbackFailure.value.dispatchAttempt === undefined ||
-                    pendingRollbackFailure.value.dispatchAttempt === 0
-                      ? {}
-                      : { dispatchAttempt: pendingRollbackFailure.value.dispatchAttempt }),
                   },
                 }
               : undefined;

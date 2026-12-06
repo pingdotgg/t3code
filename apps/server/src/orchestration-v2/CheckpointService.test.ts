@@ -21,12 +21,17 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
+import * as ServerConfig from "../config.ts";
+import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
+import * as VcsProcess from "../vcs/VcsProcess.ts";
 import { GIT_INDEX_LOCKED_DETAIL } from "../vcs/VcsProcess.ts";
 import * as CheckpointService from "./CheckpointService.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -613,4 +618,522 @@ it.effect(
       assert.equal(compensated.restoreCalls.length, 2);
       assert.equal(compensated.deletedRefs.length, 1);
     }),
+);
+
+const makeRealCheckpointServiceLayer = (
+  vcsProcess: Layer.Layer<VcsProcess.VcsProcess>,
+  repoRoot: string,
+  prefix: string,
+) => {
+  const layerStore = CheckpointStore.layer.pipe(
+    Layer.provide(
+      VcsDriverRegistry.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            vcsProcess,
+            ServerConfig.ServerConfig.layerTest(repoRoot, { prefix }),
+          ).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+        ),
+      ),
+    ),
+  );
+  return CheckpointService.layer.pipe(
+    Layer.provideMerge(
+      Layer.mergeAll(layerStore, IdAllocator.layer).pipe(
+        Layer.provideMerge(Layer.mergeAll(layerNoTrackedFolders, NodeCrypto.layer)),
+      ),
+    ),
+  );
+};
+
+it.live(
+  "preserves recovery refs and reports workspaceUnchanged false on submodule capture or compensation failures",
+  () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const realVcsProcess = yield* VcsProcess.VcsProcess;
+      let failSubmoduleCapture = false;
+      let lockSubmoduleOnCompensation = false;
+      let subCwd = "";
+
+      const customVcsProcess = Layer.succeed(VcsProcess.VcsProcess, {
+        run: (input) => {
+          if (
+            failSubmoduleCapture &&
+            subCwd !== "" &&
+            input.cwd === subCwd &&
+            input.args.includes("update-ref") &&
+            !input.args.includes("-d")
+          ) {
+            return Effect.fail(
+              new VcsProcessExitError({
+                operation: input.operation,
+                command: input.command,
+                cwd: input.cwd,
+                exitCode: 128,
+                detail: "simulated submodule capture error",
+                failureKind: "command-failed",
+              }),
+            );
+          }
+          if (
+            lockSubmoduleOnCompensation &&
+            subCwd !== "" &&
+            input.cwd === subCwd &&
+            input.args.includes("restore")
+          ) {
+            return Effect.fail(
+              new VcsProcessExitError({
+                operation: input.operation,
+                command: input.command,
+                cwd: input.cwd,
+                exitCode: 128,
+                detail: GIT_INDEX_LOCKED_DETAIL,
+                failureKind: "command-failed",
+              }),
+            );
+          }
+          return realVcsProcess.run(input);
+        },
+      });
+      const git = (cwd: string, args: ReadonlyArray<string>) =>
+        realVcsProcess.run({ operation: "test.git", command: "git", cwd, args });
+      const initRepo = Effect.fn("initCheckpointServiceTestRepo")(function* (prefix: string) {
+        const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix });
+        yield* git(cwd, ["init", "-b", "main"]);
+        yield* git(cwd, ["config", "user.email", "test@example.com"]);
+        yield* git(cwd, ["config", "user.name", "Test"]);
+        yield* fileSystem.writeFileString(path.join(cwd, "file.txt"), "v0\n");
+        yield* git(cwd, ["add", "."]);
+        yield* git(cwd, ["commit", "-m", "initial"]);
+        return cwd;
+      });
+
+      const subSrc = yield* initRepo("t3-cpsvc-sub-src-");
+      const repoA = yield* initRepo("t3-cpsvc-repo-a-");
+      const repoB = yield* initRepo("t3-cpsvc-repo-b-");
+      yield* git(repoA, ["-c", "protocol.file.allow=always", "submodule", "add", subSrc, "sub"]);
+      yield* git(repoA, ["commit", "-m", "add submodule"]);
+      subCwd = path.join(repoA, "sub");
+
+      const layerService = makeRealCheckpointServiceLayer(
+        customVcsProcess,
+        repoA,
+        "t3-cpsvc-real-",
+      );
+
+      yield* Effect.gen(function* () {
+        const store = yield* CheckpointStore.CheckpointStore;
+        const checkpoints = yield* CheckpointService.CheckpointServiceV2;
+        const now = DateTime.makeUnsafe("2026-07-28T00:00:00.000Z");
+        const scopeA: OrchestrationV2CheckpointScope = {
+          id: CheckpointScopeId.make("checkpoint-scope:sub-a"),
+          threadId: ThreadId.make("thread:sub-comp"),
+          runId: RunId.make("run:sub-comp:1"),
+          nodeId: NodeId.make("node:sub-comp:1"),
+          parentScopeId: null,
+          providerThreadId: ProviderThreadId.make("provider-thread:sub-comp"),
+          kind: "root_run",
+          ordinalWithinParent: 0,
+          advancesAppRunCount: true,
+          cwd: repoA,
+          createdAt: now,
+        };
+        const scopeB: OrchestrationV2CheckpointScope = {
+          ...scopeA,
+          id: CheckpointScopeId.make("checkpoint-scope:sub-b"),
+          kind: "manual",
+          cwd: repoB,
+        };
+        const targetRefA = CheckpointRef.make("refs/t3/checkpoints/sub-a/0");
+        const targetRefB = CheckpointRef.make("refs/t3/checkpoints/sub-b/0");
+        yield* store.captureCheckpoint({
+          cwd: repoA,
+          checkpointRef: targetRefA,
+          strictSubmodules: true,
+        });
+        yield* store.captureCheckpoint({
+          cwd: repoB,
+          checkpointRef: targetRefB,
+          strictSubmodules: true,
+        });
+        const checkpointA: OrchestrationV2Checkpoint = {
+          id: CheckpointId.make("checkpoint:sub-a:0"),
+          threadId: scopeA.threadId,
+          scopeId: scopeA.id,
+          runId: null,
+          nodeId: scopeA.nodeId,
+          parentCheckpointId: null,
+          ordinalWithinScope: 0,
+          appRunOrdinal: null,
+          ref: targetRefA,
+          status: "ready",
+          files: [],
+          capturedAt: now,
+        };
+        const checkpointB: OrchestrationV2Checkpoint = {
+          ...checkpointA,
+          id: CheckpointId.make("checkpoint:sub-b:0"),
+          scopeId: scopeB.id,
+          ref: targetRefB,
+        };
+
+        yield* fileSystem.writeFileString(path.join(repoA, "file.txt"), "edits-A\n");
+        yield* fileSystem.writeFileString(path.join(subCwd, "file.txt"), "edits-sub\n");
+        yield* fileSystem.writeFileString(path.join(repoB, "file.txt"), "edits-B\n");
+
+        // 1. Submodule capture failure during pre-rewind snapshot aborts before modifying repo A.
+        failSubmoduleCapture = true;
+        const captureErr = yield* checkpoints
+          .restore({
+            targets: [
+              { scope: scopeA, checkpoint: checkpointA },
+              { scope: scopeB, checkpoint: checkpointB },
+            ],
+            scopes: [scopeA, scopeB],
+          })
+          .pipe(Effect.flip);
+        failSubmoduleCapture = false;
+        assert.equal(captureErr._tag, "CheckpointRestoreError");
+        assert.equal(yield* fileSystem.readFileString(path.join(repoA, "file.txt")), "edits-A\n");
+        assert.equal(
+          yield* fileSystem.readFileString(path.join(subCwd, "file.txt")),
+          "edits-sub\n",
+        );
+      }).pipe(Effect.provide(layerService));
+
+      // Run case 2 with VcsProcess failing submodule restore only when restoring pre-rewind-attempts refs.
+      const compVcsProcess = Layer.succeed(VcsProcess.VcsProcess, {
+        run: (input) => {
+          if (
+            input.cwd === subCwd &&
+            input.args.includes("restore") &&
+            lockSubmoduleOnCompensation
+          ) {
+            return Effect.fail(
+              new VcsProcessExitError({
+                operation: input.operation,
+                command: input.command,
+                cwd: input.cwd,
+                exitCode: 128,
+                detail: GIT_INDEX_LOCKED_DETAIL,
+                failureKind: "command-failed",
+              }),
+            );
+          }
+          if (input.cwd === repoB && input.args.includes("restore")) {
+            // Once target restore reaches repoB (after repoA + sub restored), arm submodule compensation failure.
+            lockSubmoduleOnCompensation = true;
+          }
+          return realVcsProcess.run(input);
+        },
+      });
+      const layerComp = makeRealCheckpointServiceLayer(compVcsProcess, repoA, "t3-cpsvc-comp-");
+
+      yield* Effect.gen(function* () {
+        const checkpoints = yield* CheckpointService.CheckpointServiceV2;
+        const now = DateTime.makeUnsafe("2026-07-28T00:00:00.000Z");
+        const scopeA: OrchestrationV2CheckpointScope = {
+          id: CheckpointScopeId.make("checkpoint-scope:sub-a"),
+          threadId: ThreadId.make("thread:sub-comp"),
+          runId: RunId.make("run:sub-comp:1"),
+          nodeId: NodeId.make("node:sub-comp:1"),
+          parentScopeId: null,
+          providerThreadId: ProviderThreadId.make("provider-thread:sub-comp"),
+          kind: "root_run",
+          ordinalWithinParent: 0,
+          advancesAppRunCount: true,
+          cwd: repoA,
+          createdAt: now,
+        };
+        const scopeB: OrchestrationV2CheckpointScope = {
+          ...scopeA,
+          id: CheckpointScopeId.make("checkpoint-scope:sub-b"),
+          kind: "manual",
+          cwd: repoB,
+        };
+        const targetRefA = CheckpointRef.make("refs/t3/checkpoints/sub-a/0");
+        const targetRefB = CheckpointRef.make("refs/t3/checkpoints/sub-b/0");
+        const checkpointA: OrchestrationV2Checkpoint = {
+          id: CheckpointId.make("checkpoint:sub-a:0"),
+          threadId: scopeA.threadId,
+          scopeId: scopeA.id,
+          runId: null,
+          nodeId: scopeA.nodeId,
+          parentCheckpointId: null,
+          ordinalWithinScope: 0,
+          appRunOrdinal: null,
+          ref: targetRefA,
+          status: "ready",
+          files: [],
+          capturedAt: now,
+        };
+        const checkpointB: OrchestrationV2Checkpoint = {
+          ...checkpointA,
+          id: CheckpointId.make("checkpoint:sub-b:0"),
+          scopeId: scopeB.id,
+          ref: targetRefB,
+        };
+
+        const repoBLock = path.join(repoB, ".git", "index.lock");
+        yield* fileSystem.writeFileString(repoBLock, "");
+        const compErr = yield* checkpoints
+          .restore({
+            targets: [
+              { scope: scopeA, checkpoint: checkpointA },
+              { scope: scopeB, checkpoint: checkpointB },
+            ],
+            scopes: [scopeA, scopeB],
+          })
+          .pipe(Effect.flip);
+        yield* fileSystem.remove(repoBLock);
+
+        assert.equal(compErr._tag, "CheckpointRestoreError");
+        if (compErr._tag === "CheckpointRestoreError") {
+          assert.isFalse(compErr.workspaceUnchanged);
+        }
+        // Repo A's root compensated back to edits-A, while its submodule still holds the rewind target v0.
+        assert.equal(yield* fileSystem.readFileString(path.join(repoA, "file.txt")), "edits-A\n");
+        assert.equal(yield* fileSystem.readFileString(path.join(subCwd, "file.txt")), "v0\n");
+        // Repo A's per-attempt recovery ref must be preserved on both root and submodule; Repo B's was cleaned up.
+        const rootRecoveryRefs = (yield* git(repoA, [
+          "for-each-ref",
+          "--format=%(refname)",
+          "refs/t3/orchestration-v2/",
+        ])).stdout
+          .split("\n")
+          .filter((line) => line.includes("/pre-rewind-attempts/"));
+        const subRecoveryRefs = (yield* git(subCwd, [
+          "for-each-ref",
+          "--format=%(refname)",
+          "refs/t3/orchestration-v2/",
+        ])).stdout
+          .split("\n")
+          .filter((line) => line.includes("/pre-rewind-attempts/"));
+        const repoBRecoveryRefs = (yield* git(repoB, [
+          "for-each-ref",
+          "--format=%(refname)",
+          "refs/t3/orchestration-v2/",
+        ])).stdout
+          .split("\n")
+          .filter((line) => line.includes("/pre-rewind-attempts/"));
+        assert.equal(rootRecoveryRefs.length, 1);
+        assert.deepEqual(subRecoveryRefs, rootRecoveryRefs);
+        assert.deepEqual(repoBRecoveryRefs, []);
+      }).pipe(Effect.provide(layerComp));
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          NodeServices.layer,
+          NodeCrypto.layer,
+          VcsProcess.layer.pipe(
+            Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+          ),
+        ),
+      ),
+    ),
+);
+
+it.live(
+  "allocates independent per-attempt recovery refs so stale recovery snapshots never overwrite newer edits or get deleted",
+  () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const realVcsProcess = yield* VcsProcess.VcsProcess;
+      const git = (cwd: string, args: ReadonlyArray<string>) =>
+        realVcsProcess.run({ operation: "test.git", command: "git", cwd, args });
+      const initRepo = Effect.fn("initRecoveryRefRepo")(function* (prefix: string) {
+        const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix });
+        yield* git(cwd, ["init", "-b", "main"]);
+        yield* git(cwd, ["config", "user.email", "test@example.com"]);
+        yield* git(cwd, ["config", "user.name", "Test"]);
+        yield* fileSystem.writeFileString(path.join(cwd, "file.txt"), "v0\n");
+        yield* git(cwd, ["add", "."]);
+        yield* git(cwd, ["commit", "-m", "initial"]);
+        return cwd;
+      });
+      const repoA = yield* initRepo("t3-recovery-ref-a-");
+      const repoB = yield* initRepo("t3-recovery-ref-b-");
+
+      let failRepoACompensation = false;
+      let repoACompensationArmed = false;
+      const customVcsProcess = Layer.succeed(VcsProcess.VcsProcess, {
+        run: (input) => {
+          if (
+            failRepoACompensation &&
+            repoACompensationArmed &&
+            input.cwd === repoA &&
+            input.args.includes("restore")
+          ) {
+            return Effect.fail(
+              new VcsProcessExitError({
+                operation: input.operation,
+                command: input.command,
+                cwd: input.cwd,
+                exitCode: 128,
+                detail: GIT_INDEX_LOCKED_DETAIL,
+                failureKind: "command-failed",
+              }),
+            );
+          }
+          if (input.cwd === repoB && input.args.includes("restore")) {
+            repoACompensationArmed = true;
+          }
+          return realVcsProcess.run(input);
+        },
+      });
+      const layerService = makeRealCheckpointServiceLayer(
+        customVcsProcess,
+        repoA,
+        "t3-recovery-refs-",
+      );
+
+      yield* Effect.gen(function* () {
+        const store = yield* CheckpointStore.CheckpointStore;
+        const checkpoints = yield* CheckpointService.CheckpointServiceV2;
+        const now = DateTime.makeUnsafe("2026-07-28T00:00:00.000Z");
+        const scopeA: OrchestrationV2CheckpointScope = {
+          id: CheckpointScopeId.make("checkpoint-scope:per-attempt-a"),
+          threadId: ThreadId.make("thread:per-attempt"),
+          runId: RunId.make("run:per-attempt:1"),
+          nodeId: NodeId.make("node:per-attempt:1"),
+          parentScopeId: null,
+          providerThreadId: ProviderThreadId.make("provider-thread:per-attempt"),
+          kind: "root_run",
+          ordinalWithinParent: 0,
+          advancesAppRunCount: true,
+          cwd: repoA,
+          createdAt: now,
+        };
+        const scopeB: OrchestrationV2CheckpointScope = {
+          ...scopeA,
+          id: CheckpointScopeId.make("checkpoint-scope:per-attempt-b"),
+          kind: "manual",
+          cwd: repoB,
+        };
+        const targetRefA = CheckpointRef.make("refs/t3/checkpoints/per-attempt-a/0");
+        const targetRefB = CheckpointRef.make("refs/t3/checkpoints/per-attempt-b/0");
+        yield* store.captureCheckpoint({ cwd: repoA, checkpointRef: targetRefA });
+        yield* store.captureCheckpoint({ cwd: repoB, checkpointRef: targetRefB });
+        const checkpointA: OrchestrationV2Checkpoint = {
+          id: CheckpointId.make("checkpoint:per-attempt-a:0"),
+          threadId: scopeA.threadId,
+          scopeId: scopeA.id,
+          runId: null,
+          nodeId: scopeA.nodeId,
+          parentCheckpointId: null,
+          ordinalWithinScope: 0,
+          appRunOrdinal: null,
+          ref: targetRefA,
+          status: "ready",
+          files: [],
+          capturedAt: now,
+        };
+        const checkpointB: OrchestrationV2Checkpoint = {
+          ...checkpointA,
+          id: CheckpointId.make("checkpoint:per-attempt-b:0"),
+          scopeId: scopeB.id,
+          ref: targetRefB,
+        };
+        const listRecoveryRefs = () =>
+          git(repoA, ["for-each-ref", "--format=%(refname)", "refs/t3/orchestration-v2/"]).pipe(
+            Effect.map((result) =>
+              result.stdout.split("\n").filter((line) => line.includes("/pre-rewind-attempts/")),
+            ),
+          );
+
+        // 1. User makes edits A; first rewind fails on repoB AND fails compensation on repoA -> leaves unresolved ref A.
+        yield* fileSystem.writeFileString(path.join(repoA, "file.txt"), "edits-A\n");
+        const repoBLock = path.join(repoB, ".git", "index.lock");
+        yield* fileSystem.writeFileString(repoBLock, "");
+        failRepoACompensation = true;
+        repoACompensationArmed = false;
+        const firstErr = yield* checkpoints
+          .restore({
+            targets: [
+              { scope: scopeA, checkpoint: checkpointA },
+              { scope: scopeB, checkpoint: checkpointB },
+            ],
+            scopes: [scopeA, scopeB],
+          })
+          .pipe(Effect.flip);
+        assert.equal(firstErr._tag, "CheckpointRestoreError");
+        if (firstErr._tag === "CheckpointRestoreError") {
+          assert.isFalse(firstErr.workspaceUnchanged);
+        }
+        const refsAfterFirst = yield* listRecoveryRefs();
+        assert.equal(refsAfterFirst.length, 1);
+        const unresolvedRefA = refsAfterFirst[0]!;
+        assert.equal(
+          (yield* git(repoA, ["show", `${unresolvedRefA}:file.txt`])).stdout,
+          "edits-A\n",
+        );
+
+        // Also seed a legacy fixed pre-rewind ref (same parent namespace) to ensure zero D/F ref conflict.
+        const legacyPreRewindRef = unresolvedRefA.replace(
+          /\/pre-rewind-attempts\/[^/]+$/,
+          "/pre-rewind",
+        );
+        yield* git(repoA, ["update-ref", legacyPreRewindRef, unresolvedRefA]);
+
+        // 2. User makes new edits B; second rewind fails on repoB, compensates cleanly -> must restore B (not A)
+        //    and delete only its own ref while preserving unresolved ref A and the legacy ref.
+        yield* fileSystem.writeFileString(path.join(repoA, "file.txt"), "edits-B\n");
+        failRepoACompensation = false;
+        repoACompensationArmed = false;
+        const secondErr = yield* checkpoints
+          .restore({
+            targets: [
+              { scope: scopeA, checkpoint: checkpointA },
+              { scope: scopeB, checkpoint: checkpointB },
+            ],
+            scopes: [scopeA, scopeB],
+          })
+          .pipe(Effect.flip);
+        assert.equal(secondErr._tag, "CheckpointRestoreError");
+        if (secondErr._tag === "CheckpointRestoreError") {
+          assert.isTrue(secondErr.workspaceUnchanged);
+        }
+        assert.equal(yield* fileSystem.readFileString(path.join(repoA, "file.txt")), "edits-B\n");
+        assert.deepEqual(yield* listRecoveryRefs(), [unresolvedRefA]);
+        assert.isTrue(
+          yield* store.hasCheckpointRef({
+            cwd: repoA,
+            checkpointRef: CheckpointRef.make(legacyPreRewindRef),
+          }),
+        );
+
+        // 3. Third rewind succeeds after lock clears -> deletes only its own ref and preserves unresolved ref A.
+        yield* fileSystem.remove(repoBLock);
+        yield* checkpoints.restore({
+          targets: [
+            { scope: scopeA, checkpoint: checkpointA },
+            { scope: scopeB, checkpoint: checkpointB },
+          ],
+          scopes: [scopeA, scopeB],
+        });
+        assert.equal(yield* fileSystem.readFileString(path.join(repoA, "file.txt")), "v0\n");
+        assert.deepEqual(yield* listRecoveryRefs(), [unresolvedRefA]);
+        assert.isTrue(
+          yield* store.hasCheckpointRef({
+            cwd: repoA,
+            checkpointRef: CheckpointRef.make(legacyPreRewindRef),
+          }),
+        );
+      }).pipe(Effect.provide(layerService));
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          NodeServices.layer,
+          NodeCrypto.layer,
+          VcsProcess.layer.pipe(
+            Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+          ),
+        ),
+      ),
+    ),
 );

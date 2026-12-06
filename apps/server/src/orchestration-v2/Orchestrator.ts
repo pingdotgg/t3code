@@ -1765,6 +1765,18 @@ function lastDeliveredRunForProviderThread(
   );
 }
 
+function hasRollbackPendingCommit(
+  thread: Pick<
+    OrchestrationV2AppThread,
+    "rollbackRequestId" | "rollbackCompletedRequestId" | "rollbackFailure"
+  >,
+): boolean {
+  return (
+    thread.rollbackRequestId !== undefined ||
+    (thread.rollbackCompletedRequestId === undefined && thread.rollbackFailure == null)
+  );
+}
+
 type DyingNativeSubagent = {
   readonly projection: Pick<OrchestrationV2ThreadProjection, "nodes" | "subagents" | "turnItems">;
   readonly subagent: Pick<
@@ -2721,6 +2733,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ) {
         return;
       }
+      if (
+        hasRollbackPendingCommit(projection.thread) &&
+        (yield* effectOutbox
+          .hasUnsettledRollback(threadId)
+          .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause }))))
+      ) {
+        return false;
+      }
 
       if (yield* cancelStaleQuestionWakes(projection)) {
         projection = yield* readCommandProjection(threadId, recentRuns);
@@ -2926,11 +2946,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           : undefined;
       const activeProviderThread = dispatchProviderThread(projection, queuedMessage, freshContext);
       const contextBoundary = freshContext ? ordinal : contextBoundaryOrdinal(projection);
-      // A run queued before a fresh run started is bound to the conversation that run left behind.
+      // A run queued before a fresh run or a rollback that replaced the native session binds to the active conversation.
       const followsLatestContext =
         !freshContext &&
         (followsCurrent ||
           storedProviderThread.providerInstanceId !== queuedRun.providerInstanceId ||
+          (!isBufferedProviderNotification(queuedMessage) &&
+            activeProviderThread !== undefined &&
+            activeProviderThread.providerInstanceId === queuedRun.providerInstanceId &&
+            activeProviderThread.id !== storedProviderThread.id) ||
           providerThreadPredatesBoundary(storedProviderThread, contextBoundary));
       const targetProviderThread = followsLatestContext
         ? activeProviderThread?.providerInstanceId === queuedRun.providerInstanceId &&
@@ -2979,25 +3003,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         followsCurrent &&
         activeProviderThread !== undefined &&
         activeProviderThread.providerInstanceId !== queuedRun.providerInstanceId;
-      const switchesProviderOrThread =
-        switchFromActiveProvider ||
-        projection.thread.providerInstanceId !== queuedRun.providerInstanceId ||
-        projection.thread.modelSelection.instanceId !== queuedRun.providerInstanceId ||
-        (projection.thread.activeProviderThreadId !== null &&
-          queuedProviderThread.id !== projection.thread.activeProviderThreadId);
-      const rollbackPendingCommit =
-        projection.thread.rollbackRequestId !== undefined ||
-        (projection.thread.rollbackCompletedRequestId === undefined &&
-          projection.thread.rollbackFailure == null);
-      if (
-        switchesProviderOrThread &&
-        rollbackPendingCommit &&
-        (yield* effectOutbox
-          .hasUnsettledRollback(threadId)
-          .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause }))))
-      ) {
-        return false;
-      }
       // Another provider is handed what ran since it last saw the thread, so a provider switch
       // reads the whole history before planning the handoff.
       if (
@@ -17677,9 +17682,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     } satisfies OrchestratorV2DispatchResult;
   });
 
-  const refuseProviderSwitchDuringUnsettledRollback = Effect.fn(
-    "Orchestrator.refuseProviderSwitchDuringUnsettledRollback",
-  )(function* (command: DispatchCommand, plannedEvents: ReadonlyArray<OrchestrationV2DomainEvent>) {
+  const refuseConcurrentMutationsDuringUnsettledRollback = Effect.fn(
+    "Orchestrator.refuseConcurrentMutationsDuringUnsettledRollback",
+  )(function* (
+    command: DispatchCommand,
+    plannedEvents: ReadonlyArray<OrchestrationV2DomainEvent>,
+    plannedEffects: ReadonlyArray<PendingOrchestrationEffectV2>,
+  ) {
     if (command.type === "checkpoint.rollback" || command.type === "checkpoint.rollback.fail") {
       return;
     }
@@ -17699,7 +17708,24 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         event.payload.appThreadId === threadId &&
         !isQueuedProviderThreadPlaceholder(event.payload),
     );
-    if (!hasProviderSwitchEvent && providerThreadUpdates.length === 0) return;
+    const startsOrMutatesRun =
+      plannedEffects.some(
+        (effect) =>
+          effect.threadId === threadId &&
+          (effect.request.type === "provider-turn.start" ||
+            effect.request.type === "provider-turn.restart" ||
+            effect.request.type === "provider-turn.steer"),
+      ) ||
+      plannedEvents.some(
+        (event) =>
+          event.threadId === threadId &&
+          ((event.type === "run.created" && event.payload.status !== "queued") ||
+            (event.type === "run.updated" &&
+              (event.payload.status === "starting" || event.payload.status === "preparing"))),
+      );
+    if (!hasProviderSwitchEvent && providerThreadUpdates.length === 0 && !startsOrMutatesRun) {
+      return;
+    }
     const rollbackInProgress = yield* effectOutbox
       .hasUnsettledRollback(threadId)
       .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
@@ -17710,16 +17736,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     );
     if (currentThread === null) return;
     // Once commit or failure notice cleared rollbackRequestId, only post-commit ref cleanup remains.
-    const rollbackPendingCommit =
-      currentThread.rollbackRequestId !== undefined ||
-      (currentThread.rollbackCompletedRequestId === undefined &&
-        currentThread.rollbackFailure == null);
-    if (!rollbackPendingCommit) return;
+    if (!hasRollbackPendingCommit(currentThread)) return;
     if (hasProviderSwitchEvent) {
       return yield* new OrchestratorDispatchError({
         commandId: command.commandId,
         commandType: command.type,
         cause: "Cannot switch providers while a rollback is in progress for this thread.",
+      });
+    }
+    if (startsOrMutatesRun) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "Cannot start a run while a rollback is in progress for this thread.",
       });
     }
     if (
@@ -17799,7 +17828,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
     const plan = yield* dispatchOnce(command, cascadeIds, pendingRestartStop).pipe(
       Effect.tap((planned) => refuseAboveRuntimeModeCeiling(command, planned.events)),
-      Effect.tap((planned) => refuseProviderSwitchDuringUnsettledRollback(command, planned.events)),
+      Effect.tap((planned) =>
+        refuseConcurrentMutationsDuringUnsettledRollback(command, planned.events, planned.effects),
+      ),
       Effect.filterOrFail(
         (planned) =>
           planned.events.length > 0 ||
@@ -18032,6 +18063,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ) {
       yield* mapDispatchError(command)(
         startNextQueuedRun(command.threadId, { latestRunEnded: true }),
+      );
+    }
+    if (
+      command.type === "checkpoint.rollback.fail" &&
+      committed.committed &&
+      committed.storedEvents.length > 0
+    ) {
+      yield* startNextQueuedRun(command.threadId).pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("Failed to start the next queued V2 run after rollback failure", {
+            threadId: command.threadId,
+            cause,
+          }),
+        ),
       );
     }
 
@@ -18400,6 +18445,36 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
       Stream.runForEach((stored) =>
         threadReactions.run(stored.event.threadId, handleRunUpdate(stored)),
+      ),
+      withoutParentSpan,
+      Effect.forkScoped,
+    );
+
+  // Resume queued runs deferred while a rollback was pending, including rollbacks with no rolled-back runs.
+  yield* eventSink
+    .stream({ afterSequence: terminalEventsAfterSequence, eventType: "thread.metadata-updated" })
+    .pipe(
+      Stream.filter(
+        (stored) =>
+          stored.event.type === "thread.metadata-updated" &&
+          stored.event.payload.rollbackRequestId === undefined &&
+          (stored.event.payload.rollbackCompletedRequestId !== undefined ||
+            stored.event.payload.rollbackFailure != null),
+      ),
+      Stream.runForEach((stored) =>
+        threadReactions.run(
+          stored.event.threadId,
+          threadDispatch
+            .withLock(stored.event.threadId, startNextQueuedRun(stored.event.threadId))
+            .pipe(
+              Effect.catchCause((cause) =>
+                Effect.logWarning("Failed to start the next queued V2 run after rollback settled", {
+                  threadId: stored.event.threadId,
+                  cause,
+                }),
+              ),
+            ),
+        ),
       ),
       withoutParentSpan,
       Effect.forkScoped,

@@ -64,6 +64,7 @@ import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as SqlError from "effect/sql/SqlError";
 
 import { createAttachmentId } from "../attachmentStore.ts";
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
@@ -115,7 +116,7 @@ import * as ResourceCleanupService from "./ResourceCleanupService.ts";
 import * as ThreadLaunchService from "./ThreadLaunchService.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as DelegatedTaskQuestionReactor from "./DelegatedTaskQuestionReactor.ts";
-import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 
 const layerPlatformTest = Layer.mergeAll(
   Layer.mock(ProjectSetupScriptRunner.ProjectSetupScriptRunner)({
@@ -373,7 +374,7 @@ const layerTest = Layer.mergeAll(
 ).pipe(
   Layer.provide(McpSessionRegistryTestkit.layer),
   Layer.provide(McpProviderSessions.layer),
-  Layer.provide(SqlitePersistence.layerMemory),
+  Layer.provideMerge(SqlitePersistence.layerMemory),
   Layer.provide(layerCheckpointStoreTest),
   Layer.provide(layerServerConfig),
   Layer.provide(ServerSettings.layerTest()),
@@ -514,7 +515,7 @@ const layerProjectDeletionTest = Layer.mergeAll(
   Layer.provideMerge(layerResourceCleanupTest),
   Layer.provide(McpSessionRegistryTestkit.layer),
   Layer.provide(McpProviderSessions.layer),
-  Layer.provide(SqlitePersistence.layerMemory),
+  Layer.provideMerge(SqlitePersistence.layerMemory),
   Layer.provide(layerCheckpointStoreTest),
   // Exposed so tests can reach the attachments directory that resource cleanup removes from.
   Layer.provideMerge(layerServerConfig),
@@ -1957,6 +1958,561 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
           restoreFiles: false,
         });
         assert.equal((yield* outbox.listByCommandId(thirdCommandId)).length, 1);
+      }).pipe(Effect.provide(Layer.fresh(layerTest))),
+  );
+
+  it.effect(
+    "blocks direct same-provider run starts and defers queued starts while rollback commit is pending, then drains cleanly on rollback completion or failure",
+    () =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+
+        const seedThreadWithCompletedAndQueuedRun = (prefix: string) =>
+          Effect.gen(function* () {
+            const threadId = ThreadId.make(`${prefix}-thread`);
+            yield* orchestrator.dispatch({
+              type: "thread.create",
+              commandId: CommandId.make(`${prefix}-create`),
+              createdBy: "user",
+              creationSource: "web",
+              threadId,
+              projectId: ProjectId.make(`${prefix}-project`),
+              title: prefix,
+              modelSelection,
+              runtimeMode: "full-access",
+              interactionMode: "default",
+              branch: null,
+              worktreePath: `/tmp/t3-${prefix}`,
+            });
+            yield* orchestrator.dispatch({
+              type: "message.dispatch",
+              commandId: CommandId.make(`${prefix}-msg-1`),
+              createdBy: "user",
+              creationSource: "web",
+              threadId,
+              messageId: MessageId.make(`${prefix}-msg-1`),
+              text: "First turn",
+              attachments: [],
+              dispatchMode: { type: "start_immediately" },
+            });
+            // Queue a second same-provider message behind the active first run.
+            yield* orchestrator.dispatch({
+              type: "message.dispatch",
+              commandId: CommandId.make(`${prefix}-msg-queued`),
+              createdBy: "user",
+              creationSource: "web",
+              threadId,
+              messageId: MessageId.make(`${prefix}-msg-queued`),
+              text: "Queued follow-up",
+              attachments: [],
+              modelSelection,
+              dispatchMode: { type: "queue_after_active" },
+            });
+            yield* outbox.cancelUnsettled({
+              threadId,
+              effectTypes: ["provider-turn.start"],
+              reason: "completed by fixture",
+            });
+            const seeded = yield* orchestrator.getThreadProjection(threadId);
+            const firstRun = seeded.runs.find((run) => run.ordinal === 1)!;
+            const queuedRun = seeded.runs.find((run) => run.ordinal === 2)!;
+            const firstNode = seeded.nodes.find(
+              (candidate) => candidate.id === firstRun.rootNodeId,
+            )!;
+            const scope = seeded.checkpointScopes[0]!;
+            const providerThread = seeded.providerThreads[0]!;
+            const baselineId = CheckpointId.make(`${prefix}-cp0`);
+            const now = yield* DateTime.now;
+            yield* eventSink.write({
+              commandId: CommandId.make(`${prefix}-seed-complete`),
+              events: [
+                {
+                  id: EventId.make(`${prefix}-hold-queued`),
+                  type: "run.updated",
+                  threadId,
+                  runId: queuedRun.id,
+                  occurredAt: now,
+                  payload: { ...queuedRun, queueHeld: true },
+                },
+                {
+                  id: EventId.make(`${prefix}-run-complete`),
+                  type: "run.updated",
+                  threadId,
+                  runId: firstRun.id,
+                  occurredAt: now,
+                  payload: { ...firstRun, status: "completed", startedAt: now, completedAt: now },
+                },
+                {
+                  id: EventId.make(`${prefix}-node-complete`),
+                  type: "node.updated",
+                  threadId,
+                  runId: firstRun.id,
+                  nodeId: firstNode.id,
+                  occurredAt: now,
+                  payload: { ...firstNode, status: "completed", completedAt: now },
+                },
+                {
+                  id: EventId.make(`${prefix}-turn-complete`),
+                  type: "provider-turn.updated",
+                  threadId,
+                  runId: firstRun.id,
+                  occurredAt: now,
+                  payload: {
+                    id: ProviderTurnId.make(`${prefix}-turn-1`),
+                    providerThreadId: providerThread.id,
+                    nodeId: firstNode.id,
+                    runAttemptId: firstRun.activeAttemptId,
+                    nativeTurnRef: null,
+                    ordinal: 1,
+                    status: "completed",
+                    startedAt: now,
+                    completedAt: now,
+                  },
+                },
+                {
+                  id: EventId.make(`${prefix}-cp0`),
+                  type: "checkpoint.captured",
+                  threadId,
+                  occurredAt: now,
+                  payload: {
+                    id: baselineId,
+                    threadId,
+                    scopeId: scope.id,
+                    runId: null,
+                    nodeId: scope.nodeId,
+                    parentCheckpointId: null,
+                    ordinalWithinScope: 0,
+                    appRunOrdinal: null,
+                    ref: CheckpointRef.make(`refs/t3/${prefix}-0`),
+                    status: "ready",
+                    files: [],
+                    capturedAt: now,
+                  },
+                },
+              ],
+            });
+            return { threadId, queuedRunId: queuedRun.id, scope, providerThread, baselineId };
+          });
+
+        // 1. Rollback replaces the provider thread (as Claude thread_start rollback does):
+        //    direct same-provider runs are rejected, queued runs are deferred until commit, and
+        //    the resumed queued run binds to the replacement provider thread rather than the discarded one.
+        const successCase = yield* seedThreadWithCompletedAndQueuedRun("rollback-same-provider-ok");
+        const replacementProviderThreadId = ProviderThreadId.make(
+          "provider-thread:rollback-replacement-session",
+        );
+        const enteredSuccessRewind = yield* Deferred.make<void>();
+        const releaseSuccessRewind = yield* Deferred.make<void>();
+        const successSpy = vi.spyOn(sessions, "open").mockReturnValue(
+          Effect.succeed({
+            rollbackThread: ({
+              providerThread,
+            }: ProviderAdapter.ProviderAdapterV2RollbackThreadInput) =>
+              Effect.gen(function* () {
+                yield* Deferred.succeed(enteredSuccessRewind, undefined);
+                yield* Deferred.await(releaseSuccessRewind);
+                return {
+                  providerThread: {
+                    ...providerThread,
+                    id: replacementProviderThreadId,
+                    nativeThreadRef: {
+                      driver: providerThread.driver,
+                      nativeId: "replacement-native-session",
+                      strength: "strong" as const,
+                    },
+                    nativeConversationHeadRef: null,
+                  },
+                };
+              }),
+          } as unknown as ProviderAdapter.ProviderAdapterV2SessionRuntime),
+        );
+        yield* Effect.addFinalizer(() => Effect.sync(() => successSpy.mockRestore()));
+
+        yield* orchestrator.dispatch({
+          type: "checkpoint.rollback",
+          commandId: CommandId.make("rollback-same-provider-ok-cmd"),
+          threadId: successCase.threadId,
+          checkpointId: successCase.baselineId,
+          scopeId: successCase.scope.id,
+          restoreFiles: false,
+        });
+        const successWorkerFiber = yield* worker
+          .runOnce()
+          .pipe(Effect.forkChild({ startImmediately: true }));
+        yield* Deferred.await(enteredSuccessRewind);
+
+        // Direct same-provider start_immediately and defer_start must both be refused while rollback is pending.
+        const directStartErr = yield* orchestrator
+          .dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make("rollback-same-provider-direct"),
+            createdBy: "user",
+            creationSource: "web",
+            threadId: successCase.threadId,
+            messageId: MessageId.make("rollback-same-provider-direct-msg"),
+            text: "Should be refused while rollback pending",
+            attachments: [],
+            modelSelection,
+            dispatchMode: { type: "start_immediately" },
+          })
+          .pipe(Effect.flip);
+        assert.instanceOf(directStartErr, Orchestrator.OrchestratorDispatchError);
+        assert.match(String(directStartErr.cause), /rollback is in progress/);
+
+        const deferStartErr = yield* orchestrator
+          .dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make("rollback-same-provider-defer"),
+            createdBy: "user",
+            creationSource: "web",
+            threadId: successCase.threadId,
+            messageId: MessageId.make("rollback-same-provider-defer-msg"),
+            text: "Should also be refused while rollback pending",
+            attachments: [],
+            modelSelection,
+            dispatchMode: { type: "defer_start" },
+          })
+          .pipe(Effect.flip);
+        assert.instanceOf(deferStartErr, Orchestrator.OrchestratorDispatchError);
+        assert.match(String(deferStartErr.cause), /rollback is in progress/);
+
+        // Unholding or explicitly starting the same-provider queued run must defer while rollback is pending.
+        yield* orchestrator.dispatch({
+          type: "queue.resume",
+          commandId: CommandId.make("rollback-same-provider-queue-resume"),
+          threadId: successCase.threadId,
+        });
+        yield* orchestrator.dispatch({
+          type: "queued-run.start",
+          commandId: CommandId.make("rollback-same-provider-queued-start"),
+          threadId: successCase.threadId,
+          runId: successCase.queuedRunId,
+        });
+        const whilePending = yield* orchestrator.getThreadProjection(successCase.threadId);
+        assert.equal(
+          whilePending.runs.find((run) => run.id === successCase.queuedRunId)?.status,
+          "queued",
+        );
+        assert.equal(whilePending.runs.length, 2);
+
+        const waitQueuedStarted = yield* orchestrator.streamStoredEvents.pipe(
+          Stream.filter(
+            ({ event }) =>
+              event.threadId === successCase.threadId &&
+              event.type === "run.updated" &&
+              event.payload.id === successCase.queuedRunId &&
+              event.payload.status === "starting",
+          ),
+          Stream.runHead,
+          Effect.forkChild({ startImmediately: true }),
+        );
+
+        yield* Deferred.succeed(releaseSuccessRewind, undefined);
+        yield* Fiber.join(successWorkerFiber);
+        const startedEvent = yield* Fiber.join(waitQueuedStarted);
+        assert.isTrue(Option.isSome(startedEvent));
+
+        const afterCommit = yield* orchestrator.getThreadProjection(successCase.threadId);
+        const resumedRun = afterCommit.runs.find((run) => run.id === successCase.queuedRunId);
+        const resumedAttempt = afterCommit.attempts.find(
+          (attempt) => attempt.id === resumedRun?.activeAttemptId,
+        );
+        const resumedNode = afterCommit.nodes.find((node) => node.id === resumedRun?.rootNodeId);
+        assert.equal(resumedRun?.status, "starting");
+        assert.equal(resumedRun?.providerThreadId, replacementProviderThreadId);
+        assert.equal(resumedAttempt?.providerThreadId, replacementProviderThreadId);
+        assert.equal(resumedNode?.providerThreadId, replacementProviderThreadId);
+        assert.notEqual(resumedRun?.providerThreadId, successCase.providerThread.id);
+        yield* outbox.cancelUnsettled({
+          threadId: successCase.threadId,
+          effectTypes: ["provider-turn.start"],
+          reason: "settled before failure subcase",
+        });
+        successSpy.mockRestore();
+
+        // 2. When rollback fails and records checkpoint.rollback.fail, the deferred queued run drains cleanly.
+        const failCase = yield* seedThreadWithCompletedAndQueuedRun("rollback-same-provider-fail");
+        const enteredFailRewind = yield* Deferred.make<void>();
+        const releaseFailRewind = yield* Deferred.make<void>();
+        const failSpy = vi.spyOn(sessions, "open").mockReturnValue(
+          Effect.succeed({
+            rollbackThread: ({
+              providerThread,
+            }: ProviderAdapter.ProviderAdapterV2RollbackThreadInput) =>
+              Effect.gen(function* () {
+                yield* Deferred.succeed(enteredFailRewind, undefined);
+                yield* Deferred.await(releaseFailRewind);
+                return yield* new ProviderAdapter.ProviderAdapterRollbackThreadError({
+                  driver: providerThread.driver,
+                  providerThreadId: providerThread.id,
+                  cause: "simulated rollback failure",
+                });
+              }),
+          } as unknown as ProviderAdapter.ProviderAdapterV2SessionRuntime),
+        );
+        yield* Effect.addFinalizer(() => Effect.sync(() => failSpy.mockRestore()));
+
+        const failRollbackCommandId = CommandId.make("rollback-same-provider-fail-cmd");
+        yield* orchestrator.dispatch({
+          type: "checkpoint.rollback",
+          commandId: failRollbackCommandId,
+          threadId: failCase.threadId,
+          checkpointId: failCase.baselineId,
+          scopeId: failCase.scope.id,
+          restoreFiles: false,
+        });
+        const failWorkerFiber = yield* worker
+          .runOnce()
+          .pipe(Effect.forkChild({ startImmediately: true }));
+        yield* Deferred.await(enteredFailRewind);
+
+        yield* orchestrator.dispatch({
+          type: "queue.resume",
+          commandId: CommandId.make("rollback-same-provider-fail-queue-resume"),
+          threadId: failCase.threadId,
+        });
+        assert.equal(
+          (yield* orchestrator.getThreadProjection(failCase.threadId)).runs.find(
+            (run) => run.id === failCase.queuedRunId,
+          )?.status,
+          "queued",
+        );
+
+        yield* Deferred.succeed(releaseFailRewind, undefined);
+        yield* Fiber.join(failWorkerFiber);
+
+        const afterFailure = yield* orchestrator.getThreadProjection(failCase.threadId);
+        assert.isUndefined(afterFailure.thread.rollbackRequestId);
+        assert.equal(afterFailure.thread.rollbackFailure?.requestId, failRollbackCommandId);
+        assert.equal(
+          afterFailure.runs.find((run) => run.id === failCase.queuedRunId)?.status,
+          "starting",
+        );
+      }).pipe(Effect.provide(Layer.fresh(layerTest))),
+  );
+
+  it.effect(
+    "records rollback failure and clears rollbackRequestId even when <requestId>:rollback-failed has poisoned project or thread command receipts",
+    () =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const sql = yield* SqlClient.SqlClient;
+
+        const sessionSpy = vi.spyOn(sessions, "open").mockReturnValue(
+          Effect.succeed({
+            rollbackThread: ({
+              providerThread,
+            }: ProviderAdapter.ProviderAdapterV2RollbackThreadInput) =>
+              Effect.fail(
+                new ProviderAdapter.ProviderAdapterRollbackThreadError({
+                  driver: providerThread.driver,
+                  providerThreadId: providerThread.id,
+                  cause: "simulated rollback failure",
+                }),
+              ),
+          } as unknown as ProviderAdapter.ProviderAdapterV2SessionRuntime),
+        );
+        yield* Effect.addFinalizer(() => Effect.sync(() => sessionSpy.mockRestore()));
+        const detachSpy = vi.spyOn(sessions, "detach").mockReturnValue(Effect.void);
+        yield* Effect.addFinalizer(() => Effect.sync(() => detachSpy.mockRestore()));
+
+        const runPoisonedCase = (
+          prefix: string,
+          poisonReceipt: (input: {
+            readonly commandId: CommandId;
+            readonly threadId: ThreadId;
+            readonly projectId: ProjectId;
+            readonly nowIso: string;
+          }) => Effect.Effect<void, SqlError.SqlError>,
+        ) =>
+          Effect.gen(function* () {
+            const threadId = ThreadId.make(`${prefix}-thread`);
+            const projectId = ProjectId.make(`${prefix}-project`);
+            yield* orchestrator.dispatch({
+              type: "thread.create",
+              commandId: CommandId.make(`${prefix}-create`),
+              createdBy: "user",
+              creationSource: "web",
+              threadId,
+              projectId,
+              title: prefix,
+              modelSelection,
+              runtimeMode: "full-access",
+              interactionMode: "default",
+              branch: null,
+              worktreePath: `/tmp/t3-${prefix}`,
+            });
+            yield* orchestrator.dispatch({
+              type: "message.dispatch",
+              commandId: CommandId.make(`${prefix}-msg`),
+              createdBy: "user",
+              creationSource: "web",
+              threadId,
+              messageId: MessageId.make(`${prefix}-msg`),
+              text: "First turn",
+              attachments: [],
+              dispatchMode: { type: "start_immediately" },
+            });
+            yield* outbox.cancelUnsettled({
+              threadId,
+              effectTypes: ["provider-turn.start"],
+              reason: "completed by fixture",
+            });
+            const seeded = yield* orchestrator.getThreadProjection(threadId);
+            const run = seeded.runs[0]!;
+            const node = seeded.nodes.find((candidate) => candidate.id === run.rootNodeId)!;
+            const scope = seeded.checkpointScopes[0]!;
+            const providerThread = seeded.providerThreads[0]!;
+            const baselineId = CheckpointId.make(`${prefix}-cp0`);
+            const now = yield* DateTime.now;
+            yield* eventSink.write({
+              commandId: CommandId.make(`${prefix}-complete`),
+              events: [
+                {
+                  id: EventId.make(`${prefix}-run`),
+                  type: "run.updated",
+                  threadId,
+                  runId: run.id,
+                  occurredAt: now,
+                  payload: { ...run, status: "completed", startedAt: now, completedAt: now },
+                },
+                {
+                  id: EventId.make(`${prefix}-node`),
+                  type: "node.updated",
+                  threadId,
+                  runId: run.id,
+                  nodeId: node.id,
+                  occurredAt: now,
+                  payload: { ...node, status: "completed", completedAt: now },
+                },
+                {
+                  id: EventId.make(`${prefix}-turn`),
+                  type: "provider-turn.updated",
+                  threadId,
+                  runId: run.id,
+                  occurredAt: now,
+                  payload: {
+                    id: ProviderTurnId.make(`${prefix}-turn`),
+                    providerThreadId: providerThread.id,
+                    nodeId: node.id,
+                    runAttemptId: run.activeAttemptId,
+                    nativeTurnRef: null,
+                    ordinal: 1,
+                    status: "completed",
+                    startedAt: now,
+                    completedAt: now,
+                  },
+                },
+                {
+                  id: EventId.make(`${prefix}-cp0`),
+                  type: "checkpoint.captured",
+                  threadId,
+                  occurredAt: now,
+                  payload: {
+                    id: baselineId,
+                    threadId,
+                    scopeId: scope.id,
+                    runId: null,
+                    nodeId: scope.nodeId,
+                    parentCheckpointId: null,
+                    ordinalWithinScope: 0,
+                    appRunOrdinal: null,
+                    ref: CheckpointRef.make(`refs/t3/${prefix}-0`),
+                    status: "ready",
+                    files: [],
+                    capturedAt: now,
+                  },
+                },
+              ],
+            });
+
+            const rollbackCommandId = CommandId.make(`${prefix}-rollback`);
+            yield* poisonReceipt({
+              commandId: CommandId.make(`${rollbackCommandId}:rollback-failed`),
+              threadId,
+              projectId,
+              nowIso: DateTime.formatIso(now),
+            });
+
+            yield* orchestrator.dispatch({
+              type: "checkpoint.rollback",
+              commandId: rollbackCommandId,
+              threadId,
+              checkpointId: baselineId,
+              scopeId: scope.id,
+              restoreFiles: false,
+            });
+            const followupEffectId = `effect:${prefix}:followup-detach`;
+            yield* outbox.enqueue([
+              {
+                id: followupEffectId,
+                commandId: CommandId.make(`${prefix}-followup`),
+                threadId,
+                request: {
+                  type: "provider-session.detach",
+                  providerSessionId: providerThread.providerSessionId!,
+                },
+              },
+            ]);
+
+            yield* worker.drain();
+
+            const after = yield* orchestrator.getThreadProjection(threadId);
+            assert.isUndefined(after.thread.rollbackRequestId);
+            assert.equal(after.thread.rollbackFailure?.requestId, rollbackCommandId);
+            const followup = Option.getOrUndefined(yield* outbox.get(followupEffectId));
+            assert.equal(followup?.status, "succeeded");
+
+            // Repeated idempotent checkpoint.rollback.fail attempts with fresh command IDs settle as no-ops.
+            const repeat = yield* orchestrator.dispatch({
+              type: "checkpoint.rollback.fail",
+              commandId: CommandId.make(`${rollbackCommandId}:rollback-failed:repeat`),
+              threadId,
+              requestId: rollbackCommandId,
+              message: ROLLBACK_FAILED_MESSAGE,
+            });
+            assert.deepEqual(repeat.storedEvents, []);
+            assert.equal(
+              (yield* orchestrator.getThreadProjection(threadId)).thread.rollbackFailure?.requestId,
+              rollbackCommandId,
+            );
+          });
+
+        // 1. Accepted project command receipt at <requestId>:rollback-failed.
+        yield* runPoisonedCase("poisoned-project-receipt", ({ commandId, projectId, nowIso }) =>
+          sql`
+            INSERT INTO orchestration_command_receipts (
+              command_id, aggregate_kind, aggregate_id, command_type,
+              accepted_at, result_sequence, status, error
+            )
+            VALUES (
+              ${commandId}, 'project', ${projectId}, 'project.create',
+              ${nowIso}, 1, 'accepted', NULL
+            )
+          `.pipe(Effect.asVoid),
+        );
+
+        // 2. Accepted different command receipt on the same thread at <requestId>:rollback-failed.
+        yield* runPoisonedCase("poisoned-thread-receipt", ({ commandId, threadId, nowIso }) =>
+          sql`
+            INSERT INTO orchestration_command_receipts (
+              command_id, aggregate_kind, aggregate_id, command_type,
+              accepted_at, result_sequence, status, error
+            )
+            VALUES (
+              ${commandId}, 'thread', ${threadId}, 'thread.visit',
+              ${nowIso}, 1, 'accepted', NULL
+            )
+          `.pipe(Effect.asVoid),
+        );
       }).pipe(Effect.provide(Layer.fresh(layerTest))),
   );
 
@@ -13070,7 +13626,7 @@ const layerQueueResumeDisabledInstanceTest = Layer.mergeAll(
 ).pipe(
   Layer.provide(McpSessionRegistryTestkit.layer),
   Layer.provide(McpProviderSessions.layer),
-  Layer.provide(SqlitePersistence.layerMemory),
+  Layer.provideMerge(SqlitePersistence.layerMemory),
   Layer.provide(layerCheckpointStoreTest),
   Layer.provide(layerServerConfig),
   Layer.provide(

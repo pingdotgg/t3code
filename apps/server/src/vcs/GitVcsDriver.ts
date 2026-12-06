@@ -2186,6 +2186,28 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       }).pipe(Effect.ensuring(cleanupTempIndex));
 
       // The tree records only each submodule's HEAD, so submodules keep their own ref.
+      if (input.strictSubmodules === true) {
+        yield* listSubmodules(input.cwd).pipe(
+          Effect.flatMap((submodules) =>
+            Effect.forEach(
+              submodules,
+              (cwd) =>
+                checkpoints.captureCheckpoint({
+                  cwd,
+                  checkpointRef: input.checkpointRef,
+                  strictSubmodules: true,
+                }),
+              { discard: true },
+            ),
+          ),
+          Effect.onError(() =>
+            checkpoints
+              .deleteCheckpointRefs({ cwd: input.cwd, checkpointRefs: [input.checkpointRef] })
+              .pipe(Effect.ignore),
+          ),
+        );
+        return range;
+      }
       const hasSubmodules =
         topLevel === undefined ||
         (yield* fileSystem
@@ -2630,6 +2652,29 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           }
         }
         yield* resetIndex;
+
+        if (input.strictSubmodules === true) {
+          const submodules = yield* listSubmodules(input.cwd);
+          for (const cwd of submodules) {
+            const restored = yield* checkpoints.restoreCheckpoint({
+              cwd,
+              checkpointRef: input.checkpointRef,
+              fallbackToHead: false,
+              strictSubmodules: true,
+            });
+            if (!restored) {
+              return yield* new VcsProcessExitError({
+                operation,
+                command: "git restore",
+                cwd,
+                exitCode: 1,
+                detail: "Submodule checkpoint ref is unavailable.",
+                failureKind: "command-failed",
+              });
+            }
+          }
+          return true;
+        }
 
         // A submodule without this ref was not captured, and restoring it to HEAD would lose edits.
         // The root is already restored, so a failing submodule must not hide that from the caller.

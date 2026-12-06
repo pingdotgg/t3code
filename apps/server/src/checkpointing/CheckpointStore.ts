@@ -14,6 +14,8 @@ export interface CaptureCheckpointInput {
   readonly previousCheckpointRef?: CheckpointRef;
   /** Folders below `cwd` (relative, `/`-separated) that have their own checkpoints. */
   readonly excludePaths?: ReadonlyArray<string>;
+  /** Propagate submodule enumeration and nested capture failures instead of skipping them. */
+  readonly strictSubmodules?: boolean;
 }
 
 export type CheckpointRange = VcsCheckpointRange;
@@ -38,6 +40,8 @@ export interface RestoreCheckpointInput {
   readonly excludePaths?: ReadonlyArray<string>;
   /** Called only when a typed failure occurred before any workspace file could change. */
   readonly onConfirmedWorkspaceUnchanged?: () => void;
+  /** Propagate missing submodule refs, enumeration failures, and nested restore failures. */
+  readonly strictSubmodules?: boolean;
 }
 
 export interface DiffCheckpointsInput {
@@ -92,7 +96,10 @@ export class CheckpointStore extends Context.Service<
     ) => Effect.Effect<void, CheckpointStoreError>;
 
     readonly hasCheckpointRef: (
-      input: Omit<RestoreCheckpointInput, "fallbackToHead" | "onConfirmedWorkspaceUnchanged">,
+      input: Omit<
+        RestoreCheckpointInput,
+        "fallbackToHead" | "onConfirmedWorkspaceUnchanged" | "strictSubmodules"
+      >,
     ) => Effect.Effect<boolean, CheckpointStoreError>;
 
     readonly copyCheckpointRef: VcsCheckpointOps["copyCheckpointRef"];

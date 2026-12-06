@@ -18,6 +18,8 @@ export interface VcsCaptureCheckpointInput {
   readonly previousCheckpointRef?: CheckpointRef;
   /** Folders below `cwd` (relative, `/`-separated) that other checkpoints own, such as nested clones. */
   readonly excludePaths?: ReadonlyArray<string>;
+  /** Propagate submodule enumeration and nested capture failures instead of skipping them. */
+  readonly strictSubmodules?: boolean;
 }
 
 /**
@@ -58,6 +60,8 @@ export interface VcsRestoreCheckpointInput {
   readonly excludePaths?: ReadonlyArray<string>;
   /** Called only when a typed failure occurred before any workspace file could change. */
   readonly onConfirmedWorkspaceUnchanged?: () => void;
+  /** Propagate missing submodule refs, enumeration failures, and nested restore failures. */
+  readonly strictSubmodules?: boolean;
 }
 
 export const CHECKPOINT_DIFF_MAX_OUTPUT_BYTES = 10_000_000;
@@ -107,7 +111,10 @@ export interface VcsCheckpointOps {
     input: VcsCaptureHeadCheckpointInput,
   ) => Effect.Effect<void, VcsError>;
   readonly hasCheckpointRef: (
-    input: Omit<VcsRestoreCheckpointInput, "fallbackToHead" | "onConfirmedWorkspaceUnchanged">,
+    input: Omit<
+      VcsRestoreCheckpointInput,
+      "fallbackToHead" | "onConfirmedWorkspaceUnchanged" | "strictSubmodules"
+    >,
   ) => Effect.Effect<boolean, VcsError>;
   /**
    * Names `fromCheckpointRef`'s commit `toCheckpointRef` too, keeping an existing one. False, copying
