@@ -24,8 +24,6 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { cursorRateModel } from "./accountUsage.ts";
 
 const CURSOR_LOCAL_PARTIAL_ERROR = "Some local Cursor usage history could not be read.";
-// Buffer local start times against a fast local clock without hiding runs started after a remote cutoff.
-const REMOTE_WATERMARK_SKEW_MS = 60 * 1000;
 const DISCOVER_CONCURRENCY = 8;
 const WINDOWS_MAX_PATH_WITH_SIDEKICK = 259 - 8;
 
@@ -392,8 +390,7 @@ export const makeCursorLocalSdkUsageReader = Effect.gen(function* () {
           : watermark.byModel.get(record.rateModel ?? cursorRateModel(record.model));
         if (
           remoteCutoffMs !== undefined &&
-          Math.min(entry.startedAtMs, record.timestampMs) - REMOTE_WATERMARK_SKEW_MS <=
-            remoteCutoffMs
+          Math.min(entry.startedAtMs, record.timestampMs) <= remoteCutoffMs
         ) {
           continue;
         }

@@ -1482,7 +1482,7 @@ describe("UsageService", () => {
             `);
             const isoAt = (ms: number) => DateTime.formatIso(DateTime.makeUnsafe(ms));
             const olderTs = isoAt(CURSOR_NOW - 4 * HOUR_MS);
-            const skewTs = isoAt(CURSOR_NOW - 3 * HOUR_MS + 30_000);
+            const afterRemoteTs = isoAt(CURSOR_NOW - 3 * HOUR_MS + 30_000);
             const autoOlderTs = isoAt(CURSOR_NOW - 3 * HOUR_MS - 10_000);
             const recentStart = isoAt(CURSOR_NOW - 2 * HOUR_MS);
             const recentEnd = isoAt(CURSOR_NOW - 2 * HOUR_MS + 60_000);
@@ -1507,8 +1507,8 @@ describe("UsageService", () => {
               olderTs,
             );
             insert.run(
-              "run-clock-skew-covered",
-              "agent-skew",
+              "run-after-remote",
+              "agent-after-remote",
               "grok-4.7",
               '[{"id":"fast","value":"false"}]',
               encodeUnknownJsonString({
@@ -1518,11 +1518,11 @@ describe("UsageService", () => {
                 cacheWriteTokens: 0,
                 totalTokens: 440,
               }),
-              skewTs,
-              skewTs,
+              afterRemoteTs,
+              afterRemoteTs,
               null,
-              skewTs,
-              skewTs,
+              afterRemoteTs,
+              afterRemoteTs,
             );
             insert.run(
               "run-auto-covered",
@@ -1616,8 +1616,8 @@ describe("UsageService", () => {
         assert.strictEqual(grokBucket.sessions, 3);
 
         // 2. Remote reports grok-4.7 through CURSOR_NOW - 3h and claude-fable-5 through CURSOR_NOW.
-        // Older + within-skew grok-4.7 local runs are suppressed; newer grok-4.7 runs remain
-        // even though claude-fable-5 has a newer remote timestamp.
+        // The older grok-4.7 local run is suppressed; runs started after it remain, including one
+        // 30s later, even though claude-fable-5 has a newer remote timestamp.
         const laggingRemote = makeFakeCursor();
         laggingRemote.state.events = [
           { timestampMs: CURSOR_NOW - 3 * HOUR_MS, outputTokens: 17, model: "grok-4.7" },
@@ -1643,15 +1643,15 @@ describe("UsageService", () => {
         assert.strictEqual(mergedGrokBuckets.length, 2);
         assert.strictEqual(
           mergedGrokBuckets.reduce((sum, bucket) => sum + bucket.totals.uncachedInputTokens, 0),
-          500,
+          600,
         );
         assert.strictEqual(
           mergedGrokBuckets.reduce((sum, bucket) => sum + bucket.totals.cachedInputTokens, 0),
-          1_900,
+          2_200,
         );
         assert.strictEqual(
           mergedGrokBuckets.reduce((sum, bucket) => sum + bucket.totals.outputTokens, 0),
-          367,
+          407,
         );
         // Auto ("default") local run before overall remote cutoff is also suppressed.
         assert.isFalse(
