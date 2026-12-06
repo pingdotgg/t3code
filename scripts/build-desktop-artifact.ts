@@ -4321,7 +4321,9 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
 
   if (options.platform === "win") {
     const expectedPublisherName =
-      options.signed && options.target !== "dir" && stagePackageJson.build.publish !== null
+      options.signed &&
+      (options.target === "nsis" || options.target.startsWith("nsis-")) &&
+      stagePackageJson.build.publish !== null
         ? (yield* AzureTrustedSigningOptionsConfig).publisherName
         : undefined;
     yield* validateWindowsPackagedPayload({

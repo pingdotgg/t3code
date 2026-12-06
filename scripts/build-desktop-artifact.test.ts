@@ -1110,7 +1110,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
           expectedPublisherName: "T3 Tools, Inc.",
         });
       }),
-    ),
+    ).pipe(Effect.provideService(HostProcess.Platform, "linux")),
   );
 
   it.effect(
