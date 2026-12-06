@@ -144,17 +144,20 @@ it.each(["prepare", "play"])("keeps a pause requested during %s", async (phase) 
   await run;
 });
 
-it("keeps a pause across chunk boundaries", async () => {
+it("keeps a pause and a speed change across chunk boundaries", async () => {
   const started = deferred<void>();
   const finished = deferred<void>();
   const nextPrepared = deferred<void>();
-  const prepare = vi.fn(async () => {
+  const speeds: number[] = [];
+  const prepare = vi.fn(async (_text: string, settings: { readonly speed: number }) => {
+    speeds.push(settings.speed);
     if (prepare.mock.calls.length > 1) nextPrepared.resolve();
     return {
       play: async () => started.resolve(),
       pause: () => {},
       stop: () => {},
       finished: finished.promise,
+      setSpeed: () => {},
     };
   });
   const controller = createReadAloudController(prepare);
@@ -164,10 +167,12 @@ it("keeps a pause across chunk boundaries", async () => {
   });
   await started.promise;
   await controller.resume();
+  await controller.setSpeed(1.5);
   finished.resolve();
   controller.pause();
   await nextPrepared.promise;
   expect(controller.getSnapshot().status).toBe("paused");
+  expect(speeds).toEqual([DEFAULT_READ_ALOUD_SETTINGS.speed, 1.5]);
   controller.stop();
   await run;
 });
