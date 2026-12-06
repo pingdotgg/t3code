@@ -418,12 +418,14 @@ export const make = Effect.gen(function* () {
   const runPromise = Effect.runPromiseWith(context);
   const mainWindowMutex = yield* Semaphore.make(1);
   const pendingMainReveals = new WeakMap<Electron.BrowserWindow, Effect.Effect<void>>();
+  const explicitMainRevealRequests = new WeakSet<Electron.BrowserWindow>();
   const pendingMainMaximizes = new WeakSet<Electron.BrowserWindow>();
   const revealMain = Effect.fn("desktop.window.revealMain")(function* (
     window: Electron.BrowserWindow,
   ) {
     const pendingReveal = pendingMainReveals.get(window);
     if (pendingReveal !== undefined) {
+      explicitMainRevealRequests.add(window);
       yield* pendingReveal;
       return;
     }
@@ -1072,8 +1074,10 @@ export const make = Effect.gen(function* () {
         return;
       firstRevealComplete = true;
       pendingMainReveals.delete(window);
+      const explicitRevealRequested = explicitMainRevealRequests.delete(window);
       window.webContents.setBackgroundThrottling(true);
-      if (yield* Ref.getAndSet(desktopState.suppressInitialReveal, false)) {
+      const suppressInitialReveal = yield* Ref.getAndSet(desktopState.suppressInitialReveal, false);
+      if (suppressInitialReveal && !explicitRevealRequested) {
         if (persistedSettings.mainWindowMaximized) {
           pendingMainMaximizes.add(window);
         }
