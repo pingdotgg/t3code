@@ -12,7 +12,7 @@ export const ownPostLogin = (detail: Pick<PullRequestDetail, "viewer" | "author"
 
 export const remarkActiveAt = (remark: PullRequestComment) => remark.editedAt ?? remark.createdAt;
 
-export const initialOwnRemarksThrough = (watch: ThreadPullRequestWatch) =>
+export const initialOwnRemarksThrough = (watch: Pick<ThreadPullRequestWatch, "startedAt">) =>
   Math.floor(Date.parse(watch.startedAt) / 1000) * 1000;
 
 export function ownPostsCutoff(

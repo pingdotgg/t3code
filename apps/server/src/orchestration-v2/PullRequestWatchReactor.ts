@@ -55,7 +55,7 @@ import {
   pullRequestWatchMessage,
 } from "./pullRequestWatch.ts";
 
-import { requiresOwnPostsSettings } from "./pullRequestWatch.core.ts";
+import { remarkActiveAt, requiresOwnPostsSettings } from "./pullRequestWatch.core.ts";
 
 /** Checks take minutes; faster sweeps waste the account's shared host quota. */
 const SWEEP_MINUTES = 2;
@@ -401,7 +401,7 @@ export const make = Effect.gen(function* () {
       if (activity.commentsTruncated && activity.reviewThreadsTruncated !== false) return null;
 
       const visibleThrough = activity.comments.reduce(
-        (latest, comment) => Math.max(latest, Date.parse(comment.editedAt ?? comment.createdAt)),
+        (latest, comment) => Math.max(latest, Date.parse(remarkActiveAt(comment))),
         0,
       );
       const paginated = activity.reviewThreads.filter(
