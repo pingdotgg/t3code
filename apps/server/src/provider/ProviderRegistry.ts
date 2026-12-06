@@ -82,6 +82,7 @@ export class ProviderRegistry extends Context.Service<
     /** Re-reads secret-backed environments first, so a fixed secret applies without a restart. */
     readonly reloadSecretsAndRefresh: (
       instanceId?: ProviderInstanceId,
+      refreshModels?: boolean,
     ) => Effect.Effect<ReadonlyArray<ServerProvider>>;
 
     /**
@@ -1588,9 +1589,9 @@ export const layer = Layer.effect(
           Effect.provideService(ExplicitProviderRefresh, refreshModels),
           Effect.catchCause(recoverRefreshFailure),
         ),
-      reloadSecretsAndRefresh: (instanceId?: ProviderInstanceId) =>
+      reloadSecretsAndRefresh: (instanceId, refreshModels = false) =>
         reloadSecretsAndRefresh(instanceId).pipe(
-          Effect.provideService(ExplicitProviderRefresh, "credentials"),
+          Effect.provideService(ExplicitProviderRefresh, refreshModels || "credentials"),
           Effect.catchCause(recoverRefreshFailure),
         ),
       rebuildMissingAndRefresh: rebuildMissingAndRefresh().pipe(

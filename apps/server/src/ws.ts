@@ -2709,7 +2709,7 @@ export const layerWsRpc = (
                   fresh: input.fresh === true,
                 })
               : input.reloadSecrets === true
-                ? providerRegistry.reloadSecretsAndRefresh(input.instanceId)
+                ? providerRegistry.reloadSecretsAndRefresh(input.instanceId, input.refreshModels)
                 : input.instanceId !== undefined
                   ? providerRegistry.refreshInstance(input.instanceId, input.refreshModels)
                   : providerRegistry.refresh(undefined, input.refreshModels);
