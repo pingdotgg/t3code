@@ -639,6 +639,15 @@ export function WorkflowRunFeed({
           onToggle={() => setLinksOpen((current) => !current)}
         />
       )}
+      {ended && resultValue !== null ? (
+        <WorkflowRunResultSection
+          raw={rawResult}
+          value={resultValue}
+          environmentId={environmentId}
+          title={headline}
+          onOpenThread={onOpenThread}
+        />
+      ) : null}
       <div className="mt-5 border-t" />
       {Boolean(detail.error) || feed === null ? (
         detail.error ? (
@@ -669,15 +678,6 @@ export function WorkflowRunFeed({
           />
         </div>
       )}
-      {ended && resultValue !== null ? (
-        <WorkflowRunResultSection
-          raw={rawResult}
-          value={resultValue}
-          environmentId={environmentId}
-          title={headline}
-          onOpenThread={onOpenThread}
-        />
-      ) : null}
       {references.length === 0 ? null : (
         <section aria-label={gt`What the run touched`} className="mt-5 border-t pt-4">
           <h3 className="text-xs font-medium text-muted-foreground">
@@ -2272,15 +2272,25 @@ function DataTableView({
               );
               return (
                 <tr key={rowKey}>
-                  {cells.map(({ key: cellKey, item: { cell } }) => (
-                    <td key={cellKey} className="max-w-64 truncate py-0.5 pr-4 align-baseline">
-                      <InlineWorkflowValue
-                        value={cell}
-                        environmentId={environmentId}
-                        onOpenThread={onOpenThread}
-                      />
-                    </td>
-                  ))}
+                  {cells.map(({ key: cellKey, item: { cell } }) => {
+                    const wraps =
+                      cell.kind === "prose" || (cell.kind === "text" && cell.text.length > 32);
+                    return (
+                      <td
+                        key={cellKey}
+                        className={cn(
+                          "py-1 pr-4 align-baseline",
+                          wraps ? "break-words" : "max-w-72 truncate whitespace-nowrap",
+                        )}
+                      >
+                        <InlineWorkflowValue
+                          value={cell}
+                          environmentId={environmentId}
+                          onOpenThread={onOpenThread}
+                        />
+                      </td>
+                    );
+                  })}
                 </tr>
               );
             })}
