@@ -241,6 +241,11 @@ describe("wordsHast", () => {
       '<p dir="ltr">Hard<br>\nbreak and a<br>\nbackslash</p>',
       '<p dir="ltr">Hard<br>\nbreak and a<br>\nbackslash</p>',
     ],
+    [
+      "First<br>Second\nThird",
+      '<p dir="ltr">First<br>Second\nThird</p>',
+      '<p dir="ltr">First<br>Second<br>\nThird</p>',
+    ],
   ])(
     "breaks lines next to images and hard breaks as remark did: %j",
     (markdown, html, withBreaks) => {
