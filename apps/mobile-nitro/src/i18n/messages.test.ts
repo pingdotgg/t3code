@@ -28,6 +28,16 @@ describe("mobile-nitro i18n (GT v12)", () => {
     ).toBe("Open merge request");
   });
 
+  it.each([
+    { language: "system", systemLocales: ["tr-TR"] },
+    { language: "tr", systemLocales: ["en-US"] },
+  ])("loads Turkish for the $language language setting", async ({ language, systemLocales }) => {
+    await applyLanguage(language, systemLocales);
+    expect(m(msg("Cancel"))).toBe("İptal et");
+    expect(m(msg`Stop ${{ position: 2 }}`)).toBe("Durak 2");
+    expect(m(msg`#${{ number: 42 }} changes`)).toBe("#42 değişiklikleri");
+  });
+
   it("switches to a non-English catalog and resolves both plain and templated messages", async () => {
     await applyLanguage("de", []);
     expect(m(msg("Cancel"))).toBe("Abbrechen");
