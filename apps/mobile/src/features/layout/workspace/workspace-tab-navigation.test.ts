@@ -266,4 +266,58 @@ describe("Settings links", () => {
     const state = { routes: [{ name: "Home" }, { name: "SettingsAuth" }] };
     expect(restoreSettingsLinkState(state, "SettingsAppearance")).toBe(state);
   });
+
+  it("opens Usage links directly above Home without Settings on phone drawer", () => {
+    const linked = restoreSettingsLinkState(
+      { routes: [{ name: "Home" }, { name: "SettingsUsage", params: { tab: "limits" } }] },
+      undefined,
+      { phoneDrawer: true },
+    );
+    expect(names(linked!)).toEqual(["Home", "SettingsUsage"]);
+    expect(linked?.routes[1]?.params).toEqual({ tab: "limits", returnToDrawer: true });
+
+    const screens = {
+      Home: "",
+      Thread: "threads/:environmentId/:threadId",
+      Settings: "settings",
+      SettingsAbout: "settings/about",
+      SettingsUsage: "settings/usage",
+    };
+    const router = StackRouter({});
+    const options = { routeNames: Object.keys(screens), routeParamList: {}, routeGetIdList: {} };
+    const usageLink = getStateFromPath("settings/usage?tab=limits", {
+      initialRouteName: "Home",
+      screens,
+    })!;
+
+    const fromThread = router.getRehydratedState(
+      {
+        index: 1,
+        routes: [
+          { name: "Home" },
+          { name: "Thread", params: { environmentId: "e", threadId: "t" } },
+        ],
+      },
+      options,
+    );
+    const overThread = router.getStateForAction(
+      fromThread,
+      settingsLinkAction(usageLink, fromThread, { phoneDrawer: true })!,
+      options,
+    )!;
+    expect(names(overThread)).toEqual(["Home", "Thread", "SettingsUsage"]);
+    expect(overThread.routes[2]!.params).toEqual({ tab: "limits", returnToDrawer: true });
+
+    const fromSettings = router.getRehydratedState(
+      { index: 2, routes: [{ name: "Home" }, { name: "Settings" }, { name: "SettingsAbout" }] },
+      options,
+    );
+    const overHome = router.getStateForAction(
+      fromSettings,
+      settingsLinkAction(usageLink, fromSettings, { phoneDrawer: true })!,
+      options,
+    )!;
+    expect(names(overHome)).toEqual(["Home", "SettingsUsage"]);
+    expect(overHome.routes[1]!.params).toEqual({ tab: "limits", returnToDrawer: true });
+  });
 });

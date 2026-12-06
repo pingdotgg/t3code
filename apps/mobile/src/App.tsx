@@ -101,6 +101,7 @@ import {
   launchWorkspaceURL,
   recordWorkspaceSelections,
   settingsLinkPage,
+  workspaceUsesPhoneDrawer,
 } from "./features/layout/workspace/workspace-selection-store";
 import { workspaceDetailLinkAction } from "./features/layout/workspace/workspace-detail-selection";
 import { NativeLayoutMetricsProvider } from "./native/native-layout-metrics";
@@ -134,7 +135,10 @@ function getAppStateFromPath(path: string, options: Parameters<typeof getStateFr
     getStateFromPath(path, options),
     withoutReviewRepositoryTarget,
     (state) => restoreDraftLinkState(state, path),
-    (state) => restoreSettingsLinkState(state, settingsLinkPage()),
+    (state) =>
+      restoreSettingsLinkState(state, settingsLinkPage(), {
+        phoneDrawer: workspaceUsesPhoneDrawer(),
+      }),
     takeThreadPromptLink,
     takeNewTaskPromptLink,
     withoutPairingTarget,
@@ -166,7 +170,7 @@ const appLinking = {
       // Our router handles the selection; React Navigation's type only lists its own actions.
       (workspaceDetailLinkAction(state) as ReturnType<typeof getActionFromState>) ??
       pairingFormLinkAction(state, current) ??
-      settingsLinkAction(state, current) ??
+      settingsLinkAction(state, current, { phoneDrawer: workspaceUsesPhoneDrawer() }) ??
       getActionFromState(state, options)
     );
   },

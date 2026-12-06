@@ -2,7 +2,12 @@ import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { ChatGptUsageSummary } from "./ChatGptUsageSummary";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { EnvironmentId, USAGE_CONTRACT_VERSION, type UsageProviderKind } from "@t3tools/contracts";
-import { type RouteProp, useIsFocused, useRoute } from "@react-navigation/native";
+import {
+  type RouteProp,
+  type StaticScreenProps,
+  useIsFocused,
+  useRoute,
+} from "@react-navigation/native";
 import {
   updatingProvidersLabel,
   usageEnvironmentProgress,
@@ -86,8 +91,19 @@ const WIDE_WIDTH = 600;
 const MAX_CONTENT_WIDTH = 1080;
 const providerLabel = (provider: UsageProviderKind) => PROVIDER_LABEL[provider];
 
+export type SettingsUsageRouteParams = {
+  readonly tab?: string;
+  readonly returnToDrawer?: boolean;
+};
+
+export function SettingsUsageRouteScreen({
+  route,
+}: StaticScreenProps<SettingsUsageRouteParams | undefined>) {
+  return <UsageScreen tabParam={route.params?.tab} />;
+}
+
 export function UsageRouteScreen(props: { readonly workspace?: boolean }) {
-  const route = useRoute<RouteProp<{ Usage: { tab?: string } | undefined }, "Usage">>();
+  const route = useRoute<RouteProp<{ Usage: SettingsUsageRouteParams | undefined }, "Usage">>();
   return <UsageScreen workspace={props.workspace} tabParam={route.params?.tab} />;
 }
 

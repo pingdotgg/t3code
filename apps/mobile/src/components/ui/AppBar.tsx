@@ -172,6 +172,7 @@ export function AppBar(props: AppBarProps) {
           locale,
           blocksHomeSwipe,
           props.guardBack,
+          props.compactTitle,
         ]}
         options={{
           headerShown: true,
@@ -183,6 +184,9 @@ export function AppBar(props: AppBarProps) {
             !(props.guardBack && props.onBack),
           gestureEnabled: !(props.guardBack || blocksHomeSwipe),
           title: props.title,
+          ...(props.compactTitle
+            ? { headerTitleStyle: { fontSize: 15, fontWeight: "500" as const } }
+            : undefined),
           unstable_headerSubtitle: props.subtitle || undefined,
           ...(props.matchSearchSurface
             ? { contentStyle: { backgroundColor: themeVariables["--color-sheet-solid"] } }

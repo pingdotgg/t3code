@@ -50,7 +50,11 @@ export function useCompactComposerEditor(
   text: ScaledTextRole,
   value: string,
   animate: boolean,
-  { keepExpanded = false, lineLimit = 4 }: { keepExpanded?: boolean; lineLimit?: number } = {},
+  {
+    keepExpanded = false,
+    lineLimit = 4,
+    collapsed = false,
+  }: { keepExpanded?: boolean; lineLimit?: number; collapsed?: boolean } = {},
 ) {
   const [contentSize, setContentSize] = useState({ width: 0, height: 0 });
   const [compactWidth, setCompactWidth] = useState(0);
@@ -75,7 +79,14 @@ export function useCompactComposerEditor(
   const compactRowHeight = Math.max(44, minimum);
   const compactBottom = (compactRowHeight - minimum) / 2;
   const isRTL = I18nManager.isRTL;
-  const expandedRowHeight = height + EXPANDED_EDITOR_BOTTOM;
+  const animatedHeight = useDerivedValue(() =>
+    animate
+      ? withTiming(height, {
+          duration: COMPOSER_TRANSITION_DURATION_MS,
+          reduceMotion: ReduceMotion.System,
+        })
+      : height,
+  );
   const expansion = useDerivedValue(() => {
     const target = isExpanded ? 1 : 0;
     return animate
@@ -101,16 +112,19 @@ export function useCompactComposerEditor(
       overflow: "hidden",
       // The compact slot is unknown until its first layout, so the editor would draw over the + button.
       opacity: isExpanded || editorWidth.value > 0 ? 1 : 0,
-      height,
+      height: animatedHeight.value,
       top: compactBottom * (1 - progress),
       left: compactInsets.left + (EXPANDED_EDITOR_INSET - compactInsets.left) * progress,
       // Snapping the far edge keeps the line from rewrapping while the near edge moves.
       right: isExpanded ? EXPANDED_EDITOR_INSET : compactInsets.right,
     };
   });
-  const containerStyle = useAnimatedStyle(() => ({
-    height: compactRowHeight + (expandedRowHeight - compactRowHeight) * expansion.value,
-  }));
+  const containerStyle = useAnimatedStyle(() => {
+    const expandedRowHeight = animatedHeight.value + EXPANDED_EDITOR_BOTTOM;
+    return {
+      height: compactRowHeight + (expandedRowHeight - compactRowHeight) * expansion.value,
+    };
+  });
   return {
     isExpanded,
     containerStyle,
@@ -137,7 +151,8 @@ export function useCompactComposerEditor(
     },
     editorProps: {
       singleLineCentered: !isExpanded,
-      scrollEnabled: Platform.OS === "android" || contentHeight >= text.lineHeight * lineLimit,
+      scrollEnabled:
+        !collapsed && (Platform.OS === "android" || contentHeight >= text.lineHeight * lineLimit),
       contentInsetVertical: inset,
       onContentSizeChange: (size: { width: number; height: number }) => {
         setContentSize(size);

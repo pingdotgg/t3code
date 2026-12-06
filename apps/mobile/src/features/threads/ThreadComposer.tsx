@@ -390,6 +390,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const fallbackInputRef = useRef<ComposerEditorHandle>(null);
   const inputRef = props.editorRef ?? fallbackInputRef;
   const [isFocused, setIsFocused] = useState(false);
+  const [animatedDraftKey, setAnimatedDraftKey] = useState<string | null>(null);
   const pendingPastedTextAttachmentCountRef = useRef(0);
   const pendingNativeImagePasteCountRef = useRef(0);
   const [pendingNativeImageCount, setPendingNativeImageCount] = useState(0);
@@ -585,18 +586,22 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const isVoiceInputPresented = voicePresentation.statusKind === "active";
   const isExpanded = isFocused || settingsSheetPresentation.keepsComposerExpanded;
   const hasRoomForExpandedEditor = props.viewportHeight >= EXPANDED_COMPOSER_MIN_VIEWPORT_HEIGHT;
+  const focusedLineLimit = hasRoomForExpandedEditor
+    ? Math.max(4, Math.min(8, Math.floor((props.viewportHeight - 120) / bodyText.lineHeight)))
+    : Math.max(2, Math.min(4, Math.floor((props.viewportHeight - 80) / bodyText.lineHeight)));
   const { usesLargeControls, paddingVertical: surfacePaddingVertical } = useComposerChrome();
   const [compactRowWidth, setCompactRowWidth] = useState(0);
   const compactAttachmentLimit = compactRowWidth >= 500 ? 3 : 1;
-  // Animate only while typing; a thread switch or restored draft lands in place.
+  // Animate focus/blur and typing on the active draft; a thread switch or restored draft lands in place.
   const compactEditor = useCompactComposerEditor(
     bodyText,
     draftMessage,
-    Platform.OS === "ios" && isFocused,
+    Platform.OS === "ios" && animatedDraftKey === composerDraftKey,
     {
       // Open or closed, the composer keeps one shape: editor above, model and controls below.
       keepExpanded: hasRoomForExpandedEditor,
-      lineLimit: hasRoomForExpandedEditor ? 4 : 2,
+      lineLimit: isFocused ? focusedLineLimit : 1,
+      collapsed: !isFocused,
     },
   );
   const showsCompactDictation = isVoiceInputPresented;
@@ -665,6 +670,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const onEditorFocusChange = props.onEditorFocusChange;
   const handleFocus = () => {
     setIsFocused(true);
+    setAnimatedDraftKey(composerDraftKey);
     settingsSheetPresentation.onEditorFocusChange(true);
     onEditorFocusChange?.(true);
   };

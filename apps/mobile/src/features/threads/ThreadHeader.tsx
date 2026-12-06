@@ -1,12 +1,17 @@
 import { useGT, useMessages } from "gt-react-native";
-import { useNavigation } from "@react-navigation/native";
+import { StackActions, useNavigation } from "@react-navigation/native";
+import type { ModelSelection, ServerProvider } from "@t3tools/contracts";
+import { Platform } from "react-native";
 
 import { AppBar } from "../../components/ui/AppBar";
+import { Toolbar } from "../../components/ui/Toolbar";
 import type { AppBarAction, AppBarMenu } from "../../components/ui/AppBar.types";
+import { useNowMinuteMs } from "../../lib/clock";
 import {
   useAdaptiveWorkspaceLayout,
   useWorkspacePaneState,
 } from "../layout/AdaptiveWorkspaceLayout";
+import { selectModelHeaderUsageWindow } from "../usage/modelHeaderUsage";
 import type { ThreadInspectorMode } from "./thread-inspector-navigation";
 import { useWorkspaceBackNavigation } from "../layout/workspace/useAndroidWorkspaceNavigation";
 import {
@@ -14,10 +19,13 @@ import {
   useThreadGitMenuDefinition,
   type ThreadGitControlsProps,
 } from "./ThreadGitControls";
+import { ThreadHeaderUsageRing } from "./ThreadHeaderUsageRing";
 
 export function ThreadHeader(props: {
   readonly title: string;
   readonly subtitle: string;
+  readonly providers?: readonly ServerProvider[] | undefined;
+  readonly modelSelection?: ModelSelection | null | undefined;
   readonly gitControls: ThreadGitControlsProps;
   readonly onReturnToThread?: () => void;
   readonly draft?: boolean;
@@ -28,9 +36,18 @@ export function ThreadHeader(props: {
   const gt = useGT();
   const navigation = useNavigation();
   const m = useMessages();
+  const now = useNowMinuteMs();
   const goBack = useWorkspaceBackNavigation();
   const { layout, toggleAuxiliaryPane, startNewTask } = useAdaptiveWorkspaceLayout();
   const { panes } = useWorkspacePaneState();
+  const usage = selectModelHeaderUsageWindow(props.providers, props.modelSelection, now);
+  const usageRing = usage ? (
+    <ThreadHeaderUsageRing
+      percent={usage.percent}
+      windowLabel={usage.windowLabel}
+      onPress={() => navigation.dispatch(StackActions.push("SettingsUsage", { tab: "limits" }))}
+    />
+  ) : null;
   const gitMenu = useThreadGitMenuDefinition(props.gitControls);
   const terminalMenu = threadTerminalMenu(props.gitControls, m);
   const workspaceItem =
@@ -67,6 +84,7 @@ export function ThreadHeader(props: {
   const compactMenu: AppBarMenu = {
     title: gt("More actions"),
     icon: "ellipsis",
+    separateBackground: usageRing === null,
     items: [
       ...(workspaceItem ? [workspaceItem] : []),
       ...actions.map((action) => ({
@@ -89,6 +107,7 @@ export function ThreadHeader(props: {
   return (
     <AppBar
       title={props.title}
+      compactTitle
       subtitle={props.subtitle}
       onBackToList={goBack}
       onCompose={props.draft ? undefined : startNewTask}
@@ -103,6 +122,15 @@ export function ThreadHeader(props: {
       }
       actions={layout.usesSplitView ? actions : undefined}
       menus={layout.usesSplitView ? splitMenus : [compactMenu]}
+      trailing={
+        usageRing ? (
+          Platform.OS === "ios" ? (
+            <Toolbar.Custom>{usageRing}</Toolbar.Custom>
+          ) : (
+            usageRing
+          )
+        ) : undefined
+      }
       hideBottomBorder
     />
   );

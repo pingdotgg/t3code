@@ -1,10 +1,15 @@
 import { useAtomValue } from "@effect/atom-react";
-import { StackActions, useNavigation, useNavigationState } from "@react-navigation/native";
+import {
+  StackActions,
+  useNavigation,
+  useNavigationState,
+  type NavigationState,
+} from "@react-navigation/native";
 import { AsyncResult } from "effect/reactivity";
 import { Image } from "expo-image";
 import { useGT, useMessages } from "gt-react-native";
-import { useEffect, useState, type ReactNode } from "react";
-import { Keyboard, Pressable, StyleSheet, View, useWindowDimensions } from "react-native";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Pressable, StyleSheet, View, useWindowDimensions } from "react-native";
 import { GestureDetector, usePanGesture } from "react-native-gesture-handler";
 import Animated, {
   cancelAnimation,
@@ -12,10 +17,10 @@ import Animated, {
   useAnimatedStyle,
   useReducedMotion,
   useSharedValue,
-  withTiming,
+  withSpring,
 } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { useKeyboardState } from "react-native-keyboard-controller";
+import { KeyboardController, useKeyboardState } from "react-native-keyboard-controller";
 
 import { HALO_ICON_SOURCE } from "../../../components/brandAssets";
 import { AppText, AppTextInput } from "../../../components/ui/AppText";
@@ -45,6 +50,14 @@ const DRAWER_ORGANIZATIONS: ReadonlyArray<DrawerOrganization> = [
   "project",
   "chronological",
 ];
+
+// Critically damped feel with no bounce so gesture flicks and button taps settle smoothly.
+const DRAWER_SPRING_CONFIG = {
+  damping: 32,
+  stiffness: 340,
+  mass: 1,
+  overshootClamping: true,
+} as const;
 
 export function PhoneWorkspaceDrawer(props: {
   readonly enabled: boolean;
@@ -85,7 +98,7 @@ export function PhoneWorkspaceDrawer(props: {
     if (top.name === "Home" || top.name === "Settings") return true;
     return top.name === "Thread" && workspace.at(-2)?.name === "Home";
   });
-  if ((!props.enabled || hasOverlay) && visible) {
+  if ((!props.enabled || hasOverlay || !canEdgeOpen) && visible) {
     setSearchFocused(false);
     setVisible(false);
   }
@@ -93,37 +106,86 @@ export function PhoneWorkspaceDrawer(props: {
   const progress = useSharedValue(0);
   const targetProgress = useSharedValue(0);
   const dragStartProgress = useSharedValue(0);
+  const dragStartTranslationX = useSharedValue(0);
   const openDragging = useSharedValue(false);
   const closeDragging = useSharedValue(false);
   const reducedMotion = useReducedMotion();
+  // Pre-warm the drawer off-screen once the first frame settles so the first swipe tracks at 120fps
+  // instead of stalling on cold-mounting the thread list mid-gesture.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- defers initial off-screen drawer mount until JS is idle
+  useEffect(() => {
+    if (!props.enabled || mounted) return;
+    const handle = requestIdleCallback(() => setMounted(true), { timeout: 500 });
+    return () => cancelIdleCallback(handle);
+  }, [props.enabled, mounted]);
   const beginOpenDrag = () => {
-    Keyboard.dismiss();
-    setMounted(true);
+    void KeyboardController.dismiss({ animated: true });
+    if (!mounted) setMounted(true);
   };
   const open = () => {
-    Keyboard.dismiss();
-    setMounted(true);
+    void KeyboardController.dismiss({ animated: true });
+    if (!mounted) setMounted(true);
     setVisible(true);
   };
   const close = () => {
-    Keyboard.dismiss();
+    void KeyboardController.dismiss({ animated: true });
     setSearchFocused(false);
     setVisible(false);
   };
-  const settleDrawer = (targetOpen: boolean) => {
+  const pendingUsageReturnRef = useRef<{
+    readonly usageKey: string;
+    readonly returnTargetKey: string;
+  } | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to root stack commits to reopen the drawer after a drawer-originated Usage screen pops
+  useEffect(() => {
+    if (!props.enabled) {
+      pendingUsageReturnRef.current = null;
+      return;
+    }
+    const checkState = (state: NavigationState | undefined) => {
+      if (!state) return;
+      const { workspace, overlays } = workspaceRoutesOf(state.routes.slice(0, state.index + 1));
+      const top = workspace.at(-1);
+      const pending = pendingUsageReturnRef.current;
+      if (
+        pending !== null &&
+        overlays.length === 0 &&
+        !workspace.some((route) => route.key === pending.usageKey)
+      ) {
+        pendingUsageReturnRef.current = null;
+        if (top?.key === pending.returnTargetKey) {
+          void KeyboardController.dismiss({ animated: true });
+          setMounted(true);
+          setVisible(true);
+        }
+        return;
+      }
+      const usageParams =
+        top?.name === "SettingsUsage"
+          ? (top.params as { readonly returnToDrawer?: boolean } | undefined)
+          : undefined;
+      const below = workspace.at(-2);
+      if (usageParams?.returnToDrawer === true && below !== undefined) {
+        pendingUsageReturnRef.current = {
+          usageKey: top!.key,
+          returnTargetKey: below.key,
+        };
+      }
+    };
+    checkState(rootStackState(navigation));
+    return navigation.addListener("state", (event) => {
+      checkState(event.data.state);
+    });
+  }, [navigation, props.enabled]);
+  const settleDrawer = (targetOpen: boolean, velocity = 0) => {
     "worklet";
     const target = targetOpen ? 1 : 0;
     targetProgress.set(target);
     if (reducedMotion) {
       progress.set(target);
-      if (!targetOpen) runOnJS(setMounted)(false);
       return;
     }
-    progress.set(
-      withTiming(target, { duration: 200 }, (finished) => {
-        if (finished && targetProgress.get() === 0) runOnJS(setMounted)(false);
-      }),
-    );
+    progress.set(withSpring(target, { ...DRAWER_SPRING_CONFIG, velocity }));
   };
   // An overlay can cancel a swipe-open before `visible` commits, so the target also reads overlay and enabled.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the native animation in sync with drawer visibility
@@ -131,53 +193,52 @@ export function PhoneWorkspaceDrawer(props: {
     const target = visible && props.enabled && !hasOverlay ? 1 : 0;
     if (targetProgress.get() === target) return;
     targetProgress.set(target);
-    progress.set(
-      withTiming(target, { duration: reducedMotion ? 0 : 200 }, (finished) => {
-        if (finished && targetProgress.get() === 0) runOnJS(setMounted)(false);
-      }),
-    );
+    progress.set(reducedMotion ? target : withSpring(target, DRAWER_SPRING_CONFIG));
   }, [visible, hasOverlay, props.enabled, progress, targetProgress, reducedMotion]);
-  const drawerStyle = useAnimatedStyle(() => ({
-    transform: [{ translateX: (progress.get() - 1) * drawerWidth }],
-  }));
+  const drawerStyle = useAnimatedStyle(() => {
+    const current = progress.get();
+    return {
+      opacity: current > 0.001 ? 1 : 0,
+      transform: [{ translateX: (current - 1) * drawerWidth }],
+    };
+  });
   const backdropStyle = useAnimatedStyle(() => ({ opacity: progress.get() }));
   const edgeTop = insets.top + 44;
   const openGesture = usePanGesture({
     enabled: props.enabled && !visible && canEdgeOpen && !swipeBlocked,
     maxPointers: 1,
-    activeOffsetX: 12,
+    activeOffsetX: 8,
     failOffsetX: -10,
     failOffsetY: [-15, 15],
     hitSlop: { top: -edgeTop },
-    onActivate: () => {
+    onActivate: (event) => {
       "worklet";
       openDragging.set(true);
       cancelAnimation(progress);
       dragStartProgress.set(progress.get());
+      dragStartTranslationX.set(event.translationX);
       runOnJS(beginOpenDrag)();
     },
     onUpdate: (event) => {
       "worklet";
-      progress.set(
-        Math.max(0, Math.min(1, dragStartProgress.get() + event.translationX / drawerWidth)),
-      );
+      const deltaX = event.translationX - dragStartTranslationX.get();
+      progress.set(Math.max(0, Math.min(1, dragStartProgress.get() + deltaX / drawerWidth)));
     },
     onDeactivate: (event) => {
       "worklet";
       openDragging.set(false);
+      const velocity = event.velocityX / drawerWidth;
       if (event.canceled) {
-        settleDrawer(false);
+        settleDrawer(false, velocity);
         return;
       }
-      const next = Math.max(
-        0,
-        Math.min(1, dragStartProgress.get() + event.translationX / drawerWidth),
-      );
-      if (event.velocityX > 500 || (next > 0.33 && event.velocityX > -500)) {
-        settleDrawer(true);
+      const deltaX = event.translationX - dragStartTranslationX.get();
+      const next = Math.max(0, Math.min(1, dragStartProgress.get() + deltaX / drawerWidth));
+      if (event.velocityX > 450 || (next > 0.33 && event.velocityX > -450)) {
+        settleDrawer(true, velocity);
         runOnJS(open)();
       } else {
-        settleDrawer(false);
+        settleDrawer(false, velocity);
       }
     },
     onFinalize: () => {
@@ -191,37 +252,36 @@ export function PhoneWorkspaceDrawer(props: {
   const closeGesture = usePanGesture({
     enabled: props.enabled && visible,
     maxPointers: 1,
-    activeOffsetX: -12,
+    activeOffsetX: -8,
     failOffsetX: 10,
     failOffsetY: [-15, 15],
-    onActivate: () => {
+    onActivate: (event) => {
       "worklet";
       closeDragging.set(true);
       cancelAnimation(progress);
       dragStartProgress.set(progress.get());
+      dragStartTranslationX.set(event.translationX);
     },
     onUpdate: (event) => {
       "worklet";
-      progress.set(
-        Math.max(0, Math.min(1, dragStartProgress.get() + event.translationX / drawerWidth)),
-      );
+      const deltaX = event.translationX - dragStartTranslationX.get();
+      progress.set(Math.max(0, Math.min(1, dragStartProgress.get() + deltaX / drawerWidth)));
     },
     onDeactivate: (event) => {
       "worklet";
       closeDragging.set(false);
+      const velocity = event.velocityX / drawerWidth;
       if (event.canceled) {
-        settleDrawer(true);
+        settleDrawer(true, velocity);
         return;
       }
-      const next = Math.max(
-        0,
-        Math.min(1, dragStartProgress.get() + event.translationX / drawerWidth),
-      );
-      if (event.velocityX < -500 || (1 - next > 0.33 && event.velocityX < 500)) {
-        settleDrawer(false);
+      const deltaX = event.translationX - dragStartTranslationX.get();
+      const next = Math.max(0, Math.min(1, dragStartProgress.get() + deltaX / drawerWidth));
+      if (event.velocityX < -450 || (1 - next > 0.33 && event.velocityX < 450)) {
+        settleDrawer(false, velocity);
         runOnJS(close)();
       } else {
-        settleDrawer(true);
+        settleDrawer(true, velocity);
       }
     },
     onFinalize: () => {
@@ -275,7 +335,13 @@ export function PhoneWorkspaceDrawer(props: {
       ? workspaceRoutesOf(state.routes.slice(0, state.index + 1)).workspace
       : [];
     if (workspace.at(-1)?.name === "SettingsUsage") return;
-    navigation.dispatch(StackActions.push("SettingsUsage"));
+    if (state && settingsOpenIn(workspace)) {
+      const home = workspace.find((route) => route.name === "Home") ?? { name: "Home" };
+      const routes = [home, { name: "SettingsUsage", params: { returnToDrawer: true } }];
+      dispatchRootStackReset(navigation, state, { ...state, index: routes.length - 1, routes });
+      return;
+    }
+    navigation.dispatch(StackActions.push("SettingsUsage", { returnToDrawer: true }));
   };
   const pages: ReadonlyArray<{ id: string; title: string; image: string; open: () => void }> = [
     {
@@ -295,12 +361,6 @@ export function PhoneWorkspaceDrawer(props: {
       title: m(WORKSPACE_TAB_LABELS.issues),
       image: "smallcircle.filled.circle",
       open: () => selectTab("issues"),
-    },
-    {
-      id: "settings",
-      title: gt("Settings"),
-      image: "gearshape",
-      open: () => selectTab("settings"),
     },
   ];
   const shortcuts = [
@@ -363,6 +423,8 @@ export function PhoneWorkspaceDrawer(props: {
               style={StyleSheet.absoluteFill}
               pointerEvents={visible ? "auto" : "none"}
               accessibilityViewIsModal={visible}
+              accessibilityElementsHidden={!visible}
+              importantForAccessibility={visible ? "auto" : "no-hide-descendants"}
             >
               <Animated.View style={[StyleSheet.absoluteFill, styles.backdrop, backdropStyle]}>
                 <Pressable
@@ -377,9 +439,10 @@ export function PhoneWorkspaceDrawer(props: {
                   styles.drawer,
                   {
                     width: drawerWidth,
-                    bottom: keyboardVisible ? keyboardHeight : 0,
+                    bottom: searchFocused && keyboardVisible ? keyboardHeight : 0,
                     paddingTop: insets.top,
                     backgroundColor: colors["--color-drawer"],
+                    borderRightColor: colors["--color-drawer-border"],
                   },
                   drawerStyle,
                 ]}
@@ -394,15 +457,25 @@ export function PhoneWorkspaceDrawer(props: {
                       />
                       <AppText className="text-xl font-semibold">Halo</AppText>
                     </View>
-                    <Menu
-                      accessible
-                      accessibilityRole="button"
-                      accessibilityLabel={gt("Sidebar options")}
-                      actions={menuActions}
-                      onPressAction={({ nativeEvent }) => onMenuAction(nativeEvent.event)}
-                    >
-                      <ControlPill icon="ellipsis" accessibilityLabel={gt("Sidebar options")} />
-                    </Menu>
+                    <View className="flex-row items-center gap-2">
+                      <ControlPill
+                        icon="gearshape"
+                        accessibilityLabel={gt("Settings")}
+                        onPress={() => {
+                          close();
+                          selectTab("settings");
+                        }}
+                      />
+                      <Menu
+                        accessible
+                        accessibilityRole="button"
+                        accessibilityLabel={gt("Sidebar options")}
+                        actions={menuActions}
+                        onPressAction={({ nativeEvent }) => onMenuAction(nativeEvent.event)}
+                      >
+                        <ControlPill icon="ellipsis" accessibilityLabel={gt("Sidebar options")} />
+                      </Menu>
+                    </View>
                   </View>
                   <AppTextInput
                     accessibilityLabel={gt("Search threads")}
@@ -415,7 +488,7 @@ export function PhoneWorkspaceDrawer(props: {
                     returnKeyType="search"
                     className="mb-1"
                   />
-                  {!searchFocused && !keyboardVisible ? (
+                  {!searchFocused ? (
                     <Pressable
                       accessibilityRole="button"
                       accessibilityLabel={gt("New chat")}
@@ -433,7 +506,7 @@ export function PhoneWorkspaceDrawer(props: {
                       <AppText className="ml-3 text-lg">{gt("New chat")}</AppText>
                     </Pressable>
                   ) : null}
-                  {!searchFocused && !keyboardVisible
+                  {!searchFocused
                     ? shortcuts.map((shortcut) => (
                         <Pressable
                           key={shortcut.id}
@@ -476,7 +549,13 @@ export function PhoneWorkspaceDrawer(props: {
 
 const styles = StyleSheet.create({
   backdrop: { backgroundColor: "rgba(0, 0, 0, 0.48)" },
-  drawer: { position: "absolute", left: 0, top: 0, bottom: 0 },
+  drawer: {
+    position: "absolute",
+    left: 0,
+    top: 0,
+    bottom: 0,
+    borderRightWidth: StyleSheet.hairlineWidth,
+  },
   navigation: { paddingHorizontal: 12, paddingBottom: 4 },
   header: { flexDirection: "row", alignItems: "center", paddingBottom: 8 },
   logo: { width: 30, height: 30, borderRadius: 8 },
