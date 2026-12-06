@@ -5,6 +5,7 @@ import {
   formatWorkingDurationLabel,
   resolveThreadWorkingStartedAt,
   threadRuntimeCanArchive,
+  workingDurationShownMs,
 } from "@t3tools/client-runtime/state/models";
 import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
 import type {
@@ -453,11 +454,14 @@ function Duration(props: {
 }) {
   const m = useMessages();
   const startedAtMs = Date.parse(props.startedAt ?? "");
-  const nowMs = useSecondClock(Number.isFinite(startedAtMs));
-  if (!Number.isFinite(startedAtMs)) return null;
+  const active = Number.isFinite(startedAtMs);
+  const shownMs = useSecondClock(active, (nowMs) =>
+    active ? workingDurationShownMs(toServerClock(props.environmentId, nowMs) - startedAtMs) : 0,
+  );
+  if (!active) return null;
   return (
     <Text fontSize={13} fontWeight="bold" color={props.color} style={props.style}>
-      {formatWorkingDurationLabel(toServerClock(props.environmentId, nowMs) - startedAtMs, m)}
+      {formatWorkingDurationLabel(shownMs, m)}
     </Text>
   );
 }
