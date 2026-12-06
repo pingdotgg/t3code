@@ -72,11 +72,10 @@ const makeCatalog = Effect.gen(function* () {
       raw === undefined || raw.trim() === ""
         ? EMPTY_CONNECTION_CATALOG_DOCUMENT
         : yield* decodeCatalog(raw).pipe(
-            Effect.catch((error) =>
+            Effect.catch(() =>
               Effect.gen(function* () {
-                yield* Effect.logWarning("Discarding corrupt mobile connection catalog.", {
-                  error: error.message,
-                });
+                // Schema messages can quote stored values, and the catalog holds credentials.
+                yield* Effect.logWarning("Discarding corrupt mobile connection catalog.");
                 yield* Effect.try({
                   try: () => t3Platform().removeSecureItem(CONNECTION_CATALOG_KEY),
                   catch: (cause) => (cause instanceof Error ? cause.message : String(cause)),
