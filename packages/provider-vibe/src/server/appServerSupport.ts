@@ -316,13 +316,17 @@ export class VibeModelUnavailableError extends Schema.TaggedError<VibeModelUnava
 
 const isVibeRequestError = Schema.is(VibeError.VibeAppServerRequestError);
 
-/** Vibe's `config/model/write` rejection of a model the account does not offer (`_config_write.py`). */
-export const vibeModelWriteError = (model: string, cause: unknown): unknown =>
-  isVibeRequestError(cause) &&
-  cause.code === "invalid_params" &&
-  nonEmpty(asRecord(cause.cause)?.["message"])?.startsWith("Unknown model:")
+// Vibe gives a model the account cannot run no error code of its own, only these sentences.
+const VIBE_MODEL_REJECTIONS = ["Unknown model:", "This configuration runs "];
+
+/** Vibe's rejection of a model pick, in `session/start` or `config/model/write`. */
+export const vibeModelPickError = (model: string, cause: unknown): unknown => {
+  if (!isVibeRequestError(cause) || cause.code !== "invalid_params") return cause;
+  const message = nonEmpty(asRecord(cause.cause)?.["message"]);
+  return VIBE_MODEL_REJECTIONS.some((rejection) => message?.startsWith(rejection))
     ? new VibeModelUnavailableError({ model, cause })
     : cause;
+};
 
 type VibeAppServerSettings = Pick<
   VibeSettings,

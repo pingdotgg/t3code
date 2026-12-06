@@ -2122,6 +2122,35 @@ describeVibe("Vibe adapter against an in-memory app-server", (it) => {
     }),
   );
 
+  it.effect("names the model when Vibe no longer offers the one a new session asks for", () =>
+    Effect.gen(function* () {
+      let sessionStarts = 0;
+      const { runtime, providerThread, threadId, modelSelection, runtimePolicy } =
+        yield* openFakeVibe((method) =>
+          method === "session/start" && ++sessionStarts === 2
+            ? {
+                error: {
+                  code: "invalid_params",
+                  message: "Unknown model: retired-model. Available: mistral-large-4-0",
+                },
+              }
+            : undefined,
+        );
+      const rejected = yield* Effect.flip(
+        runtime.ensureThread({
+          threadId,
+          modelSelection,
+          runtimePolicy,
+          existingProviderThread: providerThread,
+          forceNewNativeThread: true,
+        }),
+      );
+      expect(knownProviderFailureMessage(rejected)).toBe(
+        `Vibe can't run the model "${modelSelection.model}" on your Mistral account right now. Choose another Vibe model, then retry.`,
+      );
+    }),
+  );
+
   it.effect("unblocks a replayed turn when recovery adopts a new native session", () =>
     Effect.gen(function* () {
       const newSessionId = "replacement-session";

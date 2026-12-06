@@ -19,7 +19,7 @@ import {
   vibeMcpServers,
   buildVibeEnvironment,
   vibeAgentForRuntimeMode,
-  vibeModelWriteError,
+  vibeModelPickError,
   VIBE_PROVIDER,
 } from "./appServerSupport.ts";
 
@@ -68,7 +68,7 @@ describe("vibeAgentForRuntimeMode", () => {
   });
 });
 
-describe("vibeModelWriteError", () => {
+describe("vibeModelPickError", () => {
   it("shows the user that Vibe rejected the selected model, and hides other write failures", () => {
     const failureMessage = (detail: string, code: string) =>
       makeProviderFailure({
@@ -78,7 +78,7 @@ describe("vibeModelWriteError", () => {
             threadId: ThreadId.make("thread:vibe-model"),
             providerThreadId: ProviderThreadId.make("provider-thread:vibe-model"),
             runId: RunId.make("run:vibe-model"),
-            cause: vibeModelWriteError(
+            cause: vibeModelPickError(
               "mistral-large-4-0-3",
               new VibeAppServerRequestError({
                 method: "config/model/write",
@@ -99,6 +99,12 @@ describe("vibeModelWriteError", () => {
     ).toBe(
       'Vibe can\'t run the model "mistral-large-4-0-3" on your Mistral account right now. Choose another Vibe model, then retry.',
     );
+    expect(
+      failureMessage(
+        "This configuration runs mistral-large-4-0, so mistral-large-4-0-3 cannot be picked for one session",
+        "invalid_params",
+      ),
+    ).toContain('Vibe can\'t run the model "mistral-large-4-0-3"');
     const rawConflict = "The session's workspace could not be prepared";
     const conflictMessage = failureMessage(rawConflict, "conflict");
     expect(conflictMessage).not.toContain(rawConflict);

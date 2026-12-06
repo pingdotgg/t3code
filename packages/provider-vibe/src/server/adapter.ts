@@ -65,7 +65,7 @@ import {
   spawnVibeAppServer,
   resolveVibeModelId,
   vibeAgentForRuntimeMode,
-  vibeModelWriteError,
+  vibeModelPickError,
 } from "./appServerSupport.ts";
 import { vibeEffectSettled, vibeHistoryTurnItem } from "./historyItems.ts";
 import { asRecord, entryText, nonEmpty } from "./record.ts";
@@ -1482,7 +1482,7 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
           return protocolError(
             cause._tag === "VibeAppServerRequestError" && cause.code === "unauthorized"
               ? new VibeSignInRequiredError()
-              : cause,
+              : vibeModelPickError(resolveVibeModelId(ensureInput.modelSelection.model), cause),
           );
         }),
       );
@@ -1779,7 +1779,7 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
           threadId: turnInput.threadId,
           providerThreadId: turnInput.providerThread.id,
           runId: turnInput.runId,
-          cause: vibeModelWriteError(modelAlias, cause),
+          cause: vibeModelPickError(modelAlias, cause),
         });
       const modelWrite = yield* connection.client
         .configModelWrite({
