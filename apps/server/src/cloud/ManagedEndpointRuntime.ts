@@ -98,6 +98,7 @@ interface ActiveConnector {
   readonly config: RelayManagedEndpointRuntimeConfig;
   readonly startedAtMillis: number;
   readonly registered: Deferred.Deferred<void>;
+  readonly registrationState: Ref.Ref<"pending" | "registered" | "switching">;
   readonly metricsAddress: Deferred.Deferred<string>;
   readonly protocol: Ref.Ref<string | null>;
 }
@@ -142,7 +143,9 @@ const ConnectorConfigBody = Schema.Struct({
 // immediately. Keep that evidence across registrations and connector restarts.
 const QUIC_STALLS_BEFORE_HTTP2 = 30;
 const QUIC_STALL_WINDOW_MS = 5 * 60_000;
-// cloudflared exits when its first QUIC registration times out, before its own fallback runs.
+// cloudflared either exits on an initial QUIC registration timeout before its
+// fallback runs, or retries 8 edge addresses with exponential backoff (~3 min)
+// on QUIC dial timeouts before falling back on its own.
 const QUIC_STARTUP_FAILURES_BEFORE_HTTP2 = 3;
 // Retry QUIC on a later startup after transient failures or network changes; reuse never renews this hint.
 const HTTP2_FALLBACK_TTL_MS = 24 * 60 * 60_000;
@@ -197,6 +200,16 @@ export function isRejectedRelayClientTunnelOutput(line: string): boolean {
   );
 }
 
+function isQuicStallOutput(line: string): boolean {
+  return /\btimeout: (?:no recent network activity|handshake did not complete in time)\b/u.test(
+    line,
+  );
+}
+
+function isQuicDialTimeoutOutput(line: string): boolean {
+  return /\bFailed to dial a quic connection\b/iu.test(line) && isQuicStallOutput(line);
+}
+
 function isQuicRegistrationTimeoutOutput(line: string): boolean {
   return (
     line.includes("initial tunnel connection failed") &&
@@ -245,6 +258,10 @@ export const make = Effect.gen(function* () {
   // Without T3 Connect no connector ever runs, whoever asks for one.
   const connectAllowed = ManagedLimits.allowsConnect(yield* ManagedPolicy.ManagedPolicy);
   const activeRef = yield* Ref.make<ActiveConnector | null>(null);
+  const pendingPreviousRef = yield* Ref.make<{
+    readonly owner: ActiveConnector;
+    readonly previous: ActiveConnector;
+  } | null>(null);
   const desiredConfigRef = yield* Ref.make<RelayManagedEndpointRuntimeConfig | null>(null);
   const recoveryRequests = yield* Queue.sliding<RelayManagedEndpointRuntimeConfig>(1);
   const tunnelConnections = yield* Queue.sliding<void>(1);
@@ -362,6 +379,69 @@ export const make = Effect.gen(function* () {
     yield* stopConnector(active);
   });
 
+  const takePendingPrevious = Ref.getAndSet(pendingPreviousRef, null).pipe(
+    Effect.map((handoff) => handoff?.previous ?? null),
+  );
+
+  // Handoff helpers run under the caller's reconcile or observer span; keep them untraced to avoid duplicate spans.
+  const stopPendingPrevious = Effect.uninterruptible(
+    takePendingPrevious.pipe(Effect.flatMap(stopConnector)),
+  );
+
+  const stopHandoffForOwner = (owner: ActiveConnector) =>
+    Effect.uninterruptible(
+      Ref.modify(pendingPreviousRef, (current) =>
+        current?.owner === owner ? ([current.previous, null] as const) : ([null, current] as const),
+      ).pipe(Effect.flatMap(stopConnector)),
+    );
+
+  const attachHandoffPrevious = Effect.fnUntraced(function* (
+    next: ActiveConnector,
+    previous: ActiveConnector,
+  ) {
+    if (yield* Deferred.isDone(next.registered)) {
+      yield* stopConnector(previous);
+      return;
+    }
+    yield* stopPendingPrevious;
+    yield* Ref.set(pendingPreviousRef, { owner: next, previous });
+    yield* Scope.addFinalizer(
+      next.scope,
+      Effect.suspend(() => stopHandoffForOwner(next)),
+    );
+    if (yield* Deferred.isDone(next.registered)) {
+      yield* stopHandoffForOwner(next);
+    }
+  });
+
+  const finishHandoffReconcile = Effect.fnUntraced(function* (
+    handedOffPrevious: ActiveConnector | null,
+    desiredConfig: RelayManagedEndpointRuntimeConfig,
+    status: CloudManagedEndpointRuntimeStatus,
+  ) {
+    const replacement = yield* Ref.get(activeRef);
+    if (status.status !== "running" || !replacement) {
+      // The supervisor skips exits while detached; recheck after restoring so an exit cannot be orphaned.
+      if (handedOffPrevious) {
+        yield* Ref.set(activeRef, handedOffPrevious);
+        const stillRunning = yield* handedOffPrevious.child.isRunning.pipe(
+          Effect.orElseSucceed(() => false),
+        );
+        if (stillRunning) {
+          return;
+        }
+        yield* Ref.set(activeRef, null);
+        yield* stopConnector(handedOffPrevious);
+      }
+      // A failed spawn has no supervisor to request recovery.
+      yield* Queue.offer(recoveryRequests, desiredConfig);
+      return;
+    }
+    if (handedOffPrevious) {
+      yield* attachHandoffPrevious(replacement, handedOffPrevious);
+    }
+  });
+
   // Lives until connector exit and starts replacements; avoid nested lifetime spans.
   const superviseConnector = Effect.fnUntraced(
     function* (connector: ActiveConnector) {
@@ -409,16 +489,16 @@ export const make = Effect.gen(function* () {
           ) {
             return;
           }
-          yield* Ref.set(activeRef, null);
-          yield* stopConnector(connector);
-
           const desiredConfig = yield* Ref.get(desiredConfigRef);
-          if (
-            shutdownSignalReceived ||
-            !desiredConfig ||
-            desiredConfig.providerKind !== "cloudflare_tunnel" ||
-            runtimeConfigKey(desiredConfig) !== connector.configKey
-          ) {
+          const shouldRestart =
+            !shutdownSignalReceived &&
+            desiredConfig !== null &&
+            desiredConfig.providerKind === "cloudflare_tunnel" &&
+            runtimeConfigKey(desiredConfig) === connector.configKey;
+
+          if (!shouldRestart) {
+            yield* Ref.set(activeRef, null);
+            yield* stopConnector(connector);
             return;
           }
 
@@ -430,8 +510,21 @@ export const make = Effect.gen(function* () {
             tunnelId: connector.config.tunnelId,
             tunnelName: connector.config.tunnelName,
           });
-          yield* Queue.offer(recoveryRequests, connector.config);
-          yield* reconcileConfig(desiredConfig);
+          // Keep any live upgrade handoff connector across the replacement respawn.
+          yield* Effect.uninterruptible(
+            Effect.gen(function* () {
+              const handedOffPrevious = yield* takePendingPrevious;
+              yield* Ref.set(activeRef, null);
+              yield* stopConnector(connector);
+              if (shutdownSignalReceived) {
+                yield* stopConnector(handedOffPrevious);
+                return;
+              }
+              yield* Queue.offer(recoveryRequests, connector.config);
+              const status = yield* reconcileConfig(desiredConfig);
+              yield* finishHandoffReconcile(handedOffPrevious, desiredConfig, status);
+            }),
+          );
         }),
       );
     },
@@ -450,7 +543,13 @@ export const make = Effect.gen(function* () {
         reconcileSemaphore.withPermits(1)(
           Effect.gen(function* () {
             const desiredConfig = yield* Ref.get(desiredConfigRef);
-            if (!desiredConfig || desiredConfig.providerKind !== "cloudflare_tunnel") return;
+            if (
+              shutdownSignalReceived ||
+              !desiredConfig ||
+              desiredConfig.providerKind !== "cloudflare_tunnel"
+            ) {
+              return;
+            }
             const active = yield* Ref.get(activeRef);
             // Self-updated binaries share the pinned path; compare versions to detect replacements.
             if (
@@ -462,6 +561,7 @@ export const make = Effect.gen(function* () {
             // A scanner can block a fresh binary's probe; retry instead of restarting onto the older binary.
             const resolved = yield* relayClient.resolve;
             if (
+              shutdownSignalReceived ||
               resolved.status !== "available" ||
               resolved.executablePath !== installed.executablePath ||
               resolved.version !== installed.version
@@ -472,29 +572,34 @@ export const make = Effect.gen(function* () {
               version: installed.version,
               previousVersion: active?.executable.version,
             });
-            const previous = yield* Ref.getAndSet(activeRef, null);
-            const status = yield* reconcileConfig(desiredConfig);
-            const next = yield* Ref.get(activeRef);
-            if (!next) {
-              yield* Effect.logWarning("Relay client did not start after the update", status);
-              // The supervisor skips exits while detached; request recovery explicitly.
-              const previousRunning = previous
-                ? yield* previous.child.isRunning.pipe(Effect.orElseSucceed(() => false))
-                : false;
-              if (previous && previousRunning) {
-                yield* Ref.set(activeRef, previous);
-              } else {
-                yield* stopConnector(previous);
-                yield* Queue.offer(recoveryRequests, desiredConfig);
-              }
-              return;
-            }
-            if (previous) {
-              yield* Deferred.await(next.registered).pipe(
-                Effect.ensuring(stopConnector(previous)),
-                Effect.forkIn(next.scope),
-              );
-            }
+            yield* Effect.uninterruptible(
+              Effect.gen(function* () {
+                const existingPending = yield* takePendingPrevious;
+                const previousActive = yield* Ref.getAndSet(activeRef, null);
+                let previous = previousActive;
+                if (existingPending) {
+                  const activeRegistered = previousActive
+                    ? yield* Deferred.isDone(previousActive.registered)
+                    : false;
+                  const pendingRunning = activeRegistered
+                    ? false
+                    : yield* existingPending.child.isRunning.pipe(
+                        Effect.orElseSucceed(() => false),
+                      );
+                  if (pendingRunning) {
+                    yield* stopConnector(previousActive);
+                    previous = existingPending;
+                  } else {
+                    yield* stopConnector(existingPending);
+                  }
+                }
+                const status = yield* reconcileConfig(desiredConfig);
+                if (status.status !== "running" || !(yield* Ref.get(activeRef))) {
+                  yield* Effect.logWarning("Relay client did not start after the update", status);
+                }
+                yield* finishHandoffReconcile(previous, desiredConfig, status);
+              }),
+            );
           }),
         ),
       ),
@@ -622,23 +727,57 @@ export const make = Effect.gen(function* () {
       );
   });
 
-  const switchToHttp2 = Effect.fnUntraced(function* (connector: ActiveConnector) {
+  const switchToHttp2 = Effect.fnUntraced(function* (
+    connector: ActiveConnector,
+    options: {
+      readonly message?: string;
+      readonly onlyIfUnregistered?: boolean;
+    } = {},
+  ) {
     const active = yield* Ref.get(activeRef);
     const desiredConfig = yield* Ref.get(desiredConfigRef);
-    if ((yield* Ref.get(http2Ref)) || active !== connector || !desiredConfig) return;
-    yield* rememberHttp2Fallback();
-    yield* Effect.logWarning("Relay client keeps losing QUIC connections; switching to HTTP/2", {
-      pid: Number(connector.child.pid),
-      tunnelId: connector.config.tunnelId,
-      tunnelName: connector.config.tunnelName,
-    });
-    // Shutdown must not interrupt cleanup after active ownership is cleared.
-    yield* Effect.uninterruptible(stopActive);
-    const status = yield* reconcileConfig(desiredConfig);
-    // A failed spawn has no supervisor to request recovery.
-    if (status.status !== "running") {
-      yield* Queue.offer(recoveryRequests, desiredConfig);
+    if (
+      shutdownSignalReceived ||
+      (yield* Ref.get(http2Ref)) ||
+      active !== connector ||
+      !desiredConfig
+    ) {
+      return;
     }
+    // Decide registration vs. fallback atomically, while keeping persistence interruptible on shutdown.
+    yield* Effect.uninterruptibleMask((restore) =>
+      Effect.gen(function* () {
+        const claimed = yield* Ref.modify(connector.registrationState, (state) => {
+          if (options.onlyIfUnregistered && state !== "pending") {
+            return [false, state] as const;
+          }
+          return [true, "switching"] as const;
+        });
+        if (!claimed) {
+          return;
+        }
+        yield* Effect.logWarning(
+          options.message ?? "Relay client keeps losing QUIC connections; switching to HTTP/2",
+          {
+            pid: Number(connector.child.pid),
+            tunnelId: connector.config.tunnelId,
+            tunnelName: connector.config.tunnelName,
+          },
+        );
+        const handedOffPrevious = yield* takePendingPrevious;
+        yield* stopActive;
+        const persistExit = yield* Effect.exit(restore(rememberHttp2Fallback()));
+        if (Exit.isFailure(persistExit) || shutdownSignalReceived) {
+          yield* stopConnector(handedOffPrevious);
+          if (Exit.isFailure(persistExit)) {
+            return yield* Effect.failCause(persistExit.cause);
+          }
+          return;
+        }
+        const status = yield* reconcileConfig(desiredConfig);
+        yield* finishHandoffReconcile(handedOffPrevious, desiredConfig, status);
+      }),
+    );
   }, reconcileSemaphore.withPermits(1));
 
   const noteQuicStall = Effect.fnUntraced(function* (connector: ActiveConnector) {
@@ -654,12 +793,37 @@ export const make = Effect.gen(function* () {
     yield* Effect.forkIn(switchToHttp2(connector), runtimeScope);
   });
 
-  const noteQuicStartupFailure = Effect.fnUntraced(function* (connector: ActiveConnector) {
-    if (transportChosenByUser || (yield* Ref.get(http2Ref))) return;
-    if ((yield* Ref.get(activeRef)) !== connector) return;
+  const noteQuicStartupFailure = Effect.fnUntraced(function* (
+    connector: ActiveConnector,
+    options: {
+      readonly restart: boolean;
+      readonly onSwitchQueued?: () => void;
+      readonly onSwitchSettled?: () => void;
+    },
+  ) {
+    if (transportChosenByUser || (yield* Ref.get(http2Ref))) return false;
+    if ((yield* Ref.get(activeRef)) !== connector) return false;
     const failures = yield* Ref.updateAndGet(quicStartupFailuresRef, (count) => count + 1);
-    if (failures < QUIC_STARTUP_FAILURES_BEFORE_HTTP2) return;
+    if (failures < QUIC_STARTUP_FAILURES_BEFORE_HTTP2) return false;
     yield* Ref.set(quicStartupFailuresRef, 0);
+    if (options.restart) {
+      options.onSwitchQueued?.();
+      // Stopping the connector interrupts the output observer that called this.
+      yield* Effect.forkIn(
+        switchToHttp2(connector, {
+          message: "Relay client keeps timing out on initial QUIC dial; switching to HTTP/2",
+          onlyIfUnregistered: true,
+        }).pipe(
+          Effect.ensuring(
+            Effect.sync(() => {
+              options.onSwitchSettled?.();
+            }),
+          ),
+        ),
+        runtimeScope,
+      );
+      return true;
+    }
     // The exiting connector is restarted by its supervisor, which now picks HTTP/2.
     yield* rememberHttp2Fallback();
     yield* Effect.logWarning("Relay client keeps failing QUIC registration; switching to HTTP/2", {
@@ -667,10 +831,12 @@ export const make = Effect.gen(function* () {
       tunnelId: connector.config.tunnelId,
       tunnelName: connector.config.tunnelName,
     });
+    return true;
   });
 
   const observeConnectorOutput = (connector: ActiveConnector) => {
     let rejectedRegistrations = 0;
+    let startupSwitchInFlight = false;
 
     return connector.child.all.pipe(
       Stream.decodeText(),
@@ -689,38 +855,77 @@ export const make = Effect.gen(function* () {
           case "connected": {
             rejectedRegistrations = 0;
             const protocol = RELAY_CLIENT_PROTOCOL.exec(line)?.[1] ?? null;
-            return Deferred.succeed(connector.registered, undefined).pipe(
-              Effect.andThen(Ref.set(quicStartupFailuresRef, 0)),
-              Effect.andThen(Ref.set(connector.protocol, protocol)),
-              // cloudflared started with `auto` fell back on its own; later starts skip QUIC too.
-              Effect.andThen(
-                protocol === "http2" && !transportChosenByUser
-                  ? Ref.get(http2Ref).pipe(
-                      Effect.flatMap((http2) => (http2 ? Effect.void : rememberHttp2Fallback())),
-                    )
-                  : Effect.void,
-              ),
-              Effect.andThen(
-                Effect.logInfo("Relay client tunnel connection registered", attributes),
-              ),
-              Effect.andThen(Queue.offer(tunnelConnections, undefined)),
-              Effect.andThen(Queue.offer(readinessChanges, undefined)),
-              Effect.andThen(
-                RelayClient.isPinnedManagedRelayClient(connector.executable)
-                  ? Ref.getAndSet(prunedRef, true).pipe(
-                      Effect.flatMap((pruned) =>
-                        pruned ? Effect.void : relayClient.pruneManagedVersions,
+            return Ref.modify(connector.registrationState, (state) =>
+              state === "switching" ? ([false, state] as const) : ([true, "registered"] as const),
+            ).pipe(
+              Effect.flatMap((allowed) =>
+                allowed
+                  ? Deferred.succeed(connector.registered, undefined).pipe(
+                      Effect.andThen(stopHandoffForOwner(connector)),
+                      Effect.andThen(
+                        Ref.get(activeRef).pipe(
+                          Effect.flatMap((active) =>
+                            active === connector ? Ref.set(quicStartupFailuresRef, 0) : Effect.void,
+                          ),
+                        ),
                       ),
+                      Effect.andThen(Ref.set(connector.protocol, protocol)),
+                      // cloudflared started with `auto` fell back on its own; later starts skip QUIC too.
+                      Effect.andThen(
+                        protocol === "http2" && !transportChosenByUser
+                          ? Ref.get(http2Ref).pipe(
+                              Effect.flatMap((http2) =>
+                                http2 ? Effect.void : rememberHttp2Fallback(),
+                              ),
+                            )
+                          : Effect.void,
+                      ),
+                      Effect.andThen(
+                        Effect.logInfo("Relay client tunnel connection registered", attributes),
+                      ),
+                      Effect.andThen(Queue.offer(tunnelConnections, undefined)),
+                      Effect.andThen(Queue.offer(readinessChanges, undefined)),
+                      Effect.andThen(
+                        RelayClient.isPinnedManagedRelayClient(connector.executable)
+                          ? Ref.getAndSet(prunedRef, true).pipe(
+                              Effect.flatMap((pruned) =>
+                                pruned ? Effect.void : relayClient.pruneManagedVersions,
+                              ),
+                            )
+                          : Effect.void,
+                      ),
+                      Effect.asVoid,
                     )
                   : Effect.void,
               ),
-              Effect.asVoid,
             );
           }
           case "unregistered":
             return Effect.logInfo("Relay client tunnel connection unregistered", attributes);
           case "warning":
-            if (/\btimeout: no recent network activity\b/u.test(line)) {
+            if (isQuicDialTimeoutOutput(line)) {
+              return Deferred.isDone(connector.registered).pipe(
+                Effect.flatMap((registered) =>
+                  registered
+                    ? noteQuicStall(connector)
+                    : startupSwitchInFlight
+                      ? Effect.void
+                      : noteQuicStartupFailure(connector, {
+                          restart: true,
+                          onSwitchQueued: () => {
+                            startupSwitchInFlight = true;
+                          },
+                          onSwitchSettled: () => {
+                            startupSwitchInFlight = false;
+                          },
+                        }),
+                ),
+                Effect.andThen(
+                  Effect.logWarning("Relay client reported a transport warning", attributes),
+                ),
+              );
+            }
+            if (isQuicStallOutput(line)) {
               return noteQuicStall(connector).pipe(
                 Effect.andThen(
                   Effect.logWarning("Relay client reported a transport warning", attributes),
@@ -728,7 +933,7 @@ export const make = Effect.gen(function* () {
               );
             }
             if (isQuicRegistrationTimeoutOutput(line)) {
-              return noteQuicStartupFailure(connector).pipe(
+              return noteQuicStartupFailure(connector, { restart: false }).pipe(
                 Effect.andThen(
                   Effect.logWarning("Relay client reported a transport warning", attributes),
                 ),
@@ -779,7 +984,8 @@ export const make = Effect.gen(function* () {
 
     const nextConfigKey = runtimeConfigKey(config);
     const active = yield* Ref.get(activeRef);
-    if (active?.configKey === nextConfigKey) {
+    const sameConfig = active?.configKey === nextConfigKey;
+    if (sameConfig) {
       const isRunning = yield* active.child.isRunning.pipe(Effect.orElseSucceed(() => false));
       if (isRunning) {
         return {
@@ -789,6 +995,30 @@ export const make = Effect.gen(function* () {
           ...(active.config.tunnelId ? { tunnelId: active.config.tunnelId } : {}),
           ...(active.config.tunnelName ? { tunnelName: active.config.tunnelName } : {}),
         } satisfies CloudManagedEndpointRuntimeStatus;
+      }
+      if ((yield* Ref.get(pendingPreviousRef)) !== null) {
+        return yield* Effect.uninterruptible(
+          Effect.gen(function* () {
+            const handedOffPrevious = yield* takePendingPrevious;
+            yield* stopActive;
+            const status = yield* reconcileConfig(config);
+            if (!handedOffPrevious) {
+              return status;
+            }
+            yield* finishHandoffReconcile(handedOffPrevious, config, status);
+            const restored = yield* Ref.get(activeRef);
+            if (status.status !== "running" && restored) {
+              return {
+                status: "running",
+                providerKind: "cloudflare_tunnel",
+                pid: Number(restored.child.pid),
+                ...(restored.config.tunnelId ? { tunnelId: restored.config.tunnelId } : {}),
+                ...(restored.config.tunnelName ? { tunnelName: restored.config.tunnelName } : {}),
+              } satisfies CloudManagedEndpointRuntimeStatus;
+            }
+            return status;
+          }),
+        );
       }
     }
 
@@ -902,6 +1132,7 @@ export const make = Effect.gen(function* () {
             config,
             startedAtMillis: yield* Clock.currentTimeMillis,
             registered: yield* Deferred.make<void>(),
+            registrationState: yield* Ref.make<"pending" | "registered" | "switching">("pending"),
             metricsAddress: yield* Deferred.make<string>(),
             protocol: yield* Ref.make<string | null>(null),
           } satisfies ActiveConnector;
@@ -944,6 +1175,7 @@ export const make = Effect.gen(function* () {
             runtimeConfigKey(desired) === runtimeConfigKey(config);
           if (!unchanged) {
             yield* Ref.set(restartDelayRef, 0);
+            yield* Ref.set(quicStartupFailuresRef, 0);
           }
           yield* Ref.set(desiredConfigRef, config);
           return yield* reconcileConfig(config);
