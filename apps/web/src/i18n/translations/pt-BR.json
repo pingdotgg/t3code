@@ -3814,7 +3814,6 @@
   "89e943b7b71b1bef": "Esta conexão não tem acesso ao diagnóstico e ao uso.",
   "9f57a1daf0a75a15": "Histórico de sessões e login",
   "a8c1a1e41c6653b5": "Banco de dados de uso e chave do Go",
-  "a3bf51268bc1a6eb": "Histórico de conversas",
   "38d3b175ee996092": "Uso da conta obtido da Cursor",
   "991b6ef93df44316": "Histórico de sessões",
   "ffe2543835965fb9": ["Atualizando ", ["provider"], "…"],
@@ -10520,8 +10519,6 @@
   "1c528b5b00db717f": [["available"], " disponíveis"],
   "2a38ecc77815d9a8": "Os agentes ficam esperando enquanto o sistema libera memória.",
   "b4d3e3d43fd03323": "Disco",
-  "76e2fbdd0af19a6b": [["free"], " livres"],
-  "b1f5101e4ce5006d": "Onde o T3 Code guarda seus dados e worktrees",
   "8ab1235557b08956": "Escolha o que mostrar",
   "f3e7ef7251a8e6f4": "Adicionado ao editor de mensagens",
   "14f9582ca9470f21": "A tarefa está no editor de mensagens. Revise e envie.",
@@ -21905,7 +21902,7 @@
   "c23c1f8ee3808edb": "Permitir",
   "bdce0ad68690fdc1": "Lê o histórico de sessões e o login para associar os limites à sua conta e consultar na Anthropic seus créditos de redefinição.",
   "693a46777fff9c2c": "Lê o banco de dados de uso e a chave do Go para consultar na OpenCode seus limites do Go.",
-  "53e3445f40979e50": "Lê o histórico de conversas.",
+  "642b2fc0473884a4": "Lê o histórico de conversas e o login para consultar no Google seus limites.",
   "c28218a21b0c1bc4": "Consulta no Grok Build o uso da sua conta com a chave de API que você deu ao T3 Code.",
   "dd05e52097323d6a": "Lê o histórico de sessões.",
   "7c9ec5cf59c9dbda": "Acima do ritmo: consumindo mais rápido do que a janela passa",
@@ -22889,5 +22886,26 @@
         "other": "do pull request"
       }
     ]
-  ]
+  ],
+  "6e3c8364346c2462": ["Quase sem espaço em disco · ", ["free"], " livres"],
+  "dc7dde9e5aa8c55e": "Os agentes falham quando o disco enche. Libere espaço ou remova worktrees sem uso.",
+  "58a95270c996a4c9": ["Pouco espaço em disco · ", ["free"], " livres"],
+  "db135655b9ec1f23": [["percent"], "% usado · 1 disco · ", ["name"]],
+  "378baf0052fef265": [
+    ["free"],
+    " livres em ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " disco"],
+        "other": [["count"], " discos"]
+      }
+    ]
+  ],
+  "0ac46648469c172c": [["used"], " / ", ["total"], " usados (", ["percent"], "%)"],
+  "dad537d19fd2b20d": [["free"], " livres de ", ["total"]],
+  "5e392fe6184a9cfd": [["percent"], "% usado"],
+  "41301931ddd142c7": [["used"], " de ", ["total"], " usados, ", ["free"], " livres"],
+  "8c4d63afc3ec27fc": "Pouco espaço em disco"
 }
