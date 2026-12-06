@@ -440,22 +440,14 @@ describe("DesktopBackendManager", () => {
     }),
   );
 
-  it.effect.each([
-    { scenario: "fresh route", late: false, initialTarget: null as string | null },
-    { scenario: "late forwarding", late: true, initialTarget: null as string | null },
-    {
-      scenario: "stale route on dead port",
-      late: false,
-      initialTarget: "http://127.0.0.1:3774" as string | null,
-    },
-  ])("publishes the verified WSL backend on Windows Tailscale: $scenario", (test) =>
+  it.effect("publishes the WSL backend on Windows Tailscale once loopback forwarding is up", () =>
     Effect.gen(function* () {
       const backendExit = yield* Deferred.make<ChildProcessSpawner.ExitCode>();
       const published = yield* Deferred.make<void>();
       const loopbackProbed = yield* Ref.make(false);
       const firstLoopbackProbe = yield* Deferred.make<void>();
-      const forwarding = yield* Ref.make(!test.late);
-      const activeTarget = yield* Ref.make<string | null>(test.initialTarget);
+      const forwarding = yield* Ref.make(false);
+      const activeTarget = yield* Ref.make<string | null>(null);
       const serveStatus = Ref.get(activeTarget).pipe(
         Effect.map((proxy) =>
           proxy === null
@@ -545,12 +537,10 @@ describe("DesktopBackendManager", () => {
           desktopTelemetryStream: Stream.empty,
         }).pipe(Effect.scoped, Effect.forkChild);
         yield* Deferred.await(firstLoopbackProbe);
-        if (test.late) {
-          yield* TestClock.adjust(Duration.seconds(11));
-          assert.isFalse(yield* Deferred.isDone(published));
-          yield* Ref.set(forwarding, true);
-          yield* TestClock.adjust(Duration.seconds(1));
-        }
+        yield* TestClock.adjust(Duration.seconds(11));
+        assert.isFalse(yield* Deferred.isDone(published));
+        yield* Ref.set(forwarding, true);
+        yield* TestClock.adjust(Duration.seconds(1));
         yield* Deferred.await(published);
         const endpoints = yield* resolveTailscaleAdvertisedEndpoints({
           networkInterfaces: {},

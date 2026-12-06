@@ -675,55 +675,37 @@ export const runBackendProcess = Effect.fn("runBackendProcess")(function* (
     ),
   );
 
-  const hostServe = options.hostTailscaleServe;
-  const canPublishHostServe =
-    hostServe?.tailscaleServeEnabled === true &&
-    (options.httpBaseUrl.hostname === "127.0.0.1" || options.readinessProbe !== undefined);
-  const hostServeScope = canPublishHostServe ? yield* Scope.make("sequential") : undefined;
+  const hostServe = options.hostTailscaleServe?.tailscaleServeEnabled
+    ? options.hostTailscaleServe
+    : undefined;
+  const hostServeScope = hostServe === undefined ? undefined : yield* Scope.make("sequential");
   const publishHostServe =
-    canPublishHostServe && hostServeScope !== undefined
-      ? Effect.gen(function* () {
-          if (
-            options.httpBaseUrl.hostname !== "127.0.0.1" &&
-            options.readinessProbe !== undefined
-          ) {
-            let warnedLoopback = false;
-            // The distro IP can be ready before Windows forwards its port onto loopback.
-            yield* waitForHttpReady({
-              ...readinessContext,
-              readinessProbe: options.readinessProbe,
-              httpBaseUrl: new URL(`http://127.0.0.1:${options.bootstrap.port}`),
-              timeout: Duration.seconds(10),
-            }).pipe(
-              Effect.as(true),
-              Effect.catchTags({
-                BackendReadinessTimeoutError: () =>
-                  (warnedLoopback
-                    ? Effect.void
-                    : Effect.sync(() => {
-                        warnedLoopback = true;
-                      }).pipe(
-                        Effect.andThen(
-                          logBackendProcessWarning(
-                            "WSL localhost forwarding is not yet reachable; waiting before enabling Tailscale HTTPS",
-                            {
-                              localPort: options.bootstrap.port,
-                              servePort: hostServe.tailscaleServePort,
-                            },
-                          ),
-                        ),
-                      )
-                  ).pipe(Effect.as(false)),
-              }),
-              Effect.repeat({ while: (ready) => !ready }),
-            );
-          }
+    hostServe === undefined || hostServeScope === undefined
+      ? Effect.void
+      : Effect.gen(function* () {
+          const loopbackReady = waitForHttpReady({
+            ...readinessContext,
+            ...(options.readinessProbe === undefined
+              ? {}
+              : { readinessProbe: options.readinessProbe }),
+            httpBaseUrl: new URL(`http://127.0.0.1:${options.bootstrap.port}`),
+            timeout: Duration.seconds(10),
+          });
+          // Tailscale Serve proxies to Windows loopback, which WSL can forward after the distro IP is ready.
+          yield* loopbackReady.pipe(
+            Effect.catchTags({
+              BackendReadinessTimeoutError: () =>
+                logBackendProcessWarning(
+                  "WSL localhost forwarding is not yet reachable; waiting before enabling Tailscale HTTPS",
+                  { localPort: options.bootstrap.port, servePort: hostServe.tailscaleServePort },
+                ).pipe(Effect.andThen(loopbackReady.pipe(Effect.retry({ while: () => true })))),
+            }),
+          );
           yield* manageTailscaleServe({
             localPort: options.bootstrap.port,
             servePort: hostServe.tailscaleServePort,
           }).pipe(Scope.provide(hostServeScope));
-        })
-      : Effect.void;
+        });
 
   const readinessFiber = yield* probeReadiness().pipe(
     Effect.repeat({ while: (ready) => !ready }),

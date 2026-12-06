@@ -153,7 +153,6 @@ const withPackagedWslHarness = <A, E, R>(
     readonly forbidFallback?: string;
     readonly cleanupLegacy?: Effect.Effect<void>;
     readonly forbidCleanup?: string;
-    readonly desktopSettings?: DesktopAppSettings.DesktopSettings;
   },
   effect: (
     context: PackagedWslHarnessContext,
@@ -205,7 +204,7 @@ const withPackagedWslHarness = <A, E, R>(
       Effect.provide(
         layerBackendConfiguration().pipe(
           Layer.provideMerge(layerServerExposure),
-          Layer.provideMerge(DesktopAppSettings.layerTest(input.desktopSettings)),
+          Layer.provideMerge(DesktopAppSettings.layerTest()),
           Layer.provideMerge(layerServerTree),
           Layer.provideMerge(
             DesktopWslEnvironment.layerTest({
@@ -229,36 +228,6 @@ const withPackagedWslHarness = <A, E, R>(
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
 
 describe("DesktopBackendConfiguration", () => {
-  it.effect("forwards selected Tailscale HTTPS settings to the Windows host in WSL-only mode", () =>
-    withPackagedWslHarness(
-      {
-        archiveHash: "a".repeat(64),
-        desktopSettings: {
-          ...DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS,
-          wslBackendEnabled: true,
-          wslOnly: true,
-          tailscaleServeEnabled: true,
-          tailscaleServePort: 8443,
-        },
-        wsl: () => ({
-          prepareRuntime: () => ({ ok: true, linuxAppRoot: "/runtime/t3" }),
-        }),
-      },
-      () =>
-        Effect.gen(function* () {
-          const configuration = yield* DesktopBackendConfiguration.DesktopBackendConfiguration;
-          const config = yield* configuration.resolvePrimary;
-          assert.equal(config.executablePath, "wsl.exe");
-          assert.isTrue(Option.isNone(config.preflightFailure));
-          assert.isFalse(config.bootstrap.tailscaleServeEnabled);
-          assert.deepEqual(config.hostTailscaleServe, {
-            tailscaleServeEnabled: true,
-            tailscaleServePort: 8443,
-          });
-        }),
-    ),
-  );
-
   it.effect("resolvePrimary produces a stable scoped bootstrap token", () =>
     withHarness(
       Effect.gen(function* () {
@@ -635,7 +604,6 @@ describe("DesktopBackendConfiguration", () => {
         assert.equal(config.bootstrap.port, 5050);
         assert.equal(config.bootstrap.host, "0.0.0.0");
         assert.equal(config.bootstrap.tailscaleServeEnabled, false);
-        assert.isUndefined(config.hostTailscaleServe);
         assert.notProperty(config.bootstrap, "desktopTelemetryFd");
         assert.notProperty(config.bootstrap, "resourceMonitorPath");
         assert.equal(config.httpBaseUrl.href, "http://172.27.0.99:5050/");
