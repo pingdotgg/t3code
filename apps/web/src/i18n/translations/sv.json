@@ -16078,7 +16078,6 @@
   "73076e4b1abe7154": "OpenRouter-modell",
   "3dd684fce2f7fd48": "Sök transkriberingsmodeller",
   "d6a83a50104ff552": "Kunde inte spara ändringen. Kontrollera anslutningen och försök igen.",
-  "5b0a41a3a0a0caba": "Ersätt API-nyckel",
   "e1a304bf7c2b8eb1": "API-nyckel",
   "4c5ece9751576cc4": ["API-nyckel för ", ["company"]],
   "0dc44541671c825b": ["Referens till API-nyckel för ", ["company"]],
@@ -16086,13 +16085,7 @@
   "715783d9968a9d2d": "Ange en API-nyckel, inte en URL eller en hemlighetsreferens.",
   "8edea18701ee8b41": "Om du uppdaterar nyckeln förblir diktering aktiverad.",
   "92c8d5032c9246f6": "Lämna tomt för att behålla den sparade nyckeln.",
-  "5b2c6347bde9c5e5": [
-    "Alla med dikteringsåtkomst till ",
-    ["environment"],
-    " kan debitera den här nyckeln."
-  ],
   "822380c2ff0a8309": ["Ta bort nyckeln för ", ["company"], "?"],
-  "e22c03de4e764460": "Hantera diktering med OpenRouter",
   "4be7d75a16e7a2a4": ["Hantera nyckel för ", ["company"]],
   "1802ae99e5708939": ["Använda ", ["name"], " för diktering?"],
   "157d15b1d1012d1b": [
@@ -20240,7 +20233,7 @@
   "962f37a526531b9b": "Kunde inte spara temat.",
   "693e114c9f789723": "Kunde inte skapa temat.",
   "c167a54bfb678882": "Temanamn",
-  "0be9c94f32dd62cd": "t.ex. Aurora",
+  "84eb7b3d58c53952": "t.ex. Rosewood",
   "8f4856b31829e80b": "Temats utseende",
   "879a50cb8891852d": "Filtrera färger",
   "bf893040e7e8c981": "Använd avancerade temafärger",
@@ -20654,7 +20647,6 @@
   "8315d9aff8b15b04": "Inget tal kändes igen. Försök igen.",
   "170505c0489f4421": "Stäng modelltestet",
   "a836a4f621b15434": "Apple Speech (inte tillgängligt)",
-  "b12c91a8ad1a965e": "Hantera OpenRouter",
   "f08f50f15e5fb4d4": "Hantera nyckel",
   "84f46bbfb6d142e3": "Inmatning",
   "c24ee4d1a8a1787a": "Röstinmatning använder den första anslutna mikrofonen i listan.",
@@ -22741,5 +22733,146 @@
   "dad537d19fd2b20d": [["free"], " ledigt av ", ["total"]],
   "5e392fe6184a9cfd": [["percent"], "% använt"],
   "41301931ddd142c7": [["used"], " av ", ["total"], " använt, ", ["free"], " ledigt"],
-  "8c4d63afc3ec27fc": "Ont om diskutrymme"
+  "8c4d63afc3ec27fc": "Ont om diskutrymme",
+  "efe351f7ec99eea8": "Det gick inte att läsa upp det här svaret.",
+  "15dd6ee655517763": "Det gick inte att återuppta uppläsningen.",
+  "f6b33f6c6ccc404d": "Åtgärder för markering",
+  "a64fc1719e73c34e": "Läs upp härifrån",
+  "96596a9c1cf43dcc": "Det gick inte att läsa upp",
+  "a5f0bcfda41e0b8c": "Fortsätt läsa upp",
+  "945aec5c9eb93728": "Pausa uppläsningen",
+  "da71f3e542e592d1": "Förbereder uppläsning",
+  "1651b2b4470b3502": "Läser upp",
+  "ee5965c6551e270b": "Gå till aktuell plats",
+  "3156457de567e2e3": "Uppläsningshastighet",
+  "88e63f144acff25e": "Sluta läsa upp",
+  "912fdb97fe4427d7": "Avbryt talgenereringen",
+  "09b131a81b2a523b": "Det gick inte att börja logga in med OpenRouter. Försök igen.",
+  "02157f2744ed96c4": "OpenRouter godtog inte den här inloggningen. Logga in igen.",
+  "293d38ac52586556": "Det gick inte att nå OpenRouter. Försök igen.",
+  "e395a22746810e5d": "Den här OpenRouter-inloggningen har gått ut. Logga in igen.",
+  "f4abbd30baa9742f": "OpenRouter godtog inte den här koden. Logga in igen.",
+  "3b93e2367d454a12": "Kod från OpenRouter",
+  "efe494823426a7f9": "Logga in igen",
+  "fa06965dfd9ea0d0": "Logga in med OpenRouter",
+  "afbadb4e8f9cf280": "Slutför inloggningen hos OpenRouter och kom sedan tillbaka hit.",
+  "394673f8222519ae": "eller klistra in en API-nyckel",
+  "06b1ecea7b15828d": ["Läsa upp svar med ", ["name"], "?"],
+  "bee4ec4cd3cfddf7": "Uppläsningen förblir på när du uppdaterar nyckeln.",
+  "d714166664a03cf0": [
+    "Alla som använder ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " för diktering eller uppläsning på ",
+    {
+      "c": {
+        "i": 3,
+        "v": "v"
+      },
+      "i": 2,
+      "t": "strong"
+    },
+    " förlorar åtkomsten."
+  ],
+  "6a2aa7285096e11d": [
+    "Svar som du spelar upp skickas till ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " via ",
+    {
+      "c": {
+        "i": 3,
+        "v": "v"
+      },
+      "i": 2,
+      "t": "strong"
+    },
+    ", som debiterar sin API-nyckel. Nyckeln delas med dikteringen."
+  ],
+  "82c3fa468dc6423c": [
+    "Anslut till ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " för att fortsätta."
+  ],
+  "b0900f4938210634": "API-nyckel",
+  "d36051f565e7adbe": "Det gick inte att ladda ned modellen. Kontrollera miljöns anslutning och diskutrymme.",
+  "0a75e07822f0a9dc": "Det gick inte att ändra modellen. Försök igen.",
+  "71c234bec79ffadf": "Ordsynkronisering",
+  "3c7e71927fd34fac": "Följer varje uppläst ord exakt och börjar läsa precis vid ordet du väljer. Utan den är markeringen uppskattad. Modellen får endast användas icke-kommersiellt.",
+  "6824eba4ad58e35a": "Avbryt nedladdningen av ordsynkronisering",
+  "6914a3bab90407f8": "Ta bort modellen för ordsynkronisering",
+  "28b12cbfd2d8ff59": ["Ladda ned ", ["size"]],
+  "5980af7915ca477f": "Ingen talmodellfil hittades på den sökvägen.",
+  "7cf85962765685ae": "Laddas ned en gång till den valda miljön, som läser upp svar utan att texten lämnar den.",
+  "5022f68899d7f68b": "Sök talmodeller",
+  "a895ce2cca36dcc5": "Uppläsningsmodeller",
+  "885e0aee8c35a656": "Det gick inte att läsa in talmodeller. Kontrollera den valda miljön och leverantörens konfiguration.",
+  "261386581f512a13": "Talleverantör",
+  "9ed2e7d282523c0e": [
+    ["environment"],
+    " har ingen API-nyckel för ",
+    ["company"],
+    ". Lägg till en med nyckelknappen."
+  ],
+  "effc8d20d853fff8": [
+    "Den här miljön har ingen API-nyckel för ",
+    ["company"],
+    ". Lägg till en med nyckelknappen."
+  ],
+  "281d3070965b1ad3": "Läs upp färdiga svar med uppspelningsknappen bredvid Kopiera. Värdbaserade leverantörer tar emot svarstexten via den valda miljön; en lokal modell körs på den.",
+  "6245b7bc0bbe2c25": "Uppläsningsleverantör",
+  "16686b85fec51704": "Systemröster",
+  "dae732e30148d98c": "Av",
+  "d5d3f2346f187a20": "Hantera uppläsningsnyckel",
+  "b4ce3aedbbaf7da7": "Modell",
+  "22ad648f364e866c": [["company"], "-modellen som läser upp svar."],
+  "46358e5ef2c56554": "Uppläsningsmodell",
+  "19e2a9ff13a49122": "Röst",
+  "eebf4c72cea52c81": "Ett tomt värde använder leverantörens standardröst.",
+  "3a00471c7a24c9ca": "Standard",
+  "191adbb054026bc0": "Uppläsningsröst",
+  "97f5396b2104de65": "Sök röster",
+  "95392c8b9041ca83": "Standardröst",
+  "b971c34c2a6001c1": "Hastighet",
+  "b406fdff78ca6204": "Uppspelningshastighet.",
+  "06159fe223ae0433": "Hoppa över kodblock",
+  "8e581086faee8a75": "Läser upp text och inbäddade identifierare utan att läsa upp kodblock.",
+  "a7ed9f047a895afc": "Hoppa över kodblock vid uppläsning",
+  "c4bc14284dfb850e": "Förhandsvisning",
+  "327315889483ee44": "Spelar upp ett kort exempel med den valda talleverantören.",
+  "184c28e16922152d": "Det här är T3 Code. Agentens svar är redo att läsas upp.",
+  "95be9183d2878d55": "Stoppa förhandsvisningen",
+  "92d17671e6a4dff8": "Spela upp förhandsvisning",
+  "3b7e02db063aee0c": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ",
+    {
+      "c": [
+        "via ",
+        {
+          "i": 3,
+          "v": "v"
+        }
+      ],
+      "i": 2,
+      "t": "span"
+    }
+  ],
+  "26aafec418058787": "På den här enheten",
+  "6793112a0a873441": "Hantera nyckel",
+  "172bd168010e1783": "Ingen talmodell matchar.",
+  "15cf1e5f6faf65ee": "Ingen röst matchar.",
+  "466fedece1f482ae": "Modell",
+  "b04d07a7e53f477b": "OpenRouter-modellen som transkriberar din diktering.",
+  "e7099a2abf7a2773": "tts text till tal uppläsning läs upp röst uppspelning Grok OpenRouter ElevenLabs"
 }
