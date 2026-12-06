@@ -397,10 +397,7 @@ const make = Effect.gen(function* () {
         cwd === undefined
           ? undefined
           : yield* git.pack({ cwd, handoffId: handoff.handoffId, outDir: tempDir }).pipe(
-              Effect.catchTags({
-                // A thread outside git moves with its conversation only.
-                HandoffNotARepositoryError: () => Effect.undefined,
-              }),
+              // A folder outside git is refused too: moving only the conversation leaves its files behind.
               Effect.mapError(
                 (error) => new ThreadHandoffError({ reason: "refused", message: error.message }),
               ),
@@ -454,7 +451,11 @@ const make = Effect.gen(function* () {
       }
       const reply = yield* Effect.result(importThere);
       if (reply._tag === "Success") return reply.success;
-      if (reply.failure.code !== "orchestration_error") return yield* fromRemote(reply.failure);
+      if (reply.failure.code !== "orchestration_error") {
+        // A retried import returns the thread an earlier one created, so a refusal means none landed.
+        uncertain = false;
+        return yield* fromRemote(reply.failure);
+      }
       uncertain = true;
       return yield* importThere.pipe(Effect.mapError(() => fromRemote(reply.failure)));
     }).pipe(Effect.scoped, Effect.result);

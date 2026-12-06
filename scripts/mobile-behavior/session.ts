@@ -5,16 +5,22 @@
  * on it and paired with the server. Everything stops when the caller's scope closes.
  */
 import * as NodeChildProcess from "node:child_process";
-import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import type { ThreadId } from "@t3tools/contracts";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import { FetchHttpClient, HttpClient } from "effect/http";
+import { ChildProcess } from "effect/process";
 
 import { APP_ID, DeviceError, makeDevice, SCHEME, type ProbeState } from "./device.ts";
-import { freePort, startEnvironment, uuid, type EnvironmentOptions } from "./environment.ts";
+import {
+  freePort,
+  spawnLogged,
+  startEnvironment,
+  uuid,
+  type EnvironmentOptions,
+} from "./environment.ts";
 import { serveReleaseBytecode } from "./release-bytecode.ts";
 
 const REPO_ROOT = NodePath.resolve(import.meta.dirname, "../..");
@@ -50,41 +56,40 @@ export const startMetro = Effect.fn("session.startMetro")(function* (input: {
   const port = yield* freePort();
   // In release mode the app opens the bytecode proxy on `port`, which fronts Metro.
   const metroPort = release ? yield* freePort() : port;
-  const log = NodeFS.openSync(NodePath.join(input.out, "metro.log"), "w");
-  yield* Effect.acquireRelease(
-    Effect.sync(() =>
-      NodeChildProcess.spawn(
-        "npx",
-        [
-          "expo",
-          "start",
-          "--dev-client",
-          "--scheme",
-          SCHEME,
-          "--lan",
-          "--port",
-          String(metroPort),
-          ...(release ? ["--no-dev", "--minify"] : []),
-        ],
-        {
-          cwd: NodePath.join(checkout, "apps/mobile"),
-          detached: true,
-          stdio: ["ignore", log, log],
-          env: {
-            ...process.env,
-            APP_VARIANT: "development",
-            CI: "1",
-            // Lazily fetched chunks sometimes arrive broken on pool emulators and throw SyntaxErrors.
-            EXPO_NO_METRO_LAZY: "1",
-            EXPO_PUBLIC_T3_BEHAVIOR_PROBE: "1",
-            REACT_NATIVE_PACKAGER_HOSTNAME: input.host,
-            ...input.env,
-          },
+  // Its own process group, so stopping it reaches the Expo and Metro processes under npx.
+  yield* spawnLogged(
+    ChildProcess.make(
+      "npx",
+      [
+        "expo",
+        "start",
+        "--dev-client",
+        "--scheme",
+        SCHEME,
+        "--lan",
+        "--port",
+        String(metroPort),
+        ...(release ? ["--no-dev", "--minify"] : []),
+      ],
+      {
+        cwd: NodePath.join(checkout, "apps/mobile"),
+        detached: true,
+        stdin: "ignore",
+        extendEnv: true,
+        env: {
+          APP_VARIANT: "development",
+          CI: "1",
+          // Lazily fetched chunks sometimes arrive broken on pool emulators and throw SyntaxErrors.
+          EXPO_NO_METRO_LAZY: "1",
+          EXPO_PUBLIC_T3_BEHAVIOR_PROBE: "1",
+          REACT_NATIVE_PACKAGER_HOSTNAME: input.host,
+          ...input.env,
         },
-      ),
+        forceKillAfter: "10 seconds",
+      },
     ),
-    (child) => Effect.sync(() => child.pid !== undefined && process.kill(-child.pid, "SIGTERM")),
-  );
+    NodePath.join(input.out, "metro.log"),
+  ).pipe(Effect.mapError((cause) => new DeviceError({ message: "Starting Metro failed.", cause })));
   const metro = `http://${input.host}:${port}`;
   for (let attempt = 0; ; attempt++) {
     const ready = yield* HttpClient.get(`http://${input.host}:${metroPort}/status`).pipe(
