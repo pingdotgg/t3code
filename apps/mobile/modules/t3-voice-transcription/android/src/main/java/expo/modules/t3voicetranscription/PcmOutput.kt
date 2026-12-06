@@ -128,9 +128,9 @@ internal fun pacedRecordedResponses(
     } finally {
       sender.cancel()
       try {
-        output.finish()
-      } finally {
         withContext(NonCancellable) { sender.join() }
+      } finally {
+        output.finish()
       }
     }
   }
