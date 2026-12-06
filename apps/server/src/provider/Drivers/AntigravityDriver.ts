@@ -1,5 +1,6 @@
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import {
+  ANTIGRAVITY_DEFAULT_MODEL,
   AntigravitySettings,
   ProviderDriverKind,
   type ProviderInstallState,
@@ -68,6 +69,7 @@ import {
   antigravityServesT3Code,
   antigravitySessionMode,
   antigravityThinkingConfig,
+  legacyAntigravityFamily,
   makeAntigravityAcpRuntime,
   OPEN_MODEL_ACCESS_RELEASE,
   type AntigravityAcpRuntimeInput,
@@ -567,7 +569,14 @@ export const AntigravityDriver: ProviderDriver<
         updateChecksEnabled,
       ]).pipe(
         Effect.map(([catalog, state, manifestLatestVersion, checksEnabled]) => {
-          const snapshot = stampIdentity(ModelCatalog.applyModelCatalog(draft, catalog));
+          const listed = draft.models.map((model) => model.slug);
+          const snapshot = stampIdentity(
+            // The manifest default can be a runtime 1.3 ID; it marks the listed model it belongs to.
+            ModelCatalog.applyModelCatalog(draft, catalog, {
+              family: (slug) =>
+                listed.includes(slug) ? slug : (legacyAntigravityFamily(listed, slug) ?? slug),
+            }),
+          );
           // A discarded failed check keeps the ready draft, so keep the observation that produced
           // it; an accepted missing-runtime result marks the draft not installed.
           const observation = draft.installed ? activeObservation : undefined;
@@ -1103,7 +1112,15 @@ export const AntigravityDriver: ProviderDriver<
           }),
       ),
     );
-    const defaultModel = currentCatalog.pipe(Effect.map((catalog) => catalog?.defaultChatModel));
+    // The alias requests the model the picker shows as the default. The manifest default covers a
+    // snapshot that has no default yet.
+    const defaultModel = Effect.all([provider.snapshot.getSnapshot, currentCatalog]).pipe(
+      Effect.map(
+        ([snapshot, catalog]) =>
+          snapshot.models.find((model) => model.aliases?.includes(ANTIGRAVITY_DEFAULT_MODEL))
+            ?.slug ?? catalog?.defaultChatModel,
+      ),
+    );
     const orchestrationAdapter = yield* makeAntigravityAdapterV2({
       instanceId,
       selfInvocation,
