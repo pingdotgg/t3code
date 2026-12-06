@@ -1150,6 +1150,55 @@ describe("AcpAdapterV2", () => {
       assert.equal(promptOrdinal, 2, "continuation turn must not dispatch session/prompt");
     }).pipe(Effect.provide(layerTest)),
   );
+  it.live("switches models in session without an ACP model option when the flavor does", () =>
+    Effect.gen(function* () {
+      const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const openWith = (switchesModelItself: boolean) =>
+        Effect.gen(function* () {
+          const instanceId = ProviderInstanceId.make(
+            `acp-test-model-switch-${switchesModelItself}`,
+          );
+          const adapter = yield* makeAcpAdapterV2({
+            instanceId,
+            selfInvocation: yield* resolveSelfInvocation(),
+            flavor: {
+              driver: ACP_TEST_DRIVER,
+              capabilities: AcpProviderCapabilitiesV2,
+              ...(switchesModelItself
+                ? {
+                    switchesModelItself: true,
+                    applyModelSelection: () => Effect.succeed(undefined),
+                  }
+                : {}),
+              makeRuntime: makeMockRuntime({
+                childProcessSpawner,
+                mockAgentPath: yield* bundledMockAgentPath,
+                environment: {
+                  T3_ACP_OMIT_MODEL_OPTIONS: "1",
+                  T3_ACP_OMIT_INITIALIZE_MODEL_STATE: "1",
+                },
+              }),
+            },
+          });
+          const runtime = yield* adapter.openSession({
+            threadId: ThreadId.make(`thread-acp-model-switch-${switchesModelItself}`),
+            providerSessionId: ProviderSessionId.make(
+              `provider-session-acp-model-switch-${switchesModelItself}`,
+            ),
+            modelSelection: { instanceId, model: "default" },
+            runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+              runtimeMode: "full-access",
+              interactionMode: "default",
+              cwd: process.cwd(),
+            }),
+          });
+          return runtime.providerSession.capabilities.sessions.supportsModelSwitchInSession;
+        });
+      // An agent that offers no model option cannot switch, unless the flavor switches itself.
+      assert.isFalse(yield* openWith(false));
+      assert.isTrue(yield* openWith(true));
+    }).pipe(Effect.provide(layerTest)),
+  );
   it.live("fails an end_turn the outcome check rejects and restarts before the next turn", () =>
     Effect.gen(function* () {
       const checking = yield* Deferred.make<void>();

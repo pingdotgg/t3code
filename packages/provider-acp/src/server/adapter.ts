@@ -580,6 +580,12 @@ export interface AcpAdapterV2Flavor {
   readonly modelOptionArrivesLate?: boolean;
   /** Reopen a session with `session/resume` when the agent offers both it and `session/load`. */
   readonly preferResumeSession?: boolean;
+  /**
+   * `applyModelSelection` switches the session's model without an ACP model
+   * option (context-agent asks its app over HTTP), so in-session switching does
+   * not depend on the agent advertising one.
+   */
+  readonly switchesModelItself?: true;
   readonly getModelContextWindow?: (
     selection: ModelSelection,
     session: AcpSessionRuntime.AcpSessionRuntimeStartResult,
@@ -1170,7 +1176,7 @@ function isCompactCommand(message: ProviderAdapter.ProviderAdapterV2TurnMessage)
 function negotiatedCapabilities(
   base: OrchestrationV2ProviderCapabilities,
   started: AcpSessionRuntime.AcpSessionRuntimeStartResult,
-  modelOptionArrivesLate: boolean,
+  switchesWithoutSetupOption: boolean,
   forksFromTurn: boolean,
   steersWithPrompt: boolean,
 ): OrchestrationV2ProviderCapabilities {
@@ -1178,7 +1184,7 @@ function negotiatedCapabilities(
   const session = agent.sessionCapabilities;
   const setup = started.sessionSetupResult;
   const canSwitchModel =
-    modelOptionArrivesLate || canSwitchModelInSession(setup.configOptions, setup.models);
+    switchesWithoutSetupOption || canSwitchModelInSession(setup.configOptions, setup.models);
   const canLoad = agent.loadSession === true;
   const canFork = session?.fork != null;
   return {
@@ -9983,7 +9989,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         const capabilities = negotiatedCapabilities(
           yield* readCapabilities,
           started,
-          flavor.modelOptionArrivesLate === true,
+          flavor.modelOptionArrivesLate === true || flavor.switchesModelItself === true,
           flavor.forkFromTurn?.supported(started.initializeResult) === true,
           steersWithPrompt,
         );
