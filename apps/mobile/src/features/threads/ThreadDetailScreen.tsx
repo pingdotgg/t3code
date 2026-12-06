@@ -167,6 +167,7 @@ import { scopedThreadKey } from "../../lib/scopedEntities";
 import {
   finishThreadMessageJump,
   pendingThreadMessageJump,
+  requestThreadMessageJump,
   subscribeThreadMessageJump,
 } from "./threadMessageJump";
 import {
@@ -957,8 +958,16 @@ function ThreadDetailBody(
     return null;
   })();
   const showWorkingControl = floatingStatus !== null;
+  const latestResponse = props.selectedThreadFeed.findLast(
+    (entry) => entry.type === "message" && entry.message.role === "assistant",
+  );
+  const responseStartMessageId =
+    !props.draftMode && contentPresentationKind === "ready" && latestResponse?.type === "message"
+      ? latestResponse.message.id
+      : null;
   const showFloatingStatus =
     showWorkingControl ||
+    responseStartMessageId !== null ||
     queuedCount > 0 ||
     agentsSegment !== null ||
     devicePreviewCount > 0 ||
@@ -1751,6 +1760,14 @@ function ThreadDetailBody(
                     }
                     showScrollToEnd={showScrollToEndButton}
                     onScrollToEnd={handleScrollToEnd}
+                    onResponseStart={
+                      responseStartMessageId === null
+                        ? null
+                        : () => {
+                            void Haptics.selectionAsync();
+                            requestThreadMessageJump(selectedThreadKey, responseStartMessageId);
+                          }
+                    }
                     agents={agentsSegment}
                     onOpenAgents={() => {
                       Keyboard.dismiss();
