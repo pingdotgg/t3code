@@ -2059,14 +2059,15 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     );
   });
 
-  // Runs apart from the fetch, which a pull waits for. A repack that fails would fail again on
-  // every poll and can leave its unfinished pack behind each time, so it waits a day.
-  const repackFetchedObjectsWhenDue = Effect.fn("GitVcsDriver.repackFetchedObjectsWhenDue")(
+  // Runs apart from the status that schedules it, which only needs the fetched refs. A repack
+  // that fails would fail again on every poll and can leave its unfinished pack behind each
+  // time, so it waits a day.
+  const scheduleFetchedObjectsRepack = Effect.fn("GitVcsDriver.scheduleFetchedObjectsRepack")(
     function* (gitCommonDir: string) {
       const notBefore = fetchedObjectsRepackNotBefore.get(gitCommonDir) ?? 0;
       if ((yield* Clock.currentTimeMillis) < notBefore) return;
       yield* deferFetchedObjectsRepack(gitCommonDir, FETCHED_OBJECTS_REPACK_INTERVAL);
-      const repack = yield* repackFetchedObjects(gitCommonDir).pipe(
+      yield* repackFetchedObjects(gitCommonDir).pipe(
         fetchedObjectsRepacks.withPermits(1),
         Effect.catch((error) =>
           deferFetchedObjectsRepack(gitCommonDir, FETCHED_OBJECTS_REPACK_FAILURE_COOLDOWN).pipe(
@@ -2075,9 +2076,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             ),
           ),
         ),
-        Effect.forkIn(serviceScope),
+        Effect.forkIn(serviceScope, { startImmediately: false, uninterruptible: false }),
       );
-      yield* Fiber.await(repack);
     },
   );
 
@@ -2363,9 +2363,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       );
       return;
     }
-    yield* repackFetchedObjectsWhenDue(gitCommonDir).pipe(
-      Effect.timeoutOption(STATUS_UPSTREAM_REFRESH_TIMEOUT),
-    );
+    yield* scheduleFetchedObjectsRepack(gitCommonDir);
   });
 
   const resolveGitCommonDirOutput = Effect.fn("resolveGitCommonDirOutput")(function* (
