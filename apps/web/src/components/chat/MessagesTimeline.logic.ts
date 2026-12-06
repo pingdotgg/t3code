@@ -109,7 +109,6 @@ import {
 } from "./timelineSlashCommands";
 
 export {
-  deriveTurns,
   timelineEntryStartsResponse,
   type TimelineTurn,
   type TimelineTurnContinuation,
