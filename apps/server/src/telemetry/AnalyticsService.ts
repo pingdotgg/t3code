@@ -8,13 +8,17 @@ import * as ConfigProvider from "effect/ConfigProvider";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Random from "effect/Random";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
+import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
@@ -178,8 +182,45 @@ export const make = Effect.gen(function* () {
   });
   const httpClient = yield* HttpClient.HttpClient;
   const serverConfig = yield* ServerConfig.ServerConfig;
-  const { distinctId, installId } = yield* getTelemetryIdentity;
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
   const crypto = yield* SecureRandom.SecureRandom;
+  const serviceScope = yield* Scope.Scope;
+  type TelemetryIdentity = Effect.Success<typeof getTelemetryIdentity>;
+  const identityRef = yield* Ref.make<Deferred.Deferred<TelemetryIdentity> | undefined>(undefined);
+  // Defer reading or creating the install ID file until telemetry is actually enabled.
+  // Running the single-flight load in the service scope keeps persistence atomic across caller interruptions.
+  const telemetryIdentity = Effect.uninterruptibleMask((restore) =>
+    Effect.gen(function* () {
+      const existing = yield* Ref.get(identityRef);
+      if (existing !== undefined) {
+        return yield* restore(Deferred.await(existing));
+      }
+      const created = yield* Deferred.make<TelemetryIdentity>();
+      const [deferred, shouldStart] = yield* Ref.modify(
+        identityRef,
+        (
+          current,
+        ): readonly [
+          readonly [Deferred.Deferred<TelemetryIdentity>, boolean],
+          Deferred.Deferred<TelemetryIdentity>,
+        ] => (current !== undefined ? [[current, false], current] : [[created, true], created]),
+      );
+      if (shouldStart) {
+        const fiber = yield* getTelemetryIdentity.pipe(
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+          Effect.provideService(Path.Path, path),
+          Effect.provideService(ServerConfig.ServerConfig, serverConfig),
+          Effect.provideService(SecureRandom.SecureRandom, crypto),
+          Effect.forkIn(serviceScope),
+        );
+        fiber.addObserver((exit) => {
+          Deferred.doneUnsafe(deferred, exit);
+        });
+      }
+      return yield* restore(Deferred.await(deferred));
+    }),
+  );
   const bufferRef = yield* Ref.make<ReadonlyArray<BufferedAnalyticsEvent>>([]);
   const deliveryRef = yield* Ref.make<DeliveryState>({
     failedBatch: [],
@@ -237,7 +278,9 @@ export const make = Effect.gen(function* () {
   const sendBatch = Effect.fn("AnalyticsService.sendBatch")(function* (
     events: ReadonlyArray<BufferedAnalyticsEvent>,
   ) {
-    if (!(yield* telemetryEnabled) || !distinctId) return;
+    if (!(yield* telemetryEnabled)) return;
+    const { distinctId, installId } = yield* telemetryIdentity;
+    if (!distinctId) return;
 
     const payload = {
       api_key: telemetryConfig.ingestKey,
@@ -360,7 +403,9 @@ export const make = Effect.gen(function* () {
 
   const record: AnalyticsService["Service"]["record"] = Effect.fn("AnalyticsService.record")(
     function* (event, properties, options) {
-      if (!(yield* telemetryEnabled) || !distinctId) return false;
+      if (!(yield* telemetryEnabled)) return false;
+      const { distinctId } = yield* telemetryIdentity;
+      if (!distinctId) return false;
 
       // Catch Node UUID defects too; best-effort telemetry drops events without UUIDs.
       const uuid = yield* Effect.exit(crypto.uuidV7());
@@ -387,20 +432,37 @@ export const make = Effect.gen(function* () {
   )((owners, observedBy) =>
     Effect.forEach(
       owners,
-      ({ source, ownerId }) =>
-        Ref.modify(recordedOwnersRef, (recorded) => {
-          const key = `${source}:${ownerId}`;
-          const seen = recorded[observedBy];
-          return seen.has(key) || seen.size >= MAX_RECORDED_OWNERS
-            ? [false, recorded]
-            : [true, { ...recorded, [observedBy]: new Set(seen).add(key) }];
-        }).pipe(
-          Effect.flatMap((isNew) =>
-            isNew
-              ? record("install.owner_observed", { ownerSource: source, ownerId, observedBy })
-              : Effect.void,
+      ({ source, ownerId }) => {
+        const key = `${source}:${ownerId}`;
+        return Effect.uninterruptibleMask((restore) =>
+          Ref.modify(recordedOwnersRef, (recorded) => {
+            const seen = recorded[observedBy];
+            return seen.has(key) || seen.size >= MAX_RECORDED_OWNERS
+              ? [false, recorded]
+              : [true, { ...recorded, [observedBy]: new Set(seen).add(key) }];
+          }).pipe(
+            Effect.flatMap((isNew) =>
+              isNew
+                ? restore(
+                    record("install.owner_observed", {
+                      ownerSource: source,
+                      ownerId,
+                      observedBy,
+                    }),
+                  ).pipe(
+                    Effect.onInterrupt(() =>
+                      Ref.update(recordedOwnersRef, (recorded) => {
+                        const next = new Set(recorded[observedBy]);
+                        next.delete(key);
+                        return { ...recorded, [observedBy]: next };
+                      }),
+                    ),
+                  )
+                : Effect.void,
+            ),
           ),
-        ),
+        );
+      },
       { discard: true },
     ),
   );
