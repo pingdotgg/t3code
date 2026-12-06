@@ -18,6 +18,8 @@ import * as PubSub from "effect/PubSub";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
+import { ContextAgentDriver } from "@t3tools/provider-context-agent/server";
+
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as ServerSettingsService from "../serverSettings.ts";
@@ -142,10 +144,14 @@ export function attentionFor(
   };
 }
 
-/** Events after which a thread may start or stop being followed: its Goal, or where it is kept. */
+/**
+ * Events after which a thread may start or stop being followed: a context-agent Goal set, or where
+ * the thread is kept. Other providers' and Goal-less updates, most of them, read nothing.
+ */
 const changesFollowing = (event: OrchestrationV2DomainEvent) =>
-  event.type === "provider-thread.updated" ||
-  event.type === "thread.created" ||
+  (event.type === "provider-thread.updated" &&
+    event.payload.driver === ContextAgentDriver.driverKind &&
+    event.payload.goal != null) ||
   event.type === "thread.archived" ||
   event.type === "thread.unarchived" ||
   event.type === "thread.deleted" ||
@@ -279,6 +285,13 @@ const make = Effect.gen(function* () {
       if (isUserSettle(event)) settledByUser.add(event.threadId);
       else if (event.type === "thread.unsettled" || event.type === "thread.unarchived") {
         settledByUser.delete(event.threadId);
+      }
+      // A Goal's updates go on while it runs; one already followed needs no read.
+      if (
+        event.type === "provider-thread.updated" &&
+        FiberMap.hasUnsafe(following, event.threadId)
+      ) {
+        return Effect.void;
       }
       return changesFollowing(event) || isUserSettle(event)
         ? consider(event.threadId, orchestrator.getThreadShell(event.threadId))
