@@ -165,6 +165,14 @@ export function applyDeviceSnapshot(
   const deviceFor = (session: DeviceServiceState["sessions"][number]) =>
     state.devices.find((entry) => entry.hostId === session.hostId && entry.id === session.deviceId);
 
+  const previous = deviceSessionBaselines.get(environmentId);
+  // Record the baseline before closing ended floats: closing the last floating device
+  // synchronously stops watching and deletes this baseline via `usePreviewMiniPlayerStore`.
+  deviceSessionBaselines.set(
+    environmentId,
+    new Set(state.sessions.filter((session) => deviceFor(session) !== undefined).map(sessionKey)),
+  );
+
   const miniPlayer = usePreviewMiniPlayerStore.getState();
   for (const [threadKey, entry] of Object.entries(miniPlayer.byThreadKey)) {
     if (entry.source.kind !== "device") continue;
@@ -173,11 +181,6 @@ export function applyDeviceSnapshot(
       miniPlayer.close(ref);
   }
 
-  const previous = deviceSessionBaselines.get(environmentId);
-  deviceSessionBaselines.set(
-    environmentId,
-    new Set(state.sessions.filter((session) => deviceFor(session) !== undefined).map(sessionKey)),
-  );
   if (!previous || options.sheetLayout) return;
   for (const session of state.sessions) {
     if (previous.has(sessionKey(session))) continue;

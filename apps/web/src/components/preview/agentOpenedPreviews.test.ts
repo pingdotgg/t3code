@@ -736,4 +736,92 @@ describe("startEnvironmentDeviceWatches", () => {
     stop();
     registry.dispose();
   });
+
+  it("keeps the baseline cleared when a snapshot closes the last floating device", () => {
+    setup();
+    const otherRef = scopeThreadRef(ref.environmentId, ThreadId.make("thread-2"));
+    const otherSession = { ...session, threadId: otherRef.threadId };
+    const floatingSource = {
+      kind: "device",
+      hostId: "local",
+      deviceId: "pixel",
+      platform: "android",
+      name: "Pixel 8",
+    } as const;
+    const registry = AtomRegistry.make();
+    const connectedEnvironmentIdsAtom = Atom.make<ReadonlyArray<EnvironmentId>>([
+      ref.environmentId,
+    ]).pipe(Atom.keepAlive);
+    const serverConfigsAtom = Atom.make<ReadonlyMap<EnvironmentId, ServerConfig>>(
+      new Map([
+        [
+          ref.environmentId,
+          configWithDeviceSettings({
+            enableDeviceSupport: true,
+            enableAgentDeviceAccess: false,
+          }),
+        ],
+      ]),
+    ).pipe(Atom.keepAlive);
+
+    const active = new Set<EnvironmentId>();
+    const watchEnvironment = vi.fn((environmentId: EnvironmentId) => {
+      active.add(environmentId);
+      return () => {
+        active.delete(environmentId);
+      };
+    });
+
+    const stop = startEnvironmentDeviceWatches({
+      registry,
+      connectedEnvironmentIdsAtom,
+      serverConfigsAtom,
+      watchEnvironment,
+    });
+
+    usePreviewMiniPlayerStore.getState().open(ref, floatingSource);
+    expect([...active]).toEqual([ref.environmentId]);
+    applyDeviceSnapshot(ref.environmentId, deviceState({ sessions: [session] }), floating);
+
+    // Ending the last floating session synchronously stops the watch and clears the baseline.
+    applyDeviceSnapshot(ref.environmentId, deviceState({ sessions: [] }), floating);
+    expect(miniPlayerSource()).toBeUndefined();
+    expect([...active]).toEqual([]);
+
+    // Restart watching after a new session was created while inactive: the first snapshot
+    // must establish a fresh baseline instead of diffing against a recreated stale entry.
+    registry.set(
+      serverConfigsAtom,
+      new Map([
+        [
+          ref.environmentId,
+          configWithDeviceSettings({
+            enableDeviceSupport: true,
+            enableAgentDeviceAccess: true,
+          }),
+        ],
+      ]),
+    );
+    expect([...active]).toEqual([ref.environmentId]);
+    expect(watchEnvironment).toHaveBeenCalledTimes(2);
+    applyDeviceSnapshot(ref.environmentId, deviceState({ sessions: [otherSession] }), floating);
+    expect(
+      usePreviewMiniPlayerStore.getState().byThreadKey[scopedThreadKey(otherRef)],
+    ).toBeUndefined();
+
+    // Subsequent sessions after the fresh baseline still reveal normally.
+    const thirdRef = scopeThreadRef(ref.environmentId, ThreadId.make("thread-3"));
+    const thirdSession = { ...session, threadId: thirdRef.threadId };
+    applyDeviceSnapshot(
+      ref.environmentId,
+      deviceState({ sessions: [otherSession, thirdSession] }),
+      floating,
+    );
+    expect(
+      usePreviewMiniPlayerStore.getState().byThreadKey[scopedThreadKey(thirdRef)]?.source,
+    ).toMatchObject({ kind: "device", deviceId: "pixel" });
+
+    stop();
+    registry.dispose();
+  });
 });
