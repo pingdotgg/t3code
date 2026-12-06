@@ -1929,16 +1929,14 @@ function RunFoldRow({
   rowSizing,
   iconColor,
   pausedLabel,
-  themeAppearance,
 }: {
   entry: Extract<ThreadFeedEntry, { type: "run-fold" }>;
   environmentId: EnvironmentId;
   threadId: ThreadId;
-  onToggle: (runId: RunId, live: boolean, rowId: string) => void;
+  onToggle: (runId: RunId, rowId: string) => void;
   rowSizing: ReturnType<typeof deriveThreadWorkLogSizing>;
   iconColor: ColorValue;
   pausedLabel: string | null;
-  themeAppearance: "light" | "dark";
 }) {
   const gt = useGT();
   const loadWork = useAtomCommand(threadEnvironment.loadEarlierHistory, { reportFailure: false });
@@ -1966,33 +1964,8 @@ function RunFoldRow({
   const toggle = () => {
     setFailed(false);
     if (error && entry.expanded) load();
-    else onToggle(entry.runId, entry.workingSince !== undefined, entry.id);
+    else onToggle(entry.runId, entry.id);
   };
-
-  if (
-    entry.workingSince === undefined &&
-    !entry.failed &&
-    !entry.interrupted &&
-    !anchorsKey &&
-    entry.activitySummary
-  ) {
-    return (
-      <View className="min-w-0 flex-1">
-        <ThreadWorkGroupToggle
-          rowSizing={rowSizing}
-          expanded={entry.expanded}
-          hiddenCount={entry.activitySummary.count}
-          iconSubtleColor={iconColor}
-          summary={entry.activitySummary.label}
-          summaryKind={entry.activitySummary.kind}
-          themeAppearance={themeAppearance}
-          hasFailure={entry.activitySummary.hasFailure}
-          shimmer={false}
-          onToggle={toggle}
-        />
-      </View>
-    );
-  }
 
   const minHeight = Math.max(TURN_FOLD_HEIGHT - 7, rowSizing.estimatedRowHeight);
   const isLiveWorking = entry.workingSince !== undefined && error === null;
@@ -2107,7 +2080,7 @@ function renderFeedEntry(
     readonly onToggleWorkGroup: (groupId: string, anchorKey?: string) => void;
     readonly onToggleWorkRow: (rowId: string, anchorKey?: string) => void;
     readonly onToggleUserMessage: (rowId: string, anchorKey: string) => void;
-    readonly onToggleTurnFold: (runId: RunId, live: boolean, rowId: string) => void;
+    readonly onToggleTurnFold: (runId: RunId, rowId: string) => void;
     readonly preserveDisclosurePosition: (rowId: string) => void;
     readonly onPressPreview: (source: FilePreviewSource) => void;
     readonly onPlaybackStart: () => void;
@@ -2200,7 +2173,6 @@ function renderFeedEntry(
           rowSizing={props.workRowSizing}
           iconColor={iconSubtleColor}
           pausedLabel={props.activityPauseLabel}
-          themeAppearance={props.themeAppearance}
         />
         {props.worktreeSetup && entry.id === props.setupFoldRowId ? (
           <WorktreeSetupFoldChip
@@ -4232,33 +4204,13 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     onToggleWorkRow(rowId, anchorKey);
   };
 
-  const onToggleTurnFold = (runId: RunId, live: boolean, rowId: string) => {
+  const onToggleTurnFold = (runId: RunId, rowId: string) => {
     preserveDisclosurePosition(rowId);
-    const thoughtGroupId = `thought:${runId}`;
-    const thoughtAlreadySplit = presentedFeed.some(
-      (entry) => entry.type === "work-toggle" && entry.groupId === thoughtGroupId,
-    );
     setInteractionState((current) => {
       const next = new Set(current.expandedTurnIds);
-      const expanding = !next.has(runId);
-      if (expanding) {
-        next.add(runId);
-      } else {
-        next.delete(runId);
-      }
-      if (!live || thoughtAlreadySplit) {
-        return { ...current, expandedTurnIds: next };
-      }
-      // Preserve open state only before the thought splits out into its own independent row.
-      const expandedWorkGroups = { ...current.expandedWorkGroups };
-      if (expanding) {
-        if (expandedWorkGroups[thoughtGroupId] === undefined) {
-          expandedWorkGroups[thoughtGroupId] = true;
-        }
-      } else {
-        delete expandedWorkGroups[thoughtGroupId];
-      }
-      return { ...current, expandedTurnIds: next, expandedWorkGroups };
+      if (next.has(runId)) next.delete(runId);
+      else next.add(runId);
+      return { ...current, expandedTurnIds: next };
     });
   };
 
@@ -4286,15 +4238,6 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     switch (entry.type) {
       case "run-fold":
         if (entry.expanded && entry.deferredWorkItemIds?.length) return undefined;
-        if (
-          entry.workingSince === undefined &&
-          !entry.failed &&
-          !entry.interrupted &&
-          !entry.deferredWorkItemIds?.length &&
-          entry.activitySummary
-        ) {
-          return resolveThreadFeedFixedItemSize("work-toggle");
-        }
         return resolveThreadFeedFixedItemSize(entry.type);
       case "work-toggle":
         return entry.currentOperation && activityPauseLabel === null

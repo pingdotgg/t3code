@@ -25,6 +25,7 @@ import {
   threadFeedCompactionLabels,
   createThreadFeedCache,
   deriveThreadFeedPresentation,
+  intentHeadline,
   messageFoldRunId,
   runningPlanStep,
   type ThreadFeedCache,
@@ -508,18 +509,10 @@ describe("buildThreadFeed", () => {
       );
     const rows = present(items);
     expect(rows).toMatchObject([
-      {
-        type: "work-toggle",
-        expanded: false,
-        summary: "Thought process",
-        summaryKind: "reasoning",
-      },
-      { type: "run-fold", expanded: false, label: "Worked" },
+      { type: "run-fold", expanded: false, label: "Worked · changed 2 files" },
     ]);
-    const expanded = present(items, new Set([runId]), new Set([`thought:${runId}`]));
+    const expanded = present(items, new Set([runId]));
     expect(expanded[0]).toMatchObject({ id: rows[0]?.id, expanded: true });
-    const toolFold = expanded.find((row) => row.type === "run-fold");
-    expect(toolFold).toMatchObject({ id: rows[1]?.id, expanded: true });
     const activities = expanded.flatMap((row) =>
       row.type === "activity-group" ? row.activities : [],
     );
@@ -728,7 +721,7 @@ describe("buildThreadFeed", () => {
     const activity = buildThreadFeed([projected(item, 0)]).flatMap((entry) =>
       entry.type === "activity-group" ? entry.activities : [],
     )[0]!;
-    expect(workEntryRowLabel(activity.workEntry)).toBe("src/a.ts +2 more");
+    expect(workEntryRowLabel(activity.workEntry)).toBe("a.ts +2 more");
     expect(summarizeToolGroup([activity.workEntry]).summary).toBe("Changed 3 files");
   });
 
@@ -760,7 +753,7 @@ describe("buildThreadFeed", () => {
     );
     expect(presented.find((entry) => entry.type === "run-fold")).toMatchObject({
       label: "Working",
-      currentOperation: "Running command",
+      currentOperation: "Running a command",
       workingSince: "2026-06-20T00:00:01.000Z",
     });
   });
@@ -1496,7 +1489,7 @@ describe("buildThreadFeed", () => {
     expect(presented.find((entry) => entry.type === "run-fold")).toMatchObject({
       id: "run-fold:runless:message-user:live",
       label: "Working",
-      currentOperation: "Running vp",
+      currentOperation: "Running a command",
       workingSince: startedAt,
     });
     expect(presented.some((entry) => entry.type === "thinking")).toBe(false);
@@ -1970,7 +1963,6 @@ describe("subagent continued by a later turn", () => {
     const settled = present(false);
     expect(settled.map((entry) => entry.id)).toEqual([
       "prompt-1",
-      `work-toggle:thought:${runId}`,
       `run-fold:${runId}`,
       "answer-1",
       "prompt-2",
@@ -1980,9 +1972,9 @@ describe("subagent continued by a later turn", () => {
       "closing-2",
     ]);
     const live = present(true);
-    // Finished work keeps its settled row; the live row times the whole run below it.
+    // Earlier blocks keep their settled rows; the live row stands for the current block.
     expect(live.map((entry) => entry.id)).toEqual([
-      ...settled.slice(0, -1).map((entry) => entry.id),
+      ...settled.slice(0, -2).map((entry) => entry.id),
       `run-fold:${run2}:live`,
     ]);
     expect(live.filter((entry) => entry.type === "run-fold" && entry.workingSince)).toMatchObject([
@@ -2001,8 +1993,9 @@ describe("subagent continued by a later turn", () => {
       ).find((entry) => entry.id === `run-fold:${run2}:live`);
 
     expect(live(items.length - 3)).toMatchObject({ currentOperation: "Thinking", runId: run2 });
+    // The agent's latest progress note names what it is doing.
     expect(live(items.length - 2)).toMatchObject({
-      currentOperation: "Thinking",
+      currentOperation: "Answer answer-2",
       runId: `${run2}:after:answer-2`,
     });
   });
@@ -2081,7 +2074,7 @@ it("uses one live fold after a steer and preserves the preceding reasoning detai
     expect(live).toMatchObject([
       items.at(-1)!.type === "reasoning"
         ? { label: "Working" }
-        : { currentOperation: "Running vp" },
+        : { currentOperation: "Running a command" },
     ]);
     expect(rendered.some((row) => row.type === "thinking")).toBe(false);
   }
@@ -2228,9 +2221,8 @@ describe("streamed feed updates", () => {
         useCache ? cache : undefined,
       );
     const liveWork = present([prompt, workBefore]);
-    expect(liveWork.map(({ type }) => type)).toEqual(["message", "run-fold", "run-fold"]);
-    expect(liveWork[1]).not.toHaveProperty("workingSince");
-    expect(liveWork[2]).toMatchObject({ workingSince: at(1) });
+    expect(liveWork.map(({ type }) => type)).toEqual(["message", "run-fold"]);
+    expect(liveWork[1]).toMatchObject({ workingSince: at(1) });
 
     const taggedStreaming = present([prompt, workBefore, projected(tagged, 2)]);
     expect(taggedStreaming.map(({ type }) => type)).toEqual([
@@ -2239,8 +2231,12 @@ describe("streamed feed updates", () => {
       "message",
       "run-fold",
     ]);
-    expect(taggedStreaming[1]?.id).toBe(liveWork[1]?.id);
-    expect(taggedStreaming[3]).toMatchObject({ quiet: true, workingSince: at(1) });
+    expect(taggedStreaming[1]).not.toHaveProperty("workingSince");
+    expect(taggedStreaming[3]).toMatchObject({
+      id: liveWork[1]?.id,
+      quiet: true,
+      workingSince: at(1),
+    });
     expect(taggedStreaming[2]).toMatchObject({
       message: { text: tagged.text, streaming: true },
     });
@@ -2254,7 +2250,7 @@ describe("streamed feed updates", () => {
     expect(between.filter((row) => row.type === "run-fold" && row.workingSince)).toHaveLength(1);
 
     const untaggedStreaming = present([...beforeUntagged, projected(untagged, 4)]);
-    expect(untaggedStreaming[3]?.id).toBe(between[3]?.id);
+    expect(untaggedStreaming.at(-1)?.id).toBe(between.at(-1)?.id);
     expect(untaggedStreaming[4]).toMatchObject({
       message: { text: untagged.text, streaming: true },
     });
@@ -2313,7 +2309,7 @@ describe("streamed feed updates", () => {
     expect(announced[2]).toMatchObject({ workingSince: at(1) });
     expect(working[2]).toMatchObject({
       id: announced[2]?.id,
-      currentOperation: "Running git",
+      currentOperation: "Checking the project.",
       workingSince: at(1),
     });
   });
@@ -2361,12 +2357,12 @@ describe("streamed feed updates", () => {
       rows.filter((row) => row.type === "run-fold" && row.workingSince);
     const initial = present(input);
     const firstFocus = focused(initial);
-    expect(firstFocus).toMatchObject([{ currentOperation: "Running git" }]);
+    expect(firstFocus).toMatchObject([{ currentOperation: "I found the cause." }]);
 
     const both = [...input, search];
     const concurrent = present(both);
     expect(focused(concurrent)).toMatchObject([
-      { id: firstFocus[0]?.id, currentOperation: "Running rg and 1 more" },
+      { id: firstFocus[0]?.id, currentOperation: "I found the cause." },
     ]);
 
     const settledSearch = projected(
@@ -2376,14 +2372,10 @@ describe("streamed feed updates", () => {
     const searchFinished = [...input, settledSearch];
     const final = present(searchFinished);
     expect(focused(final)).toMatchObject([
-      { id: firstFocus[0]?.id, currentOperation: "Running git" },
+      { id: firstFocus[0]?.id, currentOperation: "I found the cause." },
     ]);
-    // The finished search gains a summary row above the live row, which keeps its key.
-    expect(final.map((row) => row.id)).toEqual([
-      ...concurrent.slice(0, -1).map((row) => row.id),
-      expect.stringMatching(/^run-fold:(?!.*:live$)/u),
-      firstFocus[0]?.id,
-    ]);
+    // The live row stays the block's only disclosure and keeps its key as work settles.
+    expect(final.map((row) => row.id)).toEqual(concurrent.map((row) => row.id));
     expect(final.map(({ id, type }) => ({ id, type }))).toEqual(
       present(searchFinished, false).map(({ id, type }) => ({ id, type })),
     );
@@ -2409,8 +2401,8 @@ describe("streamed feed updates", () => {
       return rendered.find((row) => row.type === "run-fold");
     };
     expect(label("vp test run suite.test.ts")).toMatchObject({ currentOperation: "Running tests" });
-    expect(label("vp test --help")).toMatchObject({ currentOperation: "Running vp" });
-    expect(label("find src -delete")).toMatchObject({ currentOperation: "Running find" });
+    expect(label("vp test --help")).toMatchObject({ currentOperation: "Running a command" });
+    expect(label("find src -delete")).toMatchObject({ currentOperation: "Running a command" });
   });
 
   it("shows a running read and keeps its eventual failure available on demand", () => {
@@ -2434,7 +2426,7 @@ describe("streamed feed updates", () => {
         new Set(),
         settled ? null : at(1),
       );
-    expect(view(false)).toMatchObject([{ currentOperation: "Running cat" }]);
+    expect(view(false)).toMatchObject([{ currentOperation: "Reading files" }]);
     expect(view(true)).toMatchObject([{ type: "run-fold" }]);
     expect(view(true, true)[1]).toMatchObject({
       activities: [{ status: "failure", projectedItem: { sourceItemId: reading.id } }],
@@ -2472,18 +2464,8 @@ describe("streamed feed updates", () => {
     ];
     const feed = buildThreadFeed(items);
     const collapsed = deriveThreadFeedPresentation(feed, null, new Set());
-    expect(collapsed.map((row) => row.type)).toEqual([
-      "message",
-      "run-fold",
-      "work-toggle",
-      "message",
-    ]);
-    const expanded = deriveThreadFeedPresentation(
-      feed,
-      null,
-      new Set([runs[0]]),
-      new Set([`thought:${runs[0]}`]),
-    );
+    expect(collapsed.map((row) => row.type)).toEqual(["message", "run-fold", "message"]);
+    const expanded = deriveThreadFeedPresentation(feed, null, new Set([runs[0]]));
     expect(expanded[1]).toMatchObject({ id: collapsed[1]?.id, expanded: true });
     const details = expanded.flatMap((row) =>
       row.type === "activity-group" ? row.activities : [],
@@ -2839,13 +2821,15 @@ it.each([
       );
     const prompt = userMessage(startedAt);
     const working = present([prompt, first, runningGit, thought]);
-    expect(working.at(-1)).toMatchObject({ type: "run-fold", currentOperation: "Running git" });
+    expect(working.at(-1)).toMatchObject({
+      type: "run-fold",
+      currentOperation: "Considering whether to invoke another capability.",
+    });
     const streaming = present([prompt, first, git, thought, runningUpdate]);
     expect(streaming.map((row) => row.type)).toEqual([
       "message",
       "message",
       "run-fold",
-      "work-toggle",
       "message",
       "run-fold",
     ]);
@@ -2860,22 +2844,21 @@ it.each([
       "message",
       "message",
       "run-fold",
-      "work-toggle",
       "message",
       "run-fold",
       "message",
     ]);
-    expect(reopened[2]).toMatchObject({ activitySummary: { label: "Ran 1 command" } });
-    expect(reopened[3]).toMatchObject({ summary: "Thought process", summaryKind: "reasoning" });
-    expect(reopened[4]?.id).toBe(streaming.at(-2)?.id);
-    expect(reopened[5]).toMatchObject({ activitySummary: { label: "Explored 1 file" } });
+    expect(reopened[2]).toMatchObject({ label: expect.stringMatching(/^Worked/u) });
+    expect(reopened[3]?.id).toBe(streaming.at(-2)?.id);
+    expect(reopened[4]).toMatchObject({ label: expect.stringMatching(/^Worked/u) });
     const expanded = present(settledItems, true, new Set([runId]));
+    // Thoughts sit in the expanded detail, in order with the work they led to.
     expect(expanded.map((row) => row.type)).toEqual([
       "message",
       "message",
       "run-fold",
       "activity-group",
-      "work-toggle",
+      "activity-group",
       "message",
       "run-fold",
       "message",
@@ -2906,8 +2889,12 @@ it("keeps provider reasoning behind disclosure while preserving its detail", () 
     at,
   );
   expect(rows.map((row) => row.type)).toEqual(["message", "run-fold"]);
-  expect(rows[1]).toMatchObject({ label: "Working", workingSince: at });
-  expect(rows[1]).not.toHaveProperty("currentOperation");
+  // A streaming thought's finished headline names the live row; its body stays in the detail.
+  expect(rows[1]).toMatchObject({
+    label: "Working",
+    workingSince: at,
+    currentOperation: "Considering the pending approval",
+  });
   const expanded = deriveThreadFeedPresentation(
     feed,
     { runId, status: "running", startedAt: at, completedAt: null },
@@ -3004,40 +2991,7 @@ it("marks interrupted run-fold labels when closed by a run_interrupt_result or s
   });
 });
 
-it("propagates tool failure state onto run-fold activitySummary.hasFailure", () => {
-  const startedAt = "2026-06-20T00:00:01.000Z";
-  const endedAt = "2026-06-20T00:00:05.000Z";
-  const succeeded = deriveThreadFeedPresentation(
-    buildThreadFeed([
-      projected(userMessage(startedAt), 0),
-      projected(command(endedAt), 1),
-      projected(assistantMessage(endedAt), 2),
-    ]),
-    { runId, status: "completed", startedAt, completedAt: endedAt },
-    new Set(),
-  );
-  expect(succeeded.find((row) => row.type === "run-fold")).toMatchObject({
-    type: "run-fold",
-    activitySummary: { hasFailure: false },
-  });
-
-  const failedCommand = { ...command(endedAt), status: "failed" as const, exitCode: 1 };
-  const withFailedTool = deriveThreadFeedPresentation(
-    buildThreadFeed([
-      projected(userMessage(startedAt), 0),
-      projected(failedCommand, 1),
-      projected(assistantMessage(endedAt), 2),
-    ]),
-    { runId, status: "completed", startedAt, completedAt: endedAt },
-    new Set(),
-  );
-  expect(withFailedTool.find((row) => row.type === "run-fold")).toMatchObject({
-    type: "run-fold",
-    activitySummary: { hasFailure: true },
-  });
-});
-
-it("labels reasoning-only settled blocks as Thought process and ignores blank thoughts", () => {
+it("labels reasoning-only settled blocks by thinking time and ignores blank thoughts", () => {
   const startedAt = "2026-06-20T00:00:01.000Z";
   const thoughtAt = "2026-06-20T00:00:02.000Z";
   const endAt = "2026-06-20T00:00:03.000Z";
@@ -3071,7 +3025,7 @@ it("labels reasoning-only settled blocks as Thought process and ignores blank th
   expect(thoughtOnly.map((row) => row.type)).toEqual(["message", "run-fold", "message"]);
   expect(thoughtOnly[1]).toMatchObject({
     type: "run-fold",
-    activitySummary: { label: "Thought process", kind: "reasoning", count: 1, hasFailure: false },
+    label: expect.stringMatching(/^Thought for /u),
   });
 
   const blankWithTool = deriveThreadFeedPresentation(
@@ -3087,7 +3041,7 @@ it("labels reasoning-only settled blocks as Thought process and ignores blank th
   expect(blankWithTool.map((row) => row.type)).toEqual(["message", "run-fold", "message"]);
 });
 
-it("splits leading thoughts while live, keeps detail row keys across settle, and drops blank reasoning from tool details", () => {
+it("keeps thoughts in order with tool details while live, keeps detail row keys across settle, and drops blank reasoning", () => {
   const startedAt = "2026-06-20T00:00:01.000Z";
   const thoughtAt = "2026-06-20T00:00:02.000Z";
   const commandAt = "2026-06-20T00:00:03.000Z";
@@ -3148,27 +3102,21 @@ it("splits leading thoughts while live, keeps detail row keys across settle, and
     ]),
     runningRun,
     new Set([runId]),
-    new Set([`thought:${runId}`]),
+    new Set(),
     startedAt,
   );
   expect(liveRows.map((row) => row.type)).toEqual([
     "message",
-    "work-toggle",
-    "activity-group",
     "run-fold",
     "activity-group",
+    "activity-group",
   ]);
-  expect(liveRows[1]).toMatchObject({
-    type: "work-toggle",
-    groupId: `thought:${runId}`,
-    expanded: true,
-    summary: "Thought process",
-  });
+  expect(liveRows[1]).toMatchObject({ workingSince: startedAt, expanded: true });
   expect(liveRows[2]).toMatchObject({
     type: "activity-group",
     id: thoughtDetailId,
   });
-  expect(liveRows[4]).toMatchObject({
+  expect(liveRows[3]).toMatchObject({
     type: "activity-group",
     id: `work-detail:local:thread-1:${runningCommand.id}`,
   });
@@ -3183,28 +3131,27 @@ it("splits leading thoughts while live, keeps detail row keys across settle, and
     ]),
     runningRun,
     new Set([runId]),
-    new Set([`thought:${runId}`]),
+    new Set(),
     startedAt,
   );
   expect(replyingRows.map((row) => row.type)).toEqual([
     "message",
-    "work-toggle",
-    "activity-group",
     "run-fold",
+    "activity-group",
     "activity-group",
     "message",
     "run-fold",
   ]);
   expect(replyingRows.at(-1)).toMatchObject({ type: "run-fold", quiet: true });
   expect(replyingRows[2]?.id).toBe(thoughtDetailId);
-  expect(replyingRows[4]?.id).toBe(`work-detail:local:thread-1:${settledCommand.id}`);
+  expect(replyingRows[3]?.id).toBe(`work-detail:local:thread-1:${settledCommand.id}`);
   expect(
     replyingRows.some((row) => row.id === `work-detail:local:thread-1:${blankThought.id}`),
   ).toBe(false);
 });
 
 // regression: Antigravity reports tools already finished, so nothing is ever "running" to name.
-it("names the live row from the running plan step, then the latest finished step", () => {
+it("names the live row from the running plan step, then the agent's latest thought, then the latest finished step", () => {
   const startedAt = "2026-06-20T00:00:01.000Z";
   const run = { runId, status: "running" as const, startedAt, completedAt: null };
   const thought: OrchestrationV2TurnItem = {
@@ -3249,13 +3196,18 @@ it("names the live row from the running plan step, then the latest finished step
     workingSince: startedAt,
     currentOperation: "Enlarge the phone drawer",
   });
-  expect(live(turn, null)).toMatchObject({ currentOperation: "Ran vp" });
+  // The thought outlives the commands it led to.
+  expect(live(turn, null)).toMatchObject({ currentOperation: "Mapping the drawer layout" });
   expect(live([userMessage(startedAt), ran, thought], null)).toMatchObject({
     currentOperation: "Mapping the drawer layout",
   });
+  // Without a thought, finished work is named in plain language, never by its program.
+  expect(live([userMessage(startedAt), ran], null)).toMatchObject({
+    currentOperation: "Ran a command",
+  });
   // A plan from another run never names this run's work.
   expect(live(turn, { runId: RunId.make("run-0"), text: "Old step" })).toMatchObject({
-    currentOperation: "Ran vp",
+    currentOperation: "Mapping the drawer layout",
   });
   // Claude marks the list item completed and tracks progress only on its steps.
   expect(runningPlanStep([projected({ ...plan, status: "completed" }, 0)])).toEqual({
@@ -3274,7 +3226,9 @@ it("names the live row from the running plan step, then the latest finished step
     ordinal: 3,
     text: "**\nStill reading.",
   };
-  expect(live([...turn, bareHeadline], null)).toMatchObject({ currentOperation: "Ran vp" });
+  expect(live([...turn, bareHeadline], null)).toMatchObject({
+    currentOperation: "Mapping the drawer layout",
+  });
 
   // Once the turn is stopped, no live row stays behind, even with a plan step still open.
   const stopped = deriveThreadFeedPresentation(
@@ -3292,4 +3246,88 @@ it("names the live row from the running plan step, then the latest finished step
     },
   );
   expect(stopped.some((row) => row.type === "run-fold" && row.workingSince)).toBe(false);
+});
+
+describe("plain-language turn summaries", () => {
+  it.each([
+    [
+      "codex",
+      "**Checking inset scroll behavior**\n\nI need to see how the feed pads.",
+      true,
+      "Checking inset scroll behavior",
+    ],
+    [
+      "claudeAgent",
+      "I should start by checking the git status. Let me look at the branch.",
+      true,
+      "I should start by checking the git status.",
+    ],
+    [
+      "antigravity",
+      "Reviewing the drawer layout to confirm the row spacing matches the sidebar",
+      true,
+      "Reviewing the drawer layout to confirm the row spacing matches the sidebar",
+    ],
+    ["a streaming first sentence", "I should start by checking", false, undefined],
+    ["a streaming headline", "**Checking the feed**\nI need", false, "Checking the feed"],
+    [
+      "markdown in a progress note",
+      "I'll update [the drawer](https://example.com) in `PhoneWorkspaceDrawer`.",
+      true,
+      "I'll update the drawer in PhoneWorkspaceDrawer.",
+    ],
+  ])("takes the intent from %s", (_name, text, complete, expected) => {
+    expect(intentHeadline(text, complete)).toBe(expected);
+  });
+
+  it("names a running tool in plain language and shortens read paths", () => {
+    const startedAt = "2026-06-20T00:00:01.000Z";
+    const path = "/Users/dev/project/apps/mobile/src/features/threads/ThreadFeed.tsx";
+    const read: OrchestrationV2TurnItem = {
+      ...base("antigravity-read", "2026-06-20T00:00:02.000Z", 1),
+      type: "dynamic_tool",
+      title: `Read ${path}`,
+      toolName: "Read",
+      input: { Path: path, path },
+    };
+    const running = { ...read, status: "running" as const, completedAt: null };
+    const rows = (item: OrchestrationV2TurnItem, expanded: boolean) =>
+      deriveThreadFeedPresentation(
+        buildThreadFeed([projected(userMessage(startedAt), 0), projected(item, 1)]),
+        { runId, status: "running", startedAt, completedAt: null },
+        expanded ? new Set([runId]) : new Set(),
+        new Set(),
+        startedAt,
+      );
+    expect(rows(running, false).at(-1)).toMatchObject({ currentOperation: "Reading files" });
+    const detail = rows(read, true).find((row) => row.type === "activity-group");
+    const entry = detail?.type === "activity-group" ? detail.activities[0]?.workEntry : undefined;
+    expect(entry && workEntryRowLabel(entry, true)).not.toContain("/Users/");
+  });
+
+  it("summarizes settled work by time and the files it changed", () => {
+    const startedAt = "2026-06-20T00:00:01.000Z";
+    const editAt = "2026-06-20T00:06:01.000Z";
+    const edit = (id: string, path: string, ordinal: number): OrchestrationV2TurnItem => ({
+      ...base(id, editAt, ordinal),
+      type: "file_change",
+      fileName: path,
+      changes: [{ operation: "update", path }],
+    });
+    const rows = deriveThreadFeedPresentation(
+      buildThreadFeed([
+        projected(userMessage(startedAt), 0),
+        projected(command("2026-06-20T00:00:30.000Z"), 1),
+        projected(edit("edit-a", "src/a.ts", 2), 2),
+        projected(edit("edit-a-again", "src/a.ts", 3), 3),
+        projected(edit("edit-b", "src/b.ts", 4), 4),
+        projected({ ...assistantMessage(editAt), ordinal: 5 }, 5),
+      ]),
+      { runId, status: "completed", startedAt, completedAt: editAt },
+      new Set(),
+    );
+    expect(rows.find((row) => row.type === "run-fold")).toMatchObject({
+      label: "Worked for 6m 0s · changed 2 files",
+    });
+  });
 });

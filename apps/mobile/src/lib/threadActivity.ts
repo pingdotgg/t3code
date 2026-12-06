@@ -73,6 +73,7 @@ import {
 } from "@t3tools/shared/toolActivityCopy";
 import { claudeResumeCompactionAge } from "@t3tools/shared/claudeCompaction";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
+import { fileDisplayName } from "@t3tools/shared/path";
 import { truncate } from "@t3tools/shared/String";
 import type { HtmlRenderReference } from "@t3tools/shared/htmlRender";
 import type { McpAppReference } from "@t3tools/shared/mcpApp";
@@ -247,12 +248,6 @@ type ThreadFeedEntryContent =
     }
   | {
       readonly type: "run-fold";
-      readonly activitySummary?: {
-        readonly label: string;
-        readonly kind: ToolGroupSummaryKind;
-        readonly count: number;
-        readonly hasFailure: boolean;
-      };
       readonly deferredWorkItemIds?: ReadonlyArray<string>;
       readonly currentOperation?: string;
       readonly canExpand?: boolean;
@@ -334,7 +329,7 @@ export function workEntryRowLabel(
     const [firstPath] = entry.changedFiles ?? collectToolFilePaths(entry.toolData);
     if (firstPath) {
       return formatReadToolLabel(
-        firstPath,
+        fileDisplayName(firstPath),
         Math.max(0, (entry.changedFiles?.length ?? 1) - 1),
         resolve,
       );
@@ -348,10 +343,10 @@ export function workEntryRowLabel(
       : entry.detail) ??
     (entry.changedFiles?.length
       ? entry.changedFiles.length === 1
-        ? entry.changedFiles[0]!
+        ? fileDisplayName(entry.changedFiles[0]!)
         : resolve(
             msg("{path} +{count} more", {
-              path: entry.changedFiles[0]!,
+              path: fileDisplayName(entry.changedFiles[0]!),
               count: String(entry.changedFiles.length - 1),
             }),
           )
@@ -1360,12 +1355,46 @@ function settledActivityLabel(
   }
   if (activities.every(({ projectedItem }) => projectedItem.item.deferredWork !== undefined))
     return resolve(msg("Earlier work"));
-  if (block.followsSteer) {
-    return duration
+  const thoughtOnly = activities.every(
+    (activity) =>
+      activity.workEntry.itemType === "reasoning" || activity.projectedItem.item.deferredWork,
+  );
+  const worked = block.followsSteer
+    ? duration
       ? resolve(msg("Continued for {duration}", { duration }))
-      : resolve(msg("Continued"));
+      : resolve(msg("Continued"))
+    : thoughtOnly
+      ? duration
+        ? resolve(msg("Thought for {duration}", { duration }))
+        : resolve(msg("Thought"))
+      : duration
+        ? resolve(msg("Worked for {duration}", { duration }))
+        : resolve(msg("Worked"));
+  const changedFiles = changedFileCount(activities);
+  return changedFiles > 0
+    ? resolve(
+        msg("{worked} · changed {count, plural, one {{count} file} other {{count} files}}", {
+          worked,
+          count: changedFiles,
+        }),
+      )
+    : worked;
+}
+
+function changedFileCount(activities: ReadonlyArray<ThreadFeedActivity>): number {
+  const paths = new Set<string>();
+  for (const activity of activities) {
+    if (
+      activity.lifecycleStatus !== "completed" ||
+      activity.status === "failure" ||
+      toolGroupAction(activity.workEntry) !== "edit"
+    )
+      continue;
+    for (const path of activity.workEntry.changedFiles ??
+      collectToolFilePaths(activity.workEntry.toolData))
+      paths.add(path);
   }
-  return duration ? resolve(msg("Worked for {duration}", { duration })) : resolve(msg("Worked"));
+  return paths.size;
 }
 
 const supersededReasoningGroups = new WeakMap<ThreadFeedActivityGroup, ThreadFeedActivityGroup>();
@@ -1806,12 +1835,15 @@ export function deriveThreadFeedPresentation(
   const liveLabel =
     waitingOn > 0
       ? waitingOnSubagentsLabel(waitingOn, resolve)
-      : liveActivity
-        ? activeOperationLabel(liveActivity, liveOperation?.count ?? 1, resolve)
-        : (activeRunId !== null &&
-            display.activePlanStep?.runId === activeRunId &&
-            display.activePlanStep.text) ||
-          (answering ? recentActivityLabel(liveSource, activeRunId, resolve) : undefined);
+      : (activeRunId !== null &&
+          display.activePlanStep?.runId === activeRunId &&
+          display.activePlanStep.text) ||
+        (answering ? liveIntentLabel(liveSource, activeRunId) : undefined) ||
+        (liveActivity
+          ? activeOperationLabel(liveActivity, liveOperation?.count ?? 1, resolve)
+          : answering
+            ? recentActivityLabel(liveSource, activeRunId, resolve)
+            : undefined);
   const blocks = zen
     ? []
     : activityBlocks(sourceFeed, answering ? liveRunId : null, activeWorkStartedAt);
@@ -1839,9 +1871,6 @@ export function deriveThreadFeedPresentation(
 
   const blockByEntry = new Map<string, ActivityBlock>();
   for (const block of blocks) for (const entry of block.entries) blockByEntry.set(entry.id, block);
-  const splitThoughtBlocks = new Set<RunId>();
-  const summarylessLiveBlocks = new Set<RunId>();
-  const deferredLiveBlocks = new Set<RunId>();
 
   for (let sourceIndex = 0; sourceIndex < sourceFeed.length; sourceIndex += 1) {
     const entry = sourceFeed[sourceIndex]!;
@@ -1851,78 +1880,31 @@ export function deriveThreadFeedPresentation(
     if (block && entry.type === "activity-group") {
       const expanded = expandedRunIds.has(block.id);
       const isFirstEntry = entry === block.entries[0];
-      const isLastEntry = entry === block.entries.at(-1);
-      let trailingThoughts: ReadonlyArray<ThreadFeedActivity> | null = null;
       if (isFirstEntry) {
         const live = block === activeBlock;
         const activities = block.entries.flatMap((group) => group.activities);
-        // A live block summarizes its finished work like a settled one; the live row follows it.
-        const activitySummary = summarizeActivityBlock(
-          live
-            ? activities.filter(({ projectedItem }) => projectedItem.item.status !== "running")
-            : activities,
-          resolve,
-        );
         const deferredWorkItemIds = activities.flatMap(({ projectedItem }) =>
           projectedItem.item.deferredWork ? [String(projectedItem.sourceItemId)] : [],
         );
         const failed = block === failedBlock;
         const interrupted = !live && !failed && isInterruptedActivityBlock(block, latestRun);
-        const hasToolsOutsideReasoning = live
-          ? activities.some(
-              (activity) =>
-                activity.toolLike &&
-                activity.workEntry.itemType !== "reasoning" &&
-                !activity.projectedItem.item.deferredWork,
-            )
-          : activitySummary !== undefined && activitySummary.kind !== "reasoning";
-        const visibleThoughts =
-          !failed && !interrupted && deferredWorkItemIds.length === 0 && hasToolsOutsideReasoning
-            ? activities.filter(isVisibleThoughtActivity)
-            : [];
-        const firstVisibleActivity =
-          visibleThoughts.length > 0
-            ? activities.find(
-                (activity) =>
-                  isVisibleThoughtActivity(activity) ||
-                  (activity.toolLike && activity.workEntry.itemType !== "reasoning"),
-              )
-            : undefined;
-        const thoughtFirst =
-          firstVisibleActivity !== undefined && isVisibleThoughtActivity(firstVisibleActivity);
-        const splitsThoughts = visibleThoughts.length > 0;
-        if (splitsThoughts) splitThoughtBlocks.add(block.id);
-        if (splitsThoughts && thoughtFirst) {
-          appendBlockThoughtProcess(result, block, visibleThoughts, expandedWorkGroupIds, resolve);
-        } else if (splitsThoughts) {
-          trailingThoughts = visibleThoughts;
-        }
-        const label = failed
-          ? resolve(msg("Failed", { $context: "thread status" }))
-          : settledActivityLabel(block, latestRun, resolve);
-        // Lifted thoughts already stand for a thoughts-only summary.
-        if (
-          live &&
-          (activitySummary === undefined ||
-            (activitySummary.kind === "reasoning" && visibleThoughts.length > 0))
-        ) {
-          // With no summary row yet, the live row is the block's disclosure and leads its details,
-          // unless thoughts lifted after it would push it off the end.
-          summarylessLiveBlocks.add(block.id);
-          if (trailingThoughts !== null) deferredLiveBlocks.add(block.id);
-          else
-            result.push(
-              liveRunFoldRow(
-                block.id,
-                liveRunId!,
-                activeWorkStartedAt ?? block.startedAt,
-                liveLabel,
-                false,
-                resolve,
-                expanded,
-              ),
-            );
+        if (live) {
+          // The live row is the block's disclosure and leads its details.
+          result.push(
+            liveRunFoldRow(
+              block.id,
+              liveRunId!,
+              activeWorkStartedAt ?? block.startedAt,
+              liveLabel,
+              false,
+              resolve,
+              expanded,
+            ),
+          );
         } else {
+          const label = failed
+            ? resolve(msg("Failed", { $context: "thread status" }))
+            : settledActivityLabel(block, latestRun, resolve);
           const nextRow = {
             type: "run-fold" as const,
             id: `run-fold:${block.id}`,
@@ -1931,7 +1913,6 @@ export function deriveThreadFeedPresentation(
             createdAt: entry.createdAt,
             label,
             expanded,
-            ...(activitySummary ? { activitySummary } : {}),
             ...(deferredWorkItemIds.length > 0 ? { deferredWorkItemIds } : {}),
             ...(failed ? { failed } : {}),
             ...(interrupted ? { interrupted } : {}),
@@ -1945,10 +1926,6 @@ export function deriveThreadFeedPresentation(
             cached.expanded === expanded &&
             cached.failed === nextRow.failed &&
             cached.interrupted === nextRow.interrupted &&
-            cached.activitySummary?.label === activitySummary?.label &&
-            cached.activitySummary?.kind === activitySummary?.kind &&
-            cached.activitySummary?.count === activitySummary?.count &&
-            cached.activitySummary?.hasFailure === activitySummary?.hasFailure &&
             cached.deferredWorkItemIds?.join("|") === nextRow.deferredWorkItemIds?.join("|")
           ) {
             result.push(cached);
@@ -1958,38 +1935,7 @@ export function deriveThreadFeedPresentation(
           }
         }
       }
-      const excludeReasoning = splitThoughtBlocks.has(block.id);
-      if (expanded) appendCompactActivityDetails(result, entry, excludeReasoning);
-      if (isLastEntry && excludeReasoning) {
-        const thoughts =
-          trailingThoughts ??
-          block.entries.flatMap((group) => group.activities).filter(isVisibleThoughtActivity);
-        const firstVisible = block.entries
-          .flatMap((group) => group.activities)
-          .find(
-            (activity) =>
-              isVisibleThoughtActivity(activity) ||
-              (activity.toolLike && activity.workEntry.itemType !== "reasoning"),
-          );
-        const thoughtFirst = firstVisible !== undefined && isVisibleThoughtActivity(firstVisible);
-        if (!thoughtFirst && thoughts.length > 0) {
-          appendBlockThoughtProcess(result, block, thoughts, expandedWorkGroupIds, resolve);
-        }
-      }
-      const leadsDetails = summarylessLiveBlocks.has(block.id) && !deferredLiveBlocks.has(block.id);
-      if (isLastEntry && block === activeBlock && !leadsDetails) {
-        result.push(
-          liveRunFoldRow(
-            block.id,
-            liveRunId!,
-            activeWorkStartedAt ?? block.startedAt,
-            liveLabel,
-            false,
-            resolve,
-            summarylessLiveBlocks.has(block.id) ? expandedRunIds.has(block.id) : undefined,
-          ),
-        );
-      }
+      if (expanded) appendCompactActivityDetails(result, entry);
       continue;
     }
     if (
@@ -2251,57 +2197,11 @@ function isVisibleThoughtActivity(activity: ThreadFeedActivity): boolean {
   );
 }
 
-function appendBlockThoughtProcess(
-  result: ThreadFeedEntry[],
-  block: ActivityBlock,
-  thoughts: ReadonlyArray<ThreadFeedActivity>,
-  expandedWorkGroupIds: ReadonlySet<string>,
-  resolve: MessageResolver,
-): void {
-  const anchor = thoughts[0];
-  if (!anchor) return;
-  const groupId = `thought:${block.id}`;
-  const expanded = expandedWorkGroupIds.has(groupId);
-  result.push({
-    type: "work-toggle",
-    id: `work-toggle:${groupId}`,
-    createdAt: anchor.createdAt,
-    runId: block.runId,
-    groupId,
-    hiddenCount: thoughts.length,
-    expanded,
-    summary: resolve(msg("Thought process")),
-    summaryKind: "reasoning",
-    hasFailure: false,
-    live: false,
-    shimmer: false,
-  });
-  if (!expanded) return;
-  for (const activity of thoughts) {
-    let row = compactDetailRows.get(activity);
-    if (row === undefined) {
-      row = {
-        type: "activity-group",
-        id: `work-detail:${activity.id}`,
-        createdAt: activity.createdAt,
-        runId: block.runId,
-        activities: [{ ...activity, groupedToolDetail: true }],
-      };
-      compactDetailRows.set(activity, row);
-    }
-    result.push(row);
-  }
-}
-
-function appendCompactActivityDetails(
-  result: ThreadFeedEntry[],
-  entry: ThreadFeedActivityGroup,
-  excludeReasoning = false,
-) {
+function appendCompactActivityDetails(result: ThreadFeedEntry[], entry: ThreadFeedActivityGroup) {
   const activities = entry.activities.filter(
     (activity) =>
       !activity.projectedItem.item.deferredWork &&
-      (!excludeReasoning || activity.workEntry.itemType !== "reasoning"),
+      (activity.workEntry.itemType !== "reasoning" || isVisibleThoughtActivity(activity)),
   );
   if (activities.length === 0) return;
   if (activities.every(({ projectedItem }) => projectedItem.item.type === "subagent")) {
@@ -2339,6 +2239,87 @@ function appendCompactActivityDetails(
   if (images !== null) result.push(images);
 }
 
+const LIVE_INTENT_MAX_LENGTH = 120;
+
+/**
+ * The agent's own words for what it is doing: the headline or first sentence of its newest
+ * thought or progress note. Text still streaming counts once its first sentence is complete.
+ */
+export function intentHeadline(text: string, complete: boolean): string | undefined {
+  // A headline sits at the start; long thoughts are rescanned on every live update.
+  const trimmed = text.slice(0, 1000).trimStart();
+  const newline = trimmed.indexOf("\n");
+  const line = newline === -1 ? trimmed : trimmed.slice(0, newline);
+  const lineComplete = complete || newline !== -1;
+  const bold = /^\s*(?:#+\s*)?\*\*(.+?)\*\*\s*:?\s*$/u.exec(line);
+  if (bold) return compactIntent(bold[1]!);
+  const plain = line
+    .replace(/^\s*(?:#+|[-*>]|\d+\.)\s+/u, "")
+    .replace(/\[([^\]]*)\]\([^)]*\)/gu, "$1")
+    .replace(/(\*\*|__|`)/gu, "");
+  const sentence = /^(.+?[.!?…])(?=\s|$)/u.exec(plain)?.[1];
+  if (sentence !== undefined) return compactIntent(sentence);
+  return lineComplete ? compactIntent(plain) : undefined;
+}
+
+function compactIntent(value: string): string | undefined {
+  const text = value.replace(/\s+/gu, " ").replace(/:$/u, "").trim();
+  return text ? truncate(text, LIVE_INTENT_MAX_LENGTH) : undefined;
+}
+
+function liveIntentLabel(
+  feed: ReadonlyArray<ThreadFeedEntry>,
+  runId: RunId | null,
+): string | undefined {
+  if (runId === null) return undefined;
+  for (let index = feed.length - 1; index >= 0; index -= 1) {
+    const entry = feed[index]!;
+    if (entry.type === "message") {
+      if (entry.message.role === "user" && !isSteerMessage(entry.message)) return undefined;
+      if (entry.message.role !== "assistant" || entry.message.runId !== runId) continue;
+      const headline = intentHeadline(entry.message.text, !entry.message.streaming);
+      if (headline) return headline;
+      continue;
+    }
+    if (entry.type !== "activity-group" || entry.runId !== runId) continue;
+    for (let activityIndex = entry.activities.length - 1; activityIndex >= 0; activityIndex -= 1) {
+      const activity = entry.activities[activityIndex]!;
+      if (activity.workEntry.itemType !== "reasoning" || activity.projectedItem.item.deferredWork)
+        continue;
+      const running = activity.projectedItem.item.status === "running";
+      const headline = activity.detail ? intentHeadline(activity.detail, !running) : undefined;
+      if (headline) return headline;
+      // A thought still forming is newer than any earlier note: the row says "Thinking".
+      if (running) return undefined;
+    }
+  }
+  return undefined;
+}
+
+/** Plain-language names for common work, so the live row never shows a path or program. */
+function friendlyToolPhrase(
+  activity: ThreadFeedActivity,
+  presentTense: boolean,
+  resolve: MessageResolver,
+): string | null {
+  const category = activityGroupCategory(activity);
+  const exploration = category === "exploration" ? explorationAction(activity) : null;
+  if (category === "test") return resolve(presentTense ? msg("Running tests") : msg("Ran tests"));
+  if (exploration === "read" || category === "read")
+    return resolve(presentTense ? msg("Reading files") : msg("Read files"));
+  if (exploration !== null || category === "code-search")
+    return resolve(presentTense ? msg("Searching the code") : msg("Searched the code"));
+  if (category === "search")
+    return resolve(presentTense ? msg("Searching the web") : msg("Searched the web"));
+  if (category === "edit")
+    return resolve(presentTense ? msg("Editing files") : msg("Edited files"));
+  if (category === "command")
+    return resolve(presentTense ? msg("Running a command") : msg("Ran a command"));
+  if (category === "browser")
+    return resolve(presentTense ? msg("Using the browser") : msg("Used the browser"));
+  return null;
+}
+
 /** Names the latest finished step, so a live row never sits on a bare "Working". */
 function recentActivityLabel(
   feed: ReadonlyArray<ThreadFeedEntry>,
@@ -2354,20 +2335,16 @@ function recentActivityLabel(
       const activity = entry.activities[activityIndex]!;
       const item = activity.projectedItem.item;
       if (item.deferredWork || item.type === "subagent") continue;
-      if (isVisibleThoughtActivity(activity)) {
-        if (item.status === "running") continue;
-        const line = activity.detail!.trim().split("\n", 1)[0]!;
-        const headline = compactWorkEntryText(line.replace(/^[#*\s]+|\*+$/gu, ""));
-        if (headline) return headline;
-        continue;
-      }
       if (
         activity.toolLike &&
         activity.workEntry.itemType !== "reasoning" &&
         activity.lifecycleStatus !== "inProgress" &&
         activity.lifecycleStatus !== "declined"
       ) {
-        return liveToolActivitySummary(activity, false, resolve);
+        return (
+          friendlyToolPhrase(activity, false, resolve) ??
+          liveToolActivitySummary(activity, false, resolve)
+        );
       }
     }
   }
@@ -2379,10 +2356,9 @@ function activeOperationLabel(
   count: number,
   resolve: MessageResolver,
 ): string {
-  const operation =
-    activityGroupCategory(activity) === "test"
-      ? resolve(msg("Running tests"))
-      : liveToolActivitySummary(activity, true, resolve);
+  const friendly = friendlyToolPhrase(activity, true, resolve);
+  if (friendly !== null) return friendly;
+  const operation = liveToolActivitySummary(activity, true, resolve);
   return count > 1
     ? resolve(msg("{names} and {count} more", { names: operation, count: count - 1 }))
     : operation;
@@ -2685,53 +2661,6 @@ function explorationSummary(
       count: activities.length,
     }),
   );
-}
-
-function summarizeActivityBlock(
-  activities: ReadonlyArray<ThreadFeedActivity>,
-  resolve: MessageResolver,
-) {
-  const operations = activities.filter(
-    (activity) =>
-      activity.toolLike &&
-      activity.lifecycleStatus !== "inProgress" &&
-      activity.lifecycleStatus !== "declined" &&
-      activity.workEntry.itemType !== "reasoning" &&
-      !activity.projectedItem.item.deferredWork,
-  );
-  if (operations.length === 0) {
-    const thoughts = activities.filter(isVisibleThoughtActivity);
-    if (thoughts.length === 0) return undefined;
-    return {
-      label: resolve(msg("Thought process")),
-      kind: "reasoning" as const,
-      count: thoughts.length,
-      hasFailure: false,
-    };
-  }
-  const exploration: ThreadFeedActivity[] = [];
-  const other: WorkLogPresentationEntry[] = [];
-  let ranTests = false;
-  for (const activity of operations) {
-    const category = activityGroupCategory(activity);
-    if (category === "exploration") exploration.push(activity);
-    else if (category === "test") ranTests = true;
-    else other.push(activity.workEntry);
-  }
-  const clauses = [];
-  if (exploration.length > 0) clauses.push(explorationSummary(exploration, false, resolve));
-  if (other.length > 0) clauses.push(summarizeToolGroup(other, resolve).summary);
-  if (ranTests) clauses.push(resolve(msg("Ran tests")));
-  const hasFailure = operations.some(
-    (activity) =>
-      activity.status === "failure" || workEntryDisplayIndicatesToolFailure(activity.workEntry),
-  );
-  return {
-    label: clauses.join(" · "),
-    kind: exploration.length > 0 ? ("read" as const) : toolGroupSummaryKind(other),
-    count: operations.length,
-    hasFailure,
-  };
 }
 
 function appendToolGroupRows(
