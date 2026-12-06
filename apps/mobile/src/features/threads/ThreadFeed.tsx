@@ -40,7 +40,7 @@ import {
   ThreadHandoffDivider,
   ThreadMovedDivider,
   ThreadHandoffRow,
-  ThreadModelSwitchDivider,
+  UserMessageSwitchNote,
 } from "./thread-handoff-row";
 import { GuestBubbleTint, GuestMessageName } from "./guestMessageStyle";
 import { ThreadGuestPendingMessage, useThreadGuestShare } from "./ThreadGuestShareBar";
@@ -280,6 +280,7 @@ import {
   ThreadThinkingRow,
   ThreadWorkLog,
   WORK_GROUP_TOGGLE_HEIGHT,
+  WorkingFoldWarningsChip,
 } from "./thread-work-log";
 import {
   appendGuestPendingMessages,
@@ -2060,6 +2061,9 @@ function renderFeedEntry(
     readonly replyActionSize: { readonly button: number; readonly icon: number };
     readonly screenColor: string;
     readonly userBubbleColor: string | import("react-native").ColorValue;
+    readonly userBubbleSurface: ReturnType<
+      typeof useAppearancePreferences
+    >["surfaceTokens"]["bubble"];
     readonly markdownStyles: MarkdownStyleSets;
     readonly reviewCommentColors: ReviewCommentColors;
     readonly reviewCommentBubbleWidth: number;
@@ -2137,6 +2141,9 @@ function renderFeedEntry(
             iconColor={iconSubtleColor}
           />
         )}
+        {entry.warnings && entry.warnings.length > 0 ? (
+          <WorkingFoldWarningsChip warnings={entry.warnings} />
+        ) : null}
         {props.worktreeSetup && entry.id === props.setupFoldRowId ? (
           <WorktreeSetupFoldChip
             {...props.worktreeSetup}
@@ -2352,13 +2359,28 @@ function renderFeedEntry(
       !assistantTurnStillInProgress &&
       !message.streaming;
 
+    const projected = message.projectedItem?.item;
+    const switchSource =
+      entry.switchHandoff?.item ??
+      (projected?.type === "user_message" ? projected.modelSwitch : undefined);
+    const switchNote = switchSource ? (
+      <UserMessageSwitchNote
+        environmentId={props.environmentId}
+        sourceThreadId={message.sourceThreadId}
+        source={switchSource}
+        surfaceColor={props.screenColor}
+      />
+    ) : null;
     if (isUser && props.workflowOpening?.messageId === message.id) {
       return (
-        <ThreadWorkflowOpening
-          environmentId={props.environmentId}
-          threadId={props.threadId}
-          opening={props.workflowOpening}
-        />
+        <>
+          <ThreadWorkflowOpening
+            environmentId={props.environmentId}
+            threadId={props.threadId}
+            opening={props.workflowOpening}
+          />
+          {switchNote}
+        </>
       );
     }
     if (isUser && isThreadMoveMessage(message)) {
@@ -2392,24 +2414,27 @@ function renderFeedEntry(
     if (isUser && presentation.attribution === "automation") {
       const rowId = `automation:${message.id}`;
       return (
-        <ThreadAutomationMessageRow
-          environmentId={props.environmentId}
-          text={presentation.text}
-          context={message.context}
-          scheduledTaskId={presentation.scheduledTaskId}
-          timestampLabel={props.formatMessageTime(message.createdAt)}
-          expanded={props.expandedWorkRows[rowId] ?? false}
-          onToggle={() => props.onToggleWorkRow(rowId, entry.id)}
-          bubbleColor={userBubbleColor}
-          bubbleMaxWidth={props.duoColumns ? "85%" : props.userBubbleMaxWidth}
-          contentMaxWidth={props.userBubbleMaxWidth - USER_BUBBLE_HORIZONTAL_PADDING * 2}
-          iconSubtleColor={iconSubtleColor}
-          markdownStyles={markdownStyles.user}
-          reviewCommentColors={props.reviewCommentColors}
-          skills={props.skills}
-          linkHandlers={props.markdownLinkHandlers}
-          renderImage={props.renderMarkdownImage}
-        />
+        <>
+          <ThreadAutomationMessageRow
+            environmentId={props.environmentId}
+            text={presentation.text}
+            context={message.context}
+            scheduledTaskId={presentation.scheduledTaskId}
+            timestampLabel={props.formatMessageTime(message.createdAt)}
+            expanded={props.expandedWorkRows[rowId] ?? false}
+            onToggle={() => props.onToggleWorkRow(rowId, entry.id)}
+            bubbleColor={userBubbleColor}
+            bubbleMaxWidth={props.duoColumns ? "85%" : props.userBubbleMaxWidth}
+            contentMaxWidth={props.userBubbleMaxWidth - USER_BUBBLE_HORIZONTAL_PADDING * 2}
+            iconSubtleColor={iconSubtleColor}
+            markdownStyles={markdownStyles.user}
+            reviewCommentColors={props.reviewCommentColors}
+            skills={props.skills}
+            linkHandlers={props.markdownLinkHandlers}
+            renderImage={props.renderMarkdownImage}
+          />
+          {switchNote}
+        </>
       );
     }
     if (isUser) {
@@ -2530,7 +2555,11 @@ function renderFeedEntry(
             <View
               className="min-w-0 rounded-[20px]"
               style={{
-                backgroundColor: userBubbleColor,
+                ...props.userBubbleSurface,
+                borderWidth:
+                  props.userBubbleSurface.borderColor === "transparent"
+                    ? 0
+                    : StyleSheet.hairlineWidth,
                 maxWidth: props.duoColumns ? "85%" : props.userBubbleMaxWidth,
                 ...(!bubbleBodyVisible
                   ? null
@@ -2660,6 +2689,7 @@ function renderFeedEntry(
               ) : null}
             </View>
           ) : null}
+          {switchNote}
           {bubbleBodyVisible ? (
             <View className="mt-1 flex-row items-center justify-end gap-1 pr-0.5">
               {foldRowId !== null && senderRef ? (
@@ -3222,7 +3252,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const [retainedMediaRowId, setRetainedMediaRowId] = useState<string | null>(null);
   const focused = useIsFocused();
   if (!focused && retainedMediaRowId !== null) setRetainedMediaRowId(null);
-  const { themeAppearance } = useAppearancePreferences();
+  const { themeAppearance, surfaceTokens } = useAppearancePreferences();
   const copyFeedbackTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const headerMaterialVisibleRef = useRef(false);
   const { width: windowWidth, fontScale } = useWindowDimensions();
@@ -3341,7 +3371,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     [androidButtonSize, androidIconSize],
   );
   const screenColor = theme["--color-screen"];
-  const userBubbleColor = theme["--color-user-bubble"];
+  const userBubbleSurface = surfaceTokens.bubble;
+  const userBubbleColor = userBubbleSurface.backgroundColor;
   const openSkillInstructions = (path: string) => {
     void Haptics.selectionAsync();
     navigation.navigate("ThreadFile", {
@@ -3869,6 +3900,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     reviewCommentColors,
     themeAppearance,
     userBubbleColor,
+    userBubbleSurface,
     viewportWidth,
     contentWidth,
     skills: props.skills,
@@ -4353,16 +4385,6 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
               iconColor={iconSubtleColor}
             />
           ) : null}
-          {info.item.type === "message" &&
-          !isCompactionCommandFeedEntry(info.item) &&
-          info.item.message.projectedItem?.item.type === "user_message" &&
-          info.item.message.projectedItem.item.modelSwitch ? (
-            <ThreadModelSwitchDivider
-              environmentId={props.environmentId}
-              modelSwitch={info.item.message.projectedItem.item.modelSwitch}
-              iconColor={iconSubtleColor}
-            />
-          ) : null}
           {renderFeedEntry(info, {
             m,
             userMessageGrouping: info.item.userMessageGrouping,
@@ -4402,6 +4424,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             replyActionSize,
             screenColor,
             userBubbleColor,
+            userBubbleSurface,
             markdownStyles,
             reviewCommentColors,
             reviewCommentBubbleWidth,

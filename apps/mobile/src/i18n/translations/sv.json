@@ -94,7 +94,6 @@
     ["command"],
     "."
   ],
-  "9596ea2497ab3328": "Lägg till en Bitbucket-token i Inställningar → Versionshantering och ärenden.",
   "6af062189346cfa1": [
     "Installera Origin CLI med ",
     ["install"],
@@ -7374,10 +7373,6 @@
   "55ea72d3bd6f2b84": ["Tvångsstopp avslutar processerna för ", ["name"], " och dess tur."],
   "59e5d2811cc6d5c8": "Tvångsstoppa",
   "88f29e56d5447e8d": "Stoppar...",
-  "c153f5c952ec25fd": [["count"], " datorer behöver uppmärksamhet"],
-  "3525064e6cf55976": ["Minnet gör agenterna långsamma på ", ["count"], " datorer"],
-  "a7bebb258ce00a08": [["count"], " datorer har nästan slut på diskutrymme"],
-  "363c45212a7c270b": [["count"], " datorer är överbelastade"],
   "847ec2ad5b53f900": "Minnet gör agenterna långsamma",
   "4da3405f90f44f9a": ["Minnet gör agenterna långsamma på ", ["name"]],
   "73c1c19ec2b2398d": "Nästan slut på diskutrymme",
@@ -11363,8 +11358,6 @@
   "c09ec4b564598a2f": "Starta om",
   "1c536540feb64924": "Uppdatera köat meddelande",
   "3d99040e64e890ed": "Visar hela Pi-statusen",
-  "fb9c21fffbf9a7a4": ["Öppna agenter, ", ["agents"]],
-  "da53e8b2e6b0f117": "Öppnar omgångens subagenter",
   "f7868e6f4f77c279": [
     [
       "count",
@@ -11438,6 +11431,10 @@
   "f58539dda26ef3a3": "Tråd flyttad",
   "bec2ae5558e973aa": "från en annan dator",
   "50f167ba2a9765f4": "Kontextöverlämning",
+  "29bb51c0edcdcbf8": "Kontextöverföringen misslyckades",
+  "300ec1d00a839e77": "Modellbyte",
+  "915c92ecde05b381": "Väntar",
+  "8e87a705b94895b2": "Körs",
   "fcbb0fb807f28ffe": "Visa leverantörskonto",
   "ee1504893044fff8": "Maximera tråden",
   "97ef817cf428fd96": "Stäng tråden",
@@ -11544,7 +11541,6 @@
   "9fcf43f2644e7fe9": "Leverantörer som stöder det godkänner rutinåtgärder; andra frågar fortfarande.",
   "782f53e41d8cb118": "Full åtkomst",
   "6420d1b544e25bc0": "Tillåt kommandon och ändringar utan att fråga.",
-  "e42976095384db57": [["label"], ", ", ["summary"]],
   "ae34c537dfc5679e": "Leverantörshanterad agent",
   "3c857a9759c68dc6": "Genererar om…",
   "a63790d180d14271": "Generera om titel",
@@ -11992,7 +11988,6 @@
   "a3edb5a4f8bb2dce": "Stäng felet för röstinmatning",
   "e530f384a0d19632": "Avbryt diktering",
   "f03e8cc5b9869a42": "Avsluta diktering",
-  "27462e1470f4846e": "Förbereder röstinmatning",
   "90a904efa41ed1d8": "Öppna mikrofoninställningar",
   "7b24d6356be51736": "Starta diktering",
   "acceb71163899fef": "Utkast",
@@ -12007,7 +12002,6 @@
   "8aa3e3ac3bbc5255": "Uppdatera T3 Code för att transkribera i en miljö.",
   "392ddd7038b5cc2b": "Förbereder",
   "357e12a1c75e47a0": ["Spelar in ", ["time"]],
-  "ab3942bf93ba68fc": "Transkriberar",
   "d5c3087874b4aaba": "Kunde inte skicka svaret",
   "60fbd9ca94b40a70": ["Skäl för ", ["title"]],
   "b309ef79a47395cb": "Varför, i en mening. Det följer med vilket svar du än väljer.",
@@ -13098,7 +13092,6 @@
   "dd49d96a064a7fc3": "Citera i svar",
   "a1aa5adb2216d8b8": ["Godkännande från ", ["title"]],
   "63fb55da2b0d1aa9": "Redigerar köat meddelande",
-  "4fd2650e76e97386": "Transkriberar",
   "59d08d0655f9c685": "Den här anslutningen kan inte styra uppgiften. Du kan fortfarande redigera ditt utkast.",
   "0da821c9ea7d44c7": "Inga matchande pull requests.",
   "007de9a4cd3083c7": "Kunde inte läsa in länkade maskiner.",
@@ -13384,5 +13377,82 @@
     ". Om det inte var du, ta bort dem under Inställningar → Åtkomst i T3 Code på varje dator."
   ],
   "ec7b0cdfbad3781b": "Senaste sökningar",
-  "864ca44018ff0359": "Rensa sökhistorik"
+  "864ca44018ff0359": "Rensa sökhistorik",
+  "2c33eb32e7783729": "Standard",
+  "19920805b657c0be": "Platt",
+  "84db847b832b0931": "Mjuk",
+  "b6256356b0d37964": "Glans",
+  "49c1eadf9a6cd202": "Accentglans",
+  "6da5d86f463c0bb9": "Kontur",
+  "904aef75ef50c49e": "Stil",
+  "6f7afa24cd7fc7c1": "Trådaktivitet",
+  "7e4cf6538aa2cf20": "Förhandsvisningar",
+  "fa35e73ba929cbdd": "Visa webbläsare",
+  "5e87a2953ceaeb2f": "Visa enhet",
+  "989d64cad53e883b": "Trådaktivitet, kräver uppmärksamhet",
+  "4afa6e15fb2984d8": "Transkriberar…",
+  "785964287bb2bb17": ["Upprepad ", ["count"], " gånger"],
+  "7de5e681d2cb7dc4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " dator"],
+        "other": [["count"], " datorer"]
+      }
+    ]
+  ],
+  "7d8b2932ec87f090": "Hög minnesanvändning",
+  "676ccd5d97f3bdfc": "Lågt diskutrymme",
+  "7dc250688f771cd6": "Hög belastning",
+  "e9257be85e7c50a6": "Systembelastning",
+  "5dc1983b124a8cc9": "Körs",
+  "969c6dfdfacd5f51": "Kräver uppmärksamhet",
+  "335c96010fc1e5a6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " sidochatt"],
+        "other": [["count"], " sidochattar"]
+      }
+    ]
+  ],
+  "2e10e674de7e474e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " förhandsvisning"],
+        "other": [["count"], " förhandsvisningar"]
+      }
+    ]
+  ],
+  "74a8b74b9b313558": "Välj en transkriberingsleverantör under Inställningar → Röst för att diktera på den här enheten.",
+  "a5ac44b4401b2128": "Varning",
+  "388098f78c6ed7ea": "Varningar",
+  "1ca13c28e1b22eec": ["Varning ×", ["count"]],
+  "7f9082282b6178fe": "Varning",
+  "5e7ec250242695cc": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " varning"],
+        "other": [["count"], " varningar"]
+      }
+    ]
+  ],
+  "e91fd20bac8e7f58": ["Visa varning: ", ["label"]],
+  "13a6fe4140021380": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Visa ", ["count"], " varning"],
+        "other": ["Visa ", ["count"], " varningar"]
+      }
+    ]
+  ],
+  "7448152d3d28bbdc": "Add a Bitbucket token below to enable Bitbucket pull requests and issues."
 }

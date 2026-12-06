@@ -1,11 +1,15 @@
-import { useFocusEffect } from "@react-navigation/native";
-import { useCallback, useEffect, useRef } from "react";
+import { NavigationContext, useFocusEffect } from "@react-navigation/native";
+import type { EnvironmentId } from "@t3tools/contracts";
+import { useGT } from "gt-react-native";
+import { use, useCallback, useEffect, useRef } from "react";
 import {
   voiceInputBlocksSubmission,
   type VoiceInputState,
 } from "@t3tools/client-runtime/voice-input";
 
 import type { ComposerEditorSelection } from "../../components/ComposerEditor";
+import * as Dialog from "../../components/ui/Dialog";
+import { chooseVoiceDestination } from "./voiceDestination";
 import { useGlobalVoiceInput } from "./VoiceInputProvider";
 import { createVoiceInputTarget } from "./voiceInputSession";
 
@@ -13,6 +17,7 @@ const IDLE_STATE: VoiceInputState = { phase: "idle", error: null, errorAction: n
 
 export function useVoiceInputController(input: {
   readonly ownerKey: string | null;
+  readonly environmentId?: EnvironmentId;
   readonly label: string;
   readonly readDraftMessage: () => string | null;
   readonly selection: ComposerEditorSelection;
@@ -21,11 +26,16 @@ export function useVoiceInputController(input: {
   readonly onChangeDraftMessage: (value: string) => void;
   readonly onChangeSelection: (selection: ComposerEditorSelection) => void;
 }) {
+  const gt = useGT();
+  const navigation = use(NavigationContext);
   const global = useGlobalVoiceInput();
-  const { session } = global;
+  const { session, isTranscriberAvailable, serverVoiceOptions } = global;
   const latestInput = useRef(input);
   // oxlint-disable-next-line react/refs -- Transcription finishes asynchronously and must reach the composer's current selection setter, not the one captured at start.
   latestInput.current = input;
+  const latestVoiceAvailability = useRef({ isTranscriberAvailable, serverVoiceOptions });
+  // oxlint-disable-next-line react/refs -- Keep start callback stable while reading current server transcription options when pressed.
+  latestVoiceAvailability.current = { isTranscriberAvailable, serverVoiceOptions };
   const mounted = useRef(true);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tracks mount so async transcription results skip a composer that has unmounted
   useEffect(() => {
@@ -47,21 +57,57 @@ export function useVoiceInputController(input: {
   const start = useCallback(() => {
     const captured = latestInput.current;
     if (!captured.ownerKey || captured.disabled) return;
-    void session.start({
-      ...createVoiceInputTarget(
-        captured.ownerKey,
-        captured.readDraftMessage,
-        (text, selection) => {
-          captured.onChangeDraftMessage(text);
-          if (mounted.current && latestInput.current.ownerKey === captured.ownerKey) {
-            latestInput.current.onChangeSelection(selection);
+    const startSession = () => {
+      const current = latestInput.current;
+      if (!current.ownerKey || current.disabled) return;
+      void session.start({
+        ...createVoiceInputTarget(
+          current.ownerKey,
+          current.readDraftMessage,
+          (text, selection) => {
+            current.onChangeDraftMessage(text);
+            if (mounted.current && latestInput.current.ownerKey === current.ownerKey) {
+              latestInput.current.onChangeSelection(selection);
+            }
+          },
+          current.selection,
+        ),
+        label: current.label,
+      });
+    };
+    const availability = latestVoiceAvailability.current;
+    if (availability.isTranscriberAvailable) {
+      startSession();
+      return;
+    }
+    const preferred =
+      availability.serverVoiceOptions.find(
+        (option) => option.environmentId === captured.environmentId && option.supportsLocal,
+      ) ?? availability.serverVoiceOptions.find((option) => option.supportsLocal);
+    if (preferred) {
+      Dialog.confirm({
+        title: gt`Send microphone audio to ${{ environment: preferred.label }}?`,
+        message: gt`Finished recordings will be sent to ${{ destination: preferred.displayUrl ?? preferred.label }} for transcription. You can switch back to This device at any time.`,
+        confirmText: gt`Use environment`,
+        onConfirm: () => {
+          try {
+            chooseVoiceDestination(preferred.environmentId);
+          } catch {
+            Dialog.alert(
+              gt`Could not save transcription choice`,
+              gt`Dictation on an environment is off for this session. Save again before closing the app, or your previous choice may return when it restarts.`,
+            );
+            return;
           }
+          startSession();
         },
-        captured.selection,
-      ),
-      label: captured.label,
-    });
-  }, [session]);
+      });
+      return;
+    }
+    if (availability.serverVoiceOptions.length > 0) {
+      navigation?.navigate("SettingsVoice" as never);
+    }
+  }, [gt, navigation, session]);
   const state = global.ownerKey === input.ownerKey ? global.state : IDLE_STATE;
   const isBusy = voiceInputBlocksSubmission(state);
   return {
@@ -73,7 +119,7 @@ export function useVoiceInputController(input: {
     freezesEditor: isBusy,
     blocksSubmission: isBusy,
     start,
-    stop: global.stop,
-    cancel: global.cancel,
+    stop: () => session.stop(input.ownerKey),
+    cancel: () => session.cancel(input.ownerKey),
   };
 }

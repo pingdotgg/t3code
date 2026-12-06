@@ -98,7 +98,6 @@
     ["command"],
     "."
   ],
-  "9596ea2497ab3328": "Dodaj token Bitbucketa w Ustawienia → Kontrola wersji i zgłoszenia.",
   "6af062189346cfa1": [
     "Zainstaluj CLI Origin poleceniem ",
     ["install"],
@@ -10592,8 +10591,6 @@
   "5f1018e6ac1d0b37": "Pliki…",
   "5170ee5a3814cc69": "Folder…",
   "7f8baa751c911108": "Szczegóły informacji",
-  "40a8b4e2270637a2": ["Pokaż pełny tytuł: ", ["title"]],
-  "2deeb2e7526036bb": "Pokaż szczegóły tytułu",
   "366e6c777b0ab795": ["Pokaż szczegóły: ", ["title"]],
   "270f946b0b1a240b": "Pokaż szczegóły informacji",
   "6088a58ddd9117da": "Zamknij ostrzeżenie",
@@ -11226,42 +11223,6 @@
   "03914ba40a674f65": "Odrocz",
   "015a485547489ae6": "Nie ma jeszcze wiadomości",
   "70267e0b78c1df51": "Wyślij wiadomość, aby rozpocząć rozmowę.",
-  "8c2d81e40e6a8454": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    {
-      "t": "ArrowRightIcon",
-      "i": 3
-    },
-    {
-      "i": 4,
-      "v": "v"
-    },
-    " tokenów"
-  ],
-  "1ef62b9636671aea": [
-    "Skompaktowano kontekst ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    {
-      "t": "ArrowRightIcon",
-      "i": 2
-    },
-    {
-      "i": 3,
-      "v": "v"
-    },
-    " tokenów"
-  ],
   "5a7a20dddd3eac02": "Zatrzymane przez Ciebie. Dotychczasowe zmiany zostały zachowane.",
   "f148ef5e6af03d2a": "Zatrzymane przez Ciebie.",
   "5e304d3afa0b58f1": "Ucięte przez sterowanie",
@@ -11646,8 +11607,6 @@
   "d4b2f7ee5a355f8b": "Workspace",
   "01c4c228140e4c4d": ["Przenieś: ", ["name"]],
   "3ed9c97f8d57c3ee": "Szczegóły wątku",
-  "ace3070cbeb32e31": "Pokaż mniej",
-  "bc685a9fc8b4f416": "Pokaż wszystkie szczegóły",
   "43c5fbd02c6f330a": "Pokaż mniej",
   "28d123ab4d64cf98": [
     "Pokaż ",
@@ -12481,9 +12440,9 @@
   "576dfa37e05731fb": "Otwórz fork",
   "1e18736c5a0b0c8f": ["na ", ["environment"]],
   "173bb3a942561a0e": "Nowa sesja",
-  "230ae77373738579": ["Przekazanie kontekstu nie powiodło się: ", ["providers"]],
-  "e8b7470ad999dfd4": ["Przekazanie kontekstu: ", ["providers"]],
   "50f167ba2a9765f4": "Przekazanie kontekstu",
+  "29bb51c0edcdcbf8": "Przekazanie kontekstu nie powiodło się",
+  "300ec1d00a839e77": "Zmiana modelu",
   "ff8499f923b0d7d6": "Wątek przeniesiony z",
   "f58539dda26ef3a3": "Wątek przeniesiony",
   "bec2ae5558e973aa": "z innego komputera",
@@ -17896,8 +17855,6 @@
     ", w jego Ustawienia → Udostępnianie i dostęp albo poleceniem `t3 auth pairing create`, i wprowadź go tutaj."
   ],
   "b8202934a70c3f04": "Sparuj inne środowisko z tym klientem.",
-  "6376c778fad07067": "Wprowadź host backendu i kod parowania.",
-  "b9ef8b708adba03c": "Użyj lokalnej konfiguracji SSH, agenta i tuneli dla backendu.",
   "e147ee6a5a38e6cd": "Host",
   "5e11277c0af743da": "Wklej tutaj pełny adres URL parowania, aby wypełnić oba pola automatycznie.",
   "4573320c3e8ab4b7": "Ten komputer jest na Twoim koncie T3 Connect. Użyj go jako trasy zapasowej.",
@@ -18160,7 +18117,6 @@
   "1565dfce5dec4b82": "Utwórz link parowania",
   "b40e476b23c85e10": "Wygeneruj jednorazowy link, którego inne urządzenie może użyć do sparowania z tym backendem jako autoryzowany klient.",
   "f9688fef8cc2ff10": "Etykieta klienta (opcjonalnie)",
-  "f65d50129cd76fd7": "Ogranicz, co sparowany klient może robić.",
   "4e3d361728cb9b37": "Tylko odczyt",
   "e9b142be5c4b1e9a": "Wybierz co najmniej jedno uprawnienie.",
   "3ac47fc45cfe7327": "Ten klient może tworzyć albo unieważniać dostęp dla innych urządzeń.",
@@ -20402,8 +20358,6 @@
   "8b7fa7359bc5eed1": "Rozpoczynanie logowania…",
   "7d01ccd5023dea7a": "Sprawdzanie poświadczeń i ładowanie modeli…",
   "1930483bf4818623": "Sprawdzanie Twojego konta…",
-  "134a7d9754fc2217": "Dokończ logowanie w terminalu poniżej.",
-  "effd613ec02d2f4c": "Wpisz swoje poświadczenia poniżej.",
   "0739a81c1e02a6b3": "Zalogowano.",
   "87db335d17f1a59a": "Wykrywanie metod logowania…",
   "706a381ab54273c1": "Aplikacja nie oferuje logowania w aplikacji. Dokończ konfigurację zgodnie z dokumentacją dostawcy.",
@@ -20440,23 +20394,8 @@
   ],
   "f507d41f66760d83": "Domyślne dostawcy",
   "366e370da9d8b04c": "Otwórz przeglądarkę",
-  "50c877d9fa8db3ec": "Skopiuj link logowania",
   "663df6ba60de573b": "Otwórz dokumentację",
   "78a1a02732fc74e8": "Wyloguj się",
-  "cc3ba9e67fbfaf2b": [
-    "Wpisz kod",
-    " ",
-    {
-      "t": "code",
-      "i": 1,
-      "c": {
-        "i": 2,
-        "v": "v"
-      }
-    },
-    " ",
-    "w przeglądarce."
-  ],
   "a11d2816a2b3106c": "Ładowanie terminala logowania…",
   "b2f7638eb3def111": "Jeśli końcowa strona localhost się nie ładuje, wklej jej pełny adres URL tutaj.",
   "3cc17a9a8be985ae": ["Zainstaluj ", ["version"]],
@@ -20673,20 +20612,13 @@
   "1a0c999db1e9896a": "Dodaj dostawcę",
   "b99dc41dd7b736f7": "Importuj rozmowy",
   "4cf0b3f33d06a841": "Konfiguracja Antigravity",
-  "adee23dfba3ea5b5": "Urządzenie, na którym działa ten dostawca.",
   "c5dc359ae97ce1e9": "Konfiguracja niedostępna",
   "a7480b33edca5a5a": "Konfiguracja dostawcy jest tylko do odczytu.",
   "4a5322248e3eb6a1": "Wymagana aktualizacja",
   "27d6b47d06fe4af6": "Zaktualizuj to środowisko, aby zarządzać Antigravity.",
   "fd92bce32a0965f3": "Sprawdzanie środowiska uruchomieniowego Antigravity.",
-  "194825587b4774fd": ["Pobieranie ", ["downloaded"], " MB z ", ["total"], " MB."],
-  "d072dc45541c7eba": "Rozpakowywanie Antigravity.",
-  "4a5552a96b6b96c3": "Sprawdzanie pobranego środowiska uruchomieniowego.",
-  "0d638292306b307d": "Zainstalowano.",
   "1ec29f1f7d559e0f": "Skonfigurowane środowisko uruchomieniowe Antigravity jest niedostępne.",
   "df1177f86abd8b79": "Skonfigurowane środowisko uruchomieniowe Antigravity nie zostało sprawdzone.",
-  "c43633124300955f": ["Pobieranie ", ["size"], " MB."],
-  "a910641d182b4244": "Nie zainstalowano.",
   "cd5668bfc4cbc581": "Konfiguracja dostawcy nie powiodła się. Spróbuj ponownie.",
   "5eea4fa67809479c": "Konfiguracja dostawcy nie powiodła się.",
   "fb5a760be0ab6e2c": [
@@ -20695,7 +20627,6 @@
     "? Logowanie Google i historia wątków zostaną zachowane."
   ],
   "f4bdaf05eef27e2a": "Usuwanie środowiska uruchomieniowego",
-  "74c54131272cc171": "Instaluj Antigravity i zarządzaj nim.",
   "d272c89b1bd1efcf": "Pobieranie Antigravity",
   "0f617530b2649b5d": "Anulowanie instalacji",
   "69c610cad71bf4d5": "Rozpoczynanie instalacji",
@@ -20706,8 +20637,6 @@
   "9171a17ebce5bfc3": "Zainstaluj Antigravity",
   "d7e47f109b65f645": "Usuń pobrane środowisko uruchomieniowe",
   "1608adbee6a360c8": "Włącz Antigravity",
-  "38ba1e4df20cf7d1": "Używa niestandardowej ścieżki pliku binarnego poniżej. Instalacja zachowuje tę ścieżkę.",
-  "562e6d8722eaec1e": "Instalacja automatyczna jest niedostępna. Ustaw ścieżkę pliku binarnego albo użyj innego środowiska.",
   "b66d68c080ce9070": "Anuluj instalację",
   "5970e844f127f37f": "Usuń pobrane środowisko uruchomieniowe",
   "b539d9ac22f1d10e": "Ponów sprawdzanie statusu konfiguracji",
@@ -23769,7 +23698,6 @@
   "975137f883225ea8": "Tylko foldery można dodawać jako projekty",
   "b1334089f58d4000": "Upuść pliki na wątek, aby je załączyć.",
   "ba96aa0a018ba351": "Upuść foldery, aby dodać projekty",
-  "48fd5559566d388a": "Odrzuć powiadomienie",
   "8331636ba4228be0": [["agent"], " (współdzielony)"],
   "c153f5c952ec25fd": [
     [
@@ -25742,5 +25670,98 @@
   "d0a704131bf21945": "narzędzia tools mcp serwer dodaj edytuj usuń zaloguj wyloguj oauth brama konektor token unieważnij",
   "152ac21fae301582": "importuj mcp serwery claude codex grok cursor kiro antigravity konfiguracja",
   "ec7b0cdfbad3781b": "Ostatnie wyszukiwania",
-  "864ca44018ff0359": "Wyczyść historię wyszukiwania"
+  "864ca44018ff0359": "Wyczyść historię wyszukiwania",
+  "fd25c8d176c008db": "Konfiguracja",
+  "7789ed6a9b244af2": "Przejdź do konfiguracji",
+  "26cea7c025b1dea9": "Więcej dostawców",
+  "5e2cb91cb9c14d53": "Schowek jest niedostępny podczas kopiowania kodu logowania.",
+  "322a341dda9b9155": "Nie udało się skopiować kodu logowania do schowka.",
+  "8342e3be5bb4c806": "Dokończ logowanie w terminalu.",
+  "d7a1456937180eea": "Wpisz swoje poświadczenia, aby kontynuować.",
+  "e98ebd11ebec2476": "Nie udało się skopiować kodu logowania.",
+  "6c86e26724a99441": ["Połączono na ", ["environment"], "."],
+  "bee84fa7c1f543ec": ["Połącz ", ["provider"]],
+  "0f76020eb2fe072e": ["Zaloguj się do ", ["provider"]],
+  "879a3c0a70f2aa5e": "Metoda logowania",
+  "c0f63af3ae9fdbd3": "Dokończ logowanie w terminalu poniżej.",
+  "6116ff8c803b19a0": "Wpisz swoje poświadczenia poniżej.",
+  "13726afc309fe46b": "Wpisz ten kod w przeglądarce, aby dokończyć logowanie.",
+  "7e4fdc0b903457a6": "Zatwierdź dostęp w przeglądarce, a następnie wróć tutaj, aby kontynuować.",
+  "ba58f96850068f18": "Anuluj logowanie",
+  "22942b9942375098": "Kontynuuj logowanie",
+  "2759e59d5eb877ed": "Pobieranie Antigravity",
+  "b5fe9ff94127216a": "Rozpakowywanie Antigravity",
+  "81c869a8f4debf4e": "Weryfikowanie środowiska uruchomieniowego",
+  "e5dbb629c642caa1": [["downloaded"], " / ", ["total"], " MB"],
+  "cb78e2584edf76d0": [["downloaded"], " MB"],
+  "3528948a99f538e0": "Krok 2 z 3",
+  "86849ebaa6288e61": "Krok 3 z 3",
+  "9a6fcef05b4d56b8": ["Instalowanie na ", ["environment"], "…"],
+  "c52036972256f4c9": "Używa niestandardowej ścieżki pliku binarnego poniżej. Instalacja zachowuje tę ścieżkę.",
+  "e763aafce331988f": ["Zainstalowano na ", ["environment"], " (", ["version"], ")."],
+  "2564a0031bef1263": ["Zainstalowano na ", ["environment"], "."],
+  "1c2f22e4471e3cbd": "Instalacja automatyczna jest niedostępna. Ustaw ścieżkę pliku binarnego albo użyj innego środowiska.",
+  "6fe68ff73147fb8d": ["Nie zainstalowano (pobieranie ", ["size"], " MB)."],
+  "31c07816677612d9": ["Nie zainstalowano na ", ["environment"], "."],
+  "8dc09776a34c9c0d": [
+    "Włącz Antigravity na ",
+    ["environment"],
+    ", aby zainstalować i się zalogować."
+  ],
+  "1f0d16c16667a461": "Przygotowywanie opcji instalacji i logowania…",
+  "63df00e96bb046c8": "Pomiń na razie",
+  "dd575299e43430f9": "Zainstaluj Antigravity powyżej przed zalogowaniem.",
+  "70b79414be412f63": "Niepowodzenie",
+  "855e01a0fb6d14ca": "Przerwano",
+  "cf2f2aed7760e863": "Anulowano",
+  "1b308e4857934eaf": "Niepowodzenie",
+  "e7e4a4d89b62114b": "Przerwano",
+  "5a6dccf26aa79b2b": "Anulowano",
+  "785964287bb2bb17": ["Powtórzono ", ["count"], " razy"],
+  "1ca13c28e1b22eec": ["Ostrzeżenie ×", ["count"]],
+  "5e7ec250242695cc": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " ostrzeżenie"],
+        "few": [["count"], " ostrzeżenia"],
+        "many": [["count"], " ostrzeżeń"],
+        "other": [["count"], " ostrzeżenia"]
+      }
+    ]
+  ],
+  "e91fd20bac8e7f58": ["Pokaż ostrzeżenie: ", ["label"]],
+  "13a6fe4140021380": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Pokaż ", ["count"], " ostrzeżenie"],
+        "few": ["Pokaż ", ["count"], " ostrzeżenia"],
+        "many": ["Pokaż ", ["count"], " ostrzeżeń"],
+        "other": ["Pokaż ", ["count"], " ostrzeżenia"]
+      }
+    ]
+  ],
+  "884a2ee471fb6ae6": "Ostrzeżenie",
+  "f9e27dc70d3744a4": "Ostrzeżenia",
+  "7448152d3d28bbdc": "Add a Bitbucket token below to enable Bitbucket pull requests and issues.",
+  "60adb9ac8a8e147c": "Connection method",
+  "8c042fc344058cd8": "View threads, files, diagnostics, and terminals without making changes.",
+  "ee9b1cfcb78e5d5d": "Full client access to threads, terminals, settings, and source control.",
+  "46543aff7b50a031": "Custom permission selection.",
+  "479fc31f9576501c": "Permission preset",
+  "d49d7d323ef0bbfa": [["selected"], "/", ["total"]],
+  "e66a7be3b25ae8b9": "Customize permissions",
+  "3e3b7d420e31bd65": ["Scale: 0–", ["max"], "%"],
+  "5eb60a2950bb0967": "CPU average & peak",
+  "53504c3ce6a2d7d3": "Default actions",
+  "863dde9b86f04626": "Inherited by every project on this environment unless overridden.",
+  "4ff06f666ff94b22": "Different default actions across environments",
+  "03e4c00ee227b46d": "Narrow the selection above to one environment to edit its list. Adding an action here adds it to every selected environment.",
+  "eafd7a8385a152ce": "Runs in each project's checkout or worktree, with an optional shortcut.",
+  "497f922ae69a05a5": ["Peak CPU ", ["cpu"], "%"],
+  "353f746c318930d5": ["Peak I/O ", ["io"]],
+  "e91f0a573bf74809": "Sign in to a supported provider to view subscription limits here."
 }

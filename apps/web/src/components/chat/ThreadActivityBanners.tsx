@@ -114,9 +114,11 @@ export function goalNowItem(
     icon: <TargetIcon />,
     title: (
       <Popover>
-        <PopoverTrigger openOnHover render={<InlineButton />}>
-          {presentation.title}
-          {presentation.usage === null ? null : <> {presentation.usage}</>}
+        <PopoverTrigger openOnHover render={<InlineButton className="min-w-0 max-w-full" />}>
+          <span className="min-w-0 truncate">
+            {presentation.title}
+            {presentation.usage === null ? null : <> {presentation.usage}</>}
+          </span>
         </PopoverTrigger>
         <PopoverPopup
           side="top"

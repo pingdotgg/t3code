@@ -98,7 +98,6 @@
     ["command"],
     "."
   ],
-  "9596ea2497ab3328": "Dodaj token Bitbucketa w Ustawienia → Kontrola wersji i zgłoszenia.",
   "6af062189346cfa1": [
     "Zainstaluj Origin CLI poleceniem ",
     ["install"],
@@ -8286,50 +8285,6 @@
   "55ea72d3bd6f2b84": ["Wymuszone zatrzymanie kończy procesy ", ["name"], " i jego turę."],
   "59e5d2811cc6d5c8": "Wymuś zatrzymanie",
   "88f29e56d5447e8d": "Zatrzymywanie...",
-  "c153f5c952ec25fd": [
-    [
-      "count",
-      "plural",
-      {
-        "few": [["count"], " maszyny wymagają uwagi"],
-        "many": [["count"], " maszyn wymaga uwagi"],
-        "one": [["count"], " maszyna wymaga uwagi"],
-        "other": [["count"], " maszyny wymagają uwagi"]
-      }
-    ]
-  ],
-  "3525064e6cf55976": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Pamięć spowalnia agentów na ", ["count"], " maszynie"],
-        "other": ["Pamięć spowalnia agentów na ", ["count"], " maszynach"]
-      }
-    ]
-  ],
-  "a7bebb258ce00a08": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Na ", ["count"], " maszynie prawie brak miejsca na dysku"],
-        "other": ["Na ", ["count"], " maszynach prawie brak miejsca na dysku"]
-      }
-    ]
-  ],
-  "363c45212a7c270b": [
-    [
-      "count",
-      "plural",
-      {
-        "few": [["count"], " maszyny są przeciążone"],
-        "many": [["count"], " maszyn jest przeciążonych"],
-        "one": [["count"], " maszyna jest przeciążona"],
-        "other": [["count"], " maszyny są przeciążone"]
-      }
-    ]
-  ],
   "847ec2ad5b53f900": "Pamięć spowalnia agentów",
   "4da3405f90f44f9a": ["Pamięć spowalnia agentów na ", ["name"]],
   "73c1c19ec2b2398d": "Prawie brak miejsca na dysku",
@@ -12461,8 +12416,6 @@
   "c09ec4b564598a2f": "Uruchom ponownie",
   "1c536540feb64924": "Zaktualizuj wiadomość w kolejce",
   "3d99040e64e890ed": "Pokazuje pełny status Pi",
-  "fb9c21fffbf9a7a4": ["Otwórz agentów, ", ["agents"]],
-  "da53e8b2e6b0f117": "Otwiera subagentów tej wymiany",
   "f7868e6f4f77c279": [
     [
       "count",
@@ -12550,6 +12503,10 @@
   "f58539dda26ef3a3": "Wątek przeniesiony",
   "bec2ae5558e973aa": "z innego komputera",
   "50f167ba2a9765f4": "Przekazanie kontekstu",
+  "29bb51c0edcdcbf8": "Przekazanie kontekstu nie powiodło się",
+  "300ec1d00a839e77": "Zmiana modelu",
+  "915c92ecde05b381": "Oczekuje",
+  "8e87a705b94895b2": "W toku",
   "fcbb0fb807f28ffe": "Pokaż konto dostawcy",
   "ee1504893044fff8": "Maksymalizuj wątek",
   "97ef817cf428fd96": "Zamknij wątek",
@@ -12662,7 +12619,6 @@
   "9fcf43f2644e7fe9": "Obsługiwani dostawcy zatwierdzają rutynowe działania; pozostali nadal pytają.",
   "782f53e41d8cb118": "Pełny dostęp",
   "6420d1b544e25bc0": "Zezwalaj na polecenia i edycje bez promptów.",
-  "e42976095384db57": [["label"], ", ", ["summary"]],
   "ae34c537dfc5679e": "Agent zarządzany przez dostawcę",
   "3c857a9759c68dc6": "Ponowne generowanie…",
   "a63790d180d14271": "Wygeneruj tytuł ponownie",
@@ -13145,7 +13101,6 @@
   "a3edb5a4f8bb2dce": "Odrzuć błąd wejścia głosowego",
   "e530f384a0d19632": "Anuluj dyktowanie",
   "f03e8cc5b9869a42": "Zakończ dyktowanie",
-  "27462e1470f4846e": "Przygotowywanie wejścia głosowego",
   "90a904efa41ed1d8": "Otwórz ustawienia mikrofonu",
   "7b24d6356be51736": "Rozpocznij dyktowanie",
   "acceb71163899fef": "Szkic",
@@ -13160,7 +13115,6 @@
   "8aa3e3ac3bbc5255": "Zaktualizuj T3 Code, aby transkrybować na środowisku.",
   "392ddd7038b5cc2b": "Przygotowywanie",
   "357e12a1c75e47a0": ["Nagrywanie ", ["time"]],
-  "ab3942bf93ba68fc": "Transkrybowanie",
   "d5c3087874b4aaba": "Nie udało się wysłać odpowiedzi",
   "60fbd9ca94b40a70": ["Powód dla ", ["title"]],
   "b309ef79a47395cb": "Dlaczego, w jednym zdaniu. Towarzyszy dowolnej odpowiedzi, którą wybierzesz.",
@@ -14271,7 +14225,6 @@
   "dd49d96a064a7fc3": "Cytuj w odpowiedzi",
   "a1aa5adb2216d8b8": ["Zatwierdzenie od ", ["title"]],
   "63fb55da2b0d1aa9": "Edytowanie wiadomości w kolejce",
-  "4fd2650e76e97386": "Transkrybowanie",
   "59d08d0655f9c685": "To połączenie nie może kontrolować tego zadania. Nadal możesz edytować szkic.",
   "0da821c9ea7d44c7": "Brak pasujących pull requestów.",
   "007de9a4cd3083c7": "Nie udało się wczytać połączonych maszyn.",
@@ -14573,5 +14526,92 @@
     ". Jeśli to nie ty, usuń je w Ustawienia → Dostęp w T3 Code na każdym komputerze."
   ],
   "ec7b0cdfbad3781b": "Ostatnie wyszukiwania",
-  "864ca44018ff0359": "Wyczyść historię wyszukiwania"
+  "864ca44018ff0359": "Wyczyść historię wyszukiwania",
+  "2c33eb32e7783729": "Standardowy",
+  "19920805b657c0be": "Płaski",
+  "84db847b832b0931": "Miękki",
+  "b6256356b0d37964": "Połysk",
+  "49c1eadf9a6cd202": "Połysk akcentu",
+  "6da5d86f463c0bb9": "Kontur",
+  "904aef75ef50c49e": "Styl",
+  "6f7afa24cd7fc7c1": "Aktywność wątku",
+  "7e4cf6538aa2cf20": "Podglądy",
+  "fa35e73ba929cbdd": "Otwórz przeglądarkę",
+  "5e87a2953ceaeb2f": "Pokaż urządzenie",
+  "989d64cad53e883b": "Aktywność wątku, wymaga uwagi",
+  "4afa6e15fb2984d8": "Transkrypcja w toku…",
+  "785964287bb2bb17": ["Powtórzono ", ["count"], " razy"],
+  "7de5e681d2cb7dc4": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " komputery"],
+        "many": [["count"], " komputerów"],
+        "one": [["count"], " komputer"],
+        "other": [["count"], " komputera"]
+      }
+    ]
+  ],
+  "7d8b2932ec87f090": "Wysokie użycie pamięci",
+  "676ccd5d97f3bdfc": "Mało miejsca na dysku",
+  "7dc250688f771cd6": "Wysokie obciążenie",
+  "e9257be85e7c50a6": "Obciążenie systemu",
+  "5dc1983b124a8cc9": "Działa",
+  "969c6dfdfacd5f51": "Wymaga uwagi",
+  "335c96010fc1e5a6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " czat boczny"],
+        "few": [["count"], " czaty boczne"],
+        "many": [["count"], " czatów bocznych"],
+        "other": [["count"], " czatów bocznych"]
+      }
+    ]
+  ],
+  "2e10e674de7e474e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " podgląd"],
+        "few": [["count"], " podglądy"],
+        "many": [["count"], " podglądów"],
+        "other": [["count"], " podglądów"]
+      }
+    ]
+  ],
+  "74a8b74b9b313558": "Wybierz dostawcę transkrypcji w Ustawienia → Głos, aby dyktować na tym urządzeniu.",
+  "a5ac44b4401b2128": "Ostrzeżenie",
+  "388098f78c6ed7ea": "Ostrzeżenia",
+  "1ca13c28e1b22eec": ["Ostrzeżenie ×", ["count"]],
+  "7f9082282b6178fe": "Ostrzeżenie",
+  "5e7ec250242695cc": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " ostrzeżenie"],
+        "few": [["count"], " ostrzeżenia"],
+        "many": [["count"], " ostrzeżeń"],
+        "other": [["count"], " ostrzeżenia"]
+      }
+    ]
+  ],
+  "e91fd20bac8e7f58": ["Pokaż ostrzeżenie: ", ["label"]],
+  "13a6fe4140021380": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Pokaż ", ["count"], " ostrzeżenie"],
+        "few": ["Pokaż ", ["count"], " ostrzeżenia"],
+        "many": ["Pokaż ", ["count"], " ostrzeżeń"],
+        "other": ["Pokaż ", ["count"], " ostrzeżenia"]
+      }
+    ]
+  ],
+  "7448152d3d28bbdc": "Add a Bitbucket token below to enable Bitbucket pull requests and issues."
 }

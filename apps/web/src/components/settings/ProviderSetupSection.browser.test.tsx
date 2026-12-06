@@ -6,9 +6,10 @@ import {
   type ProviderInstallState,
   type ServerProvider,
 } from "@t3tools/contracts";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 import { describe, expect, it, vi } from "vite-plus/test";
 
+import "~/index.css";
 import { act, render } from "../../../test/render";
 
 const setup = vi.hoisted(() => ({
@@ -135,8 +136,9 @@ async function renderSetup(options: SectionOptions = {}) {
   const screen = await render(section(options));
   const { container } = screen;
   const button = (label: string) =>
-    [...container.querySelectorAll("button")].find(
-      (element) => element.textContent === label || element.getAttribute("aria-label") === label,
+    [...document.querySelectorAll("button")].find(
+      (element) =>
+        element.textContent?.trim() === label || element.getAttribute("aria-label") === label,
     ) ?? null;
   return Object.assign(screen, {
     button,
@@ -148,7 +150,7 @@ async function renderSetup(options: SectionOptions = {}) {
     },
     occurrences: (text: string) => (container.textContent ?? "").split(text).length - 1,
     callbackInput: () =>
-      container.querySelector<HTMLInputElement>(`[id="provider-callback-${instanceId}"]`)!,
+      document.querySelector<HTMLInputElement>(`[id="provider-callback-${instanceId}"]`)!,
   });
 }
 
@@ -181,10 +183,15 @@ function resetSetup() {
 }
 
 describe("Antigravity setup", () => {
-  it("waits for verified auth after submitting a callback to the selected environment", async () => {
+  it("opens the sign-in dialog and waits for verified auth after submitting a callback", async () => {
     resetSetup();
     const callbackUrl = "http://127.0.0.1:5555/?state=test-only&code=test-only";
     await using screen = await renderSetup();
+
+    expect(screen.callbackInput()).toBeNull();
+    await screen.click("Continue sign-in");
+    await expect.element(page.getByRole("dialog")).toBeVisible();
+
     await userEvent.fill(screen.callbackInput(), callbackUrl);
     await screen.click("Continue");
 
@@ -205,5 +212,49 @@ describe("Antigravity setup", () => {
       }),
     );
     expect(screen.occurrences("Signed in.")).toBe(1);
+    await expect.element(page.getByRole("button", { name: "Done" })).toBeVisible();
+  });
+
+  it("renders structured full-width installation progress across download, extract, and verify phases", async () => {
+    resetSetup();
+    setup.auth = authState({ phase: "idle", flowId: null, authorizationUrl: null });
+    setup.installation = {
+      driver: ProviderDriverKind.make("antigravity"),
+      operationId: "install-1",
+      phase: "downloading",
+      downloadedBytes: 50_000_000,
+      totalBytes: 100_000_000,
+      version: "2026-12-01",
+      installedVersion: null,
+      canRemove: false,
+      message: null,
+    };
+    await using screen = await renderSetup({
+      provider: { ...provider, installed: false },
+    });
+
+    await expect.element(page.getByText("Downloading Antigravity")).toBeVisible();
+    await expect.element(page.getByText("50.0 / 100.0 MB")).toBeVisible();
+    await expect.element(page.getByText("50%")).toBeVisible();
+    const meter = page.getByRole("progressbar", { name: "Antigravity download" });
+    await expect.element(meter).toHaveAttribute("aria-valuenow", "50000000");
+    await expect.element(meter).toHaveAttribute("aria-valuemax", "100000000");
+
+    setup.installation = { ...setup.installation, phase: "extracting" };
+    await publish();
+    await expect.element(page.getByText("Extracting Antigravity")).toBeVisible();
+    await expect.element(page.getByText("Step 2 of 3")).toBeVisible();
+    await expect.element(meter).toBeVisible();
+
+    setup.installation = { ...setup.installation, phase: "verifying" };
+    await publish();
+    await expect.element(page.getByText("Verifying runtime")).toBeVisible();
+    await expect.element(page.getByText("Step 3 of 3")).toBeVisible();
+
+    await screen.click("Cancel installation");
+    expect(setup.cancelInstall).toHaveBeenCalledWith({
+      environmentId,
+      input: { instanceId, operationId: "install-1" },
+    });
   });
 });

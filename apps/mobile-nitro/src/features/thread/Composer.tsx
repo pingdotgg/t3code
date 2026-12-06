@@ -45,6 +45,7 @@ import {
   parseSideChatCommand,
   replaceTextRange,
 } from "@t3tools/shared/composerTrigger";
+import { flattenThemeColor } from "@t3tools/shared/mobileTheme";
 import { isUsageLimitsCommand } from "@t3tools/shared/usageLimits";
 import { msg } from "gt-i18n";
 import * as Cause from "effect/Cause";
@@ -53,6 +54,9 @@ import { Platform } from "nitro-ui-core";
 import { LiquidGlassView } from "nitro-ui-glass";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
+import { t3Platform } from "../../platform/native.ts";
+import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
+import { Button } from "../../ui/Button.tsx";
 
 import { useIsSplitExpanded } from "../../navigation/splitView.ts";
 import { useIOSChromePosture, usesLargeIOSComposerControls } from "../../ui/chromePosture.ts";
@@ -136,6 +140,10 @@ import { ComposerFeedback } from "./ComposerFeedback.tsx";
 import { ComposerUsageLimits } from "./ComposerUsageLimits.tsx";
 import { useDictation } from "./dictation.ts";
 import {
+  formatVoiceElapsed,
+  resolveVoiceComposerPresentation,
+} from "../voice/voiceInputPresentation.ts";
+import {
   type ComposerSendPresentation,
   FOLLOW_UP_ACTION_LABEL,
   FOLLOW_UP_ACTION_SUBTITLE,
@@ -175,10 +183,6 @@ function sameTrigger(a: ComposerTrigger | null, b: ComposerTrigger | null): bool
   );
 }
 
-function formatElapsed(seconds: number): string {
-  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
-}
-
 function RoundButton(props: {
   readonly icon: string;
   readonly onPress: () => void;
@@ -195,6 +199,8 @@ function RoundButton(props: {
   const sendSize = props.large ? 42 : 30;
   const sendIconSize = props.large ? 19 : 15;
   const iconSize = props.large ? 20 : 18;
+  const accentFill =
+    props.filled && enabled && !danger ? theme.surfaceTokens.primaryFill : undefined;
   return (
     <Pressable
       onPress={() => {
@@ -220,14 +226,22 @@ function RoundButton(props: {
               ? theme.composerSendDisabled
               : danger
                 ? theme.dangerBackground
-                : theme.primary,
+                : (accentFill ?? theme.primary),
             cornerRadius: sendSize / 2,
           }}
         >
           <Icon
             name={props.icon}
             size={sendIconSize}
-            color={!enabled ? theme.tertiary : danger ? theme.danger : theme.primaryForeground}
+            color={
+              !enabled
+                ? theme.tertiary
+                : danger
+                  ? theme.danger
+                  : accentFill
+                    ? "#ffffff"
+                    : theme.primaryForeground
+            }
           />
         </View>
       ) : (
@@ -283,19 +297,33 @@ function SendButton(props: {
 
 function Waveform(props: { readonly levels: ReadonlyArray<number> }) {
   const theme = useTheme();
+  const recent = props.levels.slice(-7).reverse();
   return (
-    <View layout={{ flex: 1, flexDirection: "row", alignItems: "center", gap: 2, height: 24 }}>
-      {props.levels.map((value, index) => (
-        <View
-          // Bars are positional: index is the slot, its height the level shifting through it.
-          // oxlint-disable-next-line react/no-array-index-key
-          key={index}
-          layout={{ width: 3, height: 3 + value * 21 }}
-          style={{ background: theme.secondary, cornerRadius: 1.5 }}
-        />
-      ))}
+    <View layout={{ flexDirection: "row", alignItems: "center", gap: 3, height: 24 }}>
+      {Array.from({ length: 13 }, (_, index) => {
+        const distance = Math.abs(index - 6);
+        const value = (recent[distance] ?? 0) * (1 - distance * 0.1);
+        return (
+          <View
+            key={index}
+            layout={{ width: 3, height: 3 + value * 21 }}
+            style={{ background: theme.secondary, cornerRadius: 1.5 }}
+          />
+        );
+      })}
     </View>
   );
+}
+
+function composerNoticeSurface(theme: ReturnType<typeof useTheme>) {
+  return {
+    background: flattenThemeColor(theme.surfaceTokens.composer.backgroundColor, theme.screen),
+    borderColor:
+      theme.surfaceTokens.card.borderColor === "transparent"
+        ? theme.border
+        : theme.surfaceTokens.card.borderColor,
+    cornerRadius: 16,
+  } as const;
 }
 
 /** A line above the composer, as apps/mobile's floating notices; `onDismiss` adds its close button. */
@@ -307,19 +335,23 @@ function ComposerNotice(props: {
   readonly onDismiss?: () => void;
 }) {
   const theme = useTheme();
-  const color = props.tone === "danger" ? theme.danger : theme.muted;
+  const color = props.tone === "danger" ? theme.danger : theme.secondary;
   return (
     <View
       layout={{
         flexDirection: "row",
         alignItems: "center",
         gap: 8,
-        paddingLeft: 16,
-        paddingRight: props.onDismiss ? 4 : 16,
+        paddingLeft: 12,
+        paddingRight: props.onDismiss ? 4 : 12,
+        paddingTop: 6,
+        paddingBottom: 6,
+        borderWidth: 1,
       }}
+      style={composerNoticeSurface(theme)}
     >
-      <Icon name={props.icon} size={12} color={color} />
-      <View layout={{ flex: 1, gap: 2, paddingTop: 4, paddingBottom: 4 }}>
+      <Icon name={props.icon} size={13} color={color} />
+      <View layout={{ flex: 1, gap: 2, paddingTop: 2, paddingBottom: 2 }}>
         <Text fontSize={12} color={color}>
           {props.text}
         </Text>
@@ -351,13 +383,14 @@ function ModelChip(props: { readonly threadRef: ScopedThreadRef; readonly compac
       layout={{
         flexDirection: "row",
         alignItems: "center",
+        justifyContent: props.compact ? "center" : "flex-start",
         gap: 5,
         height: BUTTON,
-        paddingLeft: 6,
-        paddingRight: 6,
+        paddingLeft: props.compact ? 0 : 6,
+        paddingRight: props.compact ? 0 : 6,
         // Only the spelled-out label truncates; shrinking the icon-only chip would clip it.
         flexShrink: props.compact ? 0 : 1,
-        minWidth: 0,
+        minWidth: props.compact ? BUTTON : 0,
       }}
     >
       {summary.driver === null ? null : <ProviderIcon driver={summary.driver} size={16} />}
@@ -372,7 +405,6 @@ function ModelChip(props: { readonly threadRef: ScopedThreadRef; readonly compac
           {summary.effortLabel ? `${summary.label} · ${summary.effortLabel}` : summary.label}
         </Text>
       )}
-      <Icon name="chevron.down" size={10} color={theme.secondary} />
     </Pressable>
   );
 }
@@ -605,9 +637,10 @@ export function Composer(props: {
 
   const dictation = useDictation({
     ownerKey: composerKey,
+    environmentId,
     label: props.run !== undefined ? m(msg("Thread")) : m(msg("New thread")),
     read: () => {
-      const text = draftRef.current;
+      const text = readComposerDraft(composerKey).text;
       return {
         ownerKey: composerKey,
         text,
@@ -626,6 +659,15 @@ export function Composer(props: {
   const phase = dictation.state.phase;
   const capturing = phase === "preparing" || phase === "recording";
   const transcribing = phase === "transcribing" || phase === "post-processing";
+  const dictating = capturing || transcribing;
+  const microphoneSettings =
+    phase === "error" &&
+    (dictation.state.errorAction === "settings" ||
+      dictation.state.errorCode === "microphone-blocked");
+  const openMicrophoneSettings = () => {
+    dictation.cancel();
+    t3Platform().openAppSettings();
+  };
   const keptAttachments = queuedEdit?.existingAttachments ?? [];
   const attachmentBlock = attachmentSendBlockReason(
     environmentId,
@@ -906,7 +948,7 @@ export function Composer(props: {
       : null;
   const editable = !uploading && !savingEdit;
   // apps/mobile's expanded editor: a multi-line draft takes the row and the controls move below.
-  const expanded = textSize.expanded && draft !== "" && !capturing;
+  const expanded = textSize.expanded && draft !== "" && !dictating;
   const editorHeight = Math.min(
     MAX_INPUT_HEIGHT,
     Math.max(BUTTON, textSize.height + 2 * TEXT_INSET),
@@ -1065,7 +1107,7 @@ export function Composer(props: {
       {dictation.isAvailable ? (
         <RoundButton
           icon="mic"
-          onPress={dictation.start}
+          onPress={microphoneSettings ? openMicrophoneSettings : dictation.start}
           filled={false}
           large={usesLargeControls}
         />
@@ -1129,12 +1171,16 @@ export function Composer(props: {
             flexDirection: "row",
             alignItems: "center",
             gap: 8,
-            paddingLeft: 16,
-            paddingRight: 8,
+            paddingLeft: 12,
+            paddingRight: 6,
+            paddingTop: 2,
+            paddingBottom: 2,
+            borderWidth: 1,
           }}
+          style={composerNoticeSurface(theme)}
         >
-          <Icon name="pencil" size={12} color={theme.muted} />
-          <Text fontSize={12} color={theme.muted} numberOfLines={1} layout={{ flex: 1 }}>
+          <Icon name="pencil" size={12} color={theme.iconMuted} />
+          <Text fontSize={12} color={theme.secondary} numberOfLines={1} layout={{ flex: 1 }}>
             {m(msg("Editing queued message"))}
           </Text>
           <Pressable
@@ -1144,12 +1190,12 @@ export function Composer(props: {
               replaceDraft("");
               clearDraftAttachments(composerKey, environmentId);
             }}
-            layout={{ height: 36, justifyContent: "center", paddingLeft: 8, paddingRight: 8 }}
+            layout={{ height: 32, justifyContent: "center", paddingLeft: 10, paddingRight: 10 }}
           >
             <Text
-              fontSize={15}
+              fontSize={13}
               fontWeight="medium"
-              color={savingEdit ? theme.muted : theme.primaryText}
+              color={savingEdit ? theme.muted : theme.secondary}
             >
               {m(msg("Cancel"))}
             </Text>
@@ -1157,22 +1203,46 @@ export function Composer(props: {
         </View>
       )}
       {advisory ? (
-        <Text
-          fontSize={12}
-          color={advisory.broken ? theme.danger : theme.foreground}
-          layout={{ paddingLeft: 16, paddingRight: 16 }}
+        <View
+          layout={{
+            paddingLeft: 12,
+            paddingRight: 12,
+            paddingTop: 8,
+            paddingBottom: 8,
+            borderWidth: 1,
+          }}
+          style={composerNoticeSurface(theme)}
         >
-          {advisory.message}
-        </Text>
+          <Text fontSize={12} color={advisory.broken ? theme.danger : theme.secondary}>
+            {advisory.message}
+          </Text>
+        </View>
       ) : null}
       {modelUnavailable ? (
         <Pressable
           onPress={() => openModelPicker(props.threadRef)}
-          layout={{ paddingLeft: 16, paddingRight: 16, paddingTop: 4, paddingBottom: 4 }}
+          layout={{
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 8,
+            paddingLeft: 12,
+            paddingRight: 12,
+            paddingTop: 9,
+            paddingBottom: 9,
+            borderWidth: 1,
+          }}
+          style={composerNoticeSurface(theme)}
         >
-          <Text fontSize={13} fontWeight="medium" color={theme.primaryText}>
+          <Icon name="exclamationmark.circle" size={14} color={theme.iconMuted} />
+          <Text
+            fontSize={12}
+            fontWeight="medium"
+            color={theme.secondary}
+            layout={{ flex: 1, minWidth: 0 }}
+          >
             {m(msg("Model unavailable. Open model settings."))}
           </Text>
+          <Icon name="chevron.right" size={11} color={theme.iconSubtle} />
         </Pressable>
       ) : null}
       {freshSession && local.offersFreshSession && queuedEdit === null && !redirectsApproval ? (
@@ -1195,20 +1265,56 @@ export function Composer(props: {
         />
       )}
       <ComposerFeedback composerKey={composerKey} />
-      {message === null ? null : (
-        <Text fontSize={13} color={theme.danger} layout={{ paddingLeft: 16, paddingRight: 16 }}>
-          {message}
-        </Text>
+      {message === null ? null : microphoneSettings ? (
+        <View
+          layout={{
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 8,
+            paddingLeft: 12,
+            paddingRight: 8,
+            paddingTop: 6,
+            paddingBottom: 6,
+            borderWidth: 1,
+          }}
+          style={composerNoticeSurface(theme)}
+        >
+          <Text fontSize={12} color={theme.secondary} layout={{ flex: 1 }}>
+            {message}
+          </Text>
+          <Button label={m(msg("Settings"))} tone="text" onPress={openMicrophoneSettings} />
+        </View>
+      ) : (
+        <View
+          layout={{
+            paddingLeft: 12,
+            paddingRight: 12,
+            paddingTop: 8,
+            paddingBottom: 8,
+            borderWidth: 1,
+          }}
+          style={composerNoticeSurface(theme)}
+        >
+          <Text fontSize={12} color={theme.danger}>
+            {message}
+          </Text>
+        </View>
       )}
       {/* apps/mobile's surface: untinted glass on iOS; elevated card surface + border on Android. */}
       <View
+        layout={
+          Platform.OS === "android"
+            ? { borderWidth: theme.surfaceTokens.composer.borderColor === "transparent" ? 0 : 1 }
+            : undefined
+        }
         style={{
           cornerRadius: pillRadius,
           ...(Platform.OS === "android"
             ? {
-                background: theme.composerSurface,
-                borderWidth: 1,
-                borderColor: theme.composerBorder,
+                background: theme.surfaceTokens.composer.backgroundColor,
+                ...(theme.surfaceTokens.composer.borderColor === "transparent"
+                  ? {}
+                  : { borderColor: theme.surfaceTokens.composer.borderColor }),
               }
             : {
                 boxShadow: [
@@ -1249,37 +1355,70 @@ export function Composer(props: {
           <View
             layout={{
               minHeight,
-              paddingLeft: capturing ? 16 : rowPadding,
+              paddingLeft: rowPadding,
               paddingRight: rowPadding,
               paddingTop: rowPaddingVertical,
               paddingBottom: rowPaddingVertical,
             }}
           >
             <View layout={{ flexDirection: "row", alignItems: "flex-end", gap: 2 }}>
-              {capturing ? (
-                <View
-                  layout={{
-                    flex: 1,
-                    height: BUTTON,
-                    flexDirection: "row",
-                    alignItems: "center",
-                    gap: 10,
-                  }}
-                >
+              {dictating ? (
+                <>
+                  <RoundButton icon="xmark" onPress={dictation.cancel} filled={false} />
                   <View
-                    layout={{ width: 8, height: 8 }}
-                    style={{ background: theme.danger, cornerRadius: 4 }}
-                  />
-                  <Text fontSize={15} color={theme.foreground} layout={{ minWidth: 34 }}>
-                    {formatElapsed(dictation.elapsedSeconds)}
-                  </Text>
-                  <Waveform levels={dictation.levels} />
-                </View>
+                    layout={{
+                      flex: 1,
+                      height: BUTTON,
+                      flexDirection: "row",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      gap: 8,
+                    }}
+                  >
+                    {phase === "recording" ? (
+                      <>
+                        <Waveform levels={dictation.levels} />
+                        <Text fontSize={12} color={theme.muted} layout={{ minWidth: 34 }}>
+                          {formatVoiceElapsed(dictation.elapsedSeconds)}
+                        </Text>
+                      </>
+                    ) : (
+                      <>
+                        {transcribing ? <ActivityIndicator /> : null}
+                        <Text
+                          fontSize={13}
+                          color={theme.muted}
+                          numberOfLines={1}
+                          layout={{ flexShrink: 1 }}
+                        >
+                          {resolveVoiceComposerPresentation(
+                            dictation.state,
+                            dictation.elapsedSeconds,
+                            m,
+                          ).statusLabel ?? undefined}
+                        </Text>
+                      </>
+                    )}
+                  </View>
+                  {controls?.interruptibleRunId != null ? (
+                    <RoundButton
+                      icon="stop.fill"
+                      onPress={() => props.run?.onStop()}
+                      filled
+                      tone="danger"
+                    />
+                  ) : null}
+                  {transcribing ? (
+                    <View layout={{ width: BUTTON, height: BUTTON }} />
+                  ) : (
+                    <RoundButton icon="checkmark" onPress={dictation.stop} filled />
+                  )}
+                </>
               ) : (
                 <>
                   {expanded ? null : attachButton}
                   <ComposerEditor
-                    placeholder={transcribing ? m(msg("Transcribing")) : placeholder}
+                    placeholder={placeholder}
                     textColor={theme.foreground}
                     placeholderColor={theme.secondary}
                     fontSize={FONT_SIZE}
@@ -1370,17 +1509,7 @@ export function Composer(props: {
                   />
                 </>
               )}
-              {capturing || transcribing ? (
-                <>
-                  <RoundButton icon="xmark" onPress={dictation.cancel} filled={false} />
-                  <RoundButton
-                    icon="checkmark"
-                    onPress={dictation.stop}
-                    filled
-                    enabled={phase === "recording"}
-                  />
-                </>
-              ) : expanded ? null : (
+              {dictating || expanded ? null : (
                 <>
                   {attachments.length > 0 && keptAttachments.length === 0 ? (
                     <CompactAttachments

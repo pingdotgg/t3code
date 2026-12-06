@@ -698,7 +698,7 @@ export function PullRequestDetailPanel({
     const command = resolveShortcutCommand(event, keybindings, {
       context: getShortcutContext(),
     });
-    const url = handoffSummary?.url;
+    const url = handoffSummary?.url ?? referenceHost.url;
     if (command === "thread.copyReference" && url) {
       event.preventDefault();
       event.stopPropagation();

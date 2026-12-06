@@ -1,4 +1,5 @@
 import {
+  ContextHandoffId,
   MessageId,
   RuntimeRequestId,
   NodeId,
@@ -49,8 +50,133 @@ it.each(["info", "warning", "error", undefined] as const)(
     )[0];
     expect(activity?.icon).toBe(level === "info" ? "zap" : "warning");
     expect(activity?.summary).toBe(item.message);
+    expect(activity?.prominent).toBe(false);
   },
 );
+
+it("folds non-actionable system notices, deduplicates repeats, and keeps MCP sign-in visible with cleaned server names", () => {
+  const warningA = {
+    ...base("warn-1", "2026-08-29T00:00:01.000Z", 1),
+    type: "system_notice" as const,
+    message: 'MCP server "plugin:figma:figma" is temporarily unreachable.',
+  };
+  const warningB = {
+    ...base("warn-2", "2026-08-29T00:00:02.000Z", 2),
+    type: "system_notice" as const,
+    message: 'MCP server "plugin:figma:figma" is temporarily unreachable.',
+  };
+  const signIn = {
+    ...base("signin-1", "2026-08-29T00:00:03.000Z", 3),
+    type: "system_notice" as const,
+    providerThreadId: ProviderThreadId.make("provider-thread-1"),
+    message: 'MCP server "plugin:figma:figma" requires authentication.',
+    mcpSignIn: { server: "plugin:figma:figma" },
+  };
+  const feed = buildThreadFeed([
+    projected(userMessage(), 0),
+    projected(warningA, 1),
+    projected(warningB, 2),
+    projected(signIn, 3),
+    projected(assistantMessage(), 4),
+  ]);
+
+  const collapsed = deriveThreadFeedPresentation(feed, null, new Set());
+  expect(collapsed.map((entry) => entry.type)).toEqual([
+    "message",
+    "run-fold",
+    "activity-group",
+    "message",
+  ]);
+  const visibleSignIn =
+    collapsed[2]?.type === "activity-group" ? collapsed[2].activities[0] : undefined;
+  expect(visibleSignIn?.summary).toBe('MCP server "figma" requires authentication.');
+  expect(visibleSignIn?.prominent).toBe(true);
+  expect(
+    visibleSignIn?.projectedItem.item.type === "system_notice"
+      ? visibleSignIn.projectedItem.item.mcpSignIn?.server
+      : undefined,
+  ).toBe("plugin:figma:figma");
+
+  const expanded = deriveThreadFeedPresentation(feed, null, new Set([runId]));
+  const expandedNotices = expanded.flatMap((entry) =>
+    entry.type === "activity-group"
+      ? entry.activities.filter((activity) => activity.projectedItem.item.type === "system_notice")
+      : [],
+  );
+  expect(expandedNotices).toHaveLength(2);
+  expect(expandedNotices[0]?.summary).toBe('MCP server "figma" is temporarily unreachable.');
+  expect(expandedNotices[0]?.repeatCount).toBe(2);
+});
+
+it("moves non-fatal warnings onto the live Working run-fold header while keeping actionable MCP sign-in and fatal errors inline", () => {
+  const branchWarning = {
+    ...base("branch-warn", "2026-08-29T00:00:01.000Z", 1),
+    type: "system_notice" as const,
+    title: "Branch not renamed",
+    message: "Could not rename the worktree branch, so it stays t3/tmp.",
+  };
+  const signIn = {
+    ...base("signin-live", "2026-08-29T00:00:02.000Z", 2),
+    type: "system_notice" as const,
+    providerThreadId: ProviderThreadId.make("provider-thread-1"),
+    message: 'MCP server "plugin:figma:figma" requires authentication.',
+    mcpSignIn: { server: "plugin:figma:figma" },
+  };
+  const fatalError = {
+    ...base("fatal-live", "2026-08-29T00:00:03.000Z", 3),
+    runId,
+    type: "error" as const,
+    status: "failed" as const,
+    failure: {
+      class: "provider_error" as const,
+      message: "The provider process exited unexpectedly.",
+      code: null,
+      retryable: false,
+    },
+  };
+  const feed = buildThreadFeed([
+    projected(userMessage(), 0),
+    projected(branchWarning, 1),
+    projected(signIn, 2),
+    projected(fatalError, 3),
+  ]);
+
+  const live = deriveThreadFeedPresentation(
+    feed,
+    {
+      runId,
+      status: "running",
+      startedAt: "2026-08-29T00:00:00.000Z",
+      completedAt: null,
+    },
+    new Set(),
+    new Set(),
+    "2026-08-29T00:00:00.000Z",
+  );
+
+  const liveFold = live.find((entry) => entry.type === "run-fold");
+  expect(liveFold?.type === "run-fold" ? liveFold.warnings : []).toEqual([
+    {
+      id: "local:thread-1:branch-warn",
+      title: "Branch not renamed",
+      message: "Could not rename the worktree branch, so it stays t3/tmp.",
+    },
+  ]);
+  const inlineNotices = live.flatMap((entry) =>
+    entry.type === "activity-group"
+      ? entry.activities.filter((activity) => activity.projectedItem.item.type === "system_notice")
+      : [],
+  );
+  expect(inlineNotices).toHaveLength(1);
+  expect(inlineNotices[0]?.id).toBe("local:thread-1:signin-live");
+  const inlineErrors = live.flatMap((entry) =>
+    entry.type === "activity-group"
+      ? entry.activities.filter((activity) => activity.projectedItem.item.type === "error")
+      : [],
+  );
+  expect(inlineErrors).toHaveLength(1);
+  expect(inlineErrors[0]?.id).toBe("local:thread-1:fatal-live");
+});
 
 it("shows a captured MCP app for a failed deferred write", () => {
   const mcpApp = {
@@ -138,6 +264,31 @@ it("keeps historical plan detail accessible from its paged turn item", () => {
     false,
   );
   expect(messageFoldRunId(entries, item.id, presented)).toBe(runId);
+});
+
+it("moves a run's handoff under its prompt when the handoff arrives, leaving wake handoffs in the feed", () => {
+  const handoff = {
+    ...base("handoff", "2026-06-20T00:00:01.000Z", 0),
+    type: "handoff",
+    contextHandoffId: ContextHandoffId.make("handoff"),
+    fromProviderThreadIds: [],
+    fromProviderInstanceIds: [ProviderInstanceId.make("codex")],
+    toProviderThreadId: ProviderThreadId.make("target"),
+    toProviderInstanceId: ProviderInstanceId.make("pi"),
+    strategy: "delta_since_target_last_seen",
+  } as const;
+  const prompt = projected(userMessage(), 1);
+  const switchRow = projected(handoff, 0);
+  const wake = projected({ ...handoff, id: TurnItemId.make("wake-handoff"), runId: null }, 2);
+  const cache = createThreadFeedCache();
+  expect(buildThreadFeed([prompt], { cache })).toMatchObject([{ type: "message" }]);
+  expect(buildThreadFeed([switchRow, prompt, wake], { cache })).toMatchObject([
+    { type: "message", switchHandoff: switchRow },
+    { type: "activity-group", activities: [{ projectedItem: wake }] },
+  ]);
+  expect(buildThreadFeed([switchRow], { cache })).toMatchObject([
+    { type: "activity-group", activities: [{ projectedItem: switchRow }] },
+  ]);
 });
 
 it("shows a compact command as one mobile divider before, during, and after compaction", () => {

@@ -26,7 +26,6 @@ import { msg, T, useGT } from "gt-react";
 import { memo, useRef, useState } from "react";
 
 import { m } from "~/i18n/messages";
-import { cn } from "~/lib/utils";
 import { useQuietThreadProjection } from "~/state/entities";
 import { filesystemEnvironment, useFilesystemReadAccess } from "~/state/filesystem";
 import { useEnvironmentQuery } from "~/state/query";
@@ -38,8 +37,7 @@ import { GitActionsControl } from "../GitActionsControl";
 import { Menu, MenuItem, MenuItemLabel, MenuPopup, MenuTrigger } from "../ui/menu";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
-import { ThreadDetailsControl } from "./ThreadDetailsControl";
-import { ThreadDetailsSqueezeList } from "./ThreadDetailsSqueezeList";
+import { ThreadDetailsControl, ThreadDetailsMoreButton } from "./ThreadDetailsControl";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
   THREAD_DETAILS_PANEL_ICON_CLASS,
@@ -288,7 +286,10 @@ export function ThreadRepositorySections(props: ThreadRepositorySectionsProps) {
   const pin = useThreadRepositoryPinsStore((state) => state.pin);
   const unpin = useThreadRepositoryPinsStore((state) => state.unpin);
   const { canReadFiles } = useFilesystemReadAccess(props.environmentId);
-  const [showAll, setShowAll] = useState(false);
+  const [expandedThread, setExpandedThread] = useState<string | null>(null);
+  const threadKey = scopedThreadKey(threadRef);
+  const showAll = expandedThread === threadKey;
+  const setShowAll = (next: boolean) => setExpandedThread(next ? threadKey : null);
   const [isPickerOpen, setIsPickerOpen] = useState(false);
   const rowRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
   const pickedKeyRef = useRef<string | null>(null);
@@ -387,36 +388,17 @@ export function ThreadRepositorySections(props: ThreadRepositorySectionsProps) {
         </p>
       ) : null}
       {sections.visible.length > 0 ? (
-        <ThreadDetailsSqueezeList
-          id="repositories"
-          threadKey={scopedThreadKey(threadRef)}
-          rows={sections.visible.map(renderSection)}
-          moreCount={sections.hidden.length}
-          moreRows={() =>
-            sections.hidden.map((section, index) =>
-              renderSection(section, sections.visible.length + index),
-            )
-          }
-          squeezable={!showAll}
-          renderRows={(rows) => <div className="flex flex-col">{rows}</div>}
-          footer={
-            sections.hidden.length > 0 ||
-            (showAll && sections.visible.length > THREAD_REPOSITORY_SECTIONS_VISIBLE) ? (
-              <ThreadDetailsControl
-                size="sm"
-                variant="ghost"
-                part="row"
-                tone="muted"
-                aria-expanded={showAll}
-                onClick={() => setShowAll((current) => !current)}
-              >
-                <span className={cn("ms-6.5", THREAD_DETAILS_PANEL_LABEL_CLASS)}>
-                  {showAll ? gt`Show fewer` : gt`Show ${{ count: sections.hidden.length }} more`}
-                </span>
-              </ThreadDetailsControl>
-            ) : null
-          }
-        />
+        <div className="flex flex-col">
+          {sections.visible.map(renderSection)}
+          {sections.hidden.length > 0 ||
+          (showAll && sections.visible.length > THREAD_REPOSITORY_SECTIONS_VISIBLE) ? (
+            <ThreadDetailsMoreButton
+              expanded={showAll}
+              remaining={sections.hidden.length}
+              onToggle={() => setShowAll(!showAll)}
+            />
+          ) : null}
+        </div>
       ) : null}
       {offersPicker ? (
         <Menu open={isPickerOpen} onOpenChange={setIsPickerOpen}>

@@ -1,6 +1,7 @@
 export {
   VoiceInputController,
   VOICE_RECORDING_LIMIT_SECONDS,
+  MOBILE_VOICE_INPUT_BEHAVIOR,
   MICROPHONE_PERMISSION_ERROR,
   resolveTranscriptCommit,
   voiceInputBlocksSubmission,

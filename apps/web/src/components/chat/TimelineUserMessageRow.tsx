@@ -34,7 +34,13 @@ import { Link } from "@tanstack/react-router";
 import { useQuietThreadShell } from "../../state/entities";
 import { useEnvironment } from "../../state/environments";
 import { useEnvironmentQuery } from "../../state/query";
-import { serverEnvironment } from "../../state/server";
+import { EMPTY_SERVER_PROVIDERS, serverEnvironment } from "../../state/server";
+import { useAtomValue } from "@effect/atom-react";
+import { Atom } from "effect/reactivity";
+import {
+  resolveSwitchNote,
+  type SwitchNote as SwitchNotePresentation,
+} from "@t3tools/client-runtime/handoff";
 import {
   replaceComposerContextReferences,
   collectComposerContextReferences,
@@ -66,7 +72,7 @@ import {
   Redo2Icon,
 } from "lucide-react";
 import { Button, InlineButton } from "../ui/button";
-import { FreshSessionRow, HandoffNote, ModelSwitchNote, ThreadMoveRow } from "./V2LifecycleRow";
+import { FreshSessionRow, SwitchNote, ThreadMoveRow } from "./V2LifecycleRow";
 import { useAssetUrlRefresh, useAssetUrls, useAssetUrlState } from "../../assets/assetUrls";
 import { AttachmentImage } from "../media/AttachmentImage";
 import { MediaVideoPlayer } from "../media/MediaVideoPlayer";
@@ -348,7 +354,21 @@ function UserMessageContent({
   compactCommand?: TimelineSlashCommand | undefined;
 }) {
   const ctx = use(TimelineRowCtx);
-  if (compactCommand) return <UserTimelineRow row={row} compactCommand={compactCommand} />;
+  const item = row.projectedItem?.item;
+  const source = row.switchHandoff
+    ? { handoff: row.switchHandoff, runs: ctx.runs, shownRunIds: ctx.shownRunIds }
+    : item?.type === "user_message"
+      ? item.modelSwitch
+      : undefined;
+  const providers =
+    useAtomValue(
+      source
+        ? serverEnvironment.providersValueAtom(ctx.activeThreadEnvironmentId)
+        : noSwitchProviders,
+    ) ?? EMPTY_SERVER_PROVIDERS;
+  const note = source ? resolveSwitchNote(source, providers) : null;
+  if (compactCommand)
+    return <UserTimelineRow row={row} compactCommand={compactCommand} note={note} />;
   return ctx.workflowOpening?.messageId === row.message.id ? (
     <>
       <WorkflowOpeningBlock
@@ -358,9 +378,9 @@ function UserMessageContent({
           ctx.onOpenThread(ThreadId.make(threadId), undefined, intent)
         }
       />
-      {userMessageHasSwitch(row) ? (
+      {note ? (
         <div className="flex justify-end pe-1 pt-1">
-          <UserMessageSwitchNote row={row} />
+          <SwitchNote environmentId={ctx.activeThreadEnvironmentId} note={note} />
         </div>
       ) : null}
     </>
@@ -370,32 +390,13 @@ function UserMessageContent({
       toEnvironmentId={ctx.activeThreadEnvironmentId}
     />
   ) : resolveUserMessagePresentation(row.message).attribution === "automation" ? (
-    <AutomationMessageRow row={row} />
+    <AutomationMessageRow row={row} note={note} />
   ) : (
-    <UserTimelineRow row={row} />
+    <UserTimelineRow row={row} note={note} />
   );
 }
 
-function userMessageHasSwitch(row: Extract<TimelineRow, { kind: "message" }>) {
-  return Boolean(
-    row.switchHandoff ||
-    (row.projectedItem?.item.type === "user_message" && row.projectedItem.item.modelSwitch),
-  );
-}
-
-function UserMessageSwitchNote({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
-  const ctx = use(TimelineRowCtx);
-  const item = row.projectedItem?.item;
-  return row.switchHandoff ? (
-    <HandoffNote
-      environmentId={ctx.activeThreadEnvironmentId}
-      item={row.switchHandoff}
-      runs={ctx.runs}
-    />
-  ) : item?.type === "user_message" && item.modelSwitch ? (
-    <ModelSwitchNote environmentId={ctx.activeThreadEnvironmentId} modelSwitch={item.modelSwitch} />
-  ) : null;
-}
+const noSwitchProviders = Atom.make(EMPTY_SERVER_PROVIDERS);
 
 function AutomationMessageToggle(props: useRender.ComponentProps<"button">) {
   return useRender({
@@ -412,7 +413,13 @@ function AutomationMessageToggle(props: useRender.ComponentProps<"button">) {
 }
 
 /** Automation prompts are long, repeated runbooks; a folded bubble keeps them out of the way. */
-function AutomationMessageRow({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
+function AutomationMessageRow({
+  row,
+  note,
+}: {
+  row: Extract<TimelineRow, { kind: "message" }>;
+  note: SwitchNotePresentation | null;
+}) {
   const ctx = use(TimelineRowCtx);
   const gt = useGT();
   const [expanded, setExpanded] = useState(false);
@@ -476,9 +483,9 @@ function AutomationMessageRow({ row }: { row: Extract<TimelineRow, { kind: "mess
         />
       ) : null}
       <UserMessageProjectedStatus row={row} />
-      {userMessageHasSwitch(row) ? (
+      {note ? (
         <div className="flex max-w-full justify-end pe-1">
-          <UserMessageSwitchNote row={row} />
+          <SwitchNote environmentId={ctx.activeThreadEnvironmentId} note={note} />
         </div>
       ) : null}
       {expanded ? (
@@ -574,20 +581,25 @@ function FoldedMessageHeader(props: {
 }
 
 function UserMessageProjectedStatus({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
+  const gt = useGT();
   const status = row.projectedItem?.item.status;
-  if (
-    status === undefined ||
-    status === "completed" ||
-    status === "pending" ||
-    status === "waiting"
-  )
-    return null;
+  if (status !== "cancelled" && status !== "interrupted" && status !== "failed") return null;
+  const label =
+    status === "failed"
+      ? gt({ context: "status of a user message that failed to send" })`Failed`
+      : status === "interrupted"
+        ? gt({ context: "status of a user message that was interrupted" })`Interrupted`
+        : gt({ context: "status of a user message that was cancelled" })`Cancelled`;
   return (
-    <div className="flex items-center gap-1.5">
-      <span className="rounded-badge border border-transparent bg-error-tint px-1.5 py-0.5 text-micro text-error-foreground">
-        {status}
-      </span>
-    </div>
+    <p
+      data-user-message-status={status}
+      className={cn(
+        "pe-1 text-meta",
+        status === "failed" ? "text-error-foreground" : "text-dim-foreground",
+      )}
+    >
+      {label}
+    </p>
   );
 }
 
@@ -596,10 +608,12 @@ const USER_MESSAGE_ATTRIBUTION_CLASS_NAME = "text-2xs text-dim-foreground";
 
 function UserTimelineRow({
   row,
+  note,
   compactCommand,
 }: {
   row: Extract<TimelineRow, { kind: "message" }>;
   compactCommand?: TimelineSlashCommand | undefined;
+  note: SwitchNotePresentation | null;
 }) {
   const ctx = use(TimelineRowCtx);
   const gt = useGT();
@@ -1088,7 +1102,11 @@ function UserTimelineRow({
           />
         ) : null}
         <UserMessageProjectedStatus row={row} />
-        <UserMessageSwitchNote row={row} />
+        {note ? (
+          <div className="flex justify-end pe-1">
+            <SwitchNote environmentId={ctx.activeThreadEnvironmentId} note={note} />
+          </div>
+        ) : null}
       </div>
     );
   }
@@ -1311,11 +1329,11 @@ function UserTimelineRow({
         ) : null}
       </div>
       <UserMessageProjectedStatus row={row} />
-      {!folded || expanded || userMessageHasSwitch(row) ? (
+      {!folded || expanded || note ? (
         <div
           className={cn(
             "flex w-full min-w-0 items-center justify-end gap-x-2 pe-1",
-            floatActions && !userMessageHasSwitch(row) && "@min-[37rem]:hidden",
+            floatActions && !note && "@min-[37rem]:hidden",
           )}
         >
           {!folded || expanded ? (
@@ -1329,7 +1347,7 @@ function UserTimelineRow({
               {messageActions}
             </div>
           ) : null}
-          <UserMessageSwitchNote row={row} />
+          {note ? <SwitchNote environmentId={ctx.activeThreadEnvironmentId} note={note} /> : null}
         </div>
       ) : null}
     </div>

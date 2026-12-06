@@ -95,7 +95,6 @@
     ["command"],
     "."
   ],
-  "9596ea2497ab3328": "Añade un token de Bitbucket en Ajustes → Control de versiones e issues.",
   "6af062189346cfa1": ["Instala la CLI de Origin con ", ["install"], " y ejecuta ", ["login"], "."],
   "795d518c8f085157": [
     "Instala ",
@@ -9643,8 +9642,6 @@
   "5f1018e6ac1d0b37": "Archivos…",
   "5170ee5a3814cc69": "Carpeta…",
   "7f8baa751c911108": "Detalles del aviso",
-  "40a8b4e2270637a2": ["Mostrar el título completo: ", ["title"]],
-  "2deeb2e7526036bb": "Mostrar detalles del título",
   "366e6c777b0ab795": ["Mostrar detalles: ", ["title"]],
   "270f946b0b1a240b": "Mostrar detalles del aviso",
   "6088a58ddd9117da": "Descartar advertencia",
@@ -10253,42 +10250,6 @@
   "03914ba40a674f65": "Posponer",
   "015a485547489ae6": "Aún no hay mensajes",
   "70267e0b78c1df51": "Envía un mensaje para empezar la conversación.",
-  "8c2d81e40e6a8454": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    {
-      "t": "ArrowRightIcon",
-      "i": 3
-    },
-    {
-      "i": 4,
-      "v": "v"
-    },
-    " tokens"
-  ],
-  "1ef62b9636671aea": [
-    "Contexto compactado ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    {
-      "t": "ArrowRightIcon",
-      "i": 2
-    },
-    {
-      "i": 3,
-      "v": "v"
-    },
-    " tokens"
-  ],
   "5a7a20dddd3eac02": "Detenido por ti. Los cambios hechos hasta ahora se conservan.",
   "f148ef5e6af03d2a": "Detenido por ti.",
   "5e304d3afa0b58f1": "Cortado por una redirección",
@@ -10665,8 +10626,6 @@
   "d4b2f7ee5a355f8b": "Espacio de trabajo",
   "01c4c228140e4c4d": ["Mover ", ["name"]],
   "3ed9c97f8d57c3ee": "Detalles del hilo",
-  "ace3070cbeb32e31": "Mostrar menos",
-  "bc685a9fc8b4f416": "Mostrar todos los detalles",
   "43c5fbd02c6f330a": "Mostrar menos",
   "28d123ab4d64cf98": [
     "Mostrar ",
@@ -11468,9 +11427,9 @@
   "576dfa37e05731fb": "Abrir bifurcación",
   "1e18736c5a0b0c8f": ["en ", ["environment"]],
   "173bb3a942561a0e": "Sesión nueva",
-  "230ae77373738579": ["Falló el traspaso de contexto: ", ["providers"]],
-  "e8b7470ad999dfd4": ["Traspaso de contexto: ", ["providers"]],
   "50f167ba2a9765f4": "Traspaso de contexto",
+  "29bb51c0edcdcbf8": "Error en la transferencia de contexto",
+  "300ec1d00a839e77": "Cambio de modelo",
   "ff8499f923b0d7d6": "Hilo movido desde",
   "f58539dda26ef3a3": "Hilo movido",
   "bec2ae5558e973aa": "desde otra máquina",
@@ -16550,8 +16509,6 @@
     ", en sus Ajustes → Compartir y acceso o con `t3 auth pairing create`, e introdúcelo aquí."
   ],
   "b8202934a70c3f04": "Empareja otro entorno con este cliente.",
-  "6376c778fad07067": "Introduce un host de backend y un código de emparejamiento.",
-  "b9ef8b708adba03c": "Usa la configuración SSH local, el agente y los túneles para el backend.",
   "e147ee6a5a38e6cd": "Host",
   "5e11277c0af743da": "Pega aquí una URL de emparejamiento completa para rellenar ambos campos automáticamente.",
   "4573320c3e8ab4b7": "Esta máquina está en tu cuenta de T3 Connect. Úsala como ruta alternativa.",
@@ -16811,7 +16768,6 @@
   "1565dfce5dec4b82": "Crear enlace de emparejamiento",
   "b40e476b23c85e10": "Genera un enlace de un solo uso que otro dispositivo puede usar para emparejarse con este backend como cliente autorizado.",
   "f9688fef8cc2ff10": "Etiqueta del cliente (opcional)",
-  "f65d50129cd76fd7": "Limita lo que puede hacer el cliente emparejado.",
   "4e3d361728cb9b37": "Solo lectura",
   "e9b142be5c4b1e9a": "Selecciona al menos un permiso.",
   "3ac47fc45cfe7327": "Este cliente puede crear o revocar el acceso de otros dispositivos.",
@@ -18970,8 +18926,6 @@
   "8b7fa7359bc5eed1": "Iniciando sesión…",
   "7d01ccd5023dea7a": "Comprobando credenciales y cargando modelos…",
   "1930483bf4818623": "Comprobando tu cuenta…",
-  "134a7d9754fc2217": "Completa el inicio de sesión en la terminal de abajo.",
-  "effd613ec02d2f4c": "Introduce tus credenciales abajo.",
   "0739a81c1e02a6b3": "Sesión iniciada.",
   "87db335d17f1a59a": "Buscando métodos de inicio de sesión…",
   "706a381ab54273c1": "No se ofrece inicio de sesión en la app. Sigue la documentación del proveedor para terminar la configuración.",
@@ -19008,23 +18962,8 @@
   ],
   "f507d41f66760d83": "Predeterminado del proveedor",
   "366e370da9d8b04c": "Abrir navegador",
-  "50c877d9fa8db3ec": "Copiar enlace de inicio de sesión",
   "663df6ba60de573b": "Abrir documentación",
   "78a1a02732fc74e8": "Cerrar sesión",
-  "cc3ba9e67fbfaf2b": [
-    "Introduce el código",
-    " ",
-    {
-      "t": "code",
-      "i": 1,
-      "c": {
-        "i": 2,
-        "v": "v"
-      }
-    },
-    " ",
-    "en tu navegador."
-  ],
   "a11d2816a2b3106c": "Cargando la terminal de inicio de sesión…",
   "b2f7638eb3def111": "Si la última página de localhost no carga, pega aquí su URL completa.",
   "3cc17a9a8be985ae": ["Instalar ", ["version"]],
@@ -19249,20 +19188,13 @@
   "1a0c999db1e9896a": "Añadir proveedor",
   "b99dc41dd7b736f7": "Importar conversaciones",
   "4cf0b3f33d06a841": "Configuración de Antigravity",
-  "adee23dfba3ea5b5": "Dispositivo que ejecuta este proveedor.",
   "c5dc359ae97ce1e9": "Configuración no disponible",
   "a7480b33edca5a5a": "La configuración del proveedor es de solo lectura.",
   "4a5322248e3eb6a1": "Actualización necesaria",
   "27d6b47d06fe4af6": "Actualiza este entorno para gestionar Antigravity.",
   "fd92bce32a0965f3": "Comprobando el runtime de Antigravity.",
-  "194825587b4774fd": ["Descargando ", ["downloaded"], " MB de ", ["total"], " MB."],
-  "d072dc45541c7eba": "Extrayendo Antigravity.",
-  "4a5552a96b6b96c3": "Comprobando el runtime descargado.",
-  "0d638292306b307d": "Instalado.",
   "1ec29f1f7d559e0f": "El runtime de Antigravity configurado no está disponible.",
   "df1177f86abd8b79": "El runtime de Antigravity configurado aún no se ha comprobado.",
-  "c43633124300955f": ["Descarga de ", ["size"], " MB."],
-  "a910641d182b4244": "No instalado.",
   "cd5668bfc4cbc581": "Falló la configuración del proveedor. Inténtalo de nuevo.",
   "5eea4fa67809479c": "Falló la configuración del proveedor.",
   "fb5a760be0ab6e2c": [
@@ -19271,7 +19203,6 @@
     "? Se conservan el inicio de sesión de Google y el historial de los hilos."
   ],
   "f4bdaf05eef27e2a": "Quitando runtime",
-  "74c54131272cc171": "Instala y gestiona Antigravity.",
   "d272c89b1bd1efcf": "Descarga de Antigravity",
   "0f617530b2649b5d": "Cancelando la instalación",
   "69c610cad71bf4d5": "Iniciando la instalación",
@@ -19282,8 +19213,6 @@
   "9171a17ebce5bfc3": "Instalar Antigravity",
   "d7e47f109b65f645": "Quitar runtime descargado",
   "1608adbee6a360c8": "Activar Antigravity",
-  "38ba1e4df20cf7d1": "Usa la ruta de binario personalizada de abajo. La instalación mantiene esa ruta.",
-  "562e6d8722eaec1e": "La instalación automática no está disponible. Define una ruta de binario o usa otro entorno.",
   "b66d68c080ce9070": "Cancelar instalación",
   "5970e844f127f37f": "Quitar runtime descargado",
   "b539d9ac22f1d10e": "Reintentar estado de la configuración",
@@ -22226,7 +22155,6 @@
   "975137f883225ea8": "Solo se pueden añadir carpetas como proyectos",
   "b1334089f58d4000": "Suelta archivos en un hilo para adjuntarlos.",
   "ba96aa0a018ba351": "Suelta carpetas para añadir proyectos",
-  "48fd5559566d388a": "Descartar aviso",
   "8331636ba4228be0": [["agent"], " (compartido)"],
   "c153f5c952ec25fd": [["count"], " máquinas necesitan atención"],
   "3525064e6cf55976": ["La memoria está ralentizando los agentes en ", ["count"], " máquinas"],
@@ -24064,5 +23992,94 @@
   "d0a704131bf21945": "herramientas tools mcp servidor añadir editar quitar iniciar sesión cerrar sesión oauth gateway conector token revocar",
   "152ac21fae301582": "importar mcp servidores claude codex grok cursor kiro antigravity configuración",
   "ec7b0cdfbad3781b": "Búsquedas recientes",
-  "864ca44018ff0359": "Borrar historial de búsqueda"
+  "864ca44018ff0359": "Borrar historial de búsqueda",
+  "fd25c8d176c008db": "Configuración",
+  "7789ed6a9b244af2": "Continuar a la configuración",
+  "26cea7c025b1dea9": "Más proveedores",
+  "5e2cb91cb9c14d53": "La API del portapapeles no está disponible al copiar el código de inicio de sesión.",
+  "322a341dda9b9155": "No se pudo copiar el código de inicio de sesión al portapapeles.",
+  "8342e3be5bb4c806": "Completa el inicio de sesión en la terminal.",
+  "d7a1456937180eea": "Introduce tus credenciales para continuar.",
+  "e98ebd11ebec2476": "No se pudo copiar el código de inicio de sesión.",
+  "6c86e26724a99441": ["Conectado en ", ["environment"], "."],
+  "bee84fa7c1f543ec": ["Conectar ", ["provider"]],
+  "0f76020eb2fe072e": ["Iniciar sesión en ", ["provider"]],
+  "879a3c0a70f2aa5e": "Método de inicio de sesión",
+  "c0f63af3ae9fdbd3": "Completa el inicio de sesión en la terminal de abajo.",
+  "6116ff8c803b19a0": "Introduce tus credenciales abajo.",
+  "13726afc309fe46b": "Introduce este código en tu navegador para terminar de iniciar sesión.",
+  "7e4fdc0b903457a6": "Aprueba el acceso en tu navegador y luego vuelve aquí para continuar.",
+  "ba58f96850068f18": "Cancelar inicio de sesión",
+  "22942b9942375098": "Continuar inicio de sesión",
+  "2759e59d5eb877ed": "Descargando Antigravity",
+  "b5fe9ff94127216a": "Extrayendo Antigravity",
+  "81c869a8f4debf4e": "Verificando entorno de ejecución",
+  "e5dbb629c642caa1": [["downloaded"], " / ", ["total"], " MB"],
+  "cb78e2584edf76d0": [["downloaded"], " MB"],
+  "3528948a99f538e0": "Paso 2 de 3",
+  "86849ebaa6288e61": "Paso 3 de 3",
+  "9a6fcef05b4d56b8": ["Instalando en ", ["environment"], "…"],
+  "c52036972256f4c9": "Usa la ruta de binario personalizada de abajo. La instalación mantiene esa ruta.",
+  "e763aafce331988f": ["Instalado en ", ["environment"], " (", ["version"], ")."],
+  "2564a0031bef1263": ["Instalado en ", ["environment"], "."],
+  "1c2f22e4471e3cbd": "La instalación automática no está disponible. Define una ruta de binario o usa otro entorno.",
+  "6fe68ff73147fb8d": ["No instalado (descarga de ", ["size"], " MB)."],
+  "31c07816677612d9": ["No instalado en ", ["environment"], "."],
+  "8dc09776a34c9c0d": [
+    "Activa Antigravity en ",
+    ["environment"],
+    " para instalarlo e iniciar sesión."
+  ],
+  "1f0d16c16667a461": "Preparando opciones de instalación e inicio de sesión…",
+  "63df00e96bb046c8": "Omitir por ahora",
+  "dd575299e43430f9": "Instala Antigravity arriba antes de iniciar sesión.",
+  "70b79414be412f63": "Falló",
+  "855e01a0fb6d14ca": "Interrumpido",
+  "cf2f2aed7760e863": "Cancelado",
+  "1b308e4857934eaf": "Falló",
+  "e7e4a4d89b62114b": "Interrumpido",
+  "5a6dccf26aa79b2b": "Cancelado",
+  "785964287bb2bb17": ["Repetido ", ["count"], " veces"],
+  "1ca13c28e1b22eec": ["Advertencia ×", ["count"]],
+  "5e7ec250242695cc": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " advertencia"],
+        "other": [["count"], " advertencias"]
+      }
+    ]
+  ],
+  "e91fd20bac8e7f58": ["Mostrar advertencia: ", ["label"]],
+  "13a6fe4140021380": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Mostrar ", ["count"], " advertencia"],
+        "other": ["Mostrar ", ["count"], " advertencias"]
+      }
+    ]
+  ],
+  "884a2ee471fb6ae6": "Advertencia",
+  "f9e27dc70d3744a4": "Advertencias",
+  "7448152d3d28bbdc": "Add a Bitbucket token below to enable Bitbucket pull requests and issues.",
+  "60adb9ac8a8e147c": "Connection method",
+  "8c042fc344058cd8": "View threads, files, diagnostics, and terminals without making changes.",
+  "ee9b1cfcb78e5d5d": "Full client access to threads, terminals, settings, and source control.",
+  "46543aff7b50a031": "Custom permission selection.",
+  "479fc31f9576501c": "Permission preset",
+  "d49d7d323ef0bbfa": [["selected"], "/", ["total"]],
+  "e66a7be3b25ae8b9": "Customize permissions",
+  "3e3b7d420e31bd65": ["Scale: 0–", ["max"], "%"],
+  "5eb60a2950bb0967": "CPU average & peak",
+  "53504c3ce6a2d7d3": "Default actions",
+  "863dde9b86f04626": "Inherited by every project on this environment unless overridden.",
+  "4ff06f666ff94b22": "Different default actions across environments",
+  "03e4c00ee227b46d": "Narrow the selection above to one environment to edit its list. Adding an action here adds it to every selected environment.",
+  "eafd7a8385a152ce": "Runs in each project's checkout or worktree, with an optional shortcut.",
+  "497f922ae69a05a5": ["Peak CPU ", ["cpu"], "%"],
+  "353f746c318930d5": ["Peak I/O ", ["io"]],
+  "e91f0a573bf74809": "Sign in to a supported provider to view subscription limits here."
 }

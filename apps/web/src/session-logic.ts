@@ -96,6 +96,7 @@ export interface WorkLogEntry {
   readonly structuredPayload?: OrchestrationV2TurnItem;
   readonly sourceItemType?: OrchestrationV2TurnItem["type"];
   readonly projectedItem?: OrchestrationV2ProjectedTurnItem;
+  readonly repeatCount?: number;
 }
 
 export type PendingApproval = ThreadPendingApproval;

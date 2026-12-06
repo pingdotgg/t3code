@@ -12,12 +12,7 @@ import type { ToolCallDiffTarget } from "../../diffPanelStore";
 import { useLayoutPane, useLayoutPaneFocusedRef } from "../../layout/layoutPaneContext";
 import { subscribeDocumentReturn } from "../../lib/documentActivity";
 import { AudioPreviewUnmountContext } from "../files/AudioPreview";
-import {
-  ActivityShimmerOverlay,
-  WORKING_BAR_CLASS_NAME,
-  WorkFoldToggle,
-  WorkingBarChip,
-} from "./TimelineRowParts";
+import { WORKING_BAR_CLASS_NAME, WorkFoldToggle, WorkingBarChip } from "./TimelineRowParts";
 import {
   AssistantMetaTimelineRow,
   AssistantTimelineRow,
@@ -91,7 +86,6 @@ import { observeResize } from "~/lib/observeResize";
 import { preserveReadingPosition } from "~/lib/preserveReadingPosition";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { resolveChatListAnchoredEndSpace } from "@t3tools/shared/chatList";
-import { observeVisibleAnimation } from "../../lib/visibleAnimation";
 import {
   lazy,
   memo,
@@ -135,7 +129,6 @@ const EMPTY_CHILD_APPROVALS_BY_THREAD_KEY: ReadonlyMap<
 const EMPTY_CHILD_APPROVAL_THREAD_IDS: ReadonlySet<ThreadId> = new Set();
 import { type ChatFileAttachment, type TurnDiffSummary } from "../../types";
 import {
-  ArrowRightIcon,
   BotIcon,
   Minimize2Icon,
   CircleAlertIcon,
@@ -987,8 +980,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const unmatchedChildApprovals = childThreadApprovals.filter(
     (entry) => !matchedSubagentThreadKeys.has(scopedThreadKey(entry.thread)),
   );
-  // Run status/timestamps change per stream event; keep them out of shared row context.
-  const runs = useStableHandoffRuns(runsProp);
+  // Share only the run fields that change the notes.
+  const { runs, shownRunIds } = useStableHandoffRuns(runsProp, timelineEntries);
   const minimapItems = deriveTimelineMinimapItems(rows);
   const minimapRowIndices = minimapItems.map((item) => item.rowIndex);
   const restoreRowIndex =
@@ -1495,6 +1488,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     workspaceRoot,
     skills,
     runs,
+    shownRunIds,
     activeThreadEnvironmentId,
     onRevertToTurnCount,
     onRunShellCommand,
@@ -2433,59 +2427,16 @@ function ContextCompactionTimelineRow({
         ? gt`${{ title: row.title }} ${{ before: row.tokenCounts.before }} → ${{ after: row.tokenCounts.after }} tokens`
         : row.title
       : row.label;
-  const content = (
-    <span className="flex min-w-0 flex-col items-center gap-1.5">
-      <span className="inline-flex items-center gap-1.5">
-        {row.failed ? (
-          <CircleAlertIcon aria-hidden="true" className="size-3 shrink-0" />
-        ) : (
-          <Minimize2Icon aria-hidden="true" className="size-3" />
-        )}
-        {row.tokenCounts ? (
-          <>
-            {row.title ? (
-              <T>
-                <Var>{row.title}</Var> <Var>{row.tokenCounts.before}</Var>
-                <ArrowRightIcon aria-hidden="true" className="size-3" />
-                <Var>{row.tokenCounts.after}</Var> tokens
-              </T>
-            ) : (
-              <T>
-                Context compacted <Var>{row.tokenCounts.before}</Var>
-                <ArrowRightIcon aria-hidden="true" className="size-3" />
-                <Var>{row.tokenCounts.after}</Var> tokens
-              </T>
-            )}
-          </>
-        ) : (
-          label
-        )}
-      </span>
-      {row.failure ? <span className="min-w-0 truncate opacity-80">{row.failure}</span> : null}
-    </span>
-  );
-  const rule = cn(
-    "h-px flex-1",
-    row.failed ? "surface-divider-rule-danger" : "surface-divider-rule",
-  );
   return (
-    <div
-      role="separator"
-      aria-label={row.failure ? `${label}: ${row.failure}` : label}
-      className={cn(
-        "mx-auto flex w-full max-w-(--chat-content-max-width) items-center gap-3 py-1 text-meta",
-        row.failed ? "text-destructive" : "text-muted-foreground",
-      )}
-    >
-      <span className={rule} />
-      <span
-        ref={row.active ? observeVisibleAnimation : undefined}
-        className="relative min-w-0 overflow-hidden"
-      >
-        {content}
-        {row.active ? <ActivityShimmerOverlay>{content}</ActivityShimmerOverlay> : null}
-      </span>
-      <span className={rule} />
+    <div role="separator" aria-label={row.failure ? `${label}: ${row.failure}` : label}>
+      <TimelineSystemDivider
+        label={label}
+        icon={row.failed ? CircleAlertIcon : Minimize2Icon}
+        tone={row.failed ? "danger" : "neutral"}
+        detail={row.failure ?? null}
+        wrapDetail
+        active={row.active}
+      />
     </div>
   );
 }
