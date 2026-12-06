@@ -1646,6 +1646,29 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
   );
 
+  it.effect("reads an MCP server pasted with Gemini CLI's httpUrl key", () =>
+    Effect.gen(function* () {
+      const serverConfig = yield* ServerConfig.ServerConfig;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
+      yield* fileSystem.writeFileString(
+        serverConfig.settingsPath,
+        JSON.stringify({
+          defaultRuntimeMode: "full-access",
+          mcpServers: { context7: { httpUrl: "https://mcp.context7.com/mcp" } },
+        }),
+      );
+
+      const settings = yield* serverSettings.getSettings;
+
+      assert.equal(settings.defaultRuntimeMode, "full-access");
+      assert.deepEqual(settings.mcpServers.context7, {
+        enabled: true,
+        transport: { type: "http", url: "https://mcp.context7.com/mcp", headers: [] },
+      });
+    }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
+  );
+
   it.effect("moves the retired bitbucket and github keys and their secrets on load", () =>
     Effect.gen(function* () {
       const serverConfig = yield* ServerConfig.ServerConfig;
