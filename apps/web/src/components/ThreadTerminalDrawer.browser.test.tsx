@@ -584,9 +584,21 @@ it("stops a split paste on its original process once that process is replaced", 
     { data: "after", expectedPid: undefined },
   ]);
 });
-it("detaches the live terminal stream while hidden and appends incremental output when shown", async () => {
+it("keeps writable terminals attached while hidden so terminal replies and chunked pastes continue", async () => {
   const { other: threadRef } = setup();
   fixture.setSession(threadRef, "closed", 0);
+  let settleHeld = () => {};
+  fixture.runWrite = (input) => {
+    if (input?.plainWrite === "start") {
+      return new Promise((resolve) => {
+        settleHeld = () => {
+          fixture.runWrite = () => Promise.resolve({ _tag: "Success" });
+          resolve({ _tag: "Success" });
+        };
+      });
+    }
+    return Promise.resolve({ _tag: "Success" });
+  };
   await using screen = await render(
     <Drawer threadRef={threadRef} visible onCloseTerminal={() => {}} />,
   );
@@ -603,7 +615,9 @@ it("detaches the live terminal stream while hidden and appends incremental outpu
   expect(fixture.resets).toEqual(["initial\r\n"]);
   expect(fixture.surfaceOptions).toHaveLength(1);
 
-  // Hiding keeps the Ghostty surface warm but stops subscribing to live session updates.
+  // Start a split paste, then hide the drawer before remaining chunks flush.
+  const largePaste = "p".repeat(70_000);
+  fixture.typeIntoSurface?.(largePaste);
   await screen.rerender(
     <Drawer threadRef={threadRef} visible={false} onCloseTerminal={() => {}} />,
   );
@@ -611,13 +625,26 @@ it("detaches the live terminal stream while hidden and appends incremental outpu
   fixture.messages.length = 0;
   fixture.resets.length = 0;
 
+  // Live output (such as ESC[6n] cursor queries) continues flowing and terminal replies + queued paste chunks dispatch while hidden.
   await act(async () => {
-    fixture.sessionEvent(threadRef, "output", 123, { data: "while-hidden\r\n", sequence: 2 });
+    fixture.sessionEvent(threadRef, "output", 123, { data: "\x1b[6n", sequence: 2 });
   });
-  expect(fixture.messages).toEqual([]);
+  expect(fixture.messages).toEqual(["\x1b[6n"]);
   expect(fixture.resets).toEqual([]);
 
-  // Showing again re-subscribes and appends missed delta without resetting Ghostty.
+  fixture.surfaceOptions.at(-1)!.onReply("\x1b[12;34R");
+  await act(async () => {
+    settleHeld();
+  });
+  expect(fixture.writes.map(({ data, expectedPid }) => ({ data, expectedPid }))).toEqual([
+    { data: largePaste.slice(0, 65_536), expectedPid: 123 },
+    { data: largePaste.slice(65_536), expectedPid: 123 },
+    { data: "\x1b[12;34R", expectedPid: undefined },
+  ]);
+  expect(fixture.writeFramings).toEqual([{ plainWrite: "start" }, { plainWrite: "end" }, {}]);
+  expect(fixture.messages).toEqual(["\x1b[6n"]);
+
+  // Showing again keeps the same surface and incremental snapshots still append without resetting Ghostty.
   await screen.rerender(<Drawer threadRef={threadRef} visible onCloseTerminal={() => {}} />);
   await act(async () => {
     fixture.sessionEvent(threadRef, "snapshot", 123, {
@@ -629,13 +656,13 @@ it("detaches the live terminal stream while hidden and appends incremental outpu
   });
   expect(fixture.surfaceOptions).toHaveLength(1);
   expect(fixture.resets).toEqual([]);
-  expect(fixture.messages).toEqual(["while-hidden\r\n", "incremental-delta\r\n"]);
+  expect(fixture.messages).toEqual(["\x1b[6n", "incremental-delta\r\n"]);
 });
 
 it("keeps shared grid and avoids duplicate errors while awaiting incremental re-attach", async () => {
   const { other: threadRef } = setup();
   fixture.setSession(threadRef, "closed", 0);
-  await using screen = await render(
+  await using _screen = await render(
     <Drawer threadRef={threadRef} visible onCloseTerminal={() => {}} />,
   );
   await act(async () => {
@@ -654,19 +681,14 @@ it("keeps shared grid and avoids duplicate errors while awaiting incremental re-
   expect(fixture.sharedGrids.at(-1)).toEqual({ cols: 120, rows: 40 });
   expect(fixture.messages.some((line) => line.includes("Previous shell warning"))).toBe(true);
 
-  await screen.rerender(
-    <Drawer threadRef={threadRef} visible={false} onCloseTerminal={() => {}} />,
-  );
   fixture.sharedGrids.length = 0;
   fixture.messages.length = 0;
   fixture.resets.length = 0;
 
-  // Re-showing while the incremental attach reply is pending exposes version: 0 / grid: null / error: null.
+  // Pending incremental attach exposes version: 0 / grid: null / error: null and must not clear the shared grid or duplicate errors.
   await act(async () => {
     fixture.setPendingSession(threadRef);
   });
-  await screen.rerender(<Drawer threadRef={threadRef} visible onCloseTerminal={() => {}} />);
-  // Metadata updates while still pending must not clear the shared grid or previous error either.
   await act(async () => {
     fixture.setPendingSession(threadRef);
   });
@@ -755,186 +777,6 @@ it.each(["\x03", "\x04"])(
     expect(fixture.messages).toEqual([]);
   },
 );
-
-it("drops hidden queued paste chunks without bogus errors and resumes input and interrupts when shown", async () => {
-  const { other: threadRef } = setup();
-  let settleHeld = () => {};
-  const holdNextWrite = () => {
-    fixture.runWrite = () =>
-      new Promise((resolve) => {
-        settleHeld = () => {
-          fixture.runWrite = () => Promise.resolve({ _tag: "Success" });
-          resolve({ _tag: "Success" });
-        };
-      });
-  };
-  await using screen = await render(
-    <Drawer threadRef={threadRef} visible onCloseTerminal={() => {}} />,
-  );
-  await act(async () => {
-    fixture.pendingSurfaces.shift()?.();
-  });
-  await act(async () => {
-    fixture.sessionEvent(threadRef, "snapshot", 123, {
-      sessionGeneration: "gen-1",
-      sequence: 1,
-    });
-  });
-
-  // Hide while a split paste is queued behind an in-flight write: zero paste chunks dispatch and no error prints.
-  holdNextWrite();
-  fixture.typeIntoSurface?.("first");
-  fixture.typeIntoSurface?.("p".repeat(70_000));
-  fixture.typeIntoSurface?.("queued-hidden");
-  await screen.rerender(
-    <Drawer threadRef={threadRef} visible={false} onCloseTerminal={() => {}} />,
-  );
-  await act(async () => {
-    settleHeld();
-  });
-  expect(fixture.writes.map(({ data }) => data)).toEqual(["first"]);
-  expect(fixture.messages).toEqual([]);
-
-  // Resume with incremental re-attach and confirm normal input, Ctrl+C, and Ctrl+D dispatch cleanly.
-  await act(async () => {
-    fixture.setPendingSession(threadRef);
-  });
-  await screen.rerender(<Drawer threadRef={threadRef} visible onCloseTerminal={() => {}} />);
-  await act(async () => {
-    fixture.sessionEvent(threadRef, "snapshot", 123, {
-      history: "delta\r\n",
-      incremental: true,
-      sessionGeneration: "gen-1",
-      sequence: 2,
-    });
-  });
-  expect(fixture.messages).toEqual(["delta\r\n"]);
-  fixture.messages.length = 0;
-
-  await act(async () => {
-    fixture.typeIntoSurface?.("after-resume");
-    fixture.typeIntoSurface?.("\x03");
-    fixture.typeIntoSurface?.("\x04");
-  });
-  expect(fixture.writes.map(({ data }) => data)).toEqual(["first", "after-resume", "\x03", "\x04"]);
-  expect(fixture.messages).toEqual([]);
-
-  // Hide mid-paste while chunk 0 settles hidden: chunk 1 drops via !visibleRef.current and abort still runs.
-  fixture.writes.length = 0;
-  fixture.writeFramings.length = 0;
-  const hiddenMidPaste = "h".repeat(70_000);
-  holdNextWrite();
-  fixture.typeIntoSurface?.(hiddenMidPaste);
-  await screen.rerender(
-    <Drawer threadRef={threadRef} visible={false} onCloseTerminal={() => {}} />,
-  );
-  await act(async () => {
-    settleHeld();
-  });
-  expect(fixture.writes.map(({ data, expectedPid }) => ({ data, expectedPid }))).toEqual([
-    { data: hiddenMidPaste.slice(0, 65_536), expectedPid: 123 },
-    { data: "", expectedPid: 123 },
-  ]);
-  expect(fixture.writeFramings).toEqual([{ plainWrite: "start" }, { plainWrite: "abort" }]);
-  expect(fixture.messages.some((message) => message.includes("Terminal write failed"))).toBe(false);
-  fixture.messages.length = 0;
-
-  // Resume, then hide mid-paste and immediately re-show while incremental attach is pending:
-  // remaining chunks drop via not-dispatched and plainWrite abort still releases the server's hold.
-  await act(async () => {
-    fixture.setPendingSession(threadRef);
-  });
-  await screen.rerender(<Drawer threadRef={threadRef} visible onCloseTerminal={() => {}} />);
-  await act(async () => {
-    fixture.sessionEvent(threadRef, "snapshot", 123, {
-      history: "delta-1\r\n",
-      incremental: true,
-      sessionGeneration: "gen-1",
-      sequence: 3,
-    });
-  });
-  fixture.messages.length = 0;
-  fixture.writes.length = 0;
-  fixture.writeFramings.length = 0;
-  const large = "q".repeat(70_000);
-  holdNextWrite();
-  fixture.typeIntoSurface?.(large);
-  await screen.rerender(
-    <Drawer threadRef={threadRef} visible={false} onCloseTerminal={() => {}} />,
-  );
-  await act(async () => {
-    fixture.setPendingSession(threadRef);
-  });
-  await screen.rerender(<Drawer threadRef={threadRef} visible onCloseTerminal={() => {}} />);
-  await act(async () => {
-    settleHeld();
-  });
-  expect(fixture.writes.map(({ data, expectedPid }) => ({ data, expectedPid }))).toEqual([
-    { data: large.slice(0, 65_536), expectedPid: 123 },
-    { data: "", expectedPid: 123 },
-  ]);
-  expect(fixture.writeFramings).toEqual([{ plainWrite: "start" }, { plainWrite: "abort" }]);
-  expect(fixture.messages.some((message) => message.includes("Terminal write failed"))).toBe(false);
-  fixture.messages.length = 0;
-
-  // Completing the incremental re-attach accepts fresh input and Ctrl+C cancels a pre-hide held paste cleanly.
-  await act(async () => {
-    fixture.sessionEvent(threadRef, "snapshot", 123, {
-      history: "delta-2\r\n",
-      incremental: true,
-      sessionGeneration: "gen-1",
-      sequence: 4,
-    });
-  });
-  fixture.messages.length = 0;
-  fixture.writes.length = 0;
-  fixture.writeFramings.length = 0;
-  let failHeldPaste = () => {};
-  fixture.runWrite = (input) => {
-    if (input?.plainWrite === "start") {
-      return new Promise((resolve) => {
-        failHeldPaste = () =>
-          resolve(
-            AsyncResult.failure(Cause.die(new Error("Input cancelled before the shell was ready"))),
-          );
-      });
-    }
-    return Promise.resolve({ _tag: "Success" });
-  };
-  const resumedPaste = "m".repeat(70_000);
-  fixture.typeIntoSurface?.(resumedPaste);
-  await screen.rerender(
-    <Drawer threadRef={threadRef} visible={false} onCloseTerminal={() => {}} />,
-  );
-  await act(async () => {
-    fixture.setPendingSession(threadRef);
-  });
-  await screen.rerender(<Drawer threadRef={threadRef} visible onCloseTerminal={() => {}} />);
-  await act(async () => {
-    fixture.sessionEvent(threadRef, "snapshot", 123, {
-      history: "",
-      incremental: true,
-      sessionGeneration: "gen-1",
-      sequence: 5,
-    });
-  });
-  await act(async () => {
-    fixture.typeIntoSurface?.("\x03");
-  });
-  await act(async () => {
-    failHeldPaste();
-  });
-  await act(async () => {
-    fixture.typeIntoSurface?.("resumed");
-  });
-  expect(fixture.writes.map(({ data, expectedPid }) => ({ data, expectedPid }))).toEqual([
-    { data: resumedPaste.slice(0, 65_536), expectedPid: 123 },
-    { data: "\x03", expectedPid: undefined },
-    { data: "", expectedPid: 123 },
-    { data: "resumed", expectedPid: undefined },
-  ]);
-  expect(fixture.messages).toEqual([]);
-});
 
 it("drops stale queued chunks on session reattach and terminal remount without stale errors and accepts fresh interrupts", async () => {
   const { other: threadRef } = setup();

@@ -2163,6 +2163,20 @@ it.effect(
           (item) => item._tag === "frame",
         );
         expect(framesAfterFirst).toEqual([]);
+        expect(settleCaptures).toBe(1);
+
+        // Additional duplicate frames stay debounced behind the settle timer instead of spinning capture retries.
+        for (let sessionId = 4; sessionId <= 13; sessionId += 1) {
+          viewerCdp!.emit("Page.screencastFrame", {
+            data: queuedLive,
+            sessionId,
+            metadata: {},
+          });
+          yield* Effect.promise(() => vi.advanceTimersByTimeAsync(50));
+        }
+        expect(settleCaptures).toBe(1);
+
+        yield* Effect.promise(() => vi.advanceTimersByTimeAsync(205));
         yield* Deferred.await(secondCaptureCompleted);
         yield* broker.invoke({ scope, tabId, operation: "snapshot", input: {} });
         expect(settleCaptures).toBe(2);

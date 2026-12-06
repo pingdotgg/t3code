@@ -3916,6 +3916,7 @@ const make = Effect.gen(function* () {
       liveFrameGeneration += 1;
       if (isDuplicateFrame(data)) {
         runFork(ack);
+        if (!motion || settleTimer === null) scheduleSettle();
         return;
       }
       if (hadInFlight) mayHaveDropped = true;

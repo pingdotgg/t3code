@@ -130,6 +130,22 @@ function sameDialogIdentity(left: DialogIdentity | null, right: DialogIdentity |
   );
 }
 
+function sameUnidentifiedDialog(
+  previous: PreviewStreamControl["dialog"],
+  next: PreviewStreamControl["dialog"],
+): boolean {
+  if (!previous || !next) return false;
+  return (
+    previous.dialogId === undefined &&
+    previous.authChallengeId === undefined &&
+    next.dialogId === undefined &&
+    next.authChallengeId === undefined &&
+    previous.type === next.type &&
+    previous.message === next.message &&
+    previous.defaultValue === next.defaultValue
+  );
+}
+
 const buttonOf = (button: number): PreviewStreamMouseButton =>
   button === 0 ? "left" : button === 1 ? "middle" : button === 2 ? "right" : "none";
 
@@ -545,11 +561,13 @@ export function ServerBrowserSurface(props: {
                   dialogId: instanceId,
                 }
               : null;
-          if (
+          const sameDialog =
             next.dialog === null
-              ? dialogIdentityRef.current !== null
-              : !sameDialogIdentity(dialogIdentityRef.current, nextDialogIdentity)
-          ) {
+              ? dialogIdentityRef.current === null && (previous?.dialog ?? null) === null
+              : nextDialogIdentity !== null
+                ? sameDialogIdentity(dialogIdentityRef.current, nextDialogIdentity)
+                : sameUnidentifiedDialog(previous?.dialog ?? null, next.dialog);
+          if (!sameDialog) {
             dialogIdentityRef.current = nextDialogIdentity;
             setPromptText(next.dialog?.defaultValue ?? "");
             setPassword("");
