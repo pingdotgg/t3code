@@ -777,6 +777,26 @@ export function parseGoalCommand(message: {
   }
 }
 
+/**
+ * A goal command sent into active work stops that work when it starts or
+ * replaces goal work, or ends a goal that is driving the run.
+ */
+export function goalCommandStopsActiveRun(
+  command: OrchestrationV2GoalCommand,
+  goalStatus: OrchestrationV2ProviderGoalStatus | null,
+): boolean {
+  switch (command.type) {
+    case "set":
+    case "resume":
+      return true;
+    case "clear":
+    case "pause":
+      return goalStatus === "active";
+    case "show":
+      return false;
+  }
+}
+
 /** Why T3 Code sent this `/compact` on its own, or undefined for one someone asked for. */
 export function idleCompactionOf(
   message: CompactionMessageFields,

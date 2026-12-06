@@ -1001,6 +1001,109 @@ describe("thread workflows", () => {
     ).toEqual([["cmd", false, "interrupt_and_run"]]);
   });
 
+  it("blocks position-1 bare /goal and offers move_first at position 2", () => {
+    const state = deriveThreadQueueWorkflowState({
+      thread: { id: "thread", activeProviderThreadId: "provider-thread", worktreePath: "/repo" },
+      runs: [
+        {
+          id: "active",
+          ordinal: 1,
+          status: "running",
+          providerThreadId: "provider-thread",
+          userMessageId: "first",
+          activeAttemptId: "attempt",
+        },
+        { id: "goal1", ordinal: 2, status: "queued", userMessageId: "m1" },
+        { id: "goal2", ordinal: 3, status: "queued", userMessageId: "m2" },
+      ],
+      messages: [
+        { id: "first", text: "First", attachments: [] },
+        { id: "m1", text: "/goal", attachments: [] },
+        { id: "m2", text: "/goal", attachments: [] },
+      ],
+      providerThreads: [
+        {
+          id: "provider-thread",
+          appThreadId: "thread",
+          providerSessionId: "session",
+          goal: { objective: "Ship it", status: "active" },
+        },
+      ],
+      providerSessions: [
+        {
+          id: "session",
+          status: "running",
+          capabilities: capabilities({ steer: true, interrupt: true }),
+        },
+      ],
+      providerTurns: [{ runAttemptId: "attempt", status: "running" }],
+      turnItems: [],
+    } as never);
+
+    expect(
+      state.queuedRuns.map(({ run, stopBlocksPromotion, promotionAction }) => [
+        run.id,
+        stopBlocksPromotion,
+        promotionAction,
+      ]),
+    ).toEqual([
+      ["goal1", false, "blocked"],
+      ["goal2", false, "move_first"],
+    ]);
+  });
+
+  it.each([
+    ["/goal pause with an inactive goal", "/goal pause", "paused", "blocked"],
+    ["/goal pause with an active goal", "/goal pause", "active", "interrupt_and_run"],
+    ["/goal clear with an inactive goal", "/goal clear", null, "blocked"],
+    ["/goal clear with an active goal", "/goal clear", "active", "interrupt_and_run"],
+    ["/goal set objective", "/goal set objective", null, "interrupt_and_run"],
+  ] as const)("gates promoting %s", (_, text, goalStatus, action) => {
+    const state = deriveThreadQueueWorkflowState({
+      thread: { id: "thread", activeProviderThreadId: "provider-thread", worktreePath: "/repo" },
+      runs: [
+        {
+          id: "active",
+          ordinal: 1,
+          status: "running",
+          providerThreadId: "provider-thread",
+          userMessageId: "first",
+          activeAttemptId: "attempt",
+        },
+        { id: "goal", ordinal: 2, status: "queued", userMessageId: "m-goal" },
+      ],
+      messages: [
+        { id: "first", text: "First", attachments: [] },
+        { id: "m-goal", text, attachments: [] },
+      ],
+      providerThreads: [
+        {
+          id: "provider-thread",
+          appThreadId: "thread",
+          providerSessionId: "session",
+          goal: goalStatus === null ? null : { objective: "Ship it", status: goalStatus },
+        },
+      ],
+      providerSessions: [
+        {
+          id: "session",
+          status: "running",
+          capabilities: capabilities({ steer: true, interrupt: true }),
+        },
+      ],
+      providerTurns: [{ runAttemptId: "attempt", status: "running" }],
+      turnItems: [],
+    } as never);
+
+    expect(
+      state.queuedRuns.map(({ run, stopBlocksPromotion, promotionAction }) => [
+        run.id,
+        stopBlocksPromotion,
+        promotionAction,
+      ]),
+    ).toEqual([["goal", false, action]]);
+  });
+
   it("removes only the promoted head from the visible queue", () => {
     const state = deriveThreadQueueWorkflowState({
       thread: { id: "thread", activeProviderThreadId: "provider-thread" },

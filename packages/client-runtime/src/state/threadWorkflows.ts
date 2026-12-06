@@ -1,8 +1,10 @@
 import {
   type ChatAttachment,
+  goalCommandStopsActiveRun,
   isCompactionCommandMessage,
   type OrchestrationV2ProjectedTurnItem,
   type OrchestrationV2ProviderCapabilities,
+  parseGoalCommand,
 } from "@t3tools/contracts";
 import { copySorted } from "@t3tools/shared/Array";
 import { isNativeMaintenanceCommand, isSlashCommand } from "@t3tools/shared/composerTrigger";
@@ -238,6 +240,11 @@ export function deriveThreadQueueWorkflowState(
     activeRun.workspacePreparation?.type === "worktree";
   const canInterruptForCommand =
     !stopRequested && !activeIsMaintenance && activeSupportsInterrupt && !activePreparingWorktree;
+  const activeGoalStatus =
+    activeRun?.providerThreadId == null
+      ? null
+      : (projection.providerThreads.find((candidate) => candidate.id === activeRun.providerThreadId)
+          ?.goal?.status ?? null);
   const allQueuedRuns = projection.runs.filter((run) => run.status === "queued");
   const automaticCompletionMessageIds =
     allQueuedRuns.length > 0 ? getAutomaticCompletionMessageIds(projection) : null;
@@ -259,8 +266,12 @@ export function deriveThreadQueueWorkflowState(
       left.ordinal - right.ordinal,
   ).map((run, index) => {
     const message = projection.messages.find((candidate) => candidate.id === run.userMessageId);
-    const isCommand = message !== undefined && isSlashCommand(message);
+    const goalCommand = message !== undefined ? parseGoalCommand(message) : null;
+    const isCommand = goalCommand !== null || (message !== undefined && isSlashCommand(message));
     const needsOwnTurn = isCommand || run.needsOwnTurn === true;
+    // A /goal that only shows the goal, or clears or pauses an inactive one, leaves the turn running.
+    const goalAllowsStop =
+      goalCommand === null || goalCommandStopsActiveRun(goalCommand, activeGoalStatus);
     const automaticCompletionAhead =
       unheldAutomaticCompletionRuns.length > 0 &&
       DateTime.isDateTime(run.requestedAt) &&
@@ -277,7 +288,10 @@ export function deriveThreadQueueWorkflowState(
           : run.freshContext === true
             ? "blocked"
             : needsOwnTurn
-              ? hasPromotableActiveRun && canInterruptForCommand && !automaticCompletionAhead
+              ? hasPromotableActiveRun &&
+                canInterruptForCommand &&
+                goalAllowsStop &&
+                !automaticCompletionAhead
                 ? "interrupt_and_run"
                 : index > 0
                   ? "move_first"
@@ -289,7 +303,7 @@ export function deriveThreadQueueWorkflowState(
       hasPromotableActiveRun &&
       promotionAction === "blocked" &&
       (run.freshContext !== true || promoteSkipsCompaction) &&
-      (needsOwnTurn ? !canInterruptForCommand : canPromoteToSteer);
+      (needsOwnTurn ? !canInterruptForCommand && goalAllowsStop : canPromoteToSteer);
     return {
       run,
       // A queued guest message shows the guest's words; the agent still gets the attributed text.
