@@ -24,6 +24,23 @@ import { isLocalLoopbackHost, isWildcardHost } from "./hostClassification.ts";
 
 const MINUTE = 60_000;
 
+const CLAUDE_SCOPED_WINDOW_PREFIX = "seven_day_";
+
+/** A Claude model-scoped weekly allowance blocks only its own model; an unknown model is not blocked. */
+export function windowLimitsModel(
+  window: Pick<ServerProviderUsageWindow, "id">,
+  model: string | null,
+): boolean {
+  if (!window.id.startsWith(CLAUDE_SCOPED_WINDOW_PREFIX)) return true;
+  return (
+    model !== null &&
+    model
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "_")
+      .includes(window.id.slice(CLAUDE_SCOPED_WINDOW_PREFIX.length))
+  );
+}
+
 export function exhaustedUsageWindow(
   provider: ServerProvider | undefined,
   now: number,
@@ -71,6 +88,8 @@ export function exhaustedUsageWindow(
       return exhausted.find(
         (window) => !window.id.startsWith("go_") || model.startsWith("opencode-go/"),
       );
+    case "claudeAgent":
+      return exhausted.find((window) => windowLimitsModel(window, model));
     default:
       return exhausted[0];
   }
